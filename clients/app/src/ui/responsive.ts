@@ -21,6 +21,8 @@ export const COMPACT_SCREEN_WIDTH = 340;
 // the app takes its phone layout. The phone sections of app.css repeat it.
 export const NARROW = "(max-width: 767.98px), (pointer: coarse) and (max-height: 500px)";
 export const COARSE = "(pointer: coarse)";
+// A phone: taps open in place, and settings for double clicks and panes hide.
+export const TOUCH_PHONE = "(max-width: 720px) and (pointer: coarse)";
 
 // Whether `query` matches, kept current until the calling owner is disposed.
 export function useMedia(query: string): Accessor<boolean> {

@@ -3,6 +3,7 @@ export interface PreferenceField {
   label: string;
   type: "segment" | "select" | "accent" | "timezone" | "time" | "number" | "check" | "checks" | "text" | "css";
   options?: [string, string][];
+  letters?: boolean;
   hint?: string;
   min?: number;
   max?: number;

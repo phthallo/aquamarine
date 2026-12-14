@@ -12,6 +12,7 @@ import { watchAutoEnable } from "./screens/settings/extensions";
 import { watchDeviceWorkflows } from "./device_workflows";
 import { watchReminders } from "./reminder_alerts";
 import { note } from "./notify";
+import { askCrashQuestion } from "./crash_question";
 import { saveOnClose } from "./save_on_close";
 import { confirm } from "./screens/confirm";
 import { onError, watchErrors } from "./diagnostics";
@@ -44,16 +45,7 @@ async function startCrashReports(store: Store) {
   if (!ready()) await new Promise<void>((resolve) => { const stop = store.subscribe(() => { if (ready()) { stop(); resolve(); } }); });
   // Turned off on another device: nothing kept here is sent.
   if (store.diagnosticsConsent !== "granted") queue.clearWaiting();
-  // Someone who never saw onboarding (invited to a workspace, or skipped
-  // it) is asked once on this device, at the edge of the screen.
-  const asked = `aquamarine.crash-question-shown.${store.me?.user.id}`;
-  if (store.diagnosticsConsent == null && !store.needsOnboarding && !localStorage.getItem(asked)) {
-    localStorage.setItem(asked, "1");
-    note(`${queue.CRASH_QUESTION}? It's off until you turn it on.`, "", {
-      label: "Open settings",
-      run: () => { window.location.hash = "#/settings/about/diagnostics"; }
-    });
-  }
+  askCrashQuestion(store, queue.CRASH_QUESTION);
   await crashes.sendWaiting((report) => store.api.sendCrashReport(report), earlier);
   crashes.keepPanics(panics);
 }

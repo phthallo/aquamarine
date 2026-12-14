@@ -1,0 +1,171 @@
+import { TextSelection, type Command, type EditorState, type Transaction } from "prosemirror-state";
+import type { EditorView, NodeView } from "prosemirror-view";
+import type { Node } from "prosemirror-model";
+import { schema } from "./markdown_doc";
+
+const n = schema.nodes;
+
+// The table the caret is in, and the row and column of its cell.
+export interface CellAt { table: Node; pos: number; row: number; col: number }
+
+export function cellAt(state: EditorState): CellAt | null {
+  const { $from } = state.selection;
+  for (let d = $from.depth; d >= 2; d--) {
+    if ($from.node(d).type !== n.table_cell) continue;
+    return { table: $from.node(d - 2), pos: $from.before(d - 2), row: $from.index(d - 2), col: $from.index(d - 1) };
+  }
+  return null;
+}
+
+const width = (table: Node) => Math.max(...table.children.map((r) => r.childCount));
+const cell = (row: number, align = "") => n.table_cell.create({ header: row === 0, align });
+const alignOf = (table: Node, col: number) => (table.firstChild!.maybeChild(col)?.attrs.align as string) || "";
+
+// The position inside cell (`row`, `col`) of the table at `pos`, at its end
+// when `end` is set.
+function inside(table: Node, pos: number, row: number, col: number, end = false) {
+  let at = pos + 1;
+  for (let r = 0; r < row; r++) at += table.child(r).nodeSize;
+  const tr = table.child(row);
+  at += 1;
+  for (let c = 0; c < col; c++) at += tr.child(c).nodeSize;
+  return at + 1 + (end ? tr.child(col).content.size : 0);
+}
+
+function rebuild(tr: Transaction, at: CellAt, rows: Node[], row: number, col: number) {
+  const table = n.table.create(at.table.attrs, rows);
+  tr.replaceWith(at.pos, at.pos + at.table.nodeSize, table);
+  tr.setSelection(TextSelection.create(tr.doc, inside(table, at.pos, row, Math.min(col, table.child(row).childCount - 1))));
+  return tr.scrollIntoView();
+}
+
+// An empty table of `rows` rows, the first a header row, and `cols` columns.
+export function newTable(rows = 3, cols = 3) {
+  return n.table.create(null, Array.from({ length: rows }, (_, r) => n.table_row.create(null, Array.from({ length: cols }, () => cell(r)))));
+}
+
+function emptyRow(table: Node, row: number) {
+  return n.table_row.create(null, Array.from({ length: width(table) }, (_, c) => cell(row, alignOf(table, c))));
+}
+
+export function addRow(at: CellAt, after = at.row, col = at.col): (state: EditorState, dispatch?: (tr: Transaction) => void) => boolean {
+  return (state, dispatch) => {
+    if (dispatch) {
+      const rows = [...at.table.children];
+      rows.splice(after + 1, 0, emptyRow(at.table, after + 1));
+      dispatch(rebuild(state.tr, at, rows, after + 1, col));
+    }
+    return true;
+  };
+}
+
+export function addColumn(at: CellAt, after = at.col): (state: EditorState, dispatch?: (tr: Transaction) => void) => boolean {
+  return (state, dispatch) => {
+    if (dispatch) {
+      const rows = at.table.children.map((row, r) => {
+        const cells = [...row.children];
+        while (cells.length < width(at.table)) cells.push(cell(r, alignOf(at.table, cells.length)));
+        cells.splice(after + 1, 0, cell(r));
+        return row.copy(n.table_row.create(null, cells).content);
+      });
+      dispatch(rebuild(state.tr, at, rows, at.row, after + 1));
+    }
+    return true;
+  };
+}
+
+// The header row is the table's first line and is not removed on its own.
+export function deleteRow(at: CellAt): (state: EditorState, dispatch?: (tr: Transaction) => void) => boolean {
+  return (state, dispatch) => {
+    if (at.row === 0) return false;
+    if (dispatch) {
+      const rows = at.table.children.filter((_, r) => r !== at.row);
+      dispatch(rebuild(state.tr, at, rows, Math.min(at.row, rows.length - 1), at.col));
+    }
+    return true;
+  };
+}
+
+export function deleteColumn(at: CellAt): (state: EditorState, dispatch?: (tr: Transaction) => void) => boolean {
+  return (state, dispatch) => {
+    if (width(at.table) < 2) return false;
+    if (dispatch) {
+      const rows = at.table.children.map((row) => row.copy(n.table_row.create(null, row.children.filter((_, c) => c !== at.col)).content));
+      dispatch(rebuild(state.tr, at, rows, at.row, Math.max(0, at.col - 1)));
+    }
+    return true;
+  };
+}
+
+// Tab and Shift-Tab go to the next and previous cell; Tab in the last cell
+// adds a row.
+export function goToCell(dir: 1 | -1): Command {
+  return (state, dispatch) => {
+    const at = cellAt(state);
+    if (!at) return false;
+    let { row, col } = at;
+    col += dir;
+    if (col >= at.table.child(row).childCount) { row++; col = 0; }
+    if (col < 0) { row--; col = row >= 0 ? at.table.child(row).childCount - 1 : 0; }
+    if (row < 0) return true;
+    if (row >= at.table.childCount) return addRow(at, at.table.childCount - 1, 0)(state, dispatch);
+    if (dispatch) dispatch(state.tr.setSelection(TextSelection.create(state.doc, inside(at.table, at.pos, row, col, true))).scrollIntoView());
+    return true;
+  };
+}
+
+// Enter goes to the cell below; in the last row it adds a row.
+export const enterInCell: Command = (state, dispatch) => {
+  const at = cellAt(state);
+  if (!at) return false;
+  if (at.row + 1 >= at.table.childCount) return addRow(at)(state, dispatch);
+  if (dispatch) dispatch(state.tr.setSelection(TextSelection.create(state.doc, inside(at.table, at.pos, at.row + 1, Math.min(at.col, at.table.child(at.row + 1).childCount - 1), true))).scrollIntoView());
+  return true;
+};
+
+// A table with "+ Row" under it and "+ Column" on its right. They show
+// while the pointer or the caret is in the table.
+export class TableView implements NodeView {
+  dom: HTMLDivElement;
+  contentDOM: HTMLElement;
+  private buttons: HTMLElement[];
+  constructor(view: EditorView, getPos: () => number | undefined) {
+    this.dom = document.createElement("div");
+    this.dom.className = "table-block";
+    const scroll = document.createElement("div");
+    scroll.className = "table-scroll";
+    const table = document.createElement("table");
+    this.contentDOM = document.createElement("tbody");
+    table.append(this.contentDOM);
+    scroll.append(table);
+    const button = (cls: string, text: string, label: string, run: (at: CellAt) => Command) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = cls;
+      b.textContent = text;
+      b.setAttribute("aria-label", label);
+      b.contentEditable = "false";
+      b.addEventListener("mousedown", (e) => e.preventDefault());
+      b.addEventListener("click", () => {
+        const pos = getPos();
+        if (pos == null) return;
+        const current = view.state.doc.nodeAt(pos);
+        if (current?.type !== n.table) return;
+        const here = cellAt(view.state);
+        const at = here && here.pos === pos ? here : { table: current, pos, row: current.childCount - 1, col: width(current) - 1 };
+        run(at)(view.state, view.dispatch);
+        view.focus();
+      });
+      return b;
+    };
+    this.buttons = [
+      button("table-add-col", "+", "Add column", (at) => addColumn(at, width(at.table) - 1)),
+      button("table-add-row", "+ Row", "Add row", (at) => addRow(at, at.table.childCount - 1))
+    ];
+    this.dom.append(scroll, ...this.buttons);
+  }
+  stopEvent(event: Event) { return this.buttons.some((b) => b.contains(event.target as globalThis.Node)); }
+  ignoreMutation(mutation: MutationRecord | { type: "selection"; target: globalThis.Node }) {
+    return this.buttons.some((b) => b.contains(mutation.target));
+  }
+}

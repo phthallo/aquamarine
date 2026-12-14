@@ -142,7 +142,7 @@ describe("task editor", () => {
 
     // The box before the title marks it done, saving the edit first.
     type(q(dialog, "#task-notes"), "Light and warm");
-    button(dialog, "Done").click();
+    button(dialog, "Mark ‘Pack’ done").click();
     await wait(10);
     expect(request(server, "PATCH", "/tasks/t1").body).toEqual({ notes: "Light and warm" });
     expect(store.tasks.get("t1")?.status).toBe("done");

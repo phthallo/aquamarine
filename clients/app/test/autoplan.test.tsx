@@ -81,7 +81,7 @@ describe("autoplan preview", () => {
     const rows = [...sheet.querySelectorAll<HTMLInputElement>(".plan-list input[type=checkbox]")];
     expect(rows.map((r) => r.closest("label")!.querySelector(".n")!.textContent)).toEqual(["Call the bank", "Book the dentist"]);
     // Planned early, the task keeps its due date, which the row names.
-    expect(rows.map((r) => r.closest("label")!.querySelector(".due")?.textContent ?? null)).toEqual(["due 20 Nov", null]);
+    expect(rows.map((r) => r.closest("label")!.querySelector(".due")?.textContent ?? null)).toEqual(["due Fri 20 Nov", null]);
 
     rows[1].click();
     button(sheet, "Add 1 block")!.click();
