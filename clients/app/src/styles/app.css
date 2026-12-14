@@ -710,6 +710,19 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
   font-variant-numeric: tabular-nums;
 }
 .side .workspace .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Desktop: the workspace name has a row of its own, the buttons a row under it. */
+.side .head.stacked { flex-wrap: wrap; }
+.side .head.stacked .workspace { flex-basis: 100%; }
+.workspace-menu { width: 260px; max-height: 60vh; overflow-y: auto; padding: 6px; }
+.workspace-menu .workspace-list button { margin: 0; padding: 8px; border: 0; background: none; }
+.workspace-menu .workspace-list button[aria-current] { font-weight: 600; }
+.workspace-menu .workspace-invitation { margin: 4px 0; padding: 8px; }
+.workspace-actions { display: flex; flex-direction: column; margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--line); }
+.workspace-actions button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px; padding: 0 8px; border: 0; border-radius: var(--radius); background: none; color: var(--ink-2); font: inherit; text-align: left; cursor: pointer; }
+@media (hover: hover) and (pointer: fine) { .workspace-actions button:hover { background: var(--state-hover); color: var(--ink); } }
+.workspace-actions button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.workspace-actions svg { flex: none; color: var(--ink-3); }
+@media (pointer: coarse) { .workspace-actions button { min-height: 48px; } }
 .side .workspace .caret { flex: none; color: var(--ink-3); }
 
 .side nav { flex: none; padding: 4px 8px; }
