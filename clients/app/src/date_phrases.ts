@@ -19,6 +19,9 @@ export interface DatePhrase {
   end?: string | null;
   // The rule that named the day, which decides how sure a match is.
   day: "relative" | "today" | "weekday" | "week" | "iso" | "month_day" | null;
+  // A weekday written before the date that is not the date's ("Friday 19
+  // Dec" when 19 Dec is a Saturday); `date` is the written date.
+  weekday_differs?: boolean;
 }
 
 // How a numeric date like 11/20 is read: the user's date format when it
