@@ -32,12 +32,11 @@ import "../styles/onboarding.css";
 // person builds from the answers. The answers are saved as they are given,
 // so another device resumes where this one stopped, and finishing creates
 // the projects and marks the workspace onboarded.
-// A workspace switched to from another in this session gets the short
-// setup: hours from that workspace, then projects, and a way back.
+// A workspace switched to from another in this session gets the same steps,
+// with the hours from that workspace and a way back to it.
 
 type Step = "welcome" | "model" | "about" | "look" | "first";
 const STEPS: Step[] = ["welcome", "model", "about", "look", "first"];
-const SHORT_STEPS: Step[] = ["welcome", "first"];
 // The server's name for each step; the first one saves the workday.
 const SERVER_STEP: Record<Step, SetupStep> = { welcome: "workday", model: "model", about: "about", look: "look", first: "first" };
 const MAX_PROJECTS = 5;
@@ -70,7 +69,7 @@ export function WorkspaceFolder(props: { store: Store }) {
         </div>
       )}</Show>
     )}>
-      <Show when={!previous()}><SetupSteps at={1} /></Show>
+      <SetupSteps at={1} />
       <h1>Workspace folder</h1>
       <div class="brand">{name()}</div>
       <div class="stack">
@@ -120,8 +119,6 @@ export function Onboarding(props: { store: Store }) {
   const api = () => props.store.api;
   // Fixed when the step opens: a switch made later starts a new onboarding.
   const from = cameFrom(props.store);
-  const short = !!from;
-  const steps = short ? SHORT_STEPS : STEPS;
   const previous = () => cameFrom(store());
   const [step, setStep] = createSignal<Step>("welcome");
   const [uses, setUses] = createSignal<Use[]>([]);
@@ -200,8 +197,8 @@ export function Onboarding(props: { store: Store }) {
         if (state.answers.hours) setHours(hoursPreset(state.answers.hours as Hours)?.id ?? null);
         applyUses(state.answers.uses as Use[]);
       }
-      const resumed = state.step !== "workday" && (steps as string[]).includes(state.step);
-      if (short && (resumed || state.answers?.hours)) setWorkday(workdayFrom(props.store.preferences));
+      const resumed = state.step !== "workday" && (STEPS as string[]).includes(state.step);
+      if (from && (resumed || state.answers?.hours)) setWorkday(workdayFrom(props.store.preferences));
       if (state.member && !state.member.done) {
         setAnswers({ ...NO_ANSWERS, ...state.member.answers });
         setFollowUps(state.member.follow_ups);
@@ -282,7 +279,7 @@ export function Onboarding(props: { store: Store }) {
     setStep(to);
     if (to !== "welcome") api().updateOnboarding(null, { at: SERVER_STEP[to] }).catch(() => {});
   }
-  const next = (from: Step) => steps[steps.indexOf(from) + 1];
+  const next = (at: Step) => STEPS[STEPS.indexOf(at) + 1];
   // Store.onboardingStep's types in store.ts and types.ts predate the model
   // and question steps.
   const saveStep = (at: SetupStep, body: SetupUpdate) => props.store.onboardingStep(at as OnboardingStep, body as OnboardingUpdate);
@@ -475,7 +472,7 @@ export function Onboarding(props: { store: Store }) {
     const names = projectNames();
     const tasks = [...added()].sort((a, b) => a - b).map((i) => drafts()[i])
       .map((t) => ({ ...t, project: t.project && names.includes(t.project) ? t.project : null }));
-    finish({ projects: names, starter: starter(), ...(tasks.length ? { tasks } : {}), ...(short ? {} : { member: member() }) }, true);
+    finish({ projects: names, starter: starter(), ...(tasks.length ? { tasks } : {}), member: member() }, true);
   }
   function skip() {
     void undoModel();
@@ -486,7 +483,7 @@ export function Onboarding(props: { store: Store }) {
   createEffect(on([step, qAt, asking], () => queueMicrotask(() => heading?.focus()), { defer: true }));
 
   const title = () => ({
-    welcome: short ? "Set up this workspace" : firstName() ? `Welcome, ${firstName()}` : "Welcome",
+    welcome: firstName() ? `Welcome, ${firstName()}` : "Welcome",
     model: "Connect your model",
     about: asking() ?? question().text,
     look: "Appearance",
@@ -504,7 +501,7 @@ export function Onboarding(props: { store: Store }) {
 
   const actions = (primary: JSX.Element) => <div class="row gate-actions">{primary}</div>;
 
-  const back = () => steps[steps.indexOf(step()) - 1];
+  const back = () => STEPS[STEPS.indexOf(step()) - 1];
   const goBack = () => (step() === "about" ? backFromQuestion() : go(back()!));
 
   // The person as the answers so far describe them.
@@ -512,7 +509,7 @@ export function Onboarding(props: { store: Store }) {
     <PersonPicture
       name={store().me?.user.name || ""}
       workspace={store().workspaceName}
-      hours={hours() || short || step() !== "welcome" ? { start: String(workday().work_start || "09:00"), end: String(workday().work_end || "17:00"), days: (workday().work_days as string[]) || [] } : null}
+      hours={hours() || from || step() !== "welcome" ? { start: String(workday().work_start || "09:00"), end: String(workday().work_end || "17:00"), days: (workday().work_days as string[]) || [] } : null}
       projects={step() === "first" ? projectNames().map((name) => ({ name, ends: answeredProjects().find((p) => p.name === name)?.ends ?? null })) : answeredProjects()}
       weekly={factsOf("weekly").flatMap((f) => (f.value?.days?.length ? [{ label: f.value.label || f.text, days: f.value.days, start: f.value.start, end: f.value.end }] : []))}
       people={answeredPeople()}
@@ -539,7 +536,7 @@ export function Onboarding(props: { store: Store }) {
   return (
     <Gate wide picture={picture} foot={foot}>
       <div class="onboarding">
-        <Show when={!short}><SetupSteps at={2} /></Show>
+        <SetupSteps at={2} />
         <Show when={step() === "about"}>
           <ol class="onb-dots" aria-label="Questions">
             <For each={QUESTIONS}>{(q, i) => <li classList={{ on: i() <= qAt() }} aria-current={i() === qAt() ? "step" : undefined}><span class="sr-only">{q.text}</span></li>}</For>

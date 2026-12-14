@@ -4,7 +4,7 @@
 
 Two short set-up flows follow sign-in. **Profile** asks a new identity for its name and the name of its first workspace; it appears only after a sign-in by an identity with no user yet (an emailed code to a new address, or a first GitHub sign-in). The web app never shows the client's profile screen: the server's own "Your name" page does that job before the web app starts. **Onboarding** walks a workspace that has not finished it through these steps: "Welcome" (what the workspace is for and the usual hours), "Connect your model", four questions about the person, one per screen, "Appearance" and "Projects". Both are gates in the [gate order](../foundations/navigation.md#starting): profile comes before choosing a workspace, onboarding after the [workspace folder](choose-a-workspace-folder.md) on the desktop. A row of three stages at the top, "Sign in", "Workspace" and "Set up", shows how far along the user is; the profile and folder screens are on "Workspace" and onboarding is on "Set up", and the current stage is marked for screen readers as the current step. Beside every step of profile, folder and onboarding a picture of the person builds from the answers: their name and workspace, their projects as bars (on a month ruler when a project has an end month), a week with their usual hours and weekly things, the people they deal with as initials, and the last three notes the model added.
 
-A workspace the user switched to from another in the same session gets a short setup instead: no stage row, "Welcome" with the hours of the workspace they came from, then "Projects", and "Back to <workspace>" in place of "Sign out".
+A workspace the user switched to from another in the same session gets the same steps, with the hours of the workspace they came from on "Welcome" and "Back to <workspace>" in place of "Sign out".
 
 Profile creation makes the user's first workspace, named by the "Workspace name" field ("<name>'s workspace" when the server gets a blank one), and adds the user to every workspace they were invited to. There is no invitation screen at this point. A user who already has a profile accepts or declines invitations later in the "Workspaces" dialog ([workspaces](workspaces.md)).
 
@@ -50,7 +50,7 @@ stateDiagram-v2
 - "Appearance": "Mode" (Light, Dark), the preset buttons under "Colours" and "Styles", and "Font" (Sans, Serif, Mono), with "Next" and "Back".
 - "Projects": a list of project fields (at most 80 characters each, at most 5 projects), each with a remove button labelled "Remove <name>", the button "Add project" while there are fewer than 5, with a model the "Drafted first tasks" it suggested, each with "Add" (pressed: "Added"), the switch "Add sample tasks and notes" (on by default), and "Open Today" with "Back".
 
-Every step has "Sign out", or "Back to <workspace>" in the short setup. Every step but "Projects" also has "Skip setup and go to Today". Every step after the first has "Back".
+Every step has "Sign out", or "Back to <workspace>" after a switch from another workspace. Every step but "Projects" also has "Skip setup and go to Today". Every step after the first has "Back".
 
 ### Ending at once
 
@@ -89,7 +89,7 @@ On profile a blank name (only spaces) shows "Enter your name." and sends nothing
 | Desktop app | Onboarding comes after the workspace folder. | No effect. |
 | Web app | No client profile screen (the server's "Your name" page comes before the web app); the same onboarding screen. | No effect. |
 | Narrow window | The picture shows under the step's action, with Back, Skip setup and Sign out (or Back to the previous workspace) under the picture. | No effect. |
-| Switched to from another workspace in this session | The short setup: no stage row, "Welcome" with that workspace's hours (unless this one has saved its own), then "Projects". "Back to <workspace>" shows while the user still belongs to it. | No effect. |
+| Switched to from another workspace in this session | Every step, as on a first run. "Welcome" starts with that workspace's hours (unless this one has saved its own). "Back to <workspace>" replaces "Sign out" while the user still belongs to it. | No effect. |
 | Reduced motion | What an answer adds shows in the picture without moving. | No effect. |
 
 ## Cancel and interrupt
@@ -99,7 +99,7 @@ On profile a blank name (only spaces) shows "Enter your name." and sends nothing
 | Escape | No effect. | No effect. |
 | Click outside | No effect. | No effect. |
 | Navigate away | Cannot happen: the gate is the only screen. | Cannot happen. |
-| Switch workspace | Only in the short setup, as "Back to <workspace>". Onboarding stays unfinished and opens again with this workspace. | The same. |
+| Switch workspace | Only after a switch from another workspace, as "Back to <workspace>". Onboarding stays unfinished and opens again with this workspace. | The same. |
 | Window hidden or closed | The profile names are lost. Onboarding resumes at the last recorded step with the saved answers; hours not yet saved are lost, look choices are already saved. | The same. A call that arrived is kept. |
 | Server unreachable | The error shows ("Could not reach <address>"); nothing saved. | The same; the step stays or returns to "Welcome". |
 | Signed out | "Sign out" on the profile, workspace, folder and onboarding screens signs out at once, asking only when writes are waiting ([sign out](sign-out.md)). A 401 answer to any call signs this device out and shows sign-in. | Same. |

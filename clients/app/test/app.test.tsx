@@ -498,7 +498,7 @@ describe("app", () => {
     store.stop();
   });
 
-  it("sets up a workspace switched to from another with its hours and a way back", async () => {
+  it("walks a workspace switched to from another through every step, with that workspace's hours and a way back", async () => {
     const server = fakeServer({ preferences: { work_start: "07:00", work_end: "15:00", work_days: ["monday", "tuesday", "wednesday", "thursday", "friday"] } });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: server.fetch });
     const { container } = render(() => <App store={store} />);
@@ -508,15 +508,25 @@ describe("app", () => {
     server.me.account = { ...server.me.account, id: "a2", name: "Thesis", onboarded: false, preferences: { theme: "system", time_format: "24h" } };
     await store.createWorkspace("Thesis");
     await wait();
-    expect(heading(container)).toBe("Set up this workspace");
-    expect(container.querySelector(".setup-steps")).toBeNull();
+    expect(heading(container)).toBe("Welcome, Ada");
+    expect(container.querySelector(".setup-steps li[aria-current='step']")?.textContent).toBe("Set up");
     expect([...container.querySelectorAll("label")].find((l) => l.textContent?.startsWith("Early weekdays"))!.querySelector("input")!.checked).toBe(true);
     fireEvent.click(button(container, "Change days, time zone or week start"));
     expect([...container.querySelectorAll<HTMLInputElement>("input[type=time]")].map((i) => i.value)).toEqual(["07:00", "15:00"]);
+    expect(button(container, "Back to Personal")).toBeTruthy();
+    fireEvent.click(button(container, "Next"));
+    await wait();
+    expect(server.state.requests.find((r) => r.path === "/onboarding" && r.body.step === "workday")?.body.preferences).toMatchObject({ work_start: "07:00", work_end: "15:00" });
+    expect(heading(container)).toBe("Connect your model");
+    fireEvent.click(button(container, "Next"));
+    for (const q of ["What are you working on right now?", "What does a usual day hold?", "What do you keep losing track of?", "Who do you deal with most?"]) {
+      expect(heading(container)).toBe(q);
+      fireEvent.click(button(container, "Skip"));
+    }
+    expect(heading(container)).toBe("Appearance");
     fireEvent.click(button(container, "Next"));
     await wait();
     expect(heading(container)).toBe("Projects");
-    expect(server.state.requests.find((r) => r.path === "/onboarding" && r.body.step === "workday")?.body.preferences).toMatchObject({ work_start: "07:00", work_end: "15:00" });
 
     server.me.account = { ...server.me.account, id: "a1", name: "Personal", onboarded: true };
     fireEvent.click(button(container, "Back to Personal"));
