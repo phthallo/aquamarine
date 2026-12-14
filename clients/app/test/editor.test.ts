@@ -806,6 +806,35 @@ describe("typing Markdown in the rich editor", () => {
     expect(markdown).toBe(`${keys}\n`);
   });
 
+  it.each([
+    ["mid-sentence", "See [the docs](https://example.com/docs) now", "the docs", "https://example.com/docs"],
+    ["at the start of a line", "[Plan](plan.md) first", "Plan", "plan.md"],
+    ["with spaces in the label", "a [release notes v2](https://x.io/a?b=1#c)", "release notes v2", "https://x.io/a?b=1#c"]
+  ])("makes a typed [label](url) a link: %s", (_name, keys, text, href) => {
+    const { markdown, doc } = typed(keys);
+    const links: [string, string][] = [];
+    doc.descendants((node) => { const link = node.marks.find((mk) => mk.type === schema.marks.link); if (link) links.push([node.text!, link.attrs.href]); });
+    expect(links).toEqual([[text, href]]);
+    expect(markdown).toBe(`${keys}\n`);
+  });
+
+  it.each([
+    ["an image", "![cat](cat.png) x"],
+    ["inside inline code", "`[a](b)` x"]
+  ])("makes no link of a typed [label](url) in %s", (_name, keys) => {
+    let linked = false;
+    typed(keys).doc.descendants((node) => { if (node.marks.some((mk) => mk.type === schema.marks.link)) linked = true; });
+    expect(linked).toBe(false);
+  });
+
+  it.each([
+    ["with a language", "```js\nconst x = 1;", "```js\nconst x = 1;\n```\n"],
+    ["without one", "```\nplain", "```\nplain\n```\n"],
+    ["after a paragraph", "intro\n```sh\nls", "intro\n\n```sh\nls\n```\n"]
+  ])("starts a code block when Enter follows a typed ``` line: %s", (_name, keys, markdown) => {
+    expect(typed(keys).markdown).toBe(markdown);
+  });
+
   it("writes the release checklist as typed", () => {
     const keys = "Before shipping v0.2 on Friday 19 Dec:\n- [ ] merge the onboarding lazy chunk\n- [ ] check the bundle stays under 650 kB\n- [ ] ask Sam to try sign in on his phone\n\nSee [[Daily notes]] and the deploy check.";
     expect(typed(keys).markdown).toBe("Before shipping v0.2 on Friday 19 Dec:\n\n- [ ] merge the onboarding lazy chunk\n- [ ] check the bundle stays under 650 kB\n- [ ] ask Sam to try sign in on his phone\n\nSee [[Daily notes]] and the deploy check.\n");
