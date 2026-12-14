@@ -112,7 +112,7 @@ fn me_show(env: &Env) -> Outcome {
     )?;
     resp.same(
         "/accounts",
-        json!([{ "id": ws.account(), "name": "Kim's workspace" }]),
+        json!([{ "id": ws.account(), "name": "Kim's workspace", "onboarded": true }]),
     )?;
     resp.same("/cursor", json!(0))?;
     // Gray is the default, so only coloured tags are listed.

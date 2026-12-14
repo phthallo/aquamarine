@@ -871,7 +871,7 @@ fn github_web_handover(env: &Env) -> Outcome {
     )?;
     resp.same(
         "/accounts",
-        json!([{ "id": ws.account(), "name": "Kim's workspace" }]),
+        json!([{ "id": ws.account(), "name": "Kim's workspace", "onboarded": true }]),
     )?;
     let token = resp.body["token"].as_str().unwrap_or_default().to_string();
     let named: Option<String> = env.scalar(
@@ -1026,7 +1026,7 @@ fn accounts_guard(env: &Env) -> Outcome {
     .status(204)?;
     ws.get("/me")?.same(
         "/accounts",
-        json!([{ "id": ws.account(), "name": "Kim's workspace" }]),
+        json!([{ "id": ws.account(), "name": "Kim's workspace", "onboarded": true }]),
     )
 }
 
@@ -1036,6 +1036,12 @@ fn accounts(env: &Env) -> Outcome {
     env.expect(&resp, "accounts_create")?;
     resp.same("/name", json!("Side project"))?;
     let id = id_of(&resp.body)?;
+    // A new workspace isn't set up until someone goes through onboarding.
+    resp.same("/onboarded", json!(false))?;
+    ws.get("/me")?.same(
+        "/accounts/1",
+        json!({ "id": id, "name": "Side project", "onboarded": false }),
+    )?;
     // Only the owner deletes it.
     let (_, ana, _, ana_token) = env.identity("ana", Some("Ana"))?;
     env.member(id.parse().map_err(|_| "bad id")?, ana.expect("a user"), 0)?;

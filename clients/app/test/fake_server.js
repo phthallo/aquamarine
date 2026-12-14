@@ -206,7 +206,7 @@ export function fakeServer(options = {}) {
   const me = {
     user: { id: "u1", name: "Ada", ai_enabled: false },
     account: { id: options.accountId || "a1", name: "Personal", onboarded: options.onboarded ?? true, role: options.role || "owner", preferences: { theme: "system", time_format: "24h", ...(options.preferences || {}) } },
-    accounts: [{ id: "a1", name: "Personal" }],
+    accounts: /** @type {{ id: string, name: string, onboarded?: boolean }[]} */ ([{ id: "a1", name: "Personal", onboarded: options.onboarded ?? true }]),
     tag_colors: options.tagColors || {},
     cursor: state.cursor
   };
