@@ -185,7 +185,7 @@ const SAVE_PASSES = 4;
 const SEND_WAIT = 10000;
 // Marks a queued write that had to be sealed to be kept and could not be.
 const WITHHELD = Symbol("withheld");
-const SWITCHED = "Not saved: the workspace changed.";
+export const SWITCHED = "Not saved: the workspace changed.";
 // Why a write is held: this device cannot seal it yet. It is sent once the key arrives.
 const KEY_WAIT = "waiting for this device's key";
 const KEY_LOST = "this device no longer has the key this edit was kept for";
@@ -785,6 +785,12 @@ export class Store extends EventTarget {
   keyWait(id: string): string | null {
     if (this.keyLostEntries(id).length) return KEY_LOST;
     return this.keyWaitIds().has(id) ? KEY_WAIT : null;
+  }
+  // Why an event made on this device is not on the server yet, while the
+  // server can't be reached or the write waits for this device's key.
+  eventNotSent(id: string): string | null {
+    if (!this.outbox.some((e) => e.kind === "event.create" && e.id === id)) return null;
+    return this.keyWait(id) ?? (this.offline ? "waiting for the connection" : null);
   }
   private keyLostEntries(id: string) {
     return this.outbox.filter((e) => this._unopenable.has(e) && "id" in e && e.id === id);
@@ -2316,7 +2322,7 @@ export class Store extends EventTarget {
         }
         // Note or event text this device has no key to seal stays queued,
         // held until the key arrives (releaseKeyWaits), never reverted.
-        if (refusal.data?.locked && splitEntry(entry) && (!isCreate(entry) || this.keepsDraft(entry))) {
+        if (refusal.data?.locked && splitEntry(entry) && (!isCreate(entry) || entry.kind === "event.create" || this.keepsDraft(entry))) {
           entry.refused = KEY_WAIT;
           this.dispatchEvent(new CustomEvent("refused-locked", { detail: `Not saved: ${KEY_WAIT}.` }));
           this.snapshot();

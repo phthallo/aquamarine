@@ -12,7 +12,7 @@ import { Stepper } from "~/ui/stepper";
 import { Segmented } from "~/ui/segmented";
 import { draggable, dropTarget, type Payload } from "../dnd";
 import { nextTask } from "../next_task";
-import { blockMinutes } from "../store";
+import { blockMinutes, SWITCHED } from "../store";
 import { attempt, finishTask, undoNote } from "../notify";
 import { CheckButton } from "~/ui/check-button";
 import { moveTask } from "../task_drop";
@@ -414,6 +414,8 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
   const movable = (event: CalendarEvent) => (event.source == null || event.source === "aquamarine") && !event.extension_id;
   // A task the server refused to make; its editor offers Try again and Discard.
   const notSaved = (item: Item) => (item.kind === "task" ? store().draftError(item.task.id) : null);
+  // An event made here that the server doesn't have yet.
+  const notSent = (event: CalendarEvent) => store().eventNotSent(event.id);
   const eventDrag = (event: CalendarEvent) => {
     const length = (parseTime(event.ends_at)?.getTime() ?? 0) - (parseTime(event.starts_at)?.getTime() ?? 0);
     return draggable({ type: "event", event_id: event.id, starts_at: event.starts_at, minutes: Math.max(15, Math.round(length / 60000)) }, event.title);
@@ -647,7 +649,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
               const [moreOpen, setMoreOpen] = createSignal(false);
               const items = (list: { events: CalendarEvent[]; proposals: ReturnType<typeof proposals>; due: Task[] }) => (<>
                 <For each={list.events}>{(event) => (
-                  <button type="button" class={`block event${eventClass(event, store().tagColors)}${struck(event.id) ? " ai-struck" : ""}`} data-tag-menu={menuTag(event.tags, store().tagColors)} data-ref={`event:${event.id}`} data-starts={event.starts_at} title={event.title + feedTitle(event)} onClick={() => { setMoreOpen(false); open({ kind: "event", event }); }}>
+                  <button type="button" class={`block event${eventClass(event, store().tagColors)}${struck(event.id) ? " ai-struck" : ""}${notSent(event) ? " not-sent" : ""}`} data-tag-menu={menuTag(event.tags, store().tagColors)} data-ref={`event:${event.id}`} data-starts={event.starts_at} title={event.title + feedTitle(event) + (notSent(event) ? `, not saved yet: ${notSent(event)}` : "")} onClick={() => { setMoreOpen(false); open({ kind: "event", event }); }}>
                     <Show when={event.feed}><Link2 class="feed-mark" size={10} aria-hidden="true" /></Show>{event.title}
                   </button>
                 )}</For>
@@ -753,10 +755,10 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
                   return (
                     <button
                       type="button"
-                      class={`block event${eventClass(event, store().tagColors)}${isShort(block, hourHeight()) ? " short" : ""}${struck(event.id) ? " ai-struck" : ""}`}
+                      class={`block event${eventClass(event, store().tagColors)}${isShort(block, hourHeight()) ? " short" : ""}${struck(event.id) ? " ai-struck" : ""}${notSent(event) ? " not-sent" : ""}`}
                       data-tag-menu={menuTag(blockTags(block.item), store().tagColors)}
                       style={style(block)}
-                      title={`${event.title}${feedTitle(event)}, ${timeOf(block.start)}`}
+                      title={`${event.title}${feedTitle(event)}, ${timeOf(block.start)}${notSent(event) ? `, not saved yet: ${notSent(event)}` : ""}`}
                       data-ref={`event:${event.id}`}
                       data-starts={event.starts_at}
                       onClick={() => open(block.item)}
@@ -766,7 +768,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
                         <Show when={event.feed}><Link2 class="feed-mark" size={10} aria-hidden="true" /></Show>
                         {event.title}
                       </span>
-                      <span class="t">{timeOf(block.start)}</span>
+                      <span class="t">{notSent(event) ? `${timeOf(block.start)} · Not saved yet` : timeOf(block.start)}</span>
                       <Show when={movable(event)}>
                         <span class="resize" aria-hidden="true" onpointerdown={(e) => onResizeDown(e, event, date)} onclick={(e) => e.stopPropagation()} />
                       </Show>
@@ -994,7 +996,9 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
     // Text of events from connected calendars is never sealed.
     const problem = external ? null : await props.store.writeBlocked("calendar_events");
     showBlocked(problem);
-    if (problem) { setStatus(""); return false; }
+    // A new event is queued instead: kept sealed to this device's key and
+    // sent once it can be encrypted.
+    if (problem && (existing || problem === SWITCHED)) { setStatus(""); return false; }
     await parseNow();
     if (moved()) { setStatus(""); return false; }
     const a = attrs();

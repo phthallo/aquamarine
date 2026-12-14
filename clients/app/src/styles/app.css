@@ -1237,6 +1237,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .week button.block { border: 0; font-family: inherit; text-align: left; cursor: pointer; }
 .week .block.not-saved { outline: 1px dashed var(--danger); outline-offset: -1px; }
 .week .block.not-saved .t { color: var(--danger); }
+.week .block.not-sent { outline: 1px dashed currentColor; outline-offset: -1px; }
 .week .block.selecting { pointer-events: none; background: var(--accent-soft); outline: 1px solid var(--accent); z-index: var(--z-raised); }
 .week .now { position: absolute; left: 0; right: 0; height: 2px; margin-top: -1px; background: var(--danger); z-index: calc(var(--z-raised) + 1); pointer-events: none; }
 .week .now::before { content: ""; position: absolute; left: -5px; top: -4px; width: 10px; height: 10px; border-radius: 50%; background: var(--danger); }

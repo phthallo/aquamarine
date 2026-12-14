@@ -201,6 +201,45 @@ describe("encryption keys after a restart with no network", () => {
     }
   });
 
+  it("keeps a new event this device has no key for, through a restart, and sends it once the key arrives", async () => {
+    const { storage, server, me, key } = await synced();
+    server.state.grants.push(await grant("a1", CORE, "calendar_events", cc.randomBytes(32), key, me, key.id));
+    // Another device moved the calendar to a key it has not shared with this one.
+    server.state.encrypted[CORE] = { pages: 1, calendar_events: 2 };
+    const newKey = cc.randomBytes(32);
+    const session = memoryStorage();
+    const day = "2026-11-10";
+    const titles = async (s: Store) => (await s.calendar(day, day, "UTC")).days.flatMap((d) => d.events.map((e) => e.title));
+    const store = Store.load(storage, { fetch: server.fetch, session });
+    let local = "";
+    try {
+      await store.refresh();
+      local = store.createEvent({ title: "Therapy", starts_at: `${day}T10:00:00Z`, ends_at: `${day}T11:00:00Z`, all_day: false });
+      await vi.waitFor(() => expect(store.eventNotSent(local)).toBe("waiting for this device's key"));
+      await store.saveNow();
+    } finally {
+      store.stop();
+    }
+    expect(server.state.events).toEqual([]);
+    expect(deviceText(storage)).not.toContain("Therapy");
+
+    const again = Store.load(storage, { fetch: server.fetch, session });
+    try {
+      await again.refresh();
+      await again.flush();
+      expect(again.eventNotSent(local)).toBe("waiting for this device's key");
+      expect(await titles(again)).toContain("Therapy");
+      server.state.grants.push(await grant("a1", CORE, "calendar_events", newKey, key, me, key.id, 2));
+      await again.refresh();
+      await vi.waitFor(() => expect(again.pending).toBe(0));
+      const [sent] = server.state.events;
+      expect(sent.key_version).toBe(2);
+      expect(JSON.parse(await cc.decrypt(newKey, sent.ciphertext, cc.recordAad("a1", CORE, "calendar_events", sent.id, 2))).title).toBe("Therapy");
+    } finally {
+      again.stop();
+    }
+  });
+
   it("deletes the cached key answers of another person on this server once this person's session loads", async () => {
     const { storage, server } = await synced();
     const answers = JSON.parse(storage.getItem("key_answers")!);
