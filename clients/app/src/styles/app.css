@@ -3097,6 +3097,7 @@ form:not(:has(select[data-picker="choices"] option:checked)) .ext-needs-choice {
    so a longer date never pushes the actions (and the arrows) to a new row.
    Wrapped, the actions keep to the right edge. */
 .calendar-page > header .title-group { flex: 1 1 18rem; }
+.calendar-page > header.tight .title-group { flex-basis: 9rem; }
 .calendar-page > header .actions { flex: none; margin-left: auto; }
 .calendar-page > header h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Short of room, the zone gives way before the dates; compact, only its globe stays. */
