@@ -64,6 +64,7 @@ import { hostFor } from "../extensions/host";
 import type { Upload } from "../attachments";
 import { parseReference } from "../references";
 import { openRecord } from "./open_reference";
+import { noteOpened } from "../recent";
 import type { ReferenceSource } from "./reference_picker";
 import { CORE, CORE_CLAIMS, coreMatches, coreRef, referencePill, savedName, savedPill, type CoreKind } from "../links";
 import { LinkedFrom, refParts } from "./record_links_field";
@@ -85,6 +86,9 @@ function openReference(store: Store, nav: Pick<Nav, "go">, href: string, label: 
 // The editors carry CodeMirror and ProseMirror, which most screens never use.
 const RichEditor = lazy(() => import("./page_editors").then((m) => ({ default: m.RichEditor })));
 const SourceEditor = lazy(() => import("./page_editors").then((m) => ({ default: m.SourceEditor })));
+// Fetched while the browser is idle, so the first note opened does not wait
+// for it. A failure here is left for the open itself to report.
+if (typeof requestIdleCallback === "function") requestIdleCallback(() => { import("./page_editors").catch(() => {}); }, { timeout: 10_000 });
 
 // The note's text stays readable when the editor can't load.
 function EditorFailed(props: { error: unknown; body: string }) {
@@ -1049,6 +1053,7 @@ function LinkedRecords(props: { store: Store; nav: PageNav; pageId: string }) {
 }
 
 export function pageScreen(store: Store, nav: Nav, id: string | null, initialTitle?: string, parentId?: string): Screen {
+  if (id) noteOpened(store, "page", id);
   let handle: PageHandle | undefined;
   const screen = mountScreen(() => <PageView store={store} nav={nav} id={id} initialTitle={initialTitle} parentId={parentId} register={(h) => (handle = h)} />, "doc");
   return { ...screen, shortcut: (e) => handle?.shortcut(e) ?? false, commands: () => handle?.commands() ?? [] };

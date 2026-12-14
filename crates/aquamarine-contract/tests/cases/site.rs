@@ -78,7 +78,8 @@ fn attrs<'a>(html: &'a str, attr: &str) -> Vec<&'a str> {
         .collect()
 }
 
-/// `SiteController`'s policy, whose script nonce is the page's.
+/// `SiteController`'s policy, whose script nonce is the page's. The home
+/// page's app preview runs the WebAssembly date parser.
 fn site_policy(resp: &Resp) -> Outcome {
     let policy = resp
         .header("content-security-policy")
@@ -89,7 +90,7 @@ fn site_policy(resp: &Resp) -> Outcome {
         .map(|(nonce, _)| nonce)
         .ok_or_else(|| format!("{}: no csp-nonce meta tag", resp.path))?;
     let expected = format!(
-        "default-src 'self'; script-src 'self' 'nonce-{nonce}'; style-src 'self' 'unsafe-inline'; \
+        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'nonce-{nonce}'; style-src 'self' 'unsafe-inline'; \
          img-src 'self' data:; font-src 'self' data:; connect-src 'self'; object-src 'none'; \
          base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
     );
@@ -196,7 +197,10 @@ fn docs(env: &Env) -> Outcome {
     contains(&guide, r#"href="/docs/extension-components#uitabs""#)?;
     contains(&guide, r#"href="/extensions/recipes/main.js""#)?;
     contains(&guide, r#"<pre lang="json"><code>"#)?;
-    status(&visitor.get("/docs/nope")?, 404)
+    let missing = visitor.get("/docs/nope")?;
+    status(&missing, 404)?;
+    contains(&missing, r#"<nav class="docs-nav""#)?;
+    contains(&missing, r#"<a href="/docs">See all docs pages</a>"#)
 }
 
 fn start(env: &Env) -> Outcome {

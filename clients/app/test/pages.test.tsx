@@ -112,6 +112,43 @@ describe("page uploads", () => {
     await vi.waitFor(() => expect(server.state.requests.some((r: { path: string }) => r.path === "/attachments/f1")).toBe(true));
     expect(nav.newPage).not.toHaveBeenCalled();
   });
+
+  it("adds a photo or a table from the Insert list in the toolbar on a touch screen", async () => {
+    const matchMedia = window.matchMedia;
+    window.matchMedia = ((query: string) => ({ matches: query === "(pointer: coarse)", media: query, addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia;
+    const click = HTMLInputElement.prototype.click;
+    const picked: HTMLInputElement[] = [];
+    HTMLInputElement.prototype.click = function (this: HTMLInputElement) { if (this.type === "file") picked.push(this); else click.call(this); };
+    onTestFinished(() => { window.matchMedia = matchMedia; HTMLInputElement.prototype.click = click; });
+    const { server, screen, el } = await open([{ id: "p1", title: "Trip", body: "Day one\n", updated_at: "2026-11-01T10:00:00Z" }], "p1");
+    await showMode(screen, "Edit");
+    Range.prototype.getClientRects ??= () => [new DOMRect(10, 10, 1, 16)] as unknown as DOMRectList;
+    Range.prototype.getBoundingClientRect ??= () => new DOMRect(10, 10, 1, 16);
+    q<HTMLElement>(el, ".rich-host .ProseMirror").focus();
+    const insert = () => q<HTMLButtonElement>(document.body, ".format-menu.docked button[aria-label=Insert]").click();
+    const options = () => [...document.querySelectorAll(".ref-picker[aria-label=Insert] .ref-option")];
+    await vi.waitFor(insert);
+    expect(options().map((o) => o.querySelector(".ref-title")!.textContent).slice(0, 7)).toEqual(["Table", "Photo", "Camera", "Divider", "Code block", "Callout", "Task list"]);
+
+    (options()[2] as HTMLElement).click();
+    expect(picked.at(-1)!.getAttribute("capture")).toBe("environment");
+    insert();
+    (options()[1] as HTMLElement).click();
+    const photo = picked.at(-1)!;
+    expect([photo.accept, photo.hasAttribute("capture")]).toEqual(["image/*", false]);
+    Object.defineProperty(photo, "files", { value: [new File(["x"], "beach.png", { type: "image/png" })] });
+    photo.dispatchEvent(new Event("change"));
+    await vi.waitFor(() => expect(server.state.attachments.map((a: { name: string }) => a.name)).toEqual(["beach.png"]));
+
+    insert();
+    (options()[0] as HTMLElement).click();
+    screen.shortcut!(new KeyboardEvent("keydown", { key: "s", ctrlKey: true }));
+    // The caret is at the start of the note: the photo goes in there, and
+    // the table after the line.
+    const row = "|     |     |     |\n";
+    await vi.waitFor(() => expect(server.state.pages[0].body).toBe(`![[beach.png]] Day one\n\n${row}| --- | --- | --- |\n${row}${row}`));
+    screen.dispose!();
+  });
 });
 
 describe("page", () => {
@@ -249,6 +286,30 @@ describe("page", () => {
     key("Escape");
     expect(document.querySelector(".ref-picker")).toBeNull();
     expect(view.state.doc.toString()).toBe("See [[Pack lunch]] and [[tr");
+    screen.dispose!();
+  });
+
+  it("docks the [[ list above the toolbar on a touch screen instead of placing it at the caret", async () => {
+    const matchMedia = window.matchMedia;
+    window.matchMedia = ((query: string) => ({ matches: query === "(pointer: coarse)", media: query, addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia;
+    onTestFinished(() => { window.matchMedia = matchMedia; });
+    const { screen, el } = await open([
+      { id: "n1", title: "Met", body: "", updated_at: "2026-11-03T10:00:00Z" },
+      { id: "n2", title: "Trip", body: "", updated_at: "2026-11-01T10:00:00Z" }
+    ], "n1");
+    await showMode(screen, "Source");
+    Range.prototype.getClientRects ??= () => [new DOMRect(10, 10, 1, 16)] as unknown as DOMRectList;
+    Range.prototype.getBoundingClientRect ??= () => new DOMRect(10, 10, 1, 16);
+    const view = source(el);
+    view.focus();
+    view.dispatch({ changes: { from: 0, insert: "See [[tr" }, selection: { anchor: 8 } });
+    const picker = await vi.waitFor(() => {
+      const p = document.querySelector<HTMLElement>(".ref-picker");
+      expect(p?.textContent).toBe("Trip");
+      return p!;
+    });
+    expect(picker.classList.contains("docked")).toBe(true);
+    expect(picker.style.top).toBe("");
     screen.dispose!();
   });
 
@@ -648,7 +709,7 @@ describe("page", () => {
       expect(f).not.toBeNull();
       return f!;
     }, { timeout: 5000 });
-    expect(q(form, "input").value).toBe("Ask Bob about it");
+    expect(q<HTMLTextAreaElement>(form, "#task-title").value).toBe("Ask Bob about it");
     form.requestSubmit();
     const created = () => server.state.requests.filter((r: { method: string; path: string }) => r.method === "POST" && (r.path === "/calendar_events" || r.path === "/tasks")) as { body: { title: string } }[];
     await vi.waitFor(() => expect(created().map((r) => r.body.title)).toEqual(["Ask Bob about it", "Ask Bob about it"]));

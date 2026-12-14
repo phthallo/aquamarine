@@ -25,7 +25,7 @@ import { Popover, PopoverTrigger, PopoverContent } from "~/ui/popover";
 import { Palette, isMac, isPaletteKey, keyLabel, paletteKeys, type Command, type Icon, type PaletteItem } from "./palette";
 import { SETTINGS_TABS, confirmSignOut, settingsTabSlug } from "./settings";
 import { checkServerVersion, copyDiagnostics, updateAvailable, versionsTitle } from "./settings/about";
-import { Bug, CalendarRange, Keyboard, LayoutTemplate } from "lucide-solid";
+import { Bug, CalendarRange, ChartColumn, Keyboard, LayoutTemplate } from "lucide-solid";
 import { weekStart } from "../calendar";
 import { newFromTemplate } from "./templates";
 import { confirmLeave } from "./confirm";
@@ -46,7 +46,7 @@ import { bridgeTaskDrag, draggable } from "../dnd";
 import { activePane, inAi, isTyping, listKey, screenKey } from "../keys";
 import { clickOpener, doubleClickMs, doubleClickOpensTab } from "../click_open";
 import { SidebarNav, SidebarResizer, sidebarWidth, type NavItem } from "./sidebar";
-import { BottomNav, MoreButton, trackHeight } from "./bottom_nav";
+import { BOTTOM_ROUTES, BottomNav, MoreButton, trackHeight } from "./bottom_nav";
 import { followLauncher } from "./launcher_target";
 import { nextTask } from "../next_task";
 
@@ -590,6 +590,13 @@ export function Shell(props: { store: Store }) {
     const next = [...builtinItems, ...reuse];
     return next.length === prev.length && next.every((item, i) => item === prev[i]) ? prev : next;
   }, []);
+  // The phone's More sheet lists what the bottom and top bars don't show.
+  // Focus has its own row there, with the running timer.
+  const moreItems = createMemo(() => navItems().filter((item) => !BOTTOM_ROUTES.includes(item.route) && item.route !== "search" && item.route !== "focus"));
+  const unreadBadge = () => {
+    const n = store().unreadCount;
+    return n > 9 ? "9+" : String(n);
+  };
   // Following a notification closes the popup it came from.
   const popNav: Nav = {
     ...nav,
@@ -625,6 +632,7 @@ export function Shell(props: { store: Store }) {
       go("Settings", Settings, "settings"),
       ...SETTINGS_TABS.map((tab) => go(`Settings: ${tab}`, Settings, `settings/${settingsTabSlug(tab)}`)),
       go("Search", Search, "search"),
+      ...(st.operator ? [{ ...go("Server stats", ChartColumn, "server-stats"), aliases: ["admin", "analytics", "crash reports"] }] : []),
       { label: "Unscheduled", kind: "Go", glyph: Inbox, aliases: ["inbox"], run: () => nav.open("tasks/list", { filter: { status: "inbox" } }) },
       { label: "Notifications", kind: "Go", glyph: Bell, run: () => setNotifOpen(true) },
       { label: "Capture", kind: "Do", glyph: MessageCircle, keys: captureKeys(), aliases: ["journal", "log my day", "quick add"], run: openTray },
@@ -710,6 +718,40 @@ export function Shell(props: { store: Store }) {
   };
   let side: HTMLElement | undefined;
   let app: HTMLDivElement | undefined;
+  let workspaceButton: HTMLButtonElement | undefined;
+  // Escape returns focus to the workspace name; a click elsewhere keeps it there.
+  let escapedMenu = false;
+  const accountsCurrentFirst = () => [...store().accounts].sort((a, b) => Number(b.id === s.accountId) - Number(a.id === s.accountId));
+  const workspaceMenu = () => (
+    <>
+      <div class="workspace-list">
+        <For each={accountsCurrentFirst()}>{(a) => (
+          <button aria-current={a.id === s.accountId ? "true" : undefined} onClick={async () => { setMenuOpen(false); if (a.id !== s.accountId && await confirmLeave(s, "Switch")) s.switchWorkspace(a.id); }}>
+            <span class="name">
+              {a.name}
+              <Show when={store().vault?.available}>
+                <Show when={store().vault.pathFor(a.id)} fallback={<span class="hint">No folder yet</span>}>
+                  {(path) => <span class="folder-path" title={path()}>{store().vault.displayPath(path())}</span>}
+                </Show>
+              </Show>
+            </span>
+            <Show when={a.id === s.accountId}><Check size={14} /></Show>
+          </button>
+        )}</For>
+      </div>
+      <For each={store().me?.invitations || []}>{(invite) => (
+        <div class="workspace-invitation">
+          <span class="name">{invite.account_name}<span class="hint">Invitation</span></span>
+          <Button size="sm" onClick={async () => { setMenuOpen(false); if (await confirmLeave(s, "Switch")) void attempt(() => s.acceptInvitation(invite.id)); }}>Join</Button>
+          <Button size="sm" variant="ghost" onClick={() => void attempt(() => s.declineInvitation(invite.id))}>Decline</Button>
+        </div>
+      )}</For>
+      <div class="workspace-actions">
+        <button type="button" onClick={() => { setMenuOpen(false); setNewWorkspaceOpen(true); }}><Plus size={14} aria-hidden="true" />New workspace…</button>
+        <button type="button" onClick={() => { setMenuOpen(false); nav.go(`settings/${settingsTabSlug("Members and folder")}`); }}><Settings size={14} aria-hidden="true" />Workspace settings</button>
+      </div>
+    </>
+  );
   createEffect(() => {
     if (!chatOpen() || !narrow()) return;
     const tray = app?.querySelector<HTMLElement>(":scope > .today-tray");
@@ -721,6 +763,10 @@ export function Shell(props: { store: Store }) {
       <header class="mobile-bar">
         <IconButton size="touch" label="Open sidebar" onClick={() => setDrawer(true)} aria-expanded={drawer() ? "true" : "false"}><Menu size={18} /></IconButton>
         {ws.switcher}
+        <IconButton size="touch" class="bell" label={store().unreadCount ? `Notifications, ${store().unreadCount} unread` : "Notifications"} aria-haspopup="dialog" aria-expanded={notifOpen() ? "true" : "false"} onClick={() => setNotifOpen(true)}>
+          <Bell size={18} aria-hidden="true" />
+          <Show when={store().unreadCount}><span class="badge" aria-hidden="true">{unreadBadge()}</span></Show>
+        </IconButton>
         <IconButton size="touch" label="Search and commands" onClick={() => setPaletteOpen(true)}><Search size={18} /></IconButton>
         <MoreButton open={moreOpen()} badge={aiBadge()} onOpen={() => setMoreOpen(true)} />
       </header>
@@ -746,8 +792,8 @@ export function Shell(props: { store: Store }) {
       <div class="drawer-scrim" onClick={() => setDrawer(false)} aria-hidden="true" />
       <aside class="side" classList={{ rail: rail() }} ref={(el) => { side = el; bridgeTaskDrag(el); }}>
         <SidebarResizer width={sidebar.width()} set={sidebar.set} />
-        <div class="head">
-          <button class="workspace" onClick={() => setMenuOpen(true)} title={`Switch workspace: ${store().workspaceName || "Workspace"}`} aria-label={`Switch workspace: ${store().workspaceName || "Workspace"}${store().me?.invitations?.length ? ", pending invitation" : ""}`}>
+        <div class="head" classList={{ stacked: !narrow() && !rail() }}>
+          <button class="workspace" ref={workspaceButton} aria-haspopup="dialog" aria-expanded={menuOpen() ? "true" : "false"} onClick={() => setMenuOpen(!menuOpen())} title={`Switch workspace: ${store().workspaceName || "Workspace"}`} aria-label={`Switch workspace: ${store().workspaceName || "Workspace"}${store().me?.invitations?.length ? ", pending invitation" : ""}`}>
             <Logo size={18} />
             <span class="name">{store().workspaceName || "Workspace"}</span>
             <Show when={store().me?.invitations?.length}><span class="invite-dot" role="img" aria-label="Pending invitation" /></Show>
@@ -757,6 +803,8 @@ export function Shell(props: { store: Store }) {
           <Show when={!narrow()}>
             <IconButton label="Search and commands" onClick={() => setPaletteOpen(true)} title={`Search and commands (${keyLabel(paletteKeys())})`} {...draggable({ type: "route", route: "search" }, "Search")}><Search size={16} /></IconButton>
           </Show>
+          {/* Phones have the bell in the top bar. */}
+          <Show when={!narrow()}>
           <Popover open={notifOpen()} onOpenChange={setNotifOpen} placement="bottom-start">
             <PopoverTrigger as={IconButton} label="Notifications">
               <Bell size={16} />
@@ -766,6 +814,7 @@ export function Shell(props: { store: Store }) {
               <Notifications store={s} nav={popNav} />
             </PopoverContent>
           </Popover>
+          </Show>
           <Show when={!narrow()}>
             <IconButton label="Capture" onClick={toggleTray} title={`Capture (${keyLabel(captureKeys())})`} pressed={chatOpen()}><MessageCircle size={16} /></IconButton>
           </Show>
@@ -858,6 +907,11 @@ export function Shell(props: { store: Store }) {
               <Timer size={18} aria-hidden="true" /><span class="label">Focus</span>
               <Show when={store().runningFocus}>{(f) => <span class="meta running">{f().task_title || "Running"}</span>}</Show>
             </a>
+            <For each={moreItems()}>{(item) => (
+              <a class="more-row" href={`#/${item.route}`} aria-current={route() === item.route || route().startsWith(`${item.route}/`) ? "page" : undefined}>
+                <item.icon size={18} aria-hidden="true" /><span class="label">{item.label}</span>
+              </a>
+            )}</For>
             <a class="more-row" href="#/settings" aria-current={current("settings")}>
               <Settings size={18} aria-hidden="true" /><span class="label">Settings</span>
             </a>
@@ -896,34 +950,22 @@ export function Shell(props: { store: Store }) {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={menuOpen()} onOpenChange={setMenuOpen}>
+      <Dialog open={narrow() && notifOpen()} onOpenChange={setNotifOpen}>
+        <DialogContent class="notif-sheet">
+          <Notifications store={s} nav={popNav} Title={DialogTitle} />
+        </DialogContent>
+      </Dialog>
+
+      {/* Desktop: a menu under the workspace name. Phones: a sheet. */}
+      <Popover open={!narrow() && menuOpen()} onOpenChange={setMenuOpen} anchorRef={() => workspaceButton} placement="bottom-start" gutter={4}>
+        <PopoverContent class="workspace-menu" aria-label="Workspaces" onInteractOutside={(e: Event) => { if (workspaceButton?.contains(e.target as Node)) e.preventDefault(); }} onEscapeKeyDown={() => { escapedMenu = true; }} onCloseAutoFocus={(e: Event) => { e.preventDefault(); if (escapedMenu) workspaceButton?.focus(); escapedMenu = false; }}>
+          {workspaceMenu()}
+        </PopoverContent>
+      </Popover>
+      <Dialog open={narrow() && menuOpen()} onOpenChange={setMenuOpen}>
         <DialogContent>
           <DialogTitle>Workspaces</DialogTitle>
-          <div class="workspace-list">
-            <For each={store().accounts}>{(a) => (
-              <button aria-current={a.id === s.accountId ? "true" : undefined} onClick={async () => { setMenuOpen(false); if (a.id !== s.accountId && await confirmLeave(s, "Switch")) s.switchWorkspace(a.id); }}>
-                <span class="name">
-                  {a.name}
-                  <Show when={store().vault?.available}>
-                    <Show when={store().vault.pathFor(a.id)} fallback={<span class="hint">No folder yet</span>}>
-                      {(path) => <span class="folder-path" title={path()}>{store().vault.displayPath(path())}</span>}
-                    </Show>
-                  </Show>
-                </span>
-                <Show when={a.id === s.accountId}><Check size={14} /></Show>
-              </button>
-            )}</For>
-          </div>
-          <For each={store().me?.invitations || []}>{(invite) => (
-            <div class="workspace-invitation">
-              <span class="name">{invite.account_name}<span class="hint">Invitation</span></span>
-              <Button size="sm" onClick={async () => { setMenuOpen(false); if (await confirmLeave(s, "Switch")) void attempt(() => s.acceptInvitation(invite.id)); }}>Join</Button>
-              <Button size="sm" variant="ghost" onClick={() => void attempt(() => s.declineInvitation(invite.id))}>Decline</Button>
-            </div>
-          )}</For>
-          <div class="row">
-            <Button variant="outline" onClick={() => { setMenuOpen(false); setNewWorkspaceOpen(true); }}>New workspace</Button>
-          </div>
+          {workspaceMenu()}
         </DialogContent>
       </Dialog>
       <NewWorkspaceDialog store={s} open={newWorkspaceOpen()} onOpenChange={setNewWorkspaceOpen} />

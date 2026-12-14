@@ -1,11 +1,12 @@
 import { createEffect, createSignal, on, onCleanup, onMount, For, Show } from "solid-js";
 import { Portal } from "solid-js/web";
-import { Bold, Code, Heading1, Heading2, Heading3, Info, Italic, Link, List, ListOrdered, ListTodo, MessageCircle, Quote, Strikethrough } from "lucide-solid";
+import { Bold, Code, Heading1, Heading2, Heading3, Info, Italic, Link, List, ListOrdered, ListTodo, MessageCircle, Plus, Quote, Strikethrough } from "lucide-solid";
 import type { EditorView as RichView } from "prosemirror-view";
 import type { EditorView as SourceView } from "@codemirror/view";
 import { schema, fromMarkdown, toMarkdown, type Parsed } from "../editor/markdown_doc";
-import { active, createState, createView, markRange, replaceState, runFormat, setLink, KEYS, type Format, type RichOptions } from "../editor/rich";
+import { active, createState, createView, insertBlock, markRange, replaceState, runFormat, setLink, KEYS, type Format, type RichOptions, type TableAction } from "../editor/rich";
 import { markPulse } from "../editor/pulse";
+import { slashAt, slashHint } from "../editor/slash";
 import { createSource, syncSource } from "../editor/source";
 import { refreshRichSuggestions, refreshSourceSuggestions, richSuggestions, sourceSuggestions } from "../editor/suggest";
 import { noteSuggestions, type SuggestSource } from "./note_suggestions";
@@ -14,6 +15,7 @@ import type { NoteEdit } from "../attachments";
 import { NodeSelection, TextSelection } from "prosemirror-state";
 import { parseReference, referenceHref, referenceLabel, referenceMarkdown } from "../references";
 import { referencePicker, WIKILINK_CLAIM, type ReferenceSource } from "./reference_picker";
+import { CaretMenu, stepIndex } from "./caret_menu";
 import { IconButton } from "~/ui/icon-button";
 import { COARSE, useMedia } from "~/ui/responsive";
 import "prosemirror-view/style/prosemirror.css";
@@ -51,6 +53,25 @@ const BUTTONS: { format: Format; label: string; icon: typeof Bold; key?: string 
 const BY_FORMAT = new Map(BUTTONS.flat().map((b) => [b.format, b]));
 // The toolbar docked above the on-screen keyboard: fewer items, in reach.
 const DOCKED = [["bold", "italic", "strike", "link"], ["task", "bullet", "h2"]].map((group) => group.map((f) => BY_FORMAT.get(f as Format)!));
+
+// A row of the insert menu; `trigger` is what a "Link to" row types, shown
+// at the row's end.
+interface InsertItem { label: string; trigger?: string; run: (v: RichView) => void }
+
+const CORE = WIKILINK_CLAIM.extensionId;
+const CORE_LABELS: Record<string, string> = { task: "Task", event: "Event" };
+
+// "Link to" rows: a note `[[`, then each claim's prefix or keyword, which
+// opens the record picker as if typed.
+function linkTriggers(source: ReferenceSource): InsertItem[] {
+  const rows: [string, string][] = source.notes ? [["Note", WIKILINK_CLAIM.prefix]] : [];
+  for (const claim of source.claims()) {
+    const trigger = claim.prefix || (claim.keyword ? `${claim.keyword}:` : "");
+    if (!trigger || rows.some(([, t]) => t === trigger) || (claim.extensionId === CORE && !CORE_LABELS[claim.keyword ?? ""])) continue;
+    rows.push([claim.extensionId === CORE ? CORE_LABELS[claim.keyword!]! : claim.extensionName, trigger]);
+  }
+  return rows.map(([label, trigger]) => ({ label, trigger, run: (v) => v.dispatch(v.state.tr.insertText(trigger).scrollIntoView()) }));
+}
 
 function scrollParent(el: HTMLElement): HTMLElement | null {
   for (let at = el.parentElement; at; at = at.parentElement) {
@@ -149,7 +170,7 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
   });
 
   props.suggestRef?.(suggestions.openAtCaret);
-  const options = { placeholder: "Start writing", plugins: [richSuggestions(suggestions.hooks)] };
+  const options = { placeholder: "Start writing", plugins: [richSuggestions(suggestions.hooks), slashHint({ shown: () => !coarse(), onOpen: (from) => { if (view) openInsert(view, from); } })] };
 
   const picker = referencePicker(() => props.references ?? null, (from, to, claim, match) => {
     if (!view) return;
@@ -326,6 +347,118 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
     view.focus();
   }
 
+  // The insert menu, opened by Tab after a slash (editor/slash.ts) and
+  // filtered by what follows it, which a pick replaces, or by "+ Insert"
+  // at the caret with no slash (`from` null).
+  const [inserting, setInserting] = createSignal<{ from: number | null; query: string; at: { top: number; left: number } | null; index: number } | null>(null);
+  const insertItems = (): InsertItem[] => {
+    // Blocks can't go in a table cell, so they leave the list there.
+    const blocks = !view || insertBlock("table")(view.state);
+    const all: InsertItem[] = [
+      ...(blocks ? [{ label: "Table", run: (v: RichView) => insertBlock("table")(v.state, v.dispatch) }] : []),
+      ...(props.attachments ? coarse()
+        ? [{ label: "Photo", run: () => pickImage(false) }, { label: "Camera", run: () => pickImage(true) }]
+        : [{ label: "Image", run: () => pickImage(false) }] : []),
+      ...(blocks ? [
+        { label: "Divider", run: (v: RichView) => insertBlock("divider")(v.state, v.dispatch) },
+        { label: "Code block", run: (v: RichView) => insertBlock("code")(v.state, v.dispatch) }
+      ] : []),
+      // These formats toggle, so they leave the list where the caret already has them.
+      ...(["callout", "task"] as const).filter((f) => !view || !active(view.state, f)).map((f) => ({ label: f === "callout" ? "Callout" : "Task list", run: (v: RichView) => runFormat(v, f) })),
+      ...(props.references ? linkTriggers(props.references) : [])
+    ];
+    const q = inserting()?.query.trim().toLowerCase() ?? "";
+    return q ? all.filter((item) => item.label.toLowerCase().split(" ").some((w) => w.startsWith(q)) || item.label.toLowerCase().startsWith(q)) : all;
+  };
+  function pickImage(camera: boolean) {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = "image/*";
+    input.multiple = !camera;
+    if (camera) input.setAttribute("capture", "environment");
+    input.addEventListener("change", () => {
+      const files = [...(input.files ?? [])];
+      if (files.length) addFiles(files, null);
+    });
+    input.click();
+  }
+  function openInsert(v: RichView, from: number | null) {
+    let at: { top: number; left: number } | null = null;
+    if (!coarse()) {
+      try {
+        const c = v.coordsAtPos(v.state.selection.head);
+        at = { top: c.bottom + 4, left: Math.max(8, Math.min(window.innerWidth - 288, c.left)) };
+      } catch { /* no layout: the menu docks */ }
+    }
+    setInserting({ from, query: "", at, index: 0 });
+  }
+  // From the toolbar: a selection collapses to its end first.
+  function insertFromToolbar() {
+    if (!view) return;
+    if (!view.state.selection.empty) view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, view.state.selection.to)));
+    setMenu(null);
+    view.focus();
+    openInsert(view, null);
+  }
+  function runInsert(i: number) {
+    const item = insertItems()[i];
+    const open = inserting();
+    setInserting(null);
+    if (!view || !item || !open) return;
+    if (open.from != null) view.dispatch(view.state.tr.delete(open.from, view.state.selection.from));
+    item.run(view);
+    view.focus();
+  }
+  // Keeps an open menu's filter on what follows its slash, and closes it
+  // when the caret leaves the slash or the slash is deleted.
+  function followSlash(v: RichView) {
+    const open = inserting();
+    if (!open || open.from == null) return;
+    const slash = slashAt(v.state);
+    if (slash?.from === open.from) { if (slash.query !== open.query) setInserting({ ...open, query: slash.query, index: 0 }); }
+    else setInserting(null);
+  }
+  function insertKey(e: KeyboardEvent) {
+    const open = inserting();
+    if (!open) return false;
+    const n = insertItems().length;
+    const step = stepIndex(e.key, open.index, n);
+    if (e.key === "Escape") setInserting(null);
+    else if (step != null) setInserting({ ...open, index: step });
+    else if ((e.key === "Enter" || e.key === "Tab") && n) runInsert(open.index);
+    else return false;
+    e.preventDefault();
+    return true;
+  }
+
+  // The right-click menu of a table cell.
+  const [tableMenu, setTableMenu] = createSignal<{ at: { top: number; left: number }; actions: TableAction[]; index: number } | null>(null);
+  function runTableAction(i: number) {
+    const action = tableMenu()?.actions[i];
+    setTableMenu(null);
+    if (view && action) {
+      action.run(view.state, view.dispatch);
+      view.focus();
+    }
+  }
+  function tableMenuKey(e: KeyboardEvent) {
+    const m = tableMenu();
+    if (!m) return false;
+    const step = stepIndex(e.key, m.index, m.actions.length);
+    if (e.key === "Escape") setTableMenu(null);
+    else if (step != null) setTableMenu({ ...m, index: step });
+    else if (e.key === "Enter") runTableAction(m.index);
+    else { setTableMenu(null); return false; }
+    e.preventDefault();
+    return true;
+  }
+  const closeTableMenu = (e: PointerEvent) => { if (!(e.target as HTMLElement).closest?.(".table-menu")) setTableMenu(null); };
+  createEffect(() => {
+    if (!tableMenu()) return;
+    window.addEventListener("pointerdown", closeTableMenu, true);
+    onCleanup(() => window.removeEventListener("pointerdown", closeTableMenu, true));
+  });
+
   onMount(() => {
     parsed = fromMarkdown(rest);
     view = createView(host, createState(parsed.doc, options), {
@@ -339,10 +472,11 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
         rest = toMarkdown(doc, parsed);
         props.onBody(front + rest);
       },
-      onSelection: place,
+      onSelection: (v) => { setTableMenu(null); followSlash(v); place(v); },
       onLinkKey: openLink,
       onOpen: props.onOpen,
-      onKey: (e) => picker.key(e) || suggestions.key(e),
+      onKey: (e) => tableMenuKey(e) || insertKey(e) || picker.key(e) || suggestions.key(e),
+      onTableMenu: (at, actions) => { if (actions.length) setTableMenu({ at: { top: at.top + 4, left: Math.max(8, Math.min(window.innerWidth - 288, at.left)) }, actions, index: 0 }); },
       referenceLabel: (href, saved) => {
         const ref = parseReference(href);
         return ref && props.references ? props.references.label(ref.extensionId, ref.recordId, saved) : Promise.resolve({ text: saved, icon: null });
@@ -354,6 +488,7 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
     });
     view.dom.addEventListener("blur", (e) => {
       picker.close();
+      setInserting(null);
       if (!suggestions.holdsFocus(e.relatedTarget)) suggestions.close();
       if (menuEl?.contains(e.relatedTarget as globalThis.Node)) return;
       setMenu(null);
@@ -467,8 +602,7 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
                       onKeyDown={(e) => {
                         const n = linkRows();
                         if (e.key === "Escape") { e.preventDefault(); setLinking(null); view?.focus(); }
-                        else if (e.key === "ArrowDown" && n) { e.preventDefault(); setLinkIndex((linkIndex() + 1) % n); }
-                        else if (e.key === "ArrowUp" && n) { e.preventDefault(); setLinkIndex((linkIndex() - 1 + n) % n); }
+                        else if (stepIndex(e.key, linkIndex(), n) != null) { e.preventDefault(); setLinkIndex(stepIndex(e.key, linkIndex(), n)!); }
                       }}
                       onBlur={(e) => { if (!menuEl?.contains(e.relatedTarget as globalThis.Node)) setLinking(null); }}
                     />
@@ -487,6 +621,8 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
                 <Show when={!at()}>
                   <button type="button" aria-label="Link to a note" title="Link to a note" onClick={() => { if (view) startWikilink(view); }}>[[</button>
                 </Show>
+                <span class="sep" />
+                <button type="button" class="insert" aria-label="Insert" title="Insert (type / then Tab)" onClick={insertFromToolbar}><Plus size={15} /> Insert</button>
                 <Show when={props.suggest?.ask}>
                   <span class="sep" />
                   <IconButton label="Ask about this" aria-disabled={(tick(), !view || view.state.selection.empty)} onClick={() => { if (view) openAsk(view); }}>
@@ -497,18 +633,15 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
               </Show>
             </div>
             <Show when={linking() != null && linkRows() > 0}>
-              <div class="ref-picker" classList={{ docked: !at() }} role="listbox" aria-label="Link to" style={at() ? { top: `${at()!.top + 40}px`, left: `${at()!.left}px` } : undefined} onMouseDown={(e) => e.preventDefault()}>
-                <For each={linkNotes()}>{(n, i) => (
-                  <div role="option" class="ref-option" aria-selected={i() === linkIndex()} onMouseEnter={() => setLinkIndex(i())} onClick={() => pickLink(i())}>
-                    <span class="ref-title">{n.title}</span>
-                  </div>
-                )}</For>
-                <Show when={linkAddress()}>
-                  <div role="option" class="ref-option" aria-selected={linkIndex() === linkNotes().length} onMouseEnter={() => setLinkIndex(linkNotes().length)} onClick={() => pickLink(linkNotes().length)}>
-                    <span class="ref-title">Link to {linkAddress()}</span>
-                  </div>
-                </Show>
-              </div>
+              <CaretMenu
+                label="Link to"
+                items={[...linkNotes().map((n) => n.title), ...(linkAddress() ? [`Link to ${linkAddress()}`] : [])]}
+                index={linkIndex()}
+                onHover={setLinkIndex}
+                onPick={pickLink}
+                at={at() ? { top: at()!.top + 40, left: at()!.left } : null}
+                row={(text) => <span class="ref-title">{text}</span>}
+              />
             </Show>
           </Portal>
   );
@@ -517,6 +650,33 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
     <>
       <div class="rich-host" classList={{ docked: docked() }} ref={host} />
       {picker.view}
+      <Show when={inserting()}>{(open) => (
+        <Portal>
+          <CaretMenu
+            label="Insert"
+            items={insertItems()}
+            index={open().index}
+            onHover={(i) => setInserting({ ...open(), index: i })}
+            onPick={runInsert}
+            at={open().at}
+            group={(item, i) => (item.trigger && !insertItems()[i - 1]?.trigger ? "Link to" : undefined)}
+            row={(item) => (
+              <>
+                <span class="ref-title">{item.label}</span>
+                <Show when={item.trigger}><kbd class="ref-sub">{item.trigger}</kbd></Show>
+              </>
+            )}
+            empty={<div class="ref-empty">Nothing to insert by that name</div>}
+          />
+        </Portal>
+      )}</Show>
+      <Show when={tableMenu()}>{(m) => (
+        <Portal>
+          <div class="table-menu">
+            <CaretMenu label="Table" items={m().actions} index={m().index} onHover={(i) => setTableMenu({ ...m(), index: i })} onPick={runTableAction} at={m().at} row={(a) => <span class="ref-title">{a.label}</span>} />
+          </div>
+        </Portal>
+      )}</Show>
       {suggestions.view}
       <Show when={coarse()} fallback={<Show when={menu()}>{(at) => toolbar(at)}</Show>}>
         <Show when={focused()}>{toolbar(() => null)}</Show>

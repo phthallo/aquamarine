@@ -15,7 +15,8 @@ import { taskRepeatToRule } from "../repeat";
 import { RepeatField } from "./repeat_field";
 import { unsavedGuard } from "./confirm";
 import { EditorRow, Field, TagsField, CategoryField, LocationField, PageLinkField, linkedPage, splitTags } from "./shared_fields";
-import { Bell, CalendarDays, CalendarX2, Check, Clock, Ellipsis, FileText, Flag, Folder, Link2, ListChecks, MapPin, MessageSquare, Pause, Play, Plus, Repeat, RotateCcw, Shapes, Tag, Timer, Trash2, X } from "lucide-solid";
+import { Bell, CalendarDays, CalendarX2, Clock, Ellipsis, Flag, Folder, Link2, ListChecks, MapPin, MessageSquare, Pause, Play, Plus, Repeat, Shapes, Tag, Timer, Trash2, X } from "lucide-solid";
+import { CheckButton } from "~/ui/check-button";
 import { IconButton } from "~/ui/icon-button";
 import { LinkedFrom, RecordLinksField, hashNav, refParts } from "./record_links_field";
 import { coreRef } from "../links";
@@ -114,7 +115,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
   const [subtaskText, setSubtaskText] = createSignal("");
   const [subtaskNote, setSubtaskNote] = createSignal("");
   const [status, setStatus] = createSignal("");
-  let titleInput!: HTMLInputElement;
+  let titleInput!: HTMLTextAreaElement;
 
   // A field edited by hand keeps its value when the title parses later.
   const typed = (key: string, set: (value: string) => void) => (value: string) => {
@@ -131,7 +132,12 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
 
   async function parseNow() {
     const raw = title().trim();
-    if (!raw || parsed()?.raw === raw || existing?.title === raw || (!props.parseTitle && raw === props.patch.title?.trim())) return;
+    // Back to the saved title: whatever an earlier parse read goes back.
+    if (existing?.title === raw) {
+      applyParsed({ title: raw, due_on: null, scheduled_at: null, duration_minutes: null, priority: 0, tags: [], project_id: null, recurrence: null, location: null });
+      return;
+    }
+    if (!raw || parsed()?.raw === raw || (!props.parseTitle && raw === props.patch.title?.trim())) return;
     let result: Parsed;
     try {
       result = await props.store.api.parse(raw);
@@ -144,6 +150,12 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
   }
 
   function onTitle(value: string) {
+    // One line, though it wraps: a pasted newline becomes a space.
+    if (/[\r\n]/.test(value)) {
+      value = value.replace(/[\r\n]+/g, " ");
+      titleInput.value = value;
+    }
+    grow(titleInput);
     setTitle(value);
     setParsed(null);
     clearTimeout(parseTimer);
@@ -154,6 +166,17 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
   // A fragment deleted from the title puts its field back.
   const fromParse = new Map<string, string>();
   const unparsed = new Map<string, string>();
+  // An existing task: what the parse filled, shown as chips, and what it read
+  // for a field that already held a value, offered instead of set.
+  const [filled, setFilled] = createSignal<{ key: string; value: string }[]>([]);
+  const [offers, setOffers] = createSignal<{ key: string; value: string; was: string }[]>([]);
+  // A chip removed with ×: the words it was read from stay in the title.
+  const [keptWords, setKeptWords] = createSignal(false);
+  const setters: Record<string, (value: string) => void> = {
+    due_on: setDueOn, scheduled_at: setScheduled, duration_minutes: setDuration, priority: setPriority,
+    project_id: setProjectId, recurrence: setRecurrence, location: setLocation, tags: setTags
+  };
+  const holdsValue = (key: string, value: string) => value !== "" && !(key === "priority" && value === "0");
   function applyParsed(p: Parsed) {
     const fields: [string, () => string, (value: string) => void, string | null][] = [
       ["due_on", dueOn, setDueOn, p.due_on || null],
@@ -165,9 +188,18 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
       ["location", location, setLocation, p.location || null],
       ["tags", tags, setTags, p.tags.length ? [...new Set([...(task.tags || []), ...p.tags])].join(", ") : null]
     ];
+    const offered: { key: string; value: string; was: string }[] = [];
     for (const [key, get, set, value] of fields) {
       if (touched.has(key)) continue;
       if (!unparsed.has(key)) unparsed.set(key, get());
+      const was = unparsed.get(key)!;
+      // Renaming never overwrites a field the task already had; tags only add.
+      if (existing && key !== "tags" && holdsValue(key, was)) {
+        if (value != null && value !== was) offered.push({ key, value, was });
+        continue;
+      }
+      // Nothing new read, as tags the task already has: no chip.
+      if (existing && value === was && !fromParse.has(key)) continue;
       if (value != null) {
         set(value);
         fromParse.set(key, value);
@@ -176,18 +208,60 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
         fromParse.delete(key);
       }
     }
+    if (existing) {
+      setOffers(offered);
+      setFilled([...fromParse].map(([key, value]) => ({ key, value })));
+    }
   }
 
-  const saveAs = () => {
+  // Use sets the field as a filled chip, whose × puts the old value back.
+  function useOffer(key: string) {
+    const offer = offers().find((o) => o.key === key);
+    if (!offer) return;
+    setters[key]!(offer.value);
+    fromParse.set(key, offer.value);
+    setOffers((list) => list.filter((o) => o.key !== key));
+    setFilled((list) => [...list, { key, value: offer.value }]);
+  }
+  function dropFilled(key: string) {
+    setters[key]!(unparsed.get(key) ?? "");
+    fromParse.delete(key);
+    touched.add(key);
+    setFilled((list) => list.filter((f) => f.key !== key));
+    setKeptWords(true);
+  }
+
+  // The parsed title drops the words of every field read, so it is used only
+  // when each of them went into its field.
+  const parsedTitle = () => {
     const p = parsed();
-    return p && p.title !== p.raw ? `Saved as “${p.title}”` : "";
+    return p && p.raw === title().trim() && !keptWords() && offers().length === 0 ? p.title : null;
   };
+  const saveAs = () => {
+    const t = parsedTitle();
+    return t != null && t !== parsed()!.raw ? `Saved as “${t}”` : "";
+  };
+
+  // A field's value as a chip reads it: "Sat 7 Nov", "High priority".
+  const day = (iso: string) => fmtDate(new Date(`${iso.slice(0, 10)}T00:00`));
+  function describe(key: string, value: string): string {
+    switch (key) {
+      case "due_on": return `Due ${day(value)}`;
+      case "scheduled_at": return `Scheduled ${day(value)} ${value.slice(11, 16)}`;
+      case "duration_minutes": return fmtMinutes(Number(value));
+      case "priority": return `${PRIORITY_NAMES[Number(value)] || PRIORITY_NAMES[0]} priority`;
+      case "project_id": return props.store.projects.get(value)?.name || "Project";
+      case "recurrence": return REPEATS.find(([v]) => v === value)?.[1] || "Repeats";
+      case "location": return `@ ${value}`;
+      default: return splitTags(value).filter((t) => !(task.tags || []).includes(t)).map((t) => `#${t}`).join(" ");
+    }
+  }
+  const was = (key: string, value: string) => describe(key, value).replace(/^(Due|Scheduled) /, "");
 
   function values(): Partial<Task> {
     const raw = title().trim();
-    const p = parsed();
     return {
-      title: p && p.raw === raw ? p.title : raw,
+      title: parsedTitle() ?? raw,
       notes: notes(),
       due_on: dueOn() || null,
       scheduled_at: scheduled() ? fromInput(scheduled(), zone).toISOString() : null,
@@ -214,11 +288,11 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
     const changed = (key: string) => JSON.stringify(now[key as keyof Task]) !== JSON.stringify(before[key as keyof Task]);
     return Object.fromEntries(Object.entries(now).filter(([key]) => changed(key)));
   }
-  props.unsaved(() => {
+  const unsavedFields = () => {
     const now = values();
-    return Object.keys(now).some((key) => JSON.stringify(now[key as keyof Task]) !== JSON.stringify(before[key as keyof Task]))
-      || pending().length > 0 || !!subtaskText().trim();
-  });
+    return Object.keys(now).some((key) => JSON.stringify(now[key as keyof Task]) !== JSON.stringify(before[key as keyof Task]));
+  };
+  props.unsaved(() => unsavedFields() || pending().length > 0 || !!subtaskText().trim());
 
   // Saves first so edits made in the sheet are not lost on the way out.
   async function openPage() {
@@ -230,6 +304,13 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
   }
 
   async function save() {
+    const ok = await persist();
+    if (ok) props.onClose(true);
+    return ok;
+  }
+
+  // Saves the sheet's fields without closing it.
+  async function persist() {
     if (props.signal?.aborted) return false;
     if (!title().trim()) {
       titleInput.focus();
@@ -253,7 +334,6 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
       for (const line of pending()) await props.store.createTask({ title: line, parent_id: parentId });
     });
     setStatus("");
-    if (ok) props.onClose(true);
     return ok;
   }
 
@@ -315,7 +395,9 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
 
   const done = existing?.status === "done";
   const paused = !!existing?.paused_at;
+  // Edits made in the sheet save first, so ticking the box doesn't drop them.
   async function finish() {
+    if (unsavedFields() && !(await persist())) return;
     if (await (done ? attempt(() => props.store.reopenTask(id!)) : finishTask(props.store, id!))) props.onClose(true);
   }
   async function pause() {
@@ -366,8 +448,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
     tags: () => splitTags(tags()).length > 0,
     recurrence: () => !!recurrence(),
     reminder: () => !!reminder(),
-    page_id: () => !!pageId(),
-    record_refs: () => refs().length > 0,
+    links: () => !!pageId() || refs().length > 0,
     location: () => !!location().trim(),
     category: () => !!category().trim()
   };
@@ -394,7 +475,6 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
     }
   }
 
-  const priorityName = () => PRIORITY_NAMES[Number(priority())] || PRIORITY_NAMES[0];
 
   return (
     <form
@@ -412,9 +492,41 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
               <Button variant="ghost" size="sm" onClick={discard}>Discard</Button>
             </div>
           )}</Show>
-          <Field id="task-title" label="Title" class="title" after={<div class="save-as">{title().trim() ? saveAs() : "Try “call mum tomorrow 5pm @ home #family”"}</div>}>
-            <input ref={titleInput} id="task-title" type="text" value={title()} onInput={(e) => onTitle(e.currentTarget.value)} placeholder="Add title" autofocus maxlength="300" autocomplete="off" />
-          </Field>
+          <div class="te-title">
+            <Show when={existing}>
+              <CheckButton done={done} label={existing?.title ?? ""} onCheck={finish} />
+            </Show>
+            <Field id="task-title" label="Title" class="title" after={<div class="save-as">{title().trim() ? saveAs() : "Try “call mum tomorrow 5pm @ home #family”"}</div>}>
+              <textarea
+                ref={(el) => { titleInput = el; queueMicrotask(() => grow(el)); }}
+                id="task-title"
+                rows="1"
+                value={title()}
+                onInput={(e) => onTitle(e.currentTarget.value)}
+                onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); save(); } }}
+                placeholder="Add title"
+                autofocus
+                maxlength="300"
+                autocomplete="off"
+              />
+            </Field>
+          </div>
+          <Show when={filled().length || offers().length}>
+            <div class="te-read" role="group" aria-label="Read from the title">
+              <For each={filled()}>{(f) => (
+                <span class="chip">
+                  <span>{describe(f.key, f.value)}</span>
+                  <button type="button" aria-label={`Remove ${describe(f.key, f.value)}`} onClick={() => dropFilled(f.key)}><X size={12} /></button>
+                </span>
+              )}</For>
+              <For each={offers()}>{(o) => (
+                <span class="chip offer">
+                  <span>{describe(o.key, o.value)}, was {was(o.key, o.was)}</span>
+                  <button type="button" class="link" onClick={() => useOffer(o.key)}>Use</button>
+                </span>
+              )}</For>
+            </div>
+          </Show>
           <Field id="task-notes" label="Notes" class="notes">
             <textarea
               id="task-notes"
@@ -507,13 +619,13 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
             <Field id="task-date" label="Due" class="shown">
               <DateButton id="task-date" label="Due date" empty="No date" value={dueOn()} onPick={typed("due_on", setDueOn)} onClear={() => typed("due_on", setDueOn)("")} />
             </Field>
-            <div class="field flag" data-level={priority()} title={priorityName()}>
-              <label for="task-priority">Priority</label>
-              <Flag aria-hidden="true" />
-              <select id="task-priority" value={priority()} onInput={edit("priority", setPriority)}>
-                <For each={PRIORITY_NAMES}>{(name, i) => <option value={String(i())}>{name}</option>}</For>
+          </EditorRow>
+          <EditorRow icon={<Flag />}>
+            <Field id="task-priority" label="Priority" class="priority">
+              <select id="task-priority" value={priority()} data-level={priority()} onInput={edit("priority", setPriority)}>
+                <For each={PRIORITY_NAMES}>{(name, i) => <option value={String(i())}>{i() ? `${name} priority` : name}</option>}</For>
               </select>
-            </div>
+            </Field>
           </EditorRow>
           <Show when={shows("reminder")}>
             <EditorRow icon={<Bell />}>
@@ -549,15 +661,11 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
               <TagsField store={props.store} prefix="task" placeholder="Tags" value={tags()} onInput={typed("tags", setTags)} />
             </EditorRow>
           </Show>
-          <Show when={shows("page_id")}>
-            <EditorRow icon={<FileText />}>
+          <Show when={shows("links")}>
+            <EditorRow icon={<Link2 />}>
               <Field id="task-page_id" label="Linked note">
                 <PageLinkField store={props.store} id="task-page_id" value={pageId()} newTitle={title} onChange={typed("page_id", setPageId)} onOpen={openPage} />
               </Field>
-            </EditorRow>
-          </Show>
-          <Show when={shows("record_refs")}>
-            <EditorRow icon={<Link2 />}>
               <Field id="task-record_refs" label="Linked">
                 <RecordLinksField store={props.store} id="task-record_refs" self={id ? coreRef("task", id) : undefined} value={refs()} onChange={setRefs} onOpen={openRef} />
               </Field>
@@ -584,7 +692,6 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
       </div>
       <div class="te-actions">
         <Show when={existing}>
-          <Button size="icon" variant="ghost" aria-label={done ? "Reopen" : "Done"} title={done ? "Reopen" : "Done"} onClick={finish}>{done ? <RotateCcw /> : <Check />}</Button>
           <Show when={!done && !isLocal(id)}><Button size="icon" variant="ghost" aria-label="Focus" title="Focus" onClick={focus}><Timer /></Button></Show>
           <DropdownMenu>
             <DropdownMenuTrigger as="button" type="button" class={buttonVariants({ variant: "ghost", size: "icon" })} aria-label="More actions" title="More actions"><Ellipsis /></DropdownMenuTrigger>
@@ -606,7 +713,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
   );
 }
 
-type Extra = "subtasks" | "tags" | "recurrence" | "reminder" | "page_id" | "record_refs" | "location" | "category";
+type Extra = "subtasks" | "tags" | "recurrence" | "reminder" | "links" | "location" | "category";
 
 // Minutes before the task's time; 1440 and up read as days.
 const REMINDERS = [0, 5, 10, 15, 30, 60, 120, 1440, 2880];
@@ -630,8 +737,7 @@ const EXTRAS: { key: Extra; label: string; icon: typeof Plus; focus: string }[] 
   { key: "tags", label: "Tags", icon: Tag, focus: "task-tags" },
   { key: "recurrence", label: "Repeat", icon: Repeat, focus: "task-recurrence" },
   { key: "reminder", label: "Reminder", icon: Bell, focus: "task-reminder" },
-  { key: "page_id", label: "Linked note", icon: FileText, focus: "task-page_id" },
-  { key: "record_refs", label: "Links", icon: Link2, focus: "task-record_refs" },
+  { key: "links", label: "Links", icon: Link2, focus: "task-page_id" },
   { key: "location", label: "Location", icon: MapPin, focus: "task-location" },
   { key: "category", label: "Category", icon: Shapes, focus: "task-category" }
 ];

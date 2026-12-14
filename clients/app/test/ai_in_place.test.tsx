@@ -158,6 +158,7 @@ describe("AI changes in place", () => {
     expect(server.state.tasks.map((t: any) => t.title)).toEqual(["Buy milk", "Pay rent by Friday", "Call landlord"]);
     expect(card.querySelector(".ai-group-head .label")!.textContent).toBe("2 tasks added");
     expect(card.querySelector(".ai-applied")!.textContent).toBe("Undo 2");
+    expect([...card.querySelectorAll(".ai-item .state")].map((s) => s.textContent)).not.toContain("Added");
 
     const input = bar.querySelector<HTMLTextAreaElement>("textarea")!;
     fireEvent.input(input, { target: { value: "half-typed" } });

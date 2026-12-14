@@ -1,8 +1,8 @@
 import { createEffect, createMemo, createSignal, on, onCleanup, For, Show, type Accessor } from "solid-js";
 import { Portal } from "solid-js/web";
 import { referenceHref, referenceLabel, referenceMarkdown } from "../references";
-import { BLANK, contextDay, dayLabel, MASK, MAX_VISIBLE, noteStructure, plainLine, refKey, taskAt, TASK_AT, timeLabel, SuggestionTracker, Vocabulary, type Block, type ContextDay, type Extra, type Frame, type Known, type Line, type Place, type PlanPart, type Result, type Shown, type SuggestionRef } from "../suggestions";
-import { fmtDayMonth, isoDate } from "../format";
+import { BLANK, contextDay, MASK, MAX_VISIBLE, noteStructure, plainLine, refKey, taskAt, TASK_AT, timeLabel, SuggestionTracker, Vocabulary, type Block, type ContextDay, type Extra, type Frame, type Known, type Line, type Place, type PlanPart, type Result, type Shown, type SuggestionRef } from "../suggestions";
+import { fmtDay, isoDate } from "../format";
 import { dateOrder, type DateOrder } from "../date_phrases";
 import { typoName } from "../fuzzy";
 import { useStore } from "../solid";
@@ -511,14 +511,10 @@ interface Card {
   linked: () => void;
 }
 
-const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-
 // "Mon 9 Nov 10:00", or "tomorrow 10:00" close by.
 function whenText(stamp: string, format: string) {
   const [day, time] = stamp.split("T");
-  const date = fromStamp(day);
-  const near = dayLabel(day, isoDate(new Date()));
-  const label = near === fmtDayMonth(date) ? `${WEEKDAYS[date.getDay()]} ${near}` : near;
+  const label = fmtDay(day, isoDate(new Date()));
   return time ? `${label} ${timeLabel(time, format)}` : label;
 }
 
@@ -1580,7 +1576,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     if (s.kind === "date") {
       const when = s.refs[0] as DateRef;
       const today = isoDate(new Date());
-      const head = [when.date ? dayLabel(when.date, today) : null, when.time ? timeLabel(when.time, src.timeFormat()) : null].filter(Boolean).join(" ");
+      const head = [when.date ? fmtDay(when.date, today) : null, when.time ? timeLabel(when.time, src.timeFormat()) : null].filter(Boolean).join(" ");
       const day = when.date ?? (when.time ? src.anchor() ?? today : null);
       const block = blockAt(s.from);
       frameRecords = null;

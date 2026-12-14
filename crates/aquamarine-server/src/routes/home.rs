@@ -172,7 +172,7 @@ try {{
         body = page.body,
     );
     let csp = format!(
-        "default-src 'self'; script-src 'self' 'nonce-{nonce}'; style-src 'self' 'unsafe-inline'; \
+        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'nonce-{nonce}'; style-src 'self' 'unsafe-inline'; \
          img-src 'self' data:; font-src 'self' data:; connect-src 'self'; object-src 'none'; \
          base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
     );
@@ -223,6 +223,7 @@ fn footer(version: &str, sha: Option<&str>, release_tag: Option<&str>) -> String
           </nav>
           <nav aria-labelledby="site-foot-docs">
             <h2 id="site-foot-docs">Docs</h2>
+            <a href="/docs/using">Using Aquamarine</a>
             <a href="/docs">Overview</a>
             <a href="/docs/api">REST API</a>
             <a href="/docs/mcp">MCP server</a>

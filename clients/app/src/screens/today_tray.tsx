@@ -7,7 +7,7 @@ import type { AiBlock, AiRun, Page } from "../types";
 import type { CaptureMessage, FileFound } from "../capture";
 import type { Filed } from "../filing";
 import { embedMarkdown } from "../attachments";
-import { fmtDate, fmtDay, fmtWeekday } from "../format";
+import { fmtDate, fmtDay } from "../format";
 import { movePage, moveDestinations } from "./page_tree";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { attempt } from "../notify";
@@ -139,9 +139,14 @@ export function DayTray(props: {
     place();
     onCleanup(() => { watch?.disconnect(); removeEventListener("resize", place); document.body.classList.remove("tray-under-ai"); document.body.style.removeProperty("--ai-pill-bottom"); });
   });
-  // Messages a reload left unwritten; read once the workspace's person is known.
+  // Messages a reload left unwritten, and entries held for filing; read once
+  // the workspace's person is known.
   const known = createMemo(() => !!store().me && isToday());
-  createEffect(on(known, (ready) => { if (ready) void props.store.captureChat.restore(); }));
+  createEffect(on(known, (ready) => {
+    if (!ready) return;
+    void props.store.captureChat.restore();
+    void props.store.captureChat.restoreToFile();
+  }));
   onCleanup(() => {
     const now = document.activeElement;
     if (!(before instanceof HTMLElement) || !before.isConnected || tray.contains(before)) return;
@@ -154,7 +159,7 @@ export function DayTray(props: {
       const known = await props.store.dailyPageFor(date);
       const current = known.body == null ? await props.store.loadPage(known.id) : known;
       const body = current.body || "";
-      await props.store.updatePage(current.id, { body: withJournalEntry(body, journalEntry(new Date(), text, body)) }, { base: body });
+      await props.store.updatePage(current.id, { body: withJournalEntry(body, journalEntry(new Date(), text, body, props.store.timezone)) }, { base: body });
     });
     // The box was cleared on send; a failed write puts the words back.
     if (!ok && input && !input.value) {
@@ -307,12 +312,6 @@ function Found(props: { store: Store; nav: Pick<Nav, "page"> }) {
   </>);
 }
 
-// A due date in the next week by its weekday, others as fmtDay names them.
-function dueLabel(due: string, today: string | undefined) {
-  const days = today ? Math.round((noon(due).getTime() - noon(today).getTime()) / 86400000) : -1;
-  return days >= 2 && days < 7 ? fmtWeekday(noon(due)) : fmtDay(due, today);
-}
-
 function folderTrail(store: Store, page: Page) {
   const names: string[] = [];
   for (let p = page.parent_id ? store.pages.get(page.parent_id) : undefined; p && names.length < 8; p = p.parent_id ? store.pages.get(p.parent_id) : undefined) names.unshift(p.title || "Untitled");
@@ -331,7 +330,7 @@ function FiledLine(props: { store: Store; nav: Pick<Nav, "page">; id: string; fi
     if (f.task) {
       const task = (store(), lookup(props.store.tasks, f.task.id));
       const project = task?.project_id ? props.store.projects.get(task.project_id) : undefined;
-      return `Task in ${project?.name ?? "a project"}${task?.due_on ? `, due ${dueLabel(task.due_on, store().today?.date)}` : ""}`;
+      return `Task in ${project?.name ?? "a project"}${task?.due_on ? `, due ${fmtDay(task.due_on, store().today?.date)}` : ""}`;
     }
     if (f.recipe) return "Filed to Recipes";
     const p = page();

@@ -1,6 +1,7 @@
 import { For, Show, createSignal, onCleanup, onMount, type JSX } from "solid-js";
 import type { Task, Project } from "../types";
-import { fmtDay, fmtTime } from "../format";
+import { dayLabel, fmtMinutes as minutes } from "../format";
+import { taskMeta } from "./task_meta";
 import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
 import { Stepper } from "~/ui/stepper";
@@ -98,7 +99,6 @@ const DONE_PAGE = 20;
 const ROW_PAGE = 200;
 
 const COLUMNS = ["Backlog", "Next", "Doing", "Done"];
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const MONTHS_LONG = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const WORKLOAD: [string, number][] = [["XS", 15], ["S", 30], ["M", 60], ["L", 120], ["XL", Infinity]];
@@ -397,23 +397,18 @@ function nav(ctx: Ctx, unit: string, label: string, back: string, forward: strin
 function card(task: Task, ctx: Ctx, { showDay = true, compact = false, groupDay }: CardOptions = {}) {
   const done = isDone(task);
   const project = ctx.projects.find((p) => p.id === task.project_id);
+  const parts = taskMeta(task, { today: ctx.today, tz: ctx.tz, timeFormat: ctx.timeFormat, project: compact ? undefined : project, planned: showDay, due: showDay, groupDay });
   const meta: JSX.Element[] = [];
-  // The scheduled day and time come first; the due date shows apart, since
-  // a task can be planned for a day before the one it is due.
-  const time = task.scheduled_at ? fmtTime(task.scheduled_at, ctx.timeFormat, ctx.tz) : "";
-  const planned = task.scheduled_at ? taskDay(task, ctx.tz) : null;
-  if (showDay && planned) {
-    const late = !done && planned < ctx.today;
-    meta.push(<span class={late ? "vday late" : "vday"}>{planned === groupDay ? time : `${dayLabel(planned, ctx.today)} ${time}`}</span>);
+  for (const part of compact ? parts.filter((p) => p.kind !== "tag") : parts) {
+    switch (part.kind) {
+      case "planned": meta.push(<span class={part.late ? "vday late" : "vday"}>{part.text}</span>); break;
+      case "due": meta.push(<span class={part.late ? "vday due late" : "vday due"}>{part.text}</span>); break;
+      case "minutes": meta.push(<span>{part.text}</span>); break;
+      case "subtasks": meta.push(<span title="Subtasks done">{part.text}</span>); break;
+      case "project": meta.push(<span class={`chip proj ${part.project.color ? `c-${part.project.color}` : ""}`.trim()} data-project={part.project.id} data-ref={`project:${part.project.id}`} title={part.project.name}>{part.project.name}</span>); break;
+      case "tag": meta.push(<span class={tagChipClass(ctx.tagColors[part.tag])} data-tag={part.tag}>{part.tag}</span>); break;
+    }
   }
-  if (showDay && task.due_on && task.due_on !== planned && task.due_on !== groupDay) {
-    const late = !done && task.due_on < ctx.today;
-    meta.push(<span class={late ? "vday due late" : "vday due"}>due {fmtDay(task.due_on, ctx.today)}</span>);
-  }
-  if (task.duration_minutes) meta.push(<span>{minutes(task.duration_minutes)}</span>);
-  if (task.subtasks_total) meta.push(<span title="Subtasks done">{task.subtasks_done ?? 0}/{task.subtasks_total}</span>);
-  if (project && !compact) meta.push(<span class={`chip proj ${project.color ? `c-${project.color}` : ""}`.trim()} data-project={project.id} data-ref={`project:${project.id}`} title={project.name}>{project.name}</span>);
-  if (!compact) for (const tag of task.tags || []) meta.push(<span class={tagChipClass(ctx.tagColors[tag])} data-tag={tag}>{tag}</span>);
   const source = !compact && ctx.onSource ? journalLabel(task, ctx) : null;
   if (source) meta.push(<button type="button" class="chip src" title="Open the journal entry" onClick={(e) => { e.stopPropagation(); ctx.onSource!(task); }}>{source}</button>);
   // Only the server's kind marks a workflow: any token may be named "Workflow: …".
@@ -444,7 +439,7 @@ function card(task: Task, ctx: Ctx, { showDay = true, compact = false, groupDay 
       } : undefined}
       onDragEnd={movable ? (e) => { dragged = null; e.currentTarget.classList.remove("dragging"); } : undefined}
     >
-      <CheckButton done={done} onCheck={(e) => { e.stopPropagation(); ctx.onToggle?.(task); }} />
+      <CheckButton done={done} label={task.title} onCheck={(e) => { e.stopPropagation(); ctx.onToggle?.(task); }} />
       <div class="vbody">
         <button type="button" class="vtitle open-task">
           {task.title}
@@ -608,21 +603,6 @@ function journalLabel(task: Task, ctx: Ctx) {
   return /^\d{4}-\d{2}-\d{2}$/.test(title ?? "") ? `Journal · ${dayLabel(title!, ctx.today)}` : "Journal";
 }
 
-export function dayLabel(day: string, today: string) {
-  if (day === today) return "Today";
-  if (day === addDays(today, 1)) return "Tomorrow";
-  if (day === addDays(today, -1)) return "Yesterday";
-  const d = parseYmd(day);
-  const base = `${d.getDate()} ${MONTHS[d.getMonth()]}`;
-  return day.slice(0, 4) === today.slice(0, 4) ? base : `${base} ${d.getFullYear()}`;
-}
-
-function minutes(m: number) {
-  if (m < 60) return `${m} min`;
-  const h = Math.floor(m / 60);
-  const rest = m % 60;
-  return rest ? `${h} h ${rest} min` : `${h} h`;
-}
 
 function two(n: number) {
   return String(n).padStart(2, "0");
