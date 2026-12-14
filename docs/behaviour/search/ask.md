@@ -6,7 +6,7 @@ Ask answers a question from the user's notes. On the Search screen the user type
 
 ## The simple case
 
-The user has "Use AI" on and a saved model. The user types "what did we decide about pricing?" in Search and presses the Ask button. The button shows "Asking". After a few seconds a formatted answer appears, with a "Sources" list of the notes it used.
+The user has "Use AI" on and a saved model. The user types "what did we decide about pricing?" in Search and presses the Ask button. The button shows "Asking". After a few seconds a formatted answer appears, with a "Sources" list of the notes it used. A day the model writes as "2026-11-21" shows in the workspace's date format, "21 Nov" (with the year when it is not this year's), except in code, links, file names and times; the stored answer keeps the text as the model wrote it. AI bar replies and answers kept beside a note's words show days the same way.
 
 ## The interaction, event by event
 

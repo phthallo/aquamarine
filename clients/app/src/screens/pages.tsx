@@ -71,7 +71,7 @@ import { LinkedFrom, refParts } from "./record_links_field";
 import { fillPill } from "../extensions/icons";
 import { glideTo } from "~/lib/glide";
 import { notesLinking, rewriteLinks, skippedLinksNote } from "../note_rename";
-import { canLink, renameLinks } from "../wikilink_rename";
+import { renameLinks } from "../wikilink_rename";
 import { matchTitles } from "../editor/note_titles";
 import { openGraph } from "./link_graph_widget";
 import { convertRecord, type ConvertMode, type RecordKind } from "../convert";
@@ -411,7 +411,7 @@ function PageEditor(props: PageViewProps) {
     if (next.toLowerCase() === from.old.toLowerCase()) return;
     // The open note's own links change in the editor, which saves them.
     const self = serverId();
-    const own = !disposed && self && from.linking.includes(self) && canLink(next) ? renameLinks(body(), from.old, next) : null;
+    const own = !disposed && self && from.linking.includes(self) ? renameLinks(body(), from.old, next) : null;
     if (own != null) {
       setBody(own);
       changed();

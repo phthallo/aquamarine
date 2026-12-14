@@ -710,6 +710,15 @@ impl Publication {
     /// page's title never leaves the server.
     pub(crate) async fn view(&self, conn: &mut PgConnection) -> Result<Value, ApiError> {
         let row = &self.row;
+        // Daily notes and links to them read as the owner writes dates.
+        let preferences: Option<Value> =
+            sqlx::query_scalar("SELECT preferences FROM accounts WHERE id = $1")
+                .bind(row.account_id)
+                .fetch_optional(&mut *conn)
+                .await?;
+        let date_format =
+            crate::preferences::get(&preferences.unwrap_or(Value::Null), "date_format");
+        let date_format = date_format.as_str().unwrap_or("day_month");
         // Links to pages on another host need the whole URL.
         let mut hrefs: HashMap<Uuid, String> = HashMap::new();
         for (page, domain, slug, host) in
@@ -744,7 +753,10 @@ impl Publication {
             .map(|(name, _)| name)
             .collect();
         let files = format!("{}/files/", self.path());
-        let body = publish::view(&row.body, |link| match row.link_targets.get(link.key()) {
+        let resolve = |link: &aquamarine_core::markdown::WikiLink| match row
+            .link_targets
+            .get(link.key())
+        {
             Some(Value::String(id)) => publish::Target::Note {
                 href: Uuid::parse_str(id)
                     .ok()
@@ -757,7 +769,10 @@ impl Publication {
                 }
             }
             _ => publish::Target::Missing,
-        });
+        };
+        let body = publish::view_dated(&row.body, resolve, Some(date_format));
+        let title = aquamarine_core::markdown::day_label(&row.title, date_format)
+            .unwrap_or_else(|| row.title.clone());
         let shows = |key: &str| {
             row.display
                 .get(key)
@@ -811,7 +826,7 @@ impl Publication {
             Value::Null
         };
         Ok(json!({
-            "title": row.title,
+            "title": title,
             "body": body,
             "look": row.look,
             "display": row.display,
@@ -1091,12 +1106,13 @@ async fn resolve_links(
     if keys.is_empty() {
         return Ok(Vec::new());
     }
-    let ids: Vec<Option<Uuid>> = sqlx::query_scalar(
-        "SELECT (SELECT id FROM pages WHERE account_id = $1 AND kind = 'page' AND \
-         (LOWER(title) = k.key OR EXISTS (SELECT 1 FROM unnest(aliases) a WHERE LOWER(a) = k.key)) \
-         ORDER BY archived_at IS NOT NULL LIMIT 1) \
+    let ids: Vec<Option<Uuid>> = sqlx::query_scalar(&format!(
+        "SELECT (SELECT id FROM pages WHERE account_id = $1 AND kind = 'page' AND {} \
+         ORDER BY {}, archived_at IS NOT NULL LIMIT 1) \
          FROM unnest($2::text[]) WITH ORDINALITY k(key, n) ORDER BY n",
-    )
+        super::link_match("k.key"),
+        super::link_rank("k.key"),
+    ))
     .bind(account)
     .bind(&keys)
     .fetch_all(&mut *conn)
@@ -1188,9 +1204,14 @@ async fn check_items(
     let mut items = Vec::new();
     for link in &links {
         // Duplicates are dropped as written, before the title is stripped.
-        let open = link.range.start + if link.embed { 3 } else { 2 };
-        let written = &shown[open..link.range.end];
-        let written = &written[..written.find([']', '|', '#']).unwrap_or(written.len())];
+        let raw = &shown[link.range.clone()];
+        // A Markdown link to a note's file names it by the file.
+        let written = if raw.starts_with("[[") || raw.starts_with("![[") {
+            let written = &shown[link.range.start + if link.embed { 3 } else { 2 }..link.range.end];
+            &written[..written.find([']', '|', '#']).unwrap_or(written.len())]
+        } else {
+            link.title.as_str()
+        };
         let key = (link.embed, written, link.alias.as_deref());
         if seen.contains(&key) {
             continue;

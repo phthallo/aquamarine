@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { mockIPC, clearMocks } from "@tauri-apps/api/mocks";
 import { Store } from "../src/store";
+import { notesLinking } from "../src/note_rename";
 import { fakeServer, memoryStorage, SIGN_IN_CODE } from "./fake_server.js";
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -1711,5 +1712,30 @@ describe("outbox", () => {
     await store.flush();
     expect(store.pending).toBe(0);
     expect(server.state.pages.map((p) => [p.title, p.body]).slice(1)).toEqual([["Diary", "Lunch with Carl\n\nNews: rain\n"]]);
+  });
+});
+
+describe("Markdown links to notes' files", () => {
+  const offline = () => new Store(memoryStorage(), { fetch: async () => { throw new TypeError("offline"); } });
+  const page = (id, title, body, extra = {}) => ({ id, title, body, kind: "page", parent_id: null, ...extra });
+
+  it("go to the note by title, by file name, then without a copy number", () => {
+    const store = offline();
+    for (const p of [
+      page("q4", "Q4: plan", ""),
+      page("report", "Report", ""),
+      page("report2", "Report (2)", ""),
+      page("folder", "Projects", "", { kind: "folder" }),
+      page("trip", "Trip plan", "", { parent_id: "folder" }),
+      page("links", "Links", "[a](Q4-%20plan.md) [b](Projects/Trip%20plan.md) [c](Report%20(2).md) [d](Report%20(3).md) [e](Gone.md)")
+    ]) store.pages.set(p.id, p);
+    // [name a link holds, the note it goes to]
+    for (const [name, id] of [["Q4- plan", "q4"], ["q4: plan", "q4"], ["Report (2)", "report2"], ["Report (3)", "report"], ["Gone", undefined]]) {
+      expect(store.linkTarget(name)?.id, name).toBe(id);
+    }
+    for (const id of ["q4", "trip", "report", "report2"]) expect(store.backlinksOf(store.pages.get(id)).map((p) => p.id), id).toEqual(["links"]);
+    expect(store.noteFolders("Trip plan")).toEqual(["Projects"]);
+    // Renaming a note rewrites the notes that name it by its file too.
+    expect(notesLinking(store, store.pages.get("q4"), "Q4: plan")).toEqual(["links"]);
   });
 });

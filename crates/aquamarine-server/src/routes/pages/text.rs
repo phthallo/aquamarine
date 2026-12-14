@@ -32,11 +32,44 @@ fn push_unique(out: &mut Vec<String>, value: String) {
     }
 }
 
-/// `Page#wikilink_titles` for a body this server can read.
+/// A Markdown link or image, `[text](address)` or
+/// `[text](<address> "title")`.
+static MARKDOWN_LINK: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r#"\[(?:[^\]\\\n]|\\.)*\]\( *(?:<([^>\n]*)>|((?:[^\s()]|\([^\s()]*\))+)) *(?:"[^"\n]*" *)?\)"#,
+    )
+    .unwrap()
+});
+
+/// `Page#wikilink_titles` for a body this server can read, with the note
+/// each Markdown link to a `.md` file names (its file name, which
+/// `refresh_links` also matches), in the order they are written.
 pub fn wikilink_titles(body: &str) -> Vec<String> {
+    let mut found: Vec<(usize, String)> = WIKILINK
+        .captures_iter(body)
+        .map(|caps| {
+            (
+                caps.get(0).map_or(0, |m| m.start()),
+                ruby_strip(&caps[1]).to_string(),
+            )
+        })
+        .collect();
+    for caps in MARKDOWN_LINK.captures_iter(body) {
+        let href = caps
+            .get(1)
+            .or_else(|| caps.get(2))
+            .map_or("", |m| m.as_str());
+        if let Some(title) = aquamarine_core::markdown::note_path_title(href) {
+            let title = ruby_strip(&title).to_string();
+            if !title.is_empty() {
+                found.push((caps.get(0).map_or(0, |m| m.start()), title));
+            }
+        }
+    }
+    found.sort_by_key(|(at, _)| *at);
     let mut out = Vec::new();
-    for caps in WIKILINK.captures_iter(body) {
-        push_unique(&mut out, ruby_strip(&caps[1]).to_string());
+    for (_, title) in found {
+        push_unique(&mut out, title);
     }
     out
 }
@@ -373,6 +406,35 @@ mod tests {
         assert_eq!(parsed.category.as_deref(), Some("Planning"));
         assert_eq!(parsed.note_date.as_deref(), Some("2026-11-20"));
         assert_eq!(parsed.link_titles, vec!["Trip", "Ideas"]);
+    }
+
+    #[test]
+    fn markdown_links_to_note_files_are_links_too() {
+        // (body, link titles in the order written)
+        for (body, titles) in [
+            (
+                "[the plan](Trip%20plan.md) [[Ideas]]",
+                vec!["Trip plan", "Ideas"],
+            ),
+            (
+                "[[Ideas]] [x](Projects/Japan/Trip%20plan.md#Day)",
+                vec!["Ideas", "Trip plan"],
+            ),
+            (
+                "![embed](Trip.md) [a](<Trip plan.md> \"t\")",
+                vec!["Trip", "Trip plan"],
+            ),
+            ("| [a\\|b](Trip.md) |", vec!["Trip"]),
+            ("[a](Report%20(2).md)", vec!["Report (2)"]),
+            ("[a](Report%20%282%29.md)", vec!["Report (2)"]),
+            (
+                "[a](https://x.org/Trip.md) [b](photo.png) [c](/Trip.md)",
+                vec![],
+            ),
+            ("[Trip](Trip.md) [[Trip]]", vec!["Trip"]),
+        ] {
+            assert_eq!(wikilink_titles(body), titles, "{body}");
+        }
     }
 
     #[test]

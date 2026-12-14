@@ -1460,6 +1460,7 @@ const HANDLERS: Record<string, Handler> = {
     return { name: this.store.workspaceName, user: this.store.userName, timezone, currency: workspaceCurrency(timezone) };
   },
   "workspace.layout"() { return this.store.preferences.layout ?? null; },
+  "workspace.dateFormat"() { return this.store.pref("date_format") || "day_month"; },
   "workspace.view"() { return this.view?.() || NO_VIEW; },
   "workspace.open"(ext, [route]) {
     if (!ext.commandsRunning) throw new Error("workspace.open only works while one of the extension's commands runs");

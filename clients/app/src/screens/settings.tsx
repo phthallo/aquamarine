@@ -148,6 +148,7 @@ function General(props: { store: Store }) {
           </div>
         </Row>
         <PrefRow store={props.store} name="week_start" />
+        <PrefRow store={props.store} name="link_style" />
       </ManagersOnly>
       <Row label="Double-click opens in a new tab" for="pref-double_click_new_tab" hint="A single click then waits a moment before it opens.">
         <div class="row">

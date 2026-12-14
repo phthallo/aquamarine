@@ -16,7 +16,7 @@ This document also owns the Settings screen itself: its fourteen tabs and how th
 Preferences come in two kinds, and the server decides which kind a key is (`MEMBER_KEYS` in `crates/aquamarine-server/src/preferences.rs`).
 
 - **Each member's own**, which follow that member to every device and change nothing for anyone else: theme, accent, font, density, panels, widgets, start page, task view, custom CSS and its extension switch, the two double-click settings, the Tasks filter, the pane layout, the Today dashboard, the sidebar's link order, hidden links and width, the theme colours, the theme style, saved themes, the two report emails and the model that answers on the Search page (`ask_model`).
-- **The workspace's**, which every member sees with the same value: the workday fields (Start, End, Days, Time zone, Clock, Dates, Week starts, Focus length, Default task length), "Tasks from the journal" and the integration sync interval.
+- **The workspace's**, which every member sees with the same value: the workday fields (Start, End, Days, Time zone, Clock, Dates, Week starts, Link style, Focus length, Default task length), "Tasks from the journal" and the integration sync interval.
 
 Every member can change their own. Only the owner and admins can change the workspace's; a plain member sees those controls greyed out under "Only the workspace owner and admins can change these." ([members](members.md) for roles).
 
@@ -105,6 +105,7 @@ Defaults are the server's. A new workspace may differ where onboarding set a val
 | Formats (workspace): Clock | Segments | 24-hour, 12-hour | 24-hour | How times are written, for example on the calendar. |
 | Formats (workspace): Dates | Drop-down | 4 Nov 2026, Nov 4 2026, 04/11/2026, 11/04/2026, 2026-11-04 | 4 Nov 2026 | How dates are written. The choices are fixed examples, not today's date. |
 | Week starts (workspace) | Segments | Monday, Sunday | Monday | The first day of calendar weeks and of the week report. |
+| Link style (workspace) | Drop-down | Wikilinks [[Note]], Markdown links [text](note.md) | Wikilinks [[Note]] | Hint: "How links to notes are written. Links already in notes stay as they are." How the editor and the AI write new links to notes ([links and backlinks](../notes/links-and-backlinks.md#starting)). Both kinds are read as links either way. |
 | Double-click opens in a new tab | Switch | on or off | on | Hint: "A single click then waits a moment before it opens." The rules are in [actions and input](../foundations/actions-and-input.md#starting). |
 | Double-click speed | Number, "ms" | 150 to 800 | 225 | How long a single click waits for a second one. Shown only while the switch is on. |
 

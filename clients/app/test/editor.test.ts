@@ -2,7 +2,8 @@ import { describe, it, expect, afterEach, onTestFinished, vi } from "vitest";
 import { NodeSelection, TextSelection, type EditorState } from "prosemirror-state";
 import { EditorView } from "prosemirror-view";
 import { undo } from "prosemirror-history";
-import { fromMarkdown, toMarkdown, schema } from "../src/editor/markdown_doc";
+import { fromMarkdown, noteLinkNode, toMarkdown, schema } from "../src/editor/markdown_doc";
+import { setLinkStyle } from "../src/note_links";
 import { createState, createView, command, insertBlock, replaceState, setLink, tableActions, type Format } from "../src/editor/rich";
 import { slashHint } from "../src/editor/slash";
 import { cellAt } from "../src/editor/tables";
@@ -685,5 +686,35 @@ describe("source formatting", () => {
   it("links the selection with the url selected", () => {
     expect(run("see docs", "docs", insertLink)).toEqual({ text: "see [docs](url)", selected: "url" });
     expect(run("see https://x.test", "https://x.test", insertLink).text).toBe("see [](https://x.test)");
+  });
+});
+
+describe("a link to a note inserted in the rich editor", () => {
+  afterEach(() => setLinkStyle("wikilink", () => []));
+
+  // Puts the link to `title` with `words` in place of "X" in `source`.
+  function insert(source: string, title: string, words?: string) {
+    const parsed = fromMarkdown(source);
+    let state = createState(parsed.doc, { placeholder: "" });
+    const { from, to } = find(state, "X");
+    state = state.apply(state.tr.replaceWith(from, to, noteLinkNode(title, words)));
+    return toMarkdown(state.doc, parsed);
+  }
+
+  it("is a wikilink by default and a Markdown link to the note's file where the workspace writes those", () => {
+    // [source, title, words, as a wikilink, as a Markdown link]
+    const cases: [string, string, string | undefined, string, string][] = [
+      ["See X.\n", "Trip plan", undefined, "See [[Trip plan]].\n", "See [Trip plan](Projects/Trip%20plan.md).\n"],
+      ["See X.\n", "Trip plan", "the plan", "See [[Trip plan|the plan]].\n", "See [the plan](Projects/Trip%20plan.md).\n"],
+      ["See X.\n", "Report (2)", undefined, "See [[Report (2)]].\n", "See [Report (2)](Report%20%282%29.md).\n"],
+      ["| a |\n| --- |\n| X |\n", "Trip plan", undefined, "| a |\n| --- |\n| [[Trip plan]] |\n", "| a |\n| --- |\n| [Trip plan](Projects/Trip%20plan.md) |\n"]
+    ];
+    const folders = (t: string) => (t === "Trip plan" ? ["Projects"] : []);
+    for (const [source, title, words, wiki, markdown] of cases) {
+      setLinkStyle("wikilink", folders);
+      expect(insert(source, title, words), title).toBe(wiki);
+      setLinkStyle("markdown", folders);
+      expect(insert(source, title, words), title).toBe(markdown);
+    }
   });
 });

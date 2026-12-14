@@ -30,6 +30,7 @@ import { isLocal, isNote, type Store } from "./store";
 import type { DirEntry, LocalFs } from "./platform";
 import { note, undoNote } from "./notify";
 import type { Page, Task } from "./types";
+import { fileName } from "./note_links";
 
 const META = ".aquamarine";
 const TASK_FILES: Record<string, string> = { inbox: "Tasks/Unscheduled.md", planned: "Tasks/Planned.md", done: "Tasks/Done.md" };
@@ -105,12 +106,7 @@ const pathKey = (account: string) => `vault_path:${account}`;
 // Set when the person chose to keep a workspace without a folder.
 const skipKey = (account: string) => `vault_skipped:${account}`;
 
-// A title of only dots would be "." or ".." on disk. A leading dot would
-// make a hidden file, which the folder scan skips and then takes for deleted.
-export function fileName(title: string | null | undefined) {
-  const name = (title || "").replace(/[\\/:*?"<>|]/g, "-").trim();
-  return /^\.*$/.test(name) ? "Untitled" : name.replace(/^\./, "-");
-}
+export { fileName };
 
 // "Folder/Parent/Title.md", as the server's vault export names it. Sections
 // have no folder on disk.
