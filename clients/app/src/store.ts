@@ -3798,7 +3798,7 @@ export class Store extends EventTarget {
   // Whether the open workspace has one member, asked once per workspace. Not
   // knowing counts as shared, so decrypted text is never sent to be dropped.
   private aloneIn: { account: string | null; alone: Promise<boolean> } | null = null;
-  private alone() {
+  alone() {
     if (this.aloneIn?.account !== this.accountId) {
       this.aloneIn = { account: this.accountId, alone: this.api.members().then((m) => m.members.length === 1, () => false) };
     }
