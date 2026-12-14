@@ -42,7 +42,8 @@ const type = (input: HTMLInputElement, value: string) => { input.value = value; 
 
 describe("settings", () => {
   it("gives every preference a control on some tab or one of its subpages", async () => {
-    const { el, show } = await open({ font: "serif", work_days: ["monday"], focus_minutes: 25, ai_enabled: false, timezone: "Europe/London", custom_css: "", double_click_new_tab: true });
+    // Search answers on, as their model is offered only then.
+    const { el, show } = await open({ font: "serif", work_days: ["monday"], focus_minutes: 25, ai_enabled: true, timezone: "Europe/London", custom_css: "", double_click_new_tab: true });
     // The web has no workspace folder, so that tab is named for its members.
     expect([...el.querySelectorAll("[role=tab]")].map((t) => t.textContent)).toEqual(SETTINGS_TABS.map((t) => (t === "Members and folder" ? "Members" : t)));
     const shown = new Set<string>();

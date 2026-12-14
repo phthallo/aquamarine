@@ -212,15 +212,18 @@ function Email(props: { store: Store }) {
   );
 }
 
-// Answers on the Search page run on their own Anthropic key, apart from the
-// models above.
+// Answers on the Search page are a workspace setting on a key the workspace
+// shares, so they cannot run on a member's own models.
 function SearchAnswers(props: { store: Store }) {
+  const store = useStore(props.store);
   return (
     <div class="group">
-      <p class="group-hint">These use their own Anthropic key, apart from your models.</p>
+      <p class="group-hint">A workspace setting for every member, on an Anthropic key the workspace shares. Your models under "Models" are only yours.</p>
       <ManagersOnly store={props.store}>
         <PrefRow store={props.store} name="ai_enabled" label="Answer questions typed on the Search page" />
-        <PrefRow store={props.store} name="ai_model" label="Model" />
+        <Show when={store().preferences.ai_enabled}>
+          <PrefRow store={props.store} name="ai_model" label="Model" />
+        </Show>
         <AskKey store={props.store} />
       </ManagersOnly>
     </div>
