@@ -1,6 +1,7 @@
 import { isNote, type Store } from "../store";
 import type { Page } from "../types";
 import { attempt, undoNote } from "../notify";
+import { noteTitle } from "../format";
 import { confirmArchive } from "./takedown";
 
 // Archives a note, or deletes a folder or section and moves its contents up
@@ -16,7 +17,7 @@ export async function archivePage(store: Store, p: Page) {
   };
   attempt(async () => {
     await store.archivePage(p.id, options);
-    const text = isNote(p) ? `Archived ${p.title || "Untitled"}` : `Deleted ${p.title || "Untitled"}. Its contents moved up a level.`;
+    const text = isNote(p) ? `Archived ${noteTitle(p)}` : `Deleted ${noteTitle(p)}. Its contents moved up a level.`;
     undoNote(text, restore, () => store.archivePage(p.id, options));
   });
 }

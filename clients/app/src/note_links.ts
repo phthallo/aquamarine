@@ -4,7 +4,7 @@
 // [[2026-11-21]]") becomes a link on those words, so the date is not shown
 // twice. A Markdown link to a note's file, `[text](Folder/Note%20name.md)`,
 // as Obsidian writes with wikilinks turned off, opens the note.
-import { fmtDayLabel } from "./format";
+import { fmtDayLabel, titleDay } from "./format";
 
 // The title of the note a relative link to a `.md` file names, or null for
 // any other address.
@@ -15,16 +15,6 @@ export function notePathTitle(href: string): string | null {
   try { name = decodeURIComponent(path.slice(path.lastIndexOf("/") + 1)); } catch { return null; }
   // The workspace folder names a second note of the same title "Title (2).md".
   return /^.+\.md$/i.test(name) ? name.slice(0, -3).replace(/ \(\d+\)$/, "") : null;
-}
-
-const ISO_DAY = /^(\d{4})-(\d{2})-(\d{2})$/;
-
-// The day a daily note's title names, or null for any other title.
-export function titleDay(title: string): Date | null {
-  const m = ISO_DAY.exec(title.trim());
-  if (!m) return null;
-  const d = new Date(+m[1], +m[2] - 1, +m[3]);
-  return d.getMonth() === +m[2] - 1 && d.getDate() === +m[3] ? d : null;
 }
 
 // What a reader sees of a link: its alias, else the date a daily note's

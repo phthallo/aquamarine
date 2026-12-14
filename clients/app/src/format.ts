@@ -127,6 +127,24 @@ export function fmtDayLabel(d: Date, todayYmd: string = isoDate(new Date()), for
   return numeric(format) || d.getFullYear() === Number(todayYmd.slice(0, 4)) ? day : `${day} ${d.getFullYear()}`;
 }
 
+const ISO_DAY = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+// The day a daily note's title names, or null for any other title.
+export function titleDay(title: string): Date | null {
+  const m = ISO_DAY.exec(title.trim());
+  if (!m) return null;
+  const d = new Date(+m[1], +m[2] - 1, +m[3]);
+  return d.getMonth() === +m[2] - 1 && d.getDate() === +m[3] ? d : null;
+}
+
+// A note's title as rows show it. A daily note keeps its ISO title and
+// reads as that day, as a link to it does; no title reads "Untitled".
+export function noteTitle(page: { title?: string | null } | null | undefined) {
+  const title = page?.title;
+  const day = title ? titleDay(title) : null;
+  return day ? fmtDayLabel(day) : title || "Untitled";
+}
+
 // When a note's content last changed; a page from before edited_at existed
 // has only updated_at.
 export const editedAt = (page: { edited_at?: string; updated_at?: string }) => page.edited_at ?? page.updated_at;

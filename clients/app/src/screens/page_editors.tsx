@@ -18,6 +18,7 @@ import { referencePicker, WIKILINK_CLAIM, type ReferenceSource } from "./referen
 import { CaretMenu, stepIndex } from "./caret_menu";
 import { IconButton } from "~/ui/icon-button";
 import { COARSE, useMedia } from "~/ui/responsive";
+import { noteTitle } from "~/format";
 import "prosemirror-view/style/prosemirror.css";
 
 type Open = (link: { wiki?: string; href?: string; text?: string }) => void;
@@ -639,7 +640,7 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
             <Show when={linking() != null && linkRows() > 0}>
               <CaretMenu
                 label="Link to"
-                items={[...linkNotes().map((n) => n.title), ...(linkAddress() ? [`Link to ${linkAddress()}`] : [])]}
+                items={[...linkNotes().map((n) => noteTitle(n)), ...(linkAddress() ? [`Link to ${linkAddress()}`] : [])]}
                 index={linkIndex()}
                 onHover={setLinkIndex}
                 onPick={pickLink}

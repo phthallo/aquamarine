@@ -8,7 +8,7 @@ import { addDays } from "../calendar";
 import type { Widget } from "../layout";
 import { attempt, finishTask } from "../notify";
 import { draggable } from "../dnd";
-import { dayLabel, editedAt, fmtDate, fmtFullDate, fmtMonth, fmtRelative, fmtSecondsShort, fmtTime, fmtWeekday, isoDate } from "../format";
+import { dayLabel, editedAt, fmtFullDate, fmtMonth, fmtRelative, fmtSecondsShort, fmtTime, fmtWeekday, isoDate, noteTitle } from "../format";
 import { dayOf, wallClock } from "../zone";
 import { render, outline } from "../markdown";
 import { byDue, DraftNotice } from "./tasks";
@@ -104,8 +104,7 @@ export function widgetTitle(store: Store, widget: Widget) {
 export function pickRecord(store: Store, needs: "page" | "task" | "routine"): Promise<Partial<Widget> | null> {
   const noun = needs === "page" ? "note" : needs;
   // A daily note's title is its ISO date; it reads as "Sun 13 Dec" and still matches the date typed.
-  const pageLabel = (title: string) => (/^\d{4}-\d{2}-\d{2}$/.test(title) ? fmtDate(new Date(`${title}T00:00`)) : title);
-  const items = needs === "page" ? (store.pageList as Page[]).map((p) => ({ id: p.id, label: pageLabel(p.title), match: p.title, field: "page_id" as const }))
+  const items = needs === "page" ? (store.pageList as Page[]).map((p) => ({ id: p.id, label: noteTitle(p), match: p.title, field: "page_id" as const }))
     : needs === "task" ? (store.openTasks as Task[]).map((t) => ({ id: t.id, label: t.title, match: t.title, field: "task_id" as const }))
     : store.routineList.map((r) => ({ id: r.id, label: r.name, match: r.name, field: "routine_id" as const }));
   return new Promise((resolve) => {
@@ -838,7 +837,7 @@ function RecentWidget(props: WidgetProps) {
     <WidgetBody class="recent-list" ref={setRoot}>
       <OpenButton head={props.head} label="Open notes" onOpen={() => props.nav.open("pages")} />
       <For each={pages()} fallback={<WidgetEmpty text="No notes yet" />}>{(p) => (
-        <a class="recent" href="#" onClick={(e) => { e.preventDefault(); props.nav.page(p.id); }} {...draggable({ type: "page", page_id: p.id }, p.title || "Untitled")}><span>{p.title || "Untitled"}</span><span class="when">{fmtRelative(editedAt(p))}</span></a>
+        <a class="recent" href="#" onClick={(e) => { e.preventDefault(); props.nav.page(p.id); }} {...draggable({ type: "page", page_id: p.id }, noteTitle(p))}><span>{noteTitle(p)}</span><span class="when">{fmtRelative(editedAt(p))}</span></a>
       )}</For>
     </WidgetBody>
   );
