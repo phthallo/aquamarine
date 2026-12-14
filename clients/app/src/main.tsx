@@ -44,18 +44,31 @@ async function startCrashReports(store: Store) {
   if (!ready()) await new Promise<void>((resolve) => { const stop = store.subscribe(() => { if (ready()) { stop(); resolve(); } }); });
   // Turned off on another device: nothing kept here is sent.
   if (store.diagnosticsConsent !== "granted") queue.clearWaiting();
-  // Someone who never saw onboarding (invited to a workspace, or skipped
-  // it) is asked once on this device, at the edge of the screen.
-  const asked = `aquamarine.crash-question-shown.${store.me?.user.id}`;
-  if (store.diagnosticsConsent == null && !store.needsOnboarding && !localStorage.getItem(asked)) {
-    localStorage.setItem(asked, "1");
-    note(`${queue.CRASH_QUESTION}? It's off until you turn it on.`, "", {
-      label: "Open settings",
-      run: () => { window.location.hash = "#/settings/about/diagnostics"; }
-    });
-  }
+  askCrashQuestion(store, queue.CRASH_QUESTION);
   await crashes.sendWaiting((report) => store.api.sendCrashReport(report), earlier);
   crashes.keepPanics(panics);
+}
+
+// Someone who never saw onboarding (invited to a workspace, or skipped it)
+// is asked on this device, at the edge of the screen, until they answer or
+// close the question. Onboarding asks the same question, so the note is not
+// shown while onboarding is open. A question that another note replaced is
+// asked again at the next start.
+function askCrashQuestion(store: Store, question: string) {
+  const asked = `aquamarine.crash-question-shown.${store.me?.user.id}`;
+  if (localStorage.getItem(asked)) return;
+  let hide: (() => void) | null = null;
+  const update = () => {
+    if (!store.signedIn || store.diagnosticsConsent != null) { hide?.(); stop(); return; }
+    if (store.needsOnboarding) { hide?.(); hide = null; return; }
+    if (hide || !store.hasWorkspace || store.me == null) return;
+    hide = note(`${question}? It's off until you turn it on.`, "", {
+      label: "Open settings",
+      run: () => { window.location.hash = "#/settings/about/diagnostics"; }
+    }, { stay: true, onDone: () => { localStorage.setItem(asked, "1"); stop(); } });
+  };
+  const stop = store.subscribe(update);
+  update();
 }
 
 async function bootLauncher(store: Store) {
