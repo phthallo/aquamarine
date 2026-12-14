@@ -17,14 +17,14 @@ import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
 import { Logo } from "~/ui/logo";
 import { TOUCH_PHONE } from "~/ui/responsive";
-import { fmtRelative, isoDate } from "../format";
+import { fmtRelative, isoDate, noteTitle } from "../format";
 import { attempt, note, redoLast, undoLast } from "../notify";
 import { pageScreen } from "./pages";
 import { PageTree } from "./page_tree";
 import { Notifications } from "./notifications";
 import { Popover, PopoverTrigger, PopoverContent } from "~/ui/popover";
 import { Palette, isMac, isPaletteKey, keyLabel, paletteKeys, type Command, type Icon, type PaletteItem } from "./palette";
-import { SETTINGS_TABS, confirmSignOut, settingsTabSlug } from "./settings";
+import { SETTINGS_TABS, confirmSignOut, settingsTabSlug } from "./settings_tabs";
 import { checkServerVersion, copyDiagnostics, updateAvailable, versionsTitle } from "./settings/about";
 import { Bug, CalendarRange, ChartColumn, Ellipsis, Keyboard, LayoutTemplate } from "lucide-solid";
 import { weekStart } from "../calendar";
@@ -668,7 +668,7 @@ export function Shell(props: { store: Store }) {
       { label: "Sign out", kind: "Do", glyph: LogOut, aliases: ["log out"], run: () => confirmSignOut(s) },
       ...(hostFor(s)?.views() || []).map((v) => go(v.name, VIEW_ICONS[v.icon] || Puzzle, viewRoute(v.extensionId, v.id))),
       ...(hostFor(s)?.commands() || []).map((c) => ({ label: `${c.extensionName}: ${c.name}`, kind: "Extension", glyph: Puzzle, run: () => attempt(() => hostFor(s)!.runCommand(c.extensionId, c.id)) })),
-      ...(s.pageList as Page[]).map((p) => ({ label: p.title, kind: "Note", glyph: p.icon || FileText, run: () => nav.page(p.id) })),
+      ...(s.pageList as Page[]).map((p) => ({ label: noteTitle(p), aliases: [p.title], kind: "Note", glyph: p.icon || FileText, run: () => nav.page(p.id) })),
       ...st.projectList.map((p: Project) => ({ label: p.name, kind: "Project", glyph: Folder, run: () => nav.open("tasks/list", { filter: { project_id: p.id } }) })),
       ...(s.routineList as Routine[]).map((r) => ({ label: r.name, kind: "Routine", glyph: r.icon || Repeat, run: () => nav.routine(r.id) })),
       ...(s.openTasks as Task[]).map((t) => ({ label: t.title, kind: "Task", glyph: Circle, run: () => taskSheet(s, t.id) }))
@@ -834,7 +834,7 @@ export function Shell(props: { store: Store }) {
             <div class="favorites" role="group" aria-label="Favorite notes">
               <For each={favorites()}>{(p) => (
                 <a class="tree-row" href={`#/page/${p.id}`} aria-current={activePage() === p.id ? "page" : undefined}>
-                  <span class="glyph">{p.icon || <Star size={13} />}</span><span class="title">{p.title || "Untitled"}</span>
+                  <span class="glyph">{p.icon || <Star size={13} />}</span><span class="title">{noteTitle(p)}</span>
                 </a>
               )}</For>
             </div>

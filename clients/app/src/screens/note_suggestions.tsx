@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, on, onCleanup, For, Show, type 
 import { Portal } from "solid-js/web";
 import { referenceHref, referenceLabel, referenceMarkdown } from "../references";
 import { BLANK, contextDay, MASK, MAX_VISIBLE, noteStructure, plainLine, refKey, taskAt, TASK_AT, timeLabel, SuggestionTracker, Vocabulary, type Block, type ContextDay, type Extra, type Frame, type Known, type Line, type Place, type PlanPart, type Result, type Shown, type SuggestionRef } from "../suggestions";
-import { fmtDay, isoDate } from "../format";
+import { fmtDay, isoDate, noteTitle } from "../format";
 import { dateOrder, datePhrases, type DateOrder } from "../date_phrases";
 import { typoName } from "../fuzzy";
 import { useStore } from "../solid";
@@ -439,7 +439,7 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
       const found = store.localSearch(term);
       const self = page.pageId();
       return [
-        ...found.pages.filter((p) => p.id !== self).map((p) => ({ label: p.title || "Untitled", open: () => page.open({ wiki: p.title }) })),
+        ...found.pages.filter((p) => p.id !== self).map((p) => ({ label: noteTitle(p), open: () => page.open({ wiki: p.title }) })),
         ...found.tasks.map((t) => ({ label: t.title, open: () => nav.task(t.id) }))
       ].slice(0, RELATED_LIMIT);
     }
@@ -1278,7 +1278,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     if (!id || entry?.undone) return;
     // The editor is gone, so the link goes into the note as saved.
     if (closed) {
-      if (pageId) src.linkSaved(pageId, words.text, recordLink({ kind: made.type, id, title }).markdown);
+      if (pageId) src.linkSaved(pageId, words.text, recordLink({ kind: made.type, id, title: words.text.trim() || title }).markdown);
       return;
     }
     const at = wordsNow(words, entry?.block);
@@ -1325,12 +1325,15 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     const written = writtenIn(from, words);
     const refs = written.flatMap((w) => w.href.match(ENTRY_HREF)?.[1] ?? []);
     const kept = written.filter((w) => !ENTRY_HREF.test(w.href));
-    const link = recordLink(record);
     // Undo puts the words back; in the rich editor a linked name returns as
     // its label.
     const block = blockAt(from);
     const replaced = kept.length ? words.slice(0, kept[0].start) : words;
     const text = block?.linked ? replaced.replace(new RegExp(MASK, "g"), (_, i: number) => block.linked!.find((l) => block.from + l.at === from + i)?.text ?? "") : replaced;
+    // The link's text is the writer's words as typed, not the record's
+    // title; a person linked in them is named by the link's text.
+    const typed = text.replace(/\[([^\]\n]*)\]\([^)\s]*\)/g, "$1").replace(new RegExp(MASK, "g"), "").replace(/\s+/g, " ").trim();
+    const link = recordLink({ ...record, title: typed || record.title });
     // From the end, so earlier offsets hold: the words between kept links
     // go, and the record's link takes the words before the first.
     const removed: Link = { kind: "text", markdown: "" };
@@ -1709,7 +1712,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       } else {
         const title = f.title;
         const note = src.note(title);
-        if (note) actions.push({ label: `Link to ${note.title}`, run: run(() => linkWords(linkFor({ kind: "note", ...note }, item.text), sug.kind)) });
+        if (note) actions.push({ label: `Link to ${noteTitle(note)}`, run: run(() => linkWords(linkFor({ kind: "note", ...note }, item.text), sug.kind)) });
         else if (!entries.length) actions.push({ label: "Create note", run: run(() => { const made = src.createNote(title); accepted(sug.kind); linkOver(item, linkFor({ kind: "note", ...made }, item.text)); }) });
       }
     }

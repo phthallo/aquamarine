@@ -62,6 +62,10 @@ pub const CASES: &[Case] = &[
         capture_destinations,
     ),
     case(
+        "ai/capture-prompt-lists-the-active-projects",
+        capture_projects,
+    ),
+    case(
         "ai/capture-ends-without-text-and-without-an-error",
         capture_without_text,
     ),
@@ -3909,6 +3913,51 @@ fn capture_destinations(env: &Env) -> Outcome {
         )?;
         if row.contains("Quillmoor") || row.contains("destinations") {
             return Err(format!("the run's row kept the titles: {row}"));
+        }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    result
+}
+
+/// A capture run's prompt lists the workspace's active projects with their
+/// ids, so the model can give a task one without looking them up first.
+fn capture_projects(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let listener = listen_in_turn(3945, requests.clone(), stop.clone(), REPLY)?;
+    let result = (|| {
+        let ws = enabled(env)?;
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:3945/v1", "model": "llama3" }),
+        )?;
+        let active: Vec<(Uuid, &str)> = ["Aquamarine releases", "Writing", "Home"]
+            .into_iter()
+            .enumerate()
+            .map(|(i, name)| Ok((super::projects::seed(&ws, name, i as i32, false)?, name)))
+            .collect::<Result<_, String>>()?;
+        super::projects::seed(&ws, "Old garden", 9, true)?;
+        let started = ws.post(
+            "/ai/runs",
+            json!({ "prompt": "need to merge the widgets branch tmrw morning, then check prod deploy around 9:30", "context": { "capture": true } }),
+        )?;
+        let run = aquamarine_contract::id_of(&started.body)?;
+        finished(&ws, &run)?.same("/status", json!("done"))?;
+        let sent = requests.lock().map_err(|e| e.to_string())?;
+        let body = &sent.first().ok_or("the run reached no model")?.body;
+        for (id, name) in &active {
+            let line = format!("- {name} (id: {id})");
+            if !body.contains(&line) {
+                return Err(format!("the prompt lacks {line:?}: {body}"));
+            }
+        }
+        if body.contains("Old garden") {
+            return Err(format!("the prompt lists an archived project: {body}"));
         }
         Ok(())
     })();

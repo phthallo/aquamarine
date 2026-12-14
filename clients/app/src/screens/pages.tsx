@@ -18,7 +18,7 @@ import { NARROW, useMedia } from "~/ui/responsive";
 import { noteMore, setNoteMore, type NoteMore } from "./bottom_nav";
 import { attempt, note, undoNote } from "../notify";
 import { LoadState } from "./load_state";
-import { editedAt, fmtDate, fmtFullDate, fmtRelative, isoDate } from "../format";
+import { editedAt, fmtDate, fmtFullDate, fmtRelative, isoDate, noteTitle } from "../format";
 import { tagChipClass } from "../views/task_views";
 import { PageTree } from "./page_tree";
 import { render, properties, setProperties, outline, wordCount, propertyFields } from "../markdown";
@@ -136,7 +136,7 @@ export function Pages(props: { store: Store; nav: Pick<Nav, "page" | "newPage" |
           <Show when={showArchived()}>
             <div id="archived-notes">
               <For each={store().archivedPages}>{(p) => (
-                <RecordRow class="archived" icon={FileText} glyph={p.icon || undefined} title={p.title}>
+                <RecordRow class="archived" icon={FileText} glyph={p.icon || undefined} title={noteTitle(p)}>
                   <Button size="sm" variant="ghost" onClick={() => attempt(() => props.store.restorePage(p.id))}>Restore</Button>
                   <Button size="sm" variant="ghost" onClick={() => deleteForever(props.store, p)}>Delete</Button>
                 </RecordRow>
@@ -150,7 +150,7 @@ export function Pages(props: { store: Store; nav: Pick<Nav, "page" | "newPage" |
 }
 
 async function deleteForever(store: Store, page: Page) {
-  if (!(await confirm(`Delete ${page.title || "Untitled"} for good?`, { action: "Delete", danger: true }))) return false;
+  if (!(await confirm(`Delete ${noteTitle(page)} for good?`, { action: "Delete", danger: true }))) return false;
   return attempt(() => store.deletePage(page.id));
 }
 
@@ -483,7 +483,7 @@ function PageEditor(props: PageViewProps) {
     if (!options) return;
     if (!(await attempt(() => props.store.archivePage(id, options)))) return;
     props.nav.go("pages");
-    if (page && isNote(page)) undoNote(`Archived ${page.title || "Untitled"}`, () => props.store.restorePage(id), () => props.store.archivePage(id, options));
+    if (page && isNote(page)) undoNote(`Archived ${noteTitle(page)}`, () => props.store.restorePage(id), () => props.store.archivePage(id, options));
   }
 
   // From the text as typed, saved first.
@@ -800,7 +800,7 @@ function NoteMenu(props: { store: Store; nav: Pick<Nav, "go">; pageId: string; t
       <DropdownMenuTrigger as={IconButton} size="sm" label="Note options" hidden={props.hideTrigger}><Ellipsis size={14} /></DropdownMenuTrigger>
       <DropdownMenuContent>
         <Show when={props.store.aiEnabled}>
-          <DropdownMenuItem onSelect={() => props.store.ai.askAbout(`page:${props.pageId}`, props.title || "Untitled")}>Ask about this</DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => props.store.ai.askAbout(`page:${props.pageId}`, noteTitle({ title: props.title }))}>Ask about this</DropdownMenuItem>
         </Show>
         <DropdownMenuItem onSelect={props.onGraph}>Graph</DropdownMenuItem>
         <DropdownMenuItem onSelect={props.onHistory}>History</DropdownMenuItem>
@@ -1031,7 +1031,7 @@ function Reader(props: { store: Store; body: string; backlinks: Page[]; onEdit: 
       <Show when={props.backlinks.length}>
         <section class="backlinks">
           <h2>Linked from</h2>
-          <For each={props.backlinks}>{(p) => <a href={`#/page/${p.id}`}>{p.title}</a>}</For>
+          <For each={props.backlinks}>{(p) => <a href={`#/page/${p.id}`}>{noteTitle(p)}</a>}</For>
         </section>
       </Show>
     </>

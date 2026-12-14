@@ -8,7 +8,7 @@ import type { Screen } from "./shell";
 import { Button } from "~/ui/button";
 import { attempt } from "../notify";
 import { fmtRelative } from "../format";
-import { confirm, confirmLeave, withUnopenedKeys } from "./confirm";
+import { confirm, withUnopenedKeys } from "./confirm";
 import { shortList } from "./takedown";
 import { ApiError } from "../api";
 import { hostFor } from "../extensions/host";
@@ -41,16 +41,8 @@ import { storageSize } from "../attachments";
 import { DeleteAccount } from "./settings/delete_account";
 import { Progress } from "~/ui/progress";
 
-export const SETTINGS_GROUPS = [
-  { name: "You", tabs: ["General", "Appearance", "Workday"] },
-  { name: "AI", tabs: ["Behaviour", "Models and tools", "History"] },
-  { name: "Workspace", tabs: ["Members and folder", "Tags", "Integrations", "Extensions", "Data"] },
-  { name: "Account", tabs: ["Sign-in and devices", "Encryption", "About"] }
-] as const;
-export type SettingsTab = (typeof SETTINGS_GROUPS)[number]["tabs"][number];
-export const SETTINGS_TABS: readonly SettingsTab[] = SETTINGS_GROUPS.flatMap((g) => g.tabs);
-// The tab's name in a route and in an element id.
-export const settingsTabSlug = (tab: string) => tab.toLowerCase().replace(/ /g, "-");
+import { SETTINGS_GROUPS, SETTINGS_TABS, confirmSignOut, settingsTabSlug, type SettingsTab } from "./settings_tabs";
+
 // Only the desktop app has a workspace folder.
 const tabLabel = (tab: SettingsTab) => (tab === "Members and folder" && !inTauri() ? "Members" : tab);
 
@@ -125,11 +117,6 @@ function focusOnceShown(el: () => HTMLElement | undefined) {
     const node = el();
     if (node?.isConnected) node.focus();
   });
-}
-
-export async function confirmSignOut(store: Store) {
-  const ok = store.pending ? await confirmLeave(store, "Sign out") : await confirm("Sign out of this device?", { action: "Sign out", danger: true });
-  if (ok) store.signOut();
 }
 
 function General(props: { store: Store }) {

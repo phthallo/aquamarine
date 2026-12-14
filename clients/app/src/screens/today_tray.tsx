@@ -7,7 +7,7 @@ import type { AiBlock, AiRun, Page } from "../types";
 import type { CaptureMessage, FileFound } from "../capture";
 import type { Filed } from "../filing";
 import { embedMarkdown } from "../attachments";
-import { fmtDate, fmtDay } from "../format";
+import { fmtDate, fmtDay, noteTitle } from "../format";
 import { movePage, moveDestinations } from "./page_tree";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { attempt } from "../notify";
@@ -267,7 +267,7 @@ function filingPlace(store: Store, item: FileFound) {
   if (kind === "recipe") return "Recipes";
   if (kind === "project") return (id && store.projects.get(id)?.name) || "a project";
   const page = id ? store.pages.get(id) ?? [...store.pages.values()].find((p) => store.serverId(p.id) === id) : undefined;
-  return page ? page.title || "Untitled" : "the top level";
+  return page ? noteTitle(page) : "the top level";
 }
 
 // Tasks the end-of-day sweep found in the journal, each added or dismissed,
@@ -337,7 +337,7 @@ function FiledLine(props: { store: Store; nav: Pick<Nav, "page">; id: string; fi
     if (!p) return "Filed";
     const trail = folderTrail(props.store, p);
     // A new note is named by its folder, a note added to by its own title.
-    return `Filed to ${(f.appended != null || !trail.length ? [...trail, p.title || "Untitled"] : trail).join(" / ")}`;
+    return `Filed to ${(f.appended != null || !trail.length ? [...trail, noteTitle(p)] : trail).join(" / ")}`;
   };
   const open = (id: string) => props.nav.page(id);
   const movable = () => props.filed.guess && !props.filed.task && !props.filed.recipe;

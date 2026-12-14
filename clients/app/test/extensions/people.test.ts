@@ -98,3 +98,49 @@ describe("asking the AI about a person", () => {
     expect(await shown(off.store, off.host, off.ids[0])).not.toContain("data-ask");
   });
 });
+
+describe("Deleting a person", () => {
+  it("removes them with their log, gifts, money and birthday, leaves shared entries with the others, and Undo brings all of it back", async () => {
+    const server = fakeServer({});
+    const record = (collection: string, data: Record<string, unknown>) => {
+      const id = crypto.randomUUID();
+      server.state.records.push({ id, extension_id: "people", collection, data, tags: [] });
+      return id;
+    };
+    const ana = record("people", { name: "Ana", birthday: "1990-04-12" });
+    const ben = record("people", { name: "Ben" });
+    record("interactions", { person_ids: [ana], date: "2026-01-02", kind: "call" });
+    const shared = record("interactions", { person_ids: [ana, ben], date: "2026-01-03", kind: "meal", event_id: "hangout" });
+    record("gifts", { person_id: ana, title: "Book", status: "idea" });
+    const sharedGift = record("gifts", { person_id: ana, person_ids: [ana, ben], title: "Tickets", status: "given" });
+    record("debts", { person_id: ana, direction: "they_owe", amount: 20 });
+    server.state.events.push(
+      { id: "birthday", extension_id: "people", record_id: ana, title: "Ana's birthday", starts_at: "1990-04-12T00:00:00.000Z", ends_at: "1990-04-13T00:00:00.000Z", all_day: true, recurrence: "yearly" },
+      { id: "hangout", extension_id: "people", record_id: ana, title: "Meal with Ana and Ben", starts_at: "2026-01-03T00:00:00.000Z", ends_at: "2026-01-04T00:00:00.000Z", all_day: true }
+    );
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const host = new ExtensionHost(store, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox });
+    await host.load();
+    await host.install((await host.index()).find((e) => e.id === "people")!);
+    await host.enable("people");
+    await settle();
+    type Row = { id: string; collection: string; data: Record<string, unknown> };
+    const state = () => ({
+      records: (server.state.records as Row[]).map((r) => [r.collection, r.id, r.data]).sort(),
+      events: (server.state.events as { title: string; record_id: string }[]).map((e) => [e.title, e.record_id]).sort()
+    });
+    const before = state();
+
+    const done = await host.viewAction("people", "people", "delete", {}, ana);
+    expect(done.toast).toMatchObject({ text: "Deleted Ana", undo: { action: "restore", value: ana } });
+    const rows = server.state.records as Row[];
+    expect(rows.map((r) => r.collection).sort()).toEqual(["gifts", "interactions", "people"]);
+    expect(rows.find((r) => r.id === shared)!.data.person_ids).toEqual([ben]);
+    expect(rows.find((r) => r.id === sharedGift)!.data).toMatchObject({ person_id: ben });
+    expect(state().events).toEqual([["Meal with Ana and Ben", ben]]);
+
+    await host.viewAction("people", "people", "restore", { value: ana }, "");
+    expect(state()).toEqual(before);
+  });
+});

@@ -209,13 +209,36 @@ function markRule(pattern: RegExp, type: MarkType) {
   });
 }
 
+// A list marker typed at the start of an empty list item, as when the
+// writer types "- " on the line Enter continued, is taken as the marker of
+// that item rather than a list inside it: the text goes, and a bullet
+// marker makes the item a plain one, a number makes the list numbered.
+// Tab nests an item.
+function itemMarker() {
+  return new InputRule(/^([-+*]|\d+[.)])\s$/, (state, match, start, end) => {
+    const $from = state.selection.$from;
+    const item = $from.depth >= 2 ? $from.node($from.depth - 1) : null;
+    if (item?.type !== n.list_item || $from.index($from.depth - 1) !== 0 || $from.parent.content.size !== match[0].length - 1) return null;
+    const tr = state.tr.delete(start, end);
+    const list = $from.node($from.depth - 2);
+    const type = /\d/.test(match[1]) ? n.ordered_list : n.bullet_list;
+    if (type === n.bullet_list && item.attrs.checked != null) tr.setNodeMarkup($from.before($from.depth - 1), undefined, { ...item.attrs, checked: null });
+    if (list.type !== type) tr.setNodeMarkup($from.before($from.depth - 2), type, type === n.bullet_list ? { tight: list.attrs.tight, bullet: match[1] } : { order: 1, tight: list.attrs.tight, delim: match[1].slice(-1) });
+    return tr;
+  });
+}
+
 function rules() {
   return inputRules({
     rules: [
       textblockTypeInputRule(/^(#{1,6})\s$/, n.heading, (match) => ({ level: match[1].length })),
       wrappingInputRule(/^\s*>\s$/, n.blockquote),
-      wrappingInputRule(/^\s*([-+*])\s$/, n.bullet_list, (match) => ({ bullet: match[1] })),
-      wrappingInputRule(/^(\d+)\.\s$/, n.ordered_list, (match) => ({ order: +match[1] }), (match, node) => node.childCount + node.attrs.order === +match[1]),
+      itemMarker(),
+      // A list typed one item per line is tight: no blank lines between items.
+      wrappingInputRule(/^\s*([-+*])\s$/, n.bullet_list, (match) => ({ bullet: match[1], tight: true })),
+      wrappingInputRule(/^(\d+)\.\s$/, n.ordered_list, (match) => ({ order: +match[1], tight: true }), (match, node) => node.childCount + node.attrs.order === +match[1]),
+      // A typed `[[Target]]` or `[[Target|label]]` becomes a link.
+      new InputRule(/!?\[\[[^[\]\n]+\]\]$/, (state, match, start, end) => state.tr.replaceWith(start, end, n.wikilink.create({ raw: match[0] })), { inCodeMark: false }),
       new InputRule(/^\[([ xX])\]\s$/, (state, match, start, end) => {
         const item = ancestor(state, (x) => x.type === n.list_item);
         if (!item || state.selection.$from.parentOffset !== match[0].length - 1) return null;

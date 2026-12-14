@@ -3,6 +3,7 @@
 // this device, so encrypted workspaces work the same as plain ones.
 import { CONFLICT_COPY, isNote, type Store } from "./store";
 import type { Page } from "./types";
+import { noteTitle } from "./format";
 import { coreRef, parseCoreRef, type CoreKind } from "./links";
 import { linkIndexFor } from "./link_index";
 import { PREFIXES } from "./references";
@@ -83,7 +84,7 @@ export function graphAround(store: Store, pageId: string, depth: 1 | 2 = 1): Loc
   const placed = new Map<string, GraphNode>();
   const edges: GraphEdge[] = [];
   const add = (node: GraphNode) => { placed.set(node.id, node); return node; };
-  add({ id: centre.id, kind: "note", label: centre.title || "Untitled", side: "centre", step: 0, parent: null });
+  add({ id: centre.id, kind: "note", label: noteTitle(centre), side: "centre", step: 0, parent: null });
 
   const noteOut = new Set(graph.get(centre.id)?.out ?? []);
   const noteIn = new Set(graph.get(centre.id)?.in ?? []);
@@ -130,11 +131,11 @@ export function graphAround(store: Store, pageId: string, depth: 1 | 2 = 1): Loc
   const first: GraphNode[] = [];
   for (const id of noteOut) {
     const page = store.pages.get(id);
-    if (shown(page)) first.push({ id, kind: "note", label: page.title || "Untitled", side: "out", step: 1, parent: null, both: noteIn.has(id) || undefined });
+    if (shown(page)) first.push({ id, kind: "note", label: noteTitle(page), side: "out", step: 1, parent: null, both: noteIn.has(id) || undefined });
   }
   for (const id of noteIn) {
     const page = store.pages.get(id);
-    if (!noteOut.has(id) && shown(page)) first.push({ id, kind: "note", label: page.title || "Untitled", side: "in", step: 1, parent: null });
+    if (!noteOut.has(id) && shown(page)) first.push({ id, kind: "note", label: noteTitle(page), side: "in", step: 1, parent: null });
   }
   first.push(...leaves, ...inLeaves.values());
   first.sort((a, b) => (a.side === b.side ? 0 : a.side === "out" ? -1 : 1) || byKindAndLabel(a, b));
@@ -156,7 +157,7 @@ export function graphAround(store: Store, pageId: string, depth: 1 | 2 = 1): Loc
       for (const id of new Set([...near.out, ...near.in])) {
         const page = store.pages.get(id);
         if (placed.has(id) || !shown(page)) continue;
-        const node: GraphNode = { id, kind: "note", label: page.title || "Untitled", side: parent.side, step: 2, parent: parent.id };
+        const node: GraphNode = { id, kind: "note", label: noteTitle(page), side: parent.side, step: 2, parent: parent.id };
         placed.set(id, node);
         edges.push(near.out.has(id) ? { from: parent.id, to: id } : { from: id, to: parent.id });
         (isDaily(page) ? daily : mine).push(node);

@@ -7,7 +7,7 @@ import { Popover, PopoverTrigger, PopoverContent } from "~/ui/popover";
 import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
 import { attempt, note, undoNote, undoWindow } from "../notify";
-import { fmtFullDate, fmtRelative } from "../format";
+import { fmtFullDate, fmtRelative, noteTitle } from "../format";
 import { ApiError } from "../api";
 import { confirm } from "./confirm";
 import { LoadState } from "./load_state";
@@ -46,8 +46,8 @@ const STATE_LABELS: Record<State, string> = {
 export async function confirmUnpublish(store: Store, page: Page): Promise<{ confirmTakedown: boolean } | null> {
   const linkers = publishedLinkers(store, page);
   if (!linkers.length) return { confirmTakedown: false };
-  const names = shortList(linkers.map((p) => `“${p.title}”`));
-  const ok = await confirm(`Unpublish “${page.title || "Untitled"}”?`, {
+  const names = shortList(linkers.map((p) => `“${noteTitle(p)}”`));
+  const ok = await confirm(`Unpublish “${noteTitle(page)}”?`, {
     body: `Links to it from ${names} turn grey. Publishing again puts it back at the same address.`, action: "Unpublish", danger: true
   });
   return ok ? { confirmTakedown: true } : null;

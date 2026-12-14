@@ -2,7 +2,8 @@
 import { describe, it, expect, vi } from "vitest";
 import { Store } from "../src/store";
 import { CODE_REFUSALS, fakeAi, fakeServer, memoryStorage, SIGN_IN_CODE } from "./fake_server.js";
-import { settingsScreen, settingsTabSlug, SETTINGS_TABS } from "../src/screens/settings";
+import { settingsScreen } from "../src/screens/settings";
+import { settingsTabSlug, SETTINGS_TABS } from "../src/screens/settings_tabs";
 import { PREFERENCE_GROUPS } from "../src/preference_fields.js";
 import { PRESETS, exportTheme, snapshot } from "../src/theme";
 import { saveFile } from "../src/platform.js";

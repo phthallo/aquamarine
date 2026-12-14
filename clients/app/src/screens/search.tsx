@@ -15,7 +15,7 @@ import { EmptyState } from "~/ui/empty-state";
 import { TaskRow } from "./tasks";
 import { LoadState } from "./load_state";
 import { draggable } from "../dnd";
-import { editedAt, fmtDate, fmtRelative } from "../format";
+import { editedAt, fmtDate, fmtRelative, noteTitle } from "../format";
 import { render } from "../markdown";
 import { noteSearched, recentRecords, searchedRecently } from "../recent";
 import { openEvent, openFoundRecord } from "./open_reference";
@@ -252,7 +252,7 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
             <section class="section">
               <h2>Sources</h2>
               <For each={a().sources}>{(p) => (
-                <RecordRow href={`#/page/${p.id}`} icon={FileText} glyph={p.icon || undefined} title={p.title} {...draggable({ type: "page", page_id: p.id }, p.title)} />
+                <RecordRow href={`#/page/${p.id}`} icon={FileText} glyph={p.icon || undefined} title={noteTitle(p)} {...draggable({ type: "page", page_id: p.id }, noteTitle(p))} />
               )}</For>
             </section>
           </Show>
@@ -262,7 +262,7 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
         <section class="section">
           <h2>Recent</h2>
           <For each={recent()}>{(row) => (row.kind === "page"
-            ? <RecordRow href={`#/page/${row.page.id}`} icon={FileText} glyph={row.page.icon || undefined} title={row.page.title || "Untitled"} when={fmtRelative(editedAt(row.page))} {...draggable({ type: "page", page_id: row.page.id }, row.page.title)} />
+            ? <RecordRow href={`#/page/${row.page.id}`} icon={FileText} glyph={row.page.icon || undefined} title={noteTitle(row.page)} when={fmtRelative(editedAt(row.page))} {...draggable({ type: "page", page_id: row.page.id }, noteTitle(row.page))} />
             : <RecordRow onClick={() => props.nav.task(row.task.id)} icon={row.task.status === "done" ? CircleCheck : Circle} title={row.task.title} />
           )}</For>
         </section>
@@ -283,8 +283,8 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
               <section class="section">
                 <h2>Notes <span class="count">{r().pages.length}</span></h2>
                 <For each={r().pages}>{(p) => (
-                  <RecordRow href={`#/page/${p.id}`} icon={FileText} glyph={p.icon || undefined} when={fmtRelative(editedAt(p))} {...draggable({ type: "page", page_id: p.id }, p.title)}
-                    title={<Show when={snippetOf(p, r().query)} fallback={p.title}>{(line) => <><span class="name">{p.title}</span><Snippet text={line()} query={r().query} /></>}</Show>} />
+                  <RecordRow href={`#/page/${p.id}`} icon={FileText} glyph={p.icon || undefined} when={fmtRelative(editedAt(p))} {...draggable({ type: "page", page_id: p.id }, noteTitle(p))}
+                    title={<Show when={snippetOf(p, r().query)} fallback={noteTitle(p)}>{(line) => <><span class="name">{noteTitle(p)}</span><Snippet text={line()} query={r().query} /></>}</Show>} />
                 )}</For>
               </section>
             </Show>

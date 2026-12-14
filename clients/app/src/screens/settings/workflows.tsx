@@ -6,7 +6,7 @@ import { ToolFields, toolArguments, toolValues, type ToolValues } from "./tool_f
 import { Button } from "~/ui/button";
 import { useStore } from "../../solid";
 import { attempt, deleteNote, errorText, note, undoWindow } from "../../notify";
-import { fmtDay, fmtTime } from "../../format";
+import { fmtDay, fmtTime, noteTitle } from "../../format";
 import { dayOf } from "../../zone";
 import { notesSealed } from "../../suggest_setting";
 import { CORE, keysFor } from "../../collection_keys";
@@ -527,7 +527,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   const deviceOffered = () => !owned() && !reviewing() && !fixed() && draft.starts.every((s) => s.start.kind === "schedule" || s.start.kind === "interval");
   const names: Names = {
     project: (id) => props.store.projects.get(id)?.name,
-    note: (id) => { const p = props.store.pages.get(id); return p && (p.title || "Untitled"); },
+    note: (id) => { const p = props.store.pages.get(id); return p && noteTitle(p); },
     get records() { return props.blocks?.records; }
   };
   const runsOnDevice = () => (owned() ? editing()!.runs_on === "device" : deviceOffered() && device());
