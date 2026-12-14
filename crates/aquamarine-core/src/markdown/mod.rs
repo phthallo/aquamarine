@@ -18,6 +18,7 @@
 mod columns;
 mod date_links;
 mod html;
+mod note_links;
 pub mod publish;
 pub(crate) mod scan;
 
@@ -28,6 +29,10 @@ use comrak::{Arena, Options, parse_document};
 
 pub use date_links::{merge_date_words, merge_date_words_except};
 pub use html::{LinkView, RenderOptions, render_html};
+pub use note_links::{
+    day_label, encode_segment, file_name, note_link, note_path_title, wikilinks_to_markdown,
+    without_copy_number,
+};
 
 /// Where a note's code, comments and wikilinks are. Ranges are byte offsets
 /// into the parsed text.
@@ -363,6 +368,14 @@ pub(crate) fn settle(
                 && let Some((len, label)) = misses.reference(s, at)
             {
                 return Some((len, Token::Reference(unescape(&s[label]))));
+            }
+            // A Markdown link to a note's file resolves as a wikilink does,
+            // so a note that is not published never shows its name.
+            if mode == Settle::WikilinksAndReferences
+                && let Some(found) = misses.note_link(s, at, || note_links::note_link_at(s))
+            {
+                let len = found.len;
+                return Some((len, Token::Wiki(found.wikilink(&text, at))));
             }
             misses
                 .wikilink(s, at, || wikilink_clear_of(s, at, &code))

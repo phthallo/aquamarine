@@ -47,10 +47,49 @@ describe("markdown", () => {
       ["aliased in a table cell", "| Day |\n|---|\n| [[2026-11-21\\|21 November]] |", '<td><a href="#" class="wikilink" data-wiki="2026-11-21">21 November</a></td>'],
       ["bare in a table cell", "| Day |\n|---|\n| [[2026-11-21]] |", '<td><a href="#" class="wikilink" data-wiki="2026-11-21">21 Nov</a></td>'],
       ["as a Markdown link to the note's file", "See [the list](../Lists/Packing%20list.md).", 'See <a href="#" class="wikilink" data-wiki="Packing list">the list</a>.'],
-      ["as a Markdown link in a table cell", "| Day |\n|---|\n| [21 November](Daily%20notes/2026-11-21.md) |", '<td><a href="#" class="wikilink" data-wiki="2026-11-21">21 November</a></td>']
+      ["as a Markdown link in a table cell", "| Day |\n|---|\n| [21 November](Daily%20notes/2026-11-21.md) |", '<td><a href="#" class="wikilink" data-wiki="2026-11-21">21 November</a></td>'],
+      ["as a Markdown link whose words are the day", "Moved in [2026-11-21](2026-11-21.md).", 'Moved in <a href="#" class="wikilink" data-wiki="2026-11-21">21 Nov</a>.'],
+      ["as a Markdown link to a second file of the name", "See [r](Report%20(2).md).", 'See <a href="#" class="wikilink" data-wiki="Report (2)">r</a>.']
     ])("shows a link typed %s", (_, source, html) => {
       expect(render(source, { exists: () => true })).toContain(html);
     });
+
+    it.each([
+      ["in a sentence", "Due 2026-11-21, then 2025-01-02.", "Due 21 Nov, then 2 Jan 2025."],
+      ["in a code span", "Type `2026-11-21`.", "<code>2026-11-21</code>"],
+      ["as part of a time", "At 2026-11-21T10:00 sharp.", "At 2026-11-21T10:00 sharp."],
+      ["in a file name", "Open 2026-11-21.md now.", "Open 2026-11-21.md now."],
+      ["not a real day", "On 2026-02-30.", "On 2026-02-30."],
+      ["in a link address", "[notes](https://x.org/2026-11-21)", 'href="https://x.org/2026-11-21"']
+    ])("shows an ISO day in AI prose %s through the date format", (_, source, html) => {
+      expect(render(source, { dates: true })).toContain(html);
+    });
+
+    it("leaves ISO days in notes as written", () => {
+      expect(render("Due 2026-11-21.")).toContain("Due 2026-11-21.");
+    });
+  });
+
+  it("counts Markdown links to notes' files as links", () => {
+    // [source, link targets]
+    const cases = [
+      ["[a](Trip%20plan.md) [[Ideas]]", ["trip plan", "ideas"]],
+      ["![e](Folder/Trip.md) [b](<Trip plan.md> \"t\")", ["trip", "trip plan"]],
+      ["| [a\\|b](Trip.md) |", ["trip"]],
+      ["[a](https://x.org/Trip.md) [b](photo.png) `[c](Code.md)` %%[d](Hidden.md)%%", []],
+      ["[[A]](b.md)", ["a"]]
+    ];
+    for (const [source, names] of cases) expect([...linkTargets(source)], source).toEqual(names);
+  });
+
+  it("reads a note full of unclosed links once", () => {
+    // Unclosed addresses, "[a](b" and "[a](<", are left out: the code-span
+    // parser underneath is slow on them for wikilinks too.
+    for (const opener of ["[a", "![a", "[a\\]"]) {
+      const started = performance.now();
+      expect([...linkTargets(opener.repeat(60_000))]).toEqual([]);
+      expect(performance.now() - started, opener).toBeLessThan(3000);
+    }
   });
 
   it("labels a link written as its own address with the file or page name", () => {

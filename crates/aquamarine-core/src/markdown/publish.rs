@@ -46,7 +46,19 @@ pub fn without_column_markers(text: &str) -> String {
 /// The snapshot as visitors get it, still Markdown: no frontmatter, each
 /// wikilink a link to a published note or muted text, each reference muted
 /// text (`Publication#view_body`). Kept code is left as written.
+/// A Markdown link to a note's file (`[text](Note.md)`) is resolved and
+/// shown the same way, as a wikilink aliased with its text.
 pub fn view(snapshot: &str, resolve: impl Fn(&WikiLink) -> Target) -> String {
+    view_dated(snapshot, resolve, None)
+}
+
+/// [`view`], with each link to a daily note that shows its title, such as
+/// `[[2026-11-21]]`, reading as the day in `date_format`.
+pub fn view_dated(
+    snapshot: &str,
+    resolve: impl Fn(&WikiLink) -> Target,
+    date_format: Option<&str>,
+) -> String {
     let body = &snapshot[scan::frontmatter_len(snapshot).unwrap_or(0)..];
     let (text, tokens, _) = settle(
         super::without_token_chars(body),
@@ -55,25 +67,57 @@ pub fn view(snapshot: &str, resolve: impl Fn(&WikiLink) -> Target) -> String {
         Kept::Published,
     );
     replace_tokens(&text, |i| match &tokens[i] {
-        Token::Wiki(link) => match resolve(link) {
-            Target::Image { src } => {
-                format!("![{}]({src})", markdown_text(image_alt(link)))
+        Token::Wiki(link) => {
+            let link = &dated(link, date_format);
+            match resolve(link) {
+                Target::Image { src } => {
+                    format!("![{}]({src})", markdown_text(image_alt(link)))
+                }
+                target => match link_view(link, &target) {
+                    LinkView::Href(href) => format!("[{}]({href})", markdown_text(link.text())),
+                    LinkView::Off => span("link-off", link.text()),
+                    LinkView::EmbedOff(text) => span("embed-off", &text),
+                    LinkView::Wiki { .. } => unreachable!("link_view never returns Wiki"),
+                },
             }
-            target => match link_view(link, &target) {
-                LinkView::Href(href) => format!("[{}]({href})", markdown_text(link.text())),
-                LinkView::Off => span("link-off", link.text()),
-                LinkView::EmbedOff(text) => span("embed-off", &text),
-                LinkView::Wiki { .. } => unreachable!("link_view never returns Wiki"),
-            },
-        },
+        }
         Token::Reference(label) => span("link-off", label),
     })
 }
 
-/// The wikilinks the publish check lists (`Publication.check`): those in
-/// `text` outside the code publishing keeps.
+/// `link` with the day its daily-note title names as its alias, when it
+/// shows its title: it has no alias, or the alias is the title.
+fn dated(link: &WikiLink, date_format: Option<&str>) -> WikiLink {
+    let shows_title = link.text() == link.title;
+    match date_format.filter(|_| shows_title && !link.embed) {
+        Some(format) => match super::day_label(&link.title, format) {
+            Some(day) => WikiLink {
+                alias: Some(day),
+                ..link.clone()
+            },
+            None => link.clone(),
+        },
+        None => link.clone(),
+    }
+}
+
+/// The links the publish check lists (`Publication.check`): wikilinks and
+/// Markdown links to notes' files in `text` outside the code publishing
+/// keeps, in order.
 pub fn checked_links(text: &str) -> Vec<WikiLink> {
-    super::wikilinks_outside(text, &super::code_ranges(text, false, Kept::Published))
+    let code = super::code_ranges(text, false, Kept::Published);
+    let mut links = super::wikilinks_outside(text, &code);
+    let notes: Vec<WikiLink> = super::note_links::note_links_outside(text, &code)
+        .into_iter()
+        .filter(|n| {
+            !links
+                .iter()
+                .any(|w| w.range.start < n.range.end && n.range.start < w.range.end)
+        })
+        .collect();
+    links.extend(notes);
+    links.sort_by_key(|l| l.range.start);
+    links
 }
 
 /// Whether a link title names a file other than a note

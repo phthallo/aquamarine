@@ -34,6 +34,7 @@ import { sumsOn } from "../line_values/setting";
 import { Calculator, CalendarDays, FileText, Hash, Link2, ListChecks, MessageCircle, RefreshCw, SpellCheck, Square, UserRound, type LucideProps } from "lucide-solid";
 import { SuggestCard, SuggestChip, SuggestItem, SuggestNote, SuggestRow, SuggestText, SuggestTitle, type CardAction } from "../ui/suggest-card";
 import type { Component } from "solid-js";
+import { noteLinkParts, proseDates } from "../note_links";
 
 // The margin key of a kept answer.
 const ANSWER = "answer|";
@@ -151,6 +152,8 @@ export interface SuggestEdit {
 // What "Link" writes, as Markdown and as the rich editor's node.
 export type Link =
   | { kind: "wikilink"; markdown: string }
+  // A Markdown link to a note's file, where the workspace writes those.
+  | { kind: "notelink"; markdown: string; text: string; href: string }
   | { kind: "reference"; markdown: string; href: string; label: string }
   | { kind: "text"; markdown: string };
 
@@ -159,8 +162,8 @@ export type Link =
 export function linkFor(ref: SuggestionRef, text: string): Link | null {
   if (ref.kind === "note") {
     if (/[[\]|#^\n]/.test(ref.title)) return null;
-    const label = text.toLowerCase() === ref.title.toLowerCase() || /[[\]|\n]/.test(text) ? "" : `|${text}`;
-    return { kind: "wikilink", markdown: `[[${ref.title}${label}]]` };
+    const parts = noteLinkParts(ref.title, /\n/.test(text) ? undefined : text);
+    return parts.link ? { kind: "notelink", markdown: parts.markdown, ...parts.link } : { kind: "wikilink", markdown: parts.markdown };
   }
   if (ref.kind === "record") {
     const name = ref.saved ?? ref.name;
@@ -1853,7 +1856,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
         <Show when={data()} fallback={<SuggestNote>This device has no key for it.</SuggestNote>}>{(d) => (
           <>
             <SuggestNote>“{d().quote.length > QUOTE_SHOWN ? `${d().quote.slice(0, QUOTE_SHOWN)}…` : d().quote}”</SuggestNote>
-            <div class="sg-answer" data-waiting={d().answer == null ? "" : undefined} aria-live="polite">{d().answer ?? "Working…"}</div>
+            <div class="sg-answer" data-waiting={d().answer == null ? "" : undefined} aria-live="polite">{d().answer != null ? proseDates(d().answer!) : "Working…"}</div>
           </>
         )}</Show>
       </SuggestCard>

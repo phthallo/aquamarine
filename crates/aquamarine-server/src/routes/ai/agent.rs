@@ -1975,6 +1975,9 @@ async fn handle(
     // owner's own.
     let stored = stored_body(conn, run.account_id, tool, &args).await?;
     merge_date_links(tool, &mut args, stored.as_deref());
+    if let Some(folders) = markdown_link_folders(conn, run.account_id, tool, &args).await? {
+        write_markdown_links(tool, &mut args, stored.as_deref(), &folders);
+    }
     let on_device = match tools.check_device(tool, &args) {
         toolbox::device::Check::Refused(message) => return Ok(result(&call.id, message, true)),
         toolbox::device::Check::Sealed => true,
@@ -2331,6 +2334,97 @@ fn merge_date_links(tool: &toolbox::Tool, args: &mut Map<String, Value>, stored:
     } else {
         aquamarine_core::markdown::merge_date_words(text)
     };
+}
+
+/// In a workspace whose `link_style` is "markdown", writes the model's
+/// `[[Title]]` and `[[Title|words]]` in a note tool's Markdown as
+/// `[words](Folder/Title.md)`. `folders` holds the folders, root first, of
+/// each lowercased title a note has. As with [`merge_date_links`], lines a
+/// resent note already holds stay as they are, and without the stored body
+/// such a tool's text is left alone.
+fn write_markdown_links(
+    tool: &toolbox::Tool,
+    args: &mut Map<String, Value>,
+    stored: Option<&str>,
+    folders: &HashMap<String, Vec<String>>,
+) {
+    let Some((key, resends)) = note_text_key(tool) else {
+        return;
+    };
+    let Some(Value::String(text)) = args.get_mut(key) else {
+        return;
+    };
+    let path = |title: &str| folders.get(&title.to_lowercase()).cloned();
+    *text = if resends {
+        let Some(stored) = stored else {
+            return;
+        };
+        let kept: std::collections::HashSet<&str> = stored.lines().collect();
+        aquamarine_core::markdown::wikilinks_to_markdown(text, path, |line| kept.contains(line))
+    } else {
+        aquamarine_core::markdown::wikilinks_to_markdown(text, path, |_| false)
+    };
+}
+
+/// The folders of each note a note tool's wikilinks name, when the
+/// workspace writes Markdown links; `None` when it writes wikilinks or the
+/// tool writes no note text.
+async fn markdown_link_folders(
+    conn: &mut PgConnection,
+    account: Uuid,
+    tool: &toolbox::Tool,
+    args: &Map<String, Value>,
+) -> Result<Option<HashMap<String, Vec<String>>>, sqlx::Error> {
+    let Some((key, _)) = note_text_key(tool) else {
+        return Ok(None);
+    };
+    let Some(text) = args.get(key).and_then(Value::as_str) else {
+        return Ok(None);
+    };
+    let preferences: Option<Value> =
+        sqlx::query_scalar("SELECT preferences FROM accounts WHERE id = $1")
+            .bind(account)
+            .fetch_optional(&mut *conn)
+            .await?;
+    let style = crate::preferences::get(&preferences.unwrap_or(Value::Null), "link_style");
+    if style.as_str() != Some("markdown") {
+        return Ok(None);
+    }
+    let titles: Vec<String> = aquamarine_core::markdown::parse(text)
+        .wikilinks()
+        .iter()
+        .map(|l| l.key())
+        .collect();
+    let mut folders: HashMap<String, Vec<String>> = HashMap::new();
+    if titles.is_empty() {
+        return Ok(Some(folders));
+    }
+    // Each note's ancestors, nearest first, up to 50.
+    let rows: Vec<(String, i32, Option<String>, Option<String>)> = sqlx::query_as(
+        "WITH RECURSIVE hit AS ( \
+           SELECT DISTINCT ON (LOWER(title)) LOWER(title) AS key, parent_id FROM pages \
+           WHERE account_id = $1 AND archived_at IS NULL AND kind = 'page' AND LOWER(title) = ANY($2) \
+           ORDER BY LOWER(title), id), \
+         up AS ( \
+           SELECT key, parent_id AS id, 1 AS depth FROM hit \
+           UNION ALL SELECT up.key, p.parent_id, up.depth + 1 FROM up JOIN pages p ON p.id = up.id \
+           WHERE up.depth < 50) \
+         SELECT up.key, up.depth, p.kind, p.title FROM up LEFT JOIN pages p ON p.id = up.id \
+         ORDER BY up.key, up.depth DESC",
+    )
+    .bind(account)
+    .bind(&titles)
+    .fetch_all(&mut *conn)
+    .await?;
+    for (key, _, kind, title) in rows {
+        let path = folders.entry(key).or_default();
+        if let (Some(kind), Some(title)) = (kind, title)
+            && kind != "section"
+        {
+            path.push(title);
+        }
+    }
+    Ok(Some(folders))
 }
 
 /// The plain body of the note a tool that sends lines back names, if the
@@ -2697,6 +2791,8 @@ replaces the waiting one.
 Finish with a short reply: the answer first, in at most two sentences and about thirty words. Use no Markdown beyond
 bold, italic and code. The reply often shows in a small card that cuts it after three lines, so leave out background, guesses about
 causes you could not check and what you could not see, unless it changes the answer.
+Write the reply in normal sentence case, starting each sentence with a capital letter. Write a day as YYYY-MM-DD, such as
+2026-12-15 at 09:30; the app shows it in the user's date format.
 Proposed changes show their own summary and buttons, so never restate them: when you proposed changes, the whole reply
 is at most twelve words, such as a guess you made about them (\"Left out rent; the event doesn't list it.\"), or nothing
 at all. Never say that a change is proposed, name its buttons, or tell the user to tap, click or accept anything.
@@ -3056,6 +3152,65 @@ mod tests {
             args.insert(key.into(), json!(written));
             merge_date_links(&tool(name), &mut args, None);
             assert_eq!(args[key], json!(merged), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_markdown_workspace_gets_the_models_wikilinks_as_markdown_links() {
+        let tool = |name: &str| toolbox::Tool {
+            name: name.into(),
+            description: String::new(),
+            input_schema: json!({}),
+            write: true,
+            server: None,
+            remote_name: None,
+            extension: None,
+        };
+        let folders = HashMap::from([("trip plan".to_string(), vec!["Projects".to_string()])]);
+        let mine = "Booked [[Trip plan]].";
+        let sent = format!("{mine}\nSee [[Trip plan|the plan]].");
+        // (tool, key, stored body, written, saved)
+        for (name, key, stored, written, saved) in [
+            (
+                "notes_append",
+                "text",
+                None,
+                "See [[Trip plan|the plan]].",
+                "See [the plan](Projects/Trip%20plan.md).",
+            ),
+            (
+                "notes_create",
+                "body",
+                None,
+                "[[New idea]]",
+                "[New idea](New%20idea.md)",
+            ),
+            (
+                "notes_update",
+                "body",
+                Some(mine),
+                sent.as_str(),
+                "Booked [[Trip plan]].\nSee [the plan](Projects/Trip%20plan.md).",
+            ),
+            (
+                "notes_replace_section",
+                "text",
+                None,
+                sent.as_str(),
+                sent.as_str(),
+            ),
+            (
+                "tasks_create",
+                "title",
+                None,
+                "[[Trip plan]]",
+                "[[Trip plan]]",
+            ),
+        ] {
+            let mut args = Map::new();
+            args.insert(key.into(), json!(written));
+            write_markdown_links(&tool(name), &mut args, stored, &folders);
+            assert_eq!(args[key], json!(saved), "{name}");
         }
     }
 

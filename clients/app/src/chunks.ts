@@ -1,23 +1,49 @@
 import { note } from "./notify";
-import { reloadApp } from "./platform";
+import { inTauri, reloadApp } from "./platform";
 
 // A deploy replaces the hashed files a page loads later, so a tab opened
 // before it asks for files the server no longer has. Each browser words
-// the failed import differently.
-const MISSING = /Failed to fetch dynamically imported module|error loading dynamically imported module|Importing a module script failed|Unable to preload CSS/i;
+// the failed import differently; Chrome also names the server's JSON 404
+// as the wrong MIME type.
+const MISSING = /Failed to fetch dynamically imported module|error loading dynamically imported module|Importing a module script failed|Unable to preload CSS|Expected a JavaScript.* MIME type/i;
 
 export function isMissingChunk(e: unknown) {
   const text = e instanceof Error ? e.message : typeof e === "string" ? e : "";
   return MISSING.test(text);
 }
 
-export const UPDATED = "Aquamarine was updated. Reload to keep using it.";
+export const UPDATED = "Aquamarine was updated. Reload to get the latest version.";
+
+// The first missing file reloads the tab, which loads the new files. A
+// second within this window means reloading didn't help, so the note asks
+// instead of reloading again.
+const RELOADED_AT = "chunk_reloaded_at";
+const RELOAD_WINDOW_MS = 60_000;
+
+// Marks the reload, and says whether it may go ahead: not when one was
+// marked within the window, or when the mark can't be saved.
+function markReload() {
+  try {
+    if (Date.now() - Number(sessionStorage.getItem(RELOADED_AT) || 0) < RELOAD_WINDOW_MS) return false;
+    sessionStorage.setItem(RELOADED_AT, String(Date.now()));
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 let told = false;
 export function missingChunk() {
   if (told) return;
   told = true;
-  note(UPDATED, "warning", { label: "Reload", run: reloadApp });
+  // The desktop app's files are on the device, so a deploy can't remove them.
+  // Offline, the same import error means the network is down, and a reload
+  // would land on the browser's error page.
+  if (!inTauri() && navigator.onLine && markReload()) {
+    reloadApp();
+    return;
+  }
+  note(UPDATED, "warning", { label: "Reload", run: reloadApp }, { stay: true, primary: true });
 }
 
 export function watchMissingChunks() {

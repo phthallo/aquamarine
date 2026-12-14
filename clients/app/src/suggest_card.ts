@@ -60,11 +60,10 @@ export function sentenceTitle(text: string, from: number, to: number) {
     .replace(/^[\s,;:.-]+|[\s,;:.!?-]+$/g, "");
   if (title.length > TITLE_MAX) {
     const space = title.lastIndexOf(" ", TITLE_MAX);
-    title = title.slice(0, space > TITLE_MAX / 3 ? space : TITLE_MAX);
+    title = title.slice(0, space > TITLE_MAX / 3 ? space : TITLE_MAX).replace(DANGLING, "").replace(/[\s,;:-]+$/, "");
   }
-  title = title.replace(DANGLING, "").replace(/[\s,;:-]+$/, "");
-  if (!/[\p{L}\p{N}]{2,}/u.test(title)) return "";
-  return title[0].toUpperCase() + title.slice(1);
+  // The writer's words, as typed: no capital is added.
+  return /[\p{L}\p{N}]{2,}/u.test(title) ? title : "";
 }
 
 

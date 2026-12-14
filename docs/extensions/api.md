@@ -118,6 +118,7 @@ server refuses the same writes to a plain collection.
 | --- | --- | --- | --- |
 | `workspace.info()` | `read:workspace` | { name, user, timezone, currency } | The workspace's name, the signed-in person's name, the workspace timezone, and its currency as an ISO code ("AUD"): the one of the time zone's region, else of this device's region, else "USD". |
 | `workspace.layout()` | `read:workspace` | Layout | The saved pane layout (the `layout` preference). |
+| `workspace.dateFormat()` | none | string | How the workspace writes dates: `day_month` (4 Nov 2026), `month_day` (Nov 4 2026), `dmy` (04/11/2026), `mdy` (11/04/2026) or `iso` (2026-11-04). |
 | `workspace.view()` | `read:workspace` | { route, pageId } | What the active tab shows. |
 | `workspace.open(route)` | none |  | Opens a route in the active tab, such as `today` or `page/<id>`. Only works while one of the extension's commands or a view's `action` runs, so the person started it. |
 
@@ -280,7 +281,7 @@ signs it out in Settings, Sign-in and devices, under "Apps and tokens".
 | `notes_publication_get` | `read:notes` | `id` | A note's publication, or null, and the links that would not work for visitors if it were published now. |
 | `notes_publish` | `publish:notes` | `id`, `confirm?`, `display?`, `password?`, `expires_at?`, `slug?`, `domain_id?` | Publish a note, or republish it with its current text. Keeps the URL and settings. When links would not work for visitors it fails with the list; call again with `confirm: true` to publish anyway. |
 | `notes_unpublish` | `publish:notes` | `id`, `confirm_takedown?` | Take a published note offline. When other published notes link to it, it fails with their list; call again with `confirm_takedown: true`. |
-| `tasks_list` | `read:tasks` | `status?`, `date?`, `limit?` | List top-level tasks. `status` is inbox, planned or done; `date` lists the tasks scheduled on a day. `limit` defaults to 50, at most 200. |
+| `tasks_list` | `read:tasks` | `status?`, `date?`, `to?`, `limit?` | List top-level tasks. `status` is inbox, planned or done; `date` lists the tasks scheduled or due on a day, and with `to` (at most 31 days after `date`) on every day through `to`. `limit` defaults to 50, at most 200. |
 | `tasks_get` | `read:tasks` | `id` | A task with its subtasks. |
 | `tasks_create` | `write:tasks` | `title`, `notes?`, `priority?`, `due_on?`, `scheduled_at?`, `duration_minutes?`, `project_id?`, `page_id?`, `parent_id?`, `tags?`, `record_refs?`, `source_anchor?` | Create a task. `source_anchor` is the `HH:MM` stamp of the journal entry in `page_id` the task came from. |
 | `tasks_update` | `write:tasks` | `id`, `title?`, `notes?`, `priority?`, `due_on?`, `scheduled_at?`, `duration_minutes?`, `project_id?`, `page_id?`, `parent_id?`, `tags?`, `record_refs?`, `source_anchor?` | Change a task's fields. |

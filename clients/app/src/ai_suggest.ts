@@ -35,6 +35,19 @@ const LINE_MARKER = /^\s*(?:(?:[-*+]|\d+[.)])\s+)?(?:\[[ xX]\]\s+)?/;
 export type AiStatus = "checking" | "nothing" | "failed";
 export const AI_STATUS_TEXT: Record<AiStatus, string> = { checking: "checking…", nothing: "nothing found", failed: "AI didn't answer" };
 
+// A task title keeps the writer's case: the model capitalises titles. Words
+// it copied from the paragraph take their typed form; a reworded title only
+// loses a capital its first word did not have where it was typed.
+function typedTitle(title: string, text: string): string {
+  const at = text.toLowerCase().indexOf(title.toLowerCase());
+  const copied = at < 0 ? "" : text.slice(at, at + title.length);
+  if (copied && copied.toLowerCase() === title.toLowerCase()) return copied;
+  const first = /^\p{L}+/u.exec(title)?.[0];
+  if (!first) return title;
+  const typed = new RegExp(`(?:^|[^\\p{L}])(${first})(?!\\p{L})`, "iu").exec(text)?.[1];
+  return typed && typed !== first && typed.toLowerCase() === first.toLowerCase() ? typed + title.slice(first.length) : title;
+}
+
 // An earlier answer's suggestions after one edit to its paragraph, until
 // the new text is answered: those before the edit stay, those after it
 // move with the text, those around it grow with it (a task over a sentence
@@ -146,6 +159,7 @@ export class AiSuggester {
   noteKind: string | null = null;
   private baseline: Set<string> | null = null;
   private cache = new Map<string, AiSuggestion[]>();
+  private retitled = new WeakMap<AiSuggestion, { text: string; s: AiSuggestion }>();
   private checked = new Map<string, AiCheck[]>();
   private inflight = new Set<string>();
   private checking = new Set<string>();
@@ -378,6 +392,18 @@ export class AiSuggester {
   }
 
   // The answers placed in `blocks`, in document order.
+  // The same object on every call, so a shown suggestion keeps its identity.
+  private typed(s: AiSuggestion, text: string): AiSuggestion {
+    const title = s.kind === "task" ? s.fields.title : undefined;
+    if (!title) return s;
+    const kept = this.retitled.get(s);
+    if (kept?.text === text) return kept.s;
+    const typed = typedTitle(title, text);
+    const out = typed === title ? s : { ...s, fields: { ...s.fields, title: typed } };
+    this.retitled.set(s, { text, s: out });
+    return out;
+  }
+
   items(blocks: Block[]): AiShown[] {
     const out: AiShown[] = [];
     const seen = new Map<string, number>();
@@ -399,7 +425,7 @@ export class AiSuggester {
         const base = `ai|${s.kind}|${text.toLowerCase()}`;
         const n = seen.get(base) ?? 0;
         seen.set(base, n + 1);
-        out.push({ from: block.from + start, to: block.from + s.span[1], text, key: `${base}|${n}`, block, suggestion: s, ...(carriedOver ? { carried: true } : {}), ...(this.baseline?.has(hash) ? { reopened: true } : {}) });
+        out.push({ from: block.from + start, to: block.from + s.span[1], text, key: `${base}|${n}`, block, suggestion: this.typed(s, block.text),...(carriedOver ? { carried: true } : {}), ...(this.baseline?.has(hash) ? { reopened: true } : {}) });
       }
     });
     return out;

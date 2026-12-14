@@ -5,6 +5,7 @@ import { ruleToTaskRepeat, taskRepeatToRule } from "./repeat";
 import { dayOf, instant, validTimezone, wallClock } from "./zone";
 import { derivedFields, setProperties, withoutFrontmatter } from "./markdown";
 import { referenceMarkdown, referencesIn } from "./references";
+import { noteLinkMarkdown } from "./note_links";
 import { note, undoNote } from "./notify";
 
 // Turning a task, event or note into one of the other two kinds, or copying
@@ -172,7 +173,7 @@ function toNote(f: Fields, ctx: ConvertContext, out: Notes): { title: string; bo
     return `- ${referenceMarkdown("", ctx.label?.(ref) || ref, ref.slice(0, at), ref.slice(at + 1))}`;
   }).join("\n");
   const page = f.pageId ? ctx.pageTitle?.(f.pageId) : undefined;
-  const body = joined([f.text, f.meetingUrl, links, page ? `[[${page}]]` : null]);
+  const body = joined([f.text, f.meetingUrl, links, page ? noteLinkMarkdown(page) : null]);
   return {
     title: f.title.trim() || "Untitled",
     body: setProperties(body ? `${body}\n` : "", { tags: f.tags, date: f.day, location: f.location, category: f.category })

@@ -121,6 +121,7 @@ After any of these the user is on the same screen, with a pill that shows either
 
 ## Edge cases
 
+- **A task made from a note's words.** A task the device makes from a line in a note ([note suggestions](../ai/note-suggestions.md)) is titled with the line's words as typed, with no capital added, on Auto and when accepted from the margin; a title the AI copies from the line keeps the line's case, and one it rewords keeps the case of the line's first word, so the pill shows "merge the onboarding lazy chunk" as written. A task typed in quick add or the task editor keeps the title as typed there.
 - **Saved label out of date.** The label in the note is not rewritten when the record is renamed. Other apps, the workspace folder and the public page show the old label.
 - **At most 500 addresses** per note are kept by the server for mentions; any beyond that are shown as pills but not listed as mentions.
 - **A task or event cannot link itself.** The "Linked" field leaves out the record's own address.
