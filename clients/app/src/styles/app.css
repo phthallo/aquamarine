@@ -7,6 +7,7 @@ body { user-select: none; -webkit-user-select: none; }
 input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-user-select: text; }
 
 #app { height: 100%; }
+.app-loading { height: 100%; background: var(--bg); }
 
 /* Centred screens: setup, sign-in, profile, workspaces */
 .gate {
