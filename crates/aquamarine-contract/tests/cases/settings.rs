@@ -955,7 +955,10 @@ fn invitations(env: &Env) -> Outcome {
         None,
         Body::Json(&json!({})),
     )?;
-    joined.same("", json!({ "id": ws.account(), "name": "Kim's workspace" }))?;
+    joined.same(
+        "",
+        json!({ "id": ws.account(), "name": "Kim's workspace", "onboarded": true }),
+    )?;
     env.call(
         "POST",
         &accept,

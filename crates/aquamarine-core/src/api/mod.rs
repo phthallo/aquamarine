@@ -24,4 +24,6 @@ use serde::{Deserialize, Serialize};
 pub struct AccountRef {
     pub id: String,
     pub name: String,
+    /// False until someone finished the workspace's onboarding.
+    pub onboarded: bool,
 }
