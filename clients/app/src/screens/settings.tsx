@@ -1,4 +1,4 @@
-import { createEffect, createResource, createSignal, For, Show, Switch, Match, onCleanup, onMount } from "solid-js";
+import { createEffect, createResource, createSignal, For, Show, Switch, Match, on, onCleanup, onMount } from "solid-js";
 import { ChevronLeft, ChevronRight } from "lucide-solid";
 import { mountScreen, useStore } from "../solid";
 import { useTileSize } from "~/ui/responsive";
@@ -15,6 +15,7 @@ import { ApiError } from "../api";
 import { hostFor } from "../extensions/host";
 import { Row, SwitchRow } from "./settings/row";
 import { inTauri } from "../platform";
+import { TOKENS } from "../theme";
 import { ManagersOnly, Pref, PrefRow } from "./settings/prefs";
 import { Members } from "./settings/members";
 import { Devices, McpAccess } from "./settings/devices";
@@ -36,7 +37,6 @@ import { ThemeEditor } from "./settings/theme";
 import { Domains } from "./settings/domains";
 import { About, Diagnostics } from "./settings/about";
 import { LauncherKey } from "./settings/shortcuts";
-import { holdBodyClass } from "~/ui/body-class";
 import { NOTICE_ACTIONS, type FolderNotice } from "../vault";
 import { storageSize } from "../attachments";
 import { DeleteAccount } from "./settings/delete_account";
@@ -44,26 +44,29 @@ import { Progress } from "~/ui/progress";
 
 export const SETTINGS_GROUPS = [
   { name: "You", tabs: ["General", "Appearance", "Workday"] },
-  { name: "AI", tabs: ["Behaviour", "Models and tools"] },
+  { name: "AI", tabs: ["Behaviour", "Models and tools", "History"] },
   { name: "Workspace", tabs: ["Members and folder", "Tags", "Integrations", "Extensions", "Data"] },
-  { name: "Account", tabs: ["Sign-in and devices", "Encryption", "Developer", "About"] }
+  { name: "Account", tabs: ["Sign-in and devices", "Encryption", "About"] }
 ] as const;
 export type SettingsTab = (typeof SETTINGS_GROUPS)[number]["tabs"][number];
 export const SETTINGS_TABS: readonly SettingsTab[] = SETTINGS_GROUPS.flatMap((g) => g.tabs);
 // The tab's name in a route and in an element id.
 export const settingsTabSlug = (tab: string) => tab.toLowerCase().replace(/ /g, "-");
+// Only the desktop app has a workspace folder.
+const tabLabel = (tab: SettingsTab) => (tab === "Members and folder" && !inTauri() ? "Members" : tab);
 
 // Panels too long or busy for one page open from a row on their tab, as a
 // page of their own. The id is the last part of `settings/<tab>/<id>`.
+const CSS_VARIABLES = [...TOKENS.map((t) => `--${t.key}`), "--font"].join(", ");
+
 export const SUBPAGES: Partial<Record<SettingsTab, readonly { id: string; label: string }[]>> = {
   Appearance: [{ id: "colours", label: "Colours and shape" }, { id: "saved-themes", label: "Saved themes" }, { id: "custom-css", label: "Custom CSS" }],
-  Behaviour: [{ id: "history", label: "History" }],
   "Models and tools": [
     { id: "models", label: "Models" }, { id: "decision-model", label: "Decision model" }, { id: "workflows", label: "Workflows" },
     { id: "web-search", label: "Web search" }, { id: "mcp-servers", label: "MCP servers" }, { id: "search-answers", label: "Search answers" }
   ],
   "Sign-in and devices": [{ id: "mcp-clients", label: "MCP clients" }],
-  Developer: [{ id: "webhooks", label: "Webhooks" }, { id: "diagnostics", label: "Diagnostics" }]
+  About: [{ id: "webhooks", label: "Webhooks" }, { id: "diagnostics", label: "Diagnostics" }]
 };
 
 // Module-level so the chosen tab survives leaving and reopening Settings.
@@ -74,18 +77,28 @@ const setTab = (name: SettingsTab) => {
   setSub(null);
 };
 const subLabel = () => SUBPAGES[tab()]?.find((s) => s.id === sub())?.label;
+// In the main view the address follows the section and subpage shown, so
+// it can be linked to, reloaded and gone back to. The shell then shows the
+// new address in place (settingsScreen's `show`).
+function followRoute(from: Element | null | undefined) {
+  if (!from?.closest(".main-leaf")) return;
+  const path = `/settings/${settingsTabSlug(tab())}${sub() ? `/${sub()}` : ""}`;
+  if (location.hash !== `#${path}`) location.hash = path;
+}
 // Focus goes to the way back when a subpage opens, and to the row that
 // opened it when it closes. Several Settings panes share the open subpage,
 // so each looks only inside the pane `from` is in.
 function openSub(id: string, from: Element) {
   const pane = from.closest(".page.settings");
   setSub(id);
+  followRoute(pane);
   focusOnceShown(() => pane?.querySelector<HTMLElement>(".settings-crumb, .settings-back") ?? undefined);
 }
 function closeSub(from: Element) {
   const pane = from.closest(".page.settings");
   const id = sub();
   setSub(null);
+  followRoute(pane);
   focusOnceShown(() => pane?.querySelector<HTMLElement>(`[data-subpage="${id}"]`) ?? undefined);
 }
 
@@ -199,15 +212,18 @@ function Email(props: { store: Store }) {
   );
 }
 
-// Answers on the Search page run on their own Anthropic key, apart from the
-// models above.
+// Answers on the Search page are a workspace setting on a key the workspace
+// shares, so they cannot run on a member's own models.
 function SearchAnswers(props: { store: Store }) {
+  const store = useStore(props.store);
   return (
     <div class="group">
-      <p class="group-hint">These use their own Anthropic key, apart from your models.</p>
+      <p class="group-hint">A workspace setting for every member, on an Anthropic key the workspace shares. Your models under "Models" are only yours.</p>
       <ManagersOnly store={props.store}>
         <PrefRow store={props.store} name="ai_enabled" label="Answer questions typed on the Search page" />
-        <PrefRow store={props.store} name="ai_model" label="Model" />
+        <Show when={store().preferences.ai_enabled}>
+          <PrefRow store={props.store} name="ai_model" label="Model" />
+        </Show>
         <AskKey store={props.store} />
       </ManagersOnly>
     </div>
@@ -362,7 +378,7 @@ function SectionList(props: { pick: (e: MouseEvent, name: SettingsTab) => void }
             <For each={group.tabs}>{(name) => (
               <li>
                 <a class="settings-list-row" href={`#/settings/${settingsTabSlug(name)}`} ref={(el) => rows.set(name, el)} onClick={(e) => props.pick(e, name)}>
-                  <span class="label">{name}</span>
+                  <span class="label">{tabLabel(name)}</span>
                   <ChevronRight size={18} aria-hidden="true" />
                 </a>
               </li>
@@ -377,8 +393,6 @@ function SectionList(props: { pick: (e: MouseEvent, name: SettingsTab) => void }
 // `section` is true when the route names a section; otherwise the section
 // list opens first where there is no room for the tabs.
 export function Settings(props: { store: Store; extension?: string | undefined; workflow?: string | undefined; section?: boolean }) {
-  // The capture button would cover the last field or button of a form.
-  holdBodyClass("capture-hidden");
   let head!: HTMLElement;
   let backLink: HTMLAnchorElement | undefined;
   const tile = useTileSize(() => head);
@@ -403,10 +417,10 @@ export function Settings(props: { store: Store; extension?: string | undefined; 
   function pick(e: MouseEvent, name: SettingsTab) {
     setTab(name);
     returnTo = name;
-    if (inMain()) return;
-    e.preventDefault();
     focusBack = true;
     setOpen(true);
+    if (inMain()) return;
+    e.preventDefault();
   }
   function back(e: MouseEvent) {
     if (sub()) {
@@ -427,6 +441,12 @@ export function Settings(props: { store: Store; extension?: string | undefined; 
     e.preventDefault();
     leave();
   }
+  // A new section or subpage opens at its top, not at the last one's scroll.
+  createEffect(on([tab, sub], () => {
+    for (let el = head?.parentElement; el; el = el.parentElement) {
+      if (el.scrollTop > 0) { el.scrollTop = 0; return; }
+    }
+  }, { defer: true }));
   const sectionKey = (e: KeyboardEvent) => escapeKey(e, () => backLink?.click());
   const panelKey = (e: KeyboardEvent) => {
     const panel = e.currentTarget as Element;
@@ -439,6 +459,7 @@ export function Settings(props: { store: Store; extension?: string | undefined; 
     else if (e.key === "ArrowUp" || e.key === "ArrowLeft") setTab(SETTINGS_TABS[(i + SETTINGS_TABS.length - 1) % SETTINGS_TABS.length]);
     else return;
     e.preventDefault();
+    followRoute(e.currentTarget as HTMLElement);
     (e.currentTarget as HTMLElement).querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
   }
   return (
@@ -446,9 +467,9 @@ export function Settings(props: { store: Store; extension?: string | undefined; 
       <header ref={head} classList={{ "settings-section-head": listed() && open() }}>
         <Show when={listed() && open()} fallback={<h1>Settings</h1>}>
           <a class="settings-back" href={sub() ? `#/settings/${settingsTabSlug(tab())}` : "#/settings"} ref={backRef} onClick={back}>
-            <ChevronLeft size={18} aria-hidden="true" />{sub() ? tab() : "Settings"}
+            <ChevronLeft size={18} aria-hidden="true" />{sub() ? tabLabel(tab()) : "Settings"}
           </a>
-          <h1>{subLabel() ?? tab()}</h1>
+          <h1>{subLabel() ?? tabLabel(tab())}</h1>
         </Show>
       </header>
       <Show when={listed()} fallback={
@@ -460,12 +481,12 @@ export function Settings(props: { store: Store; extension?: string | undefined; 
                 <For each={group.tabs}>{(name) => (
                   <button
                     type="button" role="tab" id={`settings-tab-${settingsTabSlug(name)}`} aria-controls="settings-panel"
-                    aria-selected={tab() === name} tabIndex={tab() === name ? 0 : -1} onClick={() => setTab(name)}
+                    aria-selected={tab() === name} tabIndex={tab() === name ? 0 : -1} onClick={(e) => { setTab(name); followRoute(e.currentTarget); }}
                     ref={(el) => createEffect(() => {
                       // At narrow widths the tabs scroll sideways; keep the chosen one in view.
                       if (tab() === name) requestAnimationFrame(() => el.scrollIntoView?.({ block: "nearest", inline: "nearest" }));
                     })}
-                  >{name}</button>
+                  >{tabLabel(name)}</button>
                 )}</For>
               </div>
             )}</For>
@@ -473,9 +494,9 @@ export function Settings(props: { store: Store; extension?: string | undefined; 
           <div class="settings-panel" id="settings-panel" role="tabpanel" aria-labelledby={`settings-tab-${settingsTabSlug(tab())}`}
             ref={(el) => el.addEventListener("keydown", panelKey)}>
             <h2 class="settings-title">
-              <Show when={subLabel()} fallback={tab()}>{(label) => (
+              <Show when={subLabel()} fallback={tabLabel(tab())}>{(label) => (
                 <>
-                  <button type="button" class="settings-crumb" onClick={(e) => closeSub(e.currentTarget)}>{tab()}</button>
+                  <button type="button" class="settings-crumb" onClick={(e) => closeSub(e.currentTarget)}>{tabLabel(tab())}</button>
                   <ChevronRight size={18} aria-hidden="true" class="settings-crumb-sep" />
                   <span>{label()}</span>
                 </>
@@ -505,11 +526,10 @@ function SubpageBody(props: { store: Store; workflow?: string | undefined }) {
         <Match when={sub() === "saved-themes"}><div class="group"><ThemeEditor store={props.store} part="saved" /></div></Match>
         <Match when={sub() === "custom-css"}>
           <div class="group">
-            <PrefRow store={props.store} name="custom_css" block label="CSS" hint="Loads after the theme's colours." />
+            <PrefRow store={props.store} name="custom_css" block label="CSS" hint={`Loads after the theme's colours. Variables: ${CSS_VARIABLES}.`} />
             <PrefRow store={props.store} name="custom_css_in_extensions" label="Apply it to extension views and widgets" hint={null} />
           </div>
         </Match>
-        <Match when={sub() === "history"}><AiHistory store={props.store} /></Match>
         <Match when={sub() === "models" || sub() === "workflows" || sub() === "web-search" || sub() === "mcp-servers"}>
           <ModelsPanel store={props.store} part={sub() as ModelsPart} workflow={props.workflow} />
         </Match>
@@ -552,9 +572,9 @@ function SectionBody(props: { store: Store; extension?: string | undefined }) {
       </Match>
       <Match when={tab() === "Behaviour"}>
         <AiSettingsPanel store={props.store} />
-        <SubpageLinks />
       </Match>
       <Match when={tab() === "Models and tools"}><SubpageLinks /></Match>
+      <Match when={tab() === "History"}><AiHistory store={props.store} /></Match>
       <Match when={tab() === "Members and folder"}><Workspace store={props.store} /></Match>
       <Match when={tab() === "Tags"}><div class="group"><Tags store={props.store} /></div></Match>
       <Match when={tab() === "Integrations"}>
@@ -588,8 +608,10 @@ function SectionBody(props: { store: Store; extension?: string | undefined }) {
         <DeleteAccount store={props.store} />
       </Match>
       <Match when={tab() === "Encryption"}><Encryption store={props.store} /></Match>
-      <Match when={tab() === "Developer"}><SubpageLinks /></Match>
-      <Match when={tab() === "About"}><About store={props.store} /></Match>
+      <Match when={tab() === "About"}>
+        <About store={props.store} />
+        <SubpageLinks title="Developer" />
+      </Match>
     </Switch>
   );
 }
@@ -610,5 +632,12 @@ export function settingsScreen(store: Store, initial?: string): Screen {
     if (SUBPAGES[match]?.some((s) => s.id === page)) setSub(page!);
   }
   const focus = match === "Extensions" && rest ? decodeURIComponent(rest) : undefined;
-  return mountScreen(() => <Settings store={store} extension={focus} workflow={workflow} section={!!match} />, "page settings");
+  const screen = mountScreen(() => <Settings store={store} extension={focus} workflow={workflow} section={!!match} />, "page settings");
+  // An address this screen set itself (followRoute) is already shown; any
+  // other, such as Back, rebuilds the screen for it.
+  const show = (route: string) => {
+    const [, slug, page] = route.split("?")[0].split("/");
+    return !route.includes("?") && settingsTabSlug(tab()) === slug?.toLowerCase() && (sub() ?? undefined) === page?.toLowerCase();
+  };
+  return { ...screen, show };
 }

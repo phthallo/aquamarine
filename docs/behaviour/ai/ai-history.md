@@ -2,7 +2,7 @@
 
 ## Summary
 
-The "History" subpage of Settings, "Behaviour" (route `settings/behaviour/history`), opened from the "History" row at the bottom of the tab, lists the user's past AI conversations in the current workspace. Each row shows the first question and its date, with the number of messages when there is more than one. The list shows the last 50 conversations, 8 to a page, with a pager under it when there are more than 8 ([preferences](../settings/preferences.md#paging-in-lists)). Each can be shown or hidden and deleted, and an applied change can be undone from it. History is the user's own. It records what was asked and what was proposed ([AI bar](ai-bar.md), [proposed actions](proposed-actions.md)). The AI panel's "History" link opens this subpage.
+The "History" tab of Settings, in the "AI" group (route `settings/history`), lists the user's past AI conversations in the current workspace. Each row shows the first question and its date, with the number of messages when there is more than one. The list shows the last 50 conversations, 8 to a page, with a pager under it when there are more than 8 ([preferences](../settings/preferences.md#paging-in-lists)). Each can be shown or hidden and deleted, and an applied change can be undone from it. History is the user's own. It records what was asked and what was proposed ([AI bar](ai-bar.md), [proposed actions](proposed-actions.md)). The AI panel's "History" link opens this tab.
 
 Runs of a workflow are not listed here; they are in the workflow's own runs list ([workflows](../workflows.md)).
 
@@ -26,7 +26,7 @@ stateDiagram-v2
 
 ### Starting
 
-The subpage loads the conversations, newest first, up to 50. An empty list shows "No conversations yet". A conversation holds up to 30 runs. If the list cannot load, the group shows the error with a retry.
+Under the heading, the line "Workflow runs are listed under each workflow, in Workflows." links to the Workflows subpage of "Models and tools"; workflow runs are not in this list. The subpage loads the conversations, newest first, up to 50. An empty list shows "No conversations yet". A conversation holds up to 30 runs. If the list cannot load, the group shows the error with a retry.
 
 ### Ending at once
 

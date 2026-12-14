@@ -51,7 +51,7 @@ describe("today timeline", () => {
     button(screen.el, "Done").click();
     await vi.waitFor(() => expect(server.state.tasks.find((t: { id: string }) => t.id === "t1").status).toBe("done"));
     // Done rows fold into one line before the rest of the day.
-    await vi.waitFor(() => expect(screen.el.querySelector(".tl-fold")?.textContent).toBe("Earlier · 1 done"));
+    await vi.waitFor(() => expect(screen.el.querySelector(".tl-fold")?.textContent).toBe("Earlier · 1 of 1 done"));
     screen.el.querySelector<HTMLButtonElement>(".tl-fold")!.click();
     await vi.waitFor(() => expect(screen.el.querySelector(".tl-row.done")?.textContent).toContain("Send invoice"));
     screen.dispose!();
@@ -118,7 +118,7 @@ describe("today timeline", () => {
 
   // jsdom has no layout, so app.css's compact rules (which rows show) are
   // checked in screenshots; this checks what they rest on.
-  it("in a pane 340px wide or narrower, keeps an unscheduled task with Do now and leaves the capture button to add", async () => {
+  it("in a pane 340px wide or narrower, keeps an unscheduled task with Do now", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     // After work hours, so the task waits in the free time rather than as Now.
     vi.setSystemTime(new Date(2026, 10, 3, 18, 0));
@@ -143,7 +143,6 @@ describe("today timeline", () => {
       expect(screen.el.querySelector(".tl-gap-task")?.textContent).toContain("Buy milk");
       expect(button(screen.el, "Do now")).toBeDefined();
       expect(screen.el.querySelector(".today-tray")).not.toBeNull();
-      expect(document.body.classList.contains("capture-hidden")).toBe(false);
       screen.dispose!();
     } finally {
       vi.unstubAllGlobals();

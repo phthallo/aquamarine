@@ -47,7 +47,7 @@ The parts and their choices:
 | Tag | "Tag" | "Any tag" and every tag on any task, shown as `#name` | The task has exactly that tag |
 | Project | "Project" | "Any project" and each active project | The task is in that project |
 | Priority | "Priority" | "Any priority", "Low and up", "Medium and up", "High" | The task's priority is at least the choice |
-| Day range | "From" and "To" date fields | Any dates | The task's day (its due date, else the day it is scheduled on) is on or after "From" and on or before "To". A task with no day is left out whenever either date is set |
+| Day range | "From" and "To" date fields | Any dates | The task's day (the day it is scheduled on, else its due date) is on or after "From" and on or before "To". A task with no day is left out whenever either date is set |
 | Made by | "Made by" | "Made by anyone", "Made by agents" | "Made by agents" keeps only tasks an agent token made |
 
 All the parts must match. "Clear" appears once any part differs from the default and resets all eight.

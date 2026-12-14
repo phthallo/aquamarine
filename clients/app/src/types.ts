@@ -707,7 +707,7 @@ export interface AiCheck { paragraph_id: string; span: [number, number]; quote: 
 export type SuggestionVerdict = "accepted" | "dismissed" | "auto" | "kept" | "undone" | "confirmed" | "typed";
 export interface SuggestionDecision {
   id: string;
-  kind: "link" | "task" | "event" | "note" | "person" | "check" | "value";
+  kind: "link" | "task" | "event" | "note" | "person" | "file" | "check" | "value";
   decision: SuggestionVerdict;
   // `key` keeps a dismissed suggestion dismissed when its words move. A
   // line's value keeps its number and unit, and `written` when the line
@@ -836,7 +836,12 @@ export type AiBlock =
   // A capture run's note for under the user's entry in the daily note.
   | { type: "journal"; text: string }
   // A capture run's ask to take the user's message back out of the note.
-  | { type: "not_journal" };
+  | { type: "not_journal" }
+  // A capture run's guess at where an entry belongs besides the daily note,
+  // which the app files itself. `anchor`: the entry's stamp. `destination_id`:
+  // a folder or note for "note" (null for the top level), a note for
+  // "append", a project for "project", null for "recipe".
+  | { type: "filing"; anchor: string | null; kind: "note" | "append" | "project" | "recipe"; destination_id: string | null; title: string; confidence: number; reason: string };
 
 // A past conversation as its first run, with how many runs it holds.
 // `outcomes`: how many of its changes stand at each status.
@@ -1089,6 +1094,14 @@ export interface AiContext {
   task_ids?: string[];
   event_ids?: string[];
   page_ids?: string[];
+  project_ids?: string[];
+  // Dates as YYYY-MM-DD.
+  days?: string[];
+  // Extension records as "<extension>/<collection>/<id>".
+  records?: string[];
+  // What the app shows for each of `records`, keyed by its entry there.
+  // The server reads it only for records it can't decrypt.
+  labels?: Record<string, string>;
   // The zone the calendar on screen shows; the run uses it over the workspace's.
   timezone?: string;
   // The capture chat: changes save as the AI makes them.
@@ -1097,6 +1110,11 @@ export interface AiContext {
   // written as. Sent with every message; tasks the run makes link to it.
   journal_page_id?: string;
   journal_anchor?: string;
+  // The capture chat's filing setting; "off" leaves filing out of the run.
+  file_autonomy?: "off" | "suggest" | "auto";
+  // In a workspace whose notes are encrypted: folder and note titles the
+  // capture run may file an entry to.
+  destinations?: { id: string; title: string; parent_id: string | null }[];
   // The memory note's text, sent when it is end-to-end encrypted, since the
   // server can't read it.
   memory?: string;

@@ -546,6 +546,34 @@ const SEALED_FIELDS: &[&str] = &[
     "record_refs",
 ];
 
+/// The names of the fields `after` changes from `before`. Of an event
+/// whose text is sealed, a change to that text is named `encrypted_text`
+/// alone.
+fn changed_fields(before: &Event, after: &Event) -> Vec<&'static str> {
+    let sealed = before.ciphertext.is_some() || after.ciphertext.is_some();
+    [
+        ("title", before.title != after.title),
+        ("starts_at", before.starts_at != after.starts_at),
+        ("ends_at", before.ends_at != after.ends_at),
+        ("all_day", before.all_day != after.all_day),
+        ("location", before.location != after.location),
+        ("meeting_url", before.meeting_url != after.meeting_url),
+        ("description", before.description != after.description),
+        ("record_refs", before.record_refs != after.record_refs),
+        ("recurrence", before.recurrence != after.recurrence),
+        (
+            "excluded_dates",
+            before.excluded_dates != after.excluded_dates,
+        ),
+        ("timezone", before.timezone != after.timezone),
+        ("encrypted_text", before.ciphertext != after.ciphertext),
+    ]
+    .into_iter()
+    .filter(|(name, changed)| *changed && !(sealed && SEALED_FIELDS.contains(name)))
+    .map(|(name, _)| name)
+    .collect()
+}
+
 /// `save!` with `Taggable` and `Sealed` callbacks; `before` is `None` for a
 /// new event, and `client_sealed` when a device sent the text sealed.
 /// Logs the change and answers the saved event, opened with `keys`.
@@ -733,6 +761,7 @@ async fn write(
         Some(before) => {
             // An update is logged even when nothing changed.
             changes.updated("CalendarEvent", event.id);
+            changes.changed_fields("CalendarEvent", event.id, &changed_fields(before, &event));
             if event == *before {
                 return Ok(event);
             }
@@ -800,6 +829,26 @@ async fn serialize(conn: &mut PgConnection, event: &Event, zone: Tz) -> Result<V
 
 fn events(rows: &[PgRow]) -> Result<Vec<Event>, sqlx::Error> {
     rows.iter().map(Event::from_row).collect()
+}
+
+/// The event as a webhook sends it, in UTC; `None` once it is gone.
+pub(crate) async fn webhook_record(
+    conn: &mut PgConnection,
+    account: Uuid,
+    id: Uuid,
+) -> Result<Option<String>, ApiError> {
+    let Some(row) = sqlx::query(&format!(
+        "SELECT {COLUMNS} FROM calendar_events WHERE account_id = $1 AND id = $2"
+    ))
+    .bind(account)
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await?
+    else {
+        return Ok(None);
+    };
+    let event = serialize(conn, &Event::from_row(&row)?, Tz::UTC).await?;
+    Ok(Some(event.to_string()))
 }
 
 /// The extension an extension's own token makes and changes events as.

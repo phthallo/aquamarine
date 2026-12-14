@@ -151,6 +151,30 @@ export function contrast(a: string, b: string): number {
   return (hi + 0.05) / (lo + 0.05);
 }
 
+// The first unbalanced brace, comment or string in `css`, with its line.
+// The browser drops everything after such a mistake without saying so.
+export function cssProblem(css: string): string | null {
+  const open: number[] = [];
+  let line = 1;
+  for (let i = 0; i < css.length; i++) {
+    const c = css[i];
+    if (c === "\n") line++;
+    else if (c === "/" && css[i + 1] === "*") {
+      const end = css.indexOf("*/", i + 2);
+      if (end < 0) return `Line ${line}: comment not closed with */`;
+      line += css.slice(i, end).split("\n").length - 1;
+      i = end + 1;
+    } else if (c === '"' || c === "'") {
+      let j = i + 1;
+      while (j < css.length && css[j] !== c && css[j] !== "\n") j += css[j] === "\\" ? 2 : 1;
+      if (css[j] !== c) return `Line ${line}: string not closed with ${c}`;
+      i = j;
+    } else if (c === "{") open.push(line);
+    else if (c === "}" && !open.pop()) return `Line ${line}: } with no { before it`;
+  }
+  return open.length ? `Line ${open[open.length - 1]}: { not closed with }` : null;
+}
+
 // `fg`, moved toward `toward` until it reaches `min` against every colour in `on`.
 function readable(fg: string, toward: string, on: string[], min: number): string {
   for (let p = 1; p > 0; p -= 0.05) {

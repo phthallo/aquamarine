@@ -598,7 +598,7 @@ function confirmOf(el) {
     title,
     body: el.dataset.confirmBody || null,
     label: el.dataset.confirmLabel || null,
-    danger: el.classList.contains("btn-danger") || !!el.querySelector(".btn-danger")
+    danger: el.classList.contains("btn-danger") || !!el.querySelector(".btn-danger") || "confirmDanger" in el.dataset
   };
 }
 
@@ -676,12 +676,25 @@ export function runFrame(root, port, keys, own) {
     measure();
   };
 
+  // The submit button of a form the app is still acting on. A render
+  // replaces it; "idle" gives it back when the action ends without one.
+  var saving = null;
+  function idle() {
+    if (!saving) return;
+    saving.button.disabled = false;
+    saving.button.removeAttribute("aria-busy");
+    saving.button.textContent = saving.label;
+    saving = null;
+  }
+
   port.onMessage((m) => {
     if (!m || typeof m !== "object") return;
     if (m.t === "render") {
+      saving = null;
       root.parentElement?.classList.toggle("ext-wide", m.wide === true);
       render(String(m.html));
     }
+    else if (m.t === "idle") idle();
     else if (m.t === "style") { style(m); measure(); }
     else if (m.t === "tile" && own) {
       var data = doc.documentElement.dataset;
@@ -693,8 +706,31 @@ export function runFrame(root, port, keys, own) {
     else if (m.t === "key") shortcutTarget(root, String(m.key), !!m.shift)?.click();
   });
 
+  // The record under the pointer or with focus, so the app's AI key can ask
+  // about it: the app sees only this frame, not what is in it.
+  var pointed = "";
+  var record = (el) => (el && el.closest && root.contains(el) ? el.closest("[data-record]") : null);
+  var recordLabel = (el) => (el.querySelector("strong, h1, h2, h3")?.textContent || el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 200);
+  var point = (el) => {
+    var ref = el?.dataset.record || "";
+    if (ref === pointed) return;
+    pointed = ref;
+    port.post({ t: "point", ref, label: el ? recordLabel(el) : "" });
+  };
+  root.addEventListener("pointerover", (e) => point(record(e.target)));
+  root.addEventListener("focusin", (e) => point(record(e.target)));
+  doc.documentElement.addEventListener("pointerleave", () => { if (!root.contains(doc.activeElement) || !record(doc.activeElement)) point(null); });
+
   root.addEventListener("click", (e) => {
     var target = e.target;
+    var ask = target.closest("[data-ask]");
+    if (ask) {
+      e.preventDefault();
+      ask.closest("details")?.removeAttribute("open");
+      var about = record(ask);
+      if (about) port.post({ t: "ask", ref: about.dataset.record, label: recordLabel(about) });
+      return;
+    }
     var tag = target.closest("button[data-tag]");
     if (tag) { e.preventDefault(); port.post({ t: "tag", name: tag.dataset.tag || "" }); return; }
     var go = target.closest("[data-go]");
@@ -728,6 +764,13 @@ export function runFrame(root, port, keys, own) {
     var form = e.target;
     if (!form.dataset.action) return;
     port.post({ t: "act", action: form.dataset.action, data: fields(form, e.submitter), confirm: confirmOf(form) });
+    var button = e.submitter || form.querySelector("button[type=submit]");
+    if (!button) return;
+    idle();
+    saving = { button, label: button.textContent };
+    button.disabled = true;
+    button.setAttribute("aria-busy", "true");
+    if (button.textContent === "Save") button.textContent = "Saving…";
   });
   // Dragging is the app's own; sortable lists use pointer events.
   root.addEventListener("dragstart", (e) => e.preventDefault());

@@ -1098,18 +1098,29 @@ export class ExtensionHost extends EventTarget {
   // A record named `title` in the claim's collection, made as the
   // extension, so an encrypted collection is sealed on the device.
   async createReference(entry: ReferenceEntry, title: string): Promise<ReferenceMatch | null> {
-    const ext = this.running.get(entry.extensionId);
-    if (!ext) return null;
-    const row = await HANDLERS["records.create"].call(this, ext, [entry.collection, { [entry.title]: title }, undefined]) as StoredRecord;
-    this.store.extensionRecordsVersion++;
-    this.changed();
-    return { id: row.id, title, subtitle: null };
+    const id = await this.createRecord(entry.extensionId, entry.collection, { [entry.title]: title });
+    return id == null ? null : { id, title, subtitle: null };
   }
 
-  async deleteReference(entry: ReferenceEntry, recordId: string) {
-    const ext = this.running.get(entry.extensionId);
+  deleteReference(entry: ReferenceEntry, recordId: string) {
+    return this.deleteRecord(entry.extensionId, entry.collection, recordId);
+  }
+
+  // A record made as the extension, so an encrypted collection is sealed on
+  // the device. Null while the extension isn't running.
+  async createRecord(extensionId: string, collection: string, data: Record<string, unknown>): Promise<string | null> {
+    const ext = this.running.get(extensionId);
+    if (!ext) return null;
+    const row = await HANDLERS["records.create"].call(this, ext, [collection, data, undefined]) as StoredRecord;
+    this.store.extensionRecordsVersion++;
+    this.changed();
+    return row.id;
+  }
+
+  async deleteRecord(extensionId: string, collection: string, recordId: string) {
+    const ext = this.running.get(extensionId);
     if (!ext) return;
-    await HANDLERS["records.delete"].call(this, ext, [entry.collection, recordId]);
+    await HANDLERS["records.delete"].call(this, ext, [collection, recordId]);
     this.store.extensionRecordsVersion++;
     this.changed();
   }

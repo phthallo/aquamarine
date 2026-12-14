@@ -215,7 +215,7 @@ function listPage(recipes, everyone, size) {
   }).join("");
   const empty = everyone.length
     ? `<div class="ext-empty"><p>No recipe matches these filters.</p><button type="button" class="btn" data-action="clear">Show all recipes</button></div>`
-    : `<div class="ext-empty"><p>Write one in, or ask Claude or another MCP client to import a recipe from a web page.</p><button type="button" class="btn-primary" data-go="new">Write a recipe</button></div>`;
+    : `<div class="ext-empty"><p>Write one in, or ask Claude or another MCP client to import a recipe from a web page.</p><button type="button" class="btn" data-go="new">Write a recipe</button></div>`;
   const count = filterCount();
   const toggle = everyone.length
     ? `<button type="button" class="btn small${count ? " on" : ""}" data-action="filters" aria-pressed="${showFilters}">${count ? `Filter · ${count}` : "Filter"}</button>`
@@ -333,10 +333,10 @@ function stepFieldset(step, i, steps, inputs) {
     `</span></div>` +
     `<input type="hidden" name="step_index[]" value="${i}">` +
     `<div class="ext-row">` +
-      `<label class="ext-field recipe-instruction"><span>Instruction</span><textarea name="step_instruction[]" rows="2" maxlength="2000" placeholder="Cream together until fluffy">${escape(step.instruction || "")}</textarea></label>` +
+      `<label class="ext-field recipe-instruction"><span>Instruction</span><textarea name="step_instruction[]" rows="2" maxlength="2000" placeholder="e.g. cream together until fluffy">${escape(step.instruction || "")}</textarea></label>` +
       `<label class="ext-field recipe-minutes"><span>Minutes</span><input type="number" name="step_minutes[]" value="${escape(step.minutes ?? "")}" min="0" step="1"></label>` +
     `</div>` +
-    `<label class="ext-field"><span>Ingredients it adds, one per line</span><textarea name="step_ingredients[]" rows="${Math.max(2, (step.ingredients || []).length + 1)}" placeholder="½ cup butter, softened">${escape((step.ingredients || []).map(ingredientLine).join("\n"))}</textarea></label>` +
+    `<label class="ext-field"><span>Ingredients it adds, one per line</span><textarea name="step_ingredients[]" rows="${Math.max(2, (step.ingredients || []).length + 1)}" placeholder="e.g. ½ cup butter, softened">${escape((step.ingredients || []).map(ingredientLine).join("\n"))}</textarea></label>` +
     (earlier ? `<fieldset class="recipe-uses"><legend>Combines</legend>${earlier}</fieldset>` : "") +
   `</li>`;
 }

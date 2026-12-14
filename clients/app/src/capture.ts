@@ -2,13 +2,15 @@ import { isLocal, type Store } from "./store";
 import { Superseded } from "./api";
 import { isoDate } from "./format";
 import type { AiBlock, AiRun, JournalSource } from "./types";
-import { aiNote, entryAnchor, journalEntry, withAddition, withJournalEntry, withoutJournalEntry } from "./journal";
+import { aiNote, entryAnchor, journalEntries, journalEntry, withAddition, withJournalEntry, withoutJournalEntry } from "./journal";
 import { errorText, note, undoNote } from "./notify";
+import type { Upload } from "./attachments";
 import { CORE, keysFor } from "./collection_keys";
 import { RUN_POLL_MS } from "./ai_session";
 import type { SweepItem } from "./sweep";
 import { recordDecision } from "./suggest_decisions";
-import { captureAiAgreed, notesSealed, providerEndpoint, saveCaptureAiHost, type AiEndpoint } from "./suggest_setting";
+import { captureAiAgreed, countSuggestion, notesSealed, providerEndpoint, saveCaptureAiHost, savedAutonomy, type AiEndpoint } from "./suggest_setting";
+import { destinations, fileAsNote, fileEntry, unfile, type Filed, type FiledEntry, type FilingBlock } from "./filing";
 
 // Loaded when the chat opens: it reaches the note editor's suggestion code,
 // which the store's other users don't need.
@@ -16,6 +18,10 @@ const sweeper = () => import("./sweep");
 
 // A task the sweep found; `added` is the task made from it, until undone.
 export interface SweepFound extends SweepItem { added: string | null }
+
+// An entry the AI would file, held while filing is set to Suggest; `filed`
+// once filed from the sweep, until undone.
+export interface FileFound { key: string; block: FilingBlock; entry: FiledEntry; filed: Filed | null }
 
 // A task line typed without the AI: "- [ ] call mum", "[ ] call mum".
 export const TASK_LINE = /^\s*(?:-\s*)?\[\s?\]\s+(.+)$/;
@@ -50,6 +56,11 @@ export interface CaptureMessage {
   failed: string | null;
   // Try again is writing it to the note.
   retrying?: boolean;
+  // Where the AI filed the entry besides the daily note, until undone.
+  filed?: Filed | null;
+  // What the AI reads in place of `text`, which holds file links; with no
+  // caption the AI doesn't run.
+  prompt?: string;
   // Failed and left off the kept list, which holds the newest KEPT_MAX: it
   // is lost when this tab closes.
   unkept?: boolean | undefined;
@@ -68,6 +79,17 @@ interface Kept { id: string; text: string; sent: string; day: string | null; fai
 interface KeptList { captures: Kept[]; removed: string[]; plain: boolean }
 
 // Runs `work` while no other tab of this browser writes `key`.
+// Says why `unfile` took nothing back: Recipes isn't running, or the block
+// added to a note was edited since.
+function notUnfiled(store: Store, filed: Filed, verb: "remove" | "move", openNote?: (pageId: string) => void) {
+  if (filed.recipe) {
+    note(`Couldn't ${verb} the recipe while Recipes is off.`, "error");
+    return;
+  }
+  const pageId = store.serverId(filed.pageId!);
+  note(`Couldn't ${verb} it because it was edited.`, "error", openNote && { label: "Open note", run: () => openNote(pageId) });
+}
+
 function underLock<T>(key: string, work: () => Promise<T>): Promise<T> {
   const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
   return locks ? locks.request(`aquamarine:${key}`, work) : work();
@@ -99,6 +121,10 @@ export class CaptureChat {
   // The tasks the end-of-day sweep found and the day it looked through.
   found: SweepFound[] = [];
   foundDay: string | null = null;
+  // Entries held unfiled while filing is set to Suggest, for the sweep.
+  toFile: FileFound[] = [];
+  // Messages whose filing was counted as kept, undone or moved.
+  private filingCounted = new Map<string, "kept" | "undone">();
   private sweeping: string | null = null;
 
   // The AI host to ask about, in a workspace whose notes are encrypted,
@@ -111,6 +137,13 @@ export class CaptureChat {
   allowAi() {
     if (this.consent) saveCaptureAiHost(this.store, this.consent);
     this.consent = null;
+    this.store.changed();
+  }
+
+  // Asked from elsewhere, such as an AI card about an encrypted record,
+  // even after "Not now".
+  askAi(endpoint: AiEndpoint) {
+    this.consent = endpoint;
     this.store.changed();
   }
 
@@ -143,6 +176,8 @@ export class CaptureChat {
     this.conversationDay = null;
     this.found = [];
     this.foundDay = null;
+    this.toFile = [];
+    this.filingCounted.clear();
     this.sweeping = null;
     this.sweptTo = null;
     this.consent = null;
@@ -185,6 +220,9 @@ export class CaptureChat {
   private writes = new Map<string, Promise<void>>();
   // Writes given up before a switch or sign-out: they write nothing.
   private abandoned = new Set<string>();
+  // Uploads sent before today's note existed, by message: the journal write
+  // gives them that note, so a later rename or discard edits their link.
+  private held = new Map<string, Upload[]>();
   // Ids on the kept list as last read or written.
   private onDisk = new Set<string>();
   private keepId(message: CaptureMessage) { return this.keepIds.get(message.id) ?? message.id; }
@@ -488,6 +526,40 @@ export class CaptureChat {
     await this.settleFound();
   }
 
+  // Files an entry held while filing is set to Suggest.
+  async addFiling(key: string) {
+    const item = this.toFile.find((f) => f.key === key);
+    if (!item || item.filed || this.adding.has(key)) return;
+    this.adding.add(key);
+    try {
+      const filed = await fileEntry(this.store, item.block, item.entry);
+      if (!filed) {
+        note("Couldn't file it: that place is gone.", "error");
+        return;
+      }
+      this.toFile = this.toFile.map((f) => (f.key === key ? { ...f, filed: { ...filed, guess: false } } : f));
+      countSuggestion(this.store, "file", true);
+      recordDecision(this.store, item.entry.dailyId, "file", "accepted", { key, text: item.entry.text.slice(0, 500) });
+      this.store.changed();
+    } finally {
+      this.adding.delete(key);
+    }
+  }
+
+  // Undo takes the filing back; either way the entry leaves the list.
+  async dismissFiling(key: string, openNote?: (pageId: string) => void) {
+    const item = this.toFile.find((f) => f.key === key);
+    if (!item) return;
+    if (item.filed && !(await unfile(this.store, item.filed))) {
+      notUnfiled(this.store, item.filed, "remove", openNote);
+      return;
+    }
+    countSuggestion(this.store, "file", false);
+    recordDecision(this.store, item.entry.dailyId, "file", item.filed ? "undone" : "dismissed", { key, text: item.entry.text.slice(0, 500) });
+    this.toFile = this.toFile.filter((f) => f.key !== key);
+    this.store.changed();
+  }
+
   private putFound(key: string, patch: Partial<SweepFound>) {
     this.found = this.found.map((f) => (f.key === key ? { ...f, ...patch } : f));
     this.store.changed();
@@ -497,14 +569,16 @@ export class CaptureChat {
   // conversation the one before started, and each journal write reads the
   // note the one before wrote. `chip`: an answer picked from the AI's
   // buttons, which are its words, so it stays out of the journal.
-  send(text: string, { chip = false } = {}) {
+  send(text: string, { chip = false, prompt }: { chip?: boolean; prompt?: string } = {}) {
     text = text.trim();
     if (!text) return this.queue;
     const generation = this.store.generation;
+    this.countKeptFilings();
     // Kept messages come back after a reload, so ids must not repeat across sessions.
     const message: CaptureMessage = {
       id: `c-${crypto.randomUUID()}`, text, chip, pageId: null, written: null, leftOut: false, sent: new Date(), run: null,
-      plain: false, tasks: 0, quick: [], error: null, day: this.store.today?.date ?? null, failed: null
+      plain: false, tasks: 0, quick: [], error: null, day: this.store.today?.date ?? null, failed: null,
+      ...(prompt != null && { prompt })
     };
     this.live.set(message.id, message);
     this.messages = [...this.messages, { ...message }];
@@ -516,6 +590,40 @@ export class CaptureChat {
     return this.queue;
   }
   private queue: Promise<void> = Promise.resolve();
+
+  // Photos and files: each goes up through the attachment store, sealed
+  // where notes are, and the entry is their links followed by `text`.
+  sendFiles(files: File[], text = "") {
+    const store = this.store;
+    const today = store.today?.date;
+    const daily = today ? store.dailyNoteOf(today) : null;
+    const page = daily && daily !== "archived" ? daily.id : null;
+    const links: string[] = [];
+    const held: Upload[] = [];
+    let messageId: string | null = null;
+    for (const file of files) {
+      let link = "";
+      // A rename after upload, or a discard, rewrites the link in the note;
+      // before the entry is in a note, in the entry itself.
+      const edit = {
+        insert: (markdown: string) => { link = markdown; },
+        replace: (markdown: string, next: string) => {
+          const message = messageId ? this.live.get(messageId) : null;
+          if (!message || message.pageId) return;
+          message.text = message.text.replace(markdown, next);
+          this.update(message);
+        }
+      };
+      const upload = store.attachments.add(file, edit, page);
+      if (!page) held.push(upload);
+      if (link) links.push(link);
+    }
+    // The AI reads the caption only: a sealed file's name stays on the device.
+    const sent = this.send([...links, text.trim()].filter(Boolean).join("\n"), { prompt: text.trim() });
+    messageId = this.messages.at(-1)?.id ?? null;
+    if (messageId && held.length) this.held.set(messageId, held);
+    return sent;
+  }
 
   // Without the AI: the message as a task in place of the journal entry.
   async toTask(id: string) {
@@ -535,6 +643,7 @@ export class CaptureChat {
     }
     if (!message.chip) await this.journal(message, generation);
     if (store.stale(generation) || this.abandoned.has(message.id)) return;
+    if (message.prompt === "") return this.update(message);
     const from = message.pageId && message.written ? { pageId: message.pageId, anchor: entryAnchor(message.written) } : undefined;
     if (!store.aiEnabled || store.offline || !(await this.mayRun())) {
       if (store.stale(generation)) return;
@@ -545,7 +654,7 @@ export class CaptureChat {
       }
       return this.update(message);
     }
-    const text = message.text;
+    const text = message.prompt ?? message.text;
     const quick = await this.quickTasks(message, from);
     // The run links tasks by the note's server id, which a note made on
     // this device has once its create is sent, and updates the checkbox
@@ -564,6 +673,11 @@ export class CaptureChat {
       ...(page && !isLocal(page) ? { journal_page_id: page, ...(from.anchor && { journal_anchor: from.anchor }) } : {}),
       ...(quickIds.length ? { quick_task_ids: quickIds } : {})
     };
+    const fileAutonomy = savedAutonomy(store).file;
+    // The server can't read an encrypted workspace's titles; they go only
+    // after the consent mayRun asked for, which names them.
+    const places = fileAutonomy !== "off" && (await notesSealed(store)) ? { destinations: destinations(store) } : {};
+    if (store.stale(generation)) return;
     const day = isoDate(message.sent);
     if (day !== this.conversationDay || this.conversationRuns >= RUNS_PER_CONVERSATION) {
       this.conversation = undefined;
@@ -571,7 +685,7 @@ export class CaptureChat {
       this.conversationRuns = 0;
     }
     try {
-      let run = await store.aiRun(text, { capture: true, screen: "capture", timezone: store.pref("timezone") || Intl.DateTimeFormat().resolvedOptions().timeZone, ...journal }, this.conversation);
+      let run = await store.aiRun(text, { capture: true, screen: "capture", timezone: store.pref("timezone") || Intl.DateTimeFormat().resolvedOptions().timeZone, file_autonomy: fileAutonomy, ...places, ...journal }, this.conversation);
       this.conversation = run.conversation_id;
       this.conversationRuns++;
       for (;;) {
@@ -691,6 +805,8 @@ export class CaptureChat {
       message.pageId = page.id;
       message.written = entry;
       message.failed = null;
+      for (const upload of this.held.get(message.id) ?? []) store.attachments.place(upload, page.id);
+      this.held.delete(message.id);
       await queued;
     } catch (e) {
       // This tab left the workspace or gave the write up, and kept the
@@ -724,6 +840,9 @@ export class CaptureChat {
     if (saved.length) await store.ai.reload(saved);
     if (store.stale(generation) || run.status !== "done") return this.update(message);
 
+    // Read before the entry may leave the note, which unlinks its tasks.
+    const filings = await this.filings(message, run);
+    if (store.stale(generation)) return;
     const addition = run.blocks?.find((b): b is JournalBlock => b.type === "journal");
     const request = !!run.blocks?.some((b) => b.type === "not_journal");
     const oneCheckbox = message.quick.length === 1 && !message.text.trim().includes("\n");
@@ -743,6 +862,126 @@ export class CaptureChat {
       }
     }
     this.update(message);
+    if (!store.stale(generation)) await this.file(filings);
+  }
+
+  // The run's filing blocks with the entries they are about: this message's
+  // own, or one sent earlier in this session to the same note.
+  private async filings(message: CaptureMessage, run: AiRun) {
+    const store = this.store;
+    const blocks = (run.blocks ?? []).filter((b): b is FilingBlock => b.type === "filing");
+    if (!blocks.length || savedAutonomy(store).file === "off" || !message.pageId || !message.written) return [];
+    const dailyId = store.serverId(message.pageId);
+    const dailyTitle = (store.pages.get(message.pageId) ?? store.pages.get(dailyId))?.title || message.day || "";
+    const entries = journalEntries((await this.body(dailyId)) ?? "");
+    const own = entryAnchor(message.written);
+    const seen = new Set<string>();
+    const out: { block: FilingBlock; target: CaptureMessage | null; entry: FiledEntry }[] = [];
+    for (const block of blocks) {
+      const anchor = block.anchor ?? own;
+      if (!anchor || seen.has(anchor)) continue;
+      seen.add(anchor);
+      const text = entries.find((e) => e.anchor === anchor)?.text ?? (anchor === own ? message.text : null);
+      if (!text) continue;
+      const target = anchor === own ? message
+        : [...this.live.values()].find((m) => m.written && m.pageId && store.serverId(m.pageId) === dailyId && entryAnchor(m.written) === anchor) ?? null;
+      const tasks = [...store.tasks.values()].filter((t) => t.source_anchor === anchor && t.page_id && store.serverId(t.page_id) === dailyId).map((t) => t.id);
+      out.push({ block, target, entry: { dailyId, dailyTitle, anchor, text, tasks } });
+    }
+    return out;
+  }
+
+  // Files each entry on this device, or with filing set to Suggest, holds
+  // it for the sweep. A note copy or append needs the entry still in the
+  // daily note, for its link back.
+  private async file(filings: Awaited<ReturnType<CaptureChat["filings"]>>) {
+    const store = this.store;
+    const suggest = savedAutonomy(store).file === "suggest";
+    for (const { block, target, entry } of filings) {
+      const key = `file|${entry.dailyId}|${entry.anchor}`;
+      if (suggest) {
+        if (!this.toFile.some((f) => f.key === key && f.entry.dailyId === entry.dailyId)) this.toFile = [...this.toFile, { key, block, entry, filed: null }];
+        store.changed();
+        continue;
+      }
+      if (!target || target.filed || (block.kind !== "project" && !target.written)) continue;
+      let filed: Filed | null;
+      try {
+        filed = await fileEntry(store, block, entry);
+      } catch {
+        // The entry is in the daily note either way.
+        continue;
+      }
+      if (!filed) continue;
+      target.filed = filed;
+      this.update(target);
+      recordDecision(store, entry.dailyId, "file", "auto", { key, text: entry.text.slice(0, 500) });
+    }
+  }
+
+  // Takes the message's filing back. A new note is archived, with Undo; a
+  // block added to a note and edited since stays, and `openNote` adds an
+  // Open note button.
+  async unfileMessage(id: string, openNote?: (pageId: string) => void) {
+    const message = this.live.get(id);
+    const filed = message?.filed;
+    if (!message || !filed) return;
+    if (!(await unfile(this.store, filed))) {
+      notUnfiled(this.store, filed, "remove", openNote);
+      return;
+    }
+    message.filed = null;
+    this.update(message);
+    this.countUndone(message, filed);
+    if (filed.pageId && filed.appended == null) {
+      const pageId = this.store.serverId(filed.pageId);
+      undoNote(`Archived ${filed.title}`, async () => {
+        await this.store.restorePage(pageId);
+        message.filed = filed;
+        this.update(message);
+      }, () => this.store.archivePage(pageId));
+    }
+  }
+
+  // Files the message's entry as a note in folder `parentId` instead: the
+  // filed note moves there with `move`, the Notes tree's move with Undo;
+  // anything else is taken back first.
+  async moveFiled(id: string, parentId: string | null, move: (pageId: string, parentId: string | null) => void, openNote?: (pageId: string) => void) {
+    const message = this.live.get(id);
+    const filed = message?.filed;
+    if (!message || !filed) return;
+    const store = this.store;
+    if (filed.pageId && filed.appended == null) {
+      move(store.serverId(filed.pageId), parentId);
+      message.filed = { ...filed, guess: false };
+    } else {
+      if (!(await unfile(store, filed))) {
+        notUnfiled(store, filed, "move", openNote);
+        return;
+      }
+      message.filed = fileAsNote(store, filed.entry, filed.title, parentId);
+    }
+    this.countUndone(message, filed);
+    this.update(message);
+  }
+
+  // Undone or moved after it was counted as kept, it counts as skipped instead.
+  private countUndone(message: CaptureMessage, filed: Filed) {
+    const counted = this.filingCounted.get(message.id);
+    if (counted === "undone") return;
+    this.filingCounted.set(message.id, "undone");
+    countSuggestion(this.store, "file", false, { instead: counted === "kept" });
+    recordDecision(this.store, filed.entry.dailyId, "file", "undone", { key: `file|${filed.entry.anchor}`, text: filed.entry.text.slice(0, 500) });
+  }
+
+  // A filing not undone by the time the next message is sent counts as kept.
+  private countKeptFilings() {
+    for (const m of this.live.values()) {
+      if (!m.filed || this.filingCounted.has(m.id)) continue;
+      this.filingCounted.set(m.id, "kept");
+      countSuggestion(this.store, "file", true);
+      recordDecision(this.store, m.filed.entry.dailyId, "file", "kept", { key: `file|${m.filed.entry.anchor}`, text: m.filed.entry.text.slice(0, 500) });
+    }
   }
 
   private put(message: CaptureMessage, run: AiRun) {

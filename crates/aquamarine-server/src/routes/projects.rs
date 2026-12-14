@@ -229,6 +229,18 @@ pub(crate) async fn save(
         project.check(false)?;
     }
     changes.updated("Project", project.id);
+    let changed: Vec<&'static str> = [
+        ("name", project.name != before.name),
+        ("color", project.color != before.color),
+        ("keyword", project.keyword != before.keyword),
+        ("page_id", project.page_id != before.page_id),
+        ("archived_at", project.archived_at != before.archived_at),
+    ]
+    .into_iter()
+    .filter(|(_, changed)| *changed)
+    .map(|(name, _)| name)
+    .collect();
+    changes.changed_fields("Project", project.id, &changed);
     if project.same(before) {
         return Ok(project);
     }

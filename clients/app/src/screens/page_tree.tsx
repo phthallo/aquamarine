@@ -12,7 +12,7 @@ import { editedAt, fmtRelative } from "../format";
 import { tagChipClass } from "../views/task_views";
 import { pickIcon } from "./icon_picker";
 import { EmptyState } from "~/ui/empty-state";
-import { confirmArchive } from "./takedown";
+import { archivePage, duplicatePage } from "./page_actions";
 import { renameNote, skippedLinksNote } from "../note_rename";
 import {
   ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuSub, ContextMenuSubContent, ContextMenuSubTrigger, ContextMenuTrigger
@@ -40,9 +40,27 @@ function loadOpen(): Record<string, boolean> {
   try { return JSON.parse(localStorage.getItem(OPEN_KEY) || "{}"); } catch { return {}; }
 }
 
+// Folders and sections `p` can move into: not where it is now, and for a
+// folder, never itself or anything inside it. With `p` null, every folder
+// and the top level, for a page not made yet.
+export function moveDestinations(store: Store, p: Pick<Page, "id" | "kind" | "parent_id"> | null) {
+  const out: { id: string | null; label: string }[] = [];
+  if (!p || p.parent_id) out.push({ id: null, label: "Top level" });
+  const walk = (list: Page[], trail: string[]) => {
+    for (const node of list) {
+      if (isNote(node) || node.id === p?.id) continue;
+      const path = [...trail, node.title || "Untitled"];
+      if (node.id !== p?.parent_id) out.push({ id: node.id, label: path.join(" / ") });
+      walk(store.pageTree.get(node.id) || [], path);
+    }
+  };
+  walk(p?.kind === "section" ? [] : store.pageTree.get("") || [], []);
+  return out;
+}
+
 // Moves a page and puts the move on the undo list. The store ignores a move
 // that would break the tree, which adds nothing to the list.
-function movePage(store: Store, id: string, parentId: string | null) {
+export function movePage(store: Store, id: string, parentId: string | null) {
   const page = store.pages.get(id);
   const before = page?.parent_id ?? null;
   store.movePage(id, parentId);
@@ -57,7 +75,15 @@ function movePage(store: Store, id: string, parentId: string | null) {
 export function PageTree(props: TreeProps) {
   const store = useStore(props.store);
   const [open, setOpen] = createSignal(loadOpen());
-  const [renaming, setRenaming] = createSignal<string | null>(null);
+  const [renamingId, setRenamingId] = createSignal<string | null>(null);
+  // A new folder's or section's row is replaced when its create is answered and it takes
+  // the server's id; the field opens again on that row with what was typed.
+  const renaming = () => { const id = renamingId(); return id && props.store.serverId(id); };
+  const [draft, setDraft] = createSignal("");
+  const setRenaming = (page: Page | null) => {
+    setDraft(page?.title ?? "");
+    setRenamingId(page?.id ?? null);
+  };
 
   const top = () => store().pageTree.get("") || [];
   const loose = () => top().filter((p) => p.kind !== "section");
@@ -75,7 +101,7 @@ export function PageTree(props: TreeProps) {
   function create(kind: "folder" | "section", parent: Page | null) {
     const made = props.store.createPage(kind === "folder" ? "New folder" : "New section", "", parent?.id ?? null, kind);
     if (parent) toggle(parent, true);
-    setRenaming(made.id);
+    setRenaming(made);
   }
   props.register?.({ create: (kind) => create(kind, null) });
 
@@ -87,12 +113,12 @@ export function PageTree(props: TreeProps) {
   // A locked page's title and body are sealed together, and a new title
   // can't be sealed without the body, which this device can't read.
   function startRename(p: Page) {
-    if (!p.locked) setRenaming(p.id);
+    if (!p.locked) setRenaming(p);
   }
 
   function rename(p: Page, title: string) {
     // Removing the input fires blur, which calls this a second time.
-    if (renaming() !== p.id) return;
+    if (renaming() !== props.store.serverId(p.id)) return;
     setRenaming(null);
     const next = title.trim();
     if (!next || next === p.title) return;
@@ -136,14 +162,25 @@ export function PageTree(props: TreeProps) {
         <input
           class="rename"
           maxlength={200}
-          value={p.page.title}
-          ref={(el) => queueMicrotask(() => { el.focus(); el.select(); })}
+          value={draft()}
+          ref={(el) => queueMicrotask(() => {
+            el.focus();
+            // Reopened after the id changed: the caret goes back after what was typed.
+            if (draft() === p.page.title) el.select();
+            else el.setSelectionRange(el.value.length, el.value.length);
+          })}
           onClick={(e) => e.preventDefault()}
+          onInput={(e) => setDraft(e.currentTarget.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter") rename(p.page, e.currentTarget.value);
             if (e.key === "Escape") setRenaming(null);
           }}
-          onBlur={(e) => rename(p.page, e.currentTarget.value)}
+          onBlur={(e) => {
+            // This row's page took the server's id: the field is being
+            // removed, and the new row's field takes over.
+            if (props.store.serverId(p.page.id) !== p.page.id) return;
+            rename(p.page, e.currentTarget.value);
+          }}
         />
       </Show>
     );
@@ -154,39 +191,9 @@ export function PageTree(props: TreeProps) {
     if (icon != null && icon !== (p.icon || "")) attempt(() => props.store.updatePage(p.id, { icon: icon || null }));
   }
 
-  async function remove(p: Page) {
-    const options = await confirmArchive(props.store, p);
-    if (!options) return;
-    // Archiving a folder or section moves its children up a level; undo moves back the ones still there.
-    const children = isNote(p) ? [] : [...props.store.pages.values()].filter((c) => c.parent_id === p.id && !c.archived_at).map((c) => c.id);
-    const up = p.parent_id ?? null;
-    const restore = async () => {
-      await props.store.restorePage(p.id);
-      for (const id of children) if ((props.store.pages.get(id)?.parent_id ?? null) === up) props.store.movePage(id, p.id);
-    };
-    attempt(async () => {
-      await props.store.archivePage(p.id, options);
-      const text = isNote(p) ? `Archived ${p.title || "Untitled"}` : `Deleted ${p.title || "Untitled"}. Its contents moved up a level.`;
-      undoNote(text, restore, () => props.store.archivePage(p.id, options));
-    });
-  }
-
   // Folders and sections `p` can move into: not where it is now, and for a
   // folder, never itself or anything inside it.
-  function destinations(p: Page) {
-    const out: { id: string | null; label: string }[] = [];
-    if (p.parent_id) out.push({ id: null, label: "Top level" });
-    const walk = (list: Page[], trail: string[]) => {
-      for (const node of list) {
-        if (isNote(node) || node.id === p.id) continue;
-        const path = [...trail, node.title || "Untitled"];
-        if (node.id !== p.parent_id) out.push({ id: node.id, label: path.join(" / ") });
-        walk(children(node.id), path);
-      }
-    };
-    walk(p.kind === "section" ? [] : top(), []);
-    return out;
-  }
+  const destinations = (p: Page) => (store(), moveDestinations(props.store, p));
 
   // Opens the row's context menu under the ⋯ button.
   function openMenu(e: MouseEvent) {
@@ -203,15 +210,6 @@ export function PageTree(props: TreeProps) {
         <Ellipsis size={14} />
       </button>
     );
-  }
-
-  // The server makes the copy at the top level; it goes beside the original.
-  function duplicate(p: Page) {
-    attempt(async () => {
-      const copy = await props.store.duplicatePage(p.id);
-      if (p.parent_id) props.store.movePage(copy.id, p.parent_id);
-      props.nav.page(copy.id);
-    });
   }
 
   function Menu(p: { page: Page }) {
@@ -243,7 +241,7 @@ export function PageTree(props: TreeProps) {
           <ContextMenuItem onSelect={() => attempt(() => props.store.favoritePage(p.page.id))}>
             <Star size={14} />{p.page.favorite ? "Remove from favorites" : "Add to favorites"}
           </ContextMenuItem>
-          <ContextMenuItem onSelect={() => duplicate(p.page)}><Copy size={14} />{p.page.template ? "New note from template" : "Duplicate"}</ContextMenuItem>
+          <ContextMenuItem onSelect={() => duplicatePage(props.store, p.page, props.nav.page)}><Copy size={14} />{p.page.template ? "New note from template" : "Duplicate"}</ContextMenuItem>
           <ContextMenuItem onSelect={() => setTemplate(props.store, p.page.id, !p.page.template)}>
             <LayoutTemplate size={14} />{p.page.template ? "Stop using as template" : "Use as template"}
           </ContextMenuItem>
@@ -259,7 +257,7 @@ export function PageTree(props: TreeProps) {
           </ContextMenuSub>
         </Show>
         <ContextMenuSeparator />
-        <ContextMenuItem danger onSelect={() => remove(p.page)}><Trash2 size={14} />{isNote(p.page) ? "Archive" : "Delete"}</ContextMenuItem>
+        <ContextMenuItem danger onSelect={() => archivePage(props.store, p.page)}><Trash2 size={14} />{isNote(p.page) ? "Archive" : "Delete"}</ContextMenuItem>
       </ContextMenuContent>
     );
   }

@@ -12,7 +12,7 @@ import { ConvertItems } from "./convert_menu";
 import { fmtMinutes } from "../format";
 import { unsavedGuard } from "./confirm";
 import { EditorRow, Field, TagsField, CategoryField, LocationField, PageLinkField, linkedPage, splitTags } from "./shared_fields";
-import { Bell, CalendarDays, CalendarX2, Check, Clock, Ellipsis, FileText, Flag, Folder, Link2, ListChecks, MapPin, Pause, Play, Plus, Repeat, RotateCcw, Shapes, Tag, Timer, Trash2, X } from "lucide-solid";
+import { Bell, CalendarDays, CalendarX2, Check, Clock, Ellipsis, FileText, Flag, Folder, Link2, ListChecks, MapPin, MessageSquare, Pause, Play, Plus, Repeat, RotateCcw, Shapes, Tag, Timer, Trash2, X } from "lucide-solid";
 import { IconButton } from "~/ui/icon-button";
 import { LinkedFrom, RecordLinksField, hashNav, refParts } from "./record_links_field";
 import { coreRef } from "../links";
@@ -20,6 +20,7 @@ import { openRecord } from "./open_reference";
 import { fromInput, toInput } from "../zone";
 import { DateButton, TimeInput } from "./when_field";
 import { askToNotify } from "../platform";
+import { nextTask } from "../next_task";
 
 export const PRIORITIES = [["0", "No priority"], ["1", "Low priority"], ["2", "Medium priority"], ["3", "High priority"]];
 export const REPEATS =[["", "Does not repeat"], ["daily", "Every day"], ["weekdays", "Every weekday"], ["weekly", "Every week"], ["monthly", "Every month"]];
@@ -61,12 +62,14 @@ export function discardDraft(store: Store, id: string) {
 export function taskEditor(store: Store, { id = null, patch = {}, parseTitle = true, onCreated, signal }: TaskEditorOptions = {}): Promise<true | null> {
   return openDialog<true | null>((close) => {
     signal?.addEventListener("abort", () => close(null), { once: true });
-    const guard = unsavedGuard(() => close(null));
+    // Subtasks save as they are made, so only the sheet's own fields count.
+    let unsaved = () => false;
+    const guard = unsavedGuard(() => close(null), () => unsaved());
     return (
       <Dialog open onOpenChange={(next) => { if (!next) guard.dismiss(); }}>
-        <DialogContent class="task-editor sheet overflow-visible" sheetAction="Save" onInput={guard.touched} onChange={guard.touched}>
+        <DialogContent class="task-editor sheet overflow-visible" sheetAction="Save">
           <Show when={!id || store.tasks.has(id)} fallback={<p class="muted">This task was deleted.</p>}>
-            <TaskEditor store={store} id={id} patch={patch} parseTitle={parseTitle} onCreated={onCreated} signal={signal} onClose={close} />
+            <TaskEditor store={store} id={id} patch={patch} parseTitle={parseTitle} onCreated={onCreated} signal={signal} onClose={close} unsaved={(check) => { unsaved = check; }} />
           </Show>
         </DialogContent>
       </Dialog>
@@ -77,7 +80,7 @@ export function taskEditor(store: Store, { id = null, patch = {}, parseTitle = t
 // While the title is typed the server parses it with the capture rules and
 // fills the fields the person has not set by hand; the title is saved
 // without the parsed fragments.
-function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Task>; parseTitle: boolean; onCreated?: ((kind: "task", id: string) => void) | undefined; signal?: AbortSignal | undefined; onClose: (result: true | null) => void }) {
+function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Task>; parseTitle: boolean; onCreated?: ((kind: "task", id: string) => void) | undefined; signal?: AbortSignal | undefined; onClose: (result: true | null) => void; unsaved: (check: () => boolean) => void }) {
   const store = useStore(props.store);
   const id = props.id;
   const existing = id ? props.store.tasks.get(id) : undefined;
@@ -208,6 +211,11 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
     const changed = (key: string) => JSON.stringify(now[key as keyof Task]) !== JSON.stringify(before[key as keyof Task]);
     return Object.fromEntries(Object.entries(now).filter(([key]) => changed(key)));
   }
+  props.unsaved(() => {
+    const now = values();
+    return Object.keys(now).some((key) => JSON.stringify(now[key as keyof Task]) !== JSON.stringify(before[key as keyof Task]))
+      || pending().length > 0 || !!subtaskText().trim();
+  });
 
   // Saves first so edits made in the sheet are not lost on the way out.
   async function openPage() {
@@ -334,6 +342,11 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
       return;
     }
     await convertRecord(props.store, { kind: "task", task, subtasks: list ?? [] }, to, mode);
+  }
+  // The sheet closes first, so the AI takes focus once the dialog gave it back.
+  function askAbout() {
+    props.onClose(null);
+    nextTask(() => props.store.ai.askAbout(`task:${id}`, existing!.title));
   }
   // The sheet has no Nav; the shell follows the hash.
   async function focus() {
@@ -559,6 +572,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
               <Show when={!done}><DropdownMenuItem onSelect={pause}>{paused ? <><Play /> Resume</> : <><Pause /> Pause</>}</DropdownMenuItem></Show>
               <Show when={!done && existing!.scheduled_at}><DropdownMenuItem onSelect={unschedule}><CalendarX2 /> Unschedule</DropdownMenuItem></Show>
               <Show when={!done}><DropdownMenuSeparator /></Show>
+              <Show when={props.store.aiEnabled}><DropdownMenuItem onSelect={askAbout}><MessageSquare /> Ask about this</DropdownMenuItem></Show>
               <ConvertItems from="task" convert onPick={convertTo} />
               <DropdownMenuSeparator />
               <DropdownMenuItem danger onSelect={remove}><Trash2 /> Delete</DropdownMenuItem>

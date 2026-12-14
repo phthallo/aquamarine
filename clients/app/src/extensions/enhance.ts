@@ -163,5 +163,6 @@ export function prepareHtml(html: string, store: Store | null) {
   root.querySelectorAll<HTMLInputElement>("input[data-picker=tags]").forEach((input) => {
     input.dataset.colors = JSON.stringify(colors);
   });
+  if (!store?.aiEnabled) root.querySelectorAll("[data-ask]").forEach((el) => el.remove());
   return root.innerHTML;
 }

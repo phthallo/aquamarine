@@ -2,7 +2,7 @@
 
 ## Summary
 
-The "AI" group of Settings has two tabs. "Behaviour" is where the user turns the assistant on ("Use AI"), picks its layout per device, writes instructions, sets the suggestions shown while writing and reads past conversations on the "History" subpage ([AI history](ai-history.md)). "Models and tools" shows only rows that each open a subpage: "Models" (which model answers), "Decision model" (which model sorts paragraphs for suggestions, [note suggestions](note-suggestions.md)), "Workflows" ([workflows](../workflows.md)), "Web search" (which web search it may use), "MCP servers" (which remote tool servers it may call) and "Search answers" ([ask key](../settings/ask-key.md)). The AI settings belong to the user, not the workspace: another member cannot see or change them. API keys are write-only: once saved they never come back to the screen. The AI bar and proposed actions use this setup ([AI bar](ai-bar.md), [proposed actions](proposed-actions.md)). Ask has its own key ([ask key](../settings/ask-key.md)).
+The "AI" group of Settings has three tabs. "Behaviour" is where the user turns the assistant on ("Use AI"), picks its layout per device, writes instructions and sets the suggestions shown while writing. "History" lists past conversations ([AI history](ai-history.md)). "Models and tools" shows only rows that each open a subpage: "Models" (which model answers), "Decision model" (which model sorts paragraphs for suggestions, [note suggestions](note-suggestions.md)), "Workflows" ([workflows](../workflows.md)), "Web search" (which web search it may use), "MCP servers" (which remote tool servers it may call) and "Search answers" ([ask key](../settings/ask-key.md)). The AI settings belong to the user, not the workspace: another member cannot see or change them. API keys are write-only: once saved they never come back to the screen. The AI bar and proposed actions use this setup ([AI bar](ai-bar.md), [proposed actions](proposed-actions.md)). Ask has its own key ([ask key](../settings/ask-key.md)).
 
 ## The simple case
 
@@ -22,10 +22,10 @@ stateDiagram-v2
 
 ### Starting
 
-- **"Use AI"** switches the assistant on for this user. Nothing is sent to any provider while it is off. It sits on the Behaviour tab with "Layout" ("Beside changes", "In place", "Command box", "Docked panel"; saved on this device only), "Instructions" and "About me" (at most 2,000 characters; see [AI bar](ai-bar.md) for what each request carries).
+- **"Use AI"** switches the assistant on for this user. Nothing is sent to any provider while it is off. It sits on the Behaviour tab with "Layout" ("Beside changes", "Status bar", "Command box", "Docked panel"; saved on this device only), "Instructions" and "About me" (at most 2,000 characters; see [AI bar](ai-bar.md) for what each request carries). Under "About me", "Open the memory note" opens the note titled "memory"; with no such note it reads "Make the memory note" and makes an empty one, then opens it.
 - **"Add model"** (Models and tools, "Models" subpage): choose "Anthropic" or "OpenAI-compatible", then "Name", "Model", "Base URL, optional" and "API key". An empty list reads "No models yet. Add one to use AI."
-- **Web search** (its own subpage): "Add web search" with a service (Brave Search, Tavily, Exa, "Serper (Google)", "SearXNG"), a "Base URL" (required for SearXNG) and an "API key".
-- **MCP servers** (its own subpage): "Add MCP server" with "Name", "Server URL" and "Sign-in" ("OAuth sign-in", "Header or token", "None"); for a header, "Header name" and "Header value". An empty list reads "No MCP servers".
+- **Web search** (its own subpage): the line "Lets models whose provider has no search built in look things up on the web. Any API in the same format works with its base URL.", then "Add web search" with a service (Brave Search, Tavily, Exa, "Serper (Google)", "SearXNG"), a "Base URL" (required for SearXNG) and an "API key". A saved one shows "In use" on its row.
+- **MCP servers** (its own subpage): "Add MCP server", hinted "A connector URL from a service such as Slack, Notion, Linear or GitHub. Each of its tools asks before every call until you allow it with "Tools" on the server's row.", with "Name", "Server URL" and "Sign-in" ("OAuth sign-in", "Header or token", "None"); for a header, "Header name" and "Header value". An empty list reads "No MCP servers".
 
 ### Ending at once
 

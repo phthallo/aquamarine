@@ -101,8 +101,9 @@ Callbacks that fire when a record is written, whichever route writes it:
   `Changes::save` returns the events for the rows it wrote and the route
   sends them after commit, which enqueues one `DeliverWebhookJob` per
   subscribed webhook (see units 11 and 25). Rust also sends
-  `routine_run.finished` and `focus_session.finished`, which Rails never
-  does.
+  `routine_run.finished`, `focus_session.finished`, `task.deleted`,
+  `page.created`, `page.deleted` and the three `calendar_event.*` events,
+  which Rails never does.
 - Provider push. `Synced` (Task, Project, CalendarEvent) enqueues
   `Integrations::PushJob` after commit, only when the workspace has a
   connected provider. It calls Todoist, Slack or Google. In Rust the same

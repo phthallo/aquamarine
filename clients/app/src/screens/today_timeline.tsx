@@ -285,7 +285,7 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
   return (
     <>
       <Show when={progress().total}>
-        <div class="tl-progress">
+        <div class="tl-progress tl-progress-today">
           <Progress label="Tasks done today" value={progress().done} max={progress().total} tone="ok" />
           <span>{progress().done} of {progress().total}<span class="tl-done-word"> done</span></span>
         </div>
@@ -293,7 +293,7 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
       <ol class="tl" data-clock={tf()}>
         <Show when={split().earlier.length}>
           <li class="tl-row tl-earlier"><time>{clock(split().earlier[0].at, tf(), tz())}</time><i />
-            <button type="button" class="tl-fold" aria-expanded={earlierOpen()} onClick={() => setEarlierOpen(!earlierOpen())}>{earlierLabel(split().earlier)}</button></li>
+            <button type="button" class="tl-fold" aria-expanded={earlierOpen()} onClick={() => setEarlierOpen(!earlierOpen())}>{earlierLabel(split().earlier, progress())}</button></li>
           <Show when={earlierOpen()}><For each={split().earlier}>{(row) => <PlainRow store={props.store} nav={props.nav} row={row} />}</For></Show>
         </Show>
         <For each={rest()} fallback={<Show when={!split().earlier.length}><li class="tl-empty">
@@ -308,11 +308,12 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
         ) : (
           <Switch fallback={<PlainRow store={props.store} nav={props.nav} row={row} />}>
             <Match when={row.kind === "now" && row}>{(r) => (
-              <li class="tl-row now" data-row data-task-id={r().task.id}><time>{clock(r().at, tf(), tz())}</time><i />
+              <li class="tl-row now" data-row data-task-id={r().task.id} data-ref={`task:${r().task.id}`}><time>{clock(r().at, tf(), tz())}</time><i />
                 <div class="tl-now">
+                  <span class="tl-now-when">Now · until {clock(r().at + r().minutes * 60_000, tf(), tz())}</span>
                   <button type="button" class="tl-now-title" onClick={() => props.nav.task(r().task.id)} {...draggable(() => ({ type: "task", task_id: r().task.id }), () => r().task.title)}>{r().task.title}</button>
                   <div class="tl-meta">
-                    <span>Until {clock(r().at + r().minutes * 60_000, tf(), tz())}</span>
+                    <span class="tl-until">Until {clock(r().at + r().minutes * 60_000, tf(), tz())}</span>
                     <Show when={r().task.due_on}>{(due) => <span class="tl-due"><Flag size={12} aria-hidden="true" />Due {fmtDay(due(), today())}</span>}</Show>
                   </div>
                   <DraftNotice store={props.store} id={r().task.id} />
@@ -325,7 +326,7 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
             )}</Match>
             <Match when={row.kind === "gap" && row}>{(r) => (
               <li class="tl-row gap"><time>{clock(r().at, tf(), tz())}</time><i />
-                <div class="tl-gap">
+                <div class="tl-gap" classList={{ "tl-gap-empty": !r().tasks.length }}>
                   <div class="tl-meta">{!r().minutes ? "Outside work hours" : r().last ? `Free for the rest of the day · ${fmtMinutes(r().minutes)}` : `${fmtMinutes(r().minutes)} free`}</div>
                   <For each={r().tasks}>{(t) => (
                     <div class="tl-gap-task">
@@ -381,10 +382,10 @@ function rowEnd(r: Row) {
   if (r.kind === "task") return r.at + r.minutes * 60_000;
   return r.at;
 }
-function earlierLabel(rows: Row[]) {
+function earlierLabel(rows: Row[], progress: { done: number; total: number }) {
   const n = (k: Row["kind"]) => rows.filter((r) => r.kind === k).length;
   const parts = [
-    n("done") && `${n("done")} done`,
+    n("done") && `${progress.done} of ${progress.total} done`,
     n("event") && `${n("event")} ${n("event") === 1 ? "event" : "events"}`,
     n("task") && `${n("task")} ${n("task") === 1 ? "task" : "tasks"}`
   ].filter(Boolean);
@@ -403,22 +404,22 @@ function PlainRow(props: { store: Store; nav: Nav; row: Row | { kind: "missed"; 
   return (
     <Switch>
       <Match when={props.row.kind === "done" && props.row}>{(r) => (
-        <li class="tl-row done"><time>{time()}</time><i />
+        <li class="tl-row done" data-ref={`task:${r().task.id}`}><time>{time()}</time><i />
           <button type="button" class="tl-title" onClick={() => props.nav.task(r().task.id)}>{r().task.title}</button></li>
       )}</Match>
       <Match when={props.row.kind === "missed" && props.row}>{(r) => (
-        <li class="tl-row missed"><time>{time()}</time><i />
+        <li class="tl-row missed" data-ref={`task:${r().task.id}`}><time>{time()}</time><i />
           <button type="button" class="tl-title" onClick={() => props.nav.task(r().task.id)}>{r().task.title}</button>
           <small>not done</small></li>
       )}</Match>
       <Match when={props.row.kind === "task" && props.row}>{(r) => (
-        <li class="tl-row planned"><time>{time()}</time><i />
+        <li class="tl-row planned" data-ref={`task:${r().task.id}`}><time>{time()}</time><i />
           <button type="button" class="tl-title" onClick={() => props.nav.task(r().task.id)} {...draggable(() => ({ type: "task", task_id: r().task.id }), () => r().task.title)}>{r().task.title}</button>
           <small>{fmtMinutes(r().minutes)}</small>
           <DraftNotice store={props.store} id={r().task.id} /></li>
       )}</Match>
       <Match when={props.row.kind === "event" && props.row}>{(r) => (
-        <li class={r().event.feed ? `tl-row tl-event from-feed c-${r().event.feed!.colour}` : "tl-row tl-event"}><time>{time()}</time><i />
+        <li class={r().event.feed ? `tl-row tl-event from-feed c-${r().event.feed!.colour}` : "tl-row tl-event"} data-ref={`event:${r().event.id}`}><time>{time()}</time><i />
           <button type="button" class="tl-title" onClick={() => openEvent(r().event)}>{r().event.title || "Untitled"}</button>
           <small>{r().event.feed?.name ?? "event"}</small></li>
       )}</Match>

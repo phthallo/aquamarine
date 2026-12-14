@@ -45,6 +45,26 @@ pub const CASES: &[Case] = &[
         "ai/capture-in-encrypted-notes-keeps-no-prompt",
         capture_sealed_prompt,
     ),
+    case(
+        "ai/capture-filing-is-a-block-that-saves-nothing",
+        capture_filing,
+    ),
+    case(
+        "ai/capture-destinations-reach-the-prompt-and-are-forgotten",
+        capture_destinations,
+    ),
+    case(
+        "ai/capture-ends-without-text-and-without-an-error",
+        capture_without_text,
+    ),
+    case(
+        "ai/pointed-projects-days-and-records-reach-the-prompt",
+        pointed_context,
+    ),
+    case(
+        "ai/records-history-names-changed-fields-and-hides-sealed-values",
+        records_history,
+    ),
     case("ai/instructions-and-memory", instructions_and_memory),
     case(
         "ai/system-prompt-lists-enabled-extensions",
@@ -3351,6 +3371,487 @@ fn capture_sealed_prompt(env: &Env) -> Outcome {
     })();
     stop.store(true, Ordering::Relaxed);
     let _ = listener.join();
+    result
+}
+
+/// A capture run's `suggest_filing` becomes a `filing` block for the
+/// message's journal entry and saves nothing. A destination that is not the
+/// workspace's is refused to the model. With filing off, the tool and its
+/// rules are not sent.
+fn capture_filing(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut model = None;
+    let result = (|| {
+        let ws = enabled(env)?;
+        let day = ws.create("/pages", json!({ "title": "2026-11-21" }))?;
+        let novel = ws.create("/pages", json!({ "title": "Novel", "kind": "folder" }))?;
+        let unknown = Uuid::new_v4().to_string();
+        let file = |id: &str, args: Value| json!({ "id": id, "type": "function", "function": { "name": "suggest_filing", "arguments": args.to_string() } });
+        let answers: Vec<&'static str> = [
+            json!({ "choices": [{ "index": 0, "finish_reason": "tool_calls", "message": { "role": "assistant", "content": null, "tool_calls": [
+                file("call_file", json!({ "anchor": "23:59", "kind": "note", "destination_id": novel,
+                    "title": "  Lighthouse keeper\n lies ", "confidence": 1.4, "reason": "A chapter idea for the novel" })),
+                file("call_bad", json!({ "kind": "append", "destination_id": unknown,
+                    "title": "Ideas", "confidence": 0.5, "reason": "Unsure" })),
+            ] } }] }),
+            json!({ "choices": [{ "index": 0, "finish_reason": "stop", "message": { "role": "assistant", "content": "OK" } }] }),
+        ]
+        .into_iter()
+        .map(|a| &*Box::leak(a.to_string().into_boxed_str()))
+        .collect();
+        model = Some(listen_in_turn(
+            3951,
+            requests.clone(),
+            stop.clone(),
+            Box::leak(answers.into_boxed_slice()),
+        )?);
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:3951/v1", "model": "llama3" }),
+        )?;
+        let pages_before = ws.get("/pages")?.body;
+        let started = ws.post(
+            "/ai/runs",
+            json!({ "prompt": "idea for chapter 4: the lighthouse keeper lies", "context": {
+                "capture": true, "journal_page_id": day, "journal_anchor": "09:05", "file_autonomy": "auto",
+            } }),
+        )?;
+        let run = aquamarine_contract::id_of(&started.body)?;
+        let done = finished(&ws, &run)?;
+        done.same("/status", json!("done"))?;
+        done.same(
+            "/blocks",
+            json!([{ "type": "text", "text": "OK" }, { "type": "filing", "anchor": "09:05", "kind": "note", "destination_id": novel,
+                "title": "Lighthouse keeper lies", "confidence": 1.0, "reason": "A chapter idea for the novel" }]),
+        )?;
+        done.same("/actions", json!([]))?;
+        ws.get("/pages")?.same("", pages_before)?;
+        ws.get("/tasks")?.same("", json!([]))?;
+
+        let off = ws.post(
+            "/ai/runs",
+            json!({ "prompt": "met Lee", "context": { "capture": true, "file_autonomy": "off" } }),
+        )?;
+        let off = aquamarine_contract::id_of(&off.body)?;
+        finished(&ws, &off)?.same("/status", json!("done"))?;
+
+        let sent = requests.lock().map_err(|e| e.to_string())?;
+        let bodies: Vec<Value> = sent
+            .iter()
+            .map(|r| serde_json::from_str(&r.body).unwrap_or(Value::Null))
+            .collect();
+        let [first, answered, unfiled] = bodies.as_slice() else {
+            return Err(format!("the model took {} requests", bodies.len()));
+        };
+        if !tool_names(first).iter().any(|t| t == "suggest_filing") {
+            return Err(format!("tools: {:?}", tool_names(first)));
+        }
+        let refused = answered["messages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|m| m["tool_call_id"] == json!("call_bad"))
+            .and_then(|m| m["content"].as_str())
+            .unwrap_or_default();
+        if refused
+            != format!("Nothing was filed: {unknown} is not an id of a note in this workspace.")
+        {
+            return Err(format!("call_bad result: {refused}"));
+        }
+        if unfiled.to_string().contains("suggest_filing") {
+            return Err(format!(
+                "filing off still offered it: {}",
+                aquamarine_contract::excerpt(unfiled)
+            ));
+        }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    if let Some(model) = model {
+        let _ = model.join();
+    }
+    result
+}
+
+/// In an encrypted workspace the folder and note titles a capture message
+/// sends reach the model's prompt, with each note's folder, and the run's row
+/// keeps none of them once it ends.
+fn capture_destinations(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let listener = listen_in_turn(3952, requests.clone(), stop.clone(), REPLY)?;
+    let result = (|| {
+        let ws = enabled(env)?;
+        super::keys::encrypt_pages(env, &ws)?;
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:3952/v1", "model": "llama3" }),
+        )?;
+        let (folder, note) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
+        let started = ws.post(
+            "/ai/runs",
+            json!({ "prompt": "the lighthouse keeper lies", "context": { "capture": true, "destinations": [
+                { "id": folder, "title": "Quillmoor novel", "parent_id": null },
+                { "id": note, "title": "Quillmoor chapter ideas", "parent_id": folder },
+            ] } }),
+        )?;
+        let run = aquamarine_contract::id_of(&started.body)?;
+        finished(&ws, &run)?.same("/status", json!("done"))?;
+        let sent = requests.lock().map_err(|e| e.to_string())?;
+        let body = &sent.first().ok_or("the run reached no model")?.body;
+        let line = format!("- Quillmoor novel / Quillmoor chapter ideas (id: {note})");
+        if !body.contains(&line) {
+            return Err(format!("the prompt lacks {line:?}: {body}"));
+        }
+        let id = Uuid::parse_str(&run).map_err(|e| e.to_string())?;
+        let row: String = env.scalar(
+            sqlx::query_scalar("SELECT row_to_json(r)::text FROM ai_runs r WHERE id = $1").bind(id),
+        )?;
+        if row.contains("Quillmoor") || row.contains("destinations") {
+            return Err(format!("the run's row kept the titles: {row}"));
+        }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    result
+}
+
+/// A model that ends with no text.
+const SILENT: &[&str] = &[
+    r#"{"choices":[{"index":0,"message":{"role":"assistant","content":""},"finish_reason":"stop"}]}"#,
+];
+
+/// A capture run whose model ends without text, as its rules ask, finishes
+/// with no reply text and no error; a question that gets no text still
+/// says the answer was empty.
+fn capture_without_text(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let listener = listen_in_turn(3942, requests, stop.clone(), SILENT)?;
+    let result = (|| {
+        let ws = enabled(env)?;
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:3942/v1", "model": "llama3" }),
+        )?;
+        let started = ws.post(
+            "/ai/runs",
+            json!({ "prompt": "walked to the beach", "context": { "capture": true } }),
+        )?;
+        let done = finished(&ws, &aquamarine_contract::id_of(&started.body)?)?;
+        done.same("/status", json!("done"))?;
+        done.same("/error", Value::Null)?;
+        done.same("/reply", json!(""))?;
+        done.same("/blocks", json!([]))?;
+
+        let asked = ws.post("/ai/runs", json!({ "prompt": "what's on tomorrow?" }))?;
+        let asked = finished(&ws, &aquamarine_contract::id_of(&asked.body)?)?;
+        asked.same(
+            "/reply",
+            json!("The model sent an empty answer. Try again."),
+        )
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    result
+}
+
+/// The `<context>` JSON of the first user message a model was sent.
+fn prompt_context(body: &str) -> Result<Value, String> {
+    let body: Value = serde_json::from_str(body).map_err(|e| e.to_string())?;
+    let text = body["messages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|m| m["role"] == json!("user"))
+        .and_then(|m| m["content"].as_str())
+        .ok_or("no user message")?;
+    let inside = text
+        .split_once("<context>\n")
+        .and_then(|(_, rest)| rest.split_once("\n</context>"))
+        .ok_or_else(|| format!("no <context> in {text}"))?;
+    serde_json::from_str(inside.0).map_err(|e| e.to_string())
+}
+
+/// Projects, days and extension records the user pointed at reach the
+/// prompt, each list cut at 20. A record of an encrypted collection is
+/// never read, only labelled as the app sent it, and the label is gone from
+/// the run's context once it ends.
+fn pointed_context(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let listener = listen_in_turn(3943, requests.clone(), stop.clone(), REPLY)?;
+    let result = (|| {
+        let ws = enabled(env)?;
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:3943/v1", "model": "llama3" }),
+        )?;
+        let project = ws.create("/projects", json!({ "name": "Launch" }))?;
+        let late = ws.create("/projects", json!({ "name": "Past the limit" }))?;
+        for title in ["Brief", "Deck", "Kickoff"] {
+            let task = ws.create("/tasks", json!({ "title": title, "project_id": project }))?;
+            if title == "Kickoff" {
+                ws.post(&format!("/tasks/{task}/complete"), json!({}))?;
+            }
+        }
+        let person = super::extensions::person(&ws)?;
+        super::extensions::install(&ws, "recipes")?;
+        env.exec(
+            sqlx::query(
+                "UPDATE extension_installs SET encrypted_collections = '{\"recipes\": 1}' \
+                 WHERE account_id = $1 AND extension_id = 'recipes'",
+            )
+            .bind(ws.account_id),
+        )?;
+        let person_id = person.trim_start_matches("people/").to_string();
+        let sealed = format!("recipes/recipes/{}", Uuid::new_v4());
+        let other = ws.create(
+            "/extensions/people/records/people",
+            json!({ "data": { "name": "Past the limit" } }),
+        )?;
+        let filler = || Uuid::new_v4().to_string();
+
+        let mut project_ids = vec![project.clone()];
+        project_ids.extend((0..19).map(|_| filler()));
+        project_ids.push(late);
+        let mut days = vec![json!("2026-12-14"), json!("tomorrow"), json!("2026-02-30")];
+        days.extend((1..=17).map(|d| json!(format!("2026-11-{d:02}"))));
+        days.push(json!("2026-12-31"));
+        let mut records = vec![
+            json!(format!("people/people/{person_id}")),
+            json!(sealed),
+            json!("people/missing/x"),
+        ];
+        records.extend((0..17).map(|_| json!(format!("people/people/{}", filler()))));
+        records.push(json!(format!("people/people/{other}")));
+        let mut labels = serde_json::Map::new();
+        labels.insert(
+            sealed.clone(),
+            json!(format!("  Grandma's\n lasagne {}", "x".repeat(60))),
+        );
+
+        let started = ws.post(
+            "/ai/runs",
+            json!({ "prompt": "what about these?", "context": {
+                "project_ids": project_ids, "days": days, "records": records, "labels": labels,
+            } }),
+        )?;
+        let run = aquamarine_contract::id_of(&started.body)?;
+        finished(&ws, &run)?.same("/status", json!("done"))?;
+        let sent = requests.lock().map_err(|e| e.to_string())?;
+        let context = prompt_context(&sent.first().ok_or("the run reached no model")?.body)?;
+        let want_label: String = format!("Grandma's lasagne {}", "x".repeat(60))
+            .chars()
+            .take(48)
+            .collect();
+        let mut want_days = vec![json!({ "date": "2026-12-14", "weekday": "Monday" })];
+        want_days.extend((1..=17).map(|d| {
+            let date = chrono::NaiveDate::from_ymd_opt(2026, 11, d).unwrap_or_default();
+            json!({ "date": date.to_string(), "weekday": date.format("%A").to_string() })
+        }));
+        if context["selected_projects"]
+            != json!([{ "id": project, "name": "Launch", "open_tasks": 2 }])
+        {
+            return Err(format!("projects: {}", context["selected_projects"]));
+        }
+        if context["selected_days"] != Value::Array(want_days) {
+            return Err(format!("days: {}", context["selected_days"]));
+        }
+        let shown = context["selected_records"].as_array().ok_or("no records")?;
+        let [lee, recipe] = shown.as_slice() else {
+            return Err(format!("records: {shown:?}"));
+        };
+        if lee["record"]["data"]["name"] != json!("Lee") || lee["extension"] != json!("People") {
+            return Err(format!("person: {lee}"));
+        }
+        if *recipe
+            != json!({ "ref": sealed, "extension": "Recipes", "collection": "recipes",
+                "id": sealed.rsplit('/').next(), "encrypted": true, "label": want_label })
+        {
+            return Err(format!("sealed record: {recipe}"));
+        }
+        let id = Uuid::parse_str(&run).map_err(|e| e.to_string())?;
+        let row: String = env.scalar(
+            sqlx::query_scalar("SELECT context::text FROM ai_runs WHERE id = $1").bind(id),
+        )?;
+        if row.contains("lasagne") {
+            return Err(format!("the run's context kept the label: {row}"));
+        }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    result
+}
+
+/// The result the model was sent for the tool call `id`, as JSON.
+fn tool_result(body: &str, id: &str) -> Result<Value, String> {
+    let body: Value = serde_json::from_str(body).map_err(|e| e.to_string())?;
+    let content = body["messages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|m| m["tool_call_id"] == json!(id))
+        .and_then(|m| m["content"].as_str())
+        .ok_or_else(|| format!("no result for {id}"))?;
+    serde_json::from_str(content).map_err(|e| format!("{e}: {content}"))
+}
+
+/// `records_history` answers an edited event's changes newest first, with
+/// the fields each changed, their current values and the repeating event's
+/// previous occurrence with that day's note; a sealed note's answer names
+/// the changed fields and gives none of their values.
+fn records_history(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut model = None;
+    let result = (|| {
+        let ws = enabled(env)?;
+        let now = chrono::Utc::now();
+        // Midnight UTC, so the last occurrence falls on the day the note is made.
+        let starts = now.date_naive().and_time(chrono::NaiveTime::MIN).and_utc()
+            - chrono::TimeDelta::days(21);
+        let note = ws.create("/pages", json!({ "title": "Standup notes" }))?;
+        let project = ws.create("/projects", json!({ "name": "Launch" }))?;
+        ws.patch(
+            &format!("/projects/{project}"),
+            json!({ "name": "Launch v2" }),
+        )?
+        .status(200)?;
+        let task = ws.create("/tasks", json!({ "title": "Ship" }))?;
+        ws.post(&format!("/tasks/{task}/complete"), json!({}))?;
+        let event = ws.create(
+            "/calendar_events",
+            json!({ "title": "Standup", "location": "Room 1", "timezone": "UTC",
+                "recurrence": "FREQ=WEEKLY", "record_refs": [format!("aquamarine/note-{note}")],
+                "starts_at": starts.to_rfc3339(),
+                "ends_at": (starts + chrono::TimeDelta::minutes(30)).to_rfc3339() }),
+        )?;
+        ws.patch(
+            &format!("/calendar_events/{event}"),
+            json!({ "title": "Standup (moved)", "location": "Room 2" }),
+        )?
+        .status(200)?;
+
+        // The linked note is sealed too, so its title is left out.
+        super::keys::encrypt_pages(env, &ws)?;
+        let sealed = Uuid::new_v4().to_string();
+        ws.post(
+            "/pages",
+            json!({ "id": sealed, "ciphertext": super::keys::blob()?, "key_version": 1 }),
+        )?
+        .status(201)?;
+        ws.patch(
+            &format!("/pages/{sealed}"),
+            json!({ "ciphertext": super::keys::blob()?, "key_version": 1, "favorite": true }),
+        )?
+        .status(200)?;
+
+        let call = |id: &str, args: Value| json!({ "id": id, "type": "function", "function": { "name": "records_history", "arguments": args.to_string() } });
+        let answers: Vec<&'static str> = [
+            json!({ "choices": [{ "index": 0, "finish_reason": "tool_calls", "message": { "role": "assistant", "content": null, "tool_calls": [
+                call("h_event", json!({ "kind": "event", "id": event })),
+                call("h_note", json!({ "kind": "page", "id": sealed })),
+                call("h_project", json!({ "kind": "project", "id": project })),
+                call("h_task", json!({ "kind": "task", "id": task })),
+            ] } }] }),
+            json!({ "choices": [{ "index": 0, "finish_reason": "stop", "message": { "role": "assistant", "content": "OK" } }] }),
+        ]
+        .into_iter()
+        .map(|a| &*Box::leak(a.to_string().into_boxed_str()))
+        .collect();
+        model = Some(listen_in_turn(
+            3944,
+            requests.clone(),
+            stop.clone(),
+            Box::leak(answers.into_boxed_slice()),
+        )?);
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:3944/v1", "model": "llama3" }),
+        )?;
+        let started = ws.post("/ai/runs", json!({ "prompt": "what changed in standup?" }))?;
+        let run = aquamarine_contract::id_of(&started.body)?;
+        finished(&ws, &run)?.same("/status", json!("done"))?;
+
+        let sent = requests.lock().map_err(|e| e.to_string())?;
+        let [first, answered] = sent.as_slice() else {
+            return Err(format!("the model took {} requests", sent.len()));
+        };
+        let system = first.body.as_str();
+        if !system.contains("call records_history before answering") {
+            return Err("the system prompt lacks the history rule".into());
+        }
+        let history = tool_result(&answered.body, "h_event")?;
+        let changes = history["changes"].as_array().ok_or("no changes")?;
+        let [edited, made] = changes.as_slice() else {
+            return Err(format!("changes: {changes:?}"));
+        };
+        if edited["action"] != json!("updated")
+            || edited["fields"] != json!(["title", "location"])
+            || !edited["by"].is_string()
+            || made["action"] != json!("created")
+            || made.get("fields").is_some()
+        {
+            return Err(format!("changes: {changes:?}"));
+        }
+        if history["current_values"] != json!({ "title": "Standup (moved)", "location": "Room 2" })
+        {
+            return Err(format!("values: {}", history["current_values"]));
+        }
+        let day = now.date_naive().to_string();
+        if history["previous_occurrence"] != json!({ "date": day, "note": { "id": note } }) {
+            return Err(format!("previous: {}", history["previous_occurrence"]));
+        }
+
+        let sealed_history = tool_result(&answered.body, "h_note")?;
+        let [edited, _made] = sealed_history["changes"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+        else {
+            return Err(format!("sealed changes: {sealed_history}"));
+        };
+        if edited["fields"] != json!(["encrypted_text", "favorite"])
+            || sealed_history["encrypted"] != json!(true)
+            || sealed_history.get("current_values").is_some()
+        {
+            return Err(format!("sealed note: {sealed_history}"));
+        }
+
+        for (call, fields, values) in [
+            ("h_project", json!(["name"]), json!({ "name": "Launch v2" })),
+            ("h_task", json!(["status"]), json!({ "status": "done" })),
+        ] {
+            let answer = tool_result(&answered.body, call)?;
+            if answer["changes"][0]["fields"] != fields || answer["current_values"] != values {
+                return Err(format!("{call}: {answer}"));
+            }
+        }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    if let Some(model) = model {
+        let _ = model.join();
+    }
     result
 }
 

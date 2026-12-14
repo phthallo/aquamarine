@@ -2,7 +2,7 @@
 
 ## Summary
 
-The AI bar is where the user asks the assistant a question or describes a change. It has four layouts, chosen per device under Settings, "AI", "Layout": "Beside changes" (the default), "In place", "Command box" and "Docked panel". A narrow window uses the command box whatever was chosen. Ctrl/Cmd+J opens the AI (docked panel and command box) or puts the cursor in its field (the other two), and text selected on screen goes with the question. The assistant reads the workspace on its own and proposes any change for the user to accept ([proposed actions](proposed-actions.md)). It uses the user's own model ([models and servers](models-and-servers.md)). Past conversations are in [AI history](ai-history.md). The AI exists only for a user who has turned it on; the setting is the user's own, not the workspace's.
+The AI bar is where the user asks the assistant a question or describes a change. It has four layouts, chosen per device under Settings, "AI", "Layout": "Beside changes" (the default), "Status bar", "Command box" and "Docked panel". A narrow window uses the command box whatever was chosen. Ctrl/Cmd+J opens the AI (docked panel and command box) or puts the cursor in its field (the other two), and text selected on screen goes with the question. The assistant reads the workspace on its own and proposes any change for the user to accept ([proposed actions](proposed-actions.md)). It uses the user's own model ([models and servers](models-and-servers.md)). Past conversations are in [AI history](ai-history.md). The AI exists only for a user who has turned it on; the setting is the user's own, not the workspace's.
 
 This document describes the layouts through what they share: the field, the conversation, the answer, the queue and Stop. Where a layout differs, it says so.
 
@@ -32,10 +32,10 @@ stateDiagram-v2
 
 The AI opens on Ctrl/Cmd+J or from the palette entry "Ask AI" (also found as "assistant"). Shift makes no difference: Ctrl/Cmd+Shift+J does the same. For a user with AI off neither the shortcut nor the palette entry works. Pressing Ctrl/Cmd+J inside the panel folds it away.
 
-- **Docked panel**: a panel docked under the screen; the field reads "Ask, or describe a change".
+- **Docked panel**: a panel docked under the screen; the field reads "Ask, or describe a change". While it is hidden, the status bar shows "Ask AI" (title "Show the AI (Ctrl+J)"), which opens it again.
 - **Command box**: a box over the screen with the same field. A click outside closes it.
 - **Beside changes**: a small pill with the field "Ask, or describe a change" is always on screen, at the bottom right; while Today's write box is shown it sits higher, above that box's send button. Ctrl/Cmd+J puts the cursor in it. Each conversation is a card placed next to what it changed or was asked about. The pill's "+" button, and the "+" on a card, can be dragged onto any record or day to start a conversation about it; with the keyboard, Enter or Space on "+" starts one about what had focus.
-- **In place**: one line "Ask AI" in the status bar. Changes show only where they land, with "Accept all" beside the line. An answer opens above it only when it has something to read.
+- **Status bar**: one line "Ask AI" in the status bar. Changes show only where they land, with "Accept all" beside the line. An answer opens above it only when it has something to read.
 
 On send, the screen is read for context: the tasks, events and notes on screen that the selection or focus touches, and the selected text, up to 8,000 characters. The docked panel and the command box list what the next message carries as chips labelled "Sent with the message", such as "Selection: 3 lines", "Note: Trip plan" or "2 tasks". A click on a chip switches that part off for the next message and back on. The chips reset after a send. A follow-up in the same conversation sends only the context that changed since the first run.
 
@@ -98,7 +98,7 @@ In an encrypted workspace the daily note is sealed, but the assistant would read
 
 | Event | Before extended | While extended |
 |---|---|---|
-| Escape | Docked panel and command box close. A card closes, or first leaves a field that holds a draft. In place leaves the line. | Same; the run goes on. |
+| Escape | Docked panel and command box close. A card closes, or first leaves a field that holds a draft. Status bar leaves the line. | Same; the run goes on. |
 | Click outside | The command box and the in-place answer close. | Same. |
 | Navigate away | The panel stays over the new screen. | The run continues on the server. |
 | Switch workspace | The conversations are cleared. | The run continues on the server; the screen stops following it. |

@@ -30,7 +30,7 @@ describe("note history", () => {
       { id: "v2", saved_at: "2026-12-11T09:40:00.000Z", title: "Plan", body: "Beans" },
       { id: "v1", saved_at: "2026-12-10T08:05:00.000Z", title: "Garden", body: "Grow beans" }
     ] });
-    expect([...document.querySelectorAll(".note-history-list button")].map((b) => b.textContent)).toEqual(["Today 09:40", "Yesterday 08:05"]);
+    expect([...document.querySelectorAll(".note-history-list button")].map((b) => b.textContent)).toEqual(["Current", "Today 09:40", "Yesterday 08:05"]);
     button("Yesterday 08:05").click();
     await wait(10);
     const preview = document.querySelector(".note-history-preview")!;
@@ -41,5 +41,17 @@ describe("note history", () => {
     const patch = server.state.requests.find((r: { method: string; path: string }) => r.method === "PATCH" && r.path === "/pages/p1");
     expect(patch?.body).toMatchObject({ title: "Garden", body: "Grow beans" });
     expect(document.querySelector(".note-history")).toBeNull();
+  });
+
+  it("shows record links by their labels, and the current text with nothing to restore", async () => {
+    const { store } = await open({ p1: [{ id: "v1", saved_at: "2026-12-11T09:40:00.000Z", title: "Plan", body: "Call [Priya](aquamarine:people/0b7c-41) about [Book the venue](aquamarine:aquamarine/task-9f2e)" }] });
+    const preview = document.querySelector(".note-history-preview")!;
+    expect([...preview.querySelectorAll(".note-history-diff ins")].map((n) => n.textContent).join("")).not.toContain("aquamarine:");
+    expect(preview.querySelector(".note-history-diff")!.textContent).toContain("Call Priya about Book the venue");
+
+    button("Current").click();
+    await wait(10);
+    expect(preview.querySelector(".note-history-diff")!.textContent).toBe(store.pages.get("p1")!.body);
+    expect(button("Restore this version").disabled).toBe(true);
   });
 });

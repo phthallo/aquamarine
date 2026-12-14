@@ -401,7 +401,7 @@ function card(task: Task, ctx: Ctx, { showDay = true, compact = false, groupDay 
   // The scheduled day and time come first; the due date shows apart, since
   // a task can be planned for a day before the one it is due.
   const time = task.scheduled_at ? fmtTime(task.scheduled_at, ctx.timeFormat, ctx.tz) : "";
-  const planned = task.scheduled_at ? taskDay({ ...task, due_on: null }, ctx.tz) : null;
+  const planned = task.scheduled_at ? taskDay(task, ctx.tz) : null;
   if (showDay && planned) {
     const late = !done && planned < ctx.today;
     meta.push(<span class={late ? "vday late" : "vday"}>{planned === groupDay ? time : `${dayLabel(planned, ctx.today)} ${time}`}</span>);
@@ -412,7 +412,7 @@ function card(task: Task, ctx: Ctx, { showDay = true, compact = false, groupDay 
   }
   if (task.duration_minutes) meta.push(<span>{minutes(task.duration_minutes)}</span>);
   if (task.subtasks_total) meta.push(<span title="Subtasks done">{task.subtasks_done ?? 0}/{task.subtasks_total}</span>);
-  if (project && !compact) meta.push(<span class={`chip proj ${project.color ? `c-${project.color}` : ""}`.trim()} data-project={project.id} title={project.name}>{project.name}</span>);
+  if (project && !compact) meta.push(<span class={`chip proj ${project.color ? `c-${project.color}` : ""}`.trim()} data-project={project.id} data-ref={`project:${project.id}`} title={project.name}>{project.name}</span>);
   if (!compact) for (const tag of task.tags || []) meta.push(<span class={tagChipClass(ctx.tagColors[tag])} data-tag={tag}>{tag}</span>);
   const source = !compact && ctx.onSource ? journalLabel(task, ctx) : null;
   if (source) meta.push(<button type="button" class="chip src" title="Open the journal entry" onClick={(e) => { e.stopPropagation(); ctx.onSource!(task); }}>{source}</button>);
@@ -509,14 +509,14 @@ function placed(e: DragEvent, order: Task[], task: Task) {
 
 // Buckets and patches -----------------------------------------------------
 
-// The day a task belongs to: its due date, else the day it is scheduled on.
+// The day a task sits on in every view, as the calendar places it: the day
+// it is scheduled for, else the day it is due.
 export function taskDay(task: Task, tz?: string): string | null {
-  if (task.due_on) return task.due_on;
   if (task.scheduled_at) {
     const d = new Date(task.scheduled_at);
     if (!Number.isNaN(d.getTime())) return dayOf(d, tz);
   }
-  return null;
+  return task.due_on || null;
 }
 
 export function isUrgent(task: Task, today: string, tz?: string) {

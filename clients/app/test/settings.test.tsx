@@ -2,7 +2,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { Store } from "../src/store";
 import { CODE_REFUSALS, fakeAi, fakeServer, memoryStorage, SIGN_IN_CODE } from "./fake_server.js";
-import { settingsScreen, SETTINGS_TABS } from "../src/screens/settings";
+import { settingsScreen, settingsTabSlug, SETTINGS_TABS } from "../src/screens/settings";
 import { PREFERENCE_GROUPS } from "../src/preference_fields.js";
 import { PRESETS, exportTheme, snapshot } from "../src/theme";
 import { saveFile } from "../src/platform.js";
@@ -22,11 +22,17 @@ async function open(preferences: Record<string, unknown>, tab?: string, options:
   await store.refresh();
   const el = settingsScreen(store, tab).el;
   document.body.append(el);
-  const show = (name: string) => [...el.querySelectorAll<HTMLElement>("[role=tab]")].find((t) => t.textContent === name)!.click();
+  const show = (name: string) => el.querySelector<HTMLElement>(`#settings-tab-${settingsTabSlug(name)}`)!.click();
   const button = (text: string) => [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === text || b.getAttribute("aria-label") === text)!;
   const rowOf = (label: string) => [...el.querySelectorAll<HTMLElement>(".row")].find((r) => r.querySelector("label")?.textContent === label)!;
   return { server, store, el, show, button, rowOf };
 }
+
+const tagNames = (el: ParentNode) => [...el.querySelectorAll(".tag-name")].map((n) => n.textContent!.replace(/^#/, ""));
+const openTag = (el: ParentNode, name: string) => {
+  const row = [...el.querySelectorAll<HTMLButtonElement>(".tag-open")].find((b) => b.querySelector(".tag-name")?.textContent === `#${name}`)!;
+  if (row.getAttribute("aria-expanded") !== "true") row.click();
+};
 
 const change = (input: HTMLInputElement, patch: Partial<HTMLInputElement>) => {
   Object.assign(input, patch);
@@ -36,8 +42,10 @@ const type = (input: HTMLInputElement, value: string) => { input.value = value; 
 
 describe("settings", () => {
   it("gives every preference a control on some tab or one of its subpages", async () => {
-    const { el, show } = await open({ font: "serif", work_days: ["monday"], focus_minutes: 25, ai_enabled: false, timezone: "Europe/London", custom_css: "", double_click_new_tab: true });
-    expect([...el.querySelectorAll("[role=tab]")].map((t) => t.textContent)).toEqual([...SETTINGS_TABS]);
+    // Search answers on, as their model is offered only then.
+    const { el, show } = await open({ font: "serif", work_days: ["monday"], focus_minutes: 25, ai_enabled: true, timezone: "Europe/London", custom_css: "", double_click_new_tab: true });
+    // The web has no workspace folder, so that tab is named for its members.
+    expect([...el.querySelectorAll("[role=tab]")].map((t) => t.textContent)).toEqual(SETTINGS_TABS.map((t) => (t === "Members and folder" ? "Members" : t)));
     const shown = new Set<string>();
     const collect = () => { for (const n of el.querySelectorAll("[id^=pref-]")) shown.add(n.id.slice("pref-".length)); };
     for (const tab of SETTINGS_TABS) {
@@ -54,6 +62,29 @@ describe("settings", () => {
     // The presets and colour overrides on the Theme tab set these.
     const missing = PREFERENCE_GROUPS.flatMap((g) => g.fields.map((f) => f.key)).filter((key) => key !== "theme" && key !== "accent" && !shown.has(key));
     expect(missing, "preferences with no control").toEqual([]);
+  });
+
+  it("puts the shown section in the address in the main view, and is rebuilt for any other address", async () => {
+    const server = fakeServer({ preferences: {} });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const screen = settingsScreen(store, "appearance");
+    const leaf = document.createElement("div");
+    leaf.className = "main-leaf";
+    leaf.append(screen.el);
+    document.body.append(leaf);
+    try {
+      screen.el.querySelector<HTMLElement>(`#settings-tab-${settingsTabSlug("About")}`)!.click();
+      expect(location.hash).toBe("#/settings/about");
+      expect(screen.show!("settings/about")).toBe(true);
+      expect(screen.show!("settings/appearance")).toBe(false);
+      screen.el.querySelector<HTMLElement>("[data-subpage=webhooks]")!.click();
+      expect(location.hash).toBe("#/settings/about/webhooks");
+    } finally {
+      screen.dispose!();
+      leaf.remove();
+      location.hash = "";
+    }
   });
 
   it("saves a change as soon as it is made", async () => {
@@ -413,6 +444,16 @@ describe("settings", () => {
     button("Colours and shape").click();
     button("Reset Background").click();
     expect((store.preferences.theme_tokens as { light: Record<string, string> }).light.bg).toBeUndefined();
+
+    // The dark scheme is edited from here too, and a pair too close to read is named.
+    button("Dark").click();
+    expect(button("Dark").getAttribute("aria-pressed")).toBe("true");
+    change(el.querySelector<HTMLInputElement>('input[type="text"][aria-label="Background"]')!, { value: "#111111" });
+    change(el.querySelector<HTMLInputElement>('input[type="text"][aria-label="Text"]')!, { value: "#333333" });
+    const tokens = store.preferences.theme_tokens as Record<string, Record<string, string>>;
+    expect(tokens.dark).toEqual({ bg: "#111111", ink: "#333333" });
+    expect(tokens.light.bg).toBeUndefined();
+    expect(el.querySelector(".tokens [role=status]")?.textContent).toContain("Text on Background is 1.5:1");
   });
 
   it("saves the look under a name, brings it back, exports it and imports a file", async () => {
@@ -558,7 +599,7 @@ describe("settings lists", () => {
 
   it("shows a webhook's last answer", async () => {
     const webhook = { id: "w1", url: "https://hooks.test/a", events: ["task.created"], enabled: true, last_delivered_at: new Date().toISOString(), last_status: 500, created_at: "2026-11-01T10:00:00Z" };
-    const { el, rowOf } = await open({}, "developer/webhooks", { webhooks: [webhook] });
+    const { el, rowOf } = await open({}, "about/webhooks", { webhooks: [webhook] });
     await tick();
     expect(rowOf("https://hooks.test/a").querySelector(".hint")!.textContent).toBe("task.created. Last answer 500, just now");
     el.remove();
@@ -568,6 +609,7 @@ describe("settings lists", () => {
     const { el, server } = await open({}, "tags", { tasks: [{ id: "t1", title: "Plan", status: "inbox", position: 1, tags: ["work"] }] });
     await tick();
     server.state.refuse = true;
+    openTag(el, "work");
     const field = el.querySelector<HTMLInputElement>('input[aria-label="Rename #work"]')!;
     change(field, { value: "job" });
     await tick(); await tick();
@@ -581,15 +623,17 @@ describe("settings lists", () => {
     await tick();
     const noteButton = () => document.querySelector<HTMLButtonElement>("#note button");
     server.state.deadlocks = 1;
+    openTag(el, "work");
     change(el.querySelector<HTMLInputElement>('input[aria-label="Rename #work"]')!, { value: "job" });
     await vi.waitFor(() => expect(document.querySelector("#note")!.textContent).toContain("The tag or a record that uses it changed meanwhile. Try again."));
     expect(noteButton()!.textContent).toBe("Try again");
     noteButton()!.click();
-    await vi.waitFor(() => expect(el.querySelector('input[aria-label="Rename #job"]')).not.toBeNull());
+    await vi.waitFor(() => expect(tagNames(el)).toContain("job"));
     expect(server.state.tasks[0].tags).toEqual(["job", "home"]);
 
     server.state.deadlocks = 1;
-    [...el.querySelectorAll<HTMLButtonElement>("button")].filter((b) => b.textContent === "Delete").at(-1)!.click();
+    openTag(el, "home");
+    [...el.querySelectorAll<HTMLButtonElement>(".tag-edit button")].find((b) => b.textContent === "Delete")!.click();
     await vi.waitFor(() => expect(document.querySelector(".confirm")).not.toBeNull());
     [...document.querySelectorAll<HTMLButtonElement>(".confirm button")].find((b) => b.textContent === "Delete")!.click();
     await vi.waitFor(() => expect(server.state.requests.some((r) => r.method === "DELETE")).toBe(true));
@@ -597,7 +641,7 @@ describe("settings lists", () => {
     expect(noteButton()!.textContent).toBe("Try again");
     expect(el.querySelector('input[aria-label="Rename #home"]')).not.toBeNull();
     noteButton()!.click();
-    await vi.waitFor(() => expect(el.querySelector('input[aria-label="Rename #home"]')).toBeNull());
+    await vi.waitFor(() => expect(tagNames(el)).not.toContain("home"));
     expect(server.state.tasks[0].tags).toEqual(["job"]);
     expect(server.state.requests.filter((r) => r.path.startsWith("/settings/tags/")).map((r) => `${r.method} ${r.path}`)).toEqual([
       "PATCH /settings/tags/work", "PATCH /settings/tags/work", "DELETE /settings/tags/home", "DELETE /settings/tags/home"
@@ -609,7 +653,7 @@ describe("settings lists", () => {
     const tags = Array.from({ length: 10 }, (_, i) => `tag${i}`);
     const { el, button } = await open({}, "tags", { tasks: tags.map((t, i) => ({ id: `t${i}`, title: t, status: "inbox", position: i, tags: [t] })) });
     await tick();
-    const names = () => [...el.querySelectorAll<HTMLInputElement>('input[aria-label^="Rename #"]')].map((f) => f.value);
+    const names = () => tagNames(el);
     const range = () => el.querySelector(".pager-range")!.textContent;
     expect(names()).toEqual(tags.slice(0, 8));
     expect(range()).toBe("1–8 of 10");

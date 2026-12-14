@@ -28,8 +28,9 @@ const PURIFY = {
   FORBID_ATTR: ["style", "srcset", "src", "action", "formaction", "ping", "background", "poster", "href"],
   ADD_ATTR: [
     "data-command", "data-action", "data-value", "data-go", "data-url", "data-note", "data-key",
-    "data-confirm", "data-confirm-body", "data-confirm-label", "data-picker", "data-reorder", "data-chart", "data-points",
-    "data-icon", "data-icon-only", "data-collapse", "data-mentions", "data-empty", "data-image", "data-image-size", "data-alt", "data-image-input", "data-ref", "data-tag"
+    "data-confirm", "data-confirm-body", "data-confirm-label", "data-confirm-danger", "data-picker", "data-reorder", "data-chart", "data-points",
+    "data-icon", "data-icon-only", "data-collapse", "data-mentions", "data-empty", "data-image", "data-image-size", "data-alt", "data-image-input", "data-ref", "data-tag",
+    "data-record", "data-ask"
   ],
   ALLOW_DATA_ATTR: false
 };
@@ -114,11 +115,23 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
         command: (name) => { host()?.runCommand(props.extensionId, name).catch((err) => setError(err.message)); },
         act: (action, data, ask) => {
           const yes = ask ? confirm(ask.title, { body: ask.body ?? undefined, action: ask.label ?? undefined, danger: ask.danger }) : Promise.resolve(true);
-          yes.then((ok) => { if (ok) act(action, data); });
+          // A finished action renders the view again; anything else hands
+          // the frame its submit button back.
+          yes.then((ok) => ok && act(action, data)).then((done) => { if (!done) frame?.post({ t: "idle" }); });
         },
         suggest: (kind, text, exclude) => suggestions(props.store, kind, text, exclude),
         ref: (extensionId, recordId) => openRecord(props.store, props.nav, extensionId, recordId),
         tag: (name) => props.nav.go(tagRoute(tagName(name))),
+        // The frame stands for the record under the pointer in it, for Ctrl+J.
+        point: (ref, label) => {
+          if (!frame) return;
+          const el = frame.el;
+          if (!ref) { delete el.dataset.ref; delete el.dataset.refLabel; delete el.dataset.refKind; return; }
+          el.dataset.ref = `record:${props.extensionId}/${ref}`;
+          el.dataset.refLabel = label;
+          el.dataset.refKind = entry()?.name || "Record";
+        },
+        ask: (ref, label) => props.store.ai.askAbout(`record:${props.extensionId}/${ref}`, label, entry()?.name),
         height: (px) => { if (frame) frame.el.style.height = `${px}px`; }
       });
     }
@@ -140,15 +153,17 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
 
   async function act(name: string, data: Record<string, unknown>) {
     const h = host();
-    if (!h || busy()) return;
+    if (!h || busy()) return false;
     setBusy(true);
     try {
       const next = await h.viewAction(props.extensionId, props.viewId, name, data, props.path);
       if (next.toast) toast(next.toast);
       if (next.path !== props.path) props.nav.go(viewRoute(props.extensionId, props.viewId, next.path));
       else load();
+      return true;
     } catch (e) {
       setError((e as Error).message);
+      return false;
     } finally {
       setBusy(false);
     }

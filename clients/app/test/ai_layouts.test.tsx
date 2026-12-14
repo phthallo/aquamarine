@@ -5,7 +5,10 @@ import { Store } from "../src/store";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import { App } from "../src/app";
 import { contextAt } from "../src/point_context";
+import { collectContext } from "../src/screens/ai_bar";
 import { saveAiLayout } from "../src/ai_layout";
+import { taskSheet } from "../src/screens/tasks";
+import { keysFor } from "../src/collection_keys";
 
 vi.mock("../src/platform.js", async (original) => ({ ...(await original<object>()), openExternal: vi.fn(), localFs: () => null }));
 globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
@@ -21,11 +24,11 @@ const button = (root: ParentNode, text: string) =>
 const content = () => document.querySelector<HTMLElement>(".content")!;
 const addTask = { id: "a1", tool: "tasks_create", summary: "Add task “Call the dentist”", arguments: { title: "Call the dentist" } };
 
-async function open(layout: string, route = "inbox") {
+async function open(layout: string, route = "inbox", data: Record<string, unknown> = {}, aiProviders: unknown[] = []) {
   localStorage.setItem("aquamarine.ai_layout", layout);
   location.hash = `#/${route}`;
-  const server = fakeServer();
-  const ai = fakeAi(server, [addTask]);
+  const server = fakeServer(data);
+  const ai = fakeAi(server, [addTask], { aiProviders });
   const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: ai.fetch });
   render(() => <App store={store} />);
   server.me.user.ai_enabled = true;
@@ -42,6 +45,7 @@ function type(input: HTMLTextAreaElement, text: string) {
 afterEach(() => {
   cleanup();
   localStorage.removeItem("aquamarine.ai_layout");
+  localStorage.removeItem("aquamarine.capture-ai.a1");
   document.body.replaceChildren();
   location.hash = "";
 });
@@ -77,6 +81,36 @@ describe("what a new thread is about", () => {
 
     expect(at("#blank")!.context).toEqual({ screen: "today" });
     expect(at("#inside")).toBeNull();
+  });
+
+  it("reads projects, days and extension records by their refs, and leaves a note's record link to its text", () => {
+    const at = place(`
+      <main class="content">
+        <button data-ref="project:pr1" id="project"><span class="name">Garden</span><span class="count">3</span></button>
+        <div data-ref="day:2026-11-18" id="day">Wed<small>18</small></div>
+        <iframe data-ref="record:people/people/x1" data-ref-label="Ana" data-ref-kind="People" id="person"></iframe>
+        <p><a class="ref" data-ref="people/x1" id="link">Ana</a></p>
+        <li data-ref="task:t2" id="now"><time>11:35 am</time><button class="tl-now-title">Review the tutor</button></li>
+        <button data-ref="task:t3" class="tl-pick" id="gap"><span>Email the printer</span><small>30 min</small></button>
+        <div data-ref="task:t4" id="plain"><b>Call mum</b><small>30 min</small></div>
+      </main>`);
+    const cases: [string, object, string | undefined, string][] = [
+      ["#project", { project_ids: ["pr1"] }, "Project", "Garden"],
+      ["#day", { days: ["2026-11-18"], selection: "The day 2026-11-18 (Wednesday)" }, "Day", new Date("2026-11-18T12:00:00").toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })],
+      ["#person", { records: ["people/people/x1"], labels: { "people/people/x1": "Ana" } }, "People", "Ana"],
+      ["#link", { selection: "Ana" }, undefined, "Ana"],
+      ["#now", { task_ids: ["t2"] }, "Task", "Review the tutor"],
+      ["#gap", { task_ids: ["t3"] }, "Task", "Email the printer"],
+      ["#plain", { task_ids: ["t4"] }, "Task", "Call mum 30 min"]
+    ];
+    for (const [selector, context, kind, label] of cases) {
+      const pointed = at(selector)!;
+      expect(pointed.context, selector).toEqual({ screen: "today", ...context });
+      expect([pointed.kind, pointed.label], selector).toEqual([kind, label]);
+    }
+
+    (document.querySelector("#project") as HTMLElement).focus();
+    expect(collectContext("tasks", true)).toMatchObject({ project_ids: ["pr1"] });
   });
 });
 
@@ -184,6 +218,195 @@ describe("AI layouts", () => {
     store.stop();
   });
 
+  it("beside changes: Ctrl+J asks about the calendar block under the pointer, else the focused one, and over empty space focuses the pill", async () => {
+    const start = new Date();
+    start.setHours(10, 0, 0, 0);
+    const events = [{ id: "e1", title: "Launch review", starts_at: start.toISOString(), ends_at: new Date(start.getTime() + 3600000).toISOString(), all_day: false, source: "aquamarine" }];
+    const { store, runs } = await open("anchored", "calendar", { events });
+    const block = content().querySelector<HTMLElement>('[data-ref="event:e1"]')!;
+    const original = document.elementsFromPoint;
+    let under: Element[] = [block];
+    document.elementsFromPoint = vi.fn(() => under) as unknown as typeof document.elementsFromPoint;
+    const ctrlJ = () => fireEvent.keyDown(document.activeElement || document, { key: "j", ctrlKey: true });
+
+    fireEvent.pointerMove(document, { clientX: 300, clientY: 200 });
+    ctrlJ();
+    await wait();
+    const card = document.querySelector<HTMLElement>(".ai-card")!;
+    expect(card.querySelector(".ctx")!.textContent).toBe("Calendar · Launch review");
+    expect(block.classList.contains("ai-drop")).toBe(true);
+    expect(document.activeElement).toBe(card.querySelector("textarea"));
+    type(card.querySelector("textarea")!, "what is this for");
+    await wait(400);
+    expect(runs()[0].body.context).toMatchObject({ screen: "calendar", event_ids: ["e1"] });
+    expect(block.classList.contains("ai-drop")).toBe(false);
+
+    under = [content()];
+    fireEvent.pointerMove(document, { clientX: 5, clientY: 5 });
+    ctrlJ();
+    await wait();
+    expect(document.querySelectorAll(".ai-card")).toHaveLength(1);
+    expect(document.activeElement).toBe(document.querySelector(".ai-pill-ask textarea"));
+
+    // From the empty pill the pointer still counts; with a draft in it, it doesn't.
+    const shown = () => content().querySelector<HTMLElement>('[data-ref="event:e1"]')!;
+    under = [shown()];
+    const pill = document.querySelector<HTMLTextAreaElement>(".ai-pill-ask textarea")!;
+    fireEvent.input(pill, { target: { value: "half" } });
+    ctrlJ();
+    await wait();
+    expect(document.querySelectorAll(".ai-card")).toHaveLength(1);
+    fireEvent.input(pill, { target: { value: "" } });
+    ctrlJ();
+    await wait();
+    expect(document.querySelectorAll(".ai-card")).toHaveLength(2);
+
+    // Pressed again over the record the empty card is about, the key closes it.
+    under = [shown()];
+    ctrlJ();
+    await wait();
+    expect(document.querySelectorAll(".ai-card")).toHaveLength(1);
+
+    // With the pointer gone from the window, the focused block is what Ctrl+J is about.
+    fireEvent.mouseOut(document.body, { relatedTarget: null });
+    shown().focus();
+    ctrlJ();
+    await wait();
+    expect(document.querySelectorAll(".ai-card")).toHaveLength(2);
+    document.elementsFromPoint = original;
+    store.stop();
+  });
+
+  it("beside changes: Shift+click picks calendar blocks without opening them, Ctrl+J asks about all of them in one card, and Escape, a plain click or Shift+Space change the set", async () => {
+    const day = new Date();
+    const at = (h: number) => { const d = new Date(day); d.setHours(h, 0, 0, 0); return d.toISOString(); };
+    const events = ["Standup", "Launch review", "Retro"].map((title, i) => ({ id: `e${i + 1}`, title, starts_at: at(9 + i * 2), ends_at: at(10 + i * 2), all_day: false, source: "aquamarine" }));
+    const { store, runs } = await open("anchored", "calendar", { events });
+    const block = (id: string) => content().querySelector<HTMLElement>(`[data-ref="event:${id}"]`)!;
+    const shiftClick = (el: Element) => {
+      fireEvent.pointerDown(el, { button: 0, shiftKey: true, pointerId: 1 });
+      fireEvent.click(el, { button: 0, shiftKey: true });
+    };
+    const picked = () => [...document.querySelectorAll<HTMLElement>(".ai-picked")].map((el) => el.dataset.ref);
+
+    for (const id of ["e2", "e1", "e3"]) shiftClick(block(id));
+    await wait();
+    expect(picked().sort()).toEqual(["event:e1", "event:e2", "event:e3"]);
+    expect(document.querySelector(".event-editor")).toBeNull();
+    shiftClick(block("e3"));
+    expect(picked().sort()).toEqual(["event:e1", "event:e2"]);
+
+    // Shift on an empty slot starts no new event.
+    const column = content().querySelector<HTMLElement>(".col[data-date]")!;
+    fireEvent.pointerDown(column, { button: 0, shiftKey: true, pointerId: 1, clientY: 40 });
+    fireEvent.pointerUp(window, { button: 0, pointerId: 1, clientY: 80 });
+    await wait();
+    expect(document.querySelector(".event-editor")).toBeNull();
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(picked()).toEqual([]);
+    shiftClick(block("e1"));
+    fireEvent.click(content());
+    expect(picked()).toEqual([]);
+
+    // A browser clicks a button on Space; that click neither unpicks nor opens it.
+    block("e3").focus();
+    fireEvent.keyDown(block("e3"), { key: " ", shiftKey: true });
+    fireEvent.click(block("e3"), { detail: 0, shiftKey: true });
+    fireEvent.keyUp(block("e3"), { key: " ", shiftKey: true });
+    await wait();
+    expect(document.querySelector(".event-editor")).toBeNull();
+    shiftClick(block("e2"));
+    shiftClick(block("e1"));
+    expect(picked().sort()).toEqual(["event:e1", "event:e2", "event:e3"]);
+
+    fireEvent.keyDown(document, { key: "j", ctrlKey: true });
+    await wait();
+    expect(document.querySelectorAll(".ai-card")).toHaveLength(1);
+    expect(document.querySelector(".ai-card .ctx")!.textContent).toBe("Calendar · Retro");
+    const more = document.querySelector<HTMLElement>(".ai-card .ai-others")!;
+    expect(more.textContent).toBe("+2 more");
+    expect(more.getAttribute("aria-label")).toBe("2 more: Launch review, Standup");
+    expect(more.tabIndex).toBe(0);
+    expect(store.ai.thread.also).toEqual(['[data-ref="event:e2"]', '[data-ref="event:e1"]']);
+    expect(picked()).toEqual([]);
+    type(document.querySelector<HTMLTextAreaElement>(".ai-card textarea")!, "which of these can move");
+    await wait(400);
+    expect(runs()[0].body.context.event_ids).toEqual(["e3", "e2", "e1"]);
+    store.stop();
+  });
+
+  it("beside changes: at most 20 records are picked", async () => {
+    const tasks = Array.from({ length: 21 }, (_, i) => ({ id: `t${i + 1}`, title: `Task ${i + 1}`, status: "inbox", position: i, tags: [] }));
+    const { store } = await open("anchored", "inbox", { tasks });
+    const rows = [...content().querySelectorAll<HTMLElement>('[data-ref^="task:"]')].filter((el) => !el.parentElement?.closest("[data-ref]"));
+    expect(rows).toHaveLength(21);
+    for (const row of rows) {
+      fireEvent.pointerDown(row, { button: 0, shiftKey: true, pointerId: 1 });
+      fireEvent.click(row, { button: 0, shiftKey: true });
+    }
+    expect(document.querySelectorAll(".ai-picked")).toHaveLength(20);
+    store.stop();
+  });
+
+  it.each([
+    ["notes are encrypted too", () => true],
+    ["notes are not", (ext: string) => ext === "people"]
+  ])("beside changes: an encrypted record's name goes with its id only once the workspace's AI opt-in is given from the card, when %s", async (_, encrypted) => {
+    const provider = { id: "p1", name: "Claude", kind: "anthropic", endpoint: "https://api.anthropic.com", selected: true };
+    const { store, runs } = await open("anchored", "inbox", {}, [provider]);
+    const keys = keysFor(store);
+    keys.ready = async () => {};
+    keys.encrypted = encrypted;
+    store.ai.askAbout("record:people/people/x1", "Ana Lima", "People");
+    await wait();
+    const card = document.querySelector<HTMLElement>(".ai-card")!;
+    expect(card.querySelector(".ai-sealed")!.textContent).toBe("Encrypted. Only its id is sent.Send name too");
+
+    type(card.querySelector("textarea")!, "when did we last talk");
+    await wait(400);
+    expect(runs()[0].body.context.records).toEqual(["people/people/x1"]);
+    expect(runs()[0].body.context).not.toHaveProperty("labels");
+
+    fireEvent.click(button(card, "Send name too"));
+    await wait();
+    fireEvent.click(button(card, "Allow"));
+    await wait();
+    expect(card.querySelector(".ai-sealed")).toBeNull();
+    expect(card.querySelector(".capture-consent")).toBeNull();
+    type(card.querySelector("textarea")!, "and before that");
+    await vi.waitFor(() => expect(runs()).toHaveLength(2));
+    expect(runs()[1].body.context.labels).toEqual({ "people/people/x1": "Ana Lima" });
+    store.stop();
+  });
+
+  it("command box: Ask about this in a task's menu opens the box about that task", async () => {
+    const { store, runs } = await open("command");
+    const askFromMenu = async () => {
+      void taskSheet(store, "t1");
+      const sheet = await vi.waitFor(() => document.querySelector<HTMLElement>(".task-editor") ?? Promise.reject(new Error("no task sheet")));
+      const more = sheet.querySelector<HTMLButtonElement>("[aria-label='More actions']")!;
+      more.focus();
+      more.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      const item = await vi.waitFor(() => [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((m) => m.textContent?.trim() === "Ask about this") ?? Promise.reject(new Error("no item")));
+      item.focus();
+      item.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      return vi.waitFor(() => document.querySelector<HTMLTextAreaElement>(".ai-command textarea") ?? Promise.reject(new Error("no box")));
+    };
+    // Closed without a message, the box forgets the task.
+    fireEvent.keyDown(await askFromMenu(), { key: "Escape" });
+    await wait();
+    expect(store.ai.threads.some((t) => t.label)).toBe(false);
+
+    const input = await askFromMenu();
+    expect(document.querySelector(".task-editor")).toBeNull();
+    expect(input.placeholder).toBe("Ask about Buy milk");
+    type(input, "how long will this take");
+    await wait(400);
+    expect(runs()[0].body.context.task_ids).toEqual(["t1"]);
+    store.stop();
+  });
+
   // The first run times out; the one after proposes adding a task.
   async function failingOnce(layout: string) {
     localStorage.setItem("aquamarine.ai_layout", layout);
@@ -253,6 +476,23 @@ describe("AI layouts", () => {
     store.stop();
   });
 
+  it("docked panel: after Hide, a labelled Ask AI in the status bar brings it back", async () => {
+    const { store } = await open("docked");
+    const status = () => document.querySelector(".status")!;
+    if (!document.querySelector(".ai-bar")) fireEvent.click(button(status(), "Ask AI"));
+    await wait();
+    fireEvent.click(button(document.querySelector(".ai-bar")!, "Hide"));
+    await wait();
+    expect(document.querySelector(".ai-bar")).toBeNull();
+    const ask = button(status(), "Ask AI");
+    expect(ask.title).toMatch(/^Show the AI \(/);
+    fireEvent.click(ask);
+    await wait();
+    expect(document.querySelector(".ai-bar")).not.toBeNull();
+    expect(button(status(), "Ask AI")).toBeUndefined();
+    store.stop();
+  });
+
   it("docked panel: reads out each finished answer once, not the error before it", async () => {
     const { store } = await failingOnce("docked");
     const bar = document.querySelector<HTMLElement>(".ai-bar")!;
@@ -293,6 +533,36 @@ describe("AI layouts", () => {
     await wait();
     expect(document.querySelector(".ai-status-ask")).toBeNull();
     expect(button(document, "1 pending")).toBeTruthy();
+    store.stop();
+  });
+
+  it("in place: Ask about this in a task's menu keeps its thread until focus leaves the empty line", async () => {
+    const { store, runs } = await open("inplace");
+    void taskSheet(store, "t1");
+    const sheet = await vi.waitFor(() => document.querySelector<HTMLElement>(".task-editor") ?? Promise.reject(new Error("no task sheet")));
+    const more = sheet.querySelector<HTMLButtonElement>("[aria-label='More actions']")!;
+    more.focus();
+    more.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    const item = await vi.waitFor(() => [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((m) => m.textContent?.trim() === "Ask about this") ?? Promise.reject(new Error("no item")));
+    item.focus();
+    item.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    const input = document.querySelector<HTMLTextAreaElement>(".status .ai-status-ask textarea")!;
+    await vi.waitFor(() => expect(document.activeElement).toBe(input));
+    await wait();
+    expect(store.ai.thread.label).toBe("Buy milk");
+
+    // A draft keeps it when focus leaves.
+    fireEvent.input(input, { target: { value: "how long" } });
+    input.blur();
+    expect(store.ai.thread.label).toBe("Buy milk");
+    input.focus();
+    fireEvent.input(input, { target: { value: "" } });
+    input.blur();
+    expect(store.ai.threads.some((t) => t.label)).toBe(false);
+
+    type(input, "anything due today");
+    await wait(400);
+    expect(runs()[0].body.context).not.toHaveProperty("task_ids");
     store.stop();
   });
 

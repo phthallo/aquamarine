@@ -27,6 +27,20 @@ const REGION_CURRENCY = {
   IL: "ILS", TR: "TRY", ID: "IDR", PH: "PHP", TH: "THB", MY: "MYR", AR: "ARS", CL: "CLP", CO: "COP"
 };
 const EURO = new Set(["AT", "BE", "CY", "DE", "EE", "ES", "FI", "FR", "GR", "HR", "IE", "IT", "LT", "LU", "LV", "MT", "NL", "PT", "SI", "SK"]);
+// The region of a time zone, for the regions above. Every Australia/ zone is AU.
+const ZONE_REGION = {
+  "America/New_York": "US", "America/Chicago": "US", "America/Denver": "US", "America/Los_Angeles": "US", "America/Phoenix": "US",
+  "America/Anchorage": "US", "Pacific/Honolulu": "US", "America/Toronto": "CA", "America/Vancouver": "CA", "America/Edmonton": "CA",
+  "America/Winnipeg": "CA", "America/Halifax": "CA", "America/St_Johns": "CA", "America/Regina": "CA", "Pacific/Auckland": "NZ",
+  "Pacific/Chatham": "NZ", "Europe/London": "GB", "Europe/Dublin": "IE", "Europe/Berlin": "DE", "Europe/Paris": "FR",
+  "Europe/Madrid": "ES", "Europe/Rome": "IT", "Europe/Amsterdam": "NL", "Europe/Brussels": "BE", "Europe/Vienna": "AT",
+  "Europe/Lisbon": "PT", "Europe/Helsinki": "FI", "Europe/Athens": "GR", "Europe/Zurich": "CH", "Europe/Stockholm": "SE",
+  "Europe/Oslo": "NO", "Europe/Copenhagen": "DK", "Europe/Warsaw": "PL", "Europe/Prague": "CZ", "Europe/Budapest": "HU",
+  "Europe/Istanbul": "TR", "Asia/Tokyo": "JP", "Asia/Shanghai": "CN", "Asia/Seoul": "KR", "Asia/Singapore": "SG",
+  "Asia/Hong_Kong": "HK", "Asia/Kolkata": "IN", "Asia/Calcutta": "IN", "Asia/Jerusalem": "IL", "Asia/Jakarta": "ID",
+  "Asia/Manila": "PH", "Asia/Bangkok": "TH", "Asia/Kuala_Lumpur": "MY", "America/Sao_Paulo": "BR", "America/Mexico_City": "MX",
+  "America/Argentina/Buenos_Aires": "AR", "America/Santiago": "CL", "America/Bogota": "CO", "Africa/Johannesburg": "ZA"
+};
 const SETTLE_MS = 2000;
 const CHANGE_GAP_MS = 60_000;
 const LIST_LIMIT = 500;
@@ -173,16 +187,19 @@ function money(amount, currency, { whole = false, locale } = {}) {
   }
 }
 
+const regionCurrency = (region) => (EURO.has(region) ? "EUR" : REGION_CURRENCY[region]);
+
 // The currency a new subscription starts with: the one most already use,
-// else the one of the device's region.
-function defaultCurrency(records) {
+// else the one of the workspace time zone's region, else the device's.
+function defaultCurrency(records, zone) {
   const counts = new Map();
   for (const r of records) counts.set(r.data.currency, (counts.get(r.data.currency) || 0) + 1);
   const used = [...counts.entries()].sort((a, b) => b[1] - a[1])[0];
   if (used) return used[0];
+  const fromZone = regionCurrency(zone?.startsWith("Australia/") ? "AU" : ZONE_REGION[zone]);
+  if (fromZone) return fromZone;
   try {
-    const region = new Intl.Locale(new Intl.NumberFormat().resolvedOptions().locale).maximize().region;
-    return EURO.has(region) ? "EUR" : REGION_CURRENCY[region] || "USD";
+    return regionCurrency(new Intl.Locale(new Intl.NumberFormat().resolvedOptions().locale).maximize().region) || "USD";
   } catch {
     return "USD";
   }
@@ -386,7 +403,7 @@ function listPage(records, size) {
   notice = "";
   const header = html`<header><h1>Subscriptions</h1><div class="actions">${aquamarine.ui.overflowMenu([{ label: "New subscription", icon: "plus", go: "new", key: "n", primary: true }])}</div></header>`;
   if (!records.length) {
-    return header + shown + html`<div class="ext-empty"><p>No subscriptions yet. Add what you pay for, or ask Claude or another MCP client to add them.</p><button type="button" class="btn-primary" data-go="new">Add a subscription</button></div>`;
+    return header + shown + html`<div class="ext-empty"><p>No subscriptions yet. Add what you pay for, or press Ctrl+J and ask the AI to add them.</p><button type="button" class="btn" data-go="new">Add a subscription</button></div>`;
   }
   const active = records.filter((r) => isActive(r.data));
   const groups = new Map();
@@ -409,19 +426,21 @@ function detailPage(record) {
   const shown = notice ? html`<p class="ext-notice" role="status">${notice}</p>` : "";
   notice = "";
   return html`<button type="button" class="ext-back" data-go="">Subscriptions</button>` +
-    html`<header><h1>${d.name}</h1><div class="actions">${aquamarine.ui.overflowMenu([{ label: "Edit", icon: "pencil", go: `${record.id}/edit`, key: "e", primary: true }])}</div></header>` +
+    html`<header><h1>${d.name}</h1><div class="actions">${aquamarine.ui.overflowMenu([
+      { label: "Delete subscription", action: "delete", value: record.id, confirm: `Delete ${d.name}?`, body: "Its renewals leave your calendar.", danger: true, collapse: "always" },
+      { label: "Edit", icon: "pencil", go: `${record.id}/edit`, key: "e", primary: true }
+    ])}</div></header>` +
     shown +
     html`<dl class="ext-facts-list">` +
     fact("Price", `${money(Number(d.amount) || 0, d.currency)} ${cycleText(d.cycle)}`) +
-    fact("Next renewal", isActive(d) && DAY.test(d.next_renewal || "") ? aquamarine.ui.date(d.next_renewal, { relative: true }) : "") +
+    fact("Next renewal", isActive(d) && DAY.test(d.next_renewal || "") ? aquamarine.ui.date(d.next_renewal) : "") +
     fact("Status", isActive(d) ? "Active" : "Paused or cancelled") +
     fact("Reminder", isActive(d) ? (remind > 0 ? `${remind} ${remind === 1 ? "day" : "days"} before it renews` : "Off") : "") +
-    fact("Category", d.category) +
+    fact("Category", (d.category || "").trim() || "Other") +
     fact("Website", /^https?:\/\//.test(d.website || "") ? html`<button type="button" class="ext-link" data-url="${d.website}">${d.website}</button>` : d.website) +
     fact("Shared with", (d.shared_with || []).length ? aquamarine.ui.raw(d.shared_with.map((ref) => aquamarine.ui.recordLink(ref)).join(", ")) : "") +
     html`</dl>` +
-    (d.notes ? html`<p class="ext-lede">${d.notes}</p>` : "") +
-    html`<p class="ext-foot">${aquamarine.ui.confirm({ label: "Delete subscription", action: "delete", value: record.id, message: `Delete ${d.name}?`, body: "Its renewals leave your calendar.", danger: true, small: true })}</p>`;
+    (d.notes ? html`<p class="ext-lede">${d.notes}</p>` : "");
 }
 
 function field(label, input) {
@@ -446,7 +465,7 @@ function editPage(record, draft, currency) {
     field("Next renewal", html`<input type="date" name="next_renewal" value="${d.next_renewal ?? ""}" required>`) +
     field("Remind me, days before", html`<input type="number" name="remind_days" value="${d.remind_days ?? DEFAULT_REMIND}" min="0" max="60" step="1">`) +
     html`</div>` +
-    field("Category", html`<input name="category" value="${d.category ?? ""}" maxlength="60" placeholder="Streaming">`) +
+    field("Category", html`<input name="category" value="${d.category ?? ""}" maxlength="60" placeholder="e.g. Streaming">`) +
     field("Website", html`<input type="url" name="website" value="${d.website ?? ""}" maxlength="2000">`) +
     html`<div class="ext-field"><span>Shared with</span>${aquamarine.ui.recordPicker("shared_with", d.shared_with || [], { placeholder: "Add a person" })}</div>` +
     field("Notes", html`<textarea name="notes" rows="3" maxlength="5000">${d.notes ?? ""}</textarea>`) +
@@ -496,7 +515,7 @@ aquamarine.views.register({
     if (id !== "new" && sub !== "edit") drafts.clear();
     try {
       if (!id) return listPage(await reconcile().catch(() => aquamarine.records.list(SUBS, { limit: LIST_LIMIT })), size);
-      if (id === "new") return editPage(null, drafts.get(path), defaultCurrency(await aquamarine.records.list(SUBS, { limit: LIST_LIMIT })));
+      if (id === "new") return editPage(null, drafts.get(path), defaultCurrency(await aquamarine.records.list(SUBS, { limit: LIST_LIMIT }), await workspaceZone()));
       const record = await aquamarine.records.get(SUBS, id).catch((e) => {
         if (e.message === "not found") return null;
         throw e;
@@ -522,7 +541,9 @@ aquamarine.views.register({
       sub.anchor = sub.next_renewal;
       const saved = id === "new" ? (await aquamarine.records.create(SUBS, withoutNulls(sub))).id : id;
       if (id !== "new") await aquamarine.records.update(SUBS, id, sub);
-      await reconcile().catch(() => {});
+      // The record page shows the saved record at once; its renewals reach
+      // the calendar and tasks while it is open.
+      reconcile().catch(() => {});
       return { go: saved };
     }
     if (name === "active") {

@@ -84,7 +84,7 @@ describe("week widgets", () => {
     done();
   });
 
-  it("shows a task on its due day without the time it is scheduled for on another day", async () => {
+  it("shows a task on the day and at the time it is scheduled for, as the calendar does, before the day it is due", async () => {
     vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-03T07:00:00Z") });
     const { container, done } = await mountWidget("week", {
       preferences: { timezone: "UTC", time_format: "24h" },
@@ -95,7 +95,7 @@ describe("week widgets", () => {
     });
     await wait(50);
     const rows = [...container.querySelectorAll(".witem.wtask")].map((li) => [li.querySelector(".title")!.textContent, li.querySelector(".time")!.textContent]);
-    expect(rows).toEqual([["Tax", "09:30"], ["Venue", ""]]);
+    expect(rows).toEqual([["Venue", "18:00"], ["Tax", "09:30"]]);
     done();
   });
 

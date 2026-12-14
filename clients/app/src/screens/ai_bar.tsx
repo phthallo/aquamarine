@@ -6,22 +6,37 @@ import type { Nav } from "./shell";
 import { useStore } from "../solid";
 import { render } from "../markdown";
 import { fmtDay, fmtTime, isoDate, parseTime } from "../format";
-import { acceptVerb, groupActions, itemLabel, mergeContext, pastOf, pastOfAll, pendingTask, type Group, type Thread, type Verb } from "../ai_session";
+import { acceptVerb, doneLabel, groupActions, itemLabel, mergeContext, pastOf, pastOfAll, pendingTask, type Group, type Thread, type Verb } from "../ai_session";
 import { BulkStatus, marks, showChange } from "./ai_inline";
 import { Button } from "~/ui/button";
 import { Decide, heldReason, ProposalRow } from "~/ui/proposal-row";
 import { todayDate } from "./tasks";
 import { calendarZone } from "../zone";
 import { followBottom } from "../follow_bottom";
+import { ActionArgs } from "./ai_args";
 import { Chip } from "~/ui/chip";
-import { BodyClass } from "~/ui/body-class";
 
 const SELECTION_LIMIT = 8000;
-const REFS_LIMIT = 20;
+// The server takes at most this many of each list.
+export const REFS_LIMIT = 20;
+
+export type RefKey = "task_ids" | "event_ids" | "page_ids" | "project_ids" | "days" | "records";
+// The context list each `data-ref` kind goes in.
+export const REF_KEYS: Record<string, RefKey> = { task: "task_ids", event: "event_ids", page: "page_ids", project: "project_ids", day: "days", record: "records" };
+
+// A `data-ref` value split at its first colon, when its kind is one the AI
+// can be asked about. Note links carry bare "<extension>/<id>" refs.
+export function parseRef(ref: string | undefined): { kind: string; id: string; key: RefKey } | null {
+  const at = ref?.indexOf(":") ?? -1;
+  if (!ref || at < 1) return null;
+  const kind = ref.slice(0, at), id = ref.slice(at + 1);
+  return Object.hasOwn(REF_KEYS, kind) && id ? { kind, id, key: REF_KEYS[kind] } : null;
+}
 
 // Rows and blocks that stand for a record carry `data-ref="task:<id>"`
-// (or event:, page:). A record is selected when the text selection runs
-// through its element, or when it has focus or is under the pointer.
+// (or event:, page:, project:, day:<date>, record:<extension>/<collection>/<id>).
+// A record is selected when the text selection runs through its element,
+// or when it has focus or is under the pointer.
 export function collectContext(route: string, withSelection: boolean, doc: Document = document): AiContext {
   const [head, id] = route.split("/");
   const context: AiContext = { screen: head };
@@ -42,41 +57,39 @@ export function collectContext(route: string, withSelection: boolean, doc: Docum
     const ref = (el as HTMLElement | null)?.closest?.<HTMLElement>("[data-ref]")?.dataset.ref;
     if (ref) { refs.add(ref); break; }
   }
-  for (const ref of [...refs].slice(0, REFS_LIMIT)) {
-    const [kind, refId] = ref.split(":");
-    const key = kind === "task" ? "task_ids" : kind === "event" ? "event_ids" : kind === "page" ? "page_ids" : null;
-    if (key && refId) (context[key] ||= []).push(refId);
+  for (const ref of refs) {
+    const parsed = parseRef(ref);
+    if (!parsed) continue;
+    const list = (context[parsed.key] ||= []);
+    if (list.length < REFS_LIMIT) list.push(parsed.id);
   }
   return context;
 }
 
+const count = (n: number | undefined, one: string) => (n ? `${n} ${one}${n === 1 ? "" : "s"}` : null);
+const LIST_NAMES: [RefKey, string][] = [["task_ids", "task"], ["event_ids", "event"], ["page_ids", "note"], ["project_ids", "project"], ["days", "day"], ["records", "record"]];
+
 export function describe(context: AiContext) {
-  const count = (n: number | undefined, one: string) => (n ? `${n} ${one}${n === 1 ? "" : "s"}` : null);
   return [
     context.selection ? "selected text" : null,
     context.page_id ? "this note" : null,
-    count(context.task_ids?.length, "task"),
-    count(context.event_ids?.length, "event"),
-    count(context.page_ids?.length, "note")
+    ...LIST_NAMES.map(([key, one]) => count(context[key]?.length, one))
   ].filter(Boolean).join(", ");
 }
 
 // What a message can carry from the screen; each can be switched off
 // before it is sent.
-export type ContextPart = "selection" | "page_id" | "task_ids" | "event_ids" | "page_ids";
-const PARTS: ContextPart[] = ["selection", "page_id", "task_ids", "event_ids", "page_ids"];
+export type ContextPart = "selection" | "page_id" | RefKey;
+const PARTS: ContextPart[] = ["selection", "page_id", ...LIST_NAMES.map(([key]) => key)];
 
 function partLabel(part: ContextPart, context: AiContext, store: Store): string | null {
-  const count = (n: number | undefined, one: string) => (n ? `${n} ${one}${n === 1 ? "" : "s"}` : null);
   switch (part) {
     case "selection": {
       const lines = context.selection?.split("\n").filter((l) => l.trim()).length ?? 0;
       return !lines ? null : lines > 1 ? `Selection: ${lines} lines` : `Selection: “${context.selection!.trim()}”`;
     }
     case "page_id": return context.page_id ? `Note: ${store.pages.get(context.page_id)?.title || "Untitled"}` : null;
-    case "task_ids": return count(context.task_ids?.length, "task");
-    case "event_ids": return count(context.event_ids?.length, "event");
-    case "page_ids": return count(context.page_ids?.length, "note");
+    default: return count(context[part]?.length, LIST_NAMES.find(([key]) => key === part)![1]);
   }
 }
 
@@ -149,11 +162,7 @@ export function AiRunView(props: { run: AiRun; onUndo?: (action: AiAction) => vo
                 <Show when={Object.keys(action().arguments || {}).length}>
                   <details class="ai-args">
                     <summary>{action().remote ? `Sent to ${action().server}` : "Details"}</summary>
-                    <dl>
-                      <For each={Object.entries(action().arguments)}>{([key, value]) => (
-                        <><dt>{key}</dt><dd>{typeof value === "string" ? value : JSON.stringify(value, null, 2)}</dd></>
-                      )}</For>
-                    </dl>
+                    <ActionArgs action={action()} store={props.store} />
                   </details>
                 </Show>
                 <Show when={action().error}><span class="hint">{action().error}</span></Show>
@@ -237,8 +246,9 @@ function TaskFields(props: { store: Store; action: AiAction; saving: Saving }) {
 // One change, one line: what it does, which finds it on screen, then its
 // buttons right after it. A new task's title and date edit in place. The
 // arguments open beneath it when asked for. Under a group head the name is
-// enough; alone, the row needs the verb too.
-function Item(props: { store: Store; nav: Navigate; action: AiAction; alone?: boolean; saving: Saving }) {
+// enough; alone, the row needs the verb too. `detail` tells apart rows with
+// the same name; `icons` fits the buttons into a narrow card.
+function Item(props: { store: Store; nav: Navigate; action: AiAction; alone?: boolean; saving: Saving; detail?: string | undefined; icons?: boolean }) {
   const store = useStore(props.store);
   const action = () => store().ai.latest(props.action);
   const [details, setDetails] = createSignal(false);
@@ -247,7 +257,7 @@ function Item(props: { store: Store; nav: Navigate; action: AiAction; alone?: bo
     if (!showChange(props.store, props.nav, action())) setDetails(!details());
   };
   return (
-    <ProposalRow as="li" class="ai-item" store={props.store} action={action()} before={() => Promise.all(props.saving)} {...marks(action())}
+    <ProposalRow as="li" class="ai-item" store={props.store} action={action()} icons={props.icons} before={() => Promise.all(props.saving)} {...marks(action())}
       name={
         <>
           <Show when={editable()} fallback={
@@ -255,29 +265,43 @@ function Item(props: { store: Store; nav: Navigate; action: AiAction; alone?: bo
           }>
             <TaskFields store={props.store} action={action()} saving={props.saving} />
           </Show>
+          <Show when={props.detail}><span class="state">{props.detail}</span></Show>
           <Show when={action().error}><span class="err" title={action().error!}>{action().error}</span></Show>
         </>
       }
       state={
         <>
           <Show when={STATUS[action().status]}><span class="state">{action().status === "applied" ? capitalized(pastOf(action())) : STATUS[action().status]}</span></Show>
-          <Show when={!editable() && Object.keys(action().arguments || {}).length}>
+          <Show when={!editable() && !props.icons && Object.keys(action().arguments || {}).length}>
             <button type="button" class="ai-more" aria-expanded={details() || (action().remote && action().status === "proposed") ? "true" : "false"} aria-label="Details" title={action().remote ? `Sent to ${action().server}` : "Details"} onClick={() => setDetails(!details())}><ChevronRight size={14} class="chev" /></button>
           </Show>
         </>
       }>
       <Show when={details() || (action().remote && action().status === "proposed")}>
-        <dl class="ai-args">
-          <For each={Object.entries(action().arguments)}>{([key, value]) => (
-            <><dt>{key}</dt><dd>{typeof value === "string" ? value : JSON.stringify(value, null, 2)}</dd></>
-          )}</For>
-        </dl>
+        <ActionArgs action={action()} store={props.store} class="ai-args" />
       </Show>
     </ProposalRow>
   );
 }
 
 const capitalized = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+// When a note or task was last saved: a time today, else the day.
+function savedWhen(store: Store, kind: string, id: unknown) {
+  if (typeof id !== "string") return "";
+  const at = (kind === "note" ? store.pages.get(id) : kind === "task" ? store.tasks.get(id) : undefined)?.updated_at;
+  const d = parseTime(at);
+  if (!d) return "";
+  const today = todayDate(store);
+  return isoDate(d) === today ? store.clock(at) : fmtDay(isoDate(d), today);
+}
+
+// The names that occur more than once.
+function repeatedNames(names: string[]) {
+  const seen = new Set<string>(), twice = new Set<string>();
+  for (const name of names) (seen.has(name) ? twice : seen).add(name);
+  return twice;
+}
 
 // The word on a card's accept-all button: "Add all" when every change adds.
 function allVerb(actions: AiAction[]) {
@@ -287,13 +311,17 @@ function allVerb(actions: AiAction[]) {
 
 // A run's changes as one card: "Add 3 tasks" with Add all and Dismiss all,
 // then one line per change. Accepted ones fold into "6 added · Undo 6".
-function GroupRow(props: { store: Store; nav: Navigate; group: Group; route: () => string }) {
+function GroupRow(props: { store: Store; nav: Navigate; group: Group; route: () => string; narrow?: boolean }) {
   const store = useStore(props.store);
   const actions = () => props.group.actions.map((a) => store().ai.latest(a));
+  const twice = createMemo(() => repeatedNames(actions().map(itemLabel)));
+  const detail = (a: AiAction) =>
+    twice().has(itemLabel(a)) ? savedWhen(store(), a.tool.startsWith("notes_") ? "note" : "task", a.arguments.id) : undefined;
   const proposed = () => actions().filter((a) => a.status === "proposed");
   const applied = () => actions().filter((a) => a.status === "applied");
   const undoable = () => applied().filter((a) => a.undoable);
   const running = () => !!store().ai.bulks.get(props.group.key)?.running;
+  const done = () => (!proposed().length && applied().length === actions().length ? doneLabel(props.group.label) : null);
   // Where the screen already shows every waiting change in place, if it
   // does; the group then folds to one line, since the rows are right there.
   const [shownIn, setShownIn] = createSignal<string | null>(null);
@@ -319,12 +347,12 @@ function GroupRow(props: { store: Store; nav: Navigate; group: Group; route: () 
       <Show when={props.group.actions.length > 1}>
         <div class="ai-group-head">
           <button type="button" class="toggle" aria-expanded={open() ? "true" : "false"} onClick={() => setOpen(!open())}>
-            <ChevronRight size={12} class="chev" /><span class="label" title={props.group.label}>{props.group.label}</span>
+            <ChevronRight size={12} class="chev" /><span class="label" title={props.group.label}>{done() ?? props.group.label}</span>
             <Show when={shownIn()}>{(where) => <span class="where">· shown in {where()}</span>}</Show>
           </button>
           <Show when={applied().length}>
             <span class="ai-applied">
-              · {applied().length} {pastOfAll(applied())}
+              <Show when={!done()}>· {applied().length} {pastOfAll(applied())}</Show>
               <Show when={!running() && undoable().length}>
                 <Button variant="ghost" size="sm" onClick={() => bulk(undoable, "undo")}>Undo {undoable().length}</Button>
               </Show>
@@ -341,7 +369,7 @@ function GroupRow(props: { store: Store; nav: Navigate; group: Group; route: () 
       </Show>
       <Show when={open() || props.group.actions.length === 1}>
         <ul class="ai-items">
-          <For each={visible()}>{(a) => <Item store={props.store} nav={props.nav} action={a} alone={props.group.actions.length === 1} saving={saving} />}</For>
+          <For each={visible()}>{(a) => <Item store={props.store} nav={props.nav} action={a} alone={props.group.actions.length === 1} saving={saving} detail={detail(a)} icons={!!props.narrow} />}</For>
         </ul>
       </Show>
     </div>
@@ -395,6 +423,7 @@ function Records(props: { store: Store; nav: Navigate; block: RecordsBlock }) {
   const titleOf = (item: AiRecordItem) =>
     (item.kind === "task" ? store().tasks.get(item.id)?.title : item.kind === "note" ? store().pages.get(item.id)?.title : null)
     || item.title || "Untitled";
+  const twice = createMemo(() => repeatedNames(props.block.items.map(titleOf)));
   const open = (item: AiRecordItem) => {
     if (item.kind === "task") props.nav.task(item.id);
     else if (item.kind === "note") props.nav.page(item.id);
@@ -413,7 +442,7 @@ function Records(props: { store: Store; nav: Navigate; block: RecordsBlock }) {
                 <button type="button" class="ai-ref" classList={{ done: done() }} data-ref={`${item.kind === "note" ? "page" : item.kind}:${item.id}`} onClick={() => open(item)}>
                   <Icon size={14} class="ref-icon" aria-hidden="true" />
                   <span class="t">{titleOf(item)}</span>
-                  <Show when={whenOf(item, todayDate(store()), store().timeFormat, store().timezone)}>{(when) => <span class="when">{when()}</span>}</Show>
+                  <Show when={whenOf(item, todayDate(store()), store().timeFormat, store().timezone) || (twice().has(titleOf(item)) && savedWhen(store(), item.kind, item.id))}>{(when) => <span class="when">{when()}</span>}</Show>
                 </button>
               </li>
             );
@@ -461,7 +490,7 @@ export function AnswerAnnouncer(props: { run: () => AiRun | undefined }) {
 // show only under the latest answer. A run from before answers had blocks
 // shows its reply and changes. A block type this client does not know
 // shows its text, if it has any.
-export function Answer(props: { store: Store; nav: Navigate; route: () => string; run: AiRun; latest: boolean; send: (text: string) => void; other: () => void; brief?: boolean }) {
+export function Answer(props: { store: Store; nav: Navigate; route: () => string; run: AiRun; latest: boolean; send: (text: string) => void; other: () => void; brief?: boolean; narrow?: boolean }) {
   const blocks = (): AiBlock[] => {
     const run = props.run;
     let list: AiBlock[] = run.blocks?.length ? [...run.blocks] : run.reply ? [{ type: "text", text: run.reply }] : [];
@@ -487,7 +516,7 @@ export function Answer(props: { store: Store; nav: Navigate; route: () => string
           <p class="ai-journal" title={text()}>Added to today's note: {text()}</p>
         )}</Match>
         <Match when={block().type === "proposals"}>
-          <Index each={groupActions(props.run)}>{(group) => <GroupRow store={props.store} nav={props.nav} group={group()} route={props.route} />}</Index>
+          <Index each={groupActions(props.run)}>{(group) => <GroupRow store={props.store} nav={props.nav} group={group()} route={props.route} narrow={!!props.narrow} />}</Index>
         </Match>
         <Match when={block().type === "question" && (block() as QuestionBlock)}>{(q) => (
           <div class="ai-question">
@@ -594,7 +623,6 @@ export function AiBar(props: { store: Store; nav: Pick<Nav, "go" | "task" | "pag
 
   return (
     <section class="ai-bar" data-ai-ui aria-label="Ask AI" ref={bar} onKeyDown={keydown}>
-      <BodyClass name="capture-hidden" />
       <AnswerAnnouncer run={last} />
       <Show when={runs().length || ai().queued.length}>
         <div class="ai-thread" ref={thread} onScroll={follow.onScroll}>
@@ -623,7 +651,7 @@ export function AiBar(props: { store: Store; nav: Pick<Nav, "go" | "task" | "pag
         <ContextChips store={props.store} context={mergeContext(ai().context, context())} off={parts.off()} toggle={parts.toggle} />
         <Show when={ai().busy}><Button variant="outline" size="sm" class="ai-stop" onClick={() => props.store.ai.cancel(ai().id)}>Stop</Button></Show>
         <Show when={runs().length && !ai().busy}><button type="button" class="link ai-link" data-tone="quiet" onClick={() => { props.store.ai.restart(ai().id); input.focus(); }}>New conversation</button></Show>
-        <button type="button" class="link ai-link" data-tone="quiet" onClick={() => props.nav.go("settings/behaviour/history")}>History</button>
+        <button type="button" class="link ai-link" data-tone="quiet" onClick={() => props.nav.go("settings/history")}>History</button>
         <button type="button" class="link ai-link" data-tone="quiet" title="Hide (Esc)" onClick={props.onClose}>Hide</button>
       </div>
       <Show when={ai().error}><p class="ai-error" role="alert">{ai().error}</p></Show>

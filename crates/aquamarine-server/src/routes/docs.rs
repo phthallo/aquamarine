@@ -42,7 +42,12 @@ pub(super) struct Page {
 }
 
 /// `DocsController::PAGES`, in the nav's order.
-pub(super) const PAGES: [Page; 9] = [
+pub(super) const PAGES: [Page; 10] = [
+    Page {
+        slug: "using",
+        title: "Using Aquamarine",
+        summary: "What each part of the app does: Today, notes, tasks, calendar, AI, workflows, extensions and the `@`, `[[`, `%` and `Ctrl+J` triggers.",
+    },
     Page {
         slug: "api",
         title: "REST API",
@@ -92,12 +97,13 @@ pub(super) const PAGES: [Page; 9] = [
 
 /// The pages written for these docs. `{origin}` and `{host}` stand for the
 /// request's; see `split` for the `{{…}}` lines.
-const BUILT_IN: [(&str, &str); 5] = [
+const BUILT_IN: [(&str, &str); 6] = [
     ("api", include_str!("docs/api.md")),
     ("mcp", include_str!("docs/mcp.md")),
     ("publishing", include_str!("docs/publishing.md")),
     ("self-hosting", include_str!("docs/self-hosting.md")),
     ("install", include_str!("docs/install.md")),
+    ("using", include_str!("docs/using.md")),
 ];
 
 /// `DocsController::MARKDOWN`: page, repo path and source.
@@ -259,7 +265,7 @@ fn respond(b: &mut Browser, page: Option<&str>, title: &str, doc: &Doc) -> Respo
 async fn index(mut b: Browser) -> Response {
     let mut body = String::from(
         r#"<h1>Docs</h1>
-<p class="docs-lede">Running Aquamarine, building on it and sharing pages publicly. Every page is also served as Markdown, listed in <a href="/llms.txt">llms.txt</a>.</p>
+<p class="docs-lede">Using Aquamarine, running it, building on it and sharing pages publicly. Every page is also served as Markdown, listed in <a href="/llms.txt">llms.txt</a>.</p>
 
 <dl class="docs-index">"#,
     );

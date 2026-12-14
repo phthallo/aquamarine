@@ -212,6 +212,8 @@ How the HTML talks back to the extension:
 | `data-command="<id>"` | Runs one of the extension's commands. |
 | `data-note="<page id>"` | Opens that page of the workspace. |
 | `data-key="n"` | Clicked when the person presses that key outside a text field. `Escape` works too. |
+| `data-record="<collection>/<record id>"` | Marks the element as one of your records. With the pointer over it or focus in it, Ctrl+J asks the app's AI about that record. Only the record's id is sent. |
+| `data-ask` | On a button inside a `data-record` element: asks the app's AI about that record. The app removes the button while the AI is off. |
 
 `action` may return `{ go: path }` to move to another path, and `toast`
 for a line in the status bar: `{ toast: "Saved" }`, or
@@ -238,7 +240,10 @@ of a form element: the app removes it. The recipes extension uses
 The app's `ext-*` classes (`ext-form`, `ext-field`, `ext-rows`, `ext-chips`,
 `ext-toggle`, `ext-inline`, `ext-search`, `ext-foot` and others) and its
 buttons (`btn`, `btn-primary`, `btn-danger`, `small`) follow the person's
-theme. There is no way to add your own CSS.
+theme. There is no way to add your own CSS. Use one `btn-primary` per
+view, usually in the header; an empty state's button is a `btn`. A
+`btn-danger` with `data-confirm` shows as red text, because the dialog
+that follows holds the filled button.
 
 ## 7. Link records
 

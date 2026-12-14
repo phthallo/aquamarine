@@ -40,6 +40,29 @@ describe("the phone shell", () => {
     dispose();
   });
 
+  it("puts the cursor in today's write box from the bottom bar's capture button, docking the tray off Today", async () => {
+    screen(390, 844, "coarse");
+    const { root, dispose } = await mount();
+    const capture = () => root.querySelector<HTMLElement>(".bottom-nav button[aria-label='Capture']")!;
+    const box = await vi.waitFor(() => {
+      const el = root.querySelector<HTMLTextAreaElement>(".content .today-tray[data-today] textarea");
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    capture().click();
+    expect(document.activeElement).toBe(box);
+    expect(root.querySelector(".app > .today-tray.docked")).toBeNull();
+
+    location.hash = "#/tasks";
+    await vi.waitFor(() => expect(root.querySelector(".content .today-tray")).toBeNull());
+    capture().click();
+    const docked = root.querySelector<HTMLElement>(".app > .today-tray.docked");
+    expect(docked).not.toBeNull();
+    expect(document.activeElement).toBe(docked!.querySelector("textarea"));
+    expect(root.querySelector<HTMLElement>(".bottom-nav")!.hidden).toBe(true);
+    dispose();
+  });
+
   it("explains a failed sync under the top bar and lists Settings and the reason in More", async () => {
     screen(390, 844, "coarse");
     const { store, root, dispose } = await mount();
@@ -47,7 +70,8 @@ describe("the phone shell", () => {
     store.changed();
     await vi.waitFor(() => expect(root.querySelector(".sync-banner")?.textContent).toContain("Sync failed: Unlock your keychain to sync."));
 
-    [...root.querySelectorAll<HTMLElement>(".bottom-nav button")].find((b) => b.textContent?.includes("More"))!.click();
+    expect(root.querySelector(".bottom-nav")!.textContent).not.toContain("More");
+    root.querySelector<HTMLElement>(".mobile-bar button[aria-label='More']")!.click();
     const sheet = await vi.waitFor(() => {
       const el = document.querySelector<HTMLElement>("[role=dialog].more-sheet");
       expect(el).not.toBeNull();
