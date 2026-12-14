@@ -3698,10 +3698,17 @@ export class Store extends EventTarget {
   // The server's search, with the encrypted bodies it cannot read searched
   // here. The server still matches their titles.
   async search(query: string, filters: SearchFilters = {}): Promise<SearchResults> {
-    const results = await this.api.search(query, filters);
+    const answer = await this.api.search(query, filters);
+    // A server from before events and records were searched leaves them out.
+    const results = { ...answer, events: answer.events || [], records: answer.records || [] };
+    // The server cannot read a sealed event, so this device's copy is searched.
+    const shown = new Set(results.events.map((e) => e.id));
+    const sealed = this.localSearch(query, filters).events.filter((e) => this._sealedEvents.has(e.id) && !shown.has(e.id));
+    if (sealed.length) results.events = [...results.events, ...sealed].sort(byMatch(query.trim().toLowerCase()));
     if (!(await this.encryptsPages())) return results;
     const found = new Set(results.pages.map((p) => p.id));
-    return { ...results, pages: [...results.pages, ...this.localSearch(query, filters).pages.filter((p) => !found.has(p.id))] };
+    const pages = [...results.pages, ...this.localSearch(query, filters).pages.filter((p) => !found.has(p.id))];
+    return { ...results, pages: pages.sort(byMatch(query.trim().toLowerCase())) };
   }
 
   // Every encrypted page body, decrypted onto this device so search and the
@@ -3723,17 +3730,20 @@ export class Store extends EventTarget {
     this.changed();
   }
 
-  // What the server's search answers, from the records on this device.
+  // What the server's search answers, in its order, from the records on
+  // this device: events of the days it last fetched, and no extension records.
   localSearch(query: string, filters: SearchFilters = {}): SearchResults {
     const q = query.trim().toLowerCase();
     const open = q === "" && anyFilter(filters);
     const hit = (...fields: (string | null | undefined)[]) => open || (q !== "" && fields.some((f) => f?.toLowerCase().includes(q)));
     return {
       query: query.trim(),
-      pages: [...this.pageList, ...this.archivedPages.filter(isNote)].filter((p) => hit(p.title, p.body) && passes(filters, "pages", p)),
-      tasks: [...this.tasks.values()].filter((t) => hit(t.title, t.notes) && passes(filters, "tasks", t)),
+      pages: [...this.pageList, ...this.archivedPages.filter(isNote)].filter((p) => hit(p.title, p.body) && passes(filters, "pages", p)).sort(byMatch(q)),
+      tasks: [...this.tasks.values()].filter((t) => hit(t.title, t.notes) && passes(filters, "tasks", t)).sort(byMatch(q)),
       projects: [...this.projectList, ...this.archivedProjects].filter((p) => hit(p.name) && passes(filters, "projects", p)),
-      routines: [...this.routineList, ...this.archivedRoutines].filter((r) => hit(r.name) && passes(filters, "routines", r))
+      routines: [...this.routineList, ...this.archivedRoutines].filter((r) => hit(r.name) && passes(filters, "routines", r)),
+      events: this.cachedEvents().filter((e) => !e.locked && hit(e.title, e.location) && passes(filters, "events", e)).sort(byMatch(q)),
+      records: []
     };
   }
 
@@ -4491,6 +4501,22 @@ function byPosition(a: { position?: number; created_at?: string }, b: { position
 
 function byRecent(a: { updated_at?: string }, b: { updated_at?: string }) {
   return (b.updated_at || "").localeCompare(a.updated_at || "");
+}
+
+// Search's order, as views.rs `title_rank`: the title is the query, then
+// starts with it, then holds it, then only the body matched.
+function titleRank(title: string | null | undefined, q: string) {
+  const t = (title || "").toLowerCase();
+  if (t === q) return 0;
+  if (t.startsWith(q)) return 1;
+  if (t.includes(q)) return 2;
+  return 3;
+}
+
+// Best match first, then open tasks before done ones, then newest first.
+function byMatch(q: string) {
+  return (a: { title?: string; status?: string; updated_at?: string }, b: typeof a) =>
+    titleRank(a.title, q) - titleRank(b.title, q) || Number(a.status === "done") - Number(b.status === "done") || byRecent(a, b);
 }
 
 // Records from before kinds existed have none and are notes.

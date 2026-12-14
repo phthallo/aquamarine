@@ -5,8 +5,9 @@ import { fakeServer, memoryStorage } from "./fake_server.js";
 import { searchScreen } from "../src/screens/search";
 import type { Nav } from "../src/screens/shell";
 import type { AskSettings, SearchResults } from "../src/types";
+import { noteOpened } from "../src/recent";
 
-const none: SearchResults = { query: "", pages: [], tasks: [], projects: [], routines: [] };
+const none: SearchResults = { query: "", pages: [], tasks: [], projects: [], routines: [], events: [], records: [] };
 
 const MODEL = { id: "m1", name: "Anthropic", model: "claude-sonnet-4-5" };
 
@@ -14,7 +15,7 @@ async function open(results: Partial<SearchResults>, ask_settings: AskSettings =
   const server = fakeServer({});
   const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
   await store.refresh();
-  vi.spyOn(store, "search").mockImplementation(async (query) => ({ ...none, query, ...results }));
+  const search = vi.spyOn(store, "search").mockImplementation(async (query) => ({ ...none, query, ...results }));
   vi.spyOn(store.api, "askSettings").mockResolvedValue(ask_settings);
   const ask = vi.spyOn(store.api, "ask").mockResolvedValue({ answer: "Thursday.", sources: [] });
   const nav = { page: vi.fn(), task: vi.fn(), go: vi.fn(), open: vi.fn() };
@@ -23,7 +24,13 @@ async function open(results: Partial<SearchResults>, ask_settings: AskSettings =
   const box = screen.el.querySelector<HTMLInputElement>(".search-box")!;
   const type = (text: string) => { box.value = text; box.dispatchEvent(new InputEvent("input", { bubbles: true })); };
   const enter = () => box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-  return { screen, nav, ask, type, enter };
+  return { screen, store, nav, ask, search, type, enter };
+}
+
+// The row titles under the section headed `heading`.
+function section(root: HTMLElement, heading: string) {
+  const h2 = [...root.querySelectorAll("h2")].find((h) => h.textContent === heading);
+  return h2 ? [...h2.parentElement!.querySelectorAll(".title")].map((t) => t.textContent) : null;
 }
 
 describe("search", () => {
@@ -36,6 +43,35 @@ describe("search", () => {
     enter();
     expect(nav.page).toHaveBeenCalledTimes(2);
     expect(ask).not.toHaveBeenCalled();
+    screen.dispose!();
+  });
+
+  it("shows the filter chips, then recent notes, tasks and searches, while nothing is typed", async () => {
+    localStorage.clear();
+    const page = { id: "p1", title: "Pricing", updated_at: "2026-11-01T10:00:00Z" };
+    const { screen, store, search, type, enter } = await open({ pages: [page] as SearchResults["pages"] });
+    const chips = () => [...screen.el.querySelectorAll(".search-filters .chip")].map((c) => c.textContent);
+    // Nothing recent yet: the chips alone.
+    expect(chips()).toEqual(["Only notes", "Open tasks", "Changed this week", "Archived"]);
+    expect(section(screen.el, "Recent")).toBeNull();
+
+    type("pricing");
+    enter();
+    await vi.waitFor(() => expect(section(screen.el, "Notes 1")).toEqual(["Pricing"]));
+    noteOpened(store, "task", "t1");
+    noteOpened(store, "page", "p1");
+    type("");
+    await vi.waitFor(() => expect(section(screen.el, "Recent")).toEqual(["Home", "Buy milk"]));
+    expect(section(screen.el, "Searches")).toEqual(["pricing"]);
+
+    // A recent search runs again, and a chip applies its filter.
+    search.mockClear();
+    [...screen.el.querySelectorAll<HTMLElement>(".section .title")].find((t) => t.textContent === "pricing")!.click();
+    await vi.waitFor(() => expect(search).toHaveBeenCalledWith("pricing", {}));
+    type("");
+    [...screen.el.querySelectorAll<HTMLButtonElement>(".search-filters .chip button, .search-filters button.chip")].find((b) => b.textContent === "Open tasks")!.click();
+    await vi.waitFor(() => expect(search).toHaveBeenCalledWith("", { status: "open" }));
+    expect(section(screen.el, "Recent")).toBeNull();
     screen.dispose!();
   });
 

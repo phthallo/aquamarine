@@ -1318,6 +1318,20 @@ describe("outbox", () => {
     expect(sent[0].parent_id).toBe(server.state.pages.find((p) => p.title === "Daily notes").id);
   });
 
+  it("orders this device's search as the server does: the title is the query, starts with it, holds it, then only the notes match", async () => {
+    const task = (id, title, notes, updated_at) => ({ id, title, notes, updated_at, status: "inbox", position: 1, tags: [] });
+    const { store } = make({ tasks: [
+      task("t1", "Spring", "Dig the garden", "2026-11-04T10:00:00Z"),
+      task("t2", "My garden", "", "2026-11-03T10:00:00Z"),
+      task("t3", "Garden plan", "", "2026-11-02T10:00:00Z"),
+      task("t4", "Garden", "", "2026-11-01T10:00:00Z")
+    ] }, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    for (const q of ["garden", " GARDEN "]) {
+      expect(store.localSearch(q).tasks.map((t) => t.id)).toEqual(["t4", "t3", "t2", "t1"]);
+    }
+  });
+
   it("files a daily note made on this device under a folder, never a note titled like the folder", async () => {
     const { store } = make({ pages: [
       { id: "n1", kind: "page", title: "Daily notes", body: "How I keep my days", updated_at: "2026-11-03T10:00:00Z" }
