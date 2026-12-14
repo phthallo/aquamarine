@@ -26,6 +26,7 @@ const TAG_BYTES: usize = 16;
 // Every wrap uses this HKDF info; the associated data says what was wrapped.
 const WRAP_INFO: &str = "aquamarine collection key v1";
 const TOKEN_INFO: &str = "aquamarine token private key v1";
+const HELD_INFO: &str = "aquamarine held edit v1";
 const RECOVERY_INFO: &str = "aquamarine recovery code v1";
 
 pub type Result<T> = std::result::Result<T, String>;
@@ -149,6 +150,16 @@ pub fn unwrap(secret: &SecretKey, ephemeral: &str, wrapped: &str, aad: &str) -> 
     let shared = ecdh(secret, &public_key(ephemeral)?);
     let kek = hkdf(shared.as_ref(), &decode(ephemeral)?, &format!("{WRAP_INFO}|{recipient}"));
     decrypt(kek.as_ref(), wrapped, aad)
+}
+
+// Opens an edit kept sealed to the device key (sealHeld in
+// collection_crypto.ts). Its own HKDF info keeps this from opening a key
+// wrapped to the device.
+pub fn open_held(secret: &SecretKey, ephemeral: &str, ciphertext: &str, aad: &str) -> Result<Zeroizing<Vec<u8>>> {
+    let recipient = public_key_of(secret);
+    let shared = ecdh(secret, &public_key(ephemeral)?);
+    let key = hkdf(shared.as_ref(), &decode(ephemeral)?, &format!("{HELD_INFO}|{recipient}"));
+    decrypt(key.as_ref(), ciphertext, aad)
 }
 
 // The key a token's private key is stored under, from the token's secret.

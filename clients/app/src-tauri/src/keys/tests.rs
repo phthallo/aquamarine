@@ -487,6 +487,29 @@ fn a_keychain_call_that_never_answers_reads_as_locked_and_does_not_queue_the_nex
     assert_eq!(again, Some(3), "once unlocked, the keychain is used again");
 }
 
+// Sealed by sealHeld in collection_crypto.ts to the device key below.
+const HELD_DEVICE: &str = "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgHR3onbqLCZ20C-g_89mKcVUYGysXEDHtwp3arF0RgmGhRANCAAQrEzZAv7O51Voh1pjQ-hs4nhOo1f35CWfZrI7PeQWXuKnObxlhWNLu0vAB8mL_UrCO7snsh8Ec7raMR24dMxZA";
+const HELD_EPHEMERAL: &str = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEDBKaU0uqE68cBG2LJs4SHd4fMPUBzN7mQLbSElyQb1bGKStjgxD_SD7i7wbvxlXsDqdvYXTMfjtfjPTyEfPm3A";
+const HELD_CIPHERTEXT: &str = "v1.ScsDrdS5ecSNXdcm.TCVtz4xV2gfBzuG6Ws4HlCEp4REb2_0tsWWFWibG56qp2s-6-HlGLC4";
+
+#[test]
+fn opens_an_edit_the_web_app_kept_for_the_device_key_and_nothing_else() {
+    let device = crypto::from_pkcs8(&crypto::decode(HELD_DEVICE).unwrap()).unwrap();
+    let public = crypto::public_key_of(&device);
+    let aad = messages::held_aad("acct-1", "pages", "outbox-1", &public);
+    let plain = crypto::open_held(&device, HELD_EPHEMERAL, HELD_CIPHERTEXT, &aad).unwrap();
+    assert_eq!(&plain[..], br#"{"attrs":{"body":"kept"}}"#);
+
+    // Bound to its workspace and id.
+    let elsewhere = messages::held_aad("acct-2", "pages", "outbox-1", &public);
+    assert!(crypto::open_held(&device, HELD_EPHEMERAL, HELD_CIPHERTEXT, &elsewhere).is_err());
+
+    // A key wrapped to the device cannot be opened as a held edit.
+    let grant_aad = messages::identity_grant_aad(&public, "me", 1, "encryption");
+    let (ephemeral, wrapped) = crypto::wrap(b"an account key", &public, &grant_aad).unwrap();
+    assert!(crypto::open_held(&device, &ephemeral, &wrapped, &grant_aad).is_err());
+}
+
 // account_keys.test.ts checks the same value.
 #[test]
 fn digits_match_the_web_app() {

@@ -6,7 +6,8 @@
 import * as cc from "./collection_crypto";
 import { inTauri } from "./platform";
 
-export interface DeviceKey { publicKey: string; derive?: cc.Derive }
+// `durable`: the key outlives this run of the app; one kept only in memory does not.
+export interface DeviceKey { publicKey: string; derive?: cc.Derive; durable?: boolean }
 
 // "memory" keys are gone once the app closes.
 type Where = "keychain" | "app" | "memory";
@@ -22,7 +23,7 @@ interface Saved { publicKey: string; privateKey: CryptoKey }
 
 // Non-extractable WebCrypto keys over `persist`.
 function webCryptoStore(where: Where, persist: { read(): Promise<Saved | undefined>; write(saved: Saved): Promise<void> }): KeyStore {
-  const key = (saved: Saved): DeviceKey => ({ publicKey: saved.publicKey, derive: cc.deriveWith(saved.privateKey) });
+  const key = (saved: Saved): DeviceKey => ({ publicKey: saved.publicKey, derive: cc.deriveWith(saved.privateKey), durable: where !== "memory" });
   const save = async (saved: Saved) => { await persist.write(saved); return key(saved); };
   return {
     where,
@@ -96,7 +97,7 @@ async function invoke<T>(command: string, args?: Record<string, unknown>): Promi
 }
 
 function keychainStore(): KeyStore {
-  const key = (publicKey: string): DeviceKey => ({ publicKey });
+  const key = (publicKey: string): DeviceKey => ({ publicKey, durable: true });
   return {
     where: "keychain",
     async keys() {
