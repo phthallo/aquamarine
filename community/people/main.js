@@ -249,9 +249,14 @@ function work(p) {
 
 const byName = (a, b) => a.data.name.localeCompare(b.data.name);
 
+// A person saved with only spaces for a name (from MCP or the API) still needs
+// a name to show and to say in labels.
+const nameOf = (data) => String(data.name || "").trim() || "No name";
+const shown = (data) => ({ ...data, name: nameOf(data) });
+
 function row(p, detail, aside = "") {
   return `<li data-record="people/${escape(p.id)}"><button type="button" class="ext-person" data-go="${escape(p.id)}">${avatar(p.data)}` +
-    `<span class="ext-person-text"><strong>${escape(p.data.name)}</strong>${detail ? `<span class="muted">${detail}</span>` : ""}</span>` +
+    `<span class="ext-person-text"><strong>${escape(nameOf(p.data))}</strong>${detail ? `<span class="muted">${detail}</span>` : ""}</span>` +
     `${aside ? `<span class="ext-aside">${aside}</span>` : ""}</button></li>`;
 }
 
@@ -375,7 +380,7 @@ function relationsOf(record, everyone) {
 }
 
 function profileHeader(record, tab, counts, size) {
-  const p = record.data;
+  const p = shown(record.data);
   const compact = size === "compact";
   const subtitle = compact ? [] : [p.nickname ? `Goes by ${escape(p.nickname)}` : "", escape(p.pronouns || ""), escape(work(p))].filter(Boolean);
   const tabs = TABS.map(([path, label]) => ({ label, go: path ? `${record.id}/${path}` : record.id, count: counts[path] || 0 }));
@@ -393,7 +398,7 @@ function profileHeader(record, tab, counts, size) {
 }
 
 function overviewTab(record, everyone, interactions) {
-  const p = record.data;
+  const p = shown(record.data);
   const byId = new Map(everyone.map((e) => [e.id, e]));
   const birthday = p.birthday && nextOccurrence(p.birthday);
   const introducer = p.introduced_by && byId.get(p.introduced_by);
@@ -458,7 +463,7 @@ function simpleItem(title, date, detail, remove) {
 // Everything that happened with and to a person, newest first, under the
 // year it happened; planned hangouts first.
 function timelineTab(record, everyone, interactions, gifts, debts) {
-  const p = record.data;
+  const p = shown(record.data);
   const byId = new Map(everyone.map((e) => [e.id, e]));
   const now = iso(today());
   const planned = interactions.filter((i) => i.data.date > now).sort((a, b) => a.data.date.localeCompare(b.data.date));
@@ -575,7 +580,7 @@ function moneyTab(record, everyone, debts) {
 }
 
 function notesTab(record) {
-  const p = record.data;
+  const p = shown(record.data);
   return `<section class="section"><h2>Notes</h2>` +
       `<textarea class="ext-notes" name="notes" data-action="notes" rows="10" maxlength="20000" aria-label="Notes" placeholder="Anything to remember about ${escape(p.name)}">${escape(p.notes || "")}</textarea>` +
       `<p class="muted">Saves when you click away.</p>` +
@@ -624,7 +629,7 @@ function editPage(record, everyone, draft) {
     // The first submit button is the one Enter presses, so a hidden Save comes
     // before the form's Add buttons.
     `<button class="ext-sr" name="op" value="save" tabindex="-1" aria-hidden="true">Save</button>` +
-    `<header><h1>${record ? `Edit ${escape(record.data.name)}` : "Add person"}</h1></header>` +
+    `<header><h1>${record ? `Edit ${escape(nameOf(record.data))}` : "Add person"}</h1></header>` +
     (problem ? `<p class="ext-error" role="alert">${escape(problem)}</p>` : "") +
     `<section class="ext-form-section">` +
       `<div class="ext-photo-field">${preview}` +

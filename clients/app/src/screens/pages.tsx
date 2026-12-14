@@ -644,6 +644,7 @@ function PageEditor(props: PageViewProps) {
       </Show>
       <textarea
         class="title-input"
+        dir="auto"
         rows={1}
         maxlength={200}
         value={title()}
