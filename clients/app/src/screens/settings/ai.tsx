@@ -1,5 +1,6 @@
 import { createEffect, createResource, createSignal, For, on as whenChanged, Show, type JSX } from "solid-js";
 import type { Store } from "../../store";
+import { useStore } from "../../solid";
 import type { AiProvider, AiServer, AiSettings, AiWebSearch } from "../../types";
 import { Button } from "~/ui/button";
 import { Chip } from "~/ui/chip";
@@ -70,6 +71,12 @@ export function AiSettingsPanel(props: { store: Store }) {
   async function saveAboutMe(text: string) {
     if (await attempt(async () => setState(await api().updateAiSettings({ ai_about_me: text })))) note("About me saved");
   }
+  const live = useStore(props.store);
+  // The client finds the note by this title when it sends a request.
+  function openMemory() {
+    const page = props.store.pageByTitle("memory") ?? props.store.createPage("memory", "");
+    location.hash = `#/page/${page.id}`;
+  }
 
   return (
     <Show when={state()} fallback={<Loading error={error()} retry={load} />}>{(s) => (
@@ -87,8 +94,9 @@ export function AiSettingsPanel(props: { store: Store }) {
             <textarea class="instructions" rows={4} aria-label="Instructions" value={s().ai_instructions} ref={(el) => queueMicrotask(() => fitText(el))}
               onInput={(e) => fitText(e.currentTarget)} onChange={(e) => saveInstructions(e.currentTarget.value)} />
           </Row>
-          <Row label="About me" hint="Sent with every request, followed by the note titled “memory”." block>
+          <Row label="About me" hint="Sent with every request, followed by your note titled “memory”." block>
             <textarea rows={3} maxLength={ABOUT_ME_LIMIT} aria-label="About me" value={s().ai_about_me ?? ""} onChange={(e) => saveAboutMe(e.currentTarget.value)} />
+            <Button size="sm" variant="link" class="memory-link" onClick={openMemory}>{live().pageByTitle("memory") ?"Open the memory note" : "Make the memory note"}</Button>
           </Row>
         </div>
         <div class="group">

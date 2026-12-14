@@ -301,6 +301,18 @@ describe("AI", () => {
       expect(box().value).toBe(typed);
     }
     expect(el.querySelector<HTMLTextAreaElement>('textarea[aria-label="About me"]')!.maxLength).toBe(2000);
+
+    // The memory note is made once, then opened.
+    try {
+      button(el, "Make the memory note").click();
+      const memory = store.pageByTitle("memory")!;
+      expect(memory.body).toBe("");
+      expect(location.hash).toBe(`#/page/${memory.id}`);
+      button(el, "Open the memory note").click();
+      expect(store.pageList.filter((p) => p.title === "memory")).toHaveLength(1);
+    } finally {
+      location.hash = "";
+    }
     el.remove();
     store.stop();
   });

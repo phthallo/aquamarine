@@ -141,7 +141,7 @@ fn webhook_refusals(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     ws.post(
         "/settings/webhooks",
-        json!({ "url": "ftp://hooks.example.com", "events": ["task.deleted"] }),
+        json!({ "url": "ftp://hooks.example.com", "events": ["task.archived"] }),
     )?
     .refused(
         422,

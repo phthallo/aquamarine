@@ -443,6 +443,16 @@ describe("settings", () => {
     button("Colours and shape").click();
     button("Reset Background").click();
     expect((store.preferences.theme_tokens as { light: Record<string, string> }).light.bg).toBeUndefined();
+
+    // The dark scheme is edited from here too, and a pair too close to read is named.
+    button("Dark").click();
+    expect(button("Dark").getAttribute("aria-pressed")).toBe("true");
+    change(el.querySelector<HTMLInputElement>('input[type="text"][aria-label="Background"]')!, { value: "#111111" });
+    change(el.querySelector<HTMLInputElement>('input[type="text"][aria-label="Text"]')!, { value: "#333333" });
+    const tokens = store.preferences.theme_tokens as Record<string, Record<string, string>>;
+    expect(tokens.dark).toEqual({ bg: "#111111", ink: "#333333" });
+    expect(tokens.light.bg).toBeUndefined();
+    expect(el.querySelector(".tokens [role=status]")?.textContent).toContain("Text on Background is 1.5:1");
   });
 
   it("saves the look under a name, brings it back, exports it and imports a file", async () => {

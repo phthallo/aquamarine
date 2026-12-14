@@ -15,6 +15,7 @@ import { ApiError } from "../api";
 import { hostFor } from "../extensions/host";
 import { Row, SwitchRow } from "./settings/row";
 import { inTauri } from "../platform";
+import { TOKENS } from "../theme";
 import { ManagersOnly, Pref, PrefRow } from "./settings/prefs";
 import { Members } from "./settings/members";
 import { Devices, McpAccess } from "./settings/devices";
@@ -56,6 +57,8 @@ const tabLabel = (tab: SettingsTab) => (tab === "Members and folder" && !inTauri
 
 // Panels too long or busy for one page open from a row on their tab, as a
 // page of their own. The id is the last part of `settings/<tab>/<id>`.
+const CSS_VARIABLES = [...TOKENS.map((t) => `--${t.key}`), "--font"].join(", ");
+
 export const SUBPAGES: Partial<Record<SettingsTab, readonly { id: string; label: string }[]>> = {
   Appearance: [{ id: "colours", label: "Colours and shape" }, { id: "saved-themes", label: "Saved themes" }, { id: "custom-css", label: "Custom CSS" }],
   "Models and tools": [
@@ -520,7 +523,7 @@ function SubpageBody(props: { store: Store; workflow?: string | undefined }) {
         <Match when={sub() === "saved-themes"}><div class="group"><ThemeEditor store={props.store} part="saved" /></div></Match>
         <Match when={sub() === "custom-css"}>
           <div class="group">
-            <PrefRow store={props.store} name="custom_css" block label="CSS" hint="Loads after the theme's colours." />
+            <PrefRow store={props.store} name="custom_css" block label="CSS" hint={`Loads after the theme's colours. Variables: ${CSS_VARIABLES}.`} />
             <PrefRow store={props.store} name="custom_css_in_extensions" label="Apply it to extension views and widgets" hint={null} />
           </div>
         </Match>
