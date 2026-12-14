@@ -2894,8 +2894,9 @@ form:not(:has(select[data-picker="choices"] option:checked)) .ext-needs-choice {
 .ext-table tr[data-go] { cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { .ext-table tbody tr:hover { background: var(--state-hover); } }
 
-.ext-stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; margin: 0 0 16px; }
+.ext-stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(140px, 100%), 1fr)); gap: 8px; margin: 0 0 16px; }
 .ext-stat { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ext-stat dt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ext-stat dd { margin: 0; overflow-wrap: anywhere; }
 .ext-stat small { font-size: var(--text-xs); color: var(--ink-2); }
 

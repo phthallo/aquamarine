@@ -174,9 +174,11 @@ describe("install, enable, disable, uninstall", () => {
     expect(host.commands().map((c) => c.name)).toEqual(["Count every note"]);
 
     const page = store.pageList[0];
-    store.pages.set(page.id, { ...page, body: "one two three" });
+    // Frontmatter is not counted, as the note's own footer does not count it.
+    store.pages.set(page.id, { ...page, body: "---\ntags: [personal]\ncategory: theme\n---\none two three" });
     const html = await host.render("word-count", "count", { route: `page/${page.id}`, pageId: page.id });
-    expect(html).toContain("<strong>3</strong> words");
+    expect(html).toContain('<dt class="l">Words</dt><dd class="v">3</dd>');
+    expect(html).toContain('<dt class="l">Characters</dt><dd class="v">13</dd>');
     expect(html).not.toContain("Every note");
     await host.runCommand("word-count", "total");
     expect(await host.render("word-count", "count", { route: `page/${page.id}`, pageId: page.id })).toContain("Every note: <strong>5</strong> words");
@@ -351,12 +353,13 @@ describe("install, enable, disable, uninstall", () => {
     const again = new ExtensionHost(store, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox });
     await again.load();
     const [update] = again.updates(entries);
-    expect(update).toMatchObject({ id: "word-count", version: "1.0.1" });
+    const { version } = saved.manifest;
+    expect(update).toMatchObject({ id: "word-count", version });
 
     await again.install(update);
     await settle();
     expect(again.updates(entries)).toEqual([]);
-    expect(again.states()[0]).toMatchObject({ id: "word-count", enabled: true, running: true, manifest: { version: "1.0.1" } });
+    expect(again.states()[0]).toMatchObject({ id: "word-count", enabled: true, running: true, manifest: { version } });
   });
 
   it("holds an update that asks for more scopes until they are allowed", async () => {

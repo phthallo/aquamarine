@@ -4,7 +4,7 @@
     "name": "Word count",
     "description": "A widget with the word, character and reading-time count of the open note.",
     "author": "Aquamarine",
-    "version": "1.0.1",
+    "version": "1.0.2",
     "url": "word-count/"
   },
   {
