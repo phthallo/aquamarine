@@ -227,10 +227,12 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .workspace .main { flex: 1; overflow-y: auto; min-width: 0; min-height: 0; container-type: size; padding: 0; max-width: none; }
 :is([data-tile="compact"], [data-tile="medium"]) .doc { padding: 32px 20px 0; }
 :is([data-tile="compact"], [data-tile="medium"]) .doc .toolbar { flex-wrap: wrap; }
-/* Too narrow for one row: the edit time and the note's actions, then the
-   mode switch on a row of its own, instead of a wrap wherever it falls. */
+/* Too narrow for one row: the title, the edit time and the note's actions,
+   then the mode switch on a row of its own, instead of a wrap wherever it falls. */
+[data-tile="compact"] .doc .note-head .toolbar { flex-basis: 100%; margin-top: 0; }
+[data-tile="compact"] .doc .toolbar .note-status { margin-right: auto; }
 [data-tile="compact"] .doc .toolbar .page-actions { order: 1; padding-left: 0; margin-left: 0; border-left: 0; }
-[data-tile="compact"] .doc .toolbar::after { content: ""; order: 2; flex-basis: 100%; }
+[data-tile="compact"] .doc .toolbar:has(.mode)::after { content: ""; order: 2; flex-basis: 100%; }
 [data-tile="compact"] .doc .toolbar :is(.mode, .writing-toggle) { order: 3; }
 /* The main tab strip and every leaf header share one height. */
 .workspace { --bar: 36px; }
@@ -1556,8 +1558,22 @@ button.notif { position: relative; padding-right: 32px; }
 .doc .conflict-notice { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin: 0 0 16px; padding: 10px 12px; border: 1px solid var(--warn); border-radius: var(--radius); background: var(--warn-bg); font-size: var(--text-base); }
 .doc .conflict-notice p { margin: 0; color: var(--ink); }
 .doc .conflict-notice b { color: var(--warn); font-weight: 600; margin-right: 4px; }
-.doc .toolbar { display: flex; align-items: center; gap: 6px; margin-bottom: 20px; font-size: var(--text-sm); color: var(--ink-3); }
-.doc .toolbar .spacer { flex: 1; }
+/* The title and the toolbar share a row while the title fits beside it
+   (PageEditor's placeTitle); .stacked puts the toolbar under the title. The
+   toolbar is centred on the title's first line. */
+.doc .note-head { display: flex; flex-wrap: wrap; align-items: flex-start; column-gap: 16px; margin-bottom: 20px; }
+.doc .note-head .title-input { flex: 1 1 0; width: auto; min-width: 0; margin: 0; }
+.doc .note-head.stacked .title-input { flex-basis: 100%; margin-bottom: 8px; }
+.doc .toolbar { display: flex; align-items: center; gap: 6px; margin: calc((1.2 * var(--text-display) - 28px) / 2) 0 0 auto; font-size: var(--text-sm); color: var(--ink-3); }
+.doc .note-head.stacked .toolbar { margin-top: 0; }
+.doc .note-status { display: inline-flex; gap: 6px; font-size: var(--text-xs); color: var(--ink-3); white-space: nowrap; }
+.doc .note-status .save-state { color: var(--warn); }
+.doc .toolbar .add-property { gap: 4px; height: 28px; padding: 0 6px; font-size: var(--text-xs); font-weight: 400; color: var(--ink-3); }
+.doc .note-head:not(.stacked) .add-property-label { display: none; }
+@media (hover: hover) and (pointer: fine) {
+  .doc .toolbar .add-property:not([aria-expanded="true"]) { visibility: hidden; }
+  .doc .note-head:is(:hover, :focus-within) .add-property { visibility: visible; }
+}
 .doc .toolbar .mode button { padding: 4px 8px; font-size: var(--text-xs); display: inline-flex; align-items: center; }
 /* Page editors. Both use the theme's body font; only code is monospace. */
 .doc .rich-host, .doc .source-host { min-height: 60vh; display: flex; flex-direction: column; }
@@ -1824,8 +1840,8 @@ button.sg-chip { cursor: pointer; }
 /* Properties: one line under the meta line, an icon before each value. In
    edit and source modes the values are inputs without a box until hovered
    or focused. */
-.doc .toolbar:has(+ :is(.properties, .props-editor)) { margin-bottom: 8px; }
-.doc :is(.properties, .props-editor) { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; margin: 0 0 16px; padding: 0; border: 0; background: none; font-size: var(--text-sm); line-height: 24px; color: var(--ink-2); transition: opacity var(--t-state) var(--ease-out); }
+.doc .note-head:has(+ :is(.properties, .props-editor)) { margin-bottom: 8px; }
+.doc :is(.properties, .props-editor) { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; margin: 0 0 16px; padding: 0; border: 0; background: none; font-size: var(--text-sm); line-height: 24px; color: var(--ink-2); }
 .doc .properties > div, .doc .props-editor .field { display: flex; flex-direction: row; align-items: flex-start; gap: 4px; min-width: 0; max-width: 100%; margin: 0; }
 .doc .properties dt, .doc .props-editor .field > label { display: inline-flex; flex: none; align-items: center; height: 24px; font-size: var(--text-sm); font-weight: 400; color: var(--ink-3); }
 .doc .props-editor .field > label { cursor: pointer; }
@@ -1851,12 +1867,9 @@ button.sg-chip { cursor: pointer; }
 .doc .props-editor .date-shown input::-webkit-calendar-picker-indicator { display: none; }
 .doc .props-editor .date-shown:focus-within input { opacity: 1; }
 .doc .props-editor .date-shown:focus-within > span { visibility: hidden; }
-/* With a mouse, an all-empty row stays faint until the header is pointed at,
-   and a chip's remove button shows with the pointer or focus in its field.
-   Touch screens show both at full strength. */
+/* With a mouse, a chip's remove button shows with the pointer or focus in
+   its field. Touch screens always show it. */
 @media (hover: hover) and (pointer: fine) {
-  .doc .props-editor.empty { opacity: 0.55; }
-  .doc:has(.toolbar:hover, .title-input:hover) .props-editor.empty, .doc .props-editor.empty:is(:hover, :focus-within) { opacity: 1; }
   .doc .props-editor .pick .chip button { opacity: 0; }
   .doc .props-editor .pick:is(:hover, :focus-within) .chip button { opacity: 0.6; }
   .doc .props-editor .pick .chip button:is(:hover, :focus-visible) { opacity: 1; }
