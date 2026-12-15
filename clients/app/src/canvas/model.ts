@@ -1,0 +1,159 @@
+// A canvas page's body: a JSON Canvas 1.0 file (https://jsoncanvas.org/spec/1.0/),
+// the same text as the `.canvas` file in the workspace folder. Fields this
+// app does not know, on the file, a node or an edge, are kept as they were,
+// as Obsidian keeps them.
+//
+// This file is imported by the store, so it stays free of imports.
+
+export type Side = "top" | "right" | "bottom" | "left";
+export type End = "none" | "arrow";
+
+interface NodeBase { id: string; x: number; y: number; width: number; height: number; color?: string; [field: string]: unknown }
+export interface TextNode extends NodeBase { type: "text"; text: string }
+// A card made from a note carries the note's id in PAGE_FIELD, so it
+// still finds the note when the path no longer matches.
+export const PAGE_FIELD = "x_aquamarine_page";
+export interface FileNode extends NodeBase { type: "file"; file: string; subpath?: string; x_aquamarine_page?: string }
+export interface LinkNode extends NodeBase { type: "link"; url: string }
+export interface GroupNode extends NodeBase { type: "group"; label?: string; background?: string; backgroundStyle?: "cover" | "ratio" | "repeat" }
+// A node may also have a type outside NODE_TYPES, such as an Obsidian
+// plugin's, with only the fields of NodeBase checked: test `type` before
+// reading a type's own fields.
+export type CanvasNode = TextNode | FileNode | LinkNode | GroupNode;
+
+export interface CanvasEdge {
+  id: string; fromNode: string; toNode: string;
+  fromSide?: Side; toSide?: Side; fromEnd?: End; toEnd?: End; color?: string; label?: string;
+  [field: string]: unknown;
+}
+
+export interface Canvas { nodes: CanvasNode[]; edges: CanvasEdge[]; [field: string]: unknown }
+
+export const NODE_TYPES = ["text", "file", "link", "group"];
+const SIDES = ["top", "right", "bottom", "left"];
+const ENDS = ["none", "arrow"];
+const NODE_LIMIT = 5000;
+const EDGE_LIMIT = 10000;
+const BODY_LIMIT = 2 * 1024 * 1024;
+const NEEDS: Record<string, string> = { text: "text", file: "file", link: "url" };
+
+type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const holdsNul = (v: unknown): boolean =>
+  typeof v === "string" ? v.includes("\0")
+    : Array.isArray(v) ? v.some(holdsNul)
+      : isObject(v) && Object.entries(v).some(([k, x]) => k.includes("\0") || holdsNul(x));
+
+// The first thing that keeps `body` from being a canvas the server stores,
+// worded as the server's 422 (crates/aquamarine-server/src/routes/pages/canvas.rs),
+// or null. An empty body is an empty canvas.
+export function canvasProblem(body: string): string | null {
+  if (body === "") return null;
+  if (new TextEncoder().encode(body).length > BODY_LIMIT) return "is too long (maximum is 2 MB)";
+  let canvas: unknown;
+  try { canvas = JSON.parse(body); } catch { return "is not a JSON object"; }
+  if (!isObject(canvas)) return "is not a JSON object";
+  if (Object.values(canvas).some(holdsNul)) return "holds a NUL character";
+  for (const key of ["nodes", "edges"]) {
+    if (key in canvas && !Array.isArray(canvas[key])) return `has ${key} that is not a list`;
+  }
+  const nodes = (canvas.nodes ?? []) as unknown[];
+  const edges = (canvas.edges ?? []) as unknown[];
+  if (nodes.length > NODE_LIMIT) return `has more than ${NODE_LIMIT} nodes`;
+  if (edges.length > EDGE_LIMIT) return `has more than ${EDGE_LIMIT} edges`;
+  const ids = new Set<string>();
+  const nodeIds = new Set<string>();
+  for (const [i, node] of nodes.entries()) {
+    const n = i + 1;
+    if (!isObject(node)) return `node ${n} is not an object`;
+    const id = node.id;
+    if (typeof id !== "string" || !id) return `node ${n} has no id`;
+    if (ids.has(id)) return `node ${n} repeats the id "${id}"`;
+    ids.add(id);
+    nodeIds.add(id);
+    // A type no spec names (an Obsidian plugin's) is kept as it is.
+    const type = node.type;
+    if (typeof type !== "string" || !type) return `node ${n} has no type`;
+    for (const field of ["x", "y", "width", "height"]) {
+      if (!Number.isInteger(node[field])) return `node ${n} has no whole-number ${field}`;
+    }
+    const needs = NEEDS[type];
+    if (needs && typeof node[needs] !== "string") return `node ${n} has no ${needs}`;
+  }
+  for (const [i, edge] of edges.entries()) {
+    const n = i + 1;
+    if (!isObject(edge)) return `edge ${n} is not an object`;
+    const id = edge.id;
+    if (typeof id !== "string" || !id) return `edge ${n} has no id`;
+    if (ids.has(id)) return `edge ${n} repeats the id "${id}"`;
+    ids.add(id);
+    for (const field of ["fromNode", "toNode"]) {
+      const end = edge[field];
+      if (typeof end !== "string" || !nodeIds.has(end)) return `edge ${n} has a ${field} that names no node`;
+    }
+    for (const [field, allowed] of [["fromSide", SIDES], ["toSide", SIDES], ["fromEnd", ENDS], ["toEnd", ENDS]] as const) {
+      if (field in edge && !(typeof edge[field] === "string" && allowed.includes(edge[field] as string))) return `edge ${n} has an unknown ${field}`;
+    }
+  }
+  return null;
+}
+
+// The canvas in `body`, or null when it is not one the server would store.
+export function parseCanvas(body: string): Canvas | null {
+  if (canvasProblem(body) != null) return null;
+  const canvas = body === "" ? {} : JSON.parse(body) as Record<string, unknown>;
+  return { ...canvas, nodes: (canvas.nodes ?? []) as CanvasNode[], edges: (canvas.edges ?? []) as CanvasEdge[] };
+}
+
+// The file text, written as Obsidian writes it (its app.js, 1.15.1): tabs,
+// no space after a colon, and an object or array of plain values on one
+// line. A canvas Obsidian saved and this app read back is then the same text.
+export function serializeCanvas(canvas: Canvas): string {
+  return lines(canvas as unknown as Json).join("\n");
+}
+
+function lines(value: Json | undefined): string[] {
+  if (value === undefined) return ["null"];
+  const plain = (v: Json | undefined) => typeof v !== "object";
+  if (plain(value) || !value) return [JSON.stringify(value)];
+  if (Array.isArray(value)) {
+    if (value.every(plain)) return [JSON.stringify(value)];
+    const out = ["["];
+    value.forEach((item, i) => {
+      const inner = lines(item);
+      inner.forEach((line, j) => out.push(`\t${line}${j === inner.length - 1 && i < value.length - 1 ? "," : ""}`));
+    });
+    out.push("]");
+    return out;
+  }
+  if (Object.values(value).every(plain)) return [JSON.stringify(value)];
+  const keys = Object.keys(value).filter((k) => value[k] !== undefined);
+  const out = ["{"];
+  keys.forEach((key, i) => {
+    const inner = lines(value[key]);
+    inner[0] = `${JSON.stringify(key)}:${inner[0]}`;
+    inner.forEach((line, j) => out.push(`\t${line}${j === inner.length - 1 && i < keys.length - 1 ? "," : ""}`));
+  });
+  out.push("}");
+  return out;
+}
+
+// The note a file card's path names, as the server reads it: "Folder/Note.md"
+// is "Note"; a path to any other file names no note.
+export function fileNoteTitle(path: string): string | null {
+  const name = path.slice(path.lastIndexOf("/") + 1);
+  if (!/\.md$/i.test(name)) return null;
+  const title = name.slice(0, -3).replace(/^[ \t\n\v\f\r]+/, "").replace(/[ \t\n\v\f\r\0]+$/, "");
+  return title || null;
+}
+
+// The Markdown of the text cards, for the links and references they hold.
+export function canvasMarkdown(canvas: Canvas): string {
+  return canvas.nodes.filter((n): n is TextNode => n.type === "text").map((n) => n.text).join("\n\n");
+}
+
+// The notes a canvas's file cards show, by title, in card order.
+export function fileNoteTitles(canvas: Canvas): string[] {
+  const titles = canvas.nodes.flatMap((n) => (n.type === "file" ? [fileNoteTitle(n.file)] : [])).filter((t): t is string => t != null);
+  return [...new Set(titles)];
+}

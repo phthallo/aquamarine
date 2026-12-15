@@ -42,9 +42,9 @@ const tasks = [
   { id: "t2", title: "Call mum", status: "done", position: 2, tags: [], priority: 0, completed_at: "2026-11-01T09:00:00Z" }
 ];
 
-async function setup() {
+async function setup(extra = []) {
   // Copies, since the fake server changes the records it is given.
-  const server = fakeServer({ tasks: tasks.map((t) => ({ ...t })), pages: pages.map((p) => ({ ...p })), preferences: { layout: { tabs: [{ route: "today" }], active: 0, root: { type: "main" } }, custom_css: "body { color: red }", theme_tokens: { dark: { bg: "#101010" } } } });
+  const server = fakeServer({ tasks: tasks.map((t) => ({ ...t })), pages: [...pages, ...extra].map((p) => ({ ...p })), preferences: { layout: { tabs: [{ route: "today" }], active: 0, root: { type: "main" } }, custom_css: "body { color: red }", theme_tokens: { dark: { bg: "#101010" } } } });
   const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", "vault_path:a1": "/v" }), { fetch: server.fetch });
   await store.refresh();
   const fs = memoryFs();
@@ -205,6 +205,31 @@ describe("vault", () => {
     await vault.run();
     expect(server.state.requests.length - writes).toBe(0);
     expect(written).toEqual([]);
+  });
+
+  it("mirrors a canvas as its .canvas file, reads back edits and new canvases, and leaves a file the server would refuse", async () => {
+    const card = (x) => `{\n\t"nodes":[\n\t\t{"id":"a","type":"text","text":"Hi","x":${x},"y":0,"width":100,"height":50}\n\t],\n\t"edges":[]\n}`;
+    const { store, fs, vault } = await setup([{ id: "c1", kind: "canvas", title: "Board", body: card(0), tags: ["travel"], parent_id: "p1", updated_at: "2026-11-02T10:00:00Z" }]);
+    await vault.run();
+    expect(fs.files.get("/v/Trip/Board.canvas")).toBe(card(0));
+    expect(fs.files.has("/v/Trip/Board.md")).toBe(false);
+
+    fs.files.set("/v/Trip/Board.canvas", card(40));
+    fs.files.set("/v/Ideas.canvas", card(7));
+    fs.files.set("/v/Broken.canvas", "{");
+    await vault.run();
+    await store.flush();
+    expect(store.pages.get("c1").body).toBe(card(40));
+    const ideas = [...store.pages.values()].find((p) => p.title === "Ideas");
+    expect([ideas.kind, ideas.body]).toEqual(["canvas", card(7)]);
+    expect([...store.pages.values()].some((p) => p.title === "Broken")).toBe(false);
+
+    fs.files.set("/v/Trip/Board.canvas", card(40).replace('"x":40', '"x":4.5'));
+    await vault.run();
+    await store.flush();
+    expect(store.pages.get("c1").body).toBe(card(40));
+    expect(fs.files.get("/v/Trip/Board.canvas")).toContain('"x":4.5');
+    expect(fs.files.get("/v/Broken.canvas")).toBe("{");
   });
 
   // The server's page changes after the mirror wrote its file, then the file

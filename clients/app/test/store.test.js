@@ -1541,6 +1541,23 @@ describe("outbox", () => {
     expect(store.pageList.map((p) => p.title).sort()).toEqual(["Home", "Home (conflict copy)"]);
   });
 
+  it("merges a canvas edited elsewhere card by card when this device's edit flushes, with no conflict copy", async () => {
+    const card = (id, x) => ({ id, type: "text", text: id, x, y: 0, width: 100, height: 50 });
+    const canvas = (a, b) => JSON.stringify({ nodes: [card("a", a), card("b", b)], edges: [] });
+    const { store, server } = make({ pages: [{ id: "p1", title: "Board", kind: "canvas", body: canvas(0, 0), updated_at: "2026-11-01T10:00:00Z" }] }, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    await store.loadPage("p1");
+    server.state.down = true;
+    await store.updatePage("p1", { body: canvas(10, 0) });
+    await store.flush();
+    Object.assign(server.state.pages[0], { body: canvas(0, 20), updated_at: "2026-11-03T12:00:00Z" });
+    server.state.down = false;
+    await store.flush();
+    expect(server.state.pages.map((p) => p.title)).toEqual(["Board"]);
+    expect(JSON.parse(server.state.pages[0].body).nodes.map((n) => [n.id, n.x])).toEqual([["a", 10], ["b", 20]]);
+    expect(store.pages.get("p1").body).toBe(server.state.pages[0].body);
+  });
+
   it("keeps a note saved on another device just before this device's edit reaches the server", async () => {
     const server = fakeServer();
     let theirs = true;
@@ -1766,5 +1783,28 @@ describe("Markdown links to notes' files", () => {
     expect(store.noteFolders("Trip plan")).toEqual(["Projects"]);
     // Renaming a note rewrites the notes that name it by its file too.
     expect(notesLinking(store, store.pages.get("q4"), "Q4: plan")).toEqual(["links"]);
+  });
+
+  it("come from a canvas's note cards and the links in its text cards, read on this device", () => {
+    const store = offline();
+    const canvas = JSON.stringify({
+      nodes: [
+        { id: "n", type: "file", file: "Projects/Trip plan.md", x: 0, y: 0, width: 10, height: 10 },
+        { id: "t", type: "text", text: "See [[Report]] and [@Anna](aquamarine:people/p1)", x: 0, y: 0, width: 10, height: 10 },
+        { id: "l", type: "file", file: "photo.png", x: 0, y: 0, width: 10, height: 10 }
+      ],
+      edges: []
+    });
+    for (const p of [
+      page("report", "Report", ""),
+      page("photo", "photo", ""),
+      page("folder", "Projects", "", { kind: "folder" }),
+      page("trip", "Trip plan", "", { parent_id: "folder" }),
+      page("board", "Board", canvas, { kind: "canvas", links: [] })
+    ]) store.pages.set(p.id, p);
+    for (const id of ["trip", "report"]) expect(store.backlinksOf(store.pages.get(id)).map((p) => p.id), id).toEqual(["board"]);
+    expect(store.backlinksOf(store.pages.get("photo"))).toEqual([]);
+    expect(store.localReferrers("people/p1")).toEqual(["board"]);
+    expect(notesLinking(store, store.pages.get("trip"), "Trip plan")).toEqual(["board"]);
   });
 });
