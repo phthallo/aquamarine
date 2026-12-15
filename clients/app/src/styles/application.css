@@ -37,6 +37,8 @@
   --hue-amber: #a35f07; --hue-amber-dark: #f0b85a;
   --hue-rose: #bf3a5a; --hue-rose-dark: #f29ab0;
   --hue-violet: #6243c9; --hue-violet-dark: #b4a3f5;
+  /* For extensions only: tags have no orange swatch. */
+  --hue-orange: #c4520f; --hue-orange-dark: #f5a26e;
   /* A calendar event with no colour of its own: blue, light or dark like a blue one. */
   --hue-event: var(--hue-blue);
   /* Fills that carry text. The brand orange (--dusk-4) is too light for
