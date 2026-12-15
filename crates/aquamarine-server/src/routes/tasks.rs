@@ -765,9 +765,25 @@ pub(crate) async fn default_assignee(
 
 /// `account.tasks.find(id)`.
 pub(crate) async fn find(conn: &mut PgConnection, ws: &Ws, id: &str) -> Result<Stored, ApiError> {
+    find_with(conn, ws, id, "").await
+}
+
+/// `find` for a change: `save` writes every column back, so another
+/// member's change to the task waits until this one commits instead of
+/// being overwritten with what was read here.
+async fn find_for_update(conn: &mut PgConnection, ws: &Ws, id: &str) -> Result<Stored, ApiError> {
+    find_with(conn, ws, id, " FOR UPDATE").await
+}
+
+async fn find_with(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    id: &str,
+    lock: &str,
+) -> Result<Stored, ApiError> {
     let id = Uuid::parse_str(id).map_err(|_| ApiError::not_found())?;
     let row = sqlx::query(&format!(
-        "SELECT {COLUMNS} FROM tasks WHERE account_id = $1 AND id = $2"
+        "SELECT {COLUMNS} FROM tasks WHERE account_id = $1 AND id = $2{lock}"
     ))
     .bind(ws.account_id)
     .bind(id)
@@ -1504,7 +1520,7 @@ async fn update(
     let ws = Ws::of(&ctx);
     let mut tx = state.pool.begin().await?;
     let mut changes = Changes::new(ws.account_id);
-    let before = find(&mut tx, &ws, &id).await?;
+    let before = find_for_update(&mut tx, &ws, &id).await?;
     let mut task = before.clone();
     let tag_names = task.assign(&params, &mut tx, &ws).await?;
     task.remind(ctx.user.id, Some(&before.f));
@@ -1558,7 +1574,7 @@ async fn act(
     let ws = Ws::of(&ctx);
     let mut tx = state.pool.begin().await?;
     let mut changes = Changes::new(ws.account_id);
-    let before = find(&mut tx, &ws, &id).await?;
+    let before = find_for_update(&mut tx, &ws, &id).await?;
     let task = match action {
         Action::Complete => complete_task(&mut tx, &mut changes, &ws, &before).await?,
         Action::Reopen => reopen_by_hand(&mut tx, &mut changes, &ws, &before).await?,

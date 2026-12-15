@@ -1460,9 +1460,9 @@ async fn update_once(
     };
     let mut tx = state.pool.begin().await?;
     let keys = ring(&mut tx, ctx).await?;
-    if base.is_some()
-        && let Ok(uuid) = Uuid::parse_str(id)
-    {
+    // Also without a base: the save writes every column back, so a title
+    // or move sent meanwhile would put back the body read here.
+    if let Ok(uuid) = Uuid::parse_str(id) {
         sqlx::query("SELECT 1 FROM pages WHERE account_id = $1 AND id = $2 FOR UPDATE")
             .bind(account)
             .bind(uuid)
