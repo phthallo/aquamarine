@@ -74,7 +74,8 @@ export function AiSettingsPanel(props: { store: Store }) {
   const live = useStore(props.store);
   // Every reader finds the note by this title, in any case: notes made
   // before it was capitalised are titled "memory".
-  function openMemory() {
+  async function openMemory() {
+    await props.store.allNotes();
     const page = props.store.pageByTitle("Memory") ?? props.store.createPage("Memory", "");
     location.hash = `#/page/${page.id}`;
   }

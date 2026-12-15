@@ -750,7 +750,7 @@ export class CaptureChat {
     const fileAutonomy = savedAutonomy(store).file;
     // The server can't read an encrypted workspace's titles; they go only
     // after the consent mayRun asked for, which names them.
-    const places = fileAutonomy !== "off" && (await notesSealed(store)) ? { destinations: destinations(store) } : {};
+    const places = fileAutonomy !== "off" && (await notesSealed(store)) ? (await store.allNotes(), { destinations: destinations(store) }) : {};
     if (store.stale(generation)) return;
     const day = isoDate(message.sent);
     if (day !== this.conversationDay || this.conversationRuns >= RUNS_PER_CONVERSATION) {

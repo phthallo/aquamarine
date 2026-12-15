@@ -360,7 +360,8 @@ export class Api {
   deleteProject(id: string) { return this.delete(`/projects/${id}`); }
   // Archived pages come too, so the pages screen can restore them.
   // Notes come PAGE_NOTES at a time from `offset`; folders and sections all come on the first page.
-  async pages() {
+  // `early` gets the rows so far when more requests follow.
+  async pages(early?: (rows: Page[]) => void) {
     const isNote = (p: Page) => p.kind !== "folder" && p.kind !== "section";
     const rows: Page[] = [];
     const seen = new Set<string>();
@@ -377,6 +378,7 @@ export class Api {
       notes += newNotes;
       // A server that does not page answers the same notes again.
       if (page.filter(isNote).length < PAGE_NOTES || newNotes === 0) return rows;
+      if (notes === newNotes) early?.([...rows]);
     }
   }
   // Notes that refer to an extension's record, "<extension>/<record id>".
