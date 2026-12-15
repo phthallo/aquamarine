@@ -63,6 +63,17 @@ describe("People list", () => {
     const many = await people(Array.from({ length: 10 }, (_, i) => ({ name: `Person ${i}` })));
     expect(many.querySelector('[placeholder="Search people"]')).not.toBeNull();
   });
+
+  it("lists each person once under Coming up, at their soonest date", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-03T09:00:00"));
+    const list = await people([{ name: "Sam", birthday: "1990-11-07", dates: [{ label: "Anniversary", date: "2020-11-20", yearly: true }] }]);
+    const soon = [...list.querySelectorAll("section")].find((s) => s.querySelector("h2")?.textContent === "Coming up")!;
+    const rows = [...soon.querySelectorAll(".ext-person")];
+    expect(rows).toHaveLength(1);
+    expect(rows[0].querySelector(".muted")?.textContent).toBe("Birthday, turns 36, anniversary in 17 days");
+    expect(rows[0].querySelector(".ext-aside")?.textContent).toBe("In 4 days");
+  });
 });
 
 describe("asking the AI about a person", () => {
@@ -96,6 +107,76 @@ describe("asking the AI about a person", () => {
 
     const off = await running([{ name: "Ana" }]);
     expect(await shown(off.store, off.host, off.ids[0])).not.toContain("data-ask");
+  });
+});
+
+describe("A person's overview", () => {
+  const page = async (host: ExtensionHost, path: string) => {
+    const el = document.createElement("div");
+    el.innerHTML = await host.renderView("people", "people", path);
+    return el;
+  };
+
+  it("holds the notes, which save from their box, and an older notes link lands on it", async () => {
+    const { store, host, ids: [ana] } = await running([{ name: "Ana", notes: "Likes jazz" }]);
+    const overview = await page(host, ana);
+    expect(overview.querySelector<HTMLTextAreaElement>('textarea[data-action="notes"]')!.value).toBe("Likes jazz");
+    expect([...overview.querySelectorAll(".ext-tabs button")].map((b) => b.textContent?.replace(/\d+$/, ""))).toEqual(["Overview", "Timeline", "Gifts", "Money"]);
+
+    await host.viewAction("people", "people", "notes", { value: "Likes jazz and rain" }, ana);
+    await store.refresh();
+    const old = await page(host, `${ana}/notes`);
+    expect(old.querySelector<HTMLTextAreaElement>('textarea[data-action="notes"]')!.value).toBe("Likes jazz and rain");
+    expect(old.querySelector('.ext-tabs [aria-current="page"], .ext-tabs [aria-selected="true"]')?.textContent).toBe("Overview");
+  });
+
+  it("logs a catch-up or a life event from one box, and keeps what to ask next time", async () => {
+    const { store, host, ids: [ana] } = await running([{ name: "Ana" }]);
+    const overview = await page(host, ana);
+    const form = overview.querySelector('form[data-action="log"]')!;
+    expect([...form.querySelectorAll('select[name="kind"] option')].map((o) => o.textContent)).toContain("Life event");
+
+    await host.viewAction("people", "people", "log", { kind: "meal", date: "2026-03-01", summary: "Dumplings" }, ana);
+    await host.viewAction("people", "people", "log", { kind: "life_event", date: "2026-02-01", summary: "Moved to Lisbon" }, ana);
+    await host.viewAction("people", "people", "next_time", { value: "Ask about the flat" }, ana);
+    await store.refresh();
+
+    const timeline = await page(host, `${ana}/timeline`);
+    const entries = [...timeline.querySelectorAll(".ext-log-list > li")].map((li) => li.textContent);
+    expect(entries.some((t) => t?.includes("Meal") && t.includes("Dumplings"))).toBe(true);
+    expect(entries.some((t) => t?.includes("Moved to Lisbon") && t.includes("Life event"))).toBe(true);
+    expect((await page(host, ana)).querySelector<HTMLTextAreaElement>('textarea[data-action="next_time"]')!.value).toBe("Ask about the flat");
+  });
+
+  it("lists dates first, each yearly one with a task button, and names contacts by their label", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-03T09:00:00"));
+    const { host, ids: [ana] } = await running([{
+      name: "Ana", birthday: "1990-11-07", food: "Vegetarian",
+      dates: [{ label: "Anniversary", date: "2020-11-20", yearly: true }, { label: "Started at work", date: "2024-02-12" }],
+      contacts: [{ type: "phone", label: "mobile", value: "+61 412 555 019" }, { type: "email", value: "ana@example.com" }]
+    }]);
+    const overview = await page(host, ana);
+    const rows = (dl: Element) => [...dl.querySelectorAll("dt")].map((dt) => [dt.textContent, dt.nextElementSibling?.textContent]);
+    const [facts, reach] = [...overview.querySelectorAll("dl")];
+    expect(rows(facts)).toEqual([
+      ["Birthday", "7 Nov 1990 turns 36 in 4 daysAdd a task"],
+      ["Anniversary", "20 Nov 2020 in 17 daysAdd a task"],
+      ["Started at work", "12 Feb 2024"],
+      ["Food", "Vegetarian"]
+    ]);
+    expect(rows(reach).map(([label]) => label)).toEqual(["Mobile", "Email"]);
+  });
+
+  it("archives from the More menu and offers Unarchive on the archived page", async () => {
+    const { host, ids: [ana] } = await running([{ name: "Ana" }]);
+    const before = await page(host, ana);
+    expect(before.querySelector('.ext-more [data-action="archive"]')?.textContent).toBe("Archive");
+
+    await host.viewAction("people", "people", "archive", {}, ana);
+    const after = await page(host, ana);
+    expect(after.querySelector('[role="status"] [data-action="archive"]')?.textContent).toBe("Unarchive");
+    expect(after.querySelector('.ext-more [data-action="archive"]')?.textContent).toBe("Unarchive");
   });
 });
 
