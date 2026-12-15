@@ -113,6 +113,16 @@ describe("settings", () => {
     expect(store.preferences.weekly_report_email).toBe(false);
   });
 
+  it("shows the double-click speed only once double-click new tab is turned on, which it is not by default", async () => {
+    const { store, el } = await open({}, "general");
+    expect(el.querySelector("#pref-double_click_ms")).toBeNull();
+    change(el.querySelector<HTMLInputElement>("#pref-double_click_new_tab")!, { checked: true });
+    await tick();
+    expect(store.preferences.double_click_new_tab).toBe(true);
+    expect(el.querySelector("#pref-double_click_ms")).not.toBeNull();
+    el.remove();
+  });
+
   it("locks workspace settings for a plain member and lets the owner set roles", async () => {
     const member = await open({ double_click_new_tab: true }, "general", { role: "member" });
     expect(member.el.querySelector<HTMLInputElement>("#pref-week_start")!.closest("fieldset")!.disabled).toBe(true);

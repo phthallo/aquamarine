@@ -71,17 +71,23 @@ export function clickOpener(o: {
       if (click === e) click = null;
     },
     // Opens `t` as the click being handled asks and returns true, or runs
-    // `otherwise` and returns false when no qualifying click is in progress
-    // or the preference is off.
+    // `otherwise` and returns false when no qualifying click is in progress.
+    // With the preference off, a click opens at once in the current tab and
+    // a double click opens nothing more, leaving it to the feature.
     open(t: OpenTarget, otherwise: () => void) {
       const e = click;
-      if (!e || !o.enabled()) {
+      if (!e) {
         cancel();
         otherwise();
         return false;
       }
       if (handled === e) return true;
       handled = e;
+      if (!o.enabled()) {
+        cancel();
+        if (e.detail === 1) o.current(t);
+        return true;
+      }
       const key = keyOf(t);
       if (e.detail === 1) {
         const run = () => o.current(t);
