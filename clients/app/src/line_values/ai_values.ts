@@ -51,8 +51,6 @@ export function writeValuesSpec(spec: ValuesSpec | null): string | null {
   return /[:#"'\\]/.test(text) ? JSON.stringify(text) : text;
 }
 
-export const specLabel = (spec: ValuesSpec) => (spec.preset === "custom" ? spec.prompt ?? "Custom" : PRESETS.find((p) => p.id === spec.preset)?.label ?? spec.preset);
-
 // "eggs" is a calorie line, so a line needs only this many characters.
 const MIN_TEXT = 2;
 

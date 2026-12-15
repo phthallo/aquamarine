@@ -631,11 +631,3 @@ export function renameWorkspace(store: Store) {
   });
 }
 
-// For screens not yet in Solid: opens the dialog on its own and unmounts it
-// once closed.
-export function newWorkspace(store: Store) {
-  void openDialog((close) => {
-    const [open, setOpen] = createSignal(true);
-    return <NewWorkspaceDialog store={store} open={open()} onOpenChange={(next) => { setOpen(next); if (!next) close(); }} />;
-  });
-}
