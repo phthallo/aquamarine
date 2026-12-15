@@ -5,6 +5,7 @@ import type { Store } from "../store";
 import type { AiProvider, OnboardingStep, OnboardingUpdate } from "../types";
 import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
+import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { TextField, TextFieldInput, TextFieldLabel } from "~/ui/text-field";
 import { Switch as Toggle, SwitchControl, SwitchDescription, SwitchLabel, SwitchThumb } from "~/ui/switch";
 import { PersonPicture, type PictureProject } from "~/ui/person_picture";
@@ -143,6 +144,21 @@ export function Onboarding(props: { store: Store }) {
   const [hours, setHours] = createSignal<Hours | null>(from ? matchingHours(workday()) : null);
   const [moreHours, setMoreHours] = createSignal(false);
   const [bringing, setBringing] = createSignal(false);
+  // Under the last question, the ways in this person can use: calendar feeds
+  // and Todoist for a manager, Todoist only when this server can connect it.
+  const [todoist, setTodoist] = createSignal(false);
+  let askedConnections = false;
+  createEffect(() => {
+    if (askedConnections || !props.store.manager || qAt() !== QUESTIONS.length - 1) return;
+    askedConnections = true;
+    api().connections()
+      .then((list) => setTodoist(list.some((p) => p.provider === "todoist" && (p.configured || !!p.connection))))
+      .catch(() => {});
+  });
+  const bringLabel = () => {
+    const ways = [...(props.store.manager ? ["a calendar"] : []), ...(todoist() ? ["Todoist"] : []), "notes"];
+    return `Bring ${ways.length > 1 ? `${ways.slice(0, -1).join(", ")} or ${ways.at(-1)}` : ways[0]}`;
+  };
   const [projects, setProjects] = createSignal<string[]>([]);
   // Suggestions follow the answers until the step they fill is edited.
   let projectsEdited = false;
@@ -590,9 +606,14 @@ export function Onboarding(props: { store: Store }) {
   }
 
   let heading: HTMLHeadingElement | undefined;
-  // Each step, the first one included, starts at its heading, which a screen
-  // reader then reads.
-  createEffect(on([step, qAt, asking], () => queueMicrotask(() => heading?.focus())));
+  let answerBox: HTMLTextAreaElement | undefined;
+  // Each step, the first one included, opens at the top and starts at its
+  // heading, which a screen reader then reads. A question starts in its
+  // answer box, which the heading labels.
+  createEffect(on([step, qAt, asking], () => queueMicrotask(() => {
+    for (const el of [heading?.closest(".gate-main"), heading?.closest(".gate")]) if (el) el.scrollTop = 0;
+    (step() === "about" ? answerBox : heading)?.focus();
+  })));
   // A link that opens more fields goes away; focus moves into what it opened.
   let opened = false;
   const open = (set: (on: boolean) => void) => () => { opened = true; set(true); };
@@ -664,7 +685,7 @@ export function Onboarding(props: { store: Store }) {
           <ol class="onb-dots" aria-label="Questions">
             <For each={QUESTIONS}>{(q, i) => <li classList={{ on: i() <= qAt() }} aria-current={i() === qAt() ? "step" : undefined}><span class="sr-only">{q.text}</span></li>}</For>
           </ol>
-          <Show when={asking() && answers()[question().id]}><p class="onb-said">{answers()[question().id]}</p></Show>
+          <Show when={asking() && answers()[question().id]}><p class="onb-said" id="onb-said">{answers()[question().id]}</p></Show>
         </Show>
         <h1 ref={heading} tabindex="-1" id="onb-title">{title()}</h1>
         <Show when={step() !== "about"}><div class="brand">{store().workspaceName}</div></Show>
@@ -760,7 +781,23 @@ export function Onboarding(props: { store: Store }) {
           </Match>
           <Match when={step() === "about"}>
             <div class="stack">
-              <textarea class="onb-answer" aria-labelledby="onb-title" maxlength={ANSWER_MAX} rows={asking() ? 2 : 4} placeholder={withModel() || asking() ? undefined : SPLIT_HINT[question().id]} value={draft()} onInput={(e) => setDraft(e.currentTarget.value)} />
+              <textarea
+                ref={answerBox}
+                class="onb-answer"
+                aria-labelledby="onb-title"
+                aria-describedby={asking() && answers()[question().id] ? "onb-said" : undefined}
+                aria-keyshortcuts="Control+Enter"
+                maxlength={ANSWER_MAX}
+                rows={asking() ? 2 : 4}
+                placeholder={withModel() || asking() ? undefined : SPLIT_HINT[question().id]}
+                value={draft()}
+                onInput={(e) => setDraft(e.currentTarget.value)}
+                onKeyDown={(e) => {
+                  if (e.key !== "Enter" || !(e.ctrlKey || e.metaKey)) return;
+                  e.preventDefault();
+                  void answer(false);
+                }}
+              />
               <Show when={joining && qAt() === 0 && !asking()}>
                 <p class="muted">Your answers go to About me in Settings, which only you see.</p>
               </Show>
@@ -771,17 +808,19 @@ export function Onboarding(props: { store: Store }) {
                 <p class="muted">Next sends your answers to {providerHost(model()!)} to draft first tasks.</p>
               </Show>
               <Show when={qAt() === QUESTIONS.length - 1 && !asking()}>
-                <Show when={bringing()} fallback={
-                  <div><Button variant="link" size="sm" class="h-auto p-0" aria-expanded="false" onClick={open(setBringing)}>Bring a calendar, Todoist or notes</Button></div>
-                }>
-                  <div class="stack onb-bring" ref={focusInto}>
-                    <Show when={props.store.manager}>
-                      <CalendarFeeds store={props.store} />
-                      <ProviderConnect store={props.store} provider="todoist" />
-                    </Show>
-                    <Import store={props.store} />
-                  </div>
-                </Show>
+                <div><Button variant="link" size="sm" class="h-auto p-0" aria-haspopup="dialog" onClick={() => setBringing(true)}>{bringLabel()}</Button></div>
+                <Dialog open={bringing()} onOpenChange={setBringing}>
+                  <DialogContent class="onb-bring">
+                    <DialogTitle>{bringLabel()}</DialogTitle>
+                    <div class="stack">
+                      <Show when={props.store.manager}>
+                        <CalendarFeeds store={props.store} setup />
+                        <ProviderConnect store={props.store} provider="todoist" />
+                      </Show>
+                      <Import store={props.store} />
+                    </div>
+                  </DialogContent>
+                </Dialog>
               </Show>
               {actions(
                 <>

@@ -31,6 +31,8 @@ export interface PersonPictureProps {
 
 const WEEK = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
 const MAX_MONTHS = 12;
+// The tag palette (TAG_COLORS) without gray, which the usual hours use.
+const WEEKLY_COLOURS = ["blue", "teal", "green", "amber", "rose", "violet"];
 
 const minutes = (hm: string | undefined) => {
   const m = /^(\d{1,2}):(\d{2})$/.exec(hm || "");
@@ -93,6 +95,10 @@ export function PersonPicture(props: PersonPictureProps) {
     return { top: `${((top - from) / (to - from)) * 100}%`, height: `${(Math.min(bottom, to) - top) / (to - from) * 100}%` };
   };
   const weekly = () => props.weekly ?? [];
+  // Each weekly thing its own tag colour, in the order they came; one with
+  // no start time is an all-day chip above the day.
+  const weeklyKey = (w: PictureWeekly) => `${w.label}|${w.start ?? ""}|${w.end ?? ""}`;
+  const colourOf = (key: string) => `c-${WEEKLY_COLOURS[Math.max(0, weekly().map(weeklyKey).indexOf(key)) % WEEKLY_COLOURS.length]}`;
   const lines = () => props.lines ?? [];
   // The list scrolls when the picture is capped; a line added shows.
   let memory: HTMLDivElement | undefined;
@@ -139,21 +145,29 @@ export function PersonPicture(props: PersonPictureProps) {
       <div>
         <div class="pp-week" aria-hidden="true">
           <For each={dayLabels}>{(d) => <span class="pp-day">{d}</span>}</For>
+          <Show when={weekly().some((w) => !w.start)}>
+            <For each={WEEK}>{(day) => (
+              <div class="pp-allday">
+                <For each={weekly().filter((w) => !w.start && w.days.includes(day)).map(weeklyKey)}>{(key) => (
+                  <i class={colourOf(key)} classList={{ "pp-fresh": landed(`weekly:${day}:${key}`) }} />
+                )}</For>
+              </div>
+            )}</For>
+          </Show>
           <For each={WEEK}>{(day) => (
             <div class="pp-col">
               <Show when={props.hours && props.hours.days.includes(day) ? `${props.hours.start}-${props.hours.end}` : null} keyed>{(key) => (
                 <i class="pp-band" classList={{ "pp-fresh": landed(`band:${day}:${key}`) }} style={place(props.hours!.start, props.hours!.end)} />
               )}</Show>
-              <For each={weekly().filter((w) => w.days.includes(day)).map((w) => `${w.label}|${w.start ?? ""}|${w.end ?? ""}`)}>{(key) => {
+              <For each={weekly().filter((w) => w.start && w.days.includes(day)).map(weeklyKey)}>{(key) => {
                 const [, start, end] = key.split("|");
-                const index = () => weekly().findIndex((w) => `${w.label}|${w.start ?? ""}|${w.end ?? ""}` === key);
-                return <i class="pp-block" classList={{ "pp-fresh": landed(`weekly:${day}:${key}`), alt: index() % 2 === 1 }} style={place(start || undefined, end || undefined)} />;
+                return <i class={`pp-block ${colourOf(key)}`} classList={{ "pp-fresh": landed(`weekly:${day}:${key}`) }} style={place(start || undefined, end || undefined)} />;
               }}</For>
             </div>
           )}</For>
         </div>
         <div class="pp-legend">
-          <For each={weekly().map((w) => w.label)}>{(label, i) => <span classList={{ alt: i() % 2 === 1 }}>{label}</span>}</For>
+          <For each={weekly().map(weeklyKey)}>{(key) => <span class={colourOf(key)}>{key.split("|")[0]}</span>}</For>
         </div>
       </div>
 

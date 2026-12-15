@@ -40,8 +40,9 @@ async function noticeAccepted(store: Store) {
 
 // Calendars subscribed to by ICS or webcal link: holidays, a timetable, a
 // shared rota. Their events are read-only and refreshed every 15 minutes.
-// `onChange` runs after anything that changes which events show.
-export function CalendarFeeds(props: { store: Store; onChange?: () => void }) {
+// `onChange` runs after anything that changes which events show. In setup
+// (`setup`) an empty list says nothing and Add is not the step's main action.
+export function CalendarFeeds(props: { store: Store; onChange?: () => void; setup?: boolean }) {
   const api = () => props.store.api;
   const { value: list, setValue: setList, error, load } = useLoad(() => api().calendarFeeds());
   const [url, setUrl] = createSignal("");
@@ -118,6 +119,7 @@ export function CalendarFeeds(props: { store: Store; onChange?: () => void }) {
   return (
     <div class="calendar-feeds">
       <h2 class="spaced">Calendar feeds</h2>
+      <Show when={!props.setup || shown()?.length || error()}>
       <SettingsList items={shown()} error={error()} retry={load} empty="No calendar feeds" label="Calendar feeds">{(f) => (
         <Row
           label={
@@ -151,6 +153,7 @@ export function CalendarFeeds(props: { store: Store; onChange?: () => void }) {
           </div>
         </Row>
       )}</SettingsList>
+      </Show>
       <form class="row block" onSubmit={add}>
         <div><label for="calendar-feed-url">Add a calendar by link</label></div>
         <div class="row">
@@ -162,7 +165,7 @@ export function CalendarFeeds(props: { store: Store; onChange?: () => void }) {
             autocomplete="off"
             onInput={(e) => setUrl(e.currentTarget.value)}
           />
-          <Button size="sm" type="submit" disabled={adding() || !url().trim()}>{adding() ? "Adding" : "Add"}</Button>
+          <Button size="sm" variant={props.setup ? "outline" : "default"} type="submit" disabled={adding() || !url().trim()}>{adding() ? "Adding" : "Add"}</Button>
         </div>
       </form>
     </div>
