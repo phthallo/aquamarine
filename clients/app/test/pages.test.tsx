@@ -351,6 +351,13 @@ describe("page", () => {
     expect(button.querySelector(".canvas-count")).toBeNull();
   });
 
+  it("gives a canvas page a level-one heading with the canvas title", async () => {
+    const { screen } = await open([{ id: "c1", title: "Board", kind: "canvas", body: JSON.stringify({ nodes: [], edges: [] }), updated_at: "2026-11-01T00:00:00Z" }], "c1");
+    onTestFinished(() => { screen.dispose!(); screen.el.remove(); });
+    const heading = await vi.waitFor(() => q<HTMLElement>(screen.el, ".canvas-page h1") ?? Promise.reject(new Error("no h1")));
+    expect(heading.textContent).toBe("Board");
+  });
+
   it("makes a canvas, not a note, from a link to a missing .canvas file", async () => {
     const pages = [{ id: "p1", title: "Trip", body: "Plan on [[Board.canvas]]", links: ["Board.canvas"], updated_at: "2026-11-01T00:00:00Z" }];
     const { el, screen, store } = await open(pages, "p1");

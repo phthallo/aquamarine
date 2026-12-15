@@ -846,6 +846,8 @@ function PageEditor(props: PageViewProps) {
           </Show>
         </Suspense>
         <div class="canvas-head">
+          {/* The title field is an input, so the page heading is hidden text. */}
+          <h1 class="sr-only">{title() || "Untitled"}</h1>
           <div class="canvas-pill canvas-title">{titleInput()}<NoteStatus edited={page() && editedAt(page()!)} state={shownState()} /></div>
           <div class="canvas-pill canvas-actions">
             <Show when={phone()}>
