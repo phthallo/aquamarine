@@ -869,6 +869,10 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
   .side .tree-head { gap: 0; padding-inline: 12px 8px; }
   .side .tree-head .icon-btn { min-width: 38px !important; }
 }
+/* The phone drawer is 300 px wide: room for all five at 44 px. */
+@media (pointer: coarse) and (max-width: 767.98px) and (min-width: 352px) {
+  .side .tree-head .icon-btn { min-width: 44px !important; }
+}
 .side .tree { flex: 1; overflow-y: auto; padding: 0 8px 8px; }
 .side .tree .empty { padding: 6px 8px; font-size: var(--text-sm); color: var(--ink-3); }
 
@@ -1119,6 +1123,8 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tl-extras h3 { margin: 0 0 8px; font-size: var(--text-sm); font-weight: 600; color: var(--ink-3); }
 .tl-extras h3 .count { margin-left: 6px; color: var(--ink-3); font-weight: 400; }
 .tl-left-row { display: flex; align-items: center; gap: 4px; }
+/* "Show N more" sits right under the last row, so its own box takes the tap. */
+@media (pointer: coarse) { :root .tl-left > button.link { min-height: 44px; } }
 .tl-left-row .tl-pick { flex: 1; min-width: 0; margin-left: 0; }
 .tl-left-row .tl-add { flex: none; width: 28px; height: 28px; color: var(--ink-3); opacity: 0; }
 .tl-left-row:hover .tl-add, .tl-add:focus-visible, .tl-add[aria-expanded="true"] { opacity: 1; }
@@ -3159,6 +3165,11 @@ button.ext-more { display: flex; margin: 12px auto 0; }
 /* The padding is the touch target; the negative margin keeps the note's size. */
 #note button.primary { padding: 4px 12px; border-radius: var(--radius); background: var(--accent); color: var(--accent-ink); text-decoration: none; }
 #note .note-close { display: inline-flex; vertical-align: middle; margin: -10px -10px -10px 2px; padding: 10px; opacity: 0.8; }
+/* 44 px tall without making the note taller. */
+@media (pointer: coarse) {
+  #note button:not(.primary) { display: inline-flex; align-items: center; min-height: 44px; margin-block: -12px; vertical-align: middle; }
+  #note .note-close { justify-content: center; min-width: 44px; margin-right: -14px; }
+}
 #note .note-close:hover { opacity: 1; }
 
 .verified { display: inline-flex; vertical-align: -2px; color: var(--ink-3); }

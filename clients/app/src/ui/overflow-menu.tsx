@@ -4,7 +4,7 @@ import { ChevronDown, Ellipsis, type LucideProps } from "lucide-solid"
 import { AdaptiveButton } from "~/ui/adaptive-button"
 import { Button } from "~/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "~/ui/dropdown-menu"
-import { atMost, useTileSize, type TileSize } from "~/ui/responsive"
+import { atMost, NARROW, useMedia, useTileSize, type TileSize } from "~/ui/responsive"
 import { cn } from "~/lib/utils"
 
 export interface Action {
@@ -16,8 +16,8 @@ export interface Action {
   pressed?: boolean
   // For an action that opens something next to the bar.
   expanded?: boolean
-  // The bar's main action: filled, placed last after the "More" menu, and
-  // never moved into it.
+  // The bar's main action: filled outside the phone layout, placed last
+  // after the "More" menu, and never moved into it.
   primary?: boolean
   // Related actions in a menu beside the button, making it a split button.
   options?: Omit<Action, "options" | "collapse" | "primary">[]
@@ -40,7 +40,10 @@ const MenuIcon = (props: { icon?: Component<LucideProps> | undefined }) => (
 )
 
 const BarAction = (props: { action: Action }) => {
-  const variant = () => (props.action.primary ? "default" : "outline") as "default" | "outline"
+  // The phone layout's bottom bar has the filled add button, so a header's
+  // main action there is quiet.
+  const phone = useMedia(NARROW)
+  const variant = () => (props.action.primary ? (phone() ? "ghost" : "default") : "outline") as "default" | "outline" | "ghost"
   const button = () => (
     <Show when={props.action.icon} fallback={
       <Button size="sm" variant={variant()} title={props.action.title} disabled={props.action.disabled} aria-pressed={props.action.pressed} aria-expanded={props.action.expanded} onClick={() => props.action.run()}>{props.action.label}</Button>
