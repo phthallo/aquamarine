@@ -21,14 +21,27 @@ class FakePointer extends MouseEvent {
 const line = (id: string, y: number): Stroke => ({ id, points: [[0, y], [100, y]], size: 4 });
 
 function mount(start: Canvas) {
+  // The surface root, with a card and empty space in it as the surface
+  // draws them.
   const root = document.createElement("div");
+  const card = document.createElement("div");
+  card.dataset.node = "a";
+  const empty = document.createElement("div");
+  root.append(card, empty);
   document.body.append(root);
   const [canvas, setCanvas] = createSignal(start);
   const commits: Canvas[] = [];
   const drawing: boolean[] = [];
-  // What the surface's own pointer handling sees.
+  // What the surface's own handlers see; Solid delegates them to the document.
   const surface: string[] = [];
-  root.addEventListener("pointerdown", (e) => surface.push((e as unknown as FakePointer).pointerType));
+  const keys: string[] = [];
+  const dblclicks: number[] = [];
+  const onDown = (e: Event) => surface.push((e as unknown as FakePointer).pointerType);
+  const onKey = (e: KeyboardEvent) => keys.push(e.key);
+  const onDbl = () => dblclicks.push(1);
+  document.addEventListener("pointerdown", onDown);
+  document.addEventListener("keydown", onKey);
+  document.addEventListener("dblclick", onDbl);
   const host: InkHost = {
     view: () => ({ x: 0, y: 0, zoom: 2 }),
     toCanvas: (x, y) => ({ x: x / 2, y: y / 2 }),
@@ -39,10 +52,17 @@ function mount(start: Canvas) {
     setDrawing: (on) => drawing.push(on)
   };
   const dispose = render(() => <InkLayer slot={host} />, root);
-  const send = (type: string, init: PointerEventInit) => root.dispatchEvent(new FakePointer(type, { bubbles: true, cancelable: true, ...init }));
-  const press = (key: string) => root.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
-  cleanups.push(() => { dispose(); root.remove(); });
-  return { commits, drawing, surface, send, press };
+  const send = (type: string, init: PointerEventInit, on: Element = empty) => on.dispatchEvent(new FakePointer(type, { bubbles: true, cancelable: true, ...init }));
+  const press = (key: string) => empty.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+  const dblclick = () => empty.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
+  cleanups.push(() => {
+    dispose();
+    root.remove();
+    document.removeEventListener("pointerdown", onDown);
+    document.removeEventListener("keydown", onKey);
+    document.removeEventListener("dblclick", onDbl);
+  });
+  return { root, card, commits, drawing, surface, keys, dblclicks, send, press, dblclick };
 }
 
 const cleanups: (() => void)[] = [];
@@ -94,5 +114,67 @@ describe("the canvas ink layer", () => {
 
     expect(commits).toHaveLength(1);
     expect(readInk(commits[0]).map((s) => s.id)).toEqual(["bottom"]);
+  });
+
+  it("leaves a pen on a card to the surface with the select tool, and inks over it with the pen tool", () => {
+    const { card, commits, surface, send, press } = mount({ nodes: [], edges: [] });
+    const tap = (on?: Element) => {
+      send("pointerdown", { pointerType: "pen", pointerId: 4, clientX: 10, clientY: 10, pressure: 0.5, button: 0, buttons: 1 }, on);
+      send("pointerup", { pointerType: "pen", pointerId: 4, clientX: 10, clientY: 10 }, on);
+    };
+    tap(card);
+    expect(surface).toEqual(["pen"]);
+    expect(commits).toHaveLength(0);
+    tap();
+    expect(commits).toHaveLength(1);
+
+    press("p");
+    tap(card);
+    expect(surface).toEqual(["pen"]);
+    expect(commits).toHaveLength(2);
+  });
+
+  it("keeps a double-click that drew from the surface, so it starts no text card", () => {
+    const { dblclicks, send, press, dblclick } = mount({ nodes: [], edges: [] });
+    const click = (pointerType: string) => {
+      send("pointerdown", { pointerType, pointerId: 1, clientX: 10, clientY: 10, button: 0, buttons: 1 });
+      send("pointerup", { pointerType, pointerId: 1, clientX: 10, clientY: 10 });
+    };
+    click("mouse");
+    click("mouse");
+    dblclick();
+    expect(dblclicks).toHaveLength(1);
+
+    click("pen");
+    click("pen");
+    dblclick();
+    press("p");
+    click("mouse");
+    click("mouse");
+    dblclick();
+    expect(dblclicks).toHaveLength(1);
+  });
+
+  it("pans instead of drawing while Space is held, with the pen tool on", () => {
+    const { root, commits, surface, send, press } = mount({ nodes: [], edges: [] });
+    press("p");
+    root.classList.add("panning");
+    send("pointerdown", { pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 10, button: 0, buttons: 1 });
+    send("pointerup", { pointerType: "mouse", pointerId: 1, clientX: 30, clientY: 10 });
+    expect(surface).toEqual(["mouse"]);
+    expect(commits).toHaveLength(0);
+  });
+
+  it("takes Escape to leave the pen tool only, and lets it through to the surface with the select tool", () => {
+    const { commits, surface, keys, send, press } = mount({ nodes: [], edges: [] });
+    press("p");
+    press("Escape");
+    expect(keys).toEqual([]);
+    // Back on Select: a mouse press is the surface's again.
+    send("pointerdown", { pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 10, button: 0, buttons: 1 });
+    expect(surface).toEqual(["mouse"]);
+    expect(commits).toHaveLength(0);
+    press("Escape");
+    expect(keys).toEqual(["Escape"]);
   });
 });
