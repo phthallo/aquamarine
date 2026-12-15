@@ -13,7 +13,7 @@ import { CheckButton } from "../../ui/check-button";
 import { useStore } from "../../solid";
 import { RecordCard } from "../../ui/record_card";
 import { parseCoreRef } from "../../references";
-import type { CanvasNode, FileNode, GroupNode, LinkNode, TextNode } from "../model";
+import { fileNoteTitle, type CanvasNode, type FileNode, type GroupNode, type LinkNode, type TextNode } from "../model";
 import type { CardSlot } from "../surface";
 import { baseName, cardPage, isAttachmentPath, isImagePath, soleRecord } from "./resolve";
 import "../../styles/canvas_cards.css";
@@ -47,7 +47,7 @@ function FileCard(props: Ctx & { node: () => FileNode }) {
   const page = createMemo(() => (store(), cardPage(props.store.pages, props.node())));
   const attachment = () => (isAttachmentPath(props.node().file) ? store().attachments.lookup(baseName(props.node().file)) : null);
   return (
-    <Switch fallback={<Missing label={baseName(props.node().file)} />}>
+    <Switch fallback={<Missing label={fileNoteTitle(props.node().file) ?? baseName(props.node().file)} />}>
       <Match when={page()}>{(p) => <NoteBody store={props.store} page={p()} />}</Match>
       <Match when={attachment()}>{(a) => (
         <Show when={isImagePath(a().name) && a().url} fallback={
