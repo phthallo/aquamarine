@@ -2,6 +2,48 @@
 // and when you last talked. Paths: "" (list), "<id>" and its tabs
 // "<id>/timeline", "<id>/gifts", "<id>/money", then "<id>/edit" and "new".
 // "<id>/notes" from older links shows the overview, which holds the notes.
+aquamarine.ui.style(`
+.people-row .ext-item-text > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.people-next { margin: 0 0 12px; }
+.people-next-add > summary { display: inline-block; color: var(--ink-2); font-size: var(--text-sm); }
+.people-next-add > summary::before { content: none; }
+.people-next-add[open] > summary { display: none; }
+.people-quicklog { display: flex; flex-direction: column; gap: 8px; margin: 0 0 24px; }
+.people-quicklog > textarea { width: 100%; box-sizing: border-box; min-height: 0; field-sizing: content; resize: none; font: inherit; line-height: 1.5; }
+.people-quicklog-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.people-quicklog-row > select, .people-quicklog-row > input[type="date"] { flex: 0 0 auto; width: auto; }
+.people-quicklog-row > .ext-select { flex: 0 0 auto; width: auto; min-width: 0; }
+.people-quicklog-more { display: contents; }
+.people-quicklog-more > summary { list-style: none; cursor: pointer; }
+.people-quicklog-more > summary::-webkit-details-marker { display: none; }
+.people-quicklog-more > summary::before, .people-quicklog-more[open] > summary::before { content: none; }
+.people-quicklog-more::details-content { display: contents; }
+.people-quicklog-more:not([open]) > .people-quicklog-extra { display: none; }
+.people-quicklog-more[open] > summary { color: var(--ink-3); }
+.people-quicklog-extra { order: 10; flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.people-quicklog-extra > input[type="time"] { flex: 0 0 auto; width: 120px; }
+.people-quicklog-extra > :not(input):not(label) { flex: 1 1 200px; }
+.people-quicklog-last { margin-left: auto; font-size: var(--text-sm); }
+.people-quicklog-row > .btn { flex: none; }
+.people-quicklog-row:not(:has(.people-quicklog-last)) > .btn { margin-left: auto; }
+.people-remove { color: var(--ink-3); }
+details.ext-more.people-add-menu { display: inline-block; align-self: flex-start; }
+details.people-add-menu > summary { list-style: none; gap: 6px; }
+details.people-add-menu > summary::before, details.people-add-menu[open] > summary::before { content: none; }
+.people-add-menu > .ext-more-items { position: static; margin-top: 4px; width: max-content; }
+.people-log-head > .people-remove { margin-left: auto; align-self: center; }
+.people-settled > li { color: var(--ink-3); }
+.people-amount { display: flex; align-items: center; gap: 8px; }
+.people-log-list { list-style: none; margin: 0; padding: 0; }
+.people-log-list > li { padding: 10px 0; border-bottom: 1px solid var(--line); font-size: var(--text-base); }
+.people-log-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.people-log-head strong { font-weight: 500; }
+.people-log-head .muted { font-size: var(--text-sm); }
+.people-log-list > li > p { margin: 4px 0 0; white-space: pre-wrap; color: var(--ink-2); }
+.ext-repeat > .people-date-input { flex: 2 1 280px; }
+.people-date-input { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; max-width: 440px; }
+.people-date-input input[type="date"] { flex: 0 1 180px; min-width: 0; }
+`);
 const PEOPLE = "people";
 const INTERACTIONS = "interactions";
 const GIFTS = "gifts";
@@ -158,18 +200,8 @@ function plural(n, word) {
   return `${n} ${word}${n === 1 ? "" : "s"}`;
 }
 
-function initials(name) {
-  const words = String(name || "").trim().split(/\s+/).filter(Boolean);
-  const letters = words.length > 1 ? [words[0], words[words.length - 1]] : words;
-  return letters.map((w) => [...w][0] || "").join("").toUpperCase();
-}
-
-// The initials stay underneath, for when the photo cannot be opened.
-const AVATAR_PX = { "": 32, small: 26, large: 56 };
-
-function avatar(p, size = "") {
-  const photo = p.photo ? aquamarine.ui.image(p.photo, { round: true, size: AVATAR_PX[size] }) : "";
-  return `<span class="ext-avatar${size ? ` ${size}` : ""}" aria-hidden="true">${escape(initials(p.name))}${photo}</span>`;
+function avatar(p, size = "medium") {
+  return aquamarine.ui.avatar({ image: p.photo, name: p.name }, { size });
 }
 
 // The dates that come round every year: the birthday and dates marked yearly.
@@ -296,8 +328,8 @@ function row(p, detail, aside = "") {
     { label: p.data.archived ? "Unarchive" : "Archive", action: "archive", value: p.id },
     { label: "Delete person", action: "delete", value: p.id, danger: true }
   ]);
-  return `<li data-record="people/${escape(p.id)}"><button type="button" class="ext-person" data-go="${escape(p.id)}">${avatar(p.data)}` +
-    `<span class="ext-person-text"><strong>${escape(nameOf(p.data))}</strong>${detail ? `<span class="muted">${detail}</span>` : ""}</span>` +
+  return `<li data-record="people/${escape(p.id)}"><button type="button" class="ext-item people-row" data-go="${escape(p.id)}">${avatar(p.data)}` +
+    `<span class="ext-item-text"><strong>${escape(nameOf(p.data))}</strong>${detail ? `<span class="muted">${detail}</span>` : ""}</span>` +
     `${aside ? `<span class="ext-aside">${aside}</span>` : ""}</button>${menu}</li>`;
 }
 
@@ -404,7 +436,7 @@ function fact(p, last) {
 }
 
 function deleteLink(action, id, what) {
-  return `<button type="button" class="btn-quiet small ext-remove" data-action="${action}" data-value="${escape(id)}" aria-label="Delete ${what}" title="Delete ${what}"><span class="ext-icon" data-icon="x"></span></button>`;
+  return `<button type="button" class="btn-quiet small people-remove" data-action="${action}" data-value="${escape(id)}" aria-label="Delete ${what}" title="Delete ${what}"><span class="ext-icon" data-icon="x"></span></button>`;
 }
 
 function timeTag(date) {
@@ -483,7 +515,7 @@ function overviewTab(record, everyone, interactions) {
   const socials = socialsOf(p).map((s) => [escape(s.label || NETWORKS[s.network] || "Other"), linked(s.handle, socialUrl(s.network, s.handle))]);
   const reach = [...contacts, ...socials];
   const rels = relationsOf(record, everyone).map(({ person, kind }) =>
-    `<li><button type="button" class="ext-person" data-go="${escape(person.id)}">${avatar(person.data, "small")}<span class="ext-person-text"><strong>${escape(person.data.name)}</strong><span class="muted">${escape(kind)}</span></span></button></li>`).join("");
+    `<li><button type="button" class="ext-item people-row" data-go="${escape(person.id)}">${avatar(person.data, "small")}<span class="ext-item-text"><strong>${escape(person.data.name)}</strong><span class="muted">${escape(kind)}</span></span></button></li>`).join("");
   const tags = record.tags || [];
   const summary = p.close?.kind && p.close.summary ? prose(p.close.summary) : "";
   const empty = !about.length && !details.length && !reach.length && !rels && !dates.length && !tags.length;
@@ -507,7 +539,7 @@ function notesSection(record) {
 
 function logItem(record, i, byId) {
   const others = (i.data.person_ids || []).filter((id) => id !== record.id).map((id) => byId.get(id)).filter(Boolean);
-  return `<li><div class="ext-log-head"><strong>${escape(KINDS[i.data.kind] || "Note")}</strong>` +
+  return `<li><div class="people-log-head"><strong>${escape(KINDS[i.data.kind] || "Note")}</strong>` +
     `<span class="muted">${i.data.date ? timeTag(i.data.date) : "Undated"}${i.data.time ? ` at ${escape(i.data.time)}` : ""}</span>` +
     `${others.length ? `<span class="muted">with ${others.map((o) => escape(o.data.name)).join(", ")}</span>` : ""}` +
     `${i.data.event_id ? `<span class="muted">On your calendar</span>` : ""}` +
@@ -520,7 +552,7 @@ const RECORD_REF = /^[a-z0-9][a-z0-9-]{1,63}\/[\w-]{1,64}$/;
 const refsOf = (value) => [...new Set([value].flat().map((v) => String(v ?? "")).filter((r) => RECORD_REF.test(r)))].slice(0, 20);
 
 function simpleItem(title, date, detail, remove) {
-  return `<li><div class="ext-log-head"><strong>${title}</strong><span class="muted">${timeTag(date)}</span>${detail ? `<span class="muted">${detail}</span>` : ""}${remove}</div></li>`;
+  return `<li><div class="people-log-head"><strong>${title}</strong><span class="muted">${timeTag(date)}</span>${detail ? `<span class="muted">${detail}</span>` : ""}${remove}</div></li>`;
 }
 
 // Everything that happened with and to a person, newest first, under the
@@ -537,21 +569,21 @@ function quickLog(record, everyone, last = "") {
   const field = aquamarine.ui.writingField("next_time", p.next_time || "", { action: "next_time", label: "Next time", maxLength: 2000 });
   // An empty Next time waits behind a link, so the page leads with the log.
   const next = p.next_time
-    ? `<div class="ext-next">${field}</div>`
-    : `<details class="ext-next ext-next-add"><summary class="ext-link">Add next time</summary>${field}</details>`;
+    ? `<div class="people-next">${field}</div>`
+    : `<details class="people-next people-next-add"><summary class="ext-link">Add next time</summary>${field}</details>`;
   return next +
-    `<form class="ext-quicklog" data-action="log">` +
+    `<form class="people-quicklog" data-action="log">` +
       `<textarea name="summary" rows="1" maxlength="5000" placeholder="What did you talk about?" aria-label="What did you talk about?">${escape(draft.summary || "")}</textarea>` +
-      `<div class="ext-quicklog-row">` +
+      `<div class="people-quicklog-row">` +
         `<select name="kind" aria-label="What happened">${kindOptions}</select>` +
         `<input type="date" name="date" value="${escape(draft.date || iso(today()))}" aria-label="When" required>` +
-        `<details class="ext-quicklog-more"><summary class="btn-quiet small">More</summary><div class="ext-quicklog-extra">` +
+        `<details class="people-quicklog-more"><summary class="btn-quiet small">More</summary><div class="people-quicklog-extra">` +
           `<input type="time" name="time" aria-label="Time">` +
           aquamarine.ui.choicesPicker("with", choices(everyone, record.id), [], { label: "With" }) +
           aquamarine.ui.recordPicker("refs", [], { placeholder: "Link a record" }) +
           `<label class="ext-check"><input type="checkbox" name="calendar" value="1"> Add to calendar</label>` +
         `</div></details>` +
-        (last ? `<span class="muted ext-quicklog-last">Last talked ${last}</span>` : "") +
+        (last ? `<span class="muted people-quicklog-last">Last talked ${last}</span>` : "") +
         `<button class="btn">Log</button>` +
       `</div>` +
     `</form>`;
@@ -589,8 +621,8 @@ function timelineTab(record, everyone, interactions, gifts, debts) {
     years.get(year).push(item.html);
   }
   return quickLog(record, everyone) +
-    (planned.length ? `<section class="section"><h2>Coming up</h2><ul class="ext-log-list">${planned.map((i) => logItem(record, i, byId)).join("")}</ul></section>` : "") +
-    [...years].map(([year, rows]) => `<section class="section"><h2>${escape(year)}</h2><ul class="ext-log-list">${rows.join("")}</ul></section>`).join("");
+    (planned.length ? `<section class="section"><h2>Coming up</h2><ul class="people-log-list">${planned.map((i) => logItem(record, i, byId)).join("")}</ul></section>` : "") +
+    [...years].map(([year, rows]) => `<section class="section"><h2>${escape(year)}</h2><ul class="people-log-list">${rows.join("")}</ul></section>`).join("");
 }
 
 function giftsTab(record, everyone, gifts) {
@@ -604,11 +636,11 @@ function giftsTab(record, everyone, gifts) {
     return (g.data.occasion ? `<span class="muted">${escape(g.data.occasion)}</span>` : "") + (others ? `<span class="muted">with ${others}</span>` : "");
   };
   const ideaRows = ideas.map((g) =>
-    `<li><div class="ext-log-head"><strong>${title(g)}</strong>${occasion(g)}` +
+    `<li><div class="people-log-head"><strong>${title(g)}</strong>${occasion(g)}` +
     `<span class="ext-row-end"><button type="button" class="btn-quiet small" data-action="gift_given" data-value="${escape(g.id)}">Given</button>` +
     deleteLink("gift_remove", g.id, "this gift") + `</span></div></li>`).join("");
   const pastRows = past.map((g) =>
-    `<li><div class="ext-log-head"><strong>${title(g)}</strong><span class="muted">${g.data.status === "given" ? "Given" : "Received"}${g.data.date ? ` ${escape(ago(g.data.date))}` : ""}</span>${occasion(g)}` +
+    `<li><div class="people-log-head"><strong>${title(g)}</strong><span class="muted">${g.data.status === "given" ? "Given" : "Received"}${g.data.date ? ` ${escape(ago(g.data.date))}` : ""}</span>${occasion(g)}` +
     `<span class="ext-row-end">${deleteLink("gift_remove", g.id, "this gift")}</span></div></li>`).join("");
   const { ui } = aquamarine;
   const statusOptions = Object.entries(GIFT_STATUS).map(([k, label]) => `<option value="${k}">${label}</option>`).join("");
@@ -622,8 +654,8 @@ function giftsTab(record, everyone, gifts) {
       ui.field("Shared with", ui.raw(ui.choicesPicker("gift_with", choices(everyone, record.id), [], { label: "Shared with" })))
     )) }], { action: "gift", submit: "Add", cancel: { action: "close_add" } }) : "";
   const add = adding === `gift:${record.id}` ? undefined : { label: "Add", icon: "plus", action: "open_add", value: "gift" };
-  return ui.section("Ideas", ui.raw(form + (ideaRows ? `<ul class="ext-log-list">${ideaRows}</ul>` : form ? "" : `<p class="muted">No gift ideas yet.</p>`)), { count: ideas.length || undefined, action: add }) +
-    (pastRows ? ui.section("Given and received", ui.raw(`<ul class="ext-log-list">${pastRows}</ul>`)) : "");
+  return ui.section("Ideas", ui.raw(form + (ideaRows ? `<ul class="people-log-list">${ideaRows}</ul>` : form ? "" : `<p class="muted">No gift ideas yet.</p>`)), { count: ideas.length || undefined, action: add }) +
+    (pastRows ? ui.section("Given and received", ui.raw(`<ul class="people-log-list">${pastRows}</ul>`)) : "");
 }
 
 function moneyTab(record, everyone, debts) {
@@ -636,7 +668,7 @@ function moneyTab(record, everyone, debts) {
   const others = (d) => namesOf(d.data.with_ids, byId);
   const line = (d) => {
     const who = d.data.direction === "they_owe" ? "They owe you" : "You owe them";
-    return `<li><div class="ext-log-head"><strong>${who} ${money(d.data.amount)}</strong>` +
+    return `<li><div class="people-log-head"><strong>${who} ${money(d.data.amount)}</strong>` +
       `${d.data.reason ? `<span class="muted">${escape(d.data.reason)}</span>` : ""}` +
       (others(d) ? `<span class="muted">split with ${others(d)}</span>` : "") +
       (d.data.total && d.data.total !== d.data.amount ? `<span class="muted">${money(d.data.total)} in all</span>` : "") +
@@ -649,7 +681,7 @@ function moneyTab(record, everyone, debts) {
   const form = addingDebt ? ui.inlineForm([{ html: ui.raw(
     ui.fieldRow(
       ui.field("Who owes", ui.raw(`<select name="debt_direction"><option value="they_owe">They owe you</option><option value="you_owe">You owe them</option></select>`)),
-      ui.field("Amount", ui.raw(`<span class="ext-amount"><input type="number" name="debt_amount" min="0.01" step="0.01" required>${currency ? `<span class="muted">${escape(currency)}</span>` : ""}</span>`), { required: true })
+      ui.field("Amount", ui.raw(`<span class="people-amount"><input type="number" name="debt_amount" min="0.01" step="0.01" required>${currency ? `<span class="muted">${escape(currency)}</span>` : ""}</span>`), { required: true })
     ) +
     ui.field("What for", ui.raw(`<input type="text" name="debt_reason" maxlength="200">`)) +
     ui.fieldRow(
@@ -664,8 +696,8 @@ function moneyTab(record, everyone, debts) {
   const add = addingDebt ? undefined : { label: "Add", icon: "plus", action: "open_add", value: "debt" };
   // One open debt already says the balance.
   return (open.length > 1 && summary ? `<p><strong>${summary}</strong></p>` : "") +
-    ui.section("Owed", ui.raw(form + (open.length ? `<ul class="ext-log-list">${open.map(line).join("")}</ul>` : form ? "" : `<p class="muted">Nothing owed either way.</p>`)), { action: add }) +
-    (settled.length ? ui.section("Paid back", ui.raw(`<ul class="ext-log-list ext-settled">${settled.map(line).join("")}</ul>`)) : "");
+    ui.section("Owed", ui.raw(form + (open.length ? `<ul class="people-log-list">${open.map(line).join("")}</ul>` : form ? "" : `<p class="muted">Nothing owed either way.</p>`)), { action: add }) +
+    (settled.length ? ui.section("Paid back", ui.raw(`<ul class="people-log-list people-settled">${settled.map(line).join("")}</ul>`)) : "");
 }
 
 // A date picker with a box for an unknown year, so "--MM-DD" never has to
@@ -673,7 +705,7 @@ function moneyTab(record, everyone, debts) {
 function dateInput(name, value, label, noYearName, noYearValue = "1") {
   const m = DATE.exec(value || "");
   const shown = m ? `${m[1] || "2000"}-${m[2]}-${m[3]}` : "";
-  return `<span class="ext-date-input">` +
+  return `<span class="people-date-input">` +
     `<input type="date" name="${name}" value="${shown}" aria-label="${label}">` +
     `<label class="ext-check"><input type="checkbox" name="${noYearName}" value="${noYearValue}"${m && !m[1] ? " checked" : ""}> Year unknown</label>` +
     `</span>`;
@@ -702,11 +734,11 @@ function editPage(record, everyone, draft) {
   const pets = p.pets || [];
   const { ui } = aquamarine;
   const errors = fieldErrors;
-  const remove = (op, i, what) => `<button class="btn-quiet small ext-repeat-remove" name="op" value="${op}:${i}" aria-label="Remove ${what}" title="Remove ${what}"><span class="ext-icon" data-icon="x"></span></button>`;
+  const remove = (op, i, what) => `<button class="btn-quiet small" name="op" value="${op}:${i}" aria-label="Remove ${what}" title="Remove ${what}"><span class="ext-icon" data-icon="x"></span></button>`;
   const row = (html) => ui.repeatRow(ui.raw(html));
   // Every add button submits the form with its op, so the form comes back
   // with the new row and nothing typed is lost.
-  const addMenu = (label, items) => `<details class="ext-more ext-add-menu"><summary class="btn small"><span class="ext-icon" data-icon="plus"></span>${label}</summary>` +
+  const addMenu = (label, items) => `<details class="ext-more people-add-menu"><summary class="btn small"><span class="ext-icon" data-icon="plus"></span>${label}</summary>` +
     `<div class="ext-more-items" role="group" aria-label="${label}">${items.map(([op, text]) => `<button name="op" value="${op}" data-collapse="always">${text}</button>`).join("")}</div></details>`;
   const input = (name, value, extra = "") => ui.raw(`<input type="text" name="${name}" value="${escape(value ?? "")}"${extra}>`);
   const area = (name, value, rows, max) => ui.raw(`<textarea name="${name}" rows="${rows}" maxlength="${max}">${escape(value ?? "")}</textarea>`);

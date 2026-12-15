@@ -5,7 +5,7 @@
 // it as is.
 //
 // Messages to the host: { t: "call", id, method, args }, { t: "register",
-// what: "widget" | "command" | "view" | "tray", def }, { t: "result", id,
+// what: "widget" | "command" | "view" | "tray" | "style", def }, { t: "result", id,
 // value | error }, { t: "ready" }, { t: "error", message }.
 // Messages from the host: { t: "result", id, value | error }, { t: "render",
 // id, kind, ctx }, { t: "view", id, view, ctx }, { t: "action", id, view,
@@ -125,7 +125,7 @@ export function createGuest(port, { manifest, methods, appVersion, apiVersion })
       return () => { const i = list.indexOf(fn); if (i >= 0) list.splice(i, 1); };
     }
   };
-  const ui = createUi({ call, collections: manifest.collections || {}, registerView: namespaces.views.register });
+  const ui = createUi({ call, collections: manifest.collections || {}, registerView: namespaces.views.register, registerStyle: (css) => port.post({ t: "register", what: "style", def: { css } }) });
   namespaces.ui = ui.api;
   for (const space of Object.values(namespaces)) Object.freeze(space);
   const { collections, ...about } = manifest;

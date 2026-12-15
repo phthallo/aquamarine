@@ -688,8 +688,8 @@ function createTable(id) {
 
 // `call` reaches the host as any method does; `collections` maps each
 // collection the manifest declares to its schema; `registerView` is
-// aquamarine.views.register.
-export function createUi({ call, collections = {}, registerView }) {
+// aquamarine.views.register; `registerStyle` sends `ui.style` to the host.
+export function createUi({ call, collections = {}, registerView, registerStyle = () => {} }) {
   const lists = new Map();
   const tables = new Map();
   const cruds = new Map();
@@ -890,7 +890,12 @@ export function createUi({ call, collections = {}, registerView }) {
     html, raw, escape: escapeHtml, list, table, crud, form, readForm: read,
     confirm: confirmButton, date: formatDate, stats, progress, checklist,
     note: noteLink, notePicker, tag, tagPicker, choicesPicker, recordPicker, recordLink, sortable, chart, overflowMenu, rowMenu, adaptiveButton, mentions, image, imageInput, tabs,
-    recordHeader, formPage, field: labelledField, fieldRow, repeatRow, section, inlineForm, autosave, writingField, avatar
+    recordHeader, formPage, field: labelledField, fieldRow, repeatRow, section, inlineForm, autosave, writingField, avatar,
+    // The extension's own CSS for its own classes; the host checks it.
+    style(css) {
+      if (typeof css !== "string") throw new Error("ui.style takes CSS text");
+      registerStyle(css);
+    }
   });
   return { api, act };
 }

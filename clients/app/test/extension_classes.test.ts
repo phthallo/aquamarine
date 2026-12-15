@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import spec from "../src/extensions/spec.json";
+import { extensionStyle, stylePrefixes } from "../src/extensions/style_check";
 import { cssFiles, declarations, repoRoot } from "./css_rules";
 
 const community = join(repoRoot, "community");
@@ -23,41 +24,44 @@ function classesIn(source: string): Set<string> {
 
 // Classes the community extensions still take from the app's stylesheet
 // outside the toolkit. The list only shrinks: move a class onto the
-// toolkit, or add it to spec.json and docs/extensions/components.md.
+// toolkit (spec.json and docs/extensions/components.md), or rename it with
+// the extension's prefix and style it in its ui.style sheet.
 const KNOWN: Record<string, string[]> = {
-  people: [
-    "ext-add-menu", "ext-amount", "ext-avatar", "ext-date-input", "ext-inline-field", "ext-log-head", "ext-log-list", "ext-more",
-    "ext-more-items", "ext-next", "ext-next-add", "ext-person", "ext-person-text", "ext-quicklog", "ext-quicklog-extra",
-    "ext-quicklog-last", "ext-quicklog-more", "ext-quicklog-row", "ext-remove", "ext-repeat-remove", "ext-settled"
-  ],
-  personal: [
-    "personal-close", "personal-copy", "personal-copy-head", "personal-dot", "personal-grid", "personal-main", "personal-memory",
-    "personal-page", "personal-para", "personal-person", "personal-questions", "personal-row", "personal-row-head", "personal-rows",
-    "personal-side", "personal-status"
-  ],
-  recipes: [
-    "recipe-bar", "recipe-body", "recipe-checks", "recipe-edit-head", "recipe-edit-step", "recipe-edit-steps", "recipe-edit-tools",
-    "recipe-fact", "recipe-import-go", "recipe-ingredient", "recipe-ingredients", "recipe-instruction", "recipe-legend",
-    "recipe-method", "recipe-minutes", "recipe-name-row", "recipe-note", "recipe-parsed", "recipe-photo", "recipe-scaler",
-    "recipe-source", "recipe-step", "recipe-step-text", "recipe-step-tool", "recipe-steps", "recipe-table", "recipe-table-wrap",
-    "recipe-thumb", "recipe-use", "recipe-uses", "vfilter"
-  ]
+  recipes: ["vfilter"]
 };
+
+const extensions = readdirSync(community, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
 
 describe("extension classes", () => {
   it("are all styled by the app", () => {
     expect(spec.classes.filter((c) => !styled.has(c))).toEqual([]);
   });
 
-  it("in the community extensions are the toolkit's, apart from the known list", () => {
+  it("in the community extensions are the toolkit's or their own, apart from the known list", () => {
     const listed = new Set(spec.classes);
     const extra: Record<string, string[]> = {};
-    for (const id of readdirSync(community, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name)) {
+    for (const id of extensions) {
       let source = "";
       try { source = readFileSync(join(community, id, "main.js"), "utf8"); } catch { continue; }
-      const own = [...classesIn(source)].filter((c) => !listed.has(c)).sort();
-      if (own.length) extra[id] = own;
+      const prefixes = stylePrefixes(id);
+      const other = [...classesIn(source)].filter((c) => !listed.has(c) && !prefixes.some((p) => c.startsWith(p))).sort();
+      if (other.length) extra[id] = other;
     }
     expect(extra).toEqual(KNOWN);
+  });
+
+  it("in the community extensions' ui.style sheets pass the host's check", () => {
+    for (const id of extensions) {
+      let source = "";
+      try { source = readFileSync(join(community, id, "main.js"), "utf8"); } catch { continue; }
+      for (const m of source.matchAll(/aquamarine\.ui\.style\(`([\s\S]*?)`\)/g)) expect(() => extensionStyle(id, m[1]), id).not.toThrow();
+    }
+  });
+
+  // An extension's own classes are styled by its ui.style sheet, which only
+  // its frames get, not by the app's stylesheet.
+  it("that an extension owns are not styled by the app", () => {
+    const prefixes = extensions.flatMap(stylePrefixes);
+    expect([...styled].filter((c) => prefixes.some((p) => c.startsWith(p))).sort()).toEqual([]);
   });
 });

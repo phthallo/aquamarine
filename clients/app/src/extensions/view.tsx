@@ -154,7 +154,7 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
   let link: ReturnType<typeof connectFrame> | null = null;
   function ensureFrame(h: NonNullable<ReturnType<typeof host>>) {
     if (!frame) {
-      frame = h.makeFrame("view");
+      frame = h.makeFrame("view", () => h.styleOf(props.extensionId));
       frame.el.setAttribute("title", entry()?.name || "Extension");
       link = connectFrame(frame, {
         go: (path, ask) => {

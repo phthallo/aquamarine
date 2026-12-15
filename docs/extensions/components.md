@@ -33,10 +33,10 @@ into a plain string.
 
 ## Classes
 
-An extension brings no CSS. Markup that is not made by a builder uses
-these classes, which follow the person's theme, font and density. Any
-other class has no style. `spec.json` lists the same classes, and a test
-fails when a community extension uses one that is not listed.
+Markup that is not made by a builder uses these classes, which follow
+the person's theme, font and density. `spec.json` lists the same
+classes. A test fails when a community extension uses a class that is
+neither listed here nor its own (see [ui.style](#uistyle)).
 
 Text and lists:
 
@@ -51,7 +51,7 @@ Text and lists:
 | `ext-rows` | A list of rows. A row that opens something is a `button.ext-item` holding `ext-item-text` (a `strong` title and a second line). `ext-row-end` holds controls at the end of a row. |
 | `ext-chips` | A list of small chips. `ext-tag-chips` holds `ui.tag` chips, and `ext-tags` puts them at the end of a row. |
 | `ext-facts-list` | A `dl` of labels and values. `ext-facts-aligned` gives the labels one width. |
-| `ext-dot` | A coloured dot before the text, in the colour of an `ext-hue-*` class on the same element: `gray`, `blue`, `teal`, `green`, `amber`, `orange`, `rose` or `violet`. With no hue the dot is grey. The hues are lighter in dark themes. |
+| `ext-dot` | A coloured dot before the text, in the colour of an `ext-hue-*` class on the same element: `gray`, `blue`, `teal`, `green`, `amber`, `orange`, `rose` or `violet`. With no hue the dot is grey. The hues are lighter in dark themes. In `ui.style`, use `var(--hue)` for fills and borders, never as text colour: some hues are too light to read as text. |
 | `ext-link` | A button drawn as a link. A plain `a` inside a sentence is underlined. |
 | `ext-summary` | A row above a list: totals on the left, and one `ext-toggle` or `actions` at the end. |
 | `ext-figures` | Lines of figures, smaller after the first. `ext-figure` is the one large number. |
@@ -61,15 +61,46 @@ Forms: `ext-form`, `ext-field` (a `label` holding a `span` and the
 control), `ext-field-error`, `ext-row` (fields side by side),
 `ext-form-section`, `ext-photo-field`, `ext-check` (a `label` holding a
 checkbox and its text), `ext-toggle` (a segmented choice), `ext-inline`,
-`ext-search`, `ext-foot` and `ext-needs-choice`.
+`ext-search`, `ext-foot` and `ext-needs-choice`. The builders' own
+pieces work in your markup too: `ext-inline-field` (a checkbox and its
+label on one line), `ext-repeat` (one row of a repeated group), and
+`ext-more` holding a `summary` and an `ext-more-items` list (a menu that
+opens under its button).
 
 Buttons and layout: `btn`, `btn-primary`, `btn-danger`, `btn-quiet`,
 `small`, `muted`, `empty`, `sr-only` (text only screen readers read),
 `actions`, `form-actions`, `section`, `count`, and `ext-icon` (a `span`
 with `data-icon`, see [Icons](#icons)).
 
-A view starts with `<header><h1>…</h1></header>`: the frame is its own
-document, and its `h1` is the page's heading for screen readers.
+A view starts with `<header><h1>…</h1></header>`. Its `h1` is the
+page's heading for screen readers.
+
+## ui.style
+
+For a layout the classes above don't cover, such as Recipes' step table,
+call `ui.style` once with your own CSS. Only your extension's views and
+widgets get it.
+
+```js
+aquamarine.ui.style(`
+.recipe-table td { border: 1px solid var(--line); padding: 6px 10px; }
+`);
+```
+
+- Every selector names a class that starts with your extension's id, or
+  its id without a final "s": Recipes owns `recipe-*` and People
+  `people-*`. Toolkit classes can be restyled inside your own, as in
+  `.recipe-steps .ext-chips`.
+- Read the app's tokens, such as `var(--ink-3)` or `var(--radius)`. Set
+  only custom properties with your own prefix, such as `--recipe-gap`.
+- `@media`, `@supports` and `@container` are allowed. `@import`,
+  `@font-face`, `url()`, backslash escapes and nested rules are refused,
+  and so is a sheet over 32 KB. The extension shows the reason as its
+  error.
+- A later call replaces the sheet.
+
+Use a toolkit class when one fits; keep `ui.style` for what only your
+extension draws.
 
 ## ui.crud
 
