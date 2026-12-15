@@ -84,7 +84,7 @@ The person is left on the form with their text, or on the record.
 
 **Encryption.** See Modifiers. An extension with `read:notes` cannot save records to a plain collection while notes are end-to-end encrypted. The server refuses the write. The row in Settings shows "Notes are end-to-end encrypted, so it cannot save <collections> until you encrypt them under Settings, Encryption."
 
-**Offline and sync.** Not queued. They wait for the server.
+**Offline and sync.** A record write made without a connection, or while an earlier write of the same extension still waits, goes into the same outbox as note edits. It is kept through a reload, never expires, and is sent in order once the server answers and the extension runs on the device again. A write the server refuses is dropped, the app shows its message, and the record goes back to the server's version. The device keeps a copy of the records an extension has read, sealed rows still sealed. A list or a read answers from that copy while the server cannot be reached and while a write to the collection waits, so the view shows the change at once. A collection never read on this device still fails offline. A view that failed to render offline renders again once the server answers.
 
 **Other devices and members.** Members of the workspace see the same records. A tab reads again when the app notes that extension records changed on this device. Not confirmed whether a change made on another device shows before the tab is opened again.
 

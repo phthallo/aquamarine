@@ -113,6 +113,9 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
   const started = createMemo(() => !!entry());
   const recordsVersion = createMemo(() => store().extensionRecordsVersion);
   createEffect(on([started, recordsVersion, size, () => props.path], load));
+  // A render that failed offline is tried again once the server answers.
+  const reachable = createMemo(() => !store().offline);
+  createEffect(on(reachable, (up) => { if (up && error()) load(); }, { defer: true }));
 
   // The view's paths this tab went through, newest last. Going to the path
   // before is a step back in history, so Back after Save or a back link does

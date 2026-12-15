@@ -262,7 +262,33 @@ type Entry = { sealed?: SavedSeal; tried?: boolean; refused?: string; at?: numbe
   | { kind: "event.delete"; id: string }
   | { kind: "prefs"; prefs: Record<string, unknown> }
   // Changes to the `extensions` preference by id: an approval, or null to remove it.
-  | { kind: "ext_approvals"; approvals: Record<string, unknown> });
+  | { kind: "ext_approvals"; approvals: Record<string, unknown> }
+  | ({ kind: "ext_record" } & ExtensionRecordWrite));
+
+// A write to one of an extension's records, sent with that extension's own
+// session. `body`: the request body as it goes to the server, already sealed
+// for an end-to-end encrypted collection.
+export interface ExtensionRecordWrite {
+  ext: string;
+  collection: string;
+  record: string;
+  op: "create" | "update" | "delete";
+  body?: Record<string, unknown>;
+}
+
+// Sends queued extension record writes: the extension host, once it runs.
+export interface ExtensionRecordSender {
+  // Whether this device can send `ext`'s writes now: it runs here.
+  ready(ext: string): boolean;
+  send(write: ExtensionRecordWrite): Promise<void>;
+  // The server refused the write and it was dropped.
+  refused(write: ExtensionRecordWrite): void;
+}
+
+// Thrown by ExtensionRecordSender.send when the extension stopped meanwhile,
+// once ready() answers false for it: its writes stay queued and the others
+// go on.
+export class ExtensionNotReady extends Error {}
 
 export const isLocal = (id: unknown): id is string => typeof id === "string" && id.startsWith("local-");
 const isCreate = (e: Entry): e is Extract<Entry, { uid: string }> => "uid" in e;
@@ -479,6 +505,13 @@ export class Store extends EventTarget {
   private recordsWaiting = false;
   holdRecords() { this.recordsHeld++; }
   recordsWritten() { if (this.recordsHeld) this.recordsWaiting = true; }
+
+  extensionSender: ExtensionRecordSender | null = null;
+  queueExtensionWrite(write: ExtensionRecordWrite) { this.enqueue({ kind: "ext_record", ...write }); }
+  // An extension's writes still queued, oldest first.
+  extensionWrites(ext: string, collection?: string): ExtensionRecordWrite[] {
+    return this.outbox.filter((e): e is Extract<Entry, { kind: "ext_record" }> => e.kind === "ext_record" && e.ext === ext && (collection == null || e.collection === collection));
+  }
   // True when it moved extensionRecordsVersion on.
   releaseRecords() {
     this.recordsHeld = Math.max(0, this.recordsHeld - 1);
@@ -2414,7 +2447,8 @@ export class Store extends EventTarget {
     if (this.outbox.some((e) => e.refused === KEY_WAIT)) await this.releaseKeyWaits();
     while (!this.stale(generation) && !this._flushHalted) {
       const drafts = new Set([...this.draftIds(), ...this.keyWaitIds()]);
-      const entry = this.outbox.find((e) => !this.waitsOnDraft(e, drafts));
+      // An extension's writes wait until it runs on this device.
+      const entry = this.outbox.find((e) => !this.waitsOnDraft(e, drafts) && (e.kind !== "ext_record" || !!this.extensionSender?.ready(e.ext)));
       if (!entry) break;
       // Restored sealed: it waits until this device can open it. An opening
       // started before the outbox was read does not cover it.
@@ -2443,6 +2477,7 @@ export class Store extends EventTarget {
       } catch (e) {
         this._sending = null;
         if (this.stale(generation)) return;
+        if (e instanceof ExtensionNotReady) continue;
         if (!(e instanceof ApiError)) throw e;
         // Another device turned on end-to-end encryption since this one
         // last looked: read the keys again and seal the write this time.
@@ -2596,6 +2631,8 @@ export class Store extends EventTarget {
         this.replaceRecords(this.notifications, await api.notifications());
       } else if (entry.kind === "prefs" || entry.kind === "ext_approvals") {
         this.takeMe(await api.me());
+      } else if (entry.kind === "ext_record") {
+        this.extensionSender?.refused(entry);
       } else if (entry.kind.startsWith("event.")) {
         this.today = await api.today();
       }
@@ -2864,6 +2901,13 @@ export class Store extends EventTarget {
       case "ext_approvals":
         this.takeMe(await api.updateExtensionApprovals(entry.approvals));
         break;
+      case "ext_record": {
+        const sender = this.extensionSender;
+        if (!sender?.ready(entry.ext)) throw new ExtensionNotReady();
+        await sender.send(entry);
+        if (this.stale(generation)) throw new Superseded();
+        break;
+      }
     }
   }
 

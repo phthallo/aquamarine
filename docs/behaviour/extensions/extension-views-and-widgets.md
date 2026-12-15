@@ -99,7 +99,7 @@ The person is left on the tab with the last page drawn, or on the error.
 
 **Encryption.** Encrypted collections are opened on the device before the extension sees them. An extension with `read:notes` reads decrypted notes and cannot write tasks, routines or plain calendar events while notes are end-to-end encrypted.
 
-**Offline and sync.** Calls that reach the server fail while it is unreachable. The lists of notes, tasks and routines come from the device's copy.
+**Offline and sync.** Calls that reach the server fail while it is unreachable, except the extension's own records: those come from the device's copy and their writes queue ([extension records](extension-records.md)). The lists of notes, tasks and routines come from the device's copy. A tab whose render failed offline renders again once the server answers.
 
 **Other devices and members.** Each device renders its own frames. Extension settings stay on the device, for each workspace.
 

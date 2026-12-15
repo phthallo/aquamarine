@@ -1,0 +1,150 @@
+// This device's copy of the extension records it has read, per server and
+// workspace, as the server sent them: sealed rows stay sealed. Writes still
+// queued are applied to it at once, so a view shows them, and shows the
+// records while the server cannot be reached. Kept in IndexedDB, apart from
+// the snapshot's storage, which it would crowd; in the given storage where
+// there is no IndexedDB (tests, webviews without it).
+
+import type { StoredRecord } from "../collection_keys";
+import { request } from "../idb";
+import type { Store } from "../store";
+
+interface Collection {
+  // The copy holds the whole collection: a full list was read into it.
+  full: boolean;
+  rows: Record<string, StoredRecord>;
+}
+type Copy = Record<string, Collection>;
+
+const DB = "aquamarine_ext_records";
+const STORE = "copies";
+const PREFIX = "ext_records:";
+
+interface Kept {
+  read(key: string): Promise<string | null>;
+  write(key: string, text: string): Promise<void>;
+}
+
+function indexedDbKept(): Kept {
+  let opened: Promise<IDBDatabase> | null = null;
+  const database = () => {
+    if (!opened) {
+      const open = indexedDB.open(DB, 1);
+      open.onupgradeneeded = () => open.result.createObjectStore(STORE);
+      opened = request(open).then((db) => {
+        db.onclose = () => { opened = null; };
+        db.onversionchange = () => { db.close(); opened = null; };
+        return db;
+      });
+      opened.catch(() => { opened = null; });
+    }
+    return opened;
+  };
+  return {
+    async read(key) {
+      const db = await database();
+      return (await request(db.transaction(STORE, "readonly").objectStore(STORE).get(key) as IDBRequest<string | undefined>)) ?? null;
+    },
+    async write(key, text) {
+      const db = await database();
+      await request(db.transaction(STORE, "readwrite").objectStore(STORE).put(text, key));
+    }
+  };
+}
+
+function storageKept(store: Store): Kept {
+  return {
+    async read(key) { return store.read(`${PREFIX}${key}`); },
+    async write(key, text) { store.write(`${PREFIX}${key}`, text); }
+  };
+}
+
+const byRecent = (a: StoredRecord, b: StoredRecord) => (b.updated_at || "").localeCompare(a.updated_at || "") || (b.id < a.id ? -1 : b.id > a.id ? 1 : 0);
+
+export class RecordCopy {
+  private key: string | null = null;
+  private loading: Promise<Copy> | null = null;
+  private saving: Promise<void> = Promise.resolve();
+  private kept: Kept;
+
+  constructor(private store: Store) {
+    this.kept = typeof indexedDB === "undefined" ? storageKept(store) : indexedDbKept();
+  }
+
+  // The open workspace's copy, read once per workspace.
+  private collections(): Promise<Copy> {
+    const key = this.store.server && this.store.accountId ? `${this.store.server}|${this.store.accountId}` : null;
+    if (key !== this.key || !this.loading) {
+      this.key = key;
+      this.loading = (key ? this.kept.read(key) : Promise.resolve(null)).then((text) => {
+        const copy = JSON.parse(text ?? "{}");
+        return copy && typeof copy === "object" && !Array.isArray(copy) ? copy as Copy : {};
+      }).catch(() => ({}));
+    }
+    return this.loading;
+  }
+
+  // Writes in the order they were made; a failed one leaves the copy in
+  // memory for this session.
+  private save(copy: Copy) {
+    const key = this.key;
+    if (!key) return;
+    const text = JSON.stringify(copy);
+    this.saving = this.saving.then(() => this.kept.write(key, text)).catch((e) => console.warn("The offline copy of extension records could not be saved", e));
+  }
+
+  private async collection(ext: string, name: string) {
+    const copy = await this.collections();
+    return { copy, c: (copy[`${ext}/${name}`] ??= { full: false, rows: {} }) };
+  }
+
+  // Whether a list of the collection was read into the copy.
+  async knows(ext: string, name: string) { return !!(await this.collections())[`${ext}/${name}`]; }
+
+  // Rows the server sent. `full`: every record of the collection, so any
+  // other is gone. Rows in `waiting` keep the local version: a write to
+  // them is still queued.
+  async took(ext: string, name: string, rows: StoredRecord[], full: boolean, waiting: Set<string>) {
+    const { copy, c } = await this.collection(ext, name);
+    const next: Record<string, StoredRecord> = full ? Object.fromEntries(Object.entries(c.rows).filter(([id]) => waiting.has(id))) : { ...c.rows };
+    // Most lists bring nothing new, and the copy is written whole.
+    let changed = full !== c.full;
+    for (const row of rows) {
+      if (waiting.has(row.id)) continue;
+      const old = c.rows[row.id];
+      if (!old || !row.updated_at || old.updated_at !== row.updated_at || String(old.tags) !== String(row.tags)) changed = true;
+      next[row.id] = row;
+    }
+    if (Object.keys(next).length !== Object.keys(c.rows).length) changed = true;
+    c.rows = next;
+    c.full ||= full;
+    if (changed) this.save(copy);
+  }
+
+  async rows(ext: string, name: string) { return Object.values((await this.collection(ext, name)).c.rows).sort(byRecent); }
+  async row(ext: string, name: string, id: string): Promise<StoredRecord | null> { return (await this.collections())[`${ext}/${name}`]?.rows[id] ?? null; }
+
+  async put(ext: string, name: string, row: StoredRecord) {
+    const { copy, c } = await this.collection(ext, name);
+    c.rows[row.id] = row;
+    this.save(copy);
+  }
+
+  async remove(ext: string, name: string, id: string) {
+    const copy = await this.collections();
+    const c = copy[`${ext}/${name}`];
+    if (!c || !(id in c.rows)) return;
+    delete c.rows[id];
+    this.save(copy);
+  }
+
+  // A refused write: the server's version is read again next time.
+  async forget(ext: string, name: string, id: string) {
+    const copy = await this.collections();
+    const c = copy[`${ext}/${name}`];
+    if (!c) return;
+    delete c.rows[id];
+    c.full = false;
+    this.save(copy);
+  }
+}
