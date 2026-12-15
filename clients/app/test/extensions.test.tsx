@@ -30,6 +30,7 @@ import { fillHostParts, prepareHtml, suggestions } from "../src/extensions/enhan
 import { installAndEnable } from "../src/screens/settings/extensions";
 import { connectFrame, inlineFrame } from "../src/extensions/frame_host";
 import { autosave } from "../src/extensions/ui.js";
+import { back } from "../src/android";
 import { drawIcons } from "../src/extensions/icons";
 import { linkPill, linkedFrom } from "../src/links";
 import { openRecord } from "../src/screens/open_reference";
@@ -2834,6 +2835,75 @@ describe("extension tabs", () => {
     await draw(await host.renderView("probe", "books", `${b1}/edit`));
     expect(save().disabled).toBe(false);
     frame.destroy();
+  });
+
+  it("closes an extension's open menu on Android's Back, and asks before Back leaves a changed form", async () => {
+    const books = { schema: { type: "object", additionalProperties: false, required: ["name"], properties: { name: { type: "string", maxLength: 300 } } } };
+    const { host } = await running(`aquamarine.ui.crud({ id: "books", name: "Books", icon: "book", collection: "books", singular: "book" })`, [], { collections: { books } });
+    const b1 = (await host.viewAction("probe", "books", "crud:books:save", { "f.name": "Piranesi" }, "new")).path;
+    const frame = inlineFrame("view");
+    document.body.append(frame.el);
+    connectFrame(frame, { note: () => {}, url: () => {}, command: () => {}, suggest: () => [] });
+    const draw = async (path: string) => { frame.post({ t: "render", html: sanitizeView(await host.renderView("probe", "books", path)) }); await settle(); await settle(); };
+    const historyBack = vi.spyOn(history, "back").mockImplementation(() => {});
+
+    await draw(b1);
+    const menu = frame.el.querySelector<HTMLDetailsElement>(".ext-record-head details.ext-more")!;
+    menu.open = true;
+    await settle(); await settle();
+    expect(back("today", true)).toBe(true);
+    await settle(); await settle();
+    expect(menu.open).toBe(false);
+    expect(historyBack).not.toHaveBeenCalled();
+
+    await draw(`${b1}/edit`);
+    const name = frame.el.querySelector<HTMLTextAreaElement>("[name='f.name']")!;
+    name.value = "Piranesi (2020)";
+    name.dispatchEvent(new Event("input", { bubbles: true }));
+    await settle(); await settle();
+    expect(back("today", true)).toBe(true);
+    await vi.waitFor(() => expect(document.querySelector("[role=dialog], [role=alertdialog]")?.textContent).toContain("Discard changes?"));
+    expect(historyBack).not.toHaveBeenCalled();
+    [...document.querySelectorAll<HTMLButtonElement>("[role=dialog] button, [role=alertdialog] button")].find((b) => b.textContent === "Discard")!.click();
+    await vi.waitFor(() => expect(historyBack).toHaveBeenCalledTimes(1));
+    historyBack.mockRestore();
+    frame.destroy();
+  });
+
+  it("steps back in history when an extension's back link or Save leads to the page before", async () => {
+    const books = { schema: { type: "object", additionalProperties: false, required: ["name"], properties: { name: { type: "string", maxLength: 300 } } } };
+    const { host, store } = await running(`aquamarine.ui.crud({ id: "books", name: "Books", icon: "book", collection: "books", singular: "book" })`, [], { collections: { books } });
+    const b1 = (await host.viewAction("probe", "books", "crud:books:save", { "f.name": "Piranesi" }, "new")).path;
+    host.makeFrame = inlineFrame;
+    location.hash = `#/${viewRoute("probe", "books")}`;
+    const nav = { go: (route: string) => { location.hash = `#/${route}`; } } as unknown as Nav;
+    const screen = extensionViewScreen(store, nav, viewRoute("probe", "books"));
+    const follow = () => screen.show?.(location.hash.slice(2));
+    window.addEventListener("hashchange", follow);
+    document.body.append(screen.el);
+    const press = async (selector: string) => {
+      await vi.waitFor(() => expect(screen.el.querySelector(selector)).not.toBeNull());
+      screen.el.querySelector<HTMLElement>(selector)!.click();
+    };
+    const at = (path: string) => vi.waitFor(() => expect(location.hash).toBe(`#/${viewRoute("probe", "books", path)}`));
+    const start = history.length;
+
+    await press(`[data-go="${b1}"]`);
+    await at(b1);
+    await press(`[data-go="${b1}/edit"]`);
+    await at(`${b1}/edit`);
+    const name = await vi.waitFor(() => screen.el.querySelector<HTMLTextAreaElement>("[name='f.name']")!);
+    name.value = "Piranesi (2020)";
+    name.dispatchEvent(new Event("input", { bubbles: true }));
+    screen.el.querySelector<HTMLFormElement>("form.ext-form-page")!.requestSubmit();
+    await at(b1);
+    await press(".ext-back");
+    await at("");
+    expect(history.length).toBe(start + 2);
+
+    window.removeEventListener("hashchange", follow);
+    screen.dispose?.();
+    screen.el.remove();
   });
 
   it("saves a ui.autosave field when it loses focus, and offers Retry when the save fails", async () => {

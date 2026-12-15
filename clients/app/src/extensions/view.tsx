@@ -122,6 +122,42 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
   const recordsVersion = createMemo(() => store().extensionRecordsVersion);
   createEffect(on([started, recordsVersion, size, () => props.path], load));
 
+  // The view's paths this tab went through, newest last. Going to the path
+  // before is a step back in history, so Back after Save or a back link does
+  // not return to the form or the record just left. Each step marks the
+  // history entry it arrived on, and only a step still on that entry goes
+  // back. A path an action leads to replaces the current entry.
+  type Step = { path: string; mark: string | null };
+  let trail: Step[] = [{ path: props.path, mark: null }];
+  let marks = 0;
+  const here = (path: string) => location.hash === `#/${viewRoute(props.extensionId, props.viewId, path)}`;
+  const markEntry = (step: Step) => {
+    if (!here(step.path)) return;
+    step.mark = `${props.extensionId}/${props.viewId}#${++marks}`;
+    history.replaceState({ ...(history.state ?? {}), extStep: step.mark }, "");
+  };
+  onMount(() => markEntry(trail[0]));
+  createEffect(on(() => props.path, (path) => {
+    const top = trail[trail.length - 1];
+    const before = trail[trail.length - 2];
+    if (top.path === path && top.mark === null) markEntry(top);
+    else if (before?.path === path && history.state?.extStep === before.mark) trail.pop();
+    else { trail = [{ path, mark: null }]; markEntry(trail[0]); }
+  }, { defer: true }));
+  function goTo(path: string, { replace = false } = {}) {
+    const top = trail[trail.length - 1];
+    const before = trail[trail.length - 2];
+    if (before?.path === path && top.mark && history.state?.extStep === top.mark) { history.back(); return; }
+    const route = viewRoute(props.extensionId, props.viewId, path);
+    if (replace) {
+      trail[trail.length - 1] = { path, mark: null };
+      location.replace(`#/${route}`);
+    } else {
+      trail.push({ path, mark: null });
+      props.nav.go(route);
+    }
+  }
+
   let frame: Frame | null = null;
   let link: ReturnType<typeof connectFrame> | null = null;
   function ensureFrame(h: NonNullable<ReturnType<typeof host>>) {
@@ -131,7 +167,7 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
       link = connectFrame(frame, {
         go: (path, ask) => {
           const yes = ask ? confirm(ask.title, { action: ask.label ?? undefined, danger: ask.danger }) : Promise.resolve(true);
-          yes.then((ok) => { if (ok) props.nav.go(viewRoute(props.extensionId, props.viewId, path)); });
+          yes.then((ok) => { if (ok) goTo(path); });
         },
         note: (id) => { if (PAGE_ID.test(id)) props.nav.go(`page/${id}`); },
         url: (url) => openExtensionUrl(url),
@@ -194,7 +230,7 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
       const version = props.store.extensionRecordsVersion;
       const next = await h.viewAction(props.extensionId, props.viewId, name, data, props.path);
       if (next.toast) toast(next.toast);
-      if (next.path !== props.path) props.nav.go(viewRoute(props.extensionId, props.viewId, next.path));
+      if (next.path !== props.path) goTo(next.path, { replace: true });
       // An action that wrote records has started the next render already.
       else if (version === props.store.extensionRecordsVersion) load();
       return true;
