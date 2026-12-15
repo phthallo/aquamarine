@@ -103,12 +103,19 @@ export function previewFrameLook(prefs: Record<string, unknown>) {
   });
 }
 
+// The frame is its own document, so it needs its own language for screen
+// readers, and a view's content its own main landmark.
+function frameDocument(kind: FrameKind, lang: string) {
+  const box = kind === "view" ? "main" : "div";
+  return `<!doctype html><html lang="${/^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*$/.test(lang) ? lang : "en"}"><meta http-equiv="Content-Security-Policy" content="${VIEW_POLICY}"><script>${RELAY}</script><body><${box} class="${WRAP[kind]}"><div class="ext-html"></div></${box}></body></html>`;
+}
+
 export function sandboxedFrame(kind: FrameKind): Frame {
   const iframe = document.createElement("iframe");
   // Without allow-forms Chromium drops a form's submit event.
   iframe.setAttribute("sandbox", "allow-scripts allow-forms");
   iframe.className = `ext-frame ${kind}`;
-  const doc = `<!doctype html><meta http-equiv="Content-Security-Policy" content="${VIEW_POLICY}"><script>${RELAY}</script><body><div class="${WRAP[kind]}"><div class="ext-html"></div></div></body>`;
+  const doc = frameDocument(kind, document.documentElement.lang);
   let toHost: ((m: any) => void) | null = null;
   let channel: MessageChannel | null = null;
   let lastRender: unknown = null;
