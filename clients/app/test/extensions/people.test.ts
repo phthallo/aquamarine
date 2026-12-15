@@ -159,10 +159,12 @@ describe("A person's overview", () => {
     const overview = await page(host, ana);
     const rows = (dl: Element) => [...dl.querySelectorAll("dt")].map((dt) => [dt.textContent, dt.nextElementSibling?.textContent]);
     const [facts, reach] = [...overview.querySelectorAll("dl")];
+    // Dates follow the device locale, so CI (en-US) and a local en-AU run differ.
+    const day = (iso: string) => new Date(`${iso}T00:00`).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
     expect(rows(facts)).toEqual([
-      ["Birthday", "7 Nov 1990 turns 36 in 4 daysAdd a task"],
-      ["Anniversary", "20 Nov 2020 in 17 daysAdd a task"],
-      ["Started at work", "12 Feb 2024"],
+      ["Birthday", `${day("1990-11-07")} turns 36 in 4 daysAdd a task`],
+      ["Anniversary", `${day("2020-11-20")} in 17 daysAdd a task`],
+      ["Started at work", day("2024-02-12")],
       ["Food", "Vegetarian"]
     ]);
     expect(rows(reach).map(([label]) => label)).toEqual(["Mobile", "Email"]);
