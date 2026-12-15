@@ -224,7 +224,8 @@ let quiet: ReturnType<typeof setTimeout> | undefined;
 
 function placeWhenQuiet() {
   clearTimeout(quiet);
-  quiet = setTimeout(queuePlace, QUIET_MS);
+  // The timer can outlive the page in tests, where the frame API is then gone.
+  quiet = setTimeout(() => { if (noteBox?.isConnected && typeof requestAnimationFrame === "function") queuePlace(); }, QUIET_MS);
 }
 
 // The bars on the page when the note was last placed.
