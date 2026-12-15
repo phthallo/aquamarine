@@ -1182,11 +1182,23 @@ export default function Surface(props: SurfaceProps) {
       <div class="canvas-world" data-level={level()} style={{ transform: transformCss(view()), "--canvas-zoom": String(settledZoom()) }}>
         {/* By id, so a moved or edited card keeps its element and what is in it. */}
         <For each={domIdList()}>
-          {(id) => (
-            <Show when={byId().get(id)}>
-              {(n) => <Card node={n()} label={props.cardLabel?.(n()) ?? cardTitle(n())} level={level()} selected={isSelected(id)} target={linking()?.to === id} described={described(n())} editing={editing() === id} handles={!props.readOnly && editing() !== id && selected().size === 1 && isSelected(id)} body={props.card && ((node) => props.card!(node, slotFor(n, level)))} />}
-            </Show>
-          )}
+          {(id) => {
+            // One memo per card, so a selection or edit redraws only the
+            // cards it changes and not every card's attributes.
+            const isOn = createMemo(() => isSelected(id));
+            const isEditing = createMemo(() => editing() === id);
+            const isTarget = createMemo(() => linking()?.to === id);
+            const handles = createMemo(() => !props.readOnly && !isEditing() && isOn() && selected().size === 1);
+            return (
+              <Show when={byId().get(id)}>
+                {(n) => {
+                  const label = createMemo(() => props.cardLabel?.(n()) ?? cardTitle(n()));
+                  const told = createMemo(() => described(n()));
+                  return <Card node={n()} label={label()} level={level()} selected={isOn()} target={isTarget()} described={told()} editing={isEditing()} handles={handles()} body={props.card && ((node) => props.card!(node, slotFor(n, level)))} />;
+                }}
+              </Show>
+            );
+          }}
         </For>
         <Edges
           edges={domEdges()}
