@@ -304,6 +304,18 @@ pub(super) fn accepts(headers: &HeaderMap, encoding: &str) -> bool {
         .any(|word| word.eq_ignore_ascii_case(encoding))
 }
 
+/// Whether `If-None-Match` names `etag`, by weak comparison as RFC 9110
+/// asks for GET.
+pub(super) fn if_none_match(headers: &HeaderMap, etag: &str) -> bool {
+    let bare = |tag: &str| tag.trim().trim_start_matches("W/").to_string();
+    headers
+        .get_all(header::IF_NONE_MATCH)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .any(|tag| tag.trim() == "*" || bare(tag) == bare(etag))
+}
+
 /// `GET /client/*path`: a file of the build, as Rails' static file server
 /// sends `public/client`, with a `.br` or `.gz` copy when there is one and
 /// the browser takes it.
@@ -330,13 +342,40 @@ async fn asset(Path(path): Path<String>, headers: HeaderMap) -> Response {
     let Some((file, encoding)) = chosen.or_else(|| file.is_file().then_some((file, None))) else {
         return ApiError::not_found().into_response();
     };
-    let mut response = send_file(&file, &headers, content_type).await;
-    if response.status() != StatusCode::OK {
+    // Files outside assets/ keep their names across builds (index.html,
+    // site.html, version.json), so they are revalidated on every use.
+    let etag = if path.starts_with("assets/") {
+        None
+    } else {
+        let Ok(bytes) = tokio::fs::read(&file).await else {
+            return ApiError::not_found().into_response();
+        };
+        let suffix = encoding.map_or(String::new(), |e| format!("-{e}"));
+        Some(format!(
+            "\"{}{suffix}\"",
+            crate::auth::hex(&Sha256::digest(&bytes)[..8])
+        ))
+    };
+    let mut response = match &etag {
+        Some(etag) if if_none_match(&headers, etag) => StatusCode::NOT_MODIFIED.into_response(),
+        _ => send_file(&file, &headers, content_type).await,
+    };
+    let status = response.status();
+    if status != StatusCode::OK && status != StatusCode::NOT_MODIFIED {
         return response;
     }
     let out = response.headers_mut();
-    if let Some(cache) = build_cache_control(&path) {
+    if let Some(etag) = etag.as_deref().and_then(|e| HeaderValue::from_str(e).ok()) {
+        out.insert(header::ETAG, etag);
+        out.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    } else if let Some(cache) = build_cache_control(&path) {
         out.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
+    }
+    if status == StatusCode::NOT_MODIFIED {
+        if vary {
+            out.insert(header::VARY, HeaderValue::from_static("accept-encoding"));
+        }
+        return response;
     }
     if vary {
         out.insert(header::VARY, HeaderValue::from_static("accept-encoding"));

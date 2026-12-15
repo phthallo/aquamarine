@@ -24,6 +24,7 @@ pub const CASES: &[Case] = &[
     case("site/web-app", web_app),
     case("site/web-app-assets", web_app_assets),
     case("site/file-encodings", file_encodings),
+    case("site/client-root-revalidates", client_root_revalidates),
 ];
 
 /// Each docs page: its path, `<title>` text and `h1`.
@@ -530,6 +531,60 @@ fn web_app(env: &Env) -> Outcome {
     let mut new = Browser::new(env);
     new.bearer = Some(token);
     redirect_to(&new.get(&app)?, "/profile/new")
+}
+
+/// A build file outside `assets/` keeps its name across builds, so it is
+/// never kept without asking: `no-cache` with a strong ETag that answers
+/// 304, whatever the environment caches hashed files for.
+fn client_root_revalidates(env: &Env) -> Outcome {
+    const INDEX: &str = "/client/index.html";
+    let first = env.call_out("GET", INDEX, &[("accept-encoding", "identity")], None)?;
+    status(&first, 200)?;
+    if first.header("cache-control") != Some("no-cache") {
+        return Err(format!(
+            "{INDEX}: cache-control is {:?}",
+            first.header("cache-control")
+        ));
+    }
+    let etag = first
+        .header("etag")
+        .ok_or(format!("{INDEX}: no etag"))?
+        .to_string();
+    if etag.starts_with("W/") || !etag.starts_with('"') {
+        return Err(format!("{INDEX}: etag {etag} is not strong"));
+    }
+    for (if_none_match, want) in [
+        (etag.clone(), 304),
+        (format!("W/{etag}"), 304),
+        (format!("\"stale\", {etag}"), 304),
+        ("\"stale\"".to_string(), 200),
+    ] {
+        let resp = env.call_out(
+            "GET",
+            INDEX,
+            &[
+                ("accept-encoding", "identity"),
+                ("if-none-match", &if_none_match),
+            ],
+            None,
+        )?;
+        if resp.status != want {
+            return Err(format!(
+                "if-none-match {if_none_match}: status {}, expected {want}",
+                resp.status
+            ));
+        }
+        if resp.header("cache-control") != Some("no-cache")
+            || resp.header("etag") != Some(etag.as_str())
+        {
+            return Err(format!(
+                "if-none-match {if_none_match}: cache-control {:?}, etag {:?}",
+                resp.header("cache-control"),
+                resp.header("etag")
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// `/client`: the build's files, which the page's relative paths reach
