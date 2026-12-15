@@ -56,6 +56,9 @@ export interface MemberSetup {
   answers: MemberAnswers;
   follow_ups: Partial<Record<Question, FollowUp>>;
   facts: Fact[];
+  // Left out until the model drafts first tasks.
+  drafts?: DraftTask[];
+  added?: number[];
   done: boolean;
 }
 

@@ -370,6 +370,27 @@ describe("app", () => {
     store.stop();
   });
 
+  it("unticks the hours choice once the times no longer match it, and ticks it again when they do", async () => {
+    const server = fakeServer({ onboarded: false });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: server.fetch });
+    const { container } = render(() => <App store={store} />);
+    await store.refresh();
+    await wait();
+    const radio = (text: string) => [...container.querySelectorAll("label")].find((l) => l.textContent?.trim().startsWith(text))!.querySelector("input")!;
+    fireEvent.click(radio("Weekdays"));
+    fireEvent.click(button(container, "Change days, time zone or week start"));
+    const start = container.querySelector<HTMLInputElement>("input[type=time]")!;
+    fireEvent.change(start, { target: { value: "08:30" } });
+    expect([...container.querySelectorAll<HTMLInputElement>("input[name=onb-hours]")].filter((r) => r.checked)).toEqual([]);
+    fireEvent.change(start, { target: { value: "07:00" } });
+    fireEvent.change(container.querySelectorAll<HTMLInputElement>("input[type=time]")[1], { target: { value: "15:00" } });
+    expect(radio("Early weekdays").checked).toBe(true);
+    fireEvent.click(button(container, "Next"));
+    await wait();
+    expect(server.state.onboardingAnswers.hours).toBe("early");
+    store.stop();
+  });
+
   it("pre-fills onboarding from what the workspace is for and lands on Today with it", async () => {
     const server = fakeServer({ onboarded: false });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: server.fetch });
@@ -662,6 +683,56 @@ describe("app", () => {
     await wait();
     const saved = server.state.requests.filter((r) => r.path === "/onboarding" && r.method === "PATCH").at(-1)!.body;
     expect(saved.member.facts.map((f: { text: string }) => f.text)).toEqual([hours.text, "Lab on Tuesdays"]);    store.stop();
+  });
+
+  it("keeps drafted tasks on a renamed or removed project, and keeps the drafts and picks across a reload", async () => {
+    const server = fakeServer({ onboarded: false });
+    server.state.onboardingStep = "model";
+    const ai = withAi(server, {
+      followUp: () => ({ follow_up: null, facts: [
+        { question: "working_on", text: "Thesis", kind: "project", value: { name: "Thesis" } },
+        { question: "working_on", text: "Moving", kind: "project", value: { name: "Moving flat" } }
+      ] }),
+      draft: () => ({ tasks: [{ title: "Outline the methods section", minutes: 45, project: "Thesis" }, { title: "Book a van", minutes: 20, project: "Moving flat" }] })
+    });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: ai.fetch });
+    const { container, unmount } = render(() => <App store={store} />);
+    await store.refresh();
+    await wait();
+    fireEvent.click([...container.querySelectorAll("label")].find((l) => l.textContent?.startsWith("Connect a model"))!.querySelector("input")!);
+    type(container, "Model", "claude-sonnet-5-5");
+    type(container, "API key", "sk-test");
+    fireEvent.click(button(container, "Next"));
+    await wait();
+    fireEvent.input(container.querySelector("textarea")!, { target: { value: "thesis and moving flat" } });
+    fireEvent.click(button(container, "Next"));
+    await wait();
+    for (let i = 0; i < 3; i++) fireEvent.click(button(container, "Skip"));
+    fireEvent.click(button(container, "Next"));
+    await wait();
+    expect(heading(container)).toBe("Projects");
+    const labels = () => [...container.querySelectorAll(".onb-draft small")].map((s) => s.textContent);
+    expect(labels()).toEqual(["Thesis, 45 min", "Moving flat, 20 min"]);
+
+    fireEvent.input(container.querySelector("input[aria-label='Project 1']")!, { target: { value: "PhD thesis" } });
+    fireEvent.click(button(container, "Remove Moving flat"));
+    expect(labels()).toEqual(["PhD thesis, 45 min", "20 min"]);
+    fireEvent.click(container.querySelectorAll<HTMLButtonElement>(".onb-draft button")[0]);
+    await wait();
+    expect(server.state.member.drafts).toEqual([{ title: "Outline the methods section", minutes: 45, project: "PhD thesis" }, { title: "Book a van", minutes: 20, project: null }]);
+    expect(server.state.member.added).toEqual([0]);
+
+    // A reload shows the same drafts and picks without drafting again.
+    unmount();
+    store.stop();
+    const again = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: ai.fetch });
+    const reloaded = render(() => <App store={again} />);
+    await again.refresh();
+    await wait();
+    expect(heading(reloaded.container)).toBe("Projects");
+    expect([...reloaded.container.querySelectorAll(".onb-draft.added > span")].map((s) => s.firstChild?.textContent)).toEqual(["Outline the methods section"]);
+    expect(ai.calls.filter((c) => c.path === "/onboarding/draft_tasks")).toHaveLength(1);
+    again.stop();
   });
 
   it("asks a new follow-up when an answer changes, without the old one's answer", async () => {
