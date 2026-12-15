@@ -14,6 +14,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::members::lock_account;
+use super::notifications;
 use super::pages::link;
 use super::sessions::accounts_of;
 use crate::auth::{Controller, Rule, Signed};
@@ -334,7 +335,7 @@ async fn add_member(
     lock_account(&mut *conn, account).await?;
     // Joining a workspace that finished onboarding leaves the member's own
     // steps to do: an explicit `done: false`, where `{}` means nothing is owed.
-    sqlx::query(
+    let joined = sqlx::query(
         "INSERT INTO memberships (user_id, account_id, role, created_at, updated_at, setup) \
          SELECT $1, $2, $3, $4, $4, \
                 CASE WHEN onboarded_at IS NULL THEN '{}'::jsonb ELSE '{\"done\": false}'::jsonb END \
@@ -346,7 +347,49 @@ async fn add_member(
     .bind(role)
     .bind(time::now())
     .execute(&mut *conn)
+    .await?
+    .rows_affected()
+        > 0;
+    if joined && role == MEMBER {
+        tell_managers(conn, account, user).await?;
+    }
+    Ok(())
+}
+
+/// Tells the workspace's owner and admins that `user` joined from an
+/// invitation, since they are the ones who share keys and set roles.
+async fn tell_managers(conn: &mut PgConnection, account: Uuid, user: Uuid) -> Result<(), ApiError> {
+    let (name, workspace): (String, String) = sqlx::query_as(
+        "SELECT u.name, a.name FROM users u, accounts a WHERE u.id = $1 AND a.id = $2",
+    )
+    .bind(user)
+    .bind(account)
+    .fetch_one(&mut *conn)
     .await?;
+    let managers: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT user_id FROM memberships WHERE account_id = $1 AND role >= $2 AND user_id <> $3",
+    )
+    .bind(account)
+    .bind(super::ADMIN)
+    .bind(user)
+    .fetch_all(&mut *conn)
+    .await?;
+    let title = format!("{name} joined {workspace}");
+    let path = format!("/{account}/settings/workspace");
+    for manager in managers {
+        notifications::notify_member(
+            conn,
+            notifications::ForMember {
+                account,
+                user: manager,
+                kind: notifications::MEMBER_JOINED,
+                title: &title,
+                body: None,
+                path: &path,
+            },
+        )
+        .await?;
+    }
     Ok(())
 }
 

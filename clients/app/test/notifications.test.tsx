@@ -23,6 +23,9 @@ describe("follow", () => {
     // A workflow_key notification: a member gave the server a key.
     expect(follow(nav, "/a1/settings/encryption")).toBe(true);
     expect(nav.go).toHaveBeenLastCalledWith("settings/encryption");
+    // A member_joined notification: the members list, to set a role.
+    expect(follow(nav, "/a1/settings/workspace")).toBe(true);
+    expect(nav.go).toHaveBeenLastCalledWith("settings/workspace");
     expect(follow(nav, "/a1/pages/p1")).toBe(true);
     expect(nav.go).toHaveBeenLastCalledWith("page/p1");
     expect(follow(nav, "/a1/tasks/t1")).toBe(true);

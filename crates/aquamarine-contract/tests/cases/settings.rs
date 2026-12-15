@@ -33,6 +33,10 @@ pub const CASES: &[Case] = &[
     ),
     case("settings/invitations-check-the-address", invitations),
     case("settings/invitations-mail-the-address", invitation_mail),
+    case(
+        "settings/invitee-joining-tells-the-managers",
+        invitee_joining,
+    ),
     case("settings/invitations-are-limited", invitations_limited),
     case(
         "settings/invitations-limited-after-delete",
@@ -865,6 +869,80 @@ fn profile_delete(env: &Env) -> Outcome {
 
 /// The invited address gets a message naming the workspace, escaped in the
 /// HTML part, with a sign-in link that fills in the address.
+/// Accepting an invitation tells the owner and admins who joined, and
+/// nobody else.
+fn invitee_joining(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let (_, cy, _, cy_token) = env.identity("cy", Some("Cy"))?;
+    let (_, dee, _, dee_token) = env.identity("dee", Some("Dee"))?;
+    let (_, ana, ana_email, ana_token) = env.identity("ana", Some("Ana"))?;
+    env.member(ws.account_id, cy.ok_or("a user")?, 1)?;
+    env.member(ws.account_id, dee.ok_or("a user")?, 0)?;
+    let ana_account = env.account("Ana's workspace", ana.ok_or("a user")?)?;
+    ws.post(
+        "/settings/invitations",
+        json!({ "email_address": ana_email }),
+    )?
+    .status(201)?;
+    let me = env.call(
+        "GET",
+        "/me",
+        Some(&ana_token),
+        Some(&ana_account.to_string()),
+        Body::None,
+    )?;
+    let invitation = me
+        .at("/invitations/0/id")
+        .as_str()
+        .ok_or("no invitation in /me")?
+        .to_string();
+    env.call(
+        "POST",
+        &format!("/invitations/{invitation}/accept"),
+        Some(&ana_token),
+        None,
+        Body::Json(&json!({})),
+    )?
+    .status(200)?;
+    let account = ws.account();
+    let joined = |token: &str| -> Result<Vec<Value>, String> {
+        let list = env.call(
+            "GET",
+            "/notifications",
+            Some(token),
+            Some(&account),
+            Body::None,
+        )?;
+        list.status(200)?;
+        Ok(list
+            .body
+            .as_array()
+            .map(|all| {
+                all.iter()
+                    .filter(|n| n["kind"] == json!("member_joined"))
+                    .map(|n| json!([n["title"], n["path"]]))
+                    .collect()
+            })
+            .unwrap_or_default())
+    };
+    let told = vec![json!([
+        "Ana joined Kim's workspace",
+        format!("/{account}/settings/workspace")
+    ])];
+    for (who, token, expected) in [
+        ("the owner", ws.token.as_str(), told.clone()),
+        ("an admin", cy_token.as_str(), told),
+        ("a member", dee_token.as_str(), vec![]),
+        ("Ana", ana_token.as_str(), vec![]),
+    ] {
+        let got = joined(token)?;
+        if got != expected {
+            return Err(format!("{who} was told {got:?}, expected {expected:?}"));
+        }
+    }
+    Ok(())
+}
+
 fn invitation_mail(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     let address = format!("zoe-{}@contract.test", Uuid::new_v4().simple());
