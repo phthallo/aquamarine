@@ -121,6 +121,21 @@ describe("presets and theme files", () => {
     expect(presetCss("toString")).toBe("");
   });
 
+  // A style changes how the tab strip looks, never how its tabs and buttons
+  // are sized or lined up: Graphite once split the strip into equal tabs
+  // that cut every title short.
+  const LAYOUT = /^(display|position|inset|top|right|bottom|left|float|order|flex(-[a-z]+)?|grid(-[a-z]+)?|gap|row-gap|column-gap|(align|justify|place)-[a-z]+|(min-|max-)?(width|height)|margin(-[a-z]+)?|padding(-[a-z]+)?|overflow(-[a-z]+)?)$/;
+  const rules = (css: string) => [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({
+    selector: m[1].trim(),
+    properties: [...m[2].matchAll(/(?:^|;)\s*([a-z-]+)\s*:/g)].map((d) => d[1])
+  }));
+  it.each(PRESETS.filter((p) => p.css))("leaves the tab strip's layout alone in $name", (p) => {
+    const moved = rules(presetCss(p.id))
+      .filter((r) => /\.(tabs|tab-list|tab-item|tab)(?![\w-])/.test(r.selector))
+      .flatMap((r) => r.properties.filter((name) => LAYOUT.test(name)).map((name) => `${r.selector} ${name}`));
+    expect(moved).toEqual([]);
+  });
+
   it("round-trips a theme through its file and rejects other files", () => {
     const prefs = { theme: "light", accent: "rose", font: "serif", density: "compact", panels: "rounded", theme_tokens: { light: paper.tokens }, custom_css: ".x { }", theme_style: "aubergine" };
     const snap = snapshot(prefs);
