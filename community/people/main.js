@@ -288,7 +288,7 @@ function row(p, detail, aside = "") {
 }
 
 function tagsOf(p) {
-  return (p.tags || []).length ? `<span class="ext-tags">${p.tags.slice(0, 3).map((t) => aquamarine.ui.tag(t, { link: false })).join("")}</span>` : "";
+  return (p.tags || []).length ? `<span class="ext-tags">${p.tags.slice(0, 2).map((t) => aquamarine.ui.tag(t, { link: false })).join("")}</span>` : "";
 }
 
 // When each person was last logged, kept from the latest list render for the
@@ -342,18 +342,25 @@ function listPage(everyone, interactions, ideas) {
   const soon = filtering ? [] : upcoming(unarchived, interactions);
   const due = filtering ? [] : unarchived.filter(isDue);
   const favorites = filtering ? [] : unarchived.filter((p) => p.data.favorite);
-  const soonHtml = soon.length
-    ? `<section class="section"><h2>Coming up</h2><ul class="ext-rows">${soon.map((s) => {
-      const n = ideaCount.get(s.person.id);
-      const detail = [`${escape(s.label)}${s.years ? `, turns ${s.years}` : ""}`, n ? plural(n, "gift idea") : ""].filter(Boolean).join(" · ");
-      return row(s.person, detail, whenText(s.days));
+  // One row per person, at their soonest date; later ones join its line.
+  const soonByPerson = new Map();
+  for (const s of soon) soonByPerson.set(s.person.id, [...(soonByPerson.get(s.person.id) || []), s]);
+  const soonHtml = soonByPerson.size
+    ? `<section class="section"><h2>Coming up</h2><ul class="ext-rows">${[...soonByPerson.values()].map(([first, ...later]) => {
+      const n = ideaCount.get(first.person.id);
+      const detail = [
+        `${escape(first.label)}${first.years ? `, turns ${first.years}` : ""}`,
+        ...later.map((s) => `${escape(s.label).toLowerCase()} ${whenText(s.days).toLowerCase()}`),
+        later.length ? "" : n ? plural(n, "gift idea") : ""
+      ].filter(Boolean).join(", ");
+      return row(first.person, detail, whenText(first.days));
     }).join("")}</ul></section>`
     : "";
   const dueHtml = due.length
     ? `<section class="section"><h2>Get in touch</h2><ul class="ext-rows">${due.map((p) => row(p, escape(work(p.data)), last.get(p.id) ? `Talked ${ago(last.get(p.id))}` : "Never logged")).join("")}</ul></section>`
     : "";
   const favoritesHtml = favorites.length
-    ? `<section class="section"><h2>Favorites</h2><ul class="ext-rows">${favorites.map((p) => row(p, escape(work(p.data)), tagsOf(p))).join("")}</ul></section>`
+    ? `<section class="section"><h2>Favorites</h2><ul class="ext-rows">${favorites.map((p) => row(p, escape(work(p.data)))).join("")}</ul></section>`
     : "";
   const detail = list.filter("show") === "close" ? (p) => closeLine(p.data.close) : (p) => [escape(work(p.data)), fact(p, last)].filter(Boolean).join(" · ");
   const all = shown.length
@@ -362,7 +369,7 @@ function listPage(everyone, interactions, ideas) {
       ? `<div class="ext-empty"><p>No one matches.</p><button type="button" class="btn" data-action="${list.clearAction}">Show everyone</button></div>`
       : everyone.length
         ? `<div class="ext-empty"><p>Everyone is archived.</p><button type="button" class="btn" data-go="new">Add person</button></div>`
-        : `<div class="ext-empty"><p>Keep birthdays, how you met and when you last talked, for everyone you know.</p><button type="button" class="btn" data-go="new">Add your first person</button></div>`;
+        : `<div class="ext-empty"><p>No one yet</p><button type="button" class="btn" data-go="new">Add person</button></div>`;
   // The empty state has its own add button.
   const actions = shown.length || filtering ? `<div class="actions">${aquamarine.ui.overflowMenu([{ label: "Add person", icon: "plus", go: "new", primary: true }])}</div>` : "";
   return `<header><h1>People</h1>${actions}</header>` +

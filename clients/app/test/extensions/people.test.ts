@@ -63,6 +63,17 @@ describe("People list", () => {
     const many = await people(Array.from({ length: 10 }, (_, i) => ({ name: `Person ${i}` })));
     expect(many.querySelector('[placeholder="Search people"]')).not.toBeNull();
   });
+
+  it("lists each person once under Coming up, at their soonest date", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-03T09:00:00"));
+    const list = await people([{ name: "Sam", birthday: "1990-11-07", dates: [{ label: "Anniversary", date: "2020-11-20", yearly: true }] }]);
+    const soon = [...list.querySelectorAll("section")].find((s) => s.querySelector("h2")?.textContent === "Coming up")!;
+    const rows = [...soon.querySelectorAll(".ext-person")];
+    expect(rows).toHaveLength(1);
+    expect(rows[0].querySelector(".muted")?.textContent).toBe("Birthday, turns 36, anniversary in 17 days");
+    expect(rows[0].querySelector(".ext-aside")?.textContent).toBe("In 4 days");
+  });
 });
 
 describe("asking the AI about a person", () => {
