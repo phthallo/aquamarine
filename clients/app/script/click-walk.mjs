@@ -1,0 +1,236 @@
+// Clicks through the web app as the server serves it, with real mouse
+// clicks, and fails when a click leaves the app or does not change the
+// route. The served page has <base href="/client/">, which Vite's dev page
+// lacks, so a "#/..." link that no handler takes goes to /client/ and on to
+// /accounts there and nowhere else.
+//
+//   node script/click-walk.mjs [--no-build]
+//
+// Builds the client (pnpm build) and the server (cargo build, in
+// CARGO_TARGET_DIR or target), unless --no-build. Then it starts the server
+// on a free port with a database of its own in the aquamarine-pg container,
+// seeds a workspace with a note, and in one headless Chromium, once with
+// double_click_new_tab off and once on, clicks every sidebar link, the
+// Extensions section's link, the note in the page tree, a tab and Settings.
+// The database is dropped and the browser and server stopped at the end.
+// Exits 1 on any failure, with a screenshot next to the server log.
+import { execFileSync, spawn } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
+import { mkdirSync, openSync, rmSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const app = fileURLToPath(new URL("..", import.meta.url));
+const root = join(app, "../..");
+const out = join(tmpdir(), `aquamarine-click-walk-${process.pid}`);
+mkdirSync(out, { recursive: true });
+const database = `aquamarine_click_walk_${process.pid}`;
+
+const failures = [];
+const fail = (message) => { failures.push(message); console.log(`FAIL ${message}`); };
+
+function psql(db, sql) {
+  return execFileSync("podman", ["exec", "-i", "aquamarine-pg", "psql", "-U", "aquamarine", "-d", db, "-v", "ON_ERROR_STOP=1", "-tA"], { input: sql, encoding: "utf8" }).trim();
+}
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const probe = createServer().once("error", reject).listen(0, "127.0.0.1", () => {
+      const { port } = probe.address();
+      probe.close(() => resolve(port));
+    });
+  });
+}
+
+function build() {
+  console.log("building the client");
+  execFileSync("pnpm", ["build"], { cwd: app, stdio: ["ignore", "ignore", "inherit"] });
+  console.log("building the server");
+  execFileSync("cargo", ["build", "-p", "aquamarine-server", "--bin", "aquamarine-server"], { cwd: root, stdio: ["ignore", "ignore", "inherit"] });
+}
+
+async function startServer(port) {
+  psql("postgres", `CREATE DATABASE ${database};`);
+  const bin = join(process.env.CARGO_TARGET_DIR || join(root, "target"), "debug/aquamarine-server");
+  const log = join(out, "server.log");
+  const server = spawn(bin, [], {
+    cwd: root,
+    stdio: ["ignore", openSync(log, "w"), openSync(log, "a")],
+    env: {
+      PATH: process.env.PATH,
+      HOME: process.env.HOME,
+      AQUAMARINE_ENV: "development",
+      AQUAMARINE_BIND: `127.0.0.1:${port}`,
+      AQUAMARINE_MAIL_DIR: join(out, "mail"),
+      AQUAMARINE_WEB_DIST: join(app, "dist"),
+      AQUAMARINE_DATABASE_HOST: "127.0.0.1",
+      AQUAMARINE_DATABASE_PORT: "54329",
+      AQUAMARINE_DATABASE_USER: "aquamarine",
+      AQUAMARINE_DATABASE_PASSWORD: "aquamarine",
+      AQUAMARINE_DATABASE_NAME: database,
+      AQUAMARINE_ENCRYPTION_PRIMARY_KEY: randomBytes(32).toString("hex"),
+      AQUAMARINE_ENCRYPTION_KEY_DERIVATION_SALT: randomBytes(32).toString("hex")
+    }
+  });
+  const url = `http://127.0.0.1:${port}`;
+  for (let i = 0; i < 120; i++) {
+    if (server.exitCode !== null) throw new Error(`the server stopped: see ${log}`);
+    if (await fetch(`${url}/up`).then((r) => r.ok, () => false)) return { server, url, log };
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  throw new Error(`the server did not answer /up within a minute: see ${log}`);
+}
+
+async function seed(url) {
+  const token = randomBytes(18).toString("hex");
+  const digest = createHash("sha256").update(token).digest("hex");
+  const email = `walk-${randomBytes(6).toString("hex")}@walk.test`;
+  const account = psql(database, `
+    WITH identity AS (
+      INSERT INTO identities (email_address, created_at, updated_at) VALUES ('${email}', now(), now()) RETURNING id
+    ), person AS (
+      INSERT INTO users (identity_id, name, timezone, created_at, updated_at) SELECT id, 'Kim', 'UTC', now(), now() FROM identity RETURNING id
+    ), workspace AS (
+      INSERT INTO accounts (name, preferences, onboarded_at, created_at, updated_at) VALUES ('Walk', '{"timezone": "UTC"}', now(), now(), now()) RETURNING id
+    ), member AS (
+      INSERT INTO memberships (user_id, account_id, role, created_at, updated_at) SELECT person.id, workspace.id, 2, now(), now() FROM person, workspace
+    ), session AS (
+      INSERT INTO sessions (identity_id, token, kind, name, interactive, created_at, updated_at) SELECT id, '${digest}', 'device', 'Click walk', true, now(), now() FROM identity
+    )
+    SELECT id FROM workspace;`).split("\n").pop();
+  const api = async (method, path, body) => {
+    const res = await fetch(`${url}/api/v1${path}`, {
+      method,
+      headers: { Authorization: `Bearer ${token}`, "X-Aquamarine-Account": account, "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify(body)
+    });
+    if (!res.ok) throw new Error(`${method} ${path}: ${res.status} ${await res.text()}`);
+    return res.json();
+  };
+  const note = await api("POST", "/pages", { title: "Walk note", body: "A note the walk opens from the tree." });
+  return { token, account, note: note.id, api };
+}
+
+async function walk(browser, url, seeded, doubleClick) {
+  const mode = `double_click_new_tab ${doubleClick ? "on" : "off"}`;
+  await seeded.api("PATCH", "/me", { preferences: { double_click_new_tab: doubleClick } });
+  const appPath = `/${seeded.account}/app`;
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  // The page signs in with the seeded session's token, as a bearer token
+  // can; the app then uses the device token the page hands it.
+  await context.route(`${url}/**`, (route) => {
+    const request = route.request();
+    if (!request.isNavigationRequest()) return route.continue();
+    return route.continue({ headers: { ...request.headers(), authorization: `Bearer ${seeded.token}` } });
+  });
+  context.on("page", (p) => p.on("pageerror", (e) => console.log(`page error (${mode}): ${e.message}`)));
+  let page = await context.newPage();
+  const open = async () => {
+    await page.goto(`${url}${appPath}#/today`);
+    await page.locator("aside.side nav a[href^='#/']").first().waitFor({ timeout: 30000 });
+  };
+  await open();
+
+  const where = () => { const u = new URL(page.url()); return { path: u.pathname, hash: u.hash }; };
+  // A mark the page keeps until it loads again. A link that leaves the app
+  // can come back to it through /client/ and /accounts with its "#/..."
+  // kept, so the address alone does not show the page was left.
+  let clicks = 0;
+  const mark = () => page.evaluate((n) => { window.clickWalk = n; }, ++clicks);
+  // After a click: the same page, still at the app's address, at `expect`
+  // or a route under it.
+  const landed = async (name, expect) => {
+    const ok = await page.waitForFunction(([path, want, n]) => {
+      const hash = location.hash.split("?")[0];
+      return window.clickWalk === n && location.pathname === path && (hash === want || hash.startsWith(`${want}/`));
+    }, [appPath, expect, clicks], { timeout: 3000 }).then(() => true, () => false);
+    if (ok) return console.log(`ok   ${mode}: ${name} -> ${expect}`);
+    const at = where();
+    const reloaded = await page.evaluate((n) => window.clickWalk !== n, clicks).catch(() => true);
+    fail(`${mode}: ${name} should open ${expect} in the page at ${appPath}; ${reloaded ? "the page loaded again and " : ""}is at ${at.path}${at.hash}`);
+    await page.screenshot({ path: join(out, `failed-${failures.length}.png`) }).catch(() => {});
+    // A fresh page, as reloading the same one runs headless Chromium out of memory.
+    await page.close();
+    page = await context.newPage();
+    await open();
+  };
+  // Starts each click from another route, so a click that does nothing
+  // cannot pass.
+  const awayFrom = async (href) => {
+    const away = href === "#/search" ? "#/today" : "#/search";
+    await page.evaluate((h) => { location.hash = h; }, away);
+    await page.waitForFunction((h) => location.hash === h, away);
+  };
+  // Locators are made on each use: a failed click replaces the page.
+  const shown = (selector) => page.locator(selector).first().waitFor({ timeout: 5000 }).then(() => true, () => false);
+  const clickLink = async (name, selector) => {
+    const link = page.locator(selector).first();
+    const href = await link.getAttribute("href");
+    await awayFrom(href);
+    await mark();
+    await link.click();
+    await landed(name, href);
+  };
+
+  const SIDEBAR = "aside.side nav a[href^='#/']";
+  const names = (await page.locator(SIDEBAR).allInnerTexts()).map((t) => t.trim());
+  if (names.length < 3) fail(`${mode}: the sidebar has ${names.length} links`);
+  for (const [i, name] of names.entries()) await clickLink(`sidebar "${name}"`, `${SIDEBAR} >> nth=${i}`);
+  if (!(await shown("nav[aria-labelledby='side-extensions'] a[href^='#/']"))) fail(`${mode}: the Extensions section has no link`);
+
+  const NOTE = `aside.side a[href='#/page/${seeded.note}']`;
+  if (await shown(NOTE)) await clickLink("tree note \"Walk note\"", NOTE);
+  else fail(`${mode}: the page tree does not show "Walk note"`);
+
+  await clickLink("footer Settings", "footer.status a[aria-label='Settings']");
+
+  // A second tab, then a click back on the first.
+  const TABS = ".tab-list [role=tab]";
+  await awayFrom("#/today");
+  await page.getByRole("button", { name: "New tab", exact: true }).click();
+  await page.waitForFunction((s) => document.querySelectorAll(s).length >= 2, TABS, { timeout: 3000 }).catch(() => {});
+  if ((await page.locator(TABS).count()) < 2) fail(`${mode}: New tab did not add a tab`);
+  else {
+    await mark();
+    await page.locator(TABS).first().click();
+    await landed("first tab", "#/search");
+  }
+
+  if (doubleClick) {
+    // A double click opens the link in a new tab and stays in the page.
+    const before = await page.locator(TABS).count();
+    await mark();
+    await page.locator(SIDEBAR).first().dblclick();
+    const opened = await page.waitForFunction(([s, n, c]) => window.clickWalk === c && document.querySelectorAll(s).length === n + 1, [TABS, before, clicks], { timeout: 3000 }).then(() => true, () => false);
+    if (!opened || where().path !== appPath) fail(`${mode}: a double click on a sidebar link did not open one new tab in the page (at ${where().path})`);
+    else console.log(`ok   ${mode}: double click opens a new tab`);
+  }
+  await context.close();
+}
+
+let server = null;
+let browser = null;
+try {
+  if (!process.argv.includes("--no-build")) build();
+  const started = await startServer(await freePort());
+  server = started.server;
+  const seeded = await seed(started.url);
+  const { chromium } = await import("playwright-core");
+  browser = await chromium.launch({ headless: true });
+  for (const doubleClick of [false, true]) await walk(browser, started.url, seeded, doubleClick);
+  console.log(failures.length ? `${failures.length} failed; screenshots and the server log are in ${out}` : "click walk passed");
+} catch (e) {
+  failures.push(e.message);
+  console.error(`click-walk: ${e.message} (logs in ${out})`);
+} finally {
+  await browser?.close().catch(() => {});
+  if (server) {
+    server.kill("SIGTERM");
+    await new Promise((r) => (server.exitCode !== null ? r() : server.once("exit", r)));
+  }
+  try { psql("postgres", `DROP DATABASE IF EXISTS ${database};`); } catch { /* never made */ }
+  if (!failures.length) rmSync(out, { recursive: true, force: true });
+}
+process.exit(failures.length ? 1 : 0);
