@@ -60,7 +60,11 @@ static PATTERNS: LazyLock<Patterns> = LazyLock::new(|| {
         hashtag: re(format!(r"(?m)(?:^|{S})#([A-Za-z0-9_-]+)")),
         at_project: re(format!(r"(?m)(?:^|{S})@([A-Za-z0-9_-]+)")),
         place: re(format!(r"(?m)(?:^|{S})@{S}?([^,]+)")),
-        bullet: re(format!(r"(?i)\A{S}*(?:[-*•]|{D}+[.)]|\[ \]|\[x\]){S}+")),
+        // A checklist line's box goes with its bullet, so "- [ ] milk" is
+        // "milk"; a box written twice, "- [ ] - [ ] milk", goes too.
+        bullet: re(format!(
+            r"(?i)\A{S}*(?:(?:[-*•]|{D}+[.)]){S}+(?:\[[ x]\]{S}+)?|\[[ x]\]{S}+)+"
+        )),
     }
 });
 
@@ -821,5 +825,27 @@ mod tests {
         );
         assert_eq!(texts("  - one thing  "), ["one thing"]);
         assert_eq!(texts("a\nb\nc\nd\ne\nf"), ["a", "b", "c", "d", "e", "f"]);
+    }
+
+    #[test]
+    fn a_checklist_line_gives_its_words_without_the_box() {
+        let cases = [
+            ("- [ ] check the bundle", "check the bundle"),
+            ("* [x] check the bundle", "check the bundle"),
+            ("1. [ ] check the bundle", "check the bundle"),
+            ("  - [ ] ask Sam", "ask Sam"),
+            ("\t- [ ] ask Sam", "ask Sam"),
+            ("[ ] ask Sam", "ask Sam"),
+            ("- [ ] - [ ] ask Sam", "ask Sam"),
+            ("- [ ] [ ] ask Sam", "ask Sam"),
+            ("- see [ ] later", "see [ ] later"),
+            (
+                "- [link](https://example.com) docs",
+                "[link](https://example.com) docs",
+            ),
+        ];
+        for (line, title) in cases {
+            assert_eq!(texts(&format!("Release\n{line}")), [title], "{line:?}");
+        }
     }
 }
