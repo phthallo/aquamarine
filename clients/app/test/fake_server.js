@@ -1262,7 +1262,9 @@ export function fakeServer(options = {}) {
       return json(task);
     }
     // A stand-in for the server's parser: "!high", "#tag", "@ place",
-    // "tomorrow", "saturday", "next week" and a clock time like "3pm", in UTC.
+    // "tomorrow", "saturday", "next week" and a clock time like "3pm", read
+    // in the workspace's timezone preference, or the device's zone without
+    // one, as the client falls back to it.
     if (path === "/parse") {
       let title = body.text;
       const out = { due_on: null, scheduled_at: null, duration_minutes: null, priority: 0, tags: [], project_id: null, recurrence: null, location: null };
@@ -1273,7 +1275,17 @@ export function fakeServer(options = {}) {
       title = title.replace(/\b(on )?(saturday|sat)\b/i, () => { out.due_on = "2026-11-07"; return ""; });
       title = title.replace(/\bnext week\b/i, () => { out.due_on = "2026-11-10"; return ""; });
       title = title.replace(/\b(\d{1,2})(am|pm)\b/, (_, h, half) => { hour = (Number(h) % 12) + (half === "pm" ? 12 : 0); return ""; });
-      if (hour != null) out.scheduled_at = `${out.due_on || "2026-11-03"}T${String(hour).padStart(2, "0")}:00:00Z`;
+      if (hour != null) {
+        const [y, m, d] = (out.due_on || "2026-11-03").split("-").map(Number);
+        const zone = me.account.preferences.timezone;
+        let at = new Date(y, m - 1, d, hour).getTime();
+        if (zone) {
+          const wall = Date.UTC(y, m - 1, d, hour);
+          const shown = new Date(wall).toLocaleString("sv", { timeZone: zone }).replace(" ", "T") + "Z";
+          at = wall - (Date.parse(shown) - wall);
+        }
+        out.scheduled_at = new Date(at).toISOString().replace(".000Z", "Z");
+      }
       title = title.replace(/\s@\s?([^,]+)/, (_, p) => { out.location = p.trim(); return ""; });
       return json({ ...out, title: title.replace(/\s+/g, " ").trim() });
     }
