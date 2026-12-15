@@ -184,6 +184,33 @@ describe("workspace", () => {
     observer.disconnect();
   });
 
+  it("keeps keyboard and reading order on the panes' places on screen after drops", async () => {
+    const { ws } = await setup({ root: { type: "split", dir: "row", children: [leaf({ kind: "tags" }), { type: "main" }, leaf({ kind: "links" })], sizes: [0.3, 0.4, 0.3] } });
+    ws.setRoute("today");
+    const order = () => [...ws.el.querySelectorAll(".panes > .leaf")].map((l) => l.getAttribute("aria-label"));
+    // A note dropped on the main view's left edge sits between tags and main.
+    drag({ type: "page", page_id: "p1" }, ws.el.querySelector(".main-leaf .leaf-body"), 5, 50);
+    expect(kinds(ws)).toEqual(["tags", "note", "main", "links"]);
+    // Without moveBefore the new pane is drawn last, and the keys follow the screen.
+    expect(order()).toEqual(["Tags", "Today", "Links", "Trip"]);
+    ws.el.querySelector('[data-kind="tags"] .wtab').dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+    expect(document.activeElement.textContent).toBe("Trip");
+    ws.shortcut(new KeyboardEvent("keydown", { key: "F6" }));
+    expect(document.activeElement.closest(".leaf")).toBe(ws.el.querySelector(".main-leaf"));
+
+    HTMLElement.prototype.moveBefore = function (node, ref) { this.insertBefore(node, ref); };
+    try {
+      ws.main.scrollTop = 600;
+      drag({ type: "page", page_id: "p2" }, ws.el.querySelector(".main-leaf .leaf-body"), 50, 95);
+      await wait(0);
+      expect(kinds(ws)).toEqual(["tags", "note", "main", "note", "links"]);
+      expect(order()).toEqual(["Tags", "Trip", "Today", "Links", "Packing"]);
+      expect(ws.main.scrollTop).toBe(600);
+    } finally {
+      delete HTMLElement.prototype.moveBefore;
+    }
+  });
+
   it("keeps the layout as a preference when a widget is removed", async () => {
     const { store, ws } = await setup({ root: { type: "split", dir: "row", children: [leaf({ kind: "tags" }), { type: "main" }, leaf({ kind: "links" })], sizes: [0.3, 0.4, 0.3] } });
     expect(rect(ws.el.querySelector('[data-kind="tags"]'))[2]).toBe("30 -0.6");

@@ -574,13 +574,35 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     return out;
   };
   // The panes in the order they first appeared: a new pane is appended and a
-  // gone one removed, so a drop never moves an element that stays.
+  // gone one removed, so rendering never takes an element that stays out of
+  // the document. `sortPanes` reorders them afterwards.
   let drawn: (LeafNode | MainNode)[] = [];
   const drawOrder = () => {
     const live = panes();
     drawn = [...drawn.filter((n) => live.includes(n)), ...live.filter((n) => !drawn.includes(n))];
     return drawn;
   };
+  // The panes top to bottom, then left to right, for keyboard and screen
+  // reader order, which the drawing order above does not follow.
+  const visualOrder = () => {
+    const { rects } = geometry();
+    const at = (l: Length) => l[0] * 1e4 + l[1];
+    return [...panes()].sort((a, b) => {
+      const ra = rects.get(a)!, rb = rects.get(b)!;
+      return Math.round(at(ra.y) - at(rb.y)) || Math.round(at(ra.x) - at(rb.x));
+    });
+  };
+  const paneEls = new Map<LayoutNode, HTMLElement>();
+  const paneEl = (node: LayoutNode) => (el: HTMLElement) => { paneEls.set(node, el); onCleanup(() => { if (paneEls.get(node) === el) paneEls.delete(node); }); };
+  // `moveBefore` moves an element without taking it out of the document, so
+  // it keeps its scroll position, focus and frames. Where it is missing the
+  // drawing order stays, and the keys follow `visualOrder` instead.
+  function sortPanes(box: HTMLElement) {
+    const move = (box as HTMLElement & { moveBefore?: (node: Node, ref: Node | null) => void }).moveBefore;
+    if (!move) return;
+    const want = visualOrder().map((n) => paneEls.get(n)).filter((e): e is HTMLElement => !!e);
+    want.forEach((el, i) => { if (box.children[i] !== el) move.call(box, el, box.children[i] || null); });
+  }
 
   function DividerView(props: { divider: Divider }) {
     const { split, a } = props.divider;
@@ -611,8 +633,10 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
 
   function MainPane(props: { node: MainNode }) {
     const node = props.node;
+    const s = useStore(store);
     return (
-      <div class="leaf main-leaf" classList={{ "pane-on": shown(node), full: full() === node }} style={rectStyle(geometry().rects.get(node))}>
+      <div class="leaf main-leaf" classList={{ "pane-on": shown(node), full: full() === node }} style={rectStyle(geometry().rects.get(node))} ref={paneEl(node)}
+        role="region" aria-label={(tick(), s(), tabName(layout.tabs[layout.active]))}>
         <Tabs node={node} />
         <div class="leaf-body" ref={(body) => { dropBody(node, body); onCleanup(observeTile(body)); }}><div class="drop-overlay" hidden />{main}</div>
       </div>
@@ -629,7 +653,8 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     const [size, setSize] = createSignal<TileSize>("full");
     const [head, setHead] = createSignal<HTMLElement>();
     return (
-      <section class="leaf" classList={{ many: widgets().length > 1, "pane-on": shown(leaf), full: full() === leaf }} style={rectStyle(geometry().rects.get(leaf))} data-kind={widget()?.kind} data-route={widget()?.kind === SCREEN_WIDGET.kind ? widget().route || undefined : undefined}>
+      <section class="leaf" classList={{ many: widgets().length > 1, "pane-on": shown(leaf), full: full() === leaf }} style={rectStyle(geometry().rects.get(leaf))} ref={paneEl(leaf)}
+        aria-label={(tick(), s(), widget() ? widgetTitle(store, widget()) : undefined)} data-kind={widget()?.kind} data-route={widget()?.kind === SCREEN_WIDGET.kind ? widget().route || undefined : undefined}>
         <header class="leaf-head" ref={(head) => listTarget(head, ".wtab", (p) => accepts(leaf, "center", p, true), (p, at) => drop(leaf, "center", p, at))}>
           <div class="wtabs" role="tablist">
             <For each={widgets()}>{(w, index) => {
@@ -684,7 +709,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     if (!side) return;
     e.preventDefault();
     if (!e.shiftKey) {
-      const tabs = [...el.querySelectorAll<HTMLElement>(".wtab")];
+      const tabs = visualOrder().flatMap((n) => [...(paneEls.get(n)?.querySelectorAll<HTMLElement>(".wtab") || [])]);
       const step = side === "top" || side === "left" ? -1 : 1;
       tabs[(tabs.indexOf(e.currentTarget as HTMLElement) + step + tabs.length) % tabs.length]?.focus();
       return;
@@ -759,9 +784,13 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     createEffect(() => { structure(); el.classList.toggle("has-toc", leaves(layout).some((n) => n.type === "leaf" && n.widgets.some((w) => w.kind === "toc"))); });
     createEffect(() => el.classList.toggle("narrow", narrow()));
     createEffect(() => el.classList.toggle("inside", inside()));
+    let box!: HTMLDivElement;
+    createEffect(() => { structure(); sortPanes(box); });
     return (
       <div class="tiles">
-        <For each={drawOrder()}>{(node) => (node.type === "main" ? <MainPane node={node} /> : <Leaf leaf={node} />)}</For>
+        <div class="panes" ref={box}>
+          <For each={drawOrder()}>{(node) => (node.type === "main" ? <MainPane node={node} /> : <Leaf leaf={node} />)}</For>
+        </div>
         <For each={dividers()}>{(divider) => <DividerView divider={divider} />}</For>
       </div>
     );
@@ -893,6 +922,16 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
         return true;
       }
       if (e.key === "Escape" && full()) { e.preventDefault(); setFull(null); return true; }
+      // F6 and Shift+F6 move focus to the next or previous pane on screen.
+      if (e.key === "F6" && !e.ctrlKey && !e.metaKey && !e.altKey && !narrow()) {
+        const order = visualOrder().map((n) => paneEls.get(n)).filter((p): p is HTMLElement => !!p);
+        if (order.length < 2) return false;
+        e.preventDefault();
+        const at = order.findIndex((p) => p.contains(document.activeElement));
+        const next = order[at < 0 ? (e.shiftKey ? order.length - 1 : 0) : (at + (e.shiftKey ? -1 : 1) + order.length) % order.length];
+        next.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
+        return true;
+      }
       if (!desktopKeys()) return false;
       const mod = e.ctrlKey || e.metaKey;
       if (mod && e.shiftKey && e.key.toLowerCase() === "t") { e.preventDefault(); reopenTab(); return true; }

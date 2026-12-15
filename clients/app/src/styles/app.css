@@ -217,7 +217,8 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .content > .workspace { display: flex; height: 100%; min-height: 0; }
 .content > .workspace > * { flex: 1; min-width: 0; min-height: 0; }
 .tiles { position: relative; min-width: 0; min-height: 0; background: var(--line); --split-gap: 1px; --divider-hit: 5px; }
-.tiles > .leaf { position: absolute; left: var(--x); top: var(--y); width: var(--w); height: var(--h); box-sizing: border-box; }
+.tiles > .panes { display: contents; }
+.panes > .leaf { position: absolute; left: var(--x); top: var(--y); width: var(--w); height: var(--h); box-sizing: border-box; }
 .tiles > .divider { position: absolute; margin: 0; }
 .tiles > .divider.v { top: var(--y); height: var(--h); left: calc(var(--x) - (var(--divider-hit) - var(--split-gap)) / 2); width: var(--divider-hit); }
 .tiles > .divider.h { left: var(--x); width: var(--w); top: calc(var(--y) - (var(--divider-hit) - var(--split-gap)) / 2); height: var(--divider-hit); }
@@ -680,7 +681,7 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .more-tabs .more-widgets .more-row { padding-left: 38px; }
 
 .workspace.narrow .tiles { display: contents; }
-.workspace.narrow .tiles > .leaf { position: relative; left: auto; top: auto; width: auto; height: auto; }
+.workspace.narrow .panes > .leaf { position: relative; left: auto; top: auto; width: auto; height: auto; }
 /* The pane picker names the shown pane, so its header keeps only the widget's own buttons. */
 .workspace.narrow .divider, .workspace.narrow .leaf-head:not(:has(.leaf-tools:not(:empty))) { display: none; }
 .workspace.narrow .leaf-head :is(.wtabs, .full-toggle) { visibility: hidden; }
