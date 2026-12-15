@@ -12,7 +12,6 @@ import { watchAutoEnable } from "./extensions/auto_enable";
 import { watchDeviceWorkflows } from "./device_workflows";
 import { watchReminders } from "./reminder_alerts";
 import { note } from "./notify";
-import { askCrashQuestion } from "./crash_question";
 import { saveOnClose } from "./save_on_close";
 import { confirm } from "./screens/confirm";
 import { onError, watchErrors } from "./diagnostics";
@@ -47,7 +46,6 @@ async function startCrashReports(store: Store) {
   if (!ready()) await new Promise<void>((resolve) => { const stop = store.subscribe(() => { if (ready()) { stop(); resolve(); } }); });
   // Turned off on another device: nothing kept here is sent.
   if (store.diagnosticsConsent !== "granted") queue.clearWaiting();
-  askCrashQuestion(store, queue.CRASH_QUESTION);
   await crashes.sendWaiting((report) => store.api.sendCrashReport(report), earlier);
   crashes.keepPanics(panics);
 }

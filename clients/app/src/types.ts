@@ -357,7 +357,13 @@ export interface Notification {
   // `workflow_limited`: the workflow, the client or connected account whose
   // changes started it and the kinds the run could not reach.
   data?: { workflow_id?: string; workflow_name?: string; ran?: boolean; client?: { id: string; name: string }; integration?: { provider: string; name: string }; unreached?: string[] } | null;
+  // Only on the ones this device makes itself; the first is the answer.
+  actions?: NoticeAction[];
 }
+
+// `go` opens a screen and marks the notification read; `run` answers it,
+// which takes it away.
+export type NoticeAction = { label: string; go: string } | { label: string; run: () => unknown };
 
 // What the search endpoint answers for one query; pages come without bodies.
 export interface SearchResults {

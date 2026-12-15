@@ -4,7 +4,7 @@ import { ChevronRight } from "lucide-solid";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
-import type { Device, Notification } from "../types";
+import type { Device, NoticeAction, Notification } from "../types";
 import { confirmFullAccess, scopeKinds, syncedScopes } from "../workflow_access";
 import { ApiError } from "../api";
 import { Button } from "~/ui/button";
@@ -96,6 +96,10 @@ export function Notifications(props: { store: Store; nav: Pick<Nav, "go" | "task
   const read = (...all: Notification[]) => {
     for (const n of all) if (!n.read_at) attempt(() => props.store.markNotification(n.id));
   };
+  function act(n: Notification, a: NoticeAction) {
+    if ("go" in a) { read(n); return props.nav.go(a.go); }
+    attempt(async () => { await a.run(); props.store.dismissNotice(n.id); });
+  }
   function open(n: Notification, all: Notification[] = [n]) {
     read(...all);
     follow(props.nav, n.path);
@@ -141,6 +145,16 @@ export function Notifications(props: { store: Store; nav: Pick<Nav, "go" | "task
       <For each={rows()} fallback={<EmptyState size="line" title="No notifications" />}>{({ n, all }) => {
         const unread = all.some((x) => !x.read_at);
         return (
+        <Show when={!n.actions} fallback={
+          <div class={unread ? "notif plain unread" : "notif plain"}>
+            {text(n, all)}
+            <span class="notif-actions">
+              <For each={n.actions}>{(a, i) => (
+                <Button size="sm" variant={i() === 0 ? "outline" : "ghost"} onClick={() => act(n, a)}>{a.label}</Button>
+              )}</For>
+            </span>
+          </div>
+        }>
         <Show when={limited(n)} fallback={
         // A notification with nowhere to go is text with its own "Mark read",
         // not a button that opens nothing.
@@ -170,6 +184,7 @@ export function Notifications(props: { store: Store; nav: Pick<Nav, "go" | "task
             </Show>
           </div>
         )}</Show>
+        </Show>
         );
       }}</For>
     </>

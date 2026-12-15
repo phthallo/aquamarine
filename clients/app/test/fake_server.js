@@ -208,7 +208,9 @@ export function fakeServer(options = {}) {
     comments: /** @type {any[]} */ ([])
   };
   const me = {
-    user: { id: "u1", name: "Ada", ai_enabled: !!options.aiEnabled },
+    // Answered unless a test passes `diagnosticsConsent: null`, so the
+    // notification that asks stays out of other tests' lists.
+    user: /** @type {{ id: string; name: string; ai_enabled: boolean; diagnostics_consent?: string | null }} */ ({ id: "u1", name: "Ada", ai_enabled: !!options.aiEnabled, diagnostics_consent: "diagnosticsConsent" in options ? options.diagnosticsConsent : "declined" }),
     account: { id: options.accountId || "a1", name: "Personal", onboarded: options.onboarded ?? true, role: options.role || "owner", setup_pending: !!options.setupPending, preferences: { theme: "system", time_format: "24h", ...(options.preferences || {}) } },
     accounts: /** @type {{ id: string, name: string, onboarded?: boolean }[]} */ ([{ id: "a1", name: "Personal", onboarded: options.onboarded ?? true }]),
     tag_colors: options.tagColors || {},
@@ -373,6 +375,7 @@ export function fakeServer(options = {}) {
         }
         me.account.preferences.extensions = hash;
       }
+      if (body.diagnostics_consent) me.user.diagnostics_consent = body.diagnostics_consent;
       return json({ ...me, cursor: state.cursor });
     }
     if (path === "/settings/import" && method === "POST") {

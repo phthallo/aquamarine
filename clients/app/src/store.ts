@@ -1,5 +1,5 @@
 import { Api, ApiError, Superseded, serverAddress, type SignInResult } from "./api";
-import type { Account, AiAction, AiContext, Calendar, CalendarDay, CalendarEvent, Change, FocusSession, FocusThen, JournalSource, Me, Member, Notification, Page, PageKind, Project, Routine, RoutineAttrs, RoutineStep, SearchResults, Task, Today } from "./types";
+import type { Account, AiAction, AiContext, Calendar, CalendarDay, CalendarEvent, Change, FocusSession, FocusThen, JournalSource, Me, Member, NoticeAction, Notification, Page, PageKind, Project, Routine, RoutineAttrs, RoutineStep, SearchResults, Task, Today } from "./types";
 import type { AutoplanPlacement, ImportResult, OnboardingStep, OnboardingUpdate, PagePublication, Publication, PublicationSettings } from "./types";
 import { fmtTime, isoDate, setDateFormat } from "./format";
 import { canvasLinkTitle, fileName, setLinkStyle, withoutCopyNumber } from "./note_links";
@@ -30,6 +30,7 @@ import { clearNote, clearUndo, errorText, note, undoWindow, undoWindowOver } fro
 import { withSection } from "./note_section";
 import { isNote, isNoteOrCanvas } from "./page_kind";
 import { prefOf, preferencesOf } from "./preferences";
+import { CRASH_SCOPE } from "./crash_queue";
 
 const SYNC_EVERY = 30000;
 // While the window is visible and focused, so another member's or device's
@@ -50,6 +51,9 @@ export const QUIET_CHANGE = "quiet-change";
 const UNSENT_NOTE = "Not added: this note has edits that haven't synced yet.";
 // A focus session started without a task or a length.
 export const FOCUS_MINUTES = 25;
+// The notification this device adds while crash reports are unanswered.
+export const CRASH_NOTICE_ID = "crash-reports-notice";
+const CRASH_NOTICE_KEY = "aquamarine.crash-notice";
 // A scheduled task without a length, as the calendar draws it.
 const BLOCK_MINUTES = 30;
 // The server's `MEMORY_LIMIT`, in code points.
@@ -454,6 +458,8 @@ export class Store extends EventTarget {
   // The 50 most recent focus sessions, the running one among them.
   focusSessions = new Map<string, FocusSession>();
   notifications = new Map<string, Notification>();
+  // Made on this device since it started, with `actions`; never synced.
+  private notices = new Map<string, Notification>();
   // The server's last answer per "from:to" range, oldest first.
   calendars = new Map<string, Calendar>();
   accounts: Account[] = [];
@@ -3929,7 +3935,50 @@ export class Store extends EventTarget {
     return session;
   }
 
+  // The crash report question, asked on this device as one notification
+  // until it is answered here, on another device or in Settings. It is kept
+  // out of onboarding and a joining member's steps, which ask it themselves.
+  private crashNotice(): Notification | null {
+    const user = this._me?.user?.id;
+    if (!user || !this.signedIn || !this.hasWorkspace || this.diagnosticsConsent != null) return null;
+    if (this.needsOnboarding || this.needsMemberSetup || this.workspacePending) return null;
+    const key = `${CRASH_NOTICE_KEY}.${user}`;
+    let seen: { at: string; read: boolean } | null = null;
+    try { seen = JSON.parse(localStorage.getItem(key) || "null"); } catch { /* starts over */ }
+    if (!seen?.at) {
+      seen = { at: new Date().toISOString(), read: false };
+      try { localStorage.setItem(key, JSON.stringify(seen)); } catch { /* storage unavailable */ }
+    }
+    const actions: NoticeAction[] = [{ label: "Turn on", run: () => this.setDiagnosticsConsent("granted") }, { label: "Settings", go: "settings/about/diagnostics" }];
+    return { id: CRASH_NOTICE_ID, kind: "crash_reports_off", title: "Crash reports are off", body: CRASH_SCOPE, path: null, read_at: seen.read ? seen.at : null, created_at: seen.at, actions };
+  }
+
+  // Adds an unread notification of this device's own; one with the same id
+  // replaces it.
+  notice(id: string, title: string, actions: NoticeAction[]) {
+    this.notices.set(id, { id, kind: "device_notice", title, body: null, path: null, read_at: null, created_at: new Date().toISOString(), actions });
+    this.changed();
+  }
+
+  // The notification answered by one of its `run` actions leaves the list.
+  dismissNotice(id: string) {
+    if (this.notices.delete(id)) this.changed();
+  }
+
+  private readCrashNotice() {
+    const notice = this.crashNotice();
+    if (!notice || notice.read_at) return;
+    try { localStorage.setItem(`${CRASH_NOTICE_KEY}.${this._me!.user.id}`, JSON.stringify({ at: notice.created_at, read: true })); } catch { /* storage unavailable */ }
+    this.changed();
+  }
+
   async markNotification(id: string, read = true) {
+    if (id === CRASH_NOTICE_ID) return void this.readCrashNotice();
+    const own = this.notices.get(id);
+    if (own) {
+      this.notices.set(id, { ...own, read_at: read ? own.read_at || new Date().toISOString() : null });
+      return void this.changed();
+    }
     const known = this.notifications.get(id);
     if (!known) return null;
     const notification = { ...known, read_at: read ? known.read_at || new Date().toISOString() : null };
@@ -3941,6 +3990,8 @@ export class Store extends EventTarget {
   async readAllNotifications() {
     const now = new Date().toISOString();
     for (const n of this.notifications.values()) if (!n.read_at) this.notifications.set(n.id, { ...n, read_at: now });
+    for (const n of this.notices.values()) if (!n.read_at) this.notices.set(n.id, { ...n, read_at: now });
+    this.readCrashNotice();
     this.enqueue({ kind: "notification.read_all" });
   }
 
@@ -4101,9 +4152,10 @@ export class Store extends EventTarget {
   get focusHistory() { return [...this.focusSessions.values()].filter((s) => s.ended_at != null).sort((a, b) => b.started_at.localeCompare(a.started_at)); }
   // Unread first, newest first within each.
   get notificationList() {
-    return [...this.notifications.values()].sort((a, b) => Number(a.read_at != null) - Number(b.read_at != null) || b.created_at.localeCompare(a.created_at));
+    const notice = this.crashNotice();
+    return [...this.notifications.values(), ...this.notices.values(), ...(notice ? [notice] : [])].sort((a, b) => Number(a.read_at != null) - Number(b.read_at != null) || b.created_at.localeCompare(a.created_at));
   }
-  get unreadCount() { return [...this.notifications.values()].filter((n) => n.read_at == null).length; }
+  get unreadCount() { return this.notificationList.filter((n) => n.read_at == null).length; }
   // Notes only; folders and sections are in `pageTree`.
   get pageList() { return [...this.pages.values()].filter((p) => !p.archived_at && isNote(p)).sort(byRecent); }
   // pageList with canvases, for lists that only open what they show.
@@ -4854,7 +4906,7 @@ export class Store extends EventTarget {
     this._unopened = new Map();
     this._sealedEvents.clear();
     this._savedSeq = ++this._saveSeq;
-    for (const map of [this.tasks, this.projects, this.pages, this.routines, this.focusSessions, this.notifications] as Map<string, unknown>[]) map.clear();
+    for (const map of [this.tasks, this.projects, this.pages, this.routines, this.focusSessions, this.notifications, this.notices] as Map<string, unknown>[]) map.clear();
     this._snapshot = null;
   }
 

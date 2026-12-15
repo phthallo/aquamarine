@@ -1020,10 +1020,11 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
 
 .empty { color: var(--ink-3); font-size: var(--text-base); padding: 10px 0; }
 
-/* Task rows */
-.task { display: flex; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px; min-height: var(--row); padding: 4px 8px; margin: 0 -8px; border-radius: var(--radius); border-bottom: 1px solid var(--line); cursor: default; }
+/* Task rows. The hover tint reaches 8px past the column on each side; the
+   divider stays within the column, so it lines up with the text above. */
+.task { --row-rule: linear-gradient(var(--line), var(--line)) no-repeat 8px 100% / calc(100% - 16px) 1px; display: flex; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px; min-height: var(--row); padding: 4px 8px; margin: 0 -8px; border-radius: var(--radius); background: var(--row-rule); cursor: default; }
 .task, .routine-pill, .page-row { transition: background-color var(--t-state) var(--ease-out); }
-@media (hover: hover) and (pointer: fine) { .task:hover { background: var(--state-hover); } }
+@media (hover: hover) and (pointer: fine) { .task:hover { background-color: var(--state-hover); } }
 /* Rows the arrow keys move between; see ROW in keys.ts. */
 :is(.task, .project-row, .routine-row, .notif, .page-row, .routine-pill, [data-row]):focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .task .time { width: 58px; font-size: var(--text-sm); color: var(--ink-2); font-variant-numeric: tabular-nums; flex-shrink: 0; }
@@ -1938,8 +1939,8 @@ button.sg-chip { cursor: pointer; }
 .page-row .title .snippet { font-size: var(--text-sm); color: var(--ink-3); }
 .page-row .title .snippet b, .task-snippet b { font-weight: 600; color: var(--ink-2); }
 /* The snippet sits after its task row, so the row's divider moves under it. */
-.task:has(+ .task-snippet) { border-bottom-color: transparent; }
-.task-snippet { margin: -6px -8px 0; padding: 0 8px 6px 42px; border-bottom: 1px solid var(--line); font-size: var(--text-sm); color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task:has(+ .task-snippet) { background-image: none; }
+.task-snippet { margin: -6px -8px 0; padding: 0 8px 6px 42px; background: linear-gradient(var(--line), var(--line)) no-repeat 8px 100% / calc(100% - 16px) 1px; font-size: var(--text-sm); color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 button.page-row { width: calc(100% + 16px); border: 0; background: none; font: inherit; text-align: left; cursor: pointer; }
 .page-row.archived .title { color: var(--ink-3); }
 .doc .toolbar .page-actions { display: inline-flex; gap: 2px; }

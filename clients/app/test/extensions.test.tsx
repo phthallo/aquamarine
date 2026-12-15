@@ -38,6 +38,8 @@ import spec from "../src/extensions/spec.json";
 import { Extensions } from "../src/screens/settings/extensions";
 import { TrayQuestions } from "../src/screens/tray_questions";
 import { watchAutoEnable } from "../src/extensions/auto_enable";
+import { Notifications } from "../src/screens/notifications";
+import { CollectionEncryption } from "../src/screens/settings/collection_encryption";
 import { render } from "solid-js/web";
 import { fireEvent } from "@solidjs/testing-library";
 
@@ -397,6 +399,26 @@ describe("install, enable, disable, uninstall", () => {
     expect(again.states().find((s) => s.id === "people")).toMatchObject({ enabled: true, running: true });
   });
 
+  it("sums up its collections' encryption in one line, with each collection by name behind a disclosure", async () => {
+    const { store, host } = await workspace();
+    await host.install((await host.index()).find((e) => e.id === "people")!);
+    await host.enable("people");
+    const el = document.createElement("div");
+    document.body.append(el);
+    const dispose = render(() => <CollectionEncryption store={store} states={host.states()} copies={[]} onCopiesChange={() => {}} />, el);
+    try {
+      await vi.waitFor(() => expect(el.querySelector("p.muted")!.textContent).toBe("Extension records are encrypted on the server, not end to end."));
+      const details = el.querySelector("details")!;
+      expect(details.open).toBe(false);
+      expect(details.querySelector("summary")!.textContent).toBe("Each collection (4)");
+      expect([...details.querySelectorAll(".row label")].map((l) => l.textContent)).toEqual(["People", "Gifts in People", "Debts in People", "Interactions in People"]);
+      expect(details.querySelectorAll(".row .hint")).toHaveLength(0);
+    } finally {
+      dispose();
+      el.remove();
+    }
+  });
+
   it("takes a disabled extension's MCP tools away and keeps its records, and gives them back when it is enabled", async () => {
     const { server, host } = await workspace();
     await host.install((await host.index()).find((e) => e.id === "people")!);
@@ -548,11 +570,14 @@ describe("install, enable, disable, uninstall", () => {
     await b.store.refresh();
     for (let i = 0; i < 4; i++) await settle();
     expect(b.host.states()[0]).toMatchObject({ id: "people", enabled: true, running: true });
-    const note = await vi.waitFor(() => {
-      const el = document.getElementById("note")!;
-      expect(el.textContent).toContain("People turned on from your other devices");
-      return el;
-    });
+    // Said as one unread notification, not a note over the page.
+    const list = document.createElement("div");
+    document.body.append(list);
+    const disposeList = render(() => <Notifications store={b.store} nav={{ go: vi.fn(), task: vi.fn() }} />, list);
+    const row = () => [...list.querySelectorAll<HTMLElement>(".notif")].find((r) => r.querySelector(".title")?.textContent === "People turned on from your other devices");
+    await vi.waitFor(() => expect(row()?.classList.contains("unread")).toBe(true));
+    expect(b.store.unreadCount).toBe(1);
+    expect(document.getElementById("note")?.textContent ?? "").not.toContain("other devices");
     // Later changes neither mint another token nor say it again.
     b.store.changed();
     await b.store.refresh();
@@ -560,8 +585,11 @@ describe("install, enable, disable, uninstall", () => {
     expect(mints(server, "people")).toBe(2);
     expect(b.events).toHaveLength(1);
 
-    note.querySelector("button")!.click();
+    [...row()!.querySelectorAll("button")].find((x) => x.textContent === "Turn off everywhere")!.click();
     await vi.waitFor(() => expect(b.host.states()[0]).toMatchObject({ enabled: false, running: false }));
+    await vi.waitFor(() => expect(row()).toBeUndefined());
+    disposeList();
+    list.remove();
     await b.store.flush();
     await store.refresh();
     for (let i = 0; i < 4; i++) await settle();
