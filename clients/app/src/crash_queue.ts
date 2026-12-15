@@ -26,7 +26,9 @@ export interface Kept { waiting: CrashReport[]; sent: CrashReport[] }
 // DIAGNOSTICS_CONSENT_VERSION (crates/aquamarine-core/src/api/workspace.rs)
 // when it changes.
 export const CRASH_QUESTION = "Send crash reports to the developers";
-export const CRASH_HINT = "Errors and the app version only. Never note text, titles, tags or file names. Each report waits until the next start, so you can read or delete it first.";
+// What a report holds, also under the notification that asks.
+export const CRASH_SCOPE = "Errors and the app version only. Never note text, titles, tags or file names.";
+export const CRASH_HINT = `${CRASH_SCOPE} Each report waits until the next start, so you can read or delete it first.`;
 
 const KEY = "aquamarine.crash-reports";
 const WAITING = 10;

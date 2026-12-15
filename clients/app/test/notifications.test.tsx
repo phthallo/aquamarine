@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, onTestFinished } from "vitest";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { render } from "solid-js/web";
 import { follow, Notifications } from "../src/screens/notifications";
 import { settingsScreen } from "../src/screens/settings";
 import type { Nav } from "../src/screens/shell";
+import type { OnboardingUpdate } from "../src/types";
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const notifications = [
@@ -307,5 +308,42 @@ describe("a workflow_limited notification", () => {
     expect(puts()).toEqual([["/workflows/w1/integrations/todoist", { access: "full" }]]);
     expect(server.state.workflows[0].full_access_integrations).toEqual(["todoist"]);
     dispose();
+  });
+});
+
+describe("the crash report question", () => {
+  const show = async (options: Record<string, unknown>) => {
+    const server = fakeServer({ diagnosticsConsent: null, ...options });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const nav = { go: vi.fn(), task: vi.fn() };
+    const el = document.createElement("div");
+    document.body.append(el);
+    const dispose = render(() => <Notifications store={store} nav={nav as unknown as Nav} />, el);
+    const row = () => [...el.querySelectorAll<HTMLElement>(".notif")].find((r) => r.querySelector(".title")?.textContent === "Crash reports are off");
+    const button = (label: string) => [...row()!.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === label)!;
+    onTestFinished(() => { dispose(); store.stop(); localStorage.clear(); });
+    return { server, store, nav, row, button };
+  };
+
+  it("asks as one unread notification, and Turn on answers it, which takes it away", async () => {
+    const { server, store, row, button } = await show({});
+    expect(store.unreadCount).toBe(1);
+    expect(row()!.classList.contains("unread")).toBe(true);
+    button("Turn on").click();
+    await vi.waitFor(() => expect(row()).toBeUndefined());
+    expect(server.state.requests.some((r: { method: string; path: string; body?: { diagnostics_consent?: string } }) => r.method === "PATCH" && r.path === "/me" && r.body?.diagnostics_consent === "granted")).toBe(true);
+    expect(store.unreadCount).toBe(0);
+  });
+
+  it("waits through a joining member's steps, and Settings marks it read without answering", async () => {
+    const { store, nav, row, button } = await show({ setupPending: true, role: "member" });
+    expect(row()).toBeUndefined();
+    await store.onboardingStep("first", { skip: true } as OnboardingUpdate);
+    await vi.waitFor(() => expect(row()).toBeDefined());
+    button("Settings").click();
+    expect(nav.go).toHaveBeenCalledWith("settings/about/diagnostics");
+    await vi.waitFor(() => expect(store.unreadCount).toBe(0));
+    expect(row()!.classList.contains("unread")).toBe(false);
   });
 });
