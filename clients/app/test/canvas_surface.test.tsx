@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import Surface, { type InkSlot } from "../src/canvas/surface";
 import { PRESS_MS } from "../src/canvas/touch";
@@ -15,13 +16,16 @@ function mount(canvas: Canvas, ink?: (slot: InkSlot) => void, viewKey?: string) 
   const bodies: string[] = [];
   const host = document.createElement("div");
   document.body.append(host);
-  const dispose = render(() => <Surface body={serializeCanvas(canvas)} onBody={(b) => bodies.push(b)} ink={ink && ((slot) => { ink(slot); return null; })} viewKey={viewKey} />, host);
+  const [body, setBody] = createSignal(serializeCanvas(canvas));
+  const dispose = render(() => <Surface body={body()} onBody={(b) => bodies.push(b)} ink={ink && ((slot) => { ink(slot); return null; })} viewKey={viewKey} />, host);
   onTestFinished(() => { dispose(); host.remove(); });
   const surface = host.querySelector<HTMLElement>(".canvas-surface")!;
   const key = (key: string, opts: KeyboardEventInit = {}) => surface.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...opts }));
   const saved = () => parseCanvas(bodies.at(-1)!)!;
   const shown = () => [...host.querySelectorAll<HTMLElement>(".canvas-card")].map((c) => c.dataset.node);
-  return { surface, key, saved, shown, bodies };
+  // A body from sync or another tab.
+  const remote = (next: Canvas) => setBody(serializeCanvas(next));
+  return { surface, key, saved, shown, bodies, remote };
 }
 
 afterEach(() => document.getElementById("note")?.remove());
@@ -87,6 +91,31 @@ describe("canvas surface", () => {
     // The button is gone, so Escape goes wherever focus was left.
     (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     expect(surface.querySelector(".canvas-card.editing")).toBeNull();
+  });
+
+  it("steps each new card from the toolbar's Add 24 down and right while the centre spot is taken", () => {
+    let slot!: InkSlot;
+    const { saved } = mount({ nodes: [], edges: [] }, (s) => { slot = s; });
+    slot.addText(); slot.addText(); slot.addText();
+    expect(saved().nodes.map((n) => [n.x, n.y])).toEqual([[-120, -60], [-96, -36], [-72, -12]]);
+  });
+
+  it("stops editing a card that a body from elsewhere deletes", () => {
+    let slot!: InkSlot;
+    const { surface, remote, key } = mount({ nodes: [card("A", 400)], edges: [] }, (s) => { slot = s; });
+    slot.addText();
+    expect(surface.querySelector(".canvas-card.editing")).not.toBeNull();
+    remote({ nodes: [card("A", 400, 0, { text: "Renamed elsewhere" } as Partial<CanvasNode>)], edges: [] });
+    expect(surface.querySelectorAll(".canvas-card")).toHaveLength(1);
+    // With nothing being edited, Escape clears the selection at once.
+    key("Tab");
+    key("Escape");
+    expect(surface.querySelector(".canvas-card.selected")).toBeNull();
+  });
+
+  it("tints a card with a hex colour from that colour", () => {
+    const { surface } = mount({ nodes: [card("A", 0, 0, { color: "#3366ff" })], edges: [] });
+    expect(surface.querySelector<HTMLElement>('[data-node="A"]')!.style.getPropertyValue("--canvas-tint")).toBe("#3366ff");
   });
 
   it("opens an arrow's label field on its bend", () => {
