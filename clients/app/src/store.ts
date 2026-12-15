@@ -236,7 +236,9 @@ const KEYCHAIN_LOCKED = "Unlock your keychain to sync.";
 // the server refused a create; its record stays on this device as a draft,
 // and the create waits until the person tries again or discards it.
 // `at`: when it was queued, which orders the outboxes of several tabs.
-type Entry = { sealed?: SavedSeal; tried?: boolean; refused?: string; at?: number } & (
+// `retryAt`: a write the server refused for now, with `retries` so far, is
+// not sent again before then.
+type Entry = { sealed?: SavedSeal; tried?: boolean; refused?: string; at?: number; retries?: number; retryAt?: number } & (
   | { kind: "task.create"; id: string; uid: string; attrs: Partial<Task> }
   | { kind: "task.update"; id: string; attrs: Partial<Task> }
   | { kind: "task.complete" | "task.reopen" | "task.delete" | "task.pause" | "task.resume" | "task.unschedule"; id: string }
@@ -324,6 +326,10 @@ function sameRecord(a: Entry, b: Entry) {
 // member deleted it.
 const TASK_EDITS = new Set(["task.update", "task.complete", "task.reopen", "task.pause", "task.resume", "task.unschedule"]);
 const editsRecord = (e: Entry) => TASK_EDITS.has(e.kind) || (e.kind === "ext_record" && e.op === "update");
+// How long a write the server refused for now waits before it is sent
+// again, doubling each time up to the most.
+const RETRY_FIRST = 5000;
+const RETRY_MOST = 5 * 60 * 1000;
 // The kinds of create whose record stays as a draft when refused.
 const DRAFTS = new Set(["task.create", "capture", "page.create"]);
 const CAPTURE_BULLET = /^\s*(?:(?:[-*•]|\d+[.)])\s+(?:\[[ x]\]\s+)?|\[[ x]\]\s+)+/i;
@@ -1717,6 +1723,8 @@ export class Store extends EventTarget {
     this.writeRecords();
     if (this._timer) clearInterval(this._timer);
     this._timer = null;
+    if (this._retryTimer) clearTimeout(this._retryTimer.id);
+    this._retryTimer = null;
     if (this._extendTimer) clearTimeout(this._extendTimer);
     this._extendTimer = null;
     this._extendAt = 0;
@@ -2480,9 +2488,15 @@ export class Store extends EventTarget {
     if (this.outbox.some((e) => e.refused === KEY_WAIT)) await this.releaseKeyWaits();
     while (!this.stale(generation) && !this._flushHalted) {
       const drafts = new Set([...this.draftIds(), ...this.keyWaitIds()]);
+      // A record's writes wait out a retry it was told to wait for.
+      const now = Date.now();
+      const waiting = this.outbox.filter((e) => e.retryAt != null && e.retryAt > now);
       // An extension's writes wait until it runs on this device.
-      const entry = this.outbox.find((e) => !this.waitsOnDraft(e, drafts) && (e.kind !== "ext_record" || !!this.extensionSender?.ready(e.ext)));
-      if (!entry) break;
+      const entry = this.outbox.find((e) => !this.waitsOnDraft(e, drafts) && (e.kind !== "ext_record" || !!this.extensionSender?.ready(e.ext)) && !waiting.some((w) => w === e || sameRecord(w, e)));
+      if (!entry) {
+        if (waiting.length) this.retryAt(Math.min(...waiting.map((w) => w.retryAt!)));
+        break;
+      }
       // Restored sealed: it waits until this device can open it. An opening
       // started before the outbox was read does not cover it.
       if (entry.sealed) {
@@ -2535,6 +2549,16 @@ export class Store extends EventTarget {
           this.fail(refusal);
           this.changed();
           return;
+        }
+        // An encrypted record that kept changing while the host merged and
+        // resent it: the write stays queued, as a note edit does, and its
+        // record's writes wait a while before the next try.
+        if (e.status === 409 && entry.kind === "ext_record" && entry.op === "update" && entry.changes) {
+          entry.retries = (entry.retries ?? 0) + 1;
+          entry.retryAt = Date.now() + Math.min(RETRY_FIRST * 2 ** (entry.retries - 1), RETRY_MOST);
+          this.snapshot();
+          this.changed();
+          continue;
         }
         // Another member deleted the record: every change queued for it
         // goes, said once, and the record is not brought back.
@@ -2610,6 +2634,19 @@ export class Store extends EventTarget {
       this.snapshot();
       this.changed();
     }
+  }
+
+  // Flushes again at `at`, unless a flush is already due by then; that
+  // flush sets the next one for the writes still waiting.
+  private _retryTimer: { id: ReturnType<typeof setTimeout>; at: number } | null = null;
+  private retryAt(at: number) {
+    if (this._retryTimer && this._retryTimer.at <= at) return;
+    if (this._retryTimer) clearTimeout(this._retryTimer.id);
+    const id = setTimeout(() => {
+      this._retryTimer = null;
+      void this.flush().catch(() => {});
+    }, Math.max(0, at - Date.now()));
+    this._retryTimer = { id, at };
   }
 
   // Removes the entry that was sent. Deleting a record while its write is in

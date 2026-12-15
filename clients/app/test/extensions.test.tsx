@@ -1945,6 +1945,42 @@ describe("end-to-end encrypted collections", () => {
     expect(await onServer()).toEqual({ text: "Plum crumble", done: true });
   });
 
+  it("keeps an encrypted edit queued, and sends it later, while the record keeps changing on the server", async () => {
+    const { call, server, store } = await running("", [], NOTES);
+    const [plum] = await encryptedNotes(server, store, [{ text: "Plum", done: false }]);
+    await call("records.list", "notes");
+    const keys = keysFor(store);
+    const onServer = async () => (await keys.open(server.state.records.find((r: any) => r.id === plum) as any)).data;
+
+    server.state.down = true;
+    await call("records.update", "notes", plum, { done: true });
+    await store.flush();
+    const from = server.state.requests.length;
+    const patches = () => server.state.requests.slice(from).filter((r: { method: string }) => r.method === "PATCH").length;
+    server.state.down = false;
+    server.state.refuse = 409;
+    await store.refresh();
+    await vi.waitFor(() => expect(patches()).toBe(3));
+    await store.flush();
+    expect(store.pending).toBe(1);
+    expect(await onServer()).toEqual({ text: "Plum", done: false });
+
+    // A retry right away would meet the same change, so it waits.
+    await store.flush();
+    expect(patches()).toBe(3);
+
+    server.state.refuse = false;
+    const now = Date.now.bind(Date);
+    const later = vi.spyOn(Date, "now").mockImplementation(() => now() + 60 * 60 * 1000);
+    try {
+      await store.flush();
+      await vi.waitFor(() => expect(store.pending).toBe(0));
+    } finally {
+      later.mockRestore();
+    }
+    expect(await onServer()).toEqual({ text: "Plum", done: true });
+  });
+
   it("keeps the fields another device saved to an encrypted record between this device's read and its save", async () => {
     const { call, server, store } = await running("", [], NOTES);
     const [plum] = await encryptedNotes(server, store, [{ text: "Plum", done: false }]);
