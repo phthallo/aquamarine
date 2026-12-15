@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { mockIPC, clearMocks } from "@tauri-apps/api/mocks";
+import { mockIPC } from "@tauri-apps/api/mocks";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 
@@ -320,8 +320,6 @@ describe("writes kept before the person was known", () => {
     expect(patched(server, "Typed offline")).toEqual([]);
     expect(keys(storage)).not.toContain("outbox:https://s|a1|?|tab-x-1");
   });
-  afterEach(() => { clearMocks(); delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__; });
-
   it.each([
     ["a person is on record for the workspace", { last: "u1" }, 1],
     ["the session that kept them is still the one on this device", { last: "?:m", mark: "m" }, 1],
@@ -350,9 +348,6 @@ describe("writes kept before the person was known", () => {
 });
 
 describe("a second copy of the desktop app", () => {
-  // clearMocks leaves the marker that says the app runs in Tauri.
-  afterEach(() => { clearMocks(); delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__; });
-
   it("keeps its writes apart from the first copy's, and leaves the first copy's id for its next start", async () => {
     mockIPC((cmd) => (cmd === "session_token_get" ? "tok" : cmd === "first_instance" ? false : null));
     const server = fakeServer();
@@ -420,8 +415,6 @@ describe("a workspace the person lost", () => {
 });
 
 describe("a start with a new sessionStorage", () => {
-  afterEach(() => clearMocks());
-
   // Without the Web Locks API a browser cannot tell the old tab closed, so
   // its writes stay on the device rather than risk being sent twice. The
   // desktop app's one window keeps its id, and so its writes. (With Web

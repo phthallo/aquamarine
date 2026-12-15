@@ -7,7 +7,7 @@ import { Launcher, SAVED_MS, type LauncherBridge, type LauncherTab } from "../sr
 import { runLauncherTarget } from "../src/screens/launcher_target";
 import { trayStatus } from "../src/tray_status";
 import { accelerator, LauncherKey } from "../src/screens/settings/shortcuts";
-import { mockIPC, clearMocks } from "@tauri-apps/api/mocks";
+import { mockIPC } from "@tauri-apps/api/mocks";
 import type { CalendarEvent, Task } from "../src/types";
 import type { Sealing } from "../src/sealing";
 
@@ -178,7 +178,6 @@ describe("launcher key field", () => {
       return { mode: "global", keys: held, error: startError };
     });
   }
-  afterEach(() => clearMocks());
 
   it("says why a new key was refused, and keeps showing the key that still works", async () => {
     desktop();
