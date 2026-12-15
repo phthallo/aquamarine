@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { describe, it, expect, afterEach, vi } from "vitest";
+import { describe, it, expect, afterEach, beforeAll, vi } from "vitest";
 import { render, cleanup, fireEvent } from "@solidjs/testing-library";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage, SIGN_IN_CODE } from "./fake_server.js";
+import { preload } from "./preload";
 import { App, screenFor } from "../src/app";
 import { navigateTo } from "../src/platform";
 
@@ -94,6 +95,8 @@ afterEach(() => {
 });
 
 describe("app", () => {
+  beforeAll(() => preload("screens/onboarding"));
+
   it("walks from the server address through an email code to the workspace", async () => {
     const server = fakeServer();
     const store = new Store(memoryStorage({}), { fetch: server.fetch });
