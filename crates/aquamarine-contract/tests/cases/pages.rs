@@ -353,6 +353,12 @@ fn canvas_export_note_ids(env: &Env) -> Outcome {
     let second = ws.create("/pages", json!({ "title": "Budget", "body": "second" }))?;
     let work = ws.create("/pages", json!({ "title": "Work", "kind": "folder" }))?;
     let plan = ws.create("/pages", json!({ "title": "Plan", "parent_id": work }))?;
+    // Written as "Q1- goals.md" and "Untitled.md".
+    let goals = ws.create(
+        "/pages",
+        json!({ "title": " Q1: goals ", "parent_id": work }),
+    )?;
+    let blank = ws.create("/pages", json!({ "title": "" }))?;
     // The export numbers same-named files in id order; the card starts at
     // the path the second note is not written to.
     let wrong = if second < first {
@@ -371,6 +377,8 @@ fn canvas_export_note_ids(env: &Env) -> Outcome {
         card("a", wrong, json!({ "x_aquamarine_page": second })),
         card("b", "Budget.md", json!({})),
         card("c", "work/plan.md", json!({})),
+        card("d", "Work/Q1- goals.md", json!({})),
+        card("e", "Untitled.md", json!({})),
     ] });
     let made = ws.made(
         "POST",
@@ -383,6 +391,8 @@ fn canvas_export_note_ids(env: &Env) -> Outcome {
     if page_of(&saved, 0) != Some(json!(second))
         || page_of(&saved, 1).is_some()
         || page_of(&saved, 2) != Some(json!(plan))
+        || page_of(&saved, 3) != Some(json!(goals))
+        || page_of(&saved, 4) != Some(json!(blank))
     {
         return Err(format!("saved {saved}"));
     }
