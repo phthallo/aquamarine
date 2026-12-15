@@ -351,6 +351,49 @@ describe("encryption keys after a restart with no network", () => {
     }
   });
 
+  it.each([
+    ["with the Today tray open", true],
+    ["with another screen open", false]
+  ])("keeps a line for today's note whose body this device never loaded, and writes it once after reconnecting %s", async (_, trayOpen) => {
+    const storage = memoryStorage(signedIn);
+    const server = fakeServer({ today: "2026-12-15", pages: [{ id: "d1", title: "2026-12-15", body: "# Plan\n", updated_at: "2026-12-15T08:00:00Z" }] });
+    const first = new Store(storage, { fetch: server.fetch });
+    await first.refresh();
+    await keysFor(first).ready();
+    await first.snapshot();
+    first.stop();
+    server.state.down = true;
+    let store = Store.load(storage, { fetch: server.fetch });
+    try {
+      await store.captureChat.send("Buy bread");
+      expect(store.captureChat.messages[0].failed).toBeTruthy();
+      expect(store.pending).toBe(0);
+      await vi.waitFor(() => expect(store.unsaved).toBe(false));
+      // Reopened, still offline. The tray, when it shows, reads the line back.
+      store.stop();
+      store = Store.load(storage, { fetch: server.fetch });
+      if (trayOpen) {
+        await store.captureChat.restore();
+        expect(store.captureChat.messages.map((m) => [m.text, !!m.failed])).toEqual([["Buy bread", true]]);
+      }
+
+      // Another device adds to the note meanwhile.
+      const note = server.state.pages.find((p: { id: string }) => p.id === "d1");
+      note.body = "# Plan\nCall Sam\n";
+      note.updated_at = "2026-12-15T09:00:00Z";
+      server.state.down = false;
+      await store.refresh();
+      await vi.waitFor(() => {
+        expect(note.body.split("Buy bread")).toHaveLength(2);
+        expect(store.captureChat.messages.filter((m) => m.failed)).toEqual([]);
+        expect(store.pending).toBe(0);
+      });
+      expect(note.body.startsWith("# Plan\nCall Sam\n")).toBe(true);
+    } finally {
+      store.stop();
+    }
+  });
+
   it("deletes the cached key answers on sign-out", async () => {
     const { storage, server } = await synced();
     const store = Store.load(storage, { fetch: server.fetch });

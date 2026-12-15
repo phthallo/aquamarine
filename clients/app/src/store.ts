@@ -1738,6 +1738,7 @@ export class Store extends EventTarget {
       this.writeCopy("refreshed_at", Date.now());
       this.snapshot();
       this.loadMembers(generation);
+      void this.captureChat.retryWaiting().catch(() => {});
       // The page made its /me when it loaded; ask again once the lists show.
       // The cursor stays the one read before the lists.
       if (booted && me === booted) {
@@ -1897,6 +1898,7 @@ export class Store extends EventTarget {
       this.offline = false;
       this.syncedAt = new Date();
       if (received || me || today) this.snapshot();
+      void this.captureChat.retryWaiting().catch(() => {});
     } catch (e) {
       await this.failSync(e, generation);
     } finally {

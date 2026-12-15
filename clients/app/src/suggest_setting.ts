@@ -44,8 +44,11 @@ export function saveMistakeChecks(store: Store, on: boolean) {
 }
 
 // Whether the notes are sealed. Until the keys answer this counts as sealed,
-// so nothing is underlined before it is known.
+// so nothing is underlined before it is known. Offline, Sealing.encrypts
+// answers from what this device recorded.
 export async function notesSealed(store: Store) {
+  const sealing = store.api.sealing;
+  if (sealing) return sealing.encrypts("pages").catch(() => true);
   const keys = keysFor(store);
   try { await keys.ready(); } catch { return true; }
   return keys.encrypted(CORE, "pages");

@@ -5,7 +5,7 @@ import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
 import type { AiBlock, AiRun, Page } from "../types";
-import type { CaptureMessage, FileFound } from "../capture";
+import { waitsForServer, type CaptureMessage, type FileFound } from "../capture";
 import type { Filed } from "../filing";
 import { embedMarkdown } from "../attachments";
 import { fmtDate, fmtDay, noteTitle } from "../format";
@@ -385,7 +385,7 @@ function Entry(props: { store: Store; nav: Pick<Nav, "page">; anchor: string; te
           <Button variant="link" size="sm" class="h-auto p-0" onClick={() => props.store.captureChat.toTask(m()!.id)}>Make it a task</Button>
         </Show>
         <Show when={m()?.failed}>{(failed) => <>
-          <span class="error">Not in {earlier() ? `the note for ${fmtDate(noon(earlier()!))}` : "today's note"}: {failed()}</span>
+          <span class={waitsForServer(m()!) ? undefined : "error"}>Not in {earlier() ? `the note for ${fmtDate(noon(earlier()!))}` : "today's note"}: {failed()}</span>
           <Show when={m()!.unkept}><span class="error">Not kept on this device: too many newer messages.</span></Show>
           <Button variant="link" size="sm" class="h-auto p-0" disabled={m()!.retrying} onClick={() => props.store.captureChat.retry(m()!.id)}>Try again</Button>
           <Button variant="link" size="sm" class="h-auto p-0" onClick={() => props.store.captureChat.discard(m()!.id)}>Discard</Button>
