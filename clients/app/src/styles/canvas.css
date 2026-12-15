@@ -92,16 +92,17 @@
 .canvas-card.group { overflow: visible; padding: 0; border-style: dashed; border-width: calc(1px / var(--canvas-zoom, 1)); border-color: var(--line-strong); background: none; }
 .canvas-card.unknown { border-style: dashed; color: var(--ink-3); }
 .canvas-card.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
-.canvas-card:focus-visible { box-shadow: 0 0 0 2px var(--focus); }
+:is(.canvas-card, .canvas-list-item):focus-visible { box-shadow: 0 0 0 2px var(--focus); }
 .canvas-card.target { box-shadow: 0 0 0 2px var(--accent); }
-.canvas-card[data-color="1"] { --canvas-tint: var(--canvas-c1); --canvas-line: var(--canvas-c1-line); }
-.canvas-card[data-color="2"] { --canvas-tint: var(--canvas-c2); --canvas-line: var(--canvas-c2-line); }
-.canvas-card[data-color="3"] { --canvas-tint: var(--canvas-c3); --canvas-line: var(--canvas-c3-line); }
-.canvas-card[data-color="4"] { --canvas-tint: var(--canvas-c4); --canvas-line: var(--canvas-c4-line); }
-.canvas-card[data-color="5"] { --canvas-tint: var(--canvas-c5); --canvas-line: var(--canvas-c5-line); }
-.canvas-card[data-color="6"] { --canvas-tint: var(--canvas-c6); --canvas-line: var(--canvas-c6-line); }
+/* A card's colour, on the surface and in the phone list alike. */
+:is(.canvas-card, .canvas-list-item)[data-color="1"] { --canvas-tint: var(--canvas-c1); --canvas-line: var(--canvas-c1-line); }
+:is(.canvas-card, .canvas-list-item)[data-color="2"] { --canvas-tint: var(--canvas-c2); --canvas-line: var(--canvas-c2-line); }
+:is(.canvas-card, .canvas-list-item)[data-color="3"] { --canvas-tint: var(--canvas-c3); --canvas-line: var(--canvas-c3-line); }
+:is(.canvas-card, .canvas-list-item)[data-color="4"] { --canvas-tint: var(--canvas-c4); --canvas-line: var(--canvas-c4-line); }
+:is(.canvas-card, .canvas-list-item)[data-color="5"] { --canvas-tint: var(--canvas-c5); --canvas-line: var(--canvas-c5-line); }
+:is(.canvas-card, .canvas-list-item)[data-color="6"] { --canvas-tint: var(--canvas-c6); --canvas-line: var(--canvas-c6-line); }
 /* --ink-3 drops under 4.5:1 on the light tints, so muted text uses --ink-2 there. */
-.canvas-card[data-color]:not(.group) { --canvas-card: color-mix(in srgb, var(--canvas-tint) 14%, var(--surface)); --ink-3: var(--ink-2); border-color: var(--canvas-line); }
+:is(.canvas-card, .canvas-list-item)[data-color]:not(.group) { --canvas-card: color-mix(in srgb, var(--canvas-tint) 14%, var(--surface)); --ink-3: var(--ink-2); border-color: var(--canvas-line); }
 .canvas-card.group[data-color] { border-color: var(--canvas-line); }
 
 .canvas-card-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -145,17 +146,9 @@
 
 /* The list view (canvas/card_list.tsx). */
 .canvas-list { display: flex; flex-direction: column; gap: 8px; padding: 8px 0 calc(16px + env(safe-area-inset-bottom)); }
-.canvas-list-item { padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--ink); font-size: var(--text-md); line-height: 1.4; }
+.canvas-list-item { padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--canvas-card, var(--surface)); color: var(--ink); font-size: var(--text-md); line-height: 1.4; outline: none; }
 .canvas-list-item:focus-within { border-color: var(--accent); }
 .canvas-list-item.group { padding: 12px 0 0; border: 0; background: none; }
-.canvas-list-item[data-color="1"] { border-color: var(--canvas-c1-line); }
-.canvas-list-item[data-color="2"] { border-color: var(--canvas-c2-line); }
-.canvas-list-item[data-color="3"] { border-color: var(--canvas-c3-line); }
-.canvas-list-item[data-color="4"] { border-color: var(--canvas-c4-line); }
-.canvas-list-item[data-color="5"] { border-color: var(--canvas-c5-line); }
-.canvas-list-item[data-color="6"] { border-color: var(--canvas-c6-line); }
+/* The page editor's own height (.doc .rich-host) would fill the screen. */
+.canvas-list-item .card-editor .rich-host { min-height: 0; }
 .canvas-list-group { margin: 0; font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); }
-.canvas-list-text { display: block; width: 100%; box-sizing: border-box; min-height: 4.2em; padding: 0; border: 0; resize: vertical; field-sizing: content; background: none; color: inherit; font: inherit; line-height: inherit; outline: none; }
-.canvas-list-open { display: block; width: 100%; padding: 0; border: 0; background: none; color: var(--ink); font: inherit; font-weight: 600; text-align: start; overflow-wrap: anywhere; }
-a.canvas-list-open { font-weight: 400; color: var(--ink-2); }
-.canvas-list-empty { margin: 24px 0; text-align: center; color: var(--ink-3); }
