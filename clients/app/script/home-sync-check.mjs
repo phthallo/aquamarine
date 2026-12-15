@@ -10,7 +10,9 @@
 // by group, the accessible names of the app's controls with the copy's
 // data-label attributes, in order: the sidebar, the tab strip, and the
 // Calendar, Lists and Notes headers. Extension tabs are left out, since the
-// seeded workspace has none. It exits 1 on any difference.
+// seeded workspace has none. It then compares the sidebar and tab strip of
+// the sign-in page's preview (src/ui/app_preview.tsx) with the app's the same
+// way. It exits 1 on any difference.
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -104,12 +106,25 @@ async function checkControls() {
       lists: await read("tasks", SCREEN_HEADER),
       notes: await read("pages", SCREEN_HEADER)
     };
-    for (const [group, want] of Object.entries(actual)) {
-      const got = copy.groups[group];
-      if (JSON.stringify(want) !== JSON.stringify(got)) {
-        failures.push(`${group}:\n    app:  ${JSON.stringify(want)}\n    copy: ${JSON.stringify(got)}`);
-      }
+    const compare = (where, want, got) => {
+      if (JSON.stringify(want) !== JSON.stringify(got)) failures.push(`${where}:\n    app:  ${JSON.stringify(want)}\n    copy: ${JSON.stringify(got)}`);
+    };
+    for (const [group, want] of Object.entries(actual)) compare(group, want, copy.groups[group]);
+
+    // The sign-in page, signed out, draws the preview. It has no extensions,
+    // so Add extensions, which only managers see, is left out of both.
+    const signedOut = await browser.newPage({ viewport: { width: copy.sidebarWidth + copy.width, height: 800 } });
+    await signedOut.addInitScript((server) => { localStorage.clear(); localStorage.setItem("server", server); }, session.server);
+    await signedOut.goto(vite.resolvedUrls.local[0]);
+    const found = await signedOut.locator(".app-preview aside.side").first().waitFor({ state: "attached", timeout: 20000 }).then(() => true, () => false);
+    if (!found) failures.push("sign-in preview: no .app-preview aside.side on the signed-out page");
+    else {
+      const preview = (selector, skip) => signedOut.evaluate(([fn, sel, sk]) => new Function(`return (${fn})`)()(sel, sk), [appLabels.toString(), selector, skip]);
+      const noAdd = (labels) => labels.filter((l) => l !== "Add extensions");
+      compare("sign-in preview sidebar", noAdd(actual.sidebar), noAdd(await preview(".app-preview aside.side", ".tree")));
+      compare("sign-in preview tabs", actual.tabs, await preview(".app-preview .tabs", ".tab-list"));
     }
+    await signedOut.close();
   } finally {
     await browser.close();
     await vite.close();
