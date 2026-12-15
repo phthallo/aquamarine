@@ -22,6 +22,7 @@ pub const CASES: &[Case] = &[
     case("site/docs", docs),
     case("site/start", start),
     case("site/web-app", web_app),
+    case("site/web-app-boot-me", web_app_boot_me),
     case("site/web-app-assets", web_app_assets),
     case("site/file-encodings", file_encodings),
     case("site/client-root-revalidates", client_root_revalidates),
@@ -329,6 +330,62 @@ fn start(env: &Env) -> Outcome {
     let mut new = Browser::new(env);
     new.bearer = Some(token);
     redirect_to(&new.get(&format!("/{account}/start"))?, "/profile/new")
+}
+
+const BOOT_ME: &str = r#"<script type="application/json" id="boot-me">"#;
+
+/// The app page carries what `GET /me` answers, in a JSON tag a workspace
+/// name cannot close or break. `site/web-app` owns the signed-out redirect
+/// and the page's no-store.
+fn web_app_boot_me(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let account = ws.account_id;
+    let app = format!("/{account}/app");
+    // Names that would end the tag, open a comment or end a script line.
+    let name = "Kim </script><script>alert(1)</script> <!-- & \u{2028}\u{2029} </SCRIPT >";
+    ws.patch(&format!("/accounts/{account}"), json!({ "name": name }))?
+        .ok()?;
+
+    let mut kim = Browser::new(env);
+    kim.bearer = Some(ws.token.clone());
+    let resp = kim.get(&app)?;
+    let html = body(&resp);
+    if html.matches(BOOT_ME).count() != 1 {
+        return Err(format!("{app}: expected one boot-me tag"));
+    }
+    let raw = html
+        .split_once(BOOT_ME)
+        .and_then(|(_, rest)| rest.split_once("</script>"))
+        .map(|(json, _)| json)
+        .ok_or("the boot-me tag does not end")?;
+    if raw.contains(['<', '>', '\u{2028}', '\u{2029}']) {
+        return Err(format!("the boot-me JSON is not escaped: {raw}"));
+    }
+    let mut tagged: Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+    let mut asked = ws.get("/me")?.body;
+    if tagged["account"]["name"] != json!(name) {
+        return Err(format!(
+            "the workspace name came back as {}",
+            tagged["account"]["name"]
+        ));
+    }
+    // The cursor is read when the page is made, so it is never ahead.
+    let (Some(at_page), Some(now)) = (tagged["cursor"].as_i64(), asked["cursor"].as_i64()) else {
+        return Err("no cursor".into());
+    };
+    if at_page > now {
+        return Err(format!(
+            "the page's cursor {at_page} is ahead of /me's {now}"
+        ));
+    }
+    tagged["cursor"] = Value::Null;
+    asked["cursor"] = Value::Null;
+    if tagged != asked {
+        return Err(format!(
+            "the tag is not what /me answers:\n{tagged}\n{asked}"
+        ));
+    }
+    Ok(())
 }
 
 /// The tags the server puts first in the build's `<head>`: the base the
