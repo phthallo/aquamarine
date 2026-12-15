@@ -24,6 +24,10 @@ import { tagName } from "../collection_keys";
 // Attributes the frame reads as names, paths or text, never as a URL.
 // DOMPurify drops an allowed attribute whose value looks like a URL with an
 // unknown scheme, which took "list:books:more" and a question with a colon.
+// How long a tab whose extension may still be on its way here says Loading
+// before it says the extension is off or not installed.
+export const ARRIVING_MS = 15000;
+
 const DATA_ATTR = [
   "data-command", "data-action", "data-value", "data-go", "data-note", "data-key",
   "data-confirm", "data-confirm-body", "data-confirm-label", "data-confirm-danger", "data-picker", "data-reorder", "data-chart", "data-points",
@@ -77,6 +81,13 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
   const [busy, setBusy] = createSignal(false);
   const host = () => hostFor(props.store);
   const entry = () => (store(), host()?.viewEntry(props.extensionId, props.viewId) || null);
+  // On a new device the host starts after the first screen, then installs
+  // and turns on what is on elsewhere: until then the tab says Loading,
+  // not that its extension is off.
+  const [waited, setWaited] = createSignal(false);
+  const waiting = setTimeout(() => setWaited(true), ARRIVING_MS);
+  onCleanup(() => clearTimeout(waiting));
+  const arriving = () => (store(), !waited() && (!host() || host()!.arriving(props.extensionId)));
   let generation = 0;
   let shown = 0;
   let shownPath: string | null = null;
@@ -274,8 +285,10 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
       <Show when={error()}><div class="ext-error" role="alert">{error()}</div></Show>
       {/* Code is installed per device; turning it on is synced. */}
       <Show when={entry()} fallback={
+        <Show when={!arriving()} fallback={<p class="empty ext-loading">Loading</p>}>
         <Show when={host() && !host()!.installed.has(props.extensionId)} fallback={<p class="empty">This tab's extension is off. <a href={`#/${extensionSettingsRoute(props.extensionId)}`}>Turn it on</a></p>}>
           <p class="empty">This tab's extension isn't installed on this device. <a href={`#/${extensionSettingsRoute(props.extensionId)}`}>Install it</a></p>
+        </Show>
         </Show>
       }>
         <ExtensionProposals store={props.store} extensionId={props.extensionId} />
