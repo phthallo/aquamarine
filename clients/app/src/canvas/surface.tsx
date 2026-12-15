@@ -20,7 +20,7 @@ import { colourStyle, customLine } from "./colour";
 import { anchor, edgePoints, Edges, facingSides, labelAt, type Point } from "./edges";
 import { baseName, fileNoteTitle, parseCanvas, presetVar, serializeCanvas, type Canvas, type CanvasEdge, type CanvasNode, type Side } from "./model";
 import { TouchGestures, type Gesture } from "./touch";
-import { cull, DOM_CAP, drawnRect, fit, levelFor, openingView, panBy, readingOrder, toCanvas, transformCss, wheelFactor, zoomAt, type Box, type Level, type View } from "./viewport";
+import { cull, DOM_CAP, drawnRect, fit, keepMounted, levelFor, openingView, panBy, readingOrder, toCanvas, transformCss, wheelFactor, zoomAt, type Box, type Level, type View } from "./viewport";
 import "../styles/canvas.css";
 
 // What an ink layer (canvas/ink*) gets to draw in canvas coordinates.
@@ -192,19 +192,51 @@ export default function Surface(props: SurfaceProps) {
   const [said, say] = createSignal("");
   const selectedNodes = () => canvas().nodes.filter((n) => selected().has(n.id));
 
+  // The cards in the view and a margin around it.
   const drawn = createMemo(() => {
     const s = size();
     const nodes = canvas().nodes;
     const picked = s.width ? cull(nodes, drawnRect(view(), s.width, s.height)) : nodes.map((_, i) => i);
     return picked.map((i) => nodes[i]);
   });
-  const level = createMemo<Level>(() => levelFor(view().zoom, drawn().length, phone() ? DOM_CAP.phone : DOM_CAP.desktop));
-  const domNodes = createMemo(() => (level() === "rects" ? [] : drawn()));
+  const cap = () => (phone() ? DOM_CAP.phone : DOM_CAP.desktop);
+  const level = createMemo<Level>(() => levelFor(view().zoom, drawn().length, cap()));
+  // Cards being selected, edited or dragged are never hidden.
+  const pinned = createMemo(() => {
+    const ids = new Set(selected());
+    const e = editing();
+    if (e) ids.add(e);
+    return ids;
+  });
+  const sameIds = (a: ReadonlySet<string>, b: ReadonlySet<string>) => a.size === b.size && [...a].every((id) => b.has(id));
+  const shown = createMemo<ReadonlySet<string>>(() => new Set([...drawn().map((n) => n.id), ...pinned()]), new Set<string>(), { equals: sameIds });
+  // A card once drawn stays mounted, hidden while out of view, so a pan back
+  // and forth does not rebuild it; past the cap the least recently shown
+  // card is unmounted.
+  let seen = new Map<string, number>();
+  let pass = 0;
+  const mounted = createMemo<ReadonlySet<string>>(() => {
+    const ids = byId();
+    seen = keepMounted(seen, [...shown()].filter((id) => ids.has(id)), cap(), ++pass);
+    for (const id of seen.keys()) if (!ids.has(id)) seen.delete(id);
+    return new Set(seen.keys());
+  }, new Set<string>(), { equals: sameIds });
+  const domNodes = createMemo(() => (level() === "rects" ? [] : canvas().nodes.filter((n) => mounted().has(n.id))));
   const domIds = createMemo(() => new Set(domNodes().map((n) => n.id)));
+  createEffect(() => {
+    const show = shown();
+    domIds();
+    for (const el of root.querySelectorAll<HTMLElement>(".canvas-world > [data-node]")) el.style.display = show.has(el.dataset.node ?? "") ? "" : "none";
+    for (const el of root.querySelectorAll<SVGElement>(".canvas-edges > [data-edge]")) {
+      const e = edgeById().get(el.dataset.edge ?? "");
+      el.style.display = e && (show.has(e.fromNode) || show.has(e.toNode)) ? "" : "none";
+    }
+  });
   // Edge positions by the cards they touch. Moving cards keeps the edges
   // list, so this is rebuilt only when edges change, and a pan, zoom or drag
   // looks up the cards in the page instead of filtering every edge.
   const edgeList = createMemo(() => canvas().edges);
+  const edgeById = createMemo(() => new Map(edgeList().map((e) => [e.id, e])));
   const edgesOf = createMemo(() => {
     const by = new Map<string, number[]>();
     const put = (id: string, i: number) => { const list = by.get(id); if (list) list.push(i); else by.set(id, [i]); };

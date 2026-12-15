@@ -22,10 +22,13 @@ function mount(canvas: Canvas, ink?: (slot: InkSlot) => void, viewKey?: string) 
   const surface = host.querySelector<HTMLElement>(".canvas-surface")!;
   const key = (key: string, opts: KeyboardEventInit = {}) => surface.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...opts }));
   const saved = () => parseCanvas(bodies.at(-1)!)!;
-  const shown = () => [...host.querySelectorAll<HTMLElement>(".canvas-card")].map((c) => c.dataset.node);
+  const cards = () => [...host.querySelectorAll<HTMLElement>(".canvas-card")];
+  // Cards in the page and not hidden.
+  const shown = () => cards().filter((c) => c.style.display !== "none").map((c) => c.dataset.node);
+  const mounted = () => cards().map((c) => c.dataset.node);
   // A body from sync or another tab.
   const remote = (next: Canvas) => setBody(serializeCanvas(next));
-  return { surface, key, saved, shown, bodies, remote };
+  return { surface, key, saved, shown, mounted, bodies, remote };
 }
 
 afterEach(() => document.getElementById("note")?.remove());
@@ -56,14 +59,32 @@ function finger(surface: HTMLElement) {
 }
 
 describe("canvas surface", () => {
-  it("puts only the cards in view and a quarter screen around it in the page, in full once zoomed in", () => {
-    const { key, shown, surface } = mount({ nodes: [card("L", 0), card("M", 1000), card("R", 2000)], edges: [] });
+  it("shows only the cards in view and a quarter screen around it, in full once zoomed in, keeping the others mounted but hidden", () => {
+    const { key, shown, mounted, surface } = mount({ nodes: [card("L", 0), card("M", 1000), card("R", 2000)], edges: [] });
     // Fitted: all three, as titles at about a third.
     expect(shown()).toEqual(["L", "M", "R"]);
     expect(surface.querySelector(".canvas-card-text")).toBeNull();
+    const elements = [...surface.querySelectorAll(".canvas-card")];
     for (let i = 0; i < 4; i++) key("+");
     expect(shown()).toEqual(["M"]);
-    expect(surface.querySelector(".canvas-card-text")?.textContent).toBe("Card M");
+    expect(surface.querySelector('[data-node="M"] .canvas-card-text')?.textContent).toBe("Card M");
+    // Zooming back out shows the same elements again, not new ones.
+    for (let i = 0; i < 4; i++) key("-");
+    expect(mounted()).toEqual(["L", "M", "R"]);
+    expect([...surface.querySelectorAll(".canvas-card")]).toEqual(elements);
+  });
+
+  it("never hides the selected card, and hides an arrow only when both its cards are hidden", () => {
+    const { key, shown, surface } = mount({ nodes: [card("L", 0), card("M", 1000), card("R", 2000)], edges: [{ id: "e1", fromNode: "L", toNode: "M" }, { id: "e2", fromNode: "L", toNode: "R" }] });
+    const l = surface.querySelector('[data-node="L"]')!;
+    for (const type of ["pointerdown", "pointerup"]) l.dispatchEvent(new MouseEvent(type, { bubbles: true, button: 0 }));
+    for (let i = 0; i < 4; i++) key("+");
+    expect(shown()).toEqual(["L", "M"]);
+    const hidden = (id: string) => surface.querySelector<SVGElement>(`[data-edge="${id}"]`)!.style.display === "none";
+    expect([hidden("e1"), hidden("e2")]).toEqual([false, false]);
+    key("Escape");
+    expect(shown()).toEqual(["M"]);
+    expect([hidden("e1"), hidden("e2")]).toEqual([false, true]);
   });
 
   it("opens a canvas again at its last view, as after the list view, and fits one opened for the first time", () => {

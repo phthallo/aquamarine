@@ -91,6 +91,19 @@ export function cull(boxes: readonly Box[], rect: Box): number[] {
   return out;
 }
 
+// Which cards stay mounted. `seen` maps each mounted id to the step it was
+// last visible at. Every id in `visible` is mounted and marked `step`; the
+// rest stay until there are more than `cap`, when the least recently
+// visible go first. Returns a new map.
+export function keepMounted(seen: ReadonlyMap<string, number>, visible: Iterable<string>, cap: number, step: number): Map<string, number> {
+  const next = new Map(seen);
+  for (const id of visible) next.set(id, step);
+  if (next.size <= cap) return next;
+  const oldest = [...next].filter(([, at]) => at !== step).sort((a, b) => a[1] - b[1]);
+  for (const [id] of oldest.slice(0, next.size - cap)) next.delete(id);
+  return next;
+}
+
 // How cards are drawn at `zoom` with `drawn` of them in the drawn rect. Past
 // the cap, the next level down is used, as stacked or small cards put many
 // in view at any zoom.
