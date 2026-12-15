@@ -254,7 +254,7 @@ export class AiSession {
     this.store.changed();
     let run: AiRun;
     try {
-      run = await this.store.aiRun(prompt, context, thread.runs.at(-1)?.conversation_id);
+      run = await this.store.aiRun(prompt, withServerIds(this.store, context), thread.runs.at(-1)?.conversation_id);
     } catch (e) {
       thread.starting = thread.stopAsked = false;
       if (this.store.stale(generation)) return false;
@@ -590,6 +590,28 @@ export class AiSession {
     this.parked.clear();
     this.sentWith.clear();
   }
+}
+
+// `context` with the ids of records made on this device swapped for the ids
+// the server gave them. A note made here keeps its local id in the route
+// after its first sync, and the server knows only its own.
+function withServerIds(store: Pick<Store, "serverId">, context: AiContext): AiContext {
+  const out: AiContext = { ...context };
+  if (out.page_id) out.page_id = store.serverId(out.page_id);
+  for (const key of ["task_ids", "event_ids", "page_ids", "project_ids"] as const) {
+    if (out[key]) out[key] = out[key]!.map((id) => store.serverId(id));
+  }
+  return out;
+}
+
+// Whether two routes show the same record, one possibly by its local id and
+// the other by the id the server gave it.
+export function sameRoute(store: Pick<Store, "serverId">, a: string, b: string) {
+  const key = (route: string) => {
+    const [head, id, ...rest] = route.split("/");
+    return id ? [head, store.serverId(id), ...rest].join("/") : route;
+  };
+  return a === b || key(a) === key(b);
 }
 
 // A branch's own context with the screen's laid over it: ids are joined,

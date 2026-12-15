@@ -6,7 +6,7 @@ import type { Store } from "../store";
 import type { AiContext, AiRun } from "../types";
 import type { Nav } from "./shell";
 import type { Thread } from "../ai_session";
-import { groupLabel, hasContent, mergeContext, pastOfAll } from "../ai_session";
+import { groupLabel, hasContent, mergeContext, pastOfAll, sameRoute } from "../ai_session";
 import { useStore } from "../solid";
 import { signalPer } from "../signal_per";
 import { fitText } from "../lib/fit_text";
@@ -312,7 +312,7 @@ export function AnchoredAi(props: Common & { onExpand: (thread: string) => void;
       byId.set(t.id, { x, y, w, h });
       const transform = `translate(${x}px, ${y}px)`;
       if (m.el.style.transform !== transform) m.el.style.transform = transform;
-      const away = !m.targets.length && !!t.route && t.route !== props.route() && !!(t.anchor || anchors.has(t.id));
+      const away = !m.targets.length && !!t.route && !sameRoute(props.store, t.route, props.route()) && !!(t.anchor || anchors.has(t.id));
       if (m.el.hasAttribute("data-away") !== away) m.el.toggleAttribute("data-away", away);
       for (const r of rects) {
         const right = r.left + r.width / 2 > x + w / 2;
@@ -494,7 +494,7 @@ function Card(props: { store: Store; nav: Navigate; route: () => string; thread:
   // it takes focus.
   const home = t.route || props.route();
   const [opened, setOpened] = signalPer(props.route, false);
-  const folded = () => props.route() !== home && !opened();
+  const folded = () => !sameRoute(props.store, props.route(), home) && !opened();
   onCleanup(props.forget);
   // Earlier messages show as edges stacked behind the card, newest nearest.
   const stacked = () => (store(), t.runs.slice(0, -1).reverse().slice(0, STACK_SHOWN));

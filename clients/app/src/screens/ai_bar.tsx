@@ -93,7 +93,7 @@ function partLabel(part: ContextPart, context: AiContext, store: Store): string 
       const lines = context.selection?.split("\n").filter((l) => l.trim()).length ?? 0;
       return !lines ? null : lines > 1 ? `Selection: ${lines} lines` : `Selection: “${context.selection!.trim()}”`;
     }
-    case "page_id": return context.page_id ? `Note: ${noteTitle(store.pages.get(context.page_id))}` : null;
+    case "page_id": return context.page_id ? `Note: ${noteTitle(store.pages.get(store.serverId(context.page_id)))}` : null;
     default: return count(context[part]?.length, LIST_NAMES.find(([key]) => key === part)![1]);
   }
 }
