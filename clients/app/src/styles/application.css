@@ -76,6 +76,13 @@
   --font: var(--font-sans);
   --space: 8px;
   --row: 40px;
+  /* The only sizes a style preset may change (theme_styles.ts); a preset
+     sets none of the layout properties themselves. */
+  --check-size: 20px;
+  --segment-gap: 0px;
+  --segment-pad: 0px;
+  --segment-item-pad: 4px 10px;
+  --heading-rule-gap: 0px;
   /* One row of a list in a pane widget, with --text-sm text. */
   --row-widget: 32px;
   /* One button scale for .btn* and the solid-ui Button (src/ui/button.tsx). */
@@ -426,7 +433,7 @@ select { appearance: auto; }
 .task.paused .title a { color: var(--ink-2); }
 .task.dragging { opacity: 0.4; }
 .check-btn {
-  width: 20px; height: 20px; border-radius: 50%; border: 1.5px solid var(--line-strong); background: var(--bg);
+  width: var(--check-size); height: var(--check-size); border-radius: 50%; border: 1.5px solid var(--line-strong); background: var(--bg);
   cursor: pointer; padding: 0; display: inline-flex; align-items: center; justify-content: center; color: transparent; flex: none;
   transition: background-color 150ms var(--ease-out), border-color 150ms var(--ease-out), color 150ms var(--ease-out), transform 150ms var(--ease-out);
 }
@@ -643,7 +650,7 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
 .doc .save-state { font-size: var(--text-xs); color: var(--ink-3); min-height: 18px; }
 .prose { max-width: 72ch; line-height: 1.65; }
 .prose h1 { font-size: var(--text-page-title); margin: 24px 0 8px; }
-.prose h2 { font-size: var(--text-2xl); margin: 20px 0 6px; }
+.prose h2 { font-size: var(--text-2xl); margin: 20px 0 6px; padding-bottom: var(--heading-rule-gap); }
 .prose h3 { font-size: var(--text-lg); margin: 16px 0 4px; }
 .prose p { margin: 0 0 12px; }
 .prose ul { list-style: disc; padding-left: 22px; margin: 0 0 12px; }
