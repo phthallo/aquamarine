@@ -90,7 +90,7 @@ A visitor opening an address with a different case, or an old address after a ch
 | Member (not owner) | Same as owner. The first publisher stays credited as author, even after leaving. | No effect. |
 | Note in a folder or section | Allowed; folders are not published, and trashing a folder does not take down the notes in it. | No effect. |
 | Folder or section | No globe; the server refuses with "Only pages can be published.". | Cannot happen. |
-| Canvas | Same globe and panel. The public page draws the cards, arrows, shapes and ink, fitted to the screen; drag or scroll pans and pinch or Ctrl+scroll zooms. A note card links to its note only while that note is published, and shows its name, never its body. | The same on republish. |
+| Canvas | Same globe and panel. The public page draws the cards, arrows, shapes and ink, fitted to the screen. On a screen under 720 px wide it opens at full size from the top-left instead, and Fit shows the whole canvas. Drag or scroll pans and pinch or Ctrl+scroll zooms. A note card links to its note only while that note is published, and shows its name, never its body. | The same on republish. |
 | Conflict copy | Refused: "A conflict copy cannot be published." | Cannot happen. |
 
 ## Cancel and interrupt

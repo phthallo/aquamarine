@@ -1,11 +1,26 @@
 // Pans and zooms a published canvas by moving its SVG's viewBox: drag or
 // scroll to pan, pinch or Ctrl+scroll to zoom, and with focus the arrow
-// keys, + and -, and 0 to fit again. Without it the canvas still fits.
+// keys, + and -, and 0 or the Fit button to fit again. Without it the canvas
+// still fits.
 for (const svg of document.querySelectorAll("svg[data-canvas]")) {
   const b = svg.viewBox.baseVal;
   const fit = [b.x, b.y, b.width, b.height];
   let [x, y, w, h] = fit;
   const set = () => svg.setAttribute("viewBox", `${x} ${y} ${w} ${h}`);
+  // On a narrow screen a fitted canvas shrinks 14 px card text below 14 px,
+  // so it opens at full size from the top-left of the content instead.
+  const box = svg.getBoundingClientRect();
+  if (box.width < 720 && box.width < fit[2]) {
+    w = box.width;
+    h = box.height;
+    set();
+  }
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "published-canvas-fit";
+  button.textContent = "Fit";
+  button.addEventListener("click", () => { [x, y, w, h] = fit; set(); });
+  svg.after(button);
   const toCanvas = (cx, cy) => new DOMPoint(cx, cy).matrixTransform(svg.getScreenCTM().inverse());
   const zoom = (k, cx, cy) => {
     k = Math.min(Math.max(w * k, fit[2] / 20), fit[2] * 4) / w;
