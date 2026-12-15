@@ -120,6 +120,8 @@ export function note(text: string, kind = "", action?: { label: string; run: () 
   if (!el) {
     el = document.createElement("div");
     el.id = "note";
+    el.setAttribute("role", "region");
+    el.setAttribute("aria-label", "Message");
     const box = el;
     box.addEventListener("pointerenter", () => pauseNote(true));
     box.addEventListener("pointerleave", () => { if (!box.contains(document.activeElement)) pauseNote(false); });

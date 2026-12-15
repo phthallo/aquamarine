@@ -46,7 +46,7 @@ export function Gate(props: { children: JSX.Element; preview?: JSX.Element; pict
   const narrow = useMedia(NARROW);
   if (picture) return (
     <div class="gate with-band with-picture">
-      <div class="gate-main"><div class="card" classList={{ wide: !!props.wide }}>{props.children}<Show when={!narrow()}>{props.foot?.()}</Show></div></div>
+      <main class="gate-main"><div class="card" classList={{ wide: !!props.wide }}>{props.children}<Show when={!narrow()}>{props.foot?.()}</Show></div></main>
       <div class="gate-band">
         <DuskField class="gate-art" />
         {picture}
@@ -60,7 +60,7 @@ export function Gate(props: { children: JSX.Element; preview?: JSX.Element; pict
         <DuskField class="gate-art" />
         {props.preview ?? <AppPreview day={SAMPLE_DAY} />}
       </div>
-      <div class="gate-main"><div class="card" classList={{ wide: !!props.wide }}>{props.children}</div></div>
+      <main class="gate-main"><div class="card" classList={{ wide: !!props.wide }}>{props.children}</div></main>
     </div>
   );
 }

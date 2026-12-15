@@ -466,7 +466,7 @@ export function AnchoredAi(props: Common & { onExpand: (thread: string) => void;
         expand={() => { props.store.ai.focus(t.id); props.onExpand(t.id); }} />}</For>
       {/* The chat opened in full has its own field where the pill would sit. */}
       <Show when={!props.chatOpen}>
-        <div class="ai-pill-ask ai-convo" data-ai-ui ref={box} onClick={(e) => { if (!(e.target as Element).closest(".ai-knob")) pill?.focus(); }}
+        <div class="ai-pill-ask ai-convo" data-ai-ui role="region" aria-label="Ask AI" ref={box} onClick={(e) => { if (!(e.target as Element).closest(".ai-knob")) pill?.focus(); }}
           onFocusIn={() => { knobHintOnce(); lift(); }} onFocusOut={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) { setKnobHint(false); requestAnimationFrame(lift); } }}>
           <Show when={knobHint()}><p class="ai-knob-hint" role="status">Drag ⌖ onto anything to ask about it</p></Show>
           <AskField placeholder="Ask, or describe a change" busy={false} send={ask} onEscape={() => pill?.blur()} ref={(el) => (pill = el)}
