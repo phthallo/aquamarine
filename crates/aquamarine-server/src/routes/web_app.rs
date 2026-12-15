@@ -251,6 +251,16 @@ pub(super) fn public_cache_control() -> Option<&'static str> {
     }
 }
 
+/// [`public_cache_control`] for a file of the build: Vite names every file
+/// under `assets/` by its content hash, so in production those never change.
+fn build_cache_control(path: &str) -> Option<&'static str> {
+    if site::production() && path.starts_with("assets/") {
+        Some("public, max-age=31536000, immutable")
+    } else {
+        public_cache_control()
+    }
+}
+
 /// `Rack::Mime.mime_type` for the files a build holds; anything else is
 /// plain text, as Rails answers.
 pub(super) fn content_type(path: &str) -> &'static str {
@@ -272,16 +282,18 @@ pub(super) fn content_type(path: &str) -> &'static str {
     }
 }
 
-/// `ActionDispatch::FileHandler`'s default compressible types, which it
-/// looks for `.br` and `.gz` copies of.
-fn compressible(content_type: &str) -> bool {
+/// The types it looks for `.br` and `.gz` copies of:
+/// `ActionDispatch::FileHandler`'s defaults, plus wasm and JSON.
+pub(super) fn compressible(content_type: &str) -> bool {
     content_type.starts_with("text/")
-        || content_type == "application/javascript"
-        || content_type == "image/svg+xml"
+        || matches!(
+            content_type,
+            "application/javascript" | "application/wasm" | "application/json" | "image/svg+xml"
+        )
 }
 
 /// Whether `Accept-Encoding` names `encoding`, by word as Rails matches it.
-fn accepts(headers: &HeaderMap, encoding: &str) -> bool {
+pub(super) fn accepts(headers: &HeaderMap, encoding: &str) -> bool {
     headers
         .get_all(header::ACCEPT_ENCODING)
         .iter()
@@ -323,7 +335,7 @@ async fn asset(Path(path): Path<String>, headers: HeaderMap) -> Response {
         return response;
     }
     let out = response.headers_mut();
-    if let Some(cache) = public_cache_control() {
+    if let Some(cache) = build_cache_control(&path) {
         out.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
     }
     if vary {

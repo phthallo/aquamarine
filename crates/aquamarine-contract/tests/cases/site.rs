@@ -23,6 +23,7 @@ pub const CASES: &[Case] = &[
     case("site/start", start),
     case("site/web-app", web_app),
     case("site/web-app-assets", web_app_assets),
+    case("site/file-encodings", file_encodings),
 ];
 
 /// Each docs page: its path, `<title>` text and `h1`.
@@ -133,17 +134,19 @@ fn linked_files(visitor: &mut Browser, resp: &Resp) -> Outcome {
         .chain(attrs(html, "src"))
         .filter(|link| link.starts_with("/assets/") || link.starts_with("/icon."))
         .collect();
-    if !links.iter().any(|link| link.ends_with(".css")) {
+    let file_path = |link: &str| link.split('?').next().unwrap_or(link).to_string();
+    if !links.iter().any(|link| file_path(link).ends_with(".css")) {
         return Err(format!("{}: the page links no stylesheet", resp.path));
     }
     for link in links {
         let file = visitor.get(link)?;
         status(&file, 200)?;
-        let expected = match link.rsplit_once('.').map(|(_, ext)| ext) {
+        let expected = match file_path(link).rsplit_once('.').map(|(_, ext)| ext) {
             Some("css") => "text/css",
             Some("js") => "text/javascript",
             Some("svg") => "image/svg+xml",
             Some("png") => "image/png",
+            Some("woff2") => "font/woff2",
             _ => return Err(format!("{link}: no expected type for this file")),
         };
         let content_type = file.header("content-type").unwrap_or_default();
@@ -152,6 +155,79 @@ fn linked_files(visitor: &mut Browser, resp: &Resp) -> Outcome {
                 "{link}: content type is {content_type:?}, expected {expected}"
             ));
         }
+    }
+    Ok(())
+}
+
+/// The site's own files: brotli when the browser names it however it is
+/// written, a strong ETag per encoding that answers 304, and pages that
+/// link the stylesheet with a version.
+fn file_encodings(env: &Env) -> Outcome {
+    const CSS: &str = "/assets/app.css";
+    let get = |headers: &[(&str, &str)]| env.call_out("GET", CSS, headers, None);
+    let plain = get(&[("accept-encoding", "identity")])?;
+    status(&plain, 200)?;
+    if plain.header("content-encoding").is_some() {
+        return Err(format!("{CSS}: identity was answered encoded"));
+    }
+    for named in ["br", "gzip, deflate, br", "BR;q=1.0", "deflate,br;q=0.9"] {
+        let br = get(&[("accept-encoding", named)])?;
+        status(&br, 200)?;
+        if br.header("content-encoding") != Some("br") {
+            return Err(format!(
+                "{named:?}: content-encoding is {:?}",
+                br.header("content-encoding")
+            ));
+        }
+        if br.header("vary").map(str::to_ascii_lowercase).as_deref() != Some("accept-encoding") {
+            return Err(format!("{named:?}: vary is {:?}", br.header("vary")));
+        }
+        if br.bytes.len() >= plain.bytes.len() {
+            return Err(format!("{named:?}: the brotli body is not smaller"));
+        }
+    }
+    let br = get(&[("accept-encoding", "br")])?;
+    let tag = |resp: &Resp| -> Result<String, String> {
+        let etag = resp
+            .header("etag")
+            .ok_or(format!("{}: no etag", resp.path))?;
+        if etag.starts_with("W/") || !etag.starts_with('"') {
+            return Err(format!("{}: etag {etag} is not strong", resp.path));
+        }
+        Ok(etag.to_string())
+    };
+    let (br_tag, plain_tag) = (tag(&br)?, tag(&plain)?);
+    if br_tag == plain_tag {
+        return Err("the brotli and plain bodies share an etag".into());
+    }
+    for (encoding, if_none_match, want) in [
+        ("br", br_tag.clone(), 304),
+        ("identity", plain_tag.clone(), 304),
+        ("br", format!("W/{br_tag}"), 304),
+        ("br", format!("\"other\", {br_tag}"), 304),
+        ("identity", "*".to_string(), 304),
+        ("identity", br_tag.clone(), 200),
+        ("br", "\"other\"".to_string(), 200),
+    ] {
+        let resp = get(&[
+            ("accept-encoding", encoding),
+            ("if-none-match", &if_none_match),
+        ])?;
+        if resp.status != want {
+            return Err(format!(
+                "{encoding} with if-none-match {if_none_match}: status {}, expected {want}",
+                resp.status
+            ));
+        }
+    }
+
+    let home = Browser::new(env).get("/")?;
+    let linked = attrs(body(&home), "href")
+        .into_iter()
+        .find(|href| href.starts_with(CSS))
+        .ok_or("/ links no app.css")?;
+    if !linked.starts_with(&format!("{CSS}?v=")) {
+        return Err(format!("/ links {linked}, with no version"));
     }
     Ok(())
 }

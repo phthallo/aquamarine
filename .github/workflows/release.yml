@@ -207,6 +207,7 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           AQUAMARINE_BUILT_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ) pnpm build
+          node script/precompress.mjs dist
 
       # Packed here, because merging the artifacts flattens directories.
       - name: Pack the web app
