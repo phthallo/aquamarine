@@ -1,6 +1,35 @@
 /* A canvas page (canvas/surface.tsx). The surface clips, and never scrolls:
    panning moves .canvas-world with one transform. */
 .doc:has(> .canvas-surface) { max-width: none; }
+
+/* The six JSON Canvas preset colours, for cards, the list and ink. */
+:root {
+  --canvas-c1: #e5484d;
+  --canvas-c2: #f76b15;
+  --canvas-c3: #d6a500;
+  --canvas-c4: #30a46c;
+  --canvas-c5: #00a2c7;
+  --canvas-c6: #8e4ec6;
+}
+[data-theme="dark"] {
+  --canvas-c1: #ff6369;
+  --canvas-c2: #ff8b3e;
+  --canvas-c3: #ffca16;
+  --canvas-c4: #3dd68c;
+  --canvas-c5: #4ccce6;
+  --canvas-c6: #bf7af0;
+}
+@media (prefers-color-scheme: dark) {
+  [data-theme="system"] {
+    --canvas-c1: #ff6369;
+    --canvas-c2: #ff8b3e;
+    --canvas-c3: #ffca16;
+    --canvas-c4: #3dd68c;
+    --canvas-c5: #4ccce6;
+    --canvas-c6: #bf7af0;
+  }
+}
+
 .canvas-surface {
   --canvas-card: var(--surface);
   --canvas-group: var(--surface-2);
@@ -42,12 +71,14 @@
 .canvas-card.unknown { border-style: dashed; color: var(--ink-3); }
 .canvas-card.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .canvas-card:focus-visible { box-shadow: 0 0 0 2px var(--focus); }
-.canvas-card[data-color="1"] { --canvas-card: color-mix(in srgb, #e5484d 14%, var(--surface)); border-color: #e5484d; }
-.canvas-card[data-color="2"] { --canvas-card: color-mix(in srgb, #f76b15 14%, var(--surface)); border-color: #f76b15; }
-.canvas-card[data-color="3"] { --canvas-card: color-mix(in srgb, #ffc53d 18%, var(--surface)); border-color: #d6a500; }
-.canvas-card[data-color="4"] { --canvas-card: color-mix(in srgb, #30a46c 14%, var(--surface)); border-color: #30a46c; }
-.canvas-card[data-color="5"] { --canvas-card: color-mix(in srgb, #00a2c7 14%, var(--surface)); border-color: #00a2c7; }
-.canvas-card[data-color="6"] { --canvas-card: color-mix(in srgb, #8e4ec6 14%, var(--surface)); border-color: #8e4ec6; }
+.canvas-card[data-color="1"] { --canvas-tint: var(--canvas-c1); }
+.canvas-card[data-color="2"] { --canvas-tint: var(--canvas-c2); }
+.canvas-card[data-color="3"] { --canvas-tint: var(--canvas-c3); }
+.canvas-card[data-color="4"] { --canvas-tint: var(--canvas-c4); }
+.canvas-card[data-color="5"] { --canvas-tint: var(--canvas-c5); }
+.canvas-card[data-color="6"] { --canvas-tint: var(--canvas-c6); }
+.canvas-card[data-color]:not(.group) { --canvas-card: color-mix(in srgb, var(--canvas-tint) 14%, var(--surface)); border-color: var(--canvas-tint); }
+.canvas-card.group[data-color] { border-color: var(--canvas-tint); }
 
 .canvas-card-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .canvas-card-text { white-space: pre-wrap; overflow-wrap: anywhere; overflow: hidden; }
@@ -91,12 +122,12 @@
 .canvas-list-item { padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--ink); font-size: var(--text-md); line-height: 1.4; }
 .canvas-list-item:focus-within { border-color: var(--accent); }
 .canvas-list-item.group { padding: 12px 0 0; border: 0; background: none; }
-.canvas-list-item[data-color="1"] { border-color: #e5484d; }
-.canvas-list-item[data-color="2"] { border-color: #f76b15; }
-.canvas-list-item[data-color="3"] { border-color: #d6a500; }
-.canvas-list-item[data-color="4"] { border-color: #30a46c; }
-.canvas-list-item[data-color="5"] { border-color: #00a2c7; }
-.canvas-list-item[data-color="6"] { border-color: #8e4ec6; }
+.canvas-list-item[data-color="1"] { border-color: var(--canvas-c1); }
+.canvas-list-item[data-color="2"] { border-color: var(--canvas-c2); }
+.canvas-list-item[data-color="3"] { border-color: var(--canvas-c3); }
+.canvas-list-item[data-color="4"] { border-color: var(--canvas-c4); }
+.canvas-list-item[data-color="5"] { border-color: var(--canvas-c5); }
+.canvas-list-item[data-color="6"] { border-color: var(--canvas-c6); }
 .canvas-list-group { margin: 0; font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); }
 .canvas-list-text { display: block; width: 100%; box-sizing: border-box; min-height: 4.2em; padding: 0; border: 0; resize: vertical; field-sizing: content; background: none; color: inherit; font: inherit; line-height: inherit; outline: none; }
 .canvas-list-open { display: block; width: 100%; padding: 0; border: 0; background: none; color: var(--ink); font: inherit; font-weight: 600; text-align: start; overflow-wrap: anywhere; }
