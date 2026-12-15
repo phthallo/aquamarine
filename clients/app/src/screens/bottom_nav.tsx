@@ -57,7 +57,7 @@ export function BottomNav(props: {
     <a href={`#/${route}`} aria-current={current.includes(head()) ? "page" : undefined}><Glyph size={20} aria-hidden="true" /><span>{label}</span></a>
   );
   return (
-    <nav class="bottom-nav" aria-label="Main" hidden={props.trayOpen || keyboard()} ref={(el) => onCleanup(trackHeight(el, "--bnav-h"))}>
+    <nav class="bottom-nav" aria-label="Main" data-bottom-chrome hidden={props.trayOpen || keyboard()} ref={(el) => onCleanup(trackHeight(el, "--bnav-h"))}>
       <For each={LINKS.slice(0, 2)}>{link}</For>
       <button type="button" class="capture" aria-label="Capture" onClick={() => props.onCapture()}><span><Plus size={24} aria-hidden="true" /></span></button>
       <For each={LINKS.slice(2)}>{link}</For>
