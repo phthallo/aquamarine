@@ -265,8 +265,40 @@ the same Save and leaving rules as `ui.formPage`.
 aquamarine.ui.section("Gift ideas", list, { count: gifts.length, action: { label: "Add", icon: "plus", action: "open-gift" } });
 ```
 
-A heading with an optional count and at most one quiet action at the end
-of its row.
+A heading with an optional count and at most one control at the end of
+its row: a quiet `action`, or a `toggle` for something that is on or off.
+
+```js
+aquamarine.ui.section("Daily update", status, { toggle: { on: false, label: "Turn on", action: "turn_on", confirm: "Turn on the daily update?", body: "Once a day, sends the notes you changed to your AI model." } });
+```
+
+A toggle is a switch. `label` names what a click does and is the confirm
+button's text when `confirm` is set. Put what turning it on means in the
+confirm, where the person decides, not in the section.
+
+A section is a heading, an optional count, one optional control and its
+content. It has no slot for a line describing the section, and its content
+should not be one either: no "Set what someone is to you on their page in
+People", no "11 questions left for your memory note". When a section has
+nothing to show, leave it out. A short status line, such as "Updating now"
+or a failure's reason, is content.
+
+### ui.writingField
+
+```js
+aquamarine.ui.writingField("answer_people", answer, { action: "answer", label: "Who are the people you see or talk to most?", placeholder: "Sam, my sister; Ana from work" });
+```
+
+Free text the person writes as they would in a note: `label` above as a
+quiet heading, then a field with no border and no resize handle that grows
+with its text, in the note body's type. It saves as `ui.autosave` does,
+with no Save button. A faint tint on hover and focus shows it can be typed
+in. Use it for any free-text answer or note that stands on its own; keep
+`<textarea>` inside a `ui.formPage` for text saved with the rest of a form.
+
+`placeholder` is an example answer, with no "e.g." in front. A saved answer
+is drawn back into the same field, so there is no separate read view. The
+`name` must be unique on the page.
 
 ### ui.autosave
 

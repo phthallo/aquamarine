@@ -1791,6 +1791,12 @@ const HANDLERS: Record<string, Handler> = {
     if (found) return workflowStatus(found, aiOff);
     return { set_up: false, ai_off: aiOff, enabled: false, runs_on: manifestWorkflow(ext, key).runs_on === "device" ? "device" : "server", due: false, last_run: null, waiting: 0 } satisfies ExtensionWorkflowStatus;
   },
+  async "workflows.pause"(ext, [key]) {
+    if (!ext.commandsRunning) throw new Error("workflows.pause only works while one of the extension's commands or a view's action runs");
+    const found = await extensionWorkflow(this, ext, key);
+    if (!found) throw new Error("the workflow is not set up: call workflows.ensure first");
+    return workflowStatus(await this.store.api.updateWorkflow(found.id, { enabled: false }), !this.store.aiEnabled);
+  },
   async "workflows.run"(ext, [key]) {
     if (!ext.commandsRunning) throw new Error("workflows.run only works while one of the extension's commands or a view's action runs");
     const found = await extensionWorkflow(this, ext, key);

@@ -3077,6 +3077,19 @@ details.ext-more > summary.ext-more-button { width: var(--btn-h-sm); padding: 0;
 .ext-save-state { font-size: var(--text-xs); color: var(--ink-3); }
 .ext-save-state:empty { display: none; }
 .ext-save-state:has(button) { color: var(--danger); }
+/* ui.writingField: text in a note, not a form box. The negative margin keeps
+   the text in line with the label while the tint reaches past it. */
+.ext-writing { display: flex; flex-direction: column; gap: 2px; }
+.ext-writing-label { font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); }
+.ext-writing textarea { display: block; width: calc(100% + 16px); min-height: 0; margin: 0 -8px; padding: 4px 8px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--ink); font: inherit; line-height: 1.65; field-sizing: content; resize: none; }
+.ext-writing textarea:hover { background: var(--state-hover); }
+.ext-writing textarea:focus-visible { background: color-mix(in srgb, var(--ink) 8%, transparent); }
+.ext-writing .ext-save-state { padding-top: 2px; }
+.ext-switch { position: relative; flex: none; width: 36px; height: 20px; padding: 0; border: 2px solid transparent; border-radius: 999px; background: var(--input); cursor: pointer; transition: background-color 150ms var(--ease-out); }
+.ext-switch[aria-checked="true"] { background: var(--primary); }
+.ext-switch-thumb { position: absolute; top: 0; left: 0; width: 16px; height: 16px; border-radius: 50%; background: var(--background); box-shadow: 0 1px 2px rgb(0 0 0 / 0.2); transition: transform 150ms var(--ease-out); }
+.ext-switch[aria-checked="true"] .ext-switch-thumb { transform: translateX(16px); }
+.ext-switch:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
 /* The aquamarine.ui builders (src/extensions/ui.js). */
 .ext-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

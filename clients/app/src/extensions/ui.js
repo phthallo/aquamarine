@@ -438,10 +438,13 @@ export function recordHeader({ back, title, subtitle, media, record, toggles = [
 }
 
 // A heading with at most one quiet action at the end of its row.
-export function section(title, body, { action, count } = {}) {
+export function section(title, body, { action, toggle, count } = {}) {
+  if (action && toggle) throw new Error(`"${title}" can have an action or a toggle, not both`);
   const button = action
     ? html`<button type="button" class="btn-quiet small ext-section-action"${raw(doing(action))}>${action.icon ? html`<span class="ext-icon" data-icon="${action.icon}"></span>` : ""}${action.label}</button>`
-    : "";
+    : toggle
+      ? html`<button type="button" class="ext-switch" role="switch" aria-checked="${toggle.on ? "true" : "false"}" aria-label="${title}"${raw(doing(toggle))}><span class="ext-switch-thumb"></span></button>`
+      : "";
   return html`<section class="section ext-section"><div class="ext-section-head"><h2>${title}${count ? html` <span class="count">${count}</span>` : ""}</h2>${button}</div>${body ?? ""}</section>`;
 }
 
@@ -490,14 +493,23 @@ export function inlineForm(fields, { action = "save", submit = "Save", cancel, r
 // A field that saves itself a second after typing stops, and on leaving it.
 // It shows "Saving…" only when a save takes a while, and an error with
 // Retry when one fails; a saved field looks like any other.
-/** @param {string} name @param {string | null | undefined} value @param {{ action: string, multiline?: boolean, placeholder?: string, label?: string, rows?: number, maxLength?: number }} options */
-export function autosave(name, value, { action, multiline = false, placeholder = "", label, rows = 6, maxLength } = {}) {
+/** @param {string} name @param {string | null | undefined} value @param {{ action: string, multiline?: boolean, placeholder?: string, label?: string, rows?: number, maxLength?: number, id?: string }} options */
+export function autosave(name, value, { action, multiline = false, placeholder = "", label, rows = 6, maxLength, id } = {}) {
   if (typeof action !== "string") throw new Error("an autosave field needs an action");
-  const extra = raw(attr("maxlength", maxLength) + attr("placeholder", placeholder) + attr("aria-label", label));
+  const extra = raw(attr("id", id) + attr("maxlength", maxLength) + attr("placeholder", placeholder) + attr("aria-label", label));
   const input = multiline
     ? html`<textarea name="${name}" rows="${rows}" data-autosave="${action}"${extra}>${value ?? ""}</textarea>`
     : html`<input type="text" name="${name}" value="${value ?? ""}" data-autosave="${action}"${extra}>`;
   return html`<div class="ext-autosave">${input}<span class="ext-save-state" aria-live="polite"></span></div>`;
+}
+
+// Free text written as in a note: a quiet label over a borderless field that
+// grows with its text and saves itself as ui.autosave does.
+/** @param {string} name @param {string | null | undefined} value @param {{ action: string, label: string, placeholder?: string, maxLength?: number }} options */
+export function writingField(name, value, { action, label, placeholder = "", maxLength } = {}) {
+  if (typeof label !== "string" || !label) throw new Error("a writing field needs a label");
+  const id = `ext-writing-${String(name).replace(/[^\w-]/g, "-")}`;
+  return html`<div class="ext-writing"><label class="ext-writing-label" for="${id}">${label}</label>${autosave(name, value, { action, multiline: true, placeholder, rows: 1, maxLength, id })}</div>`;
 }
 
 export function sortable(items, { action, value, label }) {
@@ -858,7 +870,7 @@ export function createUi({ call, collections = {}, registerView }) {
     html, raw, escape: escapeHtml, list, table, crud, form, readForm: read,
     confirm: confirmButton, date: formatDate, stats, progress, checklist,
     note: noteLink, notePicker, tag, tagPicker, choicesPicker, recordPicker, recordLink, sortable, chart, overflowMenu, adaptiveButton, mentions, image, imageInput, tabs,
-    recordHeader, formPage, field: labelledField, fieldRow, repeatRow, section, inlineForm, autosave, avatar
+    recordHeader, formPage, field: labelledField, fieldRow, repeatRow, section, inlineForm, autosave, writingField, avatar
   });
   return { api, act };
 }

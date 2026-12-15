@@ -149,6 +149,7 @@ A device run of an extension's workflow, where notes are end-to-end encrypted, i
 | --- | --- | --- | --- |
 | `workflows.ensure(id)` | none | WorkflowStatus | Sets up the workflow with this id from the manifest for the person, or resumes it when paused. Only works while one of the extension's commands or a view's `action` runs, so the person started it. Needs Use AI on. |
 | `workflows.status(id)` | none | WorkflowStatus | How the person's copy of the workflow stands. |
+| `workflows.pause(id)` | none | WorkflowStatus | Pauses the workflow, as its switch in Settings, Workflows does; `ensure` resumes it. Only works while one of the extension's commands or a view's `action` runs, and after `ensure` set the workflow up. |
 | `workflows.run(id)` | none |  | Starts a run now, as "Run now" in Settings, Workflows does. A device workflow's run gets the notes this device decrypted since its last successful run. Only works while one of the extension's commands or a view's `action` runs, and after `ensure` set the workflow up. A paused workflow runs too. Needs Use AI on. |
 | `workflows.open(id)` | none |  | Opens Settings, Workflows at the person's copy of the workflow, with its runs and their changes. Only works while one of the extension's commands or a view's `action` runs, and after `ensure` set the workflow up. |
 | `workflows.undoLast(id)` | none | `{ undone, failed }` | Undoes the saved changes of the last run, newest first, as Undo in Settings, Workflows does for each. `undone` counts the ones undone; `failed` lists the ones that stayed as `{ note_id, title, reason }`, such as a note edited since the run. `title` is the note's title when this device knows it, otherwise the change's summary. Only works while one of the extension's commands or a view's `action` runs, and after `ensure` set the workflow up. |
@@ -222,9 +223,10 @@ A device run of an extension's workflow, where notes are end-to-end encrypted, i
 | `aquamarine.ui.field` | `label, input, { error, required, hint }` | One labelled form field with its error under it. |
 | `aquamarine.ui.fieldRow` | `...fields` | Fields side by side, wrapping on a narrow pane. |
 | `aquamarine.ui.repeatRow` | `html, { remove }` | One of several rows of the same kind, with a remove button. |
-| `aquamarine.ui.section` | `title, body, { action, count }` | A heading with an optional count and one quiet action, then its body. |
+| `aquamarine.ui.section` | `title, body, { action, toggle, count }` | A heading with an optional count and one quiet action or an on/off switch, then its body. No description slot. |
 | `aquamarine.ui.inlineForm` | `fields, { action, submit, cancel, ready }` | A short form that opens in place, with Cancel and Save under it. |
 | `aquamarine.ui.autosave` | `name, value, { action, multiline, placeholder, label, rows, maxLength }` | A field that saves a second after typing stops and on losing focus, with "Saving…" only when slow and Retry when a save fails. |
+| `aquamarine.ui.writingField` | `name, value, { action, label, placeholder, maxLength }` | Free text written as in a note: a quiet heading over a borderless field that grows with its text and saves itself as `autosave` does. |
 | `aquamarine.ui.avatar` | `{ image, name }, { size }` | A round photo, or the name's initials. |
 | `aquamarine.events.on` | `name, handler` | Listens for `change` (the synced records changed) or `view` (the active tab changed; the handler gets `{ route, pageId }`; needs `read:workspace`). Returns a function that stops listening. |
 
