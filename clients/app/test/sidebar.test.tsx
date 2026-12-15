@@ -109,15 +109,26 @@ describe("sidebar width", () => {
   }
 
   it("is wide enough on a touch screen for the Notes heading's 44px buttons, whatever width another device saved", async () => {
-    for (const [sidebar, fine, coarse] of [[{}, 220, 256], [{ width: 210 }, 210, 256], [{ width: 300 }, 300, 300]] as const) {
+    for (const [sidebar, fine, coarse] of [[{}, 284, 312], [{ width: 250 }, 250, 312], [{ width: 340 }, 340, 340]] as const) {
       const a = await widthFor(sidebar, "fine");
       expect(a.w.width()).toBe(fine);
       a.dispose();
       const b = await widthFor(sidebar, "coarse");
       expect(b.w.width()).toBe(coarse);
-      b.w.set(150, true);
-      expect(b.w.width()).toBe(256);
+      b.w.set(170, true);
+      expect(b.w.width()).toBe(312);
       b.dispose();
     }
+  });
+
+  it("closes the Notes panel and keeps the 56px rail when dragged narrow, and opens it again at the narrowest panel", async () => {
+    const a = await widthFor({}, "fine");
+    a.w.set(150, false);
+    expect([a.w.width(), a.w.collapsed()]).toEqual([56, true]);
+    a.w.set(150, true);
+    await vi.waitFor(() => expect([a.w.width(), a.w.collapsed()]).toEqual([56, true]));
+    a.w.set(160, true);
+    await vi.waitFor(() => expect([a.w.width(), a.w.collapsed()]).toEqual([236, false]));
+    a.dispose();
   });
 });

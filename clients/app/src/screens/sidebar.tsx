@@ -27,19 +27,20 @@ export interface NavItem {
   optional?: boolean;
 }
 
-const WIDTH_DEFAULT = 220;
-// The header (workspace button and three tools) needs this much to stay whole.
-const WIDTH_MIN = 200;
-// On a touch screen the Notes heading's four 44px buttons need this much,
-// whatever width another device saved.
-const TOUCH_WIDTH = 256;
+// Widths are of the whole sidebar: the rail plus the Notes panel beside it.
+export const RAIL_WIDTH = 56;
+const WIDTH_DEFAULT = RAIL_WIDTH + 228;
+// The Notes heading and its five buttons need a 180px panel.
+const WIDTH_MIN = RAIL_WIDTH + 180;
+// On a touch screen the five buttons are 38px or wider, whatever width
+// another device saved.
+const TOUCH_WIDTH = RAIL_WIDTH + 256;
 const touch = () => typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
 const widthMin = () => (touch() ? TOUCH_WIDTH : WIDTH_MIN);
 const widthDefault = () => (touch() ? TOUCH_WIDTH : WIDTH_DEFAULT);
-const WIDTH_MAX = 480;
-// Dragged narrower than this, the sidebar becomes a column of icons.
-const COLLAPSE_BELOW = 140;
-export const RAIL_WIDTH = 56;
+const WIDTH_MAX = 520;
+// Dragged narrower than this, the Notes panel closes and the rail stays.
+const COLLAPSE_BELOW = RAIL_WIDTH + 100;
 
 // The member's `sidebar` preference, so the layout follows them to every device.
 interface Saved { order?: string[]; hidden?: string[]; shown?: string[]; width?: number | undefined; collapsed?: boolean | undefined }

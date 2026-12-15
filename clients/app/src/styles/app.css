@@ -763,15 +763,11 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
 .settings .row.flash { animation: row-flash 1.6s var(--ease-out); }
 @keyframes row-flash { from { background: color-mix(in srgb, var(--accent) 22%, transparent); } }
 .side .head .workspace { flex: 1; min-width: 0; padding: 6px 8px; }
-/* Beside the three tools the name needs the caret's room; the hover fill
-   still marks the name as the switcher. */
-.side:not(.rail) .head:has(> .icon-btn) { gap: 0; }
-.side .head:has(> .icon-btn) .workspace .caret { display: none; }
-.side .head .icon-btn { position: relative; width: 28px; height: 28px; flex: none; color: var(--ink-3); }
-@media (hover: hover) and (pointer: fine) { .side .head .icon-btn:hover { color: var(--ink); } }
+.side .rail-end .icon-btn { position: relative; width: 40px; height: 36px; flex: none; color: var(--ink-3); }
+@media (hover: hover) and (pointer: fine) { .side .rail-end .icon-btn:hover { color: var(--ink); } }
 /* The unread count: a quiet pill off the bell's top-right corner, placed from
    the button's centre so it clears the 16px glyph at any button size. */
-.side .head .icon-btn .dot {
+.side .rail-end .icon-btn .dot {
   position: absolute;
   top: calc(50% - 13px);
   left: calc(50% + 5px);
@@ -872,17 +868,25 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
 .side .tree { flex: 1; overflow-y: auto; padding: 0 8px 8px; }
 .side .tree .empty { padding: 6px 8px; font-size: var(--text-sm); color: var(--ink-3); }
 
-/* Icon rail: the sidebar dragged narrower than it can show labels. */
-.side.rail .head { flex-direction: column; padding: 6px 0 0; }
-.side.rail .head .workspace { position: relative; flex: none; width: auto; padding: 6px; }
+/* Desktop: a column of screen icons, and the Notes panel beside it unless
+   the sidebar was dragged narrow. Only the rail's middle scrolls. */
+.app > .side.rail { flex-direction: row; }
+.side-rail { display: flex; flex: none; flex-direction: column; width: 56px; min-height: 0; box-sizing: border-box; border-right: 1px solid var(--line); }
+.side.panel-closed .side-rail { border-right: 0; }
+.rail-end { display: flex; flex: none; flex-direction: column; align-items: center; gap: 2px; padding: 8px 0; }
+.rail-end:first-child { margin: 0 10px; padding-inline: 0; border-bottom: 1px solid var(--line); }
+.rail-nav { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
+.side-panel { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
+.side.rail .workspace { position: relative; flex: none; width: auto; padding: 9px 11px; border-radius: var(--radius); }
 /* Over the logo's corner, so an invitation arriving does not move the logo. */
 .side.rail .workspace .invite-dot { position: absolute; top: 4px; right: 4px; }
 .side.rail .workspace :is(.name, .caret) { display: none; }
-.side.rail nav { padding: 4px 6px; }
+.side.rail nav { padding: 4px 8px; }
 .side.rail nav a { justify-content: center; padding-inline: 0; }
 .side.rail nav a .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .side.rail nav[aria-labelledby="side-extensions"] { margin: 4px 10px 0; padding: 4px 0 0; border-top: 1px solid var(--line); }
-.side.rail :is(.tree-head, .tree) { display: none; }
+.side-rail .tree-head { display: none; }
+.side-panel .tree-head { padding-top: 12px; }
 
 /* Page tree: sections, folders and pages, in the sidebar and on Pages */
 .page-tree { min-height: 48px; border-radius: var(--radius); }

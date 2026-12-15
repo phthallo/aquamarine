@@ -1,0 +1,51 @@
+// @vitest-environment jsdom
+import { describe, it, expect, vi, afterEach } from "vitest";
+import { render } from "solid-js/web";
+import { Store } from "../src/store";
+import { fakeServer, memoryStorage } from "./fake_server.js";
+import { Shell } from "../src/screens/shell";
+import { screen } from "./screen_media";
+
+afterEach(() => { vi.unstubAllGlobals(); document.body.replaceChildren(); });
+
+async function mount(sidebar: object = {}) {
+  screen(1440, 900, "fine");
+  const server = fakeServer({ preferences: { sidebar } });
+  const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+  await store.refresh();
+  location.hash = "#/today";
+  const root = document.createElement("div");
+  document.body.append(root);
+  const dispose = render(() => <Shell store={store} />, root);
+  const side = await vi.waitFor(() => root.querySelector<HTMLElement>("aside.side") ?? Promise.reject(new Error("no sidebar")));
+  return { root, side, dispose };
+}
+
+const labels = (el: Element | null) => [...(el?.querySelectorAll("button, a") ?? [])].map((b) => b.getAttribute("aria-label") || b.getAttribute("title") || b.textContent);
+
+describe("the desktop sidebar", () => {
+  it("shows the screens as a rail of icons with tooltips, and only Notes in the panel beside it, the rail first in Tab order", async () => {
+    const { side, dispose } = await mount();
+    const [top, bottom] = side.querySelectorAll(".side-rail > .rail-end");
+    expect(labels(top)).toEqual(["Switch workspace: Personal", "Search and commands"]);
+    expect(labels(bottom)).toEqual(["Notifications", "Capture"]);
+    const links = [...side.querySelectorAll<HTMLAnchorElement>(".rail-nav nav a")];
+    expect(links.map((a) => a.title)).toEqual(expect.arrayContaining(["Today", "Calendar", "Lists"]));
+    expect(links.every((a) => a.title)).toBe(true);
+    expect(links.find((a) => a.title === "Today")!.getAttribute("aria-current")).toBe("page");
+
+    const panel = side.querySelector(".side-panel")!;
+    expect(panel.querySelector(".tree-head")!.textContent).toContain("Notes");
+    expect(panel.querySelector("nav")).toBeNull();
+    expect(bottom.compareDocumentPosition(panel.querySelector("button[aria-label='New note']")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    dispose();
+  });
+
+  it("keeps the rail and drops the Notes panel when the sidebar was dragged narrow", async () => {
+    const { root, side, dispose } = await mount({ collapsed: true });
+    expect(side.querySelector(".side-panel")).toBeNull();
+    expect(side.querySelectorAll(".rail-nav nav a").length).toBeGreaterThan(0);
+    expect(root.querySelector<HTMLElement>(".app")!.style.getPropertyValue("--sidebar")).toBe("56px");
+    dispose();
+  });
+});
