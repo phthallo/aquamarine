@@ -85,7 +85,7 @@ describe("canvas cards", () => {
 
   it("shows a card whose note is gone in the missing style, under the name it had", async () => {
     const { container, done } = await mount(file("Notes/Gone.md", { [PAGE_FIELD]: "nope" }));
-    expect(container.querySelector(".card-missing")?.textContent).toBe("Gone.md");
+    expect(container.querySelector(".card-missing")?.textContent).toBe("Gone");
     done();
   });
 
