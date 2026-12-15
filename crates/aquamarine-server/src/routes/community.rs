@@ -35,8 +35,16 @@ async fn file(Path(path): Path<String>, headers: HeaderMap) -> Response {
         ApiError::not_found().into_response()
     };
     let ok = response.status().is_success();
+    // The index and manifests keep their addresses across versions, so a
+    // cached copy would hide updates. The app asks for an entry's main file
+    // at an address that changes with each version.
+    let cache = if path.ends_with(".json") {
+        Some("no-cache")
+    } else {
+        public_cache_control()
+    };
     let out = response.headers_mut();
-    if ok && let Some(cache) = public_cache_control() {
+    if ok && let Some(cache) = cache {
         out.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
     }
     response

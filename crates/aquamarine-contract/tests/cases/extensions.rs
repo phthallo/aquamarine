@@ -846,11 +846,11 @@ fn files(env: &Env) -> Outcome {
 /// under the entry's `url`. Nothing outside `community/` is reachable.
 fn community_index(env: &Env) -> Outcome {
     let fetch = |path: &str| env.call_out("GET", path, &[("Origin", "http://other.test")], None);
-    let served = |resp: &Resp, content_type: &str| -> Outcome {
+    let served = |resp: &Resp, content_type: &str, cache: &str| -> Outcome {
         resp.status(200)?;
         let expected = [
             ("content-type", content_type),
-            ("cache-control", "public, max-age=3600"),
+            ("cache-control", cache),
             ("access-control-allow-origin", "*"),
         ];
         for (name, value) in expected {
@@ -866,7 +866,7 @@ fn community_index(env: &Env) -> Outcome {
     };
 
     let index = fetch("/extensions/index.json")?;
-    served(&index, "application/json")?;
+    served(&index, "application/json", "no-cache")?;
     let entry = index
         .body
         .as_array()
@@ -875,11 +875,11 @@ fn community_index(env: &Env) -> Outcome {
     let folder = format!("/extensions/{}", entry["url"].as_str().unwrap_or_default());
 
     let manifest = fetch(&format!("{folder}manifest.json"))?;
-    served(&manifest, "application/json")?;
+    served(&manifest, "application/json", "no-cache")?;
     manifest.same("/id", json!("word-count"))?;
     let main = manifest.at("/main").as_str().unwrap_or_default();
     let code = fetch(&format!("{folder}{main}"))?;
-    served(&code, "text/javascript")?;
+    served(&code, "text/javascript", "public, max-age=3600")?;
     let on_disk = format!(
         "{}/../../community/word-count/{main}",
         env!("CARGO_MANIFEST_DIR")
