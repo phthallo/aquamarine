@@ -142,6 +142,11 @@ function screenFaults() {
     }
     if (RTL.test(text) && el.scrollWidth > el.clientWidth + 1 && s.unicodeBidi !== "plaintext" && s.direction !== "rtl") out.add(`Arabic or Hebrew cut at its start: ${where(el)} "${text.slice(0, 24)}"`);
   }
+  // Overlapping events share a week column; past 3 the rest go in a "+N" chip.
+  for (const b of document.querySelectorAll(".week .col .block")) {
+    const w = b.getBoundingClientRect().width;
+    if (w && w < 47) out.add(`week block ${Math.round(w)}px wide: "${b.textContent.trim().slice(0, 24)}"`);
+  }
   for (const p of document.querySelectorAll(".ProseMirror > p")) {
     if (!RTL.test(p.textContent)) continue;
     const range = document.createRange();

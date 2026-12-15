@@ -1,4 +1,4 @@
-import { createSignal, createEffect, on, onCleanup, For, Show, type Component } from "solid-js";
+import { createMemo, createSignal, createEffect, on, onCleanup, For, Show, type Component } from "solid-js";
 import { Dynamic } from "solid-js/web";
 import { CalendarDays, Circle, CircleCheck, FileText, Folder, Repeat, Search, Shapes, type LucideProps } from "lucide-solid";
 import type { Store } from "../store";
@@ -76,11 +76,15 @@ export function score(query: string, item: Command): number | null {
   return best > 0 ? best : null;
 }
 
+// dayWords runs for every task and note on each keystroke, and
+// toLocaleString builds a formatter each call.
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
 // A day written out, "14 December", so a month's name finds a daily note or
 // a task due that day whatever the date format shows.
 export function dayWords(ymd: string | null | undefined): string[] {
   const day = ymd ? titleDay(ymd) : null;
-  return day ? [`${day.getDate()} ${day.toLocaleString("en", { month: "long" })} ${day.getFullYear()}`] : [];
+  return day ? [`${day.getDate()} ${MONTHS[day.getMonth()]} ${day.getFullYear()}`] : [];
 }
 
 // Letters in order is the loosest match, a score of 2 or less: such
@@ -112,13 +116,13 @@ export function PaletteSearch(props: { store: Store; nav: PaletteNav; commands: 
   const s = props.store;
   const [query, setQuery] = createSignal("");
   const [selected, setSelected] = createSignal(0);
-  const ranked = () => {
+  const ranked = createMemo(() => {
     const q = query();
     return props.commands()
       .map((item, i) => ({ item, i, rank: score(q, item) }))
       .filter((m) => m.rank != null)
       .sort((a, b) => b.rank! - a.rank! || a.i - b.i);
-  };
+  });
   const local = () => ranked().filter((m) => !query().trim() || m.rank! > LOOSE).map((m) => m.item);
   const loose = () => ranked().filter((m) => m.rank! <= LOOSE).map((m) => m.item);
   // The store only holds synced, open records; when few of them match, the
