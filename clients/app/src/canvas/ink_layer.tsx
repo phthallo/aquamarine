@@ -7,11 +7,12 @@
 // ./pen_input.ts); touch always goes on to the surface. One stroke is one
 // undo step, and so is one eraser press, however many strokes it removes.
 
-import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, untrack } from "solid-js";
 import { Portal } from "solid-js/web";
 import { Eraser, MousePointer2, PenLine } from "lucide-solid";
 import { IconButton } from "~/ui/icon-button";
-import { erasedBy, INK_COLORS, INK_SIZES, makeStroke, readInk, writeInk, type InkPoint, type Sample, type Stroke } from "./ink";
+import { erasedBy, INK_COLORS, INK_SIZES, makeStroke, readInk, strokeBounds, writeInk, type InkPoint, type Sample, type Stroke } from "./ink";
+import { drawnRect, MARGIN, overlaps, type Box } from "./viewport";
 import { loadFreehand, strokePath } from "./ink_path";
 import { PenInput, type Tool } from "./pen_input";
 import type { InkSlot } from "./surface";
@@ -26,6 +27,9 @@ const ERASER_RADIUS = 8;
 const TOOLS = ".canvas-ink-tools";
 // What a pen with the select tool leaves to the surface.
 const SURFACE_TARGETS = "[data-node], [data-handle], .canvas-edge, .canvas-edge-input, [data-canvas-live]";
+// The drawn region is narrowed again once it is this many screens wide.
+const REGION_SHRINK = 4;
+const contains = (outer: Box, inner: Box) => inner.x >= outer.x && inner.y >= outer.y && inner.x + inner.width <= outer.x + outer.width && inner.y + inner.height <= outer.y + outer.height;
 const COLOR_NAMES: Record<string, string> = { "1": "Red", "2": "Orange", "3": "Yellow", "4": "Green", "5": "Cyan", "6": "Purple" };
 
 export const inkFill = (color: string | undefined) => (color === undefined ? "var(--ink)" : color in COLOR_NAMES ? `var(--canvas-ink-${color})` : color);
@@ -53,16 +57,46 @@ export function InkLayer(props: { slot: InkHost }) {
   const load = () => { if (!freehand()) void loadFreehand().then(setFreehand); };
   createEffect(() => { if (strokes().length) load(); });
 
-  // A stroke's path, kept by id: a stroke never changes once drawn.
+  // A stroke's path and box, kept by id: a stroke never changes once drawn.
   const paths = new Map<string, string>();
+  const boxes = new Map<string, Box>();
   const pathOf = (fh: Freehand, s: Stroke) => {
     let d = paths.get(s.id);
     if (d === undefined) paths.set(s.id, (d = strokePath(fh, s)));
     return d;
   };
+  const boxOf = (s: Stroke) => {
+    let b = boxes.get(s.id);
+    if (!b) {
+      const { minX, minY, maxX, maxY } = strokeBounds(s);
+      boxes.set(s.id, (b = { x: minX, y: minY, width: maxX - minX, height: maxY - minY }));
+    }
+    return b;
+  };
+  const byId = createMemo(() => new Map(strokes().map((s) => [s.id, s])));
   createEffect(() => {
-    const ids = new Set(strokes().map((s) => s.id));
+    const ids = byId();
     for (const id of paths.keys()) if (!ids.has(id)) paths.delete(id);
+    for (const id of boxes.keys()) if (!ids.has(id)) boxes.delete(id);
+  });
+
+  // Only strokes in `region` are in the DOM: the screen and a margin
+  // around it. It moves only when the screen leaves it or zooms well inside
+  // it, so panning within the margin changes nothing.
+  const [screen, setScreen] = createSignal({ width: 0, height: 0 });
+  const [region, setRegion] = createSignal<Box | null>(null);
+  createEffect(() => {
+    const v = slot.view();
+    const { width, height } = screen();
+    if (!width || !height) return;
+    const seen = drawnRect(v, width, height, 0);
+    const r = untrack(region);
+    if (!r || !contains(r, seen) || r.width > seen.width * REGION_SHRINK) setRegion(drawnRect(v, width, height, MARGIN));
+  });
+  const shown = createMemo(() => {
+    const r = region();
+    const all = strokes();
+    return (r ? all.filter((s) => overlaps(boxOf(s), r)) : all).map((s) => s.id);
   });
 
   const inTools = (e: Event) => e.target instanceof Element && !!e.target.closest(TOOLS);
@@ -175,8 +209,13 @@ export function InkLayer(props: { slot: InkHost }) {
     root.addEventListener("pointercancel", cancel, true);
     root.addEventListener("keydown", key, true);
     root.addEventListener("dblclick", dblclick, true);
+    const measure = () => { const r = root.getBoundingClientRect(); setScreen({ width: r.width, height: r.height }); };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(root);
     setMounted(true);
     onCleanup(() => {
+      ro.disconnect();
       root.removeEventListener("pointerdown", down, true);
       root.removeEventListener("pointermove", move, true);
       root.removeEventListener("pointerup", up, true);
@@ -195,8 +234,13 @@ export function InkLayer(props: { slot: InkHost }) {
         <Show when={freehand()}>
           {(fh) => (
             <>
-              <For each={strokes()}>
-                {(s) => <path d={pathOf(fh(), s)} fill={inkFill(s.color)} class={erasing().has(s.id) ? "erasing" : undefined} />}
+              {/* By id, so a change elsewhere in the canvas keeps the paths' elements. */}
+              <For each={shown()}>
+                {(id) => (
+                  <Show when={byId().get(id)}>
+                    {(s) => <path d={pathOf(fh(), s())} fill={inkFill(s().color)} class={erasing().has(id) ? "erasing" : undefined} />}
+                  </Show>
+                )}
               </For>
               <Show when={live()}>
                 {(l) => <path d={strokePath(fh(), { id: "", points: l().points, size: size(), pen: l().pen })} fill={inkFill(color())} />}
