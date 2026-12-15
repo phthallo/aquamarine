@@ -23,15 +23,20 @@ import { ExtensionProposals } from "../screens/ai_inline";
 import { tagRoute } from "../screens/tag";
 import { tagName } from "../collection_keys";
 
+// Attributes the frame reads as names, paths or text, never as a URL.
+// DOMPurify drops an allowed attribute whose value looks like a URL with an
+// unknown scheme, which took "list:books:more" and a question with a colon.
+const DATA_ATTR = [
+  "data-command", "data-action", "data-value", "data-go", "data-note", "data-key",
+  "data-confirm", "data-confirm-body", "data-confirm-label", "data-confirm-danger", "data-picker", "data-reorder", "data-chart", "data-points",
+  "data-icon", "data-icon-only", "data-collapse", "data-mentions", "data-empty", "data-note-action", "data-note-action-label", "data-image", "data-image-size", "data-alt", "data-image-input", "data-ref", "data-tag",
+  "data-record", "data-ask"
+];
 const PURIFY = {
   FORBID_TAGS: ["img", "picture", "source", "video", "audio", "iframe", "object", "embed", "svg", "math", "link", "style", "meta", "base"],
   FORBID_ATTR: ["style", "srcset", "src", "action", "formaction", "ping", "background", "poster", "href"],
-  ADD_ATTR: [
-    "data-command", "data-action", "data-value", "data-go", "data-url", "data-note", "data-key",
-    "data-confirm", "data-confirm-body", "data-confirm-label", "data-confirm-danger", "data-picker", "data-reorder", "data-chart", "data-points",
-    "data-icon", "data-icon-only", "data-collapse", "data-mentions", "data-empty", "data-note-action", "data-note-action-label","data-image", "data-image-size", "data-alt", "data-image-input", "data-ref", "data-tag",
-    "data-record", "data-ask"
-  ],
+  ADD_ATTR: [...DATA_ATTR, "data-url"],
+  ADD_URI_SAFE_ATTR: DATA_ATTR,
   ALLOW_DATA_ATTR: false
 };
 

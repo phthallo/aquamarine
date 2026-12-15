@@ -7,7 +7,6 @@
 // or changed over MCP gets them too.
 const SUBS = "subscriptions";
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
-const CURRENCY = /^[A-Z]{3}$/;
 const DEFAULT_REMIND = 3;
 const NAMED = {
   weekly: { every: 1, unit: "week" },
@@ -32,7 +31,8 @@ const { html } = aquamarine.ui;
 // Shown once, on the next render.
 let notice = "";
 let calendarWarned = false;
-let problem = "";
+// What was wrong with the last save: { field, text }, field null for the form.
+let problem = null;
 const drafts = new Map();
 // Deleted records by id, for Undo.
 const deleted = new Map();
@@ -167,14 +167,73 @@ function money(amount, currency, { whole = false, locale } = {}) {
   }
 }
 
+// Currencies ------------------------------------------------------------------
+
+// ISO 4217 codes. Intl.NumberFormat formats any three letters, "DOL" too, so
+// only this list says whether a code is real.
+const FALLBACK_CODES = ["AED", "ARS", "AUD", "BRL", "CAD", "CHF", "CLP", "CNY", "COP", "CZK", "DKK", "EGP", "EUR", "GBP", "HKD", "HUF", "IDR", "ILS", "INR", "ISK", "JPY", "KRW", "MXN", "MYR", "NGN", "NOK", "NZD", "PHP", "PKR", "PLN", "RON", "SAR", "SEK", "SGD", "THB", "TRY", "TWD", "UAH", "USD", "VND", "ZAR"];
+const CODES = (() => {
+  try {
+    const all = Intl.supportedValuesOf("currency");
+    if (all.length) return new Set(all);
+  } catch { /* older engines */ }
+  return new Set(FALLBACK_CODES);
+})();
+const isCode = (code) => typeof code === "string" && CODES.has(code);
+const DOLLARS = new Set(["AUD", "CAD", "NZD", "USD", "SGD", "HKD"]);
+// Before 1.2.1 the currency was a text box that kept the first three
+// letters of what was typed, so "dollars" was saved as "DOL". These are the
+// cut-down words with one clear meaning; "DOL" is the workspace's dollar,
+// and stays unknown in a workspace that doesn't use one. Others, such as
+// "KRO" for kronor, stay as they are and show as unknown.
+const CUT_WORDS = {
+  DOL: "dollar", BUC: "dollar", AUS: "AUD", CAN: "CAD", POU: "GBP", STE: "GBP", QUI: "GBP",
+  YEN: "JPY", YUA: "CNY", RMB: "CNY", RUP: "INR", WON: "KRW", REA: "BRL", SHE: "ILS", SWI: "CHF"
+};
+
+// The ISO code a stored currency stands for, or null when it is unknown or
+// could be several. `home` is the workspace's own currency.
+function repairedCurrency(stored, home) {
+  const meant = CUT_WORDS[String(stored ?? "").toUpperCase()];
+  if (!meant) return null;
+  if (meant !== "dollar") return meant;
+  return DOLLARS.has(home) ? home : null;
+}
+
+async function homeCurrency() {
+  const code = (await aquamarine.workspace.info().catch(() => null))?.currency;
+  return isCode(code) ? code : "USD";
+}
+
+// "AUD · Australian dollar", or the code alone where names are missing.
+function currencyLabel(code) {
+  try {
+    const name = new Intl.DisplayNames(undefined, { type: "currency" }).of(code);
+    return name && name !== code ? `${code} · ${name}` : code;
+  } catch {
+    return code;
+  }
+}
+
+// The currency menu: those in use and the workspace's first, then the rest.
+// A stored code that is not a currency stays chosen until it is changed, so
+// a save never swaps it without the person seeing.
+function currencyOptions(chosen, used, home) {
+  const first = [...new Set([home, ...used].filter(isCode))].sort();
+  const rest = [...CODES].filter((c) => !first.includes(c)).sort();
+  const option = (code) => html`<option value="${code}"${code === chosen ? aquamarine.ui.raw(" selected") : ""}>${currencyLabel(code)}</option>`;
+  const unknown = chosen && !isCode(chosen) ? html`<option value="${chosen}" selected>${chosen} · not a currency</option>` : "";
+  return html`${unknown}${first.map(option)}<optgroup label="All currencies">${rest.map(option)}</optgroup>`;
+}
+
 // The currency a new subscription starts with: the one most already use,
 // else the workspace's.
 async function defaultCurrency(records) {
   const counts = new Map();
-  for (const r of records) counts.set(r.data.currency, (counts.get(r.data.currency) || 0) + 1);
+  for (const r of records) if (isCode(r.data.currency)) counts.set(r.data.currency, (counts.get(r.data.currency) || 0) + 1);
   const used = [...counts.entries()].sort((a, b) => b[1] - a[1])[0];
   if (used) return used[0];
-  return (await aquamarine.workspace.info().catch(() => null))?.currency || "USD";
+  return homeCurrency();
 }
 
 function cycleText(cycle) {
@@ -303,8 +362,14 @@ async function reconcileAll() {
   const events = await aquamarine.calendar.list();
   // A full page may leave events out, so each record then asks for its own.
   const whole = events.length < EVENT_LIST_LIMIT;
+  const home = await homeCurrency();
   let failed = false;
   for (const record of records) {
+    const code = record.data && !isCode(record.data.currency) ? repairedCurrency(record.data.currency, home) : null;
+    if (code) {
+      const fixed = await aquamarine.records.update(SUBS, record.id, { currency: code }).then(() => true, () => false);
+      if (fixed) record.data = { ...record.data, currency: code };
+    }
     const plan = record.data && planFor(record.data, today);
     if (!plan) continue;
     const patch = { anchor: plan.anchor, next_renewal: plan.next };
@@ -378,7 +443,11 @@ function row(r, size) {
   // list's own template would then escape.
   const aside = !active ? html`<span class="ext-aside"><span class="chip">Paused</span></span>`
     : DAY.test(d.next_renewal || "") ? html`<span class="ext-aside">${size === "compact" ? "" : "Renews "}${aquamarine.ui.date(d.next_renewal)}</span>` : "";
-  return html`<li><button type="button" class="ext-item" data-go="${r.id}"><span class="ext-item-text"><strong>${d.name}</strong><span class="muted">${price}</span></span>${aside}</button></li>`;
+  return html`<li><button type="button" class="ext-item" data-go="${r.id}"><span class="ext-item-text"><strong>${d.name}</strong><span class="muted">${price}${unknownCurrency(d)}</span></span>${aside}</button></li>`;
+}
+
+function unknownCurrency(d) {
+  return isCode(d.currency) ? "" : html` <span class="chip">Unknown currency</span>`;
 }
 
 async function listPage(records, size) {
@@ -419,7 +488,7 @@ function detailPage(record) {
     ])}</div></header>` +
     shown +
     html`<dl class="ext-facts-list">` +
-    fact("Price", `${money(Number(d.amount) || 0, d.currency)} ${cycleText(d.cycle)}`) +
+    fact("Price", html`${money(Number(d.amount) || 0, d.currency)} ${cycleText(d.cycle)}${unknownCurrency(d)}`) +
     fact("Next renewal", isActive(d) && DAY.test(d.next_renewal || "") ? aquamarine.ui.date(d.next_renewal) : "") +
     fact("Status", isActive(d) ? "Active" : "Paused or cancelled") +
     fact("Reminder", isActive(d) ? (remind > 0 ? `${remind} ${remind === 1 ? "day" : "days"} before it renews` : "Off") : "") +
@@ -430,26 +499,28 @@ function detailPage(record) {
     (d.notes ? html`<p class="ext-lede">${d.notes}</p>` : "");
 }
 
-function field(label, input) {
-  return html`<label class="ext-field"><span>${label}</span>${input}</label>`;
+// A field with the save's error under it when the error is about this field.
+function field(label, input, key) {
+  const wrong = key && problem?.field === key;
+  return html`<label class="ext-field${wrong ? " invalid" : ""}"><span>${label}</span>${input}${wrong ? html`<small class="ext-field-error" role="alert">${problem.text}</small>` : ""}</label>`;
 }
 
-function editPage(record, draft, currency) {
+function editPage(record, draft, { currency, used, home }) {
   const d = draft || record?.data || { currency, cycle: "monthly", remind_days: DEFAULT_REMIND };
   const cycle = cycleValue(d.cycle);
   const choices = CYCLE_CHOICES.some(([v]) => v === cycle) ? CYCLE_CHOICES : [...CYCLE_CHOICES, [cycle, `Every ${cycleText(cycleFromValue(cycle)).replace(/^every /, "")}`]];
-  const error = problem ? html`<p class="ext-error" role="alert">${problem}</p>` : "";
+  const error = problem && !problem.field ? html`<p class="ext-error" role="alert">${problem.text}</p>` : "";
   const back = record ? record.id : "";
   return html`<button type="button" class="ext-back" data-go="${back}">${record ? record.data.name : "Subscriptions"}</button>` +
     html`<header><h1>${record ? "Edit subscription" : "New subscription"}</h1></header>` + error +
     html`<form class="ext-form" data-action="save">` +
-    field("Name", html`<input name="sub_name" value="${d.name ?? ""}" maxlength="120" required>`) +
+    field("Name", html`<input name="sub_name" value="${d.name ?? ""}" maxlength="120" required>`, "name") +
     html`<div class="ext-row">` +
-    field("Price", html`<input type="number" name="amount" value="${d.amount ?? ""}" min="0" step="0.01" required>`) +
-    field("Currency", html`<input name="currency" value="${d.currency ?? currency}" maxlength="3" required>`) +
-    field("Renews", html`<select name="cycle">${choices.map(([v, label]) => html`<option value="${v}"${v === cycle ? aquamarine.ui.raw(" selected") : ""}>${label}</option>`)}</select>`) +
+    field("Price", html`<input type="number" name="amount" value="${d.amount ?? ""}" min="0" step="0.01" required>`, "amount") +
+    field("Currency", html`<select name="currency" required>${currencyOptions(d.currency ?? currency, used, home)}</select>`, "currency") +
+    field("Renews", html`<select name="cycle">${choices.map(([v, label]) => html`<option value="${v}"${v === cycle ? aquamarine.ui.raw(" selected") : ""}>${label}</option>`)}</select>`, "cycle") +
     html`</div><div class="ext-row">` +
-    field("Next renewal", html`<input type="date" name="next_renewal" value="${d.next_renewal ?? ""}" required>`) +
+    field("Next renewal", html`<input type="date" name="next_renewal" value="${d.next_renewal ?? ""}" required>`, "next_renewal") +
     field("Remind me, days before", html`<input type="number" name="remind_days" value="${d.remind_days ?? DEFAULT_REMIND}" min="0" max="60" step="1">`) +
     html`</div>` +
     field("Category", html`<input name="category" value="${d.category ?? ""}" maxlength="60" placeholder="e.g. Streaming">`) +
@@ -463,7 +534,7 @@ function editPage(record, draft, currency) {
 
 const list = (value) => (Array.isArray(value) ? value : value == null || value === "" ? [] : [value]);
 
-// The form's fields as a record, or a message saying what is wrong.
+// The form's fields as a record, or the field that is wrong and why.
 function formToData(fields) {
   const text = (key, max) => String(fields[key] ?? "").trim().slice(0, max);
   const amount = Math.round(parseFloat(fields.amount) * 100) / 100;
@@ -471,7 +542,7 @@ function formToData(fields) {
   const data = {
     name: text("sub_name", 120),
     amount,
-    currency: text("currency", 3).toUpperCase(),
+    currency: text("currency", 3),
     cycle: cycleFromValue(fields.cycle),
     next_renewal: text("next_renewal", 10),
     remind_days: Number.isInteger(remind) ? Math.min(60, Math.max(0, remind)) : DEFAULT_REMIND,
@@ -482,12 +553,12 @@ function formToData(fields) {
     active: fields.active ? null : false
   };
   if (!data.shared_with.length) data.shared_with = null;
-  const error = !data.name ? "Give it a name."
-    : !(amount >= 0) ? "Write the price as a number, such as 15.99."
-      : !CURRENCY.test(data.currency) ? "Write the currency as a three-letter code, such as USD or EUR."
-        : !data.cycle ? "Choose how often it renews."
-          : !DAY.test(data.next_renewal) ? "Choose the date it next renews."
-            : "";
+  const error = !data.name ? { field: "name", text: "Give it a name." }
+    : !(amount >= 0) ? { field: "amount", text: "Write the price as a number, such as 15.99." }
+      : !isCode(data.currency) ? { field: "currency", text: "Choose a currency from the list." }
+        : !data.cycle ? { field: "cycle", text: "Choose how often it renews." }
+          : !DAY.test(data.next_renewal) ? { field: "next_renewal", text: "Choose the date it next renews." }
+            : null;
   return { data, error };
 }
 
@@ -502,16 +573,20 @@ aquamarine.views.register({
     if (id !== "new" && sub !== "edit") drafts.clear();
     try {
       if (!id) return listPage(await reconcile().catch(() => aquamarine.records.list(SUBS, { limit: LIST_LIMIT })), size);
-      if (id === "new") return editPage(null, drafts.get(path), await defaultCurrency(await aquamarine.records.list(SUBS, { limit: LIST_LIMIT })));
+      const currencies = async () => {
+        const all = await aquamarine.records.list(SUBS, { limit: LIST_LIMIT });
+        return { currency: await defaultCurrency(all), used: all.map((r) => r.data.currency), home: await homeCurrency() };
+      };
+      if (id === "new") return editPage(null, drafts.get(path), await currencies());
       const record = await aquamarine.records.get(SUBS, id).catch((e) => {
         if (e.message === "not found") return null;
         throw e;
       });
       if (!record) return html`<button type="button" class="ext-back" data-go="">Subscriptions</button><div class="ext-empty"><p>This subscription was deleted.</p></div>`;
-      if (sub === "edit") return editPage(record, drafts.get(path), record.data.currency);
+      if (sub === "edit") return editPage(record, drafts.get(path), { ...(await currencies()), currency: record.data.currency });
       return detailPage(record);
     } finally {
-      problem = "";
+      problem = null;
     }
   },
   async action(name, data, { path }) {
