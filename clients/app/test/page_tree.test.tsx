@@ -32,6 +32,37 @@ describe("page tree", () => {
     document.body.replaceChildren();
   });
 
+  it("is one Tab stop, with arrow keys moving between rows and opening a folder", async () => {
+    const server = fakeServer({ pages: [...pages, { id: "n1", title: "Plan", kind: "note", parent_id: "f1", body: "", tags: [], updated_at: "2026-11-01T00:00:00Z" }, { id: "n2", title: "Ideas", kind: "note", body: "", tags: [], updated_at: "2026-11-01T00:00:00Z" }] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const root = document.createElement("div");
+    document.body.append(root);
+    render(() => <PageTree store={store} nav={nav} />, root);
+    const stops = () => [...root.querySelectorAll<HTMLElement>("a[href], button, [tabindex]")].filter((el) => el.tabIndex >= 0);
+    const key = (key: string) => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+    const rows = () => [...root.querySelectorAll<HTMLElement>("[data-menu-trigger]")];
+    expect(stops()).toEqual([rows()[0]]);
+
+    rows()[0]!.focus();
+    key("End");
+    expect(document.activeElement).toBe(rows().at(-1));
+    key("Home");
+    expect(document.activeElement).toBe(rows()[0]);
+    const work = rows().find((r) => r.textContent?.includes("Work"))!;
+    for (let i = 0; i < rows().length && document.activeElement !== work; i++) key("ArrowDown");
+    expect(document.activeElement).toBe(work);
+    key("ArrowRight");
+    expect(work.getAttribute("aria-expanded")).toBe("true");
+    await Promise.resolve();
+    key("ArrowDown");
+    expect(document.activeElement?.textContent).toContain("Plan");
+    expect(stops()).toEqual([document.activeElement]);
+    key("ArrowUp");
+    key("ArrowLeft");
+    expect(work.getAttribute("aria-expanded")).toBe("false");
+  });
+
   it("keeps the folders opened in each of two trees across a reload", async () => {
     const { mount } = await setup();
     const sidebar = mount();

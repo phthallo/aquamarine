@@ -80,6 +80,23 @@ describe("an unknown address in the shell", () => {
 });
 
 describe("the sidebar in the shell", () => {
+  it("comes after a skip link that puts focus on the screen's heading", async () => {
+    const server = fakeServer({});
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    location.hash = "#/today";
+    const root = document.createElement("div");
+    document.body.append(root);
+    const dispose = render(() => <Shell store={store} />, root);
+    await wait(30);
+    const first = root.querySelector<HTMLElement>("a[href], button, [tabindex]:not([tabindex='-1'])")!;
+    expect(first.textContent).toBe("Skip to main content");
+    first.click();
+    expect(location.hash).toBe("#/today");
+    expect(document.activeElement).toBe(root.querySelector(".main h1"));
+    dispose();
+  });
+
   it("is entered by Tab at its first control, with the width handle last", async () => {
     const server = fakeServer({});
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });

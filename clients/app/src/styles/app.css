@@ -133,6 +133,14 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .onboarding .segment { align-self: flex-start; }
 
 /* Shell */
+/* Fixed, so it takes no cell in the grid; above the window until focused. */
+.skip-link {
+  position: fixed; top: 8px; left: 8px; z-index: 100; padding: 6px 12px;
+  background: var(--surface); color: var(--ink); border: 1px solid var(--line-strong); border-radius: var(--radius); box-shadow: var(--shadow-md);
+  font-size: var(--text-sm); font-weight: 500; text-decoration: none;
+  transform: translateY(calc(-100% - 16px));
+}
+.skip-link:focus-visible { transform: none; }
 .app {
   display: grid;
   grid-template-columns: var(--sidebar) 1fr;

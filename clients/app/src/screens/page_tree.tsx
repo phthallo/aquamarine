@@ -1,4 +1,4 @@
-import { createMemo, createSignal, onCleanup, For, Show } from "solid-js";
+import { createMemo, createSignal, onCleanup, onMount, For, Show } from "solid-js";
 import { Archive, ChevronRight, Copy, Ellipsis, FilePlus, FileText, Folder, FolderInput, FolderOpen, FolderPlus, LayoutDashboard, LayoutTemplate, PanelTop, Pencil, Smile, Star, Trash2 } from "lucide-solid";
 import { setTemplate } from "./templates";
 import { useStore } from "../solid";
@@ -251,6 +251,47 @@ export function PageTree(props: TreeProps) {
     if (row) openAt(row, button);
   }
 
+  // The tree is one Tab stop: the row last focused, else the open note,
+  // else the first row. Arrow keys move between rows and open or close
+  // folders; a row's star and actions are in its menu (Shift+F10).
+  let treeEl: HTMLElement | undefined;
+  let lastRow: HTMLElement | null = null;
+  const rows = () => [...(treeEl?.querySelectorAll<HTMLElement>("[data-menu-trigger]") ?? [])];
+  function rove() {
+    if (!treeEl) return;
+    const all = rows();
+    const current = (lastRow?.isConnected ? lastRow : null) ?? all.find((r) => r.getAttribute("aria-current") === "page") ?? all[0];
+    for (const r of all) r.tabIndex = r === current ? 0 : -1;
+    for (const b of treeEl.querySelectorAll<HTMLElement>(".tree-star, .tree-menu")) b.tabIndex = -1;
+  }
+  onMount(() => {
+    rove();
+    const watch = new MutationObserver(rove);
+    watch.observe(treeEl!, { childList: true, subtree: true, attributes: true, attributeFilter: ["aria-current"] });
+    onCleanup(() => watch.disconnect());
+  });
+  function rowFocused(e: FocusEvent) {
+    const row = rowOf(e)?.el;
+    if (!row || e.target !== row) return;
+    lastRow = row;
+    rove();
+  }
+  function arrowKey(e: KeyboardEvent) {
+    const row = rowOf(e);
+    if (!row || e.target !== row.el || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    const all = rows();
+    const at = all.indexOf(row.el);
+    const moves: Record<string, HTMLElement | undefined> = { ArrowDown: all[at + 1], ArrowUp: all[at - 1], Home: all[0], End: all.at(-1) };
+    const next = moves[e.key];
+    if (next) {
+      e.preventDefault();
+      next.focus();
+    } else if ((e.key === "ArrowRight" || e.key === "ArrowLeft") && row.el.hasAttribute("aria-expanded")) {
+      e.preventDefault();
+      toggle(row.page, e.key === "ArrowRight");
+    }
+  }
+
   // Shift+F10 and the ContextMenu key open the focused row's menu.
   function menuKey(e: KeyboardEvent) {
     if (e.key !== "ContextMenu" && !(e.key === "F10" && e.shiftKey)) return;
@@ -433,11 +474,12 @@ export function PageTree(props: TreeProps) {
       as="div"
       class="page-tree"
       classList={{ detail: !!props.detail }}
-      ref={(el: HTMLElement) => target(el, () => null)}
+      ref={(el: HTMLElement) => { treeEl = el; target(el, () => null); }}
       disabled={!menuRow()}
       onContextMenu={aim}
       onPointerDown={aim}
-      onKeyDown={menuKey}
+      onKeyDown={(e: KeyboardEvent) => { menuKey(e); arrowKey(e); }}
+      onFocusIn={rowFocused}
     >
       <Show when={starred().length}>
         <div class="favorites" role="group" aria-label="Starred notes">
