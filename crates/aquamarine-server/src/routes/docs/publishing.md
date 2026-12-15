@@ -8,7 +8,7 @@ Open a page and use the globe button in its header. Publishing takes a snapshot 
 
 Only pages can be published. Folders, sections, archived pages and conflict copies cannot.
 
-A canvas publishes the same way. The public page draws its cards, arrows, shapes and ink, fitted to the screen. Drag or scroll to pan, and pinch or Ctrl+scroll to zoom. A note card shows the note's name and links to it only while that note is published; a note's body is never shown. An image card shows its image, as an embed on a published note would; any other file card shows only its file name. Without its script the canvas still shows, fitted and fixed.
+A canvas publishes the same way. The public page draws its cards, arrows, shapes and ink, fitted to the screen. On a phone it opens at full size from the top-left, so card text stays readable, and Fit shows the whole canvas. Drag or scroll to pan, and pinch or Ctrl+scroll to zoom. A note card shows the note's name and links to it only while that note is published; a note's body is never shown. An image card shows its image, as an embed on a published note would; any other file card shows only its file name. Without its script the canvas still shows, fitted and fixed.
 
 The published copy has the page's title, body and table of contents, in the workspace's theme and custom CSS at the time of publishing. You choose whether it also shows:
 
