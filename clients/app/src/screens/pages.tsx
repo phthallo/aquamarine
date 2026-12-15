@@ -419,11 +419,17 @@ function PageEditor(props: PageViewProps) {
   // field loses focus, Enter, or the note closes), not on each autosave, so
   // linking notes never point at a half-typed title. The linking notes are
   // found before the first save: afterwards the old title no longer leads here.
-  let renaming: { old: string; linking: string[] } | null = null;
+  type Renaming = { old: string; linking: string[]; all?: Promise<void> };
+  let renaming: Renaming | null = null;
   function startRename() {
     const p = page();
     if (renaming || !p || !isNote(p) || p.locked) return;
-    renaming = { old: savedTitle, linking: notesLinking(props.store, p, savedTitle) };
+    const started: Renaming = { old: savedTitle, linking: notesLinking(props.store, p, savedTitle) };
+    // Notes still loading may link here too; they are looked through once in.
+    if (props.store.notesMissing && props.store.linkTarget(savedTitle)?.id === p.id) {
+      started.all = props.store.allNotes().then(() => { started.linking = notesLinking(props.store, p, started.old, true); });
+    }
+    renaming = started;
   }
   async function finishRename() {
     // A cleared title saves as "Untitled", which is no title to link to.
@@ -435,6 +441,7 @@ function PageEditor(props: PageViewProps) {
     renaming = null;
     const next = savedTitle;
     if (next.toLowerCase() === from.old.toLowerCase()) return;
+    await from.all;
     // The open note's own links change in the editor, which saves them.
     const self = serverId();
     const own = !disposed && self && from.linking.includes(self) ? renameLinks(body(), from.old, next) : null;
@@ -503,7 +510,12 @@ function PageEditor(props: PageViewProps) {
   createEffect(() => document.documentElement.toggleAttribute("data-writing", writing()));
   onCleanup(() => document.documentElement.removeAttribute("data-writing"));
 
-  function openWiki(name: string) {
+  function openWiki(name: string): void {
+    // A note still loading is not one to make.
+    if (props.store.notesMissing && !props.store.linkTarget(name)) {
+      void props.store.allNotes().then(() => openWiki(name));
+      return;
+    }
     const target = props.store.linkTarget(name);
     if (target) props.nav.page(target.id);
     else if (props.store.attachments.find(name)) void props.store.attachments.download(name);

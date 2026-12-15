@@ -1657,7 +1657,11 @@ const BODIES_SETTLE = 50;
 // One handler per method in spec.json; `this` is the host. The check after
 // the table fails the build's tests when the spec names a method with none.
 const HANDLERS: Record<string, Handler> = {
-  "notes.list"() { return this.store.pageList.map(withoutBody); },
+  // An extension may make the note it finds missing.
+  async "notes.list"() {
+    await this.store.allNotes();
+    return this.store.pageList.map(withoutBody);
+  },
   async "notes.get"(ext, [pageId]) {
     const known = this.store.pages.get(id(pageId))?.body != null;
     const page = await this.fetchPage(ext, id(pageId));
@@ -1671,7 +1675,10 @@ const HANDLERS: Record<string, Handler> = {
     }
     return page;
   },
-  "notes.search"(_ext, [query]) { return this.store.localSearch(str(query, "query")).pages.map(withoutBody); },
+  async "notes.search"(_ext, [query]) {
+    await this.store.allNotes();
+    return this.store.localSearch(str(query, "query")).pages.map(withoutBody);
+  },
   async "notes.mentioning"(ext, [recordId]) { return (await this.mentioning(ext.manifest.id, id(recordId))).map(withoutBody); },
   async "notes.create"(ext, [attrs]) {
     const a = pick(attrs, ["title", "body", "parent_id"], "note");

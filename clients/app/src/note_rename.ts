@@ -9,11 +9,13 @@ import { fileName } from "./note_links";
 // links to itself. Read before the rename: afterwards the old title may
 // resolve to another note. Links by an alias still go to the note and are
 // left alone.
-export function notesLinking(store: Store, page: Page, title: string): string[] {
-  if (page.kind === "canvas") return pagesLinkingCanvas(store, page, title);
+// `target`: `title` was seen to lead to `page` already, before a save that
+// may have moved it.
+export function notesLinking(store: Store, page: Page, title: string, target = false): string[] {
+  if (page.kind === "canvas") return pagesLinkingCanvas(store, page, title, target);
   // A Markdown link names the note by its file.
   const keys = [title.trim().toLowerCase(), fileName(title).toLowerCase()];
-  if (store.linkTarget(title)?.id !== page.id) return [];
+  if (!target && store.linkTarget(title)?.id !== page.id) return [];
   // A canvas card may name the note by its id alone.
   const canvases = store.linkGraph().get(page.id)?.in ?? new Set<string>();
   return [...store.pages.values()]
@@ -23,8 +25,8 @@ export function notesLinking(store: Store, page: Page, title: string): string[] 
 
 // The notes and canvases that link to canvas `page`, by any name that goes
 // to it, `page` included when it links to itself.
-function pagesLinkingCanvas(store: Store, page: Page, title: string): string[] {
-  if (store.linkTarget(`${title.trim()}.canvas`)?.id !== page.id) return [];
+function pagesLinkingCanvas(store: Store, page: Page, title: string, target: boolean): string[] {
+  if (!target && store.linkTarget(`${title.trim()}.canvas`)?.id !== page.id) return [];
   const linking = store.linkGraph().get(page.id)?.in ?? new Set<string>();
   const own = [`${title.trim()}.canvas`, `${fileName(title)}.canvas`].map((k) => k.toLowerCase());
   return [...store.pages.values()]
@@ -65,6 +67,7 @@ export async function rewriteLinks(store: Store, ids: string[], old: string, tit
 // many linking pages were not rewritten.
 export async function renameNote(store: Store, page: Page, title: string) {
   const old = page.title;
+  await store.allNotes();
   const linking = notesLinking(store, page, old);
   const rename = renameKind(store, page, old);
   await store.updatePage(page.id, { title });

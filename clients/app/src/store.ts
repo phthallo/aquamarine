@@ -488,6 +488,11 @@ export class Store extends EventTarget {
   // A refresh asked for during a sync, run once it ends; `done` resolves
   // after it.
   private _refreshAgain: { promise: Promise<void>; done: () => void } | null = null;
+  // From a refresh that showed only the first notes request until one that
+  // loaded them all.
+  private _notesMissing = false;
+  private _notesIn: Promise<void> = Promise.resolve();
+  private _notesArrived: (() => void) | null = null;
   // Outbox writes already retried after a refusal for want of encryption.
   private _resealed = new WeakSet<Entry>();
   // The last load of encrypted pages, which gives this device their titles.
@@ -1588,6 +1593,11 @@ export class Store extends EventTarget {
     // The records are cleared next: until a sync loads them again nothing,
     // such as a workspace folder run, may take them for the workspace's.
     this.syncedAt = null;
+    // Whatever waited for the last workspace's notes waits on, unanswered:
+    // it would find this one's missing.
+    this._notesMissing = false;
+    this._notesIn = Promise.resolve();
+    this._notesArrived = null;
     this.stopSyncing();
     this._flushHalted = false;
     // Undo would queue writes with the last workspace's ids.
@@ -1660,25 +1670,35 @@ export class Store extends EventTarget {
       // they load comes again from the feed and is not skipped.
       me ??= await api.me();
       if (this.stale(generation)) return;
-      const [today, tasks, projects, pages, routines, focusSessions, notifications] = await Promise.all([
-        api.today(), api.tasks(), api.projects(), api.pages(), api.routines(), api.focusSessions(), api.notifications()
+      // With no notes here yet, the screens show the first notes request's
+      // notes while the rest load. The refresh goes on until every note is
+      // in, so nothing that takes the notes for all of them runs before.
+      let firstNotes = null as Page[] | null;
+      let firstIn!: () => void;
+      const shown = new Promise<void>((resolve) => { firstIn = resolve; });
+      const allPages = api.pages(this.pages.size ? undefined : (rows) => { firstNotes = rows; firstIn(); });
+      allPages.catch(() => {});
+      const [[today, tasks, projects, routines, focusSessions, notifications]] = await Promise.all([
+        Promise.all([api.today(), api.tasks(), api.projects(), api.routines(), api.focusSessions(), api.notifications()]),
+        Promise.race([shown, allPages])
       ]);
       if (this.stale(generation)) return;
       this.takeMe(me);
       this.today = today;
       this.replaceRecords(this.tasks, tasks);
       this.replaceRecords(this.projects, projects);
-      // Bodies come from the page endpoint; the list leaves them out, and
-      // gives an encrypted title as null until loadEncryptedBodies opens it.
-      // A body kept from before the page changed elsewhere is stale.
-      this.replaceRecords(this.pages, pages.map((p) => {
-        const known = this.knownPage(p.id);
-        const body = known?.updated_at === p.updated_at ? {} : { body: undefined };
-        return { ...known, ...p, ...body, ...(p.title == null ? { title: known?.title ?? "" } : {}) };
-      }));
       this.replaceRecords(this.routines, routines);
       this.replaceRecords(this.focusSessions, focusSessions);
       this.replaceRecords(this.notifications, notifications);
+      if (firstNotes) {
+        this.missNotes();
+        this.takePages(firstNotes);
+        this.changed();
+      }
+      const pages = await allPages;
+      if (this.stale(generation)) return;
+      this.takePages(pages);
+      this.notesIn();
       this._cursor = me.cursor;
       this.dropLeftWorkspaces(me, this.accounts);
       this.accounts = me.accounts;
@@ -1784,6 +1804,8 @@ export class Store extends EventTarget {
   // Today's date may have moved on without a change in the feed.
   async sync({ resume = false } = {}) {
     if (this.syncing || !this.hasWorkspace) return;
+    // The feed brings changes, not the notes a refresh left unloaded.
+    if (this._notesMissing) return this.refresh();
     const generation = this._generation;
     if (this.keychainLocked) {
       if (!(await this.unlocked()) || this.stale(generation) || this.syncing) return;
@@ -3228,6 +3250,8 @@ export class Store extends EventTarget {
   async dailyPage(generation = this._generation) {
     const date = this.today?.date;
     if (date && (await this.encryptsPages())) {
+      // Today's note may be among the notes still loading.
+      await this.allNotes();
       this.current(generation);
       if (!keysFor(this).holds(CORE, "pages")) throw new ApiError(403, "Notes are end-to-end encrypted and this device has no key for them.");
       await this.titlesOpen(date, generation);
@@ -3245,7 +3269,8 @@ export class Store extends EventTarget {
       this.changed();
       return page;
     } catch (e) {
-      if (!(e instanceof ApiError && e.unreachable && date)) throw e;
+      // With notes still unloaded, a note made here could be a second one.
+      if (!(e instanceof ApiError && e.unreachable && date) || this._notesMissing) throw e;
       this.current(generation);
       this.fail(e);
       return this.makeDailyPage(date);
@@ -3281,6 +3306,8 @@ export class Store extends EventTarget {
   // An archived one is not used.
   async dailyPageFor(date: string, { sure = false, generation = this._generation } = {}): Promise<Page> {
     if (date === this.today?.date) return this.dailyPage(generation);
+    await this.allNotes();
+    this.current(generation);
     if (await this.encryptsPages()) {
       this.current(generation);
       if (!keysFor(this).holds(CORE, "pages")) throw new ApiError(403, "Notes are end-to-end encrypted and this device has no key for them.");
@@ -3358,6 +3385,9 @@ export class Store extends EventTarget {
   async sealedNote(action: AiAction, waiting = false): Promise<SealedNote | null> {
     if (!(await this.sealsNoteOf(action))) return null;
     const generation = this._generation;
+    // The note a title or a day names may be among the notes still loading.
+    await this.allNotes();
+    this.current(generation);
     const sealing = this.api.sealing!;
     const arg = (key: string) => { const value = action.arguments[key]; return typeof value === "string" ? value : ""; };
     if (action.tool === "notes_create") {
@@ -4060,6 +4090,35 @@ export class Store extends EventTarget {
   pageByTitle(title: string) {
     const wanted = title.trim().toLowerCase();
     return this.pageList.find((p) => p.title.toLowerCase() === wanted) || null;
+  }
+
+  // Resolves once every note of the workspace is here. Making a note when
+  // none has a title, or rewriting the links to a note, waits for it, so a
+  // note that is still loading is not taken for missing.
+  allNotes(): Promise<void> { return this._notesIn; }
+  get notesMissing() { return this._notesMissing; }
+
+  private missNotes() {
+    if (this._notesMissing) return;
+    this._notesMissing = true;
+    this._notesIn = new Promise((resolve) => { this._notesArrived = resolve; });
+  }
+
+  private notesIn() {
+    this._notesMissing = false;
+    this._notesArrived?.();
+    this._notesArrived = null;
+  }
+
+  // Bodies come from the page endpoint; the list leaves them out, and gives
+  // an encrypted title as null until loadEncryptedBodies opens it. A body
+  // kept from before the page changed elsewhere is stale.
+  private takePages(pages: Page[]) {
+    this.replaceRecords(this.pages, pages.map((p) => {
+      const known = this.knownPage(p.id);
+      const body = known?.updated_at === p.updated_at ? {} : { body: undefined };
+      return { ...known, ...p, ...body, ...(p.title == null ? { title: known?.title ?? "" } : {}) };
+    }));
   }
 
   // The note a [[link]] goes to: a title before an alias, and a note in the
