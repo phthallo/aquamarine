@@ -9,7 +9,7 @@ import type { Nav, Screen } from "./shell";
 import type { Page, Routine } from "../types";
 import { TaskRow } from "./tasks";
 import { NoteProposal, PendingTasks } from "./ai_inline";
-import { Button } from "~/ui/button";
+import { Button, buttonVariants } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
 import { RecordRow } from "~/ui/record-row";
 import { EmptyState } from "~/ui/empty-state";
@@ -199,6 +199,22 @@ export function PageView(props: PageViewProps) {
       : <div class="empty">Loading</div>}>
       <PageEditor {...props} />
     </Show>
+  );
+}
+
+// When the note was last edited, short beside its actions, with the save
+// state written out only while a save is held back or has failed. Editing
+// and saving happen on every pause in typing, so they stay in the tooltip.
+export function NoteStatus(props: { edited: string | null | undefined; state: string }) {
+  const showsState = () => !["", "Saved", "Editing", "Saving"].includes(props.state);
+  const detail = () => [props.edited && `Edited ${fmtRelative(props.edited, "long")}`, props.state].filter(Boolean).join(" · ");
+  return (
+    <span class="note-status" title={detail() || undefined}>
+      <Show when={showsState()}><span class="save-state">{props.state}</span></Show>
+      <Show when={props.edited}>
+        {(at) => <><span aria-hidden="true">{fmtRelative(at(), "short")}</span><span class="sr-only">Edited {fmtRelative(at(), "long")}</span></>}
+      </Show>
+    </span>
   );
 }
 
@@ -436,15 +452,41 @@ function PageEditor(props: PageViewProps) {
     titleField.style.height = "auto";
     titleField.style.height = `${titleField.scrollHeight}px`;
   }
-  createEffect(on(title, () => queueMicrotask(fitTitle)));
-  let titleWidth = 0;
-  const titleResize = new ResizeObserver(([entry]) => {
-    if (entry.contentRect.width === titleWidth) return;
-    titleWidth = entry.contentRect.width;
+  // The title and the toolbar share a row while the title fits on one line
+  // beside it; a longer title takes the row and the toolbar goes under it.
+  // Add property's label shows only under the title, so the room is
+  // measured without it.
+  let head: HTMLDivElement | undefined;
+  let toolbar: HTMLDivElement | undefined;
+  const [stacked, setStacked] = createSignal(false);
+  function placeTitle() {
+    if (!titleField || !head || !toolbar) return;
+    const style = titleField.style;
+    style.width = "0";
+    style.flexGrow = "0";
+    style.whiteSpace = "pre";
+    const needed = titleField.scrollWidth;
+    style.width = style.flexGrow = style.whiteSpace = "";
+    const gap = parseFloat(getComputedStyle(head).columnGap) || 0;
+    const label = toolbar.querySelector<HTMLElement>(".add-property-label")?.offsetWidth ?? 0;
+    setStacked(needed > head.clientWidth - (toolbar.offsetWidth - label) - gap);
     fitTitle();
+  }
+  createEffect(on(title, () => queueMicrotask(placeTitle)));
+  const widths = new WeakMap<Element, number>();
+  const headResize = new ResizeObserver((entries) => {
+    if (entries.every((e) => widths.get(e.target) === e.contentRect.width)) return;
+    for (const e of entries) widths.set(e.target, e.contentRect.width);
+    placeTitle();
   });
-  createEffect(on(loading, (busy) => { if (!busy && titleField) { titleResize.disconnect(); titleResize.observe(titleField); fitTitle(); } }));
-  onCleanup(() => titleResize.disconnect());
+  createEffect(on(loading, (busy) => {
+    if (busy || !head || !toolbar) return;
+    headResize.disconnect();
+    headResize.observe(head);
+    headResize.observe(toolbar);
+    placeTitle();
+  }));
+  onCleanup(() => headResize.disconnect());
 
   // Writing mode: this note's pane fills the window and everything else,
   // the toolbar included, is hidden until it is turned off.
@@ -648,6 +690,24 @@ function PageEditor(props: PageViewProps) {
   const [canvasList, setCanvasList] = createSignal(false);
   const [optionsAt, setOptionsAt] = createSignal<DOMRect | null>(null);
   const hasOptions = createMemo(() => !!serverId() && !!page() && !page()!.archived_at);
+
+  // Empty properties stay hidden until one is added from the toolbar.
+  const [openedProperties, setOpenedProperties] = createSignal<NoteProperty[]>([]);
+  const canAddProperty = () => mode() !== "read" && !page()?.locked && !waitingForKeys() && !proposed() && page()?.kind !== "canvas";
+  const unsetProperties = createMemo(() => {
+    const set = properties(body());
+    return PROPERTY_KEYS.filter((key) => !set[key]?.trim() && !openedProperties().includes(key));
+  });
+  // The field to focus once the menu has closed.
+  const [focusProperty, setFocusProperty] = createSignal<NoteProperty | null>(null);
+  function addProperty(key: NoteProperty) {
+    setOpenedProperties([...openedProperties(), key]);
+    setFocusProperty(key);
+    requestAnimationFrame(() => {
+      document.getElementById(`page-${key}`)?.focus();
+      setFocusProperty(null);
+    });
+  }
   createEffect(() => {
     if (!phone()) return;
     const mine: NoteMore = { mode: page()?.kind === "canvas" ? null : modeSwitch(true), openOptions: hasOptions() ? setOptionsAt : undefined };
@@ -660,6 +720,7 @@ function PageEditor(props: PageViewProps) {
       <Show when={writing()}>
         <button type="button" class="writing-exit" aria-label="Leave writing mode" title="Leave writing mode (Esc)" onClick={() => setWriting(false)}><Minimize2 size={14} /></button>
       </Show>
+      <div class="note-head" classList={{ stacked: phone() || stacked() }} ref={head}>
       <textarea
         class="title-input"
         dir="auto"
@@ -685,11 +746,19 @@ function PageEditor(props: PageViewProps) {
         onBlur={() => void finishRename()}
         onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); edit(); } }}
       />
-      <div class="toolbar">
-        <span class="save-state">{shownState()}</span>
-        <Show when={page() && editedAt(page()!)}>{(at) => <span>Edited {fmtRelative(at())}</span>}</Show>
+      <div class="toolbar" ref={toolbar}>
+        <Show when={canAddProperty() && unsetProperties().length}>
+          <DropdownMenu>
+            <DropdownMenuTrigger as="button" type="button" class={`${buttonVariants({ variant: "ghost", size: "sm" })} add-property`} aria-label="Add property" title="Add property"><Plus size={14} /><span class="add-property-label">Add property</span></DropdownMenuTrigger>
+            <DropdownMenuContent onCloseAutoFocus={(e: Event) => { if (focusProperty()) e.preventDefault(); }}>
+              <For each={unsetProperties()}>
+                {(key) => { const [label, Icon] = PROPERTY_MENU[key]; return <DropdownMenuItem onSelect={() => addProperty(key)}><Icon size={14} />{label}</DropdownMenuItem>; }}
+              </For>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </Show>
         <Show when={page()?.template}><span title="New notes can start from this one">Template</span></Show>
-        <span class="spacer" />
+        <NoteStatus edited={page() && editedAt(page()!)} state={shownState()} />
         <Show when={page()?.kind === "canvas" && phone()}>
           <IconButton size="sm" label={canvasList() ? "Show as canvas" : "Show as list"} pressed={canvasList()} onClick={() => setCanvasList(!canvasList())}><Rows3 size={14} /></IconButton>
         </Show>
@@ -710,6 +779,7 @@ function PageEditor(props: PageViewProps) {
             </span>
           )}
         </Show>
+      </div>
       </div>
       <Show when={page()?.locked}>
         <div class="empty">This note is end-to-end encrypted and this device has no key for it. Approve this device under Settings, Encryption.</div>
@@ -778,6 +848,7 @@ function PageEditor(props: PageViewProps) {
           body={body()}
           onBody={(next) => { setBody(next); changed(); }}
           onOpen={openLink}
+          opened={openedProperties()}
           ref={(focus) => { focusEditor = focus; focusWhenReady(); }}
           suggestRef={(open) => { openSuggestion = open; }}
         />
@@ -937,7 +1008,7 @@ const VERDICT: Record<SuggestionVerdict, string> = { accepted: "Added", dismisse
 // Edit and source modes: the frontmatter fields above the editor. Tags,
 // category and date live in the frontmatter, so an edit in either place
 // shows in the other.
-function Editor(props: { store: Store; nav: Pick<Nav, "go" | "task" | "ai">; title: string; pageId: string | null; noteId: string | null; onUnplaced: (upload: Upload) => void; source: boolean; body: string; onBody: (body: string) => void; onOpen: (link: { wiki?: string; href?: string; text?: string }) => void; ref: (focus: () => void) => void; suggestRef: (openAtCaret: () => void) => void }) {
+function Editor(props: { store: Store; nav: Pick<Nav, "go" | "task" | "ai">; title: string; pageId: string | null; noteId: string | null; onUnplaced: (upload: Upload) => void; source: boolean; body: string; onBody: (body: string) => void; onOpen: (link: { wiki?: string; href?: string; text?: string }) => void; opened: NoteProperty[]; ref: (focus: () => void) => void; suggestRef: (openAtCaret: () => void) => void }) {
   const store = useStore(props.store);
   const linkTarget = createMemo(() => store().linkResolver());
   const host = hostFor(props.store);
@@ -982,6 +1053,14 @@ function Editor(props: { store: Store; nav: Pick<Nav, "go" | "task" | "ai">; tit
   const [category, setCategory] = createSignal(initial.category || "");
   const [date, setDate] = createSignal(initial.date || "");
 
+  // A field stays while the note is open after its value is cleared, so
+  // removing the last chip does not take the focused field away.
+  const kept = new Set<NoteProperty>();
+  const shows = (key: NoteProperty, value: string) => {
+    if (value.trim()) kept.add(key);
+    return kept.has(key) || props.opened.includes(key);
+  };
+
   function setProps(patch: Record<string, string | string[]>) {
     props.onBody(setProperties(props.body, patch));
   }
@@ -994,11 +1073,13 @@ function Editor(props: { store: Store; nav: Pick<Nav, "go" | "task" | "ai">; tit
   }
   return (
     <>
-      <div class="props-editor" classList={{ empty: !tags() && !category() && !date() }}>
-        <TagsField store={props.store} prefix="page" icon={<Tag />} placeholder="Add tags" value={tags()} onInput={(v) => { setTags(v); setProps({ tags: splitTags(v) }); }} />
-        <CategoryField store={props.store} prefix="page" icon={<Folder />} placeholder="Category" value={category()} onInput={(v) => { setCategory(v); setProps({ category: v.trim() }); }} />
-        <DateField prefix="page" icon={<CalendarDays />} placeholder="Date" shown={propDate(date())} value={date()} onInput={(v) => { setDate(v); setProps({ date: v }); }} />
-      </div>
+      <Show when={shows("tags", tags()) || shows("category", category()) || shows("date", date())}>
+        <div class="props-editor">
+          <Show when={shows("tags", tags())}><TagsField store={props.store} prefix="page" icon={<Tag />} placeholder="Add tags" value={tags()} onInput={(v) => { setTags(v); setProps({ tags: splitTags(v) }); }} /></Show>
+          <Show when={shows("category", category())}><CategoryField store={props.store} prefix="page" icon={<Folder />} placeholder="Category" value={category()} onInput={(v) => { setCategory(v); setProps({ category: v.trim() }); }} /></Show>
+          <Show when={shows("date", date())}><DateField prefix="page" icon={<CalendarDays />} placeholder="Date" shown={propDate(date())} value={date()} onInput={(v) => { setDate(v); setProps({ date: v }); }} /></Show>
+        </div>
+      </Show>
       <ErrorBoundary fallback={(e) => <EditorFailed error={e} body={props.body} />}>
         <Suspense>
           <Show
@@ -1012,6 +1093,10 @@ function Editor(props: { store: Store; nav: Pick<Nav, "go" | "task" | "ai">; tit
     </>
   );
 }
+
+const PROPERTY_KEYS = ["tags", "category", "date"] as const;
+type NoteProperty = (typeof PROPERTY_KEYS)[number];
+const PROPERTY_MENU: Record<NoteProperty, [string, typeof Tag]> = { tags: ["Tags", Tag], category: ["Category", Folder], date: ["Date", CalendarDays] };
 
 const PROPERTY_ICONS: Record<string, [string, () => JSX.Element]> = {
   tags: ["Tags", () => <Tag />],

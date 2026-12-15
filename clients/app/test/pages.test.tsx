@@ -20,6 +20,8 @@ const type = (input: HTMLInputElement | HTMLTextAreaElement, value: string) => {
   input.dispatchEvent(new Event("input", { bubbles: true }));
 };
 const nav = { page: vi.fn(), newPage: vi.fn(), replace: vi.fn() } as unknown as Nav;
+// The save state, which the note's status shows in its tooltip after the edited time.
+const saveState = (root: Element) => root.querySelector(".note-status")?.getAttribute("title")?.split(" · ").at(-1) ?? "";
 // The open suggestion panel, the labels of the buttons it shows, and a
 // click on one by its label, opening More options first when it is there.
 const panel = () => q<HTMLElement>(document.body, ".suggest-menu");
@@ -180,9 +182,22 @@ describe("page uploads", () => {
 });
 
 describe("page", () => {
-  it("writes tags, category and date into the frontmatter and reads them back from typed frontmatter", async () => {
+  it("adds tags, category and date from Add property, writes them into the frontmatter and reads them back from typed frontmatter", async () => {
     const { server, screen, el } = await open([{ id: "p1", title: "Trip", body: "# Trip\n", updated_at: "2026-11-01T10:00:00Z" }], "p1");
     await showMode(screen, "Source");
+    const trigger = () => [...el.querySelectorAll<HTMLButtonElement>(".toolbar button")].find((b) => b.textContent === "Add property");
+    const items = () => [...document.querySelectorAll<HTMLElement>("[role=menuitem]")];
+    expect(el.querySelector(".props-editor")).toBeNull();
+    for (const [label, offered] of [["Tags", ["Tags", "Category", "Date"]], ["Category", ["Category", "Date"]], ["Date", ["Date"]]] as const) {
+      trigger()!.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, cancelable: true, button: 0 }));
+      await vi.waitFor(() => expect(items().map((m) => m.textContent)).toEqual(offered));
+      const item = items().find((m) => m.textContent === label)!;
+      item.focus();
+      item.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      const id = `#page-${label.toLowerCase()}`;
+      await vi.waitFor(() => expect(document.activeElement).toBe(q(el, id)));
+    }
+    expect(trigger()).toBeUndefined();
     type(q(el, "#page-tags"), "travel, #2026,");
     type(q(el, "#page-category"), "Planning");
     type(q(el, "#page-date"), "2026-11-20");
@@ -196,6 +211,29 @@ describe("page", () => {
     await wait(20);
     const patch = server.state.requests.find((r: { method: string; path: string }) => r.method === "PATCH" && r.path === "/pages/p1")! as { body: { body: string } };
     expect(patch.body.body).toBe("---\ntags: [food]\n---\n# Trip\n");
+
+    // Opened again, only the property it has shows.
+    const again = await open([{ id: "p1", title: "Trip", body: "---\ntags: [food]\n---\n# Trip\n", updated_at: "2026-11-01T10:00:00Z" }], "p1");
+    await showMode(again.screen, "Source");
+    expect(again.el.querySelector("#page-tags")).not.toBeNull();
+    expect(again.el.querySelector("#page-category")).toBeNull();
+    again.screen.dispose!();
+  });
+
+  it("shows when the note was edited in short, spelled out for screen readers, and the save state only while it is not saved", async () => {
+    const edited = new Date(Date.now() - 15 * 3600_000).toISOString();
+    const { screen, el } = await open([{ id: "p1", title: "Trip", body: "Pack\n", updated_at: edited }], "p1");
+    await showMode(screen, "Source");
+    const status = q<HTMLElement>(el, ".note-status");
+    expect(status.querySelector("[aria-hidden=true]")?.textContent).toBe("15h ago");
+    expect(status.querySelector(".sr-only")?.textContent).toBe("Edited 15 hours ago");
+    expect(status.title).toBe("Edited 15 hours ago");
+
+    typeSource(el, "Pack bags\n");
+    screen.shortcut!(new KeyboardEvent("keydown", { key: "s", ctrlKey: true }));
+    await vi.waitFor(() => expect(status.title).toMatch(/^Edited .+ · Saved$/));
+    expect(status.textContent).not.toContain("Saved");
+    screen.dispose!();
   });
 
   it("passes a page through edit mode into source mode unchanged and unsaved", async () => {
@@ -433,10 +471,10 @@ describe("page", () => {
     expect(source(el).state.doc.toString()).toBe("Lunch with Carl\n");
 
     screen.shortcut!(new KeyboardEvent("keydown", { key: "s", ctrlKey: true }));
-    await vi.waitFor(() => expect(el.querySelector(".save-state")?.textContent).toBe("Saved"));
+    await vi.waitFor(() => expect(saveState(el)).toBe("Saved"));
     // A keystroke after "Carl", whether or not the added lines are shown yet.
     source(el).dispatch({ changes: { from: "Lunch with Carl".length, insert: " and Bo" } });
-    await vi.waitFor(() => expect(el.querySelector(".save-state")?.textContent).toBe("Saved"), { timeout: 3000 });
+    await vi.waitFor(() => expect(saveState(el)).toBe("Saved"), { timeout: 3000 });
     await vi.waitFor(() => expect(store.pending).toBe(0));
 
     const merged = "Lunch with Carl and Bo\n\nNews: rain\n";
@@ -1503,8 +1541,8 @@ describe("a workflow's write to an encrypted note that is open", () => {
     document.body.append(screen.el);
     onTestFinished(() => screen.dispose?.());
     await showMode(screen, "Source");
-    const state = () => q<HTMLElement>(screen.el, ".save-state").textContent;
-    const applies = () => ai.requests.filter((r: { path: string }) => r.path.endsWith("/apply")).length;
+    const state = () => saveState(screen.el);
+    const applies =() => ai.requests.filter((r: { path: string }) => r.path.endsWith("/apply")).length;
     const status = () => store.ai.latest({ id: "w1" } as Parameters<typeof store.ai.latest>[0]).status;
     // One whole pass over the waiting changes, once any pass under way ended.
     const pass = () => vi.waitFor(async () => {
@@ -1549,7 +1587,7 @@ describe("a keystroke while an encrypted note is being saved", () => {
     document.body.append(screen.el);
     onTestFinished(() => screen.dispose?.());
     await showMode(screen, "Source");
-    const state = () => q<HTMLElement>(screen.el, ".save-state").textContent;
+    const state = () => saveState(screen.el);
 
     const first = "Lunch with Anna\n- call Carl\n";
     typeSource(screen.el, first);

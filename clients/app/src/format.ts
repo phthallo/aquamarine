@@ -162,15 +162,18 @@ function trackClock() {
   clock();
 }
 
-export function fmtRelative(iso: string | null | undefined) {
+// "5 min ago"; `short` gives "5m ago", `long` "5 minutes ago" for screen readers.
+export function fmtRelative(iso: string | null | undefined, form: "short" | "medium" | "long" = "medium") {
   trackClock();
   const d = parseTime(iso);
   if (!d) return "";
+  const ago = (n: number, short: string, medium: string, word: string) =>
+    form === "short" ? `${n}${short} ago` : form === "long" ? `${n} ${word}${n === 1 ? "" : "s"} ago` : `${n} ${medium} ago`;
   const minutes = Math.round((Date.now() - d.getTime()) / 60000);
   if (minutes < 1) return "just now";
-  if (minutes < 60) return `${minutes} min ago`;
+  if (minutes < 60) return ago(minutes, "m", "min", "minute");
   const hours = Math.round(minutes / 60);
-  if (hours < 24) return `${hours} h ago`;
+  if (hours < 24) return ago(hours, "h", "h", "hour");
   return fmtDate(d);
 }
 
