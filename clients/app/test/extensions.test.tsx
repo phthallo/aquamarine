@@ -1099,6 +1099,40 @@ describe("the aquamarine object", () => {
     expect(server.state.pages.find((p: any) => p.id === note).parent_id).toBe(life);
   });
 
+  // Personal writes the answer to a tray question into the memory note.
+  it("keeps a note an extension makes and edits offline, with what the person typed into it meanwhile", async () => {
+    const { call, server, store } = await running("", ["read:notes", "write:notes"]);
+    server.state.down = true;
+    const made = await call("notes.create", { title: "About me", body: "" }) as { id: string };
+    await call("notes.update", made.id, { body: "Likes tea\n" });
+    expect(await call("notes.get", made.id)).toMatchObject({ id: made.id, title: "About me", body: "Likes tea\n" });
+    await store.updatePage(made.id, { body: "Likes tea\nWalks daily\n" });
+    await store.flush();
+
+    server.state.down = false;
+    await store.refresh();
+    await vi.waitFor(() => expect(store.pending).toBe(0));
+    expect(server.state.pages.filter((p: any) => p.title.startsWith("About me"))).toMatchObject([{ id: made.id, body: "Likes tea\nWalks daily\n" }]);
+  });
+
+  it("merges an extension's offline edit to a note with lines another device wrote meanwhile", async () => {
+    const { call, server, store } = await running("", ["read:notes", "write:notes"]);
+    const note = uuid(35);
+    server.state.pages.push({ id: note, title: "Memory", kind: "page", body: "# Food\nTea\n\n# Walks\nDaily\n", tags: [], links: [], updated_at: "2026-11-01T10:00:00Z" });
+    await store.refresh();
+    expect(await call("notes.get", note)).toMatchObject({ body: "# Food\nTea\n\n# Walks\nDaily\n" });
+
+    server.state.down = true;
+    await call("notes.update", note, { body: "# Food\nTea\nToast\n\n# Walks\nDaily\n" });
+    await store.flush();
+    Object.assign(server.state.pages.find((p: any) => p.id === note), { body: "# Food\nTea\n\n# Walks\nDaily, by the river\n", updated_at: "2026-11-02T10:00:00Z" });
+
+    server.state.down = false;
+    await store.refresh();
+    await vi.waitFor(() => expect(store.pending).toBe(0));
+    expect(server.state.pages.filter((p: any) => p.title.startsWith("Memory")).map((p: any) => [p.title, p.body])).toEqual([["Memory", "# Food\nTea\nToast\n\n# Walks\nDaily, by the river\n"]]);
+  });
+
   it("tells only extensions with read:workspace which page is open", async () => {
     const code = `
       aquamarine.events.on("view", (v) => aquamarine.settings.set({ saw: v.route }));

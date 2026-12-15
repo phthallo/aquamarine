@@ -3156,10 +3156,11 @@ export class Store extends EventTarget {
     }
   }
 
-  createPage(title: string, body: string, parentId: string | null = null, kind: PageKind = "page") {
-    const page: Page = { id: localId(), kind, title, body, parent_id: parentId, tags: [], links: [], updated_at: new Date().toISOString() };
+  // `id`: as for createEvent.
+  createPage(title: string, body: string, parentId: string | null = null, kind: PageKind = "page", id = localId()) {
+    const page: Page = { id, kind, title, body, parent_id: parentId, tags: [], links: [], updated_at: new Date().toISOString() };
     this.pages.set(page.id, page);
-    this.enqueue({ kind: "page.create", id: page.id, uid: crypto.randomUUID(), title, body, parent_id: parentId, page_kind: kind });
+    this.enqueue({ kind: "page.create", id, uid: isLocal(id) ? crypto.randomUUID() : id, title, body, parent_id: parentId, page_kind: kind });
     return page;
   }
 

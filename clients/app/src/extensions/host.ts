@@ -1772,6 +1772,18 @@ export class ExtensionHost extends EventTarget {
     });
   }
 
+  // Note writes queue in the store's own page outbox, so a body edited
+  // meanwhile on another device or here merges line by line on the way, and
+  // an encrypted note is sealed as the app's own edits are.
+  private async writeNote(ext: Running, send: () => Promise<Page>, queue: () => Page | Promise<Page> | undefined): Promise<Page> {
+    return await this.sendOrQueue<Page | Promise<Page>>(this.store.extensionWrites(ext.manifest.id).length > 0, async () => {
+      const page = await send();
+      this.store.pages.set(page.id, page);
+      this.store.changed();
+      return page;
+    }, queue);
+  }
+
   // Record writes ---------------------------------------------------------------
 
   // Ids in an extension's collection with a write still queued.
@@ -2034,18 +2046,18 @@ const HANDLERS: Record<string, Handler> = {
   async "notes.create"(ext, [attrs]) {
     const a = pick(attrs, ["title", "body", "parent_id"], "note");
     const parent = a.parent_id == null ? null : folderId(this.store, a.parent_id);
-    const page = await ext.api.createPage(str(a.title, "title"), typeof a.body === "string" ? a.body : "", parent);
-    this.store.pages.set(page.id, page);
-    this.store.changed();
-    return page;
+    const title = str(a.title, "title");
+    const body = typeof a.body === "string" ? a.body : "";
+    // Picked here, so the id the extension keeps is the note's for good.
+    const pageId = crypto.randomUUID();
+    return this.writeNote(ext, () => ext.api.createPage(title, body, parent, "page", pageId), () => this.store.createPage(title, body, parent, "page", pageId));
   },
   async "notes.update"(ext, [pageId, attrs]) {
     const a = pick(attrs, ["title", "body", "tag_names", "parent_id"], "changes");
     if (a.parent_id != null) a.parent_id = folderId(this.store, a.parent_id);
-    const page = await ext.api.updatePage(id(pageId), a);
-    this.store.pages.set(page.id, page);
-    this.store.changed();
-    return page;
+    const wanted = id(pageId);
+    // Offline, only a note this device holds, so the change merges with its body.
+    return this.writeNote(ext, () => ext.api.updatePage(wanted, a), () => (this.store.pages.has(wanted) ? this.store.updatePage(wanted, a as Partial<Page>) : undefined));
   },
   "tasks.list"() {
     const tasks = [...this.store.tasks.values()];

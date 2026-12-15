@@ -101,7 +101,7 @@ The pick limits the "Update Personal pages" runs, which get only the tools of th
 
 **Encryption.** Records of an encrypted collection are sealed on the device. While notes are end-to-end encrypted, Word count cannot use task or calendar calls, and the extension row says to encrypt any plain collection it declares.
 
-**Offline and sync.** Record saves made offline queue on the device and are sent once the server answers ([extension records](extension-records.md)). People's hangout events and "Add a task" reminders, and Subscriptions' renewal reminders, queue the same way. A birthday change queues for a person whose events this device has listed since the app opened; for anyone else the save shows "Saved, but your calendar could not be updated." Photos and other files still need the server.
+**Offline and sync.** Record saves made offline queue on the device and are sent once the server answers ([extension records](extension-records.md)). People's hangout events and "Add a task" reminders, Subscriptions' renewal reminders, and Personal's tray answers and new pages queue the same way. A birthday change queues for a person whose events this device has listed since the app opened; for anyone else the save shows "Saved, but your calendar could not be updated." Photos and other files still need the server.
 
 **Other devices and members.** Records are shared with the workspace. Each device runs its own copy of the extension code, and each member's "Update Personal pages" workflow is their own. One device claims each due run, and another device skips it.
 
