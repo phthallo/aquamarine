@@ -125,7 +125,9 @@ export function note(text: string, kind = "", action?: { label: string; run: () 
     box.addEventListener("pointerleave", () => { if (!box.contains(document.activeElement)) pauseNote(false); });
     box.addEventListener("focusin", () => pauseNote(true));
     box.addEventListener("focusout", (e) => { if (!box.contains(e.relatedTarget as Node | null) && !box.matches(":hover")) pauseNote(false); });
-    document.body.append(el);
+    // First in the body: popovers share its layer and, mounted after it,
+    // draw over it.
+    document.body.prepend(el);
     // On phones the app moves down by the note's height (app.css), so the
     // note covers nothing; 0px while it is hidden.
     if (typeof ResizeObserver === "function") {
@@ -163,7 +165,7 @@ export function note(text: string, kind = "", action?: { label: string; run: () 
   }
   shown.className = `note ${kind}`;
   shown.hidden = false;
-  placeNote();
+  queuePlace();
   noteMs = action ? ACTION_MS : kind === "error" || kind === "warning" ? 6000 : 2500;
   noteStays = !!opts.stay;
   const count = ++noteCount;
@@ -202,19 +204,30 @@ export function clearNote() {
 // such as Today's tray or a document's status line, off the first-run foot,
 // and off an open dialog. Phones show the note as a strip along the top
 // instead (app.css). Screens change under a note that stays, so it is placed
-// again on each change to the page while shown. Under a modal dialog the
-// page takes no pointer events, so elementsFromPoint finds only the dialog.
+// again once the page has stopped changing for QUIET_MS: a pan, a drag or a
+// script animation writes styles every frame, and placing the note measures
+// the page. Under a modal dialog the page takes no pointer events, so
+// elementsFromPoint finds only the dialog.
 const IN_FLOW_BARS = ".gate-foot, .gate-actions, [role=dialog], [role=alertdialog]";
 const CONTROLS = "a[href], button, input, textarea, select, [contenteditable], [role=button], [tabindex]:not([tabindex='-1'])";
 const TALL_BAR = 200;
 const NOTE_GAP = 8;
+const QUIET_MS = 150;
 let watching: MutationObserver | null = null;
 let queued = false;
+let quiet: ReturnType<typeof setTimeout> | undefined;
+
+function placeWhenQuiet() {
+  clearTimeout(quiet);
+  quiet = setTimeout(queuePlace, QUIET_MS);
+}
 
 // elementsFromPoint lists every element at the point, ancestors included,
 // so each is checked on its own.
 function isBar(el: Element, note: HTMLElement) {
   if (note.contains(el) || el === document.body || el === document.documentElement) return false;
+  // A popover draws over the note (app.css), so the note stays where it is.
+  if (el.closest("[data-popper-positioner]")) return false;
   if (el.matches(IN_FLOW_BARS)) return true;
   const position = getComputedStyle(el).position;
   if (position !== "fixed" && position !== "sticky") return false;
@@ -235,12 +248,13 @@ function placeNote() {
   if (!el || el.hidden) {
     watching?.disconnect();
     watching = null;
+    clearTimeout(quiet);
     window.removeEventListener("resize", queuePlace);
     return;
   }
   if (!watching && typeof MutationObserver === "function") {
     const note = el;
-    watching = new MutationObserver((records) => { if (records.some((r) => !note.contains(r.target))) queuePlace(); });
+    watching = new MutationObserver((records) => { if (records.some((r) => !note.contains(r.target))) placeWhenQuiet(); });
     watching.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style", "hidden", "open"] });
     window.addEventListener("resize", queuePlace);
   }

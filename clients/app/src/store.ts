@@ -33,6 +33,11 @@ const SYNC_EVERY = 30000;
 const REFRESH_EVERY = 24 * 60 * 60 * 1000;
 const CALENDARS_KEPT = 12;
 export const CONFLICT_COPY = " (conflict copy)";
+// Preferences whose writes do not draw screens again: the pane layout is
+// saved on every change of route, and only the workspace reads it, from
+// its own copy. useStore does not hear QUIET_CHANGE; subscribe does.
+const QUIET_PREFS = new Set(["layout"]);
+export const QUIET_CHANGE = "quiet-change";
 const UNSENT_NOTE = "Not added: this note has edits that haven't synced yet.";
 // A focus session started without a task or a length.
 export const FOCUS_MINUTES = 25;
@@ -446,6 +451,7 @@ export class Store extends EventTarget {
   accounts: Account[] = [];
   error: string | null = null;
   syncing = false;
+  private _idleWaiters: (() => void)[] = [];
   syncedAt: Date | null = null;
   // Notes deleted on this device since the app started.
   readonly deletedPages = new Set<string>();
@@ -929,6 +935,19 @@ export class Store extends EventTarget {
     this.dispatchEvent(new Event("change"));
   }
 
+  // A write only the outbox count and background work need to know of,
+  // such as the pane layout saved on every change of route: screens that
+  // read the store are not drawn again for it. See QUIET_PREFS.
+  private changedQuietly() {
+    this.dispatchEvent(new Event(QUIET_CHANGE));
+  }
+
+  // changed() for an outbox entry: quietly for a write of quiet preferences.
+  private changedFor(entry: Entry) {
+    if (entry.kind === "prefs" && Object.keys(entry.prefs).every((k) => QUIET_PREFS.has(k))) this.changedQuietly();
+    else this.changed();
+  }
+
   // A running session with auto-extend gets 15 more minutes each time its
   // planned time runs out, up to 240, whichever screen is open.
   private _extendTimer: ReturnType<typeof setTimeout> | null = null;
@@ -950,7 +969,8 @@ export class Store extends EventTarget {
   }
   subscribe(fn: () => void) {
     this.addEventListener("change", fn);
-    return () => this.removeEventListener("change", fn);
+    this.addEventListener(QUIET_CHANGE, fn);
+    return () => { this.removeEventListener("change", fn); this.removeEventListener(QUIET_CHANGE, fn); };
   }
 
   static load(storage: Storage, options?: StoreOptions) {
@@ -1554,7 +1574,7 @@ export class Store extends EventTarget {
     // The records are cleared next: until a sync loads them again nothing,
     // such as a workspace folder run, may take them for the workspace's.
     this.syncedAt = null;
-    this.syncing = false;
+    this.stopSyncing();
     this._flushHalted = false;
     // Undo would queue writes with the last workspace's ids.
     clearUndo();
@@ -1671,8 +1691,19 @@ export class Store extends EventTarget {
     await this._leaving;
   }
 
-  private endSync() {
+  // Resolves once no sync or refresh is running, including one that a
+  // finished sync starts at once.
+  async idle(): Promise<void> {
+    while (this.syncing) await new Promise<void>((resolve) => this._idleWaiters.push(resolve));
+  }
+
+  private stopSyncing() {
     this.syncing = false;
+    for (const resolve of this._idleWaiters.splice(0)) resolve();
+  }
+
+  private endSync() {
+    this.stopSyncing();
     this.changed();
     const again = this._refreshAgain;
     if (again) {
@@ -2252,7 +2283,7 @@ export class Store extends EventTarget {
     for (const [local, id] of this.adopted) relink([entry], local, id);
     this.outbox.push(entry);
     this.snapshot();
-    this.changed();
+    this.changedFor(entry);
     this.flush();
   }
 
@@ -2369,7 +2400,7 @@ export class Store extends EventTarget {
       }
       this.dequeue(entry);
       this.snapshot();
-      this.changed();
+      this.changedFor(entry);
     }
   }
 
@@ -3663,10 +3694,12 @@ export class Store extends EventTarget {
     // picker drag, a pane resize) folds into the queued entry that has not
     // been sent yet instead of sending one request each.
     const waiting = this.outbox.find((e): e is Extract<Entry, { kind: "prefs" }> => e.kind === "prefs" && e !== this._sending);
+    const quiet = Object.keys(prefs).every((k) => QUIET_PREFS.has(k));
     if (waiting) {
       Object.assign(waiting.prefs, prefs);
       this.snapshot();
-      this.changed();
+      if (quiet) this.changedQuietly();
+      else this.changed();
       return;
     }
     this.enqueue({ kind: "prefs", prefs: { ...prefs } });

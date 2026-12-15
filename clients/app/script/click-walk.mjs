@@ -15,7 +15,13 @@
 // every sidebar link (People's included), the note in the page tree,
 // Settings, a tag chip, Today's "Open calendar" and a tab. A single click
 // must not add or close a tab with either setting; only a double click,
-// with the setting on, adds exactly one.
+// with the setting on, adds exactly one. Then, in a short window, it checks
+// that scrollIntoView in Settings scrolls only the settings pane, never the
+// shell around it.
+// Last, the phone pass, at 390x844 with touch, where a tap opens a link at
+// once with either setting: it taps each link in the drawer (People and the
+// note included), which must close the drawer, each item of the bottom bar,
+// and Settings and an open tab in the More sheet.
 // The database is dropped and the browser and server stopped at the end.
 // Exits 1 on any failure, with a screenshot next to the server log.
 //
@@ -147,6 +153,34 @@ async function installPeople(context, url, appPath) {
   await page.close();
 }
 
+// In a short window, scrollIntoView on a setting below the fold scrolls the
+// settings pane and nothing around it: the page, the shell, the sidebar and
+// the content box keep scrollTop 0, so the tab strip stays in view.
+async function shellStays(context, url, appPath) {
+  const page = await context.newPage();
+  await page.setViewportSize({ width: 1396, height: 468 });
+  await page.goto(`${url}${appPath}#/settings/general`);
+  const target = page.locator("#pref-double_click_new_tab");
+  if (!(await target.waitFor({ state: "attached", timeout: 30000 }).then(() => true, () => false))) {
+    await page.close();
+    return fail("shell scroll: Settings › General has no #pref-double_click_new_tab");
+  }
+  const result = await target.evaluate((el) => {
+    el.scrollIntoView();
+    const tops = { page: document.scrollingElement.scrollTop };
+    for (const s of [".app", ".app > .side", ".app > .content"]) tops[s] = document.querySelector(s)?.scrollTop ?? 0;
+    const pane = document.querySelector(".workspace .main").getBoundingClientRect();
+    const at = el.parentElement.getBoundingClientRect();
+    return { tops, shown: at.top >= pane.top && at.bottom <= pane.bottom };
+  });
+  const moved = Object.entries(result.tops).filter(([, top]) => top !== 0);
+  if (moved.length) fail(`shell scroll: scrollIntoView in Settings scrolled ${moved.map(([s, top]) => `${s} to ${top}`).join(", ")}`);
+  else if (!result.shown) fail("shell scroll: scrollIntoView in Settings left the switch outside the settings pane");
+  else console.log("ok   scrollIntoView in Settings scrolls only the settings pane");
+  if (moved.length || !result.shown) await page.screenshot({ path: join(out, "shell-scroll.png") }).catch(() => {});
+  await page.close();
+}
+
 async function walk(context, url, seeded, doubleClick) {
   const mode = `double_click_new_tab ${doubleClick ? "on" : "off"}`;
   await seeded.api("PATCH", "/me", { preferences: { double_click_new_tab: doubleClick } });
@@ -260,6 +294,29 @@ async function walk(context, url, seeded, doubleClick) {
     await landed("the earlier tab", "#/search");
   }
 
+  // Tabs on the note, Calendar and Search, Search active. A click on
+  // Calendar and then on the note switches to their tabs and copies neither.
+  const tabNames = () => page.locator(TABS).evaluateAll((all) => all.map((t) => ({ name: t.textContent.trim(), active: t.getAttribute("aria-selected") === "true" })));
+  for (const hash of [`#/page/${seeded.note}`, "#/calendar", "#/search"]) {
+    await page.getByRole("button", { name: "New tab", exact: true }).click();
+    await page.evaluate((h) => { location.hash = h; }, hash);
+    await page.waitForFunction((h) => location.hash === h, hash);
+  }
+  for (const [name, selector, want] of [["Calendar", `${SIDEBAR}[href='#/calendar']`, "#/calendar"], ["Walk note", NOTE, `#/page/${seeded.note}`]]) {
+    await page.waitForTimeout(500);
+    const before = await tabNames();
+    await mark();
+    await page.locator(selector).first().click();
+    await page.waitForFunction((h) => location.hash === h, want, { timeout: 3000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    const after = await tabNames();
+    const same = after.filter((t) => t.name === name);
+    if (after.length !== before.length || same.length !== 1 || !same[0].active) {
+      fail(`${mode}: clicking ${name} while another tab showed it gave tabs [${after.map((t) => t.name + (t.active ? "*" : "")).join(", ")}], from [${before.map((t) => t.name + (t.active ? "*" : "")).join(", ")}]`);
+      await page.screenshot({ path: join(out, `failed-${failures.length}.png`) }).catch(() => {});
+    } else console.log(`ok   ${mode}: clicking ${name} switches to its open tab`);
+  }
+
   if (doubleClick) {
     // A double click opens the link in a new tab and stays in the page.
     const before = await page.locator(TABS).count();
@@ -270,6 +327,129 @@ async function walk(context, url, seeded, doubleClick) {
     else console.log(`ok   ${mode}: double click opens a new tab`);
   }
   await page.close();
+}
+
+// The page signs in with the seeded session's token, as a bearer token can;
+// the app then uses the device token the page hands it.
+function authorize(context, url, seeded) {
+  return context.route(`${url}/**`, (route) => {
+    const request = route.request();
+    if (!request.isNavigationRequest()) return route.continue();
+    return route.continue({ headers: { ...request.headers(), authorization: `Bearer ${seeded.token}` } });
+  });
+}
+
+// The phone pass. `state` is the desktop context's storage, so People is
+// installed here too. Every step is a tap.
+async function walkPhone(browser, url, seeded, state, doubleClick) {
+  const mode = `phone, double_click_new_tab ${doubleClick ? "on" : "off"}`;
+  await seeded.api("PATCH", "/me", { preferences: { double_click_new_tab: doubleClick } });
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, storageState: state });
+  await authorize(context, url, seeded);
+  const appPath = `/${seeded.account}/app`;
+  let page = await context.newPage();
+  page.on("pageerror", (e) => console.log(`page error (${mode}): ${e.message}`));
+  const open = async () => {
+    await page.goto(`${url}${appPath}#/today`);
+    await page.locator(".bottom-nav a[href^='#/']").first().waitFor({ timeout: 30000 });
+  };
+  await open();
+
+  let taps = 0;
+  const mark = () => page.evaluate((n) => { window.clickWalk = n; }, ++taps);
+  const awayFrom = async (href) => {
+    const away = href === "#/search" ? "#/today" : "#/search";
+    await page.evaluate((h) => { location.hash = h; }, away);
+    await page.waitForFunction((h) => location.hash === h, away);
+  };
+  const drawerOpen = () => page.locator(".app.drawer-open").count().then((n) => n > 0);
+  const sheetOpen = () => page.locator("nav.more-list").count().then((n) => n > 0);
+  // After a tap: the same page, at the app's address, at `expect` or a route
+  // under it, with the drawer and the More sheet closed.
+  const landed = async (name, expect) => {
+    const ok = await page.waitForFunction(([path, want, n]) => {
+      const hash = location.hash.split("?")[0];
+      return window.clickWalk === n && location.pathname === path && (hash === want || hash.startsWith(`${want}/`));
+    }, [appPath, expect, taps], { timeout: 3000 }).then(() => true, () => false);
+    if (ok) {
+      await page.waitForTimeout(300);
+      if (!(await drawerOpen()) && !(await sheetOpen())) return console.log(`ok   ${mode}: ${name} -> ${expect}`);
+      fail(`${mode}: ${name} opened ${expect} but left the ${(await drawerOpen()) ? "drawer" : "More sheet"} open`);
+      return page.screenshot({ path: join(out, `failed-${failures.length}.png`) }).catch(() => {});
+    }
+    const u = new URL(page.url());
+    const reloaded = await page.evaluate((n) => window.clickWalk !== n, taps).catch(() => true);
+    fail(`${mode}: ${name} should open ${expect} in the page at ${appPath}; ${reloaded ? "the page loaded again and " : ""}is at ${u.pathname}${u.hash}`);
+    await page.screenshot({ path: join(out, `failed-${failures.length}.png`) }).catch(() => {});
+    await page.close();
+    page = await context.newPage();
+    await open();
+  };
+  const openDrawer = async () => {
+    await page.getByRole("button", { name: "Open sidebar", exact: true }).tap();
+    await page.locator(".app.drawer-open").waitFor({ timeout: 3000 });
+    await page.waitForTimeout(300);
+  };
+  // The links are hidden while the drawer is closed, so each tap opens it.
+  const tapInDrawer = async (name, href) => {
+    await awayFrom(href);
+    await openDrawer();
+    await mark();
+    await page.locator(`aside.side a[href='${href}']`).first().tap();
+    await landed(name, href);
+  };
+
+  // The drawer holds what the bottom bar does not: extensions and the tree.
+  await openDrawer();
+  const links = await page.locator("aside.side nav a[href^='#/']").evaluateAll((all) =>
+    all.filter((a) => a.getClientRects().length).map((a) => [a.textContent.trim(), a.getAttribute("href")]));
+  await page.evaluate(() => { location.hash = "#/today"; });
+  await page.locator(".app.drawer-open").waitFor({ state: "detached", timeout: 3000 }).catch(() => {});
+  if (!links.some(([name]) => name === "People")) fail(`${mode}: the drawer has no People link (links: ${links.map(([n]) => n).join(", ")})`);
+  for (const [name, href] of links) await tapInDrawer(`drawer "${name}"`, href);
+  const note = `#/page/${seeded.note}`;
+  if (await page.locator(`aside.side a[href='${note}']`).count()) await tapInDrawer("drawer note \"Walk note\"", note);
+  else fail(`${mode}: the drawer's tree does not show "Walk note"`);
+
+  const BOTTOM = ".bottom-nav a[href^='#/']";
+  const bottom = await page.locator(BOTTOM).evaluateAll((all) => all.map((a) => a.textContent.trim()));
+  if (bottom.length < 3) fail(`${mode}: the bottom bar has ${bottom.length} links`);
+  for (const [i] of bottom.entries()) {
+    const link = page.locator(BOTTOM).nth(i);
+    const href = await link.getAttribute("href");
+    await awayFrom(href);
+    await mark();
+    await link.tap();
+    await landed(`bottom bar "${bottom[i]}"`, href);
+  }
+
+  const openMore = async () => {
+    await page.locator("button.more[aria-haspopup='dialog']").first().tap();
+    await page.locator("nav.more-list").waitFor({ timeout: 3000 });
+  };
+  await awayFrom("#/settings");
+  await openMore();
+  await mark();
+  await page.locator("nav.more-list a[href='#/settings']").tap();
+  await landed("More \"Settings\"", "#/settings");
+
+  // A new tab from the sheet, then a tap back on the tab left at #/search.
+  await awayFrom("#/today");
+  await openMore();
+  const rows = () => page.locator(".more-tabs li").count();
+  const before = await rows();
+  // The desktop walks leave other tabs open, so the row is found by place.
+  const earlier = await page.locator(".more-tabs li button.more-row").evaluateAll((all) => all.findIndex((b) => b.getAttribute("aria-current") === "true"));
+  await page.locator(".more-tabs button.more-row", { hasText: "New tab" }).tap();
+  await page.waitForFunction(() => !document.querySelector("nav.more-list"), null, { timeout: 3000 }).catch(() => {});
+  await openMore();
+  if ((await rows()) !== before + 1 || earlier < 0) fail(`${mode}: New tab in the More sheet went from ${before} tabs to ${await rows()}`);
+  else {
+    await mark();
+    await page.locator(".more-tabs li button.more-row").nth(earlier).tap();
+    await landed("More \"Open tabs\" row", "#/search");
+  }
+  await context.close();
 }
 
 let server = null;
@@ -283,15 +463,12 @@ try {
   browser = await chromium.launch({ headless: true });
   // One context for both walks: People stays installed on this device.
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
-  // The page signs in with the seeded session's token, as a bearer token
-  // can; the app then uses the device token the page hands it.
-  await context.route(`${started.url}/**`, (route) => {
-    const request = route.request();
-    if (!request.isNavigationRequest()) return route.continue();
-    return route.continue({ headers: { ...request.headers(), authorization: `Bearer ${seeded.token}` } });
-  });
+  await authorize(context, started.url, seeded);
   await installPeople(context, started.url, `/${seeded.account}/app`);
   for (const doubleClick of [false, true]) await walk(context, started.url, seeded, doubleClick);
+  await shellStays(context, started.url, `/${seeded.account}/app`);
+  const state = await context.storageState({ indexedDB: true });
+  for (const doubleClick of [false, true]) await walkPhone(browser, started.url, seeded, state, doubleClick);
   console.log(failures.length ? `${failures.length} failed; screenshots and the server log are in ${out}` : "click walk passed");
 } catch (e) {
   failures.push(e.message);

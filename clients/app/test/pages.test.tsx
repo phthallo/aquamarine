@@ -1215,13 +1215,13 @@ describe("page", () => {
   };
 
   // A line after the list takes the caret off it.
-  const items = "- call the landlord on friday\n1. ring the bank on monday\n- [ ] book the dentist on tuesday\n\nend";
-  // (editor, how the list went in, the tasks Auto adds)
+  const items = "- call the landlord on friday\n1. ring the bank on monday\n- [ ] book the dentist on tuesday\n\npay the rent on thursday\n\nTODO ring the plumber on wednesday\n\nend";
+  // (editor, how the lines went in, the tasks Auto adds)
   it.each([
     ["Edit", "pasted", ["book the dentist"]],
     ["Source", "pasted", ["book the dentist"]],
-    ["Source", "typed", ["call the landlord", "ring the bank", "book the dentist"]]
-  ] as const)("adds tasks on Auto only from pasted checkboxes, not pasted list items: %s, %s", async (mode, how, titles) => {
+    ["Source", "typed", ["call the landlord", "ring the bank", "book the dentist", "pay the rent", "ring the plumber"]]
+  ] as const)("adds tasks on Auto only from pasted checkboxes, not other pasted lines: %s, %s", async (mode, how, titles) => {
     const { server, screen } = await writeTodo(undefined, "");
     await showMode(screen, mode);
     if (how === "typed") write(screen.el, items);
@@ -1229,7 +1229,7 @@ describe("page", () => {
     await vi.waitFor(() => expect(server.state.tasks).toHaveLength(titles.length));
     await wait(100);
     expect(server.state.tasks.map((t: { title: string }) => t.title).sort()).toEqual([...titles].sort());
-    if (how === "pasted") expect([...screen.el.querySelectorAll(".suggest")].map((s) => s.textContent)).toEqual(expect.arrayContaining([expect.stringMatching(/friday/i), expect.stringMatching(/monday/i)]));
+    if (how === "pasted") expect([...screen.el.querySelectorAll(".suggest")].map((s) => s.textContent)).toEqual(expect.arrayContaining(["friday", "monday", "thursday", "wednesday"].map((day) => expect.stringMatching(new RegExp(day, "i")))));
     screen.dispose!();
     localStorage.clear();
   });

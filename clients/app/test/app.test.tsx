@@ -609,6 +609,100 @@ describe("app", () => {
     store.stop();
   });
 
+  it("draws a project or fact the model restates under a later question once, and a project can be removed", async () => {
+    const server = fakeServer({ onboarded: false });
+    server.state.onboardingStep = "model";
+    const hours = { question: "working_on", text: "Needs to spend at least 1-2 hours every day answering questions and resolving bugs.", kind: "note" };
+    const projects = [
+      { question: "working_on", text: "Runs Voyage", kind: "project", value: { name: "voyage (ysws program)" } },
+      { question: "working_on", text: "Builds Aquamarine", kind: "project", value: { name: "aquamarine second brain app" } }
+    ];
+    const ai = withAi(server, {
+      followUp: (body) => (body.question === "working_on"
+        ? { follow_up: null, facts: [...projects, hours] }
+        : { follow_up: null, facts: [
+          { question: "days", text: "Voyage", kind: "project", value: { name: "Voyage (YSWS program)" } },
+          { question: "days", text: "Aquamarine", kind: "project", value: { name: "aquamarine second brain app" } },
+          { question: "days", text: "Needs at least 1-2 hours every day to answer questions and resolve bugs.", kind: "note" },
+          { question: "days", text: "Lab on Tuesdays", kind: "note" },
+          { question: "days", text: "Sam runs the lab", kind: "person", value: { name: "Sam", role: "lab lead" } },
+          { question: "days", text: "Sam again", kind: "person", value: { name: "sam" } }
+        ] })
+    });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: ai.fetch });
+    const { container } = render(() => <App store={store} />);
+    await store.refresh();
+    await wait();
+    fireEvent.click([...container.querySelectorAll("label")].find((l) => l.textContent?.startsWith("Connect a model"))!.querySelector("input")!);
+    type(container, "Model", "claude-sonnet-5-5");
+    type(container, "API key", "sk-test");
+    fireEvent.click(button(container, "Next"));
+    await wait();
+    fireEvent.input(container.querySelector("textarea")!, { target: { value: "voyage, aquamarine" } });
+    fireEvent.click(button(container, "Next"));
+    await wait();
+    fireEvent.input(container.querySelector("textarea")!, { target: { value: "bugs and questions, lab on tuesdays" } });
+    fireEvent.click(button(container, "Next"));
+    await wait();
+
+    const days = ai.calls.filter((c) => c.path === "/onboarding/follow_up").at(-1)!;
+    expect(days.body.facts).toEqual([...projects, hours]);
+    const chips = () => [...container.querySelectorAll(".pp-bar")].map((b) => b.textContent);
+    expect(chips()).toEqual(["voyage (ysws program)", "aquamarine second brain app"]);
+    expect([...container.querySelectorAll(".pp-memory span")].map((s) => s.textContent)).toEqual([hours.text, "Lab on Tuesdays"]);
+
+    fireEvent.click(button(container, "Remove voyage (ysws program)"));
+    expect(chips()).toEqual(["aquamarine second brain app"]);
+    fireEvent.click(button(container, "Remove aquamarine second brain app"));
+    // Not the answer's own lines in their place.
+    expect(chips()).toEqual([]);
+    expect([...container.querySelectorAll(".pp-who span")].map((s) => s.textContent)).toEqual(["Samlab lead"]);
+    fireEvent.click(button(container, "Remove Sam"));
+    expect(container.querySelector(".pp-who")).toBeNull();
+    await wait();
+    const saved = server.state.requests.filter((r) => r.path === "/onboarding" && r.method === "PATCH").at(-1)!.body;
+    expect(saved.member.facts.map((f: { text: string }) => f.text)).toEqual([hours.text, "Lab on Tuesdays"]);    store.stop();
+  });
+
+  it("asks a new follow-up when an answer changes, without the old one's answer", async () => {
+    const server = fakeServer({ onboarded: false });
+    server.state.onboardingStep = "model";
+    const ai = withAi(server, {
+      followUp: (body) => {
+        const said = String(body.answers.working_on);
+        const answered = body.follow_ups.working_on?.answer;
+        return { follow_up: `When is the ${said} due?`, facts: [{ question: "working_on", text: said, kind: "project", value: { name: said, ...(answered && { ends: "2027-05" }) } }] };
+      }
+    });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: ai.fetch });
+    const { container } = render(() => <App store={store} />);
+    await store.refresh();
+    await wait();
+    fireEvent.click([...container.querySelectorAll("label")].find((l) => l.textContent?.startsWith("Connect a model"))!.querySelector("input")!);
+    type(container, "Model", "claude-sonnet-5-5");
+    type(container, "API key", "sk-test");
+    fireEvent.click(button(container, "Next"));
+    await wait();
+    fireEvent.input(container.querySelector("textarea")!, { target: { value: "thesis" } });
+    fireEvent.click(button(container, "Next"));
+    await wait();
+    fireEvent.input(container.querySelector("textarea")!, { target: { value: "in May" } });
+    fireEvent.click(button(container, "Next"));
+    await wait();
+    expect(heading(container)).toBe("What does a usual day hold?");
+
+    fireEvent.click(button(container, "Back"));
+    expect(heading(container)).toBe("When is the thesis due?");
+    fireEvent.click(button(container, "Back"));
+    fireEvent.input(container.querySelector("textarea")!, { target: { value: "garden" } });
+    fireEvent.click(button(container, "Next"));
+    await wait();
+    expect(ai.calls.filter((c) => c.path === "/onboarding/follow_up").at(-1)!.body.follow_ups).toEqual({});
+    expect(heading(container)).toBe("When is the garden due?");
+    expect([...container.querySelectorAll(".pp-bar")].map((b) => b.textContent)).toEqual(["garden"]);
+    store.stop();
+  });
+
   it("offers a joining member with a model their drafted first tasks after the last question, without projects", async () => {
     const server = fakeServer({ setupPending: true, role: "member" });
     const ai = withAi(server, {

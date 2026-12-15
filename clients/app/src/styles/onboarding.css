@@ -3,6 +3,14 @@
    narrow windows. The rest of the frame is the `.gate:has(> .gate-band)`
    layout in app.css. */
 .gate.with-picture > .gate-band { order: -1; justify-items: center; padding: 40px 56px; overflow-y: auto; }
+/* Beside the step the picture never grows past the window: the memory
+   lines scroll inside it first, then the picture itself. */
+@media (min-width: 768px) {
+  .gate.with-picture, .gate.with-picture > .gate-band { grid-template-rows: minmax(0, 1fr); }
+  .gate.with-picture .person-picture { max-height: 100%; overflow-y: auto; }
+  .gate.with-picture .person-picture > * { flex: none; }
+  .gate.with-picture .person-picture > .pp-memory { flex: 0 1 auto; min-height: 0; overflow-y: auto; }
+}
 @media (max-width: 767.98px) {
   .gate.with-picture { display: block; overflow-y: auto; }
   .gate.with-picture .gate-main { display: block; overflow: visible; }
@@ -31,7 +39,7 @@
 .onb-dots li { width: 22px; height: 4px; border-radius: var(--radius-sm); background: var(--line); }
 .onb-dots li.on { background: var(--ink-2); }
 .onb-dots li[aria-current="step"] { background: var(--accent); }
-.onb-said { margin: 0 0 12px; padding-left: 12px; border-left: 2px solid var(--line); color: var(--ink-2); overflow-wrap: anywhere; }
+.onb-said { margin: 0 0 12px; padding-left: 12px; color: var(--ink-2); overflow-wrap: anywhere; }
 .onb-answer { width: 100%; resize: vertical; min-height: 64px; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--bg); color: var(--ink); font: inherit; }
 .onb-answer:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .onb-draft { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; border: 1px dashed var(--line-strong); border-radius: var(--radius); }
@@ -52,6 +60,9 @@
 .pp-bar { max-width: 100%; height: 22px; border-radius: var(--radius-sm); background: var(--ink-2); color: var(--bg); font-size: var(--text-sm); line-height: 22px; padding: 0 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; position: relative; transform-origin: left center; }
 .pp-ruler .pp-bar { grid-row: auto; }
 .pp-bar.alt { background: var(--ink-3); }
+.pp-project { display: flex; align-items: center; gap: 4px; max-width: 100%; min-width: 0; }
+.pp-ruler > .icon-btn { margin-left: 4px; }
+.pp-ruler > :is(.pp-bar, .icon-btn) { align-self: center; }
 .pp-bar.pp-end::after { content: ""; position: absolute; right: 0; top: 0; bottom: 0; width: 3px; background: var(--accent); }
 .pp-week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; }
 .pp-day { font-size: var(--text-xs); color: var(--ink-3); text-align: center; }

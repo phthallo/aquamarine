@@ -39,6 +39,29 @@ describe("calendar screen", () => {
     expect(block()?.textContent).not.toContain("Not saved yet");
   });
 
+  it("shows as many overlapping events side by side as fit a day column, and the rest from a +N list that opens them", async () => {
+    // Week columns 160 px wide hold two lanes of at least 48 px.
+    vi.stubGlobal("ResizeObserver", class { constructor(private fn: (entries: unknown[]) => void) {} observe(target: Element) { this.fn([{ target, contentRect: { width: 1168, height: 900 } }]); } unobserve() {} disconnect() {} });
+    const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1168);
+    const server = fakeServer();
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    for (let i = 0; i < 5; i++) store.createEvent({ title: `Overlap ${i + 1}`, starts_at: new Date(2026, 10, 3, 9, i * 10).toISOString(), ends_at: at(3, 11), all_day: false });
+    await store.flush();
+    screen = calendarScreen(store, {} as Nav);
+    document.body.append(screen.el);
+    await wait();
+    const col = () => screen!.el.querySelector('.col[data-date="2026-11-03"]')!;
+    await vi.waitFor(() => expect([...col().querySelectorAll(".block.event .n")].map((n) => n.textContent)).toEqual(["Overlap 1", "Overlap 2"]));
+    const more = col().querySelector<HTMLButtonElement>(".block-more")!;
+    expect(more.textContent).toBe("+3");
+    more.click();
+    const list = await vi.waitFor(() => document.querySelector(".allday-list") ?? Promise.reject(new Error("no list")));
+    expect([...list.querySelectorAll(".block .n")].map((n) => n.textContent)).toEqual(["Overlap 3", "Overlap 4", "Overlap 5"]);
+    width.mockRestore();
+    store.stop();
+  });
+
   it("says which day a new event went to when that day is out of view, and Show moves there", async () => {
     const server = fakeServer();
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });

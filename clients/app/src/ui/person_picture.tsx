@@ -1,4 +1,4 @@
-import { For, Show, createMemo, onMount } from "solid-js";
+import { For, Show, createEffect, createMemo, on, onMount, type JSX } from "solid-js";
 import { X } from "lucide-solid";
 import { IconButton } from "./icon-button";
 import "../styles/onboarding.css";
@@ -6,14 +6,14 @@ import "../styles/onboarding.css";
 // The person as setup knows them so far, beside the setup steps: their name
 // and workspace, projects (on a month ruler when an end month is known), a
 // week with their usual hours and weekly things, the people they deal with,
-// and the last lines of their memory note. It draws only what it is given.
+// and the lines of their memory note. It draws only what it is given.
 // An item that arrives after the picture is drawn lands with an outline that
 // fades; an item already in `seen` never does again, so going back to a step
 // or reopening setup does not replay it.
 
-export interface PictureProject { name: string; ends?: string | null }
+export interface PictureProject { name: string; ends?: string | null; remove?: () => void }
 export interface PictureWeekly { label: string; days: string[]; start?: string | undefined; end?: string | undefined }
-export interface PicturePerson { name: string; role?: string | undefined }
+export interface PicturePerson { name: string; role?: string | undefined; remove?: () => void }
 export interface PictureLine { text: string; remove?: () => void }
 
 export interface PersonPictureProps {
@@ -30,7 +30,6 @@ export interface PersonPictureProps {
 }
 
 const WEEK = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
-const SHOWN_LINES = 3;
 const MAX_MONTHS = 12;
 
 const minutes = (hm: string | undefined) => {
@@ -74,6 +73,12 @@ export function PersonPicture(props: PersonPictureProps) {
   const undated = () => projects().filter((p) => span(p) == null);
   const months = () => Math.min(MAX_MONTHS, Math.max(3, ...dated().map((p) => span(p)! + 1)));
   const byName = createMemo(() => new Map(projects().map((p) => [p.name, p])));
+  const removable = () => dated().some((p) => p.remove);
+  const removeButton = (name: string, style?: JSX.CSSProperties) => (
+    <Show when={byName().get(name)?.remove}>{(remove) => (
+      <IconButton size="sm" label={`Remove ${name}`} style={style} onClick={() => remove()()}><X size={14} aria-hidden="true" /></IconButton>
+    )}</Show>
+  );
 
   // The day from 06:00 to 20:00, stretched to fit the hours and weekly things.
   const range = createMemo(() => {
@@ -88,7 +93,12 @@ export function PersonPicture(props: PersonPictureProps) {
     return { top: `${((top - from) / (to - from)) * 100}%`, height: `${(Math.min(bottom, to) - top) / (to - from) * 100}%` };
   };
   const weekly = () => props.weekly ?? [];
-  const lines = () => (props.lines ?? []).slice(-SHOWN_LINES);
+  const lines = () => props.lines ?? [];
+  // The list scrolls when the picture is capped; a line added shows.
+  let memory: HTMLDivElement | undefined;
+  createEffect(on(() => lines().length, (count, before) => {
+    if (memory && before != null && count > before) memory.scrollTop = memory.scrollHeight;
+  }));
 
   return (
     <div class="person-picture">
@@ -101,20 +111,26 @@ export function PersonPicture(props: PersonPictureProps) {
 
       <Show when={projects().length}>
         <Show when={dated().length}>
-          <div class="pp-ruler" style={{ "grid-template-columns": `repeat(${months()}, minmax(0, 1fr))` }}>
+          <div class="pp-ruler" style={{ "grid-template-columns": `repeat(${months()}, minmax(0, 1fr))${removable() ? " auto" : ""}` }}>
             <For each={Array.from({ length: months() }, (_, i) => i)}>{(i) => (
               <span class="pp-month" aria-hidden="true">{monthName.format(new Date(now.getFullYear(), now.getMonth() + i, 1))}</span>
             )}</For>
             <For each={dated().map((p) => p.name)}>{(name, i) => (
-              <div class="pp-bar pp-end" classList={{ "pp-fresh": landed(`project:${name}`), alt: i() % 2 === 1 }}
-                style={{ "grid-column": `1 / ${Math.min(span(byName().get(name)!) ?? 0, months() - 1) + 2}` }}>{name}</div>
+              <>
+                <div class="pp-bar pp-end" classList={{ "pp-fresh": landed(`project:${name}`), alt: i() % 2 === 1 }}
+                  style={{ "grid-row": i() + 2, "grid-column": `1 / ${Math.min(span(byName().get(name)!) ?? 0, months() - 1) + 2}` }}>{name}</div>
+                {removeButton(name, { "grid-row": i() + 2, "grid-column": months() + 1 })}
+              </>
             )}</For>
           </div>
         </Show>
         <Show when={undated().length}>
           <div class="pp-chips">
             <For each={undated().map((p) => p.name)}>{(name, i) => (
-              <div class="pp-bar" classList={{ "pp-fresh": landed(`project:${name}`), alt: i() % 2 === 1 }}>{name}</div>
+              <div class="pp-project">
+                <div class="pp-bar" classList={{ "pp-fresh": landed(`project:${name}`), alt: i() % 2 === 1 }}>{name}</div>
+                {removeButton(name)}
+              </div>
             )}</For>
           </div>
         </Show>
@@ -143,18 +159,21 @@ export function PersonPicture(props: PersonPictureProps) {
 
       <div class="pp-people">
         <For each={(props.people ?? []).map((p) => p.name)}>{(name) => {
-          const role = () => props.people?.find((p) => p.name === name)?.role;
+          const person = () => props.people?.find((p) => p.name === name);
           return (
             <div class="pp-who" classList={{ "pp-fresh": landed(`person:${name}`) }}>
               <b aria-hidden="true">{initial(name)}</b>
-              <span>{name}<Show when={role()}><small>{role()}</small></Show></span>
+              <span>{name}<Show when={person()?.role}><small>{person()?.role}</small></Show></span>
+              <Show when={person()?.remove}>{(remove) => (
+                <IconButton size="sm" label={`Remove ${name}`} onClick={() => remove()()}><X size={14} aria-hidden="true" /></IconButton>
+              )}</Show>
             </div>
           );
         }}</For>
       </div>
 
       <Show when={lines().length}>
-        <div class="pp-memory">
+        <div class="pp-memory" ref={memory}>
           <For each={lines().map((l) => l.text)}>{(text) => {
             const line = () => lines().find((l) => l.text === text);
             return (

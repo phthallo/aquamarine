@@ -3,7 +3,7 @@ import { Sun, ListChecks, CalendarDays, Repeat, FileText, Search, Bell, Plus, Se
 import { hostFor } from "../extensions/host";
 import { viewRoute, VIEW_ICONS } from "../extensions/view";
 import { useStore } from "../solid";
-import type { Store } from "../store";
+import { QUIET_CHANGE, type Store } from "../store";
 import type { Page, Project, Routine, Task } from "../types";
 import { AiBar } from "./ai_bar";
 import { DayTray } from "./today_tray";
@@ -138,6 +138,8 @@ const captureKeys = () => (desktopKeys() ? "Mod+N" : "Alt+N");
 export function Shell(props: { store: Store }) {
   const s = props.store;
   const store = useStore(s);
+  // The sync line also counts quiet writes waiting to send.
+  const outbox = useStore(s, [QUIET_CHANGE]);
   const offline = createMemo(() => store().offline);
   createEffect(on(offline, (now, before) => {
     // One note: while writes are held only in memory, the usual promise is false.
@@ -327,7 +329,13 @@ export function Shell(props: { store: Store }) {
   function onTabChange() {
     const tab = ws.activeTab;
     if (tab.route === route() || tab.route === routeFromHash()) navigate(true);
-    else location.hash = `#/${tab.route}`;
+    else {
+      // Shown now, not at the hashchange: when the hash changes again before
+      // that event, it reads the newer hash, and a newer hash equal to the
+      // old route would then leave this tab showing a route it is not at.
+      location.hash = `#/${tab.route}`;
+      navigate();
+    }
     hostFor(s)?.viewChanged(ws.view());
   }
   const host = hostFor(s);
@@ -731,7 +739,7 @@ export function Shell(props: { store: Store }) {
   ];
   const current = (key: string) => (head() === key ? "page" : undefined);
   const syncLabel = () => {
-    const st = store();
+    const st = outbox();
     const refused = st.notSaved.length;
     const queued = st.pending - refused;
     const waiting = (queued > 0 ? ` · ${queued} waiting` : "") + (refused ? ` · ${refused} not saved` : "");

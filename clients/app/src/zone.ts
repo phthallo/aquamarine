@@ -8,18 +8,29 @@ export function showCalendarZone(tz: string | undefined) {
   shown = tz;
 }
 
-export function validTimezone(tz?: string | null) {
-  if (!tz) return undefined;
+// Making an Intl.DateTimeFormat takes far longer than using one, and a
+// calendar week asks for hundreds, so one is kept per named zone. The
+// browser's own zone is read afresh, since it changes when the device moves.
+const clocks = new Map<string, Intl.DateTimeFormat>();
+function clock(tz: string | undefined) {
+  const kept = tz ? clocks.get(tz) : undefined;
+  if (kept) return kept;
   try {
-    new Intl.DateTimeFormat("en", { timeZone: tz });
-    return tz;
+    const f = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+    if (tz) clocks.set(tz, f);
+    return f;
   } catch {
-    return undefined;
+    return null;
   }
 }
 
+export function validTimezone(tz?: string | null) {
+  return tz && clock(tz) ? tz : undefined;
+}
+
 export function wallClock(d: Date, tz?: string) {
-  const f = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  const f = clock(tz);
+  if (!f) throw new RangeError(`Invalid time zone specified: ${tz}`);
   const o: Record<string, number> = {};
   for (const p of f.formatToParts(d)) o[p.type] = Number(p.value);
   return { year: o.year, month: o.month, day: o.day, hour: o.hour % 24, minute: o.minute };
