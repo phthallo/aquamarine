@@ -12,9 +12,10 @@
 
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack, type Accessor, type JSX } from "solid-js";
 import { deleteNote } from "../notify";
+import { Button } from "../ui/button";
 import { COARSE, useMedia } from "../ui/responsive";
 import { addEdge, nodeId, deleteEdges, deleteNodes, duplicateNodes, groupAround, labelEdge, moveNodes, resizeNode, restack } from "./edit";
-import { anchor, Edges, type Point } from "./edges";
+import { anchor, edgePoints, Edges, labelAt, type Point } from "./edges";
 import { fileNoteTitle, parseCanvas, serializeCanvas, type Canvas, type CanvasEdge, type CanvasNode, type Side } from "./model";
 import { TouchGestures, type Gesture } from "./touch";
 import { cull, DOM_CAP, drawnRect, fit, levelFor, panBy, readingOrder, toCanvas, transformCss, wheelFactor, zoomAt, type Box, type Level, type View } from "./viewport";
@@ -593,6 +594,14 @@ export default function Surface(props: SurfaceProps) {
 
   onMount(() => props.onReady?.({ root, toCanvas: at, add, edit: (id) => { if (!props.readOnly) setEditing(id); } }));
 
+  // A new empty text card centred on a client point, being edited.
+  function write(clientX: number, clientY: number) {
+    const p = at(clientX, clientY);
+    const made: CanvasNode = { id: nodeId(), type: "text", text: "", x: Math.round(p.x - NEW_TEXT.width / 2), y: Math.round(p.y - NEW_TEXT.height / 2), ...NEW_TEXT };
+    add([made]);
+    setEditing(made.id);
+  }
+
   const inkSlot: InkSlot = {
     view,
     toCanvas: at,
@@ -627,12 +636,8 @@ export default function Surface(props: SurfaceProps) {
         const id = target.closest<HTMLElement>("[data-node]")?.dataset.node;
         const n = id ? node(id) : undefined;
         if (n) { if (editing() !== n.id) open(n); return; }
-        if (props.readOnly) return;
         // A double-click on empty space starts a text card there.
-        const p = at(e.clientX, e.clientY);
-        const made: CanvasNode = { id: nodeId(), type: "text", text: "", x: Math.round(p.x - NEW_TEXT.width / 2), y: Math.round(p.y - NEW_TEXT.height / 2), ...NEW_TEXT };
-        add([made]);
-        setEditing(made.id);
+        if (!props.readOnly) write(e.clientX, e.clientY);
       }}
     >
       <Show when={level() === "rects"}>
@@ -662,7 +667,12 @@ export default function Surface(props: SurfaceProps) {
         {props.ink?.(inkSlot)}
       </div>
       <Show when={!canvas().nodes.length}>
-        <p class="canvas-empty">Drag notes or records here, or double-click to write.</p>
+        <div class="canvas-empty">
+          <p>Drag notes or records here, or double-click to write.</p>
+          <Show when={!props.readOnly}>
+            <Button size="sm" variant="outline" onPointerDown={(e: PointerEvent) => e.stopPropagation()} onClick={() => { const r = root.getBoundingClientRect(); write(r.left + r.width / 2, r.top + r.height / 2); }}>Add text card</Button>
+          </Show>
+        </div>
       </Show>
     </div>
   );
@@ -719,8 +729,7 @@ function EdgeLabel(props: { canvas: Canvas; id: string; onDone: (label: string |
     queueMicrotask(() => props.onDone(null));
     return null;
   }
-  const a = { x: from.x + from.width / 2, y: from.y + from.height / 2 };
-  const b = { x: to.x + to.width / 2, y: to.y + to.height / 2 };
+  const spot = labelAt(edgePoints(edge, from, to));
   let done = false;
   const finish = (label: string | null) => { if (!done) { done = true; props.onDone(label); } };
   return (
@@ -728,7 +737,7 @@ function EdgeLabel(props: { canvas: Canvas; id: string; onDone: (label: string |
       class="canvas-edge-input"
       aria-label="Arrow label"
       value={edge.label ?? ""}
-      style={{ left: `${(a.x + b.x) / 2}px`, top: `${(a.y + b.y) / 2}px` }}
+      style={{ left: `${spot.x}px`, top: `${spot.y}px` }}
       ref={(el) => queueMicrotask(() => { el.focus(); el.select(); })}
       onKeyDown={(e) => {
         e.stopPropagation();

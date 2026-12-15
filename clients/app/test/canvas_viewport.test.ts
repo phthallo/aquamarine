@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { edgePoints } from "../src/canvas/edges";
 import { cull, DOM_CAP, drawnRect, fit, levelFor, readingOrder, toCanvas, toScreen, wheelFactor, zoomAt, type Box } from "../src/canvas/viewport";
 
 describe("canvas viewport", () => {
@@ -73,5 +74,21 @@ describe("canvas viewport", () => {
       { x: 200, y: 0, width: 100, height: 80 }
     ];
     expect(readingOrder(cards)).toEqual([2, 3, 0, 1]);
+  });
+});
+
+describe("canvas edge points", () => {
+  const card = (id: string, x: number, y: number) => ({ id, type: "text" as const, text: "", x, y, width: 100, height: 50 });
+  const a = card("a", 0, 0);
+  // (to, fromSide, toSide, points)
+  it.each([
+    ["below and right, from the right side", card("b", 300, 200), "right", undefined, [[100, 25], [350, 25], [350, 200]]],
+    ["below and right, from the bottom", card("b", 300, 200), "bottom", "left", [[50, 50], [50, 225], [300, 225]]],
+    ["beside it, sides facing", card("b", 300, 10), undefined, undefined, [[100, 25], [300, 35]]],
+    ["beside it, from the right side", card("b", 300, 10), "right", undefined, [[100, 25], [300, 35]]],
+    ["above, from the right side into its bottom", card("b", 300, -200), "right", "top", [[100, 25], [350, -200]]]
+  ] as const)("goes to a card %s", (_, to, fromSide, toSide, points) => {
+    const edge = { id: "e", fromNode: "a", toNode: "b", ...(fromSide ? { fromSide } : {}), ...(toSide ? { toSide } : {}) };
+    expect(edgePoints(edge, a, to).map((p) => [p.x, p.y])).toEqual(points);
   });
 });

@@ -2,11 +2,11 @@
 
 ## Summary
 
-A canvas is a note with kind "canvas" that shows its cards on a surface the user can pan and zoom. Its body is a JSON Canvas 1.0 file, the same `.canvas` file Obsidian opens. "New canvas" in the New note menu of the Notes screen makes a canvas titled "Canvas" and opens it.
+A canvas is a note with kind "canvas" that shows its cards on a surface the user can pan and zoom. Its body is a JSON Canvas 1.0 file, the same `.canvas` file Obsidian opens. "New canvas" in the New note menu of the Notes screen, or in the command palette, makes a canvas titled "Canvas" and opens it. Clicking a link to a missing `[[Board.canvas]]` makes a canvas titled "Board" and opens it. A canvas is listed in the page tree with a grid icon, like a note (it opens, it is archived with Undo, it is never offered as a place to move notes). It also appears in Recent in search and the palette, and in the Recent notes widget.
 
-The surface fills the note area. An empty canvas shows "Drag notes or records here, or double-click to write." The word and character counts under a note are not shown for a canvas.
+The surface fills the note area. An empty canvas shows "Drag notes or records here, or double-click to write." and an "Add text card" button, which adds an empty text card in the middle of the view and starts editing it. The button is not shown on a read-only canvas. The word and character counts under a note are not shown for a canvas.
 
-This document covers the surface: moving around, selecting, moving and resizing cards, deleting, undo, arrows, groups and the keyboard. The contents of note, record and link cards and text editing come with the cards work (phase 4). Pen drawing comes with phase 5. Neither is covered here. How two devices' versions of a canvas merge is in [conflict copies](conflict-copies.md).
+This document covers the surface: moving around, selecting, moving and resizing cards, deleting, undo, arrows, groups and the keyboard. The contents of note, record and link cards and text editing come with the cards work (phase 4) and are not covered here. Pen drawing is under [Pen](#pen). How two devices' versions of a canvas merge is in [conflict copies](conflict-copies.md).
 
 ## The simple case
 
@@ -48,7 +48,7 @@ On open the view fits all cards. Zoom never goes in past 100% for this fit.
 
 ### Arrows
 
-A selected card shows four round handles on its sides. Dragging one onto another card connects them. An arrow is a straight line between the facing sides, with an arrowhead at the target.
+A selected card shows four round handles on its sides. Dragging one onto another card connects them. The arrow has an arrowhead at the target. It leaves from the handle's side. When the target lies past that side and off to one side of it, the arrow bends once and enters the target from above or below (or from the left or right, for a top or bottom handle). Otherwise it is a straight line to the target's facing side. An arrow from a `.canvas` file that names both sides bends once when the sides are at right angles and the corner lies outside both cards, and is straight otherwise. A label sits on the bend, or halfway along a straight arrow.
 
 Click an arrow to select it. Double-click it to type a label. Enter saves, Escape cancels, and an empty label removes the label.
 
@@ -67,6 +67,14 @@ Click an arrow to select it. Double-click it to type a label. Enter saves, Escap
 - Ctrl+D duplicates the selection 24 px down and to the right. Arrows between duplicated cards are copied too.
 - Ctrl+G draws a group around the selection, 24 px out on every side, behind the cards.
 - Ctrl+] brings the selection to the front. Ctrl+[ sends it to the back.
+
+### Pen
+
+- A toolbar at the bottom left has Select, Pen (P) and Eraser (E). With Pen on it also shows three sizes (thin, medium, thick) and seven colours: the ink colour and the six JSON Canvas presets. P or E pressed again goes back to Select, and so does Escape. The keys do nothing while a field or card is being edited.
+- A stylus always draws, whatever tool is on, with the pen's own pressure. Its eraser end, or the eraser tool, erases. A mouse draws or erases with the left button only while Pen or Eraser is on; with Select it pans and selects as before. A finger never draws: touch always pans, pinches and selects, and is ignored while a stroke is being drawn.
+- The stroke shows as it is drawn and is saved when the pointer lifts, as one change that Ctrl+Z undoes. Points are kept to half a pixel and at most 2,000 per stroke.
+- The eraser removes whole strokes it passes within 8 screen pixels of. They fade while the button is held and go when it lifts, as one change, however many there were.
+- Strokes are stored in the canvas file's top-level `x_aquamarine_ink` list, which Obsidian keeps but does not draw. A read-only canvas shows its strokes and no toolbar.
 
 ## Modifiers
 
@@ -93,5 +101,7 @@ Click an arrow to select it. Double-click it to type a label. Enter saves, Escap
 
 ## Open questions and verification
 
-- **Not covered here.** Card contents for notes, records and links, and text editing (phase 4). Pen drawing (phase 5).
+- **Not covered here.** Card contents for notes, records and links, and text editing (phase 4). Exporting the canvas or its ink as SVG or PNG (phase 5, not built yet).
+- **Not built yet:** ignoring touch while a stroke is drawn needs the surface's `setDrawing`, which comes with the touch gesture work.
+- Pen: `clients/app/test/canvas_ink_layer.test.tsx` "saves a pen stroke as one change, beside the cards, without the surface seeing the pen"; "leaves touch to the surface, and a mouse too until P or E picks a tool"; "removes every stroke one eraser press crosses in one change, and keeps the rest". `clients/app/test/canvas_ink.test.ts` covers storage, rounding and simplifying, eraser hit tests and which pointer inks.
 - Behaviour above is from the canvas surface code in `clients/app/src/canvas/` (`surface.tsx`, `viewport.ts`, `edit.ts`, `edges.tsx`). It has not been checked against a running build.

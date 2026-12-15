@@ -1,5 +1,5 @@
 import { createSignal, untrack } from "solid-js";
-import { isNote, type Store } from "./store";
+import { isNoteOrCanvas, type Store } from "./store";
 import type { Page, Task } from "./types";
 
 // The notes and tasks opened on this device and the searches made on it,
@@ -63,7 +63,7 @@ export function recentRecords(store: Store) {
   for (const o of openedRecently(store)) {
     if (o.kind === "page") {
       const page = store.pages.get(o.id);
-      if (page && !page.archived_at && isNote(page)) rows.push({ kind: "page", page });
+      if (page && !page.archived_at && isNoteOrCanvas(page)) rows.push({ kind: "page", page });
     } else {
       const task = store.tasks.get(o.id);
       if (task) rows.push({ kind: "task", task });

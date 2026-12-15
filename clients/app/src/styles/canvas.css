@@ -75,15 +75,17 @@
 }
 
 .canvas-edges { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
-.canvas-edge line { stroke: var(--ink-3); stroke-width: 2; vector-effect: non-scaling-stroke; }
-.canvas-edge line.hit { stroke: transparent; stroke-width: 14; pointer-events: stroke; cursor: pointer; }
-.canvas-edge.selected line:not(.hit) { stroke: var(--accent); }
+.canvas-edge polyline { fill: none; stroke: var(--ink-3); stroke-width: 2; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.canvas-edge polyline.hit { stroke: transparent; stroke-width: 14; pointer-events: stroke; cursor: pointer; }
+.canvas-edge.selected polyline:not(.hit) { stroke: var(--accent); }
 .canvas-edge text { fill: var(--ink-2); font-size: var(--text-sm); paint-order: stroke; stroke: var(--bg); stroke-width: 4px; pointer-events: all; }
 .canvas-edge-draft { stroke: var(--accent); stroke-width: 2; stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; }
 .canvas-edge-input { position: absolute; transform: translate(-50%, -50%); width: 160px; font: inherit; font-size: var(--text-sm); }
 
 .canvas-marquee { position: absolute; border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); pointer-events: none; }
-.canvas-empty { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; color: var(--ink-3); pointer-events: none; }
+.canvas-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; color: var(--ink-3); pointer-events: none; }
+.canvas-empty p { margin: 0; }
+.canvas-empty button { pointer-events: auto; }
 
 /* The list view (canvas/card_list.tsx). */
 .canvas-list { display: flex; flex-direction: column; gap: 8px; padding: 8px 0 calc(16px + env(safe-area-inset-bottom)); }

@@ -1,5 +1,6 @@
 import { createSignal, createEffect, createMemo, ErrorBoundary, lazy, on, onCleanup, onMount, For, Show, Suspense, type JSX } from "solid-js";
 import type { AttachmentSource } from "./page_editors";
+import { canvasLinkTitle } from "../note_links";
 import { Copy, Archive, ArchiveRestore, BookOpen, CalendarDays, ChevronRight, Ellipsis, Network, NotebookPen, FileCode, FilePlus, FileText, Focus, Folder, FolderPlus, Globe, History, LayoutDashboard, LayoutTemplate, Link, Minimize2, Pencil, Plus, Rows3, Star, Tag, Trash2, Underline } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { mountScreen, useStore } from "../solid";
@@ -87,7 +88,9 @@ function openReference(store: Store, nav: Pick<Nav, "go">, href: string, label: 
 // The editors carry CodeMirror and ProseMirror, which most screens never use.
 const RichEditor = lazy(() => import("./page_editors").then((m) => ({ default: m.RichEditor })));
 const SourceEditor = lazy(() => import("./page_editors").then((m) => ({ default: m.SourceEditor })));
-const CanvasSurface = lazy(() => import("../canvas/surface"));
+// The pen layer is fetched alongside the surface, not after it.
+const CanvasInk = lazy(() => import("../canvas/ink_layer").then((m) => ({ default: m.InkLayer })));
+const CanvasSurface = lazy(() => { void CanvasInk.preload(); return import("../canvas/surface"); });
 const CanvasList = lazy(() => import("../canvas/card_list"));
 // Fetched while the browser is idle, so the first note opened does not wait
 // for it. A failure here is left for the open itself to report.
@@ -460,8 +463,7 @@ function PageEditor(props: PageViewProps) {
     const target = props.store.linkTarget(name);
     if (target) props.nav.page(target.id);
     else if (props.store.attachments.find(name)) void props.store.attachments.download(name);
-    // TODO(canvas surface): a missing "Board.canvas" (canvasLinkTitle) should
-    // make a canvas titled "Board" once the surface has a new-canvas path.
+    else if (canvasLinkTitle(name)) props.nav.page(props.store.createPage(canvasLinkTitle(name)!, "", null, "canvas").id);
     else props.nav.newPage(name);
   }
 
@@ -743,7 +745,7 @@ function PageEditor(props: PageViewProps) {
       <Show when={page()?.kind === "canvas"}>
         <Suspense>
           <Show when={phone() && canvasList()} fallback={
-            <CanvasSurface body={body()} onBody={(next) => { setBody(next); changed(); }} readOnly={!!page()?.locked || waitingForKeys()} />
+            <CanvasSurface body={body()} onBody={(next) => { setBody(next); changed(); }} readOnly={!!page()?.locked || waitingForKeys()} ink={(slot) => <CanvasInk slot={slot} />} />
           }>
             <CanvasList body={body()} onBody={(next) => { setBody(next); changed(); }} readOnly={!!page()?.locked || waitingForKeys()} onOpen={(n) => { if (n.type === "file" && n.x_aquamarine_page) props.nav.page(n.x_aquamarine_page); }} />
           </Show>
