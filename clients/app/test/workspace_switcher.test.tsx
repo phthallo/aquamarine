@@ -67,17 +67,62 @@ describe("the workspace switcher", () => {
     dispose();
   });
 
-  it("lists the five workspaces opened last first, newest first, then the rest by name", async () => {
+  it("lists the three workspaces opened last, newest first, then the first five others by name", async () => {
     const opened = ["Hiking", "Zine", "Taxes", "Bakery", "Novel", "Uni"];
     const id = (name: string) => `a${NAMES.indexOf(name) + 2}`;
     const { dispose } = await mount(NAMES, (store) => {
       for (const name of opened) store.chooseWorkspace(id(name));
       store.chooseWorkspace("a1");
     });
-    const recent = ["Personal", "Uni", "Novel", "Bakery", "Taxes"];
-    expect(labels().slice(0, 5)).toEqual(recent);
-    expect(labels().slice(5)).toEqual([...NAMES, "Personal"].filter((n) => !recent.includes(n)).sort((a, b) => a.localeCompare(b)));
+    const recent = ["Personal", "Uni", "Novel"];
+    const others = [...NAMES, "Personal"].filter((n) => !recent.includes(n)).sort((a, b) => a.localeCompare(b));
+    expect(labels()).toEqual([...recent, ...others.slice(0, 5)]);
+    expect(menu().querySelector(".workspace-more")!.textContent).toBe(`Show all ${others.length}`);
     expect(menu().querySelector("[aria-current='true'] .label")!.textContent).toBe("Personal");
+    dispose();
+  });
+
+  it("shows every other workspace in place from the Show all row, by keyboard or click", async () => {
+    for (const how of ["keyboard", "click"]) {
+      const { dispose } = await mount(NAMES);
+      const filter = menu().querySelector<HTMLInputElement>("input.workspace-filter")!;
+      const key = (k: string) => filter.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true }));
+      const more = menu().querySelector<HTMLElement>(".workspace-more")!;
+      if (how === "click") more.click();
+      else {
+        while (filter.getAttribute("aria-activedescendant") !== more.id) key("ArrowDown");
+        key("Enter");
+      }
+      expect(labels()).toHaveLength(NAMES.length + 1);
+      expect(menu().querySelector(".workspace-more")).toBeNull();
+      expect(document.activeElement).toBe(filter);
+      if (how === "keyboard") {
+        const active = document.getElementById(filter.getAttribute("aria-activedescendant")!)!;
+        const others = menu().querySelectorAll("[aria-label='Other workspaces'] .label");
+        expect(active.querySelector(".label")!.textContent).toBe(others[5].textContent);
+      }
+      dispose();
+      document.body.replaceChildren();
+    }
+  });
+
+  it("finds a workspace past the first five by typing, and the first Escape only clears the search", async () => {
+    const { dispose } = await mount(NAMES);
+    const filter = menu().querySelector<HTMLInputElement>("input.workspace-filter")!;
+    expect(labels()).not.toContain("Wedding");
+    filter.value = "wed";
+    filter.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    expect(labels()).toEqual(["Wedding"]);
+    expect(menu().querySelector(".workspace-more")).toBeNull();
+
+    const escape = () => filter.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    escape();
+    expect(filter.value).toBe("");
+    expect(groups()).toEqual(["Recent", "Other workspaces"]);
+    expect(menu().hasAttribute("data-closed")).toBe(false);
+    escape();
+    // jsdom never ends the closing animation, so the menu stays mounted, marked closed.
+    await vi.waitFor(() => expect(document.querySelector(".workspace-menu")?.hasAttribute("data-closed") ?? true).toBe(true));
     dispose();
   });
 
