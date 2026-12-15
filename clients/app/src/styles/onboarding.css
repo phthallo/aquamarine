@@ -31,7 +31,7 @@
 .onb-dots li { width: 22px; height: 4px; border-radius: var(--radius-sm); background: var(--line); }
 .onb-dots li.on { background: var(--ink-2); }
 .onb-dots li[aria-current="step"] { background: var(--accent); }
-.onb-said { margin: 0 0 12px; padding-left: 12px; border-left: 2px solid var(--line); color: var(--ink-2); overflow-wrap: anywhere; }
+.onb-said { margin: 0 0 12px; padding-left: 12px; color: var(--ink-2); overflow-wrap: anywhere; }
 .onb-answer { width: 100%; resize: vertical; min-height: 64px; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--bg); color: var(--ink); font: inherit; }
 .onb-answer:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .onb-draft { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; border: 1px dashed var(--line-strong); border-radius: var(--radius); }
