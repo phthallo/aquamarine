@@ -627,12 +627,37 @@ export class ExtensionHost extends EventTarget {
     let entries: IndexEntry[];
     try { entries = await this.index(); } catch { return; }
     const due = this.updates(entries).filter((entry) => this.installed.get(entry.id)?.official && !this.updating.has(entry.id));
-    await this.updateEach(due, async (entry) => {
-      const next = await this.preview(entry);
-      const current = this.installed.get(entry.id);
-      if (!current || manifestChanges(current.manifest, next, this.choiceOf(entry.id)).scopesAdded.length) return;
-      await this.install(entry, next);
-    });
+    for (const entry of due) if (this.unsaved.has(entry.id)) this.heldUpdates.set(entry.id, entry);
+    await this.updateEach(due.filter((entry) => !this.heldUpdates.has(entry.id)), (entry) => this.updateOfficial(entry));
+  }
+
+  private async updateOfficial(entry: IndexEntry) {
+    const next = await this.preview(entry);
+    const current = this.installed.get(entry.id);
+    if (!current || manifestChanges(current.manifest, next, this.choiceOf(entry.id)).scopesAdded.length) return;
+    // Installing restarts the extension and redraws its views, which would
+    // drop a form being filled in; it waits until that form is left.
+    if (this.unsaved.has(entry.id)) { this.heldUpdates.set(entry.id, entry); return; }
+    await this.install(entry, next);
+  }
+
+  // Views of each extension that show a changed form, and updates waiting
+  // for them to close or move on.
+  private unsaved = new Map<string, Set<object>>();
+  private heldUpdates = new Map<string, IndexEntry>();
+
+  // Called by a view of `id` whenever its form becomes changed or not, and
+  // with false when the view closes.
+  setUnsaved(id: string, view: object, dirty: boolean) {
+    const views = this.unsaved.get(id) ?? new Set<object>();
+    if (dirty) views.add(view);
+    else views.delete(view);
+    if (views.size) { this.unsaved.set(id, views); return; }
+    this.unsaved.delete(id);
+    const entry = this.heldUpdates.get(id);
+    if (!entry) return;
+    this.heldUpdates.delete(id);
+    void this.updateEach([entry], (e) => this.updateOfficial(e));
   }
 
   // Runs `update` for each entry one after another, with every one of them

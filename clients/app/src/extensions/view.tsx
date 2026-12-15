@@ -204,7 +204,8 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
           const clientY = Math.min(Math.max(box.top + y, box.top), box.bottom);
           el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX, clientY }));
         },
-        height: (px) => { if (frame) frame.el.style.height = `${px}px`; }
+        height: (px) => { if (frame) frame.el.style.height = `${px}px`; },
+        unsaved: (dirty) => { if (frame) host()?.setUnsaved(props.extensionId, frame, dirty); }
       });
     }
     // The slot is new whenever the view comes back from its fallback.
@@ -216,7 +217,10 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
     if (markup === null || !h) return;
     ensureFrame(h).post({ t: "render", html: markup, wide: entry()?.wide === true });
   }));
-  onCleanup(() => frame?.destroy());
+  onCleanup(() => {
+    if (frame) host()?.setUnsaved(props.extensionId, frame, false);
+    frame?.destroy();
+  });
 
   function toast(t: ViewToast) {
     const undo = t.undo;

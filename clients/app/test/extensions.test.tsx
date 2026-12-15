@@ -505,6 +505,42 @@ describe("install, enable, disable, uninstall", () => {
     expect([version("people"), again.updates(index).map((e) => e.id)]).toEqual(["0.0.1", ["people"]]);
   });
 
+  it("holds an update while a view of the extension shows a changed form, and applies it once the view closes", async () => {
+    const { store } = await workspace();
+    // The official index now offers a People newer than the copy in the repository.
+    const newer = (url: string) => communityFetch(url).then(async (res) => {
+      if (!/(index\.json|people\/manifest\.json)$/.test(url)) return res;
+      const json = await res.json();
+      const bump = (m: { id?: string; version: string }) => (m.id === "people" ? { ...m, version: "99.0.0" } : m);
+      return new Response(JSON.stringify(Array.isArray(json) ? json.map(bump) : bump(json)), { status: 200 });
+    });
+    const host = new ExtensionHost(store, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox, autoUpdate: true });
+    await host.load();
+    await host.install((await host.index()).find((e) => e.id === "people")!);
+    await host.enable("people");
+    const version = () => host.states().find((s) => s.id === "people")!.manifest.version;
+    const before = version();
+    host.makeFrame = inlineFrame;
+    const nav = { go: (route: string) => { location.hash = `#/${route}`; } } as unknown as Nav;
+    location.hash = `#/${viewRoute("people", "people", "new")}`;
+    const screen = extensionViewScreen(store, nav, viewRoute("people", "people", "new"));
+    document.body.append(screen.el);
+    const nameField = () => screen.el.querySelector<HTMLInputElement>("form.ext-form-page [name='full_name']");
+    const name = await vi.waitFor(() => nameField() ?? Promise.reject(new Error("no form yet")));
+    name.value = "Ana";
+    name.dispatchEvent(new Event("input", { bubbles: true }));
+
+    host.fetchFn = newer as typeof fetch;
+    expect(host.updates(await host.index()).map((e) => e.id)).toEqual(["people"]);
+    await host.autoUpdate(true);
+    await settle();
+    expect([version(), nameField()?.value]).toEqual([before, "Ana"]);
+
+    screen.dispose?.();
+    screen.el.remove();
+    await vi.waitFor(() => expect(version()).toBe("99.0.0"));
+  });
+
   it("updates every out-of-date extension with Update all, showing Updating on each row at once, asking only about updates that change access", async () => {
     const { store, host } = await workspace();
     const index = await host.index();
