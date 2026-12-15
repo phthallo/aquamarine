@@ -134,6 +134,29 @@ describe("app", () => {
     store.stop();
   });
 
+  it("closes a dialog an old screen left open when the screen changes, not when a task is ticked", async () => {
+    const server = fakeServer();
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    render(() => <App store={store} />);
+    await wait(50);
+    const task = await store.createTask({ title: "Call the plumber" });
+    const dialog = document.createElement("dialog");
+    dialog.setAttribute("open", "");
+    // jsdom has no dialog methods.
+    dialog.close = () => dialog.removeAttribute("open");
+    document.body.append(dialog);
+
+    await store.completeTask(task.id);
+    await wait();
+    expect(dialog.isConnected).toBe(true);
+
+    await store.signOut();
+    await wait();
+    expect(screenFor(store)).toBe("signin");
+    expect(dialog.isConnected).toBe(false);
+    store.stop();
+  });
+
   it("signs a new user in through GitHub in the browser and asks for their name and the workspace's", async () => {
     const server = fakeServer({ newUser: true, signIn: { email: false }, githubReady: 0 });
     const store = new Store(memoryStorage({ server: "https://s" }), { fetch: server.fetch });

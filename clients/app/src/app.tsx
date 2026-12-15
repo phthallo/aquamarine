@@ -51,7 +51,9 @@ export function screenFor(store: Store) {
 
 export function App(props: { store: Store }) {
   const store = useStore(props.store);
-  const screen = () => screenFor(store());
+  // A memo: the effects below look for open dialogs in the whole page, which
+  // should happen when the screen changes, not on every store change.
+  const screen = createMemo(() => screenFor(store()));
 
   // Rewriting the theme sheets restyles the whole page, so it only happens
   // when the look changes, not on every store change.

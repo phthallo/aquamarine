@@ -1,6 +1,7 @@
 // A short status line at the bottom of the window, for saves and failures.
 import type { Store } from "./store";
 import { ApiError, Superseded } from "./api";
+import { NARROW } from "./ui/responsive";
 
 let noteTimer: ReturnType<typeof setTimeout> | undefined;
 // The change whose Undo the note shows, if any.
@@ -118,7 +119,9 @@ export function note(text: string, kind = "", action?: { label: string; run: () 
   announce(text);
   let el = noteBox?.isConnected ? noteBox : null;
   if (!el) {
-    el = document.createElement("div");
+    // index.html carries the element: putting it first in a full page's body
+    // recalculates the style of the whole page.
+    el = document.getElementById("note") ?? document.createElement("div");
     el.id = "note";
     el.setAttribute("role", "region");
     el.setAttribute("aria-label", "Message");
@@ -129,11 +132,22 @@ export function note(text: string, kind = "", action?: { label: string; run: () 
     box.addEventListener("focusout", (e) => { if (!box.contains(e.relatedTarget as Node | null) && !box.matches(":hover")) pauseNote(false); });
     // First in the body: popovers share its layer and, mounted after it,
     // draw over it.
-    document.body.prepend(el);
+    if (!el.isConnected) document.body.prepend(el);
     // On phones the app moves down by the note's height (app.css), so the
-    // note covers nothing; 0px while it is hidden.
+    // note covers nothing. Unset on wide screens and while it is hidden: a
+    // property set on the root restyles every element of the page.
     if (typeof ResizeObserver === "function") {
-      new ResizeObserver(() => document.documentElement.style.setProperty("--note-h", `${Math.round(box.getBoundingClientRect().height)}px`)).observe(box);
+      const narrow = window.matchMedia?.(NARROW);
+      let pushed = 0;
+      const lower = () => {
+        const height = narrow?.matches ? Math.round(box.getBoundingClientRect().height) : 0;
+        if (height === pushed) return;
+        pushed = height;
+        if (height) document.documentElement.style.setProperty("--note-h", `${height}px`);
+        else document.documentElement.style.removeProperty("--note-h");
+      };
+      new ResizeObserver(lower).observe(box);
+      narrow?.addEventListener?.("change", lower);
     }
     noteBox = el;
     if (!listening) {
