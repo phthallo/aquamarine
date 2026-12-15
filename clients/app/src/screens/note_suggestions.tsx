@@ -783,6 +783,9 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   let opened: Set<string> | null = null;
   // Paragraphs as they read after an Undo: Auto makes nothing more there.
   const declined = new Set<string>();
+  // List items as they were pasted: only a checkbox counts as written, so
+  // Auto leaves the others alone until they are edited.
+  const pasted = new Set<string>();
   let done = 0;
   const timers = new Set<ReturnType<typeof setTimeout>>();
   onCleanup(() => timers.forEach(clearTimeout));
@@ -930,6 +933,9 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     places = noteStructure(frame.blocks);
     todoMap = todoLines(frame.blocks);
     opened ??= new Set(frame.blocks.map((b) => b.text));
+    for (const r of frame.pasted ?? []) {
+      for (const b of frame.blocks) if (b.level != null && !b.box && b.from >= r.from && b.from + b.text.length <= r.to) pasted.add(b.text);
+    }
     const localAutos: LocalAuto[] = [];
     let visible = s.on() ? input.visible.filter((v) => {
       if (gone(localQuote(v))) return false;
@@ -943,7 +949,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       const d = decide({ kind, p, autonomy: autonomy[kind], moment: at, counts: counts[kind], context });
       // Only on a line that reads as a to-do: a day in a paragraph of prose
       // stays a suggestion.
-      if (d === "auto" && kind === "task" && block && todoMap.has(frame.blocks.indexOf(block)) && block !== caretBlock && !opened!.has(block.text) && !declined.has(block.text) && !edit.composing()) {
+      if (d === "auto" && kind === "task" && block && todoMap.has(frame.blocks.indexOf(block)) && block !== caretBlock && !opened!.has(block.text) && !declined.has(block.text) && !pasted.has(block.text) && !edit.composing()) {
         const auto = localAuto(s, v, block, p);
         if (auto) { localAutos.push(auto); return false; }
       }
@@ -1045,7 +1051,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       const kept = item.key.startsWith("todo|") && opened!.has(item.block.text);
       // As with a day the app read itself, two readings wait for the person.
       const twoReadings = (sug.kind === "task" || sug.kind === "event") && !!weekdayReadings(item.text, s.dateOrder());
-      if (d === "auto" && !twoReadings && !item.reopened && item.block !== caretBlock && !declined.has(item.block.text) && !kept && !edit.composing() && (viaLink || (!item.carried && complete(sug, s)))) {
+      if (d === "auto" && !twoReadings && !item.reopened && item.block !== caretBlock && !declined.has(item.block.text) && !pasted.has(item.block.text) && !kept && !edit.composing() && (viaLink || (!item.carried && complete(sug, s)))) {
         applied.add(item.key);
         const block = frame.blocks.indexOf(item.block);
         const plan = autoPlan(item);
