@@ -790,7 +790,9 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
 }
 .side .workspace .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The list scrolls; the filter above it and the actions under it stay put. */
-.workspace-menu { display: flex; flex-direction: column; width: 260px; max-height: 60vh; padding: 6px; }
+/* 60vh of a short window leaves the list a row or two under the actions,
+   so the menu may grow to the room the popper has below the button. */
+.workspace-menu { display: flex; flex-direction: column; width: 260px; max-height: min(calc(var(--kb-popper-content-available-height, 100vh) - 8px), max(60vh, 400px)); padding: 6px; }
 .workspace-switcher { display: flex; flex-direction: column; min-height: 0; }
 .workspace-filter { flex: none; min-height: 32px; margin-bottom: 4px; }
 .workspace-switcher .workspace-list { min-height: 0; overflow-y: auto; }
