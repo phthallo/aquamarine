@@ -55,6 +55,17 @@ export function tapEdits(node: CanvasNode, target: EventTarget | null): boolean 
   return node.type === "text" && !(target instanceof Element && target.closest("[data-canvas-live], a"));
 }
 
+// A card's accessible name where its title alone would mislead: a file card
+// whose note or file is gone, and a link card, which Enter opens. Null keeps
+// the surface's title.
+export function cardLabel(store: Store, node: CanvasNode): string | null {
+  if (node.type === "link") return `Link: ${node.url}`;
+  if (node.type !== "file" || cardPage(store.pages, node)) return null;
+  const name = baseName(node.file);
+  if (isAttachmentPath(node.file)) return store.attachments.lookup(name) ? null : `Missing file: ${name}`;
+  return `Missing ${/\.canvas$/i.test(name) ? "canvas" : "note"}: ${fileNoteTitle(node.file) ?? name.replace(/\.canvas$/i, "")}`;
+}
+
 // Loads a note's body once; the store's change event redraws the card.
 function ensureBody(store: Store, page: Page | null) {
   if (!page || page.body != null || page.loading || page.locked) return;
@@ -64,10 +75,11 @@ function ensureBody(store: Store, page: Page | null) {
 
 function FileCard(props: Ctx & { node: () => FileNode }) {
   const store = useStore(props.store);
+  const file = () => props.node().file;
   const page = createMemo(() => (store(), cardPage(props.store.pages, props.node())));
-  const attachment = () => (isAttachmentPath(props.node().file) ? store().attachments.lookup(baseName(props.node().file)) : null);
+  const attachment = () => (isAttachmentPath(file()) ? store().attachments.lookup(baseName(file())) : null);
   return (
-    <Switch fallback={<Missing label={fileNoteTitle(props.node().file) ?? baseName(props.node().file)} />}>
+    <Switch fallback={<Missing label={fileNoteTitle(file()) ?? baseName(file())} />}>
       <Match when={page()}>{(p) => <NoteBody store={props.store} page={p()} />}</Match>
       <Match when={attachment()}>{(a) => (
         <Show when={isImagePath(a().name) && a().url} fallback={
@@ -81,9 +93,9 @@ function FileCard(props: Ctx & { node: () => FileNode }) {
 }
 
 // Markdown as HTML, rendered again only when the text changes or a link or
-// attachment that the last render asked about changes. Every visible card
-// renders, and the store signals any change, so rendering on each change
-// cost hundreds of milliseconds while notes loaded or a card was dragged.
+// attachment that the last render asked about changes. The store signals
+// every change as one event, and a drag sends a new node per move, so the
+// render must not follow either.
 function useMarkdown(store: Store, text: () => string) {
   const changes = useStore(store);
   // What the last render asked, as "e:<title>" and "a:<file name>".

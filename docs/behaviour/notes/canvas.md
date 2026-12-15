@@ -69,11 +69,11 @@ At the full level of detail each card shows its contents:
 
 - **Note or canvas card** (a file node naming a note or canvas). The note's title and as much of its rendered body as fits; resizing the card shows more. A canvas card shows only its title. The card finds its note by the id saved in `x_aquamarine_page`, so a renamed or moved note stays on its card. Without that id, or when that note is in the trash, it finds the note at the card's path, then a note with the title the path names. Enter or a double-click opens the note.
 - **Encrypted note this device has no key for.** The card shows "Encrypted note" and no title.
-- **Missing note or file.** When no note or attachment matches, the card has a dashed border and shows the note's title (the file name without `.md`), or another file's full name, in muted ink, as missing links do.
+- **Missing note or file.** When no note or attachment matches, the card has a dashed border and shows the note's title (the file name without `.md`), or another file's full name, in muted ink, as missing links do. A screen reader reads it as "Missing note: Plan", "Missing canvas: Board" or "Missing file: photo.png".
 - **Image or other attachment** (a file node naming an attachment). An image fills the card. Any other file shows its name; clicking it downloads the file.
 - **Record card** (a text card whose whole text is one `aquamarine:` link, such as `[Buy milk](aquamarine:aquamarine/task-<id>)`). The record's chip, with its icon and current name; clicking the chip opens the record. A task has a tick box that completes it (with Undo) or reopens it. An event shows its start time, or "All day". A record that cannot be read shows its saved name in the missing style.
 - **Text card.** The text rendered as Markdown. An empty text card shows "Double-click to write".
-- **Link card.** The site's host name, which opens the address in a new window, and the full address under it.
+- **Link card.** The site's host name, which opens the address in a new window, and the full address under it. A screen reader reads it as "Link: " and the address; Tab to it and Enter opens it.
 - **Group.** Its name, or "Group" when it has none.
 
 Every note and record card carries `data-ref`, so Ctrl+J can point at it.
