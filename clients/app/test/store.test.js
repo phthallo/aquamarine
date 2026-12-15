@@ -1144,6 +1144,7 @@ describe("outbox", () => {
     expect(offline.hours[0]).toBe(8);
 
     // Survives a restart with the server still down.
+    await store.saveNow(true);
     const again = new Store(store.storage, { fetch: server.fetch, session });
     again.restore();
     const restored = await again.calendar("2026-11-02", "2026-11-08");
