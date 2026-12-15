@@ -408,7 +408,8 @@ export function Shell(props: { store: Store }) {
   function keydown(e: KeyboardEvent) {
     // The page editor handles its own formatting keys, such as Mod-Shift-k.
     if (e.defaultPrevented) return;
-    if (e.key === "Escape" && drawer()) {
+    // A dialog over the drawer, such as the workspace sheet, takes its own Escape.
+    if (e.key === "Escape" && drawer() && !document.querySelector("[role=dialog]")) {
       if (editing()) doneEditing();
       else setDrawer(false);
       return;

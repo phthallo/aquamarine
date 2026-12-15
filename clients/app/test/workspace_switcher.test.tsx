@@ -10,8 +10,10 @@ afterEach(() => { vi.unstubAllGlobals(); document.body.replaceChildren(); });
 
 const NAMES = ["Zine", "Allotment", "Bakery", "Choir", "Dogfood", "Elm Street", "Finances", "Garden club", "Hiking", "Ironing board", "Jazz band", "Kitchen", "Lab notes", "Moving house", "Novel", "Orchard", "Pottery", "Quilting", "Reading group", "Side project", "Taxes", "Uni", "Volunteering", "Wedding"];
 
-async function mount(names: string[], before?: (store: Store) => void) {
-  screen(1440, 900, "fine");
+// On a phone the switcher opens from the sidebar drawer, as a sheet.
+async function mount(names: string[], before?: (store: Store) => void, phone = false) {
+  if (phone) screen(390, 844, "coarse");
+  else screen(1440, 900, "fine");
   const server = fakeServer();
   server.me.accounts.push(...names.map((name, i) => ({ id: `a${i + 2}`, name })));
   const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
@@ -21,9 +23,10 @@ async function mount(names: string[], before?: (store: Store) => void) {
   const root = document.createElement("div");
   document.body.append(root);
   const dispose = render(() => <Shell store={store} />, root);
+  if (phone) root.querySelector<HTMLElement>("[aria-label='Open sidebar']")!.click();
   root.querySelector<HTMLElement>(".side button.workspace")!.click();
-  await vi.waitFor(() => expect(document.querySelector(".workspace-menu")).not.toBeNull());
-  return { store, dispose };
+  await vi.waitFor(() => expect(document.querySelector(phone ? ".workspace-sheet" : ".workspace-menu")).not.toBeNull());
+  return { store, dispose, root };
 }
 
 const menu = () => document.querySelector<HTMLElement>(".workspace-menu")!;
@@ -75,6 +78,17 @@ describe("the workspace switcher", () => {
     expect(labels().slice(0, 5)).toEqual(recent);
     expect(labels().slice(5)).toEqual([...NAMES, "Personal"].filter((n) => !recent.includes(n)).sort((a, b) => a.localeCompare(b)));
     expect(menu().querySelector("[aria-current='true'] .label")!.textContent).toBe("Personal");
+    dispose();
+  });
+
+  it("closes only the workspace sheet on Escape on a phone, leaving the sidebar drawer open", async () => {
+    const { dispose, root } = await mount(NAMES, undefined, true);
+    const drawerOpen = () => root.querySelector("[aria-label='Open sidebar']")!.getAttribute("aria-expanded");
+    expect(drawerOpen()).toBe("true");
+    (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    // jsdom never ends the closing animation, so the sheet stays mounted, marked closed.
+    await vi.waitFor(() => expect(document.querySelector(".workspace-sheet")?.hasAttribute("data-closed") ?? true).toBe(true));
+    expect(drawerOpen()).toBe("true");
     dispose();
   });
 
