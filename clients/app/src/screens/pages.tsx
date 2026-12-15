@@ -91,6 +91,7 @@ const SourceEditor = lazy(() => import("./page_editors").then((m) => ({ default:
 // The pen layer is fetched alongside the surface and cards, not after them.
 const CanvasInk = lazy(() => import("../canvas/ink_layer").then((m) => ({ default: m.InkLayer })));
 const CanvasPage = lazy(() => { void CanvasInk.preload(); return import("../canvas/canvas_page"); });
+const CanvasList = lazy(() => import("../canvas/card_list"));
 // Fetched while the browser is idle, so the first note opened does not wait
 // for it. A failure here is left for the open itself to report.
 if (typeof requestIdleCallback === "function") requestIdleCallback(() => { import("./page_editors").catch(() => {}); }, { timeout: 10_000 });
@@ -633,6 +634,8 @@ function PageEditor(props: PageViewProps) {
   // On a phone the top bar's More holds the mode switch and the note's
   // options, so the note row has neither.
   const phone = useMedia(NARROW);
+  // A canvas on a phone can be read and its text cards edited as a list.
+  const [canvasList, setCanvasList] = createSignal(false);
   const [optionsAt, setOptionsAt] = createSignal<DOMRect | null>(null);
   const hasOptions = createMemo(() => !!serverId() && !!page() && !page()!.archived_at);
   createEffect(() => {
@@ -677,6 +680,9 @@ function PageEditor(props: PageViewProps) {
         <Show when={page() && editedAt(page()!)}>{(at) => <span>Edited {fmtRelative(at())}</span>}</Show>
         <Show when={page()?.template}><span title="New notes can start from this one">Template</span></Show>
         <span class="spacer" />
+        <Show when={page()?.kind === "canvas" && phone()}>
+          <IconButton size="sm" label={canvasList() ? "Show as canvas" : "Show as list"} pressed={canvasList()} onClick={() => setCanvasList(!canvasList())}><Rows3 size={14} /></IconButton>
+        </Show>
         <Show when={page()?.kind !== "canvas"}>
           <Show when={!phone()}>{modeSwitch()}</Show>
           <IconButton size="sm" class="writing-toggle" label="Writing mode" title={`Writing mode (${keyLabel("Mod+Shift+Enter")})`} onClick={toggleWriting}><Focus size={14} /></IconButton>
@@ -738,7 +744,11 @@ function PageEditor(props: PageViewProps) {
       <Show when={serverId()}>{(id) => <NoteProposal store={props.store} pageId={id()} body={body()} title={title()} reading={mode() === "read"} />}</Show>
       <Show when={page()?.kind === "canvas"}>
         <Suspense>
-          <CanvasPage store={props.store} nav={props.nav} pageId={page()?.id ?? null} body={body()} onBody={(next) => { setBody(next); changed(); }} readOnly={!!page()?.locked || waitingForKeys()} ink={(slot) => <CanvasInk slot={slot} />} />
+          <Show when={phone() && canvasList()} fallback={
+            <CanvasPage store={props.store} nav={props.nav} pageId={page()?.id ?? null} body={body()} onBody={(next) => { setBody(next); changed(); }} readOnly={!!page()?.locked || waitingForKeys()} ink={(slot) => <CanvasInk slot={slot} />} />
+          }>
+            <CanvasList body={body()} onBody={(next) => { setBody(next); changed(); }} readOnly={!!page()?.locked || waitingForKeys()} onOpen={(n) => { if (n.type === "file" && n.x_aquamarine_page) props.nav.page(n.x_aquamarine_page); }} />
+          </Show>
         </Suspense>
       </Show>
       <Show when={!proposed() && page()?.kind !== "canvas"}><Show

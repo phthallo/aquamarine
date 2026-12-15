@@ -24,6 +24,8 @@ export type InkHost = InkSlot & { setDrawing?: ((on: boolean) => void) | undefin
 // The eraser's reach, in screen pixels.
 const ERASER_RADIUS = 8;
 const TOOLS = ".canvas-ink-tools";
+// What a pen with the select tool leaves to the surface.
+const SURFACE_TARGETS = "[data-node], [data-handle], .canvas-edge, .canvas-edge-input, [data-canvas-live]";
 const COLOR_NAMES: Record<string, string> = { "1": "Red", "2": "Orange", "3": "Yellow", "4": "Green", "5": "Cyan", "6": "Purple" };
 
 export const inkFill = (color: string | undefined) => (color === undefined ? "var(--ink)" : color in COLOR_NAMES ? `var(--canvas-ink-${color})` : color);
@@ -45,6 +47,8 @@ export function InkLayer(props: { slot: InkHost }) {
   const strokes = createMemo(() => readInk(slot.canvas));
   const input = new PenInput((x, y) => slot.toCanvas(x, y));
   let last: Sample | null = null;
+  // The last pointerdown drew or erased.
+  let took = false;
 
   const load = () => { if (!freehand()) void loadFreehand().then(setFreehand); };
   createEffect(() => { if (strokes().length) load(); });
@@ -79,14 +83,17 @@ export function InkLayer(props: { slot: InkHost }) {
   }
 
   function down(e: PointerEvent) {
+    took = false;
     if (inTools(e)) {
       // The tools' own buttons; the surface must not pan or select from them.
       e.stopPropagation();
       return;
     }
     if (slot.readOnly) return;
-    const what = input.down(e, tool());
-    if (what === "pass") return;
+    const onCard = e.target instanceof Element && !!e.target.closest(SURFACE_TARGETS);
+    const what = input.down(e, tool(), { onCard, panning: slot.root.classList.contains("panning") });
+    took = what !== "pass";
+    if (!took) return;
     e.stopPropagation();
     e.preventDefault();
     slot.root.setPointerCapture?.(e.pointerId);
@@ -131,12 +138,6 @@ export function InkLayer(props: { slot: InkHost }) {
     }
   }
 
-  // Two quick strokes with the pen or eraser must not open, edit or add a
-  // card, which the surface does on a double-click.
-  function dblclick(e: MouseEvent) {
-    if (tool() !== "select" && !inTools(e)) e.stopPropagation();
-  }
-
   function key(e: KeyboardEvent) {
     if (inTools(e)) {
       e.stopPropagation();
@@ -150,7 +151,20 @@ export function InkLayer(props: { slot: InkHost }) {
       e.stopPropagation();
       const next: Tool = k === "p" ? "pen" : "eraser";
       setTool(tool() === next ? "select" : next);
-    } else if (k === "escape" && tool() !== "select") setTool("select");
+    } else if (k === "escape" && tool() !== "select") {
+      // Only the tool goes; the selection and any editing stay.
+      e.preventDefault();
+      e.stopPropagation();
+      setTool("select");
+    }
+  }
+
+  // A double-click whose presses drew or erased is not the surface's: on
+  // empty space it would start a text card.
+  function dblclick(e: MouseEvent) {
+    if (!took) return;
+    e.stopPropagation();
+    e.preventDefault();
   }
 
   onMount(() => {

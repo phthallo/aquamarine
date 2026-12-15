@@ -20,8 +20,8 @@ On open the view fits all cards. Zoom never goes in past 100% for this fit.
 
 ### Pan and zoom
 
-- **Pan.** Drag empty space, hold Space and drag, drag with the middle mouse button, use two fingers, or use the mouse wheel. Shift+wheel pans sideways.
-- **Zoom.** Ctrl+wheel and trackpad pinch zoom at the pointer. Two-finger pinch zooms on touch. The + and - keys zoom about the centre of the view. The 0 key fits every card, never past 100%.
+- **Pan.** Drag empty space, hold Space and drag, drag with the middle mouse button, or use the mouse wheel. Shift+wheel pans sideways. On touch, one finger pans, even when it starts on a card.
+- **Zoom.** Ctrl+wheel and trackpad pinch zoom at the pointer. On touch, two fingers pinch to zoom about their midpoint and pan as they move. When one of the two lifts, the other pans on from where it is. The + and - keys zoom about the centre of the view. The 0 key fits every card, never past 100%.
 - **Range.** 5% to 400%.
 
 ### Levels of detail
@@ -38,10 +38,12 @@ On open the view fits all cards. Zoom never goes in past 100% for this fit.
 - Shift+drag on empty space draws a selection box. Cards wholly inside it are selected.
 - Click empty space or press Escape to clear the selection.
 - Tab and Shift+Tab move through the cards in reading order (rows top to bottom, left to right). Each card is selected and panned into view.
+- On touch, a tap selects a card, and a tap on empty space clears the selection. A tap on the only selected card does what Enter does.
+- On touch, holding a finger still on a card for half a second adds it to the selection. The phone gives a short buzz where it can.
 
 ### Move and resize
 
-- Drag a selected card to move it. All selected cards move together.
+- Drag a selected card to move it. All selected cards move together. On touch, the finger that held a card still drags the selection without lifting. The move is one change, and a second finger landing during it puts the cards back.
 - Arrow keys move the selection 8 px. Shift+arrows move it 64 px.
 - Moving a group moves the cards wholly inside it.
 - The square handle at a selected card's bottom right corner resizes it. The smallest size is 60 by 40.
@@ -98,8 +100,9 @@ Dragging a note or canvas from the Notes tree, or a task, event, project or rout
 
 ### Pen
 
-- A toolbar at the bottom left has Select, Pen (P) and Eraser (E). With Pen on it also shows three sizes (thin, medium, thick) and seven colours: the ink colour and the six JSON Canvas presets. P or E pressed again goes back to Select, and so does Escape. The keys do nothing while a field or card is being edited.
-- A stylus always draws, whatever tool is on, with the pen's own pressure. Its eraser end, or the eraser tool, erases. A mouse draws or erases with the left button only while Pen or Eraser is on; with Select it pans and selects as before. A finger never draws: touch always pans, pinches and selects, and is ignored while a stroke is being drawn.
+- A toolbar at the bottom left (on a phone, a bar along the bottom of the canvas that scrolls sideways) has Select, Pen (P) and Eraser (E). With Pen on it also shows three sizes (thin, medium, thick) and seven colours: the ink colour and the six JSON Canvas presets. P or E pressed again goes back to Select, and so does Escape, which then keeps the selection and any editing. The keys do nothing while a field or card is being edited.
+- A stylus draws with its own pressure. With Select on, a stylus on a card, a handle, an arrow or a card's control selects, moves, resizes, connects or presses as a mouse would, and draws only on empty space; with Pen on it draws everywhere. Its eraser end, or the eraser tool, erases. A mouse draws or erases with the left button only while Pen or Eraser is on; with Select it pans and selects as before. A finger never draws: touch always pans, pinches and selects. While a stroke is being drawn, fingers on the canvas are ignored until they lift, and a card a finger was dragging goes back.
+- Space+drag pans with every tool. A double-click or double-tap whose presses drew or erased starts no text card.
 - The stroke shows as it is drawn and is saved when the pointer lifts, as one change that Ctrl+Z undoes. Points are kept to half a pixel and at most 2,000 per stroke.
 - The eraser removes whole strokes it passes within 8 screen pixels of. They fade while the button is held and go when it lifts, as one change, however many there were.
 - Strokes are stored in the canvas file's top-level `x_aquamarine_ink` list, which Obsidian keeps but does not draw. A read-only canvas shows its strokes and no toolbar.
@@ -108,7 +111,8 @@ Dragging a note or canvas from the Notes tree, or a task, event, project or rout
 
 | Variant | Behaviour |
 |---|---|
-| Touch device | Two-finger pan and pinch. The detail limit is 150 cards. |
+| Touch device | One-finger pan, two-finger pinch, tap to select, hold to drag. Handles are larger. The detail limit is 150 cards. |
+| Phone width | The page toolbar has a list button. It shows the cards as a list in reading order, with groups as headings. Text cards can be edited there. Note cards open their note, and only web addresses become links. Positions and arrows are unchanged. The canvas comes back on the next visit. |
 | Mouse | Wheel pans; Ctrl+wheel zooms. |
 | Locked note, or keys not yet available in an encrypted workspace | The canvas is read-only. Pan, zoom and select work. Nothing changes. |
 
@@ -131,7 +135,8 @@ Dragging a note or canvas from the Notes tree, or a task, event, project or rout
 ## Open questions and verification
 
 - **Not covered here.** Exporting the canvas or its ink as SVG or PNG (phase 5, not built yet).
-- **Not built yet.** Dropping a block of a note, and pasting a web address or an image to make a card. Ignoring touch while a stroke is drawn needs the surface's `setDrawing`, which comes with the touch gesture work.
-- Pen: `clients/app/test/canvas_ink_layer.test.tsx` "saves a pen stroke as one change, beside the cards, without the surface seeing the pen"; "leaves touch to the surface, and a mouse too until P or E picks a tool"; "removes every stroke one eraser press crosses in one change, and keeps the rest". `clients/app/test/canvas_ink.test.ts` covers storage, rounding and simplifying, eraser hit tests and which pointer inks.
-- Cards: `clients/app/test/canvas_cards.test.tsx`.
-- Behaviour above is from the canvas code in `clients/app/src/canvas/` (`surface.tsx`, `viewport.ts`, `edit.ts`, `edges.tsx`, `ink*` for the pen and `cards/` for the cards).
+- **Not built yet.** Dropping a block of a note, and pasting a web address or an image to make a card.
+- Cards: `clients/app/test/canvas_cards.test.tsx`. Checked in a running build: pen strokes draw over cards, a double-click edits the card under it with the pen off, and typing P in a card's editor does not switch to the pen.
+- Touch: `clients/app/test/canvas_touch.test.ts` covers the gesture model. `clients/app/test/canvas_surface.test.tsx` has "selects a card with a tap and starts editing it with a second tap", "pans when a finger drags a card at once, and moves a long-pressed card in canvas units as one undo step" and "puts a held card back when a pen comes down, and ignores fingers while the pen draws". The list: `clients/app/test/canvas_card_list.test.tsx`. Not tried on an Android device.
+- Pen: `clients/app/test/canvas_ink_layer.test.tsx` "saves a pen stroke as one change, beside the cards, without the surface seeing the pen"; "leaves touch to the surface, and a mouse too until P or E picks a tool"; "removes every stroke one eraser press crosses in one change, and keeps the rest"; "leaves a pen on a card to the surface with the select tool, and inks over it with the pen tool"; "keeps a double-click that drew from the surface, so it starts no text card"; "pans instead of drawing while Space is held, with the pen tool on"; "takes Escape to leave the pen tool only, and lets it through to the surface with the select tool". `clients/app/test/canvas_ink.test.ts` covers storage, rounding and simplifying, eraser hit tests and which pointer inks.
+- Behaviour above is from the canvas code in `clients/app/src/canvas/` (`surface.tsx`, `viewport.ts`, `edit.ts`, `edges.tsx`, `touch.ts`, `card_list.tsx`, `ink*` for the pen and `cards/` for the cards).
