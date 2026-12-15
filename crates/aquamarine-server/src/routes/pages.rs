@@ -318,7 +318,12 @@ fn stale(page: &PageRow, title: &str, body: &str, edited_at: NaiveDateTime) -> b
     if !page.readable() {
         return page.edited_at > edited_at;
     }
-    page.display_title() != title || publish::snapshot(&page.body) != body
+    let snapshot = if page.kind == canvas::KIND {
+        canvas::published(&page.body).body
+    } else {
+        publish::snapshot(&page.body)
+    };
+    page.display_title() != title || snapshot != body
 }
 
 pub(crate) fn live(

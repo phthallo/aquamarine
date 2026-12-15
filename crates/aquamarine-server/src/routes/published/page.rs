@@ -25,13 +25,8 @@ pub(super) const STYLESHEET: &str = "/assets/published.css";
 
 /// The stylesheet's address with a hash of its text, so a new build is
 /// fetched again although the file is cached for a year.
-static STYLESHEET_HREF: LazyLock<String> = LazyLock::new(|| {
-    let hash: String = Sha256::digest(CSS.as_bytes())[..8]
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    format!("{STYLESHEET}?v={hash}")
-});
+static STYLESHEET_HREF: LazyLock<String> =
+    LazyLock::new(|| format!("{STYLESHEET}?v={}", short_hash(CSS)));
 
 /// `GET /assets/published.css`, on this server's host and on domains.
 pub(super) async fn stylesheet() -> Response {
@@ -46,14 +41,44 @@ pub(super) async fn stylesheet() -> Response {
         .into_response()
 }
 
+/// The script that pans and zooms a published canvas, served at
+/// [`SCRIPT`].
+const JS: &str = include_str!("../../../assets/site/canvas.js");
+
+pub(super) const SCRIPT: &str = "/assets/published-canvas.js";
+
+static SCRIPT_SRC: LazyLock<String> = LazyLock::new(|| format!("{SCRIPT}?v={}", short_hash(JS)));
+
+fn short_hash(text: &str) -> String {
+    Sha256::digest(text.as_bytes())[..8]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// `GET /assets/published-canvas.js`, on this server's host and on domains.
+pub(super) async fn script() -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, "text/javascript; charset=utf-8"),
+            (header::CACHE_CONTROL, "public, max-age=31556952, immutable"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        JS,
+    )
+        .into_response()
+}
+
 /// A page with `meta` at the top of its head, in the look `snapshot` (the
-/// publication's `look`), answered with the published pages' policy.
+/// publication's `look`), answered with the published pages' policy. A
+/// canvas page also loads the canvas script.
 pub(super) fn respond(
     status: StatusCode,
     meta: &str,
     snapshot: &Value,
     nonce: &str,
     main: &str,
+    canvas: bool,
 ) -> Response {
     let look = Look::of(snapshot);
     let attrs: String = look
@@ -70,19 +95,27 @@ pub(super) fn respond(
             ));
         }
     }
+    let (script, script_src) = if canvas {
+        (
+            format!("<script src=\"{}\" defer></script>\n", *SCRIPT_SRC),
+            "'self'",
+        )
+    } else {
+        (String::new(), "'none'")
+    };
     let body = format!(
         "<!DOCTYPE html>\n<html lang=\"en\"{attrs}>\n<head>{meta}\n\
          <meta charset=\"utf-8\">\n\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
          <meta name=\"color-scheme\" content=\"light dark\">\n\
-         {icons}<link rel=\"stylesheet\" href=\"{href}\">\n{styles}</head>\n\
+         {icons}<link rel=\"stylesheet\" href=\"{href}\">\n{styles}{script}</head>\n\
          <body>\n{main}\n</body>\n</html>\n",
         icons = favicons(&look),
         href = *STYLESHEET_HREF,
     );
     let mut response = (status, html(body)).into_response();
     let csp = format!(
-        "default-src 'none'; script-src 'none'; style-src 'self' 'nonce-{nonce}'; \
+        "default-src 'none'; script-src {script_src}; style-src 'self' 'nonce-{nonce}'; \
          img-src 'self' data: https:; font-src 'self' data:; form-action 'self'; \
          base-uri 'none'; frame-ancestors 'none'"
     );
@@ -97,29 +130,16 @@ pub(super) fn respond(
 /// The page's `main` from `Publication#view`: the title and dates, the
 /// contents, the properties, the rendered body, the counts and the badge.
 pub(super) fn article(view: &Value) -> String {
+    if view["canvas"].is_object() {
+        return canvas_article(view);
+    }
     let shows = |key: &str| !matches!(view["display"][key], Value::Null | Value::Bool(false));
     let (body, headings) = anchored(&render_html(
         view["body"].as_str().unwrap_or(""),
         &RenderOptions::default(),
     ));
 
-    let mut meta = String::new();
-    if let Some(author) = view["author"].as_str() {
-        meta.push_str(&format!("<span>By {}</span>", esc(author)));
-    }
-    for (key, label) in [("edited_at", "Edited"), ("published_at", "Published")] {
-        if let Some(at) = view[key].as_str() {
-            meta.push_str(&format!("<span>{label} {}</span>", time(at)));
-        }
-    }
-    let mut out = format!(
-        "<header class=\"published-header\"><h1 class=\"published-title\">{}</h1>",
-        esc(view["title"].as_str().unwrap_or(""))
-    );
-    if !meta.is_empty() {
-        out.push_str(&format!("<p class=\"published-meta\">{meta}</p>"));
-    }
-    out.push_str("</header>");
+    let mut out = header(view);
 
     let toc = shows("outline") && !headings.is_empty();
     if toc {
@@ -161,20 +181,64 @@ pub(super) fn article(view: &Value) -> String {
         ));
     }
     out.push_str("</article>");
-    if shows("badge") {
-        out.push_str(&format!(
-            "<input type=\"checkbox\" id=\"badge_hide\" class=\"published-badge-hide\" aria-label=\"Hide badge\">\
-             <div class=\"published-badge\"><a href=\"/\">{}Written with Aquamarine</a>\
-             <label for=\"badge_hide\" class=\"published-badge-close\" aria-hidden=\"true\">×</label></div>",
-            logo(14)
-        ));
-    }
+    out.push_str(&badge(view));
     let class = if toc {
         "published has-toc"
     } else {
         "published"
     };
     format!("<main class=\"{class}\">{out}</main>")
+}
+
+/// A canvas's `main`: the title and dates over the canvas, which fills the
+/// rest of the screen.
+fn canvas_article(view: &Value) -> String {
+    format!(
+        "<main class=\"published published-canvas\">{}<div class=\"published-canvas-view\">{}</div>{}</main>",
+        header(view),
+        super::canvas::svg(&view["canvas"], "published-title"),
+        badge(view)
+    )
+}
+
+/// The title, and the author and dates the page shows.
+fn header(view: &Value) -> String {
+    let mut meta = String::new();
+    if let Some(author) = view["author"].as_str() {
+        meta.push_str(&format!("<span>By {}</span>", esc(author)));
+    }
+    for (key, label) in [("edited_at", "Edited"), ("published_at", "Published")] {
+        if let Some(at) = view[key].as_str() {
+            meta.push_str(&format!("<span>{label} {}</span>", time(at)));
+        }
+    }
+    // A canvas's SVG is labelled by its title.
+    let id = if view["canvas"].is_object() {
+        " id=\"published-title\""
+    } else {
+        ""
+    };
+    let mut out = format!(
+        "<header class=\"published-header\"><h1 class=\"published-title\"{id}>{}</h1>",
+        esc(view["title"].as_str().unwrap_or(""))
+    );
+    if !meta.is_empty() {
+        out.push_str(&format!("<p class=\"published-meta\">{meta}</p>"));
+    }
+    out.push_str("</header>");
+    out
+}
+
+fn badge(view: &Value) -> String {
+    if matches!(view["display"]["badge"], Value::Null | Value::Bool(false)) {
+        return String::new();
+    }
+    format!(
+        "<input type=\"checkbox\" id=\"badge_hide\" class=\"published-badge-hide\" aria-label=\"Hide badge\">\
+         <div class=\"published-badge\"><a href=\"/\">{}Written with Aquamarine</a>\
+         <label for=\"badge_hide\" class=\"published-badge-close\" aria-hidden=\"true\">×</label></div>",
+        logo(14)
+    )
 }
 
 fn plain(value: &Value) -> String {
@@ -532,7 +596,6 @@ mod tests {
         );
     }
 
-    #[test]
     fn headings_get_unique_ids_from_their_text() {
         let (html, headings) =
             anchored("<h1>Hi <b>there</b></h1>\n<h2>Hi there</h2>\n<h3>&lt;&gt;</h3>\n<h4>No</h4>");

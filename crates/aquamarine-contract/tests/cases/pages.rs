@@ -123,12 +123,7 @@ fn canvas_links(env: &Env) -> Outcome {
     }
 
     ws.post("/pages", json!({ "title": "Inside", "parent_id": canvas }))?
-        .refused(422, "Parent cannot be a canvas")?;
-    ws.put(
-        &format!("/pages/{canvas}/publication"),
-        json!({ "confirm": true }),
-    )?
-    .refused(422, "Only pages can be published.")
+        .refused(422, "Parent cannot be a canvas")
 }
 
 /// `[[Board]]`, `[[Board.canvas]]` and a Markdown link to "Board.canvas" go

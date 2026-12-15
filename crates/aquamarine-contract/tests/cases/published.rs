@@ -13,6 +13,7 @@ use super::{Case, case};
 
 pub const CASES: &[Case] = &[
     case("published/page", shown),
+    case("published/canvas", canvas),
     case("published/attached-images", attached_images),
     case("published/password", password),
     case("published/password-tries-are-limited", tries_limited),
@@ -444,6 +445,126 @@ fn shown(env: &Env) -> Outcome {
     has(
         &visitor.get(&format!("/p/{slug}"))?,
         "p { color: red }<\\/style><b>x</style>",
+    )
+}
+
+/// A canvas is published as an SVG of its cards, arrows and ink, with the
+/// pan and zoom script its policy allows. A note card links to its note's
+/// page only while that note is published, and shows nothing of a note's
+/// body; nothing of the canvas file beyond what it draws reaches visitors.
+fn canvas(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let (shared, shared_slug) =
+        publish(&ws, "Shared note", "Open text", json!({ "confirm": true }))?;
+    let private = ws.create(
+        "/pages",
+        json!({ "title": "Private note", "body": "Do not show this body" }),
+    )?;
+    upload(
+        &ws,
+        &Uuid::new_v4().to_string(),
+        "beach day.png",
+        "image/png",
+        PNG,
+    )?
+    .status(201)?;
+    let body = json!({
+        "nodes": [
+            { "id": "t", "type": "text", "text": "Plan the **trip** with [[Private note]] %%a comment%%", "x": 0, "y": 0, "width": 240, "height": 100 },
+            { "id": "s", "type": "file", "file": "Work/Shared note.md", "x_aquamarine_page": shared, "x": 300, "y": 0, "width": 200, "height": 80 },
+            { "id": "p", "type": "file", "file": "Private note.md", "x_aquamarine_page": private, "x": 0, "y": 200, "width": 200, "height": 80 },
+            { "id": "i", "type": "file", "file": "Trips/Beach Day.png", "x": 300, "y": 200, "width": 200, "height": 150 },
+            { "id": "l", "type": "link", "url": "javascript:alert(1)", "x": 600, "y": 0, "width": 200, "height": 80 }
+        ],
+        "edges": [{ "id": "e", "fromNode": "t", "toNode": "s", "label": "then" }],
+        "x_aquamarine_ink": [{ "id": "k", "points": [[0, 400], [80, 420]], "size": 4 }]
+    })
+    .to_string();
+    let board = ws.create(
+        "/pages",
+        json!({ "title": "Trip board", "kind": "canvas", "body": body }),
+    )?;
+    let path = format!("/pages/{board}/publication");
+    let refused = ws.put(&path, json!({}))?;
+    refused.status(409)?;
+    let listed = refused.body["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|item| item["title"] == json!("Private note") && item["reason"] == json!("private"));
+    if !listed {
+        return Err(format!("the check lists {}", refused.body["items"]));
+    }
+    let published = ws.made("PUT", &path, json!({ "confirm": true }))?;
+    let slug = published["slug"].as_str().ok_or("publish: no slug")?;
+
+    let mut visitor = Visitor::new(env);
+    let resp = visitor.get(&format!("/p/{slug}"))?;
+    page(&resp)?;
+    let csp = resp.header("content-security-policy").unwrap_or_default();
+    if !csp.starts_with("default-src 'none'; script-src 'self'; style-src 'self' 'nonce-") {
+        return Err(format!("policy {csp:?}"));
+    }
+    lacks(&resp, " style=")?;
+    has(
+        &resp,
+        "<meta property=\"og:title\" content=\"Trip board\">\n\
+         <meta property=\"og:description\" content=\"Plan the trip with Private note\">",
+    )?;
+    for piece in [
+        r#"<main class="published published-canvas"><header class="published-header"><h1 class="published-title" id="published-title">Trip board</h1>"#.to_string(),
+        r#"<svg class="published-canvas-svg" viewBox="#.to_string(),
+        "<p>Plan the <strong>trip</strong> with <span class=\"link-off\">Private note</span></p>".to_string(),
+        format!(r#"<p class="pc-title"><a href="/p/{shared_slug}">Shared note</a></p>"#),
+        r#"<p class="pc-title"><span>Private note</span></p>"#.to_string(),
+        format!(r#"<image href="/p/{slug}/files/Beach%20Day.png""#),
+        r#"class="pc-arrow""#.to_string(),
+        ">then</text>".to_string(),
+        r#"<path class="pc-ink" d="M0 400 L80 420" stroke-width="4"/>"#.to_string(),
+    ] {
+        has(&resp, &piece)?;
+    }
+    for absent in [
+        "Do not show this body",
+        "a comment",
+        "Work/",
+        "Trips/",
+        "x_aquamarine",
+        "javascript:",
+        &private,
+    ] {
+        lacks(&resp, absent)?;
+    }
+    status(
+        &visitor.get(&format!("/p/{slug}/files/Beach%20Day.png"))?,
+        200,
+    )?;
+    let src = between(text(&resp), r#"<script src=""#, "\"")
+        .ok_or("no canvas script")?
+        .to_string();
+    if !src.starts_with("/assets/published-canvas.js?v=") {
+        return Err(format!("script {src}"));
+    }
+    let script = visitor.get(&src)?;
+    status(&script, 200)?;
+    if !script
+        .header("content-type")
+        .is_some_and(|t| t.starts_with("text/javascript"))
+    {
+        return Err(format!("script headers {:?}", script.headers));
+    }
+    has(&script, "svg[data-canvas]")?;
+
+    // Publishing the note links its card without republishing the canvas.
+    let note = ws.made(
+        "PUT",
+        &format!("/pages/{private}/publication"),
+        json!({ "confirm": true }),
+    )?;
+    let note_slug = note["slug"].as_str().ok_or("publish: no slug")?;
+    has(
+        &visitor.get(&format!("/p/{slug}"))?,
+        &format!(r#"<p class="pc-title"><a href="/p/{note_slug}">Private note</a></p>"#),
     )
 }
 
