@@ -326,6 +326,7 @@ function sameRecord(a: Entry, b: Entry) {
 // member deleted it.
 const TASK_EDITS = new Set(["task.update", "task.complete", "task.reopen", "task.pause", "task.resume", "task.unschedule"]);
 const editsRecord = (e: Entry) => TASK_EDITS.has(e.kind) || (e.kind === "ext_record" && e.op === "update");
+const DELETES = new Set(["task.delete", "project.delete", "routine.delete", "event.delete"]);
 // How long a write the server refused for now waits before it is sent
 // again, doubling each time up to the most.
 const RETRY_FIRST = 5000;
@@ -2589,8 +2590,9 @@ export class Store extends EventTarget {
           continue;
         }
         // Another member deleted the record: every change queued for it
-        // goes, said once, and the record is not brought back.
-        if (e.status === 404 && editsRecord(entry)) {
+        // goes, said once, and the record is not brought back. A delete of
+        // it has nothing left to do.
+        if (e.status === 404 && (editsRecord(entry) || DELETES.has(entry.kind))) {
           // The whole workspace may be gone. Leaving it waits for this
           // flush, so it starts once the flush has ended.
           if (await this.goneFrom(e)) {
@@ -2598,6 +2600,13 @@ export class Store extends EventTarget {
             return;
           }
           if (this.stale(generation)) return;
+          if (DELETES.has(entry.kind)) {
+            if (entry.kind === "event.delete") this.settleEvent([entry.id], null);
+            this.dequeue(entry);
+            this.snapshot();
+            this.changedFor(entry);
+            continue;
+          }
           this.outbox = this.outbox.filter((other) => other === entry || !sameRecord(other, entry));
           this.dequeue(entry);
           this.dispatchEvent(new CustomEvent("refused", { detail: entry.kind === "ext_record" ? e.message : "This task was deleted, so your change wasn't saved." }));

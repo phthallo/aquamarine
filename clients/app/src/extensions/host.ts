@@ -206,6 +206,7 @@ function oneOf(collection: string) {
   const one = last === "people" ? "person" : last.endsWith("ies") ? `${last.slice(0, -3)}y` : last.endsWith("s") && !/(ss|us)$/.test(last) ? last.slice(0, -1) : last;
   return [...words, one].join(" ");
 }
+const deleted = (collection: string, data: unknown = null) => new ApiError(404, `This ${oneOf(collection)} was deleted, so your change wasn't saved.`, data);
 // The most of an extension's calendar events the server lists at once.
 const EVENT_LIST_LIMIT = 200;
 
@@ -1872,6 +1873,7 @@ export class ExtensionHost extends EventTarget {
         else if (row) await this.records.put(extId, collection, { ...row, extension_id: extId, collection });
         return row;
       } catch (e) {
+        if (write.op === "update" && e instanceof ApiError && e.status === 404) await this.records.remove(extId, collection, record);
         // A server that answered with an error still tells the extension.
         if (!(e instanceof ApiError && e.status === 0)) throw e;
       }
@@ -1892,7 +1894,7 @@ export class ExtensionHost extends EventTarget {
       try {
         return await (write.changes ? this.sendSealedUpdate(ext, write, queued) : ext.api.patch<StoredRecord>(`${path}/${write.record}`, write.body));
       } catch (e) {
-        throw e instanceof ApiError && e.status === 404 ? new ApiError(404, `This ${oneOf(write.collection)} was deleted, so your change wasn't saved.`, e.data) : e;
+        throw e instanceof ApiError && e.status === 404 ? deleted(write.collection, e.data) : e;
       }
     }
     await ext.api.delete(`${path}/${write.record}`);
@@ -2442,7 +2444,7 @@ const HANDLERS: Record<string, Handler> = {
       } catch (e) {
         if (e instanceof ApiError && e.status === 404) {
           await this.records.remove(extId, collection, wanted);
-          throw new Error("not found");
+          throw new ApiError(404, "not found");
         }
         row = e instanceof ApiError && e.unreachable ? await this.records.row(extId, collection, wanted) : null;
         if (!row) throw e;
@@ -2488,7 +2490,12 @@ const HANDLERS: Record<string, Handler> = {
     // record as this device has it, queued writes included.
     let current = await this.records.row(extId, collection, wanted);
     if (!current || (!this.recordsWaiting(extId, collection).has(wanted) && this.store.online())) {
-      await HANDLERS["records.get"].call(this, ext, [name, wanted]);
+      // The server answering 404 means another member deleted it.
+      try {
+        await HANDLERS["records.get"].call(this, ext, [name, wanted]);
+      } catch (e) {
+        throw e instanceof ApiError && e.status === 404 ? deleted(collection) : e;
+      }
       current = await this.records.row(extId, collection, wanted);
     }
     if (!current) throw new Error("not found");
