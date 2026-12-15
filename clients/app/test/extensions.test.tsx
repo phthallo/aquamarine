@@ -1115,6 +1115,40 @@ describe("the aquamarine object", () => {
     expect(server.state.pages.find((p: any) => p.id === note).parent_id).toBe(life);
   });
 
+  // Personal writes the answer to a tray question into the memory note.
+  it("keeps a note an extension makes and edits offline, with what the person typed into it meanwhile", async () => {
+    const { call, server, store } = await running("", ["read:notes", "write:notes"]);
+    server.state.down = true;
+    const made = await call("notes.create", { title: "About me", body: "" }) as { id: string };
+    await call("notes.update", made.id, { body: "Likes tea\n" });
+    expect(await call("notes.get", made.id)).toMatchObject({ id: made.id, title: "About me", body: "Likes tea\n" });
+    await store.updatePage(made.id, { body: "Likes tea\nWalks daily\n" });
+    await store.flush();
+
+    server.state.down = false;
+    await store.refresh();
+    await vi.waitFor(() => expect(store.pending).toBe(0));
+    expect(server.state.pages.filter((p: any) => p.title.startsWith("About me"))).toMatchObject([{ id: made.id, body: "Likes tea\nWalks daily\n" }]);
+  });
+
+  it("merges an extension's offline edit to a note with lines another device wrote meanwhile", async () => {
+    const { call, server, store } = await running("", ["read:notes", "write:notes"]);
+    const note = uuid(35);
+    server.state.pages.push({ id: note, title: "Memory", kind: "page", body: "# Food\nTea\n\n# Walks\nDaily\n", tags: [], links: [], updated_at: "2026-11-01T10:00:00Z" });
+    await store.refresh();
+    expect(await call("notes.get", note)).toMatchObject({ body: "# Food\nTea\n\n# Walks\nDaily\n" });
+
+    server.state.down = true;
+    await call("notes.update", note, { body: "# Food\nTea\nToast\n\n# Walks\nDaily\n" });
+    await store.flush();
+    Object.assign(server.state.pages.find((p: any) => p.id === note), { body: "# Food\nTea\n\n# Walks\nDaily, by the river\n", updated_at: "2026-11-02T10:00:00Z" });
+
+    server.state.down = false;
+    await store.refresh();
+    await vi.waitFor(() => expect(store.pending).toBe(0));
+    expect(server.state.pages.filter((p: any) => p.title.startsWith("Memory")).map((p: any) => [p.title, p.body])).toEqual([["Memory", "# Food\nTea\nToast\n\n# Walks\nDaily, by the river\n"]]);
+  });
+
   it("tells only extensions with read:workspace which page is open", async () => {
     const code = `
       aquamarine.events.on("view", (v) => aquamarine.settings.set({ saw: v.route }));
@@ -1384,7 +1418,7 @@ describe("the aquamarine object", () => {
     const task = (await call("tasks.create", { title: "From probe", tags: ["x"], evil: "dropped" })) as any;
     const request = [...server.state.requests].reverse().find((r: any) => r.path === "/tasks" && r.method === "POST")!;
     expect(request.headers.Authorization).toBe("Bearer tok-d2");
-    expect(request.body).toEqual({ title: "From probe", tags: ["x"] });
+    expect(request.body).toEqual({ title: "From probe", tags: ["x"], id: task.id });
     expect(store.tasks.get(task.id)?.title).toBe("From probe");
   });
 
@@ -3738,6 +3772,29 @@ describe("note references", () => {
     expect(server.state.events.map((e: CalendarEvent) => e.id)).toEqual(["mine"]);
   });
 
+  // People puts a birthday on the calendar by listing the person's events
+  // first, then making, moving or deleting one.
+  it("keeps an extension's calendar changes made offline and sends them once, under the id it was given", async () => {
+    const { server, store, call } = await running("", ["read:calendar", "write:calendar"]);
+    const [anna, ben] = [crypto.randomUUID(), crypto.randomUUID()];
+    server.state.events.push({ id: "old", title: "Ben's birthday", starts_at: "2000-05-01T00:00:00Z", ends_at: "2000-05-02T00:00:00Z", all_day: true, recurrence: "yearly", extension_id: "probe", record_id: ben });
+    expect(await call("calendar.list", { record_id: anna })).toEqual([]);
+
+    server.state.down = true;
+    // Never listed on this device: an empty answer would make a second birthday.
+    await expect(call("calendar.list", { record_id: ben })).rejects.toThrow();
+    expect(await call("calendar.list", { record_id: anna })).toEqual([]);
+    const made = await call("calendar.create", { title: "Anna's birthday", starts_at: "2000-03-14T00:00:00Z", ends_at: "2000-03-15T00:00:00Z", all_day: true, recurrence: "yearly", record_id: anna }) as CalendarEvent;
+    expect((await call("calendar.list", { record_id: anna }) as CalendarEvent[]).map((e) => e.id)).toEqual([made.id]);
+    await call("calendar.update", made.id, { location: "Park" });
+    expect(await call("calendar.list", { record_id: anna })).toMatchObject([{ id: made.id, location: "Park" }]);
+
+    server.state.down = false;
+    await store.refresh();
+    await vi.waitFor(() => expect(store.pending).toBe(0));
+    expect(server.state.events.filter((e: CalendarEvent) => e.record_id === anna)).toMatchObject([{ id: made.id, title: "Anna's birthday", location: "Park", extension_id: "probe" }]);
+  });
+
   it("deletes a task the extension made, and says so when the server refuses another", async () => {
     const { server, store, call } = await running("", ["read:tasks", "write:tasks"]);
     server.state.tasks.push({ id: uuid(90), title: "Buy stakes", status: "inbox", position: 2, tags: [] });
@@ -3747,6 +3804,30 @@ describe("note references", () => {
     await call("tasks.delete", made.id);
     expect(server.state.tasks.map((t: { title: string }) => t.title)).toEqual(["Buy milk", "Buy stakes"]);
     expect(store.tasks.has(made.id)).toBe(false);
+  });
+
+  // People's "Add a task" and Subscriptions' renewal reminders make tasks.
+  it("keeps an extension's task changes made offline, shows them at once, and sends them with its own session", async () => {
+    const { server, store, call } = await running("", ["read:tasks", "write:tasks"]);
+    server.state.tasks.push({ id: uuid(90), title: "Buy stakes", status: "inbox", position: 2, tags: [] });
+    await store.refresh();
+    server.state.down = true;
+    const made = await call("tasks.create", { title: "Call Anna", due_on: "2026-12-20" }) as { id: string };
+    expect(store.tasks.get(made.id)).toMatchObject({ title: "Call Anna", due_on: "2026-12-20" });
+    await call("tasks.update", made.id, { due_on: "2026-12-21" });
+    expect(await call("tasks.get", made.id)).toMatchObject({ title: "Call Anna", due_on: "2026-12-21" });
+    // Offline, the device can't tell that the extension made the person's own task.
+    await expect(call("tasks.delete", uuid(90))).rejects.toThrow(/reach the server/);
+    await expect(call("tasks.update", uuid(91), { due_on: "2026-12-22" })).rejects.toThrow(/reach the server/);
+    await store.flush();
+
+    server.state.down = false;
+    await store.refresh();
+    await vi.waitFor(() => expect(store.pending).toBe(0));
+    expect(server.state.tasks.map((t: { title: string }) => t.title)).toEqual(["Buy milk", "Buy stakes", "Call Anna"]);
+    expect(store.tasks.has(uuid(90))).toBe(true);
+    expect(server.state.tasks.filter((t: { title: string }) => t.title === "Call Anna")).toMatchObject([{ id: made.id, due_on: "2026-12-21", extension_id: "probe" }]);
+    expect(store.tasks.get(made.id)).toMatchObject({ due_on: "2026-12-21" });
   });
 
   // The server's rule parser decides what a calendar can repeat by; the host

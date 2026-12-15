@@ -22,7 +22,7 @@ import { validateManifest, validateIndex, compareVersions, effectiveScopes, APP_
 import { workerSandbox, type Sandbox, type SandboxFactory } from "./sandbox";
 import { sandboxedFrame, restyleFrames, type FrameFactory } from "./frame_host";
 import { extensionStyle } from "./style_check";
-import { Api, ApiError, Superseded, secureAddress } from "../api";
+import { Api, ApiError, Superseded, UNREACHABLE, secureAddress } from "../api";
 import { onDevice, startWorkflowRun } from "../device_workflows";
 import { ExtensionNotReady, RECORD_READ_STALE, sameInstant, type ExtensionRecordSender, type ExtensionRecordWrite, type Store } from "../store";
 import { RecordCopy } from "./record_copy";
@@ -191,6 +191,11 @@ const PLAIN_WRITES = new Set(spec.methods.filter((m) => ["write:tasks", "write:c
 const RECORD_WRITES = new Set(["records.create", "records.update", "records.delete"]);
 // The most records the server lists at once (extension_records.rs).
 const LIST_LIMIT = 500;
+// Where an extension's task writes wait in the record outbox: no collection
+// can have this name (manifest.ts NAME).
+const TASKS = "#tasks";
+// The most of an extension's calendar events the server lists at once.
+const EVENT_LIST_LIMIT = 200;
 
 const str = (value: unknown, what: string) => {
   if (typeof value !== "string" || !value) throw new Error(`${what} must be a non-empty string`);
@@ -1724,6 +1729,61 @@ export class ExtensionHost extends EventTarget {
     return task;
   }
 
+  private dropTask(taskId: string) {
+    this.store.tasks.delete(taskId);
+    this.store.changed();
+    return null;
+  }
+
+  // Sends a write at once when no write `waits` says comes first. Otherwise,
+  // or when the server cannot be reached, `queue` puts it in an outbox and
+  // answers with the row as this device has it; `queue` answering undefined
+  // means the device can't tell what the write would do, so it fails as it
+  // would have online.
+  private async sendOrQueue<T>(waits: boolean, send: () => Promise<T>, queue: () => T | undefined): Promise<T> {
+    let failure: unknown = new ApiError(0, UNREACHABLE);
+    if (!this.store.offline && !waits) {
+      try {
+        return await send();
+      } catch (e) {
+        if (!(e instanceof ApiError && e.status === 0)) throw e;
+        failure = e;
+      }
+    }
+    const row = queue();
+    if (row === undefined) throw failure;
+    return row;
+  }
+
+  // Task writes go with the extension's own session, which the server lets
+  // delete only the tasks it made, so queued ones wait in the record outbox
+  // (under TASKS) in order with its record writes. `local` is the task as
+  // the write leaves it, null once deleted, or undefined when this device
+  // doesn't hold it or, for a delete, can't show the extension made it.
+  private writeTask(ext: Running, write: ExtensionRecordWrite, local: () => Task | null | undefined): Promise<Task | null> {
+    return this.sendOrQueue<Task | null>(this.store.extensionWrites(write.ext).length > 0, async () => {
+      const task = await this.sendRecordWrite(ext, write) as unknown as Task | null;
+      return task ? this.adoptTask(task) : this.dropTask(write.record);
+    }, () => {
+      const task = local();
+      if (task === undefined) return undefined;
+      this.store.queueExtensionWrite(write);
+      return task ? this.adoptTask(task) : this.dropTask(write.record);
+    });
+  }
+
+  // Note writes queue in the store's own page outbox, so a body edited
+  // meanwhile on another device or here merges line by line on the way, and
+  // an encrypted note is sealed as the app's own edits are.
+  private async writeNote(ext: Running, send: () => Promise<Page>, queue: () => Page | Promise<Page> | undefined): Promise<Page> {
+    return await this.sendOrQueue<Page | Promise<Page>>(this.store.extensionWrites(ext.manifest.id).length > 0, async () => {
+      const page = await send();
+      this.store.pages.set(page.id, page);
+      this.store.changed();
+      return page;
+    }, queue);
+  }
+
   // Record writes ---------------------------------------------------------------
 
   // Ids in an extension's collection with a write still queued.
@@ -1758,7 +1818,7 @@ export class ExtensionHost extends EventTarget {
   // `queued`: the write waited in the outbox, so an update to an encrypted
   // record was merged on a copy the server may have changed since.
   private async sendRecordWrite(ext: Running, write: ExtensionRecordWrite, queued = false) {
-    const path = `/extensions/${write.ext}/records/${write.collection}`;
+    const path = write.collection === TASKS ? "/tasks" : `/extensions/${write.ext}/records/${write.collection}`;
     if (write.op === "create") return ext.api.post<StoredRecord>(path, write.body);
     if (write.op === "update") return write.changes ? this.sendSealedUpdate(ext, write, queued) : ext.api.patch<StoredRecord>(`${path}/${write.record}`, write.body);
     await ext.api.delete(`${path}/${write.record}`);
@@ -1820,15 +1880,80 @@ export class ExtensionHost extends EventTarget {
         }
         // The server's version, unless a later write to the record still waits.
         const later = this.store.extensionWrites(write.ext, write.collection).some((w) => w !== write && w.record === write.record);
-        if (row && !later) await this.records.put(write.ext, write.collection, { ...row, extension_id: write.ext, collection: write.collection });
+        if (!row || later) return;
+        if (write.collection === TASKS) this.adoptTask(row as unknown as Task);
+        else await this.records.put(write.ext, write.collection, { ...row, extension_id: write.ext, collection: write.collection });
       },
       refused: (write) => {
+        // The task goes back to the server's version, or goes.
+        if (write.collection === TASKS) {
+          if (write.op === "create") this.dropTask(write.record);
+          else void this.store.api.task(write.record).then(({ subtasks: _, ...task }) => this.adoptTask(task), (e) => {
+            if (e instanceof ApiError && e.status === 404) this.dropTask(write.record);
+          });
+          return;
+        }
         void this.records.forget(write.ext, write.collection, write.record).then(() => {
           this.store.extensionRecordsVersion++;
           this.store.changed();
         });
       }
     };
+  }
+
+  // Calendar events --------------------------------------------------------------
+
+  // Each extension's events as this device last read or wrote them. Kept in
+  // memory only: an encrypted calendar's text must not be stored plain.
+  private eventCopies = new Map<string, { full: boolean; listed: Set<string>; rows: Map<string, CalendarEvent> }>();
+
+  private eventCopy(ext: string) {
+    const key = `${this.store.server}|${this.store.accountId}|${ext}`;
+    let copy = this.eventCopies.get(key);
+    if (!copy) this.eventCopies.set(key, (copy = { full: false, listed: new Set(), rows: new Map() }));
+    return copy;
+  }
+
+  // Ids of events with a write still in the store's outbox.
+  private eventsWaiting() {
+    return new Set(this.store.outbox.flatMap((e) => (e.kind.startsWith("event.") && "id" in e ? [String(e.id)] : [])));
+  }
+
+  // A list the server answered, of one record's events or of all of them.
+  // Events with a queued write keep this device's version.
+  private tookEvents(ext: string, rows: CalendarEvent[], record: string | null) {
+    const copy = this.eventCopy(ext);
+    const waiting = this.eventsWaiting();
+    const full = record == null && rows.length < EVENT_LIST_LIMIT;
+    if (record != null || full) {
+      for (const [eventId, e] of copy.rows) if (!waiting.has(eventId) && (record == null || e.record_id === record)) copy.rows.delete(eventId);
+    }
+    for (const e of rows) if (!waiting.has(e.id)) copy.rows.set(e.id, e);
+    if (record != null) copy.listed.add(record);
+    copy.full ||= full;
+  }
+
+  // Waits behind any event write already queued.
+  private writeEvent<T>(send: () => Promise<T>, queue: () => T): Promise<T> {
+    return this.sendOrQueue(this.eventsWaiting().size > 0, send, queue);
+  }
+
+  // One of the extension's own events, from this device's copy when the
+  // server cannot say.
+  private async ownEvent(ext: Running, eventId: unknown) {
+    const wanted = str(eventId, "id");
+    const known = this.eventCopy(ext.manifest.id).rows.get(wanted);
+    if (known && this.eventsWaiting().has(wanted)) return known;
+    let event: CalendarEvent | undefined;
+    try {
+      // By id, since the list of all of an extension's events stops at 200.
+      event = (await this.store.api.extensionEvents(ext.manifest.id, { id: wanted })).find((e) => e.id === wanted);
+    } catch (e) {
+      if (known && e instanceof ApiError && e.unreachable) return known;
+      throw e;
+    }
+    if (!event) throw new Error(`${ext.manifest.name} has no event ${JSON.stringify(eventId)}`);
+    return event;
   }
 
   // The device's keys when collection `name` is end-to-end encrypted. When
@@ -1953,18 +2078,18 @@ const HANDLERS: Record<string, Handler> = {
   async "notes.create"(ext, [attrs]) {
     const a = pick(attrs, ["title", "body", "parent_id"], "note");
     const parent = a.parent_id == null ? null : folderId(this.store, a.parent_id);
-    const page = await ext.api.createPage(str(a.title, "title"), typeof a.body === "string" ? a.body : "", parent);
-    this.store.pages.set(page.id, page);
-    this.store.changed();
-    return page;
+    const title = str(a.title, "title");
+    const body = typeof a.body === "string" ? a.body : "";
+    // Picked here, so the id the extension keeps is the note's for good.
+    const pageId = crypto.randomUUID();
+    return this.writeNote(ext, () => ext.api.createPage(title, body, parent, "page", pageId), () => this.store.createPage(title, body, parent, "page", pageId));
   },
   async "notes.update"(ext, [pageId, attrs]) {
     const a = pick(attrs, ["title", "body", "tag_names", "parent_id"], "changes");
     if (a.parent_id != null) a.parent_id = folderId(this.store, a.parent_id);
-    const page = await ext.api.updatePage(id(pageId), a);
-    this.store.pages.set(page.id, page);
-    this.store.changed();
-    return page;
+    const wanted = id(pageId);
+    // Offline, only a note this device holds, so the change merges with its body.
+    return this.writeNote(ext, () => ext.api.updatePage(wanted, a), () => (this.store.pages.has(wanted) ? this.store.updatePage(wanted, a as Partial<Page>) : undefined));
   },
   "tasks.list"() {
     const tasks = [...this.store.tasks.values()];
@@ -1978,46 +2103,85 @@ const HANDLERS: Record<string, Handler> = {
   async "tasks.create"(ext, [attrs]) {
     const a = taskAttrs(ext, pick(attrs, TASK_FIELDS, "task"));
     str(a.title, "title");
-    return this.adoptTask(await ext.api.createTask(a as Partial<Task>));
+    // Picked here, so a create sent twice makes one task.
+    const taskId = crypto.randomUUID();
+    const now = new Date().toISOString();
+    return this.writeTask(ext, { ext: ext.manifest.id, collection: TASKS, record: taskId, op: "create", body: { ...a, id: taskId } },
+      () => ({ status: "inbox", position: 1e9, priority: 0, tags: [], created_at: now, updated_at: now, ...a, id: taskId, extension_id: ext.manifest.id } as unknown as Task));
   },
   async "tasks.update"(ext, [taskId, attrs]) {
     const a = taskAttrs(ext, pick(attrs, TASK_FIELDS, "changes"));
-    return this.adoptTask(await ext.api.updateTask(id(taskId), a as Partial<Task>));
+    const wanted = id(taskId);
+    return this.writeTask(ext, { ext: ext.manifest.id, collection: TASKS, record: wanted, op: "update", body: a }, () => {
+      const known = this.store.tasks.get(wanted);
+      return known && ({ ...known, ...a, id: wanted, updated_at: new Date().toISOString() } as Task);
+    });
   },
   async "tasks.complete"(ext, [taskId]) { return this.adoptTask(await ext.api.completeTask(id(taskId))); },
   async "tasks.reopen"(ext, [taskId]) { return this.adoptTask(await ext.api.reopenTask(id(taskId))); },
   // Through the extension's own token, which the server lets delete only the
-  // tasks that token made.
+  // tasks that token made; offline, only one this device knows it made.
   async "tasks.delete"(ext, [taskId]) {
     const wanted = id(taskId);
-    await ext.api.deleteTask(wanted).catch((e) => {
+    await this.writeTask(ext, { ext: ext.manifest.id, collection: TASKS, record: wanted, op: "delete" },
+      () => (this.store.tasks.get(wanted)?.extension_id === ext.manifest.id ? null : undefined)).catch((e: unknown) => {
       throw e instanceof ApiError && e.status === 404 ? new Error(`${ext.manifest.name} has no task ${JSON.stringify(wanted)}`) : e;
     });
-    this.store.tasks.delete(wanted);
-    this.store.changed();
   },
   // Calendar events go through the app's own session, which seals their
   // text when the workspace encrypts its calendar; the host keeps each
-  // extension to its own events.
+  // extension to its own events. While the server cannot be reached, writes
+  // queue in the outbox, and a list is answered only for what this device
+  // has read, so an extension never takes "none" for an event it can't see.
   async "calendar.list"(ext, [options]) {
     const o = options == null ? {} : obj(options, "options");
-    return this.store.api.extensionEvents(ext.manifest.id, o.record_id == null ? {} : { record_id: id(o.record_id) });
+    const record = o.record_id == null ? null : id(o.record_id);
+    const extId = ext.manifest.id;
+    const copy = this.eventCopy(extId);
+    const fromCopy = () => [...copy.rows.values()].filter((e) => record == null || e.record_id === record);
+    let rows: CalendarEvent[];
+    try {
+      rows = await this.store.api.extensionEvents(extId, record == null ? {} : { record_id: record });
+    } catch (e) {
+      if (!(e instanceof ApiError && e.unreachable) || !(copy.full || (record != null && copy.listed.has(record)))) throw e;
+      return fromCopy();
+    }
+    this.tookEvents(extId, rows, record);
+    const waiting = this.eventsWaiting();
+    return [...copy.rows.keys()].some((eventId) => waiting.has(eventId)) ? fromCopy() : rows;
   },
   async "calendar.create"(ext, [attrs]) {
     const a = await eventAttrs(attrs);
     str(a.title, "title");
-    return this.store.api.createEvent({ location: "", meeting_url: "", description: "", ...a, extension_id: ext.manifest.id });
+    const body = { location: "", meeting_url: "", description: "", ...a, extension_id: ext.manifest.id };
+    const rows = this.eventCopy(ext.manifest.id).rows;
+    // Picked here, so a create sent twice makes one event.
+    const eventId = crypto.randomUUID();
+    const made = await this.writeEvent(() => this.store.api.createEvent(body, eventId), () => {
+      this.store.createEvent(body, eventId);
+      return { source: "aquamarine", ...body, id: eventId } as CalendarEvent;
+    });
+    rows.set(made.id, made);
+    return made;
   },
   async "calendar.update"(ext, [eventId, attrs]) {
-    const current = await ownEvent(this.store, ext, eventId);
+    const current = await this.ownEvent(ext, eventId);
     const a = await eventAttrs(attrs);
     const text = ["title", "location", "meeting_url", "description"].some((f) => f in a)
       ? { title: current.title, location: current.location ?? "", meeting_url: current.meeting_url ?? "", description: current.description ?? "", record_refs: current.record_refs ?? [] }
       : {};
-    return this.store.api.updateEvent(current.id, { ...text, ...a });
+    const changes = { ...text, ...a };
+    const event = await this.writeEvent(() => this.store.api.updateEvent(current.id, changes), () => {
+      this.store.updateEvent(current.id, changes);
+      return { ...current, ...changes } as CalendarEvent;
+    });
+    this.eventCopy(ext.manifest.id).rows.set(event.id, event);
+    return event;
   },
   async "calendar.delete"(ext, [eventId]) {
-    await this.store.api.deleteEvent((await ownEvent(this.store, ext, eventId)).id);
+    const current = await this.ownEvent(ext, eventId);
+    await this.writeEvent(async () => { await this.store.api.deleteEvent(current.id); return null; }, () => { this.store.deleteEvent(current.id); return null; });
+    this.eventCopy(ext.manifest.id).rows.delete(current.id);
   },
   "routines.list"() { return this.store.routineList; },
   "routines.get"(_ext, [routineId]) {
@@ -2364,14 +2528,6 @@ async function eventAttrs(attrs: unknown) {
   }
   if (a.record_id != null) id(a.record_id);
   return a;
-}
-
-async function ownEvent(store: Store, ext: Running, eventId: unknown) {
-  const wanted = str(eventId, "id");
-  // By id, since the list of all of an extension's events stops at 200.
-  const event = (await store.api.extensionEvents(ext.manifest.id, { id: wanted })).find((e) => e.id === wanted);
-  if (!event) throw new Error(`${ext.manifest.name} has no event ${JSON.stringify(eventId)}`);
-  return event;
 }
 
 // Files: images only, each encrypted under a key of its own that lives in

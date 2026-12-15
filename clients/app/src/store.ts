@@ -272,9 +272,10 @@ type Entry = { sealed?: SavedSeal; tried?: boolean; refused?: string; at?: numbe
   | { kind: "ext_approvals"; approvals: Record<string, unknown> }
   | ({ kind: "ext_record" } & ExtensionRecordWrite));
 
-// A write to one of an extension's records, sent with that extension's own
-// session. `body`: the request body as it goes to the server, already sealed
-// for an end-to-end encrypted collection.
+// A write to one of an extension's records, or to a task (collection
+// "#tasks"), sent with that extension's own session. `body`: the request
+// body as it goes to the server, already sealed for an end-to-end encrypted
+// collection.
 export interface ExtensionRecordWrite {
   ext: string;
   collection: string;
@@ -2061,10 +2062,10 @@ export class Store extends EventTarget {
     }
   }
 
-  createEvent(attrs: Partial<CalendarEvent>) {
-    const id = localId();
+  // `id`: a uuid the caller already handed out, which the server then keeps.
+  createEvent(attrs: Partial<CalendarEvent>, id = localId()) {
     this.placeOnToday(id, { source: "aquamarine", ...attrs, id } as CalendarEvent);
-    this.enqueue({ kind: "event.create", id, uid: crypto.randomUUID(), attrs });
+    this.enqueue({ kind: "event.create", id, uid: isLocal(id) ? crypto.randomUUID() : id, attrs });
     return id;
   }
 
@@ -3158,10 +3159,11 @@ export class Store extends EventTarget {
     }
   }
 
-  createPage(title: string, body: string, parentId: string | null = null, kind: PageKind = "page") {
-    const page: Page = { id: localId(), kind, title, body, parent_id: parentId, tags: [], links: [], updated_at: new Date().toISOString() };
+  // `id`: as for createEvent.
+  createPage(title: string, body: string, parentId: string | null = null, kind: PageKind = "page", id = localId()) {
+    const page: Page = { id, kind, title, body, parent_id: parentId, tags: [], links: [], updated_at: new Date().toISOString() };
     this.pages.set(page.id, page);
-    this.enqueue({ kind: "page.create", id: page.id, uid: crypto.randomUUID(), title, body, parent_id: parentId, page_kind: kind });
+    this.enqueue({ kind: "page.create", id, uid: isLocal(id) ? crypto.randomUUID() : id, title, body, parent_id: parentId, page_kind: kind });
     return page;
   }
 
