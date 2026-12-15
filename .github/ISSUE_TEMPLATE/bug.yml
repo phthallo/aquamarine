@@ -31,7 +31,7 @@ body:
     id: platform
     attributes:
       label: Platform
-      placeholder: web, desktop or extension
+      placeholder: web, desktop, android or extension
   - type: textarea
     id: diagnostics
     attributes:
