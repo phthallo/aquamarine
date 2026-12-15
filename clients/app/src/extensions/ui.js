@@ -791,10 +791,10 @@ export function createUi({ call, collections = {}, registerView, registerStyle =
       const { items, total, active, toolbar, more } = control.apply(records);
       const head = html`<header><h1>${def.name}</h1><div class="actions"><button type="button" class="btn-primary" data-go="new" data-key="n">New ${one}</button></div></header>`;
       if (!records.length) {
-        return html`${head}<div class="ext-empty"><p>${def.empty || `No ${String(def.name).toLowerCase()} yet.`}</p><button type="button" class="btn" data-go="new">New ${one}</button></div>`;
+        return html`${head}<div class="ext-empty"><p>${def.empty || `No ${String(def.name).toLowerCase()} yet`}</p><button type="button" class="btn" data-go="new">New ${one}</button></div>`;
       }
       if (!total) {
-        return html`${head}${toolbar}<div class="ext-empty"><p>Nothing matches.</p><button type="button" class="btn" data-action="${control.clearAction}">Show everything</button></div>`;
+        return html`${head}${toolbar}<div class="ext-empty"><p>Nothing matches these filters</p><button type="button" class="btn" data-action="${control.clearAction}">Clear filters</button></div>`;
       }
       const body = Array.isArray(def.columns)
         ? table(items, { id, columns: def.columns, row: (r) => r.id })

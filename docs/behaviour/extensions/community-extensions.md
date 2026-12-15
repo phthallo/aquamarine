@@ -109,7 +109,7 @@ The pick limits the "Update Personal pages" runs, which get only the tools of th
 
 **Containers.** Per workspace.
 
-**Archived and locked state.** People can archive a person ("Everyone is archived." when all are). A locked record shows as not available.
+**Archived and locked state.** People can archive a person ("Everyone is archived" when all are). A locked record shows as not available.
 
 **Workspace folder.** None. They come from the server's index.
 

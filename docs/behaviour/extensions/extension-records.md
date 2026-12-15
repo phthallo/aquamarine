@@ -10,7 +10,7 @@ Records appear in the extension's tab or widget, in notes as reference pills ([r
 
 ## The simple case
 
-In People, the person presses "Add person", fills the form and presses "Save". The extension creates a record in `people`, and the tab goes to the new person. Later they delete it: the tab asks for confirmation, deletes it and shows the list with a status line and an Undo button. Undo puts the record back under its old id.
+In People, the person presses "New person", fills the form and presses "Save". The extension creates a record in `people`, and the tab goes to the new person. Later they delete it: the tab asks for confirmation, deletes it and shows the list with a status line and an Undo button. Undo puts the record back under its old id.
 
 ## The interaction, event by event
 

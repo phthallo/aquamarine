@@ -152,7 +152,7 @@ under a new id.
 | `defaults` | `{}` | Values a new record's form starts with |
 | `detail(record)` | a list of the fields | The record page's body, as HTML |
 | `beforeSave(data)` | | Returns the data to save, for derived fields |
-| `empty` | "No … yet." | Text when the collection is empty |
+| `empty` | "No … yet" | Text when the collection is empty |
 | `action(name, data, ctx)` | | Runs any other action the view's HTML sends |
 | `tags` | `false` | `true` adds a Tags field for the record's [workspace tags](api.md#extension-records), coloured chips on its page |
 
@@ -199,7 +199,7 @@ aquamarine.ui.table(books, {
     { id: "added", label: "Added", value: (r) => r.created_at, html: (r) => aquamarine.ui.date(r.created_at) }
   ],
   row: (r) => r.id,
-  empty: "No books yet."
+  empty: "No books yet"
 });
 ```
 
