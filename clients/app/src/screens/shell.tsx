@@ -1,5 +1,5 @@
 import { createSignal, createEffect, createMemo, on, onCleanup, For, Index, Match, Show, Switch } from "solid-js";
-import { Sun, Repeat, FileText, Search, Bell, Plus, Settings, Timer, RefreshCw, CloudOff, NotebookPen, Puzzle, Rows3, FolderPlus, RotateCw, Moon, SunMoon, FolderOpen, MessageSquare, SquarePlus, LogOut, ArrowLeftRight, CircleStop, SquareCheck, Menu, Folder, Inbox, MessageCircle, Star, X, LayoutGrid, Circle, ChevronDown } from "lucide-solid";
+import { Sun, Repeat, FileText, Search, Bell, Plus, Settings, Timer, RefreshCw, CloudOff, NotebookPen, Puzzle, Rows3, FolderPlus, RotateCw, Moon, SunMoon, FolderOpen, MessageSquare, SquarePlus, LogOut, ArrowLeftRight, CircleStop, SquareCheck, Menu, Folder, Inbox, MessageCircle, X, LayoutGrid, Circle, ChevronDown } from "lucide-solid";
 import { hostFor } from "../extensions/host";
 import { viewRoute, VIEW_ICONS } from "../extensions/view";
 import { useStore } from "../solid";
@@ -165,7 +165,6 @@ export function Shell(props: { store: Store }) {
     // A tray that a small tile hides cannot take focus.
     if (!box || document.activeElement !== box) setChatOpen(true);
   }
-  const toggleTray = () => (chatOpen() ? setChatOpen(false) : openTray());
   const narrowQuery = window.matchMedia?.(NARROW);
   const [narrow, setNarrow] = createSignal(!!narrowQuery?.matches);
   const onNarrow = () => setNarrow(!!narrowQuery?.matches);
@@ -619,7 +618,6 @@ export function Shell(props: { store: Store }) {
 
   const head = () => route().split("/")[0];
   const activePage = () => (head() === "page" ? route().split("/")[1] : null);
-  const favorites = () => store().pageList.filter((p) => p.favorite).sort((a, b) => (a.title || "").localeCompare(b.title || ""));
   let tree: { create(kind: "folder" | "section"): void } | undefined;
   const sidebar = sidebarWidth(s);
   // Dragged narrow, the desktop sidebar is the rail alone; the drawer keeps everything.
@@ -777,37 +775,40 @@ export function Shell(props: { store: Store }) {
   let workspaceButton: HTMLButtonElement | undefined;
   // Escape returns focus to the workspace name; a click elsewhere keeps it there.
   let escapedMenu = false;
-  const workspaceSwitcher = () => (
-    <button class="workspace" ref={workspaceButton} aria-haspopup="dialog" aria-expanded={menuOpen() ? "true" : "false"} onClick={() => setMenuOpen(!menuOpen())} title={`Switch workspace: ${store().workspaceName || "Workspace"}`} aria-label={`Switch workspace: ${store().workspaceName || "Workspace"}${store().me?.invitations?.length ? ", pending invitation" : ""}`}>
-      <Logo size={18} />
+  // On the desktop the logo in the icon column and the name at the top of the
+  // Notes panel both open the switcher; the menu opens under the one pressed.
+  const workspaceSwitcher = (o: { logo?: boolean } = {}) => (
+    <button class="workspace" ref={(el) => { if (!workspaceButton?.isConnected) workspaceButton = el; }} aria-haspopup="dialog" aria-expanded={menuOpen() ? "true" : "false"} onClick={(e) => { workspaceButton = e.currentTarget; setMenuOpen(!menuOpen()); }} title={`Switch workspace: ${store().workspaceName || "Workspace"}`} aria-label={`Switch workspace: ${store().workspaceName || "Workspace"}${store().me?.invitations?.length ? ", pending invitation" : ""}`}>
+      <Show when={o.logo !== false}><Logo size={18} /></Show>
       <span class="name">{store().workspaceName || "Workspace"}</span>
       <Show when={store().me?.invitations?.length}><span class="invite-dot" role="img" aria-label="Pending invitation" /></Show>
       <ChevronDown size={12} class="caret" aria-hidden="true" />
     </button>
   );
+  const searchButton = () => <IconButton label="Search and commands" onClick={() => setPaletteOpen(true)} title={`Search and commands (${keyLabel(paletteKeys())})`} {...draggable({ type: "route", route: "search" }, "Search")}><Search size={16} /></IconButton>;
   const sideNav = () => <SidebarNav store={s} items={navItems()} route={route()} go={nav.go} openTab={openLink} editing={editing()} collapsed={!narrow()} />;
+  const noteActions = () => <>
+    <IconButton label="Daily note" onClick={() => nav.daily()}><NotebookPen size={narrow() ? 13 : 15} /></IconButton>
+    <IconButton label="New section" onClick={() => tree?.create("section")}><Rows3 size={narrow() ? 13 : 15} /></IconButton>
+    <IconButton label="New folder" onClick={() => tree?.create("folder")}><FolderPlus size={narrow() ? 13 : 15} /></IconButton>
+    <IconButton label="New canvas" onClick={() => nav.page(s.createPage("Canvas", "", null, "canvas").id)}><LayoutDashboard size={narrow() ? 13 : 15} /></IconButton>
+    <IconButton label="New note" onClick={() => nav.newPage()}><Plus size={narrow() ? 14 : 16} /></IconButton>
+  </>;
+  const notesTree = () => <div class="tree"><PageTree store={s} nav={nav} active={activePage()} favorites register={(h) => (tree = h)} /></div>;
+  // The phone's drawer, under the screens' labelled links.
+  const notesSection = () => (
+    <>
+      <div class="tree-head">Notes{noteActions()}</div>
+      {notesTree()}
+    </>
+  );
+  // The desktop panel: the workspace name with search beside it, then a row
+  // of note actions over the tree.
   const notesPanel = () => (
     <>
-      <div class="tree-head" id="side-notes">
-        Notes
-        <IconButton label="Daily note" onClick={() => nav.daily()}><NotebookPen size={13} /></IconButton>
-        <IconButton label="New section" onClick={() => tree?.create("section")}><Rows3 size={13} /></IconButton>
-        <IconButton label="New folder" onClick={() => tree?.create("folder")}><FolderPlus size={13} /></IconButton>
-        <IconButton label="New canvas" onClick={() => nav.page(s.createPage("Canvas", "", null, "canvas").id)}><LayoutDashboard size={13} /></IconButton>
-        <IconButton label="New note" onClick={() => nav.newPage()}><Plus size={14} /></IconButton>
-      </div>
-      <div class="tree">
-        <Show when={favorites().length}>
-          <div class="favorites" role="group" aria-label="Favorite notes">
-            <For each={favorites()}>{(p) => (
-              <a class="tree-row" href={`#/page/${p.id}`} aria-current={activePage() === p.id ? "page" : undefined}>
-                <span class="glyph">{p.icon || <Star size={13} />}</span><span class="title">{noteTitle(p)}</span>
-              </a>
-            )}</For>
-          </div>
-        </Show>
-        <PageTree store={s} nav={nav} active={activePage()} register={(h) => (tree = h)} />
-      </div>
+      <div class="panel-head">{workspaceSwitcher({ logo: false })}{searchButton()}</div>
+      <div class="note-actions" role="toolbar" aria-label="Note actions">{noteActions()}</div>
+      {notesTree()}
     </>
   );
   const workspaceMenu = () => (
@@ -873,14 +874,15 @@ export function Shell(props: { store: Store }) {
               <Button ref={editButton} size="sm" variant="ghost" class="side-edit" onClick={() => (editing() ? doneEditing() : setEditing(true))}>{editing() ? "Done" : "Edit"}</Button>
             </div>
             {sideNav()}
-            {notesPanel()}
+            {notesSection()}
           </>
         }>
-          {/* Desktop: the screens as a column of icons, Notes in the panel beside it. */}
+          {/* Desktop: the screens as a column of icons, Notes in the panel beside it.
+              Search sits in the panel, and in the column only while the panel is closed. */}
           <div class="side-rail">
             <div class="rail-end">
               {workspaceSwitcher()}
-              <IconButton label="Search and commands" onClick={() => setPaletteOpen(true)} title={`Search and commands (${keyLabel(paletteKeys())})`} {...draggable({ type: "route", route: "search" }, "Search")}><Search size={16} /></IconButton>
+              <Show when={panelClosed()}>{searchButton()}</Show>
             </div>
             <div class="rail-nav">{sideNav()}</div>
             <div class="rail-end">
@@ -893,7 +895,6 @@ export function Shell(props: { store: Store }) {
                   <Notifications store={s} nav={popNav} />
                 </PopoverContent>
               </Popover>
-              <IconButton label="Capture" onClick={toggleTray} title={`Capture (${keyLabel(captureKeys())})`} pressed={chatOpen()}><MessageCircle size={16} /></IconButton>
             </div>
           </div>
           <Show when={!panelClosed()}>

@@ -1,10 +1,11 @@
-import { createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
-import { Bell, ChevronDown, MessageCircle, NotebookPen, Plus, RefreshCw, Rows3, Search, FolderPlus, X } from "lucide-solid";
+import { createEffect, createMemo, createSignal, onCleanup, onMount, Show } from "solid-js";
+import { Bell, ChevronDown, Ellipsis, FolderPlus, LayoutDashboard, LayoutGrid, Maximize2, Menu, NotebookPen, Plus, RefreshCw, Rows3, Search, X } from "lucide-solid";
 import { Store } from "../store";
 import { isoDate } from "../format";
 import { NAV } from "../screens/nav";
 import { NARROW } from "./responsive";
 import { SidebarNav } from "../screens/sidebar";
+import { BottomNav } from "../screens/bottom_nav";
 import { PageTree } from "../screens/page_tree";
 import { TimelineScreen } from "../screens/today_timeline";
 import { NOOP_NAV, previewRecords, timelineActions, type PreviewDay } from "./today_preview";
@@ -81,37 +82,55 @@ export function AppPreview(props: { day: PreviewDay; highlight?: "workspace" | "
   createEffect(() => { size(); if (box) setScale(Math.min(1, box.clientWidth / size().width)); });
 
   const items = NAV.map(([route, label, icon]) => ({ route, label, icon }));
+  // The workspace switcher: the logo in the icon column, the name at the top
+  // of the Notes panel, both as in screens/shell.tsx.
+  const workspace = (o: { logo?: boolean } = {}) => (
+    <button type="button" class="workspace" classList={{ hl: props.highlight === "workspace" && (o.logo === false || narrow()) }} aria-label={`Switch workspace: ${props.day.workspace || "Workspace"}`}>
+      <Show when={o.logo !== false}><Logo size={18} /></Show><span class="name">{props.day.workspace || "Workspace"}</span><ChevronDown size={12} class="caret" aria-hidden="true" />
+    </button>
+  );
   return (
     <div ref={box} class={`app-preview ${props.class ?? ""}`} style={{ height: `${size().height * scale()}px` }} aria-hidden="true" inert>
-      <div class="app app-preview-frame" style={{ width: `${size().width}px`, height: `${size().height}px`, transform: `scale(${scale()})`, "--sidebar": "250px" }}>
+      <div class="app app-preview-frame" style={{ width: `${size().width}px`, height: `${size().height}px`, transform: `scale(${scale()})`, "--sidebar": "284px" }}>
+        {/* The phone bar and the desktop sidebar of screens/shell.tsx. */}
         <header class="mobile-bar">
-          <IconButton size="touch" label="Open sidebar"><Rows3 size={18} /></IconButton>
-          <span class="workspace" classList={{ hl: props.highlight === "workspace" }}><Logo size={18} /><span class="name">{props.day.workspace}</span></span>
+          <IconButton size="touch" label="Open sidebar"><Menu size={18} /></IconButton>
+          {workspace()}
+          <IconButton size="touch" label="Notifications"><Bell size={18} /></IconButton>
           <IconButton size="touch" label="Search and commands"><Search size={18} /></IconButton>
+          <IconButton size="touch" label="More"><Ellipsis size={18} /></IconButton>
         </header>
-        <aside class="side">
-          <div class="head">
-            <span class="workspace" classList={{ hl: props.highlight === "workspace" }}><Logo size={18} /><span class="name">{props.day.workspace || "Workspace"}</span><ChevronDown size={12} class="caret" aria-hidden="true" /></span>
-            <IconButton label="Search and commands"><Search size={16} /></IconButton>
-            <IconButton label="Notifications"><Bell size={16} /></IconButton>
-            <IconButton label="Capture"><MessageCircle size={16} /></IconButton>
-          </div>
-          <SidebarNav store={store} items={items} route="today" go={() => {}} openTab={() => {}} />
-          <div class="tree-head" classList={{ hl: props.highlight === "notes" }}>
-            Notes
-            <IconButton label="Daily note"><NotebookPen size={13} /></IconButton>
-            <IconButton label="New section"><Rows3 size={13} /></IconButton>
-            <IconButton label="New folder"><FolderPlus size={13} /></IconButton>
-            <IconButton label="New note"><Plus size={14} /></IconButton>
-          </div>
-          <div class="tree"><PageTree store={store} nav={NOOP_NAV} /></div>
-        </aside>
+        <Show when={!narrow()}>
+          <aside class="side rail">
+            <div class="side-rail">
+              <div class="rail-end">{workspace()}</div>
+              <div class="rail-nav"><SidebarNav store={store} items={items} route="today" go={() => {}} openTab={() => {}} collapsed /></div>
+              <div class="rail-end">
+                <IconButton label="Notifications"><Bell size={16} /></IconButton>
+              </div>
+            </div>
+            <div class="side-panel">
+              <div class="panel-head">{workspace({ logo: false })}<IconButton label="Search and commands"><Search size={16} /></IconButton></div>
+              <div class="note-actions" classList={{ hl: props.highlight === "notes" }}>
+                <IconButton label="Daily note"><NotebookPen size={15} /></IconButton>
+                <IconButton label="New section"><Rows3 size={15} /></IconButton>
+                <IconButton label="New folder"><FolderPlus size={15} /></IconButton>
+                <IconButton label="New canvas"><LayoutDashboard size={15} /></IconButton>
+                <IconButton label="New note"><Plus size={16} /></IconButton>
+              </div>
+              <div class="tree"><PageTree store={store} nav={NOOP_NAV} favorites /></div>
+            </div>
+          </aside>
+        </Show>
         <main class="content">
           <div class="workspace">
             <div class="leaf main-leaf">
               <div class="tabs">
                 <div class="tab-list"><div class="tab-item"><span class="tab" aria-selected="true"><span class="label">Today</span></span><span class="close"><X size={14} /></span></div></div>
                 <IconButton label="New tab"><Plus size={14} /></IconButton>
+                <span class="spacer" />
+                <IconButton class="full-toggle" label="Full screen"><Maximize2 size={14} /></IconButton>
+                <IconButton label="Widgets"><LayoutGrid size={14} /></IconButton>
               </div>
               <div class="leaf-body">
                 <div class="main">
@@ -123,7 +142,9 @@ export function AppPreview(props: { day: PreviewDay; highlight?: "workspace" | "
             </div>
           </div>
         </main>
-        <footer class="status"><span class="sync"><RefreshCw size={12} />Synced just now</span><span class="spacer" /></footer>
+        <Show when={!narrow()} fallback={<BottomNav route="today" trayOpen={false} onCapture={() => {}} />}>
+          <footer class="status"><span class="sync"><RefreshCw size={12} />Synced just now</span><span class="spacer" /></footer>
+        </Show>
       </div>
     </div>
   );

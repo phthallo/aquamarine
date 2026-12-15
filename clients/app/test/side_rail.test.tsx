@@ -24,26 +24,28 @@ async function mount(sidebar: object = {}) {
 const labels = (el: Element | null) => [...(el?.querySelectorAll("button, a") ?? [])].map((b) => b.getAttribute("aria-label") || b.getAttribute("title") || b.textContent);
 
 describe("the desktop sidebar", () => {
-  it("shows the screens as a rail of icons with tooltips, and only Notes in the panel beside it, the rail first in Tab order", async () => {
+  it("shows the screens as a column of icons with tooltips, and the workspace, search and Notes in the panel beside it, the column first in Tab order", async () => {
     const { side, dispose } = await mount();
     const [top, bottom] = side.querySelectorAll(".side-rail > .rail-end");
-    expect(labels(top)).toEqual(["Switch workspace: Personal", "Search and commands"]);
-    expect(labels(bottom)).toEqual(["Notifications", "Capture"]);
+    expect(labels(top)).toEqual(["Switch workspace: Personal"]);
+    expect(labels(bottom)).toEqual(["Notifications"]);
     const links = [...side.querySelectorAll<HTMLAnchorElement>(".rail-nav nav a")];
     expect(links.map((a) => a.title)).toEqual(expect.arrayContaining(["Today", "Calendar", "Lists"]));
     expect(links.every((a) => a.title)).toBe(true);
     expect(links.find((a) => a.title === "Today")!.getAttribute("aria-current")).toBe("page");
 
     const panel = side.querySelector(".side-panel")!;
-    expect(panel.querySelector(".tree-head")!.textContent).toContain("Notes");
+    expect(labels(panel.querySelector(".panel-head"))).toEqual(["Switch workspace: Personal", "Search and commands"]);
+    expect(labels(panel.querySelector(".note-actions"))).toEqual(["Daily note", "New section", "New folder", "New canvas", "New note"]);
     expect(panel.querySelector("nav")).toBeNull();
     expect(bottom.compareDocumentPosition(panel.querySelector("button[aria-label='New note']")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     dispose();
   });
 
-  it("keeps the rail and drops the Notes panel when the sidebar was dragged narrow", async () => {
+  it("keeps the column, with search moved into it, and drops the Notes panel when the sidebar was dragged narrow", async () => {
     const { root, side, dispose } = await mount({ collapsed: true });
     expect(side.querySelector(".side-panel")).toBeNull();
+    expect(labels(side.querySelector(".side-rail > .rail-end"))).toEqual(["Switch workspace: Personal", "Search and commands"]);
     expect(side.querySelectorAll(".rail-nav nav a").length).toBeGreaterThan(0);
     expect(root.querySelector<HTMLElement>(".app")!.style.getPropertyValue("--sidebar")).toBe("56px");
     dispose();

@@ -1,5 +1,5 @@
 import { createMemo, createSignal, onCleanup, For, Show } from "solid-js";
-import { ChevronRight, Copy, Ellipsis, FilePlus, FileText, Folder, FolderInput, FolderOpen, FolderPlus, LayoutDashboard, LayoutTemplate, PanelTop, Pencil, Smile, Star, Trash2 } from "lucide-solid";
+import { Archive, ChevronRight, Copy, Ellipsis, FilePlus, FileText, Folder, FolderInput, FolderOpen, FolderPlus, LayoutDashboard, LayoutTemplate, PanelTop, Pencil, Smile, Star, Trash2 } from "lucide-solid";
 import { setTemplate } from "./templates";
 import { useStore } from "../solid";
 import type { Store } from "../store";
@@ -34,6 +34,8 @@ interface TreeProps {
   // Hands the header a way to make a top-level folder or section, which
   // opens for renaming in this tree.
   register?: (handle: { create(kind: "folder" | "section"): void }) => void;
+  // Starred notes listed above the tree, as the sidebar shows them.
+  favorites?: boolean;
 }
 
 // Which folders and sections are open survives a reload. Sections start
@@ -106,6 +108,7 @@ export function PageTree(props: TreeProps) {
   function create(kind: "folder" | "section", parent: Page | null) {
     const made = props.store.createPage(kind === "folder" ? "New folder" : "New section", "", parent?.id ?? null, kind);
     if (parent) toggle(parent, true);
+    setRenamingStarred(false);
     setRenaming(made);
   }
   props.register?.({ create: (kind) => create(kind, null) });
@@ -117,8 +120,12 @@ export function PageTree(props: TreeProps) {
 
   // A locked page's title and body are sealed together, and a new title
   // can't be sealed without the body, which this device can't read.
-  function startRename(p: Page) {
-    if (!p.locked) setRenaming(p);
+  // A starred note is listed twice; its name field opens in the row it was asked on.
+  const [renamingStarred, setRenamingStarred] = createSignal(false);
+  function startRename(p: Page, starred = false) {
+    if (p.locked) return;
+    setRenamingStarred(starred);
+    setRenaming(p);
   }
 
   function rename(p: Page, title: string) {
@@ -157,9 +164,9 @@ export function PageTree(props: TreeProps) {
     return false;
   }
 
-  function Title(p: { page: Page }) {
+  function Title(p: { page: Page; starred?: boolean }) {
     return (
-      <Show when={renaming() === p.page.id} fallback={<>
+      <Show when={renaming() === p.page.id && renamingStarred() === !!p.starred} fallback={<>
         <span class="title">{noteTitle(p.page)}</span>
         <Show when={p.page.template}><span class="tree-note">template</span></Show>
         <Show when={store().draftError(p.page.id)}>{(reason) => <span class="draft-error" title={reason()}>Not saved</span>}</Show>
@@ -277,22 +284,17 @@ export function PageTree(props: TreeProps) {
           </Show>
         </Show>
         <ContextMenuSeparator />
-        <ContextMenuItem {...(p.page.locked !== undefined && { disabled: p.page.locked })} onSelect={() => startRename(p.page)}>
+        <ContextMenuItem {...(p.page.locked !== undefined && { disabled: p.page.locked })} onSelect={() => startRename(p.page, !!menuRow()?.el.classList.contains("starred"))}>
           <Pencil size={14} />Rename
-          <Show when={p.page.locked} fallback={<kbd class="ml-auto text-xs opacity-60">F2</kbd>}>
-            <span class="ml-auto text-xs opacity-60">No key on this device</span>
-          </Show>
+          <Show when={p.page.locked}><span class="ml-auto text-xs opacity-60">No key on this device</span></Show>
         </ContextMenuItem>
-        <Show when={p.page.kind !== "section"}>
-          <ContextMenuItem onSelect={() => changeIcon(p.page)}><Smile size={14} />{p.page.icon ? "Change icon" : "Add icon"}</ContextMenuItem>
-        </Show>
-        <Show when={noteRow()}>
-          <ContextMenuItem onSelect={() => attempt(() => props.store.favoritePage(p.page.id))}>
-            <Star size={14} />{p.page.favorite ? "Remove from favorites" : "Add to favorites"}
-          </ContextMenuItem>
-          <ContextMenuItem onSelect={() => duplicatePage(props.store, p.page, props.nav.page)}><Copy size={14} />{p.page.template ? "New note from template" : "Duplicate"}</ContextMenuItem>
-          <ContextMenuItem onSelect={() => setTemplate(props.store, p.page.id, !p.page.template)}>
-            <LayoutTemplate size={14} />{p.page.template ? "Stop using as template" : "Use as template"}
+        <Show when={noteRow()} fallback={
+          <Show when={p.page.kind !== "section"}>
+            <ContextMenuItem onSelect={() => changeIcon(p.page)}><Smile size={14} />{p.page.icon ? "Change icon" : "Add icon"}</ContextMenuItem>
+          </Show>
+        }>
+          <ContextMenuItem onSelect={() => star(p.page)}>
+            <Star size={14} />{p.page.favorite ? "Unstar" : "Star"}
           </ContextMenuItem>
         </Show>
         <Show when={destinations(p.page).length}>
@@ -305,29 +307,64 @@ export function PageTree(props: TreeProps) {
             </ContextMenuSubContent>
           </ContextMenuSub>
         </Show>
+        {/* Used less often than the rest, so behind one item. */}
+        <Show when={noteRow()}>
+          <ContextMenuSub overlap gutter={4}>
+            <ContextMenuSubTrigger><Ellipsis size={14} />More</ContextMenuSubTrigger>
+            <ContextMenuSubContent>
+              <ContextMenuItem onSelect={() => changeIcon(p.page)}><Smile size={14} />{p.page.icon ? "Change icon" : "Add icon"}</ContextMenuItem>
+              <ContextMenuItem onSelect={() => duplicatePage(props.store, p.page, props.nav.page)}><Copy size={14} />{p.page.template ? "New note from template" : "Duplicate"}</ContextMenuItem>
+              <ContextMenuItem onSelect={() => setTemplate(props.store, p.page.id, !p.page.template)}>
+                <LayoutTemplate size={14} />{p.page.template ? "Stop using as template" : "Use as template"}
+              </ContextMenuItem>
+            </ContextMenuSubContent>
+          </ContextMenuSub>
+        </Show>
         <ContextMenuSeparator />
-        <ContextMenuItem danger onSelect={() => archivePage(props.store, p.page)}><Trash2 size={14} />{isNoteOrCanvas(p.page) ? "Archive" : "Delete"}</ContextMenuItem>
+        {/* Both can be undone, so neither is shown as dangerous. */}
+        <ContextMenuItem onSelect={() => archivePage(props.store, p.page)}>
+          <Show when={noteRow()} fallback={<><Trash2 size={14} />Delete</>}><Archive size={14} />Archive</Show>
+        </ContextMenuItem>
       </ContextMenuContent>
     );
   }
 
-  function NoteRow(p: { page: Page; depth: number }) {
+  function star(p: Page) {
+    attempt(() => props.store.favoritePage(p.id));
+  }
+
+  function StarButton(p: { page: Page }) {
+    const label = () => (p.page.favorite ? "Unstar" : "Star");
+    return (
+      <button type="button" class="tree-star" aria-label={`${label()} ${noteTitle(p.page)}`} title={label()} aria-pressed={p.page.favorite ? "true" : "false"}
+        onClick={(e) => { e.preventDefault(); e.stopPropagation(); star(p.page); }} onPointerDown={(e) => e.stopPropagation()} onDblClick={(e) => e.stopPropagation()}>
+        <Star size={13} fill={p.page.favorite ? "currentColor" : "none"} />
+      </button>
+    );
+  }
+
+  // A note or canvas row. In the starred list (`starred`) a filled star
+  // takes the glyph's place and the row has no children under it.
+  function NoteRow(p: { page: Page; depth: number; starred?: boolean }) {
     return (
       <a
         data-menu-trigger
         data-page-id={p.page.id}
         class="tree-row note"
+        classList={{ starred: !!p.starred }}
         style={{ "--depth": p.depth }}
         href={`#/page/${p.page.id}`}
         aria-current={props.active === p.page.id ? "page" : undefined}
-        onDblClick={(e: MouseEvent) => { e.preventDefault(); if (!doubleClickOpensTab(props.store.preferences)) startRename(p.page); }}
-        onKeyDown={(e: KeyboardEvent) => { if (e.key === "F2" && e.target === e.currentTarget) { e.preventDefault(); startRename(p.page); } }}
+        // With the double-click preference on, the click opener already opens
+        // the second click in a new tab.
+        onDblClick={(e: MouseEvent) => { e.preventDefault(); if (!doubleClickOpensTab(props.store.preferences)) props.nav.openTab?.(`page/${p.page.id}`); }}
+        onKeyDown={(e: KeyboardEvent) => { if (e.key === "F2" && e.target === e.currentTarget) { e.preventDefault(); startRename(p.page, !!p.starred); } }}
         {...draggable({ type: "page", page_id: p.page.id }, noteTitle(p.page))}
       >
-        <span class="glyph">{p.page.icon || (p.page.kind === "canvas" ? <LayoutDashboard size={14} /> : <FileText size={14} />)}</span>
-        <Title page={p.page} />
+        <span class="glyph">{p.starred ? <Star size={13} fill="currentColor" /> : p.page.icon || (p.page.kind === "canvas" ? <LayoutDashboard size={14} /> : <FileText size={14} />)}</span>
+        <Title page={p.page} starred={!!p.starred} />
+        <Show when={!p.starred}><StarButton page={p.page} /></Show>
         <Show when={props.detail}>
-          <Show when={p.page.favorite}><span class="star" title="Favorite">★</span></Show>
           <Show when={p.page.tags?.length}>
             <span class="tags">
               <For each={p.page.tags.slice(0, 3)}>{(tag) => <span class={tagChipClass(store().tagColors[tag])} data-tag-menu={tag}>{tag}</span>}</For>
@@ -352,9 +389,8 @@ export function PageTree(props: TreeProps) {
           tabIndex={0}
           aria-expanded={isOpen(p.page)}
           ref={(el) => target(el, () => p.page)}
-          onClick={() => renaming() !== p.page.id && toggle(p.page)}
+          onClick={(e) => clickToggle(e, p.page)}
           onKeyDown={(e) => { if (e.target !== e.currentTarget) return; if (e.key === "Enter") toggle(p.page); else if (e.key === "F2") { e.preventDefault(); startRename(p.page); } }}
-          onDblClick={() => startRename(p.page)}
           {...draggable({ type: "folder", page_id: p.page.id }, p.page.title)}
         >
           <ChevronRight size={12} class="chevron" />
@@ -371,6 +407,14 @@ export function PageTree(props: TreeProps) {
       </div>
     );
   }
+
+  // A double click toggles a folder or section once: its second click is
+  // skipped. Renaming is F2 or the menu.
+  function clickToggle(e: MouseEvent, p: Page) {
+    if (e.detail !== 2 && renaming() !== p.id) toggle(p);
+  }
+
+  const starred = createMemo(() => (props.favorites ? store().pageList.filter((p) => p.favorite && isNoteOrCanvas(p)).sort((a, b) => noteTitle(a).localeCompare(noteTitle(b))) : []));
 
   function Nodes(p: { list: Page[]; depth: number }) {
     return (
@@ -395,6 +439,11 @@ export function PageTree(props: TreeProps) {
       onPointerDown={aim}
       onKeyDown={menuKey}
     >
+      <Show when={starred().length}>
+        <div class="favorites" role="group" aria-label="Starred notes">
+          <For each={starred()}>{(page) => <NoteRow page={page} depth={0} starred />}</For>
+        </div>
+      </Show>
       <Nodes list={loose()} depth={0} />
       <For each={sections()}>{(section) => (
         <section class="tree-section">
@@ -406,9 +455,8 @@ export function PageTree(props: TreeProps) {
             tabIndex={0}
             aria-expanded={isOpen(section)}
             ref={(el) => target(el, () => section)}
-            onClick={() => renaming() !== section.id && toggle(section)}
+            onClick={(e) => clickToggle(e, section)}
             onKeyDown={(e) => { if (e.target !== e.currentTarget) return; if (e.key === "Enter") toggle(section); else if (e.key === "F2") { e.preventDefault(); startRename(section); } }}
-            onDblClick={() => startRename(section)}
           >
             <ChevronRight size={12} class="chevron" />
             <Title page={section} />

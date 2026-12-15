@@ -165,9 +165,57 @@ describe("page tree", () => {
   it("stops a rename at the server's 200-character title limit", async () => {
     const { mount } = await setup();
     const tree = mount();
-    tree.row("Work").dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    tree.row("Work").dispatchEvent(new KeyboardEvent("keydown", { key: "F2", bubbles: true, cancelable: true }));
     const input = tree.root.querySelector<HTMLInputElement>("input.rename")!;
     expect(input.maxLength).toBe(200);
+  });
+
+  it("never renames on a double click: a folder opens or closes once, and a note opens in a new tab", async () => {
+    const server = fakeServer({ pages: [...pages, { id: "n1", title: "Plan", kind: "page", parent_id: null, body: "", tags: [], updated_at: "2026-11-01T00:00:00Z" }] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const openTab = vi.fn();
+    const root = document.createElement("div");
+    document.body.append(root);
+    render(() => <PageTree store={store} nav={{ ...nav, openTab }} />, root);
+    const work = [...root.querySelectorAll<HTMLElement>(".tree-row.folder")].find((r) => r.textContent?.includes("Work"))!;
+    for (const detail of [1, 2]) work.dispatchEvent(new MouseEvent("click", { bubbles: true, detail }));
+    work.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, detail: 2 }));
+    expect(work.getAttribute("aria-expanded")).toBe("true");
+
+    root.querySelector('[href="#/page/n1"]')!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true, detail: 2 }));
+    expect(openTab).toHaveBeenCalledWith("page/n1");
+    expect(root.querySelector("input.rename")).toBeNull();
+    store.stop();
+  });
+
+  it("lists starred notes above the tree with the same row menu, and stars a note from its row", async () => {
+    const note = (id: string, title: string, favorite: boolean) => ({ id, title, kind: "page", parent_id: null, body: "", tags: [], favorite, updated_at: "2026-11-01T00:00:00Z" });
+    const server = fakeServer({ pages: [note("n1", "Alpha", true), note("n2", "Beta", false)] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const root = document.createElement("div");
+    document.body.append(root);
+    render(() => <PageTree store={store} nav={nav} favorites />, root);
+    const starred = () => [...root.querySelectorAll<HTMLAnchorElement>('[role=group] a.tree-row')].map((a) => a.getAttribute("href"));
+    expect(starred()).toEqual(["#/page/n1"]);
+
+    root.querySelector('[role=group] [href="#/page/n1"]')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 5, clientY: 5 }));
+    const item = (label: string) => [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((i) => i.textContent?.startsWith(label));
+    await vi.waitFor(() => expect(item("Unstar")).toBeDefined(), { timeout: 2000 });
+    const top = document.querySelector("[role=menu]")!;
+    expect([...top.querySelectorAll(":scope > [role=menuitem], :scope > [role=group] > [role=menuitem]")].map((m) => m.textContent)).toEqual(["Open", "Rename", "Unstar", "More", "Archive"]);
+    // The note is listed twice; renaming opens one field, in the starred row.
+    item("Rename")!.focus();
+    item("Rename")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    item("Rename")?.dispatchEvent(new KeyboardEvent("keyup", { key: "Enter", bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(root.querySelectorAll("input.rename")).toHaveLength(1));
+    expect(root.querySelector("input.rename")!.closest("[role=group]")).not.toBeNull();
+    root.querySelector<HTMLInputElement>("input.rename")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+
+    root.querySelector<HTMLButtonElement>('.page-tree > [href="#/page/n2"] .tree-star')!.click();
+    await vi.waitFor(() => expect(starred()).toEqual(["#/page/n1", "#/page/n2"]));
+    store.stop();
   });
 
   it("keeps a new folder's name field open with what was typed when the server answers its create", async () => {
