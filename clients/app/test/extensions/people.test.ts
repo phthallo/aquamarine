@@ -202,6 +202,23 @@ describe("A person's overview", () => {
     expect(await shown()).toEqual([true, true, true]);
   });
 
+  it("keeps empty optional parts of the form behind Add details, and shows a missing name under its field", async () => {
+    const { host, ids: [ana] } = await running([{ name: "Ana" }, { name: "Ben", food: "Vegan" }]);
+    const legends = async (path: string) => [...(await page(host, path)).querySelectorAll("legend")].map((l) => l.textContent);
+    const addDetails = async (path: string) => [...(await page(host, path)).querySelectorAll('.ext-add-menu button[name="op"]')].map((b) => b.textContent);
+    expect(await legends("new")).toEqual(["Basics", "Reach", "Relationship to you", "People they know"]);
+    expect(await addDetails("new")).toContain("Food");
+
+    await host.viewAction("people", "people", "save", { full_name: "Cleo", op: "show:food" }, "new");
+    const shown = await page(host, "new");
+    expect(shown.querySelector<HTMLInputElement>('input[name="full_name"]')!.value).toBe("Cleo");
+    expect([...shown.querySelectorAll("legend")].map((l) => l.textContent)).toContain("Food");
+
+    await host.viewAction("people", "people", "save", { full_name: "  " }, `${ana}/edit`);
+    const invalid = await page(host, `${ana}/edit`);
+    expect(invalid.querySelector('input[name="full_name"]')!.closest(".ext-field")!.querySelector(".ext-field-error")!.textContent).toBe("Give them a name.");
+  });
+
   it("archives from the More menu and offers Unarchive on the archived page", async () => {
     const { host, ids: [ana] } = await running([{ name: "Ana" }]);
     const before = await page(host, ana);

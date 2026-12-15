@@ -2935,6 +2935,11 @@ body:has(.today-tray .composer, .canvas-page) .ai-pill-ask:not(:focus-within, :h
 .ext-quicklog-row:not(:has(.ext-quicklog-last)) > .btn { margin-left: auto; }
 .ext-row-end { margin-left: auto; display: flex; align-items: center; gap: 2px; align-self: center; }
 .ext-remove { color: var(--ink-3); }
+details.ext-more.ext-add-menu { display: inline-block; align-self: flex-start; }
+details.ext-add-menu > summary { list-style: none; gap: 6px; }
+details.ext-add-menu > summary::before, details.ext-add-menu[open] > summary::before { content: none; }
+/* The frame is only as tall as its content, so a menu at the form's end opens in the flow. */
+.ext-add-menu > .ext-more-items { position: static; margin-top: 4px; width: max-content; }
 .ext-log-head > .ext-remove { margin-left: auto; align-self: center; }
 .ext-settled > li { color: var(--ink-3); }
 .ext-amount { display: flex; align-items: center; gap: 8px; }
