@@ -5,6 +5,7 @@ import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { Shell } from "../src/screens/shell";
 import { screen } from "./screen_media";
+import { watchKeyboardInset } from "../src/ui/keyboard-inset";
 
 afterEach(() => { vi.unstubAllGlobals(); document.body.replaceChildren(); });
 
@@ -60,6 +61,24 @@ describe("the phone shell", () => {
     expect(docked).not.toBeNull();
     expect(document.activeElement).toBe(docked!.querySelector("textarea"));
     expect(root.querySelector<HTMLElement>(".bottom-nav")!.hidden).toBe(true);
+    dispose();
+  });
+
+  it("hides the bottom bar while Android's keyboard shrinks the window under a focused field", async () => {
+    screen(390, 844, "coarse");
+    const height = window.innerHeight;
+    const { root, dispose } = await mount();
+    const stop = watchKeyboardInset();
+    const nav = () => root.querySelector<HTMLElement>(".bottom-nav")!;
+    const box = await vi.waitFor(() => root.querySelector<HTMLTextAreaElement>(".today-tray[data-today] textarea") ?? Promise.reject(new Error("no write box")));
+    const resize = (px: number) => { Object.defineProperty(window, "innerHeight", { configurable: true, value: px }); window.dispatchEvent(new Event("resize")); };
+    box.focus();
+    resize(height - 300);
+    await vi.waitFor(() => expect(nav().hidden).toBe(true));
+    resize(height);
+    await vi.waitFor(() => expect(nav().hidden).toBe(false));
+    stop();
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: height });
     dispose();
   });
 

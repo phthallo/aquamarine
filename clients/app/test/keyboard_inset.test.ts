@@ -11,8 +11,24 @@ class FakeViewport extends EventTarget {
 }
 
 const inset = () => document.documentElement.style.getPropertyValue("--kb-inset");
+const keyboard = () => document.documentElement.hasAttribute("data-keyboard");
 
-afterEach(() => vi.unstubAllGlobals());
+// The window as Android's app resizes it for the keyboard or a rotation.
+const START = { width: window.innerWidth, height: window.innerHeight };
+function resizeWindow(width: number, height: number, view?: FakeViewport) {
+  Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
+  Object.defineProperty(window, "innerHeight", { configurable: true, value: height });
+  if (view) view.height = height;
+  window.dispatchEvent(new Event("resize"));
+  view?.dispatchEvent(new Event("resize"));
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  Object.defineProperty(window, "innerWidth", { configurable: true, value: START.width });
+  Object.defineProperty(window, "innerHeight", { configurable: true, value: START.height });
+  document.body.replaceChildren();
+});
 
 describe("watchKeyboardInset", () => {
   it("sets the covered height as a length and returns to 0px when the keyboard closes", () => {
@@ -21,13 +37,38 @@ describe("watchKeyboardInset", () => {
     const stop = watchKeyboardInset();
     expect(inset()).toBe("0px");
     view.resize(window.innerHeight - 300);
-    expect(inset()).toBe("300px");
+    expect([inset(), keyboard()]).toEqual(["300px", true]);
     view.resize(window.innerHeight);
-    expect(inset()).toBe("0px");
+    expect([inset(), keyboard()]).toEqual(["0px", false]);
     stop();
     expect(inset()).toBe("");
     view.resize(window.innerHeight - 300);
     expect(inset()).toBe("");
+  });
+
+  it("marks the keyboard up when the window itself shrinks under it while a field has focus, but not for a rotation", () => {
+    resizeWindow(390, 844);
+    const view = new FakeViewport();
+    vi.stubGlobal("visualViewport", view);
+    const stop = watchKeyboardInset();
+    const field = document.createElement("textarea");
+    document.body.append(field);
+
+    resizeWindow(390, 500, view);
+    expect(keyboard()).toBe(false);
+    resizeWindow(390, 844, view);
+    field.focus();
+    resizeWindow(390, 500, view);
+    expect([inset(), keyboard()]).toEqual(["0px", true]);
+    resizeWindow(390, 844, view);
+    expect(keyboard()).toBe(false);
+
+    resizeWindow(844, 390, view);
+    expect(keyboard()).toBe(false);
+    resizeWindow(844, 200, view);
+    expect(keyboard()).toBe(true);
+    resizeWindow(844, 390, view);
+    stop();
   });
 
   it("ignores a viewport shrunk by pinch zoom", () => {

@@ -27,20 +27,14 @@ function trackHeight(el: HTMLElement, prop: string): () => void {
   };
 }
 
-// True while the on-screen keyboard is up, from the --kb-inset that
-// ui/keyboard-inset.ts keeps on the root. Its listener was added first, so
-// it has run by the time this one reads the value.
+// True while the on-screen keyboard is up, from the data-keyboard that
+// ui/keyboard-inset.ts keeps on the root.
 function keyboardUp(): Accessor<boolean> {
-  const [up, setUp] = createSignal(false);
-  const view = window.visualViewport;
-  if (!view) return up;
-  const read = () => setUp(parseFloat(document.documentElement.style.getPropertyValue("--kb-inset")) > 0);
-  view.addEventListener("resize", read);
-  view.addEventListener("scroll", read);
-  onCleanup(() => {
-    view.removeEventListener("resize", read);
-    view.removeEventListener("scroll", read);
-  });
+  const root = document.documentElement;
+  const [up, setUp] = createSignal(root.hasAttribute("data-keyboard"));
+  const observer = new MutationObserver(() => setUp(root.hasAttribute("data-keyboard")));
+  observer.observe(root, { attributes: true, attributeFilter: ["data-keyboard"] });
+  onCleanup(() => observer.disconnect());
   return up;
 }
 
