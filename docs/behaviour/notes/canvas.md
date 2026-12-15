@@ -4,7 +4,7 @@
 
 A canvas is a note with kind "canvas" that shows its cards on a surface the user can pan and zoom. Its body is a JSON Canvas 1.0 file, the same `.canvas` file Obsidian opens. "New canvas" in the New note menu of the Notes screen, or in the command palette, makes a canvas titled "Canvas" and opens it. Clicking a link to a missing `[[Board.canvas]]` makes a canvas titled "Board" and opens it. A canvas is listed in the page tree with a grid icon, like a note (it opens, it is archived with Undo, it is never offered as a place to move notes). It also appears in Recent in search and the palette, and in the Recent notes widget.
 
-The surface fills the note area. An empty canvas shows "Drag notes or records here, or double-click to write." ("Drag notes or records here." on a touch screen) and an "Add text card" button, which adds an empty text card in the middle of the view and starts editing it. The button is not shown on a read-only canvas. The word and character counts under a note are not shown for a canvas.
+The surface fills the note area. An empty canvas shows "Drag notes or records here." and an "Add text card" button, which adds an empty text card in the middle of the view and starts editing it. The button is not shown on a read-only canvas. The word and character counts under a note are not shown for a canvas.
 
 This document covers the surface (moving around, selecting, moving and resizing cards, deleting, undo, arrows, groups and the keyboard) and what each card shows. Pen drawing is under [Pen](#pen). How two devices' versions of a canvas merge is in [conflict copies](conflict-copies.md).
 
@@ -16,7 +16,7 @@ The user opens the New note menu on the Notes screen and picks "New canvas". A n
 
 ### Opening
 
-On open the view fits all cards. Zoom never goes in past 100% for this fit. On a phone (a touch screen in the narrow layout), a fit below 20% would show only rectangles, so the canvas opens at 20% instead, with the first card in reading order at the top left. The 0 key still fits every card.
+On open the view fits all cards. Zoom never goes in past 100% for this fit. In the narrow layout, a fit below 20% would show only rectangles, so the canvas opens at 20% instead, with the first card in reading order at the top left. The 0 key still fits every card.
 
 ### Pan and zoom
 
@@ -28,7 +28,7 @@ On open the view fits all cards. Zoom never goes in past 100% for this fit. On a
 
 - At 50% and above, cards are drawn in full.
 - From 20% to 50%, only titles.
-- Below 20%, every card is a plain rectangle.
+- Below 20%, every card is a plain rectangle in its own fill and border colour, and a group is a dashed outline.
 - When more than 300 cards (150 on a touch device) would be drawn, the next simpler level is used.
 - Only cards in view and a quarter screen around the view are drawn.
 
@@ -37,7 +37,7 @@ On open the view fits all cards. Zoom never goes in past 100% for this fit. On a
 - Click a card to select it. Shift+click adds it to the selection or removes it.
 - Shift+drag on empty space draws a selection box. Cards wholly inside it are selected.
 - Click empty space or press Escape to clear the selection.
-- Tab and Shift+Tab move through the cards in reading order (rows top to bottom, left to right). Each card is selected and panned into view. Tab after the last card moves focus on to the pen tools and out of the canvas, and Shift+Tab before the first card moves focus out of the canvas.
+- Tab and Shift+Tab move through the cards and groups in reading order (rows top to bottom, left to right). Each card is selected and panned into view. Tab after the last card moves focus on to the pen tools and out of the canvas, and Shift+Tab before the first card moves focus out of the canvas. Either way it skips the links and buttons inside cards.
 - On touch, a tap selects a card, and a tap on empty space clears the selection. A tap on the only selected card does what Enter does.
 - On touch, holding a finger still on a card for half a second adds it to the selection. The phone gives a short buzz where it can.
 
@@ -57,7 +57,7 @@ Click an arrow to select it. Double-click it to type a label. Enter saves, Escap
 ### Editing and opening
 
 - Enter on a selected text card or group starts editing it. Enter on a note or link card opens it. Double-click does the same.
-- Double-click on empty space adds an empty text card there and starts editing it. A double-tap on touch does not, because two quick taps while panning are common; on touch, cards are added with the "Add text card" button or the toolbar.
+- Double-click on empty space adds an empty text card there and starts editing it. A double-tap on touch does not, because two quick taps while panning are common; on touch, the "Add text card" button on an empty canvas is the only way to add a text card.
 
 ### Cards
 

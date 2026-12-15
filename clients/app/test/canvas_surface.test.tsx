@@ -62,13 +62,18 @@ describe("canvas surface", () => {
     expect(surface.querySelector(".canvas-card-text")?.textContent).toBe("Card M");
   });
 
-  it("adds an empty text card in the middle of an empty canvas from its Add button, being edited", () => {
+  it("adds an empty text card in the middle of an empty canvas from its Add button, being edited, and Escape stops editing", () => {
     const { surface, saved, shown } = mount({ nodes: [], edges: [] });
-    [...surface.querySelectorAll<HTMLButtonElement>(".canvas-empty button")].find((b) => b.textContent === "Add text card")!.click();
+    const button = [...surface.querySelectorAll<HTMLButtonElement>(".canvas-empty button")].find((b) => b.textContent === "Add text card")!;
+    button.focus();
+    button.click();
     expect(saved().nodes).toMatchObject([{ type: "text", text: "", x: -120, y: -60, width: 240, height: 120 }]);
     expect(shown()).toHaveLength(1);
     expect(surface.querySelector(".canvas-card.editing")).not.toBeNull();
     expect(surface.querySelector(".canvas-empty")).toBeNull();
+    // The button is gone, so Escape goes wherever focus was left.
+    (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    expect(surface.querySelector(".canvas-card.editing")).toBeNull();
   });
 
   it("opens an arrow's label field on its bend", () => {
@@ -90,9 +95,30 @@ describe("canvas surface", () => {
     expect([tab(true), tab(true)]).toEqual([true, false]);
   });
 
+  it("takes Tab past the last card to the next control after the canvas", () => {
+    const { surface } = mount({ nodes: [card("A", 0)], edges: [] });
+    const next = document.createElement("button");
+    next.textContent = "Next";
+    surface.after(next);
+    onTestFinished(() => next.remove());
+    for (let i = 0; i < 2; i++) surface.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }));
+    expect(document.activeElement).toBe(next);
+  });
+
+  it("reaches a group with Tab before the cards inside it", () => {
+    const group = card("G", -24, -24, { type: "group", label: "Trip", width: 448, height: 148 } as Partial<CanvasNode>);
+    const { surface } = mount({ nodes: [group, card("A", 0), card("B", 300)], edges: [] });
+    const order: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      surface.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }));
+      order.push([...surface.querySelectorAll<HTMLElement>(".canvas-card.selected")].map((el) => el.dataset.node).join());
+    }
+    expect(order).toEqual(["G", "A", "B"]);
+  });
+
   it("paints the rectangles of a canvas that opens fitted below the title zoom", () => {
     const filled: number[][] = [];
-    const ctx = { setTransform() {}, clearRect() {}, strokeRect() {}, fillRect: (...r: number[]) => filled.push(r), fillStyle: "", strokeStyle: "", lineWidth: 1, globalAlpha: 1 };
+    const ctx = { setTransform() {}, clearRect() {}, strokeRect() {}, setLineDash() {}, fillRect: (...r: number[]) => filled.push(r), fillStyle: "", strokeStyle: "", lineWidth: 1, globalAlpha: 1 };
     const proto = HTMLCanvasElement.prototype as unknown as { getContext: () => unknown };
     const own = proto.getContext;
     proto.getContext = () => ctx;
