@@ -3444,6 +3444,12 @@ details.ext-more > summary.ext-more-button,
 @media (hover: hover) and (pointer: fine) {
   :is(details.ext-more > summary.ext-more-button, [data-tile="compact"] .btn.ext-adaptive[data-icon-only], [data-tile="medium"] .btn.ext-adaptive[data-icon-only="medium"]):hover { background: var(--state-hover); color: var(--ink); }
 }
+/* On a phone the bottom bar's filled + is the screen's one filled button, so
+   a view header's primary action is outlined. NARROW in ui/responsive.ts; the
+   frame's width stands in for the window's. */
+@media (max-width: 767.98px), (pointer: coarse) and (max-height: 500px) {
+  .ext-html > header .btn-primary { border-color: var(--line-strong); background: var(--bg); color: var(--ink); }
+}
 @media (hover: hover) and (pointer: fine) {
   li:not(:hover, :focus-within) > .ext-row-menu > details.ext-more:not([open]) { opacity: 0; }
 }
