@@ -1,6 +1,6 @@
 import { createEffect, createSignal, on, onCleanup, onMount, For, Show } from "solid-js";
 import { Portal } from "solid-js/web";
-import { Bold, Code, Heading1, Heading2, Heading3, Info, Italic, Link, List, ListOrdered, ListTodo, MessageCircle, Plus, Quote, Strikethrough } from "lucide-solid";
+import { Bold, Code, Heading1, Heading2, Heading3, Info, Italic, Link, List, ListOrdered, ListTodo, MessageCircle, Plus, Quote, Strikethrough, TextAlignCenter, TextAlignEnd, TextAlignStart } from "lucide-solid";
 import type { EditorView as RichView } from "prosemirror-view";
 import { schema, fromMarkdown, noteLinkNode, toMarkdown, type Parsed } from "../editor/markdown_doc";
 import { active, createState, createView, insertBlock, markRange, replaceState, runFormat, setLink, KEYS, type Format, type TableAction } from "../editor/rich";
@@ -47,11 +47,16 @@ const BUTTONS: { format: Format; label: string; icon: typeof Bold; key?: string 
     { format: "task", label: "Task list", icon: ListTodo },
     { format: "quote", label: "Quote", icon: Quote },
     { format: "callout", label: "Callout", icon: Info }
+  ],
+  [
+    { format: "left", label: "Align left", icon: TextAlignStart },
+    { format: "center", label: "Align centre", icon: TextAlignCenter },
+    { format: "right", label: "Align right", icon: TextAlignEnd }
   ]
 ];
 const BY_FORMAT = new Map(BUTTONS.flat().map((b) => [b.format, b]));
 // The toolbar docked above the on-screen keyboard: fewer items, in reach.
-const DOCKED = [["bold", "italic", "strike", "link"], ["task", "bullet", "h2"]].map((group) => group.map((f) => BY_FORMAT.get(f as Format)!));
+const DOCKED = [["bold", "italic", "strike", "link"], ["task", "bullet", "h2"], ["left", "center", "right"]].map((group) => group.map((f) => BY_FORMAT.get(f as Format)!));
 
 // A row of the insert menu; `trigger` is what a "Link to" row types, shown
 // at the row's end.
@@ -207,8 +212,8 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
     }
     const sel = v.state.selection;
     const node = v.state.doc.nodeAt(sel.from);
-    // A selected image has no text to format.
-    const embed = sel instanceof NodeSelection && node?.type === schema.nodes.wikilink && String(node.attrs.raw).startsWith("!");
+    // A selected image has no text to format; it has its own menu.
+    const embed = sel instanceof NodeSelection && (node?.type === schema.nodes.image || (node?.type === schema.nodes.wikilink && String(node.attrs.raw).startsWith("!")));
     const idle = sel.empty || !v.hasFocus() || node?.type === schema.nodes.raw || embed;
     if (linking() == null && asking() == null && idle) { setMenu(null); return; }
     const start = v.coordsAtPos(sel.from);

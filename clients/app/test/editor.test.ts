@@ -1028,6 +1028,36 @@ describe("image size and alignment", () => {
     expect(toMarkdown(parsed.doc, parsed)).toBe(source);
   });
 
+  it.each<[string, string, string, Format, string]>([
+    ["centres a paragraph", "intro\n\nnext\n", "intro", "center", "<div align=\"center\">\n\nintro\n\n</div>\n\nnext\n"],
+    ["keeps a blank line after a centred heading", "# Plan\nbody\n", "Plan", "center", "<div align=\"center\">\n\n# Plan\n\n</div>\n\nbody\n"],
+    ["aligns left by taking the wrapper away", "<div align=\"center\">\n\nintro\n\n</div>\n", "intro", "left", "intro\n"],
+    ["keeps the wrapper of an edited block", "<div align=\"right\">\n\nintro\n\n</div>\n", "intro", "bold", "<div align=\"right\">\n\n**intro**\n\n</div>\n"],
+    ["keeps the alignment when a paragraph becomes a heading", "<div align=\"center\">\n\nintro\n\n</div>\n", "intro", "h2", "<div align=\"center\">\n\n## intro\n\n</div>\n"],
+    ["leaves a list item as it is", "- item\n", "item", "center", "- item\n"]
+  ])("%s", (_name, source, text, f, expected) => {
+    const out = format(source, text, f);
+    expect(out).toBe(expected);
+    const again = fromMarkdown(out);
+    expect(toMarkdown(again.doc, again)).toBe(out);
+  });
+
+  it("undoes an alignment in one step", () => {
+    const { view, parsed } = viewAt("one\n\ntwo\n", "one");
+    command("center")(view.state, view.dispatch);
+    expect(toMarkdown(view.state.doc, parsed)).toBe("<div align=\"center\">\n\none\n\n</div>\n\ntwo\n");
+    undo(view.state, view.dispatch);
+    expect(toMarkdown(view.state.doc, parsed)).toBe("one\n\ntwo\n");
+    view.destroy();
+  });
+
+  it("takes Ctrl+Shift+R in the editor even where nothing can be aligned, so the page does not reload", () => {
+    const { view } = viewAt("```\ncode\n```\n", "code");
+    const key = new KeyboardEvent("keydown", { key: "R", code: "KeyR", keyCode: 82, ctrlKey: true, shiftKey: true });
+    expect(view.someProp("handleKeyDown", (f) => f(view, key))).toBe(true);
+    view.destroy();
+  });
+
   it.each<[string, string, number | null, string]>([
     ["sizes an image", "![cat](cat.png)\n", 240, "![cat|240](cat.png)\n"],
     ["replaces a width and height with the new width", "![cat|300x200](cat.png)\n", 240, "![cat|240](cat.png)\n"],
