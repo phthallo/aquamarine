@@ -15,7 +15,7 @@ import { render, splitFrontmatter, type AttachmentLookup } from "../markdown";
 import type { NoteEdit } from "../attachments";
 import { NodeSelection, TextSelection } from "prosemirror-state";
 import { splitBlock } from "prosemirror-commands";
-import { parseReference, referenceHref, referenceLabel, referenceMarkdown } from "../references";
+import { parseAnyRef, referenceHref, referenceLabel, referenceMarkdown } from "../references";
 import { referencePicker, WIKILINK_CLAIM, type ReferenceSource } from "./reference_picker";
 import { CaretMenu, stepIndex } from "./caret_menu";
 import { noteLinkMarkdown } from "../note_links";
@@ -515,11 +515,11 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
       onKey: (e) => tableMenuKey(e) || insertKey(e) || picker.key(e) || suggestions.key(e),
       onTableMenu: (at, actions) => { if (actions.length) setTableMenu({ at: { top: at.top + 4, left: Math.max(8, Math.min(window.innerWidth - 288, at.left)) }, actions, index: 0 }); },
       referenceLabel: (href, saved) => {
-        const ref = parseReference(href);
+        const ref = parseAnyRef(href);
         return ref && props.references ? props.references.label(ref.extensionId, ref.recordId, saved) : Promise.resolve({ text: saved, icon: null });
       },
       referenceSaved: (href, saved) => {
-        const ref = parseReference(href);
+        const ref = parseAnyRef(href);
         return ref && props.references ? props.references.saved(ref.extensionId, ref.recordId, saved) : { text: saved, icon: null };
       }
     });

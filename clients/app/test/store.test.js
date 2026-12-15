@@ -1822,4 +1822,26 @@ describe("Markdown links to notes' files", () => {
     expect(store.localReferrers("people/p1")).toEqual(["board"]);
     for (const [id, title] of [["trip", "Trip plan"], ["plan", "Plan"]]) expect(notesLinking(store, store.pages.get(id), title), id).toEqual(["board"]);
   });
+
+  it("go to a note before a canvas of the same name, and to a canvas only when the name ends .canvas", () => {
+    const store = offline();
+    const cards = (file) => JSON.stringify({ nodes: [{ id: "f", type: "file", file, x: 0, y: 0, width: 10, height: 10 }], edges: [] });
+    for (const p of [
+      page("note", "Board", ""),
+      page("canvas", "Board", "", { kind: "canvas", links: [] }),
+      page("map", "Map", "", { kind: "canvas", links: [] }),
+      page("ideas", "Ideas", ""),
+      page("wiki", "Wiki", "[[Board.canvas]]"),
+      page("md", "Md", "[x](Plans/Board.CANVAS#cards)"),
+      page("plain", "Plain", "[[Board]] [[Map]]"),
+      page("card", "Card", cards("Plans/Board.canvas"), { kind: "canvas", links: [] })
+    ]) store.pages.set(p.id, p);
+    // [name a link holds, the page it goes to]
+    for (const [name, id] of [["board", "note"], ["board.canvas", "canvas"], ["Board.Canvas", "canvas"], ["map", "map"], ["map.canvas", "map"], ["ideas.canvas", undefined], [".canvas", undefined]]) {
+      expect(store.linkTarget(name)?.id, name).toBe(id);
+    }
+    expect(store.backlinksOf(store.pages.get("canvas")).map((p) => p.id)).toEqual(["card", "md", "wiki"]);
+    expect(store.backlinksOf(store.pages.get("note")).map((p) => p.id)).toEqual(["plain"]);
+    expect(store.backlinksOf(store.pages.get("map")).map((p) => p.id)).toEqual(["plain"]);
+  });
 });

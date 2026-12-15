@@ -37,6 +37,18 @@ describe("graphAround", () => {
     expect(deeper!.edges).toContainEqual({ from: "budget", to: "japan" });
   });
 
+  it("shows a canvas a note links by its .canvas name, and the note of the bare name", () => {
+    const store = workspace([
+      { id: "trip", title: "Trip", body: "[[Board]] and [b](Plans/Board.canvas)" },
+      { id: "note", title: "Board" },
+      { id: "canvas", title: "Board", kind: "canvas" },
+      { id: "map", title: "Map", kind: "canvas", body: JSON.stringify({ nodes: [{ id: "f", type: "file", file: "Trip.md", x: 0, y: 0, width: 9, height: 9 }], edges: [] }) }
+    ]);
+    const g = graphAround(store, "trip");
+    expect(ids(g, "out")).toEqual(["note", "canvas"]);
+    expect(ids(g, "in")).toEqual(["map"]);
+  });
+
   it("leaves out archived notes, templates and conflict copies", () => {
     const store = workspace([
       { id: "a", title: "A", body: "[[Old]] [[Form]]" },
