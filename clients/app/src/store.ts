@@ -99,6 +99,10 @@ function memoryStorage(): Storage {
 // This device's copy of one workspace, kept per server and workspace: its
 // records, where its change feed stands, and its encrypted link index.
 const COPY = ["snapshot", "cursor", "refreshed_at", "link_index"] as const;
+// Sent when a workspace's copy is forgotten, null when every copy is, so
+// copies kept elsewhere (extensions/record_copy.ts) go with it.
+export const COPY_FORGOTTEN = "copy-forgotten";
+export type CopyForgotten = { server: string | null; account: string } | null;
 type CopyPart = (typeof COPY)[number];
 
 // Each tab keeps its outbox under `server|workspace|person|tab-<id>` and
@@ -771,6 +775,7 @@ export class Store extends EventTarget {
   }
   private forgetCopy(account: string) {
     for (const part of COPY) this.write(this.copyKey(part, account), null);
+    this.dispatchEvent(new CustomEvent<CopyForgotten>(COPY_FORGOTTEN, { detail: { server: this.server, account } }));
   }
   // The workspaces on this server with a snapshot on this device.
   private copies() {
@@ -1604,6 +1609,7 @@ export class Store extends EventTarget {
     if (this.sessionCurrent) {
       for (const key of ["account", "needs_profile", "session_mark"]) this.write(key, null);
       for (const key of this.storedKeys()) if (COPY.some((p) => key === p || key.startsWith(`${p}:`))) this.write(key, null);
+      this.dispatchEvent(new CustomEvent<CopyForgotten>(COPY_FORGOTTEN, { detail: null }));
       forgetKeyAnswers(this);
       if (this._keychainToken !== undefined) this._tokenDropped = this.setToken(null);
       else this.write("token", null);

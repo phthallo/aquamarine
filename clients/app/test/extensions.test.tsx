@@ -1481,6 +1481,22 @@ describe("extension records while the server cannot be reached", () => {
     expect(again.pending).toBe(0);
   });
 
+  it.each([
+    ["signs out", (store: Store) => store.signOut()],
+    ["leaves the workspace", (store: Store) => store.leaveMembership()]
+  ])("forgets the device copy of records when the person %s, as it forgets the snapshot", async (_, leave) => {
+    const { call, server, store } = await running("", [], BOOKS);
+    await call("records.create", "books", { title: "Dune" });
+    await call("records.list", "books");
+    const storage = store.storage;
+    const kept = () => Array.from({ length: storage.length ?? 0 }, (_, i) => storage.key?.(i) ?? "").filter((k) => k.startsWith("ext_records:") || k.startsWith("snapshot:"));
+    await vi.waitFor(() => expect(kept().sort()).toEqual(["ext_records:https://s|a1", "snapshot:https://s|a1"]));
+
+    server.state.members[0].role = "member";
+    await leave(store);
+    await vi.waitFor(() => expect(kept()).toEqual([]));
+  });
+
   it("sends two edits queued for one record in the order they were made", async () => {
     const { call, server, store } = await running("", [], BOOKS);
     const book = (await call("records.create", "books", { title: "Dune" })) as { id: string };
