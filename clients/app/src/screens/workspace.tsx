@@ -416,9 +416,25 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
 
   function Tabs(props: { node: LayoutNode }) {
     const s = useStore(store);
+    let list!: HTMLDivElement;
+    // Tabs keep a minimum width, so a full strip scrolls: keep the active one in it.
+    createEffect(() => {
+      tick();
+      const tab = list.querySelectorAll<HTMLElement>(".tab")[layout.active];
+      if (!tab) return;
+      const t = tab.getBoundingClientRect(), l = list.getBoundingClientRect();
+      if (t.left < l.left) list.scrollLeft -= l.left - t.left;
+      else if (t.right > l.right) list.scrollLeft += t.right - l.right;
+    });
     return (
       <div class="tabs" ref={(head) => listTarget(head, ".tab", acceptsTab, dropOnTabs)}>
-        <div class="tab-list" role="tablist">
+        <div class="tab-list" role="tablist" ref={list}
+          onWheel={(e) => {
+            // A mouse wheel only scrolls up and down: turn it sideways over a full strip.
+            if (!e.deltaY || Math.abs(e.deltaX) > Math.abs(e.deltaY) || list.scrollWidth <= list.clientWidth) return;
+            e.preventDefault();
+            list.scrollLeft += e.deltaY;
+          }}>
           <For each={(tick(), layout.tabs)}>{(tab, i) => (
             <ExtensionMenu extensionId={(tick(), extensionOf(tab.route))} go={nav.go}>
             <div class="tab-item" role="presentation">
@@ -428,6 +444,10 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
                 aria-selected={(tick(), i() === layout.active) ? "true" : "false"}
                 onClick={() => activate(i())}
                 onAuxClick={(e) => { if (e.button === 1) closeTab(i()); }}
+                onPointerEnter={(e) => {
+                  const label = e.currentTarget.querySelector(".label");
+                  e.currentTarget.title = label && label.scrollWidth > label.clientWidth ? tabName(tab) : "";
+                }}
                 onKeyDown={(e) => { if (e.key === "Delete") { e.preventDefault(); closeTab(i()); } }}
                 {...draggable({ type: "tab", index: i() }, () => tabName(tab))}
               >

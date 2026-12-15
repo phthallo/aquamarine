@@ -17,7 +17,10 @@
 // must not add or close a tab with either setting; only a double click,
 // with the setting on, adds exactly one. Then, in a short window, it checks
 // that scrollIntoView in Settings scrolls only the settings pane, never the
-// shell around it.
+// shell around it. It checks the tab strip (whole titles with room to
+// spare, buttons on the tabs' centre line) in the default and Graphite
+// looks, and that a note beside a note widget, at 740 and 480 px, scrolls
+// no pane sideways.
 // Last, the phone pass, at 390x844 with touch, where a tap opens a link at
 // once with either setting: it taps each link in the drawer (People and the
 // note included), which must close the drawer, each item of the bottom bar,
@@ -179,6 +182,69 @@ async function shellStays(context, url, appPath) {
   else console.log("ok   scrollIntoView in Settings scrolls only the settings pane");
   if (moved.length || !result.shown) await page.screenshot({ path: join(out, "shell-scroll.png") }).catch(() => {});
   await page.close();
+}
+
+// With room to spare, every tab shows its whole title, and the New tab and
+// right-hand buttons sit on the tabs' centre line, in the default look and
+// in Graphite.
+async function tabStrip(context, url, seeded) {
+  const appPath = `/${seeded.account}/app`;
+  const tabs = ["today", "tasks", "calendar", "pages", `page/${seeded.note}`, "settings"].map((route) => ({ route }));
+  for (const [theme, style] of [["light", ""], ["dark", ""], ["dark", "graphite-dark"]]) {
+    await seeded.api("PATCH", "/me", { preferences: { theme, theme_style: style, layout: { tabs, active: 0, root: { type: "main" } } } });
+    const page = await context.newPage();
+    await page.setViewportSize({ width: 1440, height: 800 });
+    await page.goto(`${url}${appPath}#/today`);
+    await page.locator(".workspace .tabs .tab").nth(tabs.length - 1).waitFor({ timeout: 30000 });
+    const result = await page.locator(".workspace .tabs").first().evaluate((strip) => {
+      const middle = (el) => { const r = el.getBoundingClientRect(); return (r.top + r.bottom) / 2; };
+      const cut = [...strip.querySelectorAll(".tab .label")].filter((l) => l.scrollWidth > l.clientWidth).map((l) => l.textContent);
+      const line = middle(strip.querySelector(".tab"));
+      const off = [...strip.querySelectorAll(":scope > .icon-btn")].filter((b) => Math.abs(middle(b) - line) > 1).map((b) => b.getAttribute("aria-label"));
+      // The active tab is no taller, lower or shifted against the others.
+      const boxes = [...strip.querySelectorAll(".tab")].map((t) => { const r = t.getBoundingClientRect(), l = t.querySelector(".label").getBoundingClientRect(); return { top: r.top, bottom: r.bottom, label: l.top, active: t.getAttribute("aria-selected") === "true" }; });
+      const bar = strip.getBoundingClientRect();
+      const shifted = boxes.some((b) => Math.abs(b.top - bar.top) > 1 || Math.abs(b.bottom - boxes[0].bottom) > 0.5 || Math.abs(b.label - boxes[0].label) > 0.5) ? "tab boxes or labels" : "";
+      return { cut, off: shifted ? [...off, shifted] : off };
+    });
+    const look = style || theme;
+    if (result.cut.length) fail(`tab strip (${look}): titles cut with room to spare: ${result.cut.join(", ")}`);
+    else if (result.off.length) fail(`tab strip (${look}): ${result.off.join(", ")} off the tabs' centre line`);
+    else console.log(`ok   tab strip (${look}): whole titles, tabs on the bar's top edge, buttons on the tabs' centre line`);
+    if (result.cut.length || result.off.length) await page.screenshot({ path: join(out, `tab-strip-${look}.png`) }).catch(() => {});
+    await page.close();
+  }
+  await seeded.api("PATCH", "/me", { preferences: { theme: "system", theme_style: "", layout: null } });
+}
+
+// A note beside a note widget, each about 740 or 480 px wide: no pane
+// scrolls sideways, even with suggestion dots in a narrow margin, and every
+// tab keeps some of its title.
+async function narrowPanes(context, url, seeded) {
+  const appPath = `/${seeded.account}/app`;
+  await seeded.api("POST", "/pages", { title: "Garden plan", body: "Beds and paths." });
+  const note = (await seeded.api("POST", "/pages", { title: "Release checklist", body: "Plan the release after the Garden plan.\n\n- [ ] Tag the build" })).id;
+  const tabs = ["today", "tasks", "calendar", "pages", "settings", `page/${note}`].map((route) => ({ route }));
+  for (const sizes of [[740, 480], [480, 740]]) {
+    const root = { type: "split", dir: "row", sizes, children: [{ type: "main" }, { type: "leaf", widgets: [{ kind: "note", page_id: note }], active: 0 }] };
+    await seeded.api("PATCH", "/me", { preferences: { layout: { tabs, active: 5, root } } });
+    const page = await context.newPage();
+    await page.setViewportSize({ width: 1440, height: 800 });
+    await page.goto(`${url}${appPath}#/page/${note}`);
+    await page.locator(".workspace .main .doc").waitFor({ timeout: 30000 });
+    await page.waitForTimeout(1500);
+    const result = await page.evaluate(() => ({
+      wide: [...document.querySelectorAll(".workspace .main, .workspace .leaf-body")].filter((p) => p.scrollWidth > p.clientWidth).map((p) => `${p.className.split(" ")[0]} ${p.scrollWidth}/${p.clientWidth}`),
+      empty: [...document.querySelectorAll(".workspace .tabs .tab .label")].filter((l) => l.clientWidth < Math.min(l.scrollWidth, 40)).map((l) => l.textContent)
+    }));
+    const at = `main pane ${sizes[0]} px`;
+    if (result.wide.length) fail(`narrow panes (${at}): scrolls sideways: ${result.wide.join(", ")}`);
+    else if (result.empty.length) fail(`narrow panes (${at}): tab titles squeezed to nothing: ${result.empty.join(", ")}`);
+    else console.log(`ok   narrow panes (${at}): nothing scrolls sideways, every tab shows its title`);
+    if (result.wide.length || result.empty.length) await page.screenshot({ path: join(out, `narrow-panes-${sizes[0]}.png`) }).catch(() => {});
+    await page.close();
+  }
+  await seeded.api("PATCH", "/me", { preferences: { layout: null } });
 }
 
 async function walk(context, url, seeded, doubleClick) {
@@ -467,6 +533,8 @@ try {
   await installPeople(context, started.url, `/${seeded.account}/app`);
   for (const doubleClick of [false, true]) await walk(context, started.url, seeded, doubleClick);
   await shellStays(context, started.url, `/${seeded.account}/app`);
+  await tabStrip(context, started.url, seeded);
+  await narrowPanes(context, started.url, seeded);
   const state = await context.storageState({ indexedDB: true });
   for (const doubleClick of [false, true]) await walkPhone(browser, started.url, seeded, state, doubleClick);
   console.log(failures.length ? `${failures.length} failed; screenshots and the server log are in ${out}` : "click walk passed");
