@@ -46,16 +46,21 @@ export function addUp(lines: Counted[], locale: NumberLocale): Total[] {
 // in ":" above it; a blank line ends a ":" line's section, and a nested
 // bullet ending in ":" starts its own. The note's totals show only when
 // they say something no single section's total does.
-export function noteTotals(blocks: Block[], counted: Counted[], locale: NumberLocale): NoteTotals {
+function sectionFinder(blocks: Block[]) {
   const places = noteStructure(blocks);
+  // A ":" line's section ends at a blank line, even where its list goes on.
+  const blankBetween = (from: number, to: number) => blocks.slice(from + 1, to).some((b) => !plainLine(b.text));
+  return (i: number) => [...places[i].chain].reverse().find((j) => isHeader(blocks[j]) && (blocks[j].heading != null || !blankBetween(j, i))) ?? -1;
+}
+
+export function noteTotals(blocks: Block[], counted: Counted[], locale: NumberLocale): NoteTotals {
+  const sectionOf = sectionFinder(blocks);
   const bySection = new Map<number, Counted[]>();
   // Where the values with a unit are: their section, or -1 outside any.
   const measured = new Map<number, Counted[]>();
-  // A ":" line's section ends at a blank line, even where its list goes on.
-  const blankBetween = (from: number, to: number) => blocks.slice(from + 1, to).some((b) => !plainLine(b.text));
   for (const c of counted) {
     if (c.value.kind === "date") continue;
-    const header = [...places[c.block].chain].reverse().find((j) => isHeader(blocks[j]) && (blocks[j].heading != null || !blankBetween(j, c.block))) ?? -1;
+    const header = sectionOf(c.block);
     if (header >= 0) bySection.set(header, [...(bySection.get(header) ?? []), c]);
     // Plain numbers from sums in different places are not one quantity, so
     // only values with a unit go into the note's totals.
@@ -66,4 +71,23 @@ export function noteTotals(blocks: Block[], counted: Counted[], locale: NumberLo
     .map(([header, lines]) => ({ header, lines, totals: addUp(lines, locale) }));
   const all = [...measured.values()].flat();
   return { sections, note: all.length >= MIN_LINES && measured.size > 1 ? addUp(all, locale) : null };
+}
+
+// How many checkbox items each section has ticked, for sections with two
+// items or more, in the order of their header lines.
+export interface ChecklistCount { header: number; ticked: number; items: number }
+
+export function checklistCounts(blocks: Block[]): ChecklistCount[] {
+  const sectionOf = sectionFinder(blocks);
+  const bySection = new Map<number, ChecklistCount>();
+  blocks.forEach((b, i) => {
+    if (!b.box && !b.ticked) return;
+    const header = sectionOf(i);
+    if (header < 0) return;
+    const count = bySection.get(header) ?? { header, ticked: 0, items: 0 };
+    count.items++;
+    if (b.ticked) count.ticked++;
+    bySection.set(header, count);
+  });
+  return [...bySection.values()].filter((c) => c.items >= MIN_LINES).sort((a, b) => a.header - b.header);
 }

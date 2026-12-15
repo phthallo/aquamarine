@@ -1,6 +1,6 @@
 import { plainLine, type Block } from "../suggestions";
 import { calculate, deviceLocale, mentionsCurrency, type CalcOptions, type Calculation, type LineValue, type Quantity } from "../line_values/calc";
-import { noteTotals } from "../line_values/totals";
+import { checklistCounts, noteTotals } from "../line_values/totals";
 import { isCurrency, valueText } from "../line_values/ai_values";
 
 // Answers at the end of calculation lines, and the answer offered after a
@@ -49,9 +49,21 @@ export interface ValueFrame {
   totals: PlacedTotal[];
   // The note's totals, in a row before its first line.
   note: { at: number; text: string } | null;
+  // How many items of a checklist are ticked ("3/7"), at the end of its
+  // heading or ":" line.
+  counts: PlacedCount[];
 }
 
-export const NO_VALUES: ValueFrame = { values: [], ghost: null, ghostLine: null, totals: [], note: null };
+export interface PlacedCount { at: number; text: string; label: string }
+
+export const NO_VALUES: ValueFrame = { values: [], ghost: null, ghostLine: null, totals: [], note: null, counts: [] };
+
+function placeCounts(blocks: Block[]): PlacedCount[] {
+  return checklistCounts(blocks).map((c) => {
+    const header = blocks[c.header];
+    return { at: header.from + header.text.length, text: `${c.ticked}/${c.items}`, label: `${c.ticked} of ${c.items} ticked` };
+  });
+}
 
 // Lines worked out before, by their text and what reading them depends
 // on, so a long note works out only the lines that changed.
@@ -80,7 +92,8 @@ function cached(text: string, opts: CalcOptions) {
 export function placeValues(blocks: Block[], caret: number | null, hooks: ValueHooks, dismissed: string | null): ValueFrame {
   const sums = hooks.on();
   const ai = hooks.ai?.() ?? null;
-  if (!sums && !ai) return NO_VALUES;
+  const counts = placeCounts(blocks);
+  if (!sums && !ai) return { ...NO_VALUES, counts };
   const opts = hooks.options();
   const values: PlacedValue[] = [];
   let ghost: Ghost | null = null;
@@ -140,7 +153,7 @@ export function placeValues(blocks: Block[], caret: number | null, hooks: ValueH
     };
   });
   const note = found.note && blocks.length ? { at: blocks[0].from, text: found.note.map((t) => t.text).join(" · ") } : null;
-  return { values, ghost, ghostLine, totals, note };
+  return { values, ghost, ghostLine, totals, note, counts };
 }
 
 // A button with the total, listing the lines it adds up when clicked.
@@ -176,6 +189,15 @@ export function totalElement(t: PlacedTotal) {
 }
 
 export const totalId = (t: PlacedTotal) => `${t.text}|${t.lines.map((l) => `${l.text}=${l.value}`).join("\n")}`;
+
+export function countElement(c: PlacedCount) {
+  const el = document.createElement("span");
+  el.className = "line-value line-count";
+  el.contentEditable = "false";
+  el.textContent = c.text;
+  el.title = c.label;
+  return el;
+}
 
 export function noteTotalsElement(text: string) {
   const el = document.createElement("span");

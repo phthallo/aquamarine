@@ -240,6 +240,29 @@ describe("totals", () => {
   });
 });
 
+// The ticked counts a note shows, by the line they end, with sums off.
+function counts(doc: string) {
+  const frame = placeValues(sourceBlocks(doc), null, { on: () => false, options: () => opts(), wantRates: () => {} }, null);
+  const line = (at: number) => doc.slice(doc.lastIndexOf("\n", at - 1) + 1, at).trim();
+  return frame.counts.map((c) => [line(c.at), c.text]);
+}
+
+describe("checklist counts", () => {
+  it.each([
+    ["under a heading", "## Packing\n- [x] passport\n- [ ] hat\n- [ ] coat\n", [["## Packing", "1/3"]]],
+    ["under a : line", "Groceries:\n- [ ] milk\n- [X] eggs\n", [["Groceries:", "1/2"]]],
+    ["all ticked", "Done:\n- [x] a\n- [x] b\n", [["Done:", "2/2"]]],
+    ["one item says nothing a count would", "Errands:\n- [ ] post\n", []],
+    ["a checklist with nothing above it", "- [ ] a\n- [x] b\n", []],
+    ["plain bullets and struck lines are not items", "Notes:\n- one\n- ~~two~~\n- [ ] three\n", []],
+    ["a blank line ends a : line's section", "Today:\n- [ ] a\n\n- [ ] b\n- [x] c\n", []],
+    ["each sub-heading counts its own", "# Trip\n## Before\n- [x] book\n- [ ] pack\n## After\n- [ ] unpack\n- [ ] wash\n", [["## Before", "1/2"], ["## After", "0/2"]]],
+    ["a nested : item counts the items under it", "- [ ] Pack:\n  - [x] socks\n  - [ ] hat\n", [["- [ ] Pack:", "1/2"]]]
+  ])("%s", (_name, doc, shownCounts) => {
+    expect(counts(doc)).toEqual(shownCounts);
+  });
+});
+
 // The answers a note shows, by line, as the editors place them.
 function answers(doc: string) {
   const frame = placeValues(sourceBlocks(doc), null, { on: () => true, options: () => opts(), wantRates: () => {} }, null);

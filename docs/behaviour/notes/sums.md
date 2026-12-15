@@ -65,6 +65,10 @@ Values in a note are added up by the device, never by a model. A value is a calc
 - Clicking a total lists its lines, each with its value. Clicking it again closes the list.
 - The note's totals show as one quiet row above its first line when values with a unit sit in more than one section, or in a section and outside any. Plain numbers (answers without a unit) count only in their section's total, since sums in different places of a note are rarely one quantity.
 
+## Checklist counts
+
+A heading or ":" line with two or more checkbox items in its section shows how many are ticked at the end of the line, in the same quiet style as a total: `## Packing  1/3`. Hovering it shows "1 of 3 ticked". Sections follow the same rules as totals, so a blank line ends a ":" line's section and each sub-heading counts its own items. Plain bullets and struck-out lines are not items, and a checklist with no heading or ":" line above it shows nothing. The count changes as boxes are ticked, shows with "Work out sums" off, and writes nothing to the note.
+
 ## Currency rates
 
 The device asks the server for `GET /rates` the first time a line names a currency and it has no rates, and again once its rates are 6 hours old. The server fetches the European Central Bank's daily reference rates at most every 6 hours and keeps them; the device keeps the last rates it got. Offline, those are used. Hovering a currency answer shows "Rates from <date>". With no rates at all, currency conversions show nothing; amounts in one currency still add up.
@@ -76,4 +80,4 @@ Settings, Assistant, Behaviour, "While writing", "Work out sums": on by default,
 ## Open questions and verification
 
 - Not built: dates read from the note's own day (`today` is always the device's today).
-- Kept tests: `clients/app/test/line_values.test.ts` (the calculation tables: arithmetic, units, currencies, dates, lines that are not calculations, the answer after `=`; the named values table, with names that are refused, and the totals of named values; and the totals table: sections, blank lines, nested bullets, mixed units and currencies, the note's row), the "works out a sum" case in `clients/app/test/pages.test.tsx` (both editors, a section's total and its lines, Tab and turning the answer down), the ECB file in `crates/aquamarine-server/src/routes/rates.rs`, and the contract case `workspace/currency-rates`.
+- Kept tests: `clients/app/test/line_values.test.ts` (the calculation tables: arithmetic, units, currencies, dates, lines that are not calculations, the answer after `=`; the named values table, with names that are refused, and the totals of named values; the checklist counts table; and the totals table: sections, blank lines, nested bullets, mixed units and currencies, the note's row), the "works out a sum" case in `clients/app/test/pages.test.tsx` (both editors, a section's total and its lines, a checklist's count, Tab and turning the answer down), the ECB file in `crates/aquamarine-server/src/routes/rates.rs`, and the contract case `workspace/currency-rates`.

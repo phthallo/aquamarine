@@ -1,7 +1,7 @@
 import { Prec, StateEffect, StateField, type Range, type Transaction } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet } from "@codemirror/view";
 import { dateSpans, sourceBlocks } from "../suggestions";
-import { ghostElement, ghostKey, NO_VALUES, noteTotalsElement, totalElement, totalId, valueElement, valueId, type Ghost, type PlacedTotal, type PlacedValue, type ValueFrame } from "./line_values";
+import { countElement, ghostElement, ghostKey, NO_VALUES, noteTotalsElement, totalElement, totalId, valueElement, valueId, type Ghost, type PlacedCount, type PlacedTotal, type PlacedValue, type ValueFrame } from "./line_values";
 import { EMPTY, extraClass, picked, pillsElement, pillsId, pillsOf, resultFor, TYPED_SIZE, typingWait, unchecked, valueFrame, type Change, type Pills, type SuggestHooks, type ValueState } from "./suggest";
 
 // The source editor's (CodeMirror) suggestions.
@@ -34,6 +34,13 @@ class TotalWidget extends WidgetType {
   ignoreEvent() { return true; }
 }
 
+class CountWidget extends WidgetType {
+  constructor(readonly count: PlacedCount) { super(); }
+  eq(other: CountWidget) { return other.count.text === this.count.text; }
+  toDOM() { return countElement(this.count); }
+  ignoreEvent() { return true; }
+}
+
 class NoteTotalsWidget extends WidgetType {
   constructor(readonly text: string) { super(); }
   eq(other: NoteTotalsWidget) { return other.text === this.text; }
@@ -45,6 +52,7 @@ function sourceValues(frame: ValueFrame): Range<Decoration>[] {
   const ranges = frame.values.filter((v) => v.label).map((v) => Decoration.widget({ widget: new ValueWidget(v), side: 2 }).range(v.at));
   if (frame.ghost) ranges.push(Decoration.widget({ widget: new GhostWidget(frame.ghost), side: 1 }).range(frame.ghost.at));
   for (const t of frame.totals) ranges.push(Decoration.widget({ widget: new TotalWidget(t), side: 3 }).range(t.at));
+  for (const c of frame.counts) ranges.push(Decoration.widget({ widget: new CountWidget(c), side: 4 }).range(c.at));
   if (frame.note) ranges.push(Decoration.widget({ widget: new NoteTotalsWidget(frame.note.text), side: -1, block: true }).range(frame.note.at));
   return ranges;
 }

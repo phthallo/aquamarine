@@ -299,10 +299,11 @@ function spansIn(text: string) {
 // editor, `box` that it is an open checkbox item, `task` that it is one or
 // reads as a to-do. `level` is set on list items, larger when nested
 // deeper; `heading` is a heading's level. `done`
-// is a checked item or a struck-out line, which gets no suggestions.
+// is a checked item or a struck-out line, which gets no suggestions;
+// `ticked` is a checked checkbox item.
 // `linked` holds the words and targets of links the rich editor masks in
 // `text`, at their offsets and with the length they take there.
-export interface Block { from: number; text: string; task?: boolean; box?: boolean; level?: number; heading?: number; done?: boolean; linked?: { at: number; size: number; text: string; href: string }[] }
+export interface Block { from: number; text: string; task?: boolean; box?: boolean; level?: number; heading?: number; done?: boolean; ticked?: boolean; linked?: { at: number; size: number; text: string; href: string }[] }
 
 // The lines a block sits under, outermost first: its headings, the line
 // ending in ":" that its list or lines follow, and the bullets it is nested
@@ -494,7 +495,8 @@ export function sourceBlocks(doc: string): Block[] {
     const item = line.match(/^([\t ]*)(?:[-*+]|\d+[.)])\s/);
     const heading = line.match(/^ {0,3}(#{1,6})\s/);
     const done = /^\s*(?:(?:[-*+]|\d+[.)])\s+)?(?:\[[xX]\]\s|~~.+~~\s*$)/.test(line);
-    blocks.push({ from, text: line, task: !done && (!!task || isTodo(line)), ...(task ? { box: true } : {}), ...(item ? { level: item[1].replaceAll("\t", "    ").length } : heading ? { heading: heading[1].length } : {}), ...(done ? { done: true } : {}) });
+    const ticked = /^\s*(?:[-*+]|\d+[.)])\s+\[[xX]\]\s/.test(line);
+    blocks.push({ from, text: line, task: !done && (!!task || isTodo(line)), ...(task ? { box: true } : {}), ...(item ? { level: item[1].replaceAll("\t", "    ").length } : heading ? { heading: heading[1].length } : {}), ...(done ? { done: true } : {}), ...(ticked ? { ticked: true } : {}) });
   });
   return blocks;
 }
