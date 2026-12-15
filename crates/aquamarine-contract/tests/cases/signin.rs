@@ -228,6 +228,21 @@ fn pages(env: &Env) -> Outcome {
         ));
     }
     page(&browser.get("/session/magic_link/new?email=kim%40contract.test")?)?;
+    // An invitation's link fills in the invited address, escaped.
+    for (query, value) in [
+        ("zoe%40contract.test", r#"value="zoe@contract.test""#),
+        (
+            "a%22%3E%3Cb%3E%40contract.test",
+            r#"value="a&quot;&gt;&lt;b&gt;@contract.test""#,
+        ),
+    ] {
+        shows(
+            &Browser::new(env).get(&format!("/session/new?email={query}"))?,
+            value,
+        )?;
+    }
+    shows(&sign_in, r#"aria-describedby="email_hint" />"#)
+        .map_err(|_| "/session/new fills in an address it was not given".to_string())?;
 
     let mut stranger = Browser::new(env);
     let asked = stranger.get("/accounts")?;
