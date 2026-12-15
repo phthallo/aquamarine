@@ -183,7 +183,8 @@ export function inlineFrame(kind: FrameKind): Frame {
 export interface FrameConfirm { title: string; body: string | null; label: string | null; danger: boolean }
 
 export interface FrameHandlers {
-  go?(path: string): void;
+  // `confirm` is set when leaving would drop a changed form.
+  go?(path: string, confirm: FrameConfirm | null): void;
   note(id: string): void;
   url(url: string): void;
   command(name: string): void;
@@ -239,7 +240,7 @@ export function connectFrame(frame: Frame, handlers: FrameHandlers) {
   frame.onMessage((m: any) => {
     if (!m || typeof m !== "object") return;
     switch (m.t) {
-      case "go": { const path = str(m.path); if (path != null && activated()) handlers.go?.(path); break; }
+      case "go": { const path = str(m.path); if (path != null && activated()) handlers.go?.(path, confirmOf(m.confirm)); break; }
       case "note": { const id = str(m.id, 200); if (id && activated()) handlers.note(id); break; }
       case "url": { const url = str(m.url); if (url && /^(https?:\/\/|mailto:|tel:)/.test(url) && activated()) handlers.url(url); break; }
       case "command": { const name = str(m.name, 200); if (name && activated()) handlers.command(name); break; }

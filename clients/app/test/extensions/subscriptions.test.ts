@@ -71,7 +71,7 @@ describe("subscriptions extension", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     today("2026-03-10");
     const s = await subscriptions();
-    const id = await s.act("save", { sub_name: "Netflix", amount: "15.99", currency: "usd", cycle: "quarterly", next_renewal: "2026-03-20", remind_days: "3", active: "1" }, "new");
+    const id = await s.act("save", { sub_name: "Netflix", amount: "15.99", currency: "USD", cycle: "quarterly", next_renewal: "2026-03-20", remind_days: "3", active: "1" }, "new");
 
     // The renewals follow the save, while the record's page is already open.
     await vi.waitFor(() => expect(s.data(id)).toMatchObject({ name: "Netflix", amount: 15.99, currency: "USD", cycle: "quarterly", next_renewal: "2026-03-20", reminder_for: "2026-03-20" }));
@@ -192,7 +192,28 @@ describe("subscriptions extension", () => {
     const s = await subscriptions({ timezone: "Asia/Tokyo" });
     const page = document.createElement("div");
     page.innerHTML = await s.view("new");
-    expect(page.querySelector<HTMLInputElement>("input[name=currency]")!.value).toBe("JPY");
+    expect(page.querySelector<HTMLSelectElement>("select[name=currency]")!.value).toBe("JPY");
+  });
+
+  it("repairs a currency the old text box cut to three letters, and marks one it can't tell until it is changed", async () => {
+    const s = await subscriptions({ timezone: "Australia/Sydney" });
+    const dol = s.add({ name: "Spotify", amount: 19.99, currency: "DOL", cycle: "monthly", next_renewal: "2030-01-20", remind_days: 0 });
+    const yen = s.add({ name: "Nikkei", amount: 4277, currency: "YEN", cycle: "monthly", next_renewal: "2030-01-20", remind_days: 0 });
+    const kro = s.add({ name: "Svenska Dagbladet", amount: 99, currency: "KRO", cycle: "monthly", next_renewal: "2030-01-20", remind_days: 0 });
+    const list = new DOMParser().parseFromString(await s.list(), "text/html");
+    expect([s.data(dol).currency, s.data(yen).currency, s.data(kro).currency]).toEqual(["AUD", "JPY", "KRO"]);
+    const flagged = [...list.querySelectorAll(".ext-rows li")].filter((li) => li.textContent!.includes("Unknown currency")).map((li) => li.querySelector("strong")!.textContent);
+    expect(flagged).toEqual(["Svenska Dagbladet"]);
+
+    const edit = new DOMParser().parseFromString(await s.view(`${kro}/edit`), "text/html");
+    const select = edit.querySelector<HTMLSelectElement>("select[name=currency]")!;
+    expect(select.selectedOptions[0].textContent).toBe("KRO · not a currency");
+    const form = { sub_name: "Svenska Dagbladet", amount: "99", cycle: "monthly", next_renewal: "2030-01-20", remind_days: "0", active: "1" };
+    expect(await s.act("save", { ...form, currency: "KRO" }, `${kro}/edit`)).toBe(`${kro}/edit`);
+    const refused = new DOMParser().parseFromString(await s.view(`${kro}/edit`), "text/html");
+    expect(refused.querySelector("select[name=currency]")!.closest("label")!.querySelector(".ext-field-error")!.textContent).toBe("Choose a currency from the list.");
+    await s.act("save", { ...form, currency: "SEK" }, `${kro}/edit`);
+    expect(s.data(kro).currency).toBe("SEK");
   });
 
   it("mentions asking the AI on the empty list only while Use AI is on", async () => {

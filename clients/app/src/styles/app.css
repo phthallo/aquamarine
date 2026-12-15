@@ -2858,7 +2858,7 @@ body:has(.today-tray .composer, .canvas-page) .ai-pill-ask:not(:focus-within, :h
 .widget-body.ext-frame-host > .ext-frame-slot[hidden] { display: none; }
 .widget-body.ext-frame-host .ext-frame { flex: 1; height: 100%; }
 .ext-error { margin-bottom: 16px; padding: 8px 12px; border-radius: var(--radius); background: var(--danger-bg); color: var(--danger); font-size: var(--text-base); }
-.ext-html > header { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin-bottom: 20px; flex-wrap: wrap; }
+.ext-html > header { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 20px; flex-wrap: wrap; }
 .ext-html > header h1 { margin: 0; font-size: var(--text-page-title); font-weight: 600; letter-spacing: -0.01em; text-wrap: balance; }
 .ext-html > header .actions { display: flex; gap: 6px; align-items: center; }
 .ext-notice { margin: 0 0 16px; padding: 8px 12px; border-radius: var(--radius); background: var(--ok-bg); color: var(--ok); font-size: var(--text-base); }
@@ -3008,9 +3008,32 @@ form:not(:has(select[data-picker="choices"] option:checked)) .ext-needs-choice {
 .ext-field.invalid input, .ext-field.invalid select, .ext-field.invalid textarea { border-color: var(--danger); }
 .ext-field-error { color: var(--danger); }
 
+/* ui.recordHeader, ui.formPage, ui.section, ui.inlineForm, ui.autosave. */
+.ext-html > header.ext-record-head { align-items: center; flex-wrap: nowrap; gap: 12px; }
+.ext-record-title { flex: 1; min-width: 0; }
+.ext-record-title > h1 { overflow-wrap: anywhere; }
+.ext-record-title > p { margin: 2px 0 0; font-size: var(--text-base); }
+.ext-record-head > .actions { flex: none; }
+.ext-toggle-icon { width: var(--btn-h-sm); padding: 0; justify-content: center; color: var(--ink-3); }
+.ext-toggle-icon[aria-pressed="true"] { color: var(--accent); }
+.ext-toggle-icon[aria-pressed="true"] svg { fill: currentColor; }
+details.ext-more > summary.ext-more-button { width: var(--btn-h-sm); padding: 0; justify-content: center; }
+.ext-form > header.ext-form-head { position: static; align-items: center; flex-wrap: nowrap; padding: 0; margin-bottom: 4px; border: 0; background: none; }
+.ext-form > header.ext-form-head h1 { flex: 1; min-width: 0; font-size: var(--text-page-title); overflow-wrap: anywhere; }
+.ext-form-group { display: flex; flex-direction: column; gap: 12px; min-width: 0; margin: 8px 0 0; padding: 0; border: 0; }
+.ext-form-group > legend { padding: 0; margin-bottom: 4px; font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); }
+.ext-section-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 6px; }
+.section > .ext-section-head > h2 { margin: 0; font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); display: flex; align-items: center; gap: 8px; }
+.section > .ext-section-head .count { font-weight: 400; color: var(--ink-3); }
+.ext-inline-form > .actions { display: flex; justify-content: flex-end; gap: 6px; }
+.ext-autosave { display: flex; flex-direction: column; gap: 4px; }
+.ext-save-state { font-size: var(--text-xs); color: var(--ink-3); }
+.ext-save-state:empty { display: none; }
+.ext-save-state:has(button) { color: var(--danger); }
+
 /* The aquamarine.ui builders (src/extensions/ui.js). */
 .ext-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.ext-more { display: flex; margin: 12px auto 0; }
+button.ext-more { display: flex; margin: 12px auto 0; }
 .ext-time { font-variant-numeric: tabular-nums; }
 .ext-note { display: inline; border: 0; background: var(--accent-soft); padding: 0 4px; border-radius: var(--radius-sm); font: inherit; color: var(--ink); cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { .ext-note:hover { text-decoration: underline; text-underline-offset: 2px; } }
@@ -3379,10 +3402,11 @@ form:not(:has(select[data-picker="choices"] option:checked)) .ext-needs-choice {
 .ext-adaptive > .ext-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ext-icon { display: inline-flex; }
 .ext-icon:empty { display: none; }
-.ext-more { position: relative; display: none; }
-.ext-more > summary { list-style: none; display: inline-flex; align-items: center; cursor: pointer; }
-.ext-more > summary::-webkit-details-marker { display: none; }
-.ext-more > summary::before { content: none; }
+/* details: ui.list's "Show more" is a button.ext-more. */
+details.ext-more { position: relative; display: none; }
+details.ext-more > summary { list-style: none; display: inline-flex; align-items: center; cursor: pointer; }
+details.ext-more > summary::-webkit-details-marker { display: none; }
+details.ext-more > summary::before, details.ext-more[open] > summary::before { content: none; }
 .ext-more-items { position: absolute; right: 0; top: calc(100% + 4px); z-index: calc(var(--z-sticky) + 1); display: flex; flex-direction: column; min-width: 160px; padding: 4px; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
 .ext-more-items > button { display: none; align-items: center; gap: 8px; padding: 6px 8px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--ink); font: inherit; font-size: var(--text-sm); text-align: left; cursor: pointer; }
 .ext-more-items > button:focus-visible { background: var(--state-hover); }

@@ -239,10 +239,11 @@ export function buildForm(schema, values = {}, opts = {}) {
   const errors = opts.errors || {};
   const v = values || {};
   const fields = propertiesOf(schema, opts.fields).map(([key, prop]) => field(key, prop, v[key], required.has(key), errors[key]));
-  const header = opts.title ? html`<header><h1>${opts.title}</h1></header>` : "";
+  // With a title it is a page: Cancel and Save sit beside the title.
+  if (opts.title) return formPage({ back: opts.back, title: opts.title, action: opts.action || "save", fields, submit: opts.submit || "Save", cancel: opts.cancel, error: opts.error, confirm: opts.confirm });
   const error = opts.error ? html`<div class="ext-error" role="alert">${opts.error}</div>` : "";
   const cancel = opts.cancel != null ? html`<button type="button" class="btn" data-go="${opts.cancel}">Cancel</button>` : "";
-  return html`<form class="ext-form" data-action="${opts.action || "save"}"${raw(attr("data-confirm", opts.confirm))}>${header}${error}${fields}<div class="form-actions"><button type="submit" class="btn-primary">${opts.submit || "Save"}</button>${cancel}</div></form>`;
+  return html`<form class="ext-form" data-action="${opts.action || "save"}"${raw(attr("data-confirm", opts.confirm))}>${error}${fields}<div class="form-actions"><button type="submit" class="btn-primary">${opts.submit || "Save"}</button>${cancel}</div></form>`;
 }
 
 const listOf = (value) => (Array.isArray(value) ? value : value == null || value === "" ? [] : String(value).split(","));
@@ -393,10 +394,110 @@ export function overflowMenu(actions, { label = "More actions" } = {}) {
   };
   const folding = list.filter((a) => collapseOf(a) !== "never");
   const menu = folding.length
-    ? html`<details class="ext-more"><summary class="btn-quiet small" aria-label="${label}" title="${label}"><span class="ext-icon" data-icon="more"></span></summary><div class="ext-more-items" role="group" aria-label="${label}">${folding.map((a) =>
+    ? html`<details class="ext-more"><summary class="btn small ext-more-button" aria-label="${label}" title="${label}"><span class="ext-icon" data-icon="more"></span></summary><div class="ext-more-items" role="group" aria-label="${label}">${folding.map((a) =>
       html`<button type="button" data-collapse="${collapseOf(a)}"${raw(doing(a, { key: false }))}>${a.icon ? html`<span class="ext-icon" data-icon="${a.icon}"></span>` : ""}${a.label}</button>`)}</div></details>`
     : "";
   return html`<div class="ext-overflow">${list.filter((a) => !a.primary).map(button)}${menu}${list.filter((a) => a.primary).map(button)}</div>`;
+}
+
+// Record pages and forms -----------------------------------------------------
+
+function initials(name) {
+  const words = String(name || "").trim().split(/\s+/).filter(Boolean);
+  const letters = words.length > 1 ? [words[0], words[words.length - 1]] : words;
+  return letters.map((w) => [...w][0] || "").join("").toUpperCase();
+}
+
+// A photo, with the initials underneath for when it cannot be opened.
+export function avatar({ image: handle, name } = {}, { size = "large" } = {}) {
+  const px = { small: 26, medium: 32, large: 56 }[size] || 56;
+  return html`<span class="ext-avatar ${size}" aria-hidden="true">${initials(name)}${handle ? image(handle, { round: true, size: px }) : ""}</span>`;
+}
+
+function backLink(back) {
+  if (!back) return "";
+  if (typeof back.label !== "string") throw new Error("back needs a label and the path it goes to");
+  return html`<button type="button" class="ext-back" data-go="${back.go ?? ""}" data-key="Escape">${back.label}</button>`;
+}
+
+// The header of one record's page: back link, title, and its actions. A
+// record page has no filled button: Edit is outlined and stays in the row,
+// the rest go in More. Toggles, such as Favorite, are icons that look
+// pressed while on.
+export function recordHeader({ back, title, subtitle, media, record, toggles = [], actions = [] } = {}) {
+  const toggle = (t) => {
+    if (!t.icon) throw new Error("a toggle needs an icon");
+    return html`<button type="button" class="btn-quiet small ext-toggle-icon" aria-pressed="${t.on ? "true" : "false"}" aria-label="${t.label}" title="${t.title || t.label}"${raw(doing(t))}><span class="ext-icon" data-icon="${t.icon}"></span></button>`;
+  };
+  const shown = (actions || []).map((a) => {
+    const kept = a.primary || a.collapse === "never";
+    return { ...a, primary: false, collapse: kept ? "never" : a.collapse ?? "always" };
+  });
+  const menu = shown.length ? overflowMenu(shown, { label: "More actions" }) : "";
+  return html`${backLink(back)}<header class="ext-record-head"${raw(attr("data-record", record))}>${media ? avatar(media) : ""}<div class="ext-record-title"><h1>${title}</h1>${subtitle ? html`<p class="muted">${subtitle}</p>` : ""}</div><div class="actions">${(toggles || []).map(toggle)}${menu}</div></header>`;
+}
+
+// A heading with at most one quiet action at the end of its row.
+export function section(title, body, { action, count } = {}) {
+  const button = action
+    ? html`<button type="button" class="btn-quiet small ext-section-action"${raw(doing(action))}>${action.icon ? html`<span class="ext-icon" data-icon="${action.icon}"></span>` : ""}${action.label}</button>`
+    : "";
+  return html`<section class="section ext-section"><div class="ext-section-head"><h2>${title}${count ? html` <span class="count">${count}</span>` : ""}</h2>${button}</div>${body ?? ""}</section>`;
+}
+
+// One labelled field with its error under it.
+export function labelledField(label, input, { error, required = false, hint } = {}) {
+  return html`<label class="ext-field${error ? " invalid" : ""}"><span>${label}${required ? html` <abbr title="required">*</abbr>` : ""}</span>${input}${hint ? html`<small>${hint}</small>` : ""}${error ? html`<small class="ext-field-error" role="alert">${error}</small>` : ""}</label>`;
+}
+
+export function fieldRow(...fields) {
+  return html`<div class="ext-row">${fields}</div>`;
+}
+
+// One of several rows of the same kind, such as a person's phone numbers.
+export function repeatRow(content, { remove } = {}) {
+  const button = remove ? html`<button type="button" class="btn-quiet small ext-repeat-remove" aria-label="${remove.label || "Remove"}" title="${remove.label || "Remove"}"${raw(doing({ label: remove.label || "Remove", ...remove }))}><span class="ext-icon" data-icon="x"></span></button>` : "";
+  return html`<div class="ext-repeat">${content}${button}</div>`;
+}
+
+function formFields(fields) {
+  if (!Array.isArray(fields)) return fields ?? "";
+  return fields.map((g) => (g && g.title
+    ? html`<fieldset class="ext-form-group"><legend>${g.title}</legend>${g.html ?? ""}</fieldset>`
+    : html`${g && g.html !== undefined ? g.html : g}`));
+}
+
+// The actions of a form: Cancel, then Save, the screen's one filled button.
+// Save waits for a change, and leaving a changed form asks first.
+function formActions({ submit = "Save", cancel }) {
+  return html`<div class="actions">${cancel != null ? html`<button type="button" class="btn-quiet small" data-go="${cancel}">Cancel</button>` : ""}<button type="submit" class="btn-primary small" data-save>${submit}</button></div>`;
+}
+
+// data-guard="ready" lets a form filled in for the person save as it is.
+const guard = (ready) => raw(ready ? ' data-guard="ready"' : " data-guard");
+
+// A whole page that edits one record.
+export function formPage({ back, title, action = "save", fields, submit = "Save", cancel, error, confirm, ready = false, novalidate = false } = {}) {
+  return html`${backLink(back)}<form class="ext-form ext-form-page" data-action="${action}"${guard(ready)}${raw(attr("data-confirm", confirm) + attr("novalidate", novalidate))}><header class="ext-form-head"><h1>${title}</h1>${formActions({ submit, cancel: cancel ?? (back ? back.go ?? "" : null) })}</header>${error ? html`<div class="ext-error" role="alert">${error}</div>` : ""}${formFields(fields)}</form>`;
+}
+
+// A short form that opens in place, such as one that adds a gift.
+export function inlineForm(fields, { action = "save", submit = "Save", cancel, ready = false } = {}) {
+  const close = cancel ? html`<button type="button" class="btn-quiet small"${raw(doing({ label: "Cancel", ...cancel }))}>Cancel</button>` : "";
+  return html`<form class="ext-form ext-inline-form" data-action="${action}"${guard(ready)}>${formFields(fields)}<div class="actions">${close}<button type="submit" class="btn-primary small" data-save>${submit}</button></div></form>`;
+}
+
+// A field that saves itself a second after typing stops, and on leaving it.
+// It shows "Saving…" only when a save takes a while, and an error with
+// Retry when one fails; a saved field looks like any other.
+/** @param {string} name @param {string | null | undefined} value @param {{ action: string, multiline?: boolean, placeholder?: string, label?: string, rows?: number, maxLength?: number }} options */
+export function autosave(name, value, { action, multiline = false, placeholder = "", label, rows = 6, maxLength } = {}) {
+  if (typeof action !== "string") throw new Error("an autosave field needs an action");
+  const extra = raw(attr("maxlength", maxLength) + attr("placeholder", placeholder) + attr("aria-label", label));
+  const input = multiline
+    ? html`<textarea name="${name}" rows="${rows}" data-autosave="${action}"${extra}>${value ?? ""}</textarea>`
+    : html`<input type="text" name="${name}" value="${value ?? ""}" data-autosave="${action}"${extra}>`;
+  return html`<div class="ext-autosave">${input}<span class="ext-save-state" aria-live="polite"></span></div>`;
 }
 
 export function sortable(items, { action, value, label }) {
@@ -666,9 +767,9 @@ export function createUi({ call, collections = {}, registerView }) {
       return html`${head}${toolbar}${active ? html`<p class="muted">${total} of ${records.length}</p>` : ""}${body}${more}`;
     }
 
-    function renderForm(path, values, heading, cancel) {
+    function renderForm(path, values, heading, back) {
       const draft = drafts.get(path);
-      return buildForm(schema, draft ? draft.values : values, { action: own("save"), title: heading, cancel, errors: draft && draft.errors, error: draft && draft.error, fields: formFields });
+      return buildForm(schema, draft ? draft.values : values, { action: own("save"), title: heading, back, cancel: back.go, errors: draft && draft.errors, error: draft && draft.error, fields: formFields });
     }
 
     async function renderRecord(recordId, sub) {
@@ -678,10 +779,17 @@ export function createUi({ call, collections = {}, registerView }) {
       } catch {
         return html`<button type="button" class="ext-back" data-go="">${def.name}</button><div class="ext-empty"><p>This ${one} is gone.</p></div>`;
       }
-      if (sub === "edit") return renderForm(`${recordId}/edit`, valuesOf(record), `Edit ${one}`, recordId);
+      if (sub === "edit") return renderForm(`${recordId}/edit`, valuesOf(record), `Edit ${title(record)}`, { label: title(record), go: recordId });
       const body = typeof def.detail === "function" ? await def.detail(record) : facts(record);
-      const remove = confirmButton({ label: "Delete", action: own("delete"), value: recordId, message: `Delete this ${one}?`, danger: true });
-      return html`<button type="button" class="ext-back" data-go="" data-key="Escape">${def.name}</button><header data-record="${collection}/${recordId}"><h1>${title(record)}</h1><div class="actions"><button type="button" class="btn" data-go="${recordId}/edit" data-key="e">Edit</button>${remove}</div></header>${body}`;
+      return html`${recordHeader({
+        back: { label: def.name, go: "" },
+        title: title(record),
+        record: `${collection}/${recordId}`,
+        actions: [
+          { label: "Edit", icon: "pencil", go: `${recordId}/edit`, key: "e", primary: true },
+          { label: `Delete ${one}`, action: own("delete"), value: recordId, confirm: `Delete this ${one}?`, danger: true }
+        ]
+      })}${body}`;
     }
 
     async function save(data, path) {
@@ -733,7 +841,7 @@ export function createUi({ call, collections = {}, registerView }) {
       icon: def.icon,
       render({ path }) {
         if (!path) return renderList();
-        if (path === "new") return renderForm("new", def.defaults || {}, `New ${one}`, "");
+        if (path === "new") return renderForm("new", def.defaults || {}, `New ${one}`, { label: def.name, go: "" });
         const [recordId, sub] = path.split("/");
         return renderRecord(recordId, sub);
       },
@@ -749,7 +857,8 @@ export function createUi({ call, collections = {}, registerView }) {
   const api = Object.freeze({
     html, raw, escape: escapeHtml, list, table, crud, form, readForm: read,
     confirm: confirmButton, date: formatDate, stats, progress, checklist,
-    note: noteLink, notePicker, tag, tagPicker, choicesPicker, recordPicker, recordLink, sortable, chart, overflowMenu, adaptiveButton, mentions, image, imageInput, tabs
+    note: noteLink, notePicker, tag, tagPicker, choicesPicker, recordPicker, recordLink, sortable, chart, overflowMenu, adaptiveButton, mentions, image, imageInput, tabs,
+    recordHeader, formPage, field: labelledField, fieldRow, repeatRow, section, inlineForm, autosave, avatar
   });
   return { api, act };
 }

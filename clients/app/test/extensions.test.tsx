@@ -29,6 +29,7 @@ import { EditorView } from "@codemirror/view";
 import { fillHostParts, prepareHtml, suggestions } from "../src/extensions/enhance";
 import { installAndEnable } from "../src/screens/settings/extensions";
 import { connectFrame, inlineFrame } from "../src/extensions/frame_host";
+import { autosave } from "../src/extensions/ui.js";
 import { drawIcons } from "../src/extensions/icons";
 import { linkPill, linkedFrom } from "../src/links";
 import { openRecord } from "../src/screens/open_reference";
@@ -2750,6 +2751,15 @@ describe("extension tabs", () => {
     expect(book(id)).toEqual({ name: "Piranesi", pages: 272, read: true, shelf: "home", tags: ["fantasy"] });
     expect((await page(id)).querySelector("button.chip.tag[data-tag=fantasy]")).not.toBeNull();
     expect((await page(id)).querySelector(".ext-facts-list")!.textContent).toContain("At home");
+    // A record page has no filled button: Edit stays outlined, Delete goes in More.
+    const head = (await page(id)).querySelector("header.ext-record-head")!;
+    expect(head.getAttribute("data-record")).toBe(`books/${id}`);
+    expect(head.querySelector(".btn-primary")).toBeNull();
+    expect([...head.querySelectorAll(".ext-overflow > button:not([data-collapse=always])")].map((b) => [b.className, b.textContent])).toEqual([["btn small ext-adaptive", "Edit"]]);
+    expect([...head.querySelectorAll(".ext-more-items button")].map((b) => b.textContent)).toContain("Delete book");
+    const editing = await page(`${id}/edit`);
+    expect(editing.querySelector(".ext-form-head h1")!.textContent).toBe("Edit Piranesi");
+    expect([...editing.querySelectorAll(".ext-form-head .actions button")].map((b) => b.textContent)).toEqual(["Cancel", "Save"]);
 
     await act("crud:books:save", { ...submitted(await host.renderView("probe", "books", `${id}/edit`), "save"), "f.pages": "" }, `${id}/edit`);
     expect(book(id)).toEqual({ name: "Piranesi", read: true, shelf: "home", tags: ["fantasy"] });
@@ -2770,6 +2780,73 @@ describe("extension tabs", () => {
     const back = await act(gone.toast!.undo!.action, { value: gone.toast!.undo!.value }, "");
     expect(back.path).toBe(id);
     expect(book(id)).toEqual({ name: "Piranesi", read: true, shelf: "home", tags: ["fantasy"] });
+  });
+
+  it("keeps a form page's Save off until a change, asks before leaving a changed one, and saves on Ctrl+Enter", async () => {
+    const books = { schema: { type: "object", additionalProperties: false, required: ["name"], properties: { name: { type: "string", maxLength: 300 } } } };
+    const { host } = await running(`aquamarine.ui.crud({ id: "books", name: "Books", icon: "book", collection: "books", singular: "book" })`, [], { collections: { books } });
+    const b1 = (await host.viewAction("probe", "books", "crud:books:save", { "f.name": "Piranesi" }, "new")).path;
+    const frame = inlineFrame("view");
+    document.body.append(frame.el);
+    const went: [string, string | null][] = [];
+    const acted: [string, Record<string, unknown>][] = [];
+    connectFrame(frame, { note: () => {}, url: () => {}, command: () => {}, suggest: () => [], go: (path, ask) => went.push([path, ask?.title ?? null]), act: (action, data) => acted.push([action, data]) });
+    const draw = async (html: string) => { frame.post({ t: "render", html: sanitizeView(html) }); await settle(); await settle(); };
+    await draw(await host.renderView("probe", "books", `${b1}/edit`));
+    const save = () => frame.el.querySelector<HTMLButtonElement>("[data-save]")!;
+    const name = frame.el.querySelector<HTMLTextAreaElement>("[name='f.name']")!;
+
+    expect(save().disabled).toBe(true);
+    frame.el.querySelector<HTMLElement>(".ext-back")!.click();
+    await settle();
+    expect(went).toEqual([[b1, null]]);
+
+    name.value = "Piranesi (2020)";
+    name.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(save().disabled).toBe(false);
+    frame.el.querySelector<HTMLElement>(".ext-form-head [data-go]")!.click();
+    await settle();
+    expect(went[1]).toEqual([b1, "Discard changes?"]);
+
+    name.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true, cancelable: true }));
+    await settle();
+    expect(acted.map(([action, data]) => [action, data["f.name"]])).toEqual([["crud:books:save", "Piranesi (2020)"]]);
+
+    // A form drawn again with its errors is one the person changed.
+    await host.viewAction("probe", "books", "crud:books:save", { "f.name": "" }, `${b1}/edit`);
+    await draw(await host.renderView("probe", "books", `${b1}/edit`));
+    expect(save().disabled).toBe(false);
+    frame.destroy();
+  });
+
+  it("saves a ui.autosave field when it loses focus, and offers Retry when the save fails", async () => {
+    const frame = inlineFrame("view");
+    document.body.append(frame.el);
+    const acted: [string, Record<string, unknown>][] = [];
+    connectFrame(frame, { note: () => {}, url: () => {}, command: () => {}, suggest: () => [], act: (action, data) => acted.push([action, data]) });
+    frame.post({ t: "render", html: sanitizeView(String(autosave("notes", "Likes tea", { action: "notes", multiline: true, label: "Notes" }))) });
+    await settle();
+    const notes = frame.el.querySelector<HTMLTextAreaElement>("textarea[name=notes]")!;
+    const state = () => frame.el.querySelector(".ext-save-state")!;
+
+    notes.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    await settle();
+    expect(acted).toEqual([]);
+    notes.value = "Likes tea, not coffee";
+    notes.dispatchEvent(new Event("input", { bubbles: true }));
+    notes.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    await settle();
+    expect(acted).toEqual([["notes", { notes: "Likes tea, not coffee" }]]);
+    expect(state().textContent).toBe("");
+
+    frame.post({ t: "idle" });
+    await settle();
+    expect(state().textContent).toBe("Couldn't save. Retry");
+    state().querySelector<HTMLElement>("button")!.click();
+    await settle();
+    expect(acted).toHaveLength(2);
+    expect(acted[1]).toEqual(["notes", { notes: "Likes tea, not coffee" }]);
+    frame.destroy();
   });
 
   it("fills in the pickers, sortable lists, charts and shortcuts the cleaned HTML marks", async () => {
