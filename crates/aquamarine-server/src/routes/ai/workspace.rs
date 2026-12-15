@@ -75,15 +75,11 @@ pub(super) const ANY_WRITE: &str = "any write";
 /// Served to MCP clients only, by `endpoint::call`; the app's own AI never
 /// sees them, so no run can start a workflow.
 pub(super) const MCP_TOOLS: &[&str] = &["workflows_list", "workflows_run", "workflows_propose"];
-/// `McpWorkspace::AI_TOOLS`, which MCP clients never see.
+/// Tools only the app's own AI is given; MCP clients never see them.
 pub(super) const AI_TOOLS: &[&str] = &[
-    "notes_move",
-    "notes_restore",
-    "projects_list",
     "projects_create",
     "projects_update",
     "projects_archive",
-    "tags_list",
     "tasks_pause",
     "tasks_resume",
     "tasks_unschedule",
