@@ -2739,7 +2739,8 @@ body.tray-under-ai .ai-pill-ask { bottom: var(--ai-pill-bottom, 104px); }
   border-radius: var(--radius);
   font-size: var(--text-sm);
   box-shadow: var(--shadow);
-  z-index: var(--z-toast);
+  /* Popovers share this layer and draw over the note: notify.ts puts it first in the body. */
+  z-index: var(--z-popover);
   max-width: 80vw;
   transition: opacity 150ms var(--ease-out), transform 150ms var(--ease-out), display 150ms allow-discrete;
   @starting-style { opacity: 0; transform: translate(-50%, 8px); }

@@ -551,6 +551,24 @@ describe("sync", () => {
     expect(server.me.account.preferences.font).toBe("serif");
   });
 
+  it("saves the pane layout without drawing screens again, and still tells background listeners", async () => {
+    const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    let screens = 0;
+    let background = 0;
+    store.addEventListener("change", () => screens++);
+    const off = store.subscribe(() => background++);
+    store.updatePreferences({ layout: { type: "leaf", widgets: ["today"] } });
+    expect(store.pending).toBe(1);
+    await store.flush();
+    off();
+    expect(server.me.account.preferences.layout).toEqual({ type: "leaf", widgets: ["today"] });
+    expect(screens).toBe(0);
+    expect(background).toBeGreaterThan(0);
+    store.updatePreferences({ layout: {}, accent: "teal" });
+    expect(screens).toBe(1);
+  });
+
   it("keeps a member's own preference folded into a write the server refuses for a workspace key", async () => {
     const { store, server } = make({ managedPrefs: ["timezone"], preferences: { timezone: "UTC" } }, { server: "https://s", token: "tok", account: "a1" });
     await store.refresh();
