@@ -99,6 +99,16 @@ describe("sign-in gate", () => {
     expect(field(container, "Code").getAttribute("inputmode")).not.toBe("numeric");
     store.stop();
   });
+
+  it("puts the form and its heading in the page's main landmark, so a screen reader can jump to it", () => {
+    const store = new Store(memoryStorage({}), { fetch: fakeServer().fetch });
+    const { container } = render(() => <App store={store} />);
+    const mains = [...container.querySelectorAll("main")].filter((m) => !m.closest("[aria-hidden=true]"));
+    expect(mains).toHaveLength(1);
+    expect(mains[0].contains(field(container, "Server"))).toBe(true);
+    expect(mains[0].querySelector("h1, h2")?.textContent).toContain("Connect to your server");
+    store.stop();
+  });
 });
 
 describe("an emailed sign-in code", () => {
