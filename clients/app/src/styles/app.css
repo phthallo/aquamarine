@@ -1172,6 +1172,15 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tl-slot-at { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 4px; padding: 8px 8px 2px; border-top: 1px solid var(--line); color: var(--ink-2); }
 .tl-slot-at input { margin-left: 6px; font: inherit; }
 .tl-routines .routine-pills { display: flex; flex-wrap: wrap; gap: 8px; }
+/* Today in a short tile, with the day's note under the timeline (narrower
+   than the 1000px side-column layout above): the note is one line, its
+   write box, so the timeline keeps the room. While the box has focus the
+   latest lines and replies show above it. */
+@container (width < 1000px) {
+  [data-tile-short] .today-timeline > .today-tray { gap: 4px; padding-top: 8px; }
+  [data-tile-short] .today-timeline > .today-tray:not(:focus-within) > :is(.tray-head, .tray-log, .tray-more) { display: none; }
+  [data-tile-short] .today-timeline > .today-tray:focus-within > .tray-log { max-height: 30cqh; overflow-y: auto; }
+}
 /* Today in a tile 340px or narrower (COMPACT_SCREEN_WIDTH in responsive.ts;
    Today and Lists): the day with its arrows, the count done, the Now task
    with its main action (with none, the first task that fits a gap, with Do
@@ -1180,6 +1189,10 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
    code's whole-pixel checks for a fractional width such as 340.4px. */
 @container pane (width < 341px) {
   .today-timeline > .today-tray, .tl-main > .tl-extras, .page > header.tl-head :is(.sub, .q-chip) { display: none; }
+  /* The time-zone line, then its buttons under it. */
+  .page > .zone-notice { flex-wrap: wrap; row-gap: 0; }
+  .page > .zone-notice > .zn-short { flex-basis: 100%; }
+  .page > .zone-notice > .tl-actions { margin-left: -6px; }
   .tl-main > .tl-progress { display: flex; white-space: nowrap; }
   .tl-main > .tl-progress .meter { flex: 1 1 auto; min-width: 24px; }
   .tl-done-word { display: none; }
