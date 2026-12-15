@@ -34,9 +34,9 @@ describe("settings sections", () => {
     await show("Sign-in and devices");
     expect(rowOf(el, "This desktop").querySelector("button")).toBeNull();
 
-    button(el, "Add device token").click();
-    type(rowOf(el, "New device token").querySelector("input")!, "Phone");
-    submit(rowOf(el, "New device token").querySelector("form")!);
+    const field = el.querySelector<HTMLInputElement>('[aria-label="Add a device token"]')!;
+    type(field, "Phone");
+    submit(field.form!);
     await tick();
     expect(el.querySelector(".token")!.textContent).toBe("tok-d2");
     const writeText = vi.fn(async () => {});
@@ -50,7 +50,8 @@ describe("settings sections", () => {
   it("makes a device token with full access by default, or with only the chosen scopes", async () => {
     const { el, server, show } = await open();
     await show("Sign-in and devices");
-    const form = () => rowOf(el, "New device token").querySelector("form")!;
+    const field = () => el.querySelector<HTMLInputElement>('[aria-label="Add a device token"]')!;
+    const form = () => field().form!;
     const posted = () => server.state.requests.filter((r) => r.path === "/settings/devices" && r.method === "POST").map((r) => r.body);
     const check = (group: string, box: string) => {
       const input = [...el.querySelectorAll(`[aria-label="${group}"] label`)].find((l) => l.textContent!.trim() === box)!.querySelector("input")!;
@@ -58,18 +59,17 @@ describe("settings sections", () => {
       input.dispatchEvent(new Event("change", { bubbles: true }));
     };
 
-    button(el, "Add device token").click();
-    type(form().querySelector("input")!, "Phone");
+    type(field(), "Phone");
     submit(form());
     await tick();
     expect(posted()[0].scopes).toBeUndefined();
 
-    button(el, "Add device token").click();
-    type(form().querySelector("input")!, "Widget");
+    type(field(), "Widget");
     check("Access", "Limited access");
     submit(form());
     await tick();
     expect(posted()).toHaveLength(1);
+    expect(form().querySelector("[role=alert]")!.textContent).toBe("Choose at least one kind of access.");
     check("Notes", "Read");
     check("Calendar", "Change");
     // Workflows is laid out as the families are: its name, then its boxes.
@@ -1694,9 +1694,10 @@ describe("settings sections", () => {
     await show("Integrations");
     button(el, "Webhooks").click();
     await tick();
-    button(el, "Add webhook").click();
-    const form = el.querySelector<HTMLFormElement>("form:has(#webhook-url)")!;
-    type(form.querySelector("#webhook-url")!, "https://hooks.example.com/a");
+    const field = el.querySelector<HTMLInputElement>('[aria-label="Add a webhook URL"]')!;
+    const form = field.form!;
+    type(field, "https://hooks.example.com/a");
+    await tick();
     // Every event starts ticked; untick notes being deleted.
     const notes = form.querySelector<HTMLElement>("[role=group][aria-label=Notes]")!;
     [...notes.querySelectorAll("label")].find((l) => l.textContent === "Deleted")!.querySelector("input")!.click();
