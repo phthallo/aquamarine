@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, onCleanup, onMount, Show } from "solid-js";
-import { Bell, ChevronDown, Ellipsis, FolderPlus, LayoutDashboard, LayoutGrid, Maximize2, Menu, NotebookPen, Plus, RefreshCw, Rows3, Search, X } from "lucide-solid";
+import { Bell, ChevronDown, Ellipsis, FolderPlus, LayoutDashboard, LayoutGrid, Maximize2, Menu, NotebookPen, Plus, RefreshCw, Rows3, Search, Settings, X } from "lucide-solid";
 import { Store } from "../store";
 import { isoDate } from "../format";
 import { NAV } from "../screens/nav";
@@ -143,7 +143,7 @@ export function AppPreview(props: { day: PreviewDay; highlight?: "workspace" | "
           </div>
         </main>
         <Show when={!narrow()} fallback={<BottomNav route="today" trayOpen={false} onCapture={() => {}} />}>
-          <footer class="status"><span class="sync"><RefreshCw size={12} />Synced just now</span><span class="spacer" /></footer>
+          <footer class="status"><span class="sync"><RefreshCw size={12} />Synced just now</span><span class="spacer" /><a aria-label="Settings"><Settings size={13} /></a></footer>
         </Show>
       </div>
     </div>
