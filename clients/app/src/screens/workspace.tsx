@@ -14,6 +14,7 @@ import { normalizeLayout, leaves, findWidget, sameWidget, closeLeaf, dockWidget,
 import { WIDGETS, widgetByKind as builtinByKind, WidgetIcon, widgetTitle as builtinTitle, pickRecord, type View, type WidgetDef } from "./widgets";
 import { draggable, dropTarget, bridgeTaskDrag, type Payload } from "../dnd";
 import { hostFor } from "../extensions/hosts";
+import { keptView } from "../extensions/kept_views";
 import { ExtensionMenu, extensionOf } from "../extensions/menu";
 import { SCREEN_WIDGET } from "./screen_widget";
 import { ROUTE_NAMES } from "./routes";
@@ -354,7 +355,11 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     if (head === "routines" && id) return store.routines.get(id)?.name || "Routine";
     if (head === "tag" && id) return `#${decodeURIComponent(id)}`;
     if (head === "project" && id) return store.projects.get(id)?.name || "Project";
-    if (head === "ext") return hostFor(store)?.viewEntry(id, tab.route.split("/")[2] || "")?.name || "Extension";
+    if (head === "ext") {
+      const view = tab.route.split("/")[2] || "";
+      const host = hostFor(store);
+      return (host ? host.viewEntry(id, view) : keptView(store, id, view))?.name || "Extension";
+    }
     if (head === "tasks") {
       const { tag, from, project_id, status } = tab.filter || {};
       if (tag) return `#${tag}`;

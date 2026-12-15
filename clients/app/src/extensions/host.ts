@@ -13,7 +13,8 @@
 // person granted), `ext_registered:<account>:<id>` (the manifest version
 // whose collections and tools the server last took),
 // `ext_auto_noted:<account>:<id>` (the device said it turned on by itself),
-// `ext_choice:<account>:<id>` (the scope option its token was minted with).
+// `ext_choice:<account>:<id>` (the scope option its token was minted with),
+// `ext_views:<account>` (the tabs extensions last registered, see kept_views.ts).
 // `ext_enabled` lists what runs on this device. The member's `extensions`
 // preference syncs what they enabled, with the scopes, scope option and
 // source approved; a device that has the same code turns those on by itself.
@@ -36,6 +37,7 @@ import { coreLabel, notesLinking, parseCoreRef, type Backlink } from "../links";
 import { linkIndexFor, refsIn } from "../link_index";
 import * as cc from "../collection_crypto";
 import { hostFor, registerHost } from "./hosts";
+import { keptView, keptViews, keptViewsKey } from "./kept_views";
 import { parseRule } from "../recurrence";
 import { wasmLoaded, wasmReady } from "../wasm";
 import { workspaceCurrency } from "../currency";
@@ -150,6 +152,8 @@ interface Running {
   widgets: Map<string, WidgetEntry>;
   commands: Map<string, CommandEntry>;
   views: Map<string, ViewEntry>;
+  // Its code has run, so `views` holds every tab it registers at start.
+  ready: boolean;
   // The one row it offers Today's tray, once it may show there.
   tray: TrayOffer | null;
   // Its checked `ui.style` sheet, for its own frames.
@@ -255,6 +259,8 @@ export class ExtensionHost extends EventTarget {
   // Keys of `errors` that name a folder in the workspace folder, not an extension id.
   private folderKeys = new Set<string>();
   loaded = false;
+  // startEnabled has run for the open workspace (see drawsKept).
+  private startedEnabled = false;
   private account: string | null = null;
   // The shell sets these: what the active tab shows, and a way to open a route.
   view: (() => View) | null = null;
@@ -308,6 +314,7 @@ export class ExtensionHost extends EventTarget {
       this.account = this.store.accountId;
       for (const id of [...this.running.keys()]) this.stop(id);
       for (const id of this.installed.keys()) this.errors.delete(id);
+      this.startedEnabled = false;
       this.readInstalled();
       this.rescan();
       void this.autoUpdate(true);
@@ -332,6 +339,7 @@ export class ExtensionHost extends EventTarget {
   async load() {
     if (this.loaded) return;
     this.loaded = true;
+    this.startedEnabled = false;
     this.account = this.store.accountId;
     this.readInstalled();
     await this.scanFolder();
@@ -383,6 +391,7 @@ export class ExtensionHost extends EventTarget {
   // to be enabled again. While a desktop workspace has no folder yet its
   // folder extensions are unknown, so nothing starts and nothing is disabled.
   private startEnabled() {
+    this.startedEnabled = true;
     if (this.fs && this.store.vault?.available && !this.store.vault.enabled) return;
     for (const id of this.list(this.enabledKey)) {
       // Gone from this device only, so the other devices keep it.
@@ -887,7 +896,7 @@ export class ExtensionHost extends EventTarget {
     this.store.write(this.key("ext_origin", manifest.id), official ? null : this.indexUrl);
     this.store.write(this.key("ext_removed", manifest.id), null);
     this.errors.delete(manifest.id);
-    if (current && this.running.has(manifest.id)) { this.stop(manifest.id); this.start(manifest.id); }
+    if (current && this.running.has(manifest.id)) { this.stop(manifest.id, true); this.start(manifest.id); }
     this.changed();
     return manifest;
   }
@@ -1125,7 +1134,7 @@ export class ExtensionHost extends EventTarget {
       manifest: { id: manifest.id, name: manifest.name, version: manifest.version, collections: Object.fromEntries(Object.entries(manifest.collections).map(([name, c]) => [name, c.schema])) },
       methods: Object.keys(METHOD_SCOPES), appVersion: APP_VERSION, apiVersion: API_VERSION
     });
-    const running: Running = { manifest, sandbox, api, widgets: new Map(), commands: new Map(), views: new Map(), tray: null, style: "", seq: 0, pending: new Map(), commandsRunning: 0, viewsRendering: 0 };
+    const running: Running = { manifest, sandbox, api, widgets: new Map(), commands: new Map(), views: new Map(), ready: false, tray: null, style: "", seq: 0, pending: new Map(), commandsRunning: 0, viewsRendering: 0 };
     this.running.set(id, running);
     sandbox.onMessage((m) => this.receive(running, m));
     // Its writes kept while it was not running here go now.
@@ -1220,7 +1229,9 @@ export class ExtensionHost extends EventTarget {
     this.store.write(key, manifest.version);
   }
 
-  private stop(id: string) {
+  // `restarting`: it starts again at once, so nothing is told it stopped and
+  // its tabs stay listed.
+  private stop(id: string, restarting = false) {
     const ext = this.running.get(id);
     if (!ext) return;
     ext.sandbox.terminate();
@@ -1228,7 +1239,7 @@ export class ExtensionHost extends EventTarget {
     this.running.delete(id);
     // Disabling, updating, removing and an account switch all stop it.
     for (const key of this.renders.keys()) if (key.startsWith(`${id}\n`)) this.renders.delete(key);
-    this.changed();
+    if (!restarting) this.changed();
   }
 
   // Messages -------------------------------------------------------------------
@@ -1258,6 +1269,8 @@ export class ExtensionHost extends EventTarget {
         this.changed();
         break;
       case "ready":
+        ext.ready = true;
+        this.keepViews();
         this.changed();
         break;
     }
@@ -1284,6 +1297,7 @@ export class ExtensionHost extends EventTarget {
         if (ext.views.size >= 5) throw new Error("an extension may register at most 5 views");
         const icon = VIEW_ICONS.includes(String(d.icon)) ? String(d.icon) : "box";
         ext.views.set(id, { extensionId: ext.manifest.id, id, name, icon, wide: d.wide === true });
+        if (ext.ready) this.keepViews();
       } else if (what === "command") {
         const id = str(d.id, "command id");
         if (!KIND.test(id)) throw new Error("command id must be lowercase letters, digits and dashes");
@@ -1455,8 +1469,36 @@ export class ExtensionHost extends EventTarget {
   }
 
   // In the order of ordered(), so an update, which starts the extension again, keeps its place.
+  // One turned on here whose code has not run yet, at start or while an
+  // update swaps in its new version, lists the tabs it registered when it
+  // last ran.
   views(): ViewEntry[] {
-    return this.ordered().flatMap((id) => [...(this.running.get(id)?.views.values() ?? [])]);
+    if (!this.loaded) return keptViews(this.store);
+    const kept = keptViews(this.store);
+    return this.ordered().flatMap((id) => {
+      const ext = this.running.get(id);
+      if (ext?.ready || !this.drawsKept(id)) return [...(ext?.views.values() ?? [])];
+      return kept.filter((v) => v.extensionId === id);
+    });
+  }
+
+  // The running copy of the extension that registered `viewId`, which a
+  // view renders from; a new object after an update or a restart.
+  viewCopy(id: string, viewId: string): object | null {
+    const ext = this.running.get(id);
+    return ext?.views.has(viewId) ? ext : null;
+  }
+
+  // Until startEnabled has run, every extension turned on here may start;
+  // after it, only those it started.
+  private drawsKept(id: string) {
+    return (!this.startedEnabled || this.running.has(id)) && this.installed.has(id) && !this.errors.has(id)
+      && !this.ended.has(this.key("ended", id)) && this.list(this.enabledKey).includes(id);
+  }
+
+  private keepViews() {
+    const next = JSON.stringify(this.views());
+    if (this.store.read(keptViewsKey(this.store.accountId)) !== next) this.store.write(keptViewsKey(this.store.accountId), next);
   }
 
   // Installed ids in the order they were first turned on in the workspace,
@@ -1477,7 +1519,10 @@ export class ExtensionHost extends EventTarget {
   }
 
   viewEntry(extensionId: string, viewId: string): ViewEntry | null {
-    return this.running.get(extensionId)?.views.get(viewId) || null;
+    if (!this.loaded) return keptView(this.store, extensionId, viewId);
+    const ext = this.running.get(extensionId);
+    if (ext?.ready || !this.drawsKept(extensionId)) return ext?.views.get(viewId) || null;
+    return keptView(this.store, extensionId, viewId);
   }
 
   // The view's HTML for `path`, the part of the route after the view.
