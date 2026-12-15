@@ -18,6 +18,7 @@ import { POLICY_KINDS, type Autonomy, type PolicyKind } from "../../suggest_poli
 import { AI_LAYOUTS, saveAiLayout, savedAiLayout, type AiLayout } from "../../ai_layout";
 import { saveSums, sumsOn } from "../../line_values/setting";
 import { fitText } from "~/lib/fit_text";
+import { checkFields } from "~/ui/check_fields";
 
 export const Workflows = lazy(() => import("./workflows").then((m) => ({ default: m.Workflows })));
 
@@ -293,6 +294,7 @@ function Providers(props: { store: Store; providers: AiProvider[]; enabled: bool
   }
   async function save(e: SubmitEvent) {
     e.preventDefault();
+    if (!checkFields(e.currentTarget as HTMLFormElement)) return;
     const attrs = { kind: kind(), name: name().trim(), base_url: baseUrl().trim() || null, model: model().trim(), api_key: key().trim() || undefined };
     const current = editing();
     if (!current) return;
@@ -361,7 +363,7 @@ function Providers(props: { store: Store; providers: AiProvider[]; enabled: bool
         );
       }} />
       <Show when={editing()}>
-        <form class="row block ai-form" onSubmit={save}>
+        <form class="row block ai-form" onSubmit={save} noValidate>
           <div>
             <div class="form-title">Edit {editing()!.name}</div>
             <div class="hint">Anthropic or any OpenAI-compatible server.</div>
@@ -445,6 +447,7 @@ function DecisionModel(props: { store: Store; settings: AiSettings; enabled: boo
   }
   async function save(e: SubmitEvent) {
     e.preventDefault();
+    if (!checkFields(e.currentTarget as HTMLFormElement)) return;
     const attrs = { decision_format: format(), decision_base_url: baseUrl().trim(), decision_model: model().trim(), decision_api_key: key().trim() || undefined };
     if (await attempt(async () => props.onChange(await api().updateAiSettings(attrs)))) {
       setKey("");
@@ -476,7 +479,7 @@ function DecisionModel(props: { store: Store; settings: AiSettings; enabled: boo
             <Button size="sm" variant="outline" onClick={edit}>Set up decision model</Button>
           </Row>
         }>
-          <form class="row block ai-form" onSubmit={save}>
+          <form class="row block ai-form" onSubmit={save} noValidate>
             <div class="ai-fields">
               <Field label="API format">
                 <select aria-label="API format" value={format()} onChange={(e) => setFormat(e.currentTarget.value as AiSettings["decision_format"])}>
@@ -526,6 +529,7 @@ function WebSearch(props: { store: Store; search: AiWebSearch | null; enabled: b
   }
   async function save(e: SubmitEvent) {
     e.preventDefault();
+    if (!checkFields(e.currentTarget as HTMLFormElement)) return;
     const attrs = { kind: kind(), base_url: baseUrl().trim() || null, api_key: key().trim() || undefined };
     if (await attempt(async () => props.onChange(await api().saveAiWebSearch(attrs)))) {
       setKey("");
@@ -551,7 +555,7 @@ function WebSearch(props: { store: Store; search: AiWebSearch | null; enabled: b
       <p class="group-hint">For models without built-in search.</p>
       <Show when={props.search && !editing() ? props.search : null} fallback={
         <AddForm label="Add web search" open={editing()} onOpen={edit}>
-          <form class="row block ai-form" onSubmit={save}>
+          <form class="row block ai-form" onSubmit={save} noValidate>
             <div class="ai-fields">
               <Field label="Service">
                 <select id="ai-search-kind" value={kind()} onChange={(e) => setKind(e.currentTarget.value as AiWebSearch["kind"])}>
@@ -601,6 +605,7 @@ function Servers(props: { store: Store; servers: AiServer[]; enabled: boolean; o
   }
   async function save(e: SubmitEvent) {
     e.preventDefault();
+    if (!checkFields(e.currentTarget as HTMLFormElement)) return;
     const current = editing();
     const ok = await attempt(async () => {
       const header = auth() === "header" ? { header_name: headerName().trim(), header_value: headerValue() || undefined } : {};
@@ -707,7 +712,7 @@ function Servers(props: { store: Store; servers: AiServer[]; enabled: boolean; o
       <AddRow label="Add an MCP server" placeholder="Connector address, such as https://mcp.notion.com/mcp" type="url" onAdd={add}
         details={(address) => <ServerDetails name={() => serverName(address())} />} />
       <Show when={editing()}>
-        <form class="row block ai-form" onSubmit={save}>
+        <form class="row block ai-form" onSubmit={save} noValidate>
           <div>
             <div class="form-title">Edit {editing()!.name}</div>
           </div>

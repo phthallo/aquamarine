@@ -36,7 +36,7 @@ import { drawIcons } from "../src/extensions/icons";
 import { linkPill, linkedFrom } from "../src/links";
 import { openRecord } from "../src/screens/open_reference";
 import spec from "../src/extensions/spec.json";
-import { Extensions } from "../src/screens/settings/extensions";
+import { ExtensionSources, Extensions } from "../src/screens/settings/extensions";
 import { TrayQuestions } from "../src/screens/tray_questions";
 import { watchAutoEnable } from "../src/extensions/auto_enable";
 import { Notifications } from "../src/screens/notifications";
@@ -253,6 +253,28 @@ describe("install, enable, disable, uninstall", () => {
     try {
       new ExtensionHost(store, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox });
       await vi.waitFor(() => expect([...el.querySelectorAll(".row")].some((r) => r.textContent?.startsWith("Word count"))).toBe(true));
+    } finally {
+      dispose();
+      el.remove();
+    }
+  });
+
+  it("says under the index field why its address is refused, with no browser bubble, until it is fixed", async () => {
+    const { store } = await workspace();
+    const el = document.createElement("div");
+    document.body.append(el);
+    const dispose = render(() => <ExtensionSources store={store} />, el);
+    try {
+      [...el.querySelectorAll("button")].find((b) => b.textContent === "Change")!.click();
+      const field = await vi.waitFor(() => el.querySelector<HTMLInputElement>('[aria-label="Index URL"]')!);
+      const form = field.form!;
+      fireEvent.input(field, { target: { value: "not a link" } });
+      fireEvent.submit(form);
+      const problem = () => el.querySelector(".field .error")?.textContent ?? null;
+      expect([form.noValidate, problem(), field.getAttribute("aria-invalid"), document.activeElement === field, store.read("ext_index_url")])
+        .toEqual([true, "Enter a web address, such as https://example.com", "true", true, null]);
+      fireEvent.input(field, { target: { value: "https://mirror.test/index.json" } });
+      expect([problem(), field.getAttribute("aria-invalid")]).toEqual([null, null]);
     } finally {
       dispose();
       el.remove();
