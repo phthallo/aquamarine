@@ -2,9 +2,9 @@
 
 ## Summary
 
-A canvas is a note with kind "canvas" that shows its cards on a surface the user can pan and zoom. Its body is a JSON Canvas 1.0 file, the same `.canvas` file Obsidian opens. "New canvas" in the New note menu of the Notes screen makes a canvas titled "Canvas" and opens it.
+A canvas is a note with kind "canvas" that shows its cards on a surface the user can pan and zoom. Its body is a JSON Canvas 1.0 file, the same `.canvas` file Obsidian opens. "New canvas" in the New note menu of the Notes screen, or in the command palette, makes a canvas titled "Canvas" and opens it. Clicking a link to a missing `[[Board.canvas]]` makes a canvas titled "Board" and opens it. A canvas is listed in the page tree with a grid icon, like a note (it opens, it is archived with Undo, it is never offered as a place to move notes). It also appears in Recent in search and the palette, and in the Recent notes widget.
 
-The surface fills the note area. An empty canvas shows "Drag notes or records here, or double-click to write." The word and character counts under a note are not shown for a canvas.
+The surface fills the note area. An empty canvas shows "Drag notes or records here, or double-click to write." and an "Add text card" button, which adds an empty text card in the middle of the view and starts editing it. The button is not shown on a read-only canvas. The word and character counts under a note are not shown for a canvas.
 
 This document covers the surface: moving around, selecting, moving and resizing cards, deleting, undo, arrows, groups and the keyboard. The contents of note, record and link cards and text editing come with the cards work (phase 4). Pen drawing comes with phase 5. Neither is covered here. How two devices' versions of a canvas merge is in [conflict copies](conflict-copies.md).
 
@@ -48,7 +48,7 @@ On open the view fits all cards. Zoom never goes in past 100% for this fit.
 
 ### Arrows
 
-A selected card shows four round handles on its sides. Dragging one onto another card connects them. An arrow is a straight line between the facing sides, with an arrowhead at the target.
+A selected card shows four round handles on its sides. Dragging one onto another card connects them. The arrow has an arrowhead at the target. It leaves from the handle's side. When the target lies past that side and off to one side of it, the arrow bends once and enters the target from above or below (or from the left or right, for a top or bottom handle). Otherwise it is a straight line to the target's facing side. An arrow from a `.canvas` file that names both sides bends once when the sides are at right angles and the corner lies outside both cards, and is straight otherwise. A label sits on the bend, or halfway along a straight arrow.
 
 Click an arrow to select it. Double-click it to type a label. Enter saves, Escape cancels, and an empty label removes the label.
 

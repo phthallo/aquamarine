@@ -1,5 +1,6 @@
 import { createSignal, createEffect, createMemo, ErrorBoundary, lazy, on, onCleanup, onMount, For, Show, Suspense, type JSX } from "solid-js";
 import type { AttachmentSource } from "./page_editors";
+import { canvasLinkTitle } from "../note_links";
 import { Copy, Archive, ArchiveRestore, BookOpen, CalendarDays, ChevronRight, Ellipsis, Network, NotebookPen, FileCode, FilePlus, FileText, Focus, Folder, FolderPlus, Globe, History, LayoutDashboard, LayoutTemplate, Link, Minimize2, Pencil, Plus, Rows3, Star, Tag, Trash2, Underline } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { mountScreen, useStore } from "../solid";
@@ -459,8 +460,7 @@ function PageEditor(props: PageViewProps) {
     const target = props.store.linkTarget(name);
     if (target) props.nav.page(target.id);
     else if (props.store.attachments.find(name)) void props.store.attachments.download(name);
-    // TODO(canvas surface): a missing "Board.canvas" (canvasLinkTitle) should
-    // make a canvas titled "Board" once the surface has a new-canvas path.
+    else if (canvasLinkTitle(name)) props.nav.page(props.store.createPage(canvasLinkTitle(name)!, "", null, "canvas").id);
     else props.nav.newPage(name);
   }
 

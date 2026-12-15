@@ -3956,6 +3956,8 @@ export class Store extends EventTarget {
   get unreadCount() { return [...this.notifications.values()].filter((n) => n.read_at == null).length; }
   // Notes only; folders and sections are in `pageTree`.
   get pageList() { return [...this.pages.values()].filter((p) => !p.archived_at && isNote(p)).sort(byRecent); }
+  // pageList with canvases, for lists that only open what they show.
+  get openableList() { return [...this.pages.values()].filter((p) => !p.archived_at && isNoteOrCanvas(p)).sort(byRecent); }
   // Active pages, folders and sections by parent id ("" for the top level),
   // sections first, then folders, then notes, each by position and title.
   // A page whose parent is gone sits at the top level.

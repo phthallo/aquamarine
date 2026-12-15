@@ -36,6 +36,15 @@ describe("canvas surface", () => {
     expect(surface.querySelector(".canvas-card-text")?.textContent).toBe("Card M");
   });
 
+  it("adds an empty text card in the middle of an empty canvas from its Add button, being edited", () => {
+    const { surface, saved, shown } = mount({ nodes: [], edges: [] });
+    [...surface.querySelectorAll<HTMLButtonElement>(".canvas-empty button")].find((b) => b.textContent === "Add text card")!.click();
+    expect(saved().nodes).toMatchObject([{ type: "text", text: "", x: -120, y: -60, width: 240, height: 120 }]);
+    expect(shown()).toHaveLength(1);
+    expect(surface.querySelector(".canvas-card.editing")).not.toBeNull();
+    expect(surface.querySelector(".canvas-empty")).toBeNull();
+  });
+
   it("draws every card as a rectangle in one 2D canvas when zoomed far out, with none in the page", () => {
     const { key, shown, surface } = mount({ nodes: [card("A", 0), card("B", 300)], edges: [] });
     for (let i = 0; i < 12; i++) key("-");
