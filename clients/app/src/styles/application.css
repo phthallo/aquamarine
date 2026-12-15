@@ -278,6 +278,8 @@ input, select, textarea { font: inherit; }
   .doc .props-editor .date-shown > span { font-size: 16px; }
 }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius); }
+/* A menu holds focus while none of its items is highlighted; the highlighted item shows where focus is. */
+[role=menu]:focus-visible { outline: none; }
 ::placeholder { color: var(--ink-3); }
 small { color: var(--ink-2); }
 .hint { color: var(--ink-3); font-size: var(--text-sm); }

@@ -952,3 +952,39 @@ describe("pasting into the rich editor", () => {
     expect(pasted(source, { "text/plain": text })).toBe(markdown);
   });
 });
+
+describe("task markers", () => {
+  // Each list item as its box ("☐", "☑", or "•" for none) and its first line.
+  const items = (doc: Node) => {
+    const out: string[] = [];
+    doc.descendants((node) => {
+      if (node.type === schema.nodes.list_item) out.push(`${node.attrs.checked == null ? "•" : node.attrs.checked ? "☑" : "☐"} ${node.firstChild!.textContent}`);
+    });
+    return out;
+  };
+
+  it.each([
+    ["top level", "- [ ] x", ["☐ x"]],
+    ["indented with spaces", "- [ ] a\n  - [ ] x", ["☐ a", "☐ x"]],
+    ["indented with a tab", "- [ ] a\n\t- [ ] x", ["☐ a", "☐ x"]],
+    ["two levels deep", "- [ ] a\n  - [ ] b\n    - [x] x", ["☐ a", "☐ b", "☑ x"]],
+    ["star and plus markers", "* [ ] a\n+ [x] x", ["☐ a", "☑ x"]],
+    ["nested under a bullet", "- a\n  - [ ] x", ["• a", "☐ x"]],
+    ["marker written twice", "- [ ] - [ ] x", ["☐ x"]],
+    ["box written twice", "- [ ] [ ] x", ["☐ x"]],
+    ["ticked, marker written twice", "- [x] * [ ] x", ["☑ x"]],
+    ["nested, marker written twice with a tab", "- [ ] a\n\t- [ ] -\t[ ] x", ["☐ a", "☐ x"]]
+  ])("reads a task item: %s", (_name, source, expected) => {
+    expect(items(fromMarkdown(source).doc)).toEqual(expected);
+  });
+
+  it("leaves a marker later in a task's text as text", () => {
+    expect(items(fromMarkdown("- [ ] see - [ ] below").doc)).toEqual(["☐ see - [ ] below"]);
+  });
+
+  it("saves a task stored with its marker twice with it once, leaving the rest as written", () => {
+    const source = "Release checklist\n\n* [ ] - [ ] check the bundle\n  * [ ] - [ ] ask Sam\n\n```\n- [ ] - [ ] kept in code\n```\n";
+    const parsed = fromMarkdown(source);
+    expect(toMarkdown(parsed.doc, parsed)).toBe("Release checklist\n\n* [ ] check the bundle\n  * [ ] ask Sam\n\n```\n- [ ] - [ ] kept in code\n```\n");
+  });
+});
