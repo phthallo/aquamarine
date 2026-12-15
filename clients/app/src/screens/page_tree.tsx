@@ -122,7 +122,7 @@ export function PageTree(props: TreeProps) {
     setRenaming(null);
     const next = title.trim();
     if (!next || next === p.title) return;
-    if (!isNote(p)) return void attempt(() => props.store.updatePage(p.id, { title: next }));
+    if (!isNote(p) && p.kind !== "canvas") return void attempt(() => props.store.updatePage(p.id, { title: next }));
     const old = p.title;
     attempt(async () => {
       const skipped = await renameNote(props.store, p, next);
