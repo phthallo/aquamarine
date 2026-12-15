@@ -204,14 +204,23 @@ export function clearNote() {
 // such as Today's tray or a document's status line, off the first-run foot,
 // and off an open dialog. Phones show the note as a strip along the top
 // instead (app.css). Screens change under a note that stays, so it is placed
-// again on each change to the page while shown. Under a modal dialog the
-// page takes no pointer events, so elementsFromPoint finds only the dialog.
+// again once the page has stopped changing for QUIET_MS: a pan, a drag or a
+// script animation writes styles every frame, and placing the note measures
+// the page. Under a modal dialog the page takes no pointer events, so
+// elementsFromPoint finds only the dialog.
 const IN_FLOW_BARS = ".gate-foot, .gate-actions, [role=dialog], [role=alertdialog]";
 const CONTROLS = "a[href], button, input, textarea, select, [contenteditable], [role=button], [tabindex]:not([tabindex='-1'])";
 const TALL_BAR = 200;
 const NOTE_GAP = 8;
+const QUIET_MS = 150;
 let watching: MutationObserver | null = null;
 let queued = false;
+let quiet: ReturnType<typeof setTimeout> | undefined;
+
+function placeWhenQuiet() {
+  clearTimeout(quiet);
+  quiet = setTimeout(queuePlace, QUIET_MS);
+}
 
 // elementsFromPoint lists every element at the point, ancestors included,
 // so each is checked on its own.
@@ -239,12 +248,13 @@ function placeNote() {
   if (!el || el.hidden) {
     watching?.disconnect();
     watching = null;
+    clearTimeout(quiet);
     window.removeEventListener("resize", queuePlace);
     return;
   }
   if (!watching && typeof MutationObserver === "function") {
     const note = el;
-    watching = new MutationObserver((records) => { if (records.some((r) => !note.contains(r.target))) queuePlace(); });
+    watching = new MutationObserver((records) => { if (records.some((r) => !note.contains(r.target))) placeWhenQuiet(); });
     watching.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style", "hidden", "open"] });
     window.addEventListener("resize", queuePlace);
   }
