@@ -98,7 +98,7 @@ describe("canvas card list", () => {
   it("names each card as the surface does, a missing note as missing, and reaches editing and ticking by keyboard", async () => {
     const { host } = await mount();
     const names = Object.fromEntries([...host.querySelectorAll<HTMLElement>(".canvas-list-item[role=group]")].map((r) => [r.dataset.node, r.getAttribute("aria-label")]));
-    expect(names).toEqual({ first: "Paint", note: "Plans", site: "https://example.com", task: "Buy milk", bad: "javascript:alert(1)", gone: "Gone, cannot be found" });
+    expect(names).toEqual({ first: "Paint", note: "Plans", site: "Link: https://example.com", task: "Buy milk", bad: "Link: javascript:alert(1)", gone: "Missing note: Gone" });
     expect(row(host, "group").querySelector("h3")?.textContent).toBe("Later");
     expect(row(host, "gone").tabIndex).toBe(-1);
 

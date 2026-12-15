@@ -7,8 +7,8 @@ import { createMemo, createSignal, For, Show } from "solid-js";
 import type { Store } from "../store";
 import { EmptyState } from "../ui/empty-state";
 import { useStore } from "../solid";
-import { CanvasCard, cardSlot, tapEdits, type CardNav } from "./cards";
-import { baseName, cardPage, isAttachmentPath, soleRecord } from "./cards/resolve";
+import { CanvasCard, cardLabel, cardSlot, tapEdits, type CardNav } from "./cards";
+import { cardPage, soleRecord } from "./cards/resolve";
 import { parseCanvas, serializeCanvas, type CanvasNode } from "./model";
 import { cardTitle } from "./surface";
 import { readingOrder } from "./viewport";
@@ -77,13 +77,9 @@ function Row(props: {
     else if (edits() && tapEdits(n(), target)) props.edit();
   };
   // Named as the surface names a card, a record card by its record's name.
-  // A note or file that is gone says so, since the name replaces the card's
-  // own "cannot be found" title.
   const name = () => {
     const node = n();
-    const gone = node.type === "file" && !page() && !(isAttachmentPath(node.file) && store().attachments.lookup(baseName(node.file)));
-    if (gone) return `${cardTitle(node)}, cannot be found`;
-    return (node.type === "text" && soleRecord(node.text)?.label) || cardTitle(node);
+    return cardLabel(store(), node) ?? ((node.type === "text" && soleRecord(node.text)?.label) || cardTitle(node));
   };
   return (
     <div class="canvas-list-item" data-node={n().id} data-color={n().color}
