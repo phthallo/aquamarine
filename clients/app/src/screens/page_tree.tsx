@@ -8,6 +8,7 @@ import type { Page } from "../types";
 import type { Nav } from "./shell";
 import { draggable, dropInto, type Payload } from "../dnd";
 import { doubleClickOpensTab } from "../click_open";
+import { nextTask } from "../next_task";
 import { attempt, note, undoNote } from "../notify";
 import { editedAt, fmtRelative, noteTitle } from "../format";
 import { tagChipClass } from "../views/task_views";
@@ -199,13 +200,57 @@ export function PageTree(props: TreeProps) {
   // folder, never itself or anything inside it.
   const destinations = (p: Page) => (store(), moveDestinations(props.store, p));
 
+  // One context menu serves every row; a menu root per row made the first
+  // render of a large tree several times slower. `menuRow` is the row it
+  // opens for, set by the event that opens it. With no row under the event
+  // the menu stays disabled and the browser's own menu shows.
+  const [menuRow, setMenuRow] = createSignal<{ page: Page; el: HTMLElement } | null>(null);
+  const [menuOpen, setMenuOpen] = createSignal(false);
+  function rowOf(e: Event) {
+    const el = (e.target as Element | null)?.closest?.<HTMLElement>("[data-menu-trigger]");
+    const id = el?.dataset.pageId;
+    const page = id ? props.store.pages.get(id) ?? props.store.pages.get(props.store.serverId(id)) : undefined;
+    return el && page ? { page, el } : null;
+  }
+  function aim(e: Event) {
+    if (!menuOpen()) setMenuRow(rowOf(e));
+  }
+  function menuOpenChange(open: boolean) {
+    setMenuOpen(open);
+    const el = menuRow()?.el;
+    if (!el) return;
+    el.toggleAttribute("data-expanded", open);
+    // Kobalte gives focus back to the trigger, which is the whole tree. Focus
+    // that a picked item moved on (a rename field, a dialog) stays where it is.
+    if (!open) nextTask(() => {
+      const at = document.activeElement;
+      const lost = !at || at === document.body || at === el.closest(".page-tree") || at.closest("[role=menu]");
+      if (el.isConnected && lost) el.focus();
+    });
+  }
+
+  // Opens `row`'s menu below `anchor`, as a right-click there would.
+  function openAt(row: Element, anchor: Element) {
+    const rect = anchor.getBoundingClientRect();
+    row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: rect.left, clientY: rect.bottom }));
+  }
+
   // Opens the row's context menu under the ⋯ button.
   function openMenu(e: MouseEvent) {
     e.preventDefault();
     e.stopPropagation();
     const button = e.currentTarget as HTMLElement;
-    const rect = button.getBoundingClientRect();
-    button.closest("[data-menu-trigger]")?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: rect.left, clientY: rect.bottom }));
+    const row = button.closest("[data-menu-trigger]");
+    if (row) openAt(row, button);
+  }
+
+  // Shift+F10 and the ContextMenu key open the focused row's menu.
+  function menuKey(e: KeyboardEvent) {
+    if (e.key !== "ContextMenu" && !(e.key === "F10" && e.shiftKey)) return;
+    const row = rowOf(e);
+    if (!row || e.target !== row.el) return;
+    e.preventDefault();
+    openAt(row.el, row.el);
   }
 
   function MenuButton(p: { page: Page }) {
@@ -219,7 +264,7 @@ export function PageTree(props: TreeProps) {
   function Menu(p: { page: Page }) {
     const noteRow = () => isNoteOrCanvas(p.page);
     return (
-      <ContextMenuContent>
+      <ContextMenuContent onCloseAutoFocus={(e: Event) => { const el = menuRow()?.el; if (el?.isConnected) { e.preventDefault(); el.focus(); } }}>
         <Show when={noteRow()} fallback={
           <>
             <ContextMenuItem onSelect={() => newPage(p.page)}><FilePlus size={14} />New note</ContextMenuItem>
@@ -268,18 +313,17 @@ export function PageTree(props: TreeProps) {
 
   function NoteRow(p: { page: Page; depth: number }) {
     return (
-      <ContextMenu>
-        <ContextMenuTrigger
-          as="a"
-          data-menu-trigger
-          class="tree-row note"
-          style={{ "--depth": p.depth }}
-          href={`#/page/${p.page.id}`}
-          aria-current={props.active === p.page.id ? "page" : undefined}
-          onDblClick={(e: MouseEvent) => { e.preventDefault(); if (!doubleClickOpensTab(props.store.preferences)) startRename(p.page); }}
-          onKeyDown={(e: KeyboardEvent) => { if (e.key === "F2" && e.target === e.currentTarget) { e.preventDefault(); startRename(p.page); } }}
-          {...draggable({ type: "page", page_id: p.page.id }, noteTitle(p.page))}
-        >
+      <a
+        data-menu-trigger
+        data-page-id={p.page.id}
+        class="tree-row note"
+        style={{ "--depth": p.depth }}
+        href={`#/page/${p.page.id}`}
+        aria-current={props.active === p.page.id ? "page" : undefined}
+        onDblClick={(e: MouseEvent) => { e.preventDefault(); if (!doubleClickOpensTab(props.store.preferences)) startRename(p.page); }}
+        onKeyDown={(e: KeyboardEvent) => { if (e.key === "F2" && e.target === e.currentTarget) { e.preventDefault(); startRename(p.page); } }}
+        {...draggable({ type: "page", page_id: p.page.id }, noteTitle(p.page))}
+      >
         <span class="glyph">{p.page.icon || (p.page.kind === "canvas" ? <LayoutDashboard size={14} /> : <FileText size={14} />)}</span>
         <Title page={p.page} />
         <Show when={props.detail}>
@@ -292,19 +336,16 @@ export function PageTree(props: TreeProps) {
           <span class="when">{fmtRelative(editedAt(p.page))}</span>
         </Show>
         <MenuButton page={p.page} />
-        </ContextMenuTrigger>
-        <Menu page={p.page} />
-      </ContextMenu>
+      </a>
     );
   }
 
   function FolderNode(p: { page: Page; depth: number }) {
     return (
       <div class="tree-folder">
-        <ContextMenu>
-        <ContextMenuTrigger
-          as="div"
+        <div
           data-menu-trigger
+          data-page-id={p.page.id}
           class="tree-row folder"
           style={{ "--depth": p.depth }}
           role="button"
@@ -323,9 +364,7 @@ export function PageTree(props: TreeProps) {
             <span class="count">{children(p.page.id).length}</span>
           </Show>
           <MenuButton page={p.page} />
-        </ContextMenuTrigger>
-        <Menu page={p.page} />
-        </ContextMenu>
+        </div>
         <Show when={isOpen(p.page)}>
           <Nodes list={children(p.page.id)} depth={p.depth + 1} />
         </Show>
@@ -345,14 +384,23 @@ export function PageTree(props: TreeProps) {
   }
 
   return (
-    <div class="page-tree" classList={{ detail: !!props.detail }} ref={(el) => target(el, () => null)}>
+    <ContextMenu onOpenChange={menuOpenChange}>
+    <ContextMenuTrigger
+      as="div"
+      class="page-tree"
+      classList={{ detail: !!props.detail }}
+      ref={(el: HTMLElement) => target(el, () => null)}
+      disabled={!menuRow()}
+      onContextMenu={aim}
+      onPointerDown={aim}
+      onKeyDown={menuKey}
+    >
       <Nodes list={loose()} depth={0} />
       <For each={sections()}>{(section) => (
         <section class="tree-section">
-          <ContextMenu>
-          <ContextMenuTrigger
-            as="div"
+          <div
             data-menu-trigger
+            data-page-id={section.id}
             class="tree-section-head"
             role="button"
             tabIndex={0}
@@ -365,9 +413,7 @@ export function PageTree(props: TreeProps) {
             <ChevronRight size={12} class="chevron" />
             <Title page={section} />
             <MenuButton page={section} />
-          </ContextMenuTrigger>
-          <Menu page={section} />
-          </ContextMenu>
+          </div>
           <Show when={isOpen(section)}>
             <Nodes list={children(section.id)} depth={0} />
             <Show when={!children(section.id).length}><EmptyState size="line" title="Drag notes or folders here" /></Show>
@@ -375,6 +421,8 @@ export function PageTree(props: TreeProps) {
         </section>
       )}</For>
       <Show when={!top().length}><EmptyState size="line" title="No notes yet" /></Show>
-    </div>
+    </ContextMenuTrigger>
+    <Show when={menuRow()?.page} keyed>{(page) => <Menu page={page} />}</Show>
+    </ContextMenu>
   );
 }
