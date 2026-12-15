@@ -4,6 +4,7 @@ import { Store } from "../src/store";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import { askAbout } from "../src/note_comments";
 import { setDateFormat } from "../src/format";
+import { clearNote, note } from "../src/notify";
 import { pageScreen, pagesScreen } from "../src/screens/pages";
 import type { Nav } from "../src/screens/shell";
 import { EditorView } from "@codemirror/view";
@@ -212,6 +213,27 @@ describe("page uploads", () => {
     // the table after the line.
     const row = "|     |     |     |\n";
     await vi.waitFor(() => expect(server.state.pages[0].body).toBe(`![[beach.png]] Day one\n\n${row}| --- | --- | --- |\n${row}${row}`));
+    screen.dispose!();
+  });
+
+  it("lifts a message off the formatting toolbar docked above the keyboard on a touch screen", async () => {
+    const matchMedia = window.matchMedia;
+    window.matchMedia = ((query: string) => ({ matches: query === "(pointer: coarse)", media: query, addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia;
+    onTestFinished(() => { window.matchMedia = matchMedia; clearNote(); });
+    const { screen, el } = await open([{ id: "p1", title: "Trip", body: "Day one\n", updated_at: "2026-11-01T10:00:00Z" }], "p1");
+    await showMode(screen, "Edit");
+    Range.prototype.getClientRects ??= () => [new DOMRect(10, 10, 1, 16)] as unknown as DOMRectList;
+    Range.prototype.getBoundingClientRect ??= () => new DOMRect(10, 10, 1, 16);
+    q<HTMLElement>(el, ".rich-host .ProseMirror").focus();
+    // jsdom lays nothing out: a tablet's window, 1024x768, with the toolbar
+    // along its bottom and the message 24px above it.
+    const bar = await vi.waitFor(() => q<HTMLElement>(document.body, ".format-menu.docked"));
+    bar.getBoundingClientRect = () => new DOMRect(0, 724, 1024, 44);
+    note("Task done", "", { label: "Undo", run() {} }, { stay: true });
+    const shown = document.getElementById("note")!;
+    shown.style.bottom = "24px";
+    shown.getBoundingClientRect = () => new DOMRect(312, 704 - (Number.parseFloat(shown.style.getPropertyValue("--note-lift")) || 0), 400, 40);
+    await vi.waitFor(() => expect(shown.style.getPropertyValue("--note-lift")).toBe("28px"));
     screen.dispose!();
   });
 });

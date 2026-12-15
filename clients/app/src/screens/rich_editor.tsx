@@ -587,6 +587,7 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
             <div
               class="format-menu"
               classList={{ "show-keys": !!at() && showKeys(), docked: !at() }}
+              data-bottom-chrome={at() ? undefined : ""}
               role="toolbar"
               aria-label="Formatting"
               ref={menuEl}
