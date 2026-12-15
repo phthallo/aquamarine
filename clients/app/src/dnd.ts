@@ -25,7 +25,13 @@ export type Payload =
   // A block of a note in the rich editor `view`, by its position there.
   | { type: "block"; view: object; from: number }
   // A route without a tab yet, with the filter a task list opens with.
-  | { type: "route"; route: string; filter?: Record<string, unknown> };
+  | { type: "route"; route: string; filter?: Record<string, unknown> }
+  // A text block of an AI answer, by its run and its place in the run's blocks.
+  | { type: "answer"; run_id: string; block: number }
+  // A record an AI answer listed. Its own type, so a record dragged out of
+  // an answer only lands where a copy of it can go (a canvas), never on the
+  // calendar or a list that would move the record itself.
+  | { type: "record"; kind: "task" | "event" | "note"; id: string; title: string };
 
 export interface DropHandlers {
   accepts(payload: Payload, e: MouseEvent): boolean;
@@ -66,6 +72,7 @@ function refOf(p: Payload) {
   if (p.type === "page" || p.type === "folder") return `page:${p.page_id}`;
   if (p.type === "project") return `project:${p.project_id}`;
   if (p.type === "event") return `event:${p.event_id}`;
+  if (p.type === "record") return `${p.kind === "note" ? "page" : p.kind}:${p.id}`;
   return undefined;
 }
 

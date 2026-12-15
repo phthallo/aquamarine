@@ -4,7 +4,7 @@ import { render } from "@solidjs/testing-library";
 import { createSignal } from "solid-js";
 import { Store } from "../src/store";
 import type { Nav } from "../src/screens/shell";
-import type { Page } from "../src/types";
+import type { AiRun, Page } from "../src/types";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { CanvasCard, cardSlot, tapEdits } from "../src/canvas/cards";
 import { screen } from "./screen_media";
@@ -180,6 +180,28 @@ describe("dropping on a canvas", () => {
     const { store, done } = await mount(file("x.md"));
     expect(cardFor(store, { type: "task", task_id: "t1" }, { x: 130, y: 30 }, null)).toMatchObject({ type: "text", text: "[Buy milk](aquamarine:aquamarine/task-t1)", x: 0, y: 0 });
     expect(cardFor(store, { type: "task", task_id: "gone" }, { x: 0, y: 0 }, null)).toBeNull();
+    done();
+  });
+
+  it("makes a text card from a dragged answer block, the question in bold above it", async () => {
+    const { store, done } = await mount(file("x.md"));
+    const thread = store.ai.branch({});
+    const run = { id: "r1", prompt: "What's left before *launch*?", status: "done", reply: "", blocks: [{ type: "records", title: "", empty: null, items: [] }, { type: "text", text: "Two tasks: the venue and the slides." }], actions: [], created_at: "" } as unknown as AiRun;
+    thread.runs = [run];
+    const node = cardFor(store, { type: "answer", run_id: "r1", block: 1 }, { x: 0, y: 0 }, null);
+    expect(node).toMatchObject({ type: "text", text: "**What's left before \\*launch\\*?**\n\nTwo tasks: the venue and the slides.", width: 360 });
+    expect(node!.x + node!.width / 2).toBe(0);
+    expect(cardFor(store, { type: "answer", run_id: "r1", block: 0 }, { x: 0, y: 0 }, null)).toBeNull();
+    expect(cardFor(store, { type: "answer", run_id: "gone", block: 1 }, { x: 0, y: 0 }, null)).toBeNull();
+    done();
+  });
+
+  it("makes cards for records listed in an answer, by their own payload, and none for the canvas itself", async () => {
+    const { store, done } = await mount(file("x.md"), { pages: [{ id: "p1", title: "Plan", tags: [], links: [] }] });
+    expect(cardFor(store, { type: "record", kind: "task", id: "t1", title: "Old title" }, { x: 130, y: 30 }, null)).toMatchObject({ text: "[Buy milk](aquamarine:aquamarine/task-t1)" });
+    expect(cardFor(store, { type: "record", kind: "event", id: "e9", title: "Standup" }, { x: 130, y: 30 }, null)).toMatchObject({ text: "[Standup](aquamarine:aquamarine/event-e9)" });
+    expect(cardFor(store, { type: "record", kind: "note", id: "p1", title: "Plan" }, { x: 0, y: 0 }, "c1")).toMatchObject({ type: "file", [PAGE_FIELD]: "p1" });
+    expect(cardFor(store, { type: "record", kind: "note", id: "p1", title: "Plan" }, { x: 0, y: 0 }, "p1")).toBeNull();
     done();
   });
 });

@@ -14,6 +14,34 @@ export interface Pointed {
   el?: Element;
   anchor?: string;
   route: string;
+  // An empty spot of a canvas, in canvas units, where "Place on canvas"
+  // puts the answer.
+  spot?: CanvasSpot;
+  // The selection was read from a note, such as a canvas's cards. Where
+  // notes are encrypted, that text goes only under the capture opt-in.
+  noteText?: boolean;
+}
+
+export interface CanvasSpot { page: string; x: number; y: number }
+
+// A part of a screen that works out for itself what Ctrl+J points at
+// inside it, such as a canvas with its own selection. It returns null to
+// leave `el` to the usual records and days.
+export type PointSource = (el: Element) => Pointed[] | null;
+const sources = new WeakMap<Element, PointSource>();
+
+// Makes `el` a point source. Returns the unregister.
+export function pointSource(el: Element, source: PointSource) {
+  sources.set(el, source);
+  return () => { if (sources.get(el) === source) sources.delete(el); };
+}
+
+function fromSource(el: Element | null): Pointed[] | null {
+  for (let at = el; at; at = at.parentElement) {
+    const source = sources.get(at);
+    if (source) return source(el!);
+  }
+  return null;
 }
 
 const TEXT_LIMIT = 2000;
@@ -202,14 +230,18 @@ export function createPicks(doc: Document = document) {
   };
 }
 
-// What Ctrl+J asks about, in order: the picked records, else the record or
-// day under the pointer, else the focused one. Empty when none of them is
+// What Ctrl+J asks about, in order: the picked records, else what a point
+// source around the pointer says, else the record or day under it, else
+// the same for the focused element. Empty when none of them is
 // one, and the AI bar opens as before. While typing, the pointer is left
 // out: it often rests on something unrelated to the text being written.
 export function pointTargets(o: { picked: Pointed[]; under: Element | null; focused: Element | null; route: string }): Pointed[] {
   if (o.picked.length) return o.picked;
   const typing = !!o.focused?.closest("input, textarea, select, [contenteditable=true], .cm-editor");
   for (const el of typing ? [o.focused] : [o.under, o.focused]) {
+    if (!el || el.closest("[data-ai-ui]")) continue;
+    const own = fromSource(el);
+    if (own) return own;
     const record = recordAt(el);
     const pointed = record && contextAt(record, o.route);
     if (pointed) return [pointed];
