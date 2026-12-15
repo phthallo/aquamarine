@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { InkLayer, type InkHost } from "../src/canvas/ink_layer";
@@ -20,10 +20,13 @@ class FakePointer extends MouseEvent {
 
 const line = (id: string, y: number): Stroke => ({ id, points: [[0, y], [100, y]], size: 4 });
 
-function mount(start: Canvas) {
+function mount(start: Canvas, size?: { width: number; height: number }) {
   // The surface root, with a card and empty space in it as the surface
   // draws them.
   const root = document.createElement("div");
+  // jsdom lays nothing out; without a size every stroke is drawn.
+  if (size) root.getBoundingClientRect = () => new DOMRect(0, 0, size.width, size.height);
+  const [view, setView] = createSignal({ x: 0, y: 0, zoom: 2 });
   const card = document.createElement("div");
   card.dataset.node = "a";
   const empty = document.createElement("div");
@@ -43,7 +46,7 @@ function mount(start: Canvas) {
   document.addEventListener("keydown", onKey);
   document.addEventListener("dblclick", onDbl);
   const host: InkHost = {
-    view: () => ({ x: 0, y: 0, zoom: 2 }),
+    view,
     toCanvas: (x, y) => ({ x: x / 2, y: y / 2 }),
     root,
     get canvas() { return canvas(); },
@@ -62,7 +65,7 @@ function mount(start: Canvas) {
     document.removeEventListener("keydown", onKey);
     document.removeEventListener("dblclick", onDbl);
   });
-  return { root, card, commits, drawing, surface, keys, dblclicks, send, press, dblclick };
+  return { root, card, commits, drawing, surface, keys, dblclicks, send, press, dblclick, setView };
 }
 
 const cleanups: (() => void)[] = [];
@@ -176,5 +179,14 @@ describe("the canvas ink layer", () => {
     expect(commits).toHaveLength(0);
     press("Escape");
     expect(keys).toEqual(["Escape"]);
+  });
+
+  it("draws only the strokes on screen and in the margin around it, and follows a pan", async () => {
+    // 400×300 at zoom 2 shows 200×150 of the canvas; the margin reaches to y 187.5.
+    const { root, setView } = mount({ nodes: [], edges: [], [INK]: [line("near", 10), line("margin", 180), line("far", 5000)] }, { width: 400, height: 300 });
+    const drawn = () => root.querySelectorAll(".canvas-ink path").length;
+    await vi.waitFor(() => expect(drawn()).toBe(2));
+    setView({ x: 0, y: -9980, zoom: 2 });
+    expect(drawn()).toBe(1);
   });
 });
