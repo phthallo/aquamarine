@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, properties, setProperties, outline, withoutFrontmatter, linkTargets, wordCount } from "../src/markdown";
+import { render, properties, setProperties, outline, withoutFrontmatter, linkTargets, wordCount, plainText } from "../src/markdown";
 import parity from "../../../crates/aquamarine-core/tests/markdown/parity_corpus.json";
 
 describe("setProperties", () => {
@@ -20,6 +20,20 @@ describe("setProperties", () => {
   it("keeps keys it was not given", () => {
     const body = "---\nstatus: planned\ntags: [x]\n---\ntext";
     expect(setProperties(body, { tags: ["y"] })).toBe("---\nstatus: planned\ntags: [y]\n---\ntext");
+  });
+});
+
+describe("plainText", () => {
+  it.each([
+    ["### A *quiet* heading", "A quiet heading"],
+    ["- [x] **Call** the `plumber`", "Call the plumber"],
+    ["> 1. See [[Plan#Budget|the plan]] and [[Tiles]]", "See the plan and Tiles"],
+    ["[Check prod deploy](aquamarine:aquamarine/task-t1)", "Check prod deploy"],
+    ["![[photo.png]] ![map](map.png) ~~old~~ ==new==", "old new"],
+    ["snake_case_name and 2 * 3 * 4", "snake_case_name and 2 * 3 * 4"],
+    ["\\*not emphasis\\*", "*not emphasis*"]
+  ])("reads %j as %j", (line, want) => {
+    expect(plainText(line)).toBe(want);
   });
 });
 

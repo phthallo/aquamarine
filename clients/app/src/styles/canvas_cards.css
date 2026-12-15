@@ -32,5 +32,16 @@
 :is(.canvas-card, .canvas-list-item) .card-link .card-title { color: var(--ink); text-decoration: none; }
 :is(.canvas-card, .canvas-list-item) .card-url { color: var(--ink-3); font-size: var(--text-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+/* The title level: the card's heading alone, never under 12 px on screen. */
+.canvas-card .card-heading { display: flex; align-items: center; gap: 0.35em; min-width: 0; max-height: 100%; overflow: hidden; font-size: max(var(--text-md), calc(var(--text-xs) / var(--canvas-zoom, 1))); font-weight: 600; line-height: 1.2; }
+.canvas-card[data-shape]:not([data-shape="sticky"]) .card-heading { justify-content: center; }
+.canvas-card .card-heading > svg { flex: none; width: 1em; height: 1em; color: var(--ink-2); }
+/* A task's check state, drawn as the check button is (.check-btn). */
+.canvas-card .card-heading-check { flex: none; box-sizing: border-box; width: 1em; height: 1em; border: 0.08em solid var(--line-strong); border-radius: 50%; background: var(--bg); }
+.canvas-card .card-heading-check.done { border-color: var(--accent); background: var(--accent); }
+.canvas-card .card-heading-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
+/* Record cards are one row high. */
+.canvas-card .card-heading-record .card-heading-text { display: block; white-space: nowrap; text-overflow: ellipsis; }
+
 :is(.canvas-card, .canvas-list-item) .card-editor { flex: 1; min-height: 0; overflow: auto; cursor: text; }
 .canvas-card .card-group-input { width: 100%; }
