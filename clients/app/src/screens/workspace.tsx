@@ -457,12 +457,15 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
                   const label = e.currentTarget.querySelector(".label");
                   e.currentTarget.title = label && label.scrollWidth > label.clientWidth ? tabName(tab) : "";
                 }}
+                aria-keyshortcuts="Delete"
                 onKeyDown={(e) => { if (e.key === "Delete") { e.preventDefault(); closeTab(i()); } }}
                 {...draggable({ type: "tab", index: i() }, () => tabName(tab))}
               >
                 <span class="label">{(tick(), s(), tabName(tab))}</span>
               </button>
-              <IconButton size="sm" class="close" label={`Close ${(tick(), s(), tabName(tab))}`} onClick={() => closeTab(i())}><X size={14} /></IconButton>
+              {/* A tablist holds only tabs: the pointer's close target is left
+                  out of the tab order and the tree, and Delete on the tab closes it. */}
+              <IconButton size="sm" class="close" label={`Close ${(tick(), s(), tabName(tab))}`} tabIndex={-1} aria-hidden="true" onClick={() => closeTab(i())}><X size={14} /></IconButton>
             </div>
             </ExtensionMenu>
           )}</For>
@@ -704,12 +707,13 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
                     title="Drag to move. Shift+arrows dock it to an edge of the screen. Delete removes it."
                     ref={(b) => tabEls.set(w, b)}
                     onClick={() => selectWidget(leaf, index())}
+                    aria-keyshortcuts="Delete"
                     onKeyDown={(e) => { if (e.key === "Delete") { e.preventDefault(); remove(); } else widgetKeys(e, leaf, index()); }}
                     {...draggable(() => ({ type: "widget", leaf, index: index() }), () => widgetTitle(store, w))}
                   >
                     <span class="title">{(tick(), s(), widgetTitle(store, w))}</span>
                   </button>
-                  <IconButton size="sm" class="close" label={`Remove ${(tick(), s(), widgetTitle(store, w))}`} title="Remove" onClick={remove}><X size={14} /></IconButton>
+                  <IconButton size="sm" class="close" label={`Remove ${(tick(), s(), widgetTitle(store, w))}`} title="Remove" tabIndex={-1} aria-hidden="true" onClick={remove}><X size={14} /></IconButton>
                 </div>
                 </ExtensionMenu>
               );

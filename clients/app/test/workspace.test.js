@@ -227,6 +227,18 @@ describe("workspace", () => {
     expect(rect(ws.el.querySelector(".main-leaf"))).toEqual(["0", "0", "100", "100"]);
   });
 
+  it("keeps only tabs in a tab list for assistive tech and the Tab key, and closes a tab with Delete", async () => {
+    const { ws } = await setup({ tabs: [{ route: "today" }, { route: "tasks" }], active: 0, root: { type: "split", dir: "row", sizes: [1, 1], children: [{ type: "main" }, leaf({ kind: "calendar" }, { kind: "tags" })] } });
+    ws.setRoute("today");
+    for (const list of ws.el.querySelectorAll("[role=tablist]")) {
+      const exposed = [...list.querySelectorAll("*")].filter((el) => !el.closest("[aria-hidden=true]") && (el.matches("button, a, input, [tabindex]") || el.hasAttribute("role")) && !["tab", "presentation"].includes(el.getAttribute("role")));
+      expect(exposed.map((el) => el.outerHTML.slice(0, 60))).toEqual([]);
+      expect([...list.querySelectorAll("[aria-hidden=true]")].every((el) => el.tabIndex === -1)).toBe(true);
+    }
+    ws.el.querySelectorAll(".tab")[1].dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true }));
+    expect(ws.layout.tabs.map((t) => t.route)).toEqual(["today"]);
+  });
+
   it("opens, switches and closes tabs, reporting each change", async () => {
     const { store, ws, tabChanges } = await setup();
     ws.setRoute("today");
