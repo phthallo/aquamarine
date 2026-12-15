@@ -343,7 +343,8 @@ export function fakeServer(options = {}) {
     }
     if (path === "/profile" && method === "POST") {
       // Like the server, the first workspace takes the given name or one made from the person's.
-      me.account.name = me.accounts[0].name = String(body.workspace || "").trim() || `${body.name}'s workspace`;
+      const own = me.accounts.find((a) => a.id === "a1") ?? me.accounts[0];
+      me.account.name = own.name = String(body.workspace || "").trim() || `${body.name}'s workspace`;
       return json({ user: { id: "u1", name: body.name }, accounts: me.accounts }, 201);
     }
     if (path.startsWith("/accounts/") && method === "PATCH") {

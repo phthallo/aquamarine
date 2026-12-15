@@ -1366,6 +1366,9 @@ export class Store extends EventTarget {
     const result = await this.api.createProfile(name, timezone, workspace);
     this.write("needs_profile", false);
     this.takeAccounts(result);
+    // The server puts a workspace the person was invited to first.
+    const first = result.accounts?.[0];
+    if (first && this.accounts.length > 1) this.chooseWorkspace(first.id);
   }
 
   async acceptInvitation(id: string) {

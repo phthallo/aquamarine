@@ -23,7 +23,80 @@ pub const CASES: &[Case] = &[
     case("signin/passkey", passkey),
     case("signin/return-to-the-web-app", return_to_web_app),
     case("signin/csrf-is-checked", csrf),
+    case(
+        "signin/invited-newcomer-opens-the-invited-workspace",
+        invited_newcomer,
+    ),
 ];
+
+/// A newcomer who was invited gets a workspace of their own too, but their
+/// first sign-in opens the one they were invited to: the browser goes there
+/// after the profile, and `POST /profile` lists it first for the app. The
+/// invited workspace's id sorts after any other, so ordering by id shows.
+fn invited_newcomer(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let tail = &Uuid::new_v4().simple().to_string()[..12];
+    let invited: Uuid = format!("ffffffff-ffff-4fff-bfff-{tail}")
+        .parse()
+        .map_err(|e| format!("{e}"))?;
+    env.exec(
+        sqlx::query(
+            "INSERT INTO accounts (id, name, preferences, onboarded_at, created_at, updated_at) \
+             VALUES ($1, 'Team', '{\"timezone\": \"UTC\"}', now(), now(), now())",
+        )
+        .bind(invited),
+    )?;
+    env.member(invited, ws.user_id, 2)?;
+    let account = invited.to_string();
+    let invite = |email: &str| {
+        env.call(
+            "POST",
+            "/settings/invitations",
+            Some(&ws.token),
+            Some(&account),
+            aquamarine_contract::Body::Json(&json!({ "email_address": email })),
+        )?
+        .status(201)
+    };
+
+    let (_, _, email, token) = env.identity("app", None)?;
+    invite(&email)?;
+    let made = env.call(
+        "POST",
+        "/profile",
+        Some(&token),
+        None,
+        aquamarine_contract::Body::Json(&json!({ "name": "Ben", "timezone": "UTC" })),
+    )?;
+    made.status(201)?;
+    let ids = made.pluck("/accounts", "id");
+    if ids.len() != 2 || ids[0] != json!(account) {
+        return Err(format!(
+            "POST /profile listed {ids:?}, invited to {account}"
+        ));
+    }
+
+    let (_, _, email, _) = env.identity("web", None)?;
+    let mut browser = Browser::new(env);
+    page(&browser.get("/session/new")?)?;
+    browser.form("POST", "/session", &format!("email_address={email}"))?;
+    // Read before the invitation is mailed to the same address.
+    let code = subject_code(&email)?;
+    let signed_in = browser.form(
+        "POST",
+        "/session/magic_link",
+        &format!("code={code}&email={email}"),
+    )?;
+    redirect_to(&signed_in, "/accounts")?;
+    invite(&email)?;
+    page(&browser.get("/profile/new")?)?;
+    let made = browser.form(
+        "POST",
+        "/profile",
+        "user%5Bname%5D=Ben&user%5Btimezone%5D=UTC",
+    )?;
+    redirect_to(&made, &format!("/{account}/app"))
+}
 
 /// A browser `allow_browser versions: :modern` lets through.
 pub(super) const USER_AGENT: &str =

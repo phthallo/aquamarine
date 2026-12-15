@@ -51,5 +51,7 @@ pub struct UserRef {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Profile {
     pub user: UserRef,
+    /// Oldest first, so a workspace the person was invited to comes before
+    /// the one just made for them; the app opens the first.
     pub accounts: Vec<AccountRef>,
 }
