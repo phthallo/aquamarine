@@ -435,7 +435,6 @@ function overviewTab(record, everyone, interactions) {
   const about = [
     ["Birthday", p.birthday ? `${shownDate(p.birthday)}${birthday?.years ? ` <span class="muted">turns ${birthday.years} ${whenText(birthday.days).toLowerCase()}</span>` : ""}` +
       (birthday ? ` <button type="button" class="ext-link" data-action="remind" data-value="birthday">Add a task</button>` : "") : ""],
-    ["Last talked", lastTalked ? timeTag(lastTalked) : ""],
     ["How you met", p.how_met ? escape(p.how_met) : ""],
     ["Introduced by", introducer ? `<button type="button" class="ext-link" data-go="${escape(introducer.id)}">${escape(introducer.data.name)}</button>` : ""],
     ["Get in touch", p.stay_in_touch_days ? `Every ${p.stay_in_touch_days} days` : ""],
@@ -462,7 +461,8 @@ function overviewTab(record, everyone, interactions) {
     ? `<div class="ext-close"><p class="muted">${closeLine(p.close)}</p>${prose(p.close.summary)}</div>`
     : "";
   const empty = !close && !about.length && !reach.length && !rels && !dates.length && !tags.length;
-  return close + (tags.length ? `<p class="ext-tag-chips">${tags.map((t) => aquamarine.ui.tag(t)).join("")}</p>` : "") +
+  return quickLog(record, everyone, lastTalked ? timeTag(lastTalked) : "") +
+    close + (tags.length ? `<p class="ext-tag-chips">${tags.map((t) => aquamarine.ui.tag(t)).join("")}</p>` : "") +
     facts(about) +
     (reach.length ? `<section class="section"><h2>Reach them</h2>${facts(reach)}</section>` : "") +
     (rels ? `<section class="section"><h2>People they know</h2><ul class="ext-rows">${rels}</ul></section>` : "") +
@@ -500,6 +500,35 @@ function simpleItem(title, date, detail, remove) {
 
 // Everything that happened with and to a person, newest first, under the
 // year it happened; planned hangouts first.
+const LIFE_EVENT = "life_event";
+
+// One box for anything that happened: a catch-up, a plan or a life event.
+// The rarer fields wait under More so the box stays one line plus a row.
+function quickLog(record, everyone, last = "") {
+  const p = shown(record.data);
+  const draft = logDrafts.get(record.id) || {};
+  const kinds = [...Object.entries(KINDS), [LIFE_EVENT, "Life event"]];
+  const kindOptions = kinds.map(([k, label]) => `<option value="${k}"${k === (draft.kind || "talked") ? " selected" : ""}>${label}</option>`).join("");
+  const next = `<label class="ext-next"><span>Next time</span>` +
+    `<textarea name="next_time" data-action="next_time" rows="1" maxlength="2000" aria-label="Next time with ${escape(p.name)}">${escape(p.next_time || "")}</textarea></label>`;
+  return next +
+    `<form class="ext-quicklog" data-action="log">` +
+      `<textarea name="summary" rows="2" maxlength="5000" placeholder="What did you talk about?" aria-label="What did you talk about?">${escape(draft.summary || "")}</textarea>` +
+      `<div class="ext-quicklog-row">` +
+        `<select name="kind" aria-label="What happened">${kindOptions}</select>` +
+        `<input type="date" name="date" value="${escape(draft.date || iso(today()))}" aria-label="When" required>` +
+        `<details class="ext-quicklog-more"><summary class="btn-quiet small">More</summary><div class="ext-quicklog-extra">` +
+          `<input type="time" name="time" aria-label="Time">` +
+          aquamarine.ui.choicesPicker("with", choices(everyone, record.id), [], { label: "With" }) +
+          aquamarine.ui.recordPicker("refs", [], { placeholder: "Link a record" }) +
+          `<label class="ext-check"><input type="checkbox" name="calendar" value="1"> Add to calendar</label>` +
+        `</div></details>` +
+        (last ? `<span class="muted ext-quicklog-last">Last talked ${last}</span>` : "") +
+        `<button class="btn">Log</button>` +
+      `</div>` +
+    `</form>`;
+}
+
 function timelineTab(record, everyone, interactions, gifts, debts) {
   const p = shown(record.data);
   const byId = new Map(everyone.map((e) => [e.id, e]));
@@ -531,25 +560,7 @@ function timelineTab(record, everyone, interactions, gifts, debts) {
     if (!years.has(year)) years.set(year, []);
     years.get(year).push(item.html);
   }
-  const draft = logDrafts.get(record.id) || {};
-  const kindOptions = Object.entries(KINDS).map(([k, label]) => `<option value="${k}"${k === draft.kind ? " selected" : ""}>${label}</option>`).join("");
-  return `<section class="section"><h2>Log a catch-up</h2>` +
-      `<form class="ext-log" data-action="log">` +
-        `<select name="kind" aria-label="What happened">${kindOptions}</select>` +
-        `<input type="date" name="date" value="${escape(draft.date || now)}" aria-label="When" required>` +
-        `<input type="time" name="time" aria-label="At (optional)">` +
-        `<input type="text" name="summary" maxlength="5000" value="${escape(draft.summary || "")}" placeholder="What you talked about or plan to do" aria-label="Summary">` +
-        aquamarine.ui.choicesPicker("with", choices(everyone, record.id), [], { label: "With anyone else?" }) +
-        aquamarine.ui.recordPicker("refs", [], { placeholder: "Link a recipe or other record" }) +
-        `<label class="ext-check"><input type="checkbox" name="calendar" value="1"> Add to calendar</label>` +
-        `<button class="btn-primary">Log</button>` +
-      `</form>` +
-      `<form class="ext-log" data-action="event">` +
-        `<input type="date" name="event_date" value="${now}" aria-label="When" required>` +
-        `<input type="text" name="event_label" maxlength="200" placeholder="Life event: started a new job, moved to Lisbon" aria-label="Life event" required>` +
-        `<button class="btn">Add life event</button>` +
-      `</form>` +
-    `</section>` +
+  return quickLog(record, everyone) +
     (planned.length ? `<section class="section"><h2>Coming up</h2><ul class="ext-log-list">${planned.map((i) => logItem(record, i, byId)).join("")}</ul></section>` : "") +
     [...years].map(([year, rows]) => `<section class="section"><h2>${escape(year)}</h2><ul class="ext-log-list">${rows.join("")}</ul></section>`).join("");
 }
@@ -1036,6 +1047,14 @@ aquamarine.views.register({
       if (field === "archived") await syncBirthday(id, { ...person, archived: value });
       return;
     }
+    if (name === "log" && data.kind === LIFE_EVENT) {
+      const label = String(data.summary || "").trim().slice(0, 200);
+      if (!label) { logDrafts.set(id, { kind: LIFE_EVENT, date: data.date }); return; }
+      const person = (await aquamarine.records.get(PEOPLE, id)).data;
+      await aquamarine.records.update(PEOPLE, id, { life_events: [...(person.life_events || []), { label, date: dayOrToday(data.date) }] });
+      logDrafts.delete(id);
+      return;
+    }
     if (name === "log") {
       const person = (await aquamarine.records.get(PEOPLE, id)).data;
       const others = await picked(data.with, id);
@@ -1068,16 +1087,10 @@ aquamarine.views.register({
       await aquamarine.records.delete(INTERACTIONS, entry.id);
       return;
     }
-    if (name === "event" || name === "event_remove") {
+    if (name === "event_remove") {
       const person = (await aquamarine.records.get(PEOPLE, id)).data;
       const events = (person.life_events || []).slice();
-      if (name === "event") {
-        const label = String(data.event_label || "").trim().slice(0, 200);
-        if (!label) return;
-        events.push({ label, date: dayOrToday(data.event_date) });
-      } else {
-        events.splice(Number(data.value), 1);
-      }
+      events.splice(Number(data.value), 1);
       await aquamarine.records.update(PEOPLE, id, { life_events: events });
       return;
     }
@@ -1118,9 +1131,9 @@ aquamarine.views.register({
       }
       return;
     }
-    if (name === "notes") {
-      const text = String(data.value ?? "").slice(0, 20000);
-      await aquamarine.records.update(PEOPLE, id, { notes: text.trim() ? text : null });
+    if (name === "notes" || name === "next_time") {
+      const text = String(data.value ?? "").slice(0, name === "notes" ? 20000 : 2000);
+      await aquamarine.records.update(PEOPLE, id, { [name]: text.trim() ? text : null });
       return;
     }
     if (name === "settle") { await aquamarine.records.update(DEBTS, String(data.value), { settled: true }); return; }

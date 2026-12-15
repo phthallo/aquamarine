@@ -119,6 +119,24 @@ describe("A person's overview", () => {
     expect(old.querySelector('.ext-tabs [aria-current="page"], .ext-tabs [aria-selected="true"]')?.textContent).toBe("Overview");
   });
 
+  it("logs a catch-up or a life event from one box, and keeps what to ask next time", async () => {
+    const { store, host, ids: [ana] } = await running([{ name: "Ana" }]);
+    const overview = await page(host, ana);
+    const form = overview.querySelector('form[data-action="log"]')!;
+    expect([...form.querySelectorAll('select[name="kind"] option')].map((o) => o.textContent)).toContain("Life event");
+
+    await host.viewAction("people", "people", "log", { kind: "meal", date: "2026-03-01", summary: "Dumplings" }, ana);
+    await host.viewAction("people", "people", "log", { kind: "life_event", date: "2026-02-01", summary: "Moved to Lisbon" }, ana);
+    await host.viewAction("people", "people", "next_time", { value: "Ask about the flat" }, ana);
+    await store.refresh();
+
+    const timeline = await page(host, `${ana}/timeline`);
+    const entries = [...timeline.querySelectorAll(".ext-log-list > li")].map((li) => li.textContent);
+    expect(entries.some((t) => t?.includes("Meal") && t.includes("Dumplings"))).toBe(true);
+    expect(entries.some((t) => t?.includes("Moved to Lisbon") && t.includes("Life event"))).toBe(true);
+    expect((await page(host, ana)).querySelector<HTMLTextAreaElement>('textarea[data-action="next_time"]')!.value).toBe("Ask about the flat");
+  });
+
   it("archives from the More menu and offers Unarchive on the archived page", async () => {
     const { host, ids: [ana] } = await running([{ name: "Ana" }]);
     const before = await page(host, ana);

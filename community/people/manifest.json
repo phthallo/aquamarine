@@ -1,7 +1,7 @@
 {
   "id": "people",
   "name": "People",
-  "version": "2.8.1",
+  "version": "2.9.0",
   "minAppVersion": "0.1.0",
   "description": "A People tab for the people in your life: photos, ways to reach them, how you met, what they are to you, relationships, birthdays on your calendar, hangouts, life events, gift ideas, money owed, notes and a timeline of when you last talked.",
   "author": "Aquamarine",
@@ -64,6 +64,7 @@
             }
           },
           "notes": { "type": "string", "maxLength": 20000, "description": "Markdown" },
+          "next_time": { "type": "string", "maxLength": 2000, "description": "Markdown: what to ask about or follow up on next time you talk" },
           "relationships": {
             "type": "array",
             "maxItems": 50,
