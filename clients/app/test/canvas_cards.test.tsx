@@ -12,6 +12,13 @@ import { cardFor } from "../src/canvas/cards/drop";
 import { cardPage, soleRecord } from "../src/canvas/cards/resolve";
 import { PAGE_FIELD, type CanvasNode, type FileNode } from "../src/canvas/model";
 
+// Counts Markdown renders, the costly part of drawing a card.
+const renders = vi.hoisted(() => ({ count: 0 }));
+vi.mock("../src/markdown", async (load) => {
+  const real = await load<typeof import("../src/markdown")>();
+  return { ...real, render: (...args: Parameters<typeof real.render>) => { renders.count++; return real.render(...args); } };
+});
+
 const wait = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 const page = (id: string, title: string, extra: Partial<Page> = {}): Page => ({ id, title, tags: [], links: [], ...extra });
 const pages = (...list: Page[]) => new Map(list.map((p) => [p.id, p]));
@@ -124,6 +131,27 @@ describe("canvas cards", () => {
     await pdf.store.attachments.load();
     await vi.waitFor(() => expect(pdf.container.querySelector(".card-file a")?.textContent).toBe("Ferry.pdf"));
     pdf.done();
+  });
+
+  it("renders a text card again only when its text or a note it links to changes, not when it moves or the store changes elsewhere", async () => {
+    const node: CanvasNode = { id: "t", type: "text", text: "Pack for [[Cabin]]", x: 0, y: 0, width: 260, height: 120 };
+    const { container, store, change, current, done } = await mount(node);
+    const link = () => container.querySelector(".card-prose a, .card-prose span[class]");
+    const before = renders.count;
+    // A drag sends a new node on every move.
+    for (let x = 1; x <= 5; x++) change({ ...current(), x });
+    store.dispatchEvent(new Event("change"));
+    await wait();
+    expect(renders.count - before).toBe(0);
+    const unresolved = link()?.outerHTML;
+    store.createPage("Cabin", "Wood stove");
+    await wait();
+    expect(renders.count - before).toBe(1);
+    expect(link()?.outerHTML).not.toBe(unresolved);
+    change({ ...current(), text: "Pack for the [[Cabin]]" });
+    await wait();
+    expect(renders.count - before).toBe(2);
+    done();
   });
 
   it("shows an encrypted note this device cannot read without its title", async () => {
