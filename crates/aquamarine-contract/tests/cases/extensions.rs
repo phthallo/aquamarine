@@ -61,8 +61,9 @@ fn web_recipe(env: &Env) -> Outcome {
    {"@type":"HowToStep","text":"Warm the oil."},{"@type":"HowToStep","text":"<p>Add the onion.</p>"}]}]}]}
 </script></head><body>Soup</body></html>"#;
     let stop = Arc::new(AtomicBool::new(false));
+    let port = super::ai::free_port()?;
     let listener = super::ai::listen_raw(
-        3938,
+        port,
         Arc::new(Mutex::new(Vec::new())),
         stop.clone(),
         |request, _| {
@@ -89,7 +90,8 @@ fn web_recipe(env: &Env) -> Outcome {
                 Body::Json(&json!({ "url": url })),
             )
         };
-        let read = ask("http://127.0.0.1:3938/soup")?;
+        let soup = format!("http://127.0.0.1:{port}/soup");
+        let read = ask(&soup)?;
         read.status(200)?;
         for (pointer, want) in [
             ("/name", json!("Tomato soup & toast")),
@@ -102,11 +104,11 @@ fn web_recipe(env: &Env) -> Outcome {
                 json!(["2 tbsp olive oil", "1 onion, diced"]),
             ),
             ("/steps", json!(["Warm the oil.", "Add the onion."])),
-            ("/source_url", json!("http://127.0.0.1:3938/soup")),
+            ("/source_url", json!(soup)),
         ] {
             read.same(pointer, want)?;
         }
-        ask("http://127.0.0.1:3938/plain")?
+        ask(&format!("http://127.0.0.1:{port}/plain"))?
             .refused(422, "This page has no recipe the app can read.")?;
         ask(" ")?.refused(422, "Paste the address of a recipe page.")
     })();

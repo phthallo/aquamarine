@@ -494,12 +494,11 @@ fn calendar_range(env: &Env) -> Outcome {
         .refused(400, "dates must be YYYY-MM-DD")
 }
 
-const FEED_PORT: u16 = 3941;
-
 /// Serves `/school.ics` (a weekly class from tomorrow, three times, with an
 /// ETag it answers 304 to) and `/page.html` (a sign-in page) on a loopback
-/// port until `stop`; every request fails with 503 while `down`.
+/// `port` until `stop`; every request fails with 503 while `down`.
 fn serve_feed(
+    port: u16,
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     down: std::sync::Arc<std::sync::atomic::AtomicBool>,
 ) -> Result<std::thread::JoinHandle<()>, String> {
@@ -512,8 +511,8 @@ fn serve_feed(
          BEGIN:VEVENT\r\nUID:maths@school\r\nDTSTART:{start}T090000Z\r\nDTEND:{start}T100000Z\r\n\
          RRULE:FREQ=WEEKLY;COUNT=3\r\nSUMMARY:Maths\r\nLOCATION:Room 4\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
     );
-    let listener = std::net::TcpListener::bind(("127.0.0.1", FEED_PORT))
-        .map_err(|e| format!("cannot listen on 127.0.0.1:{FEED_PORT}: {e}"))?;
+    let listener = std::net::TcpListener::bind(("127.0.0.1", port))
+        .map_err(|e| format!("cannot listen on 127.0.0.1:{port}: {e}"))?;
     listener.set_nonblocking(true).map_err(|e| e.to_string())?;
     Ok(std::thread::spawn(move || {
         while !stop.load(Ordering::Relaxed) {
@@ -564,18 +563,19 @@ fn feeds(env: &Env) -> Outcome {
 
     let stop = Arc::new(AtomicBool::new(false));
     let down = Arc::new(AtomicBool::new(false));
-    let server = serve_feed(stop.clone(), down.clone())?;
-    let result = feed_checks(env, &down);
+    let port = super::ai::free_port()?;
+    let server = serve_feed(port, stop.clone(), down.clone())?;
+    let result = feed_checks(env, &down, port);
     stop.store(true, Ordering::Relaxed);
     let _ = server.join();
     result
 }
 
-fn feed_checks(env: &Env, down: &std::sync::atomic::AtomicBool) -> Outcome {
+fn feed_checks(env: &Env, down: &std::sync::atomic::AtomicBool, port: u16) -> Outcome {
     use std::sync::atomic::Ordering;
 
     let ws = env.workspace()?;
-    let url = format!("http://127.0.0.1:{FEED_PORT}/school.ics?token=secret");
+    let url = format!("http://127.0.0.1:{port}/school.ics?token=secret");
     let added = ws.post("/calendar_feeds", json!({ "url": url }))?;
     added.status(201)?;
     added.same("/name", json!("School"))?;
@@ -591,7 +591,7 @@ fn feed_checks(env: &Env, down: &std::sync::atomic::AtomicBool) -> Outcome {
         .refused(422, "That calendar is already added.")?;
     ws.post(
         "/calendar_feeds",
-        json!({ "url": format!("http://127.0.0.1:{FEED_PORT}/page.html") }),
+        json!({ "url": format!("http://127.0.0.1:{port}/page.html") }),
     )?
     .refused(422, "That link isn't a calendar file.")?;
     ws.post(

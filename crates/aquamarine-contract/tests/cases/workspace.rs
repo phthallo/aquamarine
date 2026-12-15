@@ -867,8 +867,9 @@ fn onboarding_model_routes(env: &Env) -> Outcome {
     ];
     let requests = Arc::new(Mutex::new(Vec::new()));
     let stop = Arc::new(AtomicBool::new(false));
+    let port = super::ai::free_port()?;
     let listener = super::ai::listen_in_turn(
-        3946,
+        port,
         requests,
         stop.clone(),
         Box::leak(answers.into_boxed_slice()),
@@ -880,7 +881,7 @@ fn onboarding_model_routes(env: &Env) -> Outcome {
         )?;
         ws.create(
             "/ai/providers",
-            json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:3946/v1", "model": "llama3" }),
+            json!({ "name": "Local", "kind": "openai", "base_url": format!("http://127.0.0.1:{port}/v1"), "model": "llama3" }),
         )?;
         let followed = ws.post("/onboarding/follow_up", asked.clone())?;
         followed.status(200)?;

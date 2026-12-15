@@ -470,11 +470,12 @@ fn assistant_no_ciphertext(env: &Env) -> Outcome {
     ]));
     let requests = Arc::new(Mutex::new(Vec::new()));
     let stop = Arc::new(AtomicBool::new(false));
-    let listener = super::ai::listen_in_turn(3987, requests.clone(), stop.clone(), turns)?;
+    let port = super::ai::free_port()?;
+    let listener = super::ai::listen_in_turn(port, requests.clone(), stop.clone(), turns)?;
     let result = (|| {
         ws.create(
             "/ai/providers",
-            json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:3987/v1", "model": "llama3", "api_key": "sk-contract-5555" }),
+            json!({ "name": "Local", "kind": "openai", "base_url": format!("http://127.0.0.1:{port}/v1"), "model": "llama3", "api_key": "sk-contract-5555" }),
         )?;
         let started = ws.post(
             "/ai/runs",
