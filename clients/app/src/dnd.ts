@@ -217,9 +217,19 @@ function targetAt(e: MouseEvent) {
   return null;
 }
 
+// The ghost sits below and right of the pointer, and flips to the other side
+// of it near the window's edge so the label stays on screen.
+const GHOST_OFFSET = 12;
+const GHOST_MARGIN = 4;
+function ghostAt(pointer: number, size: number, view: number) {
+  const after = pointer + GHOST_OFFSET;
+  if (!view || after + size <= view - GHOST_MARGIN) return after;
+  return Math.max(GHOST_MARGIN, Math.min(pointer - GHOST_OFFSET - size, view - GHOST_MARGIN - size));
+}
+
 export function track(e: MouseEvent) {
   if (!drag || foreign(e)) return;
-  drag.ghost.style.transform = `translate(${e.clientX + 12}px, ${e.clientY + 12}px)`;
+  drag.ghost.style.transform = `translate(${ghostAt(e.clientX, drag.ghost.offsetWidth, drag.doc.documentElement.clientWidth)}px, ${ghostAt(e.clientY, drag.ghost.offsetHeight, drag.doc.documentElement.clientHeight)}px)`;
   const next = targetAt(e);
   if (drag.target && drag.target.el !== next?.el) drag.target.handlers.leave();
   drag.target = next;
