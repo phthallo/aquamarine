@@ -1,6 +1,6 @@
 /* The picture of the person beside the first-run steps (ui/person_picture.tsx).
    It sits in the dusk band like the app preview did, and under the step on
-   narrow windows. The rest of the frame is the `.gate:has(> .gate-band)`
+   narrow windows. The rest of the frame is the `.gate.with-band`
    layout in app.css. */
 .gate.with-picture > .gate-band { order: -1; justify-items: center; padding: 40px 56px; overflow-y: auto; }
 /* Beside the step the picture never grows past the window: the memory
