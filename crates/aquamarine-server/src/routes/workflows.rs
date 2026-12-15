@@ -1218,10 +1218,7 @@ async fn count_attempt(pool: &PgPool, session: Uuid) -> Result<(), ApiError> {
     let now = time::now();
     let mut tx = pool.begin().await?;
     // A token not bound to a workspace may propose in two at once.
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))")
-        .bind(format!("workflow_proposals:{session}"))
-        .execute(&mut *tx)
-        .await?;
+    super::client_ids::xact_lock(&mut tx, &format!("workflow_proposals:{session}")).await?;
     let made: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM workflow_proposals_made WHERE session_id = $1 AND created_at > $2",
     )
@@ -1272,10 +1269,7 @@ async fn counts(
     account: Uuid,
     user: Uuid,
 ) -> Result<(i64, i64), sqlx::Error> {
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))")
-        .bind(format!("workflows:{account}:{user}"))
-        .execute(&mut *conn)
-        .await?;
+    super::client_ids::xact_lock(conn, &format!("workflows:{account}:{user}")).await?;
     sqlx::query_as(
         "SELECT COUNT(*) FILTER (WHERE proposed_by IS NULL), \
          COUNT(*) FILTER (WHERE proposed_by IS NOT NULL) FROM workflows \
@@ -5153,10 +5147,7 @@ pub(crate) async fn started_by_write(
     }
     let ids: Vec<Uuid> = candidates.iter().map(|(id, ..)| *id).collect();
     let mut starts = workflow_starts::of(conn, &ids).await?;
-    let preferences: Value = sqlx::query_scalar("SELECT preferences FROM accounts WHERE id = $1")
-        .bind(account)
-        .fetch_one(&mut *conn)
-        .await?;
+    let preferences = crate::preferences::of_account(conn, account).await?;
     let zone = time::zone_of(&preferences);
     let now = time::now();
     let mut written: BTreeMap<&str, Vec<Uuid>> = BTreeMap::new();

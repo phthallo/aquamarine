@@ -2,7 +2,9 @@
 // links to), a web link or a group's label. The surface draws the frame,
 // handles and selection; these draw what is inside it.
 
-import { createEffect, createMemo, createResource, createSignal, lazy, Match, onCleanup, Show, Suspense, Switch } from "solid-js";
+import { createEffect, createMemo, createResource, createSignal, lazy, Match, onCleanup, Show, Suspense, Switch, type Component } from "solid-js";
+import { Dynamic } from "solid-js/web";
+import type { LucideProps } from "lucide-solid";
 import type { Store } from "../../store";
 import type { Nav } from "../../screens/shell";
 import type { Page } from "../../types";
@@ -12,10 +14,11 @@ import { attempt, finishTask } from "../../notify";
 import { CheckButton } from "../../ui/check-button";
 import { useStore } from "../../solid";
 import { COARSE, useMedia } from "../../ui/responsive";
-import { RecordCard } from "../../ui/record_card";
+import { RecordCard, recordIcon } from "../../ui/record_card";
+import { savedPill } from "../../links";
 import { parseCoreRef } from "../../references";
 import { fileNoteTitle, type CanvasNode, type FileNode, type GroupNode, type LinkNode, type TextNode } from "../model";
-import type { CardSlot } from "../surface";
+import { textTitle, type CardSlot } from "../surface";
 import { baseName, cardPage, isAttachmentPath, isImagePath, soleRecord } from "./resolve";
 import "../../styles/canvas_cards.css";
 
@@ -29,11 +32,64 @@ interface Ctx { store: Store; nav: CardNav; slot: CardSlot }
 export function CanvasCard(props: Ctx) {
   const type = props.slot.node.type;
   const node = <T extends CanvasNode>() => props.slot.node as T;
-  if (type === "file") return <FileCard {...props} node={node<FileNode>} />;
-  if (type === "text") return <TextCard {...props} node={node<TextNode>} />;
-  if (type === "link") return <LinkCard node={node<LinkNode>} />;
   if (type === "group") return <GroupLabel {...props} node={node<GroupNode>} />;
-  return <div class="card-title">{String(type)}</div>;
+  // The title level draws the label the full card leads with, and mounts
+  // none of the body.
+  return (
+    <Show when={props.slot.level === "full" || props.slot.editing} fallback={<CardHeading {...props} />}>
+      {type === "file" ? <FileCard {...props} node={node<FileNode>} />
+        : type === "text" ? <TextCard {...props} node={node<TextNode>} />
+        : type === "link" ? <LinkCard node={node<LinkNode>} />
+        : <div class="card-title">{String(type)}</div>}
+    </Show>
+  );
+}
+
+// A card at the title level: a note's title, a record's icon or a task's
+// check state with its name, a text card's first line, a link's host.
+function CardHeading(props: Ctx) {
+  const n = props.slot.node;
+  // Most cards are plain text, which needs nothing from the store.
+  if (n.type === "text" && !soleRecord(n.text)) {
+    return <div class="card-heading"><span class="card-heading-text">{textTitle((props.slot.node as TextNode).text)}</span></div>;
+  }
+  return <StoreHeading {...props} />;
+}
+
+function StoreHeading(props: Ctx) {
+  const store = useStore(props.store);
+  const node = () => props.slot.node;
+  const heading = createMemo((): { text: string; icon?: Component<LucideProps> | null; done?: boolean; missing?: boolean } => {
+    store();
+    const n = node();
+    if (n.type === "file") {
+      const page = cardPage(props.store.pages, n);
+      if (page) return { text: page.locked ? "Encrypted note" : noteTitle(page) };
+      const name = baseName(n.file);
+      if (isAttachmentPath(n.file) && props.store.attachments.lookup(name)) return { text: name };
+      return { text: fileNoteTitle(n.file) ?? name, missing: true };
+    }
+    if (n.type === "link") {
+      try { return { text: new URL(n.url).host }; } catch { return { text: n.url, missing: true }; }
+    }
+    if (n.type !== "text") return { text: String(n.type) };
+    const sole = soleRecord(n.text);
+    if (!sole) return { text: textTitle(n.text) };
+    const core = parseCoreRef(sole.record);
+    const task = core?.kind === "task" ? props.store.tasks.get(core.id) : undefined;
+    if (task) return { text: task.title, done: task.status === "done" };
+    const slash = sole.record.indexOf("/");
+    const pill = savedPill(props.store, sole.record.slice(0, slash), sole.record.slice(slash + 1), sole.label);
+    return { text: pill.text, icon: recordIcon(props.store, sole.record, sole.label) };
+  });
+  return (
+    <div class="card-heading" classList={{ "card-missing": !!heading().missing, "card-heading-record": heading().icon !== undefined || heading().done !== undefined }}>
+      {/* A drawn circle, not an icon component: dozens mount at once while zooming. */}
+      <Show when={heading().done !== undefined}><span class="card-heading-check" classList={{ done: !!heading().done }} aria-hidden="true" /></Show>
+      <Show when={heading().icon}>{(icon) => <Dynamic component={icon()} aria-hidden="true" />}</Show>
+      <span class="card-heading-text">{heading().text}</span>
+    </div>
+  );
 }
 
 // The slot for a card drawn outside the surface, as the phone list draws

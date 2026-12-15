@@ -682,10 +682,10 @@ describe("AI on a canvas", () => {
   // The canvas "Launch board" with one text card. jsdom lays nothing out:
   // every element is 800×600 at the top left, so the card is fitted in the
   // middle. `under` is what the pointer is over.
-  async function openCanvas(providers: unknown[] = []) {
+  async function openCanvas(providers: unknown[] = [], layout = "anchored") {
     proto.getBoundingClientRect = () => new DOMRect(0, 0, 800, 600);
     const body = JSON.stringify({ nodes: [{ id: "a", type: "text", text: "Ship the beta", x: 0, y: 0, width: 200, height: 100 }], edges: [] });
-    const opened = await open("anchored", "page/c1", { pages: [{ id: "c1", title: "Launch board", kind: "canvas", body, tags: [], links: [], updated_at: "2026-11-01T10:00:00Z" }] }, providers, {
+    const opened = await open(layout, "page/c1", { pages: [{ id: "c1", title: "Launch board", kind: "canvas", body, tags: [], links: [], updated_at: "2026-11-01T10:00:00Z" }] }, providers, {
       actions: [], blocks: [{ type: "text", text: "Book the venue first." }]
     });
     const surface = await vi.waitFor(() => {
@@ -757,6 +757,52 @@ describe("AI on a canvas", () => {
       expect(node).toMatchObject({ type: "text", text: "**what comes first?**\n\nBook the venue first.", width: 360 });
       expect(node.x + node.width / 2).toBe(200);
       expect(node.y + node.height / 2).toBe(50);
+    } finally {
+      store.stop();
+    }
+  });
+
+  it("command box: Place on canvas closes the box, so the placed answer is seen, selected", async () => {
+    const { store, surface } = await openCanvas([], "command");
+    try {
+      fireEvent.keyDown(document, { key: "j", ctrlKey: true });
+      await wait();
+      const box = document.querySelector<HTMLElement>(".ai-command")!;
+      type(box.querySelector("textarea")!, "what comes first?");
+      await vi.waitFor(() => expect(box.querySelector(".ai-to-canvas")).not.toBeNull(), { timeout: 2000 });
+
+      button(box, "Place on canvas").click();
+      await wait();
+      expect(document.querySelector(".ai-command")).toBeNull();
+      const placed = [...surface.querySelectorAll<HTMLElement>(".canvas-card")].find((c) => c.dataset.node !== "a")!;
+      expect(placed.textContent).toContain("Book the venue first.");
+      expect(placed.classList.contains("selected")).toBe(true);
+    } finally {
+      store.stop();
+    }
+  });
+
+  // Last: the canvas keeps the view it is left at for the next one opened.
+  it("beside changes: Place on canvas pans an answer for a spot since panned off screen back into view", async () => {
+    const { store, surface, under } = await openCanvas();
+    under(surface);
+    try {
+      fireEvent.pointerMove(surface, { clientX: 500, clientY: 300 });
+      fireEvent.keyDown(document, { key: "j", ctrlKey: true });
+      await wait();
+      const card = document.querySelector<HTMLElement>(".ai-card")!;
+      type(card.querySelector("textarea")!, "what comes first?");
+      await vi.waitFor(() => expect(card.querySelector(".ai-to-canvas")).not.toBeNull(), { timeout: 2000 });
+      fireEvent.wheel(surface, { deltaX: 3000, deltaY: 0 });
+      await wait();
+
+      button(card, "Place on canvas").click();
+      await wait();
+      const placed = [...surface.querySelectorAll<HTMLElement>(".canvas-card")].find((c) => c.dataset.node !== "a")!;
+      const [, x, , zoom] = /translate\(([-\d.e]+)px, ([-\d.e]+)px\) scale\(([\d.e-]+)\)/.exec(surface.querySelector<HTMLElement>(".canvas-world")!.style.transform)!.map(Number);
+      const left = Number.parseFloat(placed.style.left) * zoom + x;
+      expect(left).toBeGreaterThanOrEqual(0);
+      expect(left + Number.parseFloat(placed.style.width) * zoom).toBeLessThanOrEqual(800);
     } finally {
       store.stop();
     }

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { aiNote, entryAnchor, journalEntry, withAddition, withJournalEntry, withoutJournalEntry } from "../src/journal";
+import { aiNote, entryAnchor, journalAuthor, journalEntries, journalEntry, withAddition, withJournalEntry, withoutJournalEntry } from "../src/journal";
 
 const E = "**09:05** saw sam at the park";
 
@@ -15,6 +15,21 @@ describe("journal entries in the daily note", () => {
     ["America/New_York", "**19:30** late train"]
   ])("stamps the time on the workspace clock in %s, not the device's", (tz, expected) => {
     expect(journalEntry(new Date("2026-11-03T00:30:00Z"), "late train", "", tz)).toBe(expected);
+  });
+
+  it("names the writer in a workspace with other members, and the stamp still reads as the entry's anchor", () => {
+    const entry = journalEntry(new Date(2026, 10, 21, 9, 5), "saw sam", "", undefined, journalAuthor({ user: { name: "Ben" }, account: { others: [{}] } }));
+    expect(entry).toBe("**09:05 · Ben** saw sam");
+    expect(entryAnchor(entry)).toBe("09:05");
+    const body = withJournalEntry(`## Journal\n\n${E}\n`, entry);
+    expect(journalEntries(body)).toEqual([{ anchor: "09:05", text: "saw sam at the park" }, { anchor: "09:05", text: "saw sam" }]);
+    // The next entry that minute gets the seconds, whoever wrote the first.
+    expect(journalEntry(new Date(2026, 10, 21, 9, 5, 7), "rain", body)).toBe("**09:05:07** rain");
+  });
+
+  it("names no writer in a workspace of one", () => {
+    expect(journalAuthor({ user: { name: "Ben" }, account: {} })).toBeNull();
+    expect(journalEntry(new Date(2026, 10, 21, 9, 5), "saw sam at the park", "", undefined, null)).toBe(E);
   });
 
   // Tasks link to an entry by its stamp, so no two entries share one.

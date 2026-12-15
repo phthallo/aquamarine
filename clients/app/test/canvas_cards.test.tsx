@@ -235,22 +235,41 @@ describe("dropping on a canvas", () => {
   });
 });
 
-describe("cards for screen readers", () => {
-  async function board(nodes: CanvasNode[], pageList: Page[] = []) {
-    const proto = HTMLElement.prototype as unknown as { getBoundingClientRect?: () => DOMRect };
-    proto.getBoundingClientRect = () => new DOMRect(0, 0, 1600, 1200);
-    onTestFinished(() => { delete proto.getBoundingClientRect; });
-    const server = fakeServer({ pages: pageList });
-    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
-    await store.refresh();
-    const nav = { go: vi.fn(), page: vi.fn(), task: vi.fn(), open: vi.fn(), openTab: vi.fn() } as unknown as Nav;
-    const { container, unmount } = render(() => <CanvasPage store={store} nav={nav} pageId="c1" title="Board" body={serializeCanvas({ nodes, edges: [] })} onBody={() => {}} />);
-    onTestFinished(() => { unmount(); store.stop(); });
-    await wait();
-    const label = (id: string) => container.querySelector(`[data-node="${id}"]`)?.getAttribute("aria-label");
-    return { store, container, label };
-  }
+// A canvas page on a 1600 by 1200 surface, opened fitted to `nodes`.
+async function board(nodes: CanvasNode[], pageList: Page[] = []) {
+  const proto = HTMLElement.prototype as unknown as { getBoundingClientRect?: () => DOMRect };
+  proto.getBoundingClientRect = () => new DOMRect(0, 0, 1600, 1200);
+  onTestFinished(() => { delete proto.getBoundingClientRect; });
+  const server = fakeServer({ pages: pageList });
+  const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+  await store.refresh();
+  const nav = { go: vi.fn(), page: vi.fn(), task: vi.fn(), open: vi.fn(), openTab: vi.fn() } as unknown as Nav;
+  const { container, unmount } = render(() => <CanvasPage store={store} nav={nav} pageId="c1" title="Board" body={serializeCanvas({ nodes, edges: [] })} onBody={() => {}} />);
+  onTestFinished(() => { unmount(); store.stop(); });
+  await wait();
+  const label = (id: string) => container.querySelector(`[data-node="${id}"]`)?.getAttribute("aria-label");
+  return { store, container, label };
+}
 
+describe("cards zoomed out to the title level", () => {
+  it("keep their look and lead with the same label as up close, without their bodies", async () => {
+    // Fitted across 5000 px, the view opens at about 30%.
+    const { container } = await board([
+      { id: "a", type: "text", text: "\n## **Pack** the [[Tent|tent]]\n\nRest of the card", x: 0, y: 0, width: 300, height: 200 },
+      { id: "b", type: "text", text: "[Milk run](aquamarine:aquamarine/task-t1)", x: 2400, y: 0, width: 260, height: 60 },
+      { id: "c", type: "text", text: "Done?", x_aquamarine_shape: "ellipse", color: "4", x: 4700, y: 0, width: 300, height: 200 }
+    ]);
+    expect(container.querySelector(".canvas-world")?.getAttribute("data-level")).toBe("title");
+    const card = (id: string) => container.querySelector<HTMLElement>(`[data-node="${id}"]`)!;
+    expect(["a", "b", "c"].map((id) => card(id).querySelector(".card-heading")?.textContent)).toEqual(["Pack the tent", "Buy milk", "Done?"]);
+    // The open check of a task not done.
+    expect(card("b").querySelector(".card-heading-check")?.classList.contains("done")).toBe(false);
+    expect([card("c").dataset.shape, card("c").dataset.color]).toEqual(["ellipse", "4"]);
+    expect(container.querySelector(".card-prose, .card-record")).toBeNull();
+  });
+});
+
+describe("cards for screen readers", () => {
   it("names a card whose note, canvas or file is gone as missing", async () => {
     const { label } = await board([
       file("Notes/Gone.md", { id: "a" }),

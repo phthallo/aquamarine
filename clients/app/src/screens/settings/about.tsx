@@ -93,7 +93,7 @@ export function About(props: { store: Store }) {
     } catch {
       setBugHint("Diagnostics weren't copied. Copy them from Developer → Diagnostics and paste them into the form.");
     }
-    await attempt(() => openExternal(bugReportUrl(CLIENT_VERSION, inTauri() ? "desktop" : "web")));
+    await attempt(() => openExternal(bugReportUrl(CLIENT_VERSION)));
   }
   return (
     <>

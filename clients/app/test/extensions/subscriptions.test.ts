@@ -71,7 +71,7 @@ describe("subscriptions extension", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     today("2026-03-10");
     const s = await subscriptions();
-    const id = await s.act("save", { sub_name: "Netflix", amount: "15.99", currency: "usd", cycle: "quarterly", next_renewal: "2026-03-20", remind_days: "3", active: "1" }, "new");
+    const id = await s.act("save", { sub_name: "Netflix", amount: "15.99", currency: "USD", cycle: "quarterly", next_renewal: "2026-03-20", remind_days: "3", active: "1" }, "new");
 
     // The renewals follow the save, while the record's page is already open.
     await vi.waitFor(() => expect(s.data(id)).toMatchObject({ name: "Netflix", amount: 15.99, currency: "USD", cycle: "quarterly", next_renewal: "2026-03-20", reminder_for: "2026-03-20" }));
@@ -192,16 +192,61 @@ describe("subscriptions extension", () => {
     const s = await subscriptions({ timezone: "Asia/Tokyo" });
     const page = document.createElement("div");
     page.innerHTML = await s.view("new");
-    expect(page.querySelector<HTMLInputElement>("input[name=currency]")!.value).toBe("JPY");
+    expect(page.querySelector<HTMLSelectElement>("select[name=currency]")!.value).toBe("JPY");
   });
 
-  it("mentions asking the AI on the empty list only while Use AI is on", async () => {
+  it("repairs a currency the old text box cut to three letters, and marks one it can't tell until it is changed", async () => {
+    const s = await subscriptions({ timezone: "Australia/Sydney" });
+    const dol = s.add({ name: "Spotify", amount: 19.99, currency: "DOL", cycle: "monthly", next_renewal: "2030-01-20", remind_days: 0 });
+    const yen = s.add({ name: "Nikkei", amount: 4277, currency: "YEN", cycle: "monthly", next_renewal: "2030-01-20", remind_days: 0 });
+    const kro = s.add({ name: "Svenska Dagbladet", amount: 99, currency: "KRO", cycle: "monthly", next_renewal: "2030-01-20", remind_days: 0 });
+    const list = new DOMParser().parseFromString(await s.list(), "text/html");
+    expect([s.data(dol).currency, s.data(yen).currency, s.data(kro).currency]).toEqual(["AUD", "JPY", "KRO"]);
+    const flagged = [...list.querySelectorAll(".ext-rows li")].filter((li) => li.textContent!.includes("Unknown currency")).map((li) => li.querySelector("strong")!.textContent);
+    expect(flagged).toEqual(["Svenska Dagbladet"]);
+
+    const edit = new DOMParser().parseFromString(await s.view(`${kro}/edit`), "text/html");
+    const select = edit.querySelector<HTMLSelectElement>("select[name=currency]")!;
+    expect(select.selectedOptions[0].textContent).toBe("KRO · not a currency");
+    const form = { sub_name: "Svenska Dagbladet", amount: "99", cycle: "monthly", next_renewal: "2030-01-20", remind_days: "0", active: "1" };
+    expect(await s.act("save", { ...form, currency: "KRO" }, `${kro}/edit`)).toBe(`${kro}/edit`);
+    const refused = new DOMParser().parseFromString(await s.view(`${kro}/edit`), "text/html");
+    expect(refused.querySelector("select[name=currency]")!.closest("label")!.querySelector(".ext-field-error")!.textContent).toBe("Choose a currency from the list.");
+    await s.act("save", { ...form, currency: "SEK" }, `${kro}/edit`);
+    expect(s.data(kro).currency).toBe("SEK");
+  });
+
+  it("groups active subscriptions by when they renew, or by category once switched, with paused ones last", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    today("2026-03-10");
     const s = await subscriptions();
-    const empty = async () => new DOMParser().parseFromString(await s.list(), "text/html").querySelector(".ext-empty p")!.textContent;
-    expect(await empty()).toBe("No subscriptions yet. Add what you pay for.");
-    s.server.me.user.ai_enabled = true;
-    await s.store.refresh();
-    expect(await empty()).toBe("No subscriptions yet. Add what you pay for, or press Ctrl+J and ask the AI to add them.");
+    for (const [name, next_renewal, category] of [
+      ["Newspaper", "2027-01-05", "News"], ["Cloud", "2026-04-02", null], ["Music", "2026-03-25", "Streaming"],
+      ["Video", "2026-03-12", "Streaming"], ["Gym", "2026-03-16", null]
+    ] as const) s.add({ name, amount: 5, currency: "USD", cycle: "yearly", next_renewal, remind_days: 0, ...(category ? { category } : {}) });
+    s.add({ name: "Old gym", amount: 5, currency: "USD", cycle: "monthly", next_renewal: "2026-03-11", remind_days: 0, active: false });
+    const groups = async () => {
+      const page = new DOMParser().parseFromString(await s.list(), "text/html");
+      return [...page.querySelectorAll("section")].map((sec) => `${sec.querySelector("h2")!.textContent}: ${[...sec.querySelectorAll("strong")].map((b) => b.textContent).join(", ")}`);
+    };
+
+    expect(await groups()).toEqual(["This week: Video, Gym", "Later in March: Music", "April: Cloud", "January 2027: Newspaper", "Paused: Old gym"]);
+    await s.act("group", { value: "category" });
+    expect(await groups()).toEqual(["News: Newspaper", "Streaming: Music, Video", "Other: Cloud, Gym", "Paused: Old gym"]);
+  });
+
+  it("marks a paused subscription by its name with Resume beside Edit, and keeps a reminder saved outside the menu", async () => {
+    const s = await subscriptions();
+    const id = s.add({ name: "Netflix", amount: 15.99, currency: "USD", cycle: "monthly", next_renewal: "2030-03-20", remind_days: 5, active: false });
+    const page = new DOMParser().parseFromString(await s.view(id), "text/html");
+    expect(page.querySelector("h1")!.textContent).toBe("Netflix Paused");
+    expect([...page.querySelectorAll(".ext-overflow > button:not([data-collapse=always])")].map((b) => b.textContent)).toEqual(["Edit", "Resume"]);
+    expect(page.querySelector(".ext-facts-list")!.textContent).not.toContain("Paused");
+
+    const edit = new DOMParser().parseFromString(await s.view(`${id}/edit`), "text/html");
+    const remind = edit.querySelector<HTMLSelectElement>("select[name=remind_days]")!;
+    expect([...remind.options].map((o) => o.textContent)).toEqual(["Off", "1 day before", "3 days before", "5 days before", "7 days before", "14 days before"]);
+    expect(remind.value).toBe("5");
   });
 
   it("adds up active subscriptions a month and a year per currency, leaving out inactive ones, and lists each as a row", async () => {
@@ -215,15 +260,15 @@ describe("subscriptions extension", () => {
 
     const page = document.createElement("div");
     page.innerHTML = await s.list();
-    const totals = page.querySelector(".ext-lede")!.textContent!;
-    // 10 + 12 × 52 / 12 + 120 / 12 + 30 / 3 = 82 a month.
-    expect(totals).toMatch(/≈ \D*82\.00 \/ month · \D*984 \/ year/);
-    expect(totals).toMatch(/≈ \D*5\.00 \/ month · \D*60 \/ year/);
-    expect([...page.querySelectorAll("h2")].map((h) => h.textContent)).toEqual(["Other", "Inactive"]);
+    const totals = [...page.querySelectorAll(".sub-totals p")].map((p) => p.textContent);
+    // 10 + 12 × 52 / 12 + 120 / 12 + 30 / 3 = 82 a month, the one large figure.
+    expect(page.querySelector(".sub-total")!.textContent).toMatch(/^≈ \D*82\.00$/);
+    expect(totals[0]).toMatch(/≈ \D*82\.00 \/ month · \D*984 \/ year/);
+    expect(totals[1]).toMatch(/≈ \D*5\.00 \/ month · \D*60 \/ year/);
+    expect([...page.querySelectorAll("h2")].map((h) => h.textContent)).toEqual(["April", "Paused"]);
     // Rows are markup, not escaped text.
     expect([...page.querySelectorAll(".ext-rows button.ext-item strong")].map((b) => b.textContent))
       .toEqual(["Backup", "Domain", "Lunch box", "Netflix", "Zeitung", "Old gym"]);
-    expect([...page.querySelectorAll(".ext-rows .chip")].map((c) => c.closest("li")!.querySelector("strong")!.textContent)).toEqual(["Old gym"]);
     expect(page.textContent).not.toContain("<");
     expect(s.events().map((e) => e.title).some((t) => t.startsWith("Old gym"))).toBe(false);
   });

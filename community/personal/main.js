@@ -164,7 +164,7 @@ function readParagraphs(notes) {
 // per-member "About me" goes here for a workspace with more than one member,
 // where the assistant skips the memory note; the SDK tells neither yet.
 function introduction(memory) {
-  if (!memory) return html`<p class="ext-lede"><button type="button" class="ext-link" data-action="write_memory">Write a memory note</button></p>`;
+  if (!memory) return html`<p class="ext-lede"><button type="button" class="btn small" data-action="write_memory">Write a memory note</button></p>`;
   const read = paragraphOf(memory);
   const long = read?.long ? html`<p class="muted">The assistant reads the first 2,000 characters.</p>` : null;
   return html`<p class="ext-lede"><button type="button" class="personal-memory" data-note="${memory.id}">${read?.text || "Open your memory note"}</button></p>${long}`;
@@ -205,13 +205,19 @@ function updateStatus(status) {
   const waiting = count
     ? html` <button type="button" class="ext-link" data-action="review_changes">${count === 1 ? "1 change waiting" : `${count.toLocaleString()} changes waiting`}</button>`
     : "";
-  const button = (action, label) => html` <button type="button" class="ext-link" data-action="${action}">${label}</button>`;
-  const block = (text, action = "") => html`<section class="section personal-update"><h2>Daily update</h2><p class="personal-status">${text}${action}${waiting}</p></section>`;
-  if (status.ai_off) return block("Needs AI, which is off.", button("ai_settings", "Open Settings"));
+  const link = (action, label) => html` <button type="button" class="ext-link" data-action="${action}">${label}</button>`;
+  // One quiet action in the heading row; the state line under it.
+  const block = (text, action, extra = "") => ui.section("Daily update", html`<p class="personal-status">${text}${extra}${waiting}</p>`, { action });
+  if (status.ai_off) return block("Needs AI, which is off.", { label: "Open Settings", action: "ai_settings" });
   if (!status.set_up) {
-    return html`<section class="section personal-update"><h2>Daily update</h2><p class="personal-status">Keep these pages updated from your notes.${button("turn_on", "Turn on")}</p><p class="muted">Once a day, sends the notes you changed to your AI model and updates these pages. You can undo each update.</p></section>`;
+    return block("Keep these pages updated from your notes.", {
+      label: "Turn on",
+      action: "turn_on",
+      confirm: "Turn on the daily update?",
+      body: "Once a day, sends the notes you changed to your AI model and updates these pages. You can undo each update."
+    });
   }
-  if (!status.enabled) return block("Paused.", button("turn_on", "Resume"));
+  if (!status.enabled) return block("Paused.", { label: "Resume", action: "turn_on" });
   const last = status.last_run;
   if (last?.status === "running") return block("Updating now.");
   if (status.due && status.runs_on === "device") return block("Runs the next time the app is open.");
@@ -219,8 +225,9 @@ function updateStatus(status) {
   if (last?.status === "cancelled") return block("The last update was stopped.");
   if (last?.status === "done" && last.changed?.length) {
     // The waiting link already opens the run's changes.
-    const links = [last.undoable && button("undo_run", "Undo"), !count && button("review_changes", "Show changes")].filter(Boolean);
-    return block(html`Changed ${plural(last.changed.length, "page")} ${ui.date(last.at, { relative: true })}.`, links.length === 2 ? html`${links[0]} ·${links[1]}` : links[0] || "");
+    const text = html`Changed ${plural(last.changed.length, "page")} ${ui.date(last.at, { relative: true })}.`;
+    if (!last.undoable) return block(text, count ? null : { label: "Show changes", action: "review_changes" });
+    return block(text, { label: "Undo", action: "undo_run" }, count ? "" : link("review_changes", "Show changes"));
   }
   if (last?.status === "done") return block(html`Updated ${ui.date(last.at, { relative: true })}.`);
   return block("Updates once a day.");
@@ -241,11 +248,12 @@ function undoToast(undone, failed) {
 // `close` is null when People can't be read, such as with "No other
 // extensions" chosen.
 function closePeople(close) {
+  const title = "People close to you";
   if (!close?.length) {
-    return html`<section class="section personal-people"><h2>People close to you</h2><p>Set what someone is to you, such as sister, on their page in People. <button type="button" class="ext-link" data-action="close_people">Open People</button></p></section>`;
+    return ui.section(title, html`<p>Set what someone is to you, such as sister, on their page in People.</p>`, { action: { label: "Open People", action: "close_people" } });
   }
-  return html`<section class="section personal-people"><h2>People close to you</h2><ul class="personal-close">${close.map((p) =>
-    html`<li><button type="button" class="ext-link" data-action="open_person" data-value="${p.id}">${p.name}</button> <span class="muted">${p.label}</span></li>`)}</ul></section>`;
+  return ui.section(title, html`<ul class="personal-close">${close.map((p) =>
+    html`<li><button type="button" class="ext-link" data-action="open_person" data-value="${p.id}">${p.name}</button> <span class="muted">${p.label}</span></li>`)}</ul>`);
 }
 
 function moveNotice(old) {
@@ -403,7 +411,7 @@ async function answerQuestion(question, text) {
 
 function questionsBlock(left) {
   if (!left) return null;
-  return html`<section class="section personal-questions"><h2>Questions</h2><p>${plural(left, "question")} left for your memory note. <button type="button" class="ext-link" data-go="questions">Answer</button></p></section>`;
+  return ui.section("Questions", html`<p>${plural(left, "question")} left for your memory note.</p>`, { action: { label: "Answer", go: "questions" } });
 }
 
 // Questions answered since the page was opened stay in their place, so the

@@ -22,6 +22,7 @@ import { AiSession, SEALED_NOTE_WRITES } from "./ai_session";
 import { CaptureChat } from "./capture";
 import { Attachments, renameLinks, type Placed } from "./attachments";
 import { mergeCanvas } from "./canvas/merge";
+import { mergeLines } from "./text_merge";
 import { canvasTexts, fileNotes, parseCanvas } from "./canvas/model";
 import { outboxDb, storageOutbox, type OutboxDb } from "./outbox_db";
 import { takeBootMe } from "./boot_me";
@@ -31,6 +32,10 @@ import { isNote, isNoteOrCanvas } from "./page_kind";
 import { prefOf, preferencesOf } from "./preferences";
 
 const SYNC_EVERY = 30000;
+// While the window is visible and focused, so another member's or device's
+// change shows within seconds. Only one tab of a browser has focus, so
+// several open tabs add one fast poller at most.
+const FOCUSED_SYNC_EVERY = 5000;
 // A snapshot older than this is refetched in full on start; the server
 // prunes the change feed after 90 days, and the page list is capped.
 const REFRESH_EVERY = 24 * 60 * 60 * 1000;
@@ -1582,7 +1587,13 @@ export class Store extends EventTarget {
     const refreshedAt = Number(this.read(this.copyKey("refreshed_at")) || 0);
     if (this.me && this.cursor > 0 && Date.now() - refreshedAt < REFRESH_EVERY) this.sync({ resume: true });
     else this.refresh();
-    this._timer = setInterval(() => this.sync(), SYNC_EVERY);
+    let last = Date.now();
+    this._timer = setInterval(() => {
+      const focused = typeof document !== "undefined" && document.visibilityState === "visible" && document.hasFocus();
+      if (!focused && Date.now() - last < SYNC_EVERY) return;
+      last = Date.now();
+      this.sync();
+    }, FOCUSED_SYNC_EVERY);
     globalThis.addEventListener?.("online", this._onOnline);
     globalThis.addEventListener?.("offline", this._onOffline);
   }
@@ -2864,8 +2875,9 @@ export class Store extends EventTarget {
 
   // `current`: the page as the server has it now. Lines added to the end
   // of it elsewhere since the edit began (a workflow's append) are added to
-  // the end of this device's version. Any other change to the body is kept
-  // as a copy, and this device's version goes on the page. The edit is then
+  // the end of this device's version, and lines changed elsewhere that this
+  // device left alone are merged in. Lines both sides changed are kept as a
+  // copy of the server's body, and this device's version goes on the page. The edit is then
   // based on the server's copy, so a retry after a failed send adds the
   // lines once and makes no second copy.
   private async settleConflict(api: Api, entry: Extract<Entry, { kind: "page.update" }>, current: Page) {
@@ -2874,7 +2886,7 @@ export class Store extends EventTarget {
       const canvas = (current.kind ?? this.pages.get(entry.id)?.kind) === "canvas";
       const merged = entry.copy_uid ? null
         : canvas ? mergeCanvas(entry.base_body ?? "", entry.attrs.body ?? "", current.body)
-          : withAddedLines(entry.base_body ?? "", current.body, entry.attrs.body ?? "");
+          : withAddedLines(entry.base_body ?? "", current.body, entry.attrs.body ?? "") ?? mergeLines(entry.base_body ?? "", entry.attrs.body ?? "", current.body);
       if (merged != null) entry.attrs = { ...entry.attrs, body: merged };
       else {
         entry.copy_uid ??= crypto.randomUUID();
@@ -3091,7 +3103,7 @@ export class Store extends EventTarget {
     const known = this.pages.get(id);
     const now = new Date().toISOString();
     const edited = attrs.title != null || attrs.body != null || attrs.icon !== undefined;
-    const page = { ...(known || { id, title: "", tags: [], links: [] }), ...attrs, id, updated_at: now, ...(edited ? { edited_at: now } : {}) } as Page;
+    const page = { ...(known || { id, title: "", tags: [], links: [] }), ...attrs, id, updated_at: now, ...(edited ? { edited_at: now, edited_by: undefined } : {}) } as Page;
     this.pages.set(id, page);
     const baseBody = attrs.body != null ? base ?? known?.body : undefined;
     // The record's updated_at is the server's while no write to it waits;

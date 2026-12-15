@@ -65,6 +65,16 @@ pub struct Account {
     /// Every preference with its value or default. Some (layouts, theme
     /// tokens) are the clients' own shapes, so they stay JSON.
     pub preferences: Map<String, Value>,
+    /// The workspace's other members, so a client can say who wrote what.
+    /// Left out in a workspace of one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub others: Vec<OtherMember>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct OtherMember {
+    pub user_id: String,
+    pub name: String,
 }
 
 /// `GET /onboarding` and `PATCH /onboarding`.

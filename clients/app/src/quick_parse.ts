@@ -6,6 +6,12 @@ import { PRIORITIES, REPEATS } from "./task_choices";
 // A task line typed without the AI: "- [ ] call mum", "[ ] call mum".
 export const TASK_LINE = /^\s*(?:-\s*)?\[\s?\]\s+(.+)$/;
 
+// A checkbox line for a task. A title saved with a box of its own, as
+// captures once kept "[ ] milk", gets no second one.
+export function checkboxLine(title: string, done: boolean) {
+  return `- [${done ? "x" : " "}] ${title.replace(/^\s*(?:(?:[-*+]\s+)?\[[ xX]\]\s+)+/, "")}`;
+}
+
 // The task text of the line the caret is on, or null when that line is
 // not a task line.
 export function taskAtCaret(text: string, caret: number) {

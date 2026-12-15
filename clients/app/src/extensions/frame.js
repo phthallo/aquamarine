@@ -660,11 +660,66 @@ export function runFrame(root, port, keys, own) {
     try { if (was.start != null) el.setSelectionRange(was.start, was.end); } catch { /* number inputs have no selection */ }
   };
 
+  // Forms marked data-guard (ui.formPage, ui.inlineForm): their Save waits
+  // for a change, Ctrl+Enter saves, and leaving a changed one asks first. A
+  // form drawn with errors is one the person already changed.
+  var changed = new WeakSet();
+  var syncSave = (form) => {
+    var on = changed.has(form) || form.dataset.guard === "ready" || !!form.querySelector(".ext-field-error, .ext-error");
+    for (var b of form.querySelectorAll("[data-save]")) if (saving?.button !== b) b.disabled = !on;
+  };
+  var markChanged = (form) => {
+    if (!form || !form.hasAttribute("data-guard") || changed.has(form)) return;
+    changed.add(form);
+    syncSave(form);
+  };
+  var changedForm = () => [...root.querySelectorAll("form[data-guard]")].find((f) => changed.has(f)) || null;
+
+  // ui.autosave fields save a second after typing stops and when they lose
+  // focus, one at a time. A render ends a save; "idle" means it failed.
+  var AUTOSAVE_MS = 1000;
+  var SLOW_MS = 400;
+  var timers = new Map();
+  var queued = [];
+  var inFlight = null;
+  var autosaveField = (name) => [...root.querySelectorAll("[data-autosave]")].find((el) => el.name === name) || null;
+  var saveState = (el) => el?.closest(".ext-autosave")?.querySelector(".ext-save-state") || null;
+  function autosave(name, force) {
+    clearTimeout(timers.get(name));
+    timers.delete(name);
+    var el = autosaveField(name);
+    if (!el || (!force && el.value === el.defaultValue)) return;
+    if (inFlight) { if (!queued.includes(name)) queued.push(name); return; }
+    inFlight = { name, slow: setTimeout(() => { var s = saveState(autosaveField(name)); if (s) s.textContent = "Saving…"; }, SLOW_MS) };
+    port.post({ t: "act", action: el.dataset.autosave, data: { [name]: el.value } });
+  }
+  function autosaveDone(failed) {
+    if (!inFlight) return;
+    clearTimeout(inFlight.slow);
+    var name = inFlight.name;
+    inFlight = null;
+    var state = saveState(autosaveField(name));
+    if (failed && state) {
+      state.textContent = "Couldn't save. ";
+      var retry = doc.createElement("button");
+      retry.type = "button";
+      retry.className = "btn-quiet small";
+      retry.dataset.autosaveRetry = name;
+      retry.textContent = "Retry";
+      state.append(retry);
+    }
+    var next = queued.shift();
+    if (next) autosave(next, false);
+  }
+
   var render = (html) => {
     observer?.disconnect();
     var was = fieldInUse();
     root.innerHTML = html;
     restore(was);
+    if (was?.edited) markChanged(doc.activeElement?.form);
+    for (var form of root.querySelectorAll("form[data-guard]")) syncSave(form);
+    autosaveDone(false);
     drawCharts(root);
     enhanceMenus(root);
     enhancePickers(root, suggest);
@@ -694,7 +749,7 @@ export function runFrame(root, port, keys, own) {
       root.parentElement?.classList.toggle("ext-wide", m.wide === true);
       render(String(m.html));
     }
-    else if (m.t === "idle") idle();
+    else if (m.t === "idle") { idle(); autosaveDone(true); }
     else if (m.t === "style") { style(m); measure(); }
     else if (m.t === "tile" && own) {
       var data = doc.documentElement.dataset;
@@ -733,8 +788,15 @@ export function runFrame(root, port, keys, own) {
     }
     var tag = target.closest("button[data-tag]");
     if (tag) { e.preventDefault(); port.post({ t: "tag", name: tag.dataset.tag || "" }); return; }
+    var retry = target.closest("[data-autosave-retry]");
+    if (retry) { e.preventDefault(); autosave(retry.dataset.autosaveRetry, true); return; }
     var go = target.closest("[data-go]");
-    if (go) { e.preventDefault(); port.post({ t: "go", path: go.dataset.go || "" }); return; }
+    if (go) {
+      e.preventDefault();
+      var leaving = changedForm();
+      port.post({ t: "go", path: go.dataset.go || "", confirm: leaving ? { title: "Discard changes?", label: "Discard", danger: true } : null });
+      return;
+    }
     var ref = target.closest("[data-ref]");
     if (ref) { e.preventDefault(); port.post({ t: "ref", ref: ref.dataset.ref || "" }); return; }
     var note = target.closest("[data-note]");
@@ -750,10 +812,28 @@ export function runFrame(root, port, keys, own) {
     if (button && !(button.type === "submit" && button.form)) {
       e.preventDefault();
       port.post({ t: "act", action: button.dataset.action, data: { value: button.dataset.value ?? button.value }, confirm: confirmOf(button) });
+      return;
     }
+    // A picker's own buttons, such as a chip's remove, change the form.
+    var pressed = target.closest("button");
+    if (pressed && pressed.type === "button" && pressed.form) markChanged(pressed.form);
+  });
+  root.addEventListener("input", (e) => {
+    var input = e.target;
+    markChanged(input.form);
+    if (input.matches?.("[data-autosave]")) {
+      var s = saveState(input);
+      if (s && !(inFlight && inFlight.name === input.name)) s.textContent = "";
+      clearTimeout(timers.get(input.name));
+      timers.set(input.name, setTimeout(() => autosave(input.name, false), AUTOSAVE_MS));
+    }
+  });
+  root.addEventListener("focusout", (e) => {
+    if (e.target.matches?.("[data-autosave]")) autosave(e.target.name, false);
   });
   root.addEventListener("change", (e) => {
     var input = e.target;
+    markChanged(input.form);
     if (!input.matches("input[data-action], select[data-action], textarea[data-action]")) return;
     var data = { value: input.type === "checkbox" ? input.checked : input.value };
     if (input.dataset.value != null) data.item = input.dataset.value;
@@ -778,6 +858,17 @@ export function runFrame(root, port, keys, own) {
 
   keys.addEventListener("keydown", (e) => {
     if (e.defaultPrevented) return;
+    // Ctrl+Enter saves the form being typed in, or the page's only form.
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key === "Enter") {
+      var forms = root.querySelectorAll("form[data-guard]");
+      var form = e.target.closest?.("form[data-action]") || (forms.length === 1 ? forms[0] : null);
+      if (form && root.contains(form)) {
+        e.preventDefault();
+        var save = form.querySelector("[data-save], button[type=submit]");
+        if (!save || !save.disabled) form.requestSubmit(save || undefined);
+        return;
+      }
+    }
     if (e.ctrlKey || e.metaKey || e.altKey || e.key === "Escape") {
       // The app's own shortcuts still work while the frame has the keyboard.
       if (own) {

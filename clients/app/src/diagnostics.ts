@@ -3,6 +3,8 @@
 // paths lose their query string and anything token-like, and error text
 // loses email addresses, tokens and URL queries.
 
+import { clientKind } from "./platform";
+
 declare const __APP_VERSION__: string;
 declare const __APP_COMMIT__: string;
 declare const __APP_BUILT_AT__: string;
@@ -121,8 +123,8 @@ export const REPO = "https://github.com/phthallo/aquamarine";
 
 // The new-issue form with the version and platform filled in. Diagnostics
 // never go in the URL: the person reads them before pasting them in public.
-export function bugReportUrl(client: { version: string; commit: string }, platform: "web" | "desktop") {
-  return `${REPO}/issues/new?template=bug.yml&version=${encodeURIComponent(`v${versionLine(client)}`)}&platform=${platform}`;
+export function bugReportUrl(client: { version: string; commit: string }) {
+  return `${REPO}/issues/new?template=bug.yml&version=${encodeURIComponent(`v${versionLine(client)}`)}&platform=${clientKind()}`;
 }
 
 // True when the server hands out a different web app build than this one,

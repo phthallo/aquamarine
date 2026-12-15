@@ -5,6 +5,7 @@
 // CryptoKey in IndexedDB.
 import * as cc from "./collection_crypto";
 import { inTauri } from "./platform";
+import { request } from "./idb";
 
 // `durable`: the key outlives this run of the app; one kept only in memory does not.
 export interface DeviceKey { publicKey: string; derive?: cc.Derive; durable?: boolean }
@@ -48,13 +49,6 @@ function memoryStore(): KeyStore {
 const DB = "aquamarine_device_key";
 const STORE = "keys";
 const NAME = "collection_device_key";
-
-function request<T>(req: IDBRequest<T>) {
-  return new Promise<T>((resolve, reject) => {
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
-}
 
 async function withStore<T>(mode: IDBTransactionMode, fn: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
   const open = indexedDB.open(DB, 1);

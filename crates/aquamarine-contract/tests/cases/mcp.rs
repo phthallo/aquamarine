@@ -16,6 +16,10 @@ pub const CASES: &[Case] = &[
     case("mcp/json-rpc-errors", json_rpc_errors),
     case("mcp/scopes", scopes),
     case("mcp/tool-calls", tool_calls),
+    case(
+        "mcp/projects-tags-and-note-moves",
+        projects_tags_and_note_moves,
+    ),
     case("mcp/tasks-list-limit", tasks_list_limit),
     case("mcp/tasks-list-days", tasks_list_days),
     case("mcp/notes-list-query-is-literal-text", notes_list_query),
@@ -61,6 +65,10 @@ const ALL_TOOLS: &[&str] = &[
     "workflows_list",
     "workflows_run",
     "workflows_propose",
+    "notes_move",
+    "notes_restore",
+    "projects_list",
+    "tags_list",
 ];
 
 fn post(env: &Env, token: Option<&str>, account: Option<&str>, body: &str) -> Result<Resp, String> {
@@ -421,14 +429,57 @@ fn scopes(env: &Env) -> Outcome {
         &ws,
         &tasks,
         "tools/call",
-        json!({ "name": "notes_move", "arguments": {} }),
+        json!({ "name": "tasks_pause", "arguments": {} }),
     )?;
     error(
         &resp,
         -32602,
         "Invalid params",
-        json!("Tool not found: notes_move"),
+        json!("Tool not found: tasks_pause"),
     )
+}
+
+/// An MCP client can find the project ids and tag names that tasks take,
+/// file a note in a folder, and bring back an archived note.
+fn projects_tags_and_note_moves(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let project = ws.create("/projects", json!({ "name": "Garden", "color": "green" }))?;
+    ws.create(
+        "/tasks",
+        json!({ "title": "Water the ferns", "tags": ["outside"] }),
+    )?;
+    let projects = structured(&call_tool(&ws, "projects_list", json!({}))?)?;
+    if projects["items"]
+        .as_array()
+        .map(|p| p.iter().map(|p| p["id"].clone()).collect::<Vec<_>>())
+        != Some(vec![json!(project)])
+    {
+        return Err(format!("projects_list answered {}", excerpt(&projects)));
+    }
+    let tags = structured(&call_tool(&ws, "tags_list", json!({}))?)?;
+    if tags["items"].as_array().map(|t| {
+        t.iter()
+            .map(|t| (t["name"].clone(), t["uses"].clone()))
+            .collect::<Vec<_>>()
+    }) != Some(vec![(json!("outside"), json!(1))])
+    {
+        return Err(format!("tags_list answered {}", excerpt(&tags)));
+    }
+
+    let folder = ws.create("/pages", json!({ "title": "Plans", "kind": "folder" }))?;
+    let note = ws.create("/pages", json!({ "title": "Beds", "body": "Raise them." }))?;
+    structured(&call_tool(
+        &ws,
+        "notes_move",
+        json!({ "id": note, "parent_id": folder }),
+    )?)?;
+    ws.get(&format!("/pages/{note}"))?
+        .same("/parent_id", json!(folder))?;
+    ws.post(&format!("/pages/{note}/archive"), json!({}))?
+        .ok()?;
+    structured(&call_tool(&ws, "notes_restore", json!({ "id": note }))?)?;
+    ws.get(&format!("/pages/{note}"))?
+        .same("/archived_at", Value::Null)
 }
 
 /// `tasks_list` answers at most `limit` tasks.

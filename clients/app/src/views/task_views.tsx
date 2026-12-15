@@ -1,6 +1,6 @@
 import { For, Show, batch, createRoot, createSignal, onCleanup, onMount, type JSX } from "solid-js";
 import type { Task, Project } from "../types";
-import { dayLabel, fmtMinutes as minutes } from "../format";
+import { dayLabel, fmtMinutes as minutes, isoDate, localDay } from "../format";
 import { taskMeta } from "./task_meta";
 import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
@@ -276,7 +276,7 @@ function planner(tasks: Task[], ctx: Ctx) {
       {nav(ctx, "week", range, addDays(ctx.anchor, -7), addDays(ctx.anchor, 7))}
       {board([...late, ...days.map((day) => {
         const cards = sortByDay(tasks.filter((t) => taskDay(t, ctx.tz) === day), ctx.tz);
-        const head = <span class={day === ctx.today ? "today" : ""}>{DAYS[parseYmd(day).getDay()]} <b>{parseYmd(day).getDate()}</b></span>;
+        const head = <span class={day === ctx.today ? "today" : ""}>{DAYS[localDay(day).getDay()]} <b>{localDay(day).getDate()}</b></span>;
         return column(head, cards, ctx, (t) => moveToDay(t, day, ctx.tz), { groupDay: day }, undefined, { key: day });
       })], "days")}
     </>
@@ -287,7 +287,7 @@ function skyline(tasks: Task[], ctx: Ctx) {
   const open = sortByDay(tasks.filter(notDone), ctx.tz);
   // In December "This month" holds the rest of the year, so the fourth
   // column holds next year instead.
-  const december = parseYmd(ctx.today).getMonth() === 11;
+  const december = localDay(ctx.today).getMonth() === 11;
   const names = ["Today", "This week", "This month", december ? "Next year" : "This year", "Someday"];
   // Where a task made in each column starts: today, tomorrow, after this
   // week, next month (or 1 January in December), and no date.
@@ -339,9 +339,9 @@ function matrix(tasks: Task[], ctx: Ctx) {
 
 function calendar(tasks: Task[], ctx: Ctx) {
   const first = ctx.anchor.slice(0, 8) + "01";
-  const d = parseYmd(first);
-  const prev = ymd(new Date(d.getFullYear(), d.getMonth() - 1, 1));
-  const next = ymd(new Date(d.getFullYear(), d.getMonth() + 1, 1));
+  const d = localDay(first);
+  const prev = isoDate(new Date(d.getFullYear(), d.getMonth() - 1, 1));
+  const next = isoDate(new Date(d.getFullYear(), d.getMonth() + 1, 1));
   const startDow = ctx.weekStart === "sunday" ? 0 : 1;
   const lead = (d.getDay() - startDow + 7) % 7;
   const start = addDays(first, -lead);
@@ -365,7 +365,7 @@ function calendar(tasks: Task[], ctx: Ctx) {
             onClick={ctx.onAdd ? (e) => { if (!(e.target as Element).closest(".vcard")) ctx.onAdd!({ due_on: day }); } : undefined}
             {...dropZone(ctx, (t) => moveToDay(t, day, ctx.tz))}
           >
-            <div class="n">{parseYmd(day).getDate()}</div>
+            <div class="n">{localDay(day).getDate()}</div>
             {(byDay.get(day) || []).map((t) => card(t, ctx, { showDay: false, compact: true }))}
           </div>
         ))}
@@ -674,28 +674,19 @@ export function planMove(task: Task, patch: Patch): MoveStep[] {
 
 // Dates and text ----------------------------------------------------------
 
-export function ymd(d: Date) {
-  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
-}
-
-export function parseYmd(s: string) {
-  const [y, m, d] = s.split("-").map(Number);
-  return new Date(y, m - 1, d);
-}
-
 function nextMonth(s: string) {
-  const d = parseYmd(s);
-  return ymd(new Date(d.getFullYear(), d.getMonth() + 1, 1));
+  const d = localDay(s);
+  return isoDate(new Date(d.getFullYear(), d.getMonth() + 1, 1));
 }
 
 export function addDays(s: string, n: number) {
-  const d = parseYmd(s);
+  const d = localDay(s);
   d.setDate(d.getDate() + n);
-  return ymd(d);
+  return isoDate(d);
 }
 
 export function endOfWeek(today: string, weekStart: string) {
-  const dow = parseYmd(today).getDay();
+  const dow = localDay(today).getDay();
   const last = weekStart === "sunday" ? 6 : 0;
   return addDays(today, (last - dow + 7) % 7);
 }
@@ -707,10 +698,6 @@ function journalLabel(task: Task, ctx: Ctx) {
   return /^\d{4}-\d{2}-\d{2}$/.test(title ?? "") ? `Journal · ${dayLabel(title!, ctx.today)}` : "Journal";
 }
 
-
-function two(n: number) {
-  return String(n).padStart(2, "0");
-}
 
 const isDone = (t: Task) => t.status === "done";
 const notDone = (t: Task) => t.status !== "done";

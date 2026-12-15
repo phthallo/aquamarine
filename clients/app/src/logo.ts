@@ -7,12 +7,6 @@
 export const FRONT = "M96 300c40 0 40-36 80-36s40 36 80 36 40-36 80-36 40 36 80 36";
 export const BACK ="M96 196c40 0 40-36 80-36s40 36 80 36 40-36 80-36 40 36 80 36";
 
-export function logoMarkup(size = 20) {
-  return `<svg class="logo" viewBox="0 0 512 512" width="${size}" height="${size}" aria-hidden="true">` +
-    `<rect class="logo-tile" width="512" height="512" rx="112"/>` +
-    `<path class="logo-wave" d="${FRONT}"/><path class="logo-wave back" d="${BACK}"/></svg>`;
-}
-
 // The brand gradient's stops (--dusk-* in application.css).
 export const DUSK: [offset: number, color: string][] = [[0, "#0a1633"], [0.45, "#1e3d6e"], [0.68, "#8294a8"], [0.84, "#ebae7e"], [1, "#e66c27"]];
 export const BRAND_WAVE = "#f4ede4";

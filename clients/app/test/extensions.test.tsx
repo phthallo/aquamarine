@@ -29,6 +29,7 @@ import { EditorView } from "@codemirror/view";
 import { fillHostParts, prepareHtml, suggestions } from "../src/extensions/enhance";
 import { installAndEnable } from "../src/screens/settings/extensions";
 import { connectFrame, inlineFrame } from "../src/extensions/frame_host";
+import { autosave } from "../src/extensions/ui.js";
 import { drawIcons } from "../src/extensions/icons";
 import { linkPill, linkedFrom } from "../src/links";
 import { openRecord } from "../src/screens/open_reference";
@@ -2093,7 +2094,8 @@ describe("extension tabs", () => {
       ["Years 2", [["2025", "Stayed."], ["2024", "Moved on 21 November and unpacked, typed [[2024-11-21]]."]]],
       ["Projects 1", [["Aquamarine", "Notes app."]]]
     ]);
-    expect([...first.querySelectorAll(".personal-people [data-action]")].map((b) => b.getAttribute("data-action"))).toEqual(["close_people"]);
+    const people = [...first.querySelectorAll(".personal-side .ext-section")].find((s) => s.querySelector("h2")!.textContent === "People close to you")!;
+    expect([...people.querySelectorAll("[data-action]")].map((b) => [b.getAttribute("data-action"), b.className])).toEqual([["close_people", "btn-quiet small ext-section-action"]]);
 
     const version = store.extensionRecordsVersion;
     release();
@@ -2286,11 +2288,17 @@ describe("extension tabs", () => {
       el.innerHTML = sanitizeView(await host.renderView("personal", "personal", ""));
       const line = el.querySelector(".personal-status");
       const menu = [...el.querySelectorAll(".ext-more-items [data-action]")].map((b) => b.getAttribute("data-action"));
-      return line ? [line.textContent!.trim(), [...line.querySelectorAll("[data-action]")].map((b) => b.getAttribute("data-action")), menu.includes("update_now")] : null;
+      // The section's one action sits in its heading row, any link in the line.
+      return line ? [line.textContent!.trim(), [...line.closest("section")!.querySelectorAll("[data-action]")].map((b) => b.getAttribute("data-action")), menu.includes("update_now")] : null;
     };
     const ensures = () => server.state.requests.filter((r: any) => r.method === "PUT" && r.path === "/workflows/extensions/personal/daily").length;
 
-    expect(await status()).toEqual(["Keep these pages updated from your notes. Turn on", ["turn_on"], false]);
+    expect(await status()).toEqual(["Keep these pages updated from your notes.", ["turn_on"], false]);
+    // What the update sends is said in the Turn on confirm, the consent point.
+    const offer = document.createElement("div");
+    offer.innerHTML = sanitizeView(await host.renderView("personal", "personal", ""));
+    const turnOn = offer.querySelector<HTMLElement>("[data-action=turn_on]")!;
+    expect([turnOn.dataset.confirm, turnOn.dataset.confirmBody]).toEqual(["Turn on the daily update?", "Once a day, sends the notes you changed to your AI model and updates these pages. You can undo each update."]);
     await host.viewAction("personal", "personal", "turn_on", {}, "");
     expect(ensures()).toBe(1);
     const workflow = server.state.workflows[0];
@@ -2305,7 +2313,7 @@ describe("extension tabs", () => {
       [{ last_run: { id: "r1", status: "failed", at: ranAt, error: "The provider answered 401.", waiting: 0 } }, "Last update failed: The provider answered 401.", [], true],
       [{ due: true }, "Runs the next time the app is open.", [], false],
       [{ last_run: { id: "r1", status: "running", at: ranAt, error: null, waiting: 0 } }, "Updating now.", [], false],
-      [{ enabled: false }, "Paused. Resume", ["turn_on"], false]
+      [{ enabled: false }, "Paused.", ["turn_on"], false]
     ];
     for (const [fields, text, actions, update] of states) {
       Object.assign(workflow, { enabled: true, due: false, last_run: null }, fields);
@@ -2328,7 +2336,7 @@ describe("extension tabs", () => {
     // With Use AI off nothing runs, so the line says so before Update now can fail.
     server.me.user.ai_enabled = false;
     await store.refresh();
-    expect(await status()).toEqual(["Needs AI, which is off. Open Settings", ["ai_settings"], false]);
+    expect(await status()).toEqual(["Needs AI, which is off.", ["ai_settings"], false]);
     await host.viewAction("personal", "personal", "ai_settings", {}, "");
     expect(opened.at(-1)).toBe("settings/behaviour");
     server.me.user.ai_enabled = true;
@@ -2371,7 +2379,7 @@ describe("extension tabs", () => {
 
     let view = await render();
     // "yesterday" when the test runs in the first five minutes of the day.
-    expect(line(view)).toMatch(/^Changed 3 pages (5 minutes ago|yesterday)\. Undo · Show changes$/);
+    expect(line(view)).toMatch(/^Changed 3 pages (5 minutes ago|yesterday)\. Show changes$/);
     expect(dotted(view)).toEqual(["Health", "Sleep", "Work"]);
     expect(view.querySelector(".personal-dot")!.getAttribute("title")).toBe("Changed by the daily update");
 
@@ -2383,7 +2391,7 @@ describe("extension tabs", () => {
     expect(undone.toast?.text).toBe("Undid 2 of 3. Work was edited since.");
     expect(server.state.workflowRuns[workflow.id][0].actions.map((a: any) => a.status)).toEqual(["undone", "undone", "applied"]);
     view = await render();
-    expect(line(view)).toMatch(/^Changed 1 page (5 minutes ago|yesterday)\. Undo · Show changes$/);
+    expect(line(view)).toMatch(/^Changed 1 page (5 minutes ago|yesterday)\. Show changes$/);
     expect(dotted(view)).toEqual(["Work"]);
 
     delete server.state.workflowRuns[workflow.id][0].actions[2].undo_refused;
@@ -2404,7 +2412,15 @@ describe("extension tabs", () => {
 
     const walnuts = server.state.records.find((r: any) => r.id === bread)!.data.steps[5].ingredients[0];
     expect(walnuts).toEqual({ amount: 0.5, unit: "cup", food: "walnuts", note: "chopped", category: "baking" });
-    expect((await render(`${bread}/edit`)).textContent).toContain("½ cup walnuts, chopped #baking");
+    const editing = await render(`${bread}/edit`);
+    expect(editing.textContent).toContain("½ cup walnuts, chopped #baking");
+    // Under each step, what its lines were read as and in which category.
+    const read = [...editing.querySelectorAll(".recipe-edit-step")[5].querySelectorAll(".recipe-parsed li")].map((li) => [li.textContent, li.getAttribute("title")]);
+    expect(read).toEqual([["½ cup walnuts, chopped", "Baking"]]);
+    // After Add a step the form holds unsaved changes, so Save stays on.
+    expect(editing.querySelector("form")!.getAttribute("data-guard")).toBe("");
+    await act("save", { ...BANANA_BREAD, step_ingredients: ingredients, op: "add" }, `${bread}/edit`);
+    expect((await render(`${bread}/edit`)).querySelector("form")!.getAttribute("data-guard")).toBe("ready");
     const groups = [...(await render(bread)).querySelectorAll(".recipe-ingredients h3")].map((h) => `${h.textContent}: ${[...h.nextElementSibling!.querySelectorAll("li")].map((li) => li.textContent).join("; ")}`);
     expect(groups).toEqual([
       "Produce: 3 ripe bananas, mashed",
@@ -2613,14 +2629,15 @@ describe("extension tabs", () => {
       vi.useRealTimers();
     }
     // Amounts carry the workspace's currency; with nobody else picked, how to split stays hidden (app.css).
+    await act("open_add", { value: "debt" }, `${ada}/money`);
     const moneyView = await host.renderView("people", "people", `${ada}/money`);
     expect(moneyView).toMatch(/They owe you [^\d<\s]+17\.50/);
-    expect(moneyView).toMatch(/<span>Amount \([A-Z]{3}\)<\/span>/);
+    expect(moneyView).toMatch(/name="debt_amount"[^>]*><span class="muted">[A-Z]{3}<\/span>/);
     expect(moneyView).toContain('class="ext-field ext-needs-choice"');
     await act("gift_given", { value: idea }, ada);
     await act("settle", { value: server.state.records.find((r: any) => r.data.direction === "they_owe")!.id }, ada);
     expect(await host.renderView("people", "people", `${ada}/money`)).toMatch(/You owe them [^\d<\s]+12\.50/);
-    expect(await host.renderView("people", "people", `${ada}/gifts`)).not.toContain("Mark given");
+    expect(await host.renderView("people", "people", `${ada}/gifts`)).not.toContain('data-action="gift_given"');
 
     // Other people on a log entry, a gift and a bill; a bill is split equally unless asked otherwise.
     await act("log", { kind: "meal", date: "2099-03-01", calendar: "1", with: [grace, "nobody", ada] }, `${ada}/timeline`);
@@ -2693,16 +2710,19 @@ describe("extension tabs", () => {
 
     expect(await act("save", { ...form, close_kind: "climbing partner", close_since: "spring" }, `${ada}/edit`)).toBe(`${ada}/edit`);
     const retry = await render(`${ada}/edit`);
-    expect(retry.querySelector(".ext-error")!.textContent).toContain("year");
+    const since = retry.querySelector<HTMLInputElement>("input[name='close_since']")!.closest(".ext-field")!;
+    expect(since.querySelector(".ext-field-error")!.textContent).toContain("year");
     expect(retry.querySelector<HTMLInputElement>("input[name='close_since']")!.value).toBe("spring");
 
     await act("save", { ...form, close_kind: "climbing partner", close_since: "2021", close_summary: "Belays me on **Tuesdays**." }, `${ada}/edit`);
     const adaData = () => server.state.records.find((r: any) => r.id === ada)!.data;
     expect(adaData().close).toEqual({ kind: "climbing partner", since: "2021", summary: "Belays me on **Tuesdays**." });
-    const overview = await render(ada);
-    expect(overview.querySelector(".ext-close .muted")!.textContent).toBe("Climbing partner, since 2021");
-    expect(overview.querySelector(".ext-close p:not(.muted)")!.innerHTML).toBe("Belays me on <strong>Tuesdays</strong>.");
-    expect((await render(grace)).querySelector(".ext-close")).toBeNull();
+    const about = async (path: string) => [...(await render(path)).querySelectorAll("section")].find((s) => s.querySelector("h2")?.textContent === "About");
+    const adaAbout = (await about(ada))!;
+    const toYou = [...adaAbout.querySelectorAll("dt")].find((dt) => dt.textContent === "To you")!;
+    expect(toYou.nextElementSibling!.textContent).toBe("Climbing partner since 2021");
+    expect(adaAbout.querySelector("dl + p")!.innerHTML).toBe("Belays me on <strong>Tuesdays</strong>.");
+    expect(await about(grace)).toBeUndefined();
 
     await act("list:people:filter-show", { value: "close" }, "");
     const close = await host.renderView("people", "people", "");
@@ -2723,7 +2743,7 @@ describe("extension tabs", () => {
     expect(list.querySelector(`[data-go="${id}"] strong`)!.textContent).toBe("No name");
     const page = document.createElement("div");
     page.innerHTML = sanitizeView(await host.renderView("people", "people", id));
-    expect(page.querySelector(".ext-profile h1")!.textContent).toBe("No name");
+    expect(page.querySelector(".ext-record-head h1")!.textContent).toBe("No name");
   });
 
   it("runs a collection's whole tab from ui.crud: schema form, errors, edits, every page of records, and delete with undo", async () => {
@@ -2748,6 +2768,15 @@ describe("extension tabs", () => {
     expect(book(id)).toEqual({ name: "Piranesi", pages: 272, read: true, shelf: "home", tags: ["fantasy"] });
     expect((await page(id)).querySelector("button.chip.tag[data-tag=fantasy]")).not.toBeNull();
     expect((await page(id)).querySelector(".ext-facts-list")!.textContent).toContain("At home");
+    // A record page has no filled button: Edit stays outlined, Delete goes in More.
+    const head = (await page(id)).querySelector("header.ext-record-head")!;
+    expect(head.getAttribute("data-record")).toBe(`books/${id}`);
+    expect(head.querySelector(".btn-primary")).toBeNull();
+    expect([...head.querySelectorAll(".ext-overflow > button:not([data-collapse=always])")].map((b) => [b.className, b.textContent])).toEqual([["btn small ext-adaptive", "Edit"]]);
+    expect([...head.querySelectorAll(".ext-more-items button")].map((b) => b.textContent)).toContain("Delete book");
+    const editing = await page(`${id}/edit`);
+    expect(editing.querySelector(".ext-form-head h1")!.textContent).toBe("Edit Piranesi");
+    expect([...editing.querySelectorAll(".ext-form-head .actions button")].map((b) => b.textContent)).toEqual(["Cancel", "Save"]);
 
     await act("crud:books:save", { ...submitted(await host.renderView("probe", "books", `${id}/edit`), "save"), "f.pages": "" }, `${id}/edit`);
     expect(book(id)).toEqual({ name: "Piranesi", read: true, shelf: "home", tags: ["fantasy"] });
@@ -2768,6 +2797,73 @@ describe("extension tabs", () => {
     const back = await act(gone.toast!.undo!.action, { value: gone.toast!.undo!.value }, "");
     expect(back.path).toBe(id);
     expect(book(id)).toEqual({ name: "Piranesi", read: true, shelf: "home", tags: ["fantasy"] });
+  });
+
+  it("keeps a form page's Save off until a change, asks before leaving a changed one, and saves on Ctrl+Enter", async () => {
+    const books = { schema: { type: "object", additionalProperties: false, required: ["name"], properties: { name: { type: "string", maxLength: 300 } } } };
+    const { host } = await running(`aquamarine.ui.crud({ id: "books", name: "Books", icon: "book", collection: "books", singular: "book" })`, [], { collections: { books } });
+    const b1 = (await host.viewAction("probe", "books", "crud:books:save", { "f.name": "Piranesi" }, "new")).path;
+    const frame = inlineFrame("view");
+    document.body.append(frame.el);
+    const went: [string, string | null][] = [];
+    const acted: [string, Record<string, unknown>][] = [];
+    connectFrame(frame, { note: () => {}, url: () => {}, command: () => {}, suggest: () => [], go: (path, ask) => went.push([path, ask?.title ?? null]), act: (action, data) => acted.push([action, data]) });
+    const draw = async (html: string) => { frame.post({ t: "render", html: sanitizeView(html) }); await settle(); await settle(); };
+    await draw(await host.renderView("probe", "books", `${b1}/edit`));
+    const save = () => frame.el.querySelector<HTMLButtonElement>("[data-save]")!;
+    const name = frame.el.querySelector<HTMLTextAreaElement>("[name='f.name']")!;
+
+    expect(save().disabled).toBe(true);
+    frame.el.querySelector<HTMLElement>(".ext-back")!.click();
+    await settle();
+    expect(went).toEqual([[b1, null]]);
+
+    name.value = "Piranesi (2020)";
+    name.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(save().disabled).toBe(false);
+    frame.el.querySelector<HTMLElement>(".ext-form-head [data-go]")!.click();
+    await settle();
+    expect(went[1]).toEqual([b1, "Discard changes?"]);
+
+    name.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true, cancelable: true }));
+    await settle();
+    expect(acted.map(([action, data]) => [action, data["f.name"]])).toEqual([["crud:books:save", "Piranesi (2020)"]]);
+
+    // A form drawn again with its errors is one the person changed.
+    await host.viewAction("probe", "books", "crud:books:save", { "f.name": "" }, `${b1}/edit`);
+    await draw(await host.renderView("probe", "books", `${b1}/edit`));
+    expect(save().disabled).toBe(false);
+    frame.destroy();
+  });
+
+  it("saves a ui.autosave field when it loses focus, and offers Retry when the save fails", async () => {
+    const frame = inlineFrame("view");
+    document.body.append(frame.el);
+    const acted: [string, Record<string, unknown>][] = [];
+    connectFrame(frame, { note: () => {}, url: () => {}, command: () => {}, suggest: () => [], act: (action, data) => acted.push([action, data]) });
+    frame.post({ t: "render", html: sanitizeView(String(autosave("notes", "Likes tea", { action: "notes", multiline: true, label: "Notes" }))) });
+    await settle();
+    const notes = frame.el.querySelector<HTMLTextAreaElement>("textarea[name=notes]")!;
+    const state = () => frame.el.querySelector(".ext-save-state")!;
+
+    notes.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    await settle();
+    expect(acted).toEqual([]);
+    notes.value = "Likes tea, not coffee";
+    notes.dispatchEvent(new Event("input", { bubbles: true }));
+    notes.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    await settle();
+    expect(acted).toEqual([["notes", { notes: "Likes tea, not coffee" }]]);
+    expect(state().textContent).toBe("");
+
+    frame.post({ t: "idle" });
+    await settle();
+    expect(state().textContent).toBe("Couldn't save. Retry");
+    state().querySelector<HTMLElement>("button")!.click();
+    await settle();
+    expect(acted).toHaveLength(2);
+    expect(acted[1]).toEqual(["notes", { notes: "Likes tea, not coffee" }]);
+    frame.destroy();
   });
 
   it("fills in the pickers, sortable lists, charts and shortcuts the cleaned HTML marks", async () => {

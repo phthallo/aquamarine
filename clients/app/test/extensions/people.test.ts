@@ -63,6 +63,17 @@ describe("People list", () => {
     const many = await people(Array.from({ length: 10 }, (_, i) => ({ name: `Person ${i}` })));
     expect(many.querySelector('[placeholder="Search people"]')).not.toBeNull();
   });
+
+  it("lists each person once under Coming up, at their soonest date", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-03T09:00:00"));
+    const list = await people([{ name: "Sam", birthday: "1990-11-07", dates: [{ label: "Anniversary", date: "2020-11-20", yearly: true }] }]);
+    const soon = [...list.querySelectorAll("section")].find((s) => s.querySelector("h2")?.textContent === "Coming up")!;
+    const rows = [...soon.querySelectorAll(".ext-person")];
+    expect(rows).toHaveLength(1);
+    expect(rows[0].querySelector(".muted")?.textContent).toBe("Birthday, turns 36, anniversary in 17 days");
+    expect(rows[0].querySelector(".ext-aside")?.textContent).toBe("In 4 days");
+  });
 });
 
 describe("asking the AI about a person", () => {
@@ -96,6 +107,129 @@ describe("asking the AI about a person", () => {
 
     const off = await running([{ name: "Ana" }]);
     expect(await shown(off.store, off.host, off.ids[0])).not.toContain("data-ask");
+  });
+});
+
+describe("A person's overview", () => {
+  const page = async (host: ExtensionHost, path: string) => {
+    const el = document.createElement("div");
+    el.innerHTML = await host.renderView("people", "people", path);
+    return el;
+  };
+
+  it("holds the notes, which save from their box, and an older notes link lands on it", async () => {
+    const { store, host, ids: [ana] } = await running([{ name: "Ana", notes: "Likes jazz" }]);
+    const overview = await page(host, ana);
+    expect(overview.querySelector<HTMLTextAreaElement>('textarea[name="notes"]')!.value).toBe("Likes jazz");
+    expect([...overview.querySelectorAll(".ext-tabs button")].map((b) => b.textContent?.replace(/\d+$/, ""))).toEqual(["Overview", "Timeline", "Gifts", "Money"]);
+
+    await host.viewAction("people", "people", "notes", { notes: "Likes jazz and rain" }, ana);
+    await store.refresh();
+    const old = await page(host, `${ana}/notes`);
+    expect(old.querySelector<HTMLTextAreaElement>('textarea[name="notes"]')!.value).toBe("Likes jazz and rain");
+    expect(old.querySelector('.ext-tabs [aria-current="page"], .ext-tabs [aria-selected="true"]')?.textContent).toBe("Overview");
+  });
+
+  it("logs a catch-up or a life event from one box, and keeps what to ask next time", async () => {
+    const { store, host, ids: [ana] } = await running([{ name: "Ana" }]);
+    const overview = await page(host, ana);
+    const form = overview.querySelector('form[data-action="log"]')!;
+    expect([...form.querySelectorAll('select[name="kind"] option')].map((o) => o.textContent)).toContain("Life event");
+
+    await host.viewAction("people", "people", "log", { kind: "meal", date: "2026-03-01", summary: "Dumplings" }, ana);
+    await host.viewAction("people", "people", "log", { kind: "life_event", date: "2026-02-01", summary: "Moved to Lisbon" }, ana);
+    await host.viewAction("people", "people", "next_time", { next_time: "Ask about the flat" }, ana);
+    await store.refresh();
+
+    const timeline = await page(host, `${ana}/timeline`);
+    const entries = [...timeline.querySelectorAll(".ext-log-list > li")].map((li) => li.textContent);
+    expect(entries.some((t) => t?.includes("Meal") && t.includes("Dumplings"))).toBe(true);
+    expect(entries.some((t) => t?.includes("Moved to Lisbon") && t.includes("Life event"))).toBe(true);
+    expect((await page(host, ana)).querySelector<HTMLTextAreaElement>('textarea[name="next_time"]')!.value).toBe("Ask about the flat");
+  });
+
+  it("lists dates first, each yearly one with a task button, and names contacts by their label", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-03T09:00:00"));
+    const { host, ids: [ana] } = await running([{
+      name: "Ana", birthday: "1990-11-07", food: "Vegetarian",
+      dates: [{ label: "Anniversary", date: "2020-11-20", yearly: true }, { label: "Started at work", date: "2024-02-12" }],
+      contacts: [{ type: "phone", label: "mobile", value: "+61 412 555 019" }, { type: "email", value: "ana@example.com" }]
+    }]);
+    const overview = await page(host, ana);
+    const rows = (dl: Element) => [...dl.querySelectorAll("dt")].map((dt) => [dt.textContent, dt.nextElementSibling?.textContent]);
+    const [facts, reach] = [...overview.querySelectorAll("dl")];
+    // Dates follow the device locale, so CI (en-US) and a local en-AU run differ.
+    const day = (iso: string) => new Date(`${iso}T00:00`).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+    expect(rows(facts)).toEqual([
+      ["Birthday", `${day("1990-11-07")} turns 36 in 4 daysAdd a task`],
+      ["Anniversary", `${day("2020-11-20")} in 17 daysAdd a task`],
+      ["Started at work", day("2024-02-12")],
+      ["Food", "Vegetarian"]
+    ]);
+    expect(rows(reach).map(([label]) => label)).toEqual(["Mobile", "Email"]);
+  });
+
+  it("has no filled button, shows Favorite as a pressed star, and keeps Edit in the header row", async () => {
+    const { host, ids: [ana] } = await running([{ name: "Ana", favorite: true, job: "Nurse" }]);
+    for (const path of [ana, `${ana}/timeline`, `${ana}/gifts`, `${ana}/money`]) expect((await page(host, path)).querySelector(".btn-primary")).toBeNull();
+    const head = (await page(host, ana)).querySelector(".ext-record-head")!;
+    expect(head.querySelector("h1")!.textContent).toBe("Ana");
+    expect(head.querySelector('[data-action="favorite"]')!.getAttribute("aria-pressed")).toBe("true");
+    const edits = [...head.querySelectorAll(`[data-go="${ana}/edit"]`)];
+    expect(edits.some((b) => !b.closest("details"))).toBe(true);
+  });
+
+  it("takes a deleted gift, debt or log entry back with Undo", async () => {
+    const { store, host, ids: [ana] } = await running([{ name: "Ana" }]);
+    await host.viewAction("people", "people", "gift", { gift_status: "idea", gift_title: "Book" }, ana);
+    await host.viewAction("people", "people", "debt", { debt_direction: "they_owe", debt_amount: "20" }, ana);
+    await host.viewAction("people", "people", "log", { kind: "call", date: "2026-03-01", summary: "Rang about the flat" }, ana);
+    await store.refresh();
+    const shown = async () => [
+      (await page(host, `${ana}/gifts`)).textContent!.includes("Book"),
+      (await page(host, `${ana}/money`)).textContent!.includes("They owe you"),
+      (await page(host, `${ana}/timeline`)).textContent!.includes("Rang about the flat")
+    ];
+    const value = async (tab: string, action: string) => (await page(host, `${ana}/${tab}`)).querySelector<HTMLElement>(`[data-action="${action}"]`)!.dataset.value;
+    const undos = [];
+    for (const [tab, action] of [["gifts", "gift_remove"], ["money", "debt_remove"], ["timeline", "forget"]]) {
+      const done = await host.viewAction("people", "people", action, { value: await value(tab, action) }, `${ana}/${tab}`);
+      undos.push(done.toast!.undo!);
+    }
+    await store.refresh();
+    expect(await shown()).toEqual([false, false, false]);
+    for (const undo of undos) await host.viewAction("people", "people", undo.action, { value: undo.value }, ana);
+    await store.refresh();
+    expect(await shown()).toEqual([true, true, true]);
+  });
+
+  it("keeps empty optional parts of the form behind Add details, and shows a missing name under its field", async () => {
+    const { host, ids: [ana] } = await running([{ name: "Ana" }, { name: "Ben", food: "Vegan" }]);
+    const legends = async (path: string) => [...(await page(host, path)).querySelectorAll("legend")].map((l) => l.textContent);
+    const addDetails = async (path: string) => [...(await page(host, path)).querySelectorAll('.ext-add-menu button[name="op"]')].map((b) => b.textContent);
+    expect(await legends("new")).toEqual(["Basics", "Reach", "Relationship to you", "People they know"]);
+    expect(await addDetails("new")).toContain("Food");
+
+    await host.viewAction("people", "people", "save", { full_name: "Cleo", op: "show:food" }, "new");
+    const shown = await page(host, "new");
+    expect(shown.querySelector<HTMLInputElement>('input[name="full_name"]')!.value).toBe("Cleo");
+    expect([...shown.querySelectorAll("legend")].map((l) => l.textContent)).toContain("Food");
+
+    await host.viewAction("people", "people", "save", { full_name: "  " }, `${ana}/edit`);
+    const invalid = await page(host, `${ana}/edit`);
+    expect(invalid.querySelector('input[name="full_name"]')!.closest(".ext-field")!.querySelector(".ext-field-error")!.textContent).toBe("Give them a name.");
+  });
+
+  it("archives from the More menu and offers Unarchive on the archived page", async () => {
+    const { host, ids: [ana] } = await running([{ name: "Ana" }]);
+    const before = await page(host, ana);
+    expect(before.querySelector('.ext-more [data-action="archive"]')?.textContent).toBe("Archive");
+
+    await host.viewAction("people", "people", "archive", {}, ana);
+    const after = await page(host, ana);
+    expect(after.querySelector('[role="status"] [data-action="archive"]')?.textContent).toBe("Unarchive");
+    expect(after.querySelector('.ext-more [data-action="archive"]')?.textContent).toBe("Unarchive");
   });
 });
 

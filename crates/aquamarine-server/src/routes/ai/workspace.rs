@@ -75,15 +75,11 @@ pub(super) const ANY_WRITE: &str = "any write";
 /// Served to MCP clients only, by `endpoint::call`; the app's own AI never
 /// sees them, so no run can start a workflow.
 pub(super) const MCP_TOOLS: &[&str] = &["workflows_list", "workflows_run", "workflows_propose"];
-/// `McpWorkspace::AI_TOOLS`, which MCP clients never see.
+/// Tools only the app's own AI is given; MCP clients never see them.
 pub(super) const AI_TOOLS: &[&str] = &[
-    "notes_move",
-    "notes_restore",
-    "projects_list",
     "projects_create",
     "projects_update",
     "projects_archive",
-    "tags_list",
     "tasks_pause",
     "tasks_resume",
     "tasks_unschedule",
@@ -1254,10 +1250,7 @@ async fn matching(
     limit: i64,
 ) -> Result<Vec<Value>, ApiError> {
     let pattern = holding(query);
-    let preferences: Value = sqlx::query_scalar("SELECT preferences FROM accounts WHERE id = $1")
-        .bind(ws.account_id)
-        .fetch_one(&mut *conn)
-        .await?;
+    let preferences = crate::preferences::of_account(conn, ws.account_id).await?;
     let days = views::daily_notes_on(
         conn,
         ws.account_id,
@@ -1794,11 +1787,7 @@ pub(super) async fn search(
     let records = if params::blank(query) {
         Vec::new()
     } else {
-        let preferences: Value =
-            sqlx::query_scalar("SELECT preferences FROM accounts WHERE id = $1")
-                .bind(account)
-                .fetch_one(&mut *conn)
-                .await?;
+        let preferences = crate::preferences::of_account(conn, account).await?;
         let may_read = |id: &str| reads(&crate::auth::extension_scope("read:extensions", id));
         let at_rest = crate::encryption::key()?;
         views::matching_records(
