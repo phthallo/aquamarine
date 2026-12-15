@@ -2236,7 +2236,8 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .settings .row.add-row { flex-direction: column; align-items: stretch; flex-wrap: nowrap; gap: 8px; }
 .add-row-line { display: flex; align-items: center; gap: 8px; }
 .add-row-line > input { flex: 1 1 auto; min-width: 0; width: auto; }
-.add-row-line > button { flex: none; min-width: 64px; }
+/* Add is as tall as the field beside it. */
+.add-row-line > button { flex: none; align-self: stretch; height: auto; min-width: 64px; }
 .add-row-details { display: flex; flex-direction: column; gap: 10px; }
 .add-row-error { min-height: calc(var(--text-xs) * 1.5); margin-top: -4px; font-size: var(--text-xs); line-height: 1.5; color: var(--danger); }
 /* A borderless button alone on a row: its text lines up with the labels above. */
@@ -2273,7 +2274,18 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .settings-subpage > fieldset > .group:first-child > h2:first-child { display: none; }
 .settings button.row.subpage-link { width: calc(100% + 16px); margin-inline: -8px; padding-inline: 8px; border: 0; border-radius: 0; background: none; font: inherit; font-size: var(--text-base); color: var(--ink); text-align: left; cursor: pointer; }
 .settings .group > .row:not(.add, .empty, .loading) + button.row.subpage-link { border-top: 1px solid var(--line); }
-@media (hover: hover) and (pointer: fine) { .settings button.row.subpage-link:hover { background: var(--state-hover); } }
+/* The row reaches 8px past the group on each side for its hover fill; its
+   separator stops at the group's edges, as other rows' do. */
+.settings :is(.group, .group > fieldset) > .row:not(.add, .empty, .loading) + button.row.subpage-link,
+.settings .group > fieldset:has(> .row:last-child) + button.row.subpage-link {
+  border-top-color: transparent;
+  background-image: linear-gradient(var(--line), var(--line));
+  background-position: 8px 0;
+  background-size: calc(100% - 16px) 1px;
+  background-repeat: no-repeat;
+  background-origin: border-box;
+}
+@media (hover: hover) and (pointer: fine) { .settings button.row.subpage-link:hover { background-color: var(--state-hover); } }
 .settings button.row.subpage-link:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .settings .subpage-link > svg { flex: none; color: var(--ink-3); }
 .settings .pager { display: flex; align-items: center; justify-content: flex-end; gap: 2px; padding-top: 6px; }
@@ -3073,6 +3085,11 @@ form:not(:has(select[data-picker="choices"] option:checked)) .ext-needs-choice {
 @media (hover: hover) and (pointer: fine) { .ext-back:hover { color: var(--ink); } }
 .ext-empty { padding: 40px 0; text-align: center; color: var(--ink-2); }
 .ext-empty p { margin: 0 auto 14px; max-width: 42ch; }
+/* Inside a section, such as ui.mentions under Linked from, it is one quiet
+   line under the heading, like the app's own empty lists. */
+.section .ext-empty { padding: 4px 0; text-align: left; color: var(--ink-3); }
+.section .ext-empty p { margin: 0 0 8px; max-width: 65ch; }
+.section .ext-empty p:last-child { margin-bottom: 0; }
 .ext-aside { margin-left: auto; flex: none; font-size: var(--text-sm); color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .ext-tags { display: flex; gap: 4px; flex: none; margin-left: auto; }
 .ext-tags + .ext-aside { margin-left: 8px; }
@@ -3102,6 +3119,8 @@ form:not(:has(select[data-picker="choices"] option:checked)) .ext-needs-choice {
 .ext-form-section > h2 { margin: 0; font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); }
 .ext-repeat { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .ext-repeat > select, .ext-repeat > input[type="text"] { flex: 1 1 160px; width: auto; }
+/* A select the app has drawn shares the row as the native one would. */
+.ext-repeat > .ext-select { flex: 1 1 160px; min-width: 0; }
 .ext-repeat > .ext-link { font-size: var(--text-sm); }
 .ext-repeat + .ext-repeat { padding-top: 10px; border-top: 1px solid var(--line); }
 .ext-form input[type="number"] { appearance: textfield; -moz-appearance: textfield; }
@@ -3232,7 +3251,10 @@ button.ext-more { display: flex; margin: 12px auto 0; }
 /* A select drawn by frame.js: one field height with the other fields, the
    chosen option in full where the row has room, and a list like the app's menus. */
 .ext-select { position: relative; display: flex; min-width: 100%; }
-.ext-select-button { display: flex; align-items: center; gap: 8px; width: 100%; box-sizing: border-box; height: 36px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--bg); color: var(--ink); font: inherit; font-size: var(--text-base); text-align: left; cursor: pointer; }
+/* The same box, text size and height as the text fields beside it. */
+.ext-select-button { display: flex; align-items: center; gap: 8px; width: 100%; box-sizing: border-box; min-height: 36px; padding: 6px 10px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--bg); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+@media (max-width: 767.98px), (pointer: coarse) and (max-height: 500px) { .ext-select-button { font-size: 16px; } }
+@media (pointer: coarse) { .ext-select-button { min-height: 44px; } }
 .ext-select-button:focus-visible { outline: none; border-color: var(--accent); }
 .ext-select-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ext-select-button::after { content: ""; flex: none; width: 6px; height: 6px; margin: -3px 2px 0; border-right: 1.5px solid var(--ink-3); border-bottom: 1.5px solid var(--ink-3); transform: rotate(45deg); }

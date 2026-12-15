@@ -120,13 +120,6 @@ pub(super) fn site_response(b: &mut Browser, nonce: &str, page: &SitePage<'_>) -
         }
     };
     let (docs_current, download_current) = (mark(Section::Docs), mark(Section::Download));
-    // On /download the header button marks the page instead of being a
-    // second filled button next to the page's own.
-    let download_class = if page.section == Section::Download {
-        "btn"
-    } else {
-        "btn-primary"
-    };
     let action = if b.signed_in.is_some() {
         r#"<a class="btn small" href="/accounts">Open app</a>"#
     } else {
@@ -176,7 +169,7 @@ try {{
         </nav>
         <div class="site-actions">
           {action}
-          <a class="{download_class} small site-download"{download_current} href="/download">Download</a>
+          <a class="btn-primary small site-download"{download_current} href="/download">Download</a>
           <button type="button" class="site-menu-btn" aria-label="Menu" aria-expanded="false" aria-controls="site-menu">{MENU_ICON}</button>
         </div>
       </div>
