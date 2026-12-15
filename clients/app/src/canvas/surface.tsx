@@ -517,6 +517,7 @@ export default function Surface(props: SurfaceProps) {
       case "-": case "_": done(); setView(zoomAt(view(), center().x, center().y, 1 / KEY_ZOOM)); return;
       case "0": done(); setView(fit(canvas().nodes, size().width, size().height)); return;
       case "Escape":
+        if (editing()) { done(); stopEditing(); return; }
         if (selected().size) { done(); setSelected(new Set<string>()); root.focus(); }
         return;
       case "Delete": case "Backspace": done(); removeSelected(); return;
@@ -546,7 +547,7 @@ export default function Surface(props: SurfaceProps) {
   // into view and selecting it.
   // False past the last card or before the first, so Tab can leave the canvas.
   function tabTo(dir: 1 | -1) {
-    const cards = canvas().nodes.filter((n) => n.type !== "group");
+    const cards = canvas().nodes;
     const order = readingOrder(cards).map((i) => cards[i]);
     const now = order.findIndex((n) => isSelected(n.id));
     const next = order[now < 0 ? (dir > 0 ? 0 : order.length - 1) : now + dir];
@@ -608,6 +609,9 @@ export default function Surface(props: SurfaceProps) {
     const p = at(clientX, clientY);
     const made: CanvasNode = { id: nodeId(), type: "text", text: "", x: Math.round(p.x - NEW_TEXT.width / 2), y: Math.round(p.y - NEW_TEXT.height / 2), ...NEW_TEXT };
     add([made]);
+    // Before editing starts, so a card editor that takes focus keeps it; the
+    // empty-state button that called this is about to unmount with focus.
+    root.focus({ preventScroll: true });
     setEditing(made.id);
   }
 

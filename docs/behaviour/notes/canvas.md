@@ -37,7 +37,7 @@ On open the view fits all cards. Zoom never goes in past 100% for this fit. On a
 - Click a card to select it. Shift+click adds it to the selection or removes it.
 - Shift+drag on empty space draws a selection box. Cards wholly inside it are selected.
 - Click empty space or press Escape to clear the selection.
-- Tab and Shift+Tab move through the cards in reading order (rows top to bottom, left to right). Each card is selected and panned into view. Tab after the last card moves focus on to the pen tools and out of the canvas, and Shift+Tab before the first card moves focus out of the canvas.
+- Tab and Shift+Tab move through the cards and groups in reading order (rows top to bottom, left to right). Each card is selected and panned into view. Tab after the last card moves focus on to the pen tools and out of the canvas, and Shift+Tab before the first card moves focus out of the canvas.
 - On touch, a tap selects a card, and a tap on empty space clears the selection. A tap on the only selected card does what Enter does.
 - On touch, holding a finger still on a card for half a second adds it to the selection. The phone gives a short buzz where it can.
 
