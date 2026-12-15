@@ -17,7 +17,7 @@ import { EmptyState } from "../ui/empty-state";
 import { COARSE, NARROW, useMedia } from "../ui/responsive";
 import { addEdge, nodeId, deleteEdges, deleteNodes, duplicateNodes, groupAround, labelEdge, moveNodes, resizeNode, restack } from "./edit";
 import { anchor, edgePoints, Edges, facingSides, labelAt, type Point } from "./edges";
-import { fileNoteTitle, parseCanvas, serializeCanvas, type Canvas, type CanvasEdge, type CanvasNode, type Side } from "./model";
+import { baseName, fileNoteTitle, parseCanvas, presetVar, serializeCanvas, type Canvas, type CanvasEdge, type CanvasNode, type Side } from "./model";
 import { TouchGestures, type Gesture } from "./touch";
 import { cull, DOM_CAP, drawnRect, fit, levelFor, openingView, panBy, readingOrder, toCanvas, transformCss, wheelFactor, zoomAt, type Box, type Level, type View } from "./viewport";
 import "../styles/canvas.css";
@@ -97,7 +97,7 @@ const SIDES: Side[] = ["top", "right", "bottom", "left"];
 export function cardTitle(node: CanvasNode): string {
   switch (node.type) {
     case "text": return (node.text.split("\n").find((l) => l.trim()) ?? "").replace(/^#+\s*/, "").trim() || "Text";
-    case "file": return fileNoteTitle(node.file) ?? node.file.slice(node.file.lastIndexOf("/") + 1);
+    case "file": return fileNoteTitle(node.file) ?? baseName(node.file);
     case "link": return node.url;
     case "group": return node.label || "Group";
     // A type from an Obsidian plugin, kept as it was.
@@ -227,7 +227,8 @@ export default function Surface(props: SurfaceProps) {
     for (const n of drawn()) {
       // The same look as the cards up close: a card fill, a tint for a preset
       // colour, a 1 px border, and only a dashed outline for a group.
-      const tint = n.color && /^[1-6]$/.test(n.color) ? css(`--canvas-c${n.color}`) : n.color;
+      const preset = presetVar(n.color);
+      const tint = preset ? css(preset) : n.color;
       if (n.type !== "group") {
         ctx.fillStyle = surface;
         ctx.fillRect(n.x, n.y, n.width, n.height);

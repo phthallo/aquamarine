@@ -15,7 +15,8 @@ import { IconButton } from "~/ui/icon-button";
 import { Popover, PopoverContent, PopoverTrigger } from "~/ui/popover";
 import { NARROW, useMedia } from "~/ui/responsive";
 import { Segmented } from "~/ui/segmented";
-import { erasedBy, INK_COLORS, INK_SIZES, makeStroke, readInk, strokeBounds, writeInk, type InkPoint, type Sample, type Stroke } from "./ink";
+import { presetVar } from "./model";
+import { erasedBy, INK_SIZES, makeStroke, readInk, strokeBounds, writeInk, type InkPoint, type Sample, type Stroke } from "./ink";
 import { drawnRect, MARGIN, overlaps, type Box } from "./viewport";
 import { loadFreehand, strokePath } from "./ink_path";
 import { PenInput, type Tool } from "./pen_input";
@@ -39,7 +40,10 @@ const swatchOf = (color: string | undefined) => SWATCHES.find((k) => SWATCH[k] =
 const SIZE_NAMES = ["Thin", "Medium", "Thick"];
 const capital = (s: string) => s[0].toUpperCase() + s.slice(1);
 
-export const inkFill = (color: string | undefined) => (color === undefined ? "var(--ink)" : (INK_COLORS as readonly string[]).includes(color) ? `var(--canvas-c${color})` : color);
+export const inkFill = (color: string | undefined) => {
+  const preset = presetVar(color);
+  return color === undefined ? "var(--ink)" : preset ? `var(${preset})` : color;
+};
 
 type Freehand = Awaited<ReturnType<typeof loadFreehand>>;
 

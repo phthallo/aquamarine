@@ -8,8 +8,6 @@ import type { Canvas } from "./model";
 export const MAX_POINTS = 2000;
 // The three pen sizes, as the stroke's width in canvas pixels.
 export const INK_SIZES = [2, 4, 8] as const;
-// JSON Canvas preset colours: red, orange, yellow, green, cyan, purple.
-export const INK_COLORS = ["1", "2", "3", "4", "5", "6"] as const;
 
 // [x, y] for a stroke drawn without pressure, [x, y, pressure] for a pen.
 export type InkPoint = [number, number] | [number, number, number];
@@ -29,7 +27,7 @@ export interface Sample { x: number; y: number; pressure?: number }
 const half = (n: number) => Math.round(n * 2) / 2;
 const finite = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n);
 
-export function strokeId() {
+function strokeId() {
   return crypto.randomUUID().replace(/-/g, "").slice(0, 16);
 }
 
@@ -89,7 +87,7 @@ export function makeStroke(samples: Sample[], opts: { size: number; color?: stri
 
 // Ramer-Douglas-Peucker, with a tolerance that doubles from a quarter pixel
 // until at most `max` points are left. The first and last points stay.
-export function simplify(points: InkPoint[], max: number): InkPoint[] {
+function simplify(points: InkPoint[], max: number): InkPoint[] {
   if (points.length <= max) return points;
   let tolerance = 0.25;
   for (;;) {

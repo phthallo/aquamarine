@@ -8,7 +8,7 @@ import { cardTitle } from "./surface";
 import { readingOrder } from "./viewport";
 import "../styles/canvas.css";
 
-export interface CardListProps {
+interface CardListProps {
   body: string;
   onBody: (body: string) => void;
   readOnly?: boolean | undefined;

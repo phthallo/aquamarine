@@ -29,7 +29,14 @@ export interface CanvasEdge {
 
 export interface Canvas { nodes: CanvasNode[]; edges: CanvasEdge[]; [field: string]: unknown }
 
-export const NODE_TYPES = ["text", "file", "link", "group"];
+// JSON Canvas preset colours: red, orange, yellow, green, cyan, purple.
+export const PRESET_COLORS = ["1", "2", "3", "4", "5", "6"] as const;
+// The CSS custom property holding a preset's theme colour; null for any other
+// colour, such as a hex one. A 2D canvas needs the value read from it.
+export const presetVar = (color: string | undefined) => (color && (PRESET_COLORS as readonly string[]).includes(color) ? `--canvas-c${color}` : null);
+export const baseName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
+
+const NODE_TYPES = ["text", "file", "link", "group"];
 const SIDES = ["top", "right", "bottom", "left"];
 const ENDS = ["none", "arrow"];
 const NODE_LIMIT = 5000;
@@ -154,7 +161,7 @@ function lines(value: Json | undefined): string[] {
 // The note a file card's path names, as the server reads it: "Folder/Note.md"
 // is "Note"; a path to any other file names no note.
 export function fileNoteTitle(path: string): string | null {
-  const name = path.slice(path.lastIndexOf("/") + 1);
+  const name = baseName(path);
   if (!/\.md$/i.test(name)) return null;
   const title = name.slice(0, -3).replace(/^[ \t\n\v\f\r]+/, "").replace(/[ \t\n\v\f\r\0]+$/, "");
   return title || null;
@@ -163,7 +170,7 @@ export function fileNoteTitle(path: string): string | null {
 // The name a file card showing a canvas links by, as the server reads it:
 // "Plans/Board.canvas" is "Board.canvas", which goes only to a canvas.
 export function fileCanvasName(path: string): string | null {
-  const name = path.slice(path.lastIndexOf("/") + 1);
+  const name = baseName(path);
   return /^.+\.canvas$/i.test(name) ? `${name.slice(0, -7)}.canvas` : null;
 }
 
