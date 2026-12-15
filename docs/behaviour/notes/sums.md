@@ -35,7 +35,8 @@ A line that is one word of two letters or more, `=`, and an amount or a sum name
 - A line that names a plain amount shows nothing. A line that names a sum, or uses other names, shows its answer (`trip = villa + flights` shows `= 3,250`), and Tab writes it in after a trailing `=` as for any sum. The line still names the value with its answer written in.
 - A name holds from its line down. Above that line it means nothing, and a later line with the same name replaces it from there on.
 - A name on its own (`rent`) and a sentence with a name in it (`we pay rent * 2`) show nothing.
-- A word the calculator already reads is not a name: a unit (`km`), a currency code (`eur`), `in`, `to`, `as`, `into`, `of`, or a day (`friday`). One letter is not a name either, since `x` means times.
+- A word the calculator already reads is not a name: a unit (`km`), a currency code (`eur`), `in`, `to`, `as`, `into`, `of`, `that`, or a day (`friday`). One letter is not a name either, since `x` means times.
+- `that` stands for the answer or amount of the line with text above it, blank lines skipped: `5 km` then `that in mi` shows `= 3.11 mi`, and `25*4` then `that / 5` shows `= 20`. After a heading, a sentence or a line with no value, `that` means nothing. A line that uses `that` counts in no total, like any line that uses a name.
 - In totals, a line that names an amount counts like any amount (`rent = $1,200` and `power = $90` under `Bills:` total `$1,290.00`). A line that uses a name counts in no total, so a section never adds a value twice. A name for a plain number (`people = 4`) is not an amount and is not added up.
 
 ## Nothing is shown for

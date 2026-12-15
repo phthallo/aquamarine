@@ -301,7 +301,14 @@ describe("named values", () => {
     ["a sentence with a name in it", "rent = $1,200\nwe pay rent * 2\n", []],
     ["a word that is not a sum", "mood = good\n", []],
     ["a unit, a currency or a day is no name", "km = 5\nkm * 2\neur = 3\neur * 2\nfriday = 3\nfriday * 2\n", []],
-    ["one letter is no name", "a = 5\na * 2\n", []]
+    ["one letter is no name", "a = 5\na * 2\n", []],
+    ["that converts the amount above", "5 km\nthat in mi\n", [["that in mi", "= 3.11 mi"]]],
+    ["that works on the answer above", "25*4\nthat / 5\n", [["25*4", "= 100"], ["that / 5", "= 20"]]],
+    ["that skips blank lines", "$10 * 3\n\nthat + $5\n", [["$10 * 3", "= $30.00"], ["that + $5", "= $35.00"]]],
+    ["a sentence between clears that", "$10\nthe rest is later\nthat * 2\n", []],
+    ["a heading clears that", "$10\n## Next\nthat * 2\n", []],
+    ["that on the first line", "that * 2\n", []],
+    ["that is no name", "that = 5\nthat * 2\n", []]
   ])("%s", (_name, doc, shownAnswers) => {
     expect(answers(doc)).toEqual(shownAnswers);
   });
@@ -310,7 +317,8 @@ describe("named values", () => {
     ["named amounts add up", "Bills:\n- rent = $1,200\n- power = $90\n", [["Bills:", "$1,290.00"]]],
     ["a line using names is not added again", "Trip:\n- villa = $2,450\n- flights = $800\n- villa + flights\n- (villa + flights) / 4\n- $50\n", [["Trip:", "$3,300.00"]]],
     ["a name for a plain number is no amount", "Trip:\n- people = 4\n- villa = $400\n- flights = $100\n- (villa + flights) / people\n", [["Trip:", "$500.00"]]],
-    ["a named sum counts with its answer written in", "Scores:\n- round = 3 + 4 = 7\n- 2 * 5\n", [["Scores:", "17"]]]
+    ["a named sum counts with its answer written in", "Scores:\n- round = 3 + 4 = 7\n- 2 * 5\n", [["Scores:", "17"]]],
+    ["a line using that is not added again", "Run:\n- 5 km\n- 3 km\n- that in mi\n", [["Run:", "8 km"]]]
   ])("totals: %s", (_name, doc, sections) => {
     expect(totals(doc).sections).toEqual(sections);
   });

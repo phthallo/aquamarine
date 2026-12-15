@@ -47,6 +47,8 @@ export interface Calculation {
   // The line's value counts in no total: it uses a name, so it is worked
   // out from other lines, or it names a plain number ("people = 4").
   uncounted?: boolean;
+  // The answer as a quantity, which "that" on the next line stands for.
+  quantity?: Quantity;
 }
 
 export function deviceLocale(tag = typeof navigator === "undefined" ? "en-US" : navigator.language || "en-US"): NumberLocale {
@@ -513,7 +515,7 @@ export function calculate(text: string, opts: CalcOptions): Calculation | null {
   const answered = expr.match(/^([^=]+)=[^=]+$/);
   if (answered) {
     const sum = calculate(answered[1], opts);
-    return sum?.value.shown ? { value: { ...sum.value, shown: false }, ghost: false } : null;
+    return sum?.value.shown ? { ...sum, value: { ...sum.value, shown: false }, ghost: false } : null;
   }
   if (!expr || expr.includes("=") || expr.length > 200 || JOINED.test(expr)) return null;
   const found = evaluate(expr, ghost, opts, locale);
@@ -534,7 +536,7 @@ const DEFINITION = /^(\p{L}{2,})\s*=\s*([^=]+?)(\s*=\s*[^=]+)?$/u;
 // A name may not be a word the calculator already reads, or a day.
 function nameable(word: string, opts: CalcOptions) {
   const w = word.toLowerCase();
-  if (CONVERT.has(w) || w === "of" || CODES.has(w.toUpperCase())) return false;
+  if (CONVERT.has(w) || w === "of" || w === "that" || CODES.has(w.toUpperCase())) return false;
   if (findUnit(w, (opts.locale ?? EN).region)) return false;
   return datePhrases(word, opts.today, opts.order ?? null).length === 0;
 }
@@ -574,7 +576,7 @@ function evaluate(expr: string, ghost: boolean, opts: CalcOptions, locale: Numbe
     if (parser.operators === 0 && parser.named > 0) return null;
     const value = valueOf(q, parser.operators > 0, locale);
     if (!value || (ghost && !value.shown)) return null;
-    return { value, ghost, ...(parser.named ? { uncounted: true } : {}) };
+    return { value, ghost, quantity: q, ...(parser.named ? { uncounted: true } : {}) };
   } catch (e) {
     if (e instanceof Fail) return null;
     throw e;
