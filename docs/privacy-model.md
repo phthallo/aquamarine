@@ -451,12 +451,16 @@ message reaches the tool (`src/routes/ai/endpoint.rs`, `create`, `sign_in`,
 | `events_list` | `read:calendar` |
 | `events_create`, `events_update`, `events_delete` | `write:calendar` |
 | `today` | `read:tasks`, `read:calendar` and `read:routines` |
+| `projects_list` | `read:projects` |
+| `projects_create`, `projects_update` | `write:projects` |
+| `tags_list` | `read:tags` |
+| `notes_move`, `notes_restore` | `write:notes` |
 | `search` | any `read:` scope |
 
-The in-app assistant has more tools (`AI_TOOLS` in the same file: `notes_move`,
-`notes_restore`, `projects_*`, `tags_list`, `tasks_pause`, `tasks_resume`,
-`tasks_unschedule`, `routines_advance`, `routines_defer`, `routines_abandon`);
-MCP clients never see them. The resources `aquamarine://notes`,
+The in-app assistant has more tools (`AI_TOOLS` in the same file:
+`projects_archive`, `tasks_pause`, `tasks_resume`, `tasks_unschedule`,
+`routines_advance`, `routines_defer`, `routines_abandon` and the records
+history); MCP clients never see them. The resources `aquamarine://notes`,
 `aquamarine://tasks` and `aquamarine://routines` need `read:notes`,
 `read:tasks` and `read:routines` (`RESOURCES` in
 `src/routes/ai/endpoint.rs`). Extension tools use `read:extensions` or

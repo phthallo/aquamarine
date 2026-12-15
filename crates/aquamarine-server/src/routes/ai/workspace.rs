@@ -114,8 +114,6 @@ pub(super) const MCP_TOOLS: &[&str] = &[
 ];
 /// Tools only the app's own AI is given; MCP clients never see them.
 pub(super) const AI_TOOLS: &[&str] = &[
-    "projects_create",
-    "projects_update",
     "projects_archive",
     "tasks_pause",
     "tasks_resume",

@@ -20,6 +20,7 @@ pub const CASES: &[Case] = &[
         "mcp/projects-tags-and-note-moves",
         projects_tags_and_note_moves,
     ),
+    case("mcp/project-writes", project_writes),
     case("mcp/today", today),
     case("mcp/tasks-list-limit", tasks_list_limit),
     case("mcp/tasks-list-days", tasks_list_days),
@@ -76,6 +77,8 @@ const ALL_TOOLS: &[&str] = &[
     "notes_move",
     "notes_restore",
     "projects_list",
+    "projects_create",
+    "projects_update",
     "tags_list",
     "members_list",
     "notifications_list",
@@ -493,6 +496,100 @@ fn projects_tags_and_note_moves(env: &Env) -> Outcome {
     structured(&call_tool(&ws, "notes_restore", json!({ "id": note }))?)?;
     ws.get(&format!("/pages/{note}"))?
         .same("/archived_at", Value::Null)
+}
+
+/// `projects_create` and `projects_update` make and change a project as
+/// `POST` and `PATCH /projects` do, with their validation and scope, and
+/// each change is recorded so the app can undo it. Archiving stays in the
+/// app.
+fn project_writes(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let made = structured(&call_tool(
+        &ws,
+        "projects_create",
+        json!({ "name": "Garden", "color": "green", "keyword": "Garden" }),
+    )?)?;
+    let id = made["id"].as_str().unwrap_or_default().to_string();
+    let rest = ws.get(&format!("/projects/{id}"))?;
+    rest.ok()?;
+    if made != rest.body || rest.body["keyword"] != json!("garden") {
+        return Err(format!(
+            "projects_create answered {}, the API {}",
+            excerpt(&made),
+            excerpt(&rest.body)
+        ));
+    }
+    for (arguments, message) in [
+        (json!({ "name": " " }), "Name can't be blank"),
+        (
+            json!({ "name": "Allotment", "keyword": "garden" }),
+            "Keyword has already been taken",
+        ),
+    ] {
+        let resp = call_tool(&ws, "projects_create", arguments.clone())?;
+        let text = resp
+            .at("/result/content/0/text")
+            .as_str()
+            .unwrap_or_default();
+        if resp.at("/result/isError") != &json!(true) || !text.contains(message) {
+            return Err(format!("projects_create {arguments} answered {text:?}"));
+        }
+    }
+
+    let renamed = structured(&call_tool(
+        &ws,
+        "projects_update",
+        json!({ "id": id, "name": "Allotment" }),
+    )?)?;
+    if renamed["name"] != json!("Allotment") || renamed["color"] != json!("green") {
+        return Err(format!("projects_update answered {}", excerpt(&renamed)));
+    }
+    let undo = |tool: &str, project: &str| -> Outcome {
+        let action: Uuid = env.insert(
+            sqlx::query(
+                "SELECT id FROM ai_actions WHERE account_id = $1 AND tool = $2 \
+                 AND status = 'applied' AND client = 'Contract' AND result->>'id' = $3",
+            )
+            .bind(ws.account_id)
+            .bind(tool)
+            .bind(project),
+        )?;
+        let resp = ws.post(&format!("/ai/actions/{action}/undo"), json!({}))?;
+        if resp.status != 200 {
+            return Err(format!("undo {tool}: {}", resp.body["error"]));
+        }
+        Ok(())
+    };
+    undo("projects_update", &id)?;
+    ws.get(&format!("/projects/{id}"))?
+        .same("/name", json!("Garden"))?;
+    let shed = structured(&call_tool(
+        &ws,
+        "projects_create",
+        json!({ "name": "Shed" }),
+    )?)?;
+    let shed = shed["id"].as_str().unwrap_or_default().to_string();
+    undo("projects_create", &shed)?;
+    ws.get(&format!("/projects/{shed}"))?.status(404)?;
+
+    let resp = call_tool(&ws, "projects_archive", json!({ "id": id }))?;
+    error(
+        &resp,
+        -32602,
+        "Invalid params",
+        json!("Tool not found: projects_archive"),
+    )?;
+    let reads = ws.scoped(&["read:projects"])?;
+    let denied = post(
+        env,
+        Some(&reads),
+        Some(&ws.account()),
+        &json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                 "params": { "name": "projects_create", "arguments": { "name": "x" } } })
+        .to_string(),
+    )?;
+    denied.refused(403, "scope write:projects required")?;
+    denied.same("/scopes", json!(["write:projects"]))
 }
 
 /// `today` lists what `GET /today` does for a day, briefly: the day's
