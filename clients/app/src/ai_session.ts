@@ -5,7 +5,7 @@ import { SEALED_NOTE_WRITES, type Store } from "./store";
 import type { AiAction, AiContext, AiRun, CalendarEvent, Task } from "./types";
 import type { CanvasSpot } from "./point_context";
 import { note } from "./notify";
-import { allowedLabels } from "./suggest_setting";
+import { allowedLabels, noteTextAllowed } from "./suggest_setting";
 
 export type Verb = "apply" | "reject" | "undo";
 export interface Bulk {
@@ -56,11 +56,13 @@ export interface Thread {
   // The empty spot of a canvas the thread was started on, where "Place on
   // canvas" puts an answer.
   spot?: CanvasSpot | undefined;
+  // The thread's selection was read from a note (Pointed.noteText).
+  noteText?: boolean | undefined;
 }
 
 export interface Queued { id: string; prompt: string; context: AiContext }
 
-export type Branch = Pick<Thread, "context" | "label" | "kind" | "anchor" | "also" | "others" | "route" | "parent" | "spot">;
+export type Branch = Pick<Thread, "context" | "label" | "kind" | "anchor" | "also" | "others" | "route" | "parent" | "spot" | "noteText">;
 
 let threadCount = 0;
 let queuedCount = 0;
@@ -182,6 +184,7 @@ export class AiSession {
     delete context.labels;
     const allowed = labels && (await allowedLabels(this.store, labels));
     if (allowed) context.labels = allowed;
+    if (thread.noteText && context.selection && !(await noteTextAllowed(this.store))) delete context.selection;
     return this.send(thread, prompt, context);
   }
 

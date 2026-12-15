@@ -2,15 +2,17 @@
 // so the canvas answers for itself (pointSource in point_context.ts):
 //
 // - Over a selected card while several are selected: all of them.
-// - Over one card: that card, unless it shows a record, which is left to
-//   the usual record path with its consent rules.
+// - Over one card: that card, unless it shows a note, task, event or
+//   project, which is left to the usual record path.
+// - Text read from the cards is marked as a note's (`noteText`), so it
+//   follows the encrypted-notes rule.
 // - Over an empty spot, or with the canvas itself focused: the whole canvas
 //   (the open page, which the server reads as its cards), remembering the
 //   spot so "Place on canvas" puts the answer there.
 
 import { mergeContext } from "../ai_session";
 import { attrIs, type CanvasSpot, type Pointed } from "../point_context";
-import { collectContext } from "../screens/ai_bar";
+import { collectContext, parseRef } from "../screens/ai_bar";
 import { cardsContext } from "./ai";
 import type { Canvas } from "./model";
 
@@ -25,6 +27,7 @@ export interface CanvasPointing {
   // The canvas point Ctrl+J was pressed at: the pointer, or the middle of the view.
   spotAt(): { x: number; y: number };
   pageIdFor?: (path: string) => string | null;
+  collectionOf?: (extensionId: string, label: string) => string | null;
 }
 
 export function canvasPointed(el: Element, o: CanvasPointing): Pointed[] | null {
@@ -35,10 +38,10 @@ export function canvasPointed(el: Element, o: CanvasPointing): Pointed[] | null 
     const id = card.dataset.node!;
     const nodes = new Set(o.canvas.nodes.map((n) => n.id));
     const several = o.selected.has(id) && [...o.selected].filter((s) => nodes.has(s)).length > 1;
-    if (!several && card.querySelector("[data-ref]")) return null;
+    if (!several && parseRef(card.querySelector<HTMLElement>("[data-ref]")?.dataset.ref)) return null;
     const ids = several ? o.canvas.nodes.filter((n) => o.selected.has(n.id)).map((n) => n.id) : [id];
-    const { context, label } = cardsContext(o.canvas, ids, o.pageIdFor);
-    return [{ context: mergeContext(context, base), label, kind: "Canvas", el: card, anchor: attrIs("data-node", id), route: o.route }];
+    const { context, label } = cardsContext(o.canvas, ids, o);
+    return [{ context: mergeContext(context, base), label, kind: "Canvas", el: card, anchor: attrIs("data-node", id), route: o.route, ...(context.selection && { noteText: true }) }];
   }
   const at = o.spotAt();
   const spot: CanvasSpot | undefined = o.pageId ? { page: o.pageId, x: Math.round(at.x), y: Math.round(at.y) } : undefined;

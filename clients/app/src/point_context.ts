@@ -17,6 +17,9 @@ export interface Pointed {
   // An empty spot of a canvas, in canvas units, where "Place on canvas"
   // puts the answer.
   spot?: CanvasSpot;
+  // The selection was read from a note, such as a canvas's cards. Where
+  // notes are encrypted, that text goes only under the capture opt-in.
+  noteText?: boolean;
 }
 
 export interface CanvasSpot { page: string; x: number; y: number }

@@ -14,13 +14,17 @@ describe("cardsContext", () => {
     ["a note card by its page id", { id: "a", type: "file", file: "Plans/Trip.md", x_aquamarine_page: "n1" }, { page_ids: ["n1"] }, "Trip"],
     ["a note card by its path", { id: "a", type: "file", file: "Plans/Found.md" }, { page_ids: ["n2"] }, "Found"],
     ["a routine card, which has no context list", { id: "a", type: "text", text: "[Morning](aquamarine:aquamarine/routine-r1)" }, { selection: "Morning" }, "Morning"],
-    ["a person card, whose collection the reference does not name", { id: "a", type: "text", text: "[@Anna \\[work\\]](aquamarine:people/abc)" }, { selection: "@Anna [work]" }, "@Anna [work]"],
+    ["a person card as its record, by the collection its extension's claim names", { id: "a", type: "text", text: "[@Anna \\[work\\]](aquamarine:people/abc)" }, { records: ["people/people/abc"], labels: { "people/people/abc": "@Anna [work]" } }, "@Anna [work]"],
+    ["a record of an extension that is off, as its label", { id: "a", type: "text", text: "[Fig tree](aquamarine:garden/g1)" }, { selection: "Fig tree" }, "Fig tree"],
     ["text with a link among other words", { id: "a", type: "text", text: "Ask  [Anna](aquamarine:people/abc)\nabout it" }, { selection: "Ask [Anna](aquamarine:people/abc) about it" }, "Ask [Anna](aquamarine:people/abc) about it"],
     ["a group", { id: "a", type: "group", label: "Autumn" }, { selection: "Autumn" }, "Autumn"],
     ["a web link", { id: "a", type: "link", url: "https://example.com/a" }, { selection: "https://example.com/a" }, "https://example.com/a"],
     ["an attachment", { id: "a", type: "file", file: "files/photo.png" }, { selection: "files/photo.png" }, "files/photo.png"]
   ] as const)("sends %s", (_name, node, context, label) => {
-    const found = cardsContext(canvas(node as never), ["a"], (path) => (path === "Plans/Found.md" ? "n2" : null));
+    const found = cardsContext(canvas(node as never), ["a"], {
+      pageIdFor: (path) => (path === "Plans/Found.md" ? "n2" : null),
+      collectionOf: (extensionId) => (extensionId === "people" ? "people" : null)
+    });
     expect(found).toEqual({ context, label });
   });
 

@@ -37,14 +37,24 @@ function words(node: CanvasNode, label: string) {
   return "";
 }
 
+export interface CardLookups {
+  // A note card's page, by its path, for a card without `x_aquamarine_page`.
+  pageIdFor?: (path: string) => string | null;
+  // The collection of an extension's record, by its link label, as its
+  // reference claim names it; a reference itself does not name it.
+  collectionOf?: (extensionId: string, label: string) => string | null;
+}
+
 // The context for the cards `ids` of `canvas`, in the order picked. Notes,
 // tasks, events and projects go as their ids, as anywhere else in the app;
 // the server reads them. A note card names its note by `x_aquamarine_page`,
-// or by `pageIdFor` its path when it has none. What the server cannot read
-// from an id (text, groups, links, routines, extension records, whose
-// collection a reference does not name) goes as the selection, one card a
-// line. `label` names the cards for the thread's head.
-export function cardsContext(canvas: Canvas, ids: string[], pageIdFor: (path: string) => string | null = () => null): { context: AiContext; label: string } {
+// or by `pageIdFor` its path when it has none. An extension record goes as
+// its ref with its label, as a record pointed at anywhere does, so an
+// encrypted collection's label goes only under the capture opt-in. What
+// the server cannot read from an id (text, groups, links, routines, records
+// of an extension that is off) goes as the selection, one card a line.
+// `label` names the cards for the thread's head.
+export function cardsContext(canvas: Canvas, ids: string[], find: CardLookups = {}): { context: AiContext; label: string } {
   const byId = new Map(canvas.nodes.map((n) => [n.id, n]));
   const context: AiContext = {};
   const lines: string[] = [];
@@ -58,7 +68,7 @@ export function cardsContext(canvas: Canvas, ids: string[], pageIdFor: (path: st
     if (!node) continue;
     let label = "";
     if (node.type === "file") {
-      const page = typeof node.x_aquamarine_page === "string" ? node.x_aquamarine_page : pageIdFor(node.file);
+      const page = typeof node.x_aquamarine_page === "string" ? node.x_aquamarine_page : find.pageIdFor?.(node.file) ?? null;
       if (page) {
         add("page_ids", page);
         labels.push(node.file.replace(/^.*\//, "").replace(/\.md$/i, ""));
@@ -70,6 +80,14 @@ export function cardsContext(canvas: Canvas, ids: string[], pageIdFor: (path: st
       const core = found?.ref.core;
       if (core && core.kind !== "routine") {
         add(CORE_KEYS[core.kind], core.id);
+        labels.push(found.label);
+        continue;
+      }
+      const collection = found && !core && find.collectionOf?.(found.ref.extensionId, found.label);
+      if (found && collection) {
+        const ref = `${found.ref.extensionId}/${collection}/${found.ref.recordId}`;
+        if (!context.records?.includes(ref)) (context.records ??= []).push(ref);
+        (context.labels ??= {})[ref] = cut(squash(found.label), LABEL_LIMIT);
         labels.push(found.label);
         continue;
       }

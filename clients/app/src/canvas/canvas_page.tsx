@@ -12,6 +12,7 @@ import { pointSource } from "../point_context";
 import { canvasPointed } from "./point";
 import { canvasOpened } from "./hub";
 import { answerCard } from "./ai";
+import { hostFor } from "../extensions/host";
 
 export default function CanvasPage(props: Omit<SurfaceProps, "card" | "onReady" | "onOpen"> & { store: Store; nav: CardNav; pageId: string | null; title: string }) {
   // A file card opens its note or canvas; a link card its address.
@@ -56,7 +57,8 @@ export default function CanvasPage(props: Omit<SurfaceProps, "card" | "onReady" 
       pageId: props.pageId,
       title: props.title,
       spotAt: () => (pointer ? api.toCanvas(pointer.x, pointer.y) : middle()),
-      pageIdFor: (file) => cardPage(props.store.pages, { id: "", type: "file", file, x: 0, y: 0, width: 0, height: 0 })?.id ?? null
+      pageIdFor: (file) => cardPage(props.store.pages, { id: "", type: "file", file, x: 0, y: 0, width: 0, height: 0 })?.id ?? null,
+      collectionOf: (extensionId, label) => hostFor(props.store)?.referenceFor(extensionId, label)?.collection ?? null
     }));
     const closed = props.pageId ? canvasOpened(props.pageId, {
       place(text, spot) {
