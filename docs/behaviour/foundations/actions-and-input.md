@@ -133,7 +133,7 @@ The user is left with the screen as it was before the action, except for whateve
 
 **Notifications and webhooks.** No interaction.
 
-**Preferences.** "Double-click opens in a new tab" (default off) and "Double-click speed" (default 225 ms, 150 to 800 ms) change click behaviour as above. On a phone (a touch screen at most 720 px wide) both are hidden in Settings and a tap opens at once in the current tab.
+**Preferences.** "Double-click opens in a new tab" (default on) and "Double-click speed" (default 225 ms, 150 to 800 ms) change click behaviour as above. On a phone (a touch screen at most 720 px wide) both are hidden in Settings and a tap opens at once.
 
 ## Edge cases
 
@@ -147,6 +147,6 @@ The user is left with the screen as it was before the action, except for whateve
 
 - Whether a field removed from the screen while focused (for example by Escape) also reports losing focus, which would make Escape commit instead of discard, depends on the engine: WebKitGTK on Linux, WebView2 on Windows, WKWebView on macOS. Verify on each platform. See [rename a page](../notes/rename-a-page.md#open-questions-and-verification).
 - The full keyboard shortcut list is owned by the [kit spec](../../rewrite/kit-spec.md) §5 and [shortcuts](../../rewrite/shortcuts.md), and is not repeated here.
-- Kept tests: `clients/app/test/click_open.test.ts` "opens at once in the current tab with double-click new tab off, and a double click opens nothing more" and "waits out the double-click window before the current tab with it on, and a double click opens a new tab"; `clients/app/test/app.test.tsx` "binds Alt+1 to 4, Alt+N and ? in the web app, where the browser keeps Ctrl+digit"; `clients/app/test/palette.test.tsx` "opens on its shortcut on %s and not on the other chord"; `clients/app/test/undo.test.ts` "undoes and redoes changes newest first and says which one"; "keeps a change whose undo failed, and a new change clears what could be redone"; `clients/app/test/menus.test.tsx` "runs an item that keeps the menu open as soon as it is picked". Drag tests in `workspace.test.js` belong to the tabs and panes documents.
+- Kept tests: `clients/app/test/app.test.tsx` "opens in the current tab on a click and in a new tab on a double click, unless turned off"; "binds Alt+1 to 4, Alt+N and ? in the web app, where the browser keeps Ctrl+digit"; `clients/app/test/palette.test.tsx` "opens on its shortcut on %s and not on the other chord"; `clients/app/test/undo.test.ts` "undoes and redoes changes newest first and says which one"; "keeps a change whose undo failed, and a new change clears what could be redone"; `clients/app/test/menus.test.tsx` "runs an item that keeps the menu open as soon as it is picked". Drag tests in `workspace.test.js` belong to the tabs and panes documents.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.
