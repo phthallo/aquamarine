@@ -17,6 +17,7 @@ use uuid::Uuid;
 use crate::auth::{Controller, Ctx, Rule};
 use crate::changes::Changes;
 use crate::params::{self, Params, Patch};
+use crate::webhooks::Events;
 use crate::{ApiError, AppState, time};
 
 pub struct NotificationsController;
@@ -191,7 +192,7 @@ fn json(row: &PgRow, zone: Tz) -> Result<Notification, sqlx::Error> {
 }
 
 /// Unread first, then newest.
-async fn list(
+pub(crate) async fn list(
     conn: &mut PgConnection,
     account: Uuid,
     user: Uuid,
@@ -346,20 +347,34 @@ async fn read_all(
     ctx: Ctx<NotificationsController>,
     State(state): State<AppState>,
 ) -> Result<Json<Vec<Notification>>, ApiError> {
-    let now = time::now();
     let mut tx = state.pool.begin().await?;
-    let unread = sqlx::query(&format!("{VISIBLE} AND r.read_at IS NULL ORDER BY n.id"))
-        .bind(ctx.account.id)
-        .bind(ctx.user.id)
-        .fetch_all(&mut *tx)
-        .await?;
-    let mut changes = Changes::new(ctx.account.id);
-    for row in &unread {
-        set_read_at(&mut tx, &mut changes, row, ctx.user.id, Some(now)).await?;
-    }
-    let events = changes.save(&mut tx).await?;
+    let events = mark_read(&mut tx, ctx.account.id, ctx.user.id, None).await?;
     let body = list(&mut tx, ctx.account.id, ctx.user.id, ctx.zone).await?;
     tx.commit().await?;
     events.send(&state.pool);
     Ok(Json(body))
+}
+
+/// Marks `user`'s unread notifications read: the one `id` names, or all of
+/// them. Row by row, so each change reaches the change feed.
+pub(crate) async fn mark_read(
+    conn: &mut PgConnection,
+    account: Uuid,
+    user: Uuid,
+    id: Option<Uuid>,
+) -> Result<Events, ApiError> {
+    let now = time::now();
+    let unread = sqlx::query(&format!(
+        "{VISIBLE} AND r.read_at IS NULL AND ($3::uuid IS NULL OR n.id = $3) ORDER BY n.id"
+    ))
+    .bind(account)
+    .bind(user)
+    .bind(id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut changes = Changes::new(account);
+    for row in &unread {
+        set_read_at(conn, &mut changes, row, user, Some(now)).await?;
+    }
+    Ok(changes.save(conn).await?)
 }

@@ -46,7 +46,7 @@ use crate::key_ring::KeySource;
 use crate::routes::pages::publications::Publisher;
 use crate::routes::sealed;
 use crate::routes::tasks::Ws;
-use crate::routes::{extensions, mcp_oauth, workflows};
+use crate::routes::{extensions, mcp_oauth, notifications, workflows};
 use crate::{ApiError, AppState, params, preferences, time};
 
 const URI_PREFIX: &str = "aquamarine://";
@@ -1004,6 +1004,58 @@ async fn call(
             let query = args.get("query").map(params::to_s).unwrap_or_default();
             let found = workspace::search(&mut conn, &ws, &query, |s| caller.allowed(s)).await;
             return workspace::reply(found).map(alone);
+        }
+        "notifications_list" => {
+            let mut conn = pool.acquire().await?;
+            let unread = args.get("unread") == Some(&Value::Bool(true));
+            let listed =
+                notifications::list(&mut conn, ws.account_id, caller.user.id, ws.zone).await?;
+            let listed = listed
+                .into_iter()
+                .filter(|n| !unread || n.read_at.is_none())
+                .map(|n| serde_json::to_value(n).unwrap_or_default())
+                .collect();
+            return workspace::reply(Ok(Value::Array(listed))).map(alone);
+        }
+        "notifications_read" => {
+            let id = args.get("id").map(params::to_s).unwrap_or_default();
+            let all = args.get("all") == Some(&Value::Bool(true));
+            let read = async {
+                let id = match (id.is_empty(), all) {
+                    (false, _) => Some(Uuid::parse_str(&id).map_err(|_| ApiError::not_found())?),
+                    (true, true) => None,
+                    (true, false) => {
+                        return Err(ApiError::new(
+                            StatusCode::UNPROCESSABLE_ENTITY,
+                            "give id, or all: true",
+                        ));
+                    }
+                };
+                let user = caller.user.id;
+                let mut tx = pool.begin().await?;
+                if let Some(id) = id {
+                    let mine = sqlx::query(&format!("{} AND n.id = $3", notifications::VISIBLE))
+                        .bind(ws.account_id)
+                        .bind(user)
+                        .bind(id)
+                        .fetch_optional(&mut *tx)
+                        .await?;
+                    if mine.is_none() {
+                        return Err(ApiError::not_found());
+                    }
+                }
+                let events = notifications::mark_read(&mut tx, ws.account_id, user, id).await?;
+                let listed = notifications::list(&mut tx, ws.account_id, user, ws.zone).await?;
+                tx.commit().await?;
+                events.send(pool);
+                Ok(Value::Array(
+                    listed
+                        .into_iter()
+                        .map(|n| serde_json::to_value(n).unwrap_or_default())
+                        .collect(),
+                ))
+            };
+            return workspace::reply(read.await).map(alone);
         }
         "workflows_list" => {
             let mut conn = pool.acquire().await?;

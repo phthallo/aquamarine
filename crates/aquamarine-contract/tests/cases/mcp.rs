@@ -25,6 +25,7 @@ pub const CASES: &[Case] = &[
     case("mcp/tasks-assignee", tasks_assignee),
     case("mcp/members-list", members_list),
     case("mcp/starred-notes", starred_notes),
+    case("mcp/notifications", notifications),
     case("mcp/notes-list-query-is-literal-text", notes_list_query),
     case("mcp/canvas-notes", canvas_notes),
     case("mcp/writes-are-recorded", writes_are_recorded),
@@ -73,6 +74,8 @@ const ALL_TOOLS: &[&str] = &[
     "projects_list",
     "tags_list",
     "members_list",
+    "notifications_list",
+    "notifications_read",
 ];
 
 fn post(env: &Env, token: Option<&str>, account: Option<&str>, body: &str) -> Result<Resp, String> {
@@ -580,6 +583,77 @@ fn starred_notes(env: &Env) -> Outcome {
         .ok()?;
     ws.get(&format!("/pages/{budget}"))?
         .same("/favorite", json!(true))
+}
+
+/// `notifications_list` answers the caller's notifications and the ones for
+/// everyone, as `GET /notifications` does, and `notifications_read` marks
+/// one or all of them read for the caller alone.
+fn notifications(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let (_, ben, _, _) = env.identity("ben", Some("Ben"))?;
+    let ben = ben.ok_or("no user")?;
+    env.member(ws.account_id, ben, 0)?;
+    let notify = |user: Option<Uuid>, title: &str| -> Result<String, String> {
+        env.insert(
+            sqlx::query(
+                "INSERT INTO notifications (account_id, user_id, kind, title, created_at, updated_at) \
+                 VALUES ($1, $2, 'task_reminder', $3, now(), now()) RETURNING id",
+            )
+            .bind(ws.account_id)
+            .bind(user)
+            .bind(title.to_string()),
+        )
+        .map(|id| id.to_string())
+    };
+    let gate = notify(Some(ws.user_id), "Fix the gate")?;
+    notify(None, "Bins go out")?;
+    notify(Some(ben), "Ben's dentist")?;
+    let unread = |arguments: Value| -> Result<Vec<Value>, String> {
+        let mut titles: Vec<Value> = structured(&call_tool(&ws, "notifications_list", arguments)?)?
+            ["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|n| n["read_at"].is_null())
+            .map(|n| n["title"].clone())
+            .collect();
+        titles.sort_by_key(Value::to_string);
+        Ok(titles)
+    };
+    if unread(json!({}))? != [json!("Bins go out"), json!("Fix the gate")] {
+        return Err(format!("notifications_list: {:?}", unread(json!({}))?));
+    }
+    structured(&call_tool(
+        &ws,
+        "notifications_read",
+        json!({ "id": gate }),
+    )?)?;
+    if unread(json!({ "unread": true }))? != [json!("Bins go out")] {
+        return Err(format!("after reading one: {:?}", unread(json!({}))?));
+    }
+    structured(&call_tool(
+        &ws,
+        "notifications_read",
+        json!({ "all": true }),
+    )?)?;
+    if !unread(json!({}))?.is_empty() {
+        return Err(format!("after reading all: {:?}", unread(json!({}))?));
+    }
+    let bens: i64 = env.scalar(
+        sqlx::query_scalar(
+            "SELECT COUNT(*) FROM notification_reads r JOIN notifications n \
+             ON n.id = r.notification_id WHERE n.account_id = $1 AND r.user_id = $2",
+        )
+        .bind(ws.account_id)
+        .bind(ben),
+    )?;
+    if bens != 0 {
+        return Err("reading all marked the shared notification read for Ben too".into());
+    }
+    tool_error(
+        &call_tool(&ws, "notifications_read", json!({}))?,
+        "give id, or all: true",
+    )
 }
 
 /// `tasks_list` answers at most `limit` tasks.
