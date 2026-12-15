@@ -231,10 +231,13 @@ describe("app", () => {
     await vi.waitFor(() => expect(focusedHeading()).toBe("AI model (optional)"));
     fireEvent.click(button(container, "Next"));
     expect(heading(container)).toBe("What are you working on right now?");
-    await vi.waitFor(() => expect(focusedHeading()).toBe("What are you working on right now?"));
+    // A question starts in its answer box, which the heading labels.
+    await vi.waitFor(() => expect(document.activeElement).toBe(container.querySelector("textarea.onb-answer")));
     for (let i = 0; i < 3; i++) fireEvent.click(button(container, "Skip"));
-    fireEvent.click(button(container, "Bring a calendar, Todoist or notes"));
-    await vi.waitFor(() => expect(container.querySelector(".onb-bring")!.contains(document.activeElement)).toBe(true));
+    fireEvent.click([...container.querySelectorAll("button")].find((b) => b.textContent?.startsWith("Bring "))!);
+    await vi.waitFor(() => expect(document.querySelector("[role=dialog]")?.contains(document.activeElement)).toBe(true));
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    await wait();
     fireEvent.click(button(container, "Skip"));
     expect(heading(container)).toBe("Appearance");
     await vi.waitFor(() => expect(focusedHeading()).toBe("Appearance"));
@@ -488,34 +491,68 @@ describe("app", () => {
     store.stop();
   });
 
-  it("offers the existing ways to bring things in under the last question, by role", async () => {
+  it.each([
+    ["owner", true, "Bring a calendar, Todoist or notes"],
+    ["owner", false, "Bring a calendar or notes"],
+    ["member", true, "Bring notes"]
+  ])("offers the ways to bring things in this server has under the last question, as %s with Todoist set up: %s", async (role, todoist, label) => {
     const connections = [
-      { provider: "todoist", name: "Todoist", summary: "Tasks and projects", configured: true, settings: [], connection: null },
+      { provider: "todoist", name: "Todoist", summary: "Tasks and projects", configured: todoist, settings: [], connection: null },
       { provider: "outlook_calendar", name: "Outlook Calendar", summary: "", configured: true, settings: [], connection: null }
     ];
-    for (const role of ["owner", "member"]) {
-      const server = fakeServer({ onboarded: false, role, connections });
-      server.state.onboardingStep = "about";
-      server.state.member = { at: 2, answers: { working_on: null, days: null, dropping: null, people: null }, follow_ups: {}, facts: [], done: false };
-      const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: server.fetch });
-      const { container, unmount } = render(() => <App store={store} />);
-      await store.refresh();
-      await wait();
-      const link = () => [...container.querySelectorAll("button")].find((b) => b.textContent === "Bring a calendar, Todoist or notes");
-      expect(link()).toBeUndefined();
-      fireEvent.click(button(container, "Skip"));
-      await wait();
-      fireEvent.click(link()!);
-      await wait();
-      const bring = container.querySelector(".onb-bring")!;
-      const buttons = [...bring.querySelectorAll("button")].map((b) => b.textContent);
-      expect(buttons.includes("Choose files")).toBe(true);
-      expect(bring.textContent!.includes("Calendar feeds")).toBe(role === "owner");
-      expect(buttons.filter((b) => b === "Connect")).toHaveLength(role === "owner" ? 1 : 0);
-      expect(bring.textContent).not.toContain("Outlook");
-      store.stop();
-      unmount();
-    }
+    const server = fakeServer({ onboarded: false, role, connections });
+    server.state.onboardingStep = "about";
+    server.state.member = { at: 2, answers: { working_on: null, days: null, dropping: null, people: null }, follow_ups: {}, facts: [], done: false };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: server.fetch });
+    const { container } = render(() => <App store={store} />);
+    await store.refresh();
+    await wait();
+    const link = () => [...container.querySelectorAll("button")].find((b) => b.textContent?.startsWith("Bring "));
+    expect(link()).toBeUndefined();
+    fireEvent.click(button(container, "Skip"));
+    await wait();
+    expect(link()?.textContent).toBe(label);
+    fireEvent.click(link()!);
+    await wait();
+    const bring = document.querySelector("[role=dialog]")!;
+    expect(bring.querySelector("h2")?.textContent).toBe(label);
+    const buttons = [...bring.querySelectorAll("button")].map((b) => b.textContent);
+    expect(buttons.includes("Choose files")).toBe(true);
+    expect(bring.textContent!.includes("Calendar feeds")).toBe(role === "owner");
+    expect(bring.textContent).not.toContain("No calendar feeds");
+    expect(buttons.filter((b) => b === "Connect")).toHaveLength(role === "owner" && todoist ? 1 : 0);
+    expect(bring.textContent).not.toContain("Outlook");
+    store.stop();
+  });
+
+  it("starts each question in its answer box at the top of the page, and Ctrl+Enter answers it", async () => {
+    const server = fakeServer({ onboarded: false });
+    server.state.onboardingStep = "about";
+    server.state.member = { at: 0, answers: { working_on: null, days: null, dropping: null, people: null }, follow_ups: {}, facts: [], done: false };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: server.fetch });
+    const { container } = render(() => <App store={store} />);
+    await store.refresh();
+    await wait();
+    const box = () => container.querySelector<HTMLTextAreaElement>("textarea.onb-answer")!;
+    expect(document.activeElement).toBe(box());
+    // jsdom keeps no scroll position, so the panel records the one set.
+    const panel = container.querySelector<HTMLElement>(".gate-main")!;
+    let top = 0;
+    Object.defineProperty(panel, "scrollTop", { configurable: true, get: () => top, set: (v: number) => { top = v; } });
+    panel.scrollTop = 400;
+
+    fireEvent.input(box(), { target: { value: "Thesis" } });
+    fireEvent.keyDown(box(), { key: "Enter" });
+    await wait();
+    expect(heading(container)).toBe("What are you working on right now?");
+    fireEvent.keyDown(box(), { key: "Enter", ctrlKey: true });
+    await wait();
+    expect(heading(container)).toBe("What does a usual day hold?");
+    expect(document.activeElement).toBe(box());
+    expect(box().getAttribute("aria-labelledby")).toBe("onb-title");
+    expect(top).toBe(0);
+    expect(server.state.member.answers.working_on).toBe("Thesis");
+    store.stop();
   });
 
   it("returns to the first step when its background save is refused", async () => {
