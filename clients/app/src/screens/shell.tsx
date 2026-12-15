@@ -1,7 +1,6 @@
 import { createSignal, createEffect, createMemo, on, onCleanup, For, Index, Match, Show, Switch } from "solid-js";
 import { Sun, Repeat, FileText, Search, Bell, Plus, Settings, Timer, RefreshCw, CloudOff, NotebookPen, Puzzle, Rows3, FolderPlus, RotateCw, Moon, SunMoon, FolderOpen, MessageSquare, SquarePlus, LogOut, ArrowLeftRight, CircleStop, SquareCheck, Menu, Folder, Inbox, MessageCircle, X, LayoutGrid, Circle, ChevronDown } from "lucide-solid";
-import { hostFor } from "../extensions/host";
-import { viewRoute, VIEW_ICONS } from "../extensions/view";
+import { hostFor, whenHost } from "../extensions/hosts";
 import { useStore } from "../solid";
 import { QUIET_CHANGE, type Store } from "../store";
 import type { Page, Project, Routine, Task } from "../types";
@@ -19,7 +18,6 @@ import { Logo } from "~/ui/logo";
 import { NARROW, TOUCH_PHONE } from "~/ui/responsive";
 import { fmtRelative, isoDate, noteTitle } from "../format";
 import { attempt, note, redoLast, undoLast } from "../notify";
-import { pageScreen } from "./pages";
 import { PageTree } from "./page_tree";
 import { Notifications } from "./notifications";
 import { WorkspaceList } from "./workspace_list";
@@ -32,21 +30,17 @@ import { weekStart } from "../calendar";
 import { newFromTemplate } from "./templates";
 import { confirmLeave } from "./confirm";
 import { desktopKeys, inTauri, openExternal, reloadApp } from "../platform";
-import { screenFor } from "./routes";
-import { calendarScreen } from "./calendar";
+import { calendarScreen, pageScreen, screenFor, tagRoute, viewRoute, viewsScreen } from "./routes";
 import { currentRoute } from "../merged_routes";
 import { projectEditor } from "./projects";
-import { tagRoute } from "./tag";
 import { TagMenu } from "./tag_menu";
 import { RecordMenu, menuAt, menuTarget, type MenuAt } from "./record_menu";
 import { focusScreen, forgetFocus, watchFocus } from "../focus_return";
 import { taskSheet } from "./tasks";
-import { taskEditor } from "./task_editor";
-import { viewsScreen } from "./views";
 import { NewWorkspaceDialog, renameWorkspace } from "./gate";
 import { deleteWorkspace } from "./takedown";
 import { workspace } from "./workspace";
-import { NAV } from "./nav";
+import { NAV, VIEW_ICONS } from "./nav";
 import { bridgeTaskDrag, draggable } from "../dnd";
 import { activePane, inAi, isTyping, listKey, screenKey } from "../keys";
 import { clickOpener, doubleClickMs, doubleClickOpensTab } from "../click_open";
@@ -301,7 +295,7 @@ export function Shell(props: { store: Store }) {
       ws.setTabRoute(path);
     },
     task: (id) => taskSheet(s, id),
-    newTask: (patch) => taskEditor(s, { patch }),
+    newTask: (patch) => import("./task_editor").then((m) => m.taskEditor(s, { patch })),
     routine: (id, start) => nav.go(start ? `routines/${id}/start` : `routines/${id}`),
     page: (id) => nav.go(`page/${id}`),
     newPage: (title, parentId) => {
@@ -334,11 +328,10 @@ export function Shell(props: { store: Store }) {
     }
     hostFor(s)?.viewChanged(ws.view());
   }
-  const host = hostFor(s);
-  if (host) {
+  whenHost(s, (host) => {
     host.view = () => ws.view();
     host.open = (path) => nav.go(path);
-  }
+  });
 
   function build(path: string, tab: any): Screen {
     const [head, id] = path.split("/");

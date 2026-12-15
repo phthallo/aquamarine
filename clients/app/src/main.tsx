@@ -7,8 +7,6 @@ import { Vault } from "./vault";
 import { clientKind, inTauri, inTauriMobile, localFs } from "./platform";
 import { adoptPathRoute, fitViewport, followAccountPath, pathAccount, showFlash } from "./web_boot";
 import { App } from "./app";
-import { ExtensionHost } from "./extensions/host";
-import { watchAutoEnable } from "./extensions/auto_enable";
 import { watchDeviceWorkflows } from "./device_workflows";
 import { watchReminders } from "./reminder_alerts";
 import { note } from "./notify";
@@ -18,6 +16,7 @@ import { onError, watchErrors } from "./diagnostics";
 import { watchKeyboardInset } from "./ui/keyboard-inset";
 import { watchTrayStatus } from "./tray_status";
 import { reloadWith, watchMissingChunks } from "./chunks";
+import { preloadRoutes } from "./screens/routes";
 
 watchErrors();
 watchMissingChunks();
@@ -56,9 +55,45 @@ async function startCrashReports(store: Store) {
 async function preloadEditor(store: Store) {
   const ready = () => store.signedIn && store.hasWorkspace;
   if (!ready()) await new Promise<void>((resolve) => { const stop = store.subscribe(() => { if (ready()) { stop(); resolve(); } }); });
-  const load = () => { import("./screens/rich_editor").catch(() => {}); };
-  if (typeof requestIdleCallback === "function") requestIdleCallback(load, { timeout: 10_000 });
-  else setTimeout(load, 2000);
+  import("./screens/rich_editor").catch(() => {});
+}
+
+// Runs `then` once the store has lists, from this device's copy or the
+// first refresh, or can't get them. The browser is idle while it waits for
+// the lists, so anything fetched on idle before then shares a slow network
+// with them.
+function afterFirstLists(store: Store, then: () => void) {
+  let started = false;
+  const start = () => {
+    if (started) return;
+    started = true;
+    stop();
+    then();
+  };
+  const settled = () => store.me != null || store.offline || !store.signedIn || !store.hasWorkspace;
+  const stop = store.subscribe(() => { if (settled()) start(); });
+  setTimeout(start, 15_000);
+  if (settled()) start();
+}
+
+function whenIdle(then: () => void) {
+  if (typeof requestIdleCallback === "function") requestIdleCallback(then, { timeout: 10_000 });
+  else setTimeout(then, 2000);
+}
+
+// The start page's screen loads with the app, and the usual ones after the
+// first lists, so switching to them does not wait for the network.
+function preloadScreens(store: Store) {
+  preloadRoutes([location.hash.replace(/^#\/?/, "") || store.pref("start_page") || "today"]);
+  afterFirstLists(store, () => whenIdle(() => preloadRoutes(["today", "tasks", "calendar", "settings"])));
+}
+
+// Extensions start once the store is signed in to a workspace.
+async function startExtensions(store: Store) {
+  const [{ ExtensionHost }, { watchAutoEnable }] = await Promise.all([import("./extensions/host"), import("./extensions/auto_enable")]);
+  const extensions = new ExtensionHost(store, { fs: localFs() });
+  watchAutoEnable(extensions);
+  if (store.signedIn && store.hasWorkspace) extensions.load();
 }
 
 async function bootLauncher(store: Store) {
@@ -99,19 +134,19 @@ async function bootApp(store: Store) {
   store.addEventListener("refused-locked", (e) =>
     note((e as CustomEvent<string>).detail, "error", { label: "Open settings", run: () => { window.location.hash = "#/settings/encryption"; } }));
   store.addEventListener("outbox-at-risk", () => note("Couldn't save unsent changes on this device. Keep the app open until they sync.", "error"));
-  // Extensions start once the store is signed in to a workspace.
-  const extensions = new ExtensionHost(store, { fs: localFs() });
-  watchAutoEnable(extensions);
   watchDeviceWorkflows(store);
   watchReminders(store);
-  if (store.signedIn && store.hasWorkspace) extensions.load();
   watchTrayStatus(store);
   void startCrashReports(store);
 
   if (!inTauri()) adoptPathRoute();
+  preloadScreens(store);
   render(() => <App store={store} />, document.getElementById("app")!);
   if (!inTauri()) showFlash();
-  void preloadEditor(store);
+  afterFirstLists(store, () => {
+    void startExtensions(store);
+    whenIdle(() => void preloadEditor(store));
+  });
 
   // Resync when the window comes back after a sleep or a long background.
   document.addEventListener("visibilitychange", () => {

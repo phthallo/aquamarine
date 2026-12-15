@@ -10,7 +10,7 @@ const Onboarding = lazy(() => import("./screens/onboarding").then((m) => ({ defa
 const WorkspaceFolder = lazy(() => import("./screens/onboarding").then((m) => ({ default: m.WorkspaceFolder })));
 const Loading = () => <main class="app-loading" aria-busy="true" aria-label="Loading" />;
 import { applyTheme, LOOK_KEYS } from "./theme";
-import { setFrameLook } from "./extensions/frame_host";
+import { whenHost } from "./extensions/hosts";
 import { inTauri, navigateTo } from "./platform";
 
 const WEB_APP = /^(\/[^/]+\/app)(?:\/|$)/;
@@ -61,7 +61,8 @@ export function App(props: { store: Store }) {
   });
   createEffect(on(look, () => {
     applyTheme(document, props.store.preferences);
-    setFrameLook(props.store.preferences);
+    // Extension frames exist only once the host does, which loads frame_host.
+    whenHost(props.store, () => void import("./extensions/frame_host").then((m) => m.setFrameLook(props.store.preferences)));
   }));
 
   // Waits for sign-out to end the browser session, or the sign-in page

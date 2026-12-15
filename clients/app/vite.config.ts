@@ -131,7 +131,12 @@ export default defineConfig({
         index: fileURLToPath(new URL("./index.html", import.meta.url)),
         site: fileURLToPath(new URL("./site.html", import.meta.url)),
         recovery: fileURLToPath(new URL("./recovery.html", import.meta.url))
-      }
+      },
+      // Screens load on first visit, which leaves many tiny shared chunks
+      // (icons, helpers), each one more request at startup. Rollup merges
+      // chunks under this size into others without running code an entry
+      // didn't run before. Larger values merge app code into site.html.
+      output: { experimentalMinChunkSize: 5_000 }
     }
   },
   test: { include: ["test/**/*.test.{js,ts,tsx}"], environment: "jsdom", setupFiles: ["test/setup.ts"] }

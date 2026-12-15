@@ -18,11 +18,7 @@ import { editedAt, fmtFullDate, fmtRelative, noteTitle, parseTime } from "../for
 import { hostFor } from "../extensions/host";
 import { iconElement } from "../extensions/icons";
 import { openRecord } from "./open_reference";
-
-// The route of a tag's summary screen. Tag names may contain "/".
-export function tagRoute(name: string) {
-  return `tag/${encodeURIComponent(name)}`;
-}
+import { tagRoute } from "./routes";
 
 // Everything carrying one tag. Tasks and pages come from the store; events
 // are not synced, so they come from the server.

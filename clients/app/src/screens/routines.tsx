@@ -6,7 +6,7 @@ import type { Routine, RoutineAttrs, RoutineStep, RoutineStepAttrs } from "../ty
 import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 import { Progress } from "~/ui/progress";
-import { Check, ChevronDown, ChevronUp, FileText, Minus, Plus, Repeat, X } from "lucide-solid";
+import { Check, ChevronDown, ChevronUp, FileText, Minus, Plus, X } from "lucide-solid";
 import { EmptyState } from "~/ui/empty-state";
 import { LoadState } from "./load_state";
 import { IconButton } from "~/ui/icon-button";
@@ -18,11 +18,7 @@ import { draggable } from "../dnd";
 import { fmtClock, fmtDoneAround, fmtSecondsShort, fmtTime, noteTitle } from "../format";
 import { confirm, unsavedGuard } from "./confirm";
 import { PROJECT_COLORS } from "./projects";
-
-// A routine's own emoji, or the Repeat icon at the surrounding text size.
-export function RoutineIcon(props: { icon?: string | null | undefined }) {
-  return <>{props.icon || <Repeat size="1em" aria-hidden="true" />}</>;
-}
+import { RoutineIcon } from "./routine_icon";
 
 // The server's Routine::DAYS.
 const DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];

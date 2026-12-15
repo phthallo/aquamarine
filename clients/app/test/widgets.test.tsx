@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, afterEach } from "vitest";
+import { describe, it, expect, vi, afterEach, beforeAll } from "vitest";
 import { render } from "@solidjs/testing-library";
 import { Dynamic } from "solid-js/web";
 import { Store } from "../src/store";
@@ -7,6 +7,7 @@ import { fakeServer, memoryStorage } from "./fake_server.js";
 import { widgetByKind } from "../src/screens/widgets";
 import { SCREEN_WIDGET } from "../src/screens/screen_widget";
 import type { Nav } from "../src/screens/shell";
+import { preload } from "./preload";
 
 const wait = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 
@@ -307,16 +308,18 @@ describe("projects widget", () => {
 // Today's compact tile is CSS only (container queries); Lists also swaps
 // the view in code, which jsdom can check with the page given a width.
 describe("Lists screen in a pane", () => {
+  beforeAll(() => preload("screens/views"));
   afterEach(() => vi.unstubAllGlobals());
 
   it.each([
     ["compact", 340.6, "list", false],
     ["full", 341, "kanban", true]
   ])("in a %s pane (%dpx) shows the %s view, with the view picker: %s", async (_size, width, view, picker) => {
-    // The page sits inside the pane, less a 12px scrollbar gutter.
+    // The page sits inside the pane, less a 12px scrollbar gutter. A browser
+    // reports sizes after layout, by when the loaded screen is in the pane.
     vi.stubGlobal("ResizeObserver", class {
       constructor(private cb: () => void) {}
-      observe(el: HTMLElement) { el.getBoundingClientRect = () => ({ width: width - 12, height: 400 }) as DOMRect; queueMicrotask(this.cb); }
+      observe(el: HTMLElement) { el.getBoundingClientRect = () => ({ width: width - 12, height: 400 }) as DOMRect; setTimeout(this.cb); }
       disconnect() {}
     });
     const pane = (el: HTMLDivElement) => { el.getBoundingClientRect = () => ({ width, height: 400 }) as DOMRect; };
@@ -330,6 +333,7 @@ describe("Lists screen in a pane", () => {
           view={() => ({ route: "today", pageId: null })} tools={{ save: () => {} }} size={() => "compact" as const} head={() => undefined} />
       </div>
     ));
+    await vi.waitFor(() => expect(container.querySelector(".lists-page")).not.toBeNull());
     await wait();
     expect(container.querySelector(".view")!.classList.contains(`view-${view}`)).toBe(true);
     expect(!!container.querySelector('[aria-label^="View"]')).toBe(picker);

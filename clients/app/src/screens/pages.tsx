@@ -16,7 +16,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "~/ui/popover";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { RecordRow } from "~/ui/record-row";
 import { EmptyState } from "~/ui/empty-state";
-import { RoutineIcon } from "./routines";
+import { RoutineIcon } from "./routine_icon";
 import { Segmented } from "~/ui/segmented";
 import { NARROW, useMedia } from "~/ui/responsive";
 import { noteMore, setNoteMore, type NoteMore } from "./bottom_nav";
@@ -1079,7 +1079,7 @@ const VERDICT: Record<SuggestionVerdict, string> = { accepted: "Added", dismisse
 function Editor(props: { store: Store; nav: Pick<Nav, "go" | "task" | "ai">; title: string; pageId: string | null; noteId: string | null; onUnplaced: (upload: Upload) => void; source: boolean; body: string; onBody: (body: string) => void; onOpen: (link: { wiki?: string; href?: string; text?: string }) => void; opened: NoteProperty[]; ref: (focus: () => void) => void; suggestRef: (openAtCaret: () => void) => void }) {
   const store = useStore(props.store);
   const linkTarget = createMemo(() => store().linkResolver());
-  const host = hostFor(props.store);
+  const host = () => hostFor(props.store);
   // Read several times for every keystroke.
   const fields = createMemo(() => propertyFields(props.body));
   const suggest = suggestSource(props.store, props.nav, {
@@ -1090,10 +1090,11 @@ function Editor(props: { store: Store; nav: Pick<Nav, "go" | "task" | "ai">; tit
     open: props.onOpen
   });
   const references: ReferenceSource = {
-    claims: () => [...CORE_CLAIMS, ...(host?.references() ?? [])],
+    claims: () => [...CORE_CLAIMS, ...(host()?.references() ?? [])],
     find: async (claim, query) => {
+      const h = host();
       const [found, saved] = await Promise.all([
-        claim.extensionId === CORE ? coreMatches(props.store, claim.keyword as CoreKind, query, props.pageId) : host ? host.findReferences(claim, query) : [],
+        claim.extensionId === CORE ? coreMatches(props.store, claim.keyword as CoreKind, query, props.pageId) : h ? h.findReferences(claim, query) : [],
         savedName(props.store, claim)
       ]);
       return saved ? found.map((m) => ({ ...m, saved })) : found;

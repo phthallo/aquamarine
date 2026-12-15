@@ -1,12 +1,5 @@
 import type { Store } from "../store";
 import type { Nav, Screen } from "./shell";
-import { todayScreen } from "./today";
-import { calendarScreen } from "./calendar";
-import { pagesScreen, pageScreen } from "./pages";
-import { searchScreen } from "./search";
-import { viewsScreen } from "./views";
-import { tagScreen } from "./tag";
-import { extensionViewScreen } from "../extensions/view";
 import { currentRoute } from "../merged_routes";
 import { isMissingChunk, missingChunk } from "../chunks";
 
@@ -15,17 +8,55 @@ export const ROUTE_NAMES: Record<string, string> = {
   focus: "Focus", search: "Search", "server-stats": "Server stats"
 };
 
-// Screens off the usual start pages load on first visit, keeping them out of
-// the bundle parsed at launch. The loaded screen's element takes the
-// placeholder's place, so CSS child selectors on screen roots still match.
-function lazyScreen(load: () => Promise<Screen>): Screen {
+// The route of a tag's summary screen. Tag names may contain "/".
+export function tagRoute(name: string) {
+  return `tag/${encodeURIComponent(name)}`;
+}
+
+export function viewRoute(extensionId: string, viewId: string, path = "") {
+  return `ext/${extensionId}/${viewId}${path ? `/${path}` : ""}`;
+}
+
+// Every screen loads on first visit, keeping it out of the bundle parsed
+// at launch; main.tsx loads the start page's screen at once and the usual
+// ones when the app is idle. Until then the screen is an empty page of the
+// same size. The loaded screen's element takes the placeholder's place, so
+// CSS child selectors on screen roots still match.
+const LOAD = {
+  today: () => import("./today"),
+  calendar: () => import("./calendar"),
+  pages: () => import("./pages"),
+  search: () => import("./search"),
+  views: () => import("./views"),
+  tag: () => import("./tag"),
+  routines: () => import("./routines"),
+  focus: () => import("./focus"),
+  settings: () => import("./settings"),
+  serverStats: () => import("./server_stats"),
+  extensionView: () => import("../extensions/view")
+};
+
+// The module behind each top-level route, for preloading.
+const ROUTE_MODULES: Record<string, keyof typeof LOAD> = {
+  today: "today", calendar: "calendar", pages: "pages", page: "pages", search: "search", tasks: "views", tag: "tag",
+  routines: "routines", focus: "focus", settings: "settings", "server-stats": "serverStats", ext: "extensionView"
+};
+
+export function preloadRoutes(paths: string[]) {
+  for (const path of paths) void LOAD[ROUTE_MODULES[currentRoute(path).route.split("/")[0]] ?? "today"]().catch(() => {});
+}
+
+export function lazyScreen(load: () => Promise<Screen>): Screen {
   const placeholder = document.createElement("div");
+  placeholder.className = "page";
   let inner: Screen | null = null;
   let disposed = false;
+  let focusWanted = false;
   load().then((screen) => {
     if (disposed) return screen.dispose?.();
     inner = screen;
     placeholder.replaceWith(screen.el);
+    if (focusWanted) screen.focus?.();
   }, (e) => {
     if (!isMissingChunk(e)) throw e;
     void missingChunk();
@@ -33,15 +64,35 @@ function lazyScreen(load: () => Promise<Screen>): Screen {
   return {
     get el() { return inner?.el ?? placeholder; },
     update: () => inner?.update?.(),
+    show: (route) => inner?.show?.(route) ?? false,
     dispose: () => { disposed = true; inner?.dispose?.(); },
-    shortcut: (e) => inner?.shortcut?.(e) ?? false
+    shortcut: (e) => inner?.shortcut?.(e) ?? false,
+    commands: () => inner?.commands?.() ?? [],
+    focus: () => {
+      if (inner) return inner.focus?.() ?? false;
+      focusWanted = true;
+      return true;
+    }
   };
 }
 
-const SCREENS: Record<string, (store: Store, nav: Nav) => Screen> = {
-  today: todayScreen, calendar: calendarScreen, pages: pagesScreen, search: searchScreen,
-  routines: (store, nav) => lazyScreen(async () => (await import("./routines")).routinesScreen(store, nav))
+type Build = (store: Store, nav: Nav) => Screen;
+const SCREENS: Record<string, Build> = {
+  today: (store, nav) => lazyScreen(async () => (await LOAD.today()).todayScreen(store, nav)),
+  calendar: (store, nav) => lazyScreen(async () => (await LOAD.calendar()).calendarScreen(store, nav)),
+  pages: (store, nav) => lazyScreen(async () => (await LOAD.pages()).pagesScreen(store, nav)),
+  search: (store, nav) => lazyScreen(async () => (await LOAD.search()).searchScreen(store, nav)),
+  routines: (store, nav) => lazyScreen(async () => (await LOAD.routines()).routinesScreen(store, nav))
 };
+
+// The task lists, the calendar on a day and a new note, as the shell builds
+// them from the tab's own state.
+export const viewsScreen = (...args: Parameters<typeof import("./views").viewsScreen>) =>
+  lazyScreen(async () => (await LOAD.views()).viewsScreen(...args));
+export const calendarScreen = (...args: Parameters<typeof import("./calendar").calendarScreen>) =>
+  lazyScreen(async () => (await LOAD.calendar()).calendarScreen(...args));
+export const pageScreen = (...args: Parameters<typeof import("./pages").pageScreen>) =>
+  lazyScreen(async () => (await LOAD.pages()).pageScreen(...args));
 
 // The screen for a plain route: one the shell shows in the main view, or a
 // pane embeds as a widget. Routes that need the tab's own state (a filtered
@@ -51,14 +102,14 @@ export function screenFor(store: Store, nav: Nav, path: string): Screen {
   if (merged.filter) return viewsScreen(store, nav, merged.route.split("/")[1], { scope: "local", filter: merged.filter });
   path = merged.route;
   const [head, id] = path.split("/");
-  if (head === "routines" && id) return lazyScreen(async () => (await import("./routines")).routineRunScreen(store, nav, id, path.split("/")[2] === "start"));
-  if (head === "focus") return lazyScreen(async () => (await import("./focus")).focusScreen(store, nav, id || undefined));
+  if (head === "routines" && id) return lazyScreen(async () => (await LOAD.routines()).routineRunScreen(store, nav, id, path.split("/")[2] === "start"));
+  if (head === "focus") return lazyScreen(async () => (await LOAD.focus()).focusScreen(store, nav, id || undefined));
   if (head === "tasks") return viewsScreen(store, nav, id);
-  if (head === "settings") return lazyScreen(async () => (await import("./settings")).settingsScreen(store, path.slice("settings/".length)));
-  if (head === "server-stats") return lazyScreen(async () => (await import("./server_stats")).serverStatsScreen(store));
+  if (head === "settings") return lazyScreen(async () => (await LOAD.settings()).settingsScreen(store, path.slice("settings/".length)));
+  if (head === "server-stats") return lazyScreen(async () => (await LOAD.serverStats()).serverStatsScreen(store));
   if (head === "page" && id && id !== "new") return pageScreen(store, nav, id);
-  if (head === "tag" && id) return tagScreen(store, nav, decodeURIComponent(id));
-  if (head === "search" && id) return searchScreen(store, nav, decodeURIComponent(id));
-  if (head === "ext") return extensionViewScreen(store, nav, path);
-  return (SCREENS[head] || todayScreen)(store, nav);
+  if (head === "tag" && id) return lazyScreen(async () => (await LOAD.tag()).tagScreen(store, nav, decodeURIComponent(id)));
+  if (head === "search" && id) return lazyScreen(async () => (await LOAD.search()).searchScreen(store, nav, decodeURIComponent(id)));
+  if (head === "ext") return lazyScreen(async () => (await LOAD.extensionView()).extensionViewScreen(store, nav, path));
+  return (SCREENS[head] || SCREENS.today)(store, nav);
 }

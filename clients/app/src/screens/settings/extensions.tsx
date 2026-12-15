@@ -174,9 +174,8 @@ export function Extensions(props: { store: Store; focus?: string | undefined }) 
   const store = useStore(props.store);
   const host = () => (store(), hostFor(props.store));
   const states = () => host()?.states() || [];
-  const [index, { refetch }] = createResource(async () => {
-    const h = hostFor(props.store);
-    if (!h) return [] as IndexEntry[];
+  // Fetched once the host is made, which can be after this section opens.
+  const [index, { refetch }] = createResource(host, async (h) => {
     try { return await h.index(); } catch (e) { note((e as Error).message, "error"); return [] as IndexEntry[]; }
   });
   const installed = (id: string) => states().some((s) => s.id === id);

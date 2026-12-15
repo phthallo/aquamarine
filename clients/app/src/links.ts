@@ -6,7 +6,8 @@
 import type { Store } from "./store";
 import type { Page } from "./types";
 import { noteTitle } from "./format";
-import { hostFor, type ReferenceEntry, type ReferenceMatch } from "./extensions/host";
+import { hostFor } from "./extensions/hosts";
+import type { ReferenceEntry, ReferenceMatch } from "./extensions/host";
 import { parseCoreRef, referencesIn, type CoreKind } from "./references";
 import { keysFor } from "./collection_keys";
 import { linkIndexFor } from "./link_index";

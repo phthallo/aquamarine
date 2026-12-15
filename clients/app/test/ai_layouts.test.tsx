@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, afterEach, vi } from "vitest";
+import { describe, it, expect, afterEach, beforeAll, vi } from "vitest";
 import { render, cleanup, fireEvent } from "@solidjs/testing-library";
 import { Store } from "../src/store";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
@@ -9,6 +9,9 @@ import { collectContext } from "../src/screens/ai_bar";
 import { saveAiLayout } from "../src/ai_layout";
 import { taskSheet } from "../src/screens/tasks";
 import { keysFor } from "../src/collection_keys";
+import { preload } from "./preload";
+// The app loads its screens with a dynamic import.
+beforeAll(() => preload("screens/today", "screens/views", "screens/calendar", "screens/pages"));
 
 vi.mock("../src/platform.js", async (original) => ({ ...(await original<object>()), openExternal: vi.fn(), localFs: () => null }));
 globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
