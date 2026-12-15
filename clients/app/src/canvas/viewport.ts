@@ -9,12 +9,12 @@
 export interface View { x: number; y: number; zoom: number }
 export interface Box { x: number; y: number; width: number; height: number }
 
-export const MIN_ZOOM = 0.05;
-export const MAX_ZOOM = 4;
+const MIN_ZOOM = 0.05;
+const MAX_ZOOM = 4;
 // Full cards from this zoom up; title-only cards from TITLE_ZOOM up to it;
 // below TITLE_ZOOM every card is a rectangle in one 2D canvas.
-export const FULL_ZOOM = 0.5;
-export const TITLE_ZOOM = 0.2;
+const FULL_ZOOM = 0.5;
+const TITLE_ZOOM = 0.2;
 // The most cards in the DOM before the next level down is used.
 export const DOM_CAP = { desktop: 300, phone: 150 } as const;
 // Cards this far outside the view, as a share of its width and height, are
@@ -23,7 +23,7 @@ export const MARGIN = 0.25;
 
 export type Level = "full" | "title" | "rects";
 
-export const clampZoom = (zoom: number) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom));
+const clampZoom =(zoom: number) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom));
 
 export function toCanvas(view: View, sx: number, sy: number) {
   return { x: (sx - view.x) / view.zoom, y: (sy - view.y) / view.zoom };

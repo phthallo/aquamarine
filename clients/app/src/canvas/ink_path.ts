@@ -24,7 +24,7 @@ export function strokePath(freehand: Freehand, stroke: Stroke): string {
 
 // A closed path through the outline's points, with quadratic curves through
 // the midpoints between them.
-export function svgPath(outline: number[][]): string {
+function svgPath(outline: number[][]): string {
   const n = outline.length;
   if (n < 2) return "";
   const r = (v: number) => Math.round(v * 100) / 100;

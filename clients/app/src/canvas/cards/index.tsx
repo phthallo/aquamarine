@@ -22,7 +22,7 @@ import "../../styles/canvas_cards.css";
 const RichEditor = lazy(() => import("../../screens/page_editors").then((m) => ({ default: m.RichEditor })));
 
 export type CardNav = Pick<Nav, "go" | "page">;
-export interface Ctx { store: Store; nav: CardNav; slot: CardSlot }
+interface Ctx { store: Store; nav: CardNav; slot: CardSlot }
 
 // The surface calls a card once and keeps its element while the card moves
 // or changes, so the body reads the node through the slot's getter.
@@ -124,7 +124,7 @@ function useMarkdown(store: Store, text: () => string) {
   });
 }
 
-export function NoteBody(props: { store: Store; page: Page }) {
+function NoteBody(props: { store: Store; page: Page }) {
   const store = useStore(props.store);
   // Re-read through the store so a loaded body or a rename redraws the card.
   const page = () => (store(), props.page);
@@ -160,7 +160,7 @@ function TextCard(props: Ctx & { node: () => TextNode }) {
   );
 }
 
-export function Prose(props: { store: Store; text: string }) {
+function Prose(props: { store: Store; text: string }) {
   const coarse = useMedia(COARSE);
   const html = useMarkdown(props.store, () => props.text);
   return (
@@ -172,7 +172,7 @@ export function Prose(props: { store: Store; text: string }) {
 
 // A record card: the record's chip, and for a task its checkbox, for an
 // event its time.
-export function RecordBody(props: { store: Store; nav: CardNav; record: string; label: string }) {
+function RecordBody(props: { store: Store; nav: CardNav; record: string; label: string }) {
   const store = useStore(props.store);
   const core = () => parseCoreRef(props.record);
   const task = () => (core()?.kind === "task" ? store().tasks.get(core()!.id) ?? null : null);
@@ -195,7 +195,7 @@ export function RecordBody(props: { store: Store; nav: CardNav; record: string; 
 }
 
 // Markdown is kept as typed; the card changes once, when editing stops.
-export function TextEditor(props: Ctx & { node: () => TextNode }) {
+function TextEditor(props: Ctx & { node: () => TextNode }) {
   const store = useStore(props.store);
   const resolve = createMemo(() => store().linkResolver());
   const start = props.node().text;

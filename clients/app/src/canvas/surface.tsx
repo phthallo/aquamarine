@@ -17,7 +17,7 @@ import { EmptyState } from "../ui/empty-state";
 import { COARSE, NARROW, useMedia } from "../ui/responsive";
 import { addEdge, nodeId, deleteEdges, deleteNodes, duplicateNodes, groupAround, labelEdge, moveNodes, resizeNode, restack } from "./edit";
 import { anchor, edgePoints, Edges, facingSides, labelAt, type Point } from "./edges";
-import { fileNoteTitle, parseCanvas, serializeCanvas, type Canvas, type CanvasEdge, type CanvasNode, type Side } from "./model";
+import { baseName, fileNoteTitle, parseCanvas, presetVar, serializeCanvas, type Canvas, type CanvasEdge, type CanvasNode, type Side } from "./model";
 import { TouchGestures, type Gesture } from "./touch";
 import { cull, DOM_CAP, drawnRect, fit, levelFor, openingView, panBy, readingOrder, toCanvas, transformCss, wheelFactor, zoomAt, type Box, type Level, type View } from "./viewport";
 import "../styles/canvas.css";
@@ -86,8 +86,6 @@ const LIVE = "[data-canvas-live]";
 const NEW_TEXT = { width: 240, height: 120 };
 // The same step as a duplicate.
 const ADD_STEP = 24;
-// A JSON Canvas colour that is not a preset.
-const HEX = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
 const FOCUSABLE = "a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])";
 const editable = (n: CanvasNode) => n.type === "text" || n.type === "group";
 
@@ -101,7 +99,7 @@ const SIDES: Side[] = ["top", "right", "bottom", "left"];
 export function cardTitle(node: CanvasNode): string {
   switch (node.type) {
     case "text": return (node.text.split("\n").find((l) => l.trim()) ?? "").replace(/^#+\s*/, "").trim() || "Text";
-    case "file": return fileNoteTitle(node.file) ?? node.file.slice(node.file.lastIndexOf("/") + 1);
+    case "file": return fileNoteTitle(node.file) ?? baseName(node.file);
     case "link": return node.url;
     case "group": return node.label || "Group";
     // A type from an Obsidian plugin, kept as it was.
@@ -251,9 +249,9 @@ export default function Surface(props: SurfaceProps) {
     for (const n of drawn()) {
       // The same look as the cards up close: a card fill, a tint for a preset
       // colour, a 1 px border, and only a dashed outline for a group.
-      const preset = n.color && /^[1-6]$/.test(n.color);
-      const tint = preset ? css(`--canvas-c${n.color}`) : n.color;
-      const edge = preset ? css(`--canvas-c${n.color}-line`) : n.color;
+      const preset = presetVar(n.color);
+      const tint = preset ? css(preset) : n.color;
+      const edge = preset ? css(`${preset}-line`) : n.color;
       if (n.type !== "group") {
         ctx.fillStyle = surface;
         ctx.fillRect(n.x, n.y, n.width, n.height);
@@ -863,7 +861,7 @@ function Card(props: { node: CanvasNode; label: string; level: Level; selected: 
       aria-roledescription={n().type === "group" ? "group" : "card"}
       aria-label={props.label}
       aria-description={props.described || undefined}
-      style={{ left: `${n().x}px`, top: `${n().y}px`, width: `${n().width}px`, height: `${n().height}px`, "--canvas-tint": HEX.test(n().color ?? "") ? n().color : undefined }}
+      style={{ left: `${n().x}px`, top: `${n().y}px`, width: `${n().width}px`, height: `${n().height}px`, "--canvas-tint": n().color && !presetVar(n().color) ? n().color : undefined }}
     >
       <Show when={n().type === "group"} fallback={
         <Show when={props.level === "full"} fallback={<div class="canvas-card-title">{cardTitle(n())}</div>}>
