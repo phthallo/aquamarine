@@ -846,7 +846,8 @@ Differences from Rails:
 - `Ai::RunJob` runs on the unit 25 queue with one attempt and never runs
   again. When the job fails, its claim goes stale after a crash, or the
   server stops while it runs, a run still `running` is marked failed with
-  "The model's answer could not be read." Rails leaves it `running` after a
+  "The run stopped because of a server error.", as is a run stopped by a
+  database or other server error. Rails leaves it `running` after a
   crash, and Solid Queue runs it again after a graceful stop, which can
   apply its actions twice.
 
