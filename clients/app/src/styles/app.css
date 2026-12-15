@@ -2060,7 +2060,9 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .page.settings > header:has(+ .settings-body) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; margin: 0; }
 .page.settings > .settings-body { flex: 1; min-height: 0; grid-template-rows: minmax(0, 1fr); align-items: stretch; }
 .settings-body > .settings-tabs { align-self: start; max-height: 100%; overflow-y: auto; padding-bottom: 16px; }
-.settings-body > .settings-panel { min-height: 0; overflow-y: auto; scrollbar-gutter: stable; padding-bottom: 48px; }
+/* Subpage links reach 8px past the content edge for their hover fill; the
+   padding gives them room so the scroller never scrolls sideways. */
+.settings-body > .settings-panel { min-height: 0; overflow-y: auto; scrollbar-gutter: stable; padding: 0 8px 48px; margin-inline: -8px; }
 .settings-body > .settings-panel > * { max-width: 680px; }
 :is([data-tile="compact"], [data-tile="medium"]) .settings-body { grid-template-columns: 1fr; gap: 16px; }
 :is([data-tile="compact"], [data-tile="medium"]) .page.settings > .settings-body { grid-template-rows: auto minmax(0, 1fr); }
