@@ -399,7 +399,8 @@ details[open] > summary::before { content: "▾ "; }
 @media (hover: hover) and (pointer: fine) { .icon-btn:hover { background: var(--state-hover); color: var(--ink); } }
 .icon-btn:disabled { opacity: 0.5; cursor: default; }
 .icon-btn:disabled:hover { background: none; color: var(--ink-2); }
-.icon-btn[data-size="sm"] { min-width: 22px; min-height: 22px; padding: 2px; }
+/* 24px is the smallest pointer target on desktop. */
+.icon-btn[data-size="sm"] { min-width: 24px; min-height: 24px; padding: 2px; }
 .icon-btn[data-size="touch"] { min-width: 44px; min-height: 44px; }
 
 /* Forms */
