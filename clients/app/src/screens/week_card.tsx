@@ -6,13 +6,7 @@ import { Button } from "~/ui/button";
 import { Stepper } from "~/ui/stepper";
 import { WidgetEmpty, WidgetHeading } from "~/ui/widget";
 import { LoadState } from "./load_state";
-import { fmtDay, fmtDayMonth, fmtMinutes, fmtSecondsShort, fmtWeekday, isoDate } from "../format";
-
-// Midnight of a YYYY-MM-DD in the device's clock.
-function localDate(ymd: string): Date {
-  const [y, m, d] = ymd.split("-").map(Number);
-  return new Date(y, m - 1, d);
-}
+import { fmtDay, fmtDayMonth, fmtMinutes, fmtSecondsShort, fmtWeekday, isoDate, localDay } from "../format";
 
 // A week's focus time, finished tasks and routine runs. `detailed: false`
 // leaves out the bars and tables, for a small tile.
@@ -47,7 +41,7 @@ export function WeekCard(props: { store: Store; detailed?: boolean }) {
         {/* The one header: the week shown, which goes back to this week when it is another. */}
         <Stepper unit="week" disabled={!data()} onStep={(d) => setAnchor(d < 0 ? data()!.week.previous : data()!.week.next)}>
           <Button size="sm" variant="ghost" disabled={anchor() === undefined} title={anchor() === undefined ? undefined : "Back to this week"} onClick={() => setAnchor(undefined)}>
-            {anchor() === undefined || !data() ? "This week" : `Week of ${fmtDayMonth(localDate(data()!.week.start))}`}
+            {anchor() === undefined || !data() ? "This week" : `Week of ${fmtDayMonth(localDay(data()!.week.start))}`}
           </Button>
         </Stepper>
       </div>
@@ -71,7 +65,7 @@ export function WeekCard(props: { store: Store; detailed?: boolean }) {
                 <div class={day.date === r().peak_day ? "bar peak" : "bar"} title={`${fmtMinutes(day.focus_minutes) || "0 min"} focused, ${day.tasks_done} done`}>
                   <span>{day.focus_minutes > 0 ? fmtMinutes(day.focus_minutes) : ""}</span>
                   <i style={{ height: `${Math.round((day.focus_minutes / maxMinutes()) * 100)}%` }} />
-                  <span>{fmtWeekday(localDate(day.date))}</span>
+                  <span>{fmtWeekday(localDay(day.date))}</span>
                 </div>
               )}</For>
             </div>
