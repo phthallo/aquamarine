@@ -431,7 +431,20 @@ details[open] > summary::before { content: "▾ "; }
 }
 :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]), textarea, select):focus-visible { outline: none; border-color: var(--accent); }
 textarea { min-height: 96px; padding-block: 6px; resize: vertical; line-height: 1.5; }
-select { appearance: auto; }
+/* One chevron for native selects, .tz-trigger and the extension toolkit's
+   .ext-select-button. A native select keeps its keyboard and screen reader
+   behaviour; only the browser's arrow is swapped. WebKitGTK draws
+   `appearance: auto` selects as raised GTK buttons that ignore border and
+   background. Rules that pad these controls set padding-left only. */
+select:not([multiple], [size]), .tz-trigger, .ext-select-button {
+  appearance: none;
+  padding-right: 28px;
+  background-image: linear-gradient(45deg, transparent 50%, var(--ink-3) 50%, var(--ink-3) calc(50% + 1.2px), transparent calc(50% + 1.2px)),
+    linear-gradient(-45deg, transparent 50%, var(--ink-3) 50%, var(--ink-3) calc(50% + 1.2px), transparent calc(50% + 1.2px));
+  background-size: 4px 4px;
+  background-position: calc(100% - 14px) 50%, calc(100% - 10px) 50%;
+  background-repeat: no-repeat;
+}
 .check { display: flex; align-items: center; gap: 8px; min-height: 28px; font-size: var(--text-base); }
 .check input { width: 16px; height: 16px; margin: 0; }
 .choices { display: flex; gap: 6px; flex-wrap: wrap; }
@@ -497,7 +510,8 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
 /* Task views (shared with the desktop app) */
 .view { min-width: 0; }
 .vfilter { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: -8px 0 12px; }
-.vfilter input, .vfilter select { min-height: 30px; padding: 0 8px; font-size: var(--text-sm); width: auto; }
+.vfilter input, .vfilter select { min-height: 30px; padding-block: 0; padding-left: 8px; font-size: var(--text-sm); width: auto; }
+.vfilter input { padding-right: 8px; }
 .vfilter input[type="search"] { flex: 1 1 100px; max-width: 200px; }
 .vfilter input[type="date"] { width: 118px; padding: 0 4px; }
 .vfilter.active { padding: 4px 6px; border-radius: var(--radius); background: var(--accent-soft); }
