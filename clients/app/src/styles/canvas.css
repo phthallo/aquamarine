@@ -33,7 +33,7 @@
 @media (pointer: coarse) {
   .canvas-pill { min-height: 44px; }
   .canvas-head .canvas-title .title-input { height: 38px; line-height: 38px; }
-  .canvas-pill button { min-width: 40px; min-height: 40px; }
+  .canvas-pill button { min-width: 44px; min-height: 44px; }
 }
 
 /* The six JSON Canvas preset colours. --canvas-cN tints card fills;
