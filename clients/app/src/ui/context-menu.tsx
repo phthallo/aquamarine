@@ -6,11 +6,14 @@ import type { PolymorphicProps } from "@kobalte/core/polymorphic"
 
 import { cn } from "~/lib/utils"
 import { MenuDeferProvider, createMenuDefer, useMenuDefer } from "~/ui/menu-defer"
-import { menuItem, menuSubTrigger, menuSurface } from "~/ui/menu-styles"
+import { menuItem, menuSubTrigger, menuSurface, useSubChevron, useSubPlacement } from "~/ui/menu-styles"
 
 const ContextMenu = ContextMenuPrimitive.Root
 const ContextMenuTrigger = ContextMenuPrimitive.Trigger
-const ContextMenuSub = ContextMenuPrimitive.Sub
+const ContextMenuSub = (props: ContextMenuPrimitive.ContextMenuSubProps) => {
+  const placement = useSubPlacement()
+  return <ContextMenuPrimitive.Sub {...placement()} {...props} />
+}
 
 type ContentProps<T extends ValidComponent = "div"> = ContextMenuPrimitive.ContextMenuContentProps<T> & { class?: string | undefined }
 
@@ -59,13 +62,14 @@ type SubTriggerProps<T extends ValidComponent = "div"> = ContextMenuPrimitive.Co
 
 const ContextMenuSubTrigger = <T extends ValidComponent = "div">(props: PolymorphicProps<T, SubTriggerProps<T>>) => {
   const [, rest] = splitProps(props as SubTriggerProps, ["class", "children"])
+  const chevron = useSubChevron()
   return (
     <ContextMenuPrimitive.SubTrigger
       class={cn(menuSubTrigger, props.class)}
       {...rest}
     >
       {props.children}
-      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="ml-auto size-4">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class={chevron()}>
         <path d="M9 6l6 6l-6 6" />
       </svg>
     </ContextMenuPrimitive.SubTrigger>

@@ -1,21 +1,28 @@
 import type { Component, ComponentProps, JSX, ValidComponent } from "solid-js"
-import { splitProps } from "solid-js"
+import { createContext, splitProps, useContext } from "solid-js"
 
 import * as DropdownMenuPrimitive from "@kobalte/core/dropdown-menu"
 import type { PolymorphicProps } from "@kobalte/core/polymorphic"
 
 import { cn } from "~/lib/utils"
 import { MenuDeferProvider, createMenuDefer, useMenuDefer } from "~/ui/menu-defer"
-import { menuItem, menuSubTrigger, menuSurface } from "~/ui/menu-styles"
+import { menuItem, menuSubTrigger, menuSurface, useSubChevron, useSubPlacement } from "~/ui/menu-styles"
 
 const DropdownMenuTrigger = DropdownMenuPrimitive.Trigger
-const DropdownMenuSub = DropdownMenuPrimitive.Sub
 const DropdownMenuGroup = DropdownMenuPrimitive.Group
 const DropdownMenuRadioGroup = DropdownMenuPrimitive.RadioGroup
 
 const DropdownMenu: Component<DropdownMenuPrimitive.DropdownMenuRootProps> = (props) => {
   return <DropdownMenuPrimitive.Root gutter={4} {...props} />
 }
+
+const DropdownMenuSub: Component<DropdownMenuPrimitive.DropdownMenuSubProps> = (props) => {
+  const placement = useSubPlacement()
+  return <DropdownMenuPrimitive.Sub {...placement()} {...props} />
+}
+
+// Where the open menu is mounted, so its submenus mount beside it.
+const MountContext = createContext<Node | undefined>()
 
 type DropdownMenuContentProps<T extends ValidComponent = "div"> =
   DropdownMenuPrimitive.DropdownMenuContentProps<T> & {
@@ -31,13 +38,15 @@ const DropdownMenuContent = <T extends ValidComponent = "div">(
   const menu = createMenuDefer()
   return (
     <MenuDeferProvider value={menu}>
-      <DropdownMenuPrimitive.Portal {...(local.mount && { mount: local.mount })}>
-        <DropdownMenuPrimitive.Content
-          class={cn(menuSurface, local.class)}
-          onCloseAutoFocus={(e: Event) => { local.onCloseAutoFocus?.(e); menu.closed() }}
-          {...rest}
-        />
-      </DropdownMenuPrimitive.Portal>
+      <MountContext.Provider value={local.mount}>
+        <DropdownMenuPrimitive.Portal {...(local.mount && { mount: local.mount })}>
+          <DropdownMenuPrimitive.Content
+            class={cn(menuSurface, local.class)}
+            onCloseAutoFocus={(e: Event) => { local.onCloseAutoFocus?.(e); menu.closed() }}
+            {...rest}
+          />
+        </DropdownMenuPrimitive.Portal>
+      </MountContext.Provider>
     </MenuDeferProvider>
   )
 }
@@ -95,6 +104,7 @@ const DropdownMenuSubTrigger = <T extends ValidComponent = "div">(
   props: PolymorphicProps<T, DropdownMenuSubTriggerProps<T>>
 ) => {
   const [, rest] = splitProps(props as DropdownMenuSubTriggerProps, ["class", "children"])
+  const chevron = useSubChevron()
   return (
     <DropdownMenuPrimitive.SubTrigger
       class={cn(menuSubTrigger, props.class)}
@@ -109,7 +119,7 @@ const DropdownMenuSubTrigger = <T extends ValidComponent = "div">(
         stroke-width="2"
         stroke-linecap="round"
         stroke-linejoin="round"
-        class="ml-auto size-4"
+        class={chevron()}
       >
         <path d="M9 6l6 6l-6 6" />
       </svg>
@@ -126,11 +136,16 @@ const DropdownMenuSubContent = <T extends ValidComponent = "div">(
   props: PolymorphicProps<T, DropdownMenuSubContentProps<T>>
 ) => {
   const [, rest] = splitProps(props as DropdownMenuSubContentProps, ["class"])
+  const mount = useContext(MountContext)
+  // Mounted inside its parent menu, a submenu would be clipped by that menu's
+  // scroll box, which then scrolls sideways and keeps the submenu from flipping.
   return (
-    <DropdownMenuPrimitive.SubContent
-      class={cn(menuSurface, props.class)}
-      {...rest}
-    />
+    <DropdownMenuPrimitive.Portal {...(mount && { mount })}>
+      <DropdownMenuPrimitive.SubContent
+        class={cn(menuSurface, props.class)}
+        {...rest}
+      />
+    </DropdownMenuPrimitive.Portal>
   )
 }
 
