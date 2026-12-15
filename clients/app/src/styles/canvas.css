@@ -62,7 +62,17 @@
 .canvas-handle[data-side="left"] { left: -7px; top: calc(50% - 6px); }
 .canvas-handle[data-side="right"] { right: -7px; top: calc(50% - 6px); }
 .canvas-handle.resize { right: -7px; bottom: -7px; border-radius: 2px; cursor: nwse-resize; }
-@media (pointer: coarse) { .canvas-handle { width: 20px; height: 20px; } }
+/* Touch: bigger handles, and a long press selects instead of opening the
+   system's text menu. The page never zooms or scrolls under a pinch. */
+@media (pointer: coarse) {
+  .canvas-handle { width: 20px; height: 20px; }
+  .canvas-handle[data-side="top"] { top: -11px; left: calc(50% - 10px); }
+  .canvas-handle[data-side="bottom"] { bottom: -11px; left: calc(50% - 10px); }
+  .canvas-handle[data-side="left"] { left: -11px; top: calc(50% - 10px); }
+  .canvas-handle[data-side="right"] { right: -11px; top: calc(50% - 10px); }
+  .canvas-handle.resize { right: -11px; bottom: -11px; }
+  .canvas-surface { -webkit-touch-callout: none; overscroll-behavior: contain; }
+}
 
 .canvas-edges { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
 .canvas-edge polyline { fill: none; stroke: var(--ink-3); stroke-width: 2; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
@@ -76,3 +86,20 @@
 .canvas-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; color: var(--ink-3); pointer-events: none; }
 .canvas-empty p { margin: 0; }
 .canvas-empty button { pointer-events: auto; }
+
+/* The list view (canvas/card_list.tsx). */
+.canvas-list { display: flex; flex-direction: column; gap: 8px; padding: 8px 0 calc(16px + env(safe-area-inset-bottom)); }
+.canvas-list-item { padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--ink); font-size: var(--text-md); line-height: 1.4; }
+.canvas-list-item:focus-within { border-color: var(--accent); }
+.canvas-list-item.group { padding: 12px 0 0; border: 0; background: none; }
+.canvas-list-item[data-color="1"] { border-color: #e5484d; }
+.canvas-list-item[data-color="2"] { border-color: #f76b15; }
+.canvas-list-item[data-color="3"] { border-color: #d6a500; }
+.canvas-list-item[data-color="4"] { border-color: #30a46c; }
+.canvas-list-item[data-color="5"] { border-color: #00a2c7; }
+.canvas-list-item[data-color="6"] { border-color: #8e4ec6; }
+.canvas-list-group { margin: 0; font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); }
+.canvas-list-text { display: block; width: 100%; box-sizing: border-box; min-height: 4.2em; padding: 0; border: 0; resize: vertical; field-sizing: content; background: none; color: inherit; font: inherit; line-height: inherit; outline: none; }
+.canvas-list-open { display: block; width: 100%; padding: 0; border: 0; background: none; color: var(--ink); font: inherit; font-weight: 600; text-align: start; overflow-wrap: anywhere; }
+a.canvas-list-open { font-weight: 400; color: var(--ink-2); }
+.canvas-list-empty { margin: 24px 0; text-align: center; color: var(--ink-3); }
