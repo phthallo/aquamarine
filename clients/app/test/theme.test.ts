@@ -47,7 +47,7 @@ describe("theme tokens", () => {
     const sheets = [...document.head.querySelectorAll("style")];
     expect(sheets.map((s) => s.id)).toEqual(["theme-tokens", "preset-css", "custom-css"]);
     expect(sheets[0].textContent).toContain("--bg: #101010");
-    expect(sheets[1].textContent).toContain(".app > .side");
+    expect(sheets[1].textContent).toContain(".app .side {");
     expect(sheets[2].textContent).toBe("body { color: blue }");
 
     applyTheme(document, { theme_style: "paper" });

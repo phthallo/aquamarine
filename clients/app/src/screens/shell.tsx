@@ -921,44 +921,48 @@ export function Shell(props: { store: Store }) {
         </div>
       </Show>
       <div class="drawer-scrim" onClick={() => setDrawer(false)} aria-hidden="true" />
-      <aside class="side" classList={{ rail: !narrow(), "panel-closed": panelClosed() }} ref={(el) => { side = el; bridgeTaskDrag(el); }}>
-        <Show when={!narrow()} fallback={
-          <>
-            <div class="head">
-              {workspaceSwitcher()}
-              <Button ref={editButton} size="sm" variant="ghost" class="side-edit" onClick={() => (editing() ? doneEditing() : setEditing(true))}>{editing() ? "Done" : "Edit"}</Button>
+      {/* display: contents, so the sidebar and its resize handle are both grid
+          items of .app and both inside this landmark. */}
+      <aside class="side-landmark">
+        <div class="side" classList={{ rail: !narrow(), "panel-closed": panelClosed() }} ref={(el) => { side = el; bridgeTaskDrag(el); }}>
+          <Show when={!narrow()} fallback={
+            <>
+              <div class="head">
+                {workspaceSwitcher()}
+                <Button ref={editButton} size="sm" variant="ghost" class="side-edit" onClick={() => (editing() ? doneEditing() : setEditing(true))}>{editing() ? "Done" : "Edit"}</Button>
+              </div>
+              {sideNav()}
+              {notesSection()}
+            </>
+          }>
+            {/* Desktop: the screens as a column of icons, Notes in the panel beside it.
+                Search sits in the panel, and in the column only while the panel is closed. */}
+            <div class="side-rail">
+              <div class="rail-end">
+                {workspaceSwitcher()}
+                <Show when={panelClosed()}>{searchButton()}</Show>
+              </div>
+              <div class="rail-nav">{sideNav()}</div>
+              <div class="rail-end">
+                <Popover open={notifOpen()} onOpenChange={setNotifOpen} placement="right-end">
+                  <PopoverTrigger as={IconButton} label="Notifications">
+                    <Bell size={16} />
+                    <Show when={store().unreadCount}><span class="dot">{store().unreadCount}</span></Show>
+                  </PopoverTrigger>
+                  <PopoverContent class="notif-pop">
+                    <Notifications store={s} nav={popNav} />
+                  </PopoverContent>
+                </Popover>
+              </div>
             </div>
-            {sideNav()}
-            {notesSection()}
-          </>
-        }>
-          {/* Desktop: the screens as a column of icons, Notes in the panel beside it.
-              Search sits in the panel, and in the column only while the panel is closed. */}
-          <div class="side-rail">
-            <div class="rail-end">
-              {workspaceSwitcher()}
-              <Show when={panelClosed()}>{searchButton()}</Show>
-            </div>
-            <div class="rail-nav">{sideNav()}</div>
-            <div class="rail-end">
-              <Popover open={notifOpen()} onOpenChange={setNotifOpen} placement="right-end">
-                <PopoverTrigger as={IconButton} label="Notifications">
-                  <Bell size={16} />
-                  <Show when={store().unreadCount}><span class="dot">{store().unreadCount}</span></Show>
-                </PopoverTrigger>
-                <PopoverContent class="notif-pop">
-                  <Notifications store={s} nav={popNav} />
-                </PopoverContent>
-              </Popover>
-            </div>
-          </div>
-          <Show when={!panelClosed()}>
-            <div class="side-panel">{notesPanel()}</div>
+            <Show when={!panelClosed()}>
+              <div class="side-panel">{notesPanel()}</div>
+            </Show>
           </Show>
-        </Show>
+        </div>
+        {/* Outside .side, which clips, so it can sit in the gap beside it. */}
+        <SidebarResizer width={sidebar.width()} set={sidebar.set} />
       </aside>
-      {/* Outside the sidebar, which clips, so it can sit in the gap beside it. */}
-      <SidebarResizer width={sidebar.width()} set={sidebar.set} />
       <main class="content" id="main">{ws.el}</main>
       {/* Before the day's data loads (offline, a failed sync) it is this device's date. */}
       <Show when={chatOpen() && (store().today?.date || isoDate(new Date()))} keyed>{(date) => (
