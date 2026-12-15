@@ -622,8 +622,8 @@ export function Shell(props: { store: Store }) {
   const favorites = () => store().pageList.filter((p) => p.favorite).sort((a, b) => (a.title || "").localeCompare(b.title || ""));
   let tree: { create(kind: "folder" | "section"): void } | undefined;
   const sidebar = sidebarWidth(s);
-  // The drawer on narrow screens always shows labels.
-  const rail = () => sidebar.collapsed() && !narrow();
+  // Dragged narrow, the desktop sidebar is the rail alone; the drawer keeps everything.
+  const panelClosed = () => sidebar.collapsed() && !narrow();
   const openLink = (path: string) => {
     const merged = currentRoute(path);
     nav.openTab(merged.route, merged.filter && { filter: merged.filter });
@@ -777,6 +777,39 @@ export function Shell(props: { store: Store }) {
   let workspaceButton: HTMLButtonElement | undefined;
   // Escape returns focus to the workspace name; a click elsewhere keeps it there.
   let escapedMenu = false;
+  const workspaceSwitcher = () => (
+    <button class="workspace" ref={workspaceButton} aria-haspopup="dialog" aria-expanded={menuOpen() ? "true" : "false"} onClick={() => setMenuOpen(!menuOpen())} title={`Switch workspace: ${store().workspaceName || "Workspace"}`} aria-label={`Switch workspace: ${store().workspaceName || "Workspace"}${store().me?.invitations?.length ? ", pending invitation" : ""}`}>
+      <Logo size={18} />
+      <span class="name">{store().workspaceName || "Workspace"}</span>
+      <Show when={store().me?.invitations?.length}><span class="invite-dot" role="img" aria-label="Pending invitation" /></Show>
+      <ChevronDown size={12} class="caret" aria-hidden="true" />
+    </button>
+  );
+  const sideNav = () => <SidebarNav store={s} items={navItems()} route={route()} go={nav.go} openTab={openLink} editing={editing()} collapsed={!narrow()} />;
+  const notesPanel = () => (
+    <>
+      <div class="tree-head" id="side-notes">
+        Notes
+        <IconButton label="Daily note" onClick={() => nav.daily()}><NotebookPen size={13} /></IconButton>
+        <IconButton label="New section" onClick={() => tree?.create("section")}><Rows3 size={13} /></IconButton>
+        <IconButton label="New folder" onClick={() => tree?.create("folder")}><FolderPlus size={13} /></IconButton>
+        <IconButton label="New canvas" onClick={() => nav.page(s.createPage("Canvas", "", null, "canvas").id)}><LayoutDashboard size={13} /></IconButton>
+        <IconButton label="New note" onClick={() => nav.newPage()}><Plus size={14} /></IconButton>
+      </div>
+      <div class="tree">
+        <Show when={favorites().length}>
+          <div class="favorites" role="group" aria-label="Favorite notes">
+            <For each={favorites()}>{(p) => (
+              <a class="tree-row" href={`#/page/${p.id}`} aria-current={activePage() === p.id ? "page" : undefined}>
+                <span class="glyph">{p.icon || <Star size={13} />}</span><span class="title">{noteTitle(p)}</span>
+              </a>
+            )}</For>
+          </div>
+        </Show>
+        <PageTree store={s} nav={nav} active={activePage()} register={(h) => (tree = h)} />
+      </div>
+    </>
+  );
   const workspaceMenu = () => (
     <WorkspaceList store={store()} current={s.accountId} focus={!narrow()} onPick={async (a) => { setMenuOpen(false); if (a.id !== s.accountId && await confirmLeave(s, "Switch")) s.switchWorkspace(a.id); }}>
       <For each={store().me?.invitations || []}>{(invite) => (
@@ -832,58 +865,41 @@ export function Shell(props: { store: Store }) {
         </div>
       </Show>
       <div class="drawer-scrim" onClick={() => setDrawer(false)} aria-hidden="true" />
-      <aside class="side" classList={{ rail: rail() }} ref={(el) => { side = el; bridgeTaskDrag(el); }}>
-        <div class="head">
-          <button class="workspace" ref={workspaceButton} aria-haspopup="dialog" aria-expanded={menuOpen() ? "true" : "false"} onClick={() => setMenuOpen(!menuOpen())} title={`Switch workspace: ${store().workspaceName || "Workspace"}`} aria-label={`Switch workspace: ${store().workspaceName || "Workspace"}${store().me?.invitations?.length ? ", pending invitation" : ""}`}>
-            <Logo size={18} />
-            <span class="name">{store().workspaceName || "Workspace"}</span>
-            <Show when={store().me?.invitations?.length}><span class="invite-dot" role="img" aria-label="Pending invitation" /></Show>
-            <ChevronDown size={12} class="caret" aria-hidden="true" />
-          </button>
-          {/* Phones have search in the top bar and capture in the bottom bar. */}
-          <Show when={!narrow()}>
-            <IconButton label="Search and commands" onClick={() => setPaletteOpen(true)} title={`Search and commands (${keyLabel(paletteKeys())})`} {...draggable({ type: "route", route: "search" }, "Search")}><Search size={16} /></IconButton>
-          </Show>
-          {/* Phones have the bell in the top bar. */}
-          <Show when={!narrow()}>
-          <Popover open={notifOpen()} onOpenChange={setNotifOpen} placement="bottom-start">
-            <PopoverTrigger as={IconButton} label="Notifications">
-              <Bell size={16} />
-              <Show when={store().unreadCount}><span class="dot">{store().unreadCount}</span></Show>
-            </PopoverTrigger>
-            <PopoverContent class="notif-pop">
-              <Notifications store={s} nav={popNav} />
-            </PopoverContent>
-          </Popover>
-          </Show>
-          <Show when={!narrow()}>
-            <IconButton label="Capture" onClick={toggleTray} title={`Capture (${keyLabel(captureKeys())})`} pressed={chatOpen()}><MessageCircle size={16} /></IconButton>
-          </Show>
-          <Show when={narrow()}>
-            <Button ref={editButton} size="sm" variant="ghost" class="side-edit" onClick={() => (editing() ? doneEditing() : setEditing(true))}>{editing() ? "Done" : "Edit"}</Button>
-          </Show>
-        </div>
-        <SidebarNav store={s} items={navItems()} route={route()} go={nav.go} openTab={openLink} editing={editing()} collapsed={rail()} />
-        <div class="tree-head" id="side-notes">
-          Notes
-          <IconButton label="Daily note" onClick={() => nav.daily()}><NotebookPen size={13} /></IconButton>
-          <IconButton label="New section" onClick={() => tree?.create("section")}><Rows3 size={13} /></IconButton>
-          <IconButton label="New folder" onClick={() => tree?.create("folder")}><FolderPlus size={13} /></IconButton>
-          <IconButton label="New canvas" onClick={() => nav.page(s.createPage("Canvas", "", null, "canvas").id)}><LayoutDashboard size={13} /></IconButton>
-          <IconButton label="New note" onClick={() => nav.newPage()}><Plus size={14} /></IconButton>
-        </div>
-        <div class="tree">
-          <Show when={favorites().length}>
-            <div class="favorites" role="group" aria-label="Favorite notes">
-              <For each={favorites()}>{(p) => (
-                <a class="tree-row" href={`#/page/${p.id}`} aria-current={activePage() === p.id ? "page" : undefined}>
-                  <span class="glyph">{p.icon || <Star size={13} />}</span><span class="title">{noteTitle(p)}</span>
-                </a>
-              )}</For>
+      <aside class="side" classList={{ rail: !narrow(), "panel-closed": panelClosed() }} ref={(el) => { side = el; bridgeTaskDrag(el); }}>
+        <Show when={!narrow()} fallback={
+          <>
+            <div class="head">
+              {workspaceSwitcher()}
+              <Button ref={editButton} size="sm" variant="ghost" class="side-edit" onClick={() => (editing() ? doneEditing() : setEditing(true))}>{editing() ? "Done" : "Edit"}</Button>
             </div>
+            {sideNav()}
+            {notesPanel()}
+          </>
+        }>
+          {/* Desktop: the screens as a column of icons, Notes in the panel beside it. */}
+          <div class="side-rail">
+            <div class="rail-end">
+              {workspaceSwitcher()}
+              <IconButton label="Search and commands" onClick={() => setPaletteOpen(true)} title={`Search and commands (${keyLabel(paletteKeys())})`} {...draggable({ type: "route", route: "search" }, "Search")}><Search size={16} /></IconButton>
+            </div>
+            <div class="rail-nav">{sideNav()}</div>
+            <div class="rail-end">
+              <Popover open={notifOpen()} onOpenChange={setNotifOpen} placement="right-end">
+                <PopoverTrigger as={IconButton} label="Notifications">
+                  <Bell size={16} />
+                  <Show when={store().unreadCount}><span class="dot">{store().unreadCount}</span></Show>
+                </PopoverTrigger>
+                <PopoverContent class="notif-pop">
+                  <Notifications store={s} nav={popNav} />
+                </PopoverContent>
+              </Popover>
+              <IconButton label="Capture" onClick={toggleTray} title={`Capture (${keyLabel(captureKeys())})`} pressed={chatOpen()}><MessageCircle size={16} /></IconButton>
+            </div>
+          </div>
+          <Show when={!panelClosed()}>
+            <div class="side-panel">{notesPanel()}</div>
           </Show>
-          <PageTree store={s} nav={nav} active={activePage()} register={(h) => (tree = h)} />
-        </div>
+        </Show>
         {/* Last, so it is the sidebar's last Tab stop rather than its first. */}
         <SidebarResizer width={sidebar.width()} set={sidebar.set} />
       </aside>
