@@ -2089,6 +2089,17 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .settings .row:not(.block) > div:first-child > label { line-height: 1.35; }
 .settings .row > div:first-child { min-width: 0; overflow-wrap: anywhere; }
 .settings .row select { min-width: 140px; }
+/* A native select keeps its keyboard and screen reader behaviour; only the
+   browser's arrow is swapped for the chevron .tz-trigger draws. */
+.settings select:not([multiple]) {
+  appearance: none;
+  padding-right: 28px;
+  background-image: linear-gradient(45deg, transparent 50%, var(--ink-3) 50%, var(--ink-3) calc(50% + 1.2px), transparent calc(50% + 1.2px)),
+    linear-gradient(-45deg, transparent 50%, var(--ink-3) 50%, var(--ink-3) calc(50% + 1.2px), transparent calc(50% + 1.2px));
+  background-size: 4px 4px;
+  background-position: calc(100% - 14px) 50%, calc(100% - 10px) 50%;
+  background-repeat: no-repeat;
+}
 /* .ext-toggle is the extension name for the same control (docs/extensions/guide.md). */
 :is(.segment, .ext-toggle) { display: inline-flex; gap: var(--segment-gap); padding: var(--segment-pad); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
 :is(.segment, .ext-toggle) button { border: 0; background: none; padding: var(--segment-item-pad); font-size: var(--text-sm); color: var(--ink-2); cursor: pointer; white-space: nowrap; }

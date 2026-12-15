@@ -57,6 +57,15 @@ describe("settings rows", () => {
     expect(offending).toEqual([]);
   });
 
+  // The browser's own select arrow differs from the time zone picker's
+  // chevron, so a select drops it and draws the picker's.
+  it("draw selects without the browser's arrow, like the time zone picker", () => {
+    const rules = cssFiles(join(repoRoot, "clients/app/src/styles")).flatMap((file) => declarations(readFileSync(file, "utf8")));
+    const selectRule = rules.filter(({ selector }) => selectors(selector).some((s) => /^\.settings select\b/.test(s.trim())));
+    expect(selectRule.some(({ declaration }) => /^appearance\s*:\s*none$/.test(declaration))).toBe(true);
+    expect(selectRule.some(({ declaration }) => /^background-image\s*:/.test(declaration))).toBe(true);
+  });
+
   it("never repeat the section's title as its first group's heading", async () => {
     const server = fakeServer();
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
