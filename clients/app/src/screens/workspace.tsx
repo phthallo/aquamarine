@@ -10,7 +10,7 @@ import { ChevronDown, LayoutGrid, Maximize2, Minimize2, MoreHorizontal, Plus, X 
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { keyLabel } from "./palette";
 import { NARROW } from "~/ui/responsive";
-import { normalizeLayout, leaves, findWidget, sameWidget, dockWidget, addWidget, removeWidget, moveWidget, resizeSplit, moveTab, openTab as openTabIn, tabShowing, closeTab as closeTabIn, type Layout, type LayoutNode, type LeafNode, type MainNode, type SplitNode, type Widget, type Tab, type Target, type Side } from "../layout";
+import { normalizeLayout, leaves, findWidget, sameWidget, closeLeaf, dockWidget, addWidget, removeWidget, moveWidget, resizeSplit, moveTab, openTab as openTabIn, tabShowing, closeTab as closeTabIn, type Layout, type LayoutNode, type LeafNode, type MainNode, type SplitNode, type Widget, type Tab, type Target, type Side } from "../layout";
 import { WIDGETS, widgetByKind as builtinByKind, WidgetIcon, widgetTitle as builtinTitle, pickRecord, type View, type WidgetDef } from "./widgets";
 import { draggable, dropTarget, bridgeTaskDrag, type Payload } from "../dnd";
 import { hostFor } from "../extensions/hosts";
@@ -384,6 +384,26 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     changed();
     onTabChange();
   }
+  // The pane last focused or clicked; Close tab acts on it.
+  let lastPane: LayoutNode | null = null;
+  function focusMain() {
+    queueMicrotask(() => el.querySelector<HTMLElement>('.main-leaf .tab[aria-selected="true"]')?.focus());
+  }
+  function closePane(leaf: LeafNode) {
+    closeLeaf(layout, leaf);
+    if (narrow()) showMain();
+    changed({ structure: true });
+    focusMain();
+  }
+  // Closes the active tab of the pane in use: a widget pane's own tab,
+  // closing the pane with its last one, or else the main view's tab.
+  function closeActive() {
+    const node = narrow() ? panes()[shownPane()] : lastPane;
+    if (node?.type !== "leaf" || !leaves(layout).includes(node)) return closeTab(layout.active);
+    if (node.widgets.length <= 1) return closePane(node);
+    removeWidget(layout, node, node.active);
+    changed({ structure: true });
+  }
   function reopenTab() {
     const tab = closed.pop();
     if (!tab) return false;
@@ -548,7 +568,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
             </DropdownMenuContent>
           </DropdownMenu>
           <Show when={shownLeaf()}>{(leaf) => (
-            <IconButton label={`Remove ${(tick(), s(), widgetTitle(store, leaf().widgets[leaf().active]))}`} title="Remove" onClick={() => remove(leaf())}><X size={18} /></IconButton>
+            <IconButton label={(tick(), leaf().widgets.length > 1) ? `Close ${(s(), widgetTitle(store, leaf().widgets[leaf().active]))}` : "Close pane"} onClick={() => remove(leaf())}><X size={18} /></IconButton>
           )}</Show>
         </Show>
       </Show>
@@ -687,6 +707,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     const s = useStore(store);
     return (
       <div class="leaf main-leaf" classList={{ "pane-on": shown(node), full: full() === node }} style={rectStyle(geometry().rects.get(node))} ref={paneEl(node)}
+        onFocusIn={() => { lastPane = node; }} onPointerDown={() => { lastPane = node; }}
         role="region" aria-label={(tick(), s(), tabName(layout.tabs[layout.active]))}>
         <Tabs node={node} />
         <div class="leaf-body" ref={(body) => { dropBody(node, body); onCleanup(observeTile(body)); }}><div class="drop-overlay" hidden />{main}</div>
@@ -705,6 +726,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     const [head, setHead] = createSignal<HTMLElement>();
     return (
       <section class="leaf" classList={{ many: widgets().length > 1, "pane-on": shown(leaf), full: full() === leaf }} style={rectStyle(geometry().rects.get(leaf))} ref={paneEl(leaf)}
+        onFocusIn={() => { lastPane = leaf; }} onPointerDown={() => { lastPane = leaf; }}
         aria-label={(tick(), s(), widget() ? widgetTitle(store, widget()) : undefined)} data-kind={widget()?.kind} data-route={widget()?.kind === SCREEN_WIDGET.kind ? widget().route || undefined : undefined}>
         <header class="leaf-head" ref={(head) => listTarget(head, ".wtab", (p) => accepts(leaf, "center", p, true), (p, at) => drop(leaf, "center", p, at))}>
           <div class="wtabs" role="tablist">
@@ -717,7 +739,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
                     class="wtab"
                     role="tab"
                     aria-selected={index() === active() ? "true" : "false"}
-                    title="Drag to move. Shift+arrows dock it to an edge of the screen. Delete removes it."
+                    title="Drag to move. Shift+arrows dock it to an edge of the screen. Delete closes it."
                     ref={(b) => tabEls.set(w, b)}
                     onClick={() => selectWidget(leaf, index())}
                     aria-keyshortcuts="Delete"
@@ -726,7 +748,10 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
                   >
                     <span class="title">{(tick(), s(), widgetTitle(store, w))}</span>
                   </button>
-                  <IconButton size="sm" class="close" label={`Remove ${(tick(), s(), widgetTitle(store, w))}`} title="Remove" tabIndex={-1} aria-hidden="true" onClick={remove}><X size={14} /></IconButton>
+                  {/* With one widget the pane's own Close pane button closes it. */}
+                  <Show when={widgets().length > 1}>
+                    <IconButton size="sm" class="close" label={`Close ${(tick(), s(), widgetTitle(store, w))}`} tabIndex={-1} aria-hidden="true" onClick={remove}><X size={14} /></IconButton>
+                  </Show>
                 </div>
                 </ExtensionMenu>
               );
@@ -735,6 +760,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
           <LeafActions>
             <div class="leaf-tools" ref={setHead} />
             <FullToggle node={leaf} />
+            <IconButton class="leaf-close" label="Close pane" onClick={() => closePane(leaf)}><X size={14} /></IconButton>
           </LeafActions>
         </header>
         <div class="leaf-body" ref={(body) => { dropBody(leaf, body); onCleanup(observeTile(body, setSize)); }}>
@@ -915,7 +941,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
       changed();
       onTabChange();
     },
-    closeActive: () => closeTab(layout.active),
+    closeActive,
     update() {
       if (store.accountId !== account) {
         // Another workspace: its saved layout and active tab open once it loads.
@@ -1002,7 +1028,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
       const mod = e.ctrlKey || e.metaKey;
       if (mod && e.shiftKey && e.key.toLowerCase() === "t") { e.preventDefault(); reopenTab(); return true; }
       if (mod && e.key === "t") { e.preventDefault(); tools.openTab(store.pref("start_page") || "today"); return true; }
-      if (mod && e.key === "w") { e.preventDefault(); closeTab(layout.active); return true; }
+      if (mod && e.key === "w") { e.preventDefault(); closeActive(); return true; }
       if (mod && e.key === "Tab") { e.preventDefault(); activate((layout.active + (e.shiftKey ? -1 : 1) + layout.tabs.length) % layout.tabs.length); return true; }
       return false;
     },

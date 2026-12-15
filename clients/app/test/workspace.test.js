@@ -212,17 +212,17 @@ describe("workspace", () => {
     }
   });
 
-  it("keeps the layout as a preference when a widget is removed", async () => {
+  it("keeps the layout as a preference when a pane is closed", async () => {
     const { store, ws } = await setup({ root: { type: "split", dir: "row", children: [leaf({ kind: "tags" }), { type: "main" }, leaf({ kind: "links" })], sizes: [0.3, 0.4, 0.3] } });
     expect(rect(ws.el.querySelector('[data-kind="tags"]'))[2]).toBe("30 -0.6");
-    ws.el.querySelector('[data-kind="links"] button[aria-label^="Remove "]').click();
+    ws.el.querySelector('[data-kind="links"] button[aria-label="Close pane"]').click();
     expect(rect(ws.el.querySelector('[data-kind="tags"]'))[2]).toBe("42.8571 -0.4286");
     expect(ws.el.querySelectorAll(".divider")).toHaveLength(1);
     await wait(450);
     const saved = store.preferences.layout.root;
     expect(saved.children).toEqual([{ type: "leaf", widgets: [{ kind: "tags" }], active: 0 }, { type: "main" }]);
     expect(saved.sizes[0]).toBeCloseTo(0.3 / 0.7);
-    ws.el.querySelector('[data-kind="tags"] button[aria-label^="Remove "]').click();
+    ws.el.querySelector('[data-kind="tags"] button[aria-label="Close pane"]').click();
     expect([...ws.el.querySelectorAll(".leaf")].map((l) => l.className)).toEqual(["leaf main-leaf"]);
     expect(rect(ws.el.querySelector(".main-leaf"))).toEqual(["0", "0", "100", "100"]);
   });
@@ -408,6 +408,26 @@ describe("workspace", () => {
     drag(ws.el.querySelector(".tab"), ws.el.querySelector(".main-leaf .leaf-body"), 50, 95);
     expect(ws.layout.tabs.map((t) => t.route)).toEqual(["today"]);
     expect(kinds(ws)).toEqual(["main", "screen+screen"]);
+  });
+
+  it("closes a pane from its header, and Close tab closes the used pane's tab before the pane", async () => {
+    const { ws } = await setup({ root: { type: "split", dir: "row", children: [leaf({ kind: "tags" }, { kind: "counts" }), { type: "main" }, leaf({ kind: "recent" })], sizes: [0.3, 0.4, 0.3] }, tabs: [{ route: "today" }, { route: "routines" }], active: 0 });
+    ws.setRoute("today");
+    // One close control per pane: a widget tab has its own only beside other tabs.
+    expect([...ws.el.querySelectorAll(".wtab-item .close")].map((b) => b.getAttribute("aria-label"))).toEqual(["Close Tags", "Close Counts"]);
+    ws.el.querySelector('[data-kind="recent"] [aria-label="Close pane"]').click();
+    expect(kinds(ws)).toEqual(["tags+counts", "main"]);
+    await wait(0);
+    expect(document.activeElement).toBe(ws.el.querySelector('.main-leaf .tab[aria-selected="true"]'));
+    // Used last, the main view loses its tab.
+    ws.closeActive();
+    expect(ws.layout.tabs.map((t) => t.route)).toEqual(["routines"]);
+    ws.el.querySelector('[data-kind="tags"] .wtab').focus();
+    ws.closeActive();
+    expect(kinds(ws)).toEqual(["counts", "main"]);
+    ws.closeActive();
+    expect(kinds(ws)).toEqual(["main"]);
+    expect(ws.layout.tabs.map((t) => t.route)).toEqual(["routines"]);
   });
 
   it("tiles or stacks a sidebar entry as a screen widget and opens it as a tab", async () => {
