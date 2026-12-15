@@ -374,7 +374,8 @@ enum Stop {
     /// hold the provider's own text, is the run's error, except for a keyed
     /// run.
     Model(String),
-    /// Anything else, answered with a fixed message.
+    /// A failure on the server's side, such as a database error; the reason
+    /// is logged and the run's error is `SERVER_ERROR`.
     Broken(&'static str),
     /// The user stopped the run, which `cancel` already marked.
     Cancelled,
@@ -466,7 +467,7 @@ pub(crate) async fn discarded(pool: &PgPool, args: &Value) {
              WHERE id = $1 AND status = 'running'",
         )
         .bind(run)
-        .bind(BROKEN)
+        .bind(SERVER_ERROR)
         .bind(time::now())
         .execute(&mut *tx)
         .await?;
@@ -482,7 +483,10 @@ pub(crate) async fn discarded(pool: &PgPool, args: &Value) {
     }
 }
 
-const BROKEN: &str = "The model's answer could not be read.";
+// A model answer that cannot be parsed stops the run as `Stop::Model`, with
+// the provider's name in its message. The app puts its own Try again button
+// after a failed run's error.
+const SERVER_ERROR: &str = "The run stopped because of a server error.";
 /// A keyed run's error in place of the provider's own text.
 const MODEL_ERROR: &str = "The AI provider answered with an error.";
 const NOBODY_HERE: &str = "Nobody is here to answer or see this. Decide for yourself and carry on.";
@@ -534,6 +538,20 @@ async fn perform(pool: &PgPool, id: Uuid) -> Result<(), sqlx::Error> {
     Ok(())
 }
 
+/// The error a stopped run is saved with; none for a run the user stopped.
+fn run_error(id: Uuid, keyed: bool, stop: Stop) -> Option<String> {
+    match stop {
+        Stop::Provider(message) => Some(message),
+        Stop::Model(_) if keyed => Some(MODEL_ERROR.to_string()),
+        Stop::Model(message) => Some(message),
+        Stop::Broken(reason) => {
+            tracing::error!(%id, reason, "an AI run failed");
+            Some(SERVER_ERROR.to_string())
+        }
+        Stop::Cancelled => None,
+    }
+}
+
 /// Gives a running run its final state, as the server's loop and a device's
 /// end one, and answers whether it was still running.
 async fn end(
@@ -552,14 +570,10 @@ async fn end(
     }
     let (reply, question, error) = match outcome {
         Ok((reply, question)) => (Some(reply), question, None),
-        Err(Stop::Provider(message)) => (None, None, Some(message)),
-        Err(Stop::Model(_)) if keyed => (None, None, Some(MODEL_ERROR.to_string())),
-        Err(Stop::Model(message)) => (None, None, Some(message)),
-        Err(Stop::Broken(reason)) => {
-            tracing::error!(%id, reason, "an AI run failed");
-            (None, None, Some(BROKEN.to_string()))
-        }
-        Err(Stop::Cancelled) => return Ok(false),
+        Err(stop) => match run_error(id, keyed, stop) {
+            Some(error) => (None, None, Some(error)),
+            None => return Ok(false),
+        },
     };
     let status = match error {
         Some(_) => RunStatus::Failed,
@@ -3193,6 +3207,25 @@ async fn context_records(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stopped_run_is_saved_with_the_error_of_its_stop() {
+        let id = Uuid::nil();
+        let said = "The AI provider for this request was removed.";
+        let model = "OpenAI sent an answer that could not be read.";
+        let server = "The run stopped because of a server error.";
+        for (stop, keyed, error) in [
+            (Stop::Provider(said.into()), false, Some(said)),
+            (Stop::Provider(said.into()), true, Some(said)),
+            (Stop::Model(model.into()), false, Some(model)),
+            (Stop::Model(model.into()), true, Some(MODEL_ERROR)),
+            (Stop::Broken("a database read failed"), false, Some(server)),
+            (Stop::Broken("a call panicked"), true, Some(server)),
+            (Stop::Cancelled, false, None),
+        ] {
+            assert_eq!(run_error(id, keyed, stop).as_deref(), error);
+        }
+    }
 
     #[test]
     fn a_note_write_links_a_day_once_and_other_tools_are_left_alone() {
