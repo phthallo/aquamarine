@@ -1,6 +1,6 @@
 use aquamarine_core::api::AccountRef;
 use aquamarine_core::api::workspace::{
-    Account, DIAGNOSTICS_CONSENT_VERSION, Me, PendingInvitation, User,
+    Account, DIAGNOSTICS_CONSENT_VERSION, Me, OtherMember, PendingInvitation, User,
 };
 use axum::Json;
 use axum::extract::State;
@@ -306,6 +306,20 @@ async fn me_payload(
     .fetch_optional(&mut *conn)
     .await?
     .unwrap_or(false);
+    let others = sqlx::query_as::<_, (uuid::Uuid, String)>(
+        "SELECT u.id, u.name FROM memberships m JOIN users u ON u.id = m.user_id \
+         WHERE m.account_id = $1 AND m.user_id <> $2 ORDER BY m.created_at, u.id",
+    )
+    .bind(ctx.account.id)
+    .bind(ctx.user.id)
+    .fetch_all(&mut *conn)
+    .await?
+    .into_iter()
+    .map(|(id, name)| OtherMember {
+        user_id: id.to_string(),
+        name,
+    })
+    .collect();
     Ok(Me {
         user: User {
             id: ctx.user.id.to_string(),
@@ -322,6 +336,7 @@ async fn me_payload(
             role: role.to_string(),
             setup_pending: ctx.account.onboarded_at.is_some() && setup_pending,
             preferences: preferences::all(prefs),
+            others,
         },
         accounts,
         invitations,

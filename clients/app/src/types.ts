@@ -270,6 +270,8 @@ export interface Page {
   updated_at?: string;
   // When the content last changed; a move or reorder leaves it.
   edited_at?: string;
+  // Who made that change, in a workspace with more than one member.
+  edited_by?: { id: string; name: string };
   tags: string[];
   links: string[];
   // From the frontmatter; the server keeps none for an encrypted note.
@@ -419,6 +421,8 @@ export interface Account {
   // skipped their own steps. List entries leave it out when false.
   setup_pending?: boolean;
   preferences?: Record<string, unknown>;
+  // Only on the workspace `me` describes, and only when it has other members.
+  others?: { user_id: string; name: string }[];
 }
 
 export interface Me {

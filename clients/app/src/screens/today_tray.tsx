@@ -17,7 +17,7 @@ import { Button } from "../ui/button";
 import { Chip } from "../ui/chip";
 import { Composer } from "../ui/composer";
 import { IconButton } from "../ui/icon-button";
-import { journalEntries, journalEntry, entryAnchor, withJournalEntry, linesOutsideJournal } from "../journal";
+import { journalAuthor, journalEntries, journalEntry, entryAnchor, withJournalEntry, linesOutsideJournal } from "../journal";
 import { describeParsed, taskAtCaret } from "../quick_parse";
 import { notesSealed } from "../suggest_setting";
 import { clock } from "../onboarding_plan";
@@ -138,7 +138,7 @@ export function DayTray(props: {
       const known = await props.store.dailyPageFor(date);
       const current = known.body == null ? await props.store.loadPage(known.id) : known;
       const body = current.body || "";
-      await props.store.updatePage(current.id, { body: withJournalEntry(body, journalEntry(new Date(), text, body, props.store.timezone)) }, { base: body });
+      await props.store.updatePage(current.id, { body: withJournalEntry(body, journalEntry(new Date(), text, body, props.store.timezone, journalAuthor(props.store.me))) }, { base: body });
     });
     // The box was cleared on send; a failed write puts the words back.
     if (!ok && input && !input.value) {

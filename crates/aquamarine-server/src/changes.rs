@@ -65,7 +65,7 @@ pub fn set_writer(writer: Writer) {
     let _ = WRITER.try_with(|slot| *slot.borrow_mut() = Some(writer));
 }
 
-fn current_writer() -> Option<Writer> {
+pub(crate) fn current_writer() -> Option<Writer> {
     WRITER.try_with(|slot| slot.borrow().clone()).ok().flatten()
 }
 

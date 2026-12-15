@@ -208,17 +208,26 @@ export function PageView(props: PageViewProps) {
 // When the note was last edited, short beside its actions, with the save
 // state written out only while a save is held back or has failed. Editing
 // and saving happen on every pause in typing, so they stay in the tooltip.
-export function NoteStatus(props: { edited: string | null | undefined; state: string }) {
+// `by`: the other member who made that edit, in a shared workspace.
+export function NoteStatus(props: { edited: string | null | undefined; by?: string | null | undefined; state: string }) {
   const showsState = () => !["", "Saved", "Editing", "Saving"].includes(props.state);
-  const detail = () => [props.edited && `Edited ${fmtRelative(props.edited, "long")}`, props.state].filter(Boolean).join(" · ");
+  const by = () => (props.by ? ` by ${props.by}` : "");
+  const detail = () => [props.edited && `Edited ${fmtRelative(props.edited, "long")}${by()}`, props.state].filter(Boolean).join(" · ");
   return (
     <span class="note-status" title={detail() || undefined}>
       <Show when={showsState()}><span class="save-state">{props.state}</span></Show>
       <Show when={props.edited}>
-        {(at) => <><span aria-hidden="true">{fmtRelative(at(), "short")}</span><span class="sr-only">Edited {fmtRelative(at(), "long")}</span></>}
+        {(at) => <><span aria-hidden="true">{fmtRelative(at(), "short")}{props.by ? ` · ${props.by}` : ""}</span><span class="sr-only">Edited {fmtRelative(at(), "long")}{by()}</span></>}
       </Show>
     </span>
   );
+}
+
+// The other member who last edited `page`, while the workspace has others.
+export function editedByOther(store: Store, page: Page | undefined) {
+  const by = page?.edited_by;
+  if (!by || !store.me?.account.others?.length || by.id === store.me.user.id) return null;
+  return by.name;
 }
 
 function PageEditor(props: PageViewProps) {
@@ -894,7 +903,7 @@ function PageEditor(props: PageViewProps) {
           </DropdownMenu>
         </Show>
         <Show when={page()?.template}><span title="New notes can start from this one">Template</span></Show>
-        <NoteStatus edited={page() && editedAt(page()!)} state={shownState()} />
+        <NoteStatus edited={page() && editedAt(page()!)} by={editedByOther(store(), page())} state={shownState()} />
         <Show when={!phone()}>{modeSwitch()}</Show>
         <IconButton size="sm" class="writing-toggle" label="Writing mode" title={`Writing mode (${keyLabel("Mod+Shift+Enter")})`} onClick={toggleWriting}><Focus size={14} /></IconButton>
         {pageActions()}

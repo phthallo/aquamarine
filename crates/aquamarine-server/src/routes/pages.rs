@@ -370,6 +370,17 @@ async fn serialize_all(
             },
         );
     }
+    // Set only in workspaces with more than one member (`mark_editor`).
+    let editors: HashMap<Uuid, (Uuid, String)> = sqlx::query_as(
+        "SELECT p.id, u.id, u.name FROM pages p JOIN users u ON u.id = p.edited_by \
+         WHERE p.id = ANY($1)",
+    )
+    .bind(&ids)
+    .fetch_all(&mut *conn)
+    .await?
+    .into_iter()
+    .map(|(page, user, name): (Uuid, Uuid, String)| (page, (user, name)))
+    .collect();
     let uuid = |id: Option<Uuid>| id.map(|id| id.to_string());
     let at = |at: Option<NaiveDateTime>| at.map(|at| time::json(at, zone));
     Ok(pages
@@ -412,6 +423,12 @@ async fn serialize_all(
                 map.insert("body".into(), json!(presence(&page.body)));
                 map.insert("ciphertext".into(), json!(page.ciphertext));
                 map.insert("key_version".into(), json!(page.key_version));
+            }
+            if let Some((user, name)) = editors.get(&page.id) {
+                map.insert(
+                    "edited_by".into(),
+                    json!({ "id": user.to_string(), "name": name }),
+                );
             }
             if listed {
                 map.remove("body");
@@ -700,6 +717,7 @@ impl Save {
                 row.updated_at = stamp;
                 row.edited_at = stamp;
                 insert(conn, account, &row, stamp).await?;
+                mark_editor(conn, account, row.id).await?;
                 changes.created("Page", row.id);
             }
             Some(before) => {
@@ -710,6 +728,7 @@ impl Save {
                     row.updated_at = stamp;
                     if before.content_differs(&row) {
                         row.edited_at = stamp;
+                        mark_editor(conn, account, row.id).await?;
                     }
                     versions::keep(conn, account, before, &row, stamp).await?;
                     update_row(conn, &row).await?;
@@ -733,6 +752,26 @@ impl Save {
         saved.open(keys);
         Ok(saved)
     }
+}
+
+/// Records the member whose request changed the page's title or body, in a
+/// workspace with more than one member. A change with no member behind it,
+/// such as a workflow's, or one in a workspace of one, clears it.
+async fn mark_editor(conn: &mut PgConnection, account: Uuid, page: Uuid) -> Result<(), ApiError> {
+    let identity = crate::changes::current_writer().map(|w| w.identity);
+    sqlx::query(
+        "UPDATE pages SET edited_by = (SELECT u.id FROM users u \
+         JOIN memberships m ON m.user_id = u.id AND m.account_id = $2 \
+         WHERE u.identity_id = $3 \
+         AND (SELECT count(*) FROM memberships WHERE account_id = $2) > 1 LIMIT 1) \
+         WHERE id = $1",
+    )
+    .bind(page)
+    .bind(account)
+    .bind(identity)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
 }
 
 /// The collection pages are sealed under.
