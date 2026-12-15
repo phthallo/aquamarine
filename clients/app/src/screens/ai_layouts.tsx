@@ -14,7 +14,7 @@ import { Answer, AnswerAnnouncer, collectContext, ContextChips, describe, Queued
 import { BulkStatus, ProposalBar } from "./ai_inline";
 import { attrIs, contextAt, type Pointed } from "../point_context";
 import { keysFor } from "../collection_keys";
-import { aiHost, captureAiAgreed, labelSealed } from "../suggest_setting";
+import { aiHost, captureAiAgreed, labelSealed, notesSealed } from "../suggest_setting";
 import { CaptureConsent } from "./capture_consent";
 
 type Navigate = Pick<Nav, "go" | "task" | "page">;
@@ -432,7 +432,7 @@ export function AnchoredAi(props: Common & { onExpand: (thread: string) => void;
   function open(pointed: Pointed, parent?: string, at?: { x: number; y: number }, rest: Pointed[] = []) {
     const also = rest.length ? rest.flatMap((p) => (p.anchor ? [p.anchor] : [])) : undefined;
     const others = rest.length ? rest.map((p) => p.label) : undefined;
-    const thread = props.store.ai.branch({ context: pointed.context, label: pointed.label, kind: pointed.kind, anchor: pointed.anchor, also, others, route: pointed.route, parent });
+    const thread = props.store.ai.branch({ context: pointed.context, label: pointed.label, kind: pointed.kind, anchor: pointed.anchor, also, others, route: pointed.route, parent, spot: pointed.spot, noteText: [pointed, ...rest].some((p) => p.noteText) });
     if (pointed.el) anchors.set(thread.id, pointed.el);
     if (at) moved.set(thread.id, at);
     queueMicrotask(() => cards.get(thread.id)?.querySelector<HTMLTextAreaElement>("textarea")?.focus());
@@ -519,10 +519,15 @@ function Card(props: { store: Store; nav: Navigate; route: () => string; thread:
   // or one in an empty field, closes the card.
   const escape = () => { if (input.value.trim()) section.focus(); else props.close(); };
   // A card about records in encrypted collections sends their labels only
-  // under the capture opt-in.
-  const [sealed] = createResource(() => t.context?.labels, async (labels) => {
+  // under the capture opt-in, and one about text read from an encrypted
+  // note (a canvas's cards) that text.
+  const [sealed] = createResource(() => {
+    const text = !!(t.noteText && t.context?.selection);
+    return (t.context?.labels || text) && ([t.context?.labels, text] as const);
+  }, async ([labels, text]) => {
     try { await keysFor(props.store).ready(); } catch { return null; }
-    return Object.keys(labels).some((ref) => labelSealed(props.store, ref)) ? aiHost(props.store) : null;
+    if (text && (await notesSealed(props.store))) return { ...(await aiHost(props.store)), text: true };
+    return labels && Object.keys(labels).some((ref) => labelSealed(props.store, ref)) ? { ...(await aiHost(props.store)), text: false } : null;
   });
   const unsent = () => { store(); const host = sealed(); return host && !(host.endpoint && captureAiAgreed(props.store, host.endpoint)) ? host : null; };
   const [asking, setAsking] = createSignal(false);
@@ -555,9 +560,9 @@ function Card(props: { store: Store; nav: Navigate; route: () => string; thread:
       </header>
       <Show when={unsent()}>{(host) => (
         <p class="ai-sealed">
-          {Object.keys(t.context?.labels || {}).length > 1 ? "Encrypted. Only their ids are sent." : "Encrypted. Only its id is sent."}
+          {host().text ? "Encrypted. The text isn't sent." : Object.keys(t.context?.labels || {}).length > 1 ? "Encrypted. Only their ids are sent." : "Encrypted. Only its id is sent."}
           <Show when={host().endpoint}>{(endpoint) => (
-            <button type="button" class="link ai-link" data-tone="quiet" onClick={() => { setAsking(true); props.store.captureChat.askAi(endpoint()); }}>Send name too</button>
+            <button type="button" class="link ai-link" data-tone="quiet" onClick={() => { setAsking(true); props.store.captureChat.askAi(endpoint()); }}>{host().text ? "Send text too" : "Send name too"}</button>
           )}</Show>
         </p>
       )}</Show>

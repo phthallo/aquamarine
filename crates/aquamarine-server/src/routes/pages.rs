@@ -31,6 +31,7 @@ use crate::webhooks::Events;
 use crate::{ApiError, AppState, site, tags, time};
 
 mod batch;
+pub(crate) mod canvas;
 pub(crate) mod publications;
 pub(crate) mod text;
 pub mod vault;
@@ -80,7 +81,7 @@ pub fn router() -> Router<AppState> {
         .merge(versions::router())
 }
 
-const KINDS: &[&str] = &["page", "folder", "section"];
+const KINDS: &[&str] = &["page", "folder", "section", canvas::KIND];
 const NOTE_LIMIT: i64 = 200;
 const MAX_OFFSET: i64 = 1_000_000;
 const DAILY_FOLDER: &str = "Daily notes";
@@ -242,7 +243,7 @@ impl PageRow {
     }
 
     fn container(&self) -> bool {
-        self.kind != "page"
+        matches!(self.kind.as_str(), "folder" | "section")
     }
 
     fn display_title(&self) -> &str {
@@ -575,7 +576,31 @@ impl Save {
         };
         if body_changed && !self.client_sealed {
             // Links and aliases name other notes, so a sealed page keeps none.
-            let parsed = text::parse(&self.page.body);
+            // A canvas has no frontmatter or tags of its own; its links are
+            // its note cards and the links in its text cards.
+            let canvas = self.page.kind == canvas::KIND;
+            // A note card names its note by path; the note's id is kept
+            // with it when exactly one note is at that path.
+            if canvas && canvas::problem(&self.page.body).is_none() {
+                let paths = canvas::unlinked_note_paths(&self.page.body);
+                if !paths.is_empty() {
+                    let found = vault::only_note_at(conn, account, &paths).await?;
+                    if let Some(body) = canvas::with_pages(&self.page.body, &found) {
+                        self.page.body = body;
+                    }
+                }
+            }
+            let parsed = if canvas {
+                text::Parsed {
+                    link_titles: canvas::link_titles(&self.page.body),
+                    category: None,
+                    note_date: None,
+                    aliases: Vec::new(),
+                    tag_names: Vec::new(),
+                }
+            } else {
+                text::parse(&self.page.body)
+            };
             self.page.link_titles = if sealing {
                 Vec::new()
             } else {
@@ -600,6 +625,8 @@ impl Save {
         if body_changed || ciphertext_changed {
             self.page.record_refs = if self.page.sealed() || sealing {
                 Vec::new()
+            } else if self.page.kind == canvas::KIND {
+                text::record_refs(&canvas::markdown(&self.page.body))
             } else {
                 text::record_refs(&self.page.body)
             };
@@ -725,6 +752,11 @@ async fn validate(conn: &mut PgConnection, page: &PageRow) -> Result<Vec<String>
     if !KINDS.contains(&page.kind.as_str()) {
         errors.push("Kind is not included in the list".to_string());
     }
+    if page.kind == canvas::KIND
+        && let Some(problem) = canvas::problem(&page.body)
+    {
+        errors.push(format!("Body is not a JSON Canvas: it {problem}"));
+    }
     let Some(parent_id) = page.parent_id else {
         return Ok(errors);
     };
@@ -755,6 +787,9 @@ async fn validate(conn: &mut PgConnection, page: &PageRow) -> Result<Vec<String>
     .await?;
     if descendant {
         errors.push("Parent cannot be one of its own subpages".to_string());
+    }
+    if parent_kind == canvas::KIND {
+        errors.push("Parent cannot be a canvas".to_string());
     }
     if page.kind == "section" {
         errors.push("Parent must be empty for a section".to_string());
@@ -867,7 +902,7 @@ pub(crate) fn link_rank(key: &str) -> String {
 
 /// `Page#refresh_links`: a link row to the first active note titled or
 /// aliased as each `[[link]]`, by id as `.first` orders them, or whose file
-/// a Markdown link names.
+/// a Markdown link names. A canvas links the notes its cards show.
 async fn refresh_links(
     conn: &mut PgConnection,
     account: Uuid,
@@ -876,23 +911,40 @@ async fn refresh_links(
 ) -> Result<(), ApiError> {
     let titles: Vec<String> = if page.sealed() {
         Vec::new()
+    } else if page.kind == canvas::KIND {
+        canvas::link_titles(&page.body)
+            .iter()
+            .map(|title| title.to_lowercase())
+            .collect()
     } else {
         text::wikilink_titles(&page.body)
             .iter()
             .map(|title| title.to_lowercase())
             .collect()
     };
+    // A name ending ".canvas" goes only to a canvas; any other name goes to
+    // a note before a canvas of the same name, as Obsidian resolves it.
+    let wants_canvas: Vec<bool> = titles
+        .iter()
+        .map(|title| canvas::link_name(title).len() < title.len())
+        .collect();
+    let titles: Vec<String> = titles
+        .iter()
+        .map(|title| canvas::link_name(title).to_string())
+        .collect();
     let mut targets: Vec<Uuid> = Vec::new();
     if !titles.is_empty() {
         let found: Vec<Option<Uuid>> = sqlx::query_scalar(&format!(
-            "SELECT (SELECT id FROM pages WHERE account_id = $1 AND archived_at IS NULL AND kind = 'page' \
-             AND {} ORDER BY {}, id LIMIT 1) \
-             FROM unnest($2::text[]) WITH ORDINALITY t(title, n) ORDER BY n",
+            "SELECT (SELECT id FROM pages WHERE account_id = $1 AND archived_at IS NULL \
+             AND (CASE WHEN t.canvas THEN kind = 'canvas' ELSE kind IN ('page', 'canvas') END) \
+             AND {} ORDER BY {}, kind <> 'page', id LIMIT 1) \
+             FROM unnest($2::text[], $3::bool[]) WITH ORDINALITY t(title, canvas, n) ORDER BY n",
             link_match("t.title"),
             link_rank("t.title"),
         ))
         .bind(account)
         .bind(&titles)
+        .bind(&wants_canvas)
         .fetch_all(&mut *conn)
         .await?;
         for target in found.into_iter().flatten() {
@@ -983,8 +1035,8 @@ async fn index(
     let mut conn = state.pool.acquire().await?;
     let notes = |filter: &str| {
         format!(
-            "SELECT {COLUMNS} FROM pages WHERE account_id = $1 {scope} AND kind = 'page' {filter} \
-             ORDER BY updated_at DESC, id LIMIT {NOTE_LIMIT} OFFSET {offset}"
+            "SELECT {COLUMNS} FROM pages WHERE account_id = $1 {scope} AND kind IN ('page', 'canvas') \
+             {filter} ORDER BY updated_at DESC, id LIMIT {NOTE_LIMIT} OFFSET {offset}"
         )
     };
     let rows = if params.present("reference") {
@@ -995,15 +1047,19 @@ async fn index(
             .await?
     } else if params.present("q") {
         let like = format!("%{}%", like_escape(params::strip(&params.text("q"))));
-        sqlx::query(&notes("AND (title ILIKE $2 OR body ILIKE $2)"))
-            .bind(ctx.account.id)
-            .bind(like)
-            .fetch_all(&mut *conn)
-            .await?
+        sqlx::query(&notes(&format!(
+            "AND (title ILIKE $2 OR {} ILIKE $2)",
+            canvas::SEARCHED_BODY
+        )))
+        .bind(ctx.account.id)
+        .bind(like)
+        .fetch_all(&mut *conn)
+        .await?
     } else {
         let mut rows = if offset == 0 {
             sqlx::query(&format!(
-                "SELECT {COLUMNS} FROM pages WHERE account_id = $1 {scope} AND kind <> 'page'"
+                "SELECT {COLUMNS} FROM pages WHERE account_id = $1 {scope} \
+                 AND kind IN ('folder', 'section')"
             ))
             .bind(ctx.account.id)
             .fetch_all(&mut *conn)

@@ -1,9 +1,10 @@
 import { createSignal, createEffect, createMemo, ErrorBoundary, lazy, on, onCleanup, onMount, For, Show, Suspense, type JSX } from "solid-js";
 import type { AttachmentSource } from "./page_editors";
-import { Copy, Archive, ArchiveRestore, BookOpen, CalendarDays, ChevronRight, Ellipsis, Network, NotebookPen, FileCode, FilePlus, FileText, Focus, Folder, FolderPlus, Globe, History, LayoutTemplate, Link, Minimize2, Pencil, Plus, Rows3, Star, Tag, Trash2, Underline } from "lucide-solid";
+import { canvasLinkTitle } from "../note_links";
+import { Copy, Archive, ArchiveRestore, BookOpen, CalendarDays, ChevronRight, Ellipsis, Network, NotebookPen, FileCode, FilePlus, FileText, Focus, Folder, FolderPlus, Globe, History, LayoutDashboard, LayoutTemplate, Link, Minimize2, Pencil, Plus, Rows3, Star, Tag, Trash2, Underline } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { mountScreen, useStore } from "../solid";
-import { isLocal, isNote, type Store } from "../store";
+import { isLocal, isNote, isNoteOrCanvas, type Store } from "../store";
 import type { Nav, Screen } from "./shell";
 import type { Page, Routine } from "../types";
 import { TaskRow } from "./tasks";
@@ -17,6 +18,7 @@ import { Segmented } from "~/ui/segmented";
 import { NARROW, useMedia } from "~/ui/responsive";
 import { noteMore, setNoteMore, type NoteMore } from "./bottom_nav";
 import { attempt, note, undoNote } from "../notify";
+import { parseCanvas, type FileNode } from "../canvas/model";
 import { LoadState } from "./load_state";
 import { editedAt, fmtDate, fmtFullDate, fmtRelative, isoDate, noteTitle } from "../format";
 import { tagChipClass } from "../views/task_views";
@@ -64,13 +66,12 @@ import { PublishButton, confirmUnpublish, copyPublicLink, unpublishWithUndo } fr
 import { keyLabel, type Command } from "./palette";
 import { hostFor } from "../extensions/host";
 import type { Upload } from "../attachments";
-import { parseReference } from "../references";
 import { openRecord } from "./open_reference";
 import { noteOpened } from "../recent";
 import type { ReferenceSource } from "./reference_picker";
-import { CORE, CORE_CLAIMS, coreMatches, coreRef, referencePill, savedName, savedPill, type CoreKind } from "../links";
+import { CORE, CORE_CLAIMS, coreMatches, coreRef, parseAnyRef, referencePill, savedName, savedPill, type CoreKind } from "../links";
 import { LinkedFrom, refParts } from "./record_links_field";
-import { fillPill } from "../extensions/icons";
+import { fillPill } from "~/ui/record_card";
 import { glideTo } from "~/lib/glide";
 import { notesLinking, rewriteLinks, skippedLinksNote } from "../note_rename";
 import { renameLinks } from "../wikilink_rename";
@@ -81,13 +82,17 @@ import { ConvertItems } from "./convert_menu";
 
 // Opens the record a reference link names in its extension's tab.
 function openReference(store: Store, nav: Pick<Nav, "go">, href: string, label: string) {
-  const ref = parseReference(href);
+  const ref = parseAnyRef(href);
   if (ref) openRecord(store, nav, ref.extensionId, ref.recordId, label);
 }
 
 // The editors carry CodeMirror and ProseMirror, which most screens never use.
 const RichEditor = lazy(() => import("./page_editors").then((m) => ({ default: m.RichEditor })));
 const SourceEditor = lazy(() => import("./page_editors").then((m) => ({ default: m.SourceEditor })));
+// The pen layer is fetched alongside the surface and cards, not after them.
+const CanvasInk = lazy(() => import("../canvas/ink_layer").then((m) => ({ default: m.InkLayer })));
+const CanvasPage = lazy(() => { void CanvasInk.preload(); return import("../canvas/canvas_page"); });
+const CanvasList = lazy(() => import("../canvas/card_list"));
 // Fetched while the browser is idle, so the first note opened does not wait
 // for it. A failure here is left for the open itself to report.
 if (typeof requestIdleCallback === "function") requestIdleCallback(() => { import("./page_editors").catch(() => {}); }, { timeout: 10_000 });
@@ -118,6 +123,7 @@ export function Pages(props: { store: Store; nav: Pick<Nav, "page" | "newPage" |
           { label: "Today's note", icon: NotebookPen, title: "Open today's daily note", run: () => props.nav.daily() },
           { label: "New note", icon: Plus, primary: true, run: () => props.nav.newPage(), options: [
             { label: "New note", icon: FilePlus, run: () => props.nav.newPage() },
+            { label: "New canvas", icon: LayoutDashboard, run: () => props.nav.page(props.store.createPage("Canvas", "", null, "canvas").id) },
             { label: "New note from template", icon: LayoutTemplate, run: () => newFromTemplate(props.store, props.nav) },
             { label: "New folder", icon: FolderPlus, run: () => tree?.create("folder") },
             { label: "New section", icon: Rows3, run: () => tree?.create("section") }
@@ -420,7 +426,7 @@ function PageEditor(props: PageViewProps) {
       changed();
     }
     const others = own != null ? from.linking.filter((id) => id !== self) : from.linking;
-    const skipped = await rewriteLinks(props.store, others, from.old, next);
+    const skipped = await rewriteLinks(props.store, others, from.old, next, self ?? undefined);
     if (skipped) note(skippedLinksNote(skipped, from.old, next));
   }
 
@@ -458,12 +464,13 @@ function PageEditor(props: PageViewProps) {
     const target = props.store.linkTarget(name);
     if (target) props.nav.page(target.id);
     else if (props.store.attachments.find(name)) void props.store.attachments.download(name);
+    else if (canvasLinkTitle(name)) props.nav.page(props.store.createPage(canvasLinkTitle(name)!, "", null, "canvas").id);
     else props.nav.newPage(name);
   }
 
   function openLink(link: { wiki?: string; href?: string; text?: string }) {
     if (link.wiki != null) openWiki(link.wiki);
-    else if (link.href && parseReference(link.href)) openReference(props.store, props.nav, link.href, link.text || "");
+    else if (link.href && parseAnyRef(link.href)) openReference(props.store, props.nav, link.href, link.text || "");
     else if (link.href) void attempt(() => openExternal(link.href!));
   }
 
@@ -484,7 +491,18 @@ function PageEditor(props: PageViewProps) {
     if (!options) return;
     if (!(await attempt(() => props.store.archivePage(id, options)))) return;
     props.nav.go("pages");
-    if (page && isNote(page)) undoNote(`Archived ${noteTitle(page)}`, () => props.store.restorePage(id), () => props.store.archivePage(id, options));
+    if (page && isNoteOrCanvas(page)) undoNote(`Archived ${noteTitle(page)}`, () => props.store.restorePage(id), () => props.store.archivePage(id, options));
+  }
+
+  // The canvas as it is on screen, unsaved changes included.
+  function exportCanvas(format: "svg" | "png") {
+    void attempt(async () => {
+      const [{ exportCanvas: save }, { cardPage, isAttachmentPath, baseName }] = await Promise.all([import("../canvas/export"), import("../canvas/cards/resolve")]);
+      const canvas = parseCanvas(body()) ?? { nodes: [], edges: [] };
+      const store = props.store;
+      const missing = (node: FileNode) => !cardPage(store.pages, node) && !(isAttachmentPath(node.file) && store.attachments.lookup(baseName(node.file)));
+      if (await save(canvas, title(), format, { missing })) note(`Exported ${title().trim() || "Canvas"} as ${format.toUpperCase()}`);
+    });
   }
 
   // From the text as typed, saved first.
@@ -628,11 +646,13 @@ function PageEditor(props: PageViewProps) {
   // On a phone the top bar's More holds the mode switch and the note's
   // options, so the note row has neither.
   const phone = useMedia(NARROW);
+  // A canvas on a phone can be read and its text cards edited as a list.
+  const [canvasList, setCanvasList] = createSignal(false);
   const [optionsAt, setOptionsAt] = createSignal<DOMRect | null>(null);
   const hasOptions = createMemo(() => !!serverId() && !!page() && !page()!.archived_at);
   createEffect(() => {
     if (!phone()) return;
-    const mine: NoteMore = { mode: modeSwitch(true), openOptions: hasOptions() ? setOptionsAt : undefined };
+    const mine: NoteMore = { mode: page()?.kind === "canvas" ? null : modeSwitch(true), openOptions: hasOptions() ? setOptionsAt : undefined };
     setNoteMore(mine);
     onCleanup(() => { if (noteMore() === mine) setNoteMore(null); });
   });
@@ -672,8 +692,13 @@ function PageEditor(props: PageViewProps) {
         <Show when={page() && editedAt(page()!)}>{(at) => <span>Edited {fmtRelative(at())}</span>}</Show>
         <Show when={page()?.template}><span title="New notes can start from this one">Template</span></Show>
         <span class="spacer" />
-        <Show when={!phone()}>{modeSwitch()}</Show>
-        <IconButton size="sm" class="writing-toggle" label="Writing mode" title={`Writing mode (${keyLabel("Mod+Shift+Enter")})`} onClick={toggleWriting}><Focus size={14} /></IconButton>
+        <Show when={page()?.kind === "canvas" && phone()}>
+          <IconButton size="sm" label={canvasList() ? "Show as canvas" : "Show as list"} pressed={canvasList()} onClick={() => setCanvasList(!canvasList())}><Rows3 size={14} /></IconButton>
+        </Show>
+        <Show when={page()?.kind !== "canvas"}>
+          <Show when={!phone()}>{modeSwitch()}</Show>
+          <IconButton size="sm" class="writing-toggle" label="Writing mode" title={`Writing mode (${keyLabel("Mod+Shift+Enter")})`} onClick={toggleWriting}><Focus size={14} /></IconButton>
+        </Show>
         <Show when={serverId() ? page() : undefined}>
           {(p) => (
             <span class="page-actions">
@@ -683,7 +708,7 @@ function PageEditor(props: PageViewProps) {
                 <IconButton size="sm" label="Restore" onClick={() => attempt(() => props.store.restorePage(p().id))}><ArchiveRestore size={14} /></IconButton>
                 <IconButton size="sm" label="Delete" title="Delete for good" onClick={async () => { if (await deleteForever(props.store, p())) props.nav.go("pages"); }}><Trash2 size={14} /></IconButton>
               </Show>
-              <Show when={!p().archived_at}><NoteMenu store={props.store} nav={props.nav} pageId={p().id} hideTrigger={phone()} open={optionsAt() !== null} anchor={optionsAt()} onOpenChange={(open) => { if (!open) setOptionsAt(null); }} title={title()} body={body()} onGraph={() => openGraph(props.store, props.nav, p().id)} onHistory={() => history(p().id)} onProperties={(patch) => { setBody(setProperties(body(), patch)); changed(); }} onConvert={p().locked ? undefined : convertTo} /></Show>
+              <Show when={!p().archived_at}><NoteMenu store={props.store} nav={props.nav} pageId={p().id} hideTrigger={phone()} open={optionsAt() !== null} anchor={optionsAt()} onOpenChange={(open) => { if (!open) setOptionsAt(null); }} title={title()} body={body()} onGraph={() => openGraph(props.store, props.nav, p().id)} onHistory={() => history(p().id)} onProperties={(patch) => { setBody(setProperties(body(), patch)); changed(); }} onConvert={p().locked ? undefined : convertTo} onExport={p().kind === "canvas" ? exportCanvas : undefined} /></Show>
             </span>
           )}
         </Show>
@@ -729,7 +754,16 @@ function PageEditor(props: PageViewProps) {
         )}
       </Show>
       <Show when={serverId()}>{(id) => <NoteProposal store={props.store} pageId={id()} body={body()} title={title()} reading={mode() === "read"} />}</Show>
-      <Show when={!proposed()}><Show
+      <Show when={page()?.kind === "canvas"}>
+        <Suspense>
+          <Show when={phone() && canvasList()} fallback={
+            <CanvasPage store={props.store} nav={props.nav} pageId={page()?.id ?? null} title={title()} body={body()} onBody={(next) => { setBody(next); changed(); }} readOnly={!!page()?.locked || waitingForKeys()} ink={(slot) => <CanvasInk slot={slot} />} />
+          }>
+            <CanvasList store={props.store} nav={props.nav} body={body()} onBody={(next) => { setBody(next); changed(); }} readOnly={!!page()?.locked || waitingForKeys()} />
+          </Show>
+        </Suspense>
+      </Show>
+      <Show when={!proposed() && page()?.kind !== "canvas"}><Show
         when={mode() !== "read" && !page()?.locked && !waitingForKeys()}
         fallback={
           <Reader store={props.store} body={body()} backlinks={backlinks()} onEdit={edit} openLink={openLink} />
@@ -753,8 +787,10 @@ function PageEditor(props: PageViewProps) {
       <UploadSummary store={props.store} uploads={(store(), props.store.attachments.uploads.filter((u) => (u.page == null || pageId() == null ? u.page === pageId() : props.store.serverId(u.page) === props.store.serverId(pageId()!))))} />
       <Show when={page()}>{(p) => <LinkedRecords store={props.store} nav={props.nav} pageId={p().id} />}</Show>
       <footer class="doc-status">
-        <span>{wordCount(body())} {wordCount(body()) === 1 ? "word" : "words"}</span>
-        <span>{withoutFrontmatter(body()).length} {withoutFrontmatter(body()).length === 1 ? "character" : "characters"}</span>
+        <Show when={page()?.kind !== "canvas"}>
+          <span>{wordCount(body())} {wordCount(body()) === 1 ? "word" : "words"}</span>
+          <span>{withoutFrontmatter(body()).length} {withoutFrontmatter(body()).length === 1 ? "character" : "characters"}</span>
+        </Show>
         <Show when={backlinks().length}>{(n) => <span>{n()} {n() === 1 ? "backlink" : "backlinks"}</span>}</Show>
       </footer>
     </Show>
@@ -785,7 +821,7 @@ function UploadSummary(props: { store: Store; uploads: Upload[] }) {
 // The note's … menu: how suggestions while writing behave in this note,
 // over the per-kind choices in Settings.
 // On a phone it has no button of its own: More opens it, under `anchor`.
-function NoteMenu(props: { store: Store; nav: Pick<Nav, "go">; pageId: string; title: string; body: string; onGraph: () => void; onHistory: () => void; onProperties: (patch: Record<string, string | null>) => void; onConvert?: ((to: RecordKind, mode: ConvertMode) => void) | undefined; hideTrigger: boolean; open: boolean; anchor: DOMRect | null; onOpenChange: (open: boolean) => void }) {
+function NoteMenu(props: { store: Store; nav: Pick<Nav, "go">; pageId: string; title: string; body: string; onGraph: () => void; onHistory: () => void; onProperties: (patch: Record<string, string | null>) => void; onConvert?: ((to: RecordKind, mode: ConvertMode) => void) | undefined; onExport?: ((format: "svg" | "png") => void) | undefined; hideTrigger: boolean; open: boolean; anchor: DOMRect | null; onOpenChange: (open: boolean) => void }) {
   const [triggered, setTriggered] = createSignal(false);
   // Values per line live in the frontmatter, so they reach the workspace
   // folder and Obsidian keeps them.
@@ -833,6 +869,12 @@ function NoteMenu(props: { store: Store; nav: Pick<Nav, "go">; pageId: string; t
           <DropdownMenuItem onSelect={() => setTemplate(props.store, props.pageId, false)}>Stop using as template</DropdownMenuItem>
         </Show>
         <Show when={props.onConvert}>{(onConvert) => <ConvertItems from="note" convert onPick={onConvert()} />}</Show>
+        <Show when={props.onExport}>{(onExport) => (
+          <>
+            <DropdownMenuItem onSelect={() => onExport()("svg")}>Export as SVG</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => onExport()("png")}>Export as PNG</DropdownMenuItem>
+          </>
+        )}</Show>
         <DropdownMenuSeparator />
         <DropdownMenuGroup>
           <DropdownMenuGroupLabel>Suggestions in this note</DropdownMenuGroupLabel>
@@ -1012,7 +1054,7 @@ function Reader(props: { store: Store; body: string; backlinks: Page[]; onEdit: 
   // shows its record's current name, or that the record cannot be read.
   createEffect(on(html, () => {
     for (const link of prose?.querySelectorAll<HTMLAnchorElement>("a.ref") || []) {
-      const ref = parseReference(`aquamarine:${link.dataset.ref}`);
+      const ref = parseAnyRef(`aquamarine:${link.dataset.ref}`);
       const saved = link.textContent || "";
       link.dataset.label = saved;
       if (ref) fillPill(link, savedPill(props.store, ref.extensionId, ref.recordId, saved), saved);

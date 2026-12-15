@@ -92,7 +92,7 @@ One paragraph per term. Every document uses these words with these meanings. A w
 
 ## Pages
 
-**Page.** Any item in the page tree. There are three kinds: note, folder and section.
+**Page.** Any item in the page tree. There are four kinds: note, canvas, folder and section. A canvas is a note whose body is a JSON Canvas file of cards and connections; it holds no other pages.
 
 **Note.** A page with a Markdown body that opens in the page editor.
 

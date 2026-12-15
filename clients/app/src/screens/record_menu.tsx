@@ -1,7 +1,7 @@
 import { Match, Show, Switch } from "solid-js";
 import { Check, Copy, FileText, ListChecks, MessageCircle, Palette, PanelTop, Play, Plus, Puzzle, RotateCcw, Star, Timer, Trash2 } from "lucide-solid";
 import type { Store } from "../store";
-import { isNote } from "../store";
+import { isNoteOrCanvas } from "../store";
 import type { CalendarEvent, Task } from "../types";
 import { useStore } from "../solid";
 import { attempt, deleteNote } from "../notify";
@@ -154,14 +154,14 @@ export function RecordMenu(props: { store: Store; nav: Nav; at: MenuAt; onClose:
             <DropdownMenuItem onSelect={() => props.nav.page(id)}><FileText size={14} />Open</DropdownMenuItem>
             <DropdownMenuItem onSelect={() => props.nav.openTab(`page/${id}`)}><PanelTop size={14} />Open in new tab</DropdownMenuItem>
             <Show when={page()}>{(p) => <>
-              <Show when={isNote(p())}>
+              <Show when={isNoteOrCanvas(p())}>
                 <DropdownMenuItem onSelect={() => attempt(() => props.store.favoritePage(id))}>
                   <Star size={14} />{p().favorite ? "Remove from favorites" : "Add to favorites"}
                 </DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => duplicatePage(props.store, p(), props.nav.page)}><Copy size={14} />{p().template ? "New note from template" : "Duplicate"}</DropdownMenuItem>
               </Show>
               <DropdownMenuSeparator />
-              <DropdownMenuItem danger onSelect={() => archivePage(props.store, p())}><Trash2 size={14} />{isNote(p()) ? "Archive" : "Delete"}</DropdownMenuItem>
+              <DropdownMenuItem danger onSelect={() => archivePage(props.store, p())}><Trash2 size={14} />{isNoteOrCanvas(p()) ? "Archive" : "Delete"}</DropdownMenuItem>
             </>}</Show>
           </Match>
           <Match when={t.kind === "event"}>

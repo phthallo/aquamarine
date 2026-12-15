@@ -42,6 +42,7 @@ A sealed row keeps its sealed columns blank and stores the fields as JSON in
 | Model | Field | Server sees | Notes |
 | --- | --- | --- | --- |
 | Page | `title`, `body` | sealed | `PAGES.fields` in `src/routes/extension_encryptions.rs`. A page sealed before titles were sealed keeps its plaintext `title` until the collection moves to a new key; `src/routes/pages.rs` (`serialize_all`) still answers that title. |
+| Page | `body` of a `kind = "canvas"` page | sealed | Sealed as for any page body, so the server reads no card text, positions or links of a sealed canvas and does not check its JSON Canvas shape (`src/routes/pages/canvas.rs`, `problem`, runs on the plaintext body only). |
 | Page | `link_titles`, `aliases` | cleared when sealed | Set to empty on sealing (`src/routes/pages.rs`, `assign_sealed` and the `sealing` branch of the save). `refresh_links` builds no links for a sealed page, so devices resolve links themselves. |
 | Page | `record_refs` | cleared when sealed | `src/routes/pages.rs`, save (`record_refs` is empty when `sealed()` or `sealing`). |
 | Page | `category`, `note_date`, tags | plaintext | The device parses them from the body and sends them next to the ciphertext (`clients/app/src/sealing.ts`, `page`; `src/routes/pages.rs`, `assign_sealed`). Tag names are plaintext rows in `tags` and `taggings` (baseline). |

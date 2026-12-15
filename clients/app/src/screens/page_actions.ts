@@ -1,4 +1,4 @@
-import { isNote, type Store } from "../store";
+import { isNoteOrCanvas, type Store } from "../store";
 import type { Page } from "../types";
 import { attempt, undoNote } from "../notify";
 import { noteTitle } from "../format";
@@ -9,7 +9,7 @@ import { confirmArchive } from "./takedown";
 export async function archivePage(store: Store, p: Page) {
   const options = await confirmArchive(store, p);
   if (!options) return;
-  const children = isNote(p) ? [] : [...store.pages.values()].filter((c) => c.parent_id === p.id && !c.archived_at).map((c) => c.id);
+  const children = isNoteOrCanvas(p) ? [] : [...store.pages.values()].filter((c) => c.parent_id === p.id && !c.archived_at).map((c) => c.id);
   const up = p.parent_id ?? null;
   const restore = async () => {
     await store.restorePage(p.id);
@@ -17,7 +17,7 @@ export async function archivePage(store: Store, p: Page) {
   };
   attempt(async () => {
     await store.archivePage(p.id, options);
-    const text = isNote(p) ? `Archived ${noteTitle(p)}` : `Deleted ${noteTitle(p)}. Its contents moved up a level.`;
+    const text = isNoteOrCanvas(p) ? `Archived ${noteTitle(p)}` : `Deleted ${noteTitle(p)}. Its contents moved up a level.`;
     undoNote(text, restore, () => store.archivePage(p.id, options));
   });
 }

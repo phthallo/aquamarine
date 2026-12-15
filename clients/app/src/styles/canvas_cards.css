@@ -1,0 +1,36 @@
+/* What canvas cards draw inside the frame canvas.css gives them, on the
+   surface and in the phone list. */
+:is(.canvas-card, .canvas-list-item) .card-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:is(.canvas-card, .canvas-list-item) .card-note { display: flex; flex-direction: column; gap: 6px; min-height: 0; flex: 1; }
+:is(.canvas-card, .canvas-list-item) .card-prose { flex: 1; min-height: 0; overflow: hidden; font-size: var(--text-sm); }
+:is(.canvas-card, .canvas-list-item) .card-prose > :first-child { margin-top: 0; }
+/* A text card's first heading acts as its title, so headings step down as
+   in compact widgets. A note card has its own title above, so its headings
+   stay at body size. */
+:is(.canvas-card, .canvas-list-item) .card-prose h1 { font-size: var(--text-lg); }
+:is(.canvas-card, .canvas-list-item) .card-prose h2 { font-size: var(--text-md); }
+:is(.canvas-card, .canvas-list-item) .card-prose h3 { font-size: var(--text-sm); }
+:is(.canvas-card, .canvas-list-item) .card-note .card-prose :is(h1, h2, h3, h4) { font-size: var(--text-sm); }
+:is(.canvas-card, .canvas-list-item) .card-placeholder { color: var(--ink-3); }
+/* A card whose note, file or record is gone, as missing links are drawn. */
+:is(.canvas-card, .canvas-list-item):has(.card-missing) { border-style: dashed; border-color: var(--line-strong); }
+:is(.canvas-card, .canvas-list-item) :is(.card-missing, .card-locked) { color: var(--ink-3); font-weight: 400; }
+
+:is(.canvas-card, .canvas-list-item) .card-image { display: block; width: 100%; height: 100%; object-fit: contain; }
+:is(.canvas-card, .canvas-list-item) .card-file a { color: inherit; }
+
+:is(.canvas-card, .canvas-list-item) .card-record { display: flex; align-items: center; gap: 8px; min-width: 0; }
+:is(.canvas-card, .canvas-list-item) .card-record .card-chip { min-width: 0; overflow: hidden; }
+/* The card is the record, so its name reads as a title, not a link. */
+:is(.canvas-card, .canvas-list-item) .card-chip a.record-card { color: var(--ink); font-weight: 600; text-decoration: none; }
+/* The checkbox already says it is a task. */
+:is(.canvas-card, .canvas-list-item) .card-record:has(.card-check) .ref-icon { display: none; }
+:is(.canvas-card, .canvas-list-item) .card-check { flex: none; }
+:is(.canvas-card, .canvas-list-item) .card-when { flex: none; margin-left: auto; color: var(--ink-2); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
+
+:is(.canvas-card, .canvas-list-item) .card-link { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+:is(.canvas-card, .canvas-list-item) .card-link .card-title { color: var(--ink); text-decoration: none; }
+:is(.canvas-card, .canvas-list-item) .card-url { color: var(--ink-3); font-size: var(--text-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+:is(.canvas-card, .canvas-list-item) .card-editor { flex: 1; min-height: 0; overflow: auto; cursor: text; }
+.canvas-card .card-group-input { width: 100%; }

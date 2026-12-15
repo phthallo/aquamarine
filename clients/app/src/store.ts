@@ -2,7 +2,7 @@ import { Api, ApiError, Superseded, serverAddress, type SignInResult } from "./a
 import type { Account, AiAction, AiContext, Calendar, CalendarDay, CalendarEvent, Change, FocusSession, FocusThen, JournalSource, Me, Notification, Page, PageKind, Project, Routine, RoutineAttrs, RoutineStep, SearchResults, Task, Today } from "./types";
 import type { AutoplanPlacement, ImportResult, OnboardingStep, OnboardingUpdate, PagePublication, Publication, PublicationSettings } from "./types";
 import { fmtTime, isoDate, setDateFormat } from "./format";
-import { fileName, setLinkStyle, withoutCopyNumber } from "./note_links";
+import { canvasLinkTitle, fileName, setLinkStyle, withoutCopyNumber } from "./note_links";
 import { dailyNotesOn, dateOrder } from "./date_phrases";
 import { addDays, weekTitle } from "./calendar";
 import { dayOf, instant, validTimezone } from "./zone";
@@ -20,6 +20,8 @@ import type { PublishedText, SealedNote } from "./api";
 import { AiSession } from "./ai_session";
 import { CaptureChat } from "./capture";
 import { Attachments, renameLinks, type Placed } from "./attachments";
+import { mergeCanvas } from "./canvas/merge";
+import { canvasTexts, fileNotes, parseCanvas } from "./canvas/model";
 import { outboxDb, storageOutbox, type OutboxDb } from "./outbox_db";
 import { clearNote, clearUndo, errorText, note, undoWindow, undoWindowOver } from "./notify";
 import { withSection } from "./note_section";
@@ -2391,7 +2393,7 @@ export class Store extends EventTarget {
         // turn (one too large for the server, say) stays as a draft.
         if (entry.kind === "page.update" && entry.attrs.body != null && !refusal.data?.locked) {
           const title = entry.attrs.title ?? this.pages.get(entry.id)?.title ?? "";
-          this.createPage(`${title}${CONFLICT_COPY}`, entry.attrs.body);
+          this.createPage(`${title}${CONFLICT_COPY}`, entry.attrs.body, null, this.pages.get(entry.id)?.kind === "canvas" ? "canvas" : "page");
         }
         await this.revert(entry, generation);
         continue;
@@ -2802,13 +2804,17 @@ export class Store extends EventTarget {
   // lines once and makes no second copy.
   private async settleConflict(api: Api, entry: Extract<Entry, { kind: "page.update" }>, current: Page) {
     if (current.body != null && current.body !== entry.base_body && current.body !== entry.attrs.body) {
-      const merged = entry.copy_uid ? null : withAddedLines(entry.base_body ?? "", current.body, entry.attrs.body ?? "");
+      // A canvas merges card by card; a copy of one would be no use to anyone.
+      const canvas = (current.kind ?? this.pages.get(entry.id)?.kind) === "canvas";
+      const merged = entry.copy_uid ? null
+        : canvas ? mergeCanvas(entry.base_body ?? "", entry.attrs.body ?? "", current.body)
+          : withAddedLines(entry.base_body ?? "", current.body, entry.attrs.body ?? "");
       if (merged != null) entry.attrs = { ...entry.attrs, body: merged };
       else {
         entry.copy_uid ??= crypto.randomUUID();
         this.snapshot();
         // 410: the copy was made by an attempt whose answer was lost, then deleted.
-        const copy = await api.createPage(`${current.title}${CONFLICT_COPY}`, current.body, undefined, "page", entry.copy_uid)
+        const copy = await api.createPage(`${current.title}${CONFLICT_COPY}`, current.body, undefined, canvas ? "canvas" : "page", entry.copy_uid)
           .catch((e) => { if (e instanceof ApiError && e.status === 410) return null; throw e; });
         if (copy) this.pages.set(copy.id, copy);
         delete entry.copy_uid;
@@ -3983,6 +3989,8 @@ export class Store extends EventTarget {
   get unreadCount() { return [...this.notifications.values()].filter((n) => n.read_at == null).length; }
   // Notes only; folders and sections are in `pageTree`.
   get pageList() { return [...this.pages.values()].filter((p) => !p.archived_at && isNote(p)).sort(byRecent); }
+  // pageList with canvases, for lists that only open what they show.
+  get openableList() { return [...this.pages.values()].filter((p) => !p.archived_at && isNoteOrCanvas(p)).sort(byRecent); }
   // Active pages, folders and sections by parent id ("" for the top level),
   // sections first, then folders, then notes, each by position and title.
   // A page whose parent is gone sits at the top level.
@@ -4011,8 +4019,9 @@ export class Store extends EventTarget {
   }
 
   // The note a [[link]] goes to: a title before an alias, and a note in the
-  // trash only when no other has the name. Encrypted notes are resolved
-  // here; the server cannot read their titles.
+  // trash only when no other has the name. A canvas of the name comes after
+  // every note, and a name ending ".canvas" goes only to a canvas.
+  // Encrypted notes are resolved here; the server cannot read their titles.
   linkTarget(name: string): Page | null {
     return this.linkResolver()(name);
   }
@@ -4083,32 +4092,43 @@ export class Store extends EventTarget {
       if (same) return cache;
     }
     const pages = [...this.pages.values()];
-    const notes = pages.filter(isNote);
-    const names = new Map<string, string>();
-    const add = (name: string, id: string) => { if (name && !names.has(name)) names.set(name, id); };
-    for (const group of [notes.filter((p) => !p.archived_at), notes.filter((p) => p.archived_at)]) {
-      for (const p of group) add(p.title.trim().toLowerCase(), p.id);
-      for (const p of group) for (const a of namesOf(p).aliases) add(a, p.id);
-    }
-    // A Markdown link names a note by its file (note_links.ts), which drops
-    // characters such as ":" and may end in " (2)".
-    const files = new Map<string, string>();
-    for (const group of [notes.filter((p) => !p.archived_at), notes.filter((p) => p.archived_at)]) {
-      for (const p of group) { const name = fileName(p.title).toLowerCase(); if (!files.has(name)) files.set(name, p.id); }
-    }
+    // Names to pages, by title and alias, then by file name: a Markdown link
+    // names a page by its file (note_links.ts), which drops characters such
+    // as ":" and may end in " (2)". Pages outside the trash come first.
+    const named = (kind: (p: Page) => boolean) => {
+      const of = pages.filter(kind);
+      const groups = [of.filter((p) => !p.archived_at), of.filter((p) => p.archived_at)];
+      const names = new Map<string, string>();
+      const files = new Map<string, string>();
+      const add = (map: Map<string, string>, name: string, id: string) => { if (name && !map.has(name)) map.set(name, id); };
+      for (const group of groups) {
+        for (const p of group) add(names, p.title.trim().toLowerCase(), p.id);
+        for (const p of group) for (const a of namesOf(p).aliases) add(names, a, p.id);
+      }
+      for (const group of groups) for (const p of group) add(files, fileName(p.title).toLowerCase(), p.id);
+      return (name: string) => {
+        const found = names.get(name) ?? files.get(name);
+        if (found) return found;
+        const plain = withoutCopyNumber(name);
+        return plain == null ? undefined : names.get(plain) ?? files.get(plain);
+      };
+    };
+    const note = named(isNote);
+    const canvas = named((p) => p.kind === "canvas");
+    // A name ending ".canvas" goes only to a canvas; any other goes to a note
+    // before a canvas of that name, as Obsidian and the server resolve it.
     const resolve = (name: string) => {
-      const found = names.get(name) ?? files.get(name);
-      if (found) return found;
-      const plain = withoutCopyNumber(name);
-      return plain == null ? undefined : names.get(plain) ?? files.get(plain);
+      const title = canvasLinkTitle(name);
+      return title != null ? canvas(title) : note(name) ?? canvas(name);
     };
     const graph = new Map<string, LinkEdges>();
     const edges = (id: string) => { let e = graph.get(id); if (!e) graph.set(id, (e = { out: new Set(), in: new Set() })); return e; };
     const referrers = new Map<string, Set<string>>();
     for (const p of pages) {
-      const { links, refs } = namesOf(p);
-      for (const name of links) {
-        const target = resolve(name);
+      const { links, refs, ids } = namesOf(p);
+      // A canvas's note cards name their notes by id.
+      const byId = (ids ?? []).filter((id) => this.pages.has(id));
+      for (const target of [...links].map(resolve).concat(byId)) {
         if (!target || target === p.id) continue;
         edges(p.id).out.add(target);
         edges(target).in.add(p.id);
@@ -4794,12 +4814,45 @@ export function isNote(page: Page) {
   return !page.kind || page.kind === "page";
 }
 
+// A page that is opened rather than expanded: archived with undo, never a move destination.
+export function isNoteOrCanvas(page: Page) {
+  return isNote(page) || page.kind === "canvas";
+}
+
 // The lowercased names a page links to and its aliases: from the body once
 // it is on this device, else from the server's columns, which an encrypted
 // note leaves empty. Page objects are replaced, never changed, on update.
-const NAMES = new WeakMap<Page, { links: Set<string>; aliases: string[]; refs: string[] }>();
+const NAMES = new WeakMap<Page, { links: Set<string>; aliases: string[]; refs: string[]; ids?: string[] }>();
+
+// The links and references of one canvas text card, kept by its text: a
+// canvas saved after a card moved or a stroke was drawn reads only the
+// cards whose text changed.
+const CARD_NAMES = new Map<string, { links: Set<string>; refs: string[] }>();
+const CARD_NAMES_KEPT = 5000;
+function cardNames(text: string) {
+  let names = CARD_NAMES.get(text);
+  if (!names) {
+    if (CARD_NAMES.size >= CARD_NAMES_KEPT) CARD_NAMES.clear();
+    CARD_NAMES.set(text, (names = { links: linkTargets(text), refs: referencesIn(text) }));
+  }
+  return names;
+}
 function namesOf(page: Page) {
   let names = NAMES.get(page);
+  if (!names && page.kind === "canvas" && page.body != null) {
+    // A canvas links the notes on its file cards and those its text cards link.
+    const canvas = parseCanvas(page.body);
+    const files = canvas ? fileNotes(canvas) : { ids: [], titles: [] };
+    const links = new Set(files.titles.map((t) => t.toLowerCase()));
+    const refs = new Set<string>();
+    for (const text of canvas ? canvasTexts(canvas) : []) {
+      const card = cardNames(text);
+      for (const l of card.links) links.add(l);
+      for (const r of card.refs) refs.add(r);
+    }
+    names = { links, aliases: [], refs: [...refs], ids: files.ids };
+    NAMES.set(page, names);
+  }
   if (!names) {
     const loaded = page.body != null;
     const aliases = loaded ? derivedFields(page.body!).aliases : page.aliases ?? [];
@@ -4813,7 +4866,7 @@ function namesOf(page: Page) {
   return names;
 }
 
-const KIND_ORDER: Record<string, number> = { section: 0, folder: 1, page: 2 };
+const KIND_ORDER: Record<string, number> = { section: 0, folder: 1, page: 2, canvas: 2 };
 
 function byTreeOrder(a: Page, b: Page) {
   return KIND_ORDER[a.kind || "page"] - KIND_ORDER[b.kind || "page"]

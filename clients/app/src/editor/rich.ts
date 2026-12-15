@@ -14,11 +14,11 @@ import { TableView, cellAt, deleteColumn, deleteRow, enterInCell, goToCell, newT
 import { cleanPastedHtml, pastedFiles } from "./paste";
 import { pulses } from "./pulse";
 import { growSelection, scopes, shrinkSelection } from "./scopes";
-import { fillPill } from "../extensions/icons";
+import { fillPill } from "../ui/record_card";
 import type { Pill } from "../links";
 import { isRawLabel, urlLabel } from "../link_label";
 import { namesFile, namesImage } from "../markdown";
-import { linkText, notePathTitle } from "../note_links";
+import { linkText, pathLinkName } from "../note_links";
 import { calloutType } from "../callout";
 
 // Commands, keys and input rules of the rich editor. Every command maps to
@@ -651,7 +651,7 @@ function urlLabels(exists?: (title: string) => boolean) {
           if (!link) return;
           const href = String(link.attrs.href);
           const to = pos + node.nodeSize;
-          const note = notePathTitle(href);
+          const note = pathLinkName(href);
           const missing = !!note && !!exists && !exists(note);
           if (note) found.push(Decoration.inline(pos, to, { class: missing ? "note-link missing" : "note-link" }));
           if (end >= pos && at <= to) return;
@@ -826,7 +826,7 @@ export function createView(parent: HTMLElement, state: EditorState, options: Ric
       else if (el.dataset.ref != null) options.onOpen({ href: `aquamarine:${el.dataset.ref}`, text: el.dataset.label || "" });
       else {
         const href = el.getAttribute("href") || "";
-        const note = notePathTitle(href);
+        const note = pathLinkName(href);
         options.onOpen(note ? { wiki: note } : { href, text: el.textContent || "" });
       }
       return true;

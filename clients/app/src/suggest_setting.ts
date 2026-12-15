@@ -188,6 +188,15 @@ export async function allowedLabels(store: Store, labels: Record<string, string>
   return kept.length ? Object.fromEntries(kept) : undefined;
 }
 
+// Whether text read from a note, such as a canvas's cards, may go to the
+// model: where notes are encrypted, only under the capture opt-in for the
+// AI host.
+export async function noteTextAllowed(store: Store) {
+  if (!(await notesSealed(store))) return true;
+  const { endpoint } = await aiHost(store);
+  return !!endpoint && captureAiAgreed(store, endpoint);
+}
+
 // Whether paragraphs may go to the model, and whether that needs the
 // encrypted-workspace opt-in sent along. An opt-in given before a host was
 // added no longer counts, so Settings asks again.

@@ -1,0 +1,155 @@
+/* A canvas page (canvas/surface.tsx). The surface clips, and never scrolls:
+   panning moves .canvas-world with one transform. */
+.doc:has(> .canvas-surface) { max-width: none; }
+
+/* The six JSON Canvas preset colours. --canvas-cN tints card fills;
+   --canvas-cN-line draws borders and ink, and must stay at 3:1 or more on
+   --surface (WCAG 1.4.11). In light it is the preset mixed 30% with --ink,
+   written out because the 2D canvas and exported SVG need plain colours. */
+:root {
+  --canvas-c1: #e5484d;
+  --canvas-c2: #f76b15;
+  --canvas-c3: #d6a500;
+  --canvas-c4: #30a46c;
+  --canvas-c5: #00a2c7;
+  --canvas-c6: #8e4ec6;
+  --canvas-c1-line: #a33945;
+  --canvas-c2-line: #b0521e;
+  --canvas-c3-line: #997a0f;
+  --canvas-c4-line: #25795b;
+  --canvas-c5-line: #03789b;
+  --canvas-c6-line: #663d9a;
+}
+[data-theme="dark"] {
+  --canvas-c1: #ff6369;
+  --canvas-c2: #ff8b3e;
+  --canvas-c3: #ffca16;
+  --canvas-c4: #3dd68c;
+  --canvas-c5: #4ccce6;
+  --canvas-c6: #bf7af0;
+  --canvas-c1-line: var(--canvas-c1);
+  --canvas-c2-line: var(--canvas-c2);
+  --canvas-c3-line: var(--canvas-c3);
+  --canvas-c4-line: var(--canvas-c4);
+  --canvas-c5-line: var(--canvas-c5);
+  --canvas-c6-line: var(--canvas-c6);
+}
+@media (prefers-color-scheme: dark) {
+  [data-theme="system"] {
+    --canvas-c1: #ff6369;
+    --canvas-c2: #ff8b3e;
+    --canvas-c3: #ffca16;
+    --canvas-c4: #3dd68c;
+    --canvas-c5: #4ccce6;
+    --canvas-c6: #bf7af0;
+    --canvas-c1-line: var(--canvas-c1);
+    --canvas-c2-line: var(--canvas-c2);
+    --canvas-c3-line: var(--canvas-c3);
+    --canvas-c4-line: var(--canvas-c4);
+    --canvas-c5-line: var(--canvas-c5);
+    --canvas-c6-line: var(--canvas-c6);
+  }
+}
+
+.canvas-surface {
+  --canvas-card: var(--surface);
+  position: relative;
+  flex: 1;
+  min-height: 320px;
+  overflow: clip;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  background-color: var(--bg);
+  background-image: radial-gradient(circle, var(--line) 1px, transparent 1px);
+  background-size: calc(var(--space) * 3) calc(var(--space) * 3);
+  outline: none;
+  cursor: default;
+}
+.canvas-surface:focus-visible { box-shadow: inset 0 0 0 1px var(--line-strong); }
+.canvas-surface.panning { cursor: grab; }
+.canvas-rects { position: absolute; inset: 0; pointer-events: none; }
+.canvas-world { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; }
+
+.canvas-card {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  padding: var(--space) calc(var(--space) * 1.5);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--canvas-card);
+  color: var(--ink);
+  font-size: var(--text-md);
+  line-height: 1.4;
+  overflow: clip;
+  overflow-clip-margin: 12px;
+  outline: none;
+}
+/* Outline only: a fill near the card tone hides the cards' own edges. */
+/* 1 px on screen at every zoom: the world's scale would thin it to nothing. */
+.canvas-card.group { overflow: visible; padding: 0; border-style: dashed; border-width: calc(1px / var(--canvas-zoom, 1)); border-color: var(--line-strong); background: none; }
+.canvas-card.unknown { border-style: dashed; color: var(--ink-3); }
+.canvas-card.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+:is(.canvas-card, .canvas-list-item):focus-visible { box-shadow: 0 0 0 2px var(--focus); }
+.canvas-card.target { box-shadow: 0 0 0 2px var(--accent); }
+/* A card's colour, on the surface and in the phone list alike. */
+:is(.canvas-card, .canvas-list-item)[data-color="1"] { --canvas-tint: var(--canvas-c1); --canvas-line: var(--canvas-c1-line); }
+:is(.canvas-card, .canvas-list-item)[data-color="2"] { --canvas-tint: var(--canvas-c2); --canvas-line: var(--canvas-c2-line); }
+:is(.canvas-card, .canvas-list-item)[data-color="3"] { --canvas-tint: var(--canvas-c3); --canvas-line: var(--canvas-c3-line); }
+:is(.canvas-card, .canvas-list-item)[data-color="4"] { --canvas-tint: var(--canvas-c4); --canvas-line: var(--canvas-c4-line); }
+:is(.canvas-card, .canvas-list-item)[data-color="5"] { --canvas-tint: var(--canvas-c5); --canvas-line: var(--canvas-c5-line); }
+:is(.canvas-card, .canvas-list-item)[data-color="6"] { --canvas-tint: var(--canvas-c6); --canvas-line: var(--canvas-c6-line); }
+/* A hex colour sets --canvas-tint and --canvas-line inline (canvas/colour.ts). */
+/* --ink-3 drops under 4.5:1 on the light tints, so muted text uses --ink-2 there. */
+:is(.canvas-card, .canvas-list-item)[data-color]:not(.group) { --canvas-card: color-mix(in srgb, var(--canvas-tint) 14%, var(--surface)); --ink-3: var(--ink-2); border-color: var(--canvas-line); }
+.canvas-card.group[data-color] { border-color: var(--canvas-line); }
+
+.canvas-card-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.canvas-card-text { white-space: pre-wrap; overflow-wrap: anywhere; overflow: hidden; }
+.canvas-card-link { font-weight: 400; color: var(--ink-2); }
+.canvas-world[data-level="title"] .canvas-card { justify-content: center; }
+.canvas-group-label { position: absolute; bottom: 100%; left: 0; max-width: 100%; padding: 0 2px calc(var(--space) / 2); font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.canvas-handle { position: absolute; width: 12px; height: 12px; border: 2px solid var(--accent); border-radius: 50%; background: var(--surface); }
+.canvas-handle.edge { cursor: crosshair; }
+.canvas-handle[data-side="top"] { top: -7px; left: calc(50% - 6px); }
+.canvas-handle[data-side="bottom"] { bottom: -7px; left: calc(50% - 6px); }
+.canvas-handle[data-side="left"] { left: -7px; top: calc(50% - 6px); }
+.canvas-handle[data-side="right"] { right: -7px; top: calc(50% - 6px); }
+.canvas-handle.resize { right: -7px; bottom: -7px; border-radius: 2px; cursor: nwse-resize; }
+/* Touch: bigger handles, and a long press selects instead of opening the
+   system's text menu. The page never zooms or scrolls under a pinch. */
+@media (pointer: coarse) {
+  .canvas-handle { width: 20px; height: 20px; }
+  .canvas-handle[data-side="top"] { top: -11px; left: calc(50% - 10px); }
+  .canvas-handle[data-side="bottom"] { bottom: -11px; left: calc(50% - 10px); }
+  .canvas-handle[data-side="left"] { left: -11px; top: calc(50% - 10px); }
+  .canvas-handle[data-side="right"] { right: -11px; top: calc(50% - 10px); }
+  .canvas-handle.resize { right: -11px; bottom: -11px; }
+  .canvas-surface { -webkit-touch-callout: none; overscroll-behavior: contain; }
+}
+
+.canvas-edges { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
+.canvas-edge polyline { fill: none; stroke: var(--ink-3); stroke-width: 2; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.canvas-edge polyline.hit { stroke: transparent; stroke-width: 14; pointer-events: stroke; cursor: pointer; }
+.canvas-edge.selected polyline:not(.hit) { stroke: var(--accent); }
+.canvas-edge text { fill: var(--ink-2); font-size: var(--text-sm); paint-order: stroke; stroke: var(--bg); stroke-width: 4px; pointer-events: all; }
+.canvas-edge-draft { stroke: var(--accent); stroke-width: 2; stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; }
+/* A one-line field over the canvas: arrow labels and group names. */
+.canvas-inline-input { box-sizing: border-box; min-width: 0; padding: 2px calc(var(--space) / 2); border: 1px solid var(--accent); border-radius: var(--radius); background: var(--surface); color: var(--ink); font: inherit; font-size: var(--text-sm); outline: none; }
+.canvas-edge-input { position: absolute; transform: translate(-50%, -50%); width: calc(var(--space) * 20); }
+
+.canvas-marquee { position: absolute; border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); pointer-events: none; }
+.canvas-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: calc(var(--space) * 1.5); color: var(--ink-3); pointer-events: none; }
+.canvas-empty button { pointer-events: auto; }
+
+/* The list view (canvas/card_list.tsx). */
+.canvas-list { display: flex; flex-direction: column; gap: 8px; padding: 8px 0 calc(16px + env(safe-area-inset-bottom)); }
+.canvas-list-item { padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--canvas-card, var(--surface)); color: var(--ink); font-size: var(--text-md); line-height: 1.4; outline: none; }
+.canvas-list-item:focus-within { border-color: var(--accent); }
+.canvas-list-item.group { padding: 12px 0 0; border: 0; background: none; }
+/* The page editor's own height (.doc .rich-host) would fill the screen. */
+.canvas-list-item .card-editor .rich-host { min-height: 0; }
+.canvas-list-group { margin: 0; font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); }

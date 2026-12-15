@@ -15,6 +15,24 @@ export function parseReference(href: string): Reference | null {
   return m ? { extensionId: m[1], recordId: m[2] } : null;
 }
 
+// The app's own records use the extension id "aquamarine" (see links.ts).
+export type CoreKind = "note" | "task" | "event" | "project" | "routine";
+const CORE_REF = /^aquamarine\/(note|task|event|project|routine)-([\w-]{1,57})$/;
+
+export function parseCoreRef(ref: string): { kind: CoreKind; id: string } | null {
+  const m = CORE_REF.exec(ref);
+  return m ? { kind: m[1] as CoreKind, id: m[2] } : null;
+}
+
+// The record an `aquamarine:` href names; `core` is set when it is the
+// app's own note, task, event, project or routine.
+export interface AnyRef extends Reference { core: { kind: CoreKind; id: string } | null }
+
+export function parseAnyRef(href: string): AnyRef | null {
+  const ref = parseReference(href);
+  return ref && { ...ref, core: parseCoreRef(`${ref.extensionId}/${ref.recordId}`) };
+}
+
 // "<extension>/<record id>" for each record a note refers to, as the
 // server keeps them (app/models/page.rb RECORD_REF).
 export function referencesIn(markdown: string) {

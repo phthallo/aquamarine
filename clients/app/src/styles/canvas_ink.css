@@ -1,0 +1,25 @@
+.canvas-surface:is([data-ink-tool="pen"], [data-ink-tool="eraser"]) { cursor: crosshair; }
+
+/* In canvas units at the world's origin; paths reach out past it. */
+.canvas-ink { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
+.canvas-ink path.erasing { opacity: 0.25; }
+
+.canvas-ink-tools {
+  position: absolute;
+  left: var(--space);
+  bottom: var(--space);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  max-width: calc(100% - 2 * var(--space));
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+/* Phone (NARROW in ui/responsive.ts): one bar along the bottom edge of the
+   canvas. */
+@media (max-width: 767.98px), (pointer: coarse) and (max-height: 500px) {
+  .canvas-ink-tools { left: 0; right: 0; bottom: 0; max-width: none; flex-wrap: nowrap; justify-content: center; padding: 4px 8px; border-width: 1px 0 0; border-radius: 0; }
+}

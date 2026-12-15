@@ -295,10 +295,10 @@ signs it out in Settings, Sign-in and devices, under "Apps and tokens".
 | Tool | Scope | Arguments | Description |
 | --- | --- | --- | --- |
 | `notes_list` | `read:notes` | `query?`, `limit?` | List active notes, newest first, without bodies. `query` searches titles and bodies. |
-| `notes_get` | `read:notes` | `id`, `heading?` | A note with its body, tags and links. When the note is too long to read whole, `all_headings` lists its headings ahead of the body. With `heading`, only that section comes back, as `section`. |
+| `notes_get` | `read:notes` | `id`, `heading?` | A note with its body, tags and links. When the note is too long to read whole, `all_headings` lists its headings ahead of the body. With `heading`, only that section comes back, as `section`. A canvas comes back as `canvas`, its cards and the connections between them, in place of a body. |
 | `notes_create` | `write:notes` | `title`, `body?`, `kind?`, `parent_id?`, `tags?` | Create a note, or a folder or section when `kind` is `folder` or `section`. |
 | `notes_archive` | `write:notes` | `id` | Archive a note or folder. A folder's notes move up to where the folder was. |
-| `notes_update` | `write:notes` | `id`, `title?`, `body?`, `parent_id?`, `tags?`, `confirm?` | Change a note's title, body, parent or tags. A new body replaces the whole note. |
+| `notes_update` | `write:notes` | `id`, `title?`, `body?`, `parent_id?`, `tags?`, `confirm?` | Change a note's title, body, parent or tags. A new body replaces the whole note. A canvas's body cannot be changed. |
 | `notes_append` | `write:notes` | `id`, `text` | Add Markdown to the end of a note, keeping what it holds. |
 | `notes_replace_section` | `write:notes` | `id`, `heading`, `text`, `confirm?` | Replace the text under one heading of a note, up to the next heading of the same or a higher level. The heading line stays. |
 | `notes_publication_get` | `read:notes` | `id` | A note's publication, or null, and the links that would not work for visitors if it were published now. |

@@ -26,7 +26,7 @@ import { Popover, PopoverTrigger, PopoverContent } from "~/ui/popover";
 import { Palette, dayWords, isMac, isPaletteKey, keyLabel, paletteKeys, type Command, type Icon, type PaletteItem } from "./palette";
 import { SETTINGS_TABS, confirmSignOut, settingsTabSlug } from "./settings_tabs";
 import { checkServerVersion, copyDiagnostics, updateAvailable, versionsTitle } from "./settings/about";
-import { Bug, CalendarRange, ChartColumn, Columns2, Ellipsis, Keyboard, LayoutTemplate, Pencil, Redo2, SquareX, Trash2, Undo2, History } from "lucide-solid";
+import { Bug, CalendarRange, ChartColumn, Columns2, Ellipsis, Keyboard, LayoutDashboard, LayoutTemplate, Pencil, Redo2, SquareX, Trash2, Undo2, History } from "lucide-solid";
 import { weekStart } from "../calendar";
 import { newFromTemplate } from "./templates";
 import { confirmLeave } from "./confirm";
@@ -194,7 +194,7 @@ export function Shell(props: { store: Store }) {
     if (point) return point(targets);
     const [first, ...rest] = targets;
     if (!first) return;
-    asked = s.ai.branch({ context: rest.reduce((c, p) => mergeContext(c, p.context), first.context), label: first.label, kind: first.kind, route: first.route }).id;
+    asked = s.ai.branch({ context: rest.reduce((c, p) => mergeContext(c, p.context), first.context), label: first.label, kind: first.kind, route: first.route, spot: first.spot, noteText: targets.some((p) => p.noteText) }).id;
     openAi();
   };
   // Closed without a message, that thread goes, so the next one isn't about the record.
@@ -690,6 +690,7 @@ export function Shell(props: { store: Store }) {
       { label: "Capture", kind: "Do", glyph: MessageCircle, keys: captureKeys(), aliases: ["journal", "log my day", "quick add"], run: openTray },
       { label: "New task", kind: "Do", glyph: SquareCheck, aliases: ["add task"], run: () => nav.newTask() },
       { label: "New note", kind: "Do", glyph: Plus, aliases: ["new page", "new file"], run: () => nav.newPage() },
+      { label: "New canvas", kind: "Do", glyph: LayoutDashboard, aliases: ["whiteboard", "board"], run: () => nav.page(s.createPage("Canvas", "", null, "canvas").id) },
       { label: "New note from template", kind: "Do", glyph: LayoutTemplate, aliases: ["template"], run: () => newFromTemplate(s, nav) },
       { label: "New project", kind: "Do", glyph: Folder, run: () => projectEditor(s).then((id) => id && nav.open("tasks/list", { filter: { project_id: id } })) },
       { label: "New folder", kind: "Do", glyph: FolderPlus, run: () => tree?.create("folder") },

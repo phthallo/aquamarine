@@ -588,7 +588,7 @@
           "scope": [
             "write:notes"
           ],
-          "description": "Creates a page from `title`, `body`, `icon`, `parent_id`, `position`, `template`, `favorite` and `tag_names`. `kind` (page, folder or section) is fixed at creation. Takes an optional client `id` as `POST /tasks` does."
+          "description": "Creates a page from `title`, `body`, `icon`, `parent_id`, `position`, `template`, `favorite` and `tag_names`. `kind` (page, canvas, folder or section) is fixed at creation; a canvas's `body` is a JSON Canvas file. Takes an optional client `id` as `POST /tasks` does."
         },
         {
           "verbs": [

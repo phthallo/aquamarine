@@ -24,11 +24,11 @@ const button = (root: ParentNode, text: string) =>
 const content = () => document.querySelector<HTMLElement>(".content")!;
 const addTask = { id: "a1", tool: "tasks_create", summary: "Add task “Call the dentist”", arguments: { title: "Call the dentist" } };
 
-async function open(layout: string, route = "inbox", data: Record<string, unknown> = {}, aiProviders: unknown[] = []) {
+async function open(layout: string, route = "inbox", data: Record<string, unknown> = {}, aiProviders: unknown[] = [], answer: { actions?: unknown[]; reply?: string; blocks?: unknown[] } = {}) {
   localStorage.setItem("aquamarine.ai_layout", layout);
   location.hash = `#/${route}`;
   const server = fakeServer(data);
-  const ai = fakeAi(server, [addTask], { aiProviders });
+  const ai = fakeAi(server, answer.actions ?? [addTask], { aiProviders, reply: answer.reply, blocks: answer.blocks });
   const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: ai.fetch });
   render(() => <App store={store} />);
   server.me.user.ai_enabled = true;
@@ -646,5 +646,96 @@ describe("AI layouts", () => {
     expect(label().textContent).toBe("Inbox: Add 2 tasks");
     expect(label().title.split("\n")).toEqual(["Add task “Call the bank”", "Add task “Pay rent”"]);
     store.stop();
+  });
+});
+
+describe("AI on a canvas", () => {
+  const proto = HTMLElement.prototype as unknown as { getBoundingClientRect?: () => DOMRect };
+  const elementsFromPoint = document.elementsFromPoint;
+  afterEach(() => {
+    document.elementsFromPoint = elementsFromPoint;
+    delete proto.getBoundingClientRect;
+  });
+  // The canvas "Launch board" with one text card. jsdom lays nothing out:
+  // every element is 800×600 at the top left, so the card is fitted in the
+  // middle. `under` is what the pointer is over.
+  async function openCanvas(providers: unknown[] = []) {
+    proto.getBoundingClientRect = () => new DOMRect(0, 0, 800, 600);
+    const body = JSON.stringify({ nodes: [{ id: "a", type: "text", text: "Ship the beta", x: 0, y: 0, width: 200, height: 100 }], edges: [] });
+    const opened = await open("anchored", "page/c1", { pages: [{ id: "c1", title: "Launch board", kind: "canvas", body, tags: [], links: [], updated_at: "2026-11-01T10:00:00Z" }] }, providers, {
+      actions: [], blocks: [{ type: "text", text: "Book the venue first." }]
+    });
+    const surface = await vi.waitFor(() => {
+      const el = content().querySelector<HTMLElement>(".canvas-surface");
+      if (!el?.querySelector(".canvas-card")) throw new Error("The canvas has not drawn yet");
+      return el;
+    }, { timeout: 3000 });
+    const under = (el: Element) => { document.elementsFromPoint = vi.fn(() => [el]) as unknown as typeof document.elementsFromPoint; };
+    return { ...opened, surface, under };
+  }
+
+  it("beside changes: a text card on an encrypted canvas goes only once the workspace's AI opt-in is given from the card", async () => {
+    const provider = { id: "p1", name: "Claude", kind: "anthropic", endpoint: "https://api.anthropic.com", selected: true };
+    const { store, runs, surface, under } = await openCanvas([provider]);
+    try {
+      const keys = keysFor(store);
+      keys.ready = async () => {};
+      keys.encrypted = () => true;
+      const textCard = surface.querySelector<HTMLElement>("[data-node=a]")!;
+      under(textCard);
+      fireEvent.pointerMove(textCard, { clientX: 400, clientY: 300 });
+      fireEvent.keyDown(document, { key: "j", ctrlKey: true });
+      await wait();
+      const card = document.querySelector<HTMLElement>(".ai-card")!;
+      expect(card.querySelector(".ai-sealed")!.textContent).toBe("Encrypted. The text isn't sent.Send text too");
+
+      type(card.querySelector("textarea")!, "is this realistic?");
+      await vi.waitFor(() => expect(runs()).toHaveLength(1));
+      expect(runs()[0].body.context).toMatchObject({ page_id: "c1" });
+      expect(runs()[0].body.context).not.toHaveProperty("selection");
+
+      fireEvent.click(button(card, "Send text too"));
+      await wait();
+      fireEvent.click(button(card, "Allow"));
+      await wait();
+      expect(card.querySelector(".ai-sealed")).toBeNull();
+      type(card.querySelector("textarea")!, "and the date?");
+      await vi.waitFor(() => expect(runs()).toHaveLength(2));
+      expect(runs()[1].body.context.selection).toBe("Ship the beta");
+    } finally {
+      store.stop();
+    }
+  });
+
+  it("beside changes: Ctrl+J on an empty spot asks about the whole canvas, and Place on canvas puts the answer there as a text card", async () => {
+    const { store, runs, surface, under } = await openCanvas();
+    under(surface);
+    try {
+      // The pointer rests 100 px right of the card's middle, on empty space.
+      fireEvent.pointerMove(surface, { clientX: 500, clientY: 300 });
+      fireEvent.keyDown(document, { key: "j", ctrlKey: true });
+      await wait();
+      const card = document.querySelector<HTMLElement>(".ai-card")!;
+      expect(card.textContent).toContain("Launch board");
+      type(card.querySelector("textarea")!, "what comes first?");
+      await vi.waitFor(() => expect(card.querySelector(".ai-to-canvas")).not.toBeNull(), { timeout: 2000 });
+      expect(runs()[0].body.context).toMatchObject({ screen: "page", page_id: "c1" });
+
+      button(card, "Place on canvas").click();
+      await wait();
+      const placed = [...surface.querySelectorAll<HTMLElement>(".canvas-card")].find((c) => c.dataset.node !== "a")!;
+      expect(placed.textContent).toContain("Book the venue first.");
+      // Saved with the page, as any canvas change is.
+      const node = await vi.waitFor(() => {
+        const found = JSON.parse(store.pages.get("c1")!.body!).nodes.find((n: { id: string }) => n.id === placed.dataset.node);
+        if (!found) throw new Error("Not saved yet");
+        return found;
+      }, { timeout: 4000 });
+      expect(node).toMatchObject({ type: "text", text: "**what comes first?**\n\nBook the venue first.", width: 360 });
+      expect(node.x + node.width / 2).toBe(200);
+      expect(node.y + node.height / 2).toBe(50);
+    } finally {
+      store.stop();
+    }
   });
 });

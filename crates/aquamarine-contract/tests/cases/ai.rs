@@ -35,6 +35,11 @@ pub const CASES: &[Case] = &[
     case("ai/orphan-action-refused", orphan_action_refused),
     case("ai/ask-own-model", ask_own_model),
     case("ai/ask-key-moves-to-owner", ask_key_moves_to_owner),
+    case("ai/ask-reads-canvas-cards", ask_reads_canvas_cards),
+    case(
+        "ai/run-context-reads-canvas-cards",
+        run_context_reads_canvas_cards,
+    ),
     case("ai/proposed-actions-listed", proposed_listed),
     case("ai/action-batch", action_batch),
     case("ai/action-edit", action_edit),
@@ -2496,6 +2501,118 @@ fn ask_own_model(env: &Env) -> Outcome {
                 "asked {} instead of the picked model",
                 model_of(1)?
             ));
+        }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    result
+}
+
+/// Ask matches a canvas by its cards' text and quotes that text to the
+/// model, never the canvas's JSON.
+fn ask_reads_canvas_cards(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    const ANSWER: &[&str] = &[
+        r#"{"choices":[{"index":0,"message":{"role":"assistant","content":"The lantern fair [Board]."},"finish_reason":"stop"}]}"#,
+    ];
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let listener = listen_in_turn(3971, requests.clone(), stop.clone(), ANSWER)?;
+    let result = (|| {
+        let ws = enabled(env)?;
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:3971/v1", "model": "llama3", "selected": true }),
+        )?;
+        let body = json!({
+            "nodes": [
+                { "id": "t", "type": "text", "text": "Book the lantern fair stall", "x": 0, "y": 0, "width": 240, "height": 120 },
+                { "id": "g", "type": "group", "label": "Autumn", "x": -20, "y": -20, "width": 300, "height": 200 }
+            ],
+            "edges": []
+        });
+        let board = ws.create(
+            "/pages",
+            json!({ "title": "Board", "kind": "canvas", "body": body.to_string() }),
+        )?;
+        let answered = ws.post("/ask", json!({ "question": "When is the lantern fair?" }))?;
+        answered.same("/sources/0/id", json!(board))?;
+        let sent = requests
+            .lock()
+            .unwrap()
+            .first()
+            .ok_or("the model was not asked")?
+            .body
+            .clone();
+        if !sent.contains("Book the lantern fair stall") || sent.contains("nodes") {
+            return Err(format!("the model was sent {sent}"));
+        }
+        // Card positions and ids are not words a question matches.
+        ws.post("/ask", json!({ "question": "width height group" }))?
+            .refused(422, "Nothing in your notes matched.")
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    result
+}
+
+/// A run asked with a canvas open, or with a canvas among the picked notes,
+/// gives the model the canvas's cards, never its JSON.
+fn run_context_reads_canvas_cards(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    const TURNS: &[&str] = &[
+        r#"{"choices":[{"index":0,"message":{"role":"assistant","content":"Two stalls."},"finish_reason":"stop"}]}"#,
+        r#"{"choices":[{"index":0,"message":{"role":"assistant","content":"Two stalls."},"finish_reason":"stop"}]}"#,
+    ];
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let listener = listen_in_turn(3937, requests.clone(), stop.clone(), TURNS)?;
+    let result = (|| {
+        let ws = enabled(env)?;
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:3937/v1", "model": "llama3", "selected": true }),
+        )?;
+        let body = json!({
+            "nodes": [
+                { "id": "t", "type": "text", "text": "Book the lantern fair stall", "x": 0, "y": 0, "width": 240, "height": 120 },
+                { "id": "u", "type": "text", "text": "Order paper lanterns", "x": 300, "y": 0, "width": 240, "height": 120 }
+            ],
+            "edges": [{ "id": "e", "fromNode": "t", "toNode": "u", "label": "then" }]
+        });
+        let board = ws.create(
+            "/pages",
+            json!({ "title": "Board", "kind": "canvas", "body": body.to_string() }),
+        )?;
+        for context in [json!({ "page_id": board }), json!({ "page_ids": [board] })] {
+            let started = ws.post(
+                "/ai/runs",
+                json!({ "prompt": "How many stalls?", "context": context }),
+            )?;
+            started.status(202)?;
+            let run = aquamarine_contract::id_of(&started.body)?;
+            finished(&ws, &run)?.same("/status", json!("done"))?;
+        }
+        let requests = requests.lock().unwrap();
+        if requests.len() != 2 {
+            return Err(format!("the model took {} requests", requests.len()));
+        }
+        for request in requests.iter() {
+            let sent: Value = serde_json::from_str(&request.body).map_err(|e| e.to_string())?;
+            let asked = sent["messages"][1]["content"].as_str().unwrap_or_default();
+            if !asked.contains("Book the lantern fair stall")
+                || !asked.contains("Order paper lanterns")
+                || !asked.contains("then")
+                || asked.contains("fromNode")
+                || asked.contains("\\\"nodes\\\"")
+            {
+                return Err(format!("the model was asked {asked}"));
+            }
         }
         Ok(())
     })();

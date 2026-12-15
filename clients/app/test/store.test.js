@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { mockIPC, clearMocks } from "@tauri-apps/api/mocks";
 import { Store } from "../src/store";
-import { notesLinking } from "../src/note_rename";
+import { notesLinking, renameNote } from "../src/note_rename";
 import { fakeServer, memoryStorage, SIGN_IN_CODE } from "./fake_server.js";
 import searchDates from "../../../crates/aquamarine-core/src/dates/search_cases.json";
 
@@ -1475,6 +1475,19 @@ describe("outbox", () => {
     expect(server.state.pages.map((p) => [p.title, p.body])).toEqual([["Home", undefined], ["Home (conflict copy)", "mine"]]);
   });
 
+  it("keeps the text of a refused canvas edit as a canvas", async () => {
+    const server = fakeServer({ pages: [{ id: "p1", title: "Board", kind: "canvas", body: "", updated_at: "2026-11-01T10:00:00Z" }] });
+    const fetch = (url, init = {}) => init.method === "PATCH" && new URL(url).pathname.endsWith("/pages/p1")
+      ? Promise.resolve(new Response(JSON.stringify({ error: "Body is too long" }), { status: 422 }))
+      : server.fetch(url, init);
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    await store.loadPage("p1");
+    await store.updatePage("p1", { body: '{"nodes":[]}' });
+    await store.flush();
+    expect(server.state.pages.map((p) => [p.title, p.kind])).toEqual([["Board", "canvas"], ["Board (conflict copy)", "canvas"]]);
+  });
+
   it("keeps a write queued when the server answers with a rate limit", async () => {
     const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
     await store.refresh();
@@ -1557,6 +1570,23 @@ describe("outbox", () => {
     await store.flush();
     expect(server.state.pages.map((p) => [p.title, p.body])).toEqual([["Home", "mine"], ["Home (conflict copy)", "theirs"]]);
     expect(store.pageList.map((p) => p.title).sort()).toEqual(["Home", "Home (conflict copy)"]);
+  });
+
+  it("merges a canvas edited elsewhere card by card when this device's edit flushes, with no conflict copy", async () => {
+    const card = (id, x) => ({ id, type: "text", text: id, x, y: 0, width: 100, height: 50 });
+    const canvas = (a, b) => JSON.stringify({ nodes: [card("a", a), card("b", b)], edges: [] });
+    const { store, server } = make({ pages: [{ id: "p1", title: "Board", kind: "canvas", body: canvas(0, 0), updated_at: "2026-11-01T10:00:00Z" }] }, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    await store.loadPage("p1");
+    server.state.down = true;
+    await store.updatePage("p1", { body: canvas(10, 0) });
+    await store.flush();
+    Object.assign(server.state.pages[0], { body: canvas(0, 20), updated_at: "2026-11-03T12:00:00Z" });
+    server.state.down = false;
+    await store.flush();
+    expect(server.state.pages.map((p) => p.title)).toEqual(["Board"]);
+    expect(JSON.parse(server.state.pages[0].body).nodes.map((n) => [n.id, n.x])).toEqual([["a", 10], ["b", 20]]);
+    expect(store.pages.get("p1").body).toBe(server.state.pages[0].body);
   });
 
   it("keeps a note saved on another device just before this device's edit reaches the server", async () => {
@@ -1784,5 +1814,71 @@ describe("Markdown links to notes' files", () => {
     expect(store.noteFolders("Trip plan")).toEqual(["Projects"]);
     // Renaming a note rewrites the notes that name it by its file too.
     expect(notesLinking(store, store.pages.get("q4"), "Q4: plan")).toEqual(["links"]);
+  });
+
+  it("come from a canvas's note cards and the links in its text cards, read on this device", () => {
+    const store = offline();
+    const canvas = JSON.stringify({
+      nodes: [
+        { id: "n", type: "file", file: "Projects/Trip plan.md", x: 0, y: 0, width: 10, height: 10 },
+        { id: "t", type: "text", text: "See [[Report]] and [@Anna](aquamarine:people/p1)", x: 0, y: 0, width: 10, height: 10 },
+        { id: "l", type: "file", file: "photo.png", x: 0, y: 0, width: 10, height: 10 },
+        { id: "s", type: "file", file: "Stale/Old name.md", x_aquamarine_page: "plan", x: 0, y: 0, width: 10, height: 10 }
+      ],
+      edges: []
+    });
+    for (const p of [
+      page("report", "Report", ""),
+      page("photo", "photo", ""),
+      page("plan", "Plan", ""),
+      page("folder", "Projects", "", { kind: "folder" }),
+      page("trip", "Trip plan", "", { parent_id: "folder" }),
+      page("board", "Board", canvas, { kind: "canvas", links: [] })
+    ]) store.pages.set(p.id, p);
+    for (const id of ["trip", "report", "plan"]) expect(store.backlinksOf(store.pages.get(id)).map((p) => p.id), id).toEqual(["board"]);
+    expect(store.backlinksOf(store.pages.get("photo"))).toEqual([]);
+    expect(store.localReferrers("people/p1")).toEqual(["board"]);
+    for (const [id, title] of [["trip", "Trip plan"], ["plan", "Plan"]]) expect(notesLinking(store, store.pages.get(id), title), id).toEqual(["board"]);
+  });
+
+  it("go to a note before a canvas of the same name, and to a canvas only when the name ends .canvas", () => {
+    const store = offline();
+    const cards = (file) => JSON.stringify({ nodes: [{ id: "f", type: "file", file, x: 0, y: 0, width: 10, height: 10 }], edges: [] });
+    for (const p of [
+      page("note", "Board", ""),
+      page("canvas", "Board", "", { kind: "canvas", links: [] }),
+      page("map", "Map", "", { kind: "canvas", links: [] }),
+      page("ideas", "Ideas", ""),
+      page("wiki", "Wiki", "[[Board.canvas]]"),
+      page("md", "Md", "[x](Plans/Board.CANVAS#cards)"),
+      page("plain", "Plain", "[[Board]] [[Map]]"),
+      page("card", "Card", cards("Plans/Board.canvas"), { kind: "canvas", links: [] })
+    ]) store.pages.set(p.id, p);
+    // [name a link holds, the page it goes to]
+    for (const [name, id] of [["board", "note"], ["board.canvas", "canvas"], ["Board.Canvas", "canvas"], ["map", "map"], ["map.canvas", "map"], ["ideas.canvas", undefined], [".canvas", undefined]]) {
+      expect(store.linkTarget(name)?.id, name).toBe(id);
+    }
+    expect(store.backlinksOf(store.pages.get("canvas")).map((p) => p.id)).toEqual(["card", "md", "wiki"]);
+    expect(store.backlinksOf(store.pages.get("note")).map((p) => p.id)).toEqual(["plain"]);
+    expect(store.backlinksOf(store.pages.get("map")).map((p) => p.id)).toEqual(["plain"]);
+  });
+
+  it("rewrite the links to a renamed canvas, its bare name only when no note has it", async () => {
+    const store = offline();
+    const cards = (file) => JSON.stringify({ nodes: [{ id: "f", type: "file", file, x: 0, y: 0, width: 10, height: 10 }], edges: [] });
+    for (const p of [
+      page("note", "Board", ""),
+      page("canvas", "Board", "", { kind: "canvas", links: [] }),
+      page("map", "Map", "", { kind: "canvas", links: [] }),
+      page("wiki", "Wiki", "[[Board.canvas]] [[Board]] [[Map]] [m](Map.md)"),
+      page("card", "Card", cards("Plans/Board.canvas"), { kind: "canvas", links: [] })
+    ]) store.pages.set(p.id, p);
+    expect(notesLinking(store, store.pages.get("canvas"), "Board")).toEqual(["wiki", "card"]);
+    expect(await renameNote(store, store.pages.get("canvas"), "Plan")).toBe(0);
+    expect(store.pages.get("wiki").body).toBe("[[Plan.canvas]] [[Board]] [[Map]] [m](Map.md)");
+    expect(JSON.parse(store.pages.get("card").body).nodes[0].file).toBe("Plans/Plan.canvas");
+    expect(await renameNote(store, store.pages.get("map"), "Atlas")).toBe(0);
+    expect(store.pages.get("wiki").body).toBe("[[Plan.canvas]] [[Board]] [[Atlas]] [m](Atlas.md)");
+    expect(store.backlinksOf(store.pages.get("note")).map((p) => p.id)).toEqual(["wiki"]);
   });
 });

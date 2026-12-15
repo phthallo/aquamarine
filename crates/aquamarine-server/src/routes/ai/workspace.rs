@@ -3,7 +3,7 @@
 //! asked; writes run only from `Ai::Executor`, and the publication tools
 //! run at once through `publication`. Extension tools run in
 //! `extension_tools.rs`.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use aquamarine_core::api::tasks::Status;
 #[cfg(test)]
@@ -22,7 +22,7 @@ use crate::changes::Changes;
 use crate::key_ring::{KeySource, Keys};
 use crate::params::{self, Params};
 use crate::routes::pages::publications::{self, DISPLAY, Publisher};
-use crate::routes::pages::{archive_page, like_escape, restore_page, save_page};
+use crate::routes::pages::{archive_page, canvas, like_escape, restore_page, save_page};
 use crate::routes::tasks::{self, Ws};
 use crate::routes::views::{self, title_rank};
 use crate::routes::{calendar, projects, records, routines, sealed};
@@ -215,7 +215,7 @@ pub(super) fn tools() -> Vec<Tool> {
         tool(
             "notes_get",
             "read:notes",
-            "A note with its body, tags and links. When the note is too long to read whole, `all_headings` lists its headings ahead of the body. With `heading`, only that section comes back, as `section`, up to the next heading of the same or a higher level.",
+            "A note with its body, tags and links. When the note is too long to read whole, `all_headings` lists its headings ahead of the body. With `heading`, only that section comes back, as `section`, up to the next heading of the same or a higher level. A canvas comes back as `canvas`, its cards and the connections between them, in place of a body.",
             json!({ "id": id, "heading": heading }),
             &["id"],
         ),
@@ -238,7 +238,7 @@ pub(super) fn tools() -> Vec<Tool> {
         tool(
             "notes_update",
             "write:notes",
-            "Change a note's title, body, parent or tags. A new body replaces the whole note.",
+            "Change a note's title, body, parent or tags. A new body replaces the whole note. A canvas's body cannot be changed.",
             {
                 let mut fields = with_id(&page_fields);
                 if let Some(fields) = fields.as_object_mut() {
@@ -1007,12 +1007,87 @@ fn outline(body: &str) -> String {
     out.join("\n")
 }
 
+const CANVAS_BODY: &str = "this note is a canvas; its cards are changed in the app, not by the AI";
+
+async fn is_canvas(conn: &mut PgConnection, page: Uuid) -> Result<bool, ApiError> {
+    Ok(
+        sqlx::query_scalar::<_, String>("SELECT kind FROM pages WHERE id = $1")
+            .bind(page)
+            .fetch_one(&mut *conn)
+            .await?
+            == canvas::KIND,
+    )
+}
+
+/// Swaps a plain canvas's JSON `body` in `page` for `canvas`, its cards and
+/// connections, and answers whether it did. The model reads cards, not the
+/// JSON Canvas text.
+pub(super) fn canvas_as_cards(page: &mut Value) -> bool {
+    let Value::Object(fields) = page else {
+        return false;
+    };
+    if fields.get("kind").and_then(Value::as_str) != Some(canvas::KIND)
+        || fields.get("ciphertext").is_some_and(|c| !c.is_null())
+    {
+        return false;
+    }
+    let Some(Value::String(body)) = fields.remove("body") else {
+        return false;
+    };
+    fields.insert("canvas".into(), canvas::cards(&body));
+    true
+}
+
+/// Keeps the first of a canvas's cards, then the connections between kept
+/// cards, that fit in `limit` characters, and counts the cards left out.
+pub(super) fn fit_canvas(canvas: &mut Value, limit: usize) {
+    if compact(canvas).chars().count() <= limit {
+        return;
+    }
+    let Value::Object(fields) = canvas else {
+        return;
+    };
+    let mut left = limit;
+    let mut fits = |item: &Value| {
+        let size = compact(item).chars().count() + 1;
+        let fit = size <= left;
+        if fit {
+            left -= size;
+        }
+        fit
+    };
+    let all = array(fields.get("cards"));
+    let cards: Vec<Value> = all.iter().take_while(|card| fits(card)).cloned().collect();
+    let kept: HashSet<&str> = cards
+        .iter()
+        .filter_map(|card| card.get("id").and_then(Value::as_str))
+        .collect();
+    let connections: Vec<Value> = array(fields.get("connections"))
+        .into_iter()
+        .filter(|c| {
+            ["from", "to"].iter().all(|end| {
+                c.get(end)
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| kept.contains(id))
+            }) && fits(c)
+        })
+        .collect();
+    let left_out = all.len() - cards.len();
+    fields.insert("cards".into(), json!(cards));
+    fields.insert("connections".into(), json!(connections));
+    fields.insert("cards_left_out".into(), json!(left_out));
+}
+
 /// What `notes_get` answers for `page`. With `heading`, the section under
 /// it replaces the body, named apart from it so a new body is not taken
 /// for the whole note. A note too long for one read gets `all_headings`,
 /// which sorts ahead of `body`, so the read's cut leaves it whole.
 fn note_answer(page: Value, heading: &str) -> Result<Value, ApiError> {
     let heading = heading.trim();
+    let mut page = page;
+    if canvas_as_cards(&mut page) {
+        return Ok(page);
+    }
     let Value::Object(mut fields) = page else {
         return Ok(page);
     };
@@ -1193,8 +1268,9 @@ async fn matching(
     .await?;
     let ids: Vec<Uuid> = sqlx::query_scalar(&format!(
         "SELECT id FROM pages WHERE account_id = $1 AND archived_at IS NULL \
-         AND (title ILIKE $2 OR body ILIKE $2 OR id = ANY($5)) \
+         AND (title ILIKE $2 OR {} ILIKE $2 OR id = ANY($5)) \
          ORDER BY {}, updated_at DESC LIMIT $3",
+        canvas::SEARCHED_BODY,
         views::page_rank("$5")
     ))
     .bind(ws.account_id)
@@ -1225,11 +1301,12 @@ async fn result(
                 Value::Array(matching(conn, ws, keys, &text(args, "query"), limit).await?)
             } else {
                 let pattern = present(args, "query").then(|| holding(&text(args, "query")));
-                let ids: Vec<Uuid> = sqlx::query_scalar(
+                let ids: Vec<Uuid> = sqlx::query_scalar(&format!(
                     "SELECT id FROM pages WHERE account_id = $1 AND (archived_at IS NOT NULL) = $3 \
-                     AND ($4::text IS NULL OR title ILIKE $4 OR body ILIKE $4) \
+                     AND ($4::text IS NULL OR title ILIKE $4 OR {} ILIKE $4) \
                      ORDER BY updated_at DESC LIMIT $2",
-                )
+                    canvas::SEARCHED_BODY
+                ))
                 .bind(account)
                 .bind(limit)
                 .bind(archived)
@@ -1261,7 +1338,11 @@ async fn result(
                 attrs.insert("tag_names".into(), tag_names(args));
             }
             let target = if name == "notes_update" {
-                Some(find_id(conn, "pages", account, &id).await?.to_string())
+                let page = find_id(conn, "pages", account, &id).await?;
+                if attrs.contains_key("body") && is_canvas(conn, page).await? {
+                    return Err(refused(CANVAS_BODY));
+                }
+                Some(page.to_string())
             } else {
                 None
             };
@@ -1278,6 +1359,9 @@ async fn result(
         }
         "notes_append" | "notes_replace_section" => {
             let page = find_id(conn, "pages", account, &id).await?;
+            if is_canvas(conn, page).await? {
+                return Err(refused(CANVAS_BODY));
+            }
             let current = opened_page(conn, ws, keys, page).await?;
             let old = match current.get("body") {
                 Some(Value::String(body)) => body.as_str(),
@@ -2060,5 +2144,41 @@ mod tests {
         let reply = failure("published", details);
         assert_eq!(reply.text, "published\n{\"publications\":[\"a\"]}");
         assert!(reply.error);
+    }
+
+    #[test]
+    fn an_end_to_end_encrypted_canvas_is_not_read_as_an_empty_board() {
+        let mut page =
+            json!({ "kind": "canvas", "body": "", "ciphertext": "sealed", "key_version": 1 });
+        assert!(!canvas_as_cards(&mut page));
+        assert_eq!(page["body"], json!(""));
+        assert!(page.get("canvas").is_none());
+    }
+
+    #[test]
+    fn a_canvas_too_big_for_the_context_keeps_its_first_cards_and_their_connections() {
+        let card = |id: &str| json!({ "id": id, "kind": "text", "text": "x".repeat(40) });
+        let mut canvas = json!({
+            "cards": [card("a"), card("b"), card("c")],
+            "connections": [
+                { "from": "a", "to": "b" },
+                { "from": "b", "to": "c" },
+            ],
+        });
+        let limit = 2 * (compact(&card("a")).chars().count() + 1) + 30;
+        fit_canvas(&mut canvas, limit);
+        assert_eq!(
+            canvas,
+            json!({
+                "cards": [card("a"), card("b")],
+                "connections": [{ "from": "a", "to": "b" }],
+                "cards_left_out": 1,
+            })
+        );
+
+        let whole = json!({ "cards": [card("a")], "connections": [] });
+        let mut same = whole.clone();
+        fit_canvas(&mut same, 1_000);
+        assert_eq!(same, whole);
     }
 }

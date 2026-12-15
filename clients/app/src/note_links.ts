@@ -21,6 +21,27 @@ export function notePathTitle(href: string): string | null {
   return /^.+\.md$/i.test(name) ? name.slice(0, -3) : null;
 }
 
+// The name a relative link to a `.canvas` file links by: "Plans/Board.canvas"
+// is "Board.canvas", which Store.linkTarget resolves to canvases only.
+export function canvasPathTitle(href: string): string | null {
+  if (/^([a-z][a-z\d+.-]*:|[#/?]|\\)/i.test(href)) return null;
+  const path = href.replace(/[?#].*$/, "");
+  let name: string;
+  try { name = decodeURIComponent(path.slice(path.lastIndexOf("/") + 1)); } catch { return null; }
+  return /^.+\.canvas$/i.test(name) ? `${name.slice(0, -7)}.canvas` : null;
+}
+
+// The name a relative link to a note's or a canvas's file links by.
+export function pathLinkName(href: string): string | null {
+  return notePathTitle(href) ?? canvasPathTitle(href);
+}
+
+// The canvas title a link name asks for, when it ends in ".canvas"
+// ("Board.canvas" is "Board"); null for a name that may go to a note.
+export function canvasLinkTitle(name: string): string | null {
+  return /^.+\.canvas$/i.test(name) ? name.slice(0, -7) : null;
+}
+
 // A title of only dots would be "." or ".." on disk. A leading dot would
 // make a hidden file, which the folder scan skips and then takes for deleted.
 export function fileName(title: string | null | undefined) {

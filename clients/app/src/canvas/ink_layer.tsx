@@ -1,0 +1,315 @@
+// The pen layer of a canvas: the strokes as SVG in canvas units, drawn above
+// the cards, and the pen tools. The surface renders it inside its
+// transformed world through its `ink` prop.
+//
+// Pointers: a capture listener on the surface root takes a pen, or a mouse
+// while the pen or eraser tool is on, before the surface sees it (see
+// ./pen_input.ts); touch always goes on to the surface. One stroke is one
+// undo step, and so is one eraser press, however many strokes it removes.
+
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, untrack } from "solid-js";
+import { Portal } from "solid-js/web";
+import { Circle, Eraser, MousePointer2, PenLine, Plus } from "lucide-solid";
+import { ColorSwatches } from "~/ui/color-swatches";
+import { IconButton } from "~/ui/icon-button";
+import { Popover, PopoverContent, PopoverTrigger } from "~/ui/popover";
+import { NARROW, useMedia } from "~/ui/responsive";
+import { Segmented } from "~/ui/segmented";
+import { presetVar } from "./model";
+import { erasedBy, INK_SIZES, makeStroke, readInk, strokeBounds, writeInk, type InkPoint, type Sample, type Stroke } from "./ink";
+import { drawnRect, MARGIN, overlaps, type Box } from "./viewport";
+import { loadFreehand, strokePath } from "./ink_path";
+import { PenInput, type Tool } from "./pen_input";
+import type { InkSlot } from "./surface";
+import "../styles/canvas_ink.css";
+
+
+// The eraser's reach, in screen pixels.
+const ERASER_RADIUS = 8;
+const TOOLS = ".canvas-ink-tools";
+// What a pen with the select tool leaves to the surface.
+const SURFACE_TARGETS = "[data-node], [data-handle], .canvas-edge, .canvas-edge-input, [data-canvas-live]";
+// The drawn region is narrowed again once it is this many screens wide.
+const REGION_SHRINK = 4;
+const contains = (outer: Box, inner: Box) => inner.x >= outer.x && inner.y >= outer.y && inner.x + inner.width <= outer.x + outer.width && inner.y + inner.height <= outer.y + outer.height;
+// The colour picker's names for the stroke colours it sets: the ink colour,
+// then the JSON Canvas presets.
+const SWATCH: Record<string, string | undefined> = { ink: undefined, red: "1", orange: "2", yellow: "3", green: "4", cyan: "5", purple: "6" };
+const SWATCHES = Object.keys(SWATCH);
+const swatchOf = (color: string | undefined) => SWATCHES.find((k) => SWATCH[k] === color) ?? "ink";
+const SIZE_NAMES = ["Thin", "Medium", "Thick"];
+const capital = (s: string) => s[0].toUpperCase() + s.slice(1);
+
+export const inkFill = (color: string | undefined) => {
+  const preset = presetVar(color);
+  return color === undefined ? "var(--ink)" : preset ? `var(${preset}-line)` : color;
+};
+
+type Freehand = Awaited<ReturnType<typeof loadFreehand>>;
+
+export function InkLayer(props: { slot: InkSlot }) {
+  const slot = props.slot;
+  const [tool, setTool] = createSignal<Tool>("select");
+  const [size, setSize] = createSignal<number>(INK_SIZES[1]);
+  const [color, setColor] = createSignal<string | undefined>(undefined);
+  const [colorsOpen, setColorsOpen] = createSignal(false);
+  const narrow = useMedia(NARROW);
+  const sizes = () => (
+    <Segmented
+      class="icon-segment"
+      label="Size"
+      value={String(size())}
+      onChange={(v) => setSize(Number(v))}
+      options={INK_SIZES.map((s, i) => [String(s), <Circle size={(s + 2) * 1.2} fill="currentColor" stroke="none" />, SIZE_NAMES[i]] as const)}
+    />
+  );
+  const [freehand, setFreehand] = createSignal<Freehand | null>(null);
+  // The stroke being drawn, as points so far; null when none.
+  const [live, setLive] = createSignal<{ points: InkPoint[]; pen: boolean } | null>(null);
+  const showLive = (pen: boolean) => setLive({ points: input.samplesSoFar.map(toPoint), pen });
+  // Strokes the eraser has touched in this press, shown faded until it lifts.
+  const [erasing, setErasing] = createSignal<ReadonlySet<string>>(new Set());
+  const [mounted, setMounted] = createSignal(false);
+  const strokes = createMemo(() => readInk(slot.canvas));
+  const input = new PenInput((x, y) => slot.toCanvas(x, y));
+  let last: Sample | null = null;
+  // The last pointerdown drew or erased.
+  let took = false;
+
+  const load = () => { if (!freehand()) void loadFreehand().then(setFreehand); };
+  createEffect(() => { if (strokes().length) load(); });
+
+  // A stroke's path and box, kept by id: a stroke never changes once drawn.
+  const paths = new Map<string, string>();
+  const boxes = new Map<string, Box>();
+  const pathOf = (fh: Freehand, s: Stroke) => {
+    let d = paths.get(s.id);
+    if (d === undefined) paths.set(s.id, (d = strokePath(fh, s)));
+    return d;
+  };
+  const boxOf = (s: Stroke) => {
+    let b = boxes.get(s.id);
+    if (!b) {
+      const { minX, minY, maxX, maxY } = strokeBounds(s);
+      boxes.set(s.id, (b = { x: minX, y: minY, width: maxX - minX, height: maxY - minY }));
+    }
+    return b;
+  };
+  const byId = createMemo(() => new Map(strokes().map((s) => [s.id, s])));
+  createEffect(() => {
+    const ids = byId();
+    for (const id of paths.keys()) if (!ids.has(id)) paths.delete(id);
+    for (const id of boxes.keys()) if (!ids.has(id)) boxes.delete(id);
+  });
+
+  // Only strokes in `region` are in the DOM: the screen and a margin
+  // around it. It moves only when the screen leaves it or zooms well inside
+  // it, so panning within the margin changes nothing.
+  const [screen, setScreen] = createSignal({ width: 0, height: 0 });
+  const [region, setRegion] = createSignal<Box | null>(null);
+  createEffect(() => {
+    const v = slot.view();
+    const { width, height } = screen();
+    if (!width || !height) return;
+    const seen = drawnRect(v, width, height, 0);
+    const r = untrack(region);
+    if (!r || !contains(r, seen) || r.width > seen.width * REGION_SHRINK) setRegion(drawnRect(v, width, height, MARGIN));
+  });
+  const shown = createMemo(() => {
+    const r = region();
+    const all = strokes();
+    return (r ? all.filter((s) => overlaps(boxOf(s), r)) : all).map((s) => s.id);
+  });
+
+  const inTools = (e: Event) => e.target instanceof Element && !!e.target.closest(TOOLS);
+
+  function finish(pointerId: number) {
+    slot.root.releasePointerCapture?.(pointerId);
+    slot.setDrawing(false);
+    setLive(null);
+    setErasing(new Set<string>());
+    last = null;
+  }
+
+  function erase(to: Sample) {
+    const from = last ?? to;
+    last = to;
+    const hit = erasedBy(strokes(), from, to, ERASER_RADIUS / slot.view().zoom).filter((id) => !erasing().has(id));
+    if (hit.length) setErasing(new Set([...erasing(), ...hit]));
+  }
+
+  function down(e: PointerEvent) {
+    took = false;
+    if (inTools(e)) {
+      // The tools' own buttons; the surface must not pan or select from them.
+      e.stopPropagation();
+      return;
+    }
+    if (slot.readOnly) return;
+    const onCard = e.target instanceof Element && !!e.target.closest(SURFACE_TARGETS);
+    const what = input.down(e, tool(), { onCard, panning: slot.root.classList.contains("panning") });
+    took = what !== "pass";
+    if (!took) return;
+    e.stopPropagation();
+    e.preventDefault();
+    slot.root.setPointerCapture?.(e.pointerId);
+    slot.setDrawing(true);
+    if (what === "erase") {
+      last = null;
+      for (const s of input.samplesSoFar) erase(s);
+    } else {
+      load();
+      showLive(e.pointerType === "pen");
+    }
+  }
+
+  function move(e: PointerEvent) {
+    if (!input.drawing) return;
+    const added = input.move(e);
+    if (!added.length) return;
+    e.stopPropagation();
+    const now = live();
+    if (now) showLive(now.pen);
+    else for (const s of added) erase(s);
+  }
+
+  function up(e: PointerEvent) {
+    const done = input.up(e);
+    if (!done) return;
+    e.stopPropagation();
+    const gone = erasing();
+    finish(e.pointerId);
+    if (done.erase) {
+      if (gone.size) slot.commit(writeInk(slot.canvas, strokes().filter((s) => !gone.has(s.id))));
+      return;
+    }
+    const stroke = makeStroke(done.samples, { size: size(), color: color(), pen: done.pen });
+    if (stroke) slot.commit(writeInk(slot.canvas, [...strokes(), stroke]));
+  }
+
+  function cancel(e: PointerEvent) {
+    if (input.cancel(e)) {
+      e.stopPropagation();
+      finish(e.pointerId);
+    }
+  }
+
+  function key(e: KeyboardEvent) {
+    if (inTools(e)) {
+      e.stopPropagation();
+      return;
+    }
+    if (slot.readOnly || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+    if (e.target instanceof Element && e.target.closest("input, textarea, select, [contenteditable=true], [contenteditable=''], [data-canvas-live]")) return;
+    const k = e.key.toLowerCase();
+    if (k === "p" || k === "e") {
+      e.preventDefault();
+      e.stopPropagation();
+      const next: Tool = k === "p" ? "pen" : "eraser";
+      setTool(tool() === next ? "select" : next);
+    } else if (k === "escape" && tool() !== "select") {
+      // Only the tool goes; the selection and any editing stay.
+      e.preventDefault();
+      e.stopPropagation();
+      setTool("select");
+    }
+  }
+
+  // A double-click whose presses drew or erased is not the surface's: on
+  // empty space it would start a text card.
+  function dblclick(e: MouseEvent) {
+    if (!took) return;
+    e.stopPropagation();
+    e.preventDefault();
+  }
+
+  onMount(() => {
+    const root = slot.root;
+    root.addEventListener("pointerdown", down, true);
+    root.addEventListener("pointermove", move, true);
+    root.addEventListener("pointerup", up, true);
+    root.addEventListener("pointercancel", cancel, true);
+    root.addEventListener("keydown", key, true);
+    root.addEventListener("dblclick", dblclick, true);
+    const measure = () => { const r = root.getBoundingClientRect(); setScreen({ width: r.width, height: r.height }); };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(root);
+    setMounted(true);
+    onCleanup(() => {
+      ro.disconnect();
+      root.removeEventListener("pointerdown", down, true);
+      root.removeEventListener("pointermove", move, true);
+      root.removeEventListener("pointerup", up, true);
+      root.removeEventListener("pointercancel", cancel, true);
+      root.removeEventListener("keydown", key, true);
+      root.removeEventListener("dblclick", dblclick, true);
+      if (input.cancel()) slot.setDrawing(false);
+      delete root.dataset.inkTool;
+    });
+  });
+  createEffect(() => { if (mounted()) slot.root.dataset.inkTool = tool(); });
+
+  return (
+    <>
+      <svg class="canvas-ink" aria-hidden="true">
+        <Show when={freehand()}>
+          {(fh) => (
+            <>
+              {/* By id, so a change elsewhere in the canvas keeps the paths' elements. */}
+              <For each={shown()}>
+                {(id) => (
+                  <Show when={byId().get(id)}>
+                    {(s) => <path d={pathOf(fh(), s())} fill={inkFill(s().color)} class={erasing().has(id) ? "erasing" : undefined} />}
+                  </Show>
+                )}
+              </For>
+              <Show when={live()}>
+                {(l) => <path d={strokePath(fh(), { id: "", points: l().points, size: size(), pen: l().pen })} fill={inkFill(color())} />}
+              </Show>
+            </>
+          )}
+        </Show>
+      </svg>
+      <Show when={mounted() && !slot.readOnly}>
+        <Portal mount={slot.root}>
+          <div class="canvas-ink-tools" role="toolbar" aria-label="Pen">
+            <Segmented<Tool>
+              class="icon-segment"
+              label="Tool"
+              value={tool()}
+              onChange={setTool}
+              options={[
+                ["select", <MousePointer2 size={14} />, "Select"],
+                ["pen", <PenLine size={14} />, "Pen", "Pen (P)"],
+                ["eraser", <Eraser size={14} />, "Eraser", "Eraser (E)"]
+              ]}
+            />
+            <IconButton size="sm" label="Add text card" onClick={() => slot.addText()}><Plus size={14} /></IconButton>
+            <Show when={tool() === "pen"}>
+              <Show when={!narrow()}>{sizes()}</Show>
+              <Popover open={colorsOpen()} onOpenChange={setColorsOpen} placement="top">
+                <PopoverTrigger as={IconButton} size="sm" label={narrow() ? "Size and colour" : `Colour: ${capital(swatchOf(color()))}`}>
+                  <Circle size={14} fill={inkFill(color())} stroke="none" />
+                </PopoverTrigger>
+                {/* Solid hands a portal's events on to the surface, which would take the press. */}
+                <PopoverContent class="flex w-auto flex-col items-start gap-2 p-2" onPointerDown={(e: PointerEvent) => e.stopPropagation()}>
+                  {/* A phone's bar has no room for the sizes. */}
+                  <Show when={narrow()}>{sizes()}</Show>
+                  {/* A click or tap picks and closes; arrow keys move the choice and leave it open. */}
+                  <div onClick={() => setColorsOpen(false)}>
+                    <ColorSwatches label="Colour" colors={SWATCHES} value={swatchOf(color())} onChange={(n) => setColor(SWATCH[n])} fill={(n) => inkFill(SWATCH[n])} />
+                  </div>
+                </PopoverContent>
+              </Popover>
+            </Show>
+          </div>
+        </Portal>
+      </Show>
+    </>
+  );
+}
+
+function toPoint(s: Sample): InkPoint {
+  return s.pressure === undefined ? [s.x, s.y] : [s.x, s.y, s.pressure];
+}

@@ -49,7 +49,8 @@ describe("markdown", () => {
       ["as a Markdown link to the note's file", "See [the list](../Lists/Packing%20list.md).", 'See <a href="#" class="wikilink" data-wiki="Packing list">the list</a>.'],
       ["as a Markdown link in a table cell", "| Day |\n|---|\n| [21 November](Daily%20notes/2026-11-21.md) |", '<td><a href="#" class="wikilink" data-wiki="2026-11-21">21 November</a></td>'],
       ["as a Markdown link whose words are the day", "Moved in [2026-11-21](2026-11-21.md).", 'Moved in <a href="#" class="wikilink" data-wiki="2026-11-21">21 Nov</a>.'],
-      ["as a Markdown link to a second file of the name", "See [r](Report%20(2).md).", 'See <a href="#" class="wikilink" data-wiki="Report (2)">r</a>.']
+      ["as a Markdown link to a second file of the name", "See [r](Report%20(2).md).", 'See <a href="#" class="wikilink" data-wiki="Report (2)">r</a>.'],
+      ["as a Markdown link to a canvas's file", "See [the board](Plans/My%20Board.Canvas#x).", 'See <a href="#" class="wikilink" data-wiki="My Board.canvas">the board</a>.']
     ])("shows a link typed %s", (_, source, html) => {
       expect(render(source, { exists: () => true })).toContain(html);
     });
@@ -77,7 +78,8 @@ describe("markdown", () => {
       ["![e](Folder/Trip.md) [b](<Trip plan.md> \"t\")", ["trip", "trip plan"]],
       ["| [a\\|b](Trip.md) |", ["trip"]],
       ["[a](https://x.org/Trip.md) [b](photo.png) `[c](Code.md)` %%[d](Hidden.md)%%", []],
-      ["[[A]](b.md)", ["a"]]
+      ["[[A]](b.md)", ["a"]],
+      ["[a](Plans/Board.canvas) [b](https://x.org/Map.canvas) [c](.canvas) [d](Board.canvasx)", ["board.canvas"]]
     ];
     for (const [source, names] of cases) expect([...linkTargets(source)], source).toEqual(names);
   });

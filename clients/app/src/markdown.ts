@@ -1,10 +1,10 @@
 import { marked, type Token, type Tokens, type TokenizerAndRendererExtension } from "marked";
 import DOMPurify from "dompurify";
 import { parser, GFM } from "@lezer/markdown";
-import { parseReference } from "./references";
+import { parseAnyRef } from "./references";
 import { isRawLabel, urlLabel } from "./link_label";
 import { calloutType } from "./callout";
-import { linkText, mergeDateWords, notePathTitle, proseDatesIn } from "./note_links";
+import { linkText, mergeDateWords, pathLinkName, proseDatesIn } from "./note_links";
 import { MARK, columnsHtml, markColumns, withoutMarkers } from "./columns";
 
 // Obsidian-flavoured Markdown: frontmatter, [[wikilinks]], ==highlights==,
@@ -191,7 +191,7 @@ function noteLinksOutside(text: string, hidden: Range[]): NoteLinkMatch[] {
     MD_LINK_AT.lastIndex = at;
     const m = MD_LINK_AT.exec(text);
     const href = m && (m[3] ?? m[4]);
-    const title = href != null ? notePathTitle(href) : null;
+    const title = href != null ? pathLinkName(href) : null;
     if (!m || title == null || !stripEdges(title)) {
       let end = open + 1;
       while (end < text.length && text[end] !== "]" && text[end] !== "\n") end += text[end] === "\\" && text[end + 1] !== "\n" ? 2 : 1;
@@ -202,7 +202,7 @@ function noteLinksOutside(text: string, hidden: Range[]): NoteLinkMatch[] {
     const hrefFrom = at + addressAt + m[0].slice(addressAt).indexOf(href!);
     const path = href!.replace(/[?#].*$/, "");
     const nameFrom = hrefFrom + path.lastIndexOf("/") + 1;
-    out.push({ from: at, to: at + m[0].length, embed: !!m[1], title: stripEdges(title), nameFrom, nameTo: hrefFrom + path.length - 3, text: m[2].replace(/\\(.)/g, "$1") });
+    out.push({ from: at, to: at + m[0].length, embed: !!m[1], title: stripEdges(title), nameFrom, nameTo: hrefFrom + path.length - (/\.canvas$/i.test(path) ? 7 : 3), text: m[2].replace(/\\(.)/g, "$1") });
     return m[0].length;
   });
   return out;
@@ -540,9 +540,9 @@ marked.use({
   hooks: { processAllTokens: withFootnotes },
   renderer: {
     link({ href, text, tokens }: Tokens.Link) {
-      const ref = parseReference(href);
+      const ref = parseAnyRef(href);
       if (ref) return `<a href="#" class="ref" data-ref="${escapeAttr(`${ref.extensionId}/${ref.recordId}`)}">${this.parser.parseInline(tokens)}</a>`;
-      const note = notePathTitle(href);
+      const note = pathLinkName(href);
       // A link to a daily note whose words are its title reads as the day.
       const words = text.trim() === note?.trim() ? escapeAttr(linkText(note)) : this.parser.parseInline(tokens);
       if (note) return `<a href="#" class="wikilink" data-wiki="${escapeAttr(note)}">${words}</a>`;

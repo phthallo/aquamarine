@@ -1,0 +1,213 @@
+// @vitest-environment jsdom
+import { describe, it, expect, afterEach, vi } from "vitest";
+import { createSignal } from "solid-js";
+import { render } from "solid-js/web";
+import { InkLayer } from "../src/canvas/ink_layer";
+import type { InkSlot } from "../src/canvas/surface";
+import { readInk, type Stroke } from "../src/canvas/ink";
+import { INK } from "../src/canvas/merge";
+import type { Canvas } from "../src/canvas/model";
+
+// jsdom has no PointerEvent; without it the events lose their pointer fields.
+class FakePointer extends MouseEvent {
+  pointerId: number; pointerType: string; pressure: number;
+  constructor(type: string, init: PointerEventInit = {}) {
+    super(type, init);
+    this.pointerId = init.pointerId ?? 1;
+    this.pointerType = init.pointerType ?? "mouse";
+    this.pressure = init.pressure ?? 0;
+  }
+}
+
+const line = (id: string, y: number): Stroke => ({ id, points: [[0, y], [100, y]], size: 4 });
+
+function mount(start: Canvas, size?: { width: number; height: number }) {
+  // The surface root, with a card and empty space in it as the surface
+  // draws them.
+  const root = document.createElement("div");
+  // jsdom lays nothing out; without a size every stroke is drawn.
+  if (size) root.getBoundingClientRect = () => new DOMRect(0, 0, size.width, size.height);
+  const [view, setView] = createSignal({ x: 0, y: 0, zoom: 2 });
+  const card = document.createElement("div");
+  card.dataset.node = "a";
+  const empty = document.createElement("div");
+  root.append(card, empty);
+  document.body.append(root);
+  const [canvas, setCanvas] = createSignal(start);
+  const commits: Canvas[] = [];
+  const drawing: boolean[] = [];
+  // What the surface's own handlers see; Solid delegates them to the document.
+  const surface: string[] = [];
+  const keys: string[] = [];
+  const dblclicks: number[] = [];
+  const onDown = (e: Event) => surface.push((e as unknown as FakePointer).pointerType);
+  const onKey = (e: KeyboardEvent) => keys.push(e.key);
+  const onDbl = () => dblclicks.push(1);
+  document.addEventListener("pointerdown", onDown);
+  document.addEventListener("keydown", onKey);
+  document.addEventListener("dblclick", onDbl);
+  let added = 0;
+  const host: InkSlot = {
+    view,
+    toCanvas: (x, y) => ({ x: x / 2, y: y / 2 }),
+    root,
+    get canvas() { return canvas(); },
+    commit(next) { commits.push(next); setCanvas(next); },
+    readOnly: false,
+    setDrawing: (on) => drawing.push(on),
+    addText() { added++; }
+  };
+  const dispose = render(() => <InkLayer slot={host} />, root);
+  const send = (type: string, init: PointerEventInit, on: Element = empty) => on.dispatchEvent(new FakePointer(type, { bubbles: true, cancelable: true, ...init }));
+  const press = (key: string) => empty.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+  const dblclick = () => empty.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
+  cleanups.push(() => {
+    dispose();
+    root.remove();
+    document.removeEventListener("pointerdown", onDown);
+    document.removeEventListener("keydown", onKey);
+    document.removeEventListener("dblclick", onDbl);
+  });
+  return { root, card, commits, drawing, surface, keys, dblclicks, send, press, dblclick, setView, added: () => added };
+}
+
+const cleanups: (() => void)[] = [];
+afterEach(() => { for (const c of cleanups.splice(0)) c(); });
+
+describe("the canvas ink layer", () => {
+  it("saves a pen stroke as one change, beside the cards, without the surface seeing the pen", () => {
+    const card = { id: "a", type: "text" as const, text: "Hi", x: 0, y: 0, width: 10, height: 10 };
+    const { commits, drawing, surface, send } = mount({ nodes: [card], edges: [] });
+    send("pointerdown", { pointerType: "pen", pointerId: 7, clientX: 10, clientY: 10, pressure: 0.4, button: 0, buttons: 1 });
+    send("pointermove", { pointerType: "pen", pointerId: 7, clientX: 30, clientY: 10, pressure: 0.6, buttons: 1 });
+    send("pointermove", { pointerType: "pen", pointerId: 7, clientX: 50, clientY: 20, pressure: 0.6, buttons: 1 });
+    expect(commits).toHaveLength(0);
+    send("pointerup", { pointerType: "pen", pointerId: 7, clientX: 50, clientY: 20 });
+
+    expect(surface).toEqual([]);
+    expect(drawing).toEqual([true, false]);
+    expect(commits).toHaveLength(1);
+    expect(commits[0].nodes).toEqual([card]);
+    expect(readInk(commits[0])).toEqual([{ id: expect.any(String), points: [[5, 5, 0.4], [15, 5, 0.6], [25, 10, 0.6]], size: 4, pen: true }]);
+  });
+
+  it("leaves touch to the surface, and a mouse too until P or E picks a tool", () => {
+    const { commits, surface, send, press } = mount({ nodes: [], edges: [] });
+    send("pointerdown", { pointerType: "touch", pointerId: 2, clientX: 10, clientY: 10 });
+    send("pointerup", { pointerType: "touch", pointerId: 2, clientX: 10, clientY: 10 });
+    send("pointerdown", { pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 10, button: 0, buttons: 1 });
+    send("pointerup", { pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 10 });
+    expect(surface).toEqual(["touch", "mouse"]);
+    expect(commits).toHaveLength(0);
+
+    press("p");
+    send("pointerdown", { pointerType: "touch", pointerId: 3, clientX: 10, clientY: 10 });
+    send("pointerdown", { pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 10, button: 0, buttons: 1 });
+    send("pointerup", { pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 10 });
+    expect(surface).toEqual(["touch", "mouse", "touch"]);
+    expect(readInk(commits.at(-1)!)).toEqual([{ id: expect.any(String), points: [[5, 5]], size: 4 }]);
+  });
+
+  it("removes every stroke one eraser press crosses in one change, and keeps the rest", () => {
+    const { commits, send, press } = mount({ nodes: [], edges: [], [INK]: [line("top", 0), line("middle", 50), line("bottom", 100)] });
+    press("e");
+    // Down through the top and middle lines, in screen pixels at zoom 2.
+    send("pointerdown", { pointerType: "mouse", pointerId: 1, clientX: 100, clientY: -10, button: 0, buttons: 1 });
+    send("pointermove", { pointerType: "mouse", pointerId: 1, clientX: 100, clientY: 60, buttons: 1 });
+    send("pointermove", { pointerType: "mouse", pointerId: 1, clientX: 100, clientY: 120, buttons: 1 });
+    expect(commits).toHaveLength(0);
+    send("pointerup", { pointerType: "mouse", pointerId: 1, clientX: 100, clientY: 120 });
+
+    expect(commits).toHaveLength(1);
+    expect(readInk(commits[0]).map((s) => s.id)).toEqual(["bottom"]);
+  });
+
+  it("leaves a pen on a card to the surface with the select tool, and inks over it with the pen tool", () => {
+    const { card, commits, surface, send, press } = mount({ nodes: [], edges: [] });
+    const tap = (on?: Element) => {
+      send("pointerdown", { pointerType: "pen", pointerId: 4, clientX: 10, clientY: 10, pressure: 0.5, button: 0, buttons: 1 }, on);
+      send("pointerup", { pointerType: "pen", pointerId: 4, clientX: 10, clientY: 10 }, on);
+    };
+    tap(card);
+    expect(surface).toEqual(["pen"]);
+    expect(commits).toHaveLength(0);
+    tap();
+    expect(commits).toHaveLength(1);
+
+    press("p");
+    tap(card);
+    expect(surface).toEqual(["pen"]);
+    expect(commits).toHaveLength(2);
+  });
+
+  it("keeps a double-click that drew from the surface, so it starts no text card", () => {
+    const { dblclicks, send, press, dblclick } = mount({ nodes: [], edges: [] });
+    const click = (pointerType: string) => {
+      send("pointerdown", { pointerType, pointerId: 1, clientX: 10, clientY: 10, button: 0, buttons: 1 });
+      send("pointerup", { pointerType, pointerId: 1, clientX: 10, clientY: 10 });
+    };
+    click("mouse");
+    click("mouse");
+    dblclick();
+    expect(dblclicks).toHaveLength(1);
+
+    click("pen");
+    click("pen");
+    dblclick();
+    press("p");
+    click("mouse");
+    click("mouse");
+    dblclick();
+    expect(dblclicks).toHaveLength(1);
+  });
+
+  it("pans instead of drawing while Space is held, with the pen tool on", () => {
+    const { root, commits, surface, send, press } = mount({ nodes: [], edges: [] });
+    press("p");
+    root.classList.add("panning");
+    send("pointerdown", { pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 10, button: 0, buttons: 1 });
+    send("pointerup", { pointerType: "mouse", pointerId: 1, clientX: 30, clientY: 10 });
+    expect(surface).toEqual(["mouse"]);
+    expect(commits).toHaveLength(0);
+  });
+
+  it("takes Escape to leave the pen tool only, and lets it through to the surface with the select tool", () => {
+    const { commits, surface, keys, send, press } = mount({ nodes: [], edges: [] });
+    press("p");
+    press("Escape");
+    expect(keys).toEqual([]);
+    // Back on Select: a mouse press is the surface's again.
+    send("pointerdown", { pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 10, button: 0, buttons: 1 });
+    expect(surface).toEqual(["mouse"]);
+    expect(commits).toHaveLength(0);
+    press("Escape");
+    expect(keys).toEqual(["Escape"]);
+  });
+
+  it("draws only the strokes on screen and in the margin around it, and follows a pan", async () => {
+    // 400×300 at zoom 2 shows 200×150 of the canvas; the margin reaches to y 187.5.
+    const { root, setView } = mount({ nodes: [], edges: [], [INK]: [line("near", 10), line("margin", 180), line("far", 5000)] }, { width: 400, height: 300 });
+    const drawn = () => root.querySelectorAll(".canvas-ink path").length;
+    await vi.waitFor(() => expect(drawn()).toBe(2));
+    setView({ x: 0, y: -9980, zoom: 2 });
+    expect(drawn()).toBe(1);
+  });
+
+  it("saves the next stroke in the colour picked from the toolbar's colour button", async () => {
+    const { root, commits, send, press } = mount({ nodes: [], edges: [] });
+    press("p");
+    root.querySelector<HTMLElement>('[aria-label="Colour: Ink"]')?.click();
+    await vi.waitFor(() => expect(document.querySelector('[role="radio"][aria-label="Red"]')).not.toBeNull());
+    document.querySelector<HTMLElement>('[role="radio"][aria-label="Red"]')?.click();
+    send("pointerdown", { pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 10, button: 0, buttons: 1 });
+    send("pointerup", { pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 10 });
+    expect(readInk(commits.at(-1) ?? { nodes: [], edges: [] })).toEqual([{ id: expect.any(String), points: [[5, 5]], size: 4, color: "1" }]);
+    expect(root.querySelector('[aria-label="Colour: Red"]')?.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("asks the surface for a text card from the toolbar's Add text card button", () => {
+    const { root, added } = mount({ nodes: [], edges: [] });
+    root.querySelector<HTMLElement>('[aria-label="Add text card"]')?.click();
+    expect(added()).toBe(1);
+  });
+});

@@ -37,6 +37,18 @@ describe("graphAround", () => {
     expect(deeper!.edges).toContainEqual({ from: "budget", to: "japan" });
   });
 
+  it("shows a canvas a note links by its .canvas name, and the note of the bare name", () => {
+    const store = workspace([
+      { id: "trip", title: "Trip", body: "[[Board]] and [b](Plans/Board.canvas)" },
+      { id: "note", title: "Board" },
+      { id: "canvas", title: "Board", kind: "canvas" },
+      { id: "map", title: "Map", kind: "canvas", body: JSON.stringify({ nodes: [{ id: "f", type: "file", file: "Trip.md", x: 0, y: 0, width: 9, height: 9 }], edges: [] }) }
+    ]);
+    const g = graphAround(store, "trip");
+    expect(ids(g, "out")).toEqual(["note", "canvas"]);
+    expect(ids(g, "in")).toEqual(["map"]);
+  });
+
   it("leaves out archived notes, templates and conflict copies", () => {
     const store = workspace([
       { id: "a", title: "A", body: "[[Old]] [[Form]]" },
@@ -240,6 +252,21 @@ describe("Links widget", () => {
     setOpen("solo");
     expect(view.queryByRole("button", { name: "Back" })).toBeNull();
     expect(view.getByLabelText("Solo, this note")).toBeTruthy();
+  });
+
+  it("lists the tasks a +N more node folds as record chips, a deleted one marked missing", async () => {
+    sizedTo(600, 500);
+    const links = Array.from({ length: 60 }, (_, i) => `[Task ${String(i).padStart(2, "0")}](aquamarine:aquamarine/task-t${i})`).join(" ");
+    const store = workspace([{ id: "hub", title: "Hub", body: links }]);
+    for (let i = 0; i < 59; i++) store.tasks.set(`t${i}`, { id: `t${i}`, title: `Task ${String(i).padStart(2, "0")}`, status: "inbox", tags: [] } as unknown as Task);
+    const nav = { page: vi.fn(), newPage: vi.fn(), openTab: vi.fn(), go: vi.fn() } as unknown as Nav;
+    const view = render(() => LinkGraphWidget({ store, nav, page: () => store.pages.get("hub")!, config: { kind: "links" }, tools: { save: vi.fn() } }));
+    fireEvent.click(await view.findByLabelText(/^\+\d+ more/));
+    const chips = () => [...document.querySelectorAll<HTMLElement>(".link-graph-folded .record-card")];
+    await vi.waitFor(() => expect(chips().find((c) => c.dataset.ref === "aquamarine/task-t59")?.classList.contains("missing")).toBe(true));
+    const kept = chips().find((c) => !c.classList.contains("missing"))!;
+    expect(kept.querySelector(".ref-icon svg")).not.toBeNull();
+    expect(chips().every((c) => c.dataset.ref?.startsWith("aquamarine/task-t"))).toBe(true);
   });
 
   it("opens as a sheet on a phone, with links out above the note, and closes when a node opens", async () => {

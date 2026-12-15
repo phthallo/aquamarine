@@ -855,7 +855,7 @@ function RecentWidget(props: WidgetProps) {
   const [root, setRoot] = createSignal<HTMLDivElement>();
   const box = useBox(root);
   const columns = () => (props.size() === "full" ? 2 : 1);
-  const pages = () => (store().pageList as Page[]).slice(0, columns() * rowsThatFit(box().height - BODY_PAD, ROW, 8));
+  const pages = () => (store().openableList as Page[]).slice(0, columns() * rowsThatFit(box().height - BODY_PAD, ROW, 8));
   return (
     <WidgetBody class="recent-list" ref={setRoot}>
       <OpenButton head={props.head} label="Open notes" onOpen={() => props.nav.open("pages")} />

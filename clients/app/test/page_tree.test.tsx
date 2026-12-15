@@ -3,7 +3,7 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 import { render } from "solid-js/web";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
-import { PageTree } from "../src/screens/page_tree";
+import { PageTree, moveDestinations } from "../src/screens/page_tree";
 
 const nav = { page() {}, newPage() {} };
 const pages = [
@@ -68,6 +68,20 @@ describe("page tree", () => {
     await store.flush();
     expect(onServer("f1").archived_at).toBeNull();
     expect(onServer("n1").parent_id).toBe("f1");
+    store.stop();
+  });
+
+  it("lists a canvas as a note that opens, not a folder, and offers it nowhere as a place to move notes", async () => {
+    const server = fakeServer({ pages: [...pages, { id: "c1", title: "Board", kind: "canvas", body: "", tags: [], updated_at: "2026-11-01T00:00:00Z" }] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const root = document.createElement("div");
+    document.body.append(root);
+    render(() => <PageTree store={store} nav={nav} />, root);
+    const board = [...root.querySelectorAll<HTMLElement>(".tree-row")].find((r) => r.textContent?.includes("Board"))!;
+    expect(board.classList.contains("note")).toBe(true);
+    expect(board.getAttribute("href")).toBe("#/page/c1");
+    expect(moveDestinations(store, null).map((d) => d.label)).toEqual(["Top level", "Home", "Work"]);
     store.stop();
   });
 
