@@ -110,12 +110,21 @@ fn web_app_path(path: &str) -> bool {
 }
 
 /// `GET /session/new`. The web app sends its address along when its
-/// session ends, so signing in goes back to the same screen.
+/// session ends, so signing in goes back to the same screen. An invitation
+/// email links here with `email`, which fills in the address.
 async fn new(mut b: Browser, RawQuery(raw): RawQuery) -> Response {
-    let return_to = form_urlencoded::parse(raw.unwrap_or_default().as_bytes())
-        .filter(|(key, _)| key == "return_to")
-        .last()
-        .map(|(_, value)| value.into_owned());
+    let raw = raw.unwrap_or_default();
+    let param = |name: &str| {
+        form_urlencoded::parse(raw.as_bytes())
+            .filter(|(key, _)| key == name)
+            .last()
+            .map(|(_, value)| value.into_owned())
+    };
+    let return_to = param("return_to");
+    let invited = param("email").filter(|e| e.contains('@') && e.chars().count() <= 254);
+    let invited = invited
+        .map(|e| format!(r#" value="{}""#, esc(&e)))
+        .unwrap_or_default();
     if let Some(path) = return_to.filter(|p| web_app_path(p)) {
         b.set("return_to", path);
     }
@@ -136,7 +145,7 @@ async fn new(mut b: Browser, RawQuery(raw): RawQuery) -> Response {
                 r#"<form class="stack tight" action="/session" accept-charset="UTF-8" method="post">{}
       <div class="field">
         <label for="email_address">Email</label>
-        <input required="required" autocomplete="username webauthn" autofocus="autofocus" type="email" name="email_address" id="email_address" aria-describedby="email_hint" />
+        <input required="required" autocomplete="username webauthn" autofocus="autofocus" type="email" name="email_address" id="email_address" aria-describedby="email_hint"{invited} />
         <p class="hint" id="email_hint">A new address gets a new account.</p>
       </div>
       <button name="button" type="submit" class="btn-primary">Email me a code</button>
