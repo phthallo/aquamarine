@@ -48,6 +48,11 @@ const logDrafts = new Map();
 // stored until Undo can no longer be pressed.
 const deleted = new Map();
 const PHOTO_KEPT_MS = 2 * 60 * 1000;
+// Log entries, gifts, debts and life events deleted from a person's page,
+// for Undo.
+const removedEntries = new Map();
+// The add form open on the Gifts or Money tab, as "gift:<id>" or "debt:<id>".
+let adding = "";
 
 function escape(text) {
   return String(text ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -390,7 +395,7 @@ function fact(p, last) {
 }
 
 function deleteLink(action, id, what) {
-  return `<button type="button" class="ext-link danger" data-action="${action}" data-value="${escape(id)}" aria-label="Delete ${what}">Delete</button>`;
+  return `<button type="button" class="btn-quiet small ext-remove" data-action="${action}" data-value="${escape(id)}" aria-label="Delete ${what}" title="Delete ${what}"><span class="ext-icon" data-icon="x"></span></button>`;
 }
 
 function timeTag(date) {
@@ -417,19 +422,24 @@ function relationsOf(record, everyone) {
 function profileHeader(record, tab, counts, size) {
   const p = shown(record.data);
   const compact = size === "compact";
-  const subtitle = compact ? [] : [escape(p.pronouns || ""), escape(work(p))].filter(Boolean);
+  const subtitle = compact ? "" : [p.pronouns || "", work(p)].filter(Boolean).join(", ");
   const tabs = TABS.map(([path, label]) => ({ label, go: path ? `${record.id}/${path}` : record.id, count: counts[path] || 0 }));
-  const actions = aquamarine.ui.overflowMenu([
-    { label: p.favorite ? "Unfavorite" : "Favorite", icon: "star", action: "favorite" },
-    { label: "Ask about this", ask: true, collapse: "always" },
-    { label: p.archived ? "Unarchive" : "Archive", action: "archive", collapse: "always" },
-    { label: `Delete ${p.name}`, action: "delete", danger: true, collapse: "always" },
-    { label: "Edit", icon: "pencil", go: `${record.id}/edit`, primary: true }
-  ]);
-  return `<button type="button" class="ext-back" data-go="">People</button>` +
+  const header = aquamarine.ui.recordHeader({
+    back: { label: "People", go: "" },
+    title: p.name,
+    subtitle,
+    media: { image: p.photo, name: p.name },
+    record: `people/${record.id}`,
+    toggles: [{ label: p.favorite ? "Unfavorite" : "Favorite", icon: "star", on: !!p.favorite, action: "favorite" }],
+    actions: [
+      { label: "Edit", icon: "pencil", go: `${record.id}/edit`, primary: true },
+      { label: "Ask about this", ask: true },
+      { label: p.archived ? "Unarchive" : "Archive", action: "archive" },
+      { label: `Delete ${p.name}`, action: "delete", danger: true }
+    ]
+  });
+  return header +
     (p.archived ? `<p class="ext-notice ext-notice-quiet" role="status">${escape(p.name)} is archived, so they're left out of the list, reminders and your calendar. <button type="button" class="ext-link" data-action="archive">Unarchive</button></p>` : "") +
-    `<header class="ext-profile" data-record="people/${escape(record.id)}">${avatar(p, compact ? "" : "large")}<div><h1>${escape(p.name)}</h1>${subtitle.length ? `<p class="muted">${subtitle.join(", ")}</p>` : ""}</div>` +
-      `<div class="actions">${actions}</div></header>` +
     aquamarine.ui.tabs(tabs, tab ? `${record.id}/${tab}` : record.id, { label: `About ${p.name}` });
 }
 
@@ -478,11 +488,10 @@ function overviewTab(record, everyone, interactions) {
     notesSection(record);
 }
 
-// Saved on blur by the frame's change event, so it needs no Save button.
 function notesSection(record) {
   const p = shown(record.data);
-  return `<section class="section"><h2>Notes</h2>` +
-      `<textarea class="ext-notes" name="notes" data-action="notes" rows="4" maxlength="20000" aria-label="Notes about ${escape(p.name)}">${escape(p.notes || "")}</textarea>` +
+  return `<section class="section ext-notes-section"><h2>Notes</h2>` +
+      aquamarine.ui.autosave("notes", p.notes || "", { action: "notes", multiline: true, rows: 4, maxLength: 20000, label: `Notes about ${p.name}` }) +
     `</section>` +
     `<section class="section"><h2>Linked from</h2>${aquamarine.ui.mentions(record.id, { empty: `Nothing links ${p.name} yet. Type @ in a note, or link them from a task, event or recipe.`, noteAction: { action: "log_note", label: "Log as hangout" } })}</section>`;
 }
@@ -516,8 +525,8 @@ function quickLog(record, everyone, last = "") {
   const draft = logDrafts.get(record.id) || {};
   const kinds = [...Object.entries(KINDS), [LIFE_EVENT, "Life event"]];
   const kindOptions = kinds.map(([k, label]) => `<option value="${k}"${k === (draft.kind || "talked") ? " selected" : ""}>${label}</option>`).join("");
-  const next = `<label class="ext-next"><span>Next time</span>` +
-    `<textarea name="next_time" data-action="next_time" rows="1" maxlength="2000" aria-label="Next time with ${escape(p.name)}">${escape(p.next_time || "")}</textarea></label>`;
+  const next = `<div class="ext-next"><span aria-hidden="true">Next time</span>` +
+    aquamarine.ui.autosave("next_time", p.next_time || "", { action: "next_time", multiline: true, rows: 1, maxLength: 2000, label: `Next time with ${p.name}` }) + `</div>`;
   return next +
     `<form class="ext-quicklog" data-action="log">` +
       `<textarea name="summary" rows="2" maxlength="5000" placeholder="What did you talk about?" aria-label="What did you talk about?">${escape(draft.summary || "")}</textarea>` +
@@ -545,7 +554,7 @@ function timelineTab(record, everyone, interactions, gifts, debts) {
     ...interactions.filter((i) => !(i.data.date > now)).map((i) => ({ date: i.data.date || "", html: logItem(record, i, byId) })),
     ...(p.life_events || []).map((e, i) => ({
       date: e.date,
-      html: simpleItem(escape(e.label), e.date, "Life event", `<button type="button" class="ext-link danger" data-action="event_remove" data-value="${i}" aria-label="Delete this life event">Delete</button>`)
+      html: simpleItem(escape(e.label), e.date, "Life event", deleteLink("event_remove", String(i), "this life event"))
     })),
     ...gifts.filter((g) => g.data.status !== "idea" && g.data.date).map((g) => {
       const others = namesOf(giftPeople(g).filter((p) => p !== record.id), byId);
@@ -584,22 +593,25 @@ function giftsTab(record, everyone, gifts) {
   };
   const ideaRows = ideas.map((g) =>
     `<li><div class="ext-log-head"><strong>${title(g)}</strong>${occasion(g)}` +
-    `<button type="button" class="btn small" data-action="gift_given" data-value="${escape(g.id)}">Mark given</button>` +
-    deleteLink("gift_remove", g.id, "this gift") + `</div></li>`).join("");
+    `<span class="ext-row-end"><button type="button" class="btn-quiet small" data-action="gift_given" data-value="${escape(g.id)}">Given</button>` +
+    deleteLink("gift_remove", g.id, "this gift") + `</span></div></li>`).join("");
   const pastRows = past.map((g) =>
     `<li><div class="ext-log-head"><strong>${title(g)}</strong><span class="muted">${g.data.status === "given" ? "Given" : "Received"}${g.data.date ? ` ${escape(ago(g.data.date))}` : ""}</span>${occasion(g)}` +
-    deleteLink("gift_remove", g.id, "this gift") + `</div></li>`).join("");
+    `<span class="ext-row-end">${deleteLink("gift_remove", g.id, "this gift")}</span></div></li>`).join("");
+  const { ui } = aquamarine;
   const statusOptions = Object.entries(GIFT_STATUS).map(([k, label]) => `<option value="${k}">${label}</option>`).join("");
-  return `<form class="ext-log" data-action="gift">` +
-      `<select name="gift_status" aria-label="Idea, given or received">${statusOptions}</select>` +
-      `<input type="text" name="gift_title" maxlength="200" placeholder="Gift, e.g. climbing shoes" aria-label="Gift" required>` +
-      `<input type="text" name="gift_occasion" maxlength="60" placeholder="Occasion (optional)" aria-label="Occasion (optional)">` +
-      aquamarine.ui.choicesPicker("gift_with", choices(everyone, record.id), [], { label: "Shared with anyone?" }) +
-      `<button class="btn">Add</button>` +
-    `</form>` +
-    (ideaRows ? `<section class="section"><h2>Ideas</h2><ul class="ext-log-list">${ideaRows}</ul></section>` : "") +
-    (pastRows ? `<section class="section"><h2>Given and received</h2><ul class="ext-log-list">${pastRows}</ul></section>` : "") +
-    (!ideaRows && !pastRows ? `<p class="muted">No gift ideas yet.</p>` : "");
+  const form = adding === `gift:${record.id}` ? ui.inlineForm([{ html: ui.raw(
+    ui.fieldRow(
+      ui.field("Gift", ui.raw(`<input type="text" name="gift_title" maxlength="200" required>`), { required: true }),
+      ui.field("Status", ui.raw(`<select name="gift_status">${statusOptions}</select>`))
+    ) +
+    ui.fieldRow(
+      ui.field("Occasion", ui.raw(`<input type="text" name="gift_occasion" maxlength="60">`)),
+      ui.field("Shared with", ui.raw(ui.choicesPicker("gift_with", choices(everyone, record.id), [], { label: "Shared with" })))
+    )) }], { action: "gift", submit: "Add", cancel: { action: "close_add" } }) : "";
+  const add = adding === `gift:${record.id}` ? undefined : { label: "Add", icon: "plus", action: "open_add", value: "gift" };
+  return ui.section("Ideas", ui.raw(form + (ideaRows ? `<ul class="ext-log-list">${ideaRows}</ul>` : form ? "" : `<p class="muted">No gift ideas yet.</p>`)), { count: ideas.length || undefined, action: add }) +
+    (pastRows ? ui.section("Given and received", ui.raw(`<ul class="ext-log-list">${pastRows}</ul>`)) : "");
 }
 
 function moneyTab(record, everyone, debts) {
@@ -617,24 +629,31 @@ function moneyTab(record, everyone, debts) {
       (others(d) ? `<span class="muted">split with ${others(d)}</span>` : "") +
       (d.data.total && d.data.total !== d.data.amount ? `<span class="muted">${money(d.data.total)} in all</span>` : "") +
       `${d.data.date ? `<span class="muted">${timeTag(d.data.date)}</span>` : ""}` +
-      (d.data.settled ? `<span class="muted">Paid back</span>` : `<button type="button" class="btn small" data-action="settle" data-value="${escape(d.id)}">Paid back</button>`) +
-      deleteLink("debt_remove", d.id, "this debt") + `</div></li>`;
+      `<span class="ext-row-end">${d.data.settled ? "" : `<button type="button" class="btn-quiet small" data-action="settle" data-value="${escape(d.id)}">Paid back</button>`}` +
+      deleteLink("debt_remove", d.id, "this debt") + `</span></div></li>`;
   };
-  return (summary ? `<p><strong>${summary}</strong></p>` : "") +
-    `<form class="ext-log" data-action="debt">` +
-      `<label class="ext-field"><span>Who owes</span><select name="debt_direction"><option value="they_owe">They owe you</option><option value="you_owe">You owe them</option></select></label>` +
-      `<label class="ext-field"><span>Amount${currency ? ` (${escape(currency)})` : ""}</span><input type="number" name="debt_amount" min="0.01" step="0.01" required></label>` +
-      `<label class="ext-field"><span>What for</span><input type="text" name="debt_reason" maxlength="200" placeholder="e.g. concert tickets"></label>` +
-      `<label class="ext-field"><span>Split with</span>${aquamarine.ui.choicesPicker("debt_with", choices(everyone, record.id), [], { label: "Split with anyone else?" })}</label>` +
+  const { ui } = aquamarine;
+  const addingDebt = adding === `debt:${record.id}`;
+  const form = addingDebt ? ui.inlineForm([{ html: ui.raw(
+    ui.fieldRow(
+      ui.field("Who owes", ui.raw(`<select name="debt_direction"><option value="they_owe">They owe you</option><option value="you_owe">You owe them</option></select>`)),
+      ui.field("Amount", ui.raw(`<span class="ext-amount"><input type="number" name="debt_amount" min="0.01" step="0.01" required>${currency ? `<span class="muted">${escape(currency)}</span>` : ""}</span>`), { required: true })
+    ) +
+    ui.field("What for", ui.raw(`<input type="text" name="debt_reason" maxlength="200">`)) +
+    ui.fieldRow(
+      ui.field("Split with", ui.raw(ui.choicesPicker("debt_with", choices(everyone, record.id), [], { label: "Split with" }))),
       // Shown once someone else is picked (app.css .ext-needs-choice).
-      `<label class="ext-field ext-needs-choice"><span>How to split</span><select name="debt_split">` +
+      ui.raw(`<label class="ext-field ext-needs-choice"><span>How to split</span><select name="debt_split">` +
         `<option value="equal">Split equally between them</option>` +
         `<option value="with_me">Split equally, you included</option>` +
         `<option value="each">Each owes the full amount</option>` +
-      `</select></label>` +
-      `<button class="btn">Add</button>` +
-    `</form>` +
-    (debts.length ? `<ul class="ext-log-list">${open.map(line).join("")}${settled.map(line).join("")}</ul>` : `<p class="muted">Nothing owed either way.</p>`);
+      `</select></label>`)
+    )) }], { action: "debt", submit: "Add", cancel: { action: "close_add" } }) : "";
+  const add = addingDebt ? undefined : { label: "Add", icon: "plus", action: "open_add", value: "debt" };
+  // One open debt already says the balance.
+  return (open.length > 1 && summary ? `<p><strong>${summary}</strong></p>` : "") +
+    ui.section("Owed", ui.raw(form + (open.length ? `<ul class="ext-log-list">${open.map(line).join("")}</ul>` : form ? "" : `<p class="muted">Nothing owed either way.</p>`)), { action: add }) +
+    (settled.length ? ui.section("Paid back", ui.raw(`<ul class="ext-log-list ext-settled">${settled.map(line).join("")}</ul>`)) : "");
 }
 
 // A date picker with a box for an unknown year, so "--MM-DD" never has to
@@ -1088,17 +1107,49 @@ aquamarine.views.register({
       logDrafts.set(id, { kind: "met", date: dayOrToday(note.date), summary: String(note.title || "").slice(0, 5000) });
       return { go: `${id}/timeline` };
     }
-    if (name === "forget") {
-      const entry = await aquamarine.records.get(INTERACTIONS, String(data.value));
-      if (entry.data.event_id) await aquamarine.calendar.delete(entry.data.event_id).catch(() => {});
-      await aquamarine.records.delete(INTERACTIONS, entry.id);
+    if (name === "forget" || name === "gift_remove" || name === "debt_remove") {
+      const collection = name === "forget" ? INTERACTIONS : name === "gift_remove" ? GIFTS : DEBTS;
+      const entry = await aquamarine.records.get(collection, String(data.value));
+      let event = null;
+      if (entry.data.event_id) {
+        event = (await aquamarine.calendar.list({ record_id: id }).catch(() => [])).find((e) => e.id === entry.data.event_id) || null;
+        await aquamarine.calendar.delete(entry.data.event_id).catch(() => {});
+      }
+      await aquamarine.records.delete(collection, entry.id);
+      removedEntries.set(entry.id, { collection, entry, event });
+      const what = name === "forget" ? "log entry" : name === "gift_remove" ? "gift" : "debt";
+      return { toast: { text: `Deleted ${what}`, undo: { action: "undo_remove", value: entry.id, label: "Undo" } } };
+    }
+    if (name === "undo_remove") {
+      const kept = removedEntries.get(String(data.value));
+      if (!kept) return;
+      removedEntries.delete(String(data.value));
+      const { collection, entry, event } = kept;
+      const values = { ...entry.data };
+      if (event) {
+        const set = Object.fromEntries(Object.entries(event).filter(([key, v]) => v != null && key !== "id"));
+        const made = await aquamarine.calendar.create(set).catch(() => null);
+        if (made) values.event_id = made.id; else delete values.event_id;
+      } else delete values.event_id;
+      await aquamarine.records.create(collection, values, { id: entry.id, tags: entry.tags || [] });
       return;
     }
     if (name === "event_remove") {
       const person = (await aquamarine.records.get(PEOPLE, id)).data;
       const events = (person.life_events || []).slice();
-      events.splice(Number(data.value), 1);
+      const [gone] = events.splice(Number(data.value), 1);
       await aquamarine.records.update(PEOPLE, id, { life_events: events });
+      if (!gone) return;
+      const key = `life:${id}:${Date.now()}`;
+      removedEntries.set(key, { life: gone, person: id });
+      return { toast: { text: "Deleted life event", undo: { action: "undo_life", value: key, label: "Undo" } } };
+    }
+    if (name === "undo_life") {
+      const kept = removedEntries.get(String(data.value));
+      if (!kept) return;
+      removedEntries.delete(String(data.value));
+      const person = (await aquamarine.records.get(PEOPLE, kept.person)).data;
+      await aquamarine.records.update(PEOPLE, kept.person, { life_events: [...(person.life_events || []), kept.life] });
       return;
     }
     if (name === "gift") {
@@ -1112,10 +1163,12 @@ aquamarine.views.register({
       const others = await picked(data.gift_with, id);
       if (others.length) gift.person_ids = [id, ...others];
       await aquamarine.records.create(GIFTS, gift);
+      adding = "";
       return;
     }
+    if (name === "open_add") { adding = `${data.value === "debt" ? "debt" : "gift"}:${id}`; return; }
+    if (name === "close_add") { adding = ""; return; }
     if (name === "gift_given") { await aquamarine.records.update(GIFTS, String(data.value), { status: "given", date: iso(today()) }); return; }
-    if (name === "gift_remove") { await aquamarine.records.delete(GIFTS, String(data.value)); return; }
     if (name === "debt") {
       const amount = Math.round(parseFloat(data.debt_amount) * 100) / 100;
       if (!(amount > 0)) return;
@@ -1136,15 +1189,15 @@ aquamarine.views.register({
         }
         await aquamarine.records.create(DEBTS, debt);
       }
+      adding = "";
       return;
     }
     if (name === "notes" || name === "next_time") {
-      const text = String(data.value ?? "").slice(0, name === "notes" ? 20000 : 2000);
+      const text = String(data[name] ?? data.value ?? "").slice(0, name === "notes" ? 20000 : 2000);
       await aquamarine.records.update(PEOPLE, id, { [name]: text.trim() ? text : null });
       return;
     }
     if (name === "settle") { await aquamarine.records.update(DEBTS, String(data.value), { settled: true }); return; }
-    if (name === "debt_remove") { await aquamarine.records.delete(DEBTS, String(data.value)); return; }
     if (name === "remind") {
       const person = (await aquamarine.records.get(PEOPLE, id)).data;
       const birthday = data.value === "birthday";

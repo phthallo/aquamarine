@@ -30,7 +30,7 @@ const DATA_ATTR = [
   "data-command", "data-action", "data-value", "data-go", "data-note", "data-key",
   "data-confirm", "data-confirm-body", "data-confirm-label", "data-confirm-danger", "data-picker", "data-reorder", "data-chart", "data-points",
   "data-icon", "data-icon-only", "data-collapse", "data-mentions", "data-empty", "data-note-action", "data-note-action-label", "data-image", "data-image-size", "data-alt", "data-image-input", "data-ref", "data-tag",
-  "data-record", "data-ask"
+  "data-record", "data-ask", "data-guard", "data-save", "data-autosave"
 ];
 const PURIFY = {
   FORBID_TAGS: ["img", "picture", "source", "video", "audio", "iframe", "object", "embed", "svg", "math", "link", "style", "meta", "base"],
@@ -129,7 +129,10 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
       frame = h.makeFrame("view");
       frame.el.setAttribute("title", entry()?.name || "Extension");
       link = connectFrame(frame, {
-        go: (path) => props.nav.go(viewRoute(props.extensionId, props.viewId, path)),
+        go: (path, ask) => {
+          const yes = ask ? confirm(ask.title, { action: ask.label ?? undefined, danger: ask.danger }) : Promise.resolve(true);
+          yes.then((ok) => { if (ok) props.nav.go(viewRoute(props.extensionId, props.viewId, path)); });
+        },
         note: (id) => { if (PAGE_ID.test(id)) props.nav.go(`page/${id}`); },
         url: (url) => openExtensionUrl(url),
         command: (name) => { host()?.runCommand(props.extensionId, name).catch((err) => setError(err.message)); },
