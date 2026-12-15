@@ -23,6 +23,7 @@ pub const CASES: &[Case] = &[
     case("mcp/tasks-list-limit", tasks_list_limit),
     case("mcp/tasks-list-days", tasks_list_days),
     case("mcp/tasks-assignee", tasks_assignee),
+    case("mcp/members-list", members_list),
     case("mcp/notes-list-query-is-literal-text", notes_list_query),
     case("mcp/canvas-notes", canvas_notes),
     case("mcp/writes-are-recorded", writes_are_recorded),
@@ -70,6 +71,7 @@ const ALL_TOOLS: &[&str] = &[
     "notes_restore",
     "projects_list",
     "tags_list",
+    "members_list",
 ];
 
 fn post(env: &Env, token: Option<&str>, account: Option<&str>, body: &str) -> Result<Resp, String> {
@@ -481,6 +483,50 @@ fn projects_tags_and_note_moves(env: &Env) -> Outcome {
     structured(&call_tool(&ws, "notes_restore", json!({ "id": note }))?)?;
     ws.get(&format!("/pages/{note}"))?
         .same("/archived_at", Value::Null)
+}
+
+/// `members_list` names the members a task's `assignee_id` points at, and
+/// the invitations not yet accepted, under the scope `GET /settings/members`
+/// takes; a member's email address is not in it.
+fn members_list(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let (_, ben, _, _) = env.identity("ben", Some("Ben Okafor"))?;
+    let ben = ben.ok_or("no user")?;
+    env.member(ws.account_id, ben, 0)?;
+    ws.post(
+        "/settings/invitations",
+        json!({ "email_address": "lee@example.com" }),
+    )?
+    .status(201)?;
+    let got = structured(&call_tool(&ws, "members_list", json!({}))?)?;
+    let expected = json!([
+        { "user_id": ws.user_id.to_string(), "name": "Kim", "role": "owner", "you": true },
+        { "user_id": ben.to_string(), "name": "Ben Okafor", "role": "member", "you": false },
+    ]);
+    if got["members"] != expected {
+        return Err(format!("members_list members: {}", excerpt(&got)));
+    }
+    let invited: Vec<Value> = got["invitations"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|i| i["email_address"].clone())
+        .collect();
+    if invited != [json!("lee@example.com")] || got["invitations"][0]["created_at"].is_null() {
+        return Err(format!("members_list invitations: {}", excerpt(&got)));
+    }
+
+    let tasks = ws.scoped(&["read:tasks"])?;
+    let denied = post(
+        env,
+        Some(&tasks),
+        Some(&ws.account()),
+        &json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                 "params": { "name": "members_list", "arguments": {} } })
+        .to_string(),
+    )?;
+    denied.refused(403, "scope read:settings required")?;
+    denied.same("/scopes", json!(["read:settings"]))
 }
 
 /// `tasks_list` answers at most `limit` tasks.
