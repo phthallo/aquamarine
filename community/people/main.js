@@ -38,6 +38,8 @@ const SINCE = /^\d{4}(-\d{2}(-\d{2})?)?$/;
 // calendar problem.
 let notice = "";
 let problem = "";
+// Errors shown under their field on the edit form, by field name.
+let fieldErrors = {};
 // The edit form while rows are added or removed, by path. Dropped when the
 // person leaves the form.
 const drafts = new Map();
@@ -676,8 +678,6 @@ function dateFrom(value, noYear) {
 function editPage(record, everyone, draft) {
   const p = draft || (record ? { ...record.data, tags: record.tags, contacts: contactsOf(record.data), socials: socialsOf(record.data) } : {});
   const photo = record?.data.photo;
-  const field = (name, label, value, type = "text", extra = "") =>
-    `<label class="ext-field"><span>${label}</span><input type="${type}" name="${name}" value="${escape(value ?? "")}"${extra}></label>`;
   const others = everyone.filter((e) => !record || e.id !== record.id).sort(byName);
   const personOptions = (selected, empty = "Choose someone") => `<option value="">${empty}</option>` + others.map((o) => `<option value="${escape(o.id)}"${o.id === selected ? " selected" : ""}>${escape(o.data.name)}</option>`).join("");
   const options = (entries, selected) => entries.map(([value, label]) => `<option value="${escape(value)}"${value === selected ? " selected" : ""}>${escape(label)}</option>`).join("");
@@ -690,83 +690,102 @@ function editPage(record, everyone, draft) {
   const rels = p.relationships || [];
   const dates = p.dates || [];
   const pets = p.pets || [];
-  const remove = (op, i, what) => `<button class="ext-link danger" name="op" value="${op}:${i}" aria-label="Remove ${what}">Remove</button>`;
-  const cancel = record ? escape(record.id) : "";
-  const preview = photo && !(draft && draft.remove_photo) ? avatar({ name: p.name, photo }, "large") : avatar({ name: p.name || "?" }, "large");
-  return `<form class="ext-form" data-action="save" novalidate>` +
-    // The first submit button is the one Enter presses, so a hidden Save comes
-    // before the form's Add buttons.
-    `<button class="ext-sr" name="op" value="save" tabindex="-1" aria-hidden="true">Save</button>` +
-    `<header><h1>${record ? `Edit ${escape(nameOf(record.data))}` : "Add person"}</h1></header>` +
-    (problem ? `<p class="ext-error" role="alert">${escape(problem)}</p>` : "") +
-    `<section class="ext-form-section">` +
-      `<div class="ext-photo-field">${preview}` +
-        aquamarine.ui.imageInput("photo", { label: photo ? "Change photo" : "Add a photo" }) +
-        (draft?.photo_pending ? `<input type="hidden" name="photo_pending" value="${escape(draft.photo_pending)}"><span class="muted">New photo chosen</span>` : "") +
-        (photo ? `<label class="ext-check"><input type="checkbox" name="remove_photo" value="1"${draft?.remove_photo ? " checked" : ""}> Remove photo</label>` : "") +
-      `</div>` +
-      `<div class="ext-row">` +
-        field("full_name", "Name", p.name, "text", " maxlength=\"120\" autocomplete=\"off\"") +
-        field("nickname", "Nickname", p.nickname, "text", " maxlength=\"60\"") +
-        field("pronouns", "Pronouns", p.pronouns, "text", " maxlength=\"40\" placeholder=\"she/her\"") +
-      `</div>` +
-      `<div class="ext-field" role="group" aria-labelledby="birthday-label"><span id="birthday-label">Birthday</span>${dateInput("birthday", p.birthday, "Birthday", "birthday_no_year")}</div>` +
-    `</section>` +
-    `<section class="ext-form-section"><h2>Reach them</h2>` +
-      contacts.map((c, i) =>
-        `<div class="ext-repeat"><select name="contact_type[]" aria-label="Kind">${options(Object.entries(CONTACT_TYPES), c.type)}</select>` +
-        `<input type="text" name="contact_label[]" value="${escape(c.label || "")}" placeholder="Label, e.g. work (optional)" maxlength="40" aria-label="Label (optional)">` +
-        `<input type="text" name="contact_value[]" value="${escape(c.value)}" maxlength="500" placeholder="Email, number or address" aria-label="Email, number or address">${remove("contact_remove", i, "this contact")}</div>`).join("") +
-      `<div class="ext-row-actions"><button class="btn small" name="op" value="contact_add:email">Add email</button><button class="btn small" name="op" value="contact_add:phone">Add phone</button><button class="btn small" name="op" value="contact_add:address">Add address</button></div>` +
-      socials.map((s, i) =>
-        `<div class="ext-repeat"><select name="social_network[]" aria-label="Network">${options(Object.entries(NETWORKS), s.network)}</select>` +
-        `<input type="text" name="social_handle[]" value="${escape(s.handle)}" placeholder="@handle or link" maxlength="300" aria-label="Username or link">` +
-        `<input type="text" name="social_label[]" value="${escape(s.label || "")}" placeholder="Name (optional)" maxlength="40" aria-label="Name shown (optional)">${remove("social_remove", i, "this account")}</div>`).join("") +
-      `<div><button class="btn small" name="op" value="social_add">Add a social account</button></div>` +
-    `</section>` +
-    `<section class="ext-form-section"><h2>About</h2>` +
-      `<label class="ext-field"><span>How you met</span><textarea name="how_met" rows="2" maxlength="2000" placeholder="e.g. climbing gym, spring 2021">${escape(p.how_met || "")}</textarea></label>` +
-      `<div class="ext-row">` +
-        field("close_kind", "What they are to you", p.close?.kind, "text", " maxlength=\"60\" placeholder=\"e.g. climbing partner\"") +
-        field("close_since", "Since", p.close?.since, "text", " maxlength=\"10\" placeholder=\"e.g. 2021\"") +
-      `</div>` +
-      `<label class="ext-field"><span>About the two of you</span><textarea name="close_summary" rows="4" maxlength="20000">${escape(p.close?.summary || "")}</textarea></label>` +
-      (others.length ? `<label class="ext-field"><span>Introduced by</span><select name="introduced_by">${personOptions(p.introduced_by, "No one")}</select></label>` : "") +
-      `<div class="ext-row">` +
-        field("job", "Job", p.job, "text", " maxlength=\"120\"") +
-        field("company", "Company", p.company, "text", " maxlength=\"120\"") +
-      `</div>` +
-      `<label class="ext-field"><span>Tags</span>${aquamarine.ui.tagPicker("tags", p.tags || [], { placeholder: "e.g. family" })}</label>` +
-      `<label class="ext-field"><span>Food</span><textarea name="food" rows="2" maxlength="1000" placeholder="e.g. vegetarian, allergic to peanuts, loves dumplings">${escape(p.food || "")}</textarea></label>` +
-      `<label class="ext-field ext-inline-field"><span>Get in touch every</span><input type="number" name="stay_in_touch_days" value="${escape(p.stay_in_touch_days ?? "")}" min="1" max="365" step="1" aria-label="Days between getting in touch"><span>days</span></label>` +
-    `</section>` +
-    `<section class="ext-form-section"><h2>People they know</h2>` +
-      (others.length
-        ? rels.map((r, i) =>
-          `<div class="ext-repeat"><select name="rel_person[]" aria-label="Person">${personOptions(r.person_id)}</select>` +
-          `<select name="rel_kind[]" aria-label="Who they are to ${escape(p.name || "this person")}">${relationOptions(r.kind)}</select>${remove("rel_remove", i, "this person")}</div>`).join("") +
-          `<div><button class="btn small" name="op" value="rel_add">Add someone they know</button></div>`
-        : `<p class="muted">Add more people to link them here.</p>`) +
-    `</section>` +
-    `<section class="ext-form-section"><h2>Pets</h2>` +
-      pets.map((pet, i) =>
-        `<div class="ext-repeat"><input type="text" name="pet_name[]" value="${escape(pet.name)}" placeholder="Name, e.g. Biscuit" maxlength="60" aria-label="Pet's name">` +
-        `<input type="text" name="pet_kind[]" value="${escape(pet.kind || "")}" placeholder="Kind, e.g. dog" maxlength="40" aria-label="What kind of animal">${remove("pet_remove", i, "this pet")}</div>`).join("") +
-      `<div><button class="btn small" name="op" value="pet_add">Add a pet</button></div>` +
-    `</section>` +
-    `<section class="ext-form-section"><h2>Other dates</h2>` +
-      dates.map((d, i) =>
-        `<div class="ext-repeat"><input type="text" name="date_label[]" value="${escape(d.label)}" placeholder="What it is, e.g. anniversary" maxlength="60" aria-label="What the date is">` +
-        `${dateInput("date_value[]", d.date, escape(d.label || "Date"), "date_no_year[]", String(i))}` +
-        `<label class="ext-check"><input type="checkbox" name="date_yearly[]" value="${i}"${d.yearly ? " checked" : ""}> Every year</label>` +
-        `${remove("date_remove", i, "this date")}</div>`).join("") +
-      `<div><button class="btn small" name="op" value="date_add">Add a date</button></div>` +
-    `</section>` +
-    `<section class="ext-form-section"><h2>Notes</h2>` +
-      `<label class="ext-field"><textarea name="notes" aria-label="Notes" rows="6" maxlength="20000">${escape(p.notes || "")}</textarea></label>` +
-    `</section>` +
-    `<div class="form-actions"><button class="btn-primary" name="op" value="save">Save</button><button type="button" class="btn" data-go="${cancel}">Cancel</button></div>` +
-  `</form>`;
+  const { ui } = aquamarine;
+  const errors = fieldErrors;
+  const remove = (op, i, what) => `<button class="btn-quiet small ext-repeat-remove" name="op" value="${op}:${i}" aria-label="Remove ${what}" title="Remove ${what}"><span class="ext-icon" data-icon="x"></span></button>`;
+  const row = (html) => ui.repeatRow(ui.raw(html));
+  // Every add button submits the form with its op, so the form comes back
+  // with the new row and nothing typed is lost.
+  const addMenu = (label, items) => `<details class="ext-more ext-add-menu"><summary class="btn small"><span class="ext-icon" data-icon="plus"></span>${label}</summary>` +
+    `<div class="ext-more-items" role="group" aria-label="${label}">${items.map(([op, text]) => `<button name="op" value="${op}" data-collapse="always">${text}</button>`).join("")}</div></details>`;
+  const input = (name, value, extra = "") => ui.raw(`<input type="text" name="${name}" value="${escape(value ?? "")}"${extra}>`);
+  const area = (name, value, rows, max) => ui.raw(`<textarea name="${name}" rows="${rows}" maxlength="${max}">${escape(value ?? "")}</textarea>`);
+  const f = (label, html, opts) => String(ui.field(label, html, opts));
+  // Optional parts stay folded until they hold something or are asked for.
+  const shownParts = new Set(draft?.show || []);
+  const has = (part, value) => shownParts.has(part) || (Array.isArray(value) ? value.length > 0 : value != null && value !== "");
+  const photoField = `<div class="ext-photo-field">${avatar({ name: p.name || "", photo: draft?.remove_photo ? null : photo }, "large")}` +
+    ui.imageInput("photo", { label: photo ? "Change photo" : "Add a photo" }) +
+    (draft?.photo_pending ? `<input type="hidden" name="photo_pending" value="${escape(draft.photo_pending)}"><span class="muted">New photo chosen</span>` : "") +
+    (photo ? `<label class="ext-check"><input type="checkbox" name="remove_photo" value="1"${draft?.remove_photo ? " checked" : ""}> Remove photo</label>` : "") +
+    `</div>`;
+  const basics = photoField +
+    ui.fieldRow(
+      ui.raw(f("Name", input("full_name", p.name, ' maxlength="120" autocomplete="off"'), { required: true, error: errors.full_name })),
+      ui.raw(f("Goes by", input("nickname", p.nickname, ' maxlength="60"'))),
+      ui.raw(f("Pronouns", input("pronouns", p.pronouns, ' maxlength="40"')))
+    ) +
+    `<div class="ext-field" role="group" aria-labelledby="birthday-label"><span id="birthday-label">Birthday</span>${dateInput("birthday", p.birthday, "Birthday", "birthday_no_year")}</div>` +
+    ui.fieldRow(ui.raw(f("Job", input("job", p.job, ' maxlength="120"'))), ui.raw(f("Company", input("company", p.company, ' maxlength="120"')))) +
+    f("Tags", ui.raw(ui.tagPicker("tags", p.tags || [], { placeholder: "" })));
+  // Contacts and social accounts share one order: kind, value, label.
+  const reach = contacts.map((c, i) => row(
+    `<select name="contact_type[]" aria-label="Kind">${options(Object.entries(CONTACT_TYPES), c.type)}</select>` +
+    `<input type="text" name="contact_value[]" value="${escape(c.value)}" maxlength="500" aria-label="${escape(CONTACT_TYPES[c.type] || "Contact")}">` +
+    `<input type="text" name="contact_label[]" value="${escape(c.label || "")}" maxlength="40" placeholder="Label" aria-label="Label">` +
+    remove("contact_remove", i, "this contact"))).join("") +
+    socials.map((s, i) => row(
+      `<select name="social_network[]" aria-label="Network">${options(Object.entries(NETWORKS), s.network)}</select>` +
+      `<input type="text" name="social_handle[]" value="${escape(s.handle)}" maxlength="300" aria-label="Username or link">` +
+      `<input type="text" name="social_label[]" value="${escape(s.label || "")}" maxlength="40" placeholder="Label" aria-label="Label">` +
+      remove("social_remove", i, "this account"))).join("") +
+    addMenu("Add", [["contact_add:email", "Email"], ["contact_add:phone", "Phone"], ["contact_add:address", "Address"], ["social_add", "Social account"]]);
+  const toYou = ui.fieldRow(
+    ui.raw(f("What they are to you", input("close_kind", p.close?.kind, ' maxlength="60"'), { error: errors.close_kind })),
+    ui.raw(f("Since", input("close_since", p.close?.since, ' maxlength="10" inputmode="numeric"'), { error: errors.close_since }))
+  ) +
+    f("How you met", area("how_met", p.how_met, 2, 2000)) +
+    f("About the two of you", area("close_summary", p.close?.summary, 4, 20000)) +
+    (others.length && has("introduced_by", p.introduced_by) ? f("Introduced by", ui.raw(`<select name="introduced_by">${personOptions(p.introduced_by, "No one")}</select>`)) : "") +
+    (has("touch", p.stay_in_touch_days) ? `<label class="ext-field ext-inline-field"><span>Get in touch every</span><input type="number" name="stay_in_touch_days" value="${escape(p.stay_in_touch_days ?? "")}" min="1" max="365" step="1" aria-label="Days between getting in touch"><span>days</span></label>` : "");
+  const knows = rels.map((r, i) => row(
+    `<select name="rel_person[]" aria-label="Person">${personOptions(r.person_id)}</select>` +
+    `<select name="rel_kind[]" aria-label="Who they are to ${escape(p.name || "this person")}">${relationOptions(r.kind)}</select>` +
+    remove("rel_remove", i, "this person"))).join("") +
+    `<div><button class="btn small" name="op" value="rel_add"><span class="ext-icon" data-icon="plus"></span>Add someone</button></div>`;
+  const petRows = pets.map((pet, i) => row(
+    `<input type="text" name="pet_name[]" value="${escape(pet.name)}" maxlength="60" placeholder="Name" aria-label="Pet's name">` +
+    `<input type="text" name="pet_kind[]" value="${escape(pet.kind || "")}" maxlength="40" placeholder="Kind" aria-label="What kind of animal">` +
+    remove("pet_remove", i, "this pet"))).join("") +
+    `<div><button class="btn small" name="op" value="pet_add"><span class="ext-icon" data-icon="plus"></span>Add a pet</button></div>`;
+  const dateRows = dates.map((d, i) => row(
+    `<input type="text" name="date_label[]" value="${escape(d.label)}" maxlength="60" placeholder="What it is" aria-label="What the date is">` +
+    `${dateInput("date_value[]", d.date, escape(d.label || "Date"), "date_no_year[]", String(i))}` +
+    `<label class="ext-check"><input type="checkbox" name="date_yearly[]" value="${i}"${d.yearly ? " checked" : ""}> Every year</label>` +
+    remove("date_remove", i, "this date"))).join("") +
+    `<div><button class="btn small" name="op" value="date_add"><span class="ext-icon" data-icon="plus"></span>Add a date</button></div>`;
+  // Shown parts carry over a round trip, even while still empty.
+  const keep = [...shownParts].map((part) => `<input type="hidden" name="show[]" value="${escape(part)}">`).join("");
+  const folded = [
+    ...(others.length && !has("introduced_by", p.introduced_by) ? [["show:introduced_by", "Introduced by"]] : []),
+    ...(!has("touch", p.stay_in_touch_days) ? [["show:touch", "Get in touch every"]] : []),
+    ...(!has("food", p.food) ? [["show:food", "Food"]] : []),
+    ...(!pets.length ? [["pet_add", "Pets"]] : []),
+    ...(!dates.length ? [["date_add", "Other dates"]] : []),
+    ...(!has("notes", p.notes) ? [["show:notes", "Notes"]] : [])
+  ];
+  const groups = [
+    { title: "Basics", html: ui.raw(basics) },
+    { title: "Reach", html: ui.raw(reach) },
+    { title: "Relationship to you", html: ui.raw(toYou) },
+    ...(others.length ? [{ title: "People they know", html: ui.raw(knows) }] : []),
+    ...(has("food", p.food) ? [{ title: "Food", html: ui.raw(`<label class="ext-field"><textarea name="food" aria-label="Food" rows="2" maxlength="1000">${escape(p.food || "")}</textarea></label>`) }] : []),
+    ...(pets.length ? [{ title: "Pets", html: ui.raw(petRows) }] : []),
+    ...(dates.length ? [{ title: "Other dates", html: ui.raw(dateRows) }] : []),
+    ...(has("notes", p.notes) ? [{ title: "Notes", html: ui.raw(`<label class="ext-field"><textarea name="notes" aria-label="Notes" rows="6" maxlength="20000">${escape(p.notes || "")}</textarea></label>`) }] : []),
+    { html: ui.raw(keep + (folded.length ? addMenu("Add details", folded) : "")) }
+  ];
+  const name = record ? nameOf(record.data) : "";
+  return ui.formPage({
+    back: record ? { label: name, go: record.id } : { label: "People", go: "" },
+    title: record ? `Edit ${name}` : "New person",
+    action: "save",
+    fields: groups,
+    error: problem,
+    novalidate: true,
+    // A form back from an add, a remove or an error is already changed.
+    ready: !!draft
+  });
 }
 
 // Where a note or calendar event still links to someone who was deleted.
@@ -804,13 +823,14 @@ function formToDraft(f) {
     })),
     pets: list(f.pet_name).map((name, i) => ({ name: String(name || "").trim(), kind: at(f.pet_kind, i) })),
     photo_pending: photo.startsWith("data:image/") ? photo : null,
-    remove_photo: !!list(f.remove_photo).length
+    remove_photo: !!list(f.remove_photo).length,
+    show: list(f.show).map(String)
   };
 }
 
 // The record to save.
 function draftToPerson(d) {
-  const { photo_pending, remove_photo, tags, ...person } = d;
+  const { photo_pending, remove_photo, tags, show, ...person } = d;
   const label = (s) => (s ? { label: s } : {});
   return {
     ...person,
@@ -950,6 +970,7 @@ aquamarine.views.register({
       return shown + profileHeader(record, tab, counts, size) + body;
     } finally {
       problem = "";
+      fieldErrors = {};
     }
   },
   async action(name, data, { path }) {
@@ -968,11 +989,15 @@ aquamarine.views.register({
       if (op === "date_remove") draft.dates.splice(at, 1);
       if (op === "pet_add") draft.pets.push({ name: "", kind: "" });
       if (op === "pet_remove") draft.pets.splice(at, 1);
+      if (op === "show" && arg) draft.show = [...new Set([...draft.show, arg])];
       if (op !== "save") { drafts.set(path, draft); return; }
-      if (!draft.name) { drafts.set(path, draft); problem = "Give them a name."; return; }
       const close = draft.close;
-      if (!close.kind && (close.since || close.summary)) { drafts.set(path, draft); problem = "Say what they are to you, such as climbing partner."; return; }
-      if (close.since && !SINCE.test(close.since)) { drafts.set(path, draft); problem = "Write since as a year, such as 2021, or as 2021-04 or 2021-04-12."; return; }
+      const errors = {
+        full_name: draft.name ? "" : "Give them a name.",
+        close_kind: !close.kind && (close.since || close.summary) ? "Say what they are to you, such as climbing partner." : "",
+        close_since: close.since && !SINCE.test(close.since) ? "Write a year, such as 2021, or 2021-04 or 2021-04-12." : ""
+      };
+      if (Object.values(errors).some(Boolean)) { drafts.set(path, draft); fieldErrors = errors; return; }
       const before = id === "new" ? null : (await aquamarine.records.get(PEOPLE, id)).data;
       const person = draftToPerson(draft);
       try {

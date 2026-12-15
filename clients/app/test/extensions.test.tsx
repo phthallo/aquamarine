@@ -2710,7 +2710,8 @@ describe("extension tabs", () => {
 
     expect(await act("save", { ...form, close_kind: "climbing partner", close_since: "spring" }, `${ada}/edit`)).toBe(`${ada}/edit`);
     const retry = await render(`${ada}/edit`);
-    expect(retry.querySelector(".ext-error")!.textContent).toContain("year");
+    const since = retry.querySelector<HTMLInputElement>("input[name='close_since']")!.closest(".ext-field")!;
+    expect(since.querySelector(".ext-field-error")!.textContent).toContain("year");
     expect(retry.querySelector<HTMLInputElement>("input[name='close_since']")!.value).toBe("spring");
 
     await act("save", { ...form, close_kind: "climbing partner", close_since: "2021", close_summary: "Belays me on **Tuesdays**." }, `${ada}/edit`);
