@@ -18,6 +18,8 @@ The user opens the New note menu on the Notes screen and picks "New canvas". A n
 
 On open the view fits all cards. Zoom never goes in past 100% for this fit. In the narrow layout, a fit below 20% would show only rectangles, so the canvas opens at 20% instead, with the first card in reading order at the top left. The 0 key still fits every card.
 
+The fit is only for the first time a canvas opens after the app starts. After that it opens where it was left, pan and zoom included, whether it comes back from the phone's list view or from another note.
+
 ### Pan and zoom
 
 - **Pan.** Drag empty space, hold Space and drag, drag with the middle mouse button, or use the mouse wheel. Shift+wheel pans sideways. On touch, one finger pans, even when it starts on a card.
@@ -137,7 +139,7 @@ While a canvas is open, each finished text answer shows a drag handle and "Place
 | Variant | Behaviour |
 |---|---|
 | Touch device | One-finger pan, two-finger pinch, tap to select, hold to drag. Handles are larger. The detail limit is 150 cards. |
-| Phone width | The page toolbar has a "Show as list" button. It shows the cards as a list in reading order, drawn as on the canvas (Markdown rendered, a task with its checkbox), with groups as headings. A tap on a text card edits it with the canvas's editor, and the change saves when it loses focus; a tap on its checkbox, a link or a record does not. A tap on a note card opens its note, and only web addresses become links. Positions and arrows are unchanged. A screen reader reads each row by the card's title, a record card by its record's name, and a missing note or file as "Plan, cannot be found". Rows that edit or open take focus with Tab, say "Enter to edit" or "Enter to open", and do that on Enter. "Show as canvas" goes back, and so does the next visit. |
+| Phone width | The page toolbar has a "Show as list" button. It shows the cards as a list in reading order, drawn as on the canvas (Markdown rendered, a task with its checkbox), with groups as headings. A tap on a text card edits it with the canvas's editor, and the change saves when it loses focus; a tap on its checkbox, a link or a record does not. A tap on a note card opens its note, and only web addresses become links. Positions and arrows are unchanged. A screen reader reads each row by the same name as on the canvas: the card's title, a record card by its record's name, a link as "Link: " and its address, and a missing note or file as "Missing note: Plan". Rows that edit or open take focus with Tab, say "Enter to edit" or "Enter to open", and do that on Enter. "Show as canvas" goes back, and so does the next visit. |
 | Mouse | Wheel pans; Ctrl+wheel zooms. |
 | Locked note, or keys not yet available in an encrypted workspace | The canvas is read-only. Pan, zoom and select work. Nothing changes. |
 

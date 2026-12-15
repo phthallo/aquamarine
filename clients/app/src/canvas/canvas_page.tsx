@@ -30,6 +30,7 @@ export default function CanvasPage(props: Omit<SurfaceProps, "card" | "onReady" 
       onBody={props.onBody}
       readOnly={props.readOnly}
       ink={props.ink}
+      viewKey={props.pageId}
       onOpen={open}
       cardLabel={(node) => (store(), cardLabel(props.store, node) ?? cardTitle(node))}
       card={(_node, slot) => <CanvasCard store={props.store} nav={props.nav} slot={slot} />}
