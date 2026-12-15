@@ -4,7 +4,7 @@
 
 A canvas is a note with kind "canvas" that shows its cards on a surface the user can pan and zoom. Its body is a JSON Canvas 1.0 file, the same `.canvas` file Obsidian opens. "New canvas" in the New note menu of the Notes screen, or in the command palette, makes a canvas titled "Canvas" and opens it. Clicking a link to a missing `[[Board.canvas]]` makes a canvas titled "Board" and opens it. A canvas is listed in the page tree with a grid icon, like a note (it opens, it is archived with Undo, it is never offered as a place to move notes). It also appears in Recent in search and the palette, and in the Recent notes widget.
 
-The surface fills the note area. An empty canvas shows "Drag notes or records here, or double-click to write." and an "Add text card" button, which adds an empty text card in the middle of the view and starts editing it. The button is not shown on a read-only canvas. The word and character counts under a note are not shown for a canvas.
+The surface fills the note area. An empty canvas shows "Drag notes or records here, or double-click to write." ("Drag notes or records here." on a touch screen) and an "Add text card" button, which adds an empty text card in the middle of the view and starts editing it. The button is not shown on a read-only canvas. The word and character counts under a note are not shown for a canvas.
 
 This document covers the surface: moving around, selecting, moving and resizing cards, deleting, undo, arrows, groups and the keyboard. The contents of note, record and link cards and text editing come with the cards work (phase 4) and are not covered here. Pen drawing is under [Pen](#pen). How two devices' versions of a canvas merge is in [conflict copies](conflict-copies.md).
 
@@ -57,7 +57,7 @@ Click an arrow to select it. Double-click it to type a label. Enter saves, Escap
 ### Editing and opening
 
 - Enter on a selected text card or group starts editing it. Enter on a note or link card opens it. Double-click does the same.
-- Double-click on empty space adds an empty text card there and starts editing it.
+- Double-click on empty space adds an empty text card there and starts editing it. A double-tap on touch does not, because two quick taps while panning are common; on touch, cards are added with the "Add text card" button or the toolbar.
 
 ### Delete and undo
 
@@ -106,6 +106,6 @@ Click an arrow to select it. Double-click it to type a label. Enter saves, Escap
 ## Open questions and verification
 
 - **Not covered here.** Card contents for notes, records and links, and text editing (phase 4). Exporting the canvas or its ink as SVG or PNG (phase 5, not built yet).
-- Touch: `clients/app/test/canvas_touch.test.ts` covers the gesture model. `clients/app/test/canvas_surface.test.tsx` has "selects a card with a tap and starts editing it with a second tap", "pans when a finger drags a card at once, and moves a long-pressed card in canvas units as one undo step" and "puts a held card back when a pen comes down, and ignores fingers while the pen draws". The list: `clients/app/test/canvas_card_list.test.tsx`. Not tried on an Android device.
+- Touch: `clients/app/test/canvas_touch.test.ts` covers the gesture model. `clients/app/test/canvas_surface.test.tsx` has "starts no text card when empty space is double-tapped", "selects a card with a tap and starts editing it with a second tap", "pans when a finger drags a card at once, and moves a long-pressed card in canvas units as one undo step" and "puts a held card back when a pen comes down, and ignores fingers while the pen draws". The list: `clients/app/test/canvas_card_list.test.tsx`. Not tried on an Android device.
 - Pen: `clients/app/test/canvas_ink_layer.test.tsx` "saves a pen stroke as one change, beside the cards, without the surface seeing the pen"; "leaves touch to the surface, and a mouse too until P or E picks a tool"; "removes every stroke one eraser press crosses in one change, and keeps the rest"; "leaves a pen on a card to the surface with the select tool, and inks over it with the pen tool"; "keeps a double-click that drew from the surface, so it starts no text card"; "pans instead of drawing while Space is held, with the pen tool on"; "takes Escape to leave the pen tool only, and lets it through to the surface with the select tool". `clients/app/test/canvas_ink.test.ts` covers storage, rounding and simplifying, eraser hit tests and which pointer inks.
 - Behaviour above is from the canvas surface code in `clients/app/src/canvas/` (`surface.tsx`, `viewport.ts`, `edit.ts`, `edges.tsx`). It has not been checked against a running build.

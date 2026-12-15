@@ -169,6 +169,18 @@ describe("canvas surface", () => {
     expect(el.classList.contains("editing")).toBe(false);
   });
 
+  it("starts no text card when empty space is double-tapped", () => {
+    const { surface, bodies } = mount({ nodes: [card("A", 0)], edges: [] });
+    const f = finger(surface);
+    for (const ms of [0, 150]) {
+      f.at(ms);
+      f.down(400, 400);
+      f.up(400, 400);
+    }
+    surface.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, clientX: 400, clientY: 400 }));
+    expect(bodies).toEqual([]);
+  });
+
   it("selects a card with a tap and starts editing it with a second tap", () => {
     const { surface } = mount({ nodes: [card("A", 0)], edges: [] });
     const f = finger(surface);
