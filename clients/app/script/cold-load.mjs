@@ -1,10 +1,11 @@
 // Times a reload of the web app in headless Chromium against a server the
 // caller started (COLD_URL, COLD_TOKEN, COLD_ACCOUNT): when the page, the
 // scripts, the WebAssembly, IndexedDB, each API call, the calendar widget's
-// events, "Synced" in the status bar and the People tab's frame each arrive.
+// events, "Synced" in the status bar, the People tab's frame, its sidebar
+// entry ("icons") and its tab title ("title") each arrive.
 //
 //   node script/cold-load.mjs setup <profile dir>
-//   node script/cold-load.mjs <hard|reload> <profile dir> [--latency ms] [--label text]
+//   node script/cold-load.mjs <hard|reload> <profile dir> [--latency ms] [--label text] [--between cmd] [--settle ms] [--down Mbit/s]
 //
 // setup installs People in the profile and opens a People tab beside a
 // calendar widget. hard is Chrome's Shift+Reload (no HTTP cache, no service
@@ -55,8 +56,17 @@ function probe() {
     if (/Cold event/.test(textOf(".leaf-body .widget-body.screen"))) mark("calScreen");
     if (/Synced/.test(textOf(".app"))) mark("synced");
     const frame = document.querySelector(".workspace .main .ext-frame-slot iframe");
-    if (frame && frame.clientHeight > 40 && !document.querySelector(".workspace .main .ext-loading")) mark("people");
-    if (!("done" in m.marks) && ["shell", "calendar", "calScreen", "synced", "people"].every((k) => k in m.marks)) mark("done");
+    const people = !!frame && frame.clientHeight > 40 && !document.querySelector(".workspace .main .ext-loading");
+    if (people) mark("people");
+    const icons = !!document.querySelector("nav[aria-labelledby='side-extensions'] a[href*='ext/people']");
+    const title = /People/.test(textOf(".workspace [role='tab'][aria-selected='true'] .label"));
+    if (icons) mark("icons");
+    if (title) mark("title");
+    // Each time the icons, the title or the People view come or go, so a
+    // gap after they first drew shows up.
+    const shown = `${icons ? "I" : "-"}${title ? "T" : "-"}${people ? "P" : "-"}`;
+    if (shown !== m.shown) { m.shown = shown; m.log.push(["shown", shown, Math.round(performance.now())]); }
+    if (!("done" in m.marks) && ["shell", "calendar", "calScreen", "synced", "people", "icons", "title"].every((k) => k in m.marks)) mark("done");
   };
   setInterval(tick, 20);
   void t0;
@@ -110,7 +120,7 @@ async function measure() {
   const cdp = await context.newCDPSession(page);
   if (latency) {
     await cdp.send("Network.enable");
-    await cdp.send("Network.emulateNetworkConditions", { offline: false, latency, downloadThroughput: 50e6 / 8, uploadThroughput: 20e6 / 8 });
+    await cdp.send("Network.emulateNetworkConditions", { offline: false, latency, downloadThroughput: Number(opt("down", "50")) * 1e6 / 8, uploadThroughput: 20e6 / 8 });
   }
   const requests = [];
   const started = Date.now();
@@ -122,7 +132,9 @@ async function measure() {
   if (mode === "hard") await cdp.send("Page.reload", { ignoreCache: true });
   else await page.reload({ waitUntil: "commit" });
   await page.waitForFunction(() => window.__cold?.marks.done != null, null, { timeout: 90000 }).catch(() => {});
-  await page.waitForTimeout(500);
+  // --settle keeps watching after everything drew, for an extension update
+  // that swaps the running copy a little later.
+  await page.waitForTimeout(Number(opt("settle", "500")));
   const result = await page.evaluate(() => {
     const nav = performance.getEntriesByType("navigation")[0];
     const res = performance.getEntriesByType("resource").map((r) => [r.name.replace(location.origin, "").replace(/^\/client\/assets\//, ""), Math.round(r.startTime), Math.round(r.responseEnd)]);
@@ -137,6 +149,7 @@ async function measure() {
     ...result.marks,
     idb: result.log.filter((l) => l[0] === "idb").map((l) => `${l[1]} ${l[2]}-${l[3]}`),
     wasmCompile: result.log.filter((l) => l[0] === "wasm").map((l) => `${l[2]}-${l[3]}`),
+    shown: result.log.filter((l) => l[0] === "shown").map((l) => `${l[1]} ${l[2]}`),
     api: result.res.filter(([n]) => n.startsWith("/api/")).map(([n, s, e]) => `${n.replace(/\?.*/, "")} ${s}-${e}`),
     ext: result.res.filter(([n]) => /extension|community|manifest/.test(n)).map(([n, s, e]) => `${n} ${s}-${e}`),
     frames: requests.filter((r) => r[3]).map((r) => `${r[0]} ${r[1]}-${r[2]}`)
