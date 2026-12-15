@@ -86,7 +86,12 @@ describe("the app page", () => {
     const t = deps(async () => answers.shift()!);
     await page(navigate(`/${WS}/app`), t.deps);
     expect(await (await page(navigate(`/${WS}/app`), t.deps)).text()).toBe("v1");
-    expect((await page(navigate(`/${WS}/app`), t.deps)).status).toBe(302);
+    // Signed out: the browser's own navigation (redirect "manual") gets the
+    // redirect back unfollowed, so it goes to the sign-in page itself.
+    const signedOut = new Request(`${ORIGIN}/${WS}/app`, { redirect: "manual" });
+    const answer = await page(signedOut, t.deps);
+    expect([answer.status, answer.headers.get("location")]).toEqual([302, "/session/new"]);
+    expect(t.fetch.mock.calls[2][0].redirect).toBe("manual");
     expect(t.cache.entries.size).toBe(0);
   });
 

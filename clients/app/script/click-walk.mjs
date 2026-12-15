@@ -406,11 +406,14 @@ async function walk(context, url, seeded, doubleClick) {
 }
 
 // The page signs in with the seeded session's token, as a bearer token can;
-// the app then uses the device token the page hands it.
+// the app then uses the device token the page hands it. Once the service
+// worker (src/sw) controls the page, it fetches the page for a navigation,
+// so its request needs the token too.
 function authorize(context, url, seeded) {
   return context.route(`${url}/**`, (route) => {
     const request = route.request();
-    if (!request.isNavigationRequest()) return route.continue();
+    const page = request.isNavigationRequest() || (request.serviceWorker() && /^\/[^/]+\/app(?:\/|$)/.test(new URL(request.url()).pathname));
+    if (!page) return route.continue();
     return route.continue({ headers: { ...request.headers(), authorization: `Bearer ${seeded.token}` } });
   });
 }
