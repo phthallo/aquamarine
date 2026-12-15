@@ -13,6 +13,7 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack, type Accessor, type JSX } from "solid-js";
 import { deleteNote } from "../notify";
 import { Button } from "../ui/button";
+import { EmptyState } from "../ui/empty-state";
 import { COARSE, NARROW, useMedia } from "../ui/responsive";
 import { addEdge, nodeId, deleteEdges, deleteNodes, duplicateNodes, groupAround, labelEdge, moveNodes, resizeNode, restack } from "./edit";
 import { anchor, edgePoints, Edges, labelAt, type Point } from "./edges";
@@ -252,6 +253,7 @@ export default function Surface(props: SurfaceProps) {
   }
 
   function onPointerDown(e: PointerEvent) {
+    lastPointer = e.pointerType;
     if (labelling()) return;
     const target = e.target as Element;
     const editingId = editing();
@@ -385,6 +387,7 @@ export default function Surface(props: SurfaceProps) {
   // selection as one undo step.
   const fingers = new TouchGestures();
   let drawing = false;
+  let lastPointer = "mouse";
   let pressTimer: ReturnType<typeof setTimeout> | undefined;
   let held: { before: Canvas; ids: string[]; dx: number; dy: number } | null = null;
   onCleanup(() => clearTimeout(pressTimer));
@@ -642,8 +645,9 @@ export default function Surface(props: SurfaceProps) {
         const id = target.closest<HTMLElement>("[data-node]")?.dataset.node;
         const n = id ? node(id) : undefined;
         if (n) { if (editing() !== n.id) open(n); return; }
-        // A double-click on empty space starts a text card there.
-        if (!props.readOnly) write(e.clientX, e.clientY);
+        // A double-click on empty space starts a text card there. Not a
+        // double-tap: two quick taps while panning are common on phones.
+        if (!props.readOnly && lastPointer !== "touch") write(e.clientX, e.clientY);
       }}
     >
       <Show when={level() === "rects"}>
@@ -673,12 +677,12 @@ export default function Surface(props: SurfaceProps) {
         {props.ink?.(inkSlot)}
       </div>
       <Show when={!canvas().nodes.length}>
-        <div class="canvas-empty">
-          <p>Drag notes or records here, or double-click to write.</p>
-          <Show when={!props.readOnly}>
-            <Button size="sm" variant="outline" onPointerDown={(e: PointerEvent) => e.stopPropagation()} onClick={() => { const r = root.getBoundingClientRect(); write(r.left + r.width / 2, r.top + r.height / 2); }}>Add text card</Button>
-          </Show>
-        </div>
+        <EmptyState
+          size="line"
+          class="canvas-empty"
+          title={phone() ? "Drag notes or records here." : "Drag notes or records here, or double-click to write."}
+          action={props.readOnly ? undefined : <Button size="sm" variant="outline" onPointerDown={(e: PointerEvent) => e.stopPropagation()} onClick={() => { const r = root.getBoundingClientRect(); write(r.left + r.width / 2, r.top + r.height / 2); }}>Add text card</Button>}
+        />
       </Show>
     </div>
   );
