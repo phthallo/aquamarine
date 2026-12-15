@@ -1,5 +1,8 @@
 import { createEffect, createMemo, createSignal, For, Index, Match, on, onCleanup, Show, Switch, type JSX } from "solid-js";
-import { CalendarDays, ChevronRight, FileText, SquareCheckBig } from "lucide-solid";
+import { CalendarDays, ChevronRight, FileText, GripVertical, SquareCheckBig } from "lucide-solid";
+import { draggable } from "../dnd";
+import { canvasFor } from "../canvas/hub";
+import { answerCardText } from "../canvas/ai";
 import type { Store } from "../store";
 import type { AiAction, AiBlock, AiContext, AiRecordItem, AiRun } from "../types";
 import type { Nav } from "./shell";
@@ -10,6 +13,7 @@ import { fmtDay, fmtTime, isoDate, noteTitle, parseTime } from "../format";
 import { allVerb, countLabel, doneLabel, groupActions, itemLabel, mergeContext, pastOf, pastOfAll, pendingTask, type Group, type Thread, type Verb } from "../ai_session";
 import { BulkStatus, marks, revealOnScreen, showChange } from "./ai_inline";
 import { Button } from "~/ui/button";
+import { IconButton } from "~/ui/icon-button";
 import { Decide, heldReason, ProposalRow } from "~/ui/proposal-row";
 import { todayDate } from "./tasks";
 import { calendarZone } from "../zone";
@@ -449,7 +453,7 @@ function Records(props: { store: Store; nav: Navigate; block: RecordsBlock }) {
             const done = () => item.kind === "task" && (store().tasks.get(item.id)?.status ?? item.status) === "done";
             return (
               <li>
-                <button type="button" class="ai-ref" classList={{ done: done() }} data-ref={`${item.kind === "note" ? "page" : item.kind}:${item.id}`} onClick={() => open(item)}>
+                <button type="button" class="ai-ref" classList={{ done: done() }} {...draggable({ type: "record", kind: item.kind, id: item.id, title: titleOf(item) }, () => titleOf(item))} data-ref={`${item.kind === "note" ? "page" : item.kind}:${item.id}`} onClick={() => open(item)}>
                   <Icon size={14} class="ref-icon" aria-hidden="true" />
                   <span class="t">{titleOf(item)}</span>
                   <Show when={whenOf(item, todayDate(store()), store().timeFormat, store().timezone) || (twice().has(titleOf(item)) && savedWhen(store(), item.kind, item.id))}>{(when) => <span class="when">{when()}</span>}</Show>
@@ -460,6 +464,39 @@ function Records(props: { store: Store; nav: Navigate; block: RecordsBlock }) {
         </ul>
       </Show>
     </div>
+  );
+}
+
+// Where a shown block sits in the run, as an answer drag names it: -1 for
+// the reply of a run without blocks, -2 for a block the run doesn't hold.
+function blockIndex(run: AiRun, block: AiBlock) {
+  if (!run.blocks?.length) return -1;
+  const i = run.blocks.indexOf(block);
+  return i < 0 ? -2 : i;
+}
+
+// While a canvas is open: a handle that drags the answer onto it, and
+// "Place on canvas", which puts it on the spot the thread was started on,
+// else in the middle of the view. A block a drag can't name (-2) shows
+// neither.
+function ToCanvas(props: { store: Store; route: () => string; run: AiRun; block: number; text: string }) {
+  const store = useStore(props.store);
+  const spot = () => (store(), props.store.ai.threads.find((t) => t.runs.some((r) => r.id === props.run.id))?.spot);
+  const target = () => {
+    const [head, id] = props.route().split("/");
+    return canvasFor(spot()?.page, head === "page" ? id : undefined);
+  };
+  const card = () => answerCardText(props.run.prompt, props.text);
+  return (
+    <Show when={props.block >= -1 && props.run.status === "done" && target()}>{(canvas) => (
+      <div class="ai-to-canvas">
+        {/* A drag handle only: "Place on canvas" beside it is the keyboard's way. */}
+        <IconButton size="sm" class="ai-grip" label="Drag onto the canvas" title="Drag onto the canvas" tabindex="-1" {...draggable({ type: "answer", run_id: props.run.id, block: props.block }, () => props.text.slice(0, 40), true)}>
+          <GripVertical size={14} />
+        </IconButton>
+        <button type="button" class="link ai-link" data-tone="quiet" onClick={() => canvas().place(card(), spot())}>Place on canvas</button>
+      </div>
+    )}</Show>
   );
 }
 
@@ -520,7 +557,12 @@ export function Answer(props: { store: Store; nav: Navigate; route: () => string
       <Switch fallback={
         <Show when={typeof (block() as { text?: unknown }).text === "string" && (block() as { text: string }).text}>{(text) => <Reply text={text()} brief={!!props.brief && props.run.actions.length > 0} />}</Show>
       }>
-        <Match when={block().type === "text" && (block() as { text: string }).text}>{(text) => <Reply text={text()} brief={!!props.brief && props.run.actions.length > 0} />}</Match>
+        <Match when={block().type === "text" && (block() as { text: string }).text}>{(text) => (
+          <>
+            <Reply text={text()} brief={!!props.brief && props.run.actions.length > 0} />
+            <ToCanvas store={props.store} route={props.route} run={props.run} block={blockIndex(props.run, block())} text={text()} />
+          </>
+        )}</Match>
         <Match when={block().type === "records" && (block() as RecordsBlock)}>{(b) => <Records store={props.store} nav={props.nav} block={b()} />}</Match>
         <Match when={block().type === "journal" && (block() as { text: string }).text}>{(text) => (
           <p class="ai-journal" title={text()}>Added to today's note: {text()}</p>

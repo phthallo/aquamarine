@@ -87,6 +87,20 @@ Dragging a note or canvas from the Notes tree, or a task, event, project or rout
 - A task, event, project or routine becomes a 260 by 60 record card holding one link to it, which Obsidian shows as a link.
 - A folder, a deleted record, or the canvas itself cannot be dropped. Nothing can be dropped on a read-only canvas.
 
+### Asking the AI
+
+With AI on and asking beside what is pointed at, Ctrl+J on a canvas asks about:
+
+- **Several selected cards**, when pressed over one of them. Notes, tasks, events and projects go as the records themselves. Text, groups, links, routines and other records go as their text, one card a line, with a text card cut to its first 200 characters. The thread is named after the first card, "and N more".
+- **One card**, when pressed over a card outside a larger selection. A card that shows a record is asked about as that record, the same as anywhere else in the app.
+- **The whole canvas**, from an empty spot or with the canvas itself focused. The AI reads its cards and arrows, and the thread is named after the canvas. The spot is kept for the answer.
+
+While a canvas is open, each finished text answer shows a drag handle and "Place on canvas" beneath it:
+
+- Dragging the handle onto the canvas adds a 360-wide text card where it lands. The card starts with the question in bold, followed by the answer, and its height follows the length of the text.
+- "Place on canvas" adds the same card at the spot the thread was asked from, else in the middle of the view. It goes on the canvas the thread was asked from, else the one on screen, else the only one open. It is one change that Ctrl+Z undoes. Nothing is added to a read-only canvas.
+- Records an answer lists (tasks, events, notes) can be dragged onto a canvas, where they become the same cards as a drop from a list. Dragged anywhere else, they do nothing: a calendar or a list never moves a record dragged out of an answer.
+
 ### Delete and undo
 
 - Delete or Backspace deletes the selection, with the arrows to and from deleted cards. A note reads "Deleted a card", "Deleted N cards" or "Deleted an arrow", with an Undo button. Undo puts back what was deleted in its old place and does not undo later changes.
@@ -135,5 +149,7 @@ Dragging a note or canvas from the Notes tree, or a task, event, project or rout
 
 - **Not built yet.** Dropping a block of a note, and pasting a web address or an image to make a card. Exporting the canvas or its ink as SVG or PNG (phase 5).
 - Touch: `clients/app/test/canvas_touch.test.ts` covers the gesture model. `clients/app/test/canvas_surface.test.tsx` has "selects a card with a tap and starts editing it with a second tap", "pans when a finger drags a card at once, and moves a long-pressed card in canvas units as one undo step" and "puts a held card back when a pen comes down, and ignores fingers while the pen draws". The list: `clients/app/test/canvas_card_list.test.tsx`. Not tried on an Android device.
+- AI: `clients/app/test/canvas_point.test.ts` covers what Ctrl+J asks about. `clients/app/test/canvas_cards.test.tsx` has "makes a text card from a dragged answer block, the question in bold above it" and "makes cards for records listed in an answer, by their own payload, and none for the canvas itself". `clients/app/test/ai_layouts.test.tsx` has "beside changes: Ctrl+J on an empty spot asks about the whole canvas, and Place on canvas puts the answer there as a text card". Dragging the handle onto a canvas was checked in headless Chromium on 2026-12-15, not in a test.
+- **Consent.** Text cards picked with Ctrl+J go as text, and an extension record among several selected cards goes as its title in that text. Neither is asked about first, as an extension record pointed at on its own is.
 - Pen: `clients/app/test/canvas_ink_layer.test.tsx` "saves a pen stroke as one change, beside the cards, without the surface seeing the pen"; "leaves touch to the surface, and a mouse too until P or E picks a tool"; "removes every stroke one eraser press crosses in one change, and keeps the rest". `clients/app/test/canvas_ink.test.ts` covers storage, rounding and simplifying, eraser hit tests and which pointer inks.
 - Behaviour above is from the canvas code in `clients/app/src/canvas/` (`surface.tsx`, `viewport.ts`, `edit.ts`, `edges.tsx`, and `cards/` for the cards).

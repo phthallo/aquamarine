@@ -3,6 +3,7 @@ import { hostFor } from "./extensions/hosts";
 import type { ProposedRecord } from "./extensions/host";
 import { SEALED_NOTE_WRITES, type Store } from "./store";
 import type { AiAction, AiContext, AiRun, CalendarEvent, Task } from "./types";
+import type { CanvasSpot } from "./point_context";
 import { note } from "./notify";
 import { allowedLabels } from "./suggest_setting";
 
@@ -52,11 +53,14 @@ export interface Thread {
   others?: string[] | undefined;
   route?: string | undefined;
   parent?: string | undefined;
+  // The empty spot of a canvas the thread was started on, where "Place on
+  // canvas" puts an answer.
+  spot?: CanvasSpot | undefined;
 }
 
 export interface Queued { id: string; prompt: string; context: AiContext }
 
-export type Branch = Pick<Thread, "context" | "label" | "kind" | "anchor" | "also" | "others" | "route" | "parent">;
+export type Branch = Pick<Thread, "context" | "label" | "kind" | "anchor" | "also" | "others" | "route" | "parent" | "spot">;
 
 let threadCount = 0;
 let queuedCount = 0;

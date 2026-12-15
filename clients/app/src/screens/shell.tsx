@@ -192,7 +192,7 @@ export function Shell(props: { store: Store }) {
     if (point) return point(targets);
     const [first, ...rest] = targets;
     if (!first) return;
-    asked = s.ai.branch({ context: rest.reduce((c, p) => mergeContext(c, p.context), first.context), label: first.label, kind: first.kind, route: first.route }).id;
+    asked = s.ai.branch({ context: rest.reduce((c, p) => mergeContext(c, p.context), first.context), label: first.label, kind: first.kind, route: first.route, spot: first.spot }).id;
     openAi();
   };
   // Closed without a message, that thread goes, so the next one isn't about the record.

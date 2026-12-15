@@ -6,10 +6,14 @@ import type { Store } from "../store";
 import { CanvasCard, type CardNav } from "./cards";
 import { acceptDrops } from "./cards/drop";
 import { cardPage } from "./cards/resolve";
-import type { CanvasNode } from "./model";
-import Surface, { type SurfaceProps } from "./surface";
+import { parseCanvas, type CanvasNode } from "./model";
+import Surface, { type SurfaceApi, type SurfaceProps } from "./surface";
+import { pointSource } from "../point_context";
+import { canvasPointed } from "./point";
+import { canvasOpened } from "./hub";
+import { answerCard } from "./ai";
 
-export default function CanvasPage(props: Omit<SurfaceProps, "card" | "onReady" | "onOpen"> & { store: Store; nav: CardNav; pageId: string | null }) {
+export default function CanvasPage(props: Omit<SurfaceProps, "card" | "onReady" | "onOpen"> & { store: Store; nav: CardNav; pageId: string | null; title: string }) {
   // A file card opens its note or canvas; a link card its address.
   const open = (node: CanvasNode) => {
     if (node.type === "file") {
@@ -25,7 +29,47 @@ export default function CanvasPage(props: Omit<SurfaceProps, "card" | "onReady" 
       ink={props.ink}
       onOpen={open}
       card={(_node, slot) => <CanvasCard store={props.store} nav={props.nav} slot={slot} />}
-      onReady={(api) => onCleanup(acceptDrops(props.store, api, props.pageId, () => !!props.readOnly))}
+      onReady={(api) => {
+        onCleanup(acceptDrops(props.store, api, props.pageId, () => !!props.readOnly));
+        onCleanup(pointAndPlace(api));
+      }}
     />
   );
+
+  // Ctrl+J over the canvas (canvas/point.ts), and "Place on canvas" from an
+  // AI answer.
+  function pointAndPlace(api: SurfaceApi) {
+    let pointer: { x: number; y: number } | null = null;
+    const move = (e: PointerEvent) => { pointer = { x: e.clientX, y: e.clientY }; };
+    const leave = () => { pointer = null; };
+    api.root.addEventListener("pointermove", move, { passive: true });
+    api.root.addEventListener("pointerleave", leave);
+    const middle = () => {
+      const r = api.root.getBoundingClientRect();
+      return api.toCanvas(r.left + r.width / 2, r.top + r.height / 2);
+    };
+    const unpoint = pointSource(api.root, (el) => canvasPointed(el, {
+      root: api.root,
+      canvas: parseCanvas(props.body) ?? { nodes: [], edges: [] },
+      selected: api.selected(),
+      route: api.root.closest<HTMLElement>("[data-route]")?.dataset.route || (props.pageId ? `page/${props.pageId}` : "pages"),
+      pageId: props.pageId,
+      title: props.title,
+      spotAt: () => (pointer ? api.toCanvas(pointer.x, pointer.y) : middle()),
+      pageIdFor: (file) => cardPage(props.store.pages, { id: "", type: "file", file, x: 0, y: 0, width: 0, height: 0 })?.id ?? null
+    }));
+    const closed = props.pageId ? canvasOpened(props.pageId, {
+      place(text, spot) {
+        if (props.readOnly) return false;
+        api.add([answerCard(text, spot && spot.page === props.pageId ? spot : middle())]);
+        return true;
+      }
+    }) : () => {};
+    return () => {
+      api.root.removeEventListener("pointermove", move);
+      api.root.removeEventListener("pointerleave", leave);
+      unpoint();
+      closed();
+    };
+  }
 }

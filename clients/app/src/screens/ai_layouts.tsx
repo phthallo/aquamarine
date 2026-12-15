@@ -432,7 +432,7 @@ export function AnchoredAi(props: Common & { onExpand: (thread: string) => void;
   function open(pointed: Pointed, parent?: string, at?: { x: number; y: number }, rest: Pointed[] = []) {
     const also = rest.length ? rest.flatMap((p) => (p.anchor ? [p.anchor] : [])) : undefined;
     const others = rest.length ? rest.map((p) => p.label) : undefined;
-    const thread = props.store.ai.branch({ context: pointed.context, label: pointed.label, kind: pointed.kind, anchor: pointed.anchor, also, others, route: pointed.route, parent });
+    const thread = props.store.ai.branch({ context: pointed.context, label: pointed.label, kind: pointed.kind, anchor: pointed.anchor, also, others, route: pointed.route, parent, spot: pointed.spot });
     if (pointed.el) anchors.set(thread.id, pointed.el);
     if (at) moved.set(thread.id, at);
     queueMicrotask(() => cards.get(thread.id)?.querySelector<HTMLTextAreaElement>("textarea")?.focus());

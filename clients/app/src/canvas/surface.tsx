@@ -56,6 +56,8 @@ export interface SurfaceApi {
   // Appends the nodes as one undo step and selects them.
   add(nodes: CanvasNode[]): void;
   edit(id: string): void;
+  // The ids of the selected cards and arrows.
+  selected(): ReadonlySet<string>;
 }
 
 export interface SurfaceProps {
@@ -592,7 +594,7 @@ export default function Surface(props: SurfaceProps) {
     stopEditing
   });
 
-  onMount(() => props.onReady?.({ root, toCanvas: at, add, edit: (id) => { if (!props.readOnly) setEditing(id); } }));
+  onMount(() => props.onReady?.({ root, toCanvas: at, add, edit: (id) => { if (!props.readOnly) setEditing(id); }, selected }));
 
   // A new empty text card centred on a client point, being edited.
   function write(clientX: number, clientY: number) {
