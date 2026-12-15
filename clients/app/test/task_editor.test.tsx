@@ -339,7 +339,9 @@ describe("task editor", () => {
     submit(first.dialog);
     await first.closed;
 
-    // A second launch from the stored copy, with the server down.
+    // A second launch from the stored copy, with the server down. Closing
+    // the first writes the records copy it holds back for a run of changes.
+    first.store.stop();
     first.server.state.down = true;
     const store = new Store(first.store.storage, { fetch: first.server.fetch });
     store.restore();
