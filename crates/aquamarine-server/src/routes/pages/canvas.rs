@@ -2,9 +2,10 @@
 //! (https://jsoncanvas.org/spec/1.0/). The server checks a plain canvas's
 //! body, reads the notes it links and the text it is searched by, and lists
 //! its cards for the AI. A sealed canvas is read only on the devices.
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde_json::{Map, Value, json};
+use uuid::Uuid;
 
 use super::text;
 
@@ -174,6 +175,84 @@ fn nodes(body: &str) -> (Vec<Value>, Vec<Value>) {
 
 fn field<'a>(item: &'a Value, key: &str) -> &'a str {
     item.get(key).and_then(Value::as_str).unwrap_or_default()
+}
+
+/// The field a note card keeps its note's id in, so the export can point it
+/// at the file that note was written to. Obsidian keeps fields it does not
+/// know.
+pub const PAGE_FIELD: &str = "x_aquamarine_page";
+
+/// The paths ("Work/Budget.md") of the note cards that have no note id.
+pub fn unlinked_note_paths(body: &str) -> Vec<String> {
+    let (nodes, _) = nodes(body);
+    nodes
+        .iter()
+        .filter(|n| field(n, "type") == "file" && n.get(PAGE_FIELD).is_none())
+        .map(|n| field(n, "file"))
+        .filter(|path| note_title(path).is_some())
+        .map(str::to_string)
+        .collect()
+}
+
+/// `body` with each note card without a note id given the id `found` holds
+/// for its lowercased path, or `None` when no card changed.
+pub fn with_pages(body: &str, found: &HashMap<String, Uuid>) -> Option<String> {
+    edit_file_nodes(body, |node| {
+        if node.contains_key(PAGE_FIELD) {
+            return false;
+        }
+        let path = node.get("file").and_then(Value::as_str).unwrap_or_default();
+        let Some(id) = found.get(&path.to_lowercase()) else {
+            return false;
+        };
+        node.insert(PAGE_FIELD.into(), json!(id.to_string()));
+        true
+    })
+}
+
+/// `body` with each card's file set to the path `paths` holds for its note
+/// id, or `None` when no card changed.
+pub fn with_paths(body: &str, paths: &HashMap<Uuid, String>) -> Option<String> {
+    edit_file_nodes(body, |node| {
+        let Some(path) = node
+            .get(PAGE_FIELD)
+            .and_then(Value::as_str)
+            .and_then(|id| Uuid::parse_str(id).ok())
+            .and_then(|id| paths.get(&id))
+        else {
+            return false;
+        };
+        if node.get("file").and_then(Value::as_str) == Some(path.as_str()) {
+            return false;
+        }
+        node.insert("file".into(), json!(path));
+        true
+    })
+}
+
+/// Runs `edit` on each file node; the body is written again only when an
+/// edit changed one, as that puts its fields in name order.
+fn edit_file_nodes(
+    body: &str,
+    mut edit: impl FnMut(&mut Map<String, Value>) -> bool,
+) -> Option<String> {
+    let Ok(mut canvas) = serde_json::from_str::<Value>(body) else {
+        return None;
+    };
+    let mut changed = false;
+    for node in canvas
+        .get_mut("nodes")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+    {
+        if let Some(node) = node.as_object_mut()
+            && node.get("type").and_then(Value::as_str) == Some("file")
+        {
+            changed |= edit(node);
+        }
+    }
+    changed.then(|| canvas.to_string())
 }
 
 /// The Markdown of the text cards, for the links and record references
