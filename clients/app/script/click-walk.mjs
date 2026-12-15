@@ -265,7 +265,7 @@ async function walk(context, url, seeded, doubleClick) {
   page.on("pageerror", (e) => console.log(`page error (${mode}): ${e.message}`));
   const open = async () => {
     await page.goto(`${url}${appPath}#/today`);
-    await page.locator("aside.side nav a[href^='#/']").first().waitFor({ timeout: 30000 });
+    await page.locator("div.side nav a[href^='#/']").first().waitFor({ timeout: 30000 });
     // People's row appears once the extension has started.
     await page.locator("nav[aria-labelledby='side-extensions'] a", { hasText: "People" }).first().waitFor({ timeout: 30000 }).catch(() => {});
   };
@@ -324,13 +324,13 @@ async function walk(context, url, seeded, doubleClick) {
     await landed(name, href);
   };
 
-  const SIDEBAR = "aside.side nav a[href^='#/']";
+  const SIDEBAR = "div.side nav a[href^='#/']";
   const names = (await page.locator(SIDEBAR).allInnerTexts()).map((t) => t.trim());
   if (names.length < 3) fail(`${mode}: the sidebar has ${names.length} links`);
   for (const [i, name] of names.entries()) await clickLink(`sidebar "${name}"`, `${SIDEBAR} >> nth=${i}`);
   if (!names.includes("People")) fail(`${mode}: the sidebar has no People link (links: ${names.join(", ")})`);
 
-  const NOTE = `aside.side a[href='#/page/${seeded.note}']`;
+  const NOTE = `div.side a[href='#/page/${seeded.note}']`;
   if (await shown(NOTE)) await clickLink("tree note \"Walk note\"", NOTE);
   else fail(`${mode}: the page tree does not show "Walk note"`);
 
@@ -474,20 +474,20 @@ async function walkPhone(browser, url, seeded, state, doubleClick) {
     await awayFrom(href);
     await openDrawer();
     await mark();
-    await page.locator(`aside.side a[href='${href}']`).first().tap();
+    await page.locator(`div.side a[href='${href}']`).first().tap();
     await landed(name, href);
   };
 
   // The drawer holds what the bottom bar does not: extensions and the tree.
   await openDrawer();
-  const links = await page.locator("aside.side nav a[href^='#/']").evaluateAll((all) =>
+  const links = await page.locator("div.side nav a[href^='#/']").evaluateAll((all) =>
     all.filter((a) => a.getClientRects().length).map((a) => [a.textContent.trim(), a.getAttribute("href")]));
   await page.evaluate(() => { location.hash = "#/today"; });
   await page.locator(".app.drawer-open").waitFor({ state: "detached", timeout: 3000 }).catch(() => {});
   if (!links.some(([name]) => name === "People")) fail(`${mode}: the drawer has no People link (links: ${links.map(([n]) => n).join(", ")})`);
   for (const [name, href] of links) await tapInDrawer(`drawer "${name}"`, href);
   const note = `#/page/${seeded.note}`;
-  if (await page.locator(`aside.side a[href='${note}']`).count()) await tapInDrawer("drawer note \"Walk note\"", note);
+  if (await page.locator(`div.side a[href='${note}']`).count()) await tapInDrawer("drawer note \"Walk note\"", note);
   else fail(`${mode}: the drawer's tree does not show "Walk note"`);
 
   const BOTTOM = ".bottom-nav a[href^='#/']";

@@ -100,7 +100,7 @@ async function checkControls() {
       return page.evaluate(([fn, sel, sk]) => new Function(`return (${fn})`)()(sel, sk), [appLabels.toString(), selector, skip]);
     };
     const actual = {
-      sidebar: await read("today", "aside.side", '.tree, nav[aria-labelledby="side-extensions"] a:not(.nav-add), .side-resizer'),
+      sidebar: await read("today", "div.side", '.tree, nav[aria-labelledby="side-extensions"] a:not(.nav-add), .side-resizer'),
       tabs: await read("today", ".workspace .tabs", ".tab-list"),
       calendar: await read("calendar", SCREEN_HEADER, ".title-group"),
       lists: await read("tasks", SCREEN_HEADER),
