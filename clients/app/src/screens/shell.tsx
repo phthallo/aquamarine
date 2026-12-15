@@ -397,6 +397,15 @@ export function Shell(props: { store: Store }) {
     if (fromPalette && screen?.focus?.()) return;
     if (hadFocus || fromPalette) focusScreen(ws.main);
   }
+  // The skip link lands on the screen's heading, so the next Tab is the
+  // screen's first control. A note's own headings are the editor's.
+  function skipToMain(e: MouseEvent) {
+    e.preventDefault();
+    const heading = [...ws.main.querySelectorAll<HTMLElement>("h1")].find((h) => !h.closest("[contenteditable]"));
+    const to = heading ?? ws.main;
+    if (!to.hasAttribute("tabindex")) to.tabIndex = -1;
+    to.focus();
+  }
 
   function keydown(e: KeyboardEvent) {
     // The page editor handles its own formatting keys, such as Mod-Shift-k.
@@ -830,6 +839,7 @@ export function Shell(props: { store: Store }) {
 
   return (
     <div class="app" ref={app} classList={{ "drawer-open": drawer() }} style={{ "--sidebar": `${sidebar.width()}px` }}>
+      <a class="skip-link" href="#main" onClick={skipToMain}>Skip to main content</a>
       <header class="mobile-bar">
         <IconButton size="touch" label="Open sidebar" onClick={() => setDrawer(true)} aria-expanded={drawer() ? "true" : "false"}><Menu size={18} /></IconButton>
         {ws.switcher}
@@ -898,7 +908,7 @@ export function Shell(props: { store: Store }) {
       </aside>
       {/* Outside the sidebar, which clips, so it can sit in the gap beside it. */}
       <SidebarResizer width={sidebar.width()} set={sidebar.set} />
-      <main class="content">{ws.el}</main>
+      <main class="content" id="main">{ws.el}</main>
       {/* Before the day's data loads (offline, a failed sync) it is this device's date. */}
       <Show when={chatOpen() && (store().today?.date || isoDate(new Date()))} keyed>{(date) => (
         <DayTray store={s} nav={nav} date={date} offset={0} route={route} docked onClose={() => setChatOpen(false)} />
