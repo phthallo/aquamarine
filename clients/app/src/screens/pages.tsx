@@ -1,5 +1,6 @@
 import { createSignal, createEffect, createMemo, ErrorBoundary, lazy, on, onCleanup, onMount, For, Show, Suspense, type JSX } from "solid-js";
 import type { AttachmentSource } from "./page_editors";
+import { canvasLinkTitle } from "../note_links";
 import { Copy, Archive, ArchiveRestore, BookOpen, CalendarDays, ChevronRight, Ellipsis, Network, NotebookPen, FileCode, FilePlus, FileText, Focus, Folder, FolderPlus, Globe, History, LayoutDashboard, LayoutTemplate, Link, Minimize2, Pencil, Plus, Rows3, Star, Tag, Trash2, Underline } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { mountScreen, useStore } from "../solid";
@@ -87,7 +88,9 @@ function openReference(store: Store, nav: Pick<Nav, "go">, href: string, label: 
 // The editors carry CodeMirror and ProseMirror, which most screens never use.
 const RichEditor = lazy(() => import("./page_editors").then((m) => ({ default: m.RichEditor })));
 const SourceEditor = lazy(() => import("./page_editors").then((m) => ({ default: m.SourceEditor })));
-const CanvasPage = lazy(() => import("../canvas/canvas_page"));
+// The pen layer is fetched alongside the surface and cards, not after them.
+const CanvasInk = lazy(() => import("../canvas/ink_layer").then((m) => ({ default: m.InkLayer })));
+const CanvasPage = lazy(() => { void CanvasInk.preload(); return import("../canvas/canvas_page"); });
 // Fetched while the browser is idle, so the first note opened does not wait
 // for it. A failure here is left for the open itself to report.
 if (typeof requestIdleCallback === "function") requestIdleCallback(() => { import("./page_editors").catch(() => {}); }, { timeout: 10_000 });
@@ -459,8 +462,7 @@ function PageEditor(props: PageViewProps) {
     const target = props.store.linkTarget(name);
     if (target) props.nav.page(target.id);
     else if (props.store.attachments.find(name)) void props.store.attachments.download(name);
-    // TODO(canvas surface): a missing "Board.canvas" (canvasLinkTitle) should
-    // make a canvas titled "Board" once the surface has a new-canvas path.
+    else if (canvasLinkTitle(name)) props.nav.page(props.store.createPage(canvasLinkTitle(name)!, "", null, "canvas").id);
     else props.nav.newPage(name);
   }
 
@@ -736,7 +738,7 @@ function PageEditor(props: PageViewProps) {
       <Show when={serverId()}>{(id) => <NoteProposal store={props.store} pageId={id()} body={body()} title={title()} reading={mode() === "read"} />}</Show>
       <Show when={page()?.kind === "canvas"}>
         <Suspense>
-          <CanvasPage store={props.store} nav={props.nav} pageId={page()?.id ?? null} body={body()} onBody={(next) => { setBody(next); changed(); }} readOnly={!!page()?.locked || waitingForKeys()} />
+          <CanvasPage store={props.store} nav={props.nav} pageId={page()?.id ?? null} body={body()} onBody={(next) => { setBody(next); changed(); }} readOnly={!!page()?.locked || waitingForKeys()} ink={(slot) => <CanvasInk slot={slot} />} />
         </Suspense>
       </Show>
       <Show when={!proposed() && page()?.kind !== "canvas"}><Show

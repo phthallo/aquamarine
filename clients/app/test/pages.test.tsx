@@ -247,6 +247,20 @@ describe("page", () => {
     expect(nav.newPage).toHaveBeenCalledWith("Node.js");
   });
 
+  it("makes a canvas, not a note, from a link to a missing .canvas file", async () => {
+    const pages = [{ id: "p1", title: "Trip", body: "Plan on [[Board.canvas]]", links: ["Board.canvas"], updated_at: "2026-11-01T00:00:00Z" }];
+    const { el, screen, store } = await open(pages, "p1");
+    await showMode(screen, "Read");
+    vi.mocked(nav.page).mockClear();
+    vi.mocked(nav.newPage).mockClear();
+    q<HTMLAnchorElement>(el, 'a.wikilink.missing[data-wiki="Board.canvas"]').click();
+    const made = [...store.pages.values()].find((p) => p.title === "Board");
+    expect(made?.kind).toBe("canvas");
+    expect(nav.page).toHaveBeenCalledWith(made!.id);
+    expect(nav.newPage).not.toHaveBeenCalled();
+    screen.dispose!();
+  });
+
   it("shows a sum's answer in read mode, as the editor does", async () => {
     const pages = [{ id: "p1", title: "Costs", body: "3 * 12.50 =\n\n```\n2 + 2 =\n```", updated_at: "2026-11-01T00:00:00Z" }];
     const { el, screen } = await open(pages, "p1");
