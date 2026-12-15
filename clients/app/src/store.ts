@@ -4586,6 +4586,7 @@ export class Store extends EventTarget {
       const unkept = [...this._unkept].flatMap(([k, list]) => (k === key || k.startsWith(`${key}-`) || k.startsWith(left) ? (this._unkept.delete(k), list) : []));
       if (kept.length || unkept.length) {
         this.outbox = [...kept, ...unkept, ...this.outbox];
+        this.replayKept([...kept, ...unkept]);
         this.changed();
       }
       const dropped = await this.dropUnqueued(base).catch((e) => {
@@ -4817,6 +4818,25 @@ export class Store extends EventTarget {
       this.accounts = this.me?.accounts || [];
     } catch {
       this.writeCopy("snapshot", null);
+    }
+  }
+
+  // The records copy is written a moment after a change (see snapshot), so
+  // one kept from before a crash can lack writes the kept outbox holds. They
+  // are made again, in order, so what is shown is what will be sent: an edit
+  // on top of an older body would otherwise replace the lost one.
+  private replayKept(entries: Entry[]) {
+    for (const e of entries) {
+      if (e.sealed) continue;
+      if (e.kind === "page.create" && !this.pages.has(e.id)) {
+        this.pages.set(e.id, { id: e.id, kind: e.page_kind ?? "page", title: e.title, body: e.body, parent_id: e.parent_id ?? null, tags: [], links: [], updated_at: new Date(e.at ?? Date.now()).toISOString() });
+      } else if (e.kind === "page.update" && this.pages.has(e.id)) {
+        this.pages.set(e.id, { ...this.pages.get(e.id)!, ...e.attrs });
+      } else if (e.kind === "task.create" && e.attrs.parent_id == null && !this.tasks.has(e.id)) {
+        this.tasks.set(e.id, { status: "inbox", position: 1e9, tags: [], ...e.attrs, id: e.id } as Task);
+      } else if (e.kind === "task.update" && this.tasks.has(e.id)) {
+        this.tasks.set(e.id, { ...this.tasks.get(e.id)!, ...e.attrs });
+      }
     }
   }
 
