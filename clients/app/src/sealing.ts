@@ -104,9 +104,17 @@ export class Sealing {
   }
 
   // Waits for the workspace's encryption state on first use, so a write
-  // made right after start-up is not sent as plain text.
+  // made right after start-up is not sent as plain text. With no network, a
+  // collection this device last saw unencrypted answers false: such a
+  // workspace keeps no key answers to load offline.
   async encrypts(collection: "pages" | "calendar_events") {
-    await this.keys.ready();
+    try {
+      await this.keys.ready();
+    } catch (e) {
+      const unreachable = e instanceof ApiError && e.unreachable && e.status === 0;
+      if (unreachable && !this.keys.stateUnknown && !this.keys.encrypted(CORE, collection)) return false;
+      throw e;
+    }
     return this.keys.encrypted(CORE, collection);
   }
 
