@@ -787,7 +787,7 @@ export class ExtensionHost extends EventTarget {
 
   // The manifest an entry would install, to show what it changes first.
   async preview(entry: IndexEntry) {
-    const manifest = validateManifest(await (await this.fetchOk(new URL("manifest.json", this.entryBase(entry)).href)).json());
+    const manifest = validateManifest(await (await this.fetchOk(this.entryFile(entry, "manifest.json"))).json());
     if (manifest.id !== entry.id) throw new Error(`The index lists ${entry.id} but its manifest says ${manifest.id}`);
     return manifest;
   }
@@ -798,17 +798,26 @@ export class ExtensionHost extends EventTarget {
     return base;
   }
 
+  // A file of the entry, at an address that changes with each version. The
+  // server sends a year-long max-age, and a CDN in front of it may ignore
+  // the request's no-cache and keep serving the last version's file.
+  private entryFile(entry: IndexEntry, path: string) {
+    const url = new URL(path, this.entryBase(entry));
+    const version = entry.sha256 ?? entry.version;
+    if (version) url.searchParams.set("v", version);
+    return url.href;
+  }
+
   // `reviewed` is the manifest the person was shown; a different set of
   // scopes or tools by now is refused.
   async install(entry: IndexEntry, reviewed?: Manifest) {
-    const base = this.entryBase(entry);
     const manifest = await this.preview(entry);
     const current = this.installed.get(manifest.id);
     if (current?.source === "folder") throw new Error(`${manifest.name} is already loaded from the extensions folder`);
     if (reviewed && Object.values(manifestChanges(reviewed, manifest, this.choiceOf(manifest.id))).some((list) => list.length)) {
       throw new Error(`${manifest.name} changed since you reviewed it. Try again.`);
     }
-    const code = await (await this.fetchOk(new URL(manifest.main, base).href)).text();
+    const code = await (await this.fetchOk(this.entryFile(entry, manifest.main))).text();
     if (code.length > CODE_LIMIT) throw new Error(`${manifest.main} is larger than ${CODE_LIMIT / 1024} KB`);
     if (entry.sha256 && await sha256Hex(code) !== entry.sha256) throw new Error(`${manifest.name}'s code doesn't match the index`);
     // A copy from another index starts with no token, registration or
