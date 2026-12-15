@@ -1,0 +1,32 @@
+.canvas-surface {
+  --canvas-ink-1: #e5484d;
+  --canvas-ink-2: #f76b15;
+  --canvas-ink-3: #d6a500;
+  --canvas-ink-4: #30a46c;
+  --canvas-ink-5: #00a2c7;
+  --canvas-ink-6: #8e4ec6;
+}
+.canvas-surface:is([data-ink-tool="pen"], [data-ink-tool="eraser"]) { cursor: crosshair; }
+
+/* In canvas units at the world's origin; paths reach out past it. */
+.canvas-ink { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
+.canvas-ink path.erasing { opacity: 0.25; }
+
+.canvas-ink-tools {
+  position: absolute;
+  left: var(--space);
+  bottom: var(--space);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  max-width: calc(100% - 2 * var(--space));
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.canvas-ink-tools .icon-btn[aria-pressed="true"] { background: var(--accent-soft); color: var(--ink); }
+.canvas-ink-sep { width: 1px; align-self: stretch; margin: 2px; background: var(--line); }
+.canvas-ink-dot { display: block; border-radius: 50%; background: currentColor; }
+.canvas-ink-swatch { display: block; width: 12px; height: 12px; border-radius: 50%; }
