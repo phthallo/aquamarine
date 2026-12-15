@@ -240,6 +240,29 @@ describe("AI layouts", () => {
     store.stop();
   });
 
+  it("beside changes: a note made on this device is asked about by its server id, and a thread about it stays open after its first sync", async () => {
+    const { store, runs } = await open("anchored", "inbox");
+    const local = store.createPage("Board", "Plan the trip");
+    location.hash = `#/page/${local.id}`;
+    await store.sync();
+    await wait(50);
+    const id = store.serverId(local.id);
+    expect(id).not.toBe(local.id);
+
+    type(document.querySelector<HTMLTextAreaElement>(".ai-pill-ask textarea")!, "what is here?");
+    await wait(400);
+    expect(runs()[0].body.context.page_id).toBe(id);
+
+    // The canvas names its own route by the page's id, which is the server's
+    // once synced, while the address keeps the local one.
+    const thread = store.ai.branch({ route: `page/${id}` });
+    await store.ai.ask("and this?", { screen: "page", page_id: id }, thread.id);
+    await wait(400);
+    expect(document.querySelectorAll(".ai-card")).toHaveLength(2);
+    expect(document.querySelectorAll(".ai-card[data-folded]")).toHaveLength(0);
+    store.stop();
+  });
+
   it("beside changes: dragging + onto a calendar day starts a thread about that day, a click or a wobble does not, an untouched card survives the next one, and a card's + branches from it", async () => {
     const { store, runs } = await open("anchored", "calendar");
     const day = content().querySelector<HTMLElement>("[data-date]")!;
