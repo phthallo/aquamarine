@@ -1614,7 +1614,9 @@ button.notif { position: relative; padding-right: 32px; }
 }
 .doc .toolbar .mode button { padding: 4px 8px; font-size: var(--text-xs); display: inline-flex; align-items: center; }
 /* Page editors. Both use the theme's body font; only code is monospace. */
-.doc .rich-host, .doc .source-host { min-height: 60vh; display: flex; flex-direction: column; }
+/* The editor grows into the room left under the text, so a click there
+   reaches it without the page growing taller than the pane. */
+.doc .rich-host, .doc .source-host { flex: 1 0 auto; display: flex; flex-direction: column; }
 .doc .rich { flex: 1; outline: none; color: var(--ink); max-width: none; }
 .doc .rich[data-empty]::before { content: attr(data-placeholder); position: absolute; color: var(--ink-3); pointer-events: none; }
 .doc .rich .wikilink { color: var(--link); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--link) 35%, transparent); text-underline-offset: 2px; }

@@ -646,7 +646,7 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
 
 /* Pages / editor */
 .doc .title-input:focus { outline: none; }
-.doc textarea.body { border: 0; padding: 0; background: transparent; min-height: 60vh; font-family: var(--font-mono); font-size: var(--text-base); line-height: 1.6; resize: none; }
+.doc textarea.body { border: 0; padding: 0; background: transparent; flex: 1 0 auto; font-family: var(--font-mono); font-size: var(--text-base); line-height: 1.6; resize: none; }
 .doc textarea.body:focus { outline: none; }
 .doc .save-state { font-size: var(--text-xs); color: var(--ink-3); min-height: 18px; }
 .prose { max-width: 72ch; line-height: 1.65; }
@@ -657,6 +657,7 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
 .prose ul { list-style: disc; padding-left: 22px; margin: 0 0 12px; }
 .prose ol { list-style: decimal; padding-left: 22px; margin: 0 0 12px; }
 .prose li.todo { list-style: none; margin-left: -22px; }
+.prose li :is(ul, ol), .prose li p:has(+ :is(ul, ol)) { margin-bottom: 0; }
 .prose blockquote { border-left: 3px solid var(--line-strong); margin: 0 0 12px; padding-left: 12px; color: var(--ink-2); }
 .prose a.wikilink { color: var(--link); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--link) 35%, transparent); text-underline-offset: 2px; }
 .prose a.wikilink.missing { color: var(--ink-3); text-decoration-style: dashed; text-decoration-color: currentColor; }
