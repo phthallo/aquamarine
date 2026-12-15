@@ -1735,7 +1735,7 @@ button.notif { position: relative; padding-right: 32px; }
 .sg-body { display: grid; gap: 8px; min-width: 0; }
 .sg-subhead { padding: 4px 0 2px; color: var(--ink-3); font-size: var(--text-xs); }
 .sg-note { color: var(--ink-2); font-size: var(--text-xs); overflow-wrap: anywhere; }
-.sg-answer { color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 320px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--sg-line) transparent; }
+.sg-answer { color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 320px; overflow-y: auto; }
 .sg-answer[data-waiting] { color: var(--ink-2); }
 .sg-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .sg-chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; height: 26px; padding: 0 8px; border: 1px solid transparent; border-radius: var(--sg-chip-radius); background: var(--surface-2); color: var(--ink); font: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1924,7 +1924,7 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
    Width alone decides this: a short but wide tile keeps the column, which
    scrolls with the page instead of sticking past the bottom edge. */
 [data-tile-short] .settings-tabs { position: static; }
-[data-tile="compact"] .settings-tabs { flex-direction: row; align-items: center; overflow-x: auto; scrollbar-width: thin; }
+[data-tile="compact"] .settings-tabs { flex-direction: row; align-items: center; overflow-x: auto; }
 [data-tile="compact"] .settings-tab-group { display: contents; }
 [data-tile="compact"] .settings-tab-heading { position: static; flex: none; padding: 0 4px 0 12px; line-height: normal; }
 [data-tile="compact"] .settings-tab-group:first-child .settings-tab-heading { padding-left: 0; }

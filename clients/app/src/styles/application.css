@@ -97,6 +97,8 @@
   --state-hover: color-mix(in srgb, var(--ink) 6%, transparent);
   /* The keyboard-highlighted option in pickers, the palette and menus. */
   --option-active: var(--state-hover);
+  --scroll-thumb: color-mix(in srgb, var(--ink-3) 35%, transparent);
+  --scroll-thumb-hover: color-mix(in srgb, var(--ink-3) 60%, transparent);
   /* Behind dialogs and the drawer; the dark themes set a darker one. */
   --scrim: rgb(10 22 51 / 0.4);
   /* Height of the on-screen keyboard, set by ui/keyboard-inset.ts. */
@@ -231,6 +233,22 @@
 *, *::before, *::after { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html { height: 100%; }
+
+/* Scrollbars. Chrome and WebKitGTK (the desktop app) take the ::-webkit-
+   rules, the only way to drop Chrome's arrow buttons; Chrome would ignore
+   them if scrollbar-color were set, so Firefox alone gets the standard
+   properties. :where keeps these below a component's scrollbar-width: none. */
+@supports not selector(::-webkit-scrollbar) {
+  :where(*) { scrollbar-width: thin; scrollbar-color: var(--scroll-thumb) transparent; }
+  /* Firefox cannot style a hovered thumb, so the area under the pointer
+     gets the stronger one. */
+  @media (hover: hover) { :where(*):hover { scrollbar-color: var(--scroll-thumb-hover) transparent; } }
+}
+::-webkit-scrollbar { width: 10px; height: 10px; background: transparent; }
+::-webkit-scrollbar-button, ::-webkit-scrollbar-corner { display: none; background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--scroll-thumb); background-clip: padding-box; border: 2px solid transparent; border-radius: 999px; }
+::-webkit-scrollbar-thumb:hover { background-color: var(--scroll-thumb-hover); }
+
 body {
   margin: 0;
   min-height: 100%;
@@ -510,7 +528,7 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
 .vcol > h2 b { display: inline-grid; place-items: center; min-width: 22px; height: 22px; padding: 0 3px; border-radius: 999px; font-variant-numeric: tabular-nums; }
 .vcol > h2 small { color: var(--ink-3); font-weight: 400; margin-left: 6px; }
 .view .count { color: var(--ink-3); font-weight: 400; font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
-.vboard { display: grid; grid-template-columns: repeat(var(--cols, 4), minmax(170px, 1fr)); gap: 10px; align-items: stretch; min-height: calc(100cqh - 230px); overflow-x: auto; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+.vboard { display: grid; grid-template-columns: repeat(var(--cols, 4), minmax(170px, 1fr)); gap: 10px; align-items: stretch; min-height: calc(100cqh - 230px); overflow-x: auto; }
 .vboard.days { grid-template-columns: repeat(var(--cols, 7), minmax(118px, 1fr)); }
 .vgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; align-items: start; }
 .vcol { background: var(--surface); border-radius: var(--radius-lg); padding: 8px 8px 10px; min-height: 120px; display: flex; flex-direction: column; min-width: 0; }
@@ -536,7 +554,7 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
 .vboard > .vcol { max-height: calc(100cqh - 200px); }
 .vnav + .vboard > .vcol { max-height: calc(100cqh - 245px); }
 .vmatrix > .vcol { max-height: calc((100cqh - 210px) / 2); min-height: 160px; }
-:is(.vboard, .vmatrix) > .vcol .vcards { overflow-y: auto; min-height: 40px; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+:is(.vboard, .vmatrix) > .vcol .vcards { overflow-y: auto; min-height: 40px; }
 :is(.vboard, .vmatrix) > .vcol .vcards > .vcard { flex: none; }
 .vmatrix .vcol:first-child { background: color-mix(in srgb, var(--danger) 8%, var(--surface)); }
 .vmatrix .vcol:nth-child(2) { background: color-mix(in srgb, var(--accent) 8%, var(--surface)); }
