@@ -86,6 +86,29 @@ describe("the sidebar in the shell", () => {
     expect(location.hash).toBe("#/calendar");
     dispose();
   });
+
+  // With the setting off a click shows the link in the current tab at once.
+  // A hash change made before that click's hashchange arrives, back to the
+  // route the tab had, must still reach the tab.
+  it("keeps the tab on a hash changed right after a link click with double-click new tab off", async () => {
+    const server = fakeServer({ preferences: { double_click_new_tab: false } });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    location.hash = "#/today";
+    const root = document.createElement("div");
+    document.body.append(root);
+    const dispose = render(() => <Shell store={store} />, root);
+    await wait(30);
+    root.querySelector<HTMLElement>('.side nav a[href="#/calendar"]')!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1, button: 0 }));
+    location.hash = "#/today";
+    await wait(30);
+    root.querySelector<HTMLElement>('button[aria-label="New tab"]')!.click();
+    await wait(30);
+    root.querySelector<HTMLElement>(".tab-list [role=tab]")!.click();
+    await wait(30);
+    expect(location.hash).toBe("#/today");
+    dispose();
+  });
 });
 
 describe("a tag chip in the shell", () => {
