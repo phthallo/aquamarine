@@ -1041,7 +1041,8 @@ describe("outbox", () => {
     ["## 🛒\n- milk", [["milk", null, []]]],
     ["## Home\n- vacuum\n\n## Work\n- email Bob", [["vacuum", "pr2", []], ["email Bob", "pr1", []]]],
     ["## Groceries\nmilk", [["## Groceries", null, []], ["milk", null, []]]],
-    ["- milk\n## Later", [["milk", null, []]]]
+    ["- milk\n## Later", [["milk", null, []]]],
+    ["- [ ] milk\n* [x] eggs\n1. [ ] call Bob\n[ ] bread", [["milk", null, []], ["eggs", null, []], ["call Bob", null, []], ["bread", null, []]]]
   ])("shows an unsent capture's heading as the project or tag of the tasks under it: %j", async (text, want) => {
     const projects = [{ id: "pr1", name: "Work", keyword: "work", position: 0, archived_at: null }, { id: "pr2", name: "Home", keyword: null, position: 1, archived_at: null }];
     const { store, server } = make({ projects }, { server: "https://s", token: "tok", account: "a1" });

@@ -272,7 +272,7 @@ function names(e: Entry): unknown[] {
 }
 // The kinds of create whose record stays as a draft when refused.
 const DRAFTS = new Set(["task.create", "capture", "page.create"]);
-const CAPTURE_BULLET = /^\s*(?:[-*•]|\d+[.)]|\[ \]|\[x\])\s+/i;
+const CAPTURE_BULLET = /^\s*(?:(?:[-*•]|\d+[.)])\s+(?:\[[ x]\]\s+)?|\[[ x]\]\s+)+/i;
 // The server's `candidates` (routes/captures.rs): the lines a capture makes
 // tasks of, the bulleted ones when any line has a bullet, each with the
 // plain line directly above its list as its heading.
