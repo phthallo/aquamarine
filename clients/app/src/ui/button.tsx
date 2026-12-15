@@ -1,3 +1,15 @@
+// Which button where:
+// - One filled (default) button per area, for its main action.
+// - Header toolbars use outline for every secondary action: view pickers,
+//   filters and OverflowMenu actions alike.
+// - Icon-only controls are ghost: IconButton, a "More" trigger, steppers.
+//   A header button whose label folds away in a small tile stays outline,
+//   so the bar does not change style as it narrows.
+// - Ghost with a label is for low-rank actions in rows, cards and dialogs
+//   (Dismiss, Undo, Restore), not for header actions.
+// - AI entry points take the style of their neighbours, never a style of
+//   their own.
+// - Colours come from the theme tokens in ui.css, never literal values.
 import type { JSX, ValidComponent } from "solid-js"
 import { splitProps } from "solid-js"
 

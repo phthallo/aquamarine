@@ -371,7 +371,7 @@ export function adaptiveButton(a) {
 }
 
 // A row of buttons that fits its pane, laid out like the app's topbars:
-// quiet secondary buttons, then the "More" menu, then the primary action.
+// outlined secondary buttons, then the "More" menu, then the primary action.
 // At its `collapse` size (compact by default) and smaller an action moves
 // into the menu ("always" keeps it there), and one with an icon that
 // collapses at compact or never shows only the icon at medium. The app's
@@ -384,13 +384,12 @@ export function overflowMenu(actions, { label = "More actions" } = {}) {
     if (at !== "never" && at !== "always" && !SIZES.includes(at)) throw new Error("collapse is compact, medium, always or never");
     return a.primary ? "never" : at;
   };
-  const barClass = (a) => (a.danger || a.primary ? buttonClass(a) : "btn-quiet");
   const button = (a) => {
     const at = collapseOf(a);
     const collapse = attr("data-collapse", at === "never" ? null : at);
-    if (!a.icon) return html`<button type="button" class="${barClass(a)} small"${raw(doing(a) + collapse)}>${a.label}</button>`;
+    if (!a.icon) return html`<button type="button" class="${buttonClass(a)} small"${raw(doing(a) + collapse)}>${a.label}</button>`;
     const iconOnly = a.primary ? "compact" : at === "never" || at === "compact" ? "medium" : null;
-    return html`<button type="button" class="${barClass(a)} small ext-adaptive" aria-label="${a.label}" title="${a.title || a.label}"${raw(doing(a) + collapse + attr("data-icon-only", iconOnly))}><span class="ext-icon" data-icon="${a.icon}"></span><span class="ext-label">${a.label}</span></button>`;
+    return html`<button type="button" class="${buttonClass(a)} small ext-adaptive" aria-label="${a.label}" title="${a.title || a.label}"${raw(doing(a) + collapse + attr("data-icon-only", iconOnly))}><span class="ext-icon" data-icon="${a.icon}"></span><span class="ext-label">${a.label}</span></button>`;
   };
   const folding = list.filter((a) => collapseOf(a) !== "never");
   const menu = folding.length

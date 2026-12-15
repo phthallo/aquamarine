@@ -40,7 +40,7 @@ const MenuIcon = (props: { icon?: Component<LucideProps> | undefined }) => (
 )
 
 const BarAction = (props: { action: Action }) => {
-  const variant = () => (props.action.primary ? "default" : "ghost") as "default" | "ghost"
+  const variant = () => (props.action.primary ? "default" : "outline") as "default" | "outline"
   const button = () => (
     <Show when={props.action.icon} fallback={
       <Button size="sm" variant={variant()} title={props.action.title} disabled={props.action.disabled} aria-pressed={props.action.pressed} aria-expanded={props.action.expanded} onClick={() => props.action.run()}>{props.action.label}</Button>
