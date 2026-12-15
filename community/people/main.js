@@ -492,8 +492,8 @@ function overviewTab(record, everyone, interactions) {
 
 function notesSection(record) {
   const p = shown(record.data);
-  return `<section class="section ext-notes-section"><h2>Notes</h2>` +
-      aquamarine.ui.autosave("notes", p.notes || "", { action: "notes", multiline: true, rows: 4, maxLength: 20000, label: `Notes about ${p.name}` }) +
+  return `<section class="section">` +
+      aquamarine.ui.writingField("notes", p.notes || "", { action: "notes", label: "Notes", maxLength: 20000 }) +
     `</section>` +
     `<section class="section"><h2>Linked from</h2>${aquamarine.ui.mentions(record.id, { empty: `Nothing links ${p.name} yet. Type @ in a note, or link them from a task, event or recipe.`, noteAction: { action: "log_note", label: "Log as hangout" } })}</section>`;
 }
@@ -527,8 +527,8 @@ function quickLog(record, everyone, last = "") {
   const draft = logDrafts.get(record.id) || {};
   const kinds = [...Object.entries(KINDS), [LIFE_EVENT, "Life event"]];
   const kindOptions = kinds.map(([k, label]) => `<option value="${k}"${k === (draft.kind || "talked") ? " selected" : ""}>${label}</option>`).join("");
-  const next = `<div class="ext-next"><span aria-hidden="true">Next time</span>` +
-    aquamarine.ui.autosave("next_time", p.next_time || "", { action: "next_time", multiline: true, rows: 1, maxLength: 2000, label: `Next time with ${p.name}` }) + `</div>`;
+  const next = `<div class="ext-next">` +
+    aquamarine.ui.writingField("next_time", p.next_time || "", { action: "next_time", label: "Next time", maxLength: 2000 }) + `</div>`;
   return next +
     `<form class="ext-quicklog" data-action="log">` +
       `<textarea name="summary" rows="2" maxlength="5000" placeholder="What did you talk about?" aria-label="What did you talk about?">${escape(draft.summary || "")}</textarea>` +

@@ -2953,9 +2953,7 @@ body:has(.today-tray .composer, .canvas-page) .ai-pill-ask:not(:focus-within, :h
 .ext-row { display: flex; flex-wrap: wrap; gap: 12px; }
 .ext-fieldset { border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px 12px; margin: 0; display: flex; flex-direction: column; gap: 10px; }
 .ext-fieldset legend { font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); padding: 0 4px; }
-.ext-next { display: grid; grid-template-columns: auto 1fr; align-items: start; gap: 12px; margin: 0 0 10px; }
-.ext-next > span { padding-top: 9px; font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); }
-.ext-next textarea { width: 100%; box-sizing: border-box; min-height: 0; field-sizing: content; resize: none; font: inherit; line-height: 1.5; }
+.ext-next { margin: 0 0 12px; }
 .ext-quicklog { display: flex; flex-direction: column; gap: 8px; margin: 0 0 24px; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); }
 .ext-quicklog > textarea { width: 100%; box-sizing: border-box; min-height: 0; field-sizing: content; resize: none; font: inherit; line-height: 1.5; }
 .ext-quicklog-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
@@ -2995,7 +2993,6 @@ form:not(:has(select[data-picker="choices"] option:checked)) .ext-needs-choice {
    field would grow down, as a label is a column. */
 .ext-log > input[type="text"], .ext-log > .ext-field:has(> input[type="text"]) { flex: 1 1 200px; }
 .ext-log > .ext-tag-input { flex: 1 1 220px; }
-.ext-notes-section textarea { display: block; width: 100%; box-sizing: border-box; min-height: 96px; field-sizing: content; resize: vertical; font: inherit; line-height: 1.5; }
 .ext-log-list { list-style: none; margin: 0; padding: 0; }
 .ext-log-list > li { padding: 10px 0; border-bottom: 1px solid var(--line); font-size: var(--text-base); }
 .ext-log-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
