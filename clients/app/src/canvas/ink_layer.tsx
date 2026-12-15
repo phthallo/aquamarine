@@ -42,7 +42,7 @@ const capital = (s: string) => s[0].toUpperCase() + s.slice(1);
 
 export const inkFill = (color: string | undefined) => {
   const preset = presetVar(color);
-  return color === undefined ? "var(--ink)" : preset ? `var(${preset})` : color;
+  return color === undefined ? "var(--ink)" : preset ? `var(${preset}-line)` : color;
 };
 
 type Freehand = Awaited<ReturnType<typeof loadFreehand>>;
