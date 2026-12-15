@@ -4,6 +4,7 @@ import { render } from "solid-js/web";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { PageTree, moveDestinations } from "../src/screens/page_tree";
+import { NoteStatus } from "../src/screens/pages";
 
 const nav = { page() {}, newPage() {} };
 const pages = [
@@ -144,6 +145,21 @@ describe("page tree", () => {
       await vi.waitFor(() => expect(document.activeElement).toBe(beta));
       store.stop();
     });
+  });
+
+  it("shows a note's edited time in the Notes list as the note header shows it", async () => {
+    const edited = new Date(Date.now() - 7 * 3600_000).toISOString();
+    const server = fakeServer({ pages: [...pages, { id: "n1", title: "Plan", kind: "page", body: "", tags: [], updated_at: edited }] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const root = document.createElement("div");
+    document.body.append(root);
+    render(() => <><PageTree store={store} nav={nav} detail /><NoteStatus edited={edited} state="" /></>, root);
+    const listed = root.querySelector(".tree-row.note .when")!.textContent;
+    const header = root.querySelector(".note-status [aria-hidden=true]")!.textContent;
+    expect(listed).toBe("7h ago");
+    expect(listed).toBe(header);
+    store.stop();
   });
 
   it("stops a rename at the server's 200-character title limit", async () => {

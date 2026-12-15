@@ -854,7 +854,7 @@ function RecentWidget(props: WidgetProps) {
     <WidgetBody class="recent-list" ref={setRoot}>
       <OpenButton head={props.head} label="Open notes" onOpen={() => props.nav.open("pages")} />
       <For each={pages()} fallback={<WidgetEmpty text="No notes yet" />}>{(p) => (
-        <a class="recent" href="#" onClick={(e) => { e.preventDefault(); props.nav.page(p.id); }} {...draggable({ type: "page", page_id: p.id }, noteTitle(p))}><span>{noteTitle(p)}</span><span class="when">{fmtRelative(editedAt(p))}</span></a>
+        <a class="recent" href="#" onClick={(e) => { e.preventDefault(); props.nav.page(p.id); }} {...draggable({ type: "page", page_id: p.id }, noteTitle(p))}><span>{noteTitle(p)}</span><span class="when">{fmtRelative(editedAt(p), "short")}</span></a>
       )}</For>
     </WidgetBody>
   );

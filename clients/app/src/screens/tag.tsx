@@ -106,7 +106,7 @@ export function TagSummary(props: { store: Store; nav: Nav; name: string }) {
         <section class="section">
           <h2>Notes <span class="count">{pages().length}</span></h2>
           <For each={pages()}>{(p) => (
-            <RecordRow href={`#/page/${p.id}`} icon={FileText} glyph={p.icon || undefined} title={noteTitle(p)} when={fmtRelative(editedAt(p))} {...draggable({ type: "page", page_id: p.id }, noteTitle(p))} />
+            <RecordRow href={`#/page/${p.id}`} icon={FileText} glyph={p.icon || undefined} title={noteTitle(p)} when={fmtRelative(editedAt(p), "short")} {...draggable({ type: "page", page_id: p.id }, noteTitle(p))} />
           )}</For>
         </section>
       </Show>
