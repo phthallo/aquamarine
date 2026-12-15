@@ -242,8 +242,19 @@ function placeWhenQuiet() {
   quiet = setTimeout(() => { if (noteBox?.isConnected && typeof requestAnimationFrame === "function") queuePlace(); }, QUIET_MS);
 }
 
-// The bars on the page when the note was last placed.
+// The bars on the page, kept from one note to the next: searching a long
+// list for them takes about 10 ms. `stale` is set when a bar may have come;
+// one that went or no longer matches is dropped when the note is placed.
 let known: Element[] = [];
+let stale = true;
+let watched: HTMLElement | null = null;
+
+function addsBar(record: MutationRecord) {
+  const target = record.target;
+  if (record.type === "attributes") return target instanceof Element && target.matches(BARS) && !known.includes(target);
+  for (const n of record.addedNodes) if (n instanceof Element && (n.matches(BARS) || n.querySelector(BARS))) return true;
+  return false;
+}
 
 // True when a change may have moved, added or removed a bar.
 function touchesBar(record: MutationRecord, note: HTMLElement) {
@@ -256,6 +267,11 @@ function touchesBar(record: MutationRecord, note: HTMLElement) {
   for (const n of record.removedNodes) if (n instanceof Element && holds(n)) return true;
   for (const n of record.addedNodes) if (n instanceof Element && (n.matches(BARS) || n.querySelector(BARS))) return true;
   return false;
+}
+
+function unwatch() {
+  watching?.disconnect();
+  watching = null;
 }
 
 function isBar(el: Element, note: HTMLElement) {
@@ -274,29 +290,42 @@ function placeNote() {
   queued = false;
   const el = noteBox?.isConnected ? noteBox : null;
   if (!el || el.hidden) {
-    watching?.disconnect();
-    watching = null;
-    known = [];
     clearTimeout(quiet);
     window.removeEventListener("resize", queuePlace);
+    if (stale) unwatch();
     return;
   }
+  window.addEventListener("resize", queuePlace);
+  if (watched !== document.body) unwatch();
+  // The watch goes on after the note hides, so the next note knows whether
+  // any bar came in between. Once one has, the next note searches again
+  // anyway, so the watch stops until then.
   if (!watching && typeof MutationObserver === "function") {
-    const note = el;
-    watching = new MutationObserver((records) => { if (records.some((r) => touchesBar(r, note))) placeWhenQuiet(); });
-    watching.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style", "hidden", "open"] });
-    window.addEventListener("resize", queuePlace);
+    watched = document.body;
+    stale = true;
+    watching = new MutationObserver((records) => {
+      if (!stale && records.some(addsBar)) stale = true;
+      const shown = noteBox?.isConnected && !noteBox.hidden ? noteBox : null;
+      if (shown) { if (records.some((r) => touchesBar(r, shown))) placeWhenQuiet(); }
+      else if (stale) unwatch();
+    });
+    watching.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style", "hidden", "open", "role", "data-bottom-chrome"] });
   }
-  known = [...document.querySelectorAll(BARS)];
+  if (stale || !watching) {
+    known = [...document.querySelectorAll(BARS)];
+    stale = false;
+  } else known = known.filter((bar) => bar.isConnected && bar.matches(BARS));
   if (getComputedStyle(el).bottom === "auto") return;
   const note = el.getBoundingClientRect();
   // Measured where the note would be with no lift; the lift moves it up only.
   const lifted = Number.parseFloat(el.style.getPropertyValue("--note-lift")) || 0;
   const bottom = note.bottom + lifted;
   const across = (r: DOMRect) => r.width > 0 && r.height > 0 && r.left < note.right && r.right > note.left;
-  const modal = document.querySelector("[aria-modal=true]");
+  // aria-modal is only valid on a dialog role, so the known bars hold any modal.
+  const dialogs = known.filter((b) => b.matches(DIALOGS));
+  const modal = dialogs.some((b) => b.getAttribute("aria-modal") === "true");
   const bars: Element[] = [];
-  for (const bar of modal ? known.filter((b) => b.matches(DIALOGS)) : known) {
+  for (const bar of modal ? dialogs : known) {
     if (!isBar(bar, el)) continue;
     const r = bar.getBoundingClientRect();
     if (across(r) && r.top < bottom + NOTE_GAP && r.bottom > bottom - note.height) bars.push(bar);
