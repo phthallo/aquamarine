@@ -106,6 +106,8 @@ const editable = (n: CanvasNode) => n.type === "text" || n.type === "group";
 const ARROW_STEP = 8;
 const ARROW_STEP_BIG = 64;
 const KEY_ZOOM = 1.25;
+const ZOOM_SETTLE_MS = 150;
+const DETAIL: Record<Level, number> = { rects: 0, title: 1, full: 2 };
 // A press that moves less than this is a click.
 const CLICK_SLOP = 4;
 const SIDES: Side[] = ["top", "right", "bottom", "left"];
@@ -214,8 +216,22 @@ export default function Surface(props: SurfaceProps) {
     const picked = s.width ? cull(nodes, drawnRect(view(), s.width, s.height)) : nodes.map((_, i) => i);
     return picked.map((i) => nodes[i]);
   });
+  // A zoom adds detail and restyles cards only once it settles, so cards
+  // scale as they are instead of mounting bodies mid-gesture. Less detail
+  // comes at once.
+  const [settledZoom, setSettledZoom] = createSignal(view().zoom);
+  let settling: ReturnType<typeof setTimeout> | undefined;
+  createEffect(on(() => view().zoom, (zoom) => {
+    clearTimeout(settling);
+    settling = setTimeout(() => setSettledZoom(zoom), ZOOM_SETTLE_MS);
+  }, { defer: true }));
+  onCleanup(() => clearTimeout(settling));
   const cap = () => (phone() ? DOM_CAP.phone : DOM_CAP.desktop);
-  const level = createMemo<Level>(() => levelFor(view().zoom, drawn().length, cap()));
+  const level = createMemo<Level>(() => {
+    const now = levelFor(view().zoom, drawn().length, cap());
+    const settled = levelFor(settledZoom(), drawn().length, cap());
+    return DETAIL[now] <= DETAIL[settled] ? now : settled;
+  });
   // Cards being selected, edited or dragged are never hidden.
   const pinned = createMemo(() => {
     const ids = new Set(selected());
@@ -1145,7 +1161,7 @@ export default function Surface(props: SurfaceProps) {
       <Show when={level() === "rects"}>
         <canvas ref={setRectsEl} class="canvas-rects" style={{ width: `${size().width}px`, height: `${size().height}px` }} />
       </Show>
-      <div class="canvas-world" data-level={level()} style={{ transform: transformCss(view()), "--canvas-zoom": String(view().zoom) }}>
+      <div class="canvas-world" data-level={level()} style={{ transform: transformCss(view()), "--canvas-zoom": String(settledZoom()) }}>
         {/* By id, so a moved or edited card keeps its element and what is in it. */}
         <For each={domNodes().map((n) => n.id)}>
           {(id) => (
