@@ -52,9 +52,12 @@ export function lazyScreen(load: () => Promise<Screen>): Screen {
   let inner: Screen | null = null;
   let disposed = false;
   let focusWanted = false;
-  load().then((screen) => {
+  const loaded = load();
+  loaded.then((screen) => {
     if (disposed) return screen.dispose?.();
     inner = screen;
+    // Still laid out under the screen on show (swapScreen).
+    if (placeholder.classList.contains("screen-staged")) screen.el.classList.add("screen-staged");
     placeholder.replaceWith(screen.el);
     if (focusWanted) screen.focus?.();
   }, (e) => {
@@ -65,6 +68,7 @@ export function lazyScreen(load: () => Promise<Screen>): Screen {
     get el() { return inner?.el ?? placeholder; },
     update: () => inner?.update?.(),
     show: (route) => inner?.show?.(route) ?? false,
+    ready: loaded.then((screen) => screen.ready, () => undefined),
     dispose: () => { disposed = true; inner?.dispose?.(); },
     shortcut: (e) => inner?.shortcut?.(e) ?? false,
     commands: () => inner?.commands?.() ?? [],
