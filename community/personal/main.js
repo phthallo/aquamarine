@@ -206,18 +206,16 @@ function updateStatus(status) {
     ? html` <button type="button" class="ext-link" data-action="review_changes">${count === 1 ? "1 change waiting" : `${count.toLocaleString()} changes waiting`}</button>`
     : "";
   const link = (action, label) => html` <button type="button" class="ext-link" data-action="${action}">${label}</button>`;
-  // One quiet action in the heading row; the state line under it.
-  const block = (text, action, extra = "") => ui.section("Daily update", html`<p class="personal-status">${text}${extra}${waiting}</p>`, { action });
-  if (status.ai_off) return block("Needs AI, which is off.", { label: "Open Settings", action: "ai_settings" });
-  if (!status.set_up) {
-    return block("Keep these pages updated from your notes.", {
-      label: "Turn on",
-      action: "turn_on",
-      confirm: "Turn on the daily update?",
-      body: "Once a day, sends the notes you changed to your AI model and updates these pages. You can undo each update."
-    });
-  }
-  if (!status.enabled) return block("Paused.", { label: "Resume", action: "turn_on" });
+  // A switch in the heading row, and at most a short state line under it.
+  const on = status.set_up && status.enabled;
+  const toggle = on
+    ? { on: true, label: "Pause", action: "turn_off" }
+    : status.set_up
+      ? { on: false, label: "Resume", action: "turn_on" }
+      : { on: false, label: "Turn on", action: "turn_on", confirm: "Turn on the daily update?", body: "Once a day, sends the notes you changed to your AI model and updates these pages. You can undo each update." };
+  const block = (text, extra = "") => ui.section("Daily update", text || waiting ? html`<p class="personal-status">${text ?? ""}${extra}${waiting}</p>` : null, { toggle });
+  if (status.ai_off) return ui.section("Daily update", html`<p class="personal-status">Needs AI, which is off.</p>`, { action: { label: "Open Settings", action: "ai_settings" } });
+  if (!on) return block(null);
   const last = status.last_run;
   if (last?.status === "running") return block("Updating now.");
   if (status.due && status.runs_on === "device") return block("Runs the next time the app is open.");
@@ -226,11 +224,10 @@ function updateStatus(status) {
   if (last?.status === "done" && last.changed?.length) {
     // The waiting link already opens the run's changes.
     const text = html`Changed ${plural(last.changed.length, "page")} ${ui.date(last.at, { relative: true })}.`;
-    if (!last.undoable) return block(text, count ? null : { label: "Show changes", action: "review_changes" });
-    return block(text, { label: "Undo", action: "undo_run" }, count ? "" : link("review_changes", "Show changes"));
+    return block(text, html`${last.undoable ? link("undo_run", "Undo") : ""}${count ? "" : link("review_changes", "Show changes")}`);
   }
-  if (last?.status === "done") return block(html`Updated ${ui.date(last.at, { relative: true })}.`);
-  return block("Updates once a day.");
+  if (last?.status === "done") return block(html`Last run ${ui.date(last.at, { relative: true })}`);
+  return block(null);
 }
 
 // "Undid 3 changes", or "Undid 2 of 3. Health was edited since."
@@ -248,12 +245,9 @@ function undoToast(undone, failed) {
 // `close` is null when People can't be read, such as with "No other
 // extensions" chosen.
 function closePeople(close) {
-  const title = "People close to you";
-  if (!close?.length) {
-    return ui.section(title, html`<p>Set what someone is to you, such as sister, on their page in People.</p>`, { action: { label: "Open People", action: "close_people" } });
-  }
-  return ui.section(title, html`<ul class="personal-close">${close.map((p) =>
-    html`<li><button type="button" class="ext-link" data-action="open_person" data-value="${p.id}">${p.name}</button> <span class="muted">${p.label}</span></li>`)}</ul>`);
+  if (!close?.length) return null;
+  return ui.section("People close to you", html`<ul class="personal-close">${close.map((p) =>
+    html`<li><button type="button" class="personal-person" data-action="open_person" data-value="${p.id}">${ui.avatar({ name: p.name }, { size: "small" })}<span>${p.name}</span></button> <span class="muted">${p.label}</span></li>`)}</ul>`);
 }
 
 function moveNotice(old) {
@@ -280,7 +274,7 @@ function indexPage(notes, old, status, unread, left, close) {
   ]);
   const groups = sections.length
     ? sections.map(([label, of]) => html`<section class="section"><h2>${label} <span class="count">${of.length.toLocaleString()}</span></h2><ul class="personal-rows">${of.map((n) => row(n, unread))}</ul></section>`)
-    : html`<div class="ext-empty"><p>Notes tagged personal show here by theme, year and project.</p></div>`;
+    : html`<div class="ext-empty"><p>No notes tagged personal yet.</p></div>`;
   return html`<header><h1>Personal</h1><div class="actions">${menu}</div></header>` +
     html`<div class="personal-grid"><div class="personal-main">${moveNotice(old)}${introduction(memory)}${groups}</div><aside class="personal-side">${closePeople(close)}${questionsBlock(left)}${updateStatus(status)}</aside></div>`;
 }
@@ -388,51 +382,83 @@ async function offerQuestion() {
   });
 }
 
+const LOCKED = "The memory note is locked on this device. Unlock it and try again.";
+
+// The lines of `## heading` in the memory note, up to the next heading of
+// level 1 or 2, or null.
+function headingRange(body, heading) {
+  const lines = body.split("\n");
+  const start = lines.findIndex((l) => /^##\s/.test(l) && same(l.slice(2), heading));
+  if (start < 0) return null;
+  const next = lines.findIndex((l, i) => i > start && /^#{1,2}\s/.test(l));
+  return { lines, start, end: next < 0 ? lines.length : next };
+}
+
+function answerIn(body, heading) {
+  const range = headingRange(body, heading);
+  return range ? range.lines.slice(range.start + 1, range.end).join("\n").trim() : "";
+}
+
+// The body with `answer` under the heading in place of what was there, the
+// section added at the end when missing, or removed when `answer` is empty.
+function withAnswer(body, heading, answer) {
+  const section = answer ? [`## ${heading}`, "", answer, ""] : [];
+  const range = headingRange(body, heading);
+  if (!range) return answer ? (body.trim() ? `${body.trimEnd()}\n\n${section.join("\n")}` : section.join("\n")) : body;
+  return [...range.lines.slice(0, range.start), ...section, ...range.lines.slice(range.end)].join("\n").replace(/\n{3,}/g, "\n\n");
+}
+
+// Two fields saved close together would each read the note before the
+// other wrote it, so writes go one at a time.
+let writing = Promise.resolve();
+function saveAnswer(question, text, { append = false } = {}) {
+  const run = writing.then(() => writeAnswer(question, String(text || "").trim(), append));
+  writing = run.catch(() => {});
+  return run;
+}
+
+async function writeAnswer(question, answer, append) {
+  const memory = memoryNote(await aquamarine.notes.list());
+  if (!memory) {
+    if (answer) await aquamarine.notes.create({ title: MEMORY, body: withAnswer("", question.heading, answer) });
+  } else {
+    const current = await aquamarine.notes.get(memory.id);
+    if (current.body == null) throw new Error(LOCKED);
+    // The tray can't show what the heading already holds, so it adds to it.
+    const before = append ? answerIn(current.body, question.heading) : "";
+    const body = withAnswer(current.body, question.heading, before ? `${before}\n\n${answer}` : answer);
+    if (body !== current.body) await aquamarine.notes.update(memory.id, { body });
+  }
+  const asked = await loadAsked();
+  const answered = asked.answered || [];
+  if (answer && !answered.includes(question.id)) await saveAsked({ ...asked, answered: [...answered, question.id], answeredOn: localDate() });
+  if (!answer && answered.includes(question.id)) await saveAsked({ ...asked, answered: answered.filter((id) => id !== question.id) });
+}
+
 async function answerQuestion(question, text) {
-  const answer = String(text || "").trim();
-  if (!answer) throw new Error("Write an answer first");
+  if (!String(text || "").trim()) throw new Error("Write an answer first");
   // Another device may have answered it since this one offered it.
   if (!unanswered(await loadAsked()).includes(question)) {
     aquamarine.tray?.withdraw();
     throw new Error("That question was already answered");
   }
-  const section = `## ${question.heading}\n\n${answer}\n`;
-  const memory = memoryNote(await aquamarine.notes.list());
-  if (!memory) await aquamarine.notes.create({ title: MEMORY, body: section });
-  else {
-    const current = await aquamarine.notes.get(memory.id);
-    if (current.body == null) throw new Error("The memory note is locked on this device. Unlock it and try again.");
-    await aquamarine.notes.update(memory.id, { body: `${current.body.trimEnd()}\n\n${section}` });
-  }
-  const asked = await loadAsked();
-  await saveAsked({ ...asked, answered: [...(asked.answered || []), question.id], answeredOn: localDate() });
+  await saveAnswer(question, text, { append: true });
   aquamarine.tray?.withdraw();
 }
 
 function questionsBlock(left) {
   if (!left) return null;
-  return ui.section("Questions", html`<p>${plural(left, "question")} left for your memory note.</p>`, { action: { label: "Answer", go: "questions" } });
+  return ui.section("Questions", null, { count: left.toLocaleString(), action: { label: "Answer", go: "questions" } });
 }
 
-// Questions answered since the page was opened stay in their place, so the
-// Save under the pointer stays the same row's. They go once Personal shows
-// another page.
-let savedHere = new Set();
-
-// A saved row keeps the height of an open one: the box and the button stay,
-// hidden, under the note.
-function questionRow(q) {
-  if (savedHere.has(q.id)) {
-    return html`<div class="ext-form personal-question saved"><div class="ext-field"><span>${q.text}</span><div class="personal-answer"><textarea class="personal-ghost" rows="2" tabindex="-1" aria-hidden="true" disabled></textarea><p class="personal-saved">Saved to your memory note</p></div></div><div class="form-actions"><button type="button" class="btn personal-ghost" tabindex="-1" aria-hidden="true" disabled>Save</button></div></div>`;
-  }
-  return html`<form class="ext-form personal-question" data-action="answer_question"><input type="hidden" name="question" value="${q.id}"><label class="ext-field"><span>${q.text}</span><textarea name="answer" rows="2" maxlength="4000" placeholder="e.g. ${q.placeholder}"></textarea></label><div class="form-actions"><button type="submit" class="btn">Save</button></div></form>`;
-}
-
-function questionsPage(left) {
-  const forms = left.map(questionRow);
-  const body = forms.length ? forms : html`<p class="muted">You've answered every question.</p>`;
-  return html`<button type="button" class="ext-back" data-go="">Personal</button><header><h1>Questions</h1></header>` +
-    html`<div class="personal-page"><p class="muted">Each answer goes into your memory note, under its own heading.</p>${body}</div>`;
+// Every question, each answer read back from the memory note into its field.
+// `body` is null while the note is locked on this device.
+function questionsPage(body, memory) {
+  const head = html`<button type="button" class="ext-back" data-go="">Personal</button><header><h1>Questions</h1>` +
+    (memory ? html`<div class="actions"><button type="button" class="btn-quiet small" data-note="${memory.id}">Open memory note</button></div>` : "") + html`</header>`;
+  if (body === null) return head + html`<p class="muted">The memory note is locked on this device.</p>`;
+  const fields = QUESTIONS.map((q) => ui.writingField(`answer_${q.id}`, answerIn(body, q.heading), { action: "answer_question", label: q.text, placeholder: q.placeholder, maxLength: 4000 }));
+  return head + html`<div class="personal-page personal-questions">${fields}</div>`;
 }
 
 // "ok", "removed" when it was deleted or archived, or "unknown" offline.
@@ -450,7 +476,7 @@ function settingsPage(folder, state) {
   const problem = removed ? html`<small class="ext-field-error" role="alert">The folder was removed. Pick another.</small>` : null;
   return html`<button type="button" class="ext-back" data-go="">Personal</button><header><h1>Personal settings</h1></header>` +
     html`<form class="ext-form personal-page" data-action="save_settings"><label class="ext-field${removed ? " invalid" : ""}"><span>Folder for new pages</span>${ui.notePicker("folder", removed ? "" : folder, { kind: "folder" })}` +
-    html`<small>Pages you or the daily update create go here. Existing pages stay where they are.</small>${problem}</label>` +
+    html`<small>Existing pages stay where they are.</small>${problem}</label>` +
     html`<div class="form-actions"><button type="submit" class="btn-primary">Save</button></div></form>`;
 }
 
@@ -563,11 +589,10 @@ aquamarine.views.register({
   wide: true,
   async render({ path }) {
     if (path === "questions") {
-      if (!(await solo())) return questionsPage([]);
-      const answered = (await loadAsked()).answered || [];
-      return questionsPage(QUESTIONS.filter((q) => !answered.includes(q.id) || savedHere.has(q.id)));
+      if (!(await solo())) return html`<button type="button" class="ext-back" data-go="">Personal</button><header><h1>Questions</h1></header>`;
+      const memory = memoryNote(await aquamarine.notes.list());
+      return questionsPage(memory ? (await aquamarine.notes.get(memory.id)).body ?? null : "", memory);
     }
-    savedHere = new Set();
     if (path === "relationships") return relationshipsPage((await oldRecords()).relationships);
     if (path === "settings") {
       const { folder } = await aquamarine.settings.get();
@@ -605,11 +630,10 @@ aquamarine.views.register({
     }
     if (name === "folder_settings") return { go: "settings" };
     if (name === "answer_question") {
-      const question = QUESTIONS.find((q) => q.id === data.question);
+      const question = QUESTIONS.find((q) => Object.hasOwn(data, `answer_${q.id}`));
       if (!question) throw new Error("That question was removed");
-      await answerQuestion(question, data.answer);
-      savedHere.add(question.id);
-      return { go: "questions" };
+      await saveAnswer(question, data[`answer_${question.id}`]);
+      return;
     }
     if (name === "save_settings") {
       const folder = typeof data.folder === "string" && data.folder ? data.folder : null;
@@ -640,10 +664,6 @@ aquamarine.views.register({
       return;
     }
     // People's list filters live inside People, so this opens its list unfiltered.
-    if (name === "close_people") {
-      aquamarine.workspace.open("ext/people/people");
-      return;
-    }
     if (name === "open_person" && /^[\w-]+$/.test(String(data.value))) {
       aquamarine.workspace.open(`ext/people/people/${data.value}`);
       return;
@@ -674,6 +694,12 @@ aquamarine.views.register({
     // `ensure` sets the workflow up, or resumes it when paused.
     if (name === "turn_on") {
       await aquamarine.workflows.ensure(WORKFLOW);
+      return { go: "" };
+    }
+    if (name === "turn_off") {
+      // An app from before workflows.pause pauses it in Settings, Workflows.
+      if (typeof aquamarine.workflows.pause !== "function") return void (await aquamarine.workflows.open(WORKFLOW));
+      await aquamarine.workflows.pause(WORKFLOW);
       return { go: "" };
     }
     if (name === "update_now") {

@@ -3302,7 +3302,10 @@ button.ext-more { display: flex; margin: 12px auto 0; }
 .personal-para { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; max-width: 65ch; font-size: var(--text-sm); line-height: 1.5; color: var(--ink-2); }
 .personal-side > .section { margin: 0 0 24px; }
 .personal-side p { margin: 0; font-size: var(--text-sm); line-height: 1.5; color: var(--ink-2); }
-.personal-close { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: var(--text-sm); }
+.personal-close { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; font-size: var(--text-sm); }
+.personal-person { display: inline-flex; align-items: center; gap: 8px; margin-left: -4px; padding: 2px 6px 2px 4px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--ink); font: inherit; cursor: pointer; }
+@media (hover: hover) and (pointer: fine) { .personal-person:hover { background: var(--state-hover); } }
+.personal-person:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 /* New page is the index's one accent action, so the side column's links stay quiet. */
 .personal-side .ext-link:not(.danger) { color: var(--ink); }
 .personal-side .ext-link:focus-visible { text-decoration: underline; }
@@ -3312,20 +3315,13 @@ button.ext-more { display: flex; margin: 12px auto 0; }
   .personal-side > .section:first-child { margin-top: 28px; }
 }
 /* The view is wide for the index; its other paths keep the reading width. */
-.personal-page { max-width: var(--reading-max); }
+.personal-page, header:has(+ .personal-page) { max-width: var(--reading-max); }
 .personal-copy { padding: 8px 0 16px; }
 .personal-copy-head { display: flex; align-items: baseline; gap: 12px; margin: 0; }
 .personal-copy-head .ext-link { margin-left: auto; font-size: var(--text-sm); }
 .personal-copy .muted { margin: 2px 0 6px; font-size: var(--text-sm); }
 .personal-copy .personal-para { display: block; white-space: pre-wrap; }
-.personal-question { gap: 8px; padding: 16px 0; border-top: 1px solid var(--line); }
-.personal-page > .muted + .personal-question { margin-top: 12px; }
-.personal-question .ext-field > span { font-size: var(--text-base); color: var(--ink); }
-.personal-question .form-actions { margin: 0; }
-.personal-answer { display: grid; }
-.personal-answer > * { grid-area: 1 / 1; }
-.personal-ghost { visibility: hidden; }
-.personal-saved { align-self: center; margin: 0; padding: 0 12px; font-size: var(--text-sm); color: var(--ink-2); }
+.personal-questions { display: flex; flex-direction: column; gap: 24px; }
 
 /* Pane-sized layout. Every screen sits in a tile (see the toolkit rules
    below), so these follow the pane, not the window. */

@@ -1028,33 +1028,39 @@ describe("the aquamarine object", () => {
       expect(later.trayRows("2026-11-04")).toEqual([]);
     });
 
-    it("saves an answer from the Personal tab's questions in place, and drops it on the next visit", async () => {
-      const { server, host } = await personal();
-      const rows = async () => {
+    it("saves each answer on the Personal tab's questions page into the memory note under its heading, with no Save button", async () => {
+      const { server, host } = await personal({ pages: [{ id: uuid(1), title: "Memory", body: "I like tea.", updated_at: "2026-11-01T10:00:00Z" }] });
+      const page = async () => {
         const el = document.createElement("div");
         el.innerHTML = sanitizeView(await host.renderView("personal", "personal", "questions"));
-        return [...el.querySelectorAll(".personal-question")].map((r) => ({
-          text: r.querySelector(".ext-field > span")!.textContent,
-          save: !!r.querySelector("button[type=submit]"),
-          saved: r.querySelector(".personal-saved")?.textContent ?? null,
-          kept: !!r.querySelector("textarea") && !!r.querySelector("button")
-        }));
+        return el;
       };
-      await vi.waitFor(async () => expect(await host.renderView("personal", "personal", "")).toContain("12 questions left for your memory note."));
-      const before = await rows();
-      expect(before[1]).toMatchObject({ text: "What city or town do you live in?", save: true, saved: null });
+      const fields = (el: Element) => [...el.querySelectorAll(".ext-writing")].map((f) => [f.querySelector("label")!.textContent, f.querySelector("textarea")!.value]);
+      const memory = () => server.state.pages.find((p: { title: string }) => p.title === "Memory")?.body;
+      const side = async () => {
+        const el = document.createElement("div");
+        el.innerHTML = sanitizeView(await host.renderView("personal", "personal", ""));
+        return [...el.querySelectorAll(".personal-side h2")].map((h) => h.textContent);
+      };
+      await vi.waitFor(async () => expect(await side()).toContain("Questions 12"));
+      const before = await page();
+      expect(fields(before)[1]).toEqual(["What city or town do you live in?", ""]);
+      expect(before.querySelector("textarea[name=answer_home]")!.getAttribute("placeholder")).toBe("Leeds, in a flat near the canal");
+      expect(before.querySelectorAll("button[type=submit], form").length).toBe(0);
+      expect([before.querySelector("[data-note]")!.textContent, before.querySelector("[data-note]")!.getAttribute("data-note")]).toEqual(["Open memory note", uuid(1)]);
 
-      await host.viewAction("personal", "personal", "answer_question", { question: "home", answer: "Leeds" }, "questions");
-      expect(server.state.pages.find((p: { title: string }) => p.title === "Memory").body).toBe("## Where I live\n\nLeeds\n");
-      const after = await rows();
-      expect(after.map((r) => r.text)).toEqual(before.map((r) => r.text));
-      expect(after[1]).toEqual({ text: "What city or town do you live in?", save: false, saved: "Saved to your memory note", kept: true });
-      expect(after[2]).toEqual(before[2]);
+      // Each field saves alone, as ui.autosave posts it.
+      await host.viewAction("personal", "personal", "answer_question", { answer_home: "Leeds" }, "questions");
+      await host.viewAction("personal", "personal", "answer_question", { answer_food: "Vegetarian" }, "questions");
+      expect(memory()).toBe("I like tea.\n\n## Where I live\n\nLeeds\n\n## Food\n\nVegetarian\n");
+      expect(fields(await page())[1]).toEqual(["What city or town do you live in?", "Leeds"]);
+      expect(await side()).toContain("Questions 10");
 
-      await host.renderView("personal", "personal", "");
-      const next = (await rows()).map((r) => r.text);
-      expect(next).not.toContain("What city or town do you live in?");
-      expect(next).toHaveLength(11);
+      // Saving again replaces the answer; clearing a field takes its section out.
+      await host.viewAction("personal", "personal", "answer_question", { answer_home: "Leeds, near the canal" }, "questions");
+      await host.viewAction("personal", "personal", "answer_question", { answer_food: "" }, "questions");
+      expect(memory()).toBe("I like tea.\n\n## Where I live\n\nLeeds, near the canal\n");
+      expect(await side()).toContain("Questions 11");
     });
   });
 
@@ -2088,20 +2094,14 @@ describe("extension tabs", () => {
       ["Years 2", [["2025", "Stayed."], ["2024", "Moved on 21 November and unpacked, typed [[2024-11-21]]."]]],
       ["Projects 1", [["Aquamarine", "Notes app."]]]
     ]);
-    const people = [...first.querySelectorAll(".personal-side .ext-section")].find((s) => s.querySelector("h2")!.textContent === "People close to you")!;
-    expect([...people.querySelectorAll("[data-action]")].map((b) => [b.getAttribute("data-action"), b.className])).toEqual([["close_people", "btn-quiet small ext-section-action"]]);
+    // With nobody close yet the block is left out, not explained.
+    expect(texts(first, ".personal-side h2")).not.toContain("People close to you");
 
     const version = store.extensionRecordsVersion;
     release();
     await vi.waitFor(() => expect(store.extensionRecordsVersion).toBeGreaterThan(version));
     expect(rows(await render())[0]).toEqual(["Themes 3", [["health", "Doctor in March."], ["Sleep", "Bed by eleven, see runs"], ["Work", "Shipping."]]]);
     expect(texts(await render("compact"), ".personal-main section strong")).toEqual(["health", "Sleep", "Work", "2025", "2024", "Aquamarine"]);
-
-    // People's list filters live inside People, so the row opens its list as it is.
-    const opened: string[] = [];
-    host.open = (route) => opened.push(route);
-    await host.viewAction("personal", "personal", "close_people", {}, "");
-    expect(opened).toEqual(["ext/people/people"]);
   });
 
   it("lists what people are to the person on the Personal index while its scope option reaches People", async () => {
@@ -2116,10 +2116,10 @@ describe("extension tabs", () => {
     const close = async () => {
       const el = document.createElement("div");
       el.innerHTML = sanitizeView(await host.renderView("personal", "personal", ""));
-      return [...el.querySelectorAll(".personal-close li")].map((li) => li.textContent);
+      return [...el.querySelectorAll(".personal-close li")].map((li) => `${li.querySelector(".ext-avatar")!.textContent} ${li.querySelector(".personal-person > span:last-child")!.textContent} ${li.querySelector(".muted")!.textContent}`);
     };
     expect(await host.call("personal", "people.closeness", [])).toEqual([{ id: "p1", name: "Priya", label: "sister" }]);
-    expect(await close()).toEqual(["Priya sister"]);
+    expect(await close()).toEqual(["P Priya sister"]);
 
     await host.setScopeChoice("personal", "none");
     await expect(host.call("personal", "people.closeness", [])).rejects.toBeInstanceOf(ScopeError);
@@ -2280,48 +2280,58 @@ describe("extension tabs", () => {
     const status = async () => {
       const el = document.createElement("div");
       el.innerHTML = sanitizeView(await host.renderView("personal", "personal", ""));
-      const line = el.querySelector(".personal-status");
+      const section = [...el.querySelectorAll(".personal-side section")].find((s) => s.querySelector("h2")!.textContent === "Daily update");
       const menu = [...el.querySelectorAll(".ext-more-items [data-action]")].map((b) => b.getAttribute("data-action"));
-      // The section's one action sits in its heading row, any link in the line.
-      return line ? [line.textContent!.trim(), [...line.closest("section")!.querySelectorAll("[data-action]")].map((b) => b.getAttribute("data-action")), menu.includes("update_now")] : null;
+      // The heading row holds a switch, or one action; the line under it is state only.
+      return section ? [
+        section.querySelector(".personal-status")?.textContent!.trim() ?? "",
+        section.querySelector("[role=switch]")?.getAttribute("aria-checked") ?? null,
+        [...section.querySelectorAll("[data-action]")].map((b) => b.getAttribute("data-action")),
+        menu.includes("update_now")
+      ] : null;
     };
     const ensures = () => server.state.requests.filter((r: any) => r.method === "PUT" && r.path === "/workflows/extensions/personal/daily").length;
 
-    expect(await status()).toEqual(["Keep these pages updated from your notes.", ["turn_on"], false]);
+    expect(await status()).toEqual(["", "false", ["turn_on"], false]);
     // What the update sends is said in the Turn on confirm, the consent point.
     const offer = document.createElement("div");
     offer.innerHTML = sanitizeView(await host.renderView("personal", "personal", ""));
     const turnOn = offer.querySelector<HTMLElement>("[data-action=turn_on]")!;
-    expect([turnOn.dataset.confirm, turnOn.dataset.confirmBody]).toEqual(["Turn on the daily update?", "Once a day, sends the notes you changed to your AI model and updates these pages. You can undo each update."]);
+    expect([turnOn.getAttribute("role"), turnOn.dataset.confirm, turnOn.dataset.confirmBody]).toEqual(["switch", "Turn on the daily update?", "Once a day, sends the notes you changed to your AI model and updates these pages. You can undo each update."]);
     await host.viewAction("personal", "personal", "turn_on", {}, "");
     expect(ensures()).toBe(1);
     const workflow = server.state.workflows[0];
     expect(workflow).toMatchObject({ name: "Update Personal pages", runs_on: "device", saves: true, enabled: true, extension: { id: "personal", key: "daily" } });
-    expect(await status()).toEqual(["Updates once a day.", [], true]);
+    expect(await status()).toEqual(["", "true", ["turn_off"], true]);
 
     const ranAt = new Date(Date.now() - 5 * 60_000).toISOString();
     // No Update now while a run is due, running or paused, so two runs never write the same pages.
-    const states: [Record<string, unknown>, string | RegExp, string[], boolean][] = [
+    const states: [Record<string, unknown>, string | RegExp, string, string[], boolean][] = [
       // "yesterday" when the test runs in the first five minutes of the day.
-      [{ last_run: { id: "r1", status: "done", at: ranAt, error: null, waiting: 0 } }, /^Updated (5 minutes ago|yesterday)\.$/, [], true],
-      [{ last_run: { id: "r1", status: "failed", at: ranAt, error: "The provider answered 401.", waiting: 0 } }, "Last update failed: The provider answered 401.", [], true],
-      [{ due: true }, "Runs the next time the app is open.", [], false],
-      [{ last_run: { id: "r1", status: "running", at: ranAt, error: null, waiting: 0 } }, "Updating now.", [], false],
-      [{ enabled: false }, "Paused.", ["turn_on"], false]
+      [{ last_run: { id: "r1", status: "done", at: ranAt, error: null, waiting: 0 } }, /^Last run (5 minutes ago|yesterday)$/, "true", ["turn_off"], true],
+      [{ last_run: { id: "r1", status: "failed", at: ranAt, error: "The provider answered 401.", waiting: 0 } }, "Last update failed: The provider answered 401.", "true", ["turn_off"], true],
+      [{ due: true }, "Runs the next time the app is open.", "true", ["turn_off"], false],
+      [{ last_run: { id: "r1", status: "running", at: ranAt, error: null, waiting: 0 } }, "Updating now.", "true", ["turn_off"], false],
+      [{ enabled: false }, "", "false", ["turn_on"], false]
     ];
-    for (const [fields, text, actions, update] of states) {
+    for (const [fields, text, on, actions, update] of states) {
       Object.assign(workflow, { enabled: true, due: false, last_run: null }, fields);
-      expect(await status()).toEqual([typeof text === "string" ? text : expect.stringMatching(text), actions, update]);
+      expect(await status()).toEqual([typeof text === "string" ? text : expect.stringMatching(text), on, actions, update]);
     }
+    // The switch resumes it and pauses it again.
     await host.viewAction("personal", "personal", "turn_on", {}, "");
     expect([ensures(), workflow.enabled]).toEqual([2, true]);
+    await host.viewAction("personal", "personal", "turn_off", {}, "");
+    expect(workflow.enabled).toBe(false);
+    await host.viewAction("personal", "personal", "turn_on", {}, "");
+    expect([ensures(), workflow.enabled]).toEqual([3, true]);
 
     // Changes the run proposed and the member has not yet decided, which a new run would propose again.
     const opened: string[] = [];
     host.open = (route) => opened.push(route);
     for (const [waiting, text] of [[1, "1 change waiting"], [1200, "1,200 changes waiting"]] as const) {
       Object.assign(workflow, { waiting });
-      expect(await status()).toEqual([`Updates once a day. ${text}`, ["review_changes"], false]);
+      expect(await status()).toEqual([text, "true", ["turn_off", "review_changes"], false]);
     }
     await host.viewAction("personal", "personal", "review_changes", {}, "");
     expect(opened).toEqual([`settings/workflows?workflow=${workflow.id}`]);
@@ -2330,7 +2340,7 @@ describe("extension tabs", () => {
     // With Use AI off nothing runs, so the line says so before Update now can fail.
     server.me.user.ai_enabled = false;
     await store.refresh();
-    expect(await status()).toEqual(["Needs AI, which is off.", ["ai_settings"], false]);
+    expect(await status()).toEqual(["Needs AI, which is off.", null, ["ai_settings"], false]);
     await host.viewAction("personal", "personal", "ai_settings", {}, "");
     expect(opened.at(-1)).toBe("settings/behaviour");
     server.me.user.ai_enabled = true;
@@ -2373,7 +2383,7 @@ describe("extension tabs", () => {
 
     let view = await render();
     // "yesterday" when the test runs in the first five minutes of the day.
-    expect(line(view)).toMatch(/^Changed 3 pages (5 minutes ago|yesterday)\. Show changes$/);
+    expect(line(view)).toMatch(/^Changed 3 pages (5 minutes ago|yesterday)\. Undo Show changes$/);
     expect(dotted(view)).toEqual(["Health", "Sleep", "Work"]);
     expect(view.querySelector(".personal-dot")!.getAttribute("title")).toBe("Changed by the daily update");
 
@@ -2385,13 +2395,13 @@ describe("extension tabs", () => {
     expect(undone.toast?.text).toBe("Undid 2 of 3. Work was edited since.");
     expect(server.state.workflowRuns[workflow.id][0].actions.map((a: any) => a.status)).toEqual(["undone", "undone", "applied"]);
     view = await render();
-    expect(line(view)).toMatch(/^Changed 1 page (5 minutes ago|yesterday)\. Show changes$/);
+    expect(line(view)).toMatch(/^Changed 1 page (5 minutes ago|yesterday)\. Undo Show changes$/);
     expect(dotted(view)).toEqual(["Work"]);
 
     delete server.state.workflowRuns[workflow.id][0].actions[2].undo_refused;
     expect((await host.viewAction("personal", "personal", "undo_run", {}, "")).toast?.text).toBe("Undid 1 change");
     view = await render();
-    expect(line(view)).toMatch(/^Updated (5 minutes ago|yesterday)\.$/);
+    expect(line(view)).toMatch(/^Last run (5 minutes ago|yesterday)$/);
     expect(dotted(view)).toEqual([]);
   });
 
