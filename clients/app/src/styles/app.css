@@ -2609,11 +2609,12 @@ body:has(.today-tray .composer, .canvas-page) .ai-pill-ask:not(:focus-within, :h
 .run-older { margin-top: 8px; font-size: var(--text-sm); }
 .history-search { margin: 4px 0 8px; }
 .tag-search { margin: 4px 0 8px; }
-.tag-row { border-bottom: 1px solid var(--line); }
+/* A settings row for the separator rule, with its editor opening under it. */
+.settings .row.tag-row { display: block; min-height: 0; padding: 0; }
 .tag-open { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .tag-open:hover .tag-name { text-decoration: underline; }
 .tag-open .tag-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.tag-open .hint { font-size: var(--text-sm); color: var(--ink-3); }
+.tag-row .tag-open .hint { font-size: var(--text-sm); color: var(--ink-3); line-height: inherit; }
 .tag-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--c); }
 .tag-edit { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 0 0 12px 20px; }
 .tag-edit input[type="text"] { width: auto; flex: 1 1 160px; }
