@@ -39,7 +39,7 @@ const TOOLTIP = `:root [role="tooltip"]`;
 const SWITCH = `:root input[role="switch"] + *`;
 const SEGMENTS = `.segment`;
 const SEGMENT_ON = `.segment button:is([aria-pressed="true"], [aria-checked="true"])`;
-const CARDS = `:is(.card, .kcard, .vcard)`;
+const CARDS = `:is(.card, .vcard)`;
 const ROWS = `:is(.task, .page-row, .project-row)`;
 const SECTION_HEADS = `:is(.page > header h1, .section > h2)`;
 
@@ -400,7 +400,7 @@ ${SEGMENTS} { border: 0; background: none; }
 ${SEGMENTS} :is(a, button) { background: #c0c0c0; color: #000000; box-shadow: ${RAISED}; }
 ${SEGMENT_ON} { background: #dfdfdf; color: #000000; box-shadow: ${SUNKEN}; }
 ${SECTION_HEADS} { font-weight: 700; letter-spacing: 0; }
-.kcard, .vcard { border: 0; background: #ffffff; box-shadow: ${SUNKEN}; }
+.vcard { border: 0; background: #ffffff; box-shadow: ${SUNKEN}; }
 .card { border: 0; background: #c0c0c0; box-shadow: ${RAISED}; }
 .card > header { background: linear-gradient(90deg, #000080, #0864a6); }
 .card > header h2 { color: #ffffff; font-weight: 700; line-height: 22px; text-indent: 6px; }

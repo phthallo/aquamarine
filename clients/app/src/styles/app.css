@@ -1438,7 +1438,6 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .focus .clock { font-weight: 600; line-height: 1; font-family: var(--font-mono); font-size: calc(var(--text-display-lg) + 8px); font-variant-numeric: tabular-nums; letter-spacing: -0.02em; margin: 16px 0 4px; }
 .focus .clock.over { color: var(--danger); }
 .focus .pace { color: var(--ink-3); font-size: var(--text-base); }
-.focus .pace.behind { color: var(--danger); }
 .focus .meter { --meter-h: 6px; margin: 20px auto; max-width: 360px; }
 .focus .meter-fill { transition: transform 1s linear; }
 .focus .controls { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 12px 0 32px; }
