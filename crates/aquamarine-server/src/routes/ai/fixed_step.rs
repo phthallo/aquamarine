@@ -46,6 +46,7 @@ const LABELS: &[(&str, &str)] = &[
     ("notes_unpublish", "Unpublish a note"),
     ("notes_move", "Move a note"),
     ("notes_restore", "Restore a note"),
+    ("notes_add_card", "Add a card to a canvas"),
     ("tasks_create", "Create a task"),
     ("tasks_update", "Change a task"),
     ("tasks_complete", "Complete a task"),

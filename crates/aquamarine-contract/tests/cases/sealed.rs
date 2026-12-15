@@ -30,7 +30,103 @@ pub const CASES: &[Case] = &[
         keyless_mcp_no_ciphertext,
     ),
     case("sealed/edited-by-names-only-the-member", edited_by),
+    case("sealed/key-token-adds-a-canvas-card", key_token_canvas_card),
 ];
+
+/// A key token reads a sealed canvas's cards and adds a card, which the
+/// server stores sealed; a token without the key is refused and sees no
+/// card text.
+fn key_token_canvas_card(env: &Env) -> Outcome {
+    let Sealed {
+        ws,
+        kim,
+        pages: key,
+        ..
+    } = sealed_workspace(env)?;
+    let canvas = json!({
+        "nodes": [{ "id": "a", "type": "text", "text": "Ask about the deposit",
+                    "x": 0, "y": 0, "width": 240, "height": 120 }],
+        "edges": []
+    })
+    .to_string();
+    let board = Uuid::new_v4().to_string();
+    ws.post(
+        "/pages",
+        json!({ "id": board, "kind": "canvas", "key_version": 1,
+                "ciphertext": seal(&key, &ws, "pages", &board, json!({ "title": "Board", "body": canvas }))? }),
+    )?
+    .status(201)?;
+    let budget = Uuid::new_v4().to_string();
+    ws.post(
+        "/pages",
+        json!({ "id": budget, "key_version": 1,
+                "ciphertext": seal(&key, &ws, "pages", &budget, json!({ "title": "Budget", "body": "" }))? }),
+    )?
+    .status(201)?;
+
+    let plain = ws.scoped(&["read:notes", "write:notes"])?;
+    let refused = mcp_tool(
+        &ws,
+        &plain,
+        "notes_add_card",
+        json!({ "id": board, "text": "Call the bank" }),
+    )?;
+    if !refused.contains("end-to-end encrypted") || refused.contains("Ask about the deposit") {
+        return Err(format!("a token without the key: {refused}"));
+    }
+
+    let token = new_token(
+        &ws,
+        &kim,
+        &["read:notes", "write:notes"],
+        &[(CORE, "pages", key.as_slice())],
+    );
+    let header = token.header(&token.send(&ws)?)?;
+    let read = mcp_tool(&ws, &header, "notes_get", json!({ "id": board }))?;
+    if !read.contains("Ask about the deposit") {
+        return Err(format!("notes_get did not read the sealed cards: {read}"));
+    }
+    for (arguments, shown) in [
+        (
+            json!({ "id": board, "text": "Call the bank" }),
+            "Call the bank",
+        ),
+        (json!({ "id": board, "note_id": budget }), "Budget"),
+    ] {
+        let added = mcp_tool(&ws, &header, "notes_add_card", arguments)?;
+        if !added.contains(shown) {
+            return Err(format!("notes_add_card: {added}"));
+        }
+    }
+    let stored = ws.get(&format!("/pages/{board}"))?;
+    stored.same("/body", Value::Null)?;
+    let opened = open(&key, &ws, (CORE, "pages"), &stored.body)?;
+    let cards = canvas_cards(opened["body"].as_str().unwrap_or_default());
+    if cards
+        != [
+            json!("Ask about the deposit"),
+            json!("Call the bank"),
+            json!(budget),
+        ]
+    {
+        return Err(format!("sealed canvas holds {cards:?}"));
+    }
+    Ok(())
+}
+
+/// Each node of a canvas body: a text card's text, a note card's note id.
+fn canvas_cards(body: &str) -> Vec<Value> {
+    let canvas: Value = serde_json::from_str(body).unwrap_or_default();
+    canvas["nodes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|n| match n["type"].as_str() {
+            Some("text") => n["text"].clone(),
+            _ => n["x_aquamarine_page"].clone(),
+        })
+        .collect()
+}
 
 /// In a shared sealed workspace a note names its last editor by id and name
 /// only, in the note and in the list, and nothing of the note's text.

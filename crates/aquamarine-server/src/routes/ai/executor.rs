@@ -821,7 +821,11 @@ async fn snapshot(
 ) -> Result<Option<Value>, ApiError> {
     let account = ws.account_id;
     Ok(Some(match name {
-        "notes_update" | "notes_append" | "notes_replace_section" | "notes_move" => {
+        "notes_update"
+        | "notes_append"
+        | "notes_replace_section"
+        | "notes_move"
+        | "notes_add_card" => {
             let page = workspace::find_id(conn, "pages", account, id).await?;
             json!({ "kind": "page", "id": page.to_string(), "attrs": page_attrs(conn, page).await? })
         }

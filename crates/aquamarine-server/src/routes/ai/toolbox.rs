@@ -53,6 +53,7 @@ const SEALED_TEXT_TOOLS: &[(&str, &str)] = &[
     ("notes_update", "pages"),
     ("notes_append", "pages"),
     ("notes_replace_section", "pages"),
+    ("notes_add_card", "pages"),
     ("notes_publish", "pages"),
     ("events_update", "calendar_events"),
     ("events_delete", "calendar_events"),
@@ -1425,6 +1426,7 @@ pub(super) async fn summary(
             Ok(Some(day)) => format!("Add to the daily note for {}", day.format("%-d %b")),
             _ => format!("Add to {}", page(conn, account, &arg("id")).await?),
         },
+        "notes_add_card" => format!("Add a card to {}", page(conn, account, &arg("id")).await?),
         "notes_replace_section" => format!(
             "Edit {}: rewrite {}",
             page(conn, account, &arg("id")).await?,

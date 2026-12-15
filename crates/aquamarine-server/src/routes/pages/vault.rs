@@ -217,7 +217,7 @@ fn display_title(title: &str) -> &str {
 }
 
 /// `VaultExport#file_name`.
-fn file_name(title: &str) -> String {
+pub(crate) fn file_name(title: &str) -> String {
     let replaced: String = title
         .chars()
         .map(|c| {

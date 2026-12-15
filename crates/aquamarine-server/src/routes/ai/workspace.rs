@@ -22,6 +22,7 @@ use crate::changes::Changes;
 use crate::key_ring::{KeySource, Keys};
 use crate::params::{self, Params};
 use crate::routes::pages::publications::{self, DISPLAY, Publisher};
+use crate::routes::pages::vault::file_name;
 use crate::routes::pages::{archive_page, canvas, like_escape, restore_page, save_page};
 use crate::routes::tasks::{self, Ws};
 use crate::routes::views::{self, title_rank};
@@ -528,6 +529,17 @@ pub(super) fn tools() -> Vec<Tool> {
             "Mark one of your notifications read by `id`, or all of them with `all: true`. Answers your notifications as notifications_list does.",
             json!({ "id": id, "all": { "type": "boolean" } }),
             &[],
+        ),
+        tool(
+            "notes_add_card",
+            "write:notes",
+            "Add a card to a canvas (a note that notes_get answers with `canvas`): a text card with `text`, or a card showing a note with `note_id`. The card goes beside the canvas's cards, covering none of them. Answers the canvas as notes_get does; the new card is the last.",
+            json!({
+                "id": id,
+                "text": { "type": "string", "description": "Markdown for a text card" },
+                "note_id": { "type": "string", "description": "The note a note card shows" },
+            }),
+            &["id"],
         ),
         tool(
             "tasks_pause",
@@ -1050,7 +1062,98 @@ fn outline(body: &str) -> String {
     out.join("\n")
 }
 
-const CANVAS_BODY: &str = "this note is a canvas; its cards are changed in the app, not by the AI";
+const CANVAS_BODY: &str =
+    "this note is a canvas; add a card with notes_add_card, and change its other cards in the app";
+const SEALED_CHANGE: &str =
+    "this note is end-to-end encrypted; change it on a device that holds the key";
+/// The gap the app keeps between a placed card and the cards around it.
+const CARD_GAP: i64 = 24;
+
+/// A new card for `canvas_body` at the free spot nearest its cards, as
+/// the app's `freeSpot` finds one: rings of card-sized steps around the
+/// cards' top-left corner, groups not counted. Past six rings it goes to
+/// the right of them all. Every other field of the canvas is kept.
+fn with_card(canvas_body: &str, mut card: Map<String, Value>) -> Result<String, ApiError> {
+    let mut canvas: Value = if canvas_body.trim().is_empty() {
+        json!({ "nodes": [], "edges": [] })
+    } else {
+        serde_json::from_str(canvas_body).map_err(|_| refused("this canvas cannot be read"))?
+    };
+    let Some(fields) = canvas.as_object_mut() else {
+        return Err(refused("this canvas cannot be read"));
+    };
+    let nodes = fields
+        .entry("nodes")
+        .or_insert_with(|| json!([]))
+        .as_array_mut()
+        .ok_or_else(|| refused("this canvas cannot be read"))?;
+    let at = |n: &Value, key: &str| n.get(key).and_then(Value::as_f64).unwrap_or(0.0) as i64;
+    let boxes: Vec<(i64, i64, i64, i64)> = nodes
+        .iter()
+        .filter(|n| n.get("type").and_then(Value::as_str) != Some("group"))
+        .map(|n| (at(n, "x"), at(n, "y"), at(n, "width"), at(n, "height")))
+        .collect();
+    let (width, height) = (
+        card.get("width").and_then(Value::as_i64).unwrap_or(0),
+        card.get("height").and_then(Value::as_i64).unwrap_or(0),
+    );
+    let clear = |x: i64, y: i64| {
+        !boxes.iter().any(|&(bx, by, bw, bh)| {
+            x < bx + bw + CARD_GAP
+                && bx < x + width + CARD_GAP
+                && y < by + bh + CARD_GAP
+                && by < y + height + CARD_GAP
+        })
+    };
+    let start = (
+        boxes.iter().map(|b| b.0).min().unwrap_or(0),
+        boxes.iter().map(|b| b.1).min().unwrap_or(0),
+    );
+    let (sx, sy) = (width + CARD_GAP, height + CARD_GAP);
+    let mut spot = clear(start.0, start.1).then_some(start);
+    for ring in 1..=6_i64 {
+        if spot.is_some() {
+            break;
+        }
+        let mut steps: Vec<(i64, i64)> = (-ring..=ring)
+            .flat_map(|i| (-ring..=ring).map(move |j| (i, j)))
+            .filter(|(i, j)| i.abs().max(j.abs()) == ring)
+            .collect();
+        steps.sort_by_key(|(i, j)| (i * sx).pow(2) + (j * sy).pow(2));
+        spot = steps
+            .into_iter()
+            .map(|(i, j)| (start.0 + i * sx, start.1 + j * sy))
+            .find(|&(x, y)| clear(x, y));
+    }
+    let (x, y) = spot.unwrap_or_else(|| {
+        let right = boxes.iter().map(|b| b.0 + b.2).max().unwrap_or(0);
+        (right + CARD_GAP, start.1)
+    });
+    card.insert(
+        "id".into(),
+        json!(&Uuid::new_v4().simple().to_string()[..16]),
+    );
+    card.insert("x".into(), json!(x));
+    card.insert("y".into(), json!(y));
+    nodes.push(Value::Object(card));
+    Ok(canvas.to_string())
+}
+
+/// A text card sized as the app sizes an answer it places: 360 wide, a
+/// line per 44 characters.
+fn text_card(text: &str) -> Map<String, Value> {
+    let lines: i64 = text
+        .split('\n')
+        .map(|l| (l.chars().count().div_ceil(44).max(1)) as i64)
+        .sum();
+    let height = (24 + lines * 22).clamp(80, 480);
+    let mut card = Map::new();
+    card.insert("type".into(), json!("text"));
+    card.insert("text".into(), json!(text));
+    card.insert("width".into(), json!(360));
+    card.insert("height".into(), json!(height));
+    card
+}
 
 async fn is_canvas(conn: &mut PgConnection, page: Uuid) -> Result<bool, ApiError> {
     Ok(
@@ -1404,6 +1507,59 @@ async fn result(
             .await?;
             opened_page(conn, ws, keys, page).await?
         }
+        "notes_add_card" => {
+            let page = find_id(conn, "pages", account, &id).await?;
+            if !is_canvas(conn, page).await? {
+                return Err(refused("this note is not a canvas"));
+            }
+            let current = opened_page(conn, ws, keys, page).await?;
+            let body = match current.get("body") {
+                Some(Value::String(body)) => body.clone(),
+                _ if current.get("ciphertext").is_some() => return Err(refused(SEALED_CHANGE)),
+                _ => String::new(),
+            };
+            let card = match (present(args, "text"), present(args, "note_id")) {
+                (true, true) => return Err(refused("give text or note_id, not both")),
+                (false, false) => return Err(refused("give text or note_id")),
+                (true, false) => text_card(&text(args, "text")),
+                (false, true) => {
+                    let note = find_id(conn, "pages", account, &text(args, "note_id")).await?;
+                    let shown = opened_page(conn, ws, keys, note).await?;
+                    let kind = shown.get("kind").and_then(Value::as_str).unwrap_or("page");
+                    if kind != "page" && kind != canvas::KIND {
+                        return Err(refused("note_id names a folder or section, not a note"));
+                    }
+                    if shown.get("ciphertext").is_some() {
+                        return Err(refused(SEALED_CHANGE));
+                    }
+                    let title = shown.get("title").and_then(Value::as_str).unwrap_or("");
+                    let ext = if kind == canvas::KIND {
+                        ".canvas"
+                    } else {
+                        ".md"
+                    };
+                    let mut card = Map::new();
+                    card.insert("type".into(), json!("file"));
+                    card.insert("file".into(), json!(format!("{}{ext}", file_name(title))));
+                    card.insert(canvas::PAGE_FIELD.into(), json!(note.to_string()));
+                    card.insert("width".into(), json!(400));
+                    card.insert("height".into(), json!(400));
+                    card
+                }
+            };
+            let mut attrs = Map::new();
+            attrs.insert("body".into(), json!(with_card(&body, card)?));
+            let page = save_page(
+                conn,
+                account,
+                &mut writes.changes,
+                keys,
+                Some(&page.to_string()),
+                &cast(attrs),
+            )
+            .await?;
+            note_answer(opened_page(conn, ws, keys, page).await?, "")?
+        }
         "notes_append" | "notes_replace_section" => {
             let page = find_id(conn, "pages", account, &id).await?;
             if is_canvas(conn, page).await? {
@@ -1412,11 +1568,7 @@ async fn result(
             let current = opened_page(conn, ws, keys, page).await?;
             let old = match current.get("body") {
                 Some(Value::String(body)) => body.as_str(),
-                _ if current.get("ciphertext").is_some() => {
-                    return Err(refused(
-                        "this note is end-to-end encrypted; change it on a device that holds the key",
-                    ));
-                }
+                _ if current.get("ciphertext").is_some() => return Err(refused(SEALED_CHANGE)),
                 _ => "",
             };
             let added = text(args, "text");
