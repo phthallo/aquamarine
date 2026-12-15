@@ -631,8 +631,8 @@ fn update(env: &Env) -> Outcome {
     resp.same("/title", json!("Ideas"))
 }
 
-/// A rename sent with no base, or an archive, while another member's body
-/// save lands keeps that body.
+/// A rename sent with no base, an archive, or archiving the folder a note
+/// is in, while another member's body save lands keeps that body.
 fn changed_meanwhile(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     let id = ideas(&ws)?;
@@ -663,7 +663,25 @@ fn changed_meanwhile(env: &Env) -> Outcome {
     if now.at("/archived_at").is_null() {
         return Err("the page was not archived".into());
     }
-    Ok(())
+
+    // A folder archived while another member saves a note in it: the note
+    // moves up and keeps that save.
+    let folder = ws.create("/pages", json!({ "title": "Garden", "kind": "folder" }))?;
+    let note = ws.create(
+        "/pages",
+        json!({ "title": "Beds", "body": "Dig", "parent_id": folder }),
+    )?;
+    meanwhile(
+        env,
+        "pages",
+        &note,
+        "UPDATE pages SET body = 'Dig and mulch', updated_at = now() WHERE id = $1",
+        || ws.post(&format!("/pages/{folder}/archive"), json!({})),
+    )?
+    .ok()?;
+    let now = ws.get(&format!("/pages/{note}"))?;
+    now.same("/body", json!("Dig and mulch"))?;
+    now.same("/parent_id", Value::Null)
 }
 
 /// Saves in quick succession keep one version, the text before the first;

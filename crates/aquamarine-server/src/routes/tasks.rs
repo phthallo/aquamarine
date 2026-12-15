@@ -771,7 +771,11 @@ pub(crate) async fn find(conn: &mut PgConnection, ws: &Ws, id: &str) -> Result<S
 /// `find` for a change: `save` writes every column back, so another
 /// member's change to the task waits until this one commits instead of
 /// being overwritten with what was read here.
-async fn find_for_update(conn: &mut PgConnection, ws: &Ws, id: &str) -> Result<Stored, ApiError> {
+pub(crate) async fn find_for_update(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    id: &str,
+) -> Result<Stored, ApiError> {
     find_with(conn, ws, id, " FOR UPDATE").await
 }
 

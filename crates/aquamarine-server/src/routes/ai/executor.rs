@@ -858,7 +858,9 @@ async fn snapshot(
         }
         "tasks_update" | "tasks_complete" | "tasks_reopen" | "tasks_pause" | "tasks_resume"
         | "tasks_unschedule" => {
-            let task = tasks::find(conn, ws, id).await?;
+            // Locked until the change is saved, so the undo puts back what
+            // the change wrote over.
+            let task = tasks::find_for_update(conn, ws, id).await?;
             json!({ "kind": "task", "id": task.id.to_string(), "attrs": task_attrs(conn, &task).await? })
         }
         "events_update" => {
@@ -1256,7 +1258,8 @@ async fn stamp(conn: &mut PgConnection, ws: &Ws, undo: &Value) -> Result<Option<
 }
 
 /// `[id, updated_at.iso8601(6), parent_id, tag_names]` for each record found,
-/// ordered by id.
+/// ordered by id. The rows stay locked, so an undo that compared them
+/// writes back over nothing saved since.
 async fn stamped(
     conn: &mut PgConnection,
     ws: &Ws,
@@ -1274,7 +1277,7 @@ async fn stamped(
     };
     let rows = sqlx::query(&format!(
         "SELECT id, updated_at, {parent} AS parent_id FROM {table} \
-         WHERE account_id = $1 AND id = ANY($2) ORDER BY id"
+         WHERE account_id = $1 AND id = ANY($2) ORDER BY id FOR UPDATE"
     ))
     .bind(ws.account_id)
     .bind(ids)
@@ -1301,17 +1304,19 @@ async fn stamped(
 }
 
 /// `[id, edited_at.iso8601(6), tag_names]` for a page: what changes when its
-/// content does, leaving out its folder, position and `updated_at`.
+/// content does, leaving out its folder, position and `updated_at`. Locked
+/// as `stamped` locks.
 async fn stamped_content(
     conn: &mut PgConnection,
     ws: &Ws,
     id: Uuid,
 ) -> Result<Option<Value>, sqlx::Error> {
-    let Some(row) = sqlx::query("SELECT edited_at FROM pages WHERE account_id = $1 AND id = $2")
-        .bind(ws.account_id)
-        .bind(id)
-        .fetch_optional(&mut *conn)
-        .await?
+    let Some(row) =
+        sqlx::query("SELECT edited_at FROM pages WHERE account_id = $1 AND id = $2 FOR UPDATE")
+            .bind(ws.account_id)
+            .bind(id)
+            .fetch_optional(&mut *conn)
+            .await?
     else {
         return Ok(None);
     };
@@ -1499,7 +1504,7 @@ async fn revert(
             }
         }
         Some("task") => {
-            let before = tasks::find(conn, ws, &id).await?;
+            let before = tasks::find_for_update(conn, ws, &id).await?;
             let mut task = before.clone();
             put_task_attrs(&mut task.f, &attrs);
             let names = tags::split(&attrs.get("tag_names").map(params::to_s).unwrap_or_default());

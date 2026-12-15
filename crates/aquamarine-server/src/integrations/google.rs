@@ -416,7 +416,7 @@ async fn apply_remote(
                 // a workflow it starts has the provider's limited reach.
                 let mut pushed = Changes::new(ws.account_id);
                 pushed.by_provider(&connection.provider);
-                let before = tasks::find(&mut tx, ws, &id.to_string()).await?;
+                let before = tasks::find_for_update(&mut tx, ws, &id.to_string()).await?;
                 let mut task = before.clone();
                 task.f.scheduled_at = None;
                 tasks::save(&mut tx, &mut pushed, ws, &before, task, None).await?;
@@ -442,7 +442,7 @@ async fn apply_remote(
 
     match &record {
         Some((kind, id)) if kind == "Task" => {
-            let before = tasks::find(&mut tx, ws, &id.to_string()).await?;
+            let before = tasks::find_for_update(&mut tx, ws, &id.to_string()).await?;
             let mut task = before.clone();
             let minutes = ((ends - starts).num_seconds() as f64 / 60.0).round() as i64;
             task.f.scheduled_at = Some(starts);

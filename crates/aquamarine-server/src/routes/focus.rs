@@ -320,13 +320,16 @@ async fn extend_one(
     Ok(())
 }
 
+/// The session's task, locked: every caller may write it back.
 async fn task_of(
     conn: &mut PgConnection,
     ws: &Ws,
     focus: &Focus,
 ) -> Result<Option<Stored>, ApiError> {
     match focus.task_id {
-        Some(id) => Ok(Some(tasks::find(conn, ws, &id.to_string()).await?)),
+        Some(id) => Ok(Some(
+            tasks::find_for_update(conn, ws, &id.to_string()).await?,
+        )),
         None => Ok(None),
     }
 }
@@ -414,7 +417,8 @@ async fn create(
     }
     let p: CreateParams = params.parse()?;
     let task = match params::filled(p.task_id) {
-        Some(id) => Some(tasks::find(&mut tx, &ws, &id).await?),
+        // Locked: starting resumes a paused task, which writes it back.
+        Some(id) => Some(tasks::find_for_update(&mut tx, &ws, &id).await?),
         None => None,
     };
     let now = time::now();
