@@ -33,7 +33,7 @@ const daily: CalendarEvent = {
 } as CalendarEvent;
 const days = ["2026-12-15", "2026-12-16", "2026-12-17"];
 const calendar: Calendar = { from: days[0], to: days[2], today: days[0], hours: [], days: days.map((date) => ({ date, events: [], scheduled: [], due: [] })) };
-const shown = (store: Store) => store.withPendingEvents(calendar).days.flatMap((d) => d.events.map((e) => e.starts_at.slice(0, 10)));
+const shown = (store: Store, id: string) => store.withPendingEvents(calendar).days.flatMap((d) => d.events.filter((e) => e.id === id).map((e) => e.starts_at.slice(0, 10)));
 
 describe("the app before its WebAssembly has loaded", () => {
   it("reads nothing, holds writes, and fills in once it loads", async () => {
@@ -47,8 +47,11 @@ describe("the app before its WebAssembly has loaded", () => {
     expect(dailyNotesOn("15 december", ["2026-12-15"])).toEqual([]);
     expect(occurrencesIn(daily, days[0], days[2])).toEqual([]);
     const { id: _, ...attrs } = daily;
-    store.createEvent(attrs);
-    expect(shown(store)).toEqual([]);
+    const made = store.createEvent(attrs);
+    expect(shown(store, made)).toEqual([]);
+    store.today = { date: days[0], scheduled: [], due: [], overdue: [], events: [daily], routines: [], inbox_count: 0, next_task: null };
+    store.updateEvent(daily.id, { title: "Daily standup" });
+    expect(store.today.events.map((e) => e.title)).toEqual(["Standup"]);
     capture(new Error("failed before the WebAssembly loaded"));
     expect(crashReports().waiting).toEqual([]);
 
@@ -58,7 +61,8 @@ describe("the app before its WebAssembly has loaded", () => {
     await Promise.resolve();
 
     expect(changes).toBeGreaterThan(0);
-    expect(shown(store)).toEqual(days);
+    expect(shown(store, made)).toEqual(days);
+    expect(store.today.events.map((e) => [e.id, e.title, Date.parse(e.starts_at)])).toEqual([[daily.id, "Daily standup", Date.parse(daily.starts_at)]]);
     expect(datePhrases("lunch on friday", "2026-12-15").map((p) => p.date)).toEqual(["2026-12-18"]);
     expect(dailyNotesOn("15 december", ["2026-12-15"])).toEqual([0]);
     expect(crashReports().waiting).toHaveLength(1);
