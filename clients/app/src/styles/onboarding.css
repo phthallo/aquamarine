@@ -40,6 +40,16 @@
 .onb-dots li.on { background: var(--ink-2); }
 .onb-dots li[aria-current="step"] { background: var(--accent); }
 .onb-said { margin: 0 0 8px; padding-left: 12px; color: var(--ink-3); font-size: var(--text-sm); overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+/* Beside the band every step's heading sits at one height under the step
+   bar, with the dots and the echoed answer in the room kept above it, and
+   the step's actions sit at the foot of the column, so going from step to
+   step moves neither. Phones keep the actions in their sticky bar. */
+@media (min-width: 768px) {
+  .gate.with-band .onboarding > .setup-steps + .onb-above { margin-top: 0; }
+  .gate.with-band .onb-above { display: flex; flex-direction: column; justify-content: flex-end; height: 80px; }
+  .gate.with-band .onboarding > .stack { flex: 1 0 auto; }
+  .gate.with-band .onboarding > .stack > .gate-actions { margin-top: auto; padding-top: 24px; }
+}
 .onb-answer { width: 100%; resize: vertical; min-height: 64px; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--bg); color: var(--ink); font: inherit; }
 .onb-answer:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .onb-draft { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; border: 1px dashed var(--line-strong); border-radius: var(--radius); }

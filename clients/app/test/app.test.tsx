@@ -377,6 +377,26 @@ describe("app", () => {
     store.stop();
   });
 
+  it("starts a new workspace on the Weekdays hours the server defaults to, and fills the Set up bar a screen at a time", async () => {
+    const weekdays = { work_start: "09:00", work_end: "17:00", work_days: ["monday", "tuesday", "wednesday", "thursday", "friday"] };
+    const server = fakeServer({ onboarded: false, preferences: weekdays });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: server.fetch });
+    const { container } = render(() => <App store={store} />);
+    await store.refresh();
+    await vi.waitFor(() => expect(heading(container)).toBe("Welcome, Ada"));
+    const checked = () => [...container.querySelectorAll<HTMLInputElement>("input[name=onb-hours]")].filter((r) => r.checked).map((r) => r.closest("label")!.textContent);
+    const setUp = () => container.querySelector<HTMLElement>(".setup-steps li[aria-current='step']")!;
+    expect(checked()).toEqual(["Weekdays09:00–17:00"]);
+    expect(setUp().style.getPropertyValue("--done")).toBe("20%");
+    expect(setUp().textContent).toBe("Set up, 1 of 5");
+
+    fireEvent.click(button(container, "Next"));
+    await vi.waitFor(() => expect(heading(container)).toBe("AI model (optional)"));
+    expect(setUp().style.getPropertyValue("--done")).toBe("40%");
+    expect(server.state.onboardingAnswers.hours).toBe("weekdays");
+    store.stop();
+  });
+
   it("unticks the hours choice once the times no longer match it, and ticks it again when they do", async () => {
     const server = fakeServer({ onboarded: false });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: server.fetch });
@@ -914,7 +934,7 @@ describe("app", () => {
     await wait();
     expect(server.state.requests.find((r) => r.method === "POST" && r.path === "/accounts")?.body).toEqual({ name: "Thesis", timezone: "Australia/Sydney" });
     expect(heading(container)).toBe("Welcome, Ada");
-    expect(container.querySelector(".setup-steps li[aria-current='step']")?.textContent).toBe("Set up");
+    expect(container.querySelector(".setup-steps li[aria-current='step']")?.textContent).toBe("Set up, 1 of 5");
     expect([...container.querySelectorAll("label")].find((l) => l.textContent?.startsWith("Early weekdays"))!.querySelector("input")!.checked).toBe(true);
     fireEvent.click(button(container, "Change days, time zone or week start"));
     expect([...container.querySelectorAll<HTMLInputElement>("input[type=time]")].map((i) => i.value)).toEqual(["07:00", "15:00"]);

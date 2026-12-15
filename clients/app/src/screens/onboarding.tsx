@@ -140,8 +140,9 @@ export function Onboarding(props: { store: Store }) {
     ...workdayFrom(from ? from.preferences : props.store.preferences),
     ...(deviceZone ? { timezone: deviceZone } : {})
   });
-  // The hours brought from the last workspace show as their choice, when one matches.
-  const [hours, setHours] = createSignal<Hours | null>(from ? matchingHours(workday()) : null);
+  // The hours brought from the last workspace, or a new workspace's default
+  // weekday hours, show as their choice when one matches.
+  const [hours, setHours] = createSignal<Hours | null>(matchingHours(workday()));
   const [moreHours, setMoreHours] = createSignal(false);
   const [bringing, setBringing] = createSignal(false);
   // Under the last question, the ways in this person can use: calendar feeds
@@ -680,13 +681,15 @@ export function Onboarding(props: { store: Store }) {
   return (
     <Gate wide picture={picture} foot={foot}>
       <div class="onboarding">
-        <SetupSteps at={2} />
-        <Show when={step() === "about"}>
-          <ol class="onb-dots" aria-label="Questions">
-            <For each={QUESTIONS}>{(q, i) => <li classList={{ on: i() <= qAt() }} aria-current={i() === qAt() ? "step" : undefined}><span class="sr-only">{q.text}</span></li>}</For>
-          </ol>
-          <Show when={asking() && answers()[question().id]}><p class="onb-said" id="onb-said">{answers()[question().id]}</p></Show>
-        </Show>
+        <SetupSteps at={2} part={{ step: steps.indexOf(step()) + 1, of: steps.length }} />
+        <div class="onb-above">
+          <Show when={step() === "about"}>
+            <ol class="onb-dots" aria-label="Questions">
+              <For each={QUESTIONS}>{(q, i) => <li classList={{ on: i() <= qAt() }} aria-current={i() === qAt() ? "step" : undefined}><span class="sr-only">{q.text}</span></li>}</For>
+            </ol>
+            <Show when={asking() && answers()[question().id]}><p class="onb-said" id="onb-said">{answers()[question().id]}</p></Show>
+          </Show>
+        </div>
         <h1 ref={heading} tabindex="-1" id="onb-title">{title()}</h1>
         <Show when={step() !== "about"}><div class="brand">{store().workspaceName}</div></Show>
         <Show when={loadError()}>
