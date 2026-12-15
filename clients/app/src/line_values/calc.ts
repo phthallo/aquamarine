@@ -21,6 +21,8 @@ export interface CalcOptions {
   rates?: Rates | null;
   locale?: NumberLocale;
   order?: DateOrder;
+  // Values named by lines above ("rent = $1,200"), by lower-case name.
+  names?: ReadonlyMap<string, Quantity>;
 }
 
 // A line's answer. `unit` is what totals add it up by: a unit's label or
@@ -39,6 +41,11 @@ export interface Calculation {
   value: LineValue;
   // The line ends in "=": the answer is offered after the caret.
   ghost: boolean;
+  // The line names its value ("rent = $1,200") for the lines below it.
+  defines?: { name: string; quantity: Quantity };
+  // The line's value counts in no total: it uses a name, so it is worked
+  // out from other lines, or it names a plain number ("people = 4").
+  uncounted?: boolean;
 }
 
 export function deviceLocale(tag = typeof navigator === "undefined" ? "en-US" : navigator.language || "en-US"): NumberLocale {
@@ -66,6 +73,7 @@ const CONVERT = new Set(["in", "to", "as", "into"]);
 // unit or of a currency, or a percentage. `oz` is an ounce not yet known
 // to be weight or fluid.
 interface Q { n: number; unit: Unit | null; cur: string | null; pct?: boolean; oz?: boolean }
+export type Quantity = Readonly<Q>;
 
 // `range`: a dash between two numbers with no space around it ("2-3",
 // "20–25", "$5-$10"), which may be a range rather than a subtraction.
@@ -151,13 +159,14 @@ function readNumber(raw: string, locale: NumberLocale): number {
 
 class Parser {
   private i = 0;
-  constructor(private tokens: Token[], private opts: Required<Pick<CalcOptions, "rates">> & { locale: NumberLocale }) {}
+  constructor(private tokens: Token[], private opts: Required<Pick<CalcOptions, "rates">> & { locale: NumberLocale; names: ReadonlyMap<string, Quantity> }) {}
 
   private peek(k = 0) { return this.tokens[this.i + k]; }
   private isOp(op: string, k = 0) { const t = this.peek(k); return t?.t === "op" && t.op === op; }
   private isWord(k = 0) { const t = this.peek(k); return t?.t === "word" ? t.w.toLowerCase() : null; }
 
   operators = 0;
+  named = 0;
 
   line(): Q {
     const q = this.expr();
@@ -239,6 +248,8 @@ class Parser {
     if (first?.t === "cur") { cur = first.code; this.i++; }
     let q: Q;
     const t = this.peek();
+    const name = t?.t === "word" && !cur ? this.opts.names.get(t.w.toLowerCase()) : undefined;
+    if (name) { this.i++; this.named++; return { ...name }; }
     if (t?.t === "num") { this.i++; q = { n: t.n, unit: null, cur: null }; }
     else if (this.isOp("(") && !cur) {
       this.i++;
@@ -461,6 +472,8 @@ export function calculate(text: string, opts: CalcOptions): Calculation | null {
   const body = text.replace(LINE_MARKER, "").trim();
   const ghost = /=\s*$/.test(body);
   const expr = body.replace(/=\s*$/, "").trim();
+  const definition = expr.match(DEFINITION);
+  if (definition && nameable(definition[1], opts)) return define(definition[1].toLowerCase(), definition[2], ghost, definition[3] != null, opts, locale);
   // Answered ("25*18+120 = 570", as Tab writes it): shows nothing, but its
   // sum still counts in totals.
   const answered = expr.match(/^([^=]+)=[^=]+$/);
@@ -479,6 +492,40 @@ export function calculate(text: string, opts: CalcOptions): Calculation | null {
 // Words, then a colon or not, before a line's first number or amount.
 const LABELLED = /^\p{L}[\p{L}' ]*?:?\s+([\d$€£¥(.].*)$/u;
 
+// "rent = $1,200", "trip = villa + flights": one word of two letters or
+// more, then "=" and what it stands for, and the answer when Tab wrote it
+// in ("trip = villa + flights = $3,250.00").
+const DEFINITION = /^(\p{L}{2,})\s*=\s*([^=]+?)(\s*=\s*[^=]+)?$/u;
+
+// A name may not be a word the calculator already reads, or a day.
+function nameable(word: string, opts: CalcOptions) {
+  const w = word.toLowerCase();
+  if (CONVERT.has(w) || w === "of" || CODES.has(w.toUpperCase())) return false;
+  if (findUnit(w, (opts.locale ?? EN).region)) return false;
+  return datePhrases(word, opts.today, opts.order ?? null).length === 0;
+}
+
+function parse(expr: string, opts: CalcOptions, locale: NumberLocale) {
+  const parser = new Parser(tokenize(expr, locale), { rates: opts.rates ?? null, locale, names: opts.names ?? new Map() });
+  return { q: parser.line(), parser };
+}
+
+// The answer shows when there is something to work out; a plain amount
+// ("rent = $1,200") is only named.
+function define(name: string, expr: string, ghost: boolean, answered: boolean, opts: CalcOptions, locale: NumberLocale): Calculation | null {
+  try {
+    const { q, parser } = parse(expr.trim(), opts, locale);
+    const worked = !answered && (parser.operators > 0 || parser.named > 0);
+    const value = valueOf(q, true, locale);
+    if (!value) return null;
+    const plain = value.kind === "number" && parser.operators === 0 && parser.named === 0;
+    return { value: { ...value, shown: worked }, ghost: ghost && worked, defines: { name, quantity: q }, ...(parser.named || plain ? { uncounted: true } : {}) };
+  } catch (e) {
+    if (e instanceof Fail) return null;
+    throw e;
+  }
+}
+
 function evaluate(expr: string, ghost: boolean, opts: CalcOptions, locale: NumberLocale): Calculation | null {
   const phrases = datePhrases(expr, opts.today, opts.order ?? null);
   if (phrases.length) {
@@ -486,11 +533,12 @@ function evaluate(expr: string, ghost: boolean, opts: CalcOptions, locale: Numbe
     return value ? { value, ghost } : null;
   }
   try {
-    const parser = new Parser(tokenize(expr, locale), { rates: opts.rates ?? null, locale });
-    const q = parser.line();
+    const { q, parser } = parse(expr, opts, locale);
+    // A name on its own line repeats a value without working anything out.
+    if (parser.operators === 0 && parser.named > 0) return null;
     const value = valueOf(q, parser.operators > 0, locale);
     if (!value || (ghost && !value.shown)) return null;
-    return { value, ghost };
+    return { value, ghost, ...(parser.named ? { uncounted: true } : {}) };
   } catch (e) {
     if (e instanceof Fail) return null;
     throw e;

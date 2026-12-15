@@ -26,6 +26,16 @@ A line that only states an amount (`$4.50`, `2 h`, `350 kcal`) shows nothing, si
 
 A line that ends in `=` may start with a label: words with a `:` or without one, before the first number or amount. `Total: 4 + 6 + 5 =`, `Total 4 + 6 + 5 =` and `rent: $1,200 * 12 =` offer the answer of what follows the label. Without the `=` such a line is a sentence and shows nothing, and `Total: $4.50 =` shows nothing, like `$4.50 =`.
 
+## Named values
+
+A line that is one word of two letters or more, `=`, and an amount or a sum names that value: `rent = $1,200`, `people = 4`, `run = 5 km`, `trip = villa + flights`. Lines below it in the same note may use the name in a sum, in any case: `rent * 12` shows `= $14,400.00`, `$100 / people` shows `= $25.00` and `run in mi` shows `= 3.11 mi`.
+
+- A line that names a plain amount shows nothing. A line that names a sum, or uses other names, shows its answer (`trip = villa + flights` shows `= 3,250`), and Tab writes it in after a trailing `=` as for any sum. The line still names the value with its answer written in.
+- A name holds from its line down. Above that line it means nothing, and a later line with the same name replaces it from there on.
+- A name on its own (`rent`) and a sentence with a name in it (`we pay rent * 2`) show nothing.
+- A word the calculator already reads is not a name: a unit (`km`), a currency code (`eur`), `in`, `to`, `as`, `into`, `of`, or a day (`friday`). One letter is not a name either, since `x` means times.
+- In totals, a line that names an amount counts like any amount (`rent = $1,200` and `power = $90` under `Bills:` total `$1,290.00`). A line that uses a name counts in no total, so a section never adds a value twice. A name for a plain number (`people = 4`) is not an amount and is not added up.
+
 ## Nothing is shown for
 
 - a bare number, a date or a time (`42`, `2026-12-11`, `11/20`, `2-4pm`, `9-10:30`, `fri 3pm`, `next friday`). Day and time phrases are left to the date underlines;
@@ -65,4 +75,4 @@ Settings, Assistant, Behaviour, "While writing", "Work out sums": on by default,
 ## Open questions and verification
 
 - Not built: dates read from the note's own day (`today` is always the device's today).
-- Kept tests: `clients/app/test/line_values.test.ts` (the calculation tables: arithmetic, units, currencies, dates, lines that are not calculations, the answer after `=`; and the totals table: sections, blank lines, nested bullets, mixed units and currencies, the note's row), the "works out a sum" case in `clients/app/test/pages.test.tsx` (both editors, a section's total and its lines, Tab and turning the answer down), the ECB file in `crates/aquamarine-server/src/routes/rates.rs`, and the contract case `workspace/currency-rates`.
+- Kept tests: `clients/app/test/line_values.test.ts` (the calculation tables: arithmetic, units, currencies, dates, lines that are not calculations, the answer after `=`; the named values table, with names that are refused, and the totals of named values; and the totals table: sections, blank lines, nested bullets, mixed units and currencies, the note's row), the "works out a sum" case in `clients/app/test/pages.test.tsx` (both editors, a section's total and its lines, Tab and turning the answer down), the ECB file in `crates/aquamarine-server/src/routes/rates.rs`, and the contract case `workspace/currency-rates`.

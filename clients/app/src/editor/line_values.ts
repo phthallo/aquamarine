@@ -1,5 +1,5 @@
 import { plainLine, type Block } from "../suggestions";
-import { calculate, deviceLocale, mentionsCurrency, type CalcOptions, type Calculation, type LineValue } from "../line_values/calc";
+import { calculate, deviceLocale, mentionsCurrency, type CalcOptions, type Calculation, type LineValue, type Quantity } from "../line_values/calc";
 import { noteTotals } from "../line_values/totals";
 import { isCurrency, valueText } from "../line_values/ai_values";
 
@@ -58,8 +58,15 @@ export const NO_VALUES: ValueFrame = { values: [], ghost: null, ghostLine: null,
 const LIMIT = 4000;
 const worked = new Map<string, Calculation | null>();
 
+// The named values a line may use, as part of its cache key.
+function namesIn(text: string, names: ReadonlyMap<string, Quantity>) {
+  if (!names.size) return "";
+  const used = new Set((text.toLowerCase().match(/\p{L}+/gu) ?? []).filter((w) => names.has(w)));
+  return [...used].sort().map((w) => { const q = names.get(w)!; return `${w}:${q.n}:${q.unit?.label ?? ""}:${q.cur ?? ""}`; }).join(",");
+}
+
 function cached(text: string, opts: CalcOptions) {
-  const key = `${opts.today}|${opts.rates?.date ?? ""}|${opts.locale?.tag ?? ""}|${opts.order ?? ""}|${text}`;
+  const key = `${opts.today}|${opts.rates?.date ?? ""}|${opts.locale?.tag ?? ""}|${opts.order ?? ""}|${namesIn(text, opts.names ?? new Map())}|${text}`;
   if (worked.has(key)) return worked.get(key)!;
   const calc = calculate(text, opts);
   if (worked.size >= LIMIT) worked.delete(worked.keys().next().value!);
@@ -79,12 +86,16 @@ export function placeValues(blocks: Block[], caret: number | null, hooks: ValueH
   let ghost: Ghost | null = null;
   let ghostLine: string | null = null;
   let currency = false;
+  const names = new Map<string, Quantity>();
+  const uncounted = new Set<number>();
   blocks.forEach((block, i) => {
     if (!sums || block.heading != null) return;
     const text = block.text;
     currency ||= mentionsCurrency(text);
-    const calc = cached(text, opts);
+    const calc = cached(text, { ...opts, names });
     if (!calc) return;
+    if (calc.defines) names.set(calc.defines.name, calc.defines.quantity);
+    if (calc.uncounted) uncounted.add(i);
     const end = block.from + text.length;
     const title = calc.value.kind === "currency" && opts.rates?.date ? `Rates from ${opts.rates.date}` : undefined;
     const typedTo = block.from + text.trimEnd().length;
@@ -118,7 +129,7 @@ export function placeValues(blocks: Block[], caret: number | null, hooks: ValueH
     }
     values.sort((a, b) => a.at - b.at);
   }
-  const counted = values.filter((v) => !v.ai || v.ai.confirmed);
+  const counted = values.filter((v) => (!v.ai || v.ai.confirmed) && !uncounted.has(v.block));
   const found = noteTotals(blocks, counted.map((v) => ({ block: v.block, value: v.value })), locale);
   const totals = found.sections.map((s) => {
     const header = blocks[s.header];

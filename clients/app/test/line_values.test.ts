@@ -220,6 +220,43 @@ describe("totals", () => {
   });
 });
 
+// The answers a note shows, by line, as the editors place them.
+function answers(doc: string) {
+  const frame = placeValues(sourceBlocks(doc), null, { on: () => true, options: () => opts(), wantRates: () => {} }, null);
+  const line = (at: number) => doc.slice(doc.lastIndexOf("\n", at - 1) + 1, at).trim();
+  return frame.values.filter((v) => v.label).map((v) => [line(v.at), v.label]);
+}
+
+describe("named values", () => {
+  it.each([
+    ["a name used below", "rent = $1,200\nrent * 12\n", [["rent * 12", "= $14,400.00"]]],
+    ["no spaces, any case", "Rent=$1,200\nRENT * 12\n", [["RENT * 12", "= $14,400.00"]]],
+    ["two names in one sum", "villa = £2,450\nflights = £800\n(villa + flights) / 5\n", [["(villa + flights) / 5", "= £650.00"]]],
+    ["a plain number", "people = 4\n$100 / people\n", [["$100 / people", "= $25.00"]]],
+    ["a unit, converted", "run = 5 km\nrun in mi\n", [["run in mi", "= 3.11 mi"]]],
+    ["a name for a sum shows its answer", "villa = 2450\nflights = 800\ntrip = villa + flights\ntrip / 2\n", [["trip = villa + flights", "= 3,250"], ["trip / 2", "= 1,625"]]],
+    ["a sum answered with Tab still names", "trip = 2000 + 450 = 2,450\ntrip * 2\n", [["trip * 2", "= 4,900"]]],
+    ["used before it is named", "rent * 12\nrent = $1,200\n", []],
+    ["named again from there on", "rate = 10\nrate * 2\nrate = 20\nrate * 2\n", [["rate * 2", "= 20"], ["rate * 2", "= 40"]]],
+    ["a name alone works nothing out", "rent = $1,200\nrent\n", []],
+    ["a sentence with a name in it", "rent = $1,200\nwe pay rent * 2\n", []],
+    ["a word that is not a sum", "mood = good\n", []],
+    ["a unit, a currency or a day is no name", "km = 5\nkm * 2\neur = 3\neur * 2\nfriday = 3\nfriday * 2\n", []],
+    ["one letter is no name", "a = 5\na * 2\n", []]
+  ])("%s", (_name, doc, shownAnswers) => {
+    expect(answers(doc)).toEqual(shownAnswers);
+  });
+
+  it.each([
+    ["named amounts add up", "Bills:\n- rent = $1,200\n- power = $90\n", [["Bills:", "$1,290.00"]]],
+    ["a line using names is not added again", "Trip:\n- villa = $2,450\n- flights = $800\n- villa + flights\n- (villa + flights) / 4\n- $50\n", [["Trip:", "$3,300.00"]]],
+    ["a name for a plain number is no amount", "Trip:\n- people = 4\n- villa = $400\n- flights = $100\n- (villa + flights) / people\n", [["Trip:", "$500.00"]]],
+    ["a named sum counts with its answer written in", "Scores:\n- round = 3 + 4 = 7\n- 2 * 5\n", [["Scores:", "17"]]]
+  ])("totals: %s", (_name, doc, sections) => {
+    expect(totals(doc).sections).toEqual(sections);
+  });
+});
+
 describe("currency rates", () => {
   const HOUR = 3600_000;
   // GET /rates calls while a note of `doc` is drawn, with rates fetched
