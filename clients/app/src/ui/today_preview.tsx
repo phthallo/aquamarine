@@ -103,6 +103,7 @@ export class PreviewStore extends EventTarget {
   tasks = new Map<string, Task>();
   pages = new Map<string, Page>();
   ai = { proposals: [] };
+  aiEnabled = false;
   captureChat = { messages: [], found: [], toFile: [], consent: null, restore: async () => {}, restoreToFile: async () => {}, sweep: async () => {} };
   get preferences() { return preferencesOf(this.me?.account?.preferences); }
   pref(key: string) { return prefOf(this.preferences, key); }
