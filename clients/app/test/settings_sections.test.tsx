@@ -362,7 +362,7 @@ describe("settings sections", () => {
       await click("Add start");
       choose(inCard("Start 1", "Start"), "change:Page");
       choose(inCard("Start 1", "Change"), "updated");
-      expect(hints()).toContain("Starts at most once every 5 minutes while the note is being edited.");
+      expect(hints()).toContain("At most once every 5 minutes.");
       await click("Add start");
       expect(document.activeElement).toBe(inCard("Start 2", "Start"));
       choose(inCard("Start 2", "Start"), "change:Task");
@@ -484,12 +484,11 @@ describe("settings sections", () => {
       expect(note("Condition 4")).toEqual(["Notes are encrypted, so titles can't be read."]);
       expect(card("Condition 4").querySelector<HTMLInputElement>("input")!.disabled).toBe(true);
       expect(note("Group 1, any of")).toEqual(["Applies to the task start only."]);
-      const asks = "A token or MCP client allowed to run workflows can ask.";
-      expect(note("Start 5")).toEqual([asks]);
+      expect(note("Start 5")).toEqual(["Started by tokens allowed to run workflows."]);
       const step = (label: string) => [...form().querySelectorAll("label")].find((l) => l.textContent!.trim() === label)!.querySelector("input")!;
       step("Run one tool").click();
       await wait();
-      expect(note("Start 5")).toEqual([`${asks} It can't send text, because this workflow runs one tool.`]);
+      expect(note("Start 5")).toEqual(["Runs one tool: callers can't send text."]);
       step("Instructions").click();
       await wait();
       // Notes are sealed, so no title condition can be chosen for one.
@@ -599,7 +598,7 @@ describe("settings sections", () => {
       await wait();
       choose(inCard("Start 1", "Start"), "change:ExtensionRecord:recipes/recipes");
       await wait();
-      expect(hints()).toContain("Encrypted, so conditions can check only its tags and who made the change.");
+      expect(hints()).toContain("Encrypted: conditions see only tags and author.");
       formButton("Add condition")[0].click();
       await wait();
       // Priority is a task's field, offered as for any workflow.
@@ -616,7 +615,7 @@ describe("settings sections", () => {
       const { server, wait, form, pick, hint, card, hints } = await workflows({ ai: extensionBlocks(), workflows: [{ ...saved, id: "x1", name: "Leftovers", starts: [taskAdded, gone] }] });
       expect(hint("Leftovers")).toBe("A start's extension is no longer installed · when a task is added or a recipes record is added");
       await pick("Leftovers", "Edit");
-      expect(hints()).toContain("This extension is no longer installed, so this start does nothing. Remove it to change the starts or conditions.");
+      expect(hints()).toContain("Extension removed, so this never starts.");
       expect(card("Start 2").querySelector("select")!.disabled).toBe(true);
       // Another change is refused here while the start stays, as the server would.
       const changeMenu = [...card("Start 1").querySelectorAll(".field")].find((f) => f.querySelector(".label")?.textContent === "Change")!.querySelector("select")!;
@@ -938,7 +937,7 @@ describe("settings sections", () => {
         workflows: [{ ...saved, id: "n1", name: "Sort", starts: [taskAdded], conditions: { clock: [], match: "all", items: [{ kind: "tag", tag: "work" }] } }]
       });
       await pick("Sort", "Edit");
-      const only = "Conditions apply only when the workflow has a start.";
+      const only = "Conditions need a start.";
       expect(form().textContent).not.toContain(only);
       card("Start 1").querySelector<HTMLButtonElement>(".wf-remove")!.click();
       await wait();
@@ -1293,7 +1292,7 @@ describe("settings sections", () => {
         await pick("Tidy tasks", "Edit");
         await wait();
         expect([...group().querySelectorAll("label")].map((l) => l.querySelector(".sub")?.textContent ?? l.textContent)).toEqual(["You, in the app", "can write tasks"]);
-        expect(group().querySelector(".hint")!.textContent).toBe("Connected accounts bring in text other people wrote. Others run with their own access.");
+        expect(group().querySelector(".hint")!.textContent).toBe("Connected accounts bring in others' text.");
         group().querySelectorAll("input")[1].click();
         await wait();
         expect(document.querySelector(".confirm")!.textContent).toContain("Text in Todoist could steer the run.");

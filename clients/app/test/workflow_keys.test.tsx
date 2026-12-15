@@ -232,7 +232,7 @@ describe("a workflow's key to encrypted data", () => {
   it("in the browser says the desktop app is needed, shows the copy and still offers Turn off", async () => {
     const { el, box, section, edit, answer, sent } = await open({ workflows: [{ ...saved, id: "w1", name: "Morning news", key: notesKey("2027-01-06T11:00:00.000+11:00") }] });
     await edit("Morning news");
-    expect(section()!.textContent).toContain("Needs the desktop app on a device that holds the key.");
+    expect(section()!.textContent).toContain("Needs a desktop app holding the key.");
     expect(box("Notes")).toBeNull();
     expect(button(section()!, "Renew")).toBeUndefined();
     button(section()!, "Turn off").click();
@@ -414,7 +414,7 @@ describe("a workflow's key to encrypted data", () => {
   });
 
   it("says under Save at once that a workflow run on this device holds changes outside encrypted notes", async () => {
-    const helper = "Off: what it saves outside encrypted notes waits for you";
+    const helper = "Off: saves outside encrypted notes wait for you.";
     const { el, box, form } = await open({ desktop: true });
     button(el, "Add workflow").click();
     await wait();

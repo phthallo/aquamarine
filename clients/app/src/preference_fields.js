@@ -20,18 +20,18 @@ export const PREFERENCE_GROUPS = [
       { key: "accent", label: "Accent", type: "accent", options: ACCENTS },
       { key: "font", label: "Font", type: "segment", options: [["sans", "Sans"], ["serif", "Serif"], ["mono", "Mono"]] },
       { key: "density", label: "Density", type: "segment", options: [["comfortable", "Comfortable"], ["compact", "Compact"]] },
-      { key: "panels", label: "Panels", type: "segment", hint: "Rounded draws the sidebar and each pane as a separate card.", options: [["flush", "Flush"], ["rounded", "Rounded"]] },
+      { key: "panels", label: "Panels", type: "segment", options: [["flush", "Flush"], ["rounded", "Rounded"]] },
       { key: "widget_placement", label: "Widgets", type: "segment", options: [["panes", "Separate panes"], ["inside", "Inside the main panel"]] },
       { key: "start_page", label: "Start page", type: "select", options: [["today", "Today"], ["calendar", "Calendar"], ["tasks", "Lists"], ["pages", "Notes"], ["routines", "Routines"]] },
       { key: "task_view", label: "Task view", type: "select", options: [["list", "List"], ["kanban", "Kanban"], ["grid", "Grid"], ["planner", "Planner"], ["skyline", "Skyline"], ["stream", "Stream"], ["workload", "Workload"], ["matrix", "Matrix"], ["calendar", "Calendar"]] },
       { key: "custom_css", label: "Custom CSS", type: "css", hint: "Tokens: --bg, --surface, --ink, --accent, --radius, --font." },
-      { key: "custom_css_in_extensions", label: "Apply custom CSS to extension views and widgets", type: "check", hint: "Extension tabs and widgets always follow the theme. Turn on to restyle them with your CSS too." }
+      { key: "custom_css_in_extensions", label: "Apply custom CSS to extension views and widgets", type: "check" }
     ]
   },
   {
     name: "Preferences",
     fields: [
-      { key: "double_click_new_tab", label: "Double-click opens in a new tab", type: "check", hint: "A single click then waits a moment before it opens." },
+      { key: "double_click_new_tab", label: "Double-click opens in a new tab", type: "check", hint: "Single clicks then open a moment later." },
       { key: "double_click_ms", label: "Double-click speed", type: "number", min: 150, max: 800, unit: "ms" }
     ]
   },
@@ -44,11 +44,11 @@ export const PREFERENCE_GROUPS = [
       { key: "timezone", label: "Timezone", type: "timezone" },
       { key: "time_format", label: "Clock", type: "segment", options: [["24h", "24-hour"], ["12h", "12-hour"]] },
       { key: "date_format", label: "Dates", type: "select", options: [["day_month", "4 Nov 2026"], ["month_day", "Nov 4 2026"], ["dmy", "04/11/2026"], ["mdy", "11/04/2026"], ["iso", "2026-11-04"]] },
-      { key: "link_style", label: "Link style", type: "select", hint: "How links to notes are written. Links already in notes stay as they are.", options: [["wikilink", "Wikilinks [[Note]]"], ["markdown", "Markdown links [text](note.md)"]] },
+      { key: "link_style", label: "Link style", type: "segment", hint: "Existing links stay as they are.", options: [["wikilink", "Wikilinks"], ["markdown", "Markdown"]] },
       { key: "week_start", label: "Week starts", type: "segment", options: [["monday", "Monday"], ["sunday", "Sunday"]] },
       { key: "focus_minutes", label: "Focus length", type: "number", min: 5, max: 240, unit: "min" },
       { key: "default_task_minutes", label: "Default task length", type: "number", min: 5, max: 240, unit: "min" },
-      { key: "journal_sweep", label: "Tasks from the journal", type: "select", hint: "Needs a model. From this time, Capture lists to-dos in the day's journal that aren't tasks yet.", options: [["off", "Off"], ["17:00", "17:00"], ["18:00", "18:00"], ["19:00", "19:00"], ["20:00", "20:00"], ["21:00", "21:00"], ["22:00", "22:00"]] }
+      { key: "journal_sweep", label: "Tasks from the journal", type: "select", hint: "Needs a model.", options: [["off", "Off"], ["17:00", "17:00"], ["18:00", "18:00"], ["19:00", "19:00"], ["20:00", "20:00"], ["21:00", "21:00"], ["22:00", "22:00"]] }
     ]
   },
   {

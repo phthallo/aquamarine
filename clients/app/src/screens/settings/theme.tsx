@@ -244,7 +244,7 @@ export function ThemeEditor(props: { store: Store; part: "presets" | "colours" |
         </div>
       </Show>
       <Show when={props.part === "saved"}>
-        <Row label="Save the current look" hint="A theme keeps the preset, accent, font, density, panels, colours and custom CSS." block>
+        <Row label="Save the current look" block>
           <div class="row">
             <input type="text" placeholder="Name" aria-label="Theme name" maxlength={60} value={name()} onInput={(e) => setName(e.currentTarget.value)} onKeyDown={(e) => e.key === "Enter" && saveCurrent()} />
             <Button size="sm" variant="outline" onClick={saveCurrent} disabled={!name().trim()}>Save current</Button>

@@ -762,7 +762,6 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
       <SettingsList items={ids()} error={error()} retry={load} empty="No workflows yet" label="Workflows" focus={props.focus}>{workflowRow}</SettingsList>
       <Show when={props.enabled && ids()?.length === 0 && !adding() && editing() == null}>
         <div class="workflow-examples">
-          <p class="hint">A workflow follows its instructions on a schedule or when something changes. Start from one of these:</p>
           <div class="row">
             <For each={EXAMPLES}>{(e) => <Button size="sm" variant="outline" onClick={() => startFrom(e)}>{e.name}</Button>}</For>
           </div>
@@ -821,15 +820,15 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
           <Show when={deviceOffered()}>
             <div class="check-list">
               <label class="check"><input type="checkbox" checked={device()} aria-describedby="workflow-device-hint" onChange={(e) => setDevice(e.currentTarget.checked)} />Run on this device when the app is open</label>
-              <div class="hint sub" id="workflow-device-hint">Needed for notes encrypted end to end. It runs only while this app is open.</div>
+              <div class="hint sub" id="workflow-device-hint">Needed for encrypted notes.</div>
             </div>
           </Show>
           </Show>
           <Show when={sealed() && !runsOnDevice() && !(!fixed() && ((copy() && !copy()!.expired) || granting()))}>
-            <div class="hint">Notes here are end-to-end encrypted. A workflow can't read them, and what it writes is added when you next open the app.</div>
+            <div class="hint">It can't read encrypted notes.</div>
           </Show>
           <Show when={runsOnDevice() && !keyLive()}>
-            <div class="hint">Each run gets the notes changed since the last one from an open app, which decrypts them and sends them to your AI model.</div>
+            <div class="hint">Sends decrypted notes to your AI model.</div>
           </Show>
           <Show when={!fixed()}>
             <Show when={!owned()}>
@@ -845,7 +844,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
                   </label>
                 )}</For>
               </div>
-              <Show when={outboundLocked()}><div class="hint">{runsOnDevice() && !copy() && !granting() ? "Off while this workflow runs on this device." : "Off while this workflow reads encrypted data."}</div></Show>
+              <Show when={outboundLocked()}><div class="hint">{runsOnDevice() && !copy() && !granting() ? "Off while it runs on this device." : "Off while it reads encrypted data."}</div></Show>
             </div>
             </Show>
             {/* The server refuses a key copy for a proposal. */}
@@ -853,7 +852,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
               <div class="field" role="group" aria-labelledby="workflow-encrypted">
                 <span class="label" id="workflow-encrypted">Encrypted data</span>
                 <Show when={runsOnDevice()}>
-                  <div class="hint">{keyLive() ? "Your devices run it first. While they are off, the server runs it with the key." : "Giving the server a key lets it run while your devices are off."}</div>
+                  <div class="hint">{keyLive() ? "The server runs it when devices are off." : "Lets the server run it while devices are off."}</div>
                 </Show>
                 <Show when={copy()}>{(key) => (
                   <div class="row key-status">
@@ -866,8 +865,8 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
                 )}</Show>
                 <Show when={choosing()} fallback={
                   <Show when={!grants() || !heldKeys().length} fallback={
-                    <Show when={!offered().length}><div class="hint">Off under "Run workflows while my devices are off" in Settings &gt; Encryption.</div></Show>
-                  }><div class="hint">Needs the desktop app on a device that holds the key.</div></Show>
+                    <Show when={!offered().length}><div class="hint">Turned off in Settings &gt; Encryption.</div></Show>
+                  }><div class="hint">Needs a desktop app holding the key.</div></Show>
                 }>
                   <div class="check-list">
                     <For each={offered()}>{(pair) => (
@@ -876,7 +875,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
                       </label>
                     )}</For>
                   </div>
-                  <Show when={outboundChosen()}><div class="hint">Turn off Fetch web pages and remote servers first.</div></Show>
+                  <Show when={outboundChosen()}><div class="hint">Turn off Fetch web pages first.</div></Show>
                   <Show when={granting()}>
                     <div class="ai-fields">
                       <Field label="Ends after">
@@ -894,9 +893,9 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
                       </div>
                     </Show>
                     <Show when={stopsAfterRead()}>
-                      <div class="hint">After reading encrypted data, a run stops {stopsAfterRead()}. Each one you allow notifies you when used.</div>
+                      <div class="hint">After reading encrypted data, a run stops {stopsAfterRead()}.</div>
                     </Show>
-                    <div class="hint">Saving asks you to confirm in a dialog.</div>
+                    <div class="hint">Saving asks you to confirm.</div>
                   </Show>
                 </Show>
               </div>
@@ -914,12 +913,12 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
                 </Show>
               }>
                 <label class="check sub"><input type="checkbox" checked={saveAfter()} aria-describedby="workflow-after-read" onChange={(e) => setSaveAfter(e.currentTarget.checked)} />Save tasks and events without asking after reading encrypted notes</label>
-                <div class="hint" id="workflow-after-read">Off: what it saves outside encrypted notes waits for you, because text in a note could tell it what to copy.</div>
+                <div class="hint" id="workflow-after-read">Off: saves outside encrypted notes wait for you.</div>
               </Show>
               <div class="hint">{fixed() ? "Deletes and publishing still ask." : "Deletes, moves and publishing still ask."}</div>
             </div>
             <Show when={risky()}>
-              <div class="hint">A fetched page could tell this workflow to send your data to a remote server, and nothing asks you first.</div>
+              <div class="hint">A fetched page could make it leak data.</div>
             </Show>
           </div>
           <Show when={trustOffered()}>
@@ -939,7 +938,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
                     <span>{p.name}<span class="sub">can {scopeWords(syncedScopes(p.provider))}</span></span>
                   </label>
                 )}</For>
-                <div class="hint">{starters().length ? "Connected accounts bring in text other people wrote. Others run with their own access." : "Others run with their own access."}</div>
+                <div class="hint">{starters().length ? "Connected accounts bring in others' text." : "Others run with their own access."}</div>
               </div>
             </div>
           </Show>
@@ -949,7 +948,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
             </div>
           </Show>
           <Show when={reviewing()} fallback={<FormActions submit={editing() ? "Save" : "Create"} onCancel={reset} />}>
-            <Show when={!turnsOn()}><div class="hint">Use AI is off, so it stays paused.</div></Show>
+            <Show when={!turnsOn()}><div class="hint">Paused while Use AI is off.</div></Show>
             <div class="form-actions">
               <Button size="sm" type="submit">{turnsOn() ? "Save and turn on" : "Save"}</Button>
               <Button size="sm" variant="outline" type="button" onClick={reset}>Cancel</Button>

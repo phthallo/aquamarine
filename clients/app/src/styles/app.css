@@ -1964,7 +1964,8 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .settings-body { display: grid; grid-template-columns: 160px minmax(0, 1fr); gap: 32px; align-items: start; }
 .settings-tabs { display: flex; flex-direction: column; gap: 0; position: sticky; top: 0; }
 .settings-tabs button { text-align: left; border: 0; background: none; padding: 5px 10px; border-radius: var(--radius); font-size: var(--text-base); color: var(--ink-2); cursor: pointer; }
-@media (hover: hover) and (pointer: fine) { .settings-tabs button:hover { background: var(--state-hover); color: var(--ink); } }
+/* Hover only darkens the text, so it never reads as a second selected section. */
+@media (hover: hover) and (pointer: fine) { .settings-tabs button:hover { color: var(--ink); } }
 .settings-tabs button[aria-selected="true"] { background: var(--surface); color: var(--ink); font-weight: 500; }
 .settings-tab-group { display: flex; flex-direction: column; gap: 0; }
 .settings-tab-group + .settings-tab-group { margin-top: 10px; }
@@ -2068,12 +2069,13 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .settings .theme-sample .btn-primary { display: inline-block; padding: 4px 10px; border-radius: var(--radius); background: var(--accent); color: var(--accent-ink); font-size: var(--text-sm); }
 .settings .theme-sample .preview-raised { align-self: stretch; display: flex; align-items: center; padding: 12px; background: var(--surface-2); border-radius: var(--radius); font-size: var(--text-sm); color: var(--ink-2); }
 .settings .group h2 { font-size: var(--text-md); color: var(--ink); margin: 0 0 6px; font-weight: 600; }
-.settings .row { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 48px; padding: 6px 0; flex-wrap: nowrap; }
+.settings .row { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 48px; padding: 5px 0; flex-wrap: nowrap; }
 /* The one separator rule: a line between two rows of a group, never above
    the first or under the last. An add button or pager after the rows is not
    a row, and an empty or loading line is not a list row either.
    script/divider-check.mjs checks the rendered pages against it. */
-.settings :is(.group, .group > fieldset) > .row:not(.add, .empty, .loading) + .row:not(.add, .empty, .loading) { border-top: 1px solid var(--line); }
+.settings :is(.group, .group > fieldset) > .row:not(.add, .empty, .loading) + .row:not(.add, .empty, .loading),
+.settings .group > fieldset:has(> .row:last-child) + .row:not(.add, .empty, .loading) { border-top: 1px solid var(--line); }
 .settings .row .row { border: 0; padding: 0; min-height: 0; justify-content: flex-end; }
 .settings .row label, .settings .row .form-title { font-size: var(--text-base); }
 .settings .row.loading { color: var(--ink-3); font-size: var(--text-base); opacity: 0; animation: settings-loading 1ms 250ms forwards; }
@@ -2082,7 +2084,9 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .settings .group-head { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin-bottom: 6px; }
 .settings .group-head h2 { margin: 0; }
 .settings .group h3 { font-size: var(--text-sm); color: var(--ink-2); margin: 14px 0 2px; font-weight: 600; }
-.settings .row .hint { font-size: var(--text-xs); color: var(--ink-3); }
+/* A label and a one-line hint fit the 48px row. */
+.settings .row .hint { font-size: var(--text-xs); color: var(--ink-3); line-height: 1.25; }
+.settings .row:not(.block) > div:first-child > label { line-height: 1.35; }
 .settings .row > div:first-child { min-width: 0; overflow-wrap: anywhere; }
 .settings .row select { min-width: 140px; }
 /* .ext-toggle is the extension name for the same control (docs/extensions/guide.md). */
@@ -2108,7 +2112,10 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .settings .row:not(.block) > form.row { flex: 0 1 var(--settings-control); width: var(--settings-control); min-width: 0; }
 .settings .row:not(.block) > form.row { flex-wrap: nowrap; }
 .settings .row:not(.block) > form.row > input { flex: 1; width: auto; min-width: 0; }
-.settings .row > select { max-width: 260px; }
+.settings .row:not(.block) > :is(select, .segment, .tz-trigger) { flex: 0 1 var(--settings-control); width: var(--settings-control); min-width: 0; }
+.settings .row:not(.block) > .segment > button { flex: 1; }
+/* As tall as the selects and fields beside it. */
+.settings .row:not(.block) > .segment { min-height: 36px; }
 .settings .row.block { flex-direction: column; align-items: stretch; }
 .settings .secret { display: flex; align-items: flex-start; gap: 8px; }
 .settings .secret .token { flex: 1; min-width: 0; }
@@ -3373,6 +3380,7 @@ button.ext-more { display: flex; margin: 12px auto 0; }
 /* A control wrapped under a long hint keeps the right edge, as on the rows that fit. */
 :is([data-tile="medium"], [data-tile="compact"]) .settings .row:not(.block) > :nth-child(2):last-child { margin-left: auto; }
 /* In a compact pane the control column is the pane's whole width. */
+[data-tile="compact"] .settings .row:not(.block) > :is(select, .segment, .tz-trigger) { flex: none; width: auto; }
 [data-tile="compact"] .settings .row:not(.block) > :is(input:is([type="text"], [type="email"], [type="url"], [type="password"], [type="search"]), form.row) { flex-basis: 100%; width: 100%; margin-left: 0; }
 /* A checkbox or switch stays on its label's line, however long the hint. */
 :is([data-tile="medium"], [data-tile="compact"]) .settings .row:has(> input[type="checkbox"], > .switch-cell) { flex-wrap: nowrap; }

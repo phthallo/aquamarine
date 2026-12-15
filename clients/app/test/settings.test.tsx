@@ -113,6 +113,25 @@ describe("settings", () => {
     expect(store.preferences.weekly_report_email).toBe(false);
   });
 
+  // A switch for on or off, a segmented control for two or three options,
+  // a select (or the time zone picker) for four or more; one per row, so
+  // every row has one height.
+  it("gives each General row one control, chosen by its number of options", async () => {
+    const { el } = await open({ double_click_new_tab: true }, "general");
+    await tick();
+    const rows = [...el.querySelectorAll<HTMLElement>(".settings-panel .row")].filter((r) => r.querySelector("label"));
+    expect(rows.length).toBeGreaterThan(6);
+    for (const row of rows) {
+      const name = row.querySelector("label")!.textContent;
+      const controls = row.querySelectorAll("select, .segment, input, .tz-trigger");
+      expect(controls.length, name!).toBe(1);
+      const control = controls[0];
+      if (control.matches("select")) expect((control as HTMLSelectElement).options.length, name!).toBeGreaterThanOrEqual(4);
+      if (control.matches(".segment")) expect(control.querySelectorAll("button").length, name!).toBeLessThanOrEqual(3);
+    }
+    el.remove();
+  });
+
   it("shows the double-click speed only once double-click new tab is turned on, which it is not by default", async () => {
     const { store, el } = await open({}, "general");
     expect(el.querySelector("#pref-double_click_ms")).toBeNull();

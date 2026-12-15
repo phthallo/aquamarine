@@ -94,7 +94,7 @@ export function Import(props: { store: Store }) {
   }
 
   return (
-    <Row label="Markdown zip or files" hint="Folders become subpages, and a note with the same name as a different note is imported as a copy.">
+    <Row label="Markdown zip or files" hint="Same-name notes are imported as copies.">
       <input ref={input} type="file" accept=".zip,.md,application/zip,text/markdown" multiple hidden onChange={chosen} />
       <Button size="sm" variant="outline" disabled={!!busy()} onClick={() => input.click()}>{busy() || "Choose files"}</Button>
       <Dialog open={!!plan()} onOpenChange={(open) => { if (!open && busy() !== "Importing") setPlan(null); }}>
