@@ -7,16 +7,11 @@ import { errorText } from "../../notify";
 import { shortList } from "../takedown";
 import { unopenedKeys } from "../confirm";
 import { originOf, signInLink } from "../gate";
+import { DangerRow } from "./row";
 
 // The last row of Sign-in and devices.
 export function DeleteAccount(props: { store: Store }) {
-  return (
-    <div class="group">
-      <div class="row">
-        <Button size="sm" variant="danger-quiet" class="edge" onClick={() => deleteAccount(props.store)}>Delete my account</Button>
-      </div>
-    </div>
-  );
+  return <DangerRow label="Delete my account" onClick={() => deleteAccount(props.store)} />;
 }
 
 // Asks for a code emailed to the person's address, then deletes the

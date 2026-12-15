@@ -1971,7 +1971,20 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .settings-tab-group + .settings-tab-group { margin-top: 10px; }
 .settings-tab-heading { padding: 4px 10px 2px; font-size: var(--text-xs); font-weight: 600; color: var(--ink-3); }
 .settings-panel > .group:first-child { margin-top: 0; }
+/* With the section list beside it, the page fills its pane and only the
+   section scrolls; the list scrolls by itself only when the pane is too
+   short for it. The "Settings" heading stays for screen readers, so the
+   section's title lines up with the top of the list. */
+.widget-body.screen:has(> .page.settings > .settings-body) { overflow: hidden; scrollbar-gutter: auto; }
+.page.settings:has(> .settings-body) { --page-max: none; display: flex; flex-direction: column; height: 100%; padding-bottom: 0; }
+.page.settings > header:has(+ .settings-body) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; margin: 0; }
+.page.settings > .settings-body { flex: 1; min-height: 0; grid-template-rows: minmax(0, 1fr); align-items: stretch; }
+.settings-body > .settings-tabs { align-self: start; max-height: 100%; overflow-y: auto; padding-bottom: 16px; }
+.settings-body > .settings-panel { min-height: 0; overflow-y: auto; scrollbar-gutter: stable; padding-bottom: 48px; }
+.settings-body > .settings-panel > * { max-width: 680px; }
 :is([data-tile="compact"], [data-tile="medium"]) .settings-body { grid-template-columns: 1fr; gap: 16px; }
+:is([data-tile="compact"], [data-tile="medium"]) .page.settings > .settings-body { grid-template-rows: auto minmax(0, 1fr); }
+:is([data-tile="compact"], [data-tile="medium"]) .settings-body > .settings-tabs { padding-bottom: 0; }
 /* One line per group: its heading in a fixed column, then its tabs. */
 :is([data-tile="compact"], [data-tile="medium"]) .settings-tabs { position: static; }
 :is([data-tile="compact"], [data-tile="medium"]) .settings-tab-group { position: relative; flex-direction: row; flex-wrap: wrap; padding-left: 80px; }
@@ -2037,7 +2050,7 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .preset-group + .preset-group { margin-top: 12px; }
 .preset-group-label { display: block; margin-bottom: 6px; font-size: var(--text-xs); font-weight: 600; color: var(--ink-3); }
 .preset-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 6px; }
-.preset-grid.variants { padding-top: 10px; border-top: 1px dashed var(--line); }
+.preset-grid.variants { margin-top: 12px; }
 .preset { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 6px 8px; font-size: var(--text-sm); text-align: left; cursor: pointer; background: var(--p-bg, var(--bg)); color: var(--p-ink, var(--ink)); border: 1px solid var(--p-line, var(--line)); border-radius: var(--radius); }
 .preset[aria-pressed="true"] { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); font-weight: 600; }
 .preset[aria-pressed="true"]::after { content: "✓"; margin-left: auto; color: var(--p-ink, var(--ink)); }
@@ -2056,7 +2069,12 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .settings .theme-sample .btn-primary { display: inline-block; padding: 4px 10px; border-radius: var(--radius); background: var(--accent); color: var(--accent-ink); font-size: var(--text-sm); }
 .settings .theme-sample .preview-raised { align-self: stretch; display: flex; align-items: center; padding: 12px; background: var(--surface-2); border-radius: var(--radius); font-size: var(--text-sm); color: var(--ink-2); }
 .settings .group h2 { font-size: var(--text-md); color: var(--ink); margin: 0 0 6px; font-weight: 600; }
-.settings .row { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 40px; padding: 6px 0; border-bottom: 1px solid var(--line); flex-wrap: nowrap; }
+.settings .row { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 48px; padding: 6px 0; flex-wrap: nowrap; }
+/* The one separator rule: a line between two rows of a group, never above
+   the first or under the last. An add button or pager after the rows is not
+   a row, and an empty or loading line is not a list row either.
+   script/divider-check.mjs checks the rendered pages against it. */
+.settings :is(.group, .group > fieldset) > .row:not(.add, .empty, .loading) + .row:not(.add, .empty, .loading) { border-top: 1px solid var(--line); }
 .settings .row .row { border: 0; padding: 0; min-height: 0; justify-content: flex-end; }
 .settings .row label, .settings .row .form-title { font-size: var(--text-base); }
 .settings .row.loading { color: var(--ink-3); font-size: var(--text-base); opacity: 0; animation: settings-loading 1ms 250ms forwards; }
@@ -2084,6 +2102,13 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 @media (prefers-reduced-motion: reduce) { .meter-fill { transition: none; } }
 .settings .swatches { display: flex; gap: 6px; }
 .settings .row > select, .settings .row > input { width: auto; }
+/* One control column: a text field, alone or in a form with its buttons,
+   takes the same width, so their left edges line up down the page. */
+.settings { --settings-control: 22rem; }
+.settings .row > input:is([type="text"], [type="email"], [type="url"], [type="password"], [type="search"]),
+.settings .row:not(.block) > form.row { flex: 0 1 var(--settings-control); width: var(--settings-control); min-width: 0; }
+.settings .row:not(.block) > form.row { flex-wrap: nowrap; }
+.settings .row:not(.block) > form.row > input { flex: 1; width: auto; min-width: 0; }
 .settings .row > select { max-width: 260px; }
 .settings .row.block { flex-direction: column; align-items: stretch; }
 .settings .secret { display: flex; align-items: flex-start; gap: 8px; }
@@ -2127,8 +2152,7 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .settings label.check { display: inline-flex; align-items: center; gap: 8px; font-size: var(--text-sm); cursor: pointer; }
 .settings label.check:has(input:disabled) { color: var(--ink-3); cursor: default; }
 /* Rank: section title, group heading, row label, hint. Groups are set apart
-   by space, not boxes; a group's last row needs no rule under it. */
-.settings .group > .row:last-child, .settings .group > fieldset > .row:last-child { border-bottom: 0; }
+   by space, not boxes. */
 .settings .switch-cell { display: inline-flex; align-items: center; flex: none; }
 .settings .group-hint { margin: -2px 0 4px; font-size: var(--text-xs); color: var(--ink-3); }
 .settings .row .hint { max-width: 60ch; }
@@ -2141,8 +2165,8 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 /* A subpage's title names it, so its first group's heading would repeat it. */
 .settings-subpage > .group:first-child > h2:first-child,
 .settings-subpage > fieldset > .group:first-child > h2:first-child { display: none; }
-.settings button.row.subpage-link { width: calc(100% + 16px); margin-inline: -8px; padding-inline: 8px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none; font: inherit; font-size: var(--text-base); color: var(--ink); text-align: left; cursor: pointer; }
-.settings .group > button.row.subpage-link:last-child { border-bottom: 0; }
+.settings button.row.subpage-link { width: calc(100% + 16px); margin-inline: -8px; padding-inline: 8px; border: 0; border-radius: 0; background: none; font: inherit; font-size: var(--text-base); color: var(--ink); text-align: left; cursor: pointer; }
+.settings .group > .row:not(.add, .empty, .loading) + button.row.subpage-link { border-top: 1px solid var(--line); }
 @media (hover: hover) and (pointer: fine) { .settings button.row.subpage-link:hover { background: var(--state-hover); } }
 .settings button.row.subpage-link:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .settings .subpage-link > svg { flex: none; color: var(--ink-3); }
@@ -2291,7 +2315,7 @@ span.ai-due { cursor: default; line-height: 22px; }
 .ai-ask .composer-box > .ai-knob { margin-block: calc((var(--send) - 24px) / 2); }
 .ai-earlier { display: block; margin: 0 0 4px; padding: 0; border: 0; background: none; color: var(--ink-3); font: inherit; font-size: var(--text-xs); cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { .ai-earlier:hover { color: var(--ink); } }
-.ai-history { margin-bottom: 6px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+.ai-history:not(.group) { margin-bottom: 6px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
 .ai-history .ai-run { opacity: 0.75; }
 .ai-knob { flex: none; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 1px solid var(--line-strong); border-radius: 50%; background: var(--bg); color: var(--ink-2); font: inherit; font-size: var(--text-md); line-height: 1; cursor: grab; touch-action: none; }
 .ai-knob:focus-visible { background: color-mix(in srgb, var(--ink) 6%, var(--bg)); color: var(--ink); }
@@ -3340,6 +3364,8 @@ button.ext-more { display: flex; margin: 12px auto 0; }
 [data-tile="medium"] .settings .row:not(.block), [data-tile="compact"] .settings .row:not(.block) { flex-wrap: wrap; row-gap: 6px; }
 /* A control wrapped under a long hint keeps the right edge, as on the rows that fit. */
 :is([data-tile="medium"], [data-tile="compact"]) .settings .row:not(.block) > :nth-child(2):last-child { margin-left: auto; }
+/* In a compact pane the control column is the pane's whole width. */
+[data-tile="compact"] .settings .row:not(.block) > :is(input:is([type="text"], [type="email"], [type="url"], [type="password"], [type="search"]), form.row) { flex-basis: 100%; width: 100%; margin-left: 0; }
 /* A checkbox or switch stays on its label's line, however long the hint. */
 :is([data-tile="medium"], [data-tile="compact"]) .settings .row:has(> input[type="checkbox"], > .switch-cell) { flex-wrap: nowrap; }
 [data-tile="medium"] :is(.page, .page.wide) { padding: 20px 16px 48px; }

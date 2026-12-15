@@ -174,9 +174,9 @@ describe("settings", () => {
     });
 
     it("is not offered to the owner", async () => {
-      const { el, rowOf } = await open({}, "workspace");
+      const { el } = await open({}, "workspace");
       await tick();
-      expect(rowOf("Delete this workspace")).toBeDefined();
+      expect([...el.querySelectorAll("button")].some((b) => b.textContent === "Delete workspace")).toBe(true);
       expect(leaveButton(el)).toBeUndefined();
       el.remove();
     });
