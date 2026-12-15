@@ -29,7 +29,52 @@ pub const CASES: &[Case] = &[
         "sealed/mcp-token-without-keys-gets-no-ciphertext",
         keyless_mcp_no_ciphertext,
     ),
+    case("sealed/edited-by-names-only-the-member", edited_by),
 ];
+
+/// In a shared sealed workspace a note names its last editor by id and name
+/// only, in the note and in the list, and nothing of the note's text.
+fn edited_by(env: &Env) -> Outcome {
+    let Sealed { ws, pages: key, .. } = sealed_workspace(env)?;
+    let (_, lee, _, _) = env.identity("lee", Some("Lee"))?;
+    env.member(ws.account_id, lee.ok_or("no user")?, 0)?;
+    let id = Uuid::new_v4().to_string();
+    let ciphertext = seal(
+        &key,
+        &ws,
+        "pages",
+        &id,
+        json!({ "title": "Diary", "body": "Dear diary" }),
+    )?;
+    ws.post(
+        "/pages",
+        json!({ "id": id, "ciphertext": ciphertext, "key_version": 1 }),
+    )?
+    .status(201)?;
+    let one = ws.get(&format!("/pages/{id}"))?;
+    let list = ws.get("/pages")?;
+    let listed = list
+        .body
+        .as_array()
+        .and_then(|pages| pages.iter().find(|p| p["id"] == json!(id)))
+        .ok_or("the sealed note is not listed")?;
+    for (by, what) in [
+        (one.at("/edited_by"), "GET /pages/:id"),
+        (&listed["edited_by"], "GET /pages"),
+    ] {
+        let keys: Vec<&String> = by
+            .as_object()
+            .map(|o| o.keys().collect())
+            .unwrap_or_default();
+        if keys != ["id", "name"] || by["id"] != json!(ws.user_id.to_string()) {
+            return Err(format!("{what}: edited_by is {by}"));
+        }
+        if by.to_string().contains("Dear diary") || by.to_string().contains("Diary") {
+            return Err(format!("{what}: edited_by holds the note's text: {by}"));
+        }
+    }
+    Ok(())
+}
 
 /// An MCP token without keys could not open a sealed note, so it gets a
 /// note that the record is encrypted in place of the ciphertext.

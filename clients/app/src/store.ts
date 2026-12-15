@@ -4129,7 +4129,10 @@ export class Store extends EventTarget {
     this.replaceRecords(this.pages, pages.map((p) => {
       const known = this.knownPage(p.id);
       const body = known?.updated_at === p.updated_at ? {} : { body: undefined };
-      return { ...known, ...p, ...body, ...(p.title == null ? { title: known?.title ?? "" } : {}) };
+      const page = { ...known, ...p, ...body, ...(p.title == null ? { title: known?.title ?? "" } : {}) };
+      // The server leaves edited_by out once no member is behind the last edit.
+      if (!p.edited_by) delete page.edited_by;
+      return page;
     }));
   }
 

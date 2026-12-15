@@ -29,12 +29,14 @@ function reveal(target: { pageId: string; anchor: string }, tries = 30) {
   });
 }
 
-// The rich editor shows the stamp as bold text opening a paragraph; the
-// source editor shows the line as written.
+// The rich editor shows the stamp as bold text opening a paragraph, with
+// the writer's name after the time in a shared workspace; the source editor
+// shows the line as written.
 function entryLine(anchor: string): HTMLElement | null {
   for (const p of document.querySelectorAll<HTMLElement>(".ProseMirror p")) {
     const first = p.firstElementChild;
-    if (first?.tagName === "STRONG" && first.textContent === anchor && p.textContent?.startsWith(anchor)) return p;
+    const stamp = first?.textContent ?? "";
+    if (first?.tagName === "STRONG" && (stamp === anchor || stamp.startsWith(`${anchor} · `)) && p.textContent?.startsWith(stamp)) return p;
   }
   for (const line of document.querySelectorAll<HTMLElement>(".cm-line")) {
     if (entryAnchor(line.textContent ?? "") === anchor) return line;
