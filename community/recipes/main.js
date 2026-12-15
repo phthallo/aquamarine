@@ -15,6 +15,9 @@ const CATEGORIES = [
   ["baking", "Baking"], ["spice", "Spices & herbs"], ["sauce", "Sauces & oils"], ["other", "Other"]
 ];
 const CATEGORY_NAMES = new Map(CATEGORIES);
+// The app's ext-hue-* colours; "other" keeps the plain dot.
+const HUES = { produce: "green", protein: "rose", dairy: "blue", grain: "amber", baking: "teal", spice: "orange", sauce: "violet" };
+const dot = (category) => `ext-dot${HUES[category] ? ` ext-hue-${HUES[category]}` : ""}`;
 // For ingredients saved without a category. First match wins, so "peanut
 // butter" is a sauce, "ground beef" protein and "ground ginger" a spice.
 const GUESSES = [
@@ -142,12 +145,12 @@ function tableView(recipe, scale) {
   const body = rows.map((cells) => `<tr>${cells.map((c) => {
     const span = `${c.colspan > 1 ? ` colspan="${c.colspan}"` : ""}${c.rowspan > 1 ? ` rowspan="${c.rowspan}"` : ""}`;
     if (c.blank) return `<td${span}></td>`;
-    if (c.ingredient) return `<td class="recipe-ingredient recipe-cat-${categoryOf(c.ingredient)}"${span}>${ingredientText(c.ingredient, scale)}</td>`;
+    if (c.ingredient) return `<td class="recipe-ingredient ${dot(categoryOf(c.ingredient))}"${span}>${ingredientText(c.ingredient, scale)}</td>`;
     return `<td class="recipe-step"${span}>${stepText(steps[c.step])}</td>`;
   }).join("")}</tr>`).join("");
   const used = new Set(steps.flatMap((s) => (s.ingredients || []).map(categoryOf)));
   const legend = used.size > 1
-    ? `<ul class="recipe-legend" aria-label="Ingredient categories">${CATEGORIES.filter(([id]) => used.has(id)).map(([id, label]) => `<li class="recipe-cat-${id}">${escape(label)}</li>`).join("")}</ul>`
+    ? `<ul class="recipe-legend" aria-label="Ingredient categories">${CATEGORIES.filter(([id]) => used.has(id)).map(([id, label]) => `<li class="${dot(id)}">${escape(label)}</li>`).join("")}</ul>`
     : "";
   return `<div class="recipe-table-wrap"><table class="recipe-table">${head}${body}</table></div>${legend}`;
 }
@@ -160,10 +163,10 @@ function stepsView(recipe, scale) {
   const groups = CATEGORIES.map(([id, label]) => [id, label, all.filter((i) => categoryOf(i) === id)]).filter(([, , items]) => items.length);
   const list = all.length
     ? `<section class="recipe-ingredients"><h2>Ingredients</h2>${groups.map(([id, label, items]) =>
-        `<h3 class="recipe-cat-${id}">${escape(label)}</h3><ul class="recipe-checks">${items.map((i) => `<li><label><input type="checkbox"><span>${ingredientText(i, scale)}</span></label></li>`).join("")}</ul>`).join("")}</section>`
+        `<h3 class="${dot(id)}">${escape(label)}</h3><ul class="recipe-checks">${items.map((i) => `<li><label><input type="checkbox"><span>${ingredientText(i, scale)}</span></label></li>`).join("")}</ul>`).join("")}</section>`
     : "";
   const method = `<section class="recipe-method"><h2>Method</h2><ol class="recipe-steps">${steps.map((step) => {
-    const ings = (step.ingredients || []).map((i) => `<li class="recipe-cat-${categoryOf(i)}">${ingredientText(i, scale)}</li>`).join("");
+    const ings = (step.ingredients || []).map((i) => `<li class="${dot(categoryOf(i))}">${ingredientText(i, scale)}</li>`).join("");
     return `<li><label class="recipe-step-text"><input type="checkbox" aria-label="Done"><span>${stepText(step)}</span></label>${ings ? `<ul class="ext-chips">${ings}</ul>` : ""}</li>`;
   }).join("")}</ol></section>`;
   return `<div class="recipe-body">${list}${method}</div>`;
@@ -355,7 +358,7 @@ function stepFieldset(step, i, steps, inputs) {
     `</div>` +
     `<label class="ext-field"><span>Ingredients it adds, one per line</span><textarea name="step_ingredients[]" data-refresh="preview" rows="${Math.max(2, (step.ingredients || []).length + 1)}" placeholder="e.g. ½ cup butter, softened">${escape((step.ingredients || []).map(ingredientLine).join("\n"))}</textarea></label>` +
     // What the lines were read as, each in its category's colour.
-    ((step.ingredients || []).length ? `<ul class="ext-chips recipe-parsed" aria-label="Read as">${step.ingredients.map((g) => `<li class="recipe-cat-${categoryOf(g)}" title="${escape(CATEGORY_NAMES.get(categoryOf(g)) || "")}">${ingredientText(g, 1)}</li>`).join("")}</ul>` : "") +
+    ((step.ingredients || []).length ? `<ul class="ext-chips recipe-parsed" aria-label="Read as">${step.ingredients.map((g) => `<li class="${dot(categoryOf(g))}" title="${escape(CATEGORY_NAMES.get(categoryOf(g)) || "")}">${ingredientText(g, 1)}</li>`).join("")}</ul>` : "") +
     (earlier ? `<fieldset class="recipe-uses"><legend>Combines</legend>${earlier}</fieldset>` : "") +
   `</li>`;
 }

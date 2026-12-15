@@ -443,9 +443,9 @@ function totalsBlock(records) {
   if (!sums.length && !left) return "";
   const year = (t) => `${money(t.year, t.currency, { whole: true })} / year`;
   const [first, ...rest] = sums;
-  const main = first ? html`<p><strong class="sub-total">≈ ${money(first.month, first.currency)}</strong> <span class="muted">/ month · ${year(first)}</span></p>` : "";
-  const uncounted = left ? html`<p><button type="button" class="ext-link sub-uncounted" data-go="unknown">${left.toLocaleString()} not counted: unknown currency</button></p>` : "";
-  return html`<div class="sub-totals">${main}${rest.map((t) => html`<p class="muted">≈ ${money(t.month, t.currency)} / month · ${year(t)}</p>`)}${uncounted}</div>`;
+  const main = first ? html`<p><strong class="ext-figure">≈ ${money(first.month, first.currency)}</strong> <span class="muted">/ month · ${year(first)}</span></p>` : "";
+  const uncounted = left ? html`<p><button type="button" class="ext-link" data-go="unknown">${left.toLocaleString()} not counted: unknown currency</button></p>` : "";
+  return html`<div class="ext-figures">${main}${rest.map((t) => html`<p class="muted">≈ ${money(t.month, t.currency)} / month · ${year(t)}</p>`)}${uncounted}</div>`;
 }
 
 function unknownPage(records) {
@@ -527,7 +527,7 @@ async function listPage(records, size) {
   const pressed = (value) => (by === value ? "true" : "false");
   const option = (value, label) => html`<button type="button" data-action="group" data-value="${value}" aria-pressed="${pressed(value)}">${label}</button>`;
   const toggle = html`<div class="ext-toggle" role="group" aria-label="Group by">${option("date", "Date")}${option("category", "Category")}</div>`;
-  return header + shown + html`<div class="sub-summary">${aquamarine.ui.raw(totalsBlock(records))}${toggle}</div>` +
+  return header + shown + html`<div class="ext-summary">${aquamarine.ui.raw(totalsBlock(records))}${toggle}</div>` +
     [...groups].map(([title, rows]) => html`<section class="section"><h2>${title}</h2><ul class="ext-rows">${rows.map((r) => row(r, size))}</ul></section>`).join("") +
     (inactive.length ? html`<section class="section"><h2>Paused</h2><ul class="ext-rows">${inactive.map((r) => row(r, size))}</ul></section>` : "");
 }

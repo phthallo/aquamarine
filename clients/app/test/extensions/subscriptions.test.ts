@@ -210,9 +210,9 @@ describe("subscriptions extension", () => {
     const flagged = [...list.querySelectorAll(".ext-rows li")].filter((li) => li.textContent!.includes("Unknown currency")).map((li) => li.querySelector("strong")!.textContent);
     expect(flagged).toEqual(["Svenska Dagbladet"]);
     // KRO stays out of the totals, which say how many they leave out and link to them.
-    const totals = [...list.querySelectorAll(".sub-totals p")].map((p) => p.textContent);
+    const totals = [...list.querySelectorAll(".ext-figures p")].map((p) => p.textContent);
     expect(totals.some((t) => t!.includes("KRO"))).toBe(false);
-    const uncounted = list.querySelector<HTMLElement>(".sub-totals [data-go]")!;
+    const uncounted = list.querySelector<HTMLElement>(".ext-figures [data-go]")!;
     expect([uncounted.textContent, uncounted.dataset.go]).toEqual(["1 not counted: unknown currency", "unknown"]);
     const only = new DOMParser().parseFromString(await s.view("unknown"), "text/html");
     expect([...only.querySelectorAll(".ext-rows strong")].map((b) => b.textContent)).toEqual(["Svenska Dagbladet"]);
@@ -226,7 +226,7 @@ describe("subscriptions extension", () => {
     expect(refused.querySelector("select[name=currency]")!.closest("label")!.querySelector(".ext-field-error")!.textContent).toBe("Choose a currency from the list.");
     await s.act("save", { ...form, currency: "SEK" }, `${kro}/edit`);
     expect(s.data(kro).currency).toBe("SEK");
-    expect(new DOMParser().parseFromString(await s.list(), "text/html").querySelector(".sub-totals [data-go]")).toBeNull();
+    expect(new DOMParser().parseFromString(await s.list(), "text/html").querySelector(".ext-figures [data-go]")).toBeNull();
   });
 
   it("groups active subscriptions by when they renew, or by category once switched, with paused ones last", async () => {
@@ -273,9 +273,9 @@ describe("subscriptions extension", () => {
 
     const page = document.createElement("div");
     page.innerHTML = await s.list();
-    const totals = [...page.querySelectorAll(".sub-totals p")].map((p) => p.textContent);
+    const totals = [...page.querySelectorAll(".ext-figures p")].map((p) => p.textContent);
     // 10 + 12 × 52 / 12 + 120 / 12 + 30 / 3 = 82 a month, the one large figure.
-    expect(page.querySelector(".sub-total")!.textContent).toMatch(/^≈ \D*82\.00$/);
+    expect(page.querySelector(".ext-figure")!.textContent).toMatch(/^≈ \D*82\.00$/);
     expect(totals[0]).toMatch(/≈ \D*82\.00 \/ month · \D*984 \/ year/);
     expect(totals[1]).toMatch(/≈ \D*5\.00 \/ month · \D*60 \/ year/);
     expect([...page.querySelectorAll("h2")].map((h) => h.textContent)).toEqual(["April", "Paused"]);

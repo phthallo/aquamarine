@@ -106,5 +106,15 @@
     { "name": "ui.writingField", "args": "name, value, { action, label, placeholder, maxLength }", "description": "Free text written as in a note: `label` sits above as a quiet heading, and the field has no border, grows with its text and saves itself as `ui.autosave` does, with no Save button. `placeholder` is an example answer." },
     { "name": "ui.avatar", "args": "{ image, name }, { size }", "description": "A round photo, or the name's initials when there is none. `size` is `small`, `medium` or `large`." },
     { "name": "events.on", "args": "name, handler", "description": "Listens for `change` (the synced records changed) or `view` (the active tab changed; the handler gets `{ route, pageId }`; needs `read:workspace`). Returns a function that stops listening." }
+  ],
+  "classes": [
+    "ext-lede", "ext-notice", "ext-notice-quiet", "ext-empty", "ext-aside", "ext-clamp", "ext-back",
+    "ext-rows", "ext-item", "ext-item-text", "ext-row-end", "ext-chips", "ext-tag-chips", "ext-tags",
+    "ext-facts-list", "ext-facts-aligned", "ext-dot",
+    "ext-hue-gray", "ext-hue-blue", "ext-hue-teal", "ext-hue-green", "ext-hue-amber", "ext-hue-orange", "ext-hue-rose", "ext-hue-violet",
+    "ext-link", "ext-summary", "ext-figures", "ext-figure", "chip",
+    "ext-form", "ext-field", "ext-field-error", "ext-row", "ext-form-section", "ext-photo-field", "ext-check", "ext-toggle",
+    "ext-inline", "ext-search", "ext-foot", "ext-needs-choice",
+    "btn", "btn-primary", "btn-danger", "btn-quiet", "small", "muted", "empty", "sr-only", "actions", "form-actions", "section", "count", "ext-icon"
   ]
 }

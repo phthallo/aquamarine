@@ -31,6 +31,46 @@ nothing, so `${done && html`<span>Done</span>`}` works. `ui.raw(text)`
 marks a string as HTML already, and `ui.escape(text)` escapes one value
 into a plain string.
 
+## Classes
+
+An extension brings no CSS. Markup that is not made by a builder uses
+these classes, which follow the person's theme, font and density. Any
+other class has no style. `spec.json` lists the same classes, and a test
+fails when a community extension uses one that is not listed.
+
+Text and lists:
+
+| Class | Use |
+|---|---|
+| `ext-lede` | The paragraph under a view's title. |
+| `ext-notice` | A status line after a change, such as "Saved". `ext-notice-quiet` is the neutral version. Give it `role="status"`. |
+| `ext-empty` | An empty state: one line and at most one `btn`. |
+| `ext-aside` | Quiet text at the end of a row, such as a date or count. |
+| `ext-clamp` | Cuts text to one line. |
+| `ext-back` | The link back, above a record page's title. |
+| `ext-rows` | A list of rows. A row that opens something is a `button.ext-item` holding `ext-item-text` (a `strong` title and a second line). `ext-row-end` holds controls at the end of a row. |
+| `ext-chips` | A list of small chips. `ext-tag-chips` holds `ui.tag` chips, and `ext-tags` puts them at the end of a row. |
+| `ext-facts-list` | A `dl` of labels and values. `ext-facts-aligned` gives the labels one width. |
+| `ext-dot` | A coloured dot before the text, in the colour of an `ext-hue-*` class on the same element: `gray`, `blue`, `teal`, `green`, `amber`, `orange`, `rose` or `violet`. With no hue the dot is grey. The hues are lighter in dark themes. |
+| `ext-link` | A button drawn as a link. A plain `a` inside a sentence is underlined. |
+| `ext-summary` | A row above a list: totals on the left, and one `ext-toggle` or `actions` at the end. |
+| `ext-figures` | Lines of figures, smaller after the first. `ext-figure` is the one large number. |
+| `chip` | A small grey label in a row, such as "Paused". |
+
+Forms: `ext-form`, `ext-field` (a `label` holding a `span` and the
+control), `ext-field-error`, `ext-row` (fields side by side),
+`ext-form-section`, `ext-photo-field`, `ext-check` (a `label` holding a
+checkbox and its text), `ext-toggle` (a segmented choice), `ext-inline`,
+`ext-search`, `ext-foot` and `ext-needs-choice`.
+
+Buttons and layout: `btn`, `btn-primary`, `btn-danger`, `btn-quiet`,
+`small`, `muted`, `empty`, `sr-only` (text only screen readers read),
+`actions`, `form-actions`, `section`, `count`, and `ext-icon` (a `span`
+with `data-icon`, see [Icons](#icons)).
+
+A view starts with `<header><h1>…</h1></header>`: the frame is its own
+document, and its `h1` is the page's heading for screen readers.
+
 ## ui.crud
 
 Registers a whole tab over one collection:
