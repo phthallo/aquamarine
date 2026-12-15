@@ -2062,6 +2062,13 @@ export class Store extends EventTarget {
     }
   }
 
+  // The last answer for exactly this range that this device kept, or null.
+  // A screen shows it while `calendar` asks the server again.
+  keptCalendar(from: string, to: string, zone?: string): Calendar | null {
+    const kept = this.calendars.get(zone ? `${from}:${to}:${zone}` : `${from}:${to}`);
+    return kept ? this.withPendingEvents(kept) : null;
+  }
+
   // `id`: a uuid the caller already handed out, which the server then keeps.
   createEvent(attrs: Partial<CalendarEvent>, id = localId()) {
     this.placeOnToday(id, { source: "aquamarine", ...attrs, id } as CalendarEvent);

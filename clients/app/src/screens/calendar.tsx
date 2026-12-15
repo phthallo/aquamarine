@@ -185,18 +185,33 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
 
   // A memo, so other store changes (such as going offline) don't refetch.
   const syncedAt = createMemo(() => store().syncedAt?.getTime());
+  // Each sync asks again. An answer shows unless a later one for the same
+  // days already has, so syncs landing one after another do not hold the
+  // days back.
   let generation = 0;
+  let answered = 0;
+  let asked = "";
+  let disposed = false;
+  const rangeKey = () => `${range().from}:${range().to}:${zone()}`;
   createEffect(on([range, version, syncedAt, zone], async () => {
     const mine = ++generation;
     const { from, to } = range();
+    const key = rangeKey();
+    if (key !== asked) {
+      answered = 0;
+      asked = key;
+      // This device's copy of these days shows until the server answers.
+      const kept = props.store.keptCalendar(from, to, zone());
+      if (kept) setData(kept);
+    }
     try {
       const next = await props.store.calendar(from, to, zone());
-      if (mine === generation) { setData(next); setError(""); }
+      if (!disposed && rangeKey() === key && mine > answered) { answered = mine; setData(next); setError(""); }
     } catch (e) {
-      if (mine === generation) setError((e as Error).message);
+      if (!disposed && mine === generation) setError((e as Error).message);
     }
   }));
-  onCleanup(() => { generation++; });
+  onCleanup(() => { disposed = true; });
 
   createEffect(on(anchor, (day) => props.onDate?.(day === today() ? null : day), { defer: true }));
 
