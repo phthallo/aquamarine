@@ -1548,11 +1548,12 @@ button.notif { position: relative; padding-right: 32px; }
 .routine-editor .step .page-link { grid-column: 2 / -1; }
 
 /* Records that link to a page */
+/* Also in a canvas's Linked popover, which is outside .doc. */
 .doc .linked-records { margin-top: 32px; padding-top: 12px; border-top: 1px solid var(--line); }
-.doc .linked-records > header { display: flex; align-items: center; justify-content: space-between; }
-.doc .linked-records h2 { font-size: var(--text-sm); font-weight: 500; color: var(--ink-3); margin: 0; display: flex; gap: 6px; }
-.doc .linked-records .linked-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-.doc .linked-records .linked-chips .chip { border: 0; font: inherit; font-size: var(--text-xs); cursor: pointer; }
+:is(.doc, .canvas-linked) .linked-records > header { display: flex; align-items: center; justify-content: space-between; }
+:is(.doc, .canvas-linked) .linked-records h2 { font-size: var(--text-sm); font-weight: 500; color: var(--ink-3); margin: 0; display: flex; gap: 6px; }
+:is(.doc, .canvas-linked) .linked-records .linked-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+:is(.doc, .canvas-linked) .linked-records .linked-chips .chip { border: 0; font: inherit; font-size: var(--text-xs); cursor: pointer; }
 
 /* Page editor and viewer */
 /* Column with min-height so the status footer sits at the pane bottom on short pages. */
@@ -1885,9 +1886,9 @@ button.sg-chip { cursor: pointer; }
 .doc .page-outline a { display: block; padding: 2px 0; color: inherit; text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (hover: hover) and (pointer: fine) { .doc .page-outline a:hover { color: var(--ink); } }
 .doc .backlinks { margin-top: 32px; padding-top: 12px; border-top: 1px solid var(--line); }
-.doc .backlinks h2 { font-size: var(--text-sm); font-weight: 500; color: var(--ink-3); margin: 0 0 6px; }
-.doc .backlinks a { display: block; padding: 3px 0; color: var(--ink-2); text-decoration: none; font-size: var(--text-base); }
-@media (hover: hover) and (pointer: fine) { .doc .backlinks a:hover { color: var(--ink); } }
+:is(.doc, .canvas-linked) .backlinks h2 { font-size: var(--text-sm); font-weight: 500; color: var(--ink-3); margin: 0 0 6px; }
+:is(.doc, .canvas-linked) .backlinks a { display: block; padding: 3px 0; color: var(--ink-2); text-decoration: none; font-size: var(--text-base); }
+@media (hover: hover) and (pointer: fine) { :is(.doc, .canvas-linked) .backlinks a:hover { color: var(--ink); } }
 .doc .page-outline .l2 { padding-left: 10px; }
 .doc .page-outline .l3 { padding-left: 20px; }
 /* 720px of page plus room for the outline either side, measured on the pane. */

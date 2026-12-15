@@ -12,6 +12,8 @@ import { TaskRow } from "./tasks";
 import { NoteProposal, PendingTasks } from "./ai_inline";
 import { Button, buttonVariants } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
+import { Popover, PopoverContent, PopoverTrigger } from "~/ui/popover";
+import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { RecordRow } from "~/ui/record-row";
 import { EmptyState } from "~/ui/empty-state";
 import { RoutineIcon } from "./routines";
@@ -847,6 +849,7 @@ function PageEditor(props: PageViewProps) {
             <Show when={phone()}>
               <IconButton size="sm" label={canvasList() ? "Show as canvas" : "Show as list"} pressed={canvasList()} onClick={() => setCanvasList(!canvasList())}><Rows3 size={14} /></IconButton>
             </Show>
+            <Show when={page()}>{(p) => <CanvasLinked store={props.store} nav={props.nav} pageId={p().id} backlinks={backlinks()} phone={phone()} />}</Show>
             {pageActions()}
           </div>
           <div class="canvas-notices">{notices()}{uploads()}</div>
@@ -1273,6 +1276,55 @@ function LinkedRecords(props: { store: Store; nav: PageNav; pageId: string }) {
         if (parts) openRecord(props.store, props.nav, parts[0], parts[1]);
       }} />
     </section>
+  );
+}
+
+// A canvas fills its pane, so the tasks, projects and routines linked to it
+// and the notes that link to it sit behind one button among its page
+// actions: a popover, a sheet on a phone. The count shows only above 0.
+function CanvasLinked(props: { store: Store; nav: PageNav; pageId: string; backlinks: Page[]; phone: boolean }) {
+  const store = useStore(props.store);
+  const [open, setOpen] = createSignal(false);
+  const count = createMemo(() => {
+    const s = store();
+    const tasks = [...s.tasks.values()].filter((t) => t.page_id === props.pageId && !t.parent_id && t.status !== "done").length;
+    const projects = s.projectList.filter((p) => p.page_id === props.pageId).length;
+    const routines = (s.routineList as Routine[]).filter((r) => (r.steps || []).some((st) => st.page_id === props.pageId)).length;
+    return tasks + projects + routines + props.backlinks.length;
+  });
+  const label = () => (count() ? `Linked, ${count()}` : "Linked");
+  const body = () => (
+    <div class="canvas-linked">
+      <LinkedRecords store={props.store} nav={props.nav} pageId={props.pageId} />
+      <Show when={props.backlinks.length}>
+        <section class="backlinks">
+          <h2>Linked from</h2>
+          <For each={props.backlinks}>{(p) => <a href={`#/page/${p.id}`} onClick={() => setOpen(false)}>{noteTitle(p)}</a>}</For>
+        </section>
+      </Show>
+    </div>
+  );
+  const badge = () => (
+    <>
+      <Link size={14} />
+      <Show when={count()}><span class="canvas-count" aria-hidden="true">{count()}</span></Show>
+    </>
+  );
+  return (
+    <Show when={props.phone} fallback={
+      <Popover open={open()} onOpenChange={setOpen} placement="bottom-end">
+        <PopoverTrigger as={IconButton} size="sm" label={label()} title="Linked tasks and notes" class="canvas-linked-button">{badge()}</PopoverTrigger>
+        <PopoverContent class="canvas-linked-popover">{body()}</PopoverContent>
+      </Popover>
+    }>
+      <IconButton size="sm" label={label()} title="Linked tasks and notes" class="canvas-linked-button" onClick={() => setOpen(true)}>{badge()}</IconButton>
+      <Dialog open={open()} onOpenChange={setOpen}>
+        <DialogContent>
+          <DialogTitle>Linked</DialogTitle>
+          {body()}
+        </DialogContent>
+      </Dialog>
+    </Show>
   );
 }
 
