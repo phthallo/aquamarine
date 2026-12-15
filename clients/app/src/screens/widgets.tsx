@@ -779,12 +779,6 @@ function RoutineWidget(props: WidgetProps) {
   );
 }
 
-function fmtPrev(ymd: string) {
-  const d = new Date(`${ymd}T00:00:00`);
-  d.setDate(d.getDate() - 1);
-  return isoDate(d);
-}
-
 function CountsWidget(props: WidgetProps) {
   const store = useStore(props.store);
   const today = () => store().today?.date || isoDate(new Date());
@@ -799,7 +793,7 @@ function CountsWidget(props: WidgetProps) {
       <div class="counts fill-rows">
         <Count n={store().inbox.length} label="Unscheduled" route="tasks/list" filter={{ status: "inbox" }} />
         <Count n={dueToday()} label="Today" route="tasks/list" filter={{ from: today(), to: today() }} />
-        <Count n={overdue()} label="Overdue" route="tasks/list" filter={{ to: fmtPrev(today()) }} />
+        <Count n={overdue()} label="Overdue" route="tasks/list" filter={{ to: addDays(today(), -1) }} />
         <Count n={open().length} label="Open" route="tasks/list" />
         <Count n={store().pageList.length} label="Notes" route="pages" />
       </div>

@@ -1540,10 +1540,7 @@ async fn daily_note(
 ) -> Result<(PageRow, bool), ApiError> {
     let title = day.format("%Y-%m-%d").to_string();
     // Two requests at once would each find no note and each make one.
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))")
-        .bind(format!("daily:{account}"))
-        .execute(&mut *conn)
-        .await?;
+    client_ids::xact_lock(conn, &format!("daily:{account}")).await?;
     let existing = titled(
         conn,
         account,

@@ -181,6 +181,12 @@ export function isoDate(d: Date) {
   return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
 }
 
+// Midnight of a YYYY-MM-DD in the device's clock.
+export function localDay(ymd: string): Date {
+  const [y, m, d] = ymd.split("-").map(Number);
+  return new Date(y, m - 1, d);
+}
+
 export function parseTime(value: unknown): Date | null {
   if (!value || typeof value !== "string") return null;
   const d = new Date(value);

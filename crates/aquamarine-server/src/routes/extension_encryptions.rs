@@ -26,6 +26,7 @@ use uuid::Uuid;
 use super::extension_records as records;
 use super::extensions::{self, CORE, Install};
 use super::keys::{self, Grants, refuse};
+use super::members::lock_account;
 use crate::auth::{Controller, Ctx, Rule};
 use crate::changes::Changes;
 use crate::params::{self, Params};
@@ -451,10 +452,7 @@ async fn update(
     let mut tx = state.pool.begin().await?;
     // Adding a member takes the same lock, so no member joins between this
     // check and the commit.
-    sqlx::query("SELECT id FROM accounts WHERE id = $1 FOR UPDATE")
-        .bind(account)
-        .execute(&mut *tx)
-        .await?;
+    lock_account(&mut tx, account).await?;
     sqlx::query("SELECT id FROM extension_installs WHERE id = $1 FOR UPDATE")
         .bind(install.id)
         .execute(&mut *tx)

@@ -20,6 +20,7 @@ use sqlx::{FromRow, PgConnection};
 use uuid::Uuid;
 
 use super::pages::{like_escape, locked};
+use super::records::EVENT_COLUMNS as COLUMNS;
 use super::tasks::{self, Ws};
 use super::{client_ids, sealed};
 use crate::auth::{Controller, Ctx, Rule, Storage};
@@ -74,11 +75,6 @@ const SOURCE_INVALID: &str = "Source is not included in the list";
 
 /// The most occurrences of one event that can be skipped.
 const EXCLUDED_LIMIT: usize = 500;
-
-const COLUMNS: &str = "id, task_id, title, starts_at, ends_at, all_day, location, meeting_url, \
-                       source, updated_at, ciphertext, key_version, extension_id, record_id, \
-                       recurrence, record_refs, timezone, description, excluded_dates, \
-                       series_id, original_date, feed_id";
 
 /// What a write to an event from a calendar feed is refused with.
 pub(crate) const FEED_READ_ONLY: &str = "Read-only: from a calendar feed";

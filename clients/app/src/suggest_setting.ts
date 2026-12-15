@@ -156,14 +156,6 @@ export function saveCaptureAiHost(store: Store, endpoint: AiEndpoint) {
   writeJson(CAPTURE_KEY, store, { terms: CAPTURE_TERMS, hosts: [...new Set([...captureHosts(store), endpoint.host])] });
 }
 
-// Where notes are encrypted, the labels of records asked about go to the
-// AI only under the capture chat's opt-in. Null where notes aren't
-// encrypted; `endpoint` is null when no AI host is set up.
-export async function sealedAiHost(store: Store): Promise<{ endpoint: AiEndpoint | null } | null> {
-  if (!(await notesSealed(store))) return null;
-  try { return { endpoint: providerEndpoint(await store.api.aiSettings()) }; } catch { return { endpoint: null }; }
-}
-
 // The AI host, whether or not notes are encrypted.
 export async function aiHost(store: Store): Promise<{ endpoint: AiEndpoint | null }> {
   try { return { endpoint: providerEndpoint(await store.api.aiSettings()) }; } catch { return { endpoint: null }; }

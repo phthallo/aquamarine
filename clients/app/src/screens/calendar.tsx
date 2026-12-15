@@ -33,7 +33,7 @@ import { LinkedFrom, RecordLinksField, hashNav, refParts } from "./record_links_
 import { coreRef } from "../links";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { atMost, useTileSize } from "~/ui/responsive";
-import { fmtDate, fmtFullDate, fmtRange, fmtShortRange, fmtTime, fmtWeekday, parseTime } from "../format";
+import { fmtDate, fmtFullDate, fmtRange, fmtShortRange, fmtTime, fmtWeekday, localDay, parseTime } from "../format";
 import { HOUR_HEIGHT, MORE_STRIP, addDays, blockStyle, fitLanes, isShort, lanesThatFit, offsetOf, parsedEventTimes, slotAt, slotRange, visibleHours, weekStart, weekTitle, type More, type Timed } from "../calendar";
 import { allDayDays, allDayRange, dayOf as dayIn, fromInput, instant, showCalendarZone, toInput, validTimezone } from "../zone";
 import { TimezonePicker } from "./timezone_picker";
@@ -347,8 +347,8 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
   const style = (block: Parameters<typeof blockStyle>[0]) => blockStyle(block, firstHour(), hourHeight(), zone());
 
   const title = () => {
-    const a = localDate(range().from);
-    const b = localDate(range().to);
+    const a = localDay(range().from);
+    const b = localDay(range().to);
     const short = compact() || tight();
     if (mode() === "day") return short ? fmtDate(a) : fmtFullDate(a);
     return short ? fmtShortRange(a, b) : fmtRange(a, b);
@@ -379,7 +379,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
     if (!start) return;
     const day = dayIn(start, a.all_day ? a.timezone || zone() : zone());
     if (day >= range().from && day <= range().to) return;
-    note(`${made ? "Added to" : "Moved to"} ${fmtDate(localDate(day))}`, "", { label: "Show", run: () => setAnchor(day) });
+    note(`${made ? "Added to" : "Moved to"} ${fmtDate(localDay(day))}`, "", { label: "Show", run: () => setAnchor(day) });
   };
   const open = (item: Item) => {
     if (item.kind === "proposed") toggleDrop(item.placement.id);
@@ -394,9 +394,9 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
     const [opened, setOpened] = createSignal(false);
     return (
       <Popover open={opened()} onOpenChange={setOpened} placement="bottom-end">
-        <PopoverTrigger as="button" type="button" class="block-more" style={{ top: p.top, width: `${MORE_STRIP - 4}px` }} aria-label={`${p.more.hidden.length} more at ${timeOf(p.more.start)} on ${fmtDate(localDate(p.date))}`}>+{p.more.hidden.length}</PopoverTrigger>
-        <PopoverContent class="allday-list" aria-label={`More at ${timeOf(p.more.start)} on ${fmtDate(localDate(p.date))}`}>
-          <h3>{fmtDate(localDate(p.date))}</h3>
+        <PopoverTrigger as="button" type="button" class="block-more" style={{ top: p.top, width: `${MORE_STRIP - 4}px` }} aria-label={`${p.more.hidden.length} more at ${timeOf(p.more.start)} on ${fmtDate(localDay(p.date))}`}>+{p.more.hidden.length}</PopoverTrigger>
+        <PopoverContent class="allday-list" aria-label={`More at ${timeOf(p.more.start)} on ${fmtDate(localDay(p.date))}`}>
+          <h3>{fmtDate(localDay(p.date))}</h3>
           <For each={p.more.hidden}>{(block) => (
             <button type="button" class={`block ${block.item.kind === "task" ? "task" : "event"}`} onClick={() => { setOpened(false); open(block.item); }}>
               <span class="n">{titleOf(block.item)}</span>
@@ -679,9 +679,9 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
             <div class="head" />
             <For each={dates()}>{(date) => (
               <div class={`head${date === today() ? " today" : ""}`} data-ref={`day:${date}`}>
-                {fmtWeekday(localDate(date))}<small>{Number(date.slice(8))}</small>
+                {fmtWeekday(localDay(date))}<small>{Number(date.slice(8))}</small>
                 <Show when={notes().get(date)}>{(p) => (
-                  <button type="button" class="day-note" aria-label={`Daily note for ${fmtFullDate(localDate(date))}`} title="Open the daily note" onClick={() => props.nav.page(p().id)}>
+                  <button type="button" class="day-note" aria-label={`Daily note for ${fmtFullDate(localDay(date))}`} title="Open the daily note" onClick={() => props.nav.page(p().id)}>
                     <NotebookPen size={11} aria-hidden="true" />
                   </button>
                 )}</Show>
@@ -724,9 +724,9 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
                   {items({ get events() { return shownEvents(); }, get proposals() { return shownProposals(); }, get due() { return shownDue(); } })}
                   <Show when={total() > room()}>
                     <Popover open={moreOpen()} onOpenChange={setMoreOpen} placement="bottom-start">
-                      <PopoverTrigger as="button" type="button" class="allday-more" aria-label={`${total() - room()} more all-day items on ${fmtDate(localDate(date))}`}>+{total() - room()} more</PopoverTrigger>
-                      <PopoverContent class="allday-list" aria-label={`All-day items on ${fmtDate(localDate(date))}`}>
-                        <h3>{fmtDate(localDate(date))}</h3>
+                      <PopoverTrigger as="button" type="button" class="allday-more" aria-label={`${total() - room()} more all-day items on ${fmtDate(localDay(date))}`}>+{total() - room()} more</PopoverTrigger>
+                      <PopoverContent class="allday-list" aria-label={`All-day items on ${fmtDate(localDay(date))}`}>
+                        <h3>{fmtDate(localDay(date))}</h3>
                         {items({ get events() { return events(); }, get proposals() { return proposals(); }, get due() { return due(); } })}
                       </PopoverContent>
                     </Popover>
@@ -836,12 +836,6 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
       </Show>
     </>
   );
-}
-
-// Midnight of a YYYY-MM-DD in the device's clock.
-function localDate(ymd: string): Date {
-  const [y, m, d] = ymd.split("-").map(Number);
-  return new Date(y, m - 1, d);
 }
 
 export interface EventEditorOptions {

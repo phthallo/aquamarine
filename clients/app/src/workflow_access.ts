@@ -6,7 +6,6 @@ const FAMILY: Record<string, string> = { calendar: "calendar", extensions: "exte
 const family = (name: string) => FAMILY[name] ?? name;
 
 const and = (items: string[]) => items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
-const or = (items: string[]) => items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} or ${items.at(-1)}`;
 
 // The kinds a run held to `scopes` may touch: "tasks and notes".
 export function scopeKinds(scopes: string[]) {
@@ -48,16 +47,6 @@ export function unreachedKinds(scopes: string[], fetches: boolean, servers: bool
   if (fetches) lost.push("web pages");
   if (servers) lost.push("remote MCP servers");
   return lost;
-}
-
-// What a run could not do, after "couldn't": "read notes and projects or fetch web pages".
-export function lostReach(unreached: string[]) {
-  const reads = unreached.filter((k) => k !== "web pages" && k !== "remote MCP servers");
-  const parts = [];
-  if (reads.length) parts.push(`read ${and(reads)}`);
-  if (unreached.includes("web pages")) parts.push("fetch web pages");
-  if (unreached.includes("remote MCP servers")) parts.push("use remote MCP servers");
-  return or(parts);
 }
 
 // Asked once before a client or a connected account may start a workflow
