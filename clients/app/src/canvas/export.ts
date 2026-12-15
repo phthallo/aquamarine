@@ -9,7 +9,8 @@ import { edgePoints, labelAt, type Point } from "./edges";
 import { readInk, strokeBounds } from "./ink";
 import { inkFill } from "./ink_layer";
 import { loadFreehand, strokePath } from "./ink_path";
-import type { Canvas, CanvasNode } from "./model";
+import { soleRecord } from "./cards/resolve";
+import type { Canvas, CanvasNode, FileNode } from "./model";
 import { bounds, type Box } from "./viewport";
 
 const PAD = 32;
@@ -20,8 +21,12 @@ const PNG_SCALE = 2;
 
 export interface Look {
   bg: string;
-  card: { fill: string; border: string; color: string; font: string; size: number; lineHeight: number; padX: number; padY: number; radius: number };
+  card: { fill: string; border: string; color: string; font: string; bold: string; size: number; lineHeight: number; padX: number; padY: number; radius: number };
   title: { font: string };
+  // A link card's address, under its host name.
+  url: { color: string; font: string };
+  // A file card whose note or file cannot be found.
+  missing: { border: string; color: string };
   // Fill and border of a card with a preset colour, "1" to "6".
   presets: Partial<Record<string, { fill: string; border: string }>>;
   group: { fill: string; border: string; label: string; labelFont: string };
@@ -47,7 +52,13 @@ export function readLook(): Look {
   const plain = card();
   const title = document.createElement("div");
   title.className = "canvas-card-title";
-  plain.append(title);
+  const url = document.createElement("div");
+  url.className = "card-url";
+  plain.append(title, url);
+  const gone = card();
+  const goneTitle = document.createElement("div");
+  goneTitle.className = "card-title card-missing";
+  gone.append(goneTitle);
   const presets = ["1", "2", "3", "4", "5", "6"].map((c) => [c, card(c)] as const);
   const group = card(undefined, "canvas-card group");
   const label = document.createElement("div");
@@ -77,12 +88,14 @@ export function readLook(): Look {
     return {
       bg: css(host).backgroundColor,
       card: {
-        fill: c.backgroundColor, border: c.borderTopColor, color: c.color, font: fontOf(c), size,
+        fill: c.backgroundColor, border: c.borderTopColor, color: c.color, font: fontOf(c), bold: `${c.fontStyle} 600 ${c.fontSize} ${c.fontFamily}`, size,
         lineHeight: parseFloat(c.lineHeight) || size * 1.4,
         padX: parseFloat(c.paddingLeft) || 12, padY: parseFloat(c.paddingTop) || 10,
         radius: parseFloat(c.borderTopLeftRadius) || 0
       },
       title: { font: fontOf(css(title)) },
+      url: { color: css(url).color, font: fontOf(css(url)) },
+      missing: { border: css(gone).borderTopColor, color: css(goneTitle).color },
       presets: Object.fromEntries(presets.map(([k, el]) => { const s = css(el); return [k, { fill: s.backgroundColor, border: s.borderTopColor }]; })),
       group: { fill: css(group).backgroundColor, border: css(group).borderTopColor, label: css(label).color, labelFont: fontOf(css(label)) },
       edge: { stroke: css(line).stroke, width: parseFloat(css(line).strokeWidth) || 2, label: css(text).fill, labelFont: fontOf(css(text)) },
@@ -132,36 +145,127 @@ function arrowHead(at: Point, from: Point, fill: string) {
   return `<path d="M${n(at.x)},${n(at.y)}L${n(bx - uy * ARROW.half)},${n(by + ux * ARROW.half)}L${n(bx + uy * ARROW.half)},${n(by - ux * ARROW.half)}Z" fill="${fill}"/>`;
 }
 
-function cardSvg(node: CanvasNode, look: Look, clipId: string): string {
+export interface Run { text: string; bold: boolean }
+
+// Markdown as the lines a text card shows, simply: headings and **bold** as
+// bold runs, list items with a bullet, tick box or number, and links, code
+// and emphasis as their plain text.
+export function markdownLines(text: string): Run[][] {
+  return text.split("\n").map((raw) => {
+    let line = raw.replace(/^\s*>\s?/, "");
+    let prefix = "";
+    const heading = /^\s{0,3}#{1,6}\s+(.*)$/.exec(line);
+    const task = /^\s*[-*+]\s+\[([ xX])\]\s+(.*)$/.exec(line);
+    const bullet = /^\s*[-*+]\s+(.*)$/.exec(line);
+    const ordered = /^\s*(\d+)[.)]\s+(.*)$/.exec(line);
+    if (heading) line = heading[1];
+    else if (task) { prefix = task[1] === " " ? "☐ " : "☑ "; line = task[2]; }
+    else if (bullet) { prefix = "• "; line = bullet[1]; }
+    else if (ordered) { prefix = `${ordered[1]}. `; line = ordered[2]; }
+    line = line
+      .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+      .replace(/\[\[([^\]|]*\|)?([^\]]*)\]\]/g, "$2")
+      .replace(/`([^`]*)`/g, "$1")
+      .replace(/(^|[^\w*])[*_](?![*_\s])([^*_]*[^*_\s])[*_](?![\w*])/g, "$1$2");
+    const runs: Run[] = prefix ? [{ text: prefix, bold: false }] : [];
+    line.split(/\*\*|__/).forEach((part, i) => { if (part) runs.push({ text: part, bold: !!heading || i % 2 === 1 }); });
+    return runs;
+  });
+}
+
+// Lines of runs broken to fit `width`, at most `max` of them; the last one
+// kept ends with an ellipsis when text was left over.
+export function wrapRuns(lines: Run[][], width: number, max: number, measure: (s: string, bold: boolean) => number): Run[][] {
+  const out: Run[][] = [];
+  let over = false;
+  for (const line of lines) {
+    if (out.length >= max) { over = true; break; }
+    let row: Run[] = [];
+    let used = 0;
+    for (const run of line) {
+      for (const word of run.text.split(/(\s+)/)) {
+        if (!word) continue;
+        const w = measure(word, run.bold);
+        if (row.length && used + w > width && word.trim()) {
+          out.push(row);
+          if (out.length >= max) { over = true; break; }
+          row = [];
+          used = 0;
+        }
+        if (!row.length && !word.trim()) continue;
+        const last = row.at(-1);
+        if (last && last.bold === run.bold) last.text += word; else row.push({ text: word, bold: run.bold });
+        used += w;
+      }
+      if (over) break;
+    }
+    if (over) break;
+    out.push(row);
+  }
+  if (!over || !out.length) return out;
+  const tail = out[out.length - 1];
+  const fits = () => tail.reduce((s, r) => s + measure(r.text, r.bold), 0) + measure("…", false) <= width;
+  while (tail.length && !fits()) {
+    const r = tail[tail.length - 1];
+    r.text = r.text.slice(0, -1);
+    if (!r.text) tail.pop();
+  }
+  tail.push({ text: "…", bold: false });
+  return out;
+}
+
+const hostOf = (url: string) => { try { return new URL(url).host || url; } catch { return url; } };
+const isTaskRecord = (record: string) => /^aquamarine\/task-/.test(record);
+
+export interface ExportOptions {
+  // True for a file card whose note or file is gone, drawn dashed and muted.
+  missing?: (node: FileNode) => boolean;
+}
+
+function cardSvg(node: CanvasNode, look: Look, clipId: string, opts: ExportOptions): string {
   const { card } = look;
   const preset = node.color ? look.presets[node.color] : undefined;
   const isGroup = node.type === "group";
+  const gone = node.type === "file" && !!opts.missing?.(node);
   const fill = isGroup ? look.group.fill : preset?.fill ?? card.fill;
-  const border = preset?.border ?? (isGroup ? look.group.border : card.border);
+  const border = preset?.border ?? (isGroup ? look.group.border : gone ? look.missing.border : card.border);
   const box = `x="${n(node.x)}" y="${n(node.y)}" width="${n(node.width)}" height="${n(node.height)}" rx="${n(card.radius)}"`;
   const custom = node.color && !preset ? node.color : null;
   // A hex colour of its own is drawn as a light tint, as presets are.
   const paint = custom ? `fill="${esc(custom)}" fill-opacity="0.14"` : `fill="${esc(fill)}"`;
-  let out = `<rect ${box} ${paint} stroke="${esc(custom ?? border)}"${isGroup ? ` stroke-dasharray="6 4"` : ""}/>`;
+  let out = `<rect ${box} ${paint} stroke="${esc(custom ?? border)}"${isGroup || gone ? ` stroke-dasharray="6 4"` : ""}/>`;
   if (node.type === "group") {
     if (node.label) out += `<text x="${n(node.x + 2)}" y="${n(node.y - 6)}" fill="${look.group.label}" style="font: ${esc(look.group.labelFont)}">${esc(node.label)}</text>`;
     return out;
   }
   const width = node.width - card.padX * 2;
   const maxLines = Math.max(1, Math.floor((node.height - card.padY * 2) / card.lineHeight));
-  const isText = node.type === "text";
-  const font = isText ? card.font : look.title.font;
-  const content = isText ? node.text : cardTitle(node);
-  const lines = wrap(content, width, isText ? maxLines : 1, (s) => look.measure(s, font));
   const x = node.x + card.padX;
   const top = node.y + card.padY + (card.lineHeight - card.size) / 2 + card.size * 0.8;
-  out += `<clipPath id="${clipId}"><rect ${box}/></clipPath><text clip-path="url(#${clipId})" fill="${card.color}" style="font: ${esc(font)}; white-space: pre">`;
-  lines.forEach((line, i) => { out += `<tspan x="${n(x)}" y="${n(top + i * card.lineHeight)}">${esc(line)}</tspan>`; });
-  return `${out}</text>`;
+  const y = (i: number) => n(top + i * card.lineHeight);
+  out += `<clipPath id="${clipId}"><rect ${box}/></clipPath><g clip-path="url(#${clipId})">`;
+  const plainLine = (text: string, font: string, color: string, i: number) =>
+    `<text x="${n(x)}" y="${y(i)}" fill="${color}" style="font: ${esc(font)}; white-space: pre">${esc(wrap(text, width, 1, (s) => look.measure(s, font))[0] ?? "")}</text>`;
+  if (node.type === "text") {
+    const record = soleRecord(node.text);
+    const lines: Run[][] = record ? [[{ text: `${isTaskRecord(record.record) ? "☐ " : ""}${record.label}`, bold: false }]] : markdownLines(node.text);
+    const rows = wrapRuns(lines, width, maxLines, (s, bold) => look.measure(s, bold ? card.bold : card.font));
+    out += `<text fill="${card.color}" style="font: ${esc(card.font)}; white-space: pre">`;
+    rows.forEach((row, i) => {
+      out += `<tspan x="${n(x)}" y="${y(i)}">${row.map((r) => (r.bold ? `<tspan font-weight="600">${esc(r.text)}</tspan>` : esc(r.text))).join("")}</tspan>`;
+    });
+    out += "</text>";
+  } else if (node.type === "link") {
+    out += plainLine(hostOf(node.url), look.title.font, card.color, 0);
+    if (maxLines > 1) out += plainLine(node.url, look.url.font, look.url.color, 1);
+  } else {
+    out += plainLine(cardTitle(node), gone ? card.font : look.title.font, gone ? look.missing.color : card.color, 0);
+  }
+  return `${out}</g>`;
 }
 
 // The canvas as an SVG document, `look` giving its colours and fonts.
-export async function canvasSvg(canvas: Canvas, look: Look): Promise<{ svg: string; box: Box }> {
+export async function canvasSvg(canvas: Canvas, look: Look, opts: ExportOptions = {}): Promise<{ svg: string; box: Box }> {
   const strokes = readInk(canvas);
   const freehand = strokes.length ? await loadFreehand() : null;
   const boxes: Box[] = [...canvas.nodes];
@@ -174,7 +278,7 @@ export async function canvasSvg(canvas: Canvas, look: Look): Promise<{ svg: stri
   const box = { x: b.x - PAD, y: b.y - PAD - look.card.lineHeight, width: b.width + PAD * 2, height: b.height + PAD * 2 + look.card.lineHeight };
   const parts: string[] = [];
   parts.push(`<rect x="${n(box.x)}" y="${n(box.y)}" width="${n(box.width)}" height="${n(box.height)}" fill="${look.bg}"/>`);
-  canvas.nodes.forEach((node, i) => parts.push(cardSvg(node, look, `card-${i}`)));
+  canvas.nodes.forEach((node, i) => parts.push(cardSvg(node, look, `card-${i}`, opts)));
   const byId = new Map(canvas.nodes.map((nd) => [nd.id, nd]));
   for (const edge of canvas.edges) {
     const from = byId.get(edge.fromNode), to = byId.get(edge.toNode);
@@ -217,8 +321,8 @@ async function pngOf(svg: string, box: Box): Promise<Uint8Array> {
 
 // Saves the canvas as `<title>.svg` or `<title>.png`. Resolves false when
 // the save dialog was dismissed.
-export async function exportCanvas(canvas: Canvas, title: string, format: "svg" | "png"): Promise<boolean> {
-  const { svg, box } = await canvasSvg(canvas, readLook());
+export async function exportCanvas(canvas: Canvas, title: string, format: "svg" | "png", opts: ExportOptions = {}): Promise<boolean> {
+  const { svg, box } = await canvasSvg(canvas, readLook(), opts);
   const name = `${(title.trim() || "Canvas").replace(/[\\/:*?"<>|]/g, "-")}.${format}`;
   if (format === "svg") return saveFile(name, new TextEncoder().encode(svg), "image/svg+xml");
   return saveFile(name, await pngOf(svg, box), "image/png");
