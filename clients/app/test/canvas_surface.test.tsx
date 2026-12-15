@@ -33,6 +33,15 @@ function mount(canvas: Canvas, ink?: (slot: InkSlot) => void, viewKey?: string) 
 
 afterEach(() => document.getElementById("note")?.remove());
 
+// The canvas menu's item with that label, once the menu has opened.
+const menuItem = (label: string) =>
+  vi.waitFor(() => [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((el) => el.textContent?.startsWith(label)) ?? Promise.reject(new Error(`no ${label}`)));
+const choose = (item: HTMLElement) => {
+  item.focus();
+  item.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  item.dispatchEvent(new KeyboardEvent("keyup", { key: "Enter", bubbles: true, cancelable: true }));
+};
+
 // One finger on the surface: jsdom has no PointerEvent or layout, so the
 // finger is a MouseEvent with touch fields, the clock is set by hand and the
 // point under the finger is `under`.
@@ -114,11 +123,43 @@ describe("canvas surface", () => {
     expect(surface.querySelector(".canvas-card.editing")).toBeNull();
   });
 
-  it("steps each new card from the toolbar's Add 24 down and right while the centre spot is taken", () => {
+  it("puts each new card from the toolbar's Add in the middle, or beside the cards already there", () => {
     let slot!: InkSlot;
     const { saved } = mount({ nodes: [], edges: [] }, (s) => { slot = s; });
-    slot.addText(); slot.addText(); slot.addText();
-    expect(saved().nodes.map((n) => [n.x, n.y])).toEqual([[-120, -60], [-96, -36], [-72, -12]]);
+    slot.addText(); slot.addNew("sticky"); slot.addNew("ellipse");
+    const nodes = saved().nodes;
+    expect([nodes[0].x, nodes[0].y]).toEqual([-120, -60]);
+    const apart = nodes.every((a, i) => nodes.every((b, j) => i === j || a.x >= b.x + b.width || b.x >= a.x + a.width || a.y >= b.y + b.height || b.y >= a.y + a.height));
+    expect(apart).toBe(true);
+  });
+
+  it("opens the card menu on a right-click, and deletes the card from it", async () => {
+    const { surface, saved } = mount({ nodes: [card("A", 0), card("B", 300)], edges: [] });
+    surface.querySelector('[data-node="A"]')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 400, clientY: 300 }));
+    const item = await menuItem("Delete");
+    choose(item);
+    await vi.waitFor(() => expect(saved().nodes.map((n) => n.id)).toEqual(["B"]));
+  });
+
+  it("opens the menu when a finger holds still on a card and lifts, but not after the held card was dragged", async () => {
+    const { surface } = mount({ nodes: [card("A", 0)], edges: [] });
+    const f = finger(surface);
+    f.on("A");
+    f.down(400, 300);
+    f.at(PRESS_MS + 10);
+    f.move(400, 300);
+    f.up(400, 300);
+    expect((await menuItem("Duplicate")).textContent).toContain("Duplicate");
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await new Promise((r) => setTimeout(r, 0));
+    document.querySelectorAll('[role="menu"]').forEach((m) => m.remove());
+    f.at(5000);
+    f.down(400, 300);
+    f.at(5000 + PRESS_MS + 10);
+    f.move(460, 330);
+    f.up(460, 330);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(document.querySelector('[role="menu"]')).toBeNull();
   });
 
   it("stops editing a card that a body from elsewhere deletes", () => {
@@ -146,26 +187,25 @@ describe("canvas surface", () => {
     expect([field.style.left, field.style.top]).toEqual(["350px", "50px"]);
   });
 
-  it("lets Tab leave the canvas after the last card and Shift+Tab before the first", () => {
+  it("lets Shift+Tab leave the canvas before the first card", () => {
     const { surface } = mount({ nodes: [card("A", 0), card("B", 300)], edges: [] });
     const tab = (shiftKey = false) => {
       const e = new KeyboardEvent("keydown", { key: "Tab", shiftKey, bubbles: true, cancelable: true });
       surface.dispatchEvent(e);
       return e.defaultPrevented;
     };
-    expect([tab(), tab(), tab()]).toEqual([true, true, false]);
-    expect(document.activeElement).toBe(surface);
+    expect([tab(), tab()]).toEqual([true, true]);
     expect([tab(true), tab(true)]).toEqual([true, false]);
   });
 
-  it("takes Tab past the last card to the next control after the canvas", () => {
+  it("takes Tab past the last card to the canvas's zoom controls, and the browser's Tab on from there", () => {
     const { surface } = mount({ nodes: [card("A", 0)], edges: [] });
-    const next = document.createElement("button");
-    next.textContent = "Next";
-    surface.after(next);
-    onTestFinished(() => next.remove());
     for (let i = 0; i < 2; i++) surface.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }));
-    expect(document.activeElement).toBe(next);
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Zoom out");
+    // The surface leaves Tab on its own controls to the browser.
+    const e = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
+    document.activeElement!.dispatchEvent(e);
+    expect(e.defaultPrevented).toBe(false);
   });
 
   it("reaches a group with Tab before the cards inside it", () => {

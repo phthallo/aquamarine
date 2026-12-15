@@ -9,7 +9,20 @@ export type Side = "top" | "right" | "bottom" | "left";
 export type End = "none" | "arrow";
 
 interface NodeBase { id: string; x: number; y: number; width: number; height: number; color?: string; [field: string]: unknown }
-export interface TextNode extends NodeBase { type: "text"; text: string }
+export interface TextNode extends NodeBase { type: "text"; text: string; x_aquamarine_shape?: string }
+// A shape is a text card drawn as that shape; Obsidian, which does not know
+// the field, keeps it and shows a text card. A frame is a group node.
+export const SHAPE_FIELD = "x_aquamarine_shape";
+export const SHAPES = ["rectangle", "ellipse", "diamond", "sticky"] as const;
+export type Shape = (typeof SHAPES)[number];
+export const shapeOf = (node: CanvasNode): Shape | null =>
+  node.type === "text" && (SHAPES as readonly string[]).includes(node[SHAPE_FIELD] as string) ? node[SHAPE_FIELD] as Shape : null;
+// The canvas's background pattern; dots when unset or unknown.
+export const BACKGROUND_FIELD = "x_aquamarine_background";
+export const BACKGROUNDS = ["dots", "grid", "lines", "none"] as const;
+export type Background = (typeof BACKGROUNDS)[number];
+export const backgroundOf = (canvas: Canvas): Background =>
+  (BACKGROUNDS as readonly string[]).includes(canvas[BACKGROUND_FIELD] as string) ? canvas[BACKGROUND_FIELD] as Background : "dots";
 // A card made from a note carries the note's id in PAGE_FIELD, so it
 // still finds the note when the path no longer matches.
 export const PAGE_FIELD = "x_aquamarine_page";

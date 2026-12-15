@@ -1,6 +1,35 @@
 /* A canvas page (canvas/surface.tsx). The surface clips, and never scrolls:
-   panning moves .canvas-world with one transform. */
-.doc:has(> .canvas-surface) { max-width: none; }
+   panning moves .canvas-world with one transform. The page around it is
+   full-bleed and never scrolls either; the title, status and actions
+   float over the surface (.canvas-head, screens/pages.tsx). */
+.main:has(> .doc > .canvas-page) { overflow: hidden; padding: 0; }
+.doc:has(> .canvas-page) { position: relative; max-width: none; height: 100%; min-height: 0; margin: 0; padding: 0; overflow: hidden; }
+.canvas-page { position: absolute; inset: 0; overflow: hidden; }
+.canvas-page > .canvas-surface { position: absolute; inset: 0; min-height: 0; }
+/* The phone list view scrolls inside the page, under the floating head. */
+.canvas-page.listed { overflow-y: auto; overscroll-behavior: contain; padding: 60px 12px 0; }
+.canvas-head { position: absolute; top: max(8px, env(safe-area-inset-top)); left: max(8px, env(safe-area-inset-left)); right: max(8px, env(safe-area-inset-right)); display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; pointer-events: none; }
+.canvas-head > * { pointer-events: auto; }
+.canvas-pill { display: flex; align-items: center; gap: 2px; min-width: 0; min-height: 36px; box-sizing: border-box; padding: 2px 4px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow-md); }
+.canvas-title { max-width: min(520px, calc(100% - 120px)); }
+.canvas-head .canvas-title .title-input { flex: 0 1 auto; width: auto; min-width: 4ch; max-width: 100%; field-sizing: content; height: 30px; margin: 0; padding: 0 6px; font-size: var(--text-base); font-weight: 600; line-height: 30px; letter-spacing: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-radius: calc(var(--radius) - 2px); }
+.canvas-head .canvas-title .title-input:hover:not(:read-only) { background: var(--surface-2); }
+.canvas-head .canvas-title .note-status { flex: none; padding: 0 6px; }
+.canvas-head .canvas-title .note-status:empty { display: none; }
+.canvas-actions { margin-left: auto; }
+.canvas-actions .page-actions { display: inline-flex; gap: 2px; }
+.canvas-notices { flex-basis: 100%; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; max-width: 560px; }
+.canvas-notices > :not(:empty) { margin: 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.canvas-notices:empty { display: none; }
+/* A phone keeps the title; the status shows only while a save is held back. */
+@media (max-width: 767.98px) {
+  .canvas-head .canvas-title .note-status > :not(.save-state) { display: none; }
+}
+@media (pointer: coarse) {
+  .canvas-pill { min-height: 44px; }
+  .canvas-head .canvas-title .title-input { height: 38px; line-height: 38px; }
+  .canvas-pill button { min-width: 40px; min-height: 40px; }
+}
 
 /* The six JSON Canvas preset colours. --canvas-cN tints card fills;
    --canvas-cN-line draws borders and ink, and must stay at 3:1 or more on
@@ -66,6 +95,44 @@
   outline: none;
   cursor: default;
 }
+/* The pattern's size and position follow the view (surface.tsx). */
+/* Lines are fainter than dots, which cover less of the surface. */
+.canvas-surface[data-background="grid"] { --canvas-rule: color-mix(in srgb, var(--line) 60%, transparent); background-image: linear-gradient(var(--canvas-rule) 1px, transparent 1px), linear-gradient(90deg, var(--canvas-rule) 1px, transparent 1px); }
+.canvas-surface[data-background="lines"] { background-image: linear-gradient(color-mix(in srgb, var(--line) 60%, transparent) 1px, transparent 1px); }
+.canvas-surface[data-background="none"] { background-image: none; }
+
+/* Floating controls: the zoom pill bottom right, the bar over a selection. */
+.canvas-zoom { position: absolute; right: max(var(--space), env(safe-area-inset-right)); bottom: max(var(--space), env(safe-area-inset-bottom)); }
+.canvas-zoom-level { min-width: 52px; padding: 0 6px; font-variant-numeric: tabular-nums; }
+@media (max-width: 767.98px) {
+  .canvas-zoom > .icon-btn { display: none; }
+}
+.canvas-selection-bar { position: absolute; translate: -50% -100%; z-index: 1; white-space: nowrap; }
+.canvas-selection-bar.below { translate: -50% 0; }
+.canvas-menu-anchor { position: fixed; width: 0; height: 0; overflow: hidden; }
+/* Key hints are no use without a keyboard. */
+@media (pointer: coarse) { [data-canvas-chrome] .canvas-keys { display: none; } }
+
+/* Shapes: text cards drawn as a shape (canvas/model.ts SHAPES). */
+.canvas-card[data-shape] { justify-content: center; text-align: center; }
+.canvas-card[data-shape] .card-prose { text-align: center; }
+/* Text sits in the middle of a shape; a sticky note's starts at the top. */
+.canvas-card[data-shape]:not([data-shape="sticky"]) :is(.card-prose, .card-editor) { flex: 0 1 auto; }
+.canvas-card[data-shape] .card-prose > :last-child { margin-bottom: 0; }
+.canvas-card[data-shape="sticky"] { justify-content: flex-start; text-align: start; }
+.canvas-card[data-shape="sticky"] .card-prose { text-align: start; font-size: var(--text-md); }
+.canvas-card[data-shape="ellipse"] { border-radius: 50%; padding: var(--space) calc(var(--space) * 3); }
+.canvas-card[data-shape="diamond"] { isolation: isolate; border-color: transparent; background: none; padding: 20% 22%; overflow: visible; }
+.canvas-card[data-shape="diamond"].selected { box-shadow: none; }
+/* :not(.group) to outrank the colour rules below. */
+:is(.canvas-card[data-shape="diamond"], .canvas-card[data-shape="sticky"])[data-color]:not(.group) { border-color: transparent; }
+.canvas-card[data-shape="sticky"][data-color]:not(.group) { --canvas-card: color-mix(in srgb, var(--canvas-tint) 35%, var(--surface)); }
+.canvas-diamond { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; z-index: -1; }
+.canvas-diamond polygon { fill: var(--canvas-card); stroke: var(--canvas-line, var(--line)); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.canvas-card[data-shape="diamond"].selected .canvas-diamond polygon { stroke: var(--accent); stroke-width: 2; }
+.canvas-card[data-shape="diamond"][data-color] { background: none; }
+.canvas-card[data-shape="sticky"] { border-color: transparent; box-shadow: var(--shadow-md); font-size: var(--text-lg, 1.125rem); }
+.canvas-card[data-shape="sticky"].selected { box-shadow: 0 0 0 2px var(--accent); }
 .canvas-surface:focus-visible { box-shadow: inset 0 0 0 1px var(--line-strong); }
 .canvas-surface.panning { cursor: grab; }
 .canvas-rects { position: absolute; inset: 0; pointer-events: none; }
@@ -128,6 +195,9 @@
   .canvas-handle[data-side="left"] { left: -11px; top: calc(50% - 10px); }
   .canvas-handle[data-side="right"] { right: -11px; top: calc(50% - 10px); }
   .canvas-handle.resize { right: -11px; bottom: -11px; }
+  /* A 44 px target around each 20 px handle; the card lets it out. */
+  .canvas-handle::before { content: ""; position: absolute; inset: -12px; }
+  .canvas-card.selected { overflow-clip-margin: 24px; }
   .canvas-surface { -webkit-touch-callout: none; overscroll-behavior: contain; }
 }
 

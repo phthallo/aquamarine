@@ -132,9 +132,10 @@ export function readingOrder(boxes: readonly Box[]): number[] {
 // The view a canvas opens at: everything fitted, except on a phone, where a
 // fit below the title level opens at that level instead, with the first
 // card in reading order at the top left. `cards` leaves out groups.
-export function openingView(boxes: readonly Box[], cards: readonly Box[], width: number, height: number, phone: boolean, pad = 16): View {
-  const all = fit(boxes, width, height);
+export function openingView(boxes: readonly Box[], cards: readonly Box[], width: number, height: number, phone: boolean, pad = 16, fitPad?: number): View {
+  const all = fit(boxes, width, height, fitPad);
   if (!phone || all.zoom >= TITLE_ZOOM || !cards.length) return all;
   const first = cards[readingOrder(cards)[0]];
-  return { zoom: TITLE_ZOOM, x: pad - first.x * TITLE_ZOOM, y: pad - first.y * TITLE_ZOOM };
+  // The first card clears the floating title as a fit does.
+  return { zoom: TITLE_ZOOM, x: pad - first.x * TITLE_ZOOM, y: (fitPad ?? pad) - first.y * TITLE_ZOOM };
 }

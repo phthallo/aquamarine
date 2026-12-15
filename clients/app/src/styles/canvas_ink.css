@@ -4,22 +4,29 @@
 .canvas-ink { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
 .canvas-ink path.erasing { opacity: 0.25; }
 
+/* The toolbar floats bottom centre, within thumb reach on a tablet, and
+   clear of the home bar. */
 .canvas-ink-tools {
   position: absolute;
-  left: var(--space);
-  bottom: var(--space);
+  left: 50%;
+  bottom: max(var(--space), env(safe-area-inset-bottom));
+  translate: -50% 0;
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
   max-width: calc(100% - 2 * var(--space));
-  padding: 2px;
+  padding: 2px 4px;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
+  box-shadow: var(--shadow-md);
 }
-/* Phone (NARROW in ui/responsive.ts): one bar along the bottom edge of the
-   canvas. */
+@media (pointer: coarse) {
+  .canvas-ink-tools { padding: 2px 6px; gap: 6px; }
+  .canvas-ink-tools button, .canvas-shape-picker button { min-width: 44px; min-height: 44px; }
+}
+/* Phone (NARROW in ui/responsive.ts): the zoom pill sits to the right, so
+   the toolbar starts at the left edge. */
 @media (max-width: 767.98px), (pointer: coarse) and (max-height: 500px) {
-  .canvas-ink-tools { left: 0; right: 0; bottom: 0; max-width: none; flex-wrap: nowrap; justify-content: center; padding: 4px 8px; border-width: 1px 0 0; border-radius: 0; }
+  .canvas-ink-tools { left: 8px; translate: none; max-width: calc(100% - 16px - 64px); gap: 0; }
 }

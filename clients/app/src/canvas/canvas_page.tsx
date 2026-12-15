@@ -1,7 +1,10 @@
 // A canvas page as pages.tsx loads it: the surface with the app's cards, drops
 // and opening, in one lazy chunk with them.
 
-import { onCleanup } from "solid-js";
+import { createSignal, onCleanup, Show } from "solid-js";
+import { AddPicker } from "./add_picker";
+import { freeSpot, nodeId } from "./edit";
+import { isImagePath } from "./cards/resolve";
 import type { Store } from "../store";
 import { useStore } from "../solid";
 import { CanvasCard, cardLabel, type CardNav } from "./cards";
@@ -24,21 +27,49 @@ export default function CanvasPage(props: Omit<SurfaceProps, "card" | "onReady" 
       if (page) props.nav.page(page.id);
     } else if (node.type === "link") window.open(node.url, "_blank", "noopener,noreferrer");
   };
+  let surface: SurfaceApi | undefined;
+  // Where the Add search puts its card, in canvas units, while it is open.
+  const [adding, setAdding] = createSignal<{ x: number; y: number } | null>(null);
+  // Pasted or dropped files go up as attachments, each a file card; an image
+  // shows as itself.
+  const files = (list: File[], at: { x: number; y: number }) => {
+    list.forEach((file, i) => {
+      const spot = { x: at.x + i * 24, y: at.y + i * 24 };
+      // The card is the link, so there is no Markdown to put in.
+      const { name } = props.store.attachments.add(file, { insert: () => {}, replace: () => {} }, props.pageId);
+      const image = isImagePath(name);
+      const size = image ? { width: 320, height: 240 } : { width: 260, height: 60 };
+      surface?.add([{ id: nodeId(), type: "file", file: name, x: Math.round(spot.x - size.width / 2), y: Math.round(spot.y - size.height / 2), ...size }]);
+    });
+  };
   return (
+    <>
     <Surface
       body={props.body}
       onBody={props.onBody}
       readOnly={props.readOnly}
       ink={props.ink}
       viewKey={props.pageId}
+      onAddRecord={setAdding}
+      onFiles={files}
       onOpen={open}
       cardLabel={(node) => (store(), cardLabel(props.store, node) ?? cardTitle(node))}
       card={(_node, slot) => <CanvasCard store={props.store} nav={props.nav} slot={slot} />}
       onReady={(api) => {
+        surface = api;
         onCleanup(acceptDrops(props.store, api, props.pageId, () => !!props.readOnly));
         onCleanup(pointAndPlace(api));
       }}
     />
+    <Show when={adding()}>{(at) => (
+      <AddPicker store={props.store} canvasId={props.pageId} at={at()} onClose={() => setAdding(null)}
+        onPick={(node) => {
+          Object.assign(node, freeSpot(node, parseCanvas(props.body)?.nodes ?? []));
+          surface?.add([node]);
+          surface?.root.focus({ preventScroll: true });
+        }} />
+    )}</Show>
+    </>
   );
 
   // Ctrl+J over the canvas (canvas/point.ts), and "Place on canvas" from an
