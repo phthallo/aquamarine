@@ -1,5 +1,6 @@
 import { addDays } from "./calendar";
 import { datePhrases, type DatePhrase, type DateOrder } from "./date_phrases";
+import { wasmLoaded } from "./wasm";
 import { fmtDay, isoDate } from "./format";
 import { typoName } from "./fuzzy";
 import { dateWordSpans } from "./note_links";
@@ -289,7 +290,7 @@ function spansIn(text: string) {
   if (!spans) {
     if (spanCache.size >= 5000) spanCache.clear();
     spans = datePhrases(maskText(text)).map((p) => ({ from: p.from, to: p.to }));
-    spanCache.set(text, spans);
+    if (wasmLoaded()) spanCache.set(text, spans);
   }
   return spans;
 }
@@ -389,7 +390,7 @@ function dayIn(text: string, anchor: string) {
   if (dayCache.size >= 5000) dayCache.clear();
   const phrase = datePhrases(maskText(text), anchor).find((p) => p.date);
   const day = phrase ? { date: phrase.date!, week: phrase.day === "week", text: text.slice(phrase.from, phrase.to) } : null;
-  dayCache.set(key, day);
+  if (wasmLoaded()) dayCache.set(key, day);
   return day;
 }
 
@@ -557,9 +558,11 @@ const SENTENCE_END = /[.!?;:](?:\s|$)/;
 export class SuggestionTracker {
   private tracked = new Map<string, { seen: number; shown: boolean }>();
   // findSuggestions results of the last frame by their inputs, so a frame
-  // scans only the blocks that changed. Valid for `foundWith` only.
+  // scans only the blocks that changed. Valid for `foundWith`, and while
+  // the WebAssembly has not loaded only until it has.
   private found = new Map<string, Suggestion[]>();
   private foundWith: Vocabulary | null = null;
+  private foundLoaded = false;
 
   // `anchor` is the day relative dates are read from: the note's own date
   // when it has one. `dateOrder` reads numeric dates like 11/20.
@@ -572,7 +575,7 @@ export class SuggestionTracker {
     const anchor = this.clock.anchor?.() ?? today;
     const order = this.clock.dateOrder?.() ?? null;
     const vocab = this.vocab();
-    if (vocab !== this.foundWith) { this.found.clear(); this.foundWith = vocab; }
+    if (vocab !== this.foundWith || wasmLoaded() !== this.foundLoaded) { this.found.clear(); this.foundWith = vocab; this.foundLoaded = wasmLoaded(); }
     const found = new Map<string, Suggestion[]>();
     const days = new Map<string, ContextDay | null>();
     const suggestionsIn = (block: Block, place: Place) => {

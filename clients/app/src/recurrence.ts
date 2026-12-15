@@ -1,10 +1,10 @@
 import type { CalendarEvent } from "./types";
 import { dayOf, instant, validTimezone, wallClock } from "./zone";
-import init, {
+import {
   recurrence_aligned_day, recurrence_count_before, recurrence_dates, recurrence_ended_before,
   recurrence_format, recurrence_parse, recurrence_shifted
 } from "./wasm/aquamarine_wasm.js";
-import wasmUrl from "./wasm/aquamarine_wasm_bg.wasm?url";
+import { wasmLoaded } from "./wasm";
 
 // Repeating calendar events on this device: the rule in an event's
 // `recurrence`, the occurrences it gives, and the writes that change one
@@ -12,7 +12,6 @@ import wasmUrl from "./wasm/aquamarine_wasm_bg.wasm?url";
 // meet on are the server's (crates/aquamarine-core/src/recurrence.rs) built
 // as WebAssembly, so a write still waiting to be sent is drawn as the server
 // will answer it. Placing those days on the event's clock is done here.
-await init({ module_or_path: wasmUrl });
 
 export type Freq = "DAILY" | "WEEKLY" | "MONTHLY" | "YEARLY";
 
@@ -65,8 +64,10 @@ export const occurrenceDate = (event: CalendarEvent) => dayOf(new Date(event.sta
 
 // A repeating event once for each occurrence that starts between the days
 // `from` and `to`, with a day's margin either side; any other event as it is.
-// An occurrence keeps the event's id with its own times.
+// An occurrence keeps the event's id with its own times. None until the
+// WebAssembly has loaded.
 export function occurrencesIn(event: CalendarEvent, from: string, to: string): CalendarEvent[] {
+  if (event.recurrence && !wasmLoaded()) return [];
   const rule = parseRule(event.recurrence);
   if (!rule) return [event];
   const tz = zoneOf(event);

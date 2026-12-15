@@ -53,6 +53,23 @@ function removeStaleAssets(): Plugin {
   };
 }
 
+// The app's WebAssembly (src/wasm.ts) is otherwise fetched only once the
+// scripts have loaded and run.
+function preloadWasm(): Plugin {
+  return {
+    name: "preload-wasm",
+    apply: "build",
+    transformIndexHtml: {
+      order: "post",
+      handler(_html, ctx) {
+        const wasm = Object.keys(ctx.bundle ?? {}).find((f) => f.endsWith(".wasm"));
+        if (!ctx.filename.endsWith("/index.html") || !wasm) return;
+        return [{ tag: "link", attrs: { rel: "preload", href: `./${wasm}`, as: "fetch", type: "application/wasm", crossorigin: "" }, injectTo: "head" }];
+      }
+    }
+  };
+}
+
 // A touch leaves :hover on whatever it tapped, so the stylesheets' :hover
 // rules only apply where a pointer can hover, as Tailwind's hover: variant
 // already does. A selector list is split so its other selectors still apply.
@@ -84,7 +101,7 @@ hoverOnlyWithPointer.postcss = true;
 
 // Tauri serves the built files from dist and runs the dev server on 1420.
 export default defineConfig({
-  plugins: [solid(), tailwindcss(), removeStaleAssets(), versionFile()],
+  plugins: [solid(), tailwindcss(), removeStaleAssets(), versionFile(), preloadWasm()],
   css: { postcss: { plugins: [hoverOnlyWithPointer()] } },
   clearScreen: false,
   // Extensions compare their minAppVersion against __APP_VERSION__.

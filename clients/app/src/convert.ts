@@ -2,6 +2,7 @@ import type { Store } from "./store";
 import type { CalendarEvent, Page, Task } from "./types";
 import { parseRule, seriesDelete, seriesEnd, seriesStart, shiftDay, withRule } from "./recurrence";
 import { ruleToTaskRepeat, taskRepeatToRule } from "./repeat";
+import { wasmLoaded, wasmReady } from "./wasm";
 import { dayOf, instant, validTimezone, wallClock } from "./zone";
 import { derivedFields, setProperties, withoutFrontmatter } from "./markdown";
 import { referenceMarkdown, referencesIn } from "./references";
@@ -254,6 +255,7 @@ export const TASKS_PLAIN = "Tasks aren't end-to-end encrypted.";
 // in place. Resolves false when nothing was written.
 export async function convertRecord(store: Store, from: Original, to: RecordKind, mode: ConvertMode): Promise<boolean> {
   const { choose, confirm } = await import("./screens/confirm");
+  if (!wasmLoaded()) await wasmReady;
   let original = from;
   if (from.kind === "event" && mode === "convert" && parseRule(from.event.recurrence)) {
     const scope = await choose(`Convert “${from.event.title || "event"}” to ${to === "task" ? "a task" : "a note"}`, [["one", "This event"], ["all", "All events"]] as const, { action: "Convert" });

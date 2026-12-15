@@ -3,6 +3,7 @@ import type { CalendarEvent } from "../types";
 import { attempt, undoNote } from "../notify";
 import { eventCopy } from "../convert";
 import { occurrenceDate, parseRule, seriesDelete } from "../recurrence";
+import { wasmLoaded, wasmReady } from "../wasm";
 import { choose, confirm } from "./confirm";
 
 // Which occurrences of a repeating event a change applies to.
@@ -42,6 +43,7 @@ export async function deleteEvent(store: Store, event: CalendarEvent, moved = st
   let changed: CalendarEvent[] = [];
   // An event whose text this device does not have cannot be made again.
   const readable = (e: CalendarEvent) => !e.locked && !!e.title;
+  if (!wasmLoaded()) await wasmReady;
   if (parseRule(event.recurrence)) {
     // Deleting every event also deletes the ones changed on their own
     // (the server does it), unless they are kept as plain events first.

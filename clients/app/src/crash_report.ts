@@ -1,5 +1,5 @@
-import init, { crash_scrub } from "./wasm/aquamarine_wasm.js";
-import wasmUrl from "./wasm/aquamarine_wasm_bg.wasm?url";
+import { crash_scrub } from "./wasm/aquamarine_wasm.js";
+import { wasmLoaded, wasmReady } from "./wasm";
 import { ApiError } from "./api";
 import { CLIENT_VERSION, recentFailures } from "./diagnostics";
 import { clientKind, inTauri } from "./platform";
@@ -12,8 +12,6 @@ import { clearWaiting, crashReports, keepWaiting, markSent, type CrashFrame, typ
 // waits on the device until the next start of the app, where the person can
 // read or delete it first, and is sent then. Nothing is kept while consent
 // is not given.
-
-await init({ module_or_path: wasmUrl });
 
 export interface CrashContext {
   consent: () => "granted" | "declined" | null | undefined;
@@ -103,9 +101,16 @@ export function scrub(report: CrashReport): CrashReport | null {
 export function capture(error: unknown) {
   if (!context || !granted()) return;
   try {
-    const report = scrub(buildReport(error, context.pagesSealed()));
-    if (report) keepWaiting(report);
+    keepScrubbed(buildReport(error, context.pagesSealed())).catch(() => {});
   } catch { /* reporting must never raise an error of its own */ }
+}
+
+// A report made before the WebAssembly has loaded is scrubbed and kept once
+// it has.
+async function keepScrubbed(raw: CrashReport) {
+  if (!wasmLoaded()) await wasmReady;
+  const report = scrub(raw);
+  if (report) keepWaiting(report);
 }
 
 // Adds what the desktop app wrote for panics in its Rust side
@@ -113,10 +118,7 @@ export function capture(error: unknown) {
 export function keepPanics(reports: unknown[]) {
   if (!context || !granted()) return;
   for (const raw of reports) {
-    try {
-      const report = scrub({ ...(raw as CrashReport), pages_sealed: context.pagesSealed() });
-      if (report) keepWaiting(report);
-    } catch { /* not a report */ }
+    keepScrubbed({ ...(raw as CrashReport), pages_sealed: context.pagesSealed() }).catch(() => { /* not a report */ });
   }
 }
 
