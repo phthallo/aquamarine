@@ -567,6 +567,26 @@ describe("install, enable, disable, uninstall", () => {
     await vi.waitFor(() => expect(again.states().find((s) => s.id === "word-count")!.manifest.version).toBe(entry.version));
   });
 
+  it("shows why an update it tried by itself did not apply, and keeps the Update button", async () => {
+    const { store, host } = await workspace();
+    const index = await host.index();
+    const entry = index.find((e) => e.id === "word-count")!;
+    await host.install(entry);
+    const saved = JSON.parse(store.read("ext:a1:word-count")!);
+    store.write("ext:a1:word-count", JSON.stringify({ ...saved, manifest: { ...saved.manifest, version: "0.0.1" } }));
+    const gone = ((url: string) => new URL(url).pathname.endsWith("/main.js") ? Promise.resolve(new Response("gone", { status: 404 })) : communityFetch(url)) as typeof fetch;
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const again = new ExtensionHost(store, { fetch: gone, sandbox: inlineSandbox, autoUpdate: true });
+      await again.load();
+      await vi.waitFor(() => expect(again.states()[0].error).toMatch(new RegExp(`${entry.version!.replaceAll(".", "\\.")}.*404`)));
+      expect([again.states()[0].manifest.version, again.updates(index).map((e) => e.id)]).toEqual(["0.0.1", ["word-count"]]);
+      expect(warn).toHaveBeenCalledTimes(1);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it("holds an update while a view of the extension shows a changed form, and applies it once the view closes", async () => {
     const { store } = await workspace();
     // The official index now offers a People newer than the copy in the repository.
