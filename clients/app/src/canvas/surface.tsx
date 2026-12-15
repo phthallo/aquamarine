@@ -16,7 +16,7 @@ import { Button } from "../ui/button";
 import { EmptyState } from "../ui/empty-state";
 import { COARSE, NARROW, useMedia } from "../ui/responsive";
 import { addEdge, nodeId, deleteEdges, deleteNodes, duplicateNodes, groupAround, labelEdge, moveNodes, resizeNode, restack } from "./edit";
-import { anchor, edgePoints, Edges, labelAt, type Point } from "./edges";
+import { anchor, edgePoints, Edges, facingSides, labelAt, type Point } from "./edges";
 import { fileNoteTitle, parseCanvas, serializeCanvas, type Canvas, type CanvasEdge, type CanvasNode, type Side } from "./model";
 import { TouchGestures, type Gesture } from "./touch";
 import { cull, DOM_CAP, drawnRect, fit, levelFor, openingView, panBy, readingOrder, toCanvas, transformCss, wheelFactor, zoomAt, type Box, type Level, type View } from "./viewport";
@@ -167,6 +167,12 @@ export default function Surface(props: SurfaceProps) {
   const byId = createMemo(() => new Map(canvas().nodes.map((n) => [n.id, n])));
   const node = (id: string) => byId().get(id);
   const isSelected = (id: string) => selected().has(id);
+  // Keyboard connect: C on a selected card, then Tab or the arrow keys pick
+  // the card the arrow goes to.
+  const [linking, setLinking] = createSignal<{ from: string; to: string } | null>(null);
+  // Read by screen readers from a live region: what is selected, and what
+  // the last keyboard step did.
+  const [said, say] = createSignal("");
   const selectedNodes = () => canvas().nodes.filter((n) => selected().has(n.id));
 
   const drawn = createMemo(() => {
@@ -267,6 +273,7 @@ export default function Surface(props: SurfaceProps) {
 
   function onPointerDown(e: PointerEvent) {
     lastPointer = e.pointerType;
+    setLinking(null);
     if (labelling()) return;
     const target = e.target as Element;
     const editingId = editing();
@@ -495,6 +502,25 @@ export default function Surface(props: SurfaceProps) {
     if (labelling() || target.closest("input, textarea, [contenteditable=true]")) return;
     const mod = e.ctrlKey || e.metaKey;
     const done = () => { e.preventDefault(); e.stopPropagation(); };
+    const link = linking();
+    if (link) {
+      done();
+      if (e.key === "Escape") { setLinking(null); say("Connecting cancelled"); return; }
+      if (e.key === "Enter") { connect(link.from, link.to); return; }
+      const step = e.key === "Tab" ? (e.shiftKey ? -1 : 1) : e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
+      if (step) pickTarget(step);
+      return;
+    }
+    if (!mod && !e.altKey && e.key.toLowerCase() === "c" && !props.readOnly) {
+      const only = selectedNodes();
+      if (only.length === 1 && only[0].type !== "group" && targets(only[0].id).length) {
+        done();
+        setLinking({ from: only[0].id, to: only[0].id });
+        pickTarget(1);
+        say(`Connect ${cardTitle(only[0])} to ${cardTitle(node(linking()!.to)!)}. Tab or arrow keys pick another card, Enter connects, Escape cancels.`);
+        return;
+      }
+    }
     const center = () => ({ x: size().width / 2, y: size().height / 2 });
     if (e.key === " " && !e.repeat) { setSpace(true); done(); return; }
     if (mod && e.key.toLowerCase() === "z") {
@@ -503,6 +529,12 @@ export default function Surface(props: SurfaceProps) {
       return;
     }
     if (mod && e.key.toLowerCase() === "y") { done(); step(redos, undos); return; }
+    if (mod && e.key.toLowerCase() === "a") {
+      done();
+      setSelected(new Set(canvas().nodes.map((n) => n.id)));
+      say(`${canvas().nodes.length} ${canvas().nodes.length === 1 ? "card" : "cards"} selected`);
+      return;
+    }
     if (mod && e.key.toLowerCase() === "d") {
       done();
       const ids = selectedNodes().map((n) => n.id);
@@ -536,7 +568,9 @@ export default function Surface(props: SurfaceProps) {
       case "Delete": case "Backspace": done(); removeSelected(); return;
       case "Enter": {
         const only = selectedNodes();
-        if (only.length === 1) { done(); open(only[0]); }
+        if (only.length === 1) { done(); open(only[0]); return; }
+        const edge = selected().size === 1 && !props.readOnly ? canvas().edges.find((x) => selected().has(x.id)) : undefined;
+        if (edge) { done(); setLabelling(edge.id); }
         return;
       }
       case "Tab": if (tabTo(e.shiftKey ? -1 : 1) || leave(!e.shiftKey)) done(); else root.focus({ preventScroll: true }); return;
@@ -583,6 +617,54 @@ export default function Surface(props: SurfaceProps) {
     reveal(next);
     queueMicrotask(() => root.querySelector<HTMLElement>(`[data-node="${CSS.escape(next.id)}"]`)?.focus({ preventScroll: true }));
     return true;
+  }
+
+  // The arrows are drawn in an SVG that screen readers skip, so each card
+  // names its own: "Selected. Arrow to B: label. Arrow from C."
+  const arrows = createMemo(() => {
+    const by = new Map<string, string[]>();
+    const add = (id: string, s: string) => { const l = by.get(id); if (l) l.push(s); else by.set(id, [s]); };
+    for (const e of canvas().edges) {
+      const a = node(e.fromNode), b = node(e.toNode);
+      if (!a || !b) continue;
+      const label = e.label ? `: ${e.label}` : "";
+      add(a.id, `Arrow to ${cardTitle(b)}${label}.`);
+      add(b.id, `Arrow from ${cardTitle(a)}${label}.`);
+    }
+    return by;
+  });
+  const described = (n: CanvasNode) => [isSelected(n.id) ? "Selected." : "", ...(arrows().get(n.id) ?? [])].filter(Boolean).join(" ");
+
+  // Cards an arrow from `from` may go to, in reading order starting after
+  // it. Groups are left out, as the connect handles are.
+  function targets(from: string) {
+    const cards = canvas().nodes;
+    const order = readingOrder(cards).map((i) => cards[i]);
+    const at = order.findIndex((n) => n.id === from);
+    return [...order.slice(at + 1), ...order.slice(0, at)].filter((n) => n.type !== "group");
+  }
+
+  function pickTarget(dir: 1 | -1) {
+    const link = linking();
+    if (!link) return;
+    const list = targets(link.from);
+    if (!list.length) return;
+    const now = list.findIndex((n) => n.id === link.to);
+    const next = list[(now + dir + list.length) % list.length];
+    setLinking({ ...link, to: next.id });
+    reveal(next);
+    say(cardTitle(next));
+  }
+
+  function connect(from: string, to: string) {
+    setLinking(null);
+    const made = addEdge(canvas(), from, to);
+    const a = node(from), b = node(to);
+    if (!made || !a || !b) return;
+    commit(made.canvas);
+    setSelected(new Set([made.id]));
+    root.focus({ preventScroll: true });
+    say(`Arrow from ${cardTitle(a)} to ${cardTitle(b)}. Enter adds a label, Delete removes it.`);
   }
 
   // Pans so the card is in view, zooming to where cards are drawn in full
@@ -697,7 +779,7 @@ export default function Surface(props: SurfaceProps) {
         <For each={domNodes().map((n) => n.id)}>
           {(id) => (
             <Show when={byId().get(id)}>
-              {(n) => <Card node={n()} level={level()} selected={isSelected(id)} editing={editing() === id} handles={!props.readOnly && editing() !== id && selected().size === 1 && isSelected(id)} body={props.card && ((node) => props.card!(node, slotFor(n, level)))} />}
+              {(n) => <Card node={n()} level={level()} selected={isSelected(id)} target={linking()?.to === id} described={described(n())} editing={editing() === id} handles={!props.readOnly && editing() !== id && selected().size === 1 && isSelected(id)} body={props.card && ((node) => props.card!(node, slotFor(n, level)))} />}
             </Show>
           )}
         </For>
@@ -707,9 +789,14 @@ export default function Surface(props: SurfaceProps) {
           selected={isSelected}
           onSelect={(id, add) => select(id, add)}
           onLabel={(id) => { if (!props.readOnly) setLabelling(id); }}
-          draft={(() => { const d = drag(); const from = d?.kind === "edge" ? node(d.from) : undefined; return d?.kind === "edge" && from ? [anchor(from, d.side), d.to] as [Point, Point] : null; })()}
+          draft={(() => {
+            const link = linking();
+            const a = link && node(link.from), b = link && node(link.to);
+            if (a && b && a !== b) { const [s, t] = facingSides(a, b); return [anchor(a, s), anchor(b, t)] as [Point, Point]; }
+            const d = drag(); const from = d?.kind === "edge" ? node(d.from) : undefined; return d?.kind === "edge" && from ? [anchor(from, d.side), d.to] as [Point, Point] : null;
+          })()}
         />
-        <Show when={labelling()}>{(id) => <EdgeLabel canvas={canvas()} id={id()} onDone={(label) => { setLabelling(null); if (label != null) commit(labelEdge(canvas(), id(), label)); root.focus(); }} />}</Show>
+        <Show when={labelling()}>{(id) => <EdgeLabel canvas={canvas()} id={id()} onDone={(label) => { const edge = id(); setLabelling(null); if (label != null) commit(labelEdge(canvas(), edge, label)); root.focus(); }} />}</Show>
         <Show when={(() => { const d = drag(); return d?.kind === "marquee" ? marqueeBox(d) : null; })()}>
           {(b) => <div class="canvas-marquee" style={{ left: `${b().x}px`, top: `${b().y}px`, width: `${b().width}px`, height: `${b().height}px`, "border-width": `${1 / view().zoom}px` }} />}
         </Show>
@@ -723,23 +810,25 @@ export default function Surface(props: SurfaceProps) {
           action={props.readOnly ? undefined : <Button size="sm" variant="outline" onPointerDown={(e: PointerEvent) => e.stopPropagation()} onClick={addText}>Add text card</Button>}
         />
       </Show>
+      <div class="sr-only" role="status">{said()}</div>
     </div>
   );
 }
 
-function Card(props: { node: CanvasNode; level: Level; selected: boolean; editing: boolean; handles: boolean; body?: ((node: CanvasNode) => JSX.Element) | undefined }) {
+function Card(props: { node: CanvasNode; level: Level; selected: boolean; target: boolean; described: string; editing: boolean; handles: boolean; body?: ((node: CanvasNode) => JSX.Element) | undefined }) {
   const n = () => props.node;
   return (
     <div
       class="canvas-card"
-      classList={{ selected: props.selected, editing: props.editing, group: n().type === "group", unknown: !["text", "file", "link", "group"].includes(n().type) }}
+      classList={{ selected: props.selected, target: props.target, editing: props.editing, group: n().type === "group", unknown: !["text", "file", "link", "group"].includes(n().type) }}
       data-node={n().id}
       data-type={n().type}
       data-color={n().color}
       tabindex="-1"
       role="group"
+      aria-roledescription={n().type === "group" ? "group" : "card"}
       aria-label={cardTitle(n())}
-      aria-selected={props.selected ? "true" : "false"}
+      aria-description={props.described || undefined}
       style={{ left: `${n().x}px`, top: `${n().y}px`, width: `${n().width}px`, height: `${n().height}px` }}
     >
       <Show when={n().type === "group"} fallback={

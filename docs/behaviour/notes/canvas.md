@@ -37,7 +37,9 @@ On open the view fits all cards. Zoom never goes in past 100% for this fit. In t
 - Click a card to select it. Shift+click adds it to the selection or removes it.
 - Shift+drag on empty space draws a selection box. Cards wholly inside it are selected.
 - Click empty space or press Escape to clear the selection.
+- Ctrl+A selects every card and group.
 - Tab and Shift+Tab move through the cards and groups in reading order (rows top to bottom, left to right). Each card is selected and panned into view. Tab after the last card moves focus on to the pen tools and out of the canvas, and Shift+Tab before the first card moves focus out of the canvas. Either way it skips the links and buttons inside cards.
+- A screen reader reads the canvas as "Canvas, N cards", and each card or group by its title, followed by "Selected." when it is and then its arrows ("Arrow to B: label.", "Arrow from C."). Ctrl+A and keyboard arrow-making are announced.
 - On touch, a tap selects a card, and a tap on empty space clears the selection. A tap on the only selected card does what Enter does.
 - On touch, holding a finger still on a card for half a second adds it to the selection. The phone gives a short buzz where it can.
 
@@ -53,6 +55,8 @@ On open the view fits all cards. Zoom never goes in past 100% for this fit. In t
 A selected card shows four round handles on its sides. Dragging one onto another card connects them. The arrow has an arrowhead at the target. It leaves from the handle's side. When the target lies past that side and off to one side of it, the arrow bends once and enters the target from above or below (or from the left or right, for a top or bottom handle). Otherwise it is a straight line to the target's facing side. An arrow from a `.canvas` file that names both sides bends once when the sides are at right angles and the corner lies outside both cards, and is straight otherwise. A label sits on the bend, or halfway along a straight arrow.
 
 Click an arrow to select it. Double-click it to type a label. Enter saves, Escape cancels, and an empty label removes the label.
+
+From the keyboard, C on a selected card (not a group) starts an arrow from it to the next card in reading order, which is outlined, with a preview arrow. Tab and the arrow keys move the target forward or back through the cards. Enter connects them and selects the new arrow; Escape, or a click, cancels. Enter on a selected arrow types its label, and Delete removes it.
 
 ### Editing and opening
 
@@ -95,7 +99,7 @@ Dragging a note or canvas from the Notes tree, or a task, event, project or rout
 ### Duplicate, group and order
 
 - Ctrl+D duplicates the selection 24 px down and to the right. Arrows between duplicated cards are copied too.
-- Ctrl+G draws a group around the selection, 24 px out on every side, behind the cards.
+- Ctrl+G draws a group around the selection, 24 px out on every side, behind the cards. Deleting a group deletes only its box, so the cards inside stay where they are.
 - Ctrl+] brings the selection to the front. Ctrl+[ sends it to the back.
 
 ### Pen
@@ -128,6 +132,7 @@ Dragging a note or canvas from the Notes tree, or a task, event, project or rout
 |---|---|
 | Escape while an arrow label or group name is being edited | Cancels that edit. |
 | Escape while a text card is being edited | Ends editing and keeps the text. |
+| Escape or a click while an arrow is being picked from the keyboard | Cancels it. No arrow is made. |
 | Escape otherwise | Clears the selection. |
 | Click outside the editing field | Leaves editing. |
 | Navigate away | The canvas keeps its saved changes. Ctrl+Z works only while the canvas is open. |
