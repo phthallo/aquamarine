@@ -129,7 +129,9 @@ async fn new(mut b: Browser, RawQuery(raw): RawQuery) -> Response {
         b.set("return_to", path);
     }
     let r = async {
-        if b.signed_in.is_some() {
+        // A restricted session gets the form: the web app turns it away, so
+        // sending it back would loop between the two.
+        if b.signed_in.as_ref().is_some_and(auth::Session::unrestricted) {
             return Ok(redirect(&b.after_sign_in_path()));
         }
         let github = github::credentials().is_some();
@@ -506,7 +508,11 @@ async fn github_show(
                     let page = handoff(&mut b, Some(&message));
                     return Ok((StatusCode::UNPROCESSABLE_ENTITY, html(page)).into_response());
                 }
-                let back = if b.signed_in.is_some() {
+                let back = if b
+                    .signed_in
+                    .as_ref()
+                    .is_some_and(auth::Session::unrestricted)
+                {
                     b.after_sign_in_path()
                 } else {
                     "/session/new".into()
@@ -560,7 +566,8 @@ async fn github_callback(
         b.set("github_confirm_identity", identity.to_string());
         return Ok(Ok(html(page)));
     }
-    if let Some(session) = &b.signed_in {
+    // A restricted session signs in afresh, as /session/new offers it.
+    if let Some(session) = b.signed_in.as_ref().filter(|s| s.unrestricted()) {
         let identity = session.identity_id;
         if let Err(message) = sessions::link_github(&mut tx, identity, &account).await? {
             return Ok(Err(message));
