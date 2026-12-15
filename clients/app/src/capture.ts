@@ -1,5 +1,5 @@
 import { isLocal, type Store } from "./store";
-import { Superseded } from "./api";
+import { ApiError, Superseded } from "./api";
 import { isoDate } from "./format";
 import { TASK_LINE } from "./quick_parse";
 import type { AiBlock, AiRun, JournalSource } from "./types";
@@ -73,6 +73,9 @@ const KEPT_ID = "capture-unwritten";
 // that still holds one does not keep it again.
 const KEPT_MAX = 200;
 const REMOVED_MAX = 500;
+// The `failed` text of a message that could not be written for want of the
+// server; the tray shows it after "Not in today's note: ".
+const WAITING = "it goes in once the server can be reached.";
 interface Kept { id: string; text: string; sent: string; day: string | null; failed: string }
 interface KeptList { captures: Kept[]; removed: string[]; plain: boolean }
 // Where the entries held while filing is set to Suggest are kept, sealed
@@ -466,6 +469,15 @@ export class CaptureChat {
     });
     this.keeping = run;
     return run;
+  }
+
+  // After a sync that reached the server: the messages kept for want of it,
+  // this tab's and those the tray read back from the kept list, are
+  // written now.
+  async retryWaiting() {
+    await this.restoring?.done;
+    for (const m of [...this.live.values()]) if (m.failed === WAITING && !m.retrying) void this.retry(m.id);
+    await this.queue;
   }
 
   // Writes a message that could not be written to the daily note again. One
@@ -869,7 +881,10 @@ export class CaptureChat {
       current();
       const page = message.day ? await store.dailyPageFor(message.day, { sure: true, generation }) : await store.dailyPage(generation);
       current();
-      const body = await this.body(page.id);
+      // Lists leave bodies out. A note whose body this device never loaded
+      // can't be written offline without guessing the rest of it, so the
+      // message waits (retryWaiting) and is written once the body loads.
+      const body = await this.body(page.id, true);
       current();
       if (body == null) throw new Error("The daily note couldn't be opened.");
       const entry = journalEntry(message.sent, message.text, body, this.store.timezone, journalAuthor(this.store.me));
@@ -889,7 +904,7 @@ export class CaptureChat {
       // Only a message not in the note is written here.
       message.pageId = null;
       message.written = null;
-      message.failed = errorText(e);
+      message.failed = e instanceof ApiError && e.unreachable ? WAITING : errorText(e);
     }
     this.update(message);
     // Not awaited: loading the keys to seal it may wait on the network, and
@@ -1065,12 +1080,15 @@ export class CaptureChat {
     this.update(message);
   }
 
-  private async body(id: string): Promise<string | null> {
+  // Null when the body can't be had; `orUnreachable` throws instead when the
+  // server can't be reached.
+  private async body(id: string, orUnreachable = false): Promise<string | null> {
     const known = this.store.pages.get(id);
     if (known?.body != null) return known.body;
     try {
       return (await this.store.loadPage(id)).body ?? null;
-    } catch {
+    } catch (e) {
+      if (orUnreachable && e instanceof ApiError && e.unreachable) throw e;
       return null;
     }
   }
