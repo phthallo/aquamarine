@@ -96,7 +96,7 @@ afterEach(() => {
 });
 
 describe("app", () => {
-  beforeAll(() => preload("screens/onboarding"));
+  beforeAll(() => preload("screens/onboarding", "screens/views"));
 
   it("walks from the server address through an email code to the workspace", async () => {
     const server = fakeServer();
