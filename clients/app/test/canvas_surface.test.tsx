@@ -516,6 +516,21 @@ describe("canvas surface", () => {
     expect(saved().nodes.map((n) => [n.id, n.x, n.y])).toEqual([["A", 0, 0], ["B", 0, 200]]);
   });
 
+  it("hides the selection bar while a finger drags a long-pressed card, and shows it again on release", () => {
+    const { surface } = mount({ nodes: [card("A", 0)], edges: [] });
+    const bar = () => surface.querySelector('[role="toolbar"][aria-label="Selection"]');
+    const f = finger(surface);
+    f.on("A");
+    f.at(1000);
+    f.down(50, 50);
+    f.at(1000 + PRESS_MS + 10);
+    f.move(60, 50);
+    expect(selectedIds(surface)).toEqual(["A"]);
+    expect(bar()).toBeNull();
+    f.up(60, 50);
+    expect(bar()).not.toBeNull();
+  });
+
   it("puts a held card back when a pen comes down, and ignores fingers while the pen draws", () => {
     let slot!: InkSlot;
     const { surface, bodies } = mount({ nodes: [card("A", 0)], edges: [] }, (s) => (slot = s));
