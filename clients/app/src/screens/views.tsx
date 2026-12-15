@@ -217,6 +217,6 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
 // For the shell and the panes still built from the old screen contract.
 export function viewsScreen(store: Store, nav: Nav, initial?: string, options: TaskViewsOptions = {}) {
   let api: TaskViewsApi = { filter: normalizeFilter(options.filter), view: "list" };
-  const screen = mountScreen(() => <TaskViews store={store} nav={nav} initial={initial} ref={(a) => { api = a; }} {...options} />, options.compact ? "compact-views" : "page wide");
+  const screen = mountScreen(() => <TaskViews store={store} nav={nav} initial={initial} ref={(a) => { api = a; }} {...options} />, options.compact ? "compact-views" : "page wide lists-page");
   return { ...screen, get filter() { return api.filter; }, get view() { return api.view; } };
 }
