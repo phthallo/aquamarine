@@ -8,6 +8,7 @@ import type { Store } from "../store";
 import { EmptyState } from "../ui/empty-state";
 import { useStore } from "../solid";
 import { CanvasCard, cardLabel, cardSlot, tapEdits, type CardNav } from "./cards";
+import { colourStyle } from "./colour";
 import { cardPage, soleRecord } from "./cards/resolve";
 import { parseCanvas, serializeCanvas, type CanvasNode } from "./model";
 import { cardTitle } from "./surface";
@@ -82,7 +83,7 @@ function Row(props: {
     return cardLabel(store(), node) ?? ((node.type === "text" && soleRecord(node.text)?.label) || cardTitle(node));
   };
   return (
-    <div class="canvas-list-item" data-node={n().id} data-color={n().color}
+    <div class="canvas-list-item" data-node={n().id} data-color={n().color} style={colourStyle(n().color)}
       role="group" aria-roledescription="card" aria-label={name()}
       aria-description={edits() ? "Enter to edit" : page() ? "Enter to open" : undefined}
       tabIndex={page() || edits() ? 0 : undefined}

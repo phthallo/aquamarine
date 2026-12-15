@@ -154,7 +154,7 @@ function rgb(hex: string): number[] {
 }
 
 // Matches CSS `color-mix(in srgb, a p, b)`.
-function mixHex(a: string, b: string, p: number): string {
+export function mixHex(a: string, b: string, p: number): string {
   const [x, y] = [rgb(a), rgb(b)];
   return "#" + x.map((v, i) => Math.round(v * p + y[i] * (1 - p)).toString(16).padStart(2, "0")).join("");
 }

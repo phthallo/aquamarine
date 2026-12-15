@@ -16,6 +16,7 @@ import { Button } from "../ui/button";
 import { EmptyState } from "../ui/empty-state";
 import { COARSE, NARROW, useMedia } from "../ui/responsive";
 import { addEdge, nodeId, deleteEdges, deleteNodes, duplicateNodes, groupAround, labelEdge, moveNodes, resizeNode, restack } from "./edit";
+import { colourStyle, customLine } from "./colour";
 import { anchor, edgePoints, Edges, facingSides, labelAt, type Point } from "./edges";
 import { baseName, fileNoteTitle, parseCanvas, presetVar, serializeCanvas, type Canvas, type CanvasEdge, type CanvasNode, type Side } from "./model";
 import { TouchGestures, type Gesture } from "./touch";
@@ -262,7 +263,7 @@ export default function Surface(props: SurfaceProps) {
       // colour, a 1 px border, and only a dashed outline for a group.
       const preset = presetVar(n.color);
       const tint = preset ? css(preset) : n.color;
-      const edge = preset ? css(`${preset}-line`) : n.color;
+      const edge = preset ? css(`${preset}-line`) : n.color && customLine(n.color, css("--ink"), surface);
       if (n.type !== "group") {
         ctx.fillStyle = surface;
         ctx.fillRect(n.x, n.y, n.width, n.height);
@@ -872,7 +873,7 @@ function Card(props: { node: CanvasNode; label: string; level: Level; selected: 
       aria-roledescription={n().type === "group" ? "group" : "card"}
       aria-label={props.label}
       aria-description={props.described || undefined}
-      style={{ left: `${n().x}px`, top: `${n().y}px`, width: `${n().width}px`, height: `${n().height}px`, "--canvas-tint": n().color && !presetVar(n().color) ? n().color : undefined }}
+      style={{ left: `${n().x}px`, top: `${n().y}px`, width: `${n().width}px`, height: `${n().height}px`, ...colourStyle(n().color) }}
     >
       <Show when={n().type === "group"} fallback={
         <Show when={props.level === "full"} fallback={<div class="canvas-card-title">{cardTitle(n())}</div>}>
