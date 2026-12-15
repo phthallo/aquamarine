@@ -474,6 +474,11 @@ const DOCK_EDGE = 16;
 const DOCK_WIDTH = 256;
 const ROW_HEIGHT = 28;
 const ROW_WIDTH = 220;
+// A narrow pane leaves less margin than the dots need: they move left into
+// the text column's padding rather than past the pane's edge, which would
+// give the pane a horizontal scrollbar.
+const DOT_WIDTH = 16;
+const DOT_EDGE = 4;
 const SHEET_BELOW = 640;
 
 // An AI proposal on screen, or an accepted one whose words changed since.
@@ -2178,7 +2183,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     <>
       <Show when={hostEl()}>{(host) => (
         <Portal mount={host()}>
-          <div class="sg-rows" data-mode={mode()} style={{ left: `${mode() === "rows" ? geom().left + ROW_GAP : geom().left + 6}px`, width: `${mode() === "rows" ? Math.min(ROW_WIDTH, geom().free - ROW_GAP - 16) : 16}px` }}>
+          <div class="sg-rows" data-mode={mode()} style={{ left: `${mode() === "rows" ? geom().left + ROW_GAP : geom().left + Math.min(6, geom().free - DOT_WIDTH - DOT_EDGE)}px`, width: `${mode() === "rows" ? Math.min(ROW_WIDTH, geom().free - ROW_GAP - 16) : DOT_WIDTH}px` }}>
             <For each={rows()}>{(r) => (
               <SuggestRow label={r.label} top={r.top} icon={iconFor(r.kind)} question={r.question} quiet={r.quiet} compact={mode() === "dots"} open={open()?.key === r.key}
                 onPick={() => hooks.onPick(r.key, edit.anchor(r.from))} />

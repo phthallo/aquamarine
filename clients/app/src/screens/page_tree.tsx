@@ -333,7 +333,7 @@ export function PageTree(props: TreeProps) {
               <For each={p.page.tags.slice(0, 3)}>{(tag) => <span class={tagChipClass(store().tagColors[tag])} data-tag-menu={tag}>{tag}</span>}</For>
             </span>
           </Show>
-          <span class="when">{fmtRelative(editedAt(p.page))}</span>
+          <span class="when">{fmtRelative(editedAt(p.page), "short")}</span>
         </Show>
         <MenuButton page={p.page} />
       </a>

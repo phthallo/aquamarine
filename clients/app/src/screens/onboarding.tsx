@@ -810,7 +810,7 @@ export function Onboarding(props: { store: Store }) {
               <Show when={qAt() === QUESTIONS.length - 1 && !asking()}>
                 <div><Button variant="link" size="sm" class="h-auto p-0" aria-haspopup="dialog" onClick={() => setBringing(true)}>{bringLabel()}</Button></div>
                 <Dialog open={bringing()} onOpenChange={setBringing}>
-                  <DialogContent class="onb-bring">
+                  <DialogContent class="onb-bring" sheet={false}>
                     <DialogTitle>{bringLabel()}</DialogTitle>
                     <div class="stack">
                       <Show when={props.store.manager}>

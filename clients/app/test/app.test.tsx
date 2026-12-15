@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { describe, it, expect, afterEach, beforeAll, vi } from "vitest";
+import { describe, it, expect, afterEach, beforeAll, onTestFinished, vi } from "vitest";
+import { screen } from "./screen_media";
 import { render, cleanup, fireEvent } from "@solidjs/testing-library";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage, SIGN_IN_CODE } from "./fake_server.js";
@@ -525,6 +526,24 @@ describe("app", () => {
     expect(bring.textContent).not.toContain("No calendar feeds");
     expect(buttons.filter((b) => b === "Connect")).toHaveLength(role === "owner" && todoist ? 1 : 0);
     expect(bring.textContent).not.toContain("Outlook");
+    store.stop();
+  });
+
+  it("closes the Bring dialog on a phone with the same X button as the workspace sheet", async () => {
+    screen(390, 844, "coarse");
+    onTestFinished(() => { vi.unstubAllGlobals(); });
+    const server = fakeServer({ onboarded: false, role: "member" });
+    server.state.onboardingStep = "about";
+    server.state.member = { at: 3, answers: { working_on: null, days: null, dropping: null, people: null }, follow_ups: {}, facts: [], done: false };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: server.fetch });
+    const { container } = render(() => <App store={store} />);
+    await store.refresh();
+    await wait();
+    fireEvent.click([...container.querySelectorAll("button")].find((b) => b.textContent?.startsWith("Bring "))!);
+    await wait();
+    const bring = document.querySelector("[role=dialog]")!;
+    const close = [...bring.querySelectorAll("button")].filter((b) => b.textContent === "Close" || b.getAttribute("aria-label") === "Close");
+    expect(close.map((b) => [b.textContent, b.getAttribute("aria-label")])).toEqual([["", "Close"]]);
     store.stop();
   });
 
