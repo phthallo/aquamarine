@@ -99,6 +99,38 @@ describe("asking the AI about a person", () => {
   });
 });
 
+describe("A person's overview", () => {
+  const page = async (host: ExtensionHost, path: string) => {
+    const el = document.createElement("div");
+    el.innerHTML = await host.renderView("people", "people", path);
+    return el;
+  };
+
+  it("holds the notes, which save from their box, and an older notes link lands on it", async () => {
+    const { store, host, ids: [ana] } = await running([{ name: "Ana", notes: "Likes jazz" }]);
+    const overview = await page(host, ana);
+    expect(overview.querySelector<HTMLTextAreaElement>('textarea[data-action="notes"]')!.value).toBe("Likes jazz");
+    expect([...overview.querySelectorAll(".ext-tabs button")].map((b) => b.textContent?.replace(/\d+$/, ""))).toEqual(["Overview", "Timeline", "Gifts", "Money"]);
+
+    await host.viewAction("people", "people", "notes", { value: "Likes jazz and rain" }, ana);
+    await store.refresh();
+    const old = await page(host, `${ana}/notes`);
+    expect(old.querySelector<HTMLTextAreaElement>('textarea[data-action="notes"]')!.value).toBe("Likes jazz and rain");
+    expect(old.querySelector('.ext-tabs [aria-current="page"], .ext-tabs [aria-selected="true"]')?.textContent).toBe("Overview");
+  });
+
+  it("archives from the More menu and offers Unarchive on the archived page", async () => {
+    const { host, ids: [ana] } = await running([{ name: "Ana" }]);
+    const before = await page(host, ana);
+    expect(before.querySelector('.ext-more [data-action="archive"]')?.textContent).toBe("Archive");
+
+    await host.viewAction("people", "people", "archive", {}, ana);
+    const after = await page(host, ana);
+    expect(after.querySelector('[role="status"] [data-action="archive"]')?.textContent).toBe("Unarchive");
+    expect(after.querySelector('.ext-more [data-action="archive"]')?.textContent).toBe("Unarchive");
+  });
+});
+
 describe("Deleting a person", () => {
   it("removes them with their log, gifts, money and birthday, leaves shared entries with the others, and Undo brings all of it back", async () => {
     const server = fakeServer({});

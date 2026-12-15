@@ -2862,6 +2862,7 @@ body:has(.today-tray .composer, .canvas-page) .ai-pill-ask:not(:focus-within, :h
 .ext-html > header h1 { margin: 0; font-size: var(--text-page-title); font-weight: 600; letter-spacing: -0.01em; text-wrap: balance; }
 .ext-html > header .actions { display: flex; gap: 6px; align-items: center; }
 .ext-notice { margin: 0 0 16px; padding: 8px 12px; border-radius: var(--radius); background: var(--ok-bg); color: var(--ok); font-size: var(--text-base); }
+.ext-notice-quiet { background: var(--surface-2); color: var(--ink-2); }
 .ext-lede { color: var(--ink-2); margin: 0 0 12px; max-width: 65ch; }
 .ext-search { display: flex; gap: 6px; margin-bottom: 8px; }
 .ext-search input { flex: 1; }
@@ -2920,7 +2921,7 @@ form:not(:has(select[data-picker="choices"] option:checked)) .ext-needs-choice {
    field would grow down, as a label is a column. */
 .ext-log > input[type="text"], .ext-log > .ext-field:has(> input[type="text"]) { flex: 1 1 200px; }
 .ext-log > .ext-tag-input { flex: 1 1 220px; }
-.ext-notes { display: block; width: 100%; box-sizing: border-box; min-height: 160px; resize: vertical; font: inherit; line-height: 1.5; }
+.ext-notes { display: block; width: 100%; box-sizing: border-box; min-height: 96px; field-sizing: content; resize: vertical; font: inherit; line-height: 1.5; }
 .ext-log-list { list-style: none; margin: 0; padding: 0; }
 .ext-log-list > li { padding: 10px 0; border-bottom: 1px solid var(--line); font-size: var(--text-base); }
 .ext-log-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }

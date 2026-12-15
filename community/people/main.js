@@ -1,7 +1,7 @@
 // People: a tab for the people you know, the dates to remember about them,
 // and when you last talked. Paths: "" (list), "<id>" and its tabs
-// "<id>/timeline", "<id>/gifts", "<id>/money", "<id>/notes", then
-// "<id>/edit" and "new".
+// "<id>/timeline", "<id>/gifts", "<id>/money", then "<id>/edit" and "new".
+// "<id>/notes" from older links shows the overview, which holds the notes.
 const PEOPLE = "people";
 const INTERACTIONS = "interactions";
 const GIFTS = "gifts";
@@ -23,7 +23,7 @@ const INVERSE = {
   mother: "child", father: "child", son: "parent", daughter: "parent", sister: "sibling", brother: "sibling",
   husband: "spouse", wife: "spouse", boyfriend: "partner", girlfriend: "partner"
 };
-const TABS = [["", "Overview"], ["timeline", "Timeline"], ["gifts", "Gifts"], ["money", "Money"], ["notes", "Notes"]];
+const TABS = [["", "Overview"], ["timeline", "Timeline"], ["gifts", "Gifts"], ["money", "Money"]];
 const UPCOMING_DAYS = 30;
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
@@ -415,11 +415,12 @@ function profileHeader(record, tab, counts, size) {
   const actions = aquamarine.ui.overflowMenu([
     { label: p.favorite ? "Unfavorite" : "Favorite", icon: "star", action: "favorite" },
     { label: "Ask about this", ask: true, collapse: "always" },
+    { label: p.archived ? "Unarchive" : "Archive", action: "archive", collapse: "always" },
     { label: `Delete ${p.name}`, action: "delete", danger: true, collapse: "always" },
     { label: "Edit", icon: "pencil", go: `${record.id}/edit`, primary: true }
   ]);
   return `<button type="button" class="ext-back" data-go="">People</button>` +
-    (p.archived ? `<p class="ext-notice" role="status">${escape(p.name)} is archived, so they're left out of the list, reminders and your calendar.</p>` : "") +
+    (p.archived ? `<p class="ext-notice ext-notice-quiet" role="status">${escape(p.name)} is archived, so they're left out of the list, reminders and your calendar. <button type="button" class="ext-link" data-action="archive">Unarchive</button></p>` : "") +
     `<header class="ext-profile" data-record="people/${escape(record.id)}">${avatar(p, compact ? "" : "large")}<div><h1>${escape(p.name)}</h1>${subtitle.length ? `<p class="muted">${subtitle.join(", ")}</p>` : ""}</div>` +
       `<div class="actions">${actions}</div></header>` +
     aquamarine.ui.tabs(tabs, tab ? `${record.id}/${tab}` : record.id, { label: `About ${p.name}` });
@@ -467,7 +468,16 @@ function overviewTab(record, everyone, interactions) {
     (rels ? `<section class="section"><h2>People they know</h2><ul class="ext-rows">${rels}</ul></section>` : "") +
     dateHtml +
     (empty ? `<div class="ext-empty"><p>Add how you met, their birthday and how to reach them.</p><button type="button" class="btn" data-go="${escape(record.id)}/edit">Edit ${escape(p.name)}</button></div>` : "") +
-    `<p class="ext-foot"><button type="button" class="ext-link" data-action="archive">${p.archived ? "Unarchive" : "Archive"} ${escape(p.name)}</button></p>`;
+    notesSection(record);
+}
+
+// Saved on blur by the frame's change event, so it needs no Save button.
+function notesSection(record) {
+  const p = shown(record.data);
+  return `<section class="section"><h2>Notes</h2>` +
+      `<textarea class="ext-notes" name="notes" data-action="notes" rows="4" maxlength="20000" aria-label="Notes about ${escape(p.name)}">${escape(p.notes || "")}</textarea>` +
+    `</section>` +
+    `<section class="section"><h2>Linked from</h2>${aquamarine.ui.mentions(record.id, { empty: `Nothing links ${p.name} yet. Type @ in a note, or link them from a task, event or recipe.`, noteAction: { action: "log_note", label: "Log as hangout" } })}</section>`;
 }
 
 function logItem(record, i, byId) {
@@ -607,15 +617,6 @@ function moneyTab(record, everyone, debts) {
       `<button class="btn">Add</button>` +
     `</form>` +
     (debts.length ? `<ul class="ext-log-list">${open.map(line).join("")}${settled.map(line).join("")}</ul>` : `<p class="muted">Nothing owed either way.</p>`);
-}
-
-function notesTab(record) {
-  const p = shown(record.data);
-  return `<section class="section"><h2>Notes</h2>` +
-      `<textarea class="ext-notes" name="notes" data-action="notes" rows="10" maxlength="20000" aria-label="Notes" placeholder="Anything to remember about ${escape(p.name)}">${escape(p.notes || "")}</textarea>` +
-      `<p class="muted">Saves when you click away.</p>` +
-    `</section>` +
-    `<section class="section"><h2>Linked from</h2>${aquamarine.ui.mentions(record.id, { empty: `Nothing links ${p.name} yet. Type @ in a note, or link them from a task, event or recipe.`, noteAction: { action: "log_note", label: "Log as hangout" } })}</section>`;
 }
 
 // A date picker with a box for an unknown year, so "--MM-DD" never has to
@@ -908,8 +909,7 @@ aquamarine.views.register({
       const body = tab === "timeline" ? timelineTab(record, everyone, interactions, gifts, debts)
         : tab === "gifts" ? giftsTab(record, everyone, gifts)
           : tab === "money" ? moneyTab(record, everyone, debts)
-            : tab === "notes" ? notesTab(record)
-              : overviewTab(record, everyone, interactions);
+            : overviewTab(record, everyone, interactions);
       return shown + profileHeader(record, tab, counts, size) + body;
     } finally {
       problem = "";
