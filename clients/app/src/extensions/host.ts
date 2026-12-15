@@ -675,12 +675,19 @@ export class ExtensionHost extends EventTarget {
   }
 
   // Runs `update` for each entry one after another, with every one of them
-  // marked as updating from the start. A failed one keeps its Update button.
+  // marked as updating from the start. A failed one keeps its Update button,
+  // and its row in Settings says why.
   async updateEach(entries: IndexEntry[], update: (entry: IndexEntry) => Promise<unknown>) {
     for (const entry of entries) this.updating.add(entry.id);
     this.changed();
     for (const entry of entries) {
-      try { await update(entry); } catch { /* left for its Update button */ }
+      try {
+        await update(entry);
+      } catch (e) {
+        const message = `Couldn't update to ${entry.version}: ${(e as Error).message}`;
+        console.warn(`${entry.name}: ${message}`);
+        if (this.installed.has(entry.id)) this.errors.set(entry.id, message);
+      }
       this.updating.delete(entry.id);
       this.changed();
     }
