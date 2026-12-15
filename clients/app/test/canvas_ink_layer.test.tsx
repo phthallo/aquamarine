@@ -29,6 +29,7 @@ function mount(start: Canvas) {
   // What the surface's own pointer handling sees.
   const surface: string[] = [];
   root.addEventListener("pointerdown", (e) => surface.push((e as unknown as FakePointer).pointerType));
+  root.addEventListener("dblclick", () => surface.push("dblclick"));
   const host: InkHost = {
     view: () => ({ x: 0, y: 0, zoom: 2 }),
     toCanvas: (x, y) => ({ x: x / 2, y: y / 2 }),
@@ -42,13 +43,29 @@ function mount(start: Canvas) {
   const send = (type: string, init: PointerEventInit) => root.dispatchEvent(new FakePointer(type, { bubbles: true, cancelable: true, ...init }));
   const press = (key: string) => root.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
   cleanups.push(() => { dispose(); root.remove(); });
-  return { commits, drawing, surface, send, press };
+  const card = root.appendChild(document.createElement("div"));
+  const dblclick = () => card.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
+  return { commits, drawing, surface, send, press, dblclick };
 }
 
 const cleanups: (() => void)[] = [];
 afterEach(() => { for (const c of cleanups.splice(0)) c(); });
 
 describe("the canvas ink layer", () => {
+  it("keeps a double-click from the surface while the pen or eraser is on, so it opens or adds no card", () => {
+    const { surface, press, dblclick } = mount({ nodes: [], edges: [] });
+    dblclick();
+    expect(surface).toEqual(["dblclick"]);
+    press("p");
+    dblclick();
+    press("e");
+    dblclick();
+    expect(surface).toEqual(["dblclick"]);
+    press("Escape");
+    dblclick();
+    expect(surface).toEqual(["dblclick", "dblclick"]);
+  });
+
   it("saves a pen stroke as one change, beside the cards, without the surface seeing the pen", () => {
     const card = { id: "a", type: "text" as const, text: "Hi", x: 0, y: 0, width: 10, height: 10 };
     const { commits, drawing, surface, send } = mount({ nodes: [card], edges: [] });

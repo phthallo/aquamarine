@@ -131,6 +131,12 @@ export function InkLayer(props: { slot: InkHost }) {
     }
   }
 
+  // Two quick strokes with the pen or eraser must not open, edit or add a
+  // card, which the surface does on a double-click.
+  function dblclick(e: MouseEvent) {
+    if (tool() !== "select" && !inTools(e)) e.stopPropagation();
+  }
+
   function key(e: KeyboardEvent) {
     if (inTools(e)) {
       e.stopPropagation();
@@ -154,6 +160,7 @@ export function InkLayer(props: { slot: InkHost }) {
     root.addEventListener("pointerup", up, true);
     root.addEventListener("pointercancel", cancel, true);
     root.addEventListener("keydown", key, true);
+    root.addEventListener("dblclick", dblclick, true);
     setMounted(true);
     onCleanup(() => {
       root.removeEventListener("pointerdown", down, true);
@@ -161,6 +168,7 @@ export function InkLayer(props: { slot: InkHost }) {
       root.removeEventListener("pointerup", up, true);
       root.removeEventListener("pointercancel", cancel, true);
       root.removeEventListener("keydown", key, true);
+      root.removeEventListener("dblclick", dblclick, true);
       if (input.cancel()) slot.setDrawing?.(false);
       delete root.dataset.inkTool;
     });
