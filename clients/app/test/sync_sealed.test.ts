@@ -141,7 +141,7 @@ async function run(seed: number) {
   offline = false;
   await steps.save();
   for (let round = 0; round < 3; round++) {
-    await vi.waitFor(() => expect(store.syncing).toBe(false));
+    await store.idle();
     await store.sync();
   }
   await store.saveNow();

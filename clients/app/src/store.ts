@@ -449,6 +449,7 @@ export class Store extends EventTarget {
   accounts: Account[] = [];
   error: string | null = null;
   syncing = false;
+  private _idleWaiters: (() => void)[] = [];
   syncedAt: Date | null = null;
   // Notes deleted on this device since the app started.
   readonly deletedPages = new Set<string>();
@@ -1571,7 +1572,7 @@ export class Store extends EventTarget {
     // The records are cleared next: until a sync loads them again nothing,
     // such as a workspace folder run, may take them for the workspace's.
     this.syncedAt = null;
-    this.syncing = false;
+    this.stopSyncing();
     this._flushHalted = false;
     // Undo would queue writes with the last workspace's ids.
     clearUndo();
@@ -1688,8 +1689,19 @@ export class Store extends EventTarget {
     await this._leaving;
   }
 
-  private endSync() {
+  // Resolves once no sync or refresh is running, including one that a
+  // finished sync starts at once.
+  async idle(): Promise<void> {
+    while (this.syncing) await new Promise<void>((resolve) => this._idleWaiters.push(resolve));
+  }
+
+  private stopSyncing() {
     this.syncing = false;
+    for (const resolve of this._idleWaiters.splice(0)) resolve();
+  }
+
+  private endSync() {
+    this.stopSyncing();
     this.changed();
     const again = this._refreshAgain;
     if (again) {
