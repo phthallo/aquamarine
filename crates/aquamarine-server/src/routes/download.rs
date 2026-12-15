@@ -428,7 +428,11 @@ mod tests {
         let bytes = axum::body::to_bytes(page.into_body(), usize::MAX)
             .await
             .unwrap();
-        assert!(String::from_utf8_lossy(&bytes).contains("Aquamarine for Linux"));
+        let html = String::from_utf8_lossy(&bytes);
+        assert!(html.contains("Aquamarine for Linux"));
+        // The header's Download is the same filled button here as on every
+        // other site page.
+        assert!(html.contains(r#"class="btn-primary small site-download""#));
 
         // A signed-out visitor to a workspace id is sent to sign in.
         assert!(get("/downloads").await.status().is_redirection());

@@ -115,14 +115,14 @@ a.site-foot-version:hover { color: var(--ink); border-color: var(--line-strong);
   --bg: #f3eee6; --surface: #fffdf9; --surface-2: #ede6da;
   --line: rgb(10 22 51 / 0.12); --line-strong: rgb(10 22 51 / 0.28);
   --ink: #0a1633; --ink-2: #3a4a66; --ink-3: #5a6680;
-  --accent: #1e3d6e; --accent-ink: #fff; --accent-soft: rgb(30 61 110 / 0.1); --link: #1e3d6e;
+  --accent: #0a1633; --accent-ink: #fff; --accent-soft: rgb(30 61 110 / 0.1); --link: #1e3d6e;
 }
 @media (prefers-color-scheme: light) {
   :root:has(> body.site)[data-theme="system"]:is(:not([data-site-theme]), [data-site-theme="system"]) {
     --bg: #f3eee6; --surface: #fffdf9; --surface-2: #ede6da;
     --line: rgb(10 22 51 / 0.12); --line-strong: rgb(10 22 51 / 0.28);
     --ink: #0a1633; --ink-2: #3a4a66; --ink-3: #5a6680;
-    --accent: #1e3d6e; --accent-ink: #fff; --accent-soft: rgb(30 61 110 / 0.1); --link: #1e3d6e;
+    --accent: #0a1633; --accent-ink: #fff; --accent-soft: rgb(30 61 110 / 0.1); --link: #1e3d6e;
   }
 }
 /* Docs */
