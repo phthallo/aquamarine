@@ -727,7 +727,9 @@ function PageEditor(props: PageViewProps) {
   );
 
   function titleInput() {
+    // The page's h1 for assistive tech; it draws no box of its own.
     return (
+      <h1 class="title-heading">
       <textarea
         class="title-input"
         dir="auto"
@@ -758,6 +760,7 @@ function PageEditor(props: PageViewProps) {
           else edit();
         }}
       />
+      </h1>
     );
   }
 
