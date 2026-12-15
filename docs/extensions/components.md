@@ -228,7 +228,7 @@ own row and the filter and sort menus share the row under it.
 
 A row of buttons that moves actions into a "More" menu as the pane
 narrows. It lays buttons out like the app's own screen headers:
-secondary actions as quiet buttons with no border, then the More menu,
+secondary actions as outlined buttons, then the More menu,
 then the primary action as the one filled button at the end.
 
 ```js

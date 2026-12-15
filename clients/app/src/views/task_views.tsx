@@ -461,7 +461,7 @@ function nav(ctx: Ctx, unit: string, label: string, back: string, forward: strin
   return (
     <div class="vnav">
       <Stepper unit={unit} onStep={(d) => go(d < 0 ? back : forward)}>
-        <Button size="sm" variant="ghost" onClick={() => go(ctx.today)}>Today</Button>
+        <Button size="sm" variant="outline" onClick={() => go(ctx.today)}>Today</Button>
       </Stepper>
       <span class="range">{label}</span>
     </div>
