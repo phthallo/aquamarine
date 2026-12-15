@@ -283,6 +283,59 @@ describe("calendar reload error", () => {
   });
 });
 
+describe("calendar while the server is slow", () => {
+  // The calendar answers wait until released, oldest first.
+  function slowCalendar() {
+    const server = fakeServer();
+    const held: (() => void)[] = [];
+    let hold = false;
+    const fetch = ((url: string, init?: RequestInit) => hold && new URL(url).pathname.endsWith("/calendar")
+      ? new Promise<void>((r) => held.push(r)).then(() => server.fetch(url, init))
+      : server.fetch(url, init)) as typeof server.fetch;
+    return { server, fetch, held, holdFrom: () => { hold = true; } };
+  }
+  const shows = (title: string) => [...screen!.el.querySelectorAll(".block.event")].some((b) => b.textContent?.includes(title));
+
+  it("shows the days this device kept from its last visit before the server answers", async () => {
+    const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
+    const slow = slowCalendar();
+    const first = new Store(storage, { fetch: slow.fetch });
+    await first.refresh();
+    first.createEvent({ title: "Kept dentist", starts_at: at(3, 9), ends_at: at(3, 10), all_day: false });
+    await first.flush();
+    screen = calendarScreen(first, {} as Nav);
+    document.body.append(screen.el);
+    await vi.waitFor(() => expect(shows("Kept dentist")).toBe(true));
+    screen.dispose?.();
+    await first.saveNow();
+    first.stop();
+
+    slow.holdFrom();
+    const store = await Store.open(storage, { fetch: slow.fetch });
+    screen = calendarScreen(store, {} as Nav);
+    document.body.append(screen.el);
+    await vi.waitFor(() => expect(shows("Kept dentist")).toBe(true));
+    store.stop();
+  });
+
+  it("shows an answer while a later one for the same days, asked after a sync, is still out", async () => {
+    const slow = slowCalendar();
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: slow.fetch });
+    await store.refresh();
+    store.createEvent({ title: "Early answer", starts_at: at(3, 9), ends_at: at(3, 10), all_day: false });
+    await store.flush();
+    slow.holdFrom();
+    screen = calendarScreen(store, {} as Nav);
+    document.body.append(screen.el);
+    await vi.waitFor(() => expect(slow.held.length).toBe(1));
+    await store.sync();
+    await vi.waitFor(() => expect(slow.held.length).toBe(2));
+    slow.held[0]();
+    await vi.waitFor(() => expect(shows("Early answer")).toBe(true));
+    store.stop();
+  });
+});
+
 describe("event sheet delete", () => {
   it("deletes an event without asking and makes it again on Undo", async () => {
     const event = { id: "e1", title: "Standup", starts_at: at(3, 10), ends_at: at(3, 11), all_day: false, source: "aquamarine", location: "Room 2", tags: ["work"] };

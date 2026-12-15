@@ -3,7 +3,7 @@ import { Portal, render as mount } from "solid-js/web";
 import { useNow, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
-import type { CalendarEvent, Page, Routine, RoutineStep, Task } from "../types";
+import type { Calendar, CalendarEvent, Page, Routine, RoutineStep, Task } from "../types";
 import { addDays } from "../calendar";
 import type { Widget } from "../layout";
 import { attempt, finishTask } from "../notify";
@@ -281,13 +281,27 @@ function useEvents(store: Store, range: () => [string, string]) {
   const syncedAt = createMemo(() => s().syncedAt?.getTime());
   // False until the first fetch answers, so "nothing here" isn't said early.
   const [loaded, setLoaded] = createSignal(false);
+  // An answer shows unless a later one for the same days already has, so
+  // syncs landing one after another do not hold the events back.
   let generation = 0;
+  let answered = 0;
+  let asked = "";
+  let disposed = false;
+  const show = (calendar: Calendar) => { setEvents(new Map(calendar.days.map((d) => [d.date, d.events]))); setLoaded(true); };
   async function load() {
     const mine = ++generation;
     const [from, to] = range();
+    const key = `${from}:${to}`;
+    if (key !== asked) {
+      answered = 0;
+      asked = key;
+      // This device's copy of these days shows until the server answers.
+      const kept = store.keptCalendar(from, to);
+      if (kept) show(kept);
+    }
     try {
       const calendar = await store.calendar(from, to);
-      if (mine === generation) { setEvents(new Map(calendar.days.map((d) => [d.date, d.events]))); setLoaded(true); }
+      if (!disposed && asked === key && mine > answered) { answered = mine; show(calendar); }
     } catch {
       // Events stay as last fetched; the status bar reports the sync error.
     }
@@ -295,7 +309,7 @@ function useEvents(store: Store, range: () => [string, string]) {
   // A memo, as `on` reruns whenever an accessor's sources change, and range() reads the store.
   const span = createMemo(() => range().join());
   createEffect(on([span, syncedAt], load));
-  onCleanup(() => { generation++; });
+  onCleanup(() => { disposed = true; });
   return { events, loaded, reload: load };
 }
 
