@@ -36,8 +36,11 @@ pub fn router() -> Router<AppState> {
 
 /// A task's reminder (`crate::reminders`).
 pub(crate) const TASK_REMINDER: &str = "task_reminder";
+/// An invited person joined; sent to the owner and admins (`accounts`).
+pub(crate) const MEMBER_JOINED: &str = "member_joined";
 
 const KINDS: &[&str] = &[
+    MEMBER_JOINED,
     "routine_due",
     "sync_error",
     TASK_REMINDER,
