@@ -7,6 +7,7 @@
 // The frame starts with relay.js, the same script the worker sandbox uses,
 // so the app's policy allows both by the one hash.
 import frameSource from "./frame.js?raw";
+import fieldProblemSource from "./field_problem.js?raw";
 import { runFrame } from "./frame.js";
 import { RELAY, type Port } from "./sandbox";
 import { themeLook } from "../theme";
@@ -49,7 +50,8 @@ function tileOf(el: HTMLElement) {
 }
 
 const SCRIPT = [
-  frameSource.replace(/^export /gm, ""),
+  fieldProblemSource.replace(/^export /gm, ""),
+  frameSource.replace(/^import .*$/gm, "").replace(/^export /gm, ""),
   "(function () {",
   "  var p = window.framePort;",
   "  delete window.framePort;",

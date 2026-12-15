@@ -9,6 +9,8 @@
 // Plain JavaScript with no imports: frame_host.ts sends this file's text
 // into the frame, the way sandbox.ts sends guest.js into the worker.
 
+import { problemOf } from "./field_problem.js";
+
 var SVG = "http://www.w3.org/2000/svg";
 var SUGGESTIONS = 8;
 
@@ -687,22 +689,6 @@ function recordMenuItems(about) {
   });
   // Danger items last, as in the app's own menus.
   return [...found.filter((i) => !i.danger), ...found.filter((i) => i.danger)].slice(0, MENU_ITEMS);
-}
-
-// Why a field fails the checks its markup asks for, in the words the
-// toolkit's own form checks use. The app's own forms use it too (ui/check_fields.ts).
-export function problemOf(el) {
-  var v = el.validity;
-  if (v.valueMissing) return el.tagName === "SELECT" ? "Choose one" : "Required";
-  if (v.typeMismatch) return el.type === "email" ? "Enter an email address, such as name@example.com" : el.type === "url" ? "Enter a web address, such as https://example.com" : "Check this";
-  if (v.badInput) return el.type === "number" ? "Enter a number" : el.type === "date" ? "Enter a date" : "Check this";
-  if (v.rangeUnderflow) return `At least ${el.min}`;
-  if (v.rangeOverflow) return `At most ${el.max}`;
-  if (v.stepMismatch) return el.step === "1" ? "Enter a whole number" : "Check this";
-  if (v.tooShort) return `At least ${el.minLength} characters`;
-  if (v.tooLong) return `At most ${el.maxLength} characters`;
-  if (v.patternMismatch) return el.title || "Check the format";
-  return el.validationMessage || "Check this";
 }
 
 // A field fixed after Save marked it loses the mark the frame added.

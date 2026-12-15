@@ -1,4 +1,4 @@
-import { problemOf } from "../extensions/frame.js";
+import { problemOf } from "../extensions/field_problem.js";
 
 type Checked = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
 const checked = (el: unknown): el is Checked =>
