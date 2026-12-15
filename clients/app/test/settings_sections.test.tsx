@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeAll } from "vitest";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage, WORKFLOW_BLOCKS } from "./fake_server.js";
 import { settingsScreen } from "../src/screens/settings";
+import { preload } from "./preload";
+
+beforeAll(() => preload("screens/settings/workflows", "screens/settings/extensions", "screens/settings/import"));
 
 vi.mock("../src/platform.js", async (original) => ({ ...(await original<object>()), openExternal: vi.fn(), localFs: () => null, inTauri: () => false }));
 
@@ -29,6 +32,12 @@ const submit = (form: HTMLFormElement) => form.dispatchEvent(new Event("submit",
 const type = (input: HTMLInputElement, value: string) => { input.value = value; input.dispatchEvent(new Event("input", { bubbles: true })); };
 
 describe("settings sections", () => {
+  it("draws a section that loads apart from Settings in the same frame as the click, once Settings is open", async () => {
+    const { el } = await open();
+    [...el.querySelectorAll<HTMLElement>("[role=tab]")].find((t) => t.textContent === "Data")!.click();
+    expect(el.textContent).toContain("Markdown zip or files");
+  });
+
   it("shows a new device token once and offers no sign out for the current device", async () => {
     const { el, show } = await open();
     await show("Sign-in and devices");

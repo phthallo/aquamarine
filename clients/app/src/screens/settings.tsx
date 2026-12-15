@@ -1,4 +1,4 @@
-import { createEffect, createResource, createSignal, For, Show, Switch, Match, on, onCleanup, onMount } from "solid-js";
+import { createEffect, createResource, createSignal, For, lazy, Show, Switch, Match, on, onCleanup, onMount } from "solid-js";
 import { ChevronLeft, ChevronRight } from "lucide-solid";
 import { mountScreen, useStore } from "../solid";
 import { NARROW, TOUCH_PHONE, useMedia, useTileSize } from "~/ui/responsive";
@@ -9,7 +9,7 @@ import { attempt } from "../notify";
 import { fmtRelative } from "../format";
 import { confirm, withUnopenedKeys } from "./confirm";
 import { deleteWorkspace } from "./takedown";
-import { hostFor } from "../extensions/host";
+import { hostFor } from "../extensions/hosts";
 import { DangerRow, Row, SwitchRow } from "./settings/row";
 import { inTauri } from "../platform";
 import { TOKENS } from "../theme";
@@ -22,14 +22,12 @@ import { CollectionEncryption } from "./settings/collection_encryption";
 import { Passkeys } from "./settings/passkeys";
 import { Webhooks } from "./settings/webhooks";
 import { Export } from "./settings/export";
-import { Import } from "./settings/import";
 import { AskModel } from "./settings/ask_model";
-import { AiSettingsPanel, DecisionModelPanel, ModelsPanel, type ModelsPart } from "./settings/ai";
+import { AiSettingsPanel, DecisionModelPanel, ModelsPanel, Workflows, type ModelsPart } from "./settings/ai";
 import { AiHistory } from "./settings/ai_history";
 import { Tags } from "./settings/tags";
 import { Connections } from "./settings/connections";
 import { CalendarFeeds } from "./settings/calendar_feeds";
-import { ExtensionSources, Extensions } from "./settings/extensions";
 import { ThemeEditor } from "./settings/theme";
 import { Domains } from "./settings/domains";
 import { About, Diagnostics } from "./settings/about";
@@ -328,9 +326,16 @@ function SectionList(props: { pick: (e: MouseEvent, name: SettingsTab) => void }
   );
 }
 
+// The biggest sections load apart from the rest of Settings, and all start
+// loading when Settings opens, so a section picked later shows at once.
+const Extensions = lazy(() => import("./settings/extensions").then((m) => ({ default: m.Extensions })));
+const ExtensionSources = lazy(() => import("./settings/extensions").then((m) => ({ default: m.ExtensionSources })));
+const Import = lazy(() => import("./settings/import").then((m) => ({ default: m.Import })));
+
 // `section` is true when the route names a section; otherwise the section
 // list opens first where there is no room for the tabs.
 export function Settings(props: { store: Store; extension?: string | undefined; workflow?: string | undefined; section?: boolean }) {
+  onMount(() => { for (const section of [Extensions, ExtensionSources, Import, Workflows]) void section.preload(); });
   let head!: HTMLElement;
   let backLink: HTMLAnchorElement | undefined;
   let panel: HTMLDivElement | undefined;
