@@ -41,7 +41,7 @@
 .onb-dots li[aria-current="step"] { background: var(--accent); }
 .onb-said { margin: 0 0 8px; padding-left: 12px; color: var(--ink-3); font-size: var(--text-sm); overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
 .onb-answer { width: 100%; resize: vertical; min-height: 64px; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--bg); color: var(--ink); font: inherit; }
-.onb-answer:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.onb-answer:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .onb-draft { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; border: 1px dashed var(--line-strong); border-radius: var(--radius); }
 .onb-draft.added { border-style: solid; }
 .onb-draft span { min-width: 0; overflow-wrap: anywhere; }
