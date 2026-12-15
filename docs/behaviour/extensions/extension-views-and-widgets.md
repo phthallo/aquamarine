@@ -35,7 +35,7 @@ stateDiagram-v2
 
 ### Starting
 
-A widget renders when its pane appears, when the open note or route changes (for an extension that can see them), when the pane changes size class (`compact`, `medium`, `full`) and after one of its own commands finishes. A tab renders when it opens, when its records change, when its size class changes and when its path changes. A tab shows "Loading" until the first render arrives. Another path of the same tab draws into the same frame and the old page stays until the new one is ready.
+A widget renders when its pane appears, when the open note or route changes (for an extension that can see them), when the pane changes size class (`compact`, `medium`, `full`) and after one of its own commands finishes. A tab renders when it opens, when its records change, when its size class changes and when its path changes. Opening a tab from another extension tab, such as going from People to Recipes in the sidebar, keeps the tab before it on show until the new tab has drawn its first render, for up to 300 ms. If it has not drawn by then, or it opens from any other screen, the tab shows "Loading" after 300 ms until its first render arrives. Each tab draws in its own frame, so one extension's page never shows in another's frame. Another path of the same tab draws into the same frame and the old page stays until the new one is ready.
 
 ### Ending at once
 
