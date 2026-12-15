@@ -500,4 +500,33 @@ describe("today tray task preview", () => {
     screen.dispose!();
     store.stop();
   });
+
+  it("while notes are encrypted, reads a member's @name on the device and sends nothing to be parsed", async () => {
+    const member = (n: number, name: string) => ({ id: `m${n}`, role: n === 1 ? "owner" : "member", user_id: `u${n}`, name, email_address: `${n}@example.com`, you: n === 1, created_at: `2026-11-0${n}T10:00:00Z` });
+    const server = fakeServer({ preferences: { timezone: "UTC" }, members: [member(1, "Ada"), member(2, "Ben Okafor"), member(3, "José Ruiz"), member(4, "Sam Ng"), member(5, "Sam Ito")] });
+    const { store, screen } = await mount(undefined, undefined, server);
+    await encryptPages(server, store, "sealed\n");
+    await vi.waitFor(() => expect(store.shared).toBe(true));
+    const cases: [string, string | null][] = [
+      ["- [ ] fix the gate @ben", "Task · fix the gate · For Ben Okafor"],
+      ["- [ ] fix the gate @BEN okafor tomorrow", "Task · fix the gate tomorrow · For Ben Okafor"],
+      ["- [ ] pay rent @jose", "Task · pay rent · For José Ruiz"],
+      ["- [ ] pay rent @José", "Task · pay rent · For José Ruiz"],
+      ["- [ ] lunch @sam ito", "Task · lunch · For Sam Ito"],
+      // Two Sams, a non-member, a place, an email and a line of only the name.
+      ["- [ ] lunch @sam", null],
+      ["- [ ] call @greg", null],
+      ["- [ ] meet @ the office", null],
+      ["- [ ] email ben@example.com", null],
+      ["- [ ] @ben", null]
+    ];
+    for (const [typed, shown] of cases) {
+      type(screen.el, typed);
+      await wait(250);
+      expect([typed, preview(screen.el).hidden ? null : preview(screen.el).textContent]).toEqual([typed, shown]);
+    }
+    expect(parses(server)).toEqual([]);
+    screen.dispose!();
+    store.stop();
+  });
 });

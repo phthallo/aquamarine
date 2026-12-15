@@ -366,7 +366,7 @@
           "scope": [
             "read:tasks"
           ],
-          "description": "Top-level tasks, up to 500. Filter with `status` (inbox, planned, done) or `date` (YYYY-MM-DD, tasks scheduled that day). With `reference` (`<extension>/<record id>`), every task linking that record instead, subtasks included, up to 200."
+          "description": "Top-level tasks, up to 500. Filter with `status` (inbox, planned, done), `date` (YYYY-MM-DD, tasks scheduled that day) or `assignee`: `me` (yours and unassigned ones), `everyone` (the default), `unassigned`, or a member's user id. With `reference` (`<extension>/<record id>`), every task linking that record instead, subtasks included, up to 200."
         },
         {
           "verbs": [
@@ -376,7 +376,7 @@
           "scope": [
             "write:tasks"
           ],
-          "description": "Creates a task. Fields include `title`, `notes`, `project_id`, `parent_id`, `page_id`, `priority`, `duration_minutes`, `due_on`, `scheduled_at`, `recurrence`, `repeat_from_completion` (the next occurrence counts from the day the task is completed instead of its due date), `reminder_minutes` (0 to 10080: a notification this many minutes before `scheduled_at`, or before 09:00 on `due_on` in the workspace's time zone; null removes it), `assignee_id` (the user id of the member the task is for, or null for anyone; left out in a workspace with more than one member, the task is the signed-in member's), `board_column`, `location`, `tags` and `record_refs` (up to 20 `<extension>/<record id>` links). An optional `id` (a UUID the client picks) makes retries safe: a repeat answers the task it made with 200, an `id` another workspace holds is refused with 409, and the `id` of a task deleted in the last 90 days answers 410."
+          "description": "Creates a task. Fields include `title`, `notes`, `project_id`, `parent_id`, `page_id`, `priority`, `duration_minutes`, `due_on`, `scheduled_at`, `recurrence`, `repeat_from_completion` (the next occurrence counts from the day the task is completed instead of its due date), `reminder_minutes` (0 to 10080: a notification this many minutes before `scheduled_at`, or before 09:00 on `due_on` in the workspace's time zone, sent to the assignee or else to the member who set it; null removes it), `assignee_id` (the user id of the member the task is for, or null for anyone; left out in a workspace with more than one member, the task is the signed-in member's), `board_column`, `location`, `tags` and `record_refs` (up to 20 `<extension>/<record id>` links). An optional `id` (a UUID the client picks) makes retries safe: a repeat answers the task it made with 200, an `id` another workspace holds is refused with 409, and the `id` of a task deleted in the last 90 days answers 410."
         },
         {
           "verbs": [

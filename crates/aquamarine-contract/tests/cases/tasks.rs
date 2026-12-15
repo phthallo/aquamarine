@@ -14,6 +14,8 @@ pub const CASES: &[Case] = &[
     case("tasks/repeat-from-completion", repeat_from_completion),
     case("tasks/reminder", reminder),
     case("tasks/assignee", assignee),
+    case("tasks/reminder-goes-to-the-assignee", reminder_assignee),
+    case("tasks/index-by-assignee", index_assignee),
     case("tasks/unschedule", unschedule),
     case("tasks/reorder", reorder),
     case("tasks/autoplan", autoplan),
@@ -342,6 +344,103 @@ fn reminder(env: &Env) -> Outcome {
         json!({ "reminder_minutes": null }),
     )?
     .same("/reminder_minutes", Value::Null)
+}
+
+/// Kim, and Ben Okafor as a plain member of her workspace.
+fn shared(env: &Env) -> Result<(Workspace<'_>, Workspace<'_>), String> {
+    let kim = env.workspace()?;
+    let (identity_id, ben, email, token) = env.identity("ben", Some("Ben Okafor"))?;
+    let ben = ben.expect("a user");
+    env.member(kim.account_id, ben, 0)?;
+    let account_id = kim.account_id;
+    Ok((
+        kim,
+        Workspace {
+            env,
+            account_id,
+            identity_id,
+            user_id: ben,
+            email,
+            token,
+        },
+    ))
+}
+
+/// A reminder goes to the task's assignee, and to the member who set it
+/// when nobody is assigned.
+fn reminder_assignee(env: &Env) -> Outcome {
+    let (kim, ben) = shared(env)?;
+    let soon = (chrono::Utc::now() + chrono::Duration::minutes(10))
+        .format("%Y-%m-%dT%H:%M:00Z")
+        .to_string();
+    kim.create(
+        "/tasks",
+        json!({ "title": "Fix the gate", "scheduled_at": soon, "reminder_minutes": 30,
+            "assignee_id": ben.user_id.to_string() }),
+    )?;
+    kim.create(
+        "/tasks",
+        json!({ "title": "Buy milk", "scheduled_at": soon, "reminder_minutes": 30,
+            "assignee_id": null }),
+    )?;
+    super::run_job(env, "RemindersDueJob", json!({}))?;
+    let titles = |ws: &Workspace| -> Result<Vec<Value>, String> {
+        let mut titles = ws.get("/notifications")?.pluck("", "title");
+        titles.sort_by_key(|t| t.to_string());
+        Ok(titles)
+    };
+    if titles(&kim)? != vec![json!("Buy milk")] {
+        return Err(format!("Kim's notifications: {:?}", titles(&kim)?));
+    }
+    if titles(&ben)? != vec![json!("Fix the gate")] {
+        return Err(format!("Ben's notifications: {:?}", titles(&ben)?));
+    }
+    Ok(())
+}
+
+/// `GET /tasks?assignee=` lists as `tasks_list` does: the caller's own and
+/// unassigned tasks for `me`, every task for `everyone`, unassigned ones
+/// for `unassigned`, and a member's for their user id.
+fn index_assignee(env: &Env) -> Outcome {
+    let (kim, ben) = shared(env)?;
+    kim.create("/tasks", json!({ "title": "Book flights" }))?;
+    kim.create(
+        "/tasks",
+        json!({ "title": "Fix the gate", "assignee_id": ben.user_id.to_string() }),
+    )?;
+    kim.create(
+        "/tasks",
+        json!({ "title": "Buy milk", "assignee_id": null }),
+    )?;
+    let ben_id = ben.user_id.to_string();
+    let cases: [(&Workspace, &str, &[&str]); 6] = [
+        (&kim, "", &["Book flights", "Buy milk", "Fix the gate"]),
+        (&kim, "me", &["Book flights", "Buy milk"]),
+        (&ben, "me", &["Buy milk", "Fix the gate"]),
+        (
+            &kim,
+            "everyone",
+            &["Book flights", "Buy milk", "Fix the gate"],
+        ),
+        (&kim, "unassigned", &["Buy milk"]),
+        (&kim, &ben_id, &["Fix the gate"]),
+    ];
+    for (ws, assignee, want) in cases {
+        let path = if assignee.is_empty() {
+            "/tasks".to_string()
+        } else {
+            format!("/tasks?assignee={assignee}")
+        };
+        let mut got = ws.get(&path)?.pluck("", "title");
+        got.sort_by_key(|t| t.to_string());
+        if got != want.iter().map(|t| json!(t)).collect::<Vec<_>>() {
+            return Err(format!("{path}: {got:?}"));
+        }
+    }
+    kim.get(&format!("/tasks?assignee={}", uuid::Uuid::new_v4()))?
+        .refused(422, "Assignee must be a member of this workspace")?;
+    kim.get("/tasks?assignee=nobody-here")?
+        .refused(422, "Assignee must be a member of this workspace")
 }
 
 /// A task is for one member or for anyone. In a workspace of one nobody is

@@ -63,7 +63,7 @@ pub(crate) async fn send_due(pool: &PgPool) -> Result<(), Failure> {
     // Due dates are read a day ahead: the zone decides the exact time.
     let rows = sqlx::query(
         "SELECT t.id, t.account_id, t.title, t.scheduled_at, t.due_on, t.reminder_minutes, \
-           t.reminder_user_id, a.preferences \
+           COALESCE(t.assignee_id, t.reminder_user_id) AS reminded_user, a.preferences \
          FROM tasks t JOIN accounts a ON a.id = t.account_id \
          WHERE t.reminder_minutes IS NOT NULL AND t.reminded_at IS NULL AND t.status <> 'done' \
            AND ((t.scheduled_at IS NOT NULL \
@@ -94,9 +94,10 @@ pub(crate) async fn send_due(pool: &PgPool) -> Result<(), Failure> {
             let title: String = row.try_get("title")?;
             let body = when(scheduled_at, due_on, zone);
             let path = format!("/{account}/tasks/{id}");
-            // A member who left the workspace gets nothing; with no member
-            // named, every member is reminded.
-            let user: Option<Uuid> = row.try_get("reminder_user_id")?;
+            // The assignee is reminded, else the member who set the
+            // reminder. A member who left the workspace gets nothing; with
+            // no member named, every member is reminded.
+            let user: Option<Uuid> = row.try_get("reminded_user")?;
             let member = match user {
                 Some(user) => sqlx::query_scalar::<_, bool>(
                     "SELECT EXISTS (SELECT 1 FROM memberships WHERE account_id = $1 AND user_id = $2)",

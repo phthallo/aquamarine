@@ -18,7 +18,7 @@ import { Chip } from "../ui/chip";
 import { Composer } from "../ui/composer";
 import { IconButton } from "../ui/icon-button";
 import { journalAuthor, journalEntries, journalEntry, entryAnchor, withJournalEntry, linesOutsideJournal } from "../journal";
-import { describeParsed, taskAtCaret } from "../quick_parse";
+import { describeParsed, takeMember, taskAtCaret } from "../quick_parse";
 import { notesSealed } from "../suggest_setting";
 import { clock } from "../onboarding_plan";
 
@@ -229,7 +229,7 @@ const PREVIEW_DELAY = 150;
 
 // The rule-based parser's reading of the task line the caret is on. Only
 // today's messages become tasks. While notes are encrypted a draft is not
-// sent to the server to be read.
+// sent to the server to be read; only a member's "@name" is read here.
 function taskPreview(store: Store, enabled: () => boolean) {
   const [parts, setParts] = createSignal<string[] | null>(null);
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -247,6 +247,10 @@ function taskPreview(store: Store, enabled: () => boolean) {
       let shown: string[] | null = null;
       try {
         if (!(await notesSealed(store))) shown = describeParsed(store, await store.api.parse(line));
+        else {
+          const named = takeMember(line, store.members);
+          if (named) shown = ["Task", named.title, `For ${named.member.name}`];
+        }
       } catch { /* offline, or the server refused: no preview */ }
       if (ask === asked) setParts(shown);
     }, PREVIEW_DELAY);
