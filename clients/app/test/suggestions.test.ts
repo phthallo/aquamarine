@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { contextText, findSuggestions, noteDay, noteStructure, planText, sourceBlocks, SuggestionTracker, Vocabulary, HOLD, MAX_VISIBLE, type Known } from "../src/suggestions";
 import { sentenceTitle } from "../src/suggest_card";
-import { richBlocks } from "../src/editor/suggest";
+import { richBlocks } from "../src/editor/suggest_rich";
 import { fromMarkdown } from "../src/editor/markdown_doc";
 
 const TUESDAY = "2026-11-03";

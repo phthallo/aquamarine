@@ -51,6 +51,17 @@ async function startCrashReports(store: Store) {
   crashes.keepPanics(panics);
 }
 
+// Fetches the note editor while the browser is idle once signed in, so the
+// first note opened does not wait for it. Notes open in edit mode, so this is
+// the rich editor. A failure is left for the open itself to report.
+async function preloadEditor(store: Store) {
+  const ready = () => store.signedIn && store.hasWorkspace;
+  if (!ready()) await new Promise<void>((resolve) => { const stop = store.subscribe(() => { if (ready()) { stop(); resolve(); } }); });
+  const load = () => { import("./screens/rich_editor").catch(() => {}); };
+  if (typeof requestIdleCallback === "function") requestIdleCallback(load, { timeout: 10_000 });
+  else setTimeout(load, 2000);
+}
+
 async function bootLauncher(store: Store) {
   const { Launcher, launcherTab, tauriBridge } = await import("./screens/launcher");
   void saveOnClose(store, () => confirm("Quit and lose unsaved changes?", {
@@ -101,6 +112,7 @@ async function bootApp(store: Store) {
   if (!inTauri()) adoptPathRoute();
   render(() => <App store={store} />, document.getElementById("app")!);
   if (!inTauri()) showFlash();
+  void preloadEditor(store);
 
   // Resync when the window comes back after a sleep or a long background.
   document.addEventListener("visibilitychange", () => {

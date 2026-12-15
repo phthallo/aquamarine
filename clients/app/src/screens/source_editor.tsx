@@ -1,0 +1,119 @@
+import { createEffect, on, onCleanup, onMount } from "solid-js";
+import type { EditorView as SourceView } from "@codemirror/view";
+import { Transaction } from "@codemirror/state";
+import { createSource, syncSource } from "../editor/source";
+import { refreshSourceSuggestions, sourceSuggestions } from "../editor/suggest_source";
+import { noteSuggestions, type SuggestSource } from "./note_suggestions";
+import type { NoteEdit } from "../attachments";
+import { referenceMarkdown } from "../references";
+import { referencePicker, WIKILINK_CLAIM, type ReferenceSource } from "./reference_picker";
+import { noteLinkMarkdown } from "../note_links";
+import { firstLine, type AttachmentSource } from "./page_editor_common";
+
+// Source mode: the whole body, frontmatter included, as Markdown text.
+export function SourceEditor(props: { body: string; onBody: (body: string) => void; references?: ReferenceSource | null; suggest?: SuggestSource | null; attachments?: AttachmentSource | null; suggestRef?: (openAtCaret: () => void) => void; ref?: (focus: () => void) => void }) {
+  let host!: HTMLDivElement;
+  let view: SourceView | undefined;
+  const suggestions = noteSuggestions(() => props.suggest ?? null, {
+    link(from, to, link) {
+      view?.dispatch({ changes: { from, to, insert: link.markdown }, scrollIntoView: true, userEvent: "input.complete" });
+    },
+    unlink(markdown, text) {
+      const at = view?.state.doc.toString().indexOf(markdown) ?? -1;
+      if (at >= 0) view!.dispatch({ changes: { from: at, to: at + markdown.length, insert: text } });
+    },
+    relink(markdown, link) {
+      const at = view?.state.doc.toString().indexOf(markdown) ?? -1;
+      if (at >= 0) view!.dispatch({ changes: { from: at, to: at + markdown.length, insert: link.markdown }, annotations: Transaction.addToHistory.of(false) });
+    },
+    text: (from, to) => view?.state.sliceDoc(from, to) ?? "",
+    caret: () => view?.state.selection.main.head ?? null,
+    anchor: (pos) => {
+      const c = view!.coordsAtPos(pos);
+      return c ? new DOMRect(c.left, c.top, 0, c.bottom - c.top) : view!.dom.getBoundingClientRect();
+    },
+    focus: () => view?.focus(),
+    refresh: () => { if (view) refreshSourceSuggestions(view); },
+    composing: () => view?.composing ?? false,
+    focused: () => view?.hasFocus ?? false,
+    host: () => host?.closest<HTMLElement>(".doc") ?? null,
+    find: (text) => {
+      const needle = firstLine(text);
+      const at = needle && view ? view.state.doc.toString().indexOf(needle) : -1;
+      return at >= 0 ? at : null;
+    },
+    end: () => view?.state.doc.length ?? 0
+  });
+  props.suggestRef?.(suggestions.openAtCaret);
+  const picker = referencePicker(() => props.references ?? null, (from, to, claim, match) => {
+    if (!view) return;
+    const insert = claim === WIKILINK_CLAIM ? noteLinkMarkdown(match.title) : `${referenceMarkdown(claim.prefix, match.saved ?? match.title, claim.extensionId, match.id)} `;
+    view.dispatch({ changes: { from, to, insert }, selection: { anchor: from + insert.length }, scrollIntoView: true, userEvent: "input.complete" });
+    view.focus();
+  });
+  function typed(v: SourceView) {
+    const head = v.state.selection.main;
+    if (!head.empty || !v.hasFocus) return null;
+    const line = v.state.doc.lineAt(head.head);
+    return {
+      before: line.text.slice(0, head.head - line.from),
+      from: (length: number) => head.head - length,
+      to: head.head,
+      coords: (pos: number) => v.coordsAtPos(pos)
+    };
+  }
+  const noteEdit: NoteEdit = {
+    insert(markdown) {
+      if (!view) return;
+      const { from, to } = view.state.selection.main;
+      view.dispatch({ changes: { from, to, insert: `${markdown} ` }, selection: { anchor: from + markdown.length + 1 }, scrollIntoView: true });
+    },
+    replace(markdown, next) {
+      const at = view?.state.doc.toString().indexOf(markdown) ?? -1;
+      if (at >= 0) view!.dispatch({ changes: { from: at, to: at + markdown.length, insert: next } });
+    }
+  };
+  // A file dropped at the end of a line goes on a line of its own.
+  const dropEdit: NoteEdit = {
+    insert(markdown) {
+      if (!view) return;
+      const { from, empty } = view.state.selection.main;
+      const line = view.state.doc.lineAt(from);
+      if (!empty || from !== line.to) {
+        noteEdit.insert(markdown);
+        return;
+      }
+      const insert = line.text.trim() ? `\n\n${markdown}` : markdown;
+      view.dispatch({ changes: { from, insert }, selection: { anchor: from + insert.length }, scrollIntoView: true });
+    },
+    replace: (markdown, next) => noteEdit.replace(markdown, next)
+  };
+  function addFiles(files: File[], at: number | null) {
+    const source = props.attachments;
+    if (!view || !source) return;
+    if (at != null) view.dispatch({ selection: { anchor: at } });
+    for (const file of files) source.add(file, at != null ? dropEdit : noteEdit);
+    view.focus();
+  }
+
+  onMount(() => {
+    view = createSource(host, props.body, {
+      placeholder: "Write in Markdown. [[Link]] notes, #tag lines, > [!note] callouts.",
+      onChange: (doc) => { if (doc !== props.body) props.onBody(doc); },
+      onFiles: props.attachments ? addFiles : undefined,
+      onKey: (e) => picker.key(e) || suggestions.key(e),
+      onCursor: (v) => picker.update(typed(v)),
+      extensions: [sourceSuggestions(suggestions.hooks)]
+    });
+    view.contentDOM.addEventListener("blur", (e) => { if (!suggestions.holdsFocus(e.relatedTarget)) suggestions.close(); });
+    const scrolled = (e: Event) => suggestions.scrolled(e.target);
+    document.addEventListener("scroll", scrolled, true);
+    onCleanup(() => document.removeEventListener("scroll", scrolled, true));
+    const stopEditing = props.attachments?.editing(noteEdit);
+    if (stopEditing) onCleanup(stopEditing);
+    props.ref?.(() => view?.focus());
+  });
+  createEffect(on(() => props.body, (body) => { if (view) syncSource(view, body); }, { defer: true }));
+  onCleanup(() => { view?.destroy(); view = undefined; });
+  return <><div class="source-host" ref={host} />{picker.view}{suggestions.view}</>;
+}

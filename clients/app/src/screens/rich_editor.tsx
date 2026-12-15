@@ -2,17 +2,15 @@ import { createEffect, createSignal, on, onCleanup, onMount, For, Show } from "s
 import { Portal } from "solid-js/web";
 import { Bold, Code, Heading1, Heading2, Heading3, Info, Italic, Link, List, ListOrdered, ListTodo, MessageCircle, Plus, Quote, Strikethrough } from "lucide-solid";
 import type { EditorView as RichView } from "prosemirror-view";
-import type { EditorView as SourceView } from "@codemirror/view";
-import { Transaction } from "@codemirror/state";
 import { schema, fromMarkdown, noteLinkNode, toMarkdown, type Parsed } from "../editor/markdown_doc";
-import { active, createState, createView, insertBlock, markRange, replaceState, runFormat, setLink, KEYS, type Format, type RichOptions, type TableAction } from "../editor/rich";
+import { active, createState, createView, insertBlock, markRange, replaceState, runFormat, setLink, KEYS, type Format, type TableAction } from "../editor/rich";
 import { markPulse } from "../editor/pulse";
 import { slashAt, slashHint } from "../editor/slash";
-import { createSource, syncSource } from "../editor/source";
-import { refreshRichSuggestions, refreshSourceSuggestions, richSuggestions, sourceSuggestions } from "../editor/suggest";
+import { refreshRichSuggestions, richSuggestions } from "../editor/suggest_rich";
 import { noteSuggestions, type SuggestSource } from "./note_suggestions";
-import { render, splitFrontmatter, type AttachmentLookup } from "../markdown";
+import { render, splitFrontmatter } from "../markdown";
 import type { NoteEdit } from "../attachments";
+import { firstLine, type AttachmentSource, type Open } from "./page_editor_common";
 import { NodeSelection, TextSelection } from "prosemirror-state";
 import { splitBlock } from "prosemirror-commands";
 import { parseAnyRef, referenceHref, referenceLabel, referenceMarkdown } from "../references";
@@ -24,12 +22,9 @@ import { COARSE, useMedia } from "~/ui/responsive";
 import { noteTitle } from "~/format";
 import "prosemirror-view/style/prosemirror.css";
 
-type Open = (link: { wiki?: string; href?: string; text?: string }) => void;
-
 const KEY_LABEL = Object.fromEntries(Object.entries(KEYS).map(([key, format]) => [format, key]));
 // A scheme, "www." or a dotted host: what the Link form treats as an address.
 const looksLikeAddress = (text: string) => /^([a-z][\w+.-]*:|www\.)|^[^\s/]+\.[a-z]{2,}(\/|$)/i.test(text);
-const firstLine = (text: string) => text.split("\n").map((l) => l.trim()).find(Boolean) ?? "";
 const isMac = typeof navigator !== "undefined" && /Mac/.test(navigator.platform);
 const keyLabel = (key?: string) => key?.replace("Mod", isMac ? "⌘" : "Ctrl").replace("Alt", isMac ? "⌥" : "Alt").replace("Shift", isMac ? "⇧" : "Shift").replace(/-/g, "+");
 
@@ -86,19 +81,6 @@ function scrollParent(el: HTMLElement): HTMLElement | null {
 
 // Edit mode: the page formatted as it reads, edited in place. The
 // frontmatter is not part of the editor; the property fields above edit it.
-// Files pasted or dropped into a note, and the images it embeds.
-export interface AttachmentSource {
-  add(file: File, edit: NoteEdit): void;
-  // Marks `edit` as the editor open on the note until the returned
-  // function is called.
-  editing(edit: NoteEdit): () => void;
-  imageUrl(name: string): Promise<string | null>;
-  uploadState: RichOptions["uploadState"];
-  // Calls `fn` when the files change; returns the unwatch.
-  watch(fn: () => void): () => void;
-  lookup: AttachmentLookup;
-}
-
 export function RichEditor(props: { body: string; onBody: (body: string) => void; exists: (title: string) => boolean; onOpen: Open; references?: ReferenceSource | null; suggest?: SuggestSource | null; attachments?: AttachmentSource | null; suggestRef?: (openAtCaret: () => void) => void; ref?: (focus: () => void) => void }) {
   let host!: HTMLDivElement;
   let view: RichView | undefined;
@@ -720,112 +702,4 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
       </Show>
     </>
   );
-}
-
-// Source mode: the whole body, frontmatter included, as Markdown text.
-export function SourceEditor(props: { body: string; onBody: (body: string) => void; references?: ReferenceSource | null; suggest?: SuggestSource | null; attachments?: AttachmentSource | null; suggestRef?: (openAtCaret: () => void) => void; ref?: (focus: () => void) => void }) {
-  let host!: HTMLDivElement;
-  let view: SourceView | undefined;
-  const suggestions = noteSuggestions(() => props.suggest ?? null, {
-    link(from, to, link) {
-      view?.dispatch({ changes: { from, to, insert: link.markdown }, scrollIntoView: true, userEvent: "input.complete" });
-    },
-    unlink(markdown, text) {
-      const at = view?.state.doc.toString().indexOf(markdown) ?? -1;
-      if (at >= 0) view!.dispatch({ changes: { from: at, to: at + markdown.length, insert: text } });
-    },
-    relink(markdown, link) {
-      const at = view?.state.doc.toString().indexOf(markdown) ?? -1;
-      if (at >= 0) view!.dispatch({ changes: { from: at, to: at + markdown.length, insert: link.markdown }, annotations: Transaction.addToHistory.of(false) });
-    },
-    text: (from, to) => view?.state.sliceDoc(from, to) ?? "",
-    caret: () => view?.state.selection.main.head ?? null,
-    anchor: (pos) => {
-      const c = view!.coordsAtPos(pos);
-      return c ? new DOMRect(c.left, c.top, 0, c.bottom - c.top) : view!.dom.getBoundingClientRect();
-    },
-    focus: () => view?.focus(),
-    refresh: () => { if (view) refreshSourceSuggestions(view); },
-    composing: () => view?.composing ?? false,
-    focused: () => view?.hasFocus ?? false,
-    host: () => host?.closest<HTMLElement>(".doc") ?? null,
-    find: (text) => {
-      const needle = firstLine(text);
-      const at = needle && view ? view.state.doc.toString().indexOf(needle) : -1;
-      return at >= 0 ? at : null;
-    },
-    end: () => view?.state.doc.length ?? 0
-  });
-  props.suggestRef?.(suggestions.openAtCaret);
-  const picker = referencePicker(() => props.references ?? null, (from, to, claim, match) => {
-    if (!view) return;
-    const insert = claim === WIKILINK_CLAIM ? noteLinkMarkdown(match.title) : `${referenceMarkdown(claim.prefix, match.saved ?? match.title, claim.extensionId, match.id)} `;
-    view.dispatch({ changes: { from, to, insert }, selection: { anchor: from + insert.length }, scrollIntoView: true, userEvent: "input.complete" });
-    view.focus();
-  });
-  function typed(v: SourceView) {
-    const head = v.state.selection.main;
-    if (!head.empty || !v.hasFocus) return null;
-    const line = v.state.doc.lineAt(head.head);
-    return {
-      before: line.text.slice(0, head.head - line.from),
-      from: (length: number) => head.head - length,
-      to: head.head,
-      coords: (pos: number) => v.coordsAtPos(pos)
-    };
-  }
-  const noteEdit: NoteEdit = {
-    insert(markdown) {
-      if (!view) return;
-      const { from, to } = view.state.selection.main;
-      view.dispatch({ changes: { from, to, insert: `${markdown} ` }, selection: { anchor: from + markdown.length + 1 }, scrollIntoView: true });
-    },
-    replace(markdown, next) {
-      const at = view?.state.doc.toString().indexOf(markdown) ?? -1;
-      if (at >= 0) view!.dispatch({ changes: { from: at, to: at + markdown.length, insert: next } });
-    }
-  };
-  // A file dropped at the end of a line goes on a line of its own.
-  const dropEdit: NoteEdit = {
-    insert(markdown) {
-      if (!view) return;
-      const { from, empty } = view.state.selection.main;
-      const line = view.state.doc.lineAt(from);
-      if (!empty || from !== line.to) {
-        noteEdit.insert(markdown);
-        return;
-      }
-      const insert = line.text.trim() ? `\n\n${markdown}` : markdown;
-      view.dispatch({ changes: { from, insert }, selection: { anchor: from + insert.length }, scrollIntoView: true });
-    },
-    replace: (markdown, next) => noteEdit.replace(markdown, next)
-  };
-  function addFiles(files: File[], at: number | null) {
-    const source = props.attachments;
-    if (!view || !source) return;
-    if (at != null) view.dispatch({ selection: { anchor: at } });
-    for (const file of files) source.add(file, at != null ? dropEdit : noteEdit);
-    view.focus();
-  }
-
-  onMount(() => {
-    view = createSource(host, props.body, {
-      placeholder: "Write in Markdown. [[Link]] notes, #tag lines, > [!note] callouts.",
-      onChange: (doc) => { if (doc !== props.body) props.onBody(doc); },
-      onFiles: props.attachments ? addFiles : undefined,
-      onKey: (e) => picker.key(e) || suggestions.key(e),
-      onCursor: (v) => picker.update(typed(v)),
-      extensions: [sourceSuggestions(suggestions.hooks)]
-    });
-    view.contentDOM.addEventListener("blur", (e) => { if (!suggestions.holdsFocus(e.relatedTarget)) suggestions.close(); });
-    const scrolled = (e: Event) => suggestions.scrolled(e.target);
-    document.addEventListener("scroll", scrolled, true);
-    onCleanup(() => document.removeEventListener("scroll", scrolled, true));
-    const stopEditing = props.attachments?.editing(noteEdit);
-    if (stopEditing) onCleanup(stopEditing);
-    props.ref?.(() => view?.focus());
-  });
-  createEffect(on(() => props.body, (body) => { if (view) syncSource(view, body); }, { defer: true }));
-  onCleanup(() => { view?.destroy(); view = undefined; });
-  return <><div class="source-host" ref={host} />{picker.view}{suggestions.view}</>;
 }

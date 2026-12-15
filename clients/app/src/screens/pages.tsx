@@ -1,5 +1,5 @@
 import { createSignal, createEffect, createMemo, ErrorBoundary, lazy, on, onCleanup, onMount, For, Show, Suspense, type JSX } from "solid-js";
-import type { AttachmentSource } from "./page_editors";
+import type { AttachmentSource } from "./page_editor_common";
 import { canvasLinkTitle } from "../note_links";
 import { Copy, Archive, ArchiveRestore, BookOpen, CalendarDays, ChevronRight, Ellipsis, Network, NotebookPen, FileCode, FilePlus, FileText, Focus, Folder, FolderPlus, Globe, History, LayoutDashboard, LayoutTemplate, Link, Minimize2, Pencil, Plus, Rows3, Star, Tag, Trash2, Underline } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
@@ -86,16 +86,14 @@ function openReference(store: Store, nav: Pick<Nav, "go">, href: string, label: 
   if (ref) openRecord(store, nav, ref.extensionId, ref.recordId, label);
 }
 
-// The editors carry CodeMirror and ProseMirror, which most screens never use.
-const RichEditor = lazy(() => import("./page_editors").then((m) => ({ default: m.RichEditor })));
-const SourceEditor = lazy(() => import("./page_editors").then((m) => ({ default: m.SourceEditor })));
+// The editors carry ProseMirror and CodeMirror, which most screens never use,
+// in a chunk each.
+const RichEditor = lazy(() => import("./rich_editor").then((m) => ({ default: m.RichEditor })));
+const SourceEditor = lazy(() => import("./source_editor").then((m) => ({ default: m.SourceEditor })));
 // The pen layer is fetched alongside the surface and cards, not after them.
 const CanvasInk = lazy(() => import("../canvas/ink_layer").then((m) => ({ default: m.InkLayer })));
 const CanvasPage = lazy(() => { void CanvasInk.preload(); return import("../canvas/canvas_page"); });
 const CanvasList = lazy(() => import("../canvas/card_list"));
-// Fetched while the browser is idle, so the first note opened does not wait
-// for it. A failure here is left for the open itself to report.
-if (typeof requestIdleCallback === "function") requestIdleCallback(() => { import("./page_editors").catch(() => {}); }, { timeout: 10_000 });
 
 // The note's text stays readable when the editor can't load.
 function EditorFailed(props: { error: unknown; body: string }) {
