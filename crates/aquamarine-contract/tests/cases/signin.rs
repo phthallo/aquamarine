@@ -22,6 +22,10 @@ pub const CASES: &[Case] = &[
     case("signin/github-without-credentials", github),
     case("signin/passkey", passkey),
     case("signin/return-to-the-web-app", return_to_web_app),
+    case(
+        "signin/restricted-session-gets-the-form",
+        restricted_session_gets_the_form,
+    ),
     case("signin/csrf-is-checked", csrf),
     case(
         "signin/invited-newcomer-opens-the-invited-workspace",
@@ -724,6 +728,34 @@ fn return_to_web_app(env: &Env) -> Outcome {
     redirect_to(&browser.get(&start)?, "/accounts")?;
     browser.bearer = Some("not-a-token".into());
     status(&browser.get(&start)?, 401)
+}
+
+/// The web app needs an unrestricted session, so a cookie whose session is
+/// limited to a workspace gets the sign-in form at /session/new, not a
+/// redirect back to the app that sent it there.
+fn restricted_session_gets_the_form(env: &Env) -> Outcome {
+    let (identity, user, email, _) = env.identity("signin", Some("Ana"))?;
+    let account = env.account("Ana's workspace", user.ok_or("a user")?)?;
+    let (code, proof) = known_code(env, identity)?;
+    let app = format!("/{account}/app");
+    let mut browser = Browser::new(env);
+    page(&browser.get("/session/new")?)?;
+    browser.form(
+        "POST",
+        "/session/magic_link",
+        &format!("code={code}&email={}&proof={proof}", encode(&email)),
+    )?;
+    status(&browser.get(&app)?, 200)?;
+    env.exec(
+        sqlx::query(
+            "UPDATE sessions SET account_id = $2 WHERE identity_id = $1 AND kind = 'browser'",
+        )
+        .bind(identity)
+        .bind(account),
+    )?;
+    redirect_to(&browser.get(&app)?, "/session/new")?;
+    page(&browser.get("/session/new")?)
+        .map_err(|e| format!("a restricted session was sent back to the app: {e}"))
 }
 
 /// A query value, percent-encoded.
