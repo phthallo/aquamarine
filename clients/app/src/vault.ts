@@ -918,6 +918,16 @@ export class Vault extends EventTarget {
         next[id] = { ...next[id], path };
         this.dirty = true;
       }
+      // A canvas file edited into one the server would refuse is the
+      // person's text: it is kept until it is fixed and read back.
+      if (old && page.kind === "canvas") {
+        const now = await this.readFile(path);
+        if (now != null && !unchanged(now, old) && !readable(now)) {
+          next[id] = old;
+          nextBases.delete(id);
+          continue;
+        }
+      }
       await this.put(path, text, old);
       index.pages[id] = next[id];
       this.bases.set(id, nextBases.get(id)!);
@@ -1346,6 +1356,16 @@ export class Vault extends EventTarget {
       }
       // Before the first sync, the note a file names may only not be loaded yet.
       if (at < 0 && (named || legacyId(text)) && !owner && !store.syncedAt) { this.dirty = true; continue; }
+      // A canvas file names no page, so with no index entry it is matched to
+      // the canvas this folder would write at its path, like a file named by id.
+      if (at < 0 && isCanvasFile(rel)) {
+        if (!store.syncedAt) { this.dirty = true; continue; }
+        const canvas = this.canvasAt(rel, index);
+        if (canvas) {
+          index.pages[canvas.id] = { path: rel, hash: "", title: canvas.title, parent: canvas.parent_id ?? null };
+          continue;
+        }
+      }
       if (at < 0) { added.push([rel, text]); continue; }
       const [id] = missing.splice(at, 1);
       relocated.push([id, rel]);
@@ -1438,7 +1458,7 @@ export class Vault extends EventTarget {
     for (const [rel, text] of added.filter(([rel]) => !holdNew || toAdd.has(rel))) {
       this.stopIfSwitched();
       const canvas = isCanvasFile(rel);
-      if (canvas && !readable(text)) { this.dirty = true; continue; }
+      if (canvas && !readable(text)) continue;
       const parent = this.parentFor(dirOf(rel), dirs);
       // An `id` line an earlier version wrote names a note that is gone.
       const body = canvas ? text : stripId(text, legacyId(text));
@@ -1482,7 +1502,7 @@ export class Vault extends EventTarget {
     for (const [e, page, text] of differing.filter(([e]) => !e.held || toImport.has(e.path))) {
       this.stopIfSwitched();
       const canvas = page.kind === "canvas";
-      if (canvas && !readable(text)) { this.dirty = true; continue; }
+      if (canvas && !readable(text)) continue;
       const title = `${page.title || "Untitled"}${FROM_FOLDER}`;
       const body = canvas ? text : fileBody(text, page.id);
       // A run that stopped before writing the index may have queued it already.
@@ -1502,7 +1522,7 @@ export class Vault extends EventTarget {
       this.stopIfSwitched();
       const canvas = page.kind === "canvas";
       // A canvas file the server would refuse is left as it is until it is fixed.
-      if (canvas && !readable(text)) { this.dirty = true; continue; }
+      if (canvas && !readable(text)) continue;
       const body = canvas ? text : stripId(text, id);
       let base = this.baseOf(id, e, page);
       // The note's text, as after a restart, may stand in for the base. A
@@ -1570,6 +1590,12 @@ export class Vault extends EventTarget {
   // lines shared with what was last written. -1 when none is. Files in one
   // folder are not compared: daily notes made from one template share most
   // of their lines.
+  // The canvas outside the trash with no file in the index whose path is `rel`.
+  canvasAt(rel: string, index: Index): Page | undefined {
+    const pages = this.store.pages;
+    return [...pages.values()].find((p) => p.kind === "canvas" && !p.archived_at && !index.pages[p.id] && pagePath(p, pages).toLowerCase() === rel.toLowerCase());
+  }
+
   renamedFrom(rel: string, text: string, missing: string[], index: Index) {
     let best = -1;
     let bestShare = 0.6;

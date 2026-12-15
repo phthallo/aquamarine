@@ -12,7 +12,11 @@ export function notesLinking(store: Store, page: Page, title: string): string[] 
   // A Markdown link names the note by its file.
   const keys = [title.trim().toLowerCase(), fileName(title).toLowerCase()];
   if (store.linkTarget(title)?.id !== page.id) return [];
-  return [...store.pages.values()].filter((p) => (isNote(p) || p.kind === "canvas") && store.linksOf(p).some((l) => keys.includes(l))).map((p) => p.id);
+  // A canvas card may name the note by its id alone.
+  const canvases = store.linkGraph().get(page.id)?.in ?? new Set<string>();
+  return [...store.pages.values()]
+    .filter((p) => (isNote(p) && store.linksOf(p).some((l) => keys.includes(l))) || (p.kind === "canvas" && (canvases.has(p.id) || store.linksOf(p).some((l) => keys.includes(l)))))
+    .map((p) => p.id);
 }
 
 // Rewrites [[old]] to [[title]], and Markdown links to old's file to

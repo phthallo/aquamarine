@@ -232,6 +232,26 @@ describe("vault", () => {
     expect(fs.files.get("/v/Broken.canvas")).toBe("{");
   });
 
+  it("finds a canvas's file again when the index is lost, and keeps a broken file when the canvas changes elsewhere", async () => {
+    const card = (x) => `{\n\t"nodes":[\n\t\t{"id":"a","type":"text","text":"Hi","x":${x},"y":0,"width":100,"height":50}\n\t],\n\t"edges":[]\n}`;
+    const { server, store, fs, vault } = await setup([{ id: "c1", kind: "canvas", title: "Board", body: card(0), updated_at: "2026-11-02T10:00:00Z" }]);
+    await vault.run();
+    fs.files.delete("/v/.aquamarine/index.json");
+    await new Vault(store, fs).run();
+    await store.flush();
+    expect([...store.pages.values()].filter((p) => p.kind === "canvas").map((p) => p.id)).toEqual(["c1"]);
+    expect([...fs.files.keys()].filter((p) => p.endsWith(".canvas"))).toEqual(["/v/Board.canvas"]);
+
+    fs.files.set("/v/Board.canvas", "{");
+    await vault.run();
+    Object.assign(server.state.pages.find((p) => p.id === "c1"), { body: card(9), updated_at: "2026-11-05T10:00:00Z" });
+    await store.refresh();
+    await vault.run();
+    await store.flush();
+    expect(fs.files.get("/v/Board.canvas")).toBe("{");
+    expect(server.state.pages.find((p) => p.id === "c1").body).toBe(card(9));
+  });
+
   // The server's page changes after the mirror wrote its file, then the file
   // is edited: the folder edit goes on the page, and the server's text is
   // kept as a conflict copy instead of being overwritten.

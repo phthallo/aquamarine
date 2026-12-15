@@ -1457,6 +1457,19 @@ describe("outbox", () => {
     expect(server.state.pages.map((p) => [p.title, p.body])).toEqual([["Home", undefined], ["Home (conflict copy)", "mine"]]);
   });
 
+  it("keeps the text of a refused canvas edit as a canvas", async () => {
+    const server = fakeServer({ pages: [{ id: "p1", title: "Board", kind: "canvas", body: "", updated_at: "2026-11-01T10:00:00Z" }] });
+    const fetch = (url, init = {}) => init.method === "PATCH" && new URL(url).pathname.endsWith("/pages/p1")
+      ? Promise.resolve(new Response(JSON.stringify({ error: "Body is too long" }), { status: 422 }))
+      : server.fetch(url, init);
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    await store.loadPage("p1");
+    await store.updatePage("p1", { body: '{"nodes":[]}' });
+    await store.flush();
+    expect(server.state.pages.map((p) => [p.title, p.kind])).toEqual([["Board", "canvas"], ["Board (conflict copy)", "canvas"]]);
+  });
+
   it("keeps a write queued when the server answers with a rate limit", async () => {
     const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
     await store.refresh();
@@ -1791,20 +1804,22 @@ describe("Markdown links to notes' files", () => {
       nodes: [
         { id: "n", type: "file", file: "Projects/Trip plan.md", x: 0, y: 0, width: 10, height: 10 },
         { id: "t", type: "text", text: "See [[Report]] and [@Anna](aquamarine:people/p1)", x: 0, y: 0, width: 10, height: 10 },
-        { id: "l", type: "file", file: "photo.png", x: 0, y: 0, width: 10, height: 10 }
+        { id: "l", type: "file", file: "photo.png", x: 0, y: 0, width: 10, height: 10 },
+        { id: "s", type: "file", file: "Stale/Old name.md", x_aquamarine_page: "plan", x: 0, y: 0, width: 10, height: 10 }
       ],
       edges: []
     });
     for (const p of [
       page("report", "Report", ""),
       page("photo", "photo", ""),
+      page("plan", "Plan", ""),
       page("folder", "Projects", "", { kind: "folder" }),
       page("trip", "Trip plan", "", { parent_id: "folder" }),
       page("board", "Board", canvas, { kind: "canvas", links: [] })
     ]) store.pages.set(p.id, p);
-    for (const id of ["trip", "report"]) expect(store.backlinksOf(store.pages.get(id)).map((p) => p.id), id).toEqual(["board"]);
+    for (const id of ["trip", "report", "plan"]) expect(store.backlinksOf(store.pages.get(id)).map((p) => p.id), id).toEqual(["board"]);
     expect(store.backlinksOf(store.pages.get("photo"))).toEqual([]);
     expect(store.localReferrers("people/p1")).toEqual(["board"]);
-    expect(notesLinking(store, store.pages.get("trip"), "Trip plan")).toEqual(["board"]);
+    for (const [id, title] of [["trip", "Trip plan"], ["plan", "Plan"]]) expect(notesLinking(store, store.pages.get(id), title), id).toEqual(["board"]);
   });
 });

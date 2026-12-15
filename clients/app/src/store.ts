@@ -21,7 +21,7 @@ import { AiSession } from "./ai_session";
 import { CaptureChat } from "./capture";
 import { Attachments, renameLinks, type Placed } from "./attachments";
 import { mergeCanvas } from "./canvas/merge";
-import { canvasMarkdown, fileNoteTitles, parseCanvas } from "./canvas/model";
+import { canvasMarkdown, fileNotes, parseCanvas } from "./canvas/model";
 import { outboxDb, storageOutbox, type OutboxDb } from "./outbox_db";
 import { clearNote, clearUndo, errorText, note, undoWindow, undoWindowOver } from "./notify";
 import { withSection } from "./note_section";
@@ -2362,7 +2362,7 @@ export class Store extends EventTarget {
         // turn (one too large for the server, say) stays as a draft.
         if (entry.kind === "page.update" && entry.attrs.body != null && !refusal.data?.locked) {
           const title = entry.attrs.title ?? this.pages.get(entry.id)?.title ?? "";
-          this.createPage(`${title}${CONFLICT_COPY}`, entry.attrs.body);
+          this.createPage(`${title}${CONFLICT_COPY}`, entry.attrs.body, null, this.pages.get(entry.id)?.kind === "canvas" ? "canvas" : "page");
         }
         await this.revert(entry, generation);
         continue;
@@ -4079,9 +4079,10 @@ export class Store extends EventTarget {
     const edges = (id: string) => { let e = graph.get(id); if (!e) graph.set(id, (e = { out: new Set(), in: new Set() })); return e; };
     const referrers = new Map<string, Set<string>>();
     for (const p of pages) {
-      const { links, refs } = namesOf(p);
-      for (const name of links) {
-        const target = resolve(name);
+      const { links, refs, ids } = namesOf(p);
+      // A canvas's note cards name their notes by id.
+      const byId = (ids ?? []).filter((id) => this.pages.has(id));
+      for (const target of [...links].map(resolve).concat(byId)) {
         if (!target || target === p.id) continue;
         edges(p.id).out.add(target);
         edges(target).in.add(p.id);
@@ -4770,15 +4771,15 @@ export function isNote(page: Page) {
 // The lowercased names a page links to and its aliases: from the body once
 // it is on this device, else from the server's columns, which an encrypted
 // note leaves empty. Page objects are replaced, never changed, on update.
-const NAMES = new WeakMap<Page, { links: Set<string>; aliases: string[]; refs: string[] }>();
+const NAMES = new WeakMap<Page, { links: Set<string>; aliases: string[]; refs: string[]; ids?: string[] }>();
 function namesOf(page: Page) {
   let names = NAMES.get(page);
   if (!names && page.kind === "canvas" && page.body != null) {
     // A canvas links the notes on its file cards and those its text cards link.
     const canvas = parseCanvas(page.body);
     const text = canvas ? canvasMarkdown(canvas) : "";
-    const files = canvas ? fileNoteTitles(canvas).map((t) => t.toLowerCase()) : [];
-    names = { links: new Set([...files, ...linkTargets(text)]), aliases: [], refs: referencesIn(text) };
+    const files = canvas ? fileNotes(canvas) : { ids: [], titles: [] };
+    names = { links: new Set([...files.titles.map((t) => t.toLowerCase()), ...linkTargets(text)]), aliases: [], refs: referencesIn(text), ids: files.ids };
     NAMES.set(page, names);
   }
   if (!names) {

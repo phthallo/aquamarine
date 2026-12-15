@@ -152,8 +152,17 @@ export function canvasMarkdown(canvas: Canvas): string {
   return canvas.nodes.filter((n): n is TextNode => n.type === "text").map((n) => n.text).join("\n\n");
 }
 
-// The notes a canvas's file cards show, by title, in card order.
-export function fileNoteTitles(canvas: Canvas): string[] {
-  const titles = canvas.nodes.flatMap((n) => (n.type === "file" ? [fileNoteTitle(n.file)] : [])).filter((t): t is string => t != null);
-  return [...new Set(titles)];
+// The notes a canvas's file cards show: by id where a card carries one,
+// else by the title in its path.
+export function fileNotes(canvas: Canvas): { ids: string[]; titles: string[] } {
+  const ids = new Set<string>(), titles = new Set<string>();
+  for (const n of canvas.nodes) {
+    if (n.type !== "file") continue;
+    if (typeof n.x_aquamarine_page === "string") ids.add(n.x_aquamarine_page);
+    else {
+      const title = fileNoteTitle(n.file);
+      if (title != null) titles.add(title);
+    }
+  }
+  return { ids: [...ids], titles: [...titles] };
 }
