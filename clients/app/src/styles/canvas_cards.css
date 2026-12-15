@@ -5,7 +5,7 @@
 .canvas-card .card-prose > :first-child { margin-top: 0; }
 .canvas-card .card-placeholder { color: var(--ink-3); }
 /* A card whose note, file or record is gone, as missing links are drawn. */
-.canvas-card:has(.card-missing) { border-style: dashed; }
+.canvas-card:has(.card-missing) { border-style: dashed; border-color: var(--line-strong); }
 .canvas-card .card-missing, .canvas-card .card-locked { color: var(--ink-3); font-weight: 400; }
 
 .canvas-card .card-image { display: block; width: 100%; height: 100%; object-fit: contain; }

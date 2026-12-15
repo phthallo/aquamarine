@@ -5,11 +5,7 @@ import type { Page } from "../../types";
 import { pagePath } from "../../vault";
 import { coreRef, type CoreKind } from "../../links";
 import { parseAnyRef, referenceMarkdown } from "../../references";
-
-// TODO(merge): use edit.ts's nodeId once fix/canvas-surface lands.
-function nodeId() {
-  return [...crypto.getRandomValues(new Uint8Array(8))].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
+import { nodeId } from "../edit";
 import { fileCanvasName, fileNoteTitle, PAGE_FIELD, type FileNode, type TextNode } from "../model";
 
 // The page a file card shows: the one its x_aquamarine_page names, else the

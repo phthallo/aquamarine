@@ -5,15 +5,8 @@
 import { dropInto, type Payload } from "../../dnd";
 import type { Store } from "../../store";
 import type { CanvasNode } from "../model";
+import type { SurfaceApi } from "../surface";
 import { pageCard, recordCard } from "./resolve";
-
-// What the surface hands its owner once it is drawn (see SurfaceProps.onReady).
-export interface SurfaceApi {
-  root: HTMLElement;
-  toCanvas(clientX: number, clientY: number): { x: number; y: number };
-  add(nodes: CanvasNode[]): void;
-  edit(id: string): void;
-}
 
 // The card a drop of `payload` at canvas point `at` makes, or null when it
 // makes none: a folder, a deleted record, or the canvas itself.
@@ -46,10 +39,10 @@ export function cardFor(store: Store, payload: Payload, at: { x: number; y: numb
 }
 
 // Makes the surface a drop target. Returns the unregister.
-export function acceptDrops(store: Store, api: SurfaceApi, canvasId: string | null, readOnly = false) {
+export function acceptDrops(store: Store, api: SurfaceApi, canvasId: string | null, readOnly: () => boolean) {
   const at = (e: MouseEvent) => api.toCanvas(e.clientX, e.clientY);
   return dropInto(api.root, {
-    accepts: (payload, e) => !readOnly && cardFor(store, payload, at(e), canvasId) != null,
+    accepts: (payload, e) => !readOnly() && cardFor(store, payload, at(e), canvasId) != null,
     drop: (payload, e) => {
       const node = cardFor(store, payload, at(e), canvasId);
       if (node) api.add([node]);

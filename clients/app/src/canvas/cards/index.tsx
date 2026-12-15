@@ -2,7 +2,7 @@
 // links to), a web link or a group's label. The surface draws the frame,
 // handles and selection; these draw what is inside it.
 
-import { createEffect, createMemo, createSignal, lazy, Match, onCleanup, Show, Suspense, Switch } from "solid-js";
+import { createEffect, createMemo, createResource, createSignal, lazy, Match, onCleanup, Show, Suspense, Switch } from "solid-js";
 import type { Store } from "../../store";
 import type { Nav } from "../../screens/shell";
 import type { Page } from "../../types";
@@ -14,24 +14,17 @@ import { useStore } from "../../solid";
 import { RecordCard } from "../../ui/record_card";
 import { parseCoreRef } from "../../references";
 import type { CanvasNode, FileNode, GroupNode, LinkNode, TextNode } from "../model";
+import type { CardSlot } from "../surface";
 import { baseName, cardPage, isAttachmentPath, isImagePath, soleRecord } from "./resolve";
 import "../../styles/canvas_cards.css";
 
 const RichEditor = lazy(() => import("../../screens/page_editors").then((m) => ({ default: m.RichEditor })));
 
-// What the surface hands each card. The surface calls a card once and keeps
-// its element while the card moves or changes, so every field is a getter.
-export interface CardSlot {
-  readonly node: CanvasNode;
-  readonly level: string;
-  readonly selected: boolean;
-  readonly editing: boolean;
-  change(next: CanvasNode): void;
-  stopEditing(): void;
-}
+export type CardNav = Pick<Nav, "go" | "page">;
+interface Ctx { store: Store; nav: CardNav; slot: CardSlot }
 
-interface Ctx { store: Store; nav: Nav; slot: CardSlot }
-
+// The surface calls a card once and keeps its element while the card moves
+// or changes, so the body reads the node through the slot's getter.
 export function CanvasCard(props: Ctx) {
   const type = props.slot.node.type;
   const node = <T extends CanvasNode>() => props.slot.node as T;
@@ -112,11 +105,15 @@ function Prose(props: { store: Store; text: string }) {
 
 // A record card: the record's chip, and for a task its checkbox, for an
 // event its time.
-function RecordBody(props: { store: Store; nav: Nav; record: string; label: string }) {
+function RecordBody(props: { store: Store; nav: CardNav; record: string; label: string }) {
   const store = useStore(props.store);
   const core = () => parseCoreRef(props.record);
   const task = () => (core()?.kind === "task" ? store().tasks.get(core()!.id) ?? null : null);
-  const event = () => (core()?.kind === "event" ? store().cachedEvents().find((e) => e.id === core()!.id) ?? null : null);
+  const cached = () => (core()?.kind === "event" ? store().cachedEvents().find((e) => e.id === core()!.id) ?? null : null);
+  // An event outside the weeks the calendar has loaded is fetched once.
+  const [fetched] = createResource(() => (core()?.kind === "event" && !cached() ? core()!.id : false), (id) => props.store.api.event(id).catch(() => null));
+  // Read only once ready: reading a pending resource would suspend the canvas.
+  const event = () => cached() ?? (fetched.state === "ready" ? fetched() : null);
   const ref = () => (core() ? `${core()!.kind === "note" ? "page" : core()!.kind}:${core()!.id}` : props.record);
   return (
     <div class="card-record" data-ref={ref()}>

@@ -6,7 +6,8 @@ import { Store } from "../src/store";
 import type { Nav } from "../src/screens/shell";
 import type { Page } from "../src/types";
 import { fakeServer, memoryStorage } from "./fake_server.js";
-import { CanvasCard, type CardSlot } from "../src/canvas/cards";
+import { CanvasCard } from "../src/canvas/cards";
+import type { CardSlot } from "../src/canvas/surface";
 import { cardFor } from "../src/canvas/cards/drop";
 import { cardPage, soleRecord } from "../src/canvas/cards/resolve";
 import { PAGE_FIELD, type CanvasNode, type FileNode } from "../src/canvas/model";
@@ -60,7 +61,7 @@ async function mount(node: CanvasNode, options: Record<string, unknown> = {}, ed
   const change = vi.fn((next: CanvasNode) => setCurrent(() => next));
   const slot: CardSlot = {
     get node() { return current(); },
-    get level() { return "full"; },
+    get level() { return "full" as const; },
     get selected() { return false; },
     get editing() { return isEditing(); },
     change,

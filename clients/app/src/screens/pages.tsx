@@ -87,7 +87,7 @@ function openReference(store: Store, nav: Pick<Nav, "go">, href: string, label: 
 // The editors carry CodeMirror and ProseMirror, which most screens never use.
 const RichEditor = lazy(() => import("./page_editors").then((m) => ({ default: m.RichEditor })));
 const SourceEditor = lazy(() => import("./page_editors").then((m) => ({ default: m.SourceEditor })));
-const CanvasSurface = lazy(() => import("../canvas/surface"));
+const CanvasPage = lazy(() => import("../canvas/canvas_page"));
 // Fetched while the browser is idle, so the first note opened does not wait
 // for it. A failure here is left for the open itself to report.
 if (typeof requestIdleCallback === "function") requestIdleCallback(() => { import("./page_editors").catch(() => {}); }, { timeout: 10_000 });
@@ -736,7 +736,7 @@ function PageEditor(props: PageViewProps) {
       <Show when={serverId()}>{(id) => <NoteProposal store={props.store} pageId={id()} body={body()} title={title()} reading={mode() === "read"} />}</Show>
       <Show when={page()?.kind === "canvas"}>
         <Suspense>
-          <CanvasSurface body={body()} onBody={(next) => { setBody(next); changed(); }} readOnly={!!page()?.locked || waitingForKeys()} />
+          <CanvasPage store={props.store} nav={props.nav} pageId={page()?.id ?? null} body={body()} onBody={(next) => { setBody(next); changed(); }} readOnly={!!page()?.locked || waitingForKeys()} />
         </Suspense>
       </Show>
       <Show when={!proposed() && page()?.kind !== "canvas"}><Show
