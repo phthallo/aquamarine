@@ -405,6 +405,13 @@ describe("page", () => {
     screen.dispose!();
   });
 
+  it("gives the note one level 1 heading, its editable title", async () => {
+    const { el } = await open([{ id: "plan", title: "Plan", body: "Some text", updated_at: "2026-11-01T10:00:00Z" }], "plan");
+    const headings = [...el.querySelectorAll("h1, [role=heading][aria-level='1']")];
+    expect(headings).toHaveLength(1);
+    expect(headings[0].querySelector<HTMLTextAreaElement>("textarea[aria-label='Title']")!.value).toBe("Plan");
+  });
+
   it("rewrites links to a note renamed from its title once the title field is left, not while it is typed", async () => {
     const { server, screen, el } = await open([
       { id: "plan", title: "Plan", body: "Back to [[Plan]]", links: ["Plan"], updated_at: "2026-11-01T10:00:00Z" },

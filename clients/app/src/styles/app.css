@@ -1628,6 +1628,7 @@ button.notif { position: relative; padding-right: 32px; }
 .doc > :nth-last-child(2) { margin-bottom: 48px; }
 .doc .title-input { display: block; font-size: var(--text-display); font-weight: 700; line-height: 1.2; border: 0; background: none; width: 100%; min-height: 0; padding: 0; margin: 0 0 8px; color: var(--ink); letter-spacing: -0.02em; outline: none; box-shadow: none; resize: none; overflow: hidden; overflow-wrap: anywhere; }
 .doc .title-input::placeholder { color: var(--ink-3); }
+.title-heading { display: contents; }
 .doc .conflict-notice { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin: 0 0 16px; padding: 10px 12px; border: 1px solid var(--warn); border-radius: var(--radius); background: var(--warn-bg); font-size: var(--text-base); }
 .doc .conflict-notice p { margin: 0; color: var(--ink); }
 .doc .conflict-notice b { color: var(--warn); font-weight: 600; margin-right: 4px; }
