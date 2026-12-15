@@ -92,7 +92,7 @@ export function AiSettingsPanel(props: { store: Store }) {
             </select>
           </Row>
           <Row label="Instructions" hint="Sent with every request." block>
-            <textarea class="instructions" rows={4} aria-label="Instructions" value={s().ai_instructions} ref={(el) => queueMicrotask(() => fitText(el))}
+            <textarea class="instructions" rows={4} aria-label="Instructions" value={s().ai_instructions} placeholder={s().ai_instructions_default} ref={(el) => queueMicrotask(() => fitText(el))}
               onInput={(e) => fitText(e.currentTarget)} onChange={(e) => saveInstructions(e.currentTarget.value)} />
           </Row>
           <Row label="About me" hint="Sent with every request, followed by your note titled “Memory”." block>

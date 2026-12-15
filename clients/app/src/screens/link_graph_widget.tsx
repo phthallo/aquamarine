@@ -1,7 +1,7 @@
 // The Links widget: the open note's neighbourhood as a graph, or as two
 // lists when the tile is too narrow to draw it.
 import { createMemo, createSignal, createUniqueId, For, Show } from "solid-js";
-import { Calendar, Ellipsis, SquareCheckBig, type LucideProps } from "lucide-solid";
+import { Ellipsis, type LucideProps } from "lucide-solid";
 import type { Component } from "solid-js";
 import { useStore } from "../solid";
 import { signalPer } from "../signal_per";
@@ -12,9 +12,8 @@ import type { Nav } from "./shell";
 import type { Widget } from "../layout";
 import { draggable } from "../dnd";
 import { graphAround, layoutLocal, LABEL_SIZE, type GraphNode, type Orientation, type PlacedNode } from "../link_graph";
-import { hostFor } from "../extensions/host";
-import { EXTENSION_ICONS } from "../extensions/icons";
 import { openRecord } from "./open_reference";
+import { RecordCard, recordIcon } from "~/ui/record_card";
 import { Segmented } from "~/ui/segmented";
 import { WidgetBody, WidgetEmpty, WidgetHeading } from "~/ui/widget";
 import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
@@ -28,13 +27,11 @@ export function linkCounts(out: number, linkedIn: number) {
   return `Links out ${out} · Linked from ${linkedIn}`;
 }
 
+const isRecord = (node: GraphNode) => node.kind === "task" || node.kind === "event" || node.kind === "record";
+
 function nodeIcon(store: Store, node: GraphNode): Component<LucideProps> | null {
-  if (node.kind === "task") return SquareCheckBig;
-  if (node.kind === "event") return Calendar;
   if (node.kind === "more" || node.kind === "daily") return Ellipsis;
-  if (node.kind !== "record") return null;
-  const name = hostFor(store)?.referenceFor(node.id.slice(0, node.id.indexOf("/")), node.label)?.icon;
-  return name && Object.hasOwn(EXTENSION_ICONS, name) ? EXTENSION_ICONS[name] : null;
+  return isRecord(node) ? recordIcon(store, node.id, node.label) : null;
 }
 
 const RELATION: Record<string, string> = { centre: "this note", out: "a link out of this note", in: "links to this note" };
@@ -211,8 +208,12 @@ function FoldedList(props: { store: Store; nav: GraphNav; node: GraphNode; onBac
       <button type="button" class="link-graph-back" onClick={props.onBack}>Back</button>
       <WidgetHeading>{props.node.label}</WidgetHeading>
       <For each={props.node.members}>{(m) => (
-        <a href="#" class={m.kind === "missing" ? "missing" : ""} onClick={(e) => { e.preventDefault(); openNode(props.store, props.nav, m, e.ctrlKey || e.metaKey); props.onOpen?.(); }}
-          {...(m.kind === "note" ? draggable({ type: "page", page_id: m.id }, m.label) : {})}>{m.label}</a>
+        <Show when={isRecord(m)} fallback={
+          <a href="#" class={m.kind === "missing" ? "missing" : ""} onClick={(e) => { e.preventDefault(); openNode(props.store, props.nav, m, e.ctrlKey || e.metaKey); props.onOpen?.(); }}
+            {...(m.kind === "note" ? draggable({ type: "page", page_id: m.id }, m.label) : {})}>{m.label}</a>
+        }>
+          <RecordCard store={props.store} nav={props.nav} record={m.id} label={m.label} onOpen={props.onOpen} />
+        </Show>
       )}</For>
     </div>
   );

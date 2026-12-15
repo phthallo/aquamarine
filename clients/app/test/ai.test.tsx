@@ -42,7 +42,7 @@ function aiServer(servers: any[] = [], done: Record<string, unknown> = {}, provi
   const server = fakeServer({ tasks: [{ id: "t1", title: "Buy milk", status: "inbox", position: 1, tags: [] }] });
   const ai: { method: string; path: string; body: any }[] = [];
   const action = { id: "x1", tool: "tasks_update", summary: "Rename task “Buy milk”", arguments: { id: "t1", title: "Oat milk" }, status: "proposed", error: null, remote: false, server: null, undoable: false };
-  const settings = { ai_enabled: false, ready: false, providers, servers, ai_instructions: "be brief", ai_about_me: "I live in Sydney", decision_format: "system_one", decision_base_url: null as string | null, decision_model: null as string | null, decision_key_set: false };
+  const settings = { ai_enabled: false, ready: false, providers, servers, ai_instructions: "be brief", ai_instructions_default: "Answer first.", ai_about_me: "I live in Sydney", decision_format: "system_one", decision_base_url: null as string | null, decision_model: null as string | null, decision_key_set: false };
   let cancelled = false;
   const fetch = async (input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> => {
     const url = String(input);
@@ -309,6 +309,14 @@ describe("AI", () => {
       expect(box().value).toBe(typed);
     }
     expect(el.querySelector<HTMLTextAreaElement>('textarea[aria-label="About me"]')!.maxLength).toBe(2000);
+
+    // Cleared instructions leave the field empty, with the default shown as its placeholder.
+    const instructions = () => el.querySelector<HTMLTextAreaElement>('textarea[aria-label="Instructions"]')!;
+    fireEvent.change(instructions(), { target: { value: "" } });
+    await wait();
+    expect(ai.at(-1)).toEqual({ method: "PATCH", path: "/ai/settings", body: { ai_instructions: "" } });
+    expect(instructions().value).toBe("");
+    expect(instructions().placeholder).toBe("Answer first.");
 
     // The memory note is made once, titled "Memory", then opened. A note an
     // older version titled "memory" is opened instead of making another.

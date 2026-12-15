@@ -51,6 +51,9 @@ pub const CASES: &[Case] = &[
     case("pages/ai-comments", ai_comments),
     case("pages/batch-sealed", batch_sealed),
     case("pages/canvas-links", canvas_links),
+    case("pages/canvas-export-note-ids", canvas_export_note_ids),
+    case("pages/canvas-link-targets", canvas_link_targets),
+    case("pages/canvas-plugin-nodes", canvas_plugin_nodes),
     case("pages/canvas-refused", canvas_refused),
     case("pages/canvas-search-and-export", canvas_search_and_export),
 ];
@@ -126,6 +129,82 @@ fn canvas_links(env: &Env) -> Outcome {
     .refused(422, "Only pages can be published.")
 }
 
+/// `[[Board]]`, `[[Board.canvas]]` and a Markdown link to "Board.canvas" go
+/// to the canvas, so the canvas shows them as backlinks. A plain name goes
+/// to a note before a canvas of the same name; ".canvas" goes only to the
+/// canvas, as does a file card showing "Board.canvas" on another canvas.
+fn canvas_link_targets(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let board = ws.create("/pages", json!({ "title": "Board", "kind": "canvas" }))?;
+    let target = |source: &str| -> Result<Vec<String>, String> {
+        env.scalar(
+            sqlx::query_scalar(
+                "SELECT COALESCE(array_agg(target_page_id::text), '{}') FROM page_links \
+                 WHERE source_page_id = $1::uuid",
+            )
+            .bind(source.to_string()),
+        )
+    };
+    for body in [
+        "See [[Board]].",
+        "See [[board.canvas|the board]].",
+        "See [the board](Plans/Board.canvas#cards).",
+    ] {
+        let note = ws.create("/pages", json!({ "title": "Plan", "body": body }))?;
+        if target(&note)? != vec![board.clone()] {
+            return Err(format!("{body} links {:?}", target(&note)?));
+        }
+    }
+    let other = ws.create(
+        "/pages",
+        json!({ "title": "Overview", "kind": "canvas", "body": json!({ "nodes": [
+            { "id": "a", "type": "file", "file": "Board.canvas", "x": 0, "y": 0, "width": 240, "height": 160 }
+        ] }).to_string() }),
+    )?;
+    if target(&other)? != vec![board.clone()] {
+        return Err(format!("the file card links {:?}", target(&other)?));
+    }
+
+    let note = ws.create("/pages", json!({ "title": "Board" }))?;
+    let plain = ws.create("/pages", json!({ "title": "Mine", "body": "[[Board]]" }))?;
+    let suffixed = ws.create(
+        "/pages",
+        json!({ "title": "Mine", "body": "[[Board.canvas]]" }),
+    )?;
+    if target(&plain)? != vec![note] || target(&suffixed)? != vec![board] {
+        return Err("a note and a canvas of one name were not told apart".into());
+    }
+    Ok(())
+}
+
+/// A node type an Obsidian plugin adds is kept with all its fields, and
+/// edges may end at it; it still needs an id, a position and a size.
+fn canvas_plugin_nodes(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let body = json!({
+        "nodes": [
+            { "id": "a", "type": "text", "text": "Start", "x": 0, "y": 0, "width": 100, "height": 60 },
+            { "id": "m", "type": "mindmap", "x": 200, "y": 0, "width": 300, "height": 200,
+              "branches": [{ "label": "Ideas", "open": true }], "theme": "dark" }
+        ],
+        "edges": [{ "id": "e", "fromNode": "a", "toNode": "m" }]
+    })
+    .to_string();
+    let made = ws.made(
+        "POST",
+        "/pages",
+        json!({ "title": "Mind map", "kind": "canvas", "body": body }),
+    )?;
+    let id = aquamarine_contract::id_of(&made)?;
+    ws.get(&format!("/pages/{id}"))?
+        .same("/body", json!(body))?;
+    ws.patch(
+        &format!("/pages/{id}"),
+        json!({ "body": json!({ "nodes": [{ "id": "m", "type": "mindmap", "x": 0, "y": 0, "width": 300 }] }).to_string() }),
+    )?
+    .refused(422, "Body is not a JSON Canvas: it node 1 has no whole-number height")
+}
+
 /// A canvas body that is not a JSON Canvas is refused with its first
 /// problem, and an empty body is an empty canvas.
 fn canvas_refused(env: &Env) -> Outcome {
@@ -154,9 +233,9 @@ fn canvas_refused(env: &Env) -> Outcome {
             "node 2 repeats the id \"a\"",
         ),
         (
-            "unknown type",
-            json!({ "nodes": [node("a", json!({ "type": "sticker" }))] }),
-            "node 1 has an unknown type \"sticker\"",
+            "no type",
+            json!({ "nodes": [node("a", json!({ "type": "" }))] }),
+            "node 1 has no type",
         ),
         (
             "fractional position",
@@ -236,6 +315,19 @@ fn canvas_search_and_export(env: &Env) -> Outcome {
         return Err("GET /pages?q= found the canvas by its JSON".into());
     }
 
+    let files = exported(&ws)?;
+    let names: Vec<&str> = files.iter().map(|(name, _)| name.as_str()).collect();
+    if names != ["Board.canvas", "Budget.md"] {
+        return Err(format!("exported {names:?}"));
+    }
+    if files[0].1 != body {
+        return Err(format!("Board.canvas holds {:?}", files[0].1));
+    }
+    Ok(())
+}
+
+/// The workspace folder export's files and their text, by name.
+fn exported(ws: &Workspace) -> Result<Vec<(String, String)>, String> {
     let resp = ws.get("/settings/export.zip")?;
     resp.status(200)?;
     let mut archive =
@@ -248,12 +340,74 @@ fn canvas_search_and_export(env: &Env) -> Outcome {
         files.push((String::from_utf8_lossy(entry.name_raw()).into_owned(), text));
     }
     files.sort();
-    let names: Vec<&str> = files.iter().map(|(name, _)| name.as_str()).collect();
-    if names != ["Board.canvas", "Budget.md"] {
-        return Err(format!("exported {names:?}"));
+    Ok(files)
+}
+
+/// A note card keeps its note's id: the server adds it when exactly one
+/// note is at the card's path, and the export points the card at the file
+/// that note was written to, numbered " (2)" or not. A card without an id
+/// keeps its path.
+fn canvas_export_note_ids(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let first = ws.create("/pages", json!({ "title": "Budget", "body": "first" }))?;
+    let second = ws.create("/pages", json!({ "title": "Budget", "body": "second" }))?;
+    let work = ws.create("/pages", json!({ "title": "Work", "kind": "folder" }))?;
+    let plan = ws.create("/pages", json!({ "title": "Plan", "parent_id": work }))?;
+    // The export numbers same-named files in id order; the card starts at
+    // the path the second note is not written to.
+    let wrong = if second < first {
+        "Budget (2).md"
+    } else {
+        "Budget.md"
+    };
+    let card = |id: &str, file: &str, extra: Value| {
+        let mut node = json!({ "id": id, "type": "file", "file": file, "x": 0, "y": 0, "width": 10, "height": 10 });
+        if let (Some(node), Value::Object(extra)) = (node.as_object_mut(), extra) {
+            node.extend(extra);
+        }
+        node
+    };
+    let body = json!({ "nodes": [
+        card("a", wrong, json!({ "x_aquamarine_page": second })),
+        card("b", "Budget.md", json!({})),
+        card("c", "work/plan.md", json!({})),
+    ] });
+    let made = ws.made(
+        "POST",
+        "/pages",
+        json!({ "title": "Board", "kind": "canvas", "body": body.to_string() }),
+    )?;
+    let saved: Value = serde_json::from_str(made["body"].as_str().unwrap_or_default())
+        .map_err(|e| e.to_string())?;
+    let page_of = |canvas: &Value, at: usize| canvas["nodes"][at].get("x_aquamarine_page").cloned();
+    if page_of(&saved, 0) != Some(json!(second))
+        || page_of(&saved, 1).is_some()
+        || page_of(&saved, 2) != Some(json!(plan))
+    {
+        return Err(format!("saved {saved}"));
     }
-    if files[0].1 != body {
-        return Err(format!("Board.canvas holds {:?}", files[0].1));
+
+    let files = exported(&ws)?;
+    let file_of = |text: &str| {
+        files
+            .iter()
+            .find(|(name, body)| name.ends_with(".md") && body.trim_end().ends_with(text))
+            .map(|(name, _)| name.clone())
+    };
+    let board = files
+        .iter()
+        .find(|(name, _)| name == "Board.canvas")
+        .ok_or("no Board.canvas")?;
+    let written: Value = serde_json::from_str(&board.1).map_err(|e| e.to_string())?;
+    let file = |at: usize| written["nodes"][at]["file"].as_str().map(str::to_string);
+    if file(0) != file_of("second") || file(1).as_deref() != Some("Budget.md") {
+        return Err(format!(
+            "exported {written} beside {:?}",
+            files.iter().map(|f| &f.0).collect::<Vec<_>>()
+        ));
+    }
+    if file(2).as_deref() != Some("Work/Plan.md") {
+        return Err(format!("the plan card exported as {:?}", file(2)));
     }
     Ok(())
 }

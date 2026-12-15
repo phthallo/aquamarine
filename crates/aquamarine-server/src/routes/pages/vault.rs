@@ -44,41 +44,40 @@ pub async fn export_zip(
     }
     let ids: Vec<Uuid> = notes.iter().map(|(page, _)| page.id).collect();
     let tag_names = tags::names(conn, "Page", &ids).await?;
-    let mut tree: HashMap<Uuid, (Option<Uuid>, String, String)> = HashMap::new();
-    for row in sqlx::query("SELECT id, parent_id, kind, title FROM pages WHERE account_id = $1")
-        .bind(account)
-        .fetch_all(&mut *conn)
-        .await?
-    {
-        tree.insert(
-            row.try_get("id")?,
-            (
-                row.try_get("parent_id")?,
-                row.try_get("kind")?,
-                row.try_get("title")?,
-            ),
-        );
-    }
+    let tree = tree(conn, account).await?;
 
+    // Every path is numbered before any file is written, so a canvas's note
+    // cards can name the file each note was written to.
     let mut used: HashMap<String, usize> = HashMap::new();
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
-    for (page, created_at) in &notes {
-        let is_canvas = page.kind == canvas::KIND;
-        let extension = if is_canvas { ".canvas" } else { ".md" };
-        let stem = path_for(page, &tree);
+    let mut paths: HashMap<Uuid, String> = HashMap::new();
+    for (page, _) in &notes {
+        let extension = if page.kind == canvas::KIND {
+            ".canvas"
+        } else {
+            ".md"
+        };
+        let stem = path_for(page.parent_id, page.display_title(), &tree);
         let mut path = format!("{stem}{extension}");
         let count = used.entry(path.to_lowercase()).or_insert(0);
         *count += 1;
         if *count > 1 {
             path = format!("{stem} ({count}){extension}");
         }
-        // A canvas is its JSON Canvas file as it is; an empty one has no nodes.
+        paths.insert(page.id, path);
+    }
+
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+    for (page, created_at) in &notes {
+        let is_canvas = page.kind == canvas::KIND;
+        let path = paths[&page.id].clone();
+        // A canvas is its JSON Canvas file, with note cards pointed at the
+        // files their notes were written to; an empty one has no nodes.
         let text = if is_canvas {
             if page.body.is_empty() {
                 "{}".to_string()
             } else {
-                page.body.clone()
+                canvas::with_paths(&page.body, &paths).unwrap_or_else(|| page.body.clone())
             }
         } else {
             let tags = tag_names.get(&page.id).cloned().unwrap_or_default();
@@ -94,11 +93,67 @@ pub async fn export_zip(
     Ok(zip.finish().map_err(|_| ApiError::internal())?.into_inner())
 }
 
+type Tree = HashMap<Uuid, (Option<Uuid>, String, String)>;
+
+/// Each page of the account by id, with its parent, kind and title.
+async fn tree(conn: &mut PgConnection, account: Uuid) -> Result<Tree, ApiError> {
+    let mut tree = Tree::new();
+    for row in sqlx::query("SELECT id, parent_id, kind, title FROM pages WHERE account_id = $1")
+        .bind(account)
+        .fetch_all(&mut *conn)
+        .await?
+    {
+        tree.insert(
+            row.try_get("id")?,
+            (
+                row.try_get("parent_id")?,
+                row.try_get("kind")?,
+                row.try_get("title")?,
+            ),
+        );
+    }
+    Ok(tree)
+}
+
+/// The active note at `path` ("Work/Budget.md", any case) when exactly one
+/// is there before numbering.
+pub(super) async fn only_note_at(
+    conn: &mut PgConnection,
+    account: Uuid,
+    paths: &[String],
+) -> Result<HashMap<String, Uuid>, ApiError> {
+    let rows = sqlx::query(
+        "SELECT id, parent_id, title FROM pages \
+         WHERE account_id = $1 AND archived_at IS NULL AND kind = 'page'",
+    )
+    .bind(account)
+    .fetch_all(&mut *conn)
+    .await?;
+    let tree = tree(conn, account).await?;
+    let wanted: Vec<String> = paths.iter().map(|path| path.to_lowercase()).collect();
+    let mut found: HashMap<String, Vec<Uuid>> = HashMap::new();
+    for row in rows {
+        let title: String = row.try_get("title")?;
+        let path = format!(
+            "{}.md",
+            path_for(row.try_get("parent_id")?, display_title(&title), &tree)
+        )
+        .to_lowercase();
+        if wanted.contains(&path) {
+            found.entry(path).or_default().push(row.try_get("id")?);
+        }
+    }
+    Ok(found
+        .into_iter()
+        .filter_map(|(path, ids)| (ids.len() == 1).then(|| (path, ids[0])))
+        .collect())
+}
+
 /// `VaultExport#path_for`, without the extension: the non-section
 /// ancestors, root first, as folders. `Page#ancestors` stops 50 pages up.
-fn path_for(page: &PageRow, tree: &HashMap<Uuid, (Option<Uuid>, String, String)>) -> String {
+fn path_for(parent_id: Option<Uuid>, title: &str, tree: &Tree) -> String {
     let mut chain = Vec::new();
-    let mut node = page.parent_id.and_then(|id| tree.get(&id));
+    let mut node = parent_id.and_then(|id| tree.get(&id));
     while let Some((parent, kind, title)) = node {
         if chain.len() == 50 {
             break;
@@ -112,7 +167,7 @@ fn path_for(page: &PageRow, tree: &HashMap<Uuid, (Option<Uuid>, String, String)>
         .filter(|(kind, _)| *kind != "section")
         .map(|(_, title)| file_name(display_title(title)))
         .collect();
-    parts.push(file_name(page.display_title()));
+    parts.push(file_name(title));
     parts.join("/")
 }
 

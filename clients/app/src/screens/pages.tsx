@@ -69,7 +69,7 @@ import { noteOpened } from "../recent";
 import type { ReferenceSource } from "./reference_picker";
 import { CORE, CORE_CLAIMS, coreMatches, coreRef, parseAnyRef, referencePill, savedName, savedPill, type CoreKind } from "../links";
 import { LinkedFrom, refParts } from "./record_links_field";
-import { fillPill } from "../extensions/icons";
+import { fillPill } from "~/ui/record_card";
 import { glideTo } from "~/lib/glide";
 import { notesLinking, rewriteLinks, skippedLinksNote } from "../note_rename";
 import { renameLinks } from "../wikilink_rename";

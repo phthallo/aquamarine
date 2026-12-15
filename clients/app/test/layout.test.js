@@ -27,6 +27,16 @@ describe("layout", () => {
     ]);
   });
 
+  it.each([
+    ["settings/members", "settings/workspace"],
+    ["settings/members-and-folder", "settings/workspace"],
+    ["settings/about/webhooks", "settings/integrations/webhooks"],
+    ["settings/models-and-tools/workflows", "settings/workflows"],
+    ["settings/models-and-tools?workflow=w1", "settings/workflows?workflow=w1"]
+  ])("reopens a tab saved on the old Settings address %s at %s", (old, now) => {
+    expect(normalizeLayout({ tabs: [{ route: old }] }).tabs).toEqual([{ route: now }]);
+  });
+
   it("docks widgets by splitting, joining a split in the same direction", () => {
     const layout = normalizeLayout(null);
     const right = dockWidget(layout, { kind: "links" }, layout.root, "right");

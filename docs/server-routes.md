@@ -341,23 +341,38 @@ variants are in unit 20: until then a request carrying `ciphertext` answers
   `pages/batch-sealed`)
 
 Canvases (`kind: "canvas"`, cases `pages/canvas-links`,
+`pages/canvas-export-note-ids`, `pages/canvas-link-targets`,
+`pages/canvas-plugin-nodes`,
 `pages/canvas-refused`, `pages/canvas-search-and-export`,
-`mcp/canvas-notes`): the body is a JSON Canvas 1.0 file, and an empty body
-is an empty canvas. A plain body that is not one answers 422 "Body is not a
-JSON Canvas: it ..." with the first problem: not a JSON object, `nodes` or
-`edges` not a list, a node or edge with no id or a repeated id, an unknown
-node type, a missing whole-number `x`, `y`, `width` or `height`, a text,
-file or link node without its `text`, `file` or `url`, an edge end that
-names no node, an unknown side or end, a NUL character (search reads the
-body as `jsonb`, which refuses one), more than 5,000 nodes or 10,000 edges,
-or a body over 2 MB. Unknown fields are kept. A canvas holds no
+`mcp/canvas-notes`, `ai/ask-reads-canvas-cards`): the body is a JSON
+Canvas 1.0 file, and an empty body is an empty canvas. A plain body that is
+not one answers 422 "Body is not a JSON Canvas: it ..." with the first
+problem: not a JSON object, `nodes` or `edges` not a list, a node or edge
+with no id or a repeated id, a node with no type, a missing whole-number
+`x`, `y`, `width` or `height`, a text, file or link node without its
+`text`, `file` or `url`, an edge end that names no node, an unknown side or
+end, a NUL character (search reads the body as `jsonb`, which refuses one),
+more than 5,000 nodes or 10,000 edges, or a body over 2 MB. Unknown fields
+are kept, and so are node types that Obsidian plugins add: the app draws
+one as a plain box, and the AI sees it as a card of kind `other` with its
+`type`. A canvas holds no
 pages ("Parent cannot be a canvas") and cannot be published. Its links
 are the notes its file nodes name (`Work/Budget.md` links "Budget") and
 the links and record references in its text nodes; edges link nothing.
-Search (`GET /search`, the AI's `notes_list`) reads its text nodes, group
-labels and edge labels, not the JSON, and the snippet comes from them. The
+A link reaches a canvas too: `[[Board]]` goes to a note titled "Board"
+before a canvas of that name, while `[[Board.canvas]]`, a Markdown link to
+`Board.canvas` and a file node showing `Board.canvas` go only to the
+canvas. Search (`GET /search`, the AI's `notes_list`) and Ask's search
+answers read its text nodes, group labels and edge labels, not the JSON;
+the snippet, and the text Ask sends the model, come from them. The
 workspace folder export writes it as `<path>.canvas` holding the body
-(`{}` when empty). The AI's `notes_get` answers `canvas` (cards with id,
+(`{}` when empty). A note card keeps its note's id in
+`x_aquamarine_page`: saving a plain canvas adds it to a file node without
+one when exactly one active note is at the node's path (`Work/Budget.md`,
+any case), and the export sets the `file` of each node with an id to the
+path that note was written to, " (2)" included. A node without an id keeps
+its path. A canvas is written again only when a node changed, and then its
+fields are in name order. The AI's `notes_get` answers `canvas` (cards with id,
 kind, title or text, position and size, and connections) in place of
 `body`; `notes_update` with a body, `notes_append` and
 `notes_replace_section` refuse a canvas.

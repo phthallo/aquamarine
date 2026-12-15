@@ -59,7 +59,9 @@ pub fn wikilink_titles(body: &str) -> Vec<String> {
             .get(1)
             .or_else(|| caps.get(2))
             .map_or("", |m| m.as_str());
-        if let Some(title) = aquamarine_core::markdown::note_path_title(href) {
+        let title = aquamarine_core::markdown::note_path_title(href)
+            .or_else(|| super::canvas::path_title(href));
+        if let Some(title) = title {
             let title = ruby_strip(&title).to_string();
             if !title.is_empty() {
                 found.push((caps.get(0).map_or(0, |m| m.start()), title));

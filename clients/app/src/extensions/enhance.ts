@@ -4,7 +4,7 @@
 import type { Store } from "../store";
 import { drawIcons, iconElement } from "./icons";
 import { hostFor } from "./host";
-import { noteTitle } from "../format";
+import { isoDate, noteTitle } from "../format";
 import { coreSuggestions, linkPill, linkedFrom, parseCoreRef, type Backlink, type Pill } from "../links";
 import { tagName } from "../collection_keys";
 
@@ -85,11 +85,19 @@ const escapeText = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt
 const KIND_NAMES = { note: "Note", task: "Task", event: "Event" } as const;
 
 // A note opens through the frame's note links; anything else as a record.
-function backlinkItem(link: Backlink) {
+function backlinkItem(store: Store, link: Backlink, noteAction: { action: string; label: string } | null) {
   const note = link.kind === "note" ? parseCoreRef(link.ref) : null;
   const target = note ? `class="ext-note" data-note="${escapeText(note.id)}"` : `class="ext-ref" data-ref="${escapeText(link.ref)}"`;
   const kind = link.kind === "record" ? "" : `<span class="ext-link-kind">${KIND_NAMES[link.kind]}</span>`;
-  return `<li><button type="button" ${target}>${escapeText(link.label)}</button>${kind}</li>`;
+  let action = "";
+  if (note && noteAction) {
+    const page = store.pages.get(note.id);
+    const edited = page?.edited_at || page?.updated_at;
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(page?.date || "") ? page!.date! : edited ? isoDate(new Date(edited)) : "";
+    const value = JSON.stringify({ title: link.label, date });
+    action = `<button type="button" class="ext-link" data-action="${escapeText(noteAction.action)}" data-value="${escapeText(value)}">${escapeText(noteAction.label)}</button>`;
+  }
+  return `<li><button type="button" ${target}>${escapeText(link.label)}</button>${kind}${action}</li>`;
 }
 
 // Fills in what only the app can read for an extension's view: the notes
@@ -135,7 +143,10 @@ export async function fillHostParts(html: string, store: Store | null, extension
     const links = PAGE_ID.test(recordId) ? await linkedFrom(store!, `${extensionId}/${recordId}`) : [];
     if (links == null) el.innerHTML = `<p class="ext-empty">Links are not available right now.</p>`;
     else if (!links.length) el.innerHTML = `<p class="ext-empty">${escapeText(el.dataset.empty || "")}</p>`;
-    else el.innerHTML = `<ul class="ext-mention-list">${links.map(backlinkItem).join("")}</ul>`;
+    else {
+      const noteAction = el.dataset.noteAction ? { action: el.dataset.noteAction, label: el.dataset.noteActionLabel || "" } : null;
+      el.innerHTML = `<ul class="ext-mention-list">${links.map((link) => backlinkItem(store!, link, noteAction)).join("")}</ul>`;
+    }
   }));
   return root.innerHTML;
 }

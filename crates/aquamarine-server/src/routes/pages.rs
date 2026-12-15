@@ -579,6 +579,17 @@ impl Save {
             // A canvas has no frontmatter or tags of its own; its links are
             // its note cards and the links in its text cards.
             let canvas = self.page.kind == canvas::KIND;
+            // A note card names its note by path; the note's id is kept
+            // with it when exactly one note is at that path.
+            if canvas && canvas::problem(&self.page.body).is_none() {
+                let paths = canvas::unlinked_note_paths(&self.page.body);
+                if !paths.is_empty() {
+                    let found = vault::only_note_at(conn, account, &paths).await?;
+                    if let Some(body) = canvas::with_pages(&self.page.body, &found) {
+                        self.page.body = body;
+                    }
+                }
+            }
             let parsed = if canvas {
                 text::Parsed {
                     link_titles: canvas::link_titles(&self.page.body),
@@ -911,17 +922,29 @@ async fn refresh_links(
             .map(|title| title.to_lowercase())
             .collect()
     };
+    // A name ending ".canvas" goes only to a canvas; any other name goes to
+    // a note before a canvas of the same name, as Obsidian resolves it.
+    let wants_canvas: Vec<bool> = titles
+        .iter()
+        .map(|title| canvas::link_name(title).len() < title.len())
+        .collect();
+    let titles: Vec<String> = titles
+        .iter()
+        .map(|title| canvas::link_name(title).to_string())
+        .collect();
     let mut targets: Vec<Uuid> = Vec::new();
     if !titles.is_empty() {
         let found: Vec<Option<Uuid>> = sqlx::query_scalar(&format!(
-            "SELECT (SELECT id FROM pages WHERE account_id = $1 AND archived_at IS NULL AND kind = 'page' \
-             AND {} ORDER BY {}, id LIMIT 1) \
-             FROM unnest($2::text[]) WITH ORDINALITY t(title, n) ORDER BY n",
+            "SELECT (SELECT id FROM pages WHERE account_id = $1 AND archived_at IS NULL \
+             AND (CASE WHEN t.canvas THEN kind = 'canvas' ELSE kind IN ('page', 'canvas') END) \
+             AND {} ORDER BY {}, kind <> 'page', id LIMIT 1) \
+             FROM unnest($2::text[], $3::bool[]) WITH ORDINALITY t(title, canvas, n) ORDER BY n",
             link_match("t.title"),
             link_rank("t.title"),
         ))
         .bind(account)
         .bind(&titles)
+        .bind(&wants_canvas)
         .fetch_all(&mut *conn)
         .await?;
         for target in found.into_iter().flatten() {
