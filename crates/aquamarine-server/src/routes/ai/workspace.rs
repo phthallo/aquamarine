@@ -25,7 +25,7 @@ use crate::routes::pages::publications::{self, DISPLAY, Publisher};
 use crate::routes::pages::{archive_page, canvas, like_escape, restore_page, save_page};
 use crate::routes::tasks::{self, Ws};
 use crate::routes::views::{self, title_rank};
-use crate::routes::{calendar, projects, records, routines, sealed};
+use crate::routes::{ROLES, calendar, projects, records, routines, sealed};
 use crate::webhooks::Events;
 use crate::{ApiError, time};
 
@@ -493,6 +493,13 @@ pub(super) fn tools() -> Vec<Tool> {
             "tags_list",
             "read:tags",
             "List the workspace's tags with how many records use each. Reuse these names instead of near-duplicates.",
+            json!({}),
+            &[],
+        ),
+        tool(
+            "members_list",
+            "read:settings",
+            "List the workspace's members, oldest first: each one's name, user id (a task's `assignee_id`), role and whether it is you, and the invitations not yet accepted.",
             json!({}),
             &[],
         ),
@@ -1492,6 +1499,34 @@ async fn result(
                 .map(|(name, color, uses)| json!({ "name": name, "color": color, "uses": uses }))
                 .collect::<Vec<_>>()
                 .into()
+        }
+        "members_list" => {
+            let members: Vec<(Uuid, String, i32)> = sqlx::query_as(
+                "SELECT u.id, u.name, m.role FROM memberships m JOIN users u ON u.id = m.user_id \
+                 WHERE m.account_id = $1 ORDER BY m.created_at, u.id",
+            )
+            .bind(account)
+            .fetch_all(&mut *conn)
+            .await?;
+            let invitations: Vec<(String, chrono::NaiveDateTime)> = sqlx::query_as(
+                "SELECT email_address, created_at FROM invitations \
+                 WHERE account_id = $1 AND accepted_at IS NULL ORDER BY created_at",
+            )
+            .bind(account)
+            .fetch_all(&mut *conn)
+            .await?;
+            json!({
+                "members": members.into_iter().map(|(id, name, role)| json!({
+                    "user_id": id.to_string(),
+                    "name": name,
+                    "role": usize::try_from(role).ok().and_then(|r| ROLES.get(r)),
+                    "you": Some(id) == writes.user,
+                })).collect::<Vec<_>>(),
+                "invitations": invitations.into_iter().map(|(email, at)| json!({
+                    "email_address": email,
+                    "created_at": time::json(at, ws.zone),
+                })).collect::<Vec<_>>(),
+            })
         }
         "routines_advance" | "routines_defer" | "routines_abandon" => {
             let routine = find_id(conn, "routines", account, &id).await?;
