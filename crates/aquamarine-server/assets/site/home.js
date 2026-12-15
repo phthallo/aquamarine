@@ -154,13 +154,19 @@ if (app) {
     if (b) toggle(b)
   })
 
-  // People
-  const people = [...app.querySelectorAll("[data-person]")]
+  // People: the list, or one person's page in its place. null shows the list.
+  const peopleList = $("[data-people-list]")
   const showPerson = (i) => {
-    people.forEach((p, j) => p.setAttribute("aria-pressed", String(j === i)))
+    peopleList.hidden = i !== null
     app.querySelectorAll("[data-person-card]").forEach((card) => { card.hidden = card.dataset.personCard !== String(i) })
+    if (i !== null) app.querySelector(`[data-person-card="${i}"] [data-people-back]`).focus()
   }
-  people.forEach((b, i) => b.addEventListener("click", () => showPerson(i)))
+  app.querySelectorAll("[data-person]").forEach((b) => b.addEventListener("click", () => showPerson(Number(b.dataset.person))))
+  app.querySelectorAll("[data-people-back]").forEach((b) => b.addEventListener("click", () => {
+    const from = b.closest("[data-person-card]").dataset.personCard
+    showPerson(null)
+    peopleList.querySelector(`[data-person="${from}"]`).focus()
+  }))
 
   // One task, added to every screen it belongs on. Returns where it went, as
   // [label, show] pairs, and a function that takes it off them all again.

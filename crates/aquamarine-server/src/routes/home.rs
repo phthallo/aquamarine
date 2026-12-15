@@ -417,7 +417,7 @@ fn page(base_url: &str, signed_in: bool, release: Option<&str>) -> String {
         ),
         (
             "{build_ext}",
-            embedded_str!("src/routes/home/build_ext.html").into(),
+            embedded_str!("src/routes/home/build_ext.html").replace("<!--logo-->", &logo(16)),
         ),
         (
             "{build_mcp}",

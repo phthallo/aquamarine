@@ -1,29 +1,40 @@
 <div class="home-app home-win" data-app>
-  <div class="home-app-side">
-    <div class="home-side-head" aria-hidden="true">
-      <span class="home-side-ws"><!--logo--><span>Sam’s workspace</span><small>▾</small></span>
-      <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-      <svg viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
-      <svg viewBox="0 0 24 24"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></svg>
+  <!-- The desktop sidebar of clients/app/src/screens/shell.tsx: a column of
+       screen icons and the Notes panel beside it. data-label is the app
+       control's accessible name; script/home-sync-check.mjs compares them. -->
+  <div class="home-app-side" data-sync="sidebar">
+    <div class="home-col">
+      <div class="home-col-end" aria-hidden="true">
+        <span class="home-col-btn" data-label="Switch workspace"><!--logo--></span>
+        <span class="home-col-btn" data-label="Search and commands"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg></span>
+      </div>
+      <div class="home-side-nav" role="tablist" aria-label="App screens" aria-orientation="vertical">
+        <button type="button" role="tab" id="home-t-today" aria-controls="home-v-today" aria-selected="true" title="Today" data-label="Today"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><span class="home-label">Today</span></button>
+        <button type="button" role="tab" id="home-t-cal" aria-controls="home-v-cal" aria-selected="false" tabindex="-1" title="Calendar" data-label="Calendar"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18M8 14h.01M12 14h.01M16 14h.01M8 18h.01M12 18h.01M16 18h.01"/></svg><span class="home-label">Calendar</span></button>
+        <button type="button" role="tab" id="home-t-lists" aria-controls="home-v-lists" aria-selected="false" tabindex="-1" title="Lists" data-label="Lists"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 17 2 2 4-4M3 7l2 2 4-4M13 6h8M13 12h8M13 18h8"/></svg><span class="home-label">Lists</span></button>
+        <button type="button" role="tab" class="home-narrow" id="home-t-notes" aria-controls="home-v-notes" aria-selected="false" tabindex="-1" title="Notes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4M10 9H8M16 13H8M16 17H8"/></svg><span class="home-label">Notes</span></button>
+        <span class="home-col-sep" aria-hidden="true"></span>
+        <button type="button" role="tab" id="home-t-people" aria-controls="home-v-people" aria-selected="false" tabindex="-1" title="People" data-ext><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"/></svg><span class="home-label">People</span></button>
+        <span class="home-col-btn is-nav" aria-hidden="true" data-label="Add extensions"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg></span>
+      </div>
+      <div class="home-col-end" aria-hidden="true">
+        <span class="home-col-btn" data-label="Notifications"><svg viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg></span>
+        <span class="home-col-btn" data-label="Capture"><svg viewBox="0 0 24 24"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></svg></span>
+      </div>
     </div>
-    <div class="home-side-nav" role="tablist" aria-label="App screens">
-      <button type="button" role="tab" id="home-t-today" aria-controls="home-v-today" aria-selected="true"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>Today</button>
-      <button type="button" role="tab" id="home-t-cal" aria-controls="home-v-cal" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18M8 14h.01M12 14h.01M16 14h.01M8 18h.01M12 18h.01"/></svg>Calendar</button>
-      <button type="button" role="tab" id="home-t-lists" aria-controls="home-v-lists" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 17 2 2 4-4M3 7l2 2 4-4M13 6h8M13 12h8M13 18h8"/></svg>Lists</button>
-      <button type="button" role="tab" class="home-narrow" id="home-t-notes" aria-controls="home-v-notes" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4M10 9H8M16 13H8M16 17H8"/></svg>Notes</button>
-      <button type="button" role="tab" id="home-t-people" aria-controls="home-v-people" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"/></svg>People</button>
-    </div>
-    <p class="home-tree-head">Notes<span class="home-icons" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.4 2.6a2.1 2.1 0 1 1 3 3L12 15l-4 1 1-4Z"/></svg><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18"/></svg><svg viewBox="0 0 24 24"><path d="M12 10v6M9 13h6"/><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.7-.9l-.8-1.2A2 2 0 0 0 7.9 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg></span></p>
-    <div class="home-tree">
-      <button type="button" data-open-doc="deck" data-icon="🚀">Launch deck</button>
-      <button type="button" data-open-doc="priya" data-icon="📞">Call with Priya</button>
-      <button type="button" data-open-doc="garden" data-icon="🌱">Garden plan</button>
-      <button type="button" data-open-doc="weekly" data-icon="🗓️">Weekly review</button>
+    <div class="home-panel">
+      <p class="home-tree-head">Notes<span class="home-icons" aria-hidden="true"><span data-label="Daily note"><svg viewBox="0 0 24 24"><path d="M13.4 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7.4M2 6h4M2 10h4M2 14h4M2 18h4"/><path d="M21.4 5.6a2 2 0 1 0-2.8-2.8l-5.3 5.3a2 2 0 0 0-.5.9l-.8 3.1 3.1-.8a2 2 0 0 0 .9-.5z"/></svg></span><span data-label="New section"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18"/></svg></span><span data-label="New folder"><svg viewBox="0 0 24 24"><path d="M12 10v6M9 13h6"/><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.7-.9l-.8-1.2A2 2 0 0 0 7.9 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg></span><span data-label="New canvas"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg></span><span data-label="New note"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg></span></span></p>
+      <div class="home-tree">
+        <button type="button" data-open-doc="deck" data-icon="🚀">Launch deck</button>
+        <button type="button" data-open-doc="priya" data-icon="📞">Call with Priya</button>
+        <button type="button" data-open-doc="garden" data-icon="🌱">Garden plan</button>
+        <button type="button" data-open-doc="weekly" data-icon="🗓️">Weekly review</button>
+      </div>
     </div>
   </div>
 
   <div class="home-main">
-    <p class="home-tabs" aria-hidden="true"><span><b data-tab-name>Today</b><svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></span><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg><span class="home-icons"><svg viewBox="0 0 24 24"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg></span></p>
+    <p class="home-tabs" aria-hidden="true" data-sync="tabs"><span><b data-tab-name>Today</b><svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></span><span data-label="New tab"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg></span><span class="home-icons"><span data-label="Full screen"><svg viewBox="0 0 24 24"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg></span><span data-label="Widgets"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg></span></span></p>
 
     <!-- The app's own Today screen, drawn by the client's site script (src/home_preview.tsx). -->
     <div class="home-view" role="tabpanel" id="home-v-today" aria-labelledby="home-t-today" data-app-preview></div>
@@ -31,11 +42,11 @@
     <div class="home-view" role="tabpanel" id="home-v-cal" aria-labelledby="home-t-cal" hidden>
       <div class="home-pane is-flush">
         <p class="home-pane-h" aria-hidden="true"><b>30 Nov to 6 Dec 2026</b></p>
-        <p class="home-bar-row" data-toolbar aria-hidden="true">
-          <span class="home-seg"><span>Day</span><span>3 days</span><span class="is-on">Week</span></span>
-          <span class="home-abtn"><svg viewBox="0 0 24 24"><path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4"/></svg>View</span><span class="home-vsep"></span>
-          <span class="home-gbtn"><svg viewBox="0 0 24 24"><path d="M21 7.5V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3.5M16 2v4M8 2v4M3 10h5"/><circle cx="16" cy="16" r="6"/><path d="M16 14v2.2l1.6 1"/></svg>Autoplan</span><span class="home-gbtn"><svg viewBox="0 0 24 24"><path d="M10 2h4M12 14l3-3"/><circle cx="12" cy="14" r="8"/></svg>Focus</span><span class="home-icons is-more" data-label="More actions"><svg viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg></span><span class="home-abtn is-p"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg>New event</span>
-          <span class="home-icons" data-label="Previous week"><svg viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></span><span class="home-abtn is-tight">Today</span><span class="home-icons" data-label="Next week"><svg viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg></span>
+        <p class="home-bar-row" data-toolbar aria-hidden="true" data-sync="calendar">
+          <span class="home-seg"><span data-label="Day">Day</span><span data-label="3 days">3 days</span><span class="is-on" data-label="Week">Week</span></span>
+          <span class="home-abtn" data-label="View"><svg viewBox="0 0 24 24"><path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4"/></svg>View</span><span class="home-vsep"></span>
+          <span class="home-icons is-more" data-label="More actions"><svg viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg></span><span class="home-abtn is-p" data-label="New event"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg>New event</span>
+          <span class="home-icons" data-label="Previous week"><svg viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></span><span class="home-abtn is-tight" data-label="Today">Today</span><span class="home-icons" data-label="Next week"><svg viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg></span>
         </p>
         <div class="home-cal" data-cal>
           <span style="grid-row: 1"></span><span class="home-cal-d">Mon<small>30</small></span><span class="home-cal-d">Tue<small>1</small></span><span class="home-cal-d is-today">Wed<small>2</small></span><span class="home-cal-d is-wide">Thu<small>3</small></span><span class="home-cal-d is-wide">Fri<small>4</small></span><span class="home-cal-d is-wide">Sat<small>5</small></span><span class="home-cal-d is-wide">Sun<small>6</small></span>
@@ -57,7 +68,7 @@
 
     <div class="home-view" role="tabpanel" id="home-v-lists" aria-labelledby="home-t-lists" hidden>
       <div class="home-pane">
-        <p class="home-pane-h" data-toolbar aria-hidden="true"><b>Lists</b><span class="home-abtn is-select" data-label="View: List"><svg viewBox="0 0 24 24"><path d="M3 6h.01M3 12h.01M3 18h.01M8 6h13M8 12h13M8 18h13"/></svg>List<svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></span><span class="home-abtn is-tight is-wide" data-label="Filters"><svg viewBox="0 0 24 24"><path d="M3 6h18M7 12h10M10 18h4"/></svg>Filter</span><span class="home-vsep is-wide"></span><span class="home-gbtn is-wide"><svg viewBox="0 0 24 24"><path d="M21 7.5V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3.5M16 2v4M8 2v4M3 10h5"/><circle cx="16" cy="16" r="6"/><path d="M16 14v2.2l1.6 1"/></svg>Autoplan</span><span class="home-icons is-more" data-label="More actions"><svg viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg></span><span class="home-abtn is-p is-tight"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg>New task</span></p>
+        <p class="home-pane-h" data-toolbar aria-hidden="true" data-sync="lists"><b>Lists</b><span class="home-abtn is-select" data-label="View: List"><svg viewBox="0 0 24 24"><path d="M3 6h.01M3 12h.01M3 18h.01M8 6h13M8 12h13M8 18h13"/></svg>List<svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></span><span class="home-abtn is-tight is-wide" data-label="Filters"><svg viewBox="0 0 24 24"><path d="M3 6h18M7 12h10M10 18h4"/></svg>Filter</span><span class="home-vsep is-wide"></span><span class="home-gbtn is-wide" data-label="Autoplan"><svg viewBox="0 0 24 24"><path d="M21 7.5V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3.5M16 2v4M8 2v4M3 10h5"/><circle cx="16" cy="16" r="6"/><path d="M16 14v2.2l1.6 1"/></svg>Autoplan</span><span class="home-icons is-more" data-label="More actions"><svg viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg></span><span class="home-abtn is-p is-tight" data-label="New task"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg>New task</span></p>
         <p class="home-chips" aria-hidden="true"><span class="is-on">All</span><span>Unscheduled <small>2</small></span><span class="is-dot">Work</span><span class="is-dot">Home</span><span class="is-dot">Health</span><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg></p>
         <div data-group="overdue">
           <p class="home-app-label">Overdue <span>1</span></p>
@@ -82,7 +93,7 @@
 
     <div class="home-view" role="tabpanel" id="home-v-notes" aria-labelledby="home-t-notes" hidden>
       <div class="home-doc" data-doc="index">
-        <p class="home-pane-h" data-toolbar aria-hidden="true"><b>Notes</b><span class="home-gbtn is-push is-wide"><svg viewBox="0 0 24 24"><path d="M13.4 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7.4M2 6h4M2 10h4M2 14h4M2 18h4"/><path d="M21.4 5.6a2 2 0 1 0-2.8-2.8l-5.3 5.3a2 2 0 0 0-.5.9l-.8 3.1 3.1-.8a2 2 0 0 0 .9-.5z"/></svg>Today's note</span><span class="home-split"><span class="home-abtn is-p is-tight"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg>New note</span><span class="home-abtn is-p is-tight is-icon" data-label="New note options"><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></span></span></p>
+        <p class="home-pane-h" data-toolbar aria-hidden="true" data-sync="notes"><b>Notes</b><span class="home-gbtn is-push is-wide" data-label="Today's note"><svg viewBox="0 0 24 24"><path d="M13.4 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7.4M2 6h4M2 10h4M2 14h4M2 18h4"/><path d="M21.4 5.6a2 2 0 1 0-2.8-2.8l-5.3 5.3a2 2 0 0 0-.5.9l-.8 3.1 3.1-.8a2 2 0 0 0 .9-.5z"/></svg>Today's note</span><span class="home-split"><span class="home-abtn is-p is-tight" data-label="New note"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg>New note</span><span class="home-abtn is-p is-tight is-icon" data-label="New note options"><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></span></span></p>
         <div class="home-index">
           <button type="button" data-open-doc="deck" data-icon="🚀">Launch deck<small><em>#work</em>Tue 1 Dec</small></button>
           <button type="button" data-open-doc="priya" data-icon="📞">Call with Priya<small>Tue 1 Dec</small></button>
@@ -103,8 +114,8 @@
         <div class="home-backlinks"><p class="home-app-label">Linked from</p><p>Call with Priya</p><p>Weekly review</p></div>
       </div>
       <div class="home-doc" data-doc="priya" hidden>
-        <p class="home-app-h1">Call with Priya</p>
         <p class="home-doc-meta">1 Dec</p>
+        <p class="home-app-h1">Call with Priya</p>
         <ul>
           <li>Move pricing to the end of the <span class="home-app-wl">Launch deck</span></li>
           <li>Wants the draft by Friday</li>
@@ -123,8 +134,8 @@
         <p><span class="home-app-tag">#garden</span></p>
       </div>
       <div class="home-doc" data-doc="weekly" hidden>
-        <p class="home-app-h1">Weekly review</p>
         <p class="home-doc-meta">29 Nov</p>
+        <p class="home-app-h1">Weekly review</p>
         <ul>
           <li>Shipped the demo slide for the <span class="home-app-wl">Launch deck</span></li>
           <li>Too many meetings on Tuesday</li>
@@ -134,34 +145,58 @@
     </div>
 
     <div class="home-view" role="tabpanel" id="home-v-people" aria-labelledby="home-t-people" hidden>
-      <div class="home-plist">
-        <button type="button" aria-pressed="true" data-person="0"><span class="home-av">PS</span>Priya Shah</button>
-        <button type="button" aria-pressed="false" data-person="1"><span class="home-av">AC</span>Alex Chen</button>
-        <button type="button" aria-pressed="false" data-person="2"><span class="home-av">M</span>Mum</button>
-        <button type="button" aria-pressed="false" data-person="3"><span class="home-av">SO</span>Sam Ortiz</button>
+      <!-- The People extension (community/people/main.js): the list page, and
+           a person's page under the shared record header, in one centred column. -->
+      <div class="home-ext" data-people-list>
+        <p class="home-ext-h"><b>People</b><span class="home-abtn is-p is-tight" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg>Add person</span></p>
+        <p class="home-app-label">Coming up</p>
+        <div class="home-rows">
+          <button type="button" data-person="1"><span class="home-av">AC</span><b>Alex Chen</b><small>Birthday, turns 31</small><span class="home-row-end">In 10 days</span></button>
+        </div>
+        <p class="home-app-label">Everyone <span>4</span></p>
+        <div class="home-rows">
+          <button type="button" data-person="1"><span class="home-av">AC</span><b>Alex Chen</b><small>Designer at Northwind · Birthday in 10 days</small></button>
+          <button type="button" data-person="2"><span class="home-av">M</span><b>Mum</b><small>Talked 3 days ago</small></button>
+          <button type="button" data-person="0"><span class="home-av">PS</span><b>Priya Shah</b><small>Product lead at Northwind · Talked yesterday</small></button>
+          <button type="button" data-person="3"><span class="home-av">SO</span><b>Sam Ortiz</b><small>Talked 5 days ago</small></button>
+        </div>
       </div>
-      <div class="home-person" data-person-card="0" data-name="Priya">
-        <p class="home-person-h"><span class="home-av is-big">PS</span>Priya Shah</p>
-        <dl><dt>Birthday</dt><dd>30 April</dd><dt>Email</dt><dd>priya.shah@fastmail.com</dd><dt>Last talked</dt><dd>1 Dec, Call with Priya</dd><dt>Notes</dt><dd>Might join the team in January</dd></dl>
-        <div class="home-upcoming" data-upcoming hidden><p class="home-app-label">Upcoming</p></div>
+      <div class="home-ext" data-person-card="0" data-name="Priya" hidden>
+        <button type="button" class="home-ext-back" data-people-back>People</button>
+        <div class="home-rec-h"><span class="home-av is-big">PS</span><p><b>Priya Shah</b><small>she/her, Product lead at Northwind</small></p><span class="home-rec-actions" aria-hidden="true"><span class="home-sq"><svg viewBox="0 0 24 24"><path d="M11.5 2.3a.5.5 0 0 1 .95 0l2.31 4.68a2.1 2.1 0 0 0 1.6 1.16l5.16.76a.5.5 0 0 1 .3.9l-3.74 3.64a2.1 2.1 0 0 0-.61 1.88l.88 5.14a.5.5 0 0 1-.77.56l-4.62-2.43a2.1 2.1 0 0 0-1.97 0L6.4 21a.5.5 0 0 1-.77-.56l.88-5.14a2.1 2.1 0 0 0-.61-1.88L2.16 9.8a.5.5 0 0 1 .3-.9l5.16-.76a2.1 2.1 0 0 0 1.6-1.16z"/></svg></span><span class="home-abtn is-tight"><svg viewBox="0 0 24 24"><path d="M21.2 6.8a2.8 2.8 0 0 0-4-4L3.8 16.2a2 2 0 0 0-.5.8l-1.3 4.4a.5.5 0 0 0 .6.6l4.4-1.3a2 2 0 0 0 .8-.5z"/></svg>Edit</span><span class="home-sq"><svg viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg></span></span></div>
+        <p class="home-ext-tabs" aria-hidden="true"><span class="is-on">Overview</span><span>Timeline</span><span>Gifts</span><span>Money</span></p>
+        <dl><dt>Birthday</dt><dd>30 April</dd><dt>Last talked</dt><dd>Yesterday, Call with Priya</dd></dl>
+        <div class="home-upcoming" data-upcoming hidden><p class="home-app-label">Coming up</p></div>
+        <p class="home-app-label">About</p>
+        <dl><dt>How you met</dt><dd>Worked together at Northwind</dd></dl>
+        <p class="home-app-label">Reach</p>
+        <dl><dt>Email</dt><dd>priya.shah@fastmail.com</dd></dl>
       </div>
-      <div class="home-person" data-person-card="1" data-name="Alex" hidden>
-        <p class="home-person-h"><span class="home-av is-big">AC</span>Alex Chen</p>
-        <dl><dt>Birthday</dt><dd>12 August</dd><dt>Last talked</dt><dd>2 Dec, 1:1</dd><dt>Notes</dt><dd>Owns the demo slide</dd></dl>
-        <div class="home-upcoming" data-upcoming hidden><p class="home-app-label">Upcoming</p></div>
+      <div class="home-ext" data-person-card="1" data-name="Alex" hidden>
+        <button type="button" class="home-ext-back" data-people-back>People</button>
+        <div class="home-rec-h"><span class="home-av is-big">AC</span><p><b>Alex Chen</b><small>he/him, Designer at Northwind</small></p><span class="home-rec-actions" aria-hidden="true"><span class="home-sq"><svg viewBox="0 0 24 24"><path d="M11.5 2.3a.5.5 0 0 1 .95 0l2.31 4.68a2.1 2.1 0 0 0 1.6 1.16l5.16.76a.5.5 0 0 1 .3.9l-3.74 3.64a2.1 2.1 0 0 0-.61 1.88l.88 5.14a.5.5 0 0 1-.77.56l-4.62-2.43a2.1 2.1 0 0 0-1.97 0L6.4 21a.5.5 0 0 1-.77-.56l.88-5.14a2.1 2.1 0 0 0-.61-1.88L2.16 9.8a.5.5 0 0 1 .3-.9l5.16-.76a2.1 2.1 0 0 0 1.6-1.16z"/></svg></span><span class="home-abtn is-tight"><svg viewBox="0 0 24 24"><path d="M21.2 6.8a2.8 2.8 0 0 0-4-4L3.8 16.2a2 2 0 0 0-.5.8l-1.3 4.4a.5.5 0 0 0 .6.6l4.4-1.3a2 2 0 0 0 .8-.5z"/></svg>Edit</span><span class="home-sq"><svg viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg></span></span></div>
+        <p class="home-ext-tabs" aria-hidden="true"><span class="is-on">Overview</span><span>Timeline</span><span>Gifts</span><span>Money</span></p>
+        <dl><dt>Birthday</dt><dd>12 December, turns 31 in 10 days</dd><dt>Last talked</dt><dd>Today, 1:1</dd></dl>
+        <div class="home-upcoming" data-upcoming hidden><p class="home-app-label">Coming up</p></div>
+        <p class="home-app-label">About</p>
+        <dl><dt>To you</dt><dd>Owns the demo slide</dd></dl>
       </div>
-      <div class="home-person" data-person-card="2" data-name="Mum" hidden>
-        <p class="home-person-h"><span class="home-av is-big">M</span>Mum</p>
-        <dl><dt>Birthday</dt><dd>3 March</dd><dt>Last talked</dt><dd>29 Nov</dd><dt>Notes</dt><dd>Call back this week</dd></dl>
-        <div class="home-upcoming" data-upcoming hidden><p class="home-app-label">Upcoming</p></div>
+      <div class="home-ext" data-person-card="2" data-name="Mum" hidden>
+        <button type="button" class="home-ext-back" data-people-back>People</button>
+        <div class="home-rec-h"><span class="home-av is-big">M</span><p><b>Mum</b></p><span class="home-rec-actions" aria-hidden="true"><span class="home-sq"><svg viewBox="0 0 24 24"><path d="M11.5 2.3a.5.5 0 0 1 .95 0l2.31 4.68a2.1 2.1 0 0 0 1.6 1.16l5.16.76a.5.5 0 0 1 .3.9l-3.74 3.64a2.1 2.1 0 0 0-.61 1.88l.88 5.14a.5.5 0 0 1-.77.56l-4.62-2.43a2.1 2.1 0 0 0-1.97 0L6.4 21a.5.5 0 0 1-.77-.56l.88-5.14a2.1 2.1 0 0 0-.61-1.88L2.16 9.8a.5.5 0 0 1 .3-.9l5.16-.76a2.1 2.1 0 0 0 1.6-1.16z"/></svg></span><span class="home-abtn is-tight"><svg viewBox="0 0 24 24"><path d="M21.2 6.8a2.8 2.8 0 0 0-4-4L3.8 16.2a2 2 0 0 0-.5.8l-1.3 4.4a.5.5 0 0 0 .6.6l4.4-1.3a2 2 0 0 0 .8-.5z"/></svg>Edit</span><span class="home-sq"><svg viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg></span></span></div>
+        <p class="home-ext-tabs" aria-hidden="true"><span class="is-on">Overview</span><span>Timeline</span><span>Gifts</span><span>Money</span></p>
+        <dl><dt>Birthday</dt><dd>3 March</dd><dt>Get in touch</dt><dd>Every 7 days</dd><dt>Last talked</dt><dd>29 Nov</dd></dl>
+        <div class="home-upcoming" data-upcoming hidden><p class="home-app-label">Coming up</p></div>
       </div>
-      <div class="home-person" data-person-card="3" data-name="Sam" hidden>
-        <p class="home-person-h"><span class="home-av is-big">SO</span>Sam Ortiz</p>
-        <dl><dt>Last talked</dt><dd>27 Nov</dd><dt>Notes</dt><dd>Lunch on Friday</dd></dl>
-        <div class="home-upcoming" data-upcoming hidden><p class="home-app-label">Upcoming</p></div>
+      <div class="home-ext" data-person-card="3" data-name="Sam" hidden>
+        <button type="button" class="home-ext-back" data-people-back>People</button>
+        <div class="home-rec-h"><span class="home-av is-big">SO</span><p><b>Sam Ortiz</b></p><span class="home-rec-actions" aria-hidden="true"><span class="home-sq"><svg viewBox="0 0 24 24"><path d="M11.5 2.3a.5.5 0 0 1 .95 0l2.31 4.68a2.1 2.1 0 0 0 1.6 1.16l5.16.76a.5.5 0 0 1 .3.9l-3.74 3.64a2.1 2.1 0 0 0-.61 1.88l.88 5.14a.5.5 0 0 1-.77.56l-4.62-2.43a2.1 2.1 0 0 0-1.97 0L6.4 21a.5.5 0 0 1-.77-.56l.88-5.14a2.1 2.1 0 0 0-.61-1.88L2.16 9.8a.5.5 0 0 1 .3-.9l5.16-.76a2.1 2.1 0 0 0 1.6-1.16z"/></svg></span><span class="home-abtn is-tight"><svg viewBox="0 0 24 24"><path d="M21.2 6.8a2.8 2.8 0 0 0-4-4L3.8 16.2a2 2 0 0 0-.5.8l-1.3 4.4a.5.5 0 0 0 .6.6l4.4-1.3a2 2 0 0 0 .8-.5z"/></svg>Edit</span><span class="home-sq"><svg viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg></span></span></div>
+        <p class="home-ext-tabs" aria-hidden="true"><span class="is-on">Overview</span><span>Timeline</span><span>Gifts</span><span>Money</span></p>
+        <dl><dt>Last talked</dt><dd>27 Nov</dd><dt>Next time</dt><dd>Lunch on Friday</dd></dl>
+        <div class="home-upcoming" data-upcoming hidden><p class="home-app-label">Coming up</p></div>
       </div>
     </div>
-
-    <p class="home-status" aria-hidden="true"><span>Synced just now</span><svg viewBox="0 0 24 24"><path d="M12.2 2h-.4a2 2 0 0 0-2 2v.2a2 2 0 0 1-1 1.7l-.4.3a2 2 0 0 1-2 0l-.2-.1a2 2 0 0 0-2.7.7l-.2.4a2 2 0 0 0 .7 2.7l.2.1a2 2 0 0 1 1 1.7v.5a2 2 0 0 1-1 1.7l-.2.1a2 2 0 0 0-.7 2.7l.2.4a2 2 0 0 0 2.7.7l.2-.1a2 2 0 0 1 2 0l.4.3a2 2 0 0 1 1 1.7v.2a2 2 0 0 0 2 2h.4a2 2 0 0 0 2-2v-.2a2 2 0 0 1 1-1.7l.4-.3a2 2 0 0 1 2 0l.2.1a2 2 0 0 0 2.7-.7l.2-.4a2 2 0 0 0-.7-2.7l-.2-.1a2 2 0 0 1-1-1.7v-.5a2 2 0 0 1 1-1.7l.2-.1a2 2 0 0 0 .7-2.7l-.2-.4a2 2 0 0 0-2.7-.7l-.2.1a2 2 0 0 1-2 0l-.4-.3a2 2 0 0 1-1-1.7V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg></p>
   </div>
+
+  <p class="home-status" aria-hidden="true"><span>Synced just now</span><svg viewBox="0 0 24 24"><path d="M12.2 2h-.4a2 2 0 0 0-2 2v.2a2 2 0 0 1-1 1.7l-.4.3a2 2 0 0 1-2 0l-.2-.1a2 2 0 0 0-2.7.7l-.2.4a2 2 0 0 0 .7 2.7l.2.1a2 2 0 0 1 1 1.7v.5a2 2 0 0 1-1 1.7l-.2.1a2 2 0 0 0-.7 2.7l.2.4a2 2 0 0 0 2.7.7l.2-.1a2 2 0 0 1 2 0l.4.3a2 2 0 0 1 1 1.7v.2a2 2 0 0 0 2 2h.4a2 2 0 0 0 2-2v-.2a2 2 0 0 1 1-1.7l.4-.3a2 2 0 0 1 2 0l.2.1a2 2 0 0 0 2.7-.7l.2-.4a2 2 0 0 0-.7-2.7l-.2-.1a2 2 0 0 1-1-1.7v-.5a2 2 0 0 1 1-1.7l.2-.1a2 2 0 0 0 .7-2.7l-.2-.4a2 2 0 0 0-2.7-.7l-.2.1a2 2 0 0 1-2 0l-.4-.3a2 2 0 0 1-1-1.7V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg></p>
 </div>
