@@ -3120,7 +3120,9 @@ async fn context_records(
         {
             let body = body.unwrap_or_default();
             page["body"] = json!(body);
-            if !workspace::canvas_as_cards(&mut page) {
+            if workspace::canvas_as_cards(&mut page) {
+                workspace::fit_canvas(&mut page["canvas"], SELECTION_LIMIT);
+            } else {
                 page["body"] = if mode(context).light {
                     let quote = context
                         .get("selection")

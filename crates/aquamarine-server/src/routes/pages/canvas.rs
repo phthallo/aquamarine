@@ -43,7 +43,7 @@ pub fn problem(body: &str) -> Option<String> {
         return Some("is not a JSON object".into());
     };
     // Postgres reads the body as jsonb for search, which refuses \u0000.
-    if canvas.values().any(holds_nul) {
+    if canvas.iter().any(|(k, v)| k.contains('\0') || holds_nul(v)) {
         return Some("holds a NUL character".into());
     }
     let nodes = match list(&canvas, "nodes") {
@@ -443,6 +443,7 @@ mod tests {
                 r#"{"x_note":"a\u0000b"}"#,
                 "holds a NUL character".to_string(),
             ),
+            (r#"{"x_a\u0000b":1}"#, "holds a NUL character".to_string()),
             (
                 r#"{"nodes":{}}"#,
                 "has nodes that is not a list".to_string(),
