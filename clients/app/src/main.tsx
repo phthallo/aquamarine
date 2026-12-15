@@ -17,9 +17,11 @@ import { watchKeyboardInset } from "./ui/keyboard-inset";
 import { watchTrayStatus } from "./tray_status";
 import { reloadWith, watchMissingChunks } from "./chunks";
 import { preloadRoutes } from "./screens/routes";
+import { registerOfflineShell } from "./offline_shell";
 
 watchErrors();
 watchMissingChunks();
+registerOfflineShell();
 fitViewport();
 watchKeyboardInset();
 // The desktop app's launcher window runs the same files with a store of

@@ -1,0 +1,64 @@
+// The web app's side of its service worker (src/sw/sw.ts), which keeps the
+// app's files so a reload or a new tab opens with no network. The desktop
+// and Android apps load their files from the device and skip all of this.
+import { inTauri } from "./platform";
+import { pathAccount } from "./web_boot";
+
+const SCRIPT = "/client/sw.js";
+// The worker's cache names start with this (sw/strategy.ts CACHE_PREFIX).
+const CACHE_PREFIX = "aquamarine-shell-";
+
+const supported = () => !inTauri() && typeof navigator !== "undefined" && "serviceWorker" in navigator;
+
+// Registers once the app has painted and the browser is idle: the app paints
+// after the load event, and fetching the files to keep before that slowed
+// its first paint by about half. Only the server's /<workspace>/app page
+// registers: the scope "/" needs the server's Service-Worker-Allowed header.
+export function registerOfflineShell() {
+  if (!supported() || !import.meta.env.PROD || !pathAccount()) return;
+  const register = () => { navigator.serviceWorker.register(SCRIPT, { scope: "/" }).catch(() => {}); };
+  const whenIdle = () => {
+    if (typeof requestIdleCallback === "function") requestIdleCallback(register, { timeout: 10_000 });
+    else setTimeout(register, 2000);
+  };
+  const painted = () => performance.getEntriesByName("first-contentful-paint").length > 0;
+  if (painted()) return whenIdle();
+  const watch = new PerformanceObserver(() => {
+    if (!painted()) return;
+    watch.disconnect();
+    whenIdle();
+  });
+  watch.observe({ type: "paint", buffered: true });
+}
+
+// The server has a newer build: fetch its worker now rather than on the
+// next page load, so it is installed by the time the person reloads.
+export function checkOfflineShell() {
+  if (!supported()) return;
+  void navigator.serviceWorker.getRegistration().then((r) => r?.update()).catch(() => {});
+}
+
+// Lets a new build's waiting worker take over before a reload, so the
+// reloaded page and its files come from one build. Gives up after a few
+// seconds; the reload then runs under the old worker, which fetches the
+// new page from the network.
+export async function takeOverWaitingWorker(waitMs = 3000) {
+  if (!supported()) return;
+  const waiting = (await navigator.serviceWorker.getRegistration().catch(() => undefined))?.waiting;
+  if (!waiting) return;
+  await new Promise<void>((resolve) => {
+    navigator.serviceWorker.addEventListener("controllerchange", () => resolve(), { once: true });
+    setTimeout(resolve, waitMs);
+    waiting.postMessage({ type: "skip-waiting" });
+  });
+}
+
+// Signing out ends the session whose token the kept pages carry.
+export async function forgetOfflinePages() {
+  if (typeof caches === "undefined") return;
+  for (const name of await caches.keys()) {
+    if (!name.startsWith(CACHE_PREFIX)) continue;
+    const cache = await caches.open(name);
+    for (const request of await cache.keys()) if (pathAccount(new URL(request.url).pathname)) await cache.delete(request);
+  }
+}

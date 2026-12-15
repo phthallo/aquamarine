@@ -1109,6 +1109,17 @@ markup. The web app cases need a client build in `clients/app/dist` (or
 - [x] GET /:account_id/app. Result: the client build's index.html with `<base href="/client/">` and the nonce'd boot script, a "Web app" device token made once per identity, and `AppController`'s policy with the relay script's hash.
 - [x] GET /:account_id/app/*path. Result: the same page, for reloads and deep links.
 - [x] GET /client/*. Result: the client build's files, as Rails serves `public/client`, with per-environment `Cache-Control`.
+- [x] GET /client/sw.js (case `site/service-worker-scope`). Result: the web app's service worker with `Cache-Control: no-cache` and `Service-Worker-Allowed: /`, so it can answer for `/:account_id/app`.
+
+If a deployed service worker misbehaves, the next deploy can retire it:
+after `vite build`, copy `clients/app/src/sw/kill-switch.js` over
+`dist/sw.js`. Browsers fetch `sw.js` without their HTTP cache when they
+check for updates, so every browser that opens the app or the site gets the
+replacement. It installs at once, deletes the `aquamarine-shell-*` caches and
+unregisters, without reloading any open page. The app registers `sw.js`
+again on its next load, and the kill switch unregisters it each time, so it
+can stay in place until the worker is fixed. Remove
+`registerOfflineShell()` from `main.tsx` as well to stop the worker for good.
 - [x] GET /extensions/* (case `extensions/community-index`). Result: the community extension index, manifests and main files from `community/`, with Rails' static types, `Last-Modified`, per-environment `Cache-Control` and `Access-Control-Allow-Origin: *`.
 
 `routes/community.rs` serves `/extensions/*` from `$AQUAMARINE_COMMUNITY_DIR`

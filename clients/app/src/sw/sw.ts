@@ -1,0 +1,47 @@
+// The web app's service worker, served as /client/sw.js with scope "/". It
+// keeps the app's files so the page opens with no network; the data comes
+// from what the app keeps in the browser. The desktop and Android apps ship
+// their files and never register it.
+import { CACHE_PREFIX, asset, dropOtherCaches, kindOf, page, type Deps } from "./strategy";
+
+declare const __APP_COMMIT__: string;
+declare const __APP_BUILT_AT__: string;
+// The build replaces this with the file list (vite.config.ts `serviceWorker`).
+declare const __PRECACHE__: string[];
+
+interface ExtendableEvent { waitUntil(p: Promise<unknown>): void }
+interface FetchEvent extends ExtendableEvent { request: Request; respondWith(r: Promise<Response>): void }
+interface MessageEvent { data: unknown }
+interface Worker {
+  location: Location;
+  caches: CacheStorage;
+  clients: { claim(): Promise<void> };
+  skipWaiting(): Promise<void>;
+  addEventListener(type: "install" | "activate", fn: (e: ExtendableEvent) => void): void;
+  addEventListener(type: "fetch", fn: (e: FetchEvent) => void): void;
+  addEventListener(type: "message", fn: (e: MessageEvent) => void): void;
+}
+const sw = self as unknown as Worker;
+
+const CACHE = `${CACHE_PREFIX}${__APP_COMMIT__}-${__APP_BUILT_AT__}`;
+const deps: Deps = { cache: () => sw.caches.open(CACHE), fetch: (r) => fetch(r) };
+
+// A new build's worker waits: the page's "Reload to update" lets it take
+// over (platform.ts `reloadApp`), so nothing reloads behind the person.
+sw.addEventListener("install", (e) => {
+  e.waitUntil(deps.cache().then((cache) => cache.addAll(__PRECACHE__.map((f) => new URL(f, sw.location.href).href))));
+});
+
+sw.addEventListener("activate", (e) => {
+  e.waitUntil(dropOtherCaches(sw.caches, CACHE).then(() => sw.clients.claim()));
+});
+
+sw.addEventListener("message", (e) => {
+  if ((e.data as { type?: string } | null)?.type === "skip-waiting") void sw.skipWaiting();
+});
+
+sw.addEventListener("fetch", (e) => {
+  const kind = kindOf(e.request, sw.location.origin);
+  if (kind === "page") e.respondWith(page(e.request, deps));
+  else if (kind === "asset") e.respondWith(asset(e.request, deps));
+});

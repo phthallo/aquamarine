@@ -16,6 +16,7 @@ import { derivedFields, linkTargets } from "./markdown";
 import { referencesIn } from "./references";
 import type { ImportPlanItem } from "./vault_import";
 import { inTauri } from "./platform";
+import { forgetOfflinePages } from "./offline_shell";
 import { anyFilter, passes, typedFilters, type SearchFilters } from "./search_filters";
 import type { PublishedText, SealedNote } from "./api";
 import { AiSession, SEALED_NOTE_WRITES } from "./ai_session";
@@ -1544,6 +1545,7 @@ export class Store extends EventTarget {
   private async endBrowserSession(server: string | null) {
     const csrf = typeof document === "undefined" ? null : document.querySelector<HTMLMetaElement>('meta[name="csrf-token"]')?.content;
     if (!csrf || !server || inTauri()) return;
+    await forgetOfflinePages().catch(() => {});
     try {
       await (this.fetchFn ?? fetch)(`${server}/session`, {
         method: "DELETE",
