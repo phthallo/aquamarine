@@ -1019,8 +1019,11 @@ pub(crate) async fn complete_task(
             .bind(before.id)
             .fetch_one(&mut *conn)
             .await?;
+    // Read again under the lock: a change saved since `before` was read
+    // would otherwise be written back over.
+    let before = &find(conn, ws, &before.id.to_string()).await?;
     if done {
-        return find(conn, ws, &before.id.to_string()).await;
+        return Ok(before.clone());
     }
     let mut task = before.clone();
     task.f.status = Status::Done;

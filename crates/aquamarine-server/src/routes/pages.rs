@@ -1276,12 +1276,22 @@ async fn find_for_update(
     account: Uuid,
     id: Uuid,
 ) -> Result<PageRow, ApiError> {
-    sqlx::query("SELECT 1 FROM pages WHERE account_id = $1 AND id = $2 FOR UPDATE")
-        .bind(account)
-        .bind(id)
-        .execute(&mut *conn)
-        .await?;
+    lock(conn, account, &id.to_string()).await?;
     find(conn, account, &id.to_string()).await
+}
+
+/// Locks page `id` before a change reads it: `set` and `Save` write every
+/// column back, so a save from another member waits rather than being
+/// undone by what was read here.
+async fn lock(conn: &mut PgConnection, account: Uuid, id: &str) -> Result<(), ApiError> {
+    if let Ok(id) = Uuid::parse_str(id) {
+        sqlx::query("SELECT 1 FROM pages WHERE account_id = $1 AND id = $2 FOR UPDATE")
+            .bind(account)
+            .bind(id)
+            .execute(&mut *conn)
+            .await?;
+    }
+    Ok(())
 }
 
 /// A page whose title and body a device sealed, made as `POST /pages` makes
@@ -1460,15 +1470,7 @@ async fn update_once(
     };
     let mut tx = state.pool.begin().await?;
     let keys = ring(&mut tx, ctx).await?;
-    // Also without a base: the save writes every column back, so a title
-    // or move sent meanwhile would put back the body read here.
-    if let Ok(uuid) = Uuid::parse_str(id) {
-        sqlx::query("SELECT 1 FROM pages WHERE account_id = $1 AND id = $2 FOR UPDATE")
-            .bind(account)
-            .bind(uuid)
-            .execute(&mut *tx)
-            .await?;
-    }
+    lock(&mut tx, account, id).await?;
     let page = find_opened(&mut tx, ctx, keys.as_ref(), id).await?;
     if let Some(base) = base
         && changed_since(page.updated_at, base)
@@ -1779,6 +1781,7 @@ pub(crate) async fn archive_page(
     id: &str,
     confirmed: bool,
 ) -> Result<(Uuid, bool), ApiError> {
+    lock(conn, account, id).await?;
     let mut page = find(conn, account, id).await?;
     page.open(keys);
     let publication = publications::of_page(conn, page.id).await?;
@@ -1871,6 +1874,7 @@ pub(crate) async fn restore_page(
     keys: Option<&Keys>,
     id: &str,
 ) -> Result<(Uuid, bool), ApiError> {
+    lock(conn, account, id).await?;
     let mut page = find(conn, account, id).await?;
     page.open(keys);
     let page = set(conn, account, changes, page, keys, |p| p.archived_at = None).await?;
@@ -1944,6 +1948,7 @@ async fn favorite(
     let account = ctx.account.id;
     let mut tx = state.pool.begin().await?;
     let keys = ring(&mut tx, &ctx).await?;
+    lock(&mut tx, account, &id).await?;
     let page = find_opened(&mut tx, &ctx, keys.as_ref(), &id).await?;
     let mut changes = Changes::new(account);
     let page = set(&mut tx, account, &mut changes, page, keys.as_ref(), |p| {

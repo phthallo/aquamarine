@@ -28,7 +28,8 @@ pub const CASES: &[Case] = &[
     case("tasks/index-by-reference", index_reference),
     case("tasks/refuse-other-workspaces", other_workspace),
     case("tasks/change-feed", change_feed),
-    case("tasks/changed-meanwhile", changed_meanwhile),
+    case("tasks/renamed-meanwhile", renamed_meanwhile),
+    case("tasks/ticked-meanwhile", ticked_meanwhile),
     case("tasks/captures-create", capture),
     case("tasks/captures-bullets", capture_bullets),
     case("tasks/parse", parse),
@@ -948,9 +949,8 @@ fn capture_bullets(env: &Env) -> Outcome {
     ws.post("/captures", json!({ "text": "  " }))?.status(400)
 }
 
-/// One member ticks a task while another renames it or moves its date:
-/// each keeps the other's change.
-fn changed_meanwhile(env: &Env) -> Outcome {
+/// One member renames a task while another ticks it: the tick stays.
+fn renamed_meanwhile(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     let id = ws.create("/tasks", json!({ "title": "Sow" }))?;
     let path = format!("/tasks/{id}");
@@ -964,8 +964,13 @@ fn changed_meanwhile(env: &Env) -> Outcome {
     .ok()?;
     let task = ws.get(&path)?;
     task.same("/title", json!("Sow beans"))?;
-    task.same("/status", json!("done"))?;
+    task.same("/status", json!("done"))
+}
 
+/// One member ticks a task while another renames it and moves its date:
+/// the tick keeps the new title and date.
+fn ticked_meanwhile(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
     let id = ws.create("/tasks", json!({ "title": "Water" }))?;
     let path = format!("/tasks/{id}");
     let due = today().to_string();
