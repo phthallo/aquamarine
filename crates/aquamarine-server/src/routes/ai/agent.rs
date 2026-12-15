@@ -3119,15 +3119,18 @@ async fn context_records(
                 .pop()
         {
             let body = body.unwrap_or_default();
-            page["body"] = if mode(context).light {
-                let quote = context
-                    .get("selection")
-                    .map(params::to_s)
-                    .unwrap_or_default();
-                json!(around(&body, &quote))
-            } else {
-                json!(body.chars().take(SELECTION_LIMIT).collect::<String>())
-            };
+            page["body"] = json!(body);
+            if !workspace::canvas_as_cards(&mut page) {
+                page["body"] = if mode(context).light {
+                    let quote = context
+                        .get("selection")
+                        .map(params::to_s)
+                        .unwrap_or_default();
+                    json!(around(&body, &quote))
+                } else {
+                    json!(body.chars().take(SELECTION_LIMIT).collect::<String>())
+                };
+            }
             records.insert("open_page".into(), page);
         }
     }
@@ -3144,7 +3147,10 @@ async fn context_records(
         if ids.is_empty() {
             continue;
         }
-        let values = workspace::of_workspace(conn, ws, source, &ids).await?;
+        let mut values = workspace::of_workspace(conn, ws, source, &ids).await?;
+        for value in &mut values {
+            workspace::canvas_as_cards(value);
+        }
         if !values.is_empty() {
             records.insert(name.into(), Value::Array(values));
         }
