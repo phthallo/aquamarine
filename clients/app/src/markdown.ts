@@ -1,6 +1,5 @@
-import { marked, type Token, type Tokens, type TokenizerAndRendererExtension } from "marked";
+import { Lexer, marked, type Token, type Tokens, type TokenizerAndRendererExtension } from "marked";
 import DOMPurify from "dompurify";
-import { parser, GFM } from "@lezer/markdown";
 import { parseAnyRef } from "./references";
 import { isRawLabel, urlLabel } from "./link_label";
 import { calloutType } from "./callout";
@@ -23,9 +22,6 @@ const EDGE_SPACE = /^[ \t\n\v\f\r\0]+|[ \t\n\v\f\r\0]+$/g;
 const IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "gif", "webp", "svg", "avif"];
 
 export type Range = [number, number];
-
-const lezer = parser.configure(GFM);
-const CODE_NODES = new Set(["FencedCode", "CodeBlock", "InlineCode"]);
 
 export function stripEdges(s: string) {
   return s.replace(EDGE_SPACE, "");
@@ -51,16 +47,52 @@ export function plainText(line: string) {
     .trim();
 }
 
-// Code spans and fenced or indented code blocks of `text`, shifted by `offset`.
+// Code spans and fenced or indented code blocks of `text`, shifted by
+// `offset`. marked's tokens have no positions: the top-level blocks' text
+// follows on one after another, and each code token is found in its block
+// after the one before. In a quote or a list item a block's lines lose
+// their prefixes, so such a block runs from its first line to its last,
+// and a table cell's span has its escaped pipes unescaped. A block starts
+// after its indent. The options are GitHub Markdown alone: none of this
+// file's extensions. Inline Markdown is only read in blocks with a
+// backtick: marked reads some runs of unclosed brackets in time that grows
+// faster than the text.
+class CodeLexer extends Lexer {
+  override inlineTokens(src: string, tokens: Token[] = []): Token[] {
+    return src.includes("`") ? super.inlineTokens(src, tokens) : tokens;
+  }
+}
+
 export function codeRanges(text: string, offset = 0): Range[] {
   const out: Range[] = [];
-  lezer.parse(text).iterate({
-    enter(node) {
-      if (!CODE_NODES.has(node.name)) return;
-      out.push([node.from + offset, node.to + offset]);
-      return false;
-    }
-  });
+  let start = 0;
+  for (const block of new CodeLexer({ gfm: true }).lex(text)) {
+    const end = start + block.raw.length;
+    const find = (s: string, from: number) => {
+      const i = text.indexOf(s, from);
+      return i >= 0 && i + s.length <= end ? i : -1;
+    };
+    let at = start;
+    void marked.walkTokens([block], (t) => {
+      if (t.type !== "code" && t.type !== "codespan") return;
+      let raw = t.raw.replace(/\n+$/, "");
+      if (t.type === "codespan" && find(raw, at) < 0) raw = raw.replace(/\|/g, "\\|");
+      let from = find(raw, at);
+      let to = from + raw.length;
+      if (from < 0) {
+        const lines = raw.split("\n");
+        const [first, last] = [lines[0].trimStart(), lines[lines.length - 1].trimStart()];
+        from = find(first, at);
+        const close = from < 0 ? -1 : lines.length === 1 ? from : find(last, from + first.length);
+        if (close < 0) return;
+        to = close + last.length;
+      }
+      while (text[from] === " " || text[from] === "\t") from++;
+      out.push([from + offset, to + offset]);
+      at = to;
+    });
+    start = end;
+  }
   return out;
 }
 
