@@ -157,6 +157,28 @@ describe("kept outbox", () => {
     expect(server.state.tasks.map((t) => [t.id, t.title])).toEqual([["t2", "Call mum back"]]);
   });
 
+  it.each([
+    ["task", (store) => store.deleteTask("t1"), (server) => { server.state.tasks = []; }],
+    ["project", (store) => store.deleteProject("pr1"), (server) => { server.state.projects = []; }]
+  ])("deletes a %s another member deleted first without a word", async (_, remove, deleteOnServer) => {
+    const server = fakeServer({ projects: [{ id: "pr1", name: "Garden", color: "gray", keyword: null, archived_at: null, position: 0 }] });
+    const store = new Store(memoryStorage(signedIn), { fetch: server.fetch });
+    const refusals = [];
+    store.addEventListener("refused", (e) => refusals.push(e.detail));
+    await store.refresh();
+
+    server.state.down = true;
+    await remove(store);
+    await store.flush();
+    deleteOnServer(server);
+    server.state.down = false;
+    await store.refresh();
+    await vi.waitFor(() => expect(store.pending).toBe(0));
+
+    expect(refusals).toEqual([]);
+    expect(store.error).toBeNull();
+  });
+
   it("leaves a workspace that is gone when a queued task edit finds it so, without waiting out its own sync", async () => {
     const server = fakeServer();
     const store = new Store(memoryStorage(signedIn), { fetch: server.fetch });
