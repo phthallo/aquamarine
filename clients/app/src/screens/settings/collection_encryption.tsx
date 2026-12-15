@@ -10,6 +10,13 @@ import { Row } from "./row";
 import { collectionHint, FALLBACK_NOTICE, ServerKeyCopies } from "./workflow_keys";
 import type { WorkflowKeyEntry } from "../../types";
 
+// "People" for People's `people`, "Gifts in People" for its `gifts`.
+function collectionName(extension: string, id: string, collection: string) {
+  const words = collection.replace(/[_-]+/g, " ").trim();
+  if ([id, extension.toLowerCase()].includes(words.toLowerCase())) return extension;
+  return `${words[0]!.toUpperCase()}${words.slice(1)} in ${extension}`;
+}
+
 // Per collection: turn on end-to-end encryption. The records are
 // re-encrypted on this device and the server keeps only ciphertext.
 export function CollectionEncryption(props: { store: Store; states: ExtensionState[]; copies: WorkflowKeyEntry[]; onCopiesChange: () => void }) {
@@ -21,7 +28,7 @@ export function CollectionEncryption(props: { store: Store; states: ExtensionSta
   });
 
   async function encrypt(state: ExtensionState, collection: string) {
-    const ok = await confirm(`Encrypt ${state.manifest.name}'s ${collection} end to end?`, {
+    const ok = await confirm(`Encrypt ${collectionName(state.manifest.name, state.id, collection)} end to end?`, {
       body: `Records are encrypted on this device. The server can no longer search them or check them against the schema, and MCP clients need a token that carries the key. Every member's account key gets the key, and devices you approved under Account key can open the records. ${FALLBACK_NOTICE}`,
       action: "Encrypt"
     });
@@ -42,25 +49,35 @@ export function CollectionEncryption(props: { store: Store; states: ExtensionSta
   }
 
   async function rekey(state: ExtensionState, collection: string) {
-    const ok = await confirm(`Move ${state.manifest.name}'s ${collection} to a new key?`, {
+    const ok = await confirm(`Move ${collectionName(state.manifest.name, state.id, collection)} to a new key?`, {
       body: "Records are re-encrypted on this device. Everyone who holds the current key gets the new one. A device or token signed out since then does not.",
       action: "Move to a new key"
     });
     if (ok) await move(state, collection);
   }
 
-  const hint = (id: string, collection: string) => {
+  // One line for the whole section; a collection's own row says only what
+  // differs from it.
+  const status = () => {
     if (loaded.loading) return "Loading";
     const state = loaded();
     if (state !== true) return state || UNREACHABLE;
-    return collectionHint(keys(), props.copies, id, collection, "Encrypted on the server");
+    const all = collections().length;
+    const sealed = collections().filter(({ state, collection }) => keys().encrypted(state.id, collection)).length;
+    if (sealed === 0) return "Extension records are encrypted on the server, not end to end.";
+    if (sealed === all) return "Extension records are end-to-end encrypted.";
+    return `${sealed} of ${all} extension collections are end-to-end encrypted. The rest are encrypted on the server.`;
   };
+  const hint = (id: string, collection: string) => (loaded() === true ? collectionHint(keys(), props.copies, id, collection, "") : "");
 
   return (
     <Show when={collections().length}>
       <h2 class="spaced">Extension data encryption</h2>
+      <p class="muted">{status()}</p>
+      <details class="token-group">
+      <summary>Each collection ({collections().length})</summary>
       <For each={collections()}>{({ state, collection }) => (<>
-        <Row label={`${state.manifest.name}: ${collection}`} hint={hint(state.id, collection)}>
+        <Row label={collectionName(state.manifest.name, state.id, collection)} hint={hint(state.id, collection)}>
           <Show when={loaded() === true && keys().desktop && !keys().encrypted(state.id, collection)}>
             <Button size="sm" variant="outline" disabled={moving() != null} onClick={() => encrypt(state, collection)}>{isMoving(state.id, collection) ? "Encrypting" : "Encrypt end to end"}</Button>
           </Show>
@@ -70,6 +87,7 @@ export function CollectionEncryption(props: { store: Store; states: ExtensionSta
         </Row>
         <ServerKeyCopies store={props.store} extensionId={state.id} collection={collection} copies={props.copies} onChange={props.onCopiesChange} />
       </>)}</For>
+      </details>
     </Show>
   );
 }
