@@ -522,6 +522,9 @@ export interface Frame {
   caret: number | null;
   // The text changed since the last frame; selection moves do not count.
   changed: boolean;
+  // How many edits the frame stands for, when the editor ran one frame for
+  // several (1 when unset).
+  edits?: number;
   // The change was the editor's undo or redo.
   history?: boolean;
   // Where the change pasted text, in the editor's positions.
@@ -619,7 +622,8 @@ export class SuggestionTracker {
           const finished = !here || offset < s.from || SENTENCE_END.test(after);
           if (touching || held) { t.seen = 0; pending = true; }
           else if (finished) t.shown = true;
-          else if (frame.changed && ++t.seen >= HOLD) t.shown = true;
+          // Edits made together count once per character typed after the match.
+          else if (frame.changed && (t.seen += Math.min(frame.edits ?? 1, Math.max(1, after.length))) >= HOLD) t.shown = true;
         }
         next.set(key, t);
         if (t.shown) shown.push({ ...s, from: block.from + s.from, to: block.from + s.to, key, block });

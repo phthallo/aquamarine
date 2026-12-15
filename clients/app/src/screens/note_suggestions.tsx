@@ -240,8 +240,11 @@ export const aiNoteKind = (pageId: string) => aiNoteKinds().get(pageId) ?? null;
 export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai?: () => void }, page: { pageId: Accessor<string | null>; self: Accessor<string[]>; anchor?: () => string | null; note?: Accessor<{ title: string; body: string }>; open: (link: { wiki?: string; href?: string; text?: string }) => void }): SuggestSource {
   const watched = useStore(store);
   const [enabled, setEnabled] = createSignal(false);
-  const [ai, setAi] = createSignal({ on: false, sealed: true });
-  const [autonomy, setAutonomy] = createSignal(autonomyIn(store, page.pageId()));
+  // Both are read again on every store change, a keystroke included. Equal
+  // values must not notify: each notification recomputes the note's
+  // suggestions (edit.refresh below).
+  const [ai, setAi] = createSignal({ on: false, sealed: true }, { equals: (a, b) => a.on === b.on && a.sealed === b.sealed });
+  const [autonomy, setAutonomy] = createSignal(autonomyIn(store, page.pageId()), { equals: (a, b) => POLICY_KINDS.every((k) => a[k] === b[k]) });
   const [sealed, setSealed] = createSignal(true);
   const checksOn = createMemo(() => (suggestionSaves(), mistakeChecksOn(store)));
   let asked = 0;
@@ -898,11 +901,19 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   createEffect(on(vocab, () => edit.refresh(), { defer: true }));
   createEffect(on([sumsOn, currencyRates], () => edit.refresh(), { defer: true }));
   // The note's values setting, or decisions loaded from the server.
+  // The decisions and dismissals are read again on every store change, a
+  // keystroke included; the memos hold back the refresh until they differ.
   const valuesSpec = createMemo(() => JSON.stringify(source()?.values?.spec() ?? null));
-  createEffect(on([valuesSpec, () => source()?.values?.decided()], () => edit.refresh(), { defer: true }));
+  const decided = createMemo(() => JSON.stringify([...(source()?.values?.decided() ?? [])]));
+  const dismissedCount = createMemo(() => source()?.dismissed().size);
+  createEffect(on([valuesSpec, decided], () => edit.refresh(), { defer: true }));
   createEffect(on(() => source()?.ai().on ?? false, (on) => { if (!on) ai.reset(); edit.refresh(); }, { defer: true }));
   createEffect(on(() => source()?.autonomy(), () => edit.refresh(), { defer: true }));
-  createEffect(on(() => source()?.dismissed().size, () => edit.refresh(), { defer: true }));
+  createEffect(on(dismissedCount, () => edit.refresh(), { defer: true }));
+  // The note's Suggestions choice and the reading of what kind of note it is.
+  const anyway = createMemo(() => source()?.anyway());
+  const noteKind = createMemo(() => source()?.context().kind);
+  createEffect(on([anyway, noteKind], () => edit.refresh(), { defer: true }));
   // The settings load after the first frame; kept answers wait for them.
   createEffect(on(() => !!source()?.answers(), (kept) => { if (kept) ai.restore(); }, { defer: true }));
   createEffect(on(anyOn, (on) => { if (!on) { tracker.reset(); closeMenu(); } }, { defer: true }));

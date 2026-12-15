@@ -41,7 +41,21 @@ export const EMPTY: Result = { visible: [], plan: null };
 
 export const unchecked = { spellcheck: "false" };
 
-export type Change = Pick<Frame, "history" | "pasted">;
+export type Change = Pick<Frame, "history" | "pasted" | "edits">;
+
+// A frame scans the whole note, which on a long one costs more than a
+// keystroke may. Typing gets its frame once the keys pause for TYPING_PAUSE
+// ms, or TYPING_MAX ms after the first key still waiting; meanwhile the
+// last frame's underlines move with the text. Typing: a change of at most
+// TYPED_SIZE characters.
+export const TYPING_PAUSE = 120;
+export const TYPING_MAX = 500;
+export const TYPED_SIZE = 8;
+
+// When the waiting typed edits get their frame, from when the first came.
+export function typingWait(firstAt: number) {
+  return Math.max(0, Math.min(TYPING_PAUSE, firstAt + TYPING_MAX - Date.now()));
+}
 
 // The plan label; an item with a key opens its underline's menu or card.
 // Hidden from screen readers: Alt+Enter on the underline does the same.
