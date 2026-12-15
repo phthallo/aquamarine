@@ -1,8 +1,8 @@
 import { createSignal, onCleanup, For, Show } from "solid-js";
-import { ChevronRight, Copy, Ellipsis, FilePlus, FileText, Folder, FolderInput, FolderOpen, FolderPlus, LayoutTemplate, PanelTop, Pencil, Smile, Star, Trash2 } from "lucide-solid";
+import { ChevronRight, Copy, Ellipsis, FilePlus, FileText, Folder, FolderInput, FolderOpen, FolderPlus, LayoutDashboard, LayoutTemplate, PanelTop, Pencil, Smile, Star, Trash2 } from "lucide-solid";
 import { setTemplate } from "./templates";
 import { useStore } from "../solid";
-import { isNote, type Store } from "../store";
+import { isNote, isNoteOrCanvas, type Store } from "../store";
 import type { Page } from "../types";
 import type { Nav } from "./shell";
 import { draggable, dropInto, type Payload } from "../dnd";
@@ -48,7 +48,7 @@ export function moveDestinations(store: Store, p: Pick<Page, "id" | "kind" | "pa
   if (!p || p.parent_id) out.push({ id: null, label: "Top level" });
   const walk = (list: Page[], trail: string[]) => {
     for (const node of list) {
-      if (isNote(node) || node.id === p?.id) continue;
+      if (isNoteOrCanvas(node) || node.id === p?.id) continue;
       const path = [...trail, node.title || "Untitled"];
       if (node.id !== p?.parent_id) out.push({ id: node.id, label: path.join(" / ") });
       walk(store.pageTree.get(node.id) || [], path);
@@ -213,7 +213,7 @@ export function PageTree(props: TreeProps) {
   }
 
   function Menu(p: { page: Page }) {
-    const noteRow = () => isNote(p.page);
+    const noteRow = () => isNoteOrCanvas(p.page);
     return (
       <ContextMenuContent>
         <Show when={noteRow()} fallback={
@@ -257,7 +257,7 @@ export function PageTree(props: TreeProps) {
           </ContextMenuSub>
         </Show>
         <ContextMenuSeparator />
-        <ContextMenuItem danger onSelect={() => archivePage(props.store, p.page)}><Trash2 size={14} />{isNote(p.page) ? "Archive" : "Delete"}</ContextMenuItem>
+        <ContextMenuItem danger onSelect={() => archivePage(props.store, p.page)}><Trash2 size={14} />{isNoteOrCanvas(p.page) ? "Archive" : "Delete"}</ContextMenuItem>
       </ContextMenuContent>
     );
   }
@@ -276,7 +276,7 @@ export function PageTree(props: TreeProps) {
           onKeyDown={(e: KeyboardEvent) => { if (e.key === "F2" && e.target === e.currentTarget) { e.preventDefault(); startRename(p.page); } }}
           {...draggable({ type: "page", page_id: p.page.id }, noteTitle(p.page))}
         >
-        <span class="glyph">{p.page.icon || <FileText size={14} />}</span>
+        <span class="glyph">{p.page.icon || (p.page.kind === "canvas" ? <LayoutDashboard size={14} /> : <FileText size={14} />)}</span>
         <Title page={p.page} />
         <Show when={props.detail}>
           <Show when={p.page.favorite}><span class="star" title="Favorite">★</span></Show>
@@ -332,7 +332,7 @@ export function PageTree(props: TreeProps) {
   function Nodes(p: { list: Page[]; depth: number }) {
     return (
       <For each={p.list}>{(page) => (
-        <Show when={isNote(page)} fallback={<FolderNode page={page} depth={p.depth} />}>
+        <Show when={isNoteOrCanvas(page)} fallback={<FolderNode page={page} depth={p.depth} />}>
           <NoteRow page={page} depth={p.depth} />
           <Nodes list={children(page.id)} depth={p.depth + 1} />
         </Show>

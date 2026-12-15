@@ -4768,6 +4768,11 @@ export function isNote(page: Page) {
   return !page.kind || page.kind === "page";
 }
 
+// A page that is opened rather than expanded: archived with undo, never a move destination.
+export function isNoteOrCanvas(page: Page) {
+  return isNote(page) || page.kind === "canvas";
+}
+
 // The lowercased names a page links to and its aliases: from the body once
 // it is on this device, else from the server's columns, which an encrypted
 // note leaves empty. Page objects are replaced, never changed, on update.
