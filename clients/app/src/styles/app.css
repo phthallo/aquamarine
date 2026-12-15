@@ -274,13 +274,14 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .tab-item, .wtab-item { position: relative; display: inline-flex; min-width: 0; }
 /* Tabs take their title's width and shrink only once the strip is full, down
    to a readable floor; past that the list scrolls. */
-.tab-list .tab-item { flex: 0 1 auto; min-width: 104px; }
-.tab-list .tab-item > .tab { flex: 1; justify-content: center; }
-/* Even padding keeps the label centred with the close button hidden; the
-   button's glyph sits inside the right padding when it shows. */
-.tab { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 200px; padding: 5px 20px; border: 1px solid transparent; border-bottom: 0; border-radius: var(--radius) var(--radius) 0 0; background: none; color: var(--ink-2); font-size: var(--text-sm); cursor: pointer; white-space: nowrap; transition: color var(--t-state) var(--ease-out), background-color var(--t-state) var(--ease-out); }
+.tab-list .tab-item { flex: 0 1 auto; min-width: 72px; }
+.tab-list .tab-item > .tab { flex: 1; justify-content: flex-start; }
+/* The right padding is the close button's slot, kept empty while it is
+   hidden so the label never moves. */
+.tab { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 200px; padding: 5px 28px 5px 12px; border: 1px solid transparent; border-bottom: 0; border-radius: var(--radius) var(--radius) 0 0; background: none; color: var(--ink-2); font-size: var(--text-sm); cursor: pointer; white-space: nowrap; transition: color var(--t-state) var(--ease-out), background-color var(--t-state) var(--ease-out); }
 .tab .label { overflow: hidden; text-overflow: ellipsis; }
 .tab-item .close, .wtab-item .close { position: absolute; top: 50%; right: 0; translate: 0 -50%; display: inline-flex; width: 24px; height: 24px; padding: 0; align-items: center; justify-content: center; border: 0; border-radius: var(--radius-sm); background: none; color: var(--ink-3); font: inherit; font-weight: 400; cursor: pointer; visibility: hidden; }
+.tab-item .close { right: 4px; }
 /* A short rule between two inactive tabs, none beside the active or the
    hovered one. An extension's tab sits in a .menu-scope wrapper
    (display: contents), so siblings are counted at the list's children. */
