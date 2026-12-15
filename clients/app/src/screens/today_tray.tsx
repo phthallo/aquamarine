@@ -40,6 +40,8 @@ function withoutEmptyAnswer(run: AiRun): AiRun {
 }
 const pad = (n: number) => String(n).padStart(2, "0");
 
+export interface TrayAnswer { question: string; label: string; placeholder: string; send: (text: string) => Promise<boolean>; cancel: () => void }
+
 // The day's note: its journal entries, newest at the bottom, and the write
 // box. Today's box goes to the capture chat; on another day a message is
 // added to that day's note as written. Docked, it is today's tray opened
@@ -51,6 +53,9 @@ export function DayTray(props: {
   // they are written and any AI reply to them has ended (the launcher
   // closes then).
   onSent?: (settled: Promise<unknown>) => void;
+  // Turns the box to answering a question: its words go to `send`, which
+  // resolves false to keep them in the box.
+  answer?: TrayAnswer | null | undefined;
 }) {
   const store = useStore(props.store);
   const daily = () => store().dailyNoteOf(props.date);
@@ -107,7 +112,10 @@ export function DayTray(props: {
     : `Add to ${props.offset === 1 ? "tomorrow's" : "this day's"} note`;
   let input!: HTMLTextAreaElement;
   let log!: HTMLDivElement;
-  const preview = taskPreview(props.store, isToday);
+  const answering = () => props.answer ?? null;
+  const preview = taskPreview(props.store, () => isToday() && !answering());
+  // Focus moves within the Answer press, or a phone keeps its keyboard closed.
+  createEffect(on(answering, (a) => { preview.change("", 0); if (a) input?.focus(); }, { defer: true }));
   createEffect(on(() => props.date, () => preview.change("", 0), { defer: true }));
   // The newest entry is at the bottom.
   createEffect(on(() => [props.date, entries().length, reply()?.status, reply()?.reply?.length], () => queueMicrotask(() => { if (log) log.scrollTop = log.scrollHeight; })));
@@ -185,10 +193,15 @@ export function DayTray(props: {
       {props.children}
       <Show when={isToday()}><CaptureConsent store={props.store} /></Show>
       <Show when={!archived()} fallback={<p class="tray-archived muted">This note is archived.</p>}>
-        <Composer placeholder={placeholder()} label={isToday() ? "Write to today's note" : `Write to ${heading().toLowerCase()}`} ref={(el) => (input = el)} onSend={send} onChange={preview.change}
-          onFiles={isToday() ? sendFiles : undefined} attach={(send) => (attach = send)}
+        <Composer placeholder={answering()?.placeholder ?? placeholder()} label={answering()?.label ?? (isToday() ? "Write to today's note" : `Write to ${heading().toLowerCase()}`)}
+          ref={(el) => (input = el)} onSend={(text) => answering()?.send(text) ?? send(text)} onChange={preview.change}
+          onEscape={answering()?.cancel} onFiles={isToday() && !answering() ? sendFiles : undefined} attach={(send) => (attach = send)}
+          context={answering() && (<>
+            <p>{answering()!.question}</p>
+            <IconButton label="Stop answering" size="sm" onClick={() => { answering()?.cancel(); input.focus(); }}><X size={16} /></IconButton>
+          </>)}
           tools={<>
-            <Show when={isToday()}><FileTools attach={(files) => attach?.(files)} /></Show>
+            <Show when={isToday() && !answering()}><FileTools attach={(files) => attach?.(files)} /></Show>
             {/* The ask entry, in place of the round button that floated over the box. */}
             <Show when={store().aiEnabled && props.nav.ai}>{(ai) => (
               <IconButton label="Ask AI" title={`Ask AI (${keyLabel("Mod+J")})`} class="composer-tool" onClick={() => ai()()}><MessageSquare size={18} aria-hidden="true" /></IconButton>

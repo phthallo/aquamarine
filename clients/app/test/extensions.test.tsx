@@ -37,7 +37,7 @@ import { linkPill, linkedFrom } from "../src/links";
 import { openRecord } from "../src/screens/open_reference";
 import spec from "../src/extensions/spec.json";
 import { ExtensionSources, Extensions } from "../src/screens/settings/extensions";
-import { TrayQuestions } from "../src/screens/tray_questions";
+import { TodayTray } from "../src/screens/tray_questions";
 import { watchAutoEnable } from "../src/extensions/auto_enable";
 import { Notifications } from "../src/screens/notifications";
 import { CollectionEncryption } from "../src/screens/settings/collection_encryption";
@@ -1248,17 +1248,25 @@ describe("the aquamarine object", () => {
       const { server, store } = await personal({ pages: [{ id: uuid(1), title: "memory", body: "I like tea.", updated_at: "2026-11-01T10:00:00Z" }] });
       const el = document.createElement("div");
       document.body.append(el);
-      const dispose = render(() => <TrayQuestions store={store} />, el);
+      const nav = { go: vi.fn(), task: vi.fn(), page: vi.fn() };
+      const dispose = render(() => <TodayTray store={store} nav={nav} date={store.today!.date} />, el);
       const button = (text: string) => [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === text)!;
+      const box = el.querySelector<HTMLTextAreaElement>(".composer textarea")!;
       try {
         await vi.waitFor(() => expect(el.querySelector(".tray-question p")?.textContent).toBe("Who are the people you see or talk to most?"));
-        button("Answer").click();
-        const box = await vi.waitFor(() => { const t = el.querySelector("textarea"); if (!t) throw new Error("no box"); return t; });
-        expect(box.placeholder).toBe("Sam, my sister; Ana from work");
+        // Words typed before Answer stay in the box and become the answer.
         fireEvent.input(box, { target: { value: "Sam, my sister" } });
-        button("Save").click();
+        button("Answer").click();
+        expect(document.activeElement).toBe(box);
+        expect([box.placeholder, box.getAttribute("aria-label")]).toEqual(["Sam, my sister; Ana from work", "Answer: Who are the people you see or talk to most?"]);
+        expect(el.querySelector(".tray-question")).toBeNull();
+        fireEvent.keyDown(box, { key: "Escape" });
+        expect([box.value, box.getAttribute("aria-label")]).toEqual(["Sam, my sister", "Write to today's note"]);
+        button("Answer").click();
+        fireEvent.keyDown(box, { key: "Enter" });
         await vi.waitFor(() => expect(server.state.pages.find((p: { title: string }) => p.title === "memory").body).toBe("I like tea.\n\n## People who matter\n\nSam, my sister\n"));
         await vi.waitFor(() => expect(el.querySelector(".tray-question")).toBeNull());
+        expect([box.value, box.getAttribute("aria-label"), store.captureChat.messages.length]).toEqual(["", "Write to today's note", 0]);
       } finally {
         dispose();
         el.remove();

@@ -1320,8 +1320,6 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tray-question { display: grid; gap: 6px; margin: 0; font-size: var(--text-sm); }
 .tray-question p { margin: 0; color: var(--ink); overflow-wrap: anywhere; }
 .tray-question-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
-.tray-question-form { display: grid; gap: 6px; }
-.tray-question-form textarea { width: 100%; resize: vertical; font: inherit; }
 .tray-undo { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 0; color: var(--ink-2); font-size: var(--text-sm); overflow-wrap: anywhere; }
 /* An entry is one line until opened. Narrow, only the newest shows, as the
    tray under the timeline. */
@@ -1380,6 +1378,8 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .composer { --send: 32px; --composer-inset: 6px; display: flex; flex-direction: column; }
 .composer-box { display: flex; align-items: flex-end; gap: 4px; padding: var(--composer-inset); border: 1px solid var(--line); border-radius: calc(var(--send) / 2 + var(--composer-inset)); background: var(--surface); cursor: text; }
 .composer-box:focus-within { border-color: var(--line-strong); }
+.composer-context { display: flex; align-items: flex-start; gap: 4px; padding-bottom: 4px; font-size: var(--text-sm); color: var(--ink-2); }
+.composer-context > p { flex: 1; min-width: 0; margin: 0; padding-top: 4px; overflow-wrap: anywhere; }
 .composer textarea { flex: 1; min-width: 0; min-height: var(--send); max-height: 40vh; resize: none; border: 0; background: none; font: inherit; line-height: 20px; color: var(--ink); padding: 6px 4px; field-sizing: content; }
 .composer textarea:first-child { padding-left: 10px; }
 .composer textarea:focus, .composer textarea:focus-visible { outline: none; }
