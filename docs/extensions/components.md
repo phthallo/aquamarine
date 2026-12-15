@@ -323,7 +323,10 @@ name@example.com", "At least 1"), the first takes focus, and nothing is
 sent. Checks only the action can make go in the field's `error` with
 `ui.field`; when a form comes back with one, the first field with an
 error takes focus. `error` is for a problem with the form as a whole, such
-as a photo that could not be saved. New records are titled
+as a photo that could not be saved. It shows by Save: under a form page's
+title row, and above the buttons of a short form. When the form comes back
+with one, the page scrolls to it. An action that throws while saving a
+form shows its message in the same place. New records are titled
 "New <singular>" and edits "Edit <name>".
 
 `ui.field(label, input, { error, required, hint })` is one labelled
@@ -345,11 +348,12 @@ task and event forms, at the same height as the other fields.
 ### ui.inlineForm
 
 ```js
-aquamarine.ui.inlineForm(html`<input name="idea" aria-label="Gift idea">`, { action: "gift", submit: "Add", cancel: { action: "close-gift" } });
+aquamarine.ui.inlineForm(html`<input name="idea" aria-label="Gift idea">`, { action: "gift", submit: "Add", cancel: { action: "close-gift" }, error: problem });
 ```
 
 A short form that opens in place, with Cancel and Save under it at the
-right end. It has the same Save, error and leaving rules as `ui.formPage`.
+right end. It has the same Save, error and leaving rules as `ui.formPage`;
+`error` shows above its buttons.
 
 ### ui.section
 

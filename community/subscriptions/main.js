@@ -670,11 +670,13 @@ aquamarine.views.register({
         problem = error;
         return;
       }
-      drafts.delete(path);
+      // Kept until saved, so a failed save still shows what was typed.
+      drafts.set(path, { ...sub });
       // The typed date starts the series the next renewals count from.
       sub.anchor = sub.next_renewal;
       const saved = id === "new" ? (await aquamarine.records.create(SUBS, withoutNulls(sub))).id : id;
       if (id !== "new") await aquamarine.records.update(SUBS, id, sub);
+      drafts.delete(path);
       // The record page shows the saved record at once; its renewals reach
       // the calendar and tasks while it is open.
       reconcile().catch(() => {});

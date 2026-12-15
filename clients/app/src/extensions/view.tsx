@@ -172,11 +172,13 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
         note: (id) => { if (PAGE_ID.test(id)) props.nav.go(`page/${id}`); },
         url: (url) => openExtensionUrl(url),
         command: (name) => { host()?.runCommand(props.extensionId, name).catch((err) => setError(err.message)); },
-        act: (action, data, ask) => {
+        act: (action, data, ask, form) => {
           const yes = ask ? confirm(ask.title, { body: ask.body ?? undefined, action: ask.label ?? undefined, danger: ask.danger }) : Promise.resolve(true);
           // A finished action renders the view again; anything else hands
-          // the frame its submit button back.
-          yes.then((ok) => ok && act(action, data)).then((done) => { if (!done) frame?.post({ t: "idle" }); });
+          // the frame its submit button back, with why a form's save failed.
+          yes.then((ok) => (ok ? act(action, data, form) : false)).then((done) => {
+            if (done !== true) frame?.post(typeof done === "string" ? { t: "idle", error: done } : { t: "idle" });
+          });
         },
         suggest: (kind, text, exclude) => suggestions(props.store, kind, text, exclude),
         ref: (extensionId, recordId) => openRecord(props.store, props.nav, extensionId, recordId),
@@ -216,7 +218,7 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
   createEffect(on(html, (markup) => {
     const h = host();
     if (markup === null || !h) return;
-    ensureFrame(h).post({ t: "render", html: markup, wide: entry()?.wide === true });
+    ensureFrame(h).post({ t: "render", html: markup, wide: entry()?.wide === true, path: props.path });
   }));
   onCleanup(() => {
     if (frame) host()?.setUnsaved(props.extensionId, frame, false);
@@ -228,7 +230,9 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
     note(t.text, "", undo ? { label: undo.label, run: () => act(undo.action, { value: undo.value }) } : undefined);
   }
 
-  async function act(name: string, data: Record<string, unknown>) {
+  // True when done. A form's failure answers its message, which the frame
+  // shows by the form's Save; any other failure shows above the view.
+  async function act(name: string, data: Record<string, unknown>, form = false): Promise<boolean | string> {
     const h = host();
     if (!h || busy()) return false;
     setBusy(true);
@@ -241,6 +245,7 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
       else if (version === props.store.extensionRecordsVersion) load();
       return true;
     } catch (e) {
+      if (form) return (e as Error).message || "Not saved. Try again.";
       setError((e as Error).message);
       return false;
     } finally {

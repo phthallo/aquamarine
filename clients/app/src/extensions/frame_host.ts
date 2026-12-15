@@ -203,7 +203,8 @@ export interface FrameHandlers {
   note(id: string): void;
   url(url: string): void;
   command(name: string): void;
-  act?(action: string, data: Record<string, unknown>, confirm: FrameConfirm | null): void;
+  // `form`: sent by a form's submit, so a failure is told by its Save.
+  act?(action: string, data: Record<string, unknown>, confirm: FrameConfirm | null, form: boolean): void;
   suggest(kind: string, text: string, exclude: string[]): unknown[] | Promise<unknown[]>;
   ref?(extensionId: string, recordId: string): void;
   tag?(name: string): void;
@@ -327,7 +328,7 @@ export function connectFrame(frame: Frame, handlers: FrameHandlers) {
       case "act": {
         const action = str(m.action, 200);
         const data = actData(m.data);
-        if (action && data && activated()) handlers.act?.(action, data, confirmOf(m.confirm));
+        if (action && data && activated()) handlers.act?.(action, data, confirmOf(m.confirm), m.form === true);
         break;
       }
       case "suggest": {
@@ -364,7 +365,9 @@ export function connectFrame(frame: Frame, handlers: FrameHandlers) {
       }
       case "keys": keys = strings(m.keys, 200, 20); break;
       case "drawn": handlers.drawn?.(); break;
+      // A field being typed in, or a message the frame wants seen.
       case "typing":
+      case "show":
         if (Number.isFinite(m.top) && Number.isFinite(m.bottom)) reveal(frame.el, m.top, m.bottom);
         break;
       // Read by Android's Back (android.ts): an open menu closes first, and

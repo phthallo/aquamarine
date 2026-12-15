@@ -225,7 +225,7 @@ A device run of an extension's workflow, where notes are end-to-end encrypted, i
 | `aquamarine.ui.fieldRow` | `...fields` | Fields side by side, wrapping on a narrow pane. |
 | `aquamarine.ui.repeatRow` | `html, { remove }` | One of several rows of the same kind, with a remove button. |
 | `aquamarine.ui.section` | `title, body, { action, toggle, count }` | A heading with an optional count and one quiet action or an on/off switch, then its body. No description slot. |
-| `aquamarine.ui.inlineForm` | `fields, { action, submit, cancel, ready }` | A short form that opens in place, with Cancel and Save under it. |
+| `aquamarine.ui.inlineForm` | `fields, { action, submit, cancel, ready, error }` | A short form that opens in place, with Cancel and Save under it and `error` above them. |
 | `aquamarine.ui.autosave` | `name, value, { action, multiline, placeholder, label, rows, maxLength }` | A field that saves a second after typing stops and on losing focus, with "Saving…" only when slow and Retry when a save fails. |
 | `aquamarine.ui.writingField` | `name, value, { action, label, placeholder, maxLength }` | Free text written as in a note: a quiet heading over a borderless field that grows with its text and saves itself as `autosave` does. |
 | `aquamarine.ui.avatar` | `{ image, name }, { size }` | A round photo, or the name's initials. |

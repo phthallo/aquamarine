@@ -1042,6 +1042,8 @@ aquamarine.views.register({
         close_since: close.since && !SINCE.test(close.since) ? "Write a year, such as 2021, or 2021-04 or 2021-04-12." : ""
       };
       if (Object.values(errors).some(Boolean)) { drafts.set(path, draft); fieldErrors = errors; return; }
+      // Kept until saved, so a failed save still shows what was typed.
+      drafts.set(path, draft);
       const before = id === "new" ? null : (await aquamarine.records.get(PEOPLE, id)).data;
       const person = draftToPerson(draft);
       try {
@@ -1051,10 +1053,10 @@ aquamarine.views.register({
         problem = "That photo could not be saved. Try a smaller one, or save without it.";
         return;
       }
-      drafts.delete(path);
       const tags = { tags: draft.tags };
       const saved = id === "new" ? (await aquamarine.records.create(PEOPLE, withoutNulls(person), tags)).id : id;
       if (id !== "new") await aquamarine.records.update(PEOPLE, id, person, tags);
+      drafts.delete(path);
       // Only once the person no longer points at it.
       if (before?.photo && person.photo !== undefined) await aquamarine.files.delete(before.photo).catch(() => {});
       await syncBirthday(saved, { ...before, ...person });
