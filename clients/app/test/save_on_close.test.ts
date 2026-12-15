@@ -160,6 +160,63 @@ describe("saving on close", () => {
     expect(keptOutbox(OUTBOX(store))).toEqual([expect.objectContaining({ kind: "page.create" })]);
   });
 
+  it("writes the records a plain save left waiting when the page goes, for the next start to restore", async () => {
+    const server = fakeServer();
+    const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
+    const store = new Store(storage, { fetch: server.fetch });
+    await store.refresh();
+    await store.saveNow();
+    server.state.down = true;
+    stop = await saveOnClose(store);
+    await store.createPage("Plain", "Typed offline", null);
+    expect(store.read(SNAPSHOT)).not.toContain("Typed offline");
+    window.dispatchEvent(new Event("pagehide"));
+    expect(store.read(SNAPSHOT)).toContain("Typed offline");
+    const next = new Store(storage, { fetch: server.fetch });
+    next.restore();
+    expect([...next.pages.values()].map((p) => p.body)).toContain("Typed offline");
+    next.stop();
+    store.stop();
+  });
+
+  it("writes the queued records copy within 500 ms without a close event, for a start after a crash to restore", async () => {
+    const server = fakeServer();
+    const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
+    const store = new Store(storage, { fetch: server.fetch });
+    await store.refresh();
+    server.state.down = true;
+    await store.saveNow();
+    vi.useFakeTimers();
+    store.createPage("Crash", "Typed before the crash", null);
+    vi.advanceTimersByTime(501);
+    // No pagehide and no stop: the first store is left as a crash leaves it.
+    const next = new Store(storage, { fetch: server.fetch });
+    next.restore();
+    expect([...next.pages.values()].map((p) => p.body)).toContain("Typed before the crash");
+    next.stop();
+    store.stop();
+  });
+
+  it("writes the records copy once for a run of changes, with the last one", async () => {
+    const server = fakeServer();
+    const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
+    const store = new Store(storage, { fetch: server.fetch });
+    await store.refresh();
+    const page = store.createPage("Draft", "v0", null);
+    await store.flush();
+    server.state.down = true;
+    await store.saveNow();
+    const writes = vi.spyOn(storage, "setItem");
+    vi.useFakeTimers();
+    for (let i = 1; i <= 50; i++) await store.updatePage(page.id, { body: `v${i}` });
+    const copies = () => writes.mock.calls.filter(([k]) => k === SNAPSHOT);
+    expect(copies()).toHaveLength(0);
+    vi.advanceTimersByTime(1000);
+    expect(copies()).toHaveLength(1);
+    expect(JSON.parse(copies()[0][1]).pages.find((p: { title: string }) => p.title === "Draft").body).toBe("v50");
+    store.stop();
+  });
+
   it("saves on closing the desktop window and keeps the app running, then ends it on Quit after the edit is stored sealed", async () => {
     const { store, id } = await sealedWorkspace();
     let closedWith: string | null | undefined;

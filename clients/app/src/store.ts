@@ -194,6 +194,9 @@ type Sealable = "pages" | "calendar_events";
 // How long leaving a workspace waits for a sealed save of the outbox, a
 // capture message being kept, or the kept outbox being read.
 const HOLD_WAIT = 3000;
+// How long a plain save's records copy waits, from the first change, so a
+// run of changes writes it once and after the interaction (see snapshot).
+const RECORDS_DELAY = 500;
 // How many newer saves `savesDone` waits for after the one in flight.
 const SAVE_PASSES = 4;
 // How long a switch or sign-out waits for the answer to the write being
@@ -515,6 +518,9 @@ export class Store extends EventTarget {
   // The last _saveSeq whose save has finished, written or not.
   private _savedSeq = 0;
   private _saving: Promise<void> = Promise.resolve();
+  // A plain save's records copy, waiting for writeRecords (see snapshot).
+  private _recordsDue: (() => void) | null = null;
+  private _recordsTimer: ReturnType<typeof setTimeout> | null = null;
   // Records restored sealed, standing in for their text until it opens.
   private _unopened = new Map<object, SavedSeal>();
   private _opening: Promise<void> | null = null;
@@ -1600,6 +1606,8 @@ export class Store extends EventTarget {
 
   // A workspace or session change: work started before it is thrown away.
   private nextGeneration() {
+    // The waiting copy is the workspace being left's, with its records.
+    this.writeRecords();
     this._generation++;
     // The records are cleared next: until a sync loads them again nothing,
     // such as a workspace folder run, may take them for the workspace's.
@@ -1637,6 +1645,7 @@ export class Store extends EventTarget {
   stale(generation: number) { return generation !== this._generation; }
 
   stop() {
+    this.writeRecords();
     if (this._timer) clearInterval(this._timer);
     this._timer = null;
     if (this._extendTimer) clearTimeout(this._extendTimer);
@@ -4311,11 +4320,18 @@ export class Store extends EventTarget {
     // unknown one, waits for them.
     const waiting = !sealer && (this.sealedHere || unknown() || encrypts(null).pages || encrypts(null).calendar_events);
     if (!waiting && !encrypts(sealer).pages && !encrypts(sealer).calendar_events) {
-      store(this.savedText(data, new Map()));
       this.keepOutbox(key, outbox, new Map());
+      // The records copy costs the most and is only a cache: the outbox
+      // just kept holds the change. It is written once for a run of
+      // changes, RECORDS_DELAY after the first, or at once by
+      // writeRecords (saveNow, leaving the workspace, stop).
+      this._recordsDue = () => store(this.savedText(data, new Map()));
+      this._recordsTimer ??= setTimeout(() => this.writeRecords(), RECORDS_DELAY);
       this._savedSeq = seq;
       return this._outboxWrites;
     }
+    // This save writes newer records; a plain one still waiting is older.
+    this._recordsDue = null;
     this._saving = this._saving.then(async () => {
       if (waiting) {
         await keysFor(this).ready().catch(() => {});
@@ -4551,6 +4567,7 @@ export class Store extends EventTarget {
   // SAVE_PASSES times: saves that keep starting would otherwise never let
   // this return.
   private async savesDone() {
+    this.writeRecords();
     for (let pass = 0; pass < SAVE_PASSES; pass++) {
       const saving = this._saving;
       const writes = this._outboxWrites;
@@ -4565,6 +4582,7 @@ export class Store extends EventTarget {
   // `closing`: the page or window is going, so the Undo window ends and
   // held deletes are queued or sent. A hidden page may come back to Undo.
   saveNow(closing = false): Promise<void> {
+    this.writeRecords();
     this.dispatchEvent(new Event("save-drafts"));
     if (closing) this.commitHolds(true);
     // A capture message being written queues its note write first. A load
@@ -4575,9 +4593,19 @@ export class Store extends EventTarget {
       .then(() => (this.captureChat.keepsPending ? within(this.captureChat.keeping, HOLD_WAIT) : undefined));
   }
 
+  // Writes the records copy a plain save left waiting, if any.
+  private writeRecords() {
+    if (this._recordsTimer) clearTimeout(this._recordsTimer);
+    this._recordsTimer = null;
+    const due = this._recordsDue;
+    this._recordsDue = null;
+    due?.();
+  }
+
   // The snapshot's JSON with each record in `swaps` written as its sealed
   // form, and each record still unopened as the form it was restored from.
   private savedText(data: object, swaps: Map<object, unknown>) {
+    if (!swaps.size && !this._unopened.size) return JSON.stringify(data);
     return JSON.stringify(data, (_key, value) => {
       if (value && typeof value === "object") {
         const swap = swaps.get(value);
