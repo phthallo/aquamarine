@@ -45,6 +45,13 @@ describe("canvas surface", () => {
     expect(surface.querySelector(".canvas-empty")).toBeNull();
   });
 
+  it("opens an arrow's label field on its bend", () => {
+    const { surface } = mount({ nodes: [card("A", 0), card("B", 300, 200)], edges: [{ id: "e1", fromNode: "A", fromSide: "right", toNode: "B" }] });
+    surface.querySelector(".canvas-edge polyline.hit")!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    const field = surface.querySelector<HTMLInputElement>('input[aria-label="Arrow label"]')!;
+    expect([field.style.left, field.style.top]).toEqual(["350px", "50px"]);
+  });
+
   it("draws every card as a rectangle in one 2D canvas when zoomed far out, with none in the page", () => {
     const { key, shown, surface } = mount({ nodes: [card("A", 0), card("B", 300)], edges: [] });
     for (let i = 0; i < 12; i++) key("-");

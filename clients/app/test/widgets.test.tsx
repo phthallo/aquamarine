@@ -338,3 +338,19 @@ describe("Lists screen in a pane", () => {
     store.stop();
   });
 });
+
+describe("recent notes widget", () => {
+  it("lists canvases with the notes, newest first, and leaves folders out", async () => {
+    const pages = [
+      { id: "n1", title: "Trip", kind: "page", body: "", tags: [], updated_at: "2026-11-01T00:00:00Z" },
+      { id: "c1", title: "Board", kind: "canvas", body: "", tags: [], updated_at: "2026-11-03T00:00:00Z" },
+      { id: "f1", title: "Work", kind: "folder", body: "", tags: [], updated_at: "2026-11-04T00:00:00Z" }
+    ];
+    const { container, nav, done } = await mountWidget("recent", { pages });
+    const rows = [...container.querySelectorAll<HTMLAnchorElement>("a.recent")];
+    expect(rows.map((r) => r.firstElementChild?.textContent)).toEqual(["Board", "Trip"]);
+    rows[0].click();
+    expect(nav.page).toHaveBeenCalledWith("c1");
+    done();
+  });
+});
