@@ -13,6 +13,7 @@ import { fmtDay, fmtTime, isoDate, noteTitle, parseTime } from "../format";
 import { allVerb, countLabel, doneLabel, groupActions, itemLabel, mergeContext, pastOf, pastOfAll, pendingTask, type Group, type Thread, type Verb } from "../ai_session";
 import { BulkStatus, marks, revealOnScreen, showChange } from "./ai_inline";
 import { Button } from "~/ui/button";
+import { Composer } from "~/ui/composer";
 import { IconButton } from "~/ui/icon-button";
 import { Decide, heldReason, ProposalRow } from "~/ui/proposal-row";
 import { todayDate } from "./tasks";
@@ -621,7 +622,6 @@ export function QueuedList(props: { store: Store; thread: Thread }) {
 export function AiBar(props: { store: Store; nav: Pick<Nav, "go" | "task" | "page">; route: () => string; onClose: () => void; register?: (focus: () => void) => void; thread?: string | undefined }) {
   const store = useStore(props.store);
   const ai = () => (store(), props.store.ai.find(props.thread) || props.store.ai.thread);
-  const [prompt, setPrompt] = createSignal("");
   const [context, setContext] = createSignal<AiContext>(collectContext(props.route(), true));
   let input!: HTMLTextAreaElement;
   let thread: HTMLDivElement | undefined;
@@ -654,11 +654,11 @@ export function AiBar(props: { store: Store; nav: Pick<Nav, "go" | "task" | "pag
   const parts = useContextParts();
   async function send(text: string, typed = false) {
     text = text.trim();
-    if (!text) return;
+    if (!text) return false;
     const sent = await props.store.ai.ask(text, context(), ai().id, parts.off());
     if (sent) parts.reset();
-    if (sent && typed) setPrompt("");
     if (!typed) input.focus();
+    return sent;
   }
   async function retry(run: AiRun) {
     if (await props.store.ai.retry(run, context(), ai().id, parts.off())) parts.reset();
@@ -668,10 +668,7 @@ export function AiBar(props: { store: Store; nav: Pick<Nav, "go" | "task" | "pag
   const question = () => (!ai().busy && last()?.status === "done" ? last()!.question : null);
 
   function keydown(e: KeyboardEvent) {
-    if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.target === input) {
-      e.preventDefault();
-      send(prompt(), true);
-    } else if (e.key === "Escape") {
+    if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
       props.onClose();
@@ -695,13 +692,11 @@ export function AiBar(props: { store: Store; nav: Pick<Nav, "go" | "task" | "pag
           <QueuedList store={props.store} thread={ai()} />
         </div>
       </Show>
-      <textarea
-        rows={1}
+      <Composer class="ai-ask ai-bar-ask"
         placeholder={ai().busy ? "Queue a message" : runs().length ? (question() ? "Or type an answer" : "Reply") : "Ask, or describe a change"}
-        aria-label="Ask AI"
-        value={prompt()}
-        aria-busy={ai().busy ? "true" : undefined}
-        onInput={(e) => setPrompt(e.currentTarget.value)}
+        label="Ask AI"
+        busy={ai().busy}
+        onSend={(text) => send(text, true)}
         ref={(el) => { input = el; queueMicrotask(() => el.focus()); }}
       />
       <div class="ai-context">

@@ -1,29 +1,35 @@
 import { children, createEffect, createSignal, Show, type JSX } from "solid-js"
 import { ArrowUp, Mic } from "lucide-solid"
 
-import { Button } from "~/ui/button"
 import { fitText } from "~/lib/fit_text"
 import { cn } from "~/lib/utils"
 
 // A write box that grows with its text: Enter sends, Shift+Enter makes a
-// new line. The box draws the border and focus state; the textarea has none.
-// The trailing button is the row's only filled one: Send, or Talk while the
-// box is empty and `onRecord` is set.
+// new line. One box holds everything: the tools at its start, the text, and
+// a round Send at its end, filled only while there is text to send. While
+// the box is empty and `onRecord` is set, Talk takes Send's place.
 export function Composer(props: {
   placeholder: string
   label?: string
-  onSend: (text: string) => void
+  // A send that resolves false puts the text back, unless something new
+  // was typed meanwhile.
+  onSend: (text: string) => void | Promise<boolean>
   onRecord?: (() => void) | undefined
-  // Icon buttons in a row under the box.
+  onEscape?: (() => void) | undefined
+  // Sending now queues behind work already running.
+  busy?: boolean | undefined
+  // Icon buttons at the start of the box, such as an attach menu.
   tools?: JSX.Element
+  // Quiet extras just before Send, such as what a question is sent with.
+  end?: JSX.Element
   // Files pasted or dropped into the box, or handed to `attach`, sent with
   // the words typed so far, which leave the box.
   onFiles?: ((files: File[], text: string) => void) | undefined
   attach?: (send: (files: File[]) => void) => void
   // The text and caret position after each edit or caret move.
   onChange?: (text: string, caret: number) => void
-  ref?: (el: HTMLTextAreaElement) => void
-  class?: string
+  ref?: ((el: HTMLTextAreaElement) => void) | undefined
+  class?: string | undefined
 }) {
   const [text, setText] = createSignal("")
   let input!: HTMLTextAreaElement
@@ -31,13 +37,15 @@ export function Composer(props: {
   createEffect(() => { text(); fitText(input) })
   const empty = () => !text().trim()
   const tools = children(() => props.tools)
-  function send() {
+  // The box empties at once, so a message typed while the last one is still
+  // going out is sent too (the AI queues it).
+  async function send() {
     const value = text()
     if (!value.trim()) return
     setText("")
     props.onChange?.("", 0)
-    props.onSend(value)
     input.focus()
+    if ((await props.onSend(value)) === false && !text()) setText(value)
   }
   function sendFiles(files: File[]) {
     if (!files.length || !props.onFiles) return
@@ -50,16 +58,22 @@ export function Composer(props: {
   props.attach?.(sendFiles)
   const dragsFiles = (e: DragEvent) => !!props.onFiles && !!e.dataTransfer?.types.includes("Files")
   return (
-    <form class={cn("composer", props.class)} onSubmit={(e) => { e.preventDefault(); send() }}>
+    <form class={cn("composer", props.class)} onSubmit={(e) => { e.preventDefault(); void send() }}>
+      {/* A press on the box's padding puts the caret in the text. */}
       <div class="composer-box"
+        onPointerDown={(e) => { if (e.target === e.currentTarget) { e.preventDefault(); input.focus() } }}
         onDragOver={(e) => { if (dragsFiles(e)) e.preventDefault() }}
         onDrop={(e) => { if (!dragsFiles(e)) return; e.preventDefault(); sendFiles([...e.dataTransfer!.files]) }}>
+        <Show when={tools.toArray().length}>
+          <div class="composer-tools">{tools()}</div>
+        </Show>
         <textarea
           ref={(el) => { input = el; props.ref?.(el) }}
           rows={1}
           value={text()}
           placeholder={props.placeholder}
           aria-label={props.label ?? props.placeholder}
+          aria-busy={props.busy ? "true" : undefined}
           onInput={(e) => { setText(e.currentTarget.value); changed() }}
           onKeyUp={(e) => { if (e.key.startsWith("Arrow") || e.key === "Home" || e.key === "End") changed() }}
           onClick={changed}
@@ -69,17 +83,26 @@ export function Composer(props: {
             e.preventDefault()
             sendFiles(images)
           }}
-          onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send() } }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+              e.preventDefault()
+              if (!e.repeat) void send()
+            } else if (e.key === "Escape" && e.isComposing) {
+              e.stopPropagation()
+            } else if (e.key === "Escape" && props.onEscape) {
+              e.preventDefault()
+              e.stopPropagation()
+              props.onEscape()
+            }
+          }}
         />
+        {props.end}
         <Show when={props.onRecord && empty() ? props.onRecord : undefined} fallback={
-          <Button type="submit" class="composer-action" disabled={empty()}><ArrowUp aria-hidden="true" />Send</Button>
+          <button type="submit" class="composer-send" aria-label="Send" title="Send (Enter)" disabled={empty()}><ArrowUp size={18} aria-hidden="true" /></button>
         }>{(record) => (
-          <Button type="button" class="composer-action" onClick={() => record()()}><Mic aria-hidden="true" />Talk</Button>
+          <button type="button" class="composer-send composer-talk" aria-label="Talk" title="Talk" onClick={() => record()()}><Mic size={18} aria-hidden="true" /></button>
         )}</Show>
       </div>
-      <Show when={tools.toArray().length}>
-        <div class="composer-tools">{tools()}</div>
-      </Show>
     </form>
   )
 }
