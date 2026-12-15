@@ -520,9 +520,11 @@ pub(crate) fn task(raw: &Value, projects: &[String]) -> Result<DraftTask, String
 /// The member's answers as the "memory" note or "About me" keeps them: a
 /// heading per question, then its facts one per line, or the answer as
 /// typed and the follow-up's answer when it has no facts. None when the
-/// member answered nothing.
+/// member answered nothing. A line that repeats an earlier one, in any
+/// section, is left out (see [`repeats`]).
 fn remembered(setup: &MemberSetup) -> Option<String> {
     let mut sections = Vec::new();
+    let mut kept: Vec<Vec<String>> = Vec::new();
     for (question, heading) in QUESTIONS {
         let facts: Vec<String> = setup
             .facts
@@ -544,11 +546,50 @@ fn remembered(setup: &MemberSetup) -> Option<String> {
         } else {
             facts
         };
+        let lines: Vec<String> = lines
+            .into_iter()
+            .filter(|line| {
+                let words = words(line);
+                let new = !kept.iter().any(|earlier| repeats(&words, earlier));
+                if new {
+                    kept.push(words);
+                }
+                new
+            })
+            .collect();
         if !lines.is_empty() {
             sections.push(format!("## {heading}\n\n{}", lines.join("\n")));
         }
     }
     (!sections.is_empty()).then(|| sections.join("\n\n"))
+}
+
+/// Words that say nothing on their own about the person.
+const FILLER: &[&str] = &[
+    "a", "an", "the", "and", "or", "of", "to", "in", "on", "at", "for", "with", "from", "is",
+    "are", "be", "it", "its", "they", "their", "them", "you", "your", "i", "my", "me",
+];
+
+/// A line's words, lowercase, without punctuation or filler.
+fn words(line: &str) -> Vec<String> {
+    line.split(|c: char| !c.is_alphanumeric() && c != '\'')
+        .map(|w| w.trim_matches('\'').to_lowercase())
+        .filter(|w| !w.is_empty() && !FILLER.contains(&w.as_str()))
+        .collect()
+}
+
+/// Whether a line with `words` says what an earlier line with `earlier`
+/// already said: the same words, or, for a line of three words or more,
+/// at least four in five of its words found in the earlier line.
+fn repeats(words: &[String], earlier: &[String]) -> bool {
+    if words.is_empty() || words == earlier {
+        return true;
+    }
+    if words.len() < 3 {
+        return false;
+    }
+    let found = words.iter().filter(|w| earlier.contains(w)).count();
+    found * 5 >= words.len() * 4
 }
 
 /// Writes the member's answers where the assistant reads them: the
@@ -1115,5 +1156,74 @@ mod tests {
                 "{body}"
             );
         }
+    }
+
+    #[test]
+    fn the_memory_note_leaves_out_repeated_lines() {
+        // In order; `false` marks a line that repeats an earlier one.
+        let lines = [
+            (
+                "working_on",
+                "Website redesign is one of your current projects.",
+                true,
+            ),
+            (
+                "working_on",
+                "website redesign is one of your current projects",
+                false,
+            ),
+            (
+                "working_on",
+                "Website redesign is one of their current projects!",
+                false,
+            ),
+            ("working_on", "Kitchen renovation at home", true),
+            ("working_on", "Kitchen reno", true),
+            ("days", "Gym before work, around 7ish", true),
+            ("days", "Working on the website redesign", true),
+            ("days", "Gym before work", false),
+            ("dropping", "Keeps losing track of paying bills.", true),
+            (
+                "dropping",
+                "Keeps losing track of replying to emails.",
+                true,
+            ),
+            (
+                "dropping",
+                "Forgets birthdays; Mum's birthday is 14 February",
+                true,
+            ),
+            ("dropping", "Mum's birthday: 14 Feb", true),
+            (
+                "people",
+                "Sam from design; you pair a lot, usually on Thursdays.",
+                true,
+            ),
+            ("people", "You usually pair with Sam on Thursdays.", false),
+            ("people", "Priya is your manager.", true),
+            ("people", "Priya: manager, approves leave", true),
+            ("people", "Jess", true),
+            ("people", "jess", false),
+            ("people", "Jess (partner)", true),
+        ];
+        let setup = MemberSetup {
+            facts: lines
+                .iter()
+                .map(|(question, text, _)| Fact {
+                    question: question.to_string(),
+                    text: text.to_string(),
+                    kind: "note".into(),
+                    value: None,
+                })
+                .collect(),
+            ..MemberSetup::default()
+        };
+        let note = remembered(&setup).unwrap();
+        let written: Vec<&str> = note
+            .lines()
+            .filter(|l| !l.is_empty() && !l.starts_with("## "))
+            .collect();
+        let expected: Vec<&str> = lines.iter().filter(|l| l.2).map(|l| l.1).collect();
+        assert_eq!(written, expected, "{note}");
     }
 }
