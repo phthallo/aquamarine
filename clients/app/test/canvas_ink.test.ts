@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { moveNodes } from "../src/canvas/edit";
 import { MAX_POINTS, erasedBy, makeStroke, readInk, writeInk, type InkPoint, type Stroke } from "../src/canvas/ink";
 import { INK } from "../src/canvas/merge";
 import { PenInput, type PointerLike } from "../src/canvas/pen_input";
@@ -17,6 +18,13 @@ describe("canvas ink storage", () => {
     saved[INK].push(null, { id: "", points: [[0, 0]], size: 4 }, { id: "s3", points: [["a", 0]], size: 4 }, { id: "s4", points: [[0, 0]], size: -1 }, { id: "s5", points: [[2, 2], [3]], size: 2 });
     expect(readInk(saved).map((s) => [s.id, s.points])).toEqual([["s1", [[0, 0], [10, 5]]], ["s2", [[1, 1, 0.4]]], ["s5", [[2, 2]]]]);
     expect(INK in writeInk(saved, [])).toBe(false);
+  });
+
+  it("gives the same strokes for a canvas whose ink a card move left alone, so the ink layer does not draw them again", () => {
+    const doc = writeInk({ nodes: [{ id: "a", type: "text", text: "Hi", x: 0, y: 0, width: 10, height: 10 }], edges: [] }, [stroke("s1", [[0, 0], [10, 5]])]);
+    const moved = moveNodes(doc, ["a"], 40, 0);
+    expect(moved.nodes[0]!.x).toBe(40);
+    expect(readInk(moved)).toBe(readInk(doc));
   });
 
   it("rounds points to half a pixel, drops repeats, keeps pen pressure and simplifies past 2,000 points", () => {

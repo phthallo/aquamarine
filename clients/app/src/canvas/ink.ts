@@ -34,10 +34,19 @@ export function strokeId() {
 }
 
 // The strokes of a parsed canvas file. Malformed entries are left out, so a
-// file edited by hand still opens.
+// file edited by hand still opens. A canvas edit that leaves the ink alone
+// keeps its list, so the strokes read from it are kept too: a card dragged
+// over hundreds of strokes does not read them all on each move.
+const READ = new WeakMap<unknown[], { length: number; strokes: Stroke[] }>();
 export function readInk(doc: Record<string, unknown>): Stroke[] {
   const raw = doc[INK];
   if (!Array.isArray(raw)) return [];
+  let read = READ.get(raw);
+  if (read?.length !== raw.length) READ.set(raw, (read = { length: raw.length, strokes: readStrokes(raw) }));
+  return read.strokes;
+}
+
+function readStrokes(raw: unknown[]): Stroke[] {
   const strokes: Stroke[] = [];
   for (const s of raw as unknown[]) {
     if (!s || typeof s !== "object") continue;

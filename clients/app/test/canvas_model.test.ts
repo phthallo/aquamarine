@@ -57,6 +57,7 @@ describe("canvas model", () => {
     ["not JSON", "{", "is not a JSON object"],
     ["a list", "[]", "is not a JSON object"],
     ["a NUL in a value", body({ nodes: [node("a", { text: "x\0" })] }), "holds a NUL character"],
+    ["a NUL after a backslash", body({ nodes: [node("a", { text: "x\\\0" })] }), "holds a NUL character"],
     ["nodes not a list", body({ nodes: {} }), "has nodes that is not a list"],
     ["edges not a list", body({ edges: "x" }), "has edges that is not a list"],
     ["too many nodes", body({ nodes: Array.from({ length: 5001 }, (_, i) => node(`n${i}`)) }), "has more than 5000 nodes"],
@@ -77,6 +78,12 @@ describe("canvas model", () => {
   ])("refuses %s as the server does", (_, text, problem) => {
     expect(canvasProblem(text)).toBe(problem);
     expect(parseCanvas(text)).toBeNull();
+  });
+
+  it("takes the typed text \\u0000 as text, not a NUL", () => {
+    const typed = body({ nodes: [node("a", { text: "write \\u0000 for NUL" })] });
+    expect(canvasProblem(typed)).toBeNull();
+    expect((parseCanvas(typed)!.nodes[0] as { text: string }).text).toBe("write \\u0000 for NUL");
   });
 
   it("counts the 2 MB limit in bytes and takes 1.0 as a whole number", () => {

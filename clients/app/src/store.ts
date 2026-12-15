@@ -21,7 +21,7 @@ import { AiSession } from "./ai_session";
 import { CaptureChat } from "./capture";
 import { Attachments, renameLinks, type Placed } from "./attachments";
 import { mergeCanvas } from "./canvas/merge";
-import { canvasMarkdown, fileNotes, parseCanvas } from "./canvas/model";
+import { canvasTexts, fileNotes, parseCanvas } from "./canvas/model";
 import { outboxDb, storageOutbox, type OutboxDb } from "./outbox_db";
 import { clearNote, clearUndo, errorText, note, undoWindow, undoWindowOver } from "./notify";
 import { withSection } from "./note_section";
@@ -4790,14 +4790,34 @@ export function isNoteOrCanvas(page: Page) {
 // it is on this device, else from the server's columns, which an encrypted
 // note leaves empty. Page objects are replaced, never changed, on update.
 const NAMES = new WeakMap<Page, { links: Set<string>; aliases: string[]; refs: string[]; ids?: string[] }>();
+
+// The links and references of one canvas text card, kept by its text: a
+// canvas saved after a card moved or a stroke was drawn reads only the
+// cards whose text changed.
+const CARD_NAMES = new Map<string, { links: Set<string>; refs: string[] }>();
+const CARD_NAMES_KEPT = 5000;
+function cardNames(text: string) {
+  let names = CARD_NAMES.get(text);
+  if (!names) {
+    if (CARD_NAMES.size >= CARD_NAMES_KEPT) CARD_NAMES.clear();
+    CARD_NAMES.set(text, (names = { links: linkTargets(text), refs: referencesIn(text) }));
+  }
+  return names;
+}
 function namesOf(page: Page) {
   let names = NAMES.get(page);
   if (!names && page.kind === "canvas" && page.body != null) {
     // A canvas links the notes on its file cards and those its text cards link.
     const canvas = parseCanvas(page.body);
-    const text = canvas ? canvasMarkdown(canvas) : "";
     const files = canvas ? fileNotes(canvas) : { ids: [], titles: [] };
-    names = { links: new Set([...files.titles.map((t) => t.toLowerCase()), ...linkTargets(text)]), aliases: [], refs: referencesIn(text), ids: files.ids };
+    const links = new Set(files.titles.map((t) => t.toLowerCase()));
+    const refs = new Set<string>();
+    for (const text of canvas ? canvasTexts(canvas) : []) {
+      const card = cardNames(text);
+      for (const l of card.links) links.add(l);
+      for (const r of card.refs) refs.add(r);
+    }
+    names = { links, aliases: [], refs: [...refs], ids: files.ids };
     NAMES.set(page, names);
   }
   if (!names) {
