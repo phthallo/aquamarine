@@ -1,11 +1,14 @@
 // @vitest-environment jsdom
-import { describe, it, expect, afterEach, vi } from "vitest";
+import { describe, it, expect, afterEach, beforeAll, vi } from "vitest";
 import { render, cleanup, fireEvent, waitFor } from "@solidjs/testing-library";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { App } from "../src/app";
 import { finishTask } from "../src/notify";
 import { screen } from "./screen_media";
+import { preload } from "./preload";
+
+beforeAll(() => preload("screens/today", "screens/views", "screens/pages", "screens/settings", "screens/task_editor"));
 
 const wait = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 const palette = () => document.querySelector<HTMLElement>(".palette");
@@ -236,7 +239,7 @@ describe("today's tray on another page", () => {
     fireEvent.click(document.querySelector<HTMLElement>('[aria-label="Previous day"]')!);
     await wait();
     expect(document.querySelector(".content .today-tray h2")?.textContent).toContain("Yesterday's note");
-    const button = document.querySelector<HTMLElement>('.side [aria-label="Capture"]')!;
+    const button = document.querySelector<HTMLElement>('.side [aria-label="Search and commands"]')!;
     button.focus();
     fireEvent.keyDown(document, { key: "n", code: "KeyN", altKey: true });
     await wait();

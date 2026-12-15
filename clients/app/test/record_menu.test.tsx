@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeAll } from "vitest";
 import { render } from "solid-js/web";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
@@ -8,6 +8,9 @@ import { runFrame } from "../src/extensions/frame.js";
 // Loaded with the file, while the window exists: the Focus route imports it
 // lazily, and a load that finished after teardown would throw.
 import "../src/screens/focus";
+import { preload } from "./preload";
+
+beforeAll(() => preload("screens/today", "screens/views", "screens/pages", "screens/calendar", "screens/routines", "extensions/view"));
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const rightClick = (el: Element) => {

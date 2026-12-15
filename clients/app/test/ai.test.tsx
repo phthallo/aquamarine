@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
+import { describe, it, expect, afterEach, beforeAll, beforeEach, vi } from "vitest";
 import { render, cleanup, fireEvent } from "@solidjs/testing-library";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
@@ -8,6 +8,9 @@ import { settingsScreen } from "../src/screens/settings";
 import { openExternal } from "../src/platform.js";
 import { keysFor } from "../src/collection_keys";
 import { aiSuggestionsOn } from "../src/suggest_setting";
+import { preload } from "./preload";
+
+beforeAll(() => preload("screens/today", "screens/views", "screens/pages", "extensions/view"));
 
 vi.mock("../src/platform.js", async (original) => ({ ...(await original<object>()), openExternal: vi.fn(), localFs: () => null }));
 
