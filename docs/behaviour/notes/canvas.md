@@ -6,7 +6,7 @@ A canvas is a note with kind "canvas" that shows its cards on a surface the user
 
 The surface fills the note area. An empty canvas shows "Drag notes or records here." and an "Add text card" button, which adds an empty text card in the middle of the view and starts editing it. The button is not shown on a read-only canvas. The word and character counts under a note are not shown for a canvas.
 
-This document covers the surface (moving around, selecting, moving and resizing cards, deleting, undo, arrows, groups and the keyboard) and what each card shows. Pen drawing is under [Pen](#pen). How two devices' versions of a canvas merge is in [conflict copies](conflict-copies.md).
+This document covers the surface (moving around, selecting, moving and resizing cards, deleting, undo, arrows, groups and the keyboard), what each card shows, dropping records, asking the AI, the pen, export, and the list a phone can show instead. How two devices' versions of a canvas merge is in [conflict copies](conflict-copies.md).
 
 ## The simple case
 
@@ -61,7 +61,7 @@ From the keyboard, C on a selected card (not a group) starts an arrow from it to
 ### Editing and opening
 
 - Enter on a selected text card or group starts editing it. Enter on a note or link card opens it. Double-click does the same.
-- Double-click on empty space adds an empty text card there and starts editing it. A double-tap on touch does not, because two quick taps while panning are common; on touch, the "Add text card" button on an empty canvas is the only way to add a text card.
+- Double-click on empty space adds an empty text card there and starts editing it. A double-tap on touch does not, because two quick taps while panning are common. On touch, a text card is added with the toolbar's Add text card button, or the empty canvas's button.
 
 ### Cards
 
@@ -72,7 +72,7 @@ At the full level of detail each card shows its contents:
 - **Missing note or file.** When no note or attachment matches, the card has a dashed border and shows the note's title (the file name without `.md`), or another file's full name, in muted ink, as missing links do. A screen reader reads it as "Missing note: Plan", "Missing canvas: Board" or "Missing file: photo.png".
 - **Image or other attachment** (a file node naming an attachment). An image fills the card. Any other file shows its name; clicking it downloads the file.
 - **Record card** (a text card whose whole text is one `aquamarine:` link, such as `[Buy milk](aquamarine:aquamarine/task-<id>)`). The record's chip, with its icon and current name; clicking the chip opens the record. A task has a tick box that completes it (with Undo) or reopens it. An event shows its start time, or "All day". A record that cannot be read shows its saved name in the missing style.
-- **Text card.** The text rendered as Markdown. An empty text card shows "Double-click to write".
+- **Text card.** The text rendered as Markdown. An empty text card shows "Double-click to write", or "Tap to write" on a touch device.
 - **Link card.** The site's host name, which opens the address in a new window, and the full address under it. A screen reader reads it as "Link: " and the address; Tab to it and Enter opens it.
 - **Group.** Its name, or "Group" when it has none.
 
@@ -109,7 +109,7 @@ While a canvas is open, each finished text answer shows a drag handle and "Place
 ### Delete and undo
 
 - Delete or Backspace deletes the selection, with the arrows to and from deleted cards. A note reads "Deleted a card", "Deleted N cards" or "Deleted an arrow", with an Undo button. Undo puts back what was deleted in its old place and does not undo later changes.
-- Ctrl+Z undoes a canvas change. Ctrl+Shift+Z and Ctrl+Y redo it. These work while the canvas is open.
+- Ctrl+Z undoes a canvas change. Ctrl+Shift+Z and Ctrl+Y redo it.
 
 ### Duplicate, group and order
 
@@ -129,7 +129,7 @@ While a canvas is open, each finished text answer shows a drag handle and "Place
 
 ### Export
 
-- The note's options menu (the "..." beside the title) has Export as SVG and Export as PNG on a canvas. Either saves the whole canvas, whatever the view: every card, group, arrow and stroke, with a margin around them, in the current theme's colours and fonts. The file is named after the note, and a toast says it was exported.
+- The note's options menu (the "..." beside the title, or the top bar's More on a phone) has Export as SVG and Export as PNG on a canvas. Either saves the whole canvas, whatever the view: every card, group, arrow and stroke, with a margin around them, in the current theme's colours and fonts. The file is named after the note, and a toast says it was exported.
 - Cards show their title or text, wrapped to the card and cut with an ellipsis where it runs out. Note, record and link previews are not drawn, only their titles. A PNG has two pixels per canvas unit, fewer when that would pass 8,192 pixels a side.
 
 ## Modifiers
@@ -137,7 +137,7 @@ While a canvas is open, each finished text answer shows a drag handle and "Place
 | Variant | Behaviour |
 |---|---|
 | Touch device | One-finger pan, two-finger pinch, tap to select, hold to drag. Handles are larger. The detail limit is 150 cards. |
-| Phone width | The page toolbar has a list button. It shows the cards as a list in reading order, drawn as on the canvas (Markdown rendered, a task with its checkbox), with groups as headings. A tap on a text card edits it with the canvas's editor, and the change saves when it loses focus; a tap on its checkbox, a link or a record does not. A tap on a note card opens its note, and only web addresses become links. Positions and arrows are unchanged. The canvas comes back on the next visit. |
+| Phone width | The page toolbar has a "Show as list" button. It shows the cards as a list in reading order, drawn as on the canvas (Markdown rendered, a task with its checkbox), with groups as headings. A tap on a text card edits it with the canvas's editor, and the change saves when it loses focus; a tap on its checkbox, a link or a record does not. A tap on a note card opens its note, and only web addresses become links. Positions and arrows are unchanged. A screen reader reads each row by the card's title, a record card by its record's name, and a missing note or file as "Plan, cannot be found". Rows that edit or open take focus with Tab, say "Enter to edit" or "Enter to open", and do that on Enter. "Show as canvas" goes back, and so does the next visit. |
 | Mouse | Wheel pans; Ctrl+wheel zooms. |
 | Locked note, or keys not yet available in an encrypted workspace | The canvas is read-only. Pan, zoom and select work. Nothing changes. |
 
@@ -157,15 +157,18 @@ While a canvas is open, each finished text answer shows a drag handle and "Place
 - Zoom stops at 5% and 400%. Fit never zooms in past 100%, so a single small card does not fill the screen.
 - Undo of a delete restores the cards where they were, even if the canvas has changed since.
 - A read-only canvas keeps its selection and view; only changes are refused.
-- When a change from another device or tab deletes the card being edited, the arrow whose label is being typed, or a card in a keyboard arrow being made, that editing or arrow-making ends.
+- When a change arrives from another tab or device, the cards are replaced and the view stays where it is. Selected cards that are still there stay selected. Ctrl+Z then has nothing to undo from before the change. If the change deletes the card being edited, the arrow whose label is being typed, or a card in a keyboard arrow being made, that editing or arrow-making ends.
 - A card with a custom hex colour is tinted and bordered like a preset card, its border darkened the same way in the light theme.
 
 ## Open questions and verification
 
 - **Not covered here.** Exporting a selection rather than the whole canvas.
 - **Not built yet.** Dropping a block of a note, and pasting a web address or an image to make a card.
+- Keyboard and screen readers: `clients/app/test/canvas_surface.test.tsx` has "lets Tab leave the canvas after the last card and Shift+Tab before the first", "takes Tab past the last card to the next control after the canvas", "reaches a group with Tab before the cards inside it", "selects cards with Tab in reading order and moves them with the arrows, by 64 with Shift", "connects two cards from the keyboard with C, picking the target with Tab, and names the arrow on both cards" and "selects every card with Ctrl+A, so the keyboard can group several". `clients/app/test/canvas_cards.test.tsx` "cards for screen readers" covers the missing and link names, and Tab then Enter on a link card.
+- Opening and levels of detail: `clients/app/test/canvas_viewport.test.ts` covers the fit, the phone's opening view, culling and reading order. `clients/app/test/canvas_surface.test.tsx` has "draws every card as a rectangle in one 2D canvas when zoomed far out, with none in the page".
 - Cards: `clients/app/test/canvas_cards.test.tsx`, and in `clients/app/test/canvas_surface.test.tsx` "edits the card under a double-click that pointer capture aimed at the surface, adding no card". Checked in a running build: pen strokes draw over cards, a double-click edits the card under it with the pen off and edits none with the pen on, and typing P in a card's editor does not switch to the pen.
-- Touch: `clients/app/test/canvas_touch.test.ts` covers the gesture model. `clients/app/test/canvas_surface.test.tsx` has "starts no text card when empty space is double-tapped", "selects a card with a tap and starts editing it with a second tap", "pans when a finger drags a card at once, and moves a long-pressed card in canvas units as one undo step" and "puts a held card back when a pen comes down, and ignores fingers while the pen draws". The list: `clients/app/test/canvas_card_list.test.tsx`. Not tried on an Android device.
+- Touch: `clients/app/test/canvas_touch.test.ts` covers the gesture model. `clients/app/test/canvas_surface.test.tsx` has "starts no text card when empty space is double-tapped", "selects a card with a tap and starts editing it with a second tap", "pans when a finger drags a card at once, and moves a long-pressed card in canvas units as one undo step" and "puts a held card back when a pen comes down, and ignores fingers while the pen draws". Not tried on an Android device.
+- The list: `clients/app/test/canvas_card_list.test.tsx` covers reading order, drawing, tap to edit and open, names and keyboard, and read only.
 - AI: `clients/app/test/canvas_point.test.ts` covers what Ctrl+J asks about. `clients/app/test/canvas_cards.test.tsx` has "makes a text card from a dragged answer block, the question in bold above it" and "makes cards for records listed in an answer, by their own payload, and none for the canvas itself". `clients/app/test/ai_layouts.test.tsx` has "beside changes: Ctrl+J on an empty spot asks about the whole canvas, and Place on canvas puts the answer there as a text card" and "beside changes: a text card on an encrypted canvas goes only once the workspace's AI opt-in is given from the card"; `clients/app/test/canvas_ai.test.ts` covers what each card sends. Dragging the handle onto a canvas was checked in headless Chromium on 2026-12-15, not in a test.
 - Pen: `clients/app/test/canvas_ink_layer.test.tsx` "saves a pen stroke as one change, beside the cards, without the surface seeing the pen"; "leaves touch to the surface, and a mouse too until P or E picks a tool"; "removes every stroke one eraser press crosses in one change, and keeps the rest"; "leaves a pen on a card to the surface with the select tool, and inks over it with the pen tool"; "keeps a double-click that drew from the surface, so it starts no text card"; "pans instead of drawing while Space is held, with the pen tool on"; "takes Escape to leave the pen tool only, and lets it through to the surface with the select tool"; "draws only the strokes on screen and in the margin around it, and follows a pan"; "saves the next stroke in the colour picked from the toolbar's colour button"; "asks the surface for a text card from the toolbar's Add text card button". `clients/app/test/canvas_ink.test.ts` covers storage, rounding and simplifying, eraser hit tests and which pointer inks.
 - Export: `clients/app/test/canvas_export.test.ts` "draws cards, arrows and ink in the look's colours, framing all of them" and the text-wrapping test. The theme colours, the menu items and the saved files were checked by hand in Chromium, light and dark.
