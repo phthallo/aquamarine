@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { edgePoints } from "../src/canvas/edges";
-import { cull, DOM_CAP, drawnRect, fit, levelFor, openingView, readingOrder, toCanvas, toScreen, wheelFactor, zoomAt, type Box } from "../src/canvas/viewport";
+import { cull, DOM_CAP, keepMounted, drawnRect, fit, levelFor, openingView, readingOrder, toCanvas, toScreen, wheelFactor, zoomAt, type Box } from "../src/canvas/viewport";
 
 describe("canvas viewport", () => {
   // (zoom before, factor, zoom after)
@@ -74,6 +74,22 @@ describe("canvas viewport", () => {
       { x: 200, y: 0, width: 100, height: 80 }
     ];
     expect(readingOrder(cards)).toEqual([2, 3, 0, 1]);
+  });
+});
+
+describe("canvas mounted cards", () => {
+  it("keeps cards that left the view, and past the cap unmounts the least recently visible first", () => {
+    let seen = keepMounted(new Map(), ["a", "b", "c"], 3, 1);
+    seen = keepMounted(seen, ["b", "c"], 3, 2);
+    seen = keepMounted(seen, ["c"], 3, 3);
+    expect([...seen.keys()].sort()).toEqual(["a", "b", "c"]);
+    seen = keepMounted(seen, ["d", "e"], 3, 4);
+    expect([...seen.keys()].sort()).toEqual(["c", "d", "e"]);
+  });
+
+  it("never unmounts a visible card, even past the cap", () => {
+    const seen = keepMounted(new Map([["old", 1]]), ["a", "b", "c"], 2, 2);
+    expect([...seen.keys()].sort()).toEqual(["a", "b", "c"]);
   });
 });
 
