@@ -18,7 +18,7 @@ import { Segmented } from "~/ui/segmented";
 import { NARROW, useMedia } from "~/ui/responsive";
 import { noteMore, setNoteMore, type NoteMore } from "./bottom_nav";
 import { attempt, note, undoNote } from "../notify";
-import { parseCanvas } from "../canvas/model";
+import { parseCanvas, type FileNode } from "../canvas/model";
 import { LoadState } from "./load_state";
 import { editedAt, fmtDate, fmtFullDate, fmtRelative, isoDate, noteTitle } from "../format";
 import { tagChipClass } from "../views/task_views";
@@ -497,9 +497,11 @@ function PageEditor(props: PageViewProps) {
   // The canvas as it is on screen, unsaved changes included.
   function exportCanvas(format: "svg" | "png") {
     void attempt(async () => {
-      const { exportCanvas: save } = await import("../canvas/export");
+      const [{ exportCanvas: save }, { cardPage, isAttachmentPath, baseName }] = await Promise.all([import("../canvas/export"), import("../canvas/cards/resolve")]);
       const canvas = parseCanvas(body()) ?? { nodes: [], edges: [] };
-      if (await save(canvas, title(), format)) note(`Exported ${title().trim() || "Canvas"} as ${format.toUpperCase()}`);
+      const store = props.store;
+      const missing = (node: FileNode) => !cardPage(store.pages, node) && !(isAttachmentPath(node.file) && store.attachments.lookup(baseName(node.file)));
+      if (await save(canvas, title(), format, { missing })) note(`Exported ${title().trim() || "Canvas"} as ${format.toUpperCase()}`);
     });
   }
 
