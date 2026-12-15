@@ -1,0 +1,148 @@
+// @vitest-environment jsdom
+import { describe, it, expect, vi, afterEach } from "vitest";
+import { render } from "@solidjs/testing-library";
+import { createSignal } from "solid-js";
+import { Store } from "../src/store";
+import type { Nav } from "../src/screens/shell";
+import type { Page } from "../src/types";
+import { fakeServer, memoryStorage } from "./fake_server.js";
+import { CanvasCard } from "../src/canvas/cards";
+import type { CardSlot } from "../src/canvas/surface";
+import { cardFor } from "../src/canvas/cards/drop";
+import { cardPage, soleRecord } from "../src/canvas/cards/resolve";
+import { PAGE_FIELD, type CanvasNode, type FileNode } from "../src/canvas/model";
+
+const wait = (ms = 20) => new Promise((r) => setTimeout(r, ms));
+const page = (id: string, title: string, extra: Partial<Page> = {}): Page => ({ id, title, tags: [], links: [], ...extra });
+const pages = (...list: Page[]) => new Map(list.map((p) => [p.id, p]));
+const file = (path: string, extra: Partial<FileNode> = {}): FileNode => ({ id: "n", type: "file", file: path, x: 0, y: 0, width: 400, height: 400, ...extra });
+
+describe("the page a file card shows", () => {
+  const work = page("f", "Work", { kind: "folder" });
+  const plan = page("p", "Plan", { parent_id: "f" });
+  const board = page("c", "Plan", { kind: "canvas" });
+  const old = page("o", "Old", { archived_at: "2026-12-01T00:00:00Z" });
+  const all = pages(work, plan, board, old);
+  it.each([
+    ["its id, wherever the path points", file("Elsewhere/Gone.md", { [PAGE_FIELD]: "p" }), "p"],
+    ["its path when the id is in the trash", file("Work/Plan.md", { [PAGE_FIELD]: "o" }), "p"],
+    ["its path", file("Work/Plan.md"), "p"],
+    ["a note with the title its path names, after a move", file("Moved/Plan.md"), "p"],
+    ["the canvas, for a .canvas path", file("Plan.canvas"), "c"],
+    ["nothing for a trashed note", file("Old.md"), null],
+    ["nothing for a title no page has", file("Nope.md"), null],
+    ["nothing for an image", file("Plan.png"), null]
+  ])("%s", (_, node, id) => {
+    expect(cardPage(all, node)?.id ?? null).toBe(id);
+  });
+});
+
+describe("a text card holding one record", () => {
+  it.each([
+    ["[Buy milk](aquamarine:aquamarine/task-t1)", { record: "aquamarine/task-t1", label: "Buy milk" }],
+    ["  [@Anna](aquamarine:people/r9)\n", { record: "people/r9", label: "@Anna" }],
+    ["[a \\[b\\]](aquamarine:aquamarine/note-p1)", { record: "aquamarine/note-p1", label: "a [b]" }],
+    ["See [Buy milk](aquamarine:aquamarine/task-t1)", null],
+    ["[Buy milk](aquamarine:aquamarine/task-t1) and more", null],
+    ["[Site](https://example.com)", null],
+    ["Plain text", null]
+  ])("%j", (text, want) => {
+    expect(soleRecord(text)).toEqual(want);
+  });
+});
+
+async function mount(node: CanvasNode, options: Record<string, unknown> = {}, editing = false) {
+  const server = fakeServer(options);
+  const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+  await store.refresh();
+  const nav = { go: vi.fn(), page: vi.fn(), task: vi.fn(), open: vi.fn(), openTab: vi.fn() } as unknown as Nav;
+  const [current, setCurrent] = createSignal(node);
+  const [isEditing, setEditing] = createSignal(editing);
+  const change = vi.fn((next: CanvasNode) => setCurrent(() => next));
+  const slot: CardSlot = {
+    get node() { return current(); },
+    get level() { return "full" as const; },
+    get selected() { return false; },
+    get editing() { return isEditing(); },
+    change,
+    stopEditing: () => setEditing(false)
+  };
+  const { container, unmount } = render(() => <div class="canvas-card"><CanvasCard store={store} nav={nav} slot={slot} /></div>);
+  await wait();
+  return { store, server, container, change, current, done: () => { unmount(); store.stop(); } };
+}
+
+afterEach(() => { document.body.innerHTML = ""; });
+
+describe("canvas cards", () => {
+  it("draws a note card with its title and body, pointed at by its page", async () => {
+    const { container, done } = await mount(file("Plan.md", { [PAGE_FIELD]: "p1" }), { pages: [{ id: "p1", title: "Plan", body: "First **step**", tags: [], links: [] }] });
+    expect(container.querySelector(".card-note")?.getAttribute("data-ref")).toBe("page:p1");
+    expect(container.querySelector(".card-title")?.textContent).toBe("Plan");
+    expect(container.querySelector(".card-prose strong")?.textContent).toBe("step");
+    done();
+  });
+
+  it("shows a card whose note is gone in the missing style, under the name it had", async () => {
+    const { container, done } = await mount(file("Notes/Gone.md", { [PAGE_FIELD]: "nope" }));
+    expect(container.querySelector(".card-missing")?.textContent).toBe("Gone.md");
+    done();
+  });
+
+  it("shows an encrypted note this device cannot read without its title", async () => {
+    const { container, done } = await mount(file("Plan.md", { [PAGE_FIELD]: "p1" }), { pages: [{ id: "p1", title: "Plan", locked: true, tags: [], links: [] }] });
+    expect(container.querySelector(".card-locked")?.textContent).toBe("Encrypted note");
+    expect(container.textContent).not.toContain("Plan");
+    done();
+  });
+
+  it("completes a task from its card's checkbox", async () => {
+    const node: CanvasNode = { id: "n", type: "text", text: "[Buy milk](aquamarine:aquamarine/task-t1)", x: 0, y: 0, width: 260, height: 60 };
+    const { container, store, done } = await mount(node);
+    expect(container.querySelector(".card-record")?.getAttribute("data-ref")).toBe("task:t1");
+    const box = container.querySelector<HTMLButtonElement>(".card-check")!;
+    expect(box.getAttribute("aria-label")).toBe("Mark ‘Buy milk’ done");
+    box.click();
+    await vi.waitFor(() => expect(store.tasks.get("t1")?.status).toBe("done"));
+    done();
+  });
+
+  it("renames a group in one change when Enter is pressed, and Escape keeps the old name", async () => {
+    const group: CanvasNode = { id: "g", type: "group", label: "Ideas", x: 0, y: 0, width: 400, height: 300 };
+    const named = await mount(group, {}, true);
+    const input = named.container.querySelector<HTMLInputElement>(".card-group-input")!;
+    input.value = "Plans";
+    input.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(named.change).toHaveBeenCalledTimes(1);
+    expect(named.current()).toMatchObject({ label: "Plans" });
+    named.done();
+
+    const kept = await mount(group, {}, true);
+    const field = kept.container.querySelector<HTMLInputElement>(".card-group-input")!;
+    field.value = "Plans";
+    field.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    field.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(kept.change).not.toHaveBeenCalled();
+    expect(kept.container.querySelector(".canvas-group-label")?.textContent).toBe("Ideas");
+    kept.done();
+  });
+});
+
+describe("dropping on a canvas", () => {
+  it("makes a note card centred where it lands, carrying the note's id and path", async () => {
+    const { store, done } = await mount(file("x.md"), { pages: [{ id: "f", title: "Work", kind: "folder", tags: [], links: [] }, { id: "p1", title: "Plan", parent_id: "f", tags: [], links: [] }] });
+    const node = cardFor(store, { type: "page", page_id: "p1" }, { x: 500, y: 300 }, "c1");
+    expect(node).toMatchObject({ type: "file", file: "Work/Plan.md", [PAGE_FIELD]: "p1", x: 300, y: 100, width: 400, height: 400 });
+    expect(cardFor(store, { type: "page", page_id: "f" }, { x: 0, y: 0 }, "c1")).toBeNull();
+    expect(cardFor(store, { type: "page", page_id: "p1" }, { x: 0, y: 0 }, "p1")).toBeNull();
+    done();
+  });
+
+  it("makes a task card holding one link to the task", async () => {
+    const { store, done } = await mount(file("x.md"));
+    expect(cardFor(store, { type: "task", task_id: "t1" }, { x: 130, y: 30 }, null)).toMatchObject({ type: "text", text: "[Buy milk](aquamarine:aquamarine/task-t1)", x: 0, y: 0 });
+    expect(cardFor(store, { type: "task", task_id: "gone" }, { x: 0, y: 0 }, null)).toBeNull();
+    done();
+  });
+});

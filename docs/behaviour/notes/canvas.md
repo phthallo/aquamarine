@@ -6,7 +6,7 @@ A canvas is a note with kind "canvas" that shows its cards on a surface the user
 
 The surface fills the note area. An empty canvas shows "Drag notes or records here, or double-click to write." ("Drag notes or records here." on a touch screen) and an "Add text card" button, which adds an empty text card in the middle of the view and starts editing it. The button is not shown on a read-only canvas. The word and character counts under a note are not shown for a canvas.
 
-This document covers the surface: moving around, selecting, moving and resizing cards, deleting, undo, arrows, groups and the keyboard. The contents of note, record and link cards and text editing come with the cards work (phase 4) and are not covered here. Pen drawing is under [Pen](#pen). How two devices' versions of a canvas merge is in [conflict copies](conflict-copies.md).
+This document covers the surface (moving around, selecting, moving and resizing cards, deleting, undo, arrows, groups and the keyboard) and what each card shows. Pen drawing is under [Pen](#pen). How two devices' versions of a canvas merge is in [conflict copies](conflict-copies.md).
 
 ## The simple case
 
@@ -59,6 +59,34 @@ Click an arrow to select it. Double-click it to type a label. Enter saves, Escap
 - Enter on a selected text card or group starts editing it. Enter on a note or link card opens it. Double-click does the same.
 - Double-click on empty space adds an empty text card there and starts editing it. A double-tap on touch does not, because two quick taps while panning are common; on touch, cards are added with the "Add text card" button or the toolbar.
 
+### Cards
+
+At the full level of detail each card shows its contents:
+
+- **Note or canvas card** (a file node naming a note or canvas). The note's title and as much of its rendered body as fits; resizing the card shows more. A canvas card shows only its title. The card finds its note by the id saved in `x_aquamarine_page`, so a renamed or moved note stays on its card. Without that id, or when that note is in the trash, it finds the note at the card's path, then a note with the title the path names. Enter or a double-click opens the note.
+- **Encrypted note this device has no key for.** The card shows "Encrypted note" and no title.
+- **Missing note or file.** When no note or attachment matches, the card has a dashed border and shows the file name in muted ink, as missing links do.
+- **Image or other attachment** (a file node naming an attachment). An image fills the card. Any other file shows its name; clicking it downloads the file.
+- **Record card** (a text card whose whole text is one `aquamarine:` link, such as `[Buy milk](aquamarine:aquamarine/task-<id>)`). The record's chip, with its icon and current name; clicking the chip opens the record. A task has a tick box that completes it (with Undo) or reopens it. An event shows its start time, or "All day". A record that cannot be read shows its saved name in the missing style.
+- **Text card.** The text rendered as Markdown. An empty text card shows "Double-click to write".
+- **Link card.** The site's host name, which opens the address in a new window, and the full address under it.
+- **Group.** Its name, or "Group" when it has none.
+
+Every note and record card carries `data-ref`, so Ctrl+J can point at it.
+
+### Editing text and group names
+
+- Editing a text card opens the rich editor in the card. The text is saved as Markdown when editing ends (Escape, or a click outside the card), as one undo step. Escape keeps what was typed.
+- Editing a group's name opens a field over the name. Enter or a click outside keeps the new name; Escape puts the old one back. A blank name removes it.
+
+### Dropping notes and records
+
+Dragging a note or canvas from the Notes tree, or a task, event, project or routine from a list, the calendar or the Links widget, onto the canvas adds a card centred where it is dropped:
+
+- A note or canvas becomes a 400 by 400 file card whose path is the note's file path in the workspace folder, with the note's id in `x_aquamarine_page`.
+- A task, event, project or routine becomes a 260 by 60 record card holding one link to it, which Obsidian shows as a link.
+- A folder, a deleted record, or the canvas itself cannot be dropped. Nothing can be dropped on a read-only canvas.
+
 ### Delete and undo
 
 - Delete or Backspace deletes the selection, with the arrows to and from deleted cards. A note reads "Deleted a card", "Deleted N cards" or "Deleted an arrow", with an Undo button. Undo puts back what was deleted in its old place and does not undo later changes.
@@ -98,7 +126,8 @@ Click an arrow to select it. Double-click it to type a label. Enter saves, Escap
 
 | Event | Effect |
 |---|---|
-| Escape while a label or text card is being edited | Cancels that edit. |
+| Escape while an arrow label or group name is being edited | Cancels that edit. |
+| Escape while a text card is being edited | Ends editing and keeps the text. |
 | Escape otherwise | Clears the selection. |
 | Click outside the editing field | Leaves editing. |
 | Navigate away | The canvas keeps its saved changes. Ctrl+Z works only while the canvas is open. |
@@ -111,8 +140,10 @@ Click an arrow to select it. Double-click it to type a label. Enter saves, Escap
 
 ## Open questions and verification
 
-- **Not covered here.** Card contents for notes, records and links, and text editing (phase 4). Exporting a selection rather than the whole canvas.
+- **Not covered here.** Exporting a selection rather than the whole canvas.
+- **Not built yet.** Dropping a block of a note, and pasting a web address or an image to make a card.
+- Cards: `clients/app/test/canvas_cards.test.tsx`, and in `clients/app/test/canvas_surface.test.tsx` "edits the card under a double-click that pointer capture aimed at the surface, adding no card". Checked in a running build: pen strokes draw over cards, a double-click edits the card under it with the pen off and edits none with the pen on, and typing P in a card's editor does not switch to the pen.
 - Touch: `clients/app/test/canvas_touch.test.ts` covers the gesture model. `clients/app/test/canvas_surface.test.tsx` has "starts no text card when empty space is double-tapped", "selects a card with a tap and starts editing it with a second tap", "pans when a finger drags a card at once, and moves a long-pressed card in canvas units as one undo step" and "puts a held card back when a pen comes down, and ignores fingers while the pen draws". The list: `clients/app/test/canvas_card_list.test.tsx`. Not tried on an Android device.
 - Pen: `clients/app/test/canvas_ink_layer.test.tsx` "saves a pen stroke as one change, beside the cards, without the surface seeing the pen"; "leaves touch to the surface, and a mouse too until P or E picks a tool"; "removes every stroke one eraser press crosses in one change, and keeps the rest"; "leaves a pen on a card to the surface with the select tool, and inks over it with the pen tool"; "keeps a double-click that drew from the surface, so it starts no text card"; "pans instead of drawing while Space is held, with the pen tool on"; "takes Escape to leave the pen tool only, and lets it through to the surface with the select tool"; "draws only the strokes on screen and in the margin around it, and follows a pan". `clients/app/test/canvas_ink.test.ts` covers storage, rounding and simplifying, eraser hit tests and which pointer inks.
 - Export: `clients/app/test/canvas_export.test.ts` "draws cards, arrows and ink in the look's colours, framing all of them" and the text-wrapping test. The theme colours, the menu items and the saved files were checked by hand in Chromium, light and dark.
-- Behaviour above is from the canvas surface code in `clients/app/src/canvas/` (`surface.tsx`, `viewport.ts`, `edit.ts`, `edges.tsx`). It has not been checked against a running build.
+- Behaviour above is from the canvas code in `clients/app/src/canvas/` (`surface.tsx`, `viewport.ts`, `edit.ts`, `edges.tsx`, `touch.ts`, `card_list.tsx`, `ink*` for the pen, `cards/` for the cards and `export.ts` for export).

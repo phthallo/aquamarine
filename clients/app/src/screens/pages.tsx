@@ -89,9 +89,9 @@ function openReference(store: Store, nav: Pick<Nav, "go">, href: string, label: 
 // The editors carry CodeMirror and ProseMirror, which most screens never use.
 const RichEditor = lazy(() => import("./page_editors").then((m) => ({ default: m.RichEditor })));
 const SourceEditor = lazy(() => import("./page_editors").then((m) => ({ default: m.SourceEditor })));
-// The pen layer is fetched alongside the surface, not after it.
+// The pen layer is fetched alongside the surface and cards, not after them.
 const CanvasInk = lazy(() => import("../canvas/ink_layer").then((m) => ({ default: m.InkLayer })));
-const CanvasSurface = lazy(() => { void CanvasInk.preload(); return import("../canvas/surface"); });
+const CanvasPage = lazy(() => { void CanvasInk.preload(); return import("../canvas/canvas_page"); });
 const CanvasList = lazy(() => import("../canvas/card_list"));
 // Fetched while the browser is idle, so the first note opened does not wait
 // for it. A failure here is left for the open itself to report.
@@ -755,7 +755,7 @@ function PageEditor(props: PageViewProps) {
       <Show when={page()?.kind === "canvas"}>
         <Suspense>
           <Show when={phone() && canvasList()} fallback={
-            <CanvasSurface body={body()} onBody={(next) => { setBody(next); changed(); }} readOnly={!!page()?.locked || waitingForKeys()} ink={(slot) => <CanvasInk slot={slot} />} />
+            <CanvasPage store={props.store} nav={props.nav} pageId={page()?.id ?? null} body={body()} onBody={(next) => { setBody(next); changed(); }} readOnly={!!page()?.locked || waitingForKeys()} ink={(slot) => <CanvasInk slot={slot} />} />
           }>
             <CanvasList body={body()} onBody={(next) => { setBody(next); changed(); }} readOnly={!!page()?.locked || waitingForKeys()} onOpen={(n) => { if (n.type === "file" && n.x_aquamarine_page) props.nav.page(n.x_aquamarine_page); }} />
           </Show>
