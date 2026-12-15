@@ -27,6 +27,10 @@ android {
     }
     buildTypes {
         getByName("debug") {
+            // Installs beside the release app, whose signature differs, so
+            // trying a debug build never needs an uninstall (which would
+            // delete the device key: allowBackup is off).
+            applicationIdSuffix = ".debug"
             manifestPlaceholders["usesCleartextTraffic"] = "true"
             isDebuggable = true
             isJniDebuggable = true
