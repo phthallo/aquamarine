@@ -3085,6 +3085,11 @@ form:not(:has(select[data-picker="choices"] option:checked)) .ext-needs-choice {
 @media (hover: hover) and (pointer: fine) { .ext-back:hover { color: var(--ink); } }
 .ext-empty { padding: 40px 0; text-align: center; color: var(--ink-2); }
 .ext-empty p { margin: 0 auto 14px; max-width: 42ch; }
+/* Inside a section, such as ui.mentions under Linked from, it is one quiet
+   line under the heading, like the app's own empty lists. */
+.section .ext-empty { padding: 4px 0; text-align: left; color: var(--ink-3); }
+.section .ext-empty p { margin: 0 0 8px; max-width: 65ch; }
+.section .ext-empty p:last-child { margin-bottom: 0; }
 .ext-aside { margin-left: auto; flex: none; font-size: var(--text-sm); color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .ext-tags { display: flex; gap: 4px; flex: none; margin-left: auto; }
 .ext-tags + .ext-aside { margin-left: 8px; }

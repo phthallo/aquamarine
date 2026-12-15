@@ -44,7 +44,7 @@ Text and lists:
 |---|---|
 | `ext-lede` | The paragraph under a view's title. |
 | `ext-notice` | A status line after a change, such as "Saved". `ext-notice-quiet` is the neutral version. Give it `role="status"`. |
-| `ext-empty` | An empty state: one line and at most one `btn`. |
+| `ext-empty` | An empty state: one line and at most one `btn`. Centred on its own, and a quiet line under the heading inside a `section`. |
 | `ext-aside` | Quiet text at the end of a row, such as a date or count. |
 | `ext-clamp` | Cuts text to one line. |
 | `ext-back` | The link back, above a record page's title. |
