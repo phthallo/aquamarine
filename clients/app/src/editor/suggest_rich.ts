@@ -5,7 +5,7 @@ import { isHistoryTransaction } from "prosemirror-history";
 import { schema } from "./markdown_doc";
 import { mergeDateWords } from "../note_links";
 import { MASK, dateSpans, isTodo, type Block } from "../suggestions";
-import { ghostElement, ghostKey, NO_VALUES, noteTotalsElement, totalElement, totalId, valueElement, valueId, type ValueFrame } from "./line_values";
+import { countElement, ghostElement, ghostKey, NO_VALUES, noteTotalsElement, totalElement, totalId, valueElement, valueId, type ValueFrame } from "./line_values";
 import { EMPTY, extraClass, picked, pillsElement, pillsId, pillsOf, resultFor, TYPED_SIZE, typingWait, unchecked, valueFrame, type Change, type SuggestHooks, type ValueState } from "./suggest";
 
 // The rich editor's (ProseMirror) suggestions.
@@ -41,7 +41,7 @@ export function richBlocks(doc: Node): Block[] {
     for (let d = at.depth; d > 0; d--) if (at.node(d).type === schema.nodes.list_item) level++;
     const shape = level ? { level } : node.type === schema.nodes.heading ? { heading: node.attrs.level as number } : {};
     const checked = parent?.type === schema.nodes.list_item && parent.attrs.checked === true && parent.firstChild === node;
-    blocks.push({ from: pos + 1, text, task, ...(box ? { box } : {}), ...shape, ...(checked || (struck && text.trim()) ? { done: true } : {}), ...(linked.length ? { linked } : {}) });
+    blocks.push({ from: pos + 1, text, task, ...(box ? { box } : {}), ...shape, ...(checked || (struck && text.trim()) ? { done: true } : {}), ...(checked ? { ticked: true } : {}), ...(linked.length ? { linked } : {}) });
     return false;
   });
   return blocks;
@@ -54,6 +54,7 @@ function richValues(frame: ValueFrame) {
   const g = frame.ghost;
   if (g) decos.push(RichDecoration.widget(g.at, () => ghostElement(g), { side: 1, key: `ghost ${g.insert}`, ignoreSelection: true }));
   for (const t of frame.totals) decos.push(RichDecoration.widget(t.at, () => totalElement(t), { side: 3, key: `total ${totalId(t)}`, ignoreSelection: true, stopEvent: () => true }));
+  for (const c of frame.counts) decos.push(RichDecoration.widget(c.at, () => countElement(c), { side: 4, key: `count ${c.text}`, ignoreSelection: true }));
   const note = frame.note;
   if (note) decos.push(RichDecoration.widget(note.at, () => noteTotalsElement(note.text), { side: -1, key: `note-totals ${note.text}`, ignoreSelection: true }));
   return decos;

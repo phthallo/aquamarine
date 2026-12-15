@@ -108,7 +108,19 @@ describe("calculator lines", () => {
     ["jan 31 - 1 month", "Thu 31 Dec"],
     ["today + 2 years", "Fri 3 Nov 2028"],
     ["Today + 1 Yr", "Wed 3 Nov 2027"],
-    ["dec 25 - today", "52 days"]
+    ["dec 25 - today", "52 days"],
+    ["days until dec 25", "52 days"],
+    ["Days until 25th December", "52 days"],
+    ["until tomorrow", "1 day"],
+    ["till fri", "3 days"],
+    ["days until today", "0 days"],
+    ["weeks until dec 1", "4 weeks"],
+    ["weeks until nov 12", "1 week 2 days"],
+    ["days since nov 1", "2 days"],
+    ["days since dec 25", "313 days"],
+    ["since oct 3", "31 days"],
+    ["days since fri", "4 days"],
+    ["days since tuesday", "0 days"]
   ])("%s gives %s", (line, answer) => {
     expect(shown(line)).toBe(answer);
   });
@@ -143,6 +155,14 @@ describe("calculator lines", () => {
     ["a sum already answered", "2 + 2 = 4"],
     ["a date past year 9999", "today + 9999 years"],
     ["a date before year 1000", "today - 2100 years"],
+    ["a countdown to a day gone", "days until 2026-11-01"],
+    ["a count since a day to come", "days since 2026-12-25"],
+    ["a countdown to no day", "until further notice"],
+    ["a count since a word for a day to come", "days since tomorrow"],
+    ["a count since next week", "since next week"],
+    ["a count since a past word", "since yesterday"],
+    ["a sentence with until", "wait until friday to call"],
+    ["a countdown to a time", "until fri 3pm"],
     ["a range of cups", "2-3 cups"],
     ["a range in a list", "- 2-3 tbsp"],
     ["a range of minutes", "5-10 min"],
@@ -217,6 +237,66 @@ describe("totals", () => {
     ["values in two sections give the note's row", "Mon:\n- 2 h\n- 1 h\n\nTue:\n- 3 h\n- 30 min\n", [["Mon:", "3 h"], ["Tue:", "3 h · 30 min"]], "6 h · 30 min"]
   ])("%s", (_name, doc, sections, note) => {
     expect(totals(doc)).toEqual({ sections, note });
+  });
+});
+
+// The ticked counts a note shows, by the line they end, with sums off.
+function counts(doc: string) {
+  const frame = placeValues(sourceBlocks(doc), null, { on: () => false, options: () => opts(), wantRates: () => {} }, null);
+  const line = (at: number) => doc.slice(doc.lastIndexOf("\n", at - 1) + 1, at).trim();
+  return frame.counts.map((c) => [line(c.at), c.text]);
+}
+
+describe("checklist counts", () => {
+  it.each([
+    ["under a heading", "## Packing\n- [x] passport\n- [ ] hat\n- [ ] coat\n", [["## Packing", "1/3"]]],
+    ["under a : line", "Groceries:\n- [ ] milk\n- [X] eggs\n", [["Groceries:", "1/2"]]],
+    ["all ticked", "Done:\n- [x] a\n- [x] b\n", [["Done:", "2/2"]]],
+    ["one item says nothing a count would", "Errands:\n- [ ] post\n", []],
+    ["a checklist with nothing above it", "- [ ] a\n- [x] b\n", []],
+    ["plain bullets and struck lines are not items", "Notes:\n- one\n- ~~two~~\n- [ ] three\n", []],
+    ["a blank line ends a : line's section", "Today:\n- [ ] a\n\n- [ ] b\n- [x] c\n", []],
+    ["each sub-heading counts its own", "# Trip\n## Before\n- [x] book\n- [ ] pack\n## After\n- [ ] unpack\n- [ ] wash\n", [["## Before", "1/2"], ["## After", "0/2"]]],
+    ["a nested : item counts the items under it", "- [ ] Pack:\n  - [x] socks\n  - [ ] hat\n", [["- [ ] Pack:", "1/2"]]]
+  ])("%s", (_name, doc, shownCounts) => {
+    expect(counts(doc)).toEqual(shownCounts);
+  });
+});
+
+// The answers a note shows, by line, as the editors place them.
+function answers(doc: string) {
+  const frame = placeValues(sourceBlocks(doc), null, { on: () => true, options: () => opts(), wantRates: () => {} }, null);
+  const line = (at: number) => doc.slice(doc.lastIndexOf("\n", at - 1) + 1, at).trim();
+  return frame.values.filter((v) => v.label).map((v) => [line(v.at), v.label]);
+}
+
+describe("named values", () => {
+  it.each([
+    ["a name used below", "rent = $1,200\nrent * 12\n", [["rent * 12", "= $14,400.00"]]],
+    ["no spaces, any case", "Rent=$1,200\nRENT * 12\n", [["RENT * 12", "= $14,400.00"]]],
+    ["two names in one sum", "villa = £2,450\nflights = £800\n(villa + flights) / 5\n", [["(villa + flights) / 5", "= £650.00"]]],
+    ["a plain number", "people = 4\n$100 / people\n", [["$100 / people", "= $25.00"]]],
+    ["a unit, converted", "run = 5 km\nrun in mi\n", [["run in mi", "= 3.11 mi"]]],
+    ["a name for a sum shows its answer", "villa = 2450\nflights = 800\ntrip = villa + flights\ntrip / 2\n", [["trip = villa + flights", "= 3,250"], ["trip / 2", "= 1,625"]]],
+    ["a sum answered with Tab still names", "trip = 2000 + 450 = 2,450\ntrip * 2\n", [["trip * 2", "= 4,900"]]],
+    ["used before it is named", "rent * 12\nrent = $1,200\n", []],
+    ["named again from there on", "rate = 10\nrate * 2\nrate = 20\nrate * 2\n", [["rate * 2", "= 20"], ["rate * 2", "= 40"]]],
+    ["a name alone works nothing out", "rent = $1,200\nrent\n", []],
+    ["a sentence with a name in it", "rent = $1,200\nwe pay rent * 2\n", []],
+    ["a word that is not a sum", "mood = good\n", []],
+    ["a unit, a currency or a day is no name", "km = 5\nkm * 2\neur = 3\neur * 2\nfriday = 3\nfriday * 2\n", []],
+    ["one letter is no name", "a = 5\na * 2\n", []]
+  ])("%s", (_name, doc, shownAnswers) => {
+    expect(answers(doc)).toEqual(shownAnswers);
+  });
+
+  it.each([
+    ["named amounts add up", "Bills:\n- rent = $1,200\n- power = $90\n", [["Bills:", "$1,290.00"]]],
+    ["a line using names is not added again", "Trip:\n- villa = $2,450\n- flights = $800\n- villa + flights\n- (villa + flights) / 4\n- $50\n", [["Trip:", "$3,300.00"]]],
+    ["a name for a plain number is no amount", "Trip:\n- people = 4\n- villa = $400\n- flights = $100\n- (villa + flights) / people\n", [["Trip:", "$500.00"]]],
+    ["a named sum counts with its answer written in", "Scores:\n- round = 3 + 4 = 7\n- 2 * 5\n", [["Scores:", "17"]]]
+  ])("totals: %s", (_name, doc, sections) => {
+    expect(totals(doc).sections).toEqual(sections);
   });
 });
 
