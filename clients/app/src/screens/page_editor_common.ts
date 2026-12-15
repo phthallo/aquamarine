@@ -1,0 +1,23 @@
+import type { NoteEdit } from "../attachments";
+import type { RichOptions } from "../editor/rich";
+import type { AttachmentLookup } from "../markdown";
+
+// What the rich and source editors share. Imports no editor, so neither
+// editor's chunk pulls in the other.
+
+export type Open = (link: { wiki?: string; href?: string; text?: string }) => void;
+
+export const firstLine = (text: string) => text.split("\n").map((l) => l.trim()).find(Boolean) ?? "";
+
+// Files pasted or dropped into a note, and the images it embeds.
+export interface AttachmentSource {
+  add(file: File, edit: NoteEdit): void;
+  // Marks `edit` as the editor open on the note until the returned
+  // function is called.
+  editing(edit: NoteEdit): () => void;
+  imageUrl(name: string): Promise<string | null>;
+  uploadState: RichOptions["uploadState"];
+  // Calls `fn` when the files change; returns the unwatch.
+  watch(fn: () => void): () => void;
+  lookup: AttachmentLookup;
+}

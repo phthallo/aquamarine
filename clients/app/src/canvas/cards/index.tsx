@@ -19,7 +19,7 @@ import type { CardSlot } from "../surface";
 import { baseName, cardPage, isAttachmentPath, isImagePath, soleRecord } from "./resolve";
 import "../../styles/canvas_cards.css";
 
-const RichEditor = lazy(() => import("../../screens/page_editors").then((m) => ({ default: m.RichEditor })));
+const RichEditor = lazy(() => import("../../screens/rich_editor").then((m) => ({ default: m.RichEditor })));
 
 export type CardNav = Pick<Nav, "go" | "page">;
 interface Ctx { store: Store; nav: CardNav; slot: CardSlot }

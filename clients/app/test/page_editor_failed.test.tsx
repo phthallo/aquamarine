@@ -6,7 +6,7 @@ import type { Nav } from "../src/screens/shell";
 
 // A tab opened before a deploy asks for an editor file the server has since
 // replaced.
-vi.mock("../src/screens/page_editors", () => Promise.reject(new TypeError("Failed to fetch dynamically imported module: https://s/client/assets/page_editors-old.js")));
+vi.mock("../src/screens/rich_editor", () => Promise.reject(new TypeError("Failed to fetch dynamically imported module: https://s/client/assets/rich_editor-old.js")));
 
 const nav = { page: vi.fn(), newPage: vi.fn(), replace: vi.fn() } as unknown as Nav;
 

@@ -131,7 +131,7 @@ Verified against Aquamarine commit `<sha>`.
 | Screens and their interaction state | `clients/app/src/screens/` |
 | Input rules: clicks, drags, keys, notes | `clients/app/src/click_open.ts`, `dnd.ts`, `keys.ts`, `notify.ts`, `ui/menu-defer.ts` |
 | Layout of tabs and panes | `clients/app/src/layout.ts`, `screens/workspace.tsx`, `screens/widgets.tsx` |
-| Editor and Markdown | `clients/app/src/editor/`, `screens/page_editors.tsx`, `screens/pages.tsx` |
+| Editor and Markdown | `clients/app/src/editor/`, `screens/rich_editor.tsx`, `screens/source_editor.tsx`, `screens/pages.tsx` |
 | Workspace folder | `clients/app/src/vault.ts` |
 | Preferences and their defaults | `clients/app/src/preference_fields.js`, `crates/aquamarine-server/src/preferences.rs` |
 | Shortcuts | [kit spec §5](../rewrite/kit-spec.md) |
