@@ -1,5 +1,6 @@
 import { addDays } from "./calendar";
 import { datePhrases, type DatePhrase, type DateOrder } from "./date_phrases";
+import { convertsTime } from "./line_values/zones";
 import { wasmLoaded } from "./wasm";
 import { fmtDay, isoDate } from "./format";
 import { typoName } from "./fuzzy";
@@ -266,7 +267,9 @@ export function findSuggestions(text: string, vocab: Vocabulary, today = isoDate
       WORD.lastIndex = near.to;
     }
   }
-  for (const p of datePhrases(masked, today, order)) {
+  // "3pm sydney in london" is worked out in the note, not a plan to make.
+  const phrases = convertsTime(plainLine(text), today) ? [] : datePhrases(masked, today, order);
+  for (const p of phrases) {
     if (found.some((f) => p.from < f.to && p.to > f.from)) continue;
     const [start, end] = sentenceBounds(text, p.from, p.to);
     // "called the landlord fri", "should i call fri?": not a plan to make.

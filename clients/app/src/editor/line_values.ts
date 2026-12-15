@@ -101,11 +101,18 @@ export function placeValues(blocks: Block[], caret: number | null, hooks: ValueH
   let currency = false;
   const names = new Map<string, Quantity>();
   const uncounted = new Set<number>();
+  // "that" stands for the answer or amount of the line with text above.
+  let that: Quantity | null = null;
   blocks.forEach((block, i) => {
-    if (!sums || block.heading != null) return;
+    if (!sums) return;
+    if (block.heading != null) { that = null; return; }
     const text = block.text;
+    if (!plainLine(text)) return;
     currency ||= mentionsCurrency(text);
+    if (that) names.set("that", that);
+    else names.delete("that");
     const calc = cached(text, { ...opts, names });
+    that = calc?.quantity ?? calc?.defines?.quantity ?? null;
     if (!calc) return;
     if (calc.defines) names.set(calc.defines.name, calc.defines.quantity);
     if (calc.uncounted) uncounted.add(i);

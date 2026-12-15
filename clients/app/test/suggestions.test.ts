@@ -56,6 +56,15 @@ describe("finding suggestions", () => {
     expect(dates(richBlocks(fromMarkdown(line).doc))).toEqual(want);
   });
 
+  it.each([
+    ["- 3pm sydney in london", []],
+    ["9:30am new york to los angeles", []],
+    ["3pm call with london", [["3pm", "date"]]],
+    ["3pm sydney in narnia", [["3pm", "date"]]]
+  ])("underlines no time on a line that converts it between places: %s", (line, want) => {
+    expect(sourceBlocks(line).flatMap((b) => findSuggestions(b.text, vocab, TUESDAY)).map((s) => [s.text, s.kind])).toEqual(want);
+  });
+
   it("reads Markdown source by line without its frontmatter or fenced code", () => {
     const blocks = sourceBlocks("---\ntitle: Ada\n---\n- [ ] call Ada\n```\nAda\n```\nend");
     expect(blocks.map((b) => [b.text, b.task])).toEqual([["- [ ] call Ada", true], ["end", false]]);

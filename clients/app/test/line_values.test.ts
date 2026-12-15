@@ -125,6 +125,19 @@ describe("calculator lines", () => {
     expect(shown(line)).toBe(answer);
   });
 
+  // On Tuesday 3 November 2026: Sydney is UTC+11, London UTC+0.
+  it.each([
+    ["3pm sydney in london", "4:00 AM"],
+    ["9am London to Sydney", "8:00 PM"],
+    ["11pm london in tokyo", "8:00 AM Wed"],
+    ["9:30am new york to los angeles", "6:30 AM"],
+    ["15:00 utc in perth", "11:00 PM"],
+    ["8 am san francisco in delhi", "9:30 PM"],
+    ["12am sydney in london", "1:00 PM Mon"]
+  ])("%s gives %s", (line, answer) => {
+    expect(shown(line)?.replace(/\s/g, " ")).toBe(answer);
+  });
+
   // Lines that are not one calculation: nothing shows.
   it.each([
     ["a bare number", "42"],
@@ -158,6 +171,9 @@ describe("calculator lines", () => {
     ["a countdown to a day gone", "days until 2026-11-01"],
     ["a count since a day to come", "days since 2026-12-25"],
     ["a countdown to no day", "until further notice"],
+    ["a time without am, pm or minutes", "3 sydney in london"],
+    ["a place with no time zone", "3pm narnia in london"],
+    ["an hour past 12 with pm", "13pm sydney in london"],
     ["a count since a word for a day to come", "days since tomorrow"],
     ["a count since next week", "since next week"],
     ["a count since a past word", "since yesterday"],
@@ -285,7 +301,14 @@ describe("named values", () => {
     ["a sentence with a name in it", "rent = $1,200\nwe pay rent * 2\n", []],
     ["a word that is not a sum", "mood = good\n", []],
     ["a unit, a currency or a day is no name", "km = 5\nkm * 2\neur = 3\neur * 2\nfriday = 3\nfriday * 2\n", []],
-    ["one letter is no name", "a = 5\na * 2\n", []]
+    ["one letter is no name", "a = 5\na * 2\n", []],
+    ["that converts the amount above", "5 km\nthat in mi\n", [["that in mi", "= 3.11 mi"]]],
+    ["that works on the answer above", "25*4\nthat / 5\n", [["25*4", "= 100"], ["that / 5", "= 20"]]],
+    ["that skips blank lines", "$10 * 3\n\nthat + $5\n", [["$10 * 3", "= $30.00"], ["that + $5", "= $35.00"]]],
+    ["a sentence between clears that", "$10\nthe rest is later\nthat * 2\n", []],
+    ["a heading clears that", "$10\n## Next\nthat * 2\n", []],
+    ["that on the first line", "that * 2\n", []],
+    ["that is no name", "that = 5\nthat * 2\n", []]
   ])("%s", (_name, doc, shownAnswers) => {
     expect(answers(doc)).toEqual(shownAnswers);
   });
@@ -294,7 +317,8 @@ describe("named values", () => {
     ["named amounts add up", "Bills:\n- rent = $1,200\n- power = $90\n", [["Bills:", "$1,290.00"]]],
     ["a line using names is not added again", "Trip:\n- villa = $2,450\n- flights = $800\n- villa + flights\n- (villa + flights) / 4\n- $50\n", [["Trip:", "$3,300.00"]]],
     ["a name for a plain number is no amount", "Trip:\n- people = 4\n- villa = $400\n- flights = $100\n- (villa + flights) / people\n", [["Trip:", "$500.00"]]],
-    ["a named sum counts with its answer written in", "Scores:\n- round = 3 + 4 = 7\n- 2 * 5\n", [["Scores:", "17"]]]
+    ["a named sum counts with its answer written in", "Scores:\n- round = 3 + 4 = 7\n- 2 * 5\n", [["Scores:", "17"]]],
+    ["a line using that is not added again", "Run:\n- 5 km\n- 3 km\n- that in mi\n", [["Run:", "8 km"]]]
   ])("totals: %s", (_name, doc, sections) => {
     expect(totals(doc).sections).toEqual(sections);
   });
