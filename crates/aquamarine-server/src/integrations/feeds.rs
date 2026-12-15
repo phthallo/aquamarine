@@ -42,7 +42,7 @@ pub(crate) const FAILURES_SHOWN: i32 = 3;
 /// The tag colours, less gray; a new feed takes the next one.
 pub(crate) const COLOURS: &[&str] = &["blue", "teal", "green", "amber", "rose", "violet", "gray"];
 
-pub(crate) const NOT_A_CALENDAR: &str = "That link isn't a calendar file.";
+pub(crate) const NOT_A_CALENDAR: &str = "That link isn't a calendar file. Use the calendar's ICS or webcal link, and for a private calendar its secret address.";
 
 /// `webcal://` and `webcals://` as `https://`; `None` for anything that is
 /// not an http or https link once turned.
