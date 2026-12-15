@@ -145,6 +145,18 @@ describe("canvas surface", () => {
     expect(el.classList.contains("editing")).toBe(false);
   });
 
+  it("edits the card under a double-click that pointer capture aimed at the surface, adding no card", () => {
+    const { surface, saved, bodies } = mount({ nodes: [card("A", 0)], edges: [] });
+    const el = surface.querySelector<HTMLElement>('[data-node="A"]')!;
+    // jsdom has no hit testing; a browser finds the card under the pointer.
+    const doc = document as { elementFromPoint?: (x: number, y: number) => Element | null };
+    doc.elementFromPoint = () => el;
+    onTestFinished(() => { delete doc.elementFromPoint; });
+    surface.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, clientX: 400, clientY: 300 }));
+    expect(el.classList.contains("editing")).toBe(true);
+    expect(bodies.length ? saved().nodes.length : 1).toBe(1);
+  });
+
   it("selects a card with a tap and starts editing it with a second tap", () => {
     const { surface } = mount({ nodes: [card("A", 0)], edges: [] });
     const f = finger(surface);
