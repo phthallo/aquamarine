@@ -33,6 +33,7 @@ import { note, undoNote } from "./notify";
 import type { Page, Task } from "./types";
 import { fileName } from "./note_links";
 import { restoredFields } from "./task_restore";
+import { checkboxLine } from "./quick_parse";
 import { parseCanvas } from "./canvas/model";
 
 const META = ".aquamarine";
@@ -220,7 +221,7 @@ export function sectionsFile(pages: Map<string, Page>, written: Record<string, I
 
 // One task as a line the Obsidian Tasks plugin reads.
 export function taskLine(task: Task) {
-  const bits = [`- [${task.status === "done" ? "x" : " "}] ${task.title}`];
+  const bits = [checkboxLine(task.title, task.status === "done")];
   for (const t of task.tags || []) bits.push(`#${t}`);
   if (task.priority && PRIORITY[task.priority]) bits.push(PRIORITY[task.priority]);
   if (task.scheduled_at) bits.push(`⏳ ${task.scheduled_at.slice(0, 10)}`);
