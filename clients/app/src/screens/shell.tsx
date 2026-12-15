@@ -327,7 +327,13 @@ export function Shell(props: { store: Store }) {
   function onTabChange() {
     const tab = ws.activeTab;
     if (tab.route === route() || tab.route === routeFromHash()) navigate(true);
-    else location.hash = `#/${tab.route}`;
+    else {
+      // Shown now, not at the hashchange: when the hash changes again before
+      // that event, it reads the newer hash, and a newer hash equal to the
+      // old route would then leave this tab showing a route it is not at.
+      location.hash = `#/${tab.route}`;
+      navigate();
+    }
     hostFor(s)?.viewChanged(ws.view());
   }
   const host = hostFor(s);

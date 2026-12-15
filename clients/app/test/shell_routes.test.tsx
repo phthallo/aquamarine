@@ -86,6 +86,87 @@ describe("the sidebar in the shell", () => {
     expect(location.hash).toBe("#/calendar");
     dispose();
   });
+
+  // With the setting off a click shows the link in the current tab at once.
+  // A hash change made before that click's hashchange arrives, back to the
+  // route the tab had, must still reach the tab.
+  it("keeps the tab on a hash changed right after a link click with double-click new tab off", async () => {
+    const server = fakeServer({ preferences: { double_click_new_tab: false } });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    location.hash = "#/today";
+    const root = document.createElement("div");
+    document.body.append(root);
+    const dispose = render(() => <Shell store={store} />, root);
+    await wait(30);
+    root.querySelector<HTMLElement>('.side nav a[href="#/calendar"]')!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1, button: 0 }));
+    location.hash = "#/today";
+    await wait(30);
+    root.querySelector<HTMLElement>('button[aria-label="New tab"]')!.click();
+    await wait(30);
+    root.querySelector<HTMLElement>(".tab-list [role=tab]")!.click();
+    await wait(30);
+    expect(location.hash).toBe("#/today");
+    dispose();
+  });
+});
+
+describe("opening what another tab already shows", () => {
+  it.each([
+    ["off", false],
+    ["on", true]
+  ])("switches to that tab instead of copying it into the current one, with double-click new tab %s", async (_name, on) => {
+    const personal = "ext/personal/home";
+    const server = fakeServer({
+      preferences: {
+        double_click_new_tab: on,
+        layout: { tabs: [{ route: "page/p1" }, { route: "calendar" }, { route: personal }], active: 2 }
+      },
+      pages: [{ id: "p1", title: "memory", icon: null, updated_at: "2026-11-01T10:00:00Z" }]
+    });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    location.hash = `#/${personal}`;
+    const root = document.createElement("div");
+    document.body.append(root);
+    const dispose = render(() => <Shell store={store} />, root);
+    await wait(30);
+    const tabs = () => [...root.querySelectorAll(".tab")].map((t) => `${t.textContent}${t.getAttribute("aria-selected") === "true" ? "*" : ""}`);
+    const click = (selector: string) => root.querySelector<HTMLElement>(selector)!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1, button: 0 }));
+    const third = tabs()[2];
+    expect(tabs().slice(0, 2)).toEqual(["memory", "Calendar"]);
+    expect(third.endsWith("*")).toBe(true);
+
+    click('.side nav a[href="#/calendar"]');
+    await wait(300);
+    expect(tabs()).toEqual(["memory", "Calendar*", third.replace("*", "")]);
+    click('.side a.tree-row.note[href="#/page/p1"]');
+    await wait(300);
+    expect(location.hash).toBe("#/page/p1");
+    expect(tabs()).toEqual(["memory*", "Calendar", third.replace("*", "")]);
+    dispose();
+  });
+
+  it.each([
+    ["off", false],
+    ["on", true]
+  ])("switches to that tab when the app opens at its address, with double-click new tab %s", async (_name, on) => {
+    const server = fakeServer({
+      preferences: { double_click_new_tab: on, layout: { tabs: [{ route: "page/p1" }, { route: "calendar" }, { route: "today" }], active: 2 } },
+      pages: [{ id: "p1", title: "memory", icon: null, updated_at: "2026-11-01T10:00:00Z" }]
+    });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    location.hash = "#/page/p1";
+    const root = document.createElement("div");
+    document.body.append(root);
+    const dispose = render(() => <Shell store={store} />, root);
+    await store.refresh();
+    await wait(30);
+    const tabs = () => [...root.querySelectorAll(".tab")].map((t) => `${t.textContent}${t.getAttribute("aria-selected") === "true" ? "*" : ""}`);
+    expect(tabs()).toEqual(["memory*", "Calendar", "Today"]);
+    expect(location.hash).toBe("#/page/p1");
+    dispose();
+  });
 });
 
 describe("a tag chip in the shell", () => {
