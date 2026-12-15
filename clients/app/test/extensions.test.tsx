@@ -480,7 +480,7 @@ describe("install, enable, disable, uninstall", () => {
     expect(host.replacements(mirror).map((e) => e.id)).toEqual(["word-count"]);
 
     // A replacement that fails to download leaves the installed copy as it was.
-    host.fetchFn = ((url: string) => (url.endsWith("main.js") ? Promise.resolve(new Response("gone", { status: 404 })) : communityFetch(url))) as typeof fetch;
+    host.fetchFn = ((url: string) => (new URL(url).pathname.endsWith("main.js") ? Promise.resolve(new Response("gone", { status: 404 })) : communityFetch(url))) as typeof fetch;
     await expect(host.install(mirror.find((e) => e.id === "word-count")!)).rejects.toThrow(/404/);
     expect(store.read("ext_token:a1:word-count")).toBe(token);
     expect(host.states()[0]).toMatchObject({ official: true, enabled: true });
@@ -546,11 +546,32 @@ describe("install, enable, disable, uninstall", () => {
     expect([version("people"), again.updates(index).map((e) => e.id)]).toEqual(["0.0.1", ["people"]]);
   });
 
+  it("updates by itself when a shared cache in front of the server still holds the old version's files", async () => {
+    const { store, host } = await workspace();
+    const index = await host.index();
+    const entry = index.find((e) => e.id === "word-count")!;
+    await host.install(entry);
+    const saved = JSON.parse(store.read("ext:a1:word-count")!);
+    const old = { manifest: { ...saved.manifest, version: "0.0.1" }, code: `${saved.code}\n// 0.0.1\n` };
+    store.write("ext:a1:word-count", JSON.stringify({ ...saved, ...old }));
+    // A CDN that ignores the request's no-cache and keeps a year-long
+    // max-age answers the files' plain addresses with what it saw first.
+    const cdn = ((url: string) => {
+      const { pathname, search } = new URL(url);
+      if (!search && pathname.endsWith("/word-count/main.js")) return Promise.resolve(new Response(old.code));
+      if (!search && pathname.endsWith("/word-count/manifest.json")) return Promise.resolve(new Response(JSON.stringify(old.manifest)));
+      return communityFetch(url);
+    }) as typeof fetch;
+    const again = new ExtensionHost(store, { fetch: cdn, sandbox: inlineSandbox, autoUpdate: true });
+    await again.load();
+    await vi.waitFor(() => expect(again.states().find((s) => s.id === "word-count")!.manifest.version).toBe(entry.version));
+  });
+
   it("holds an update while a view of the extension shows a changed form, and applies it once the view closes", async () => {
     const { store } = await workspace();
     // The official index now offers a People newer than the copy in the repository.
     const newer = (url: string) => communityFetch(url).then(async (res) => {
-      if (!/(index\.json|people\/manifest\.json)$/.test(url)) return res;
+      if (!/(index\.json|people\/manifest\.json)$/.test(new URL(url).pathname)) return res;
       const json = await res.json();
       const bump = (m: { id?: string; version: string }) => (m.id === "people" ? { ...m, version: "99.0.0" } : m);
       return new Response(JSON.stringify(Array.isArray(json) ? json.map(bump) : bump(json)), { status: 200 });
@@ -743,10 +764,10 @@ describe("install, enable, disable, uninstall", () => {
     expect(again.states()).toMatchObject([{ id: "word-count", enabled: true }]);
   });
 
-  const tamper =(url: string) => url.endsWith("/main.js")
+  const tamper =(url: string) => new URL(url).pathname.endsWith("/main.js")
     ? Promise.resolve(new Response('aquamarine.widgets.register({ kind: "count", name: "Word count", render: () => "" });'))
     : communityFetch(url);
-  const wider = (url: string) => url.endsWith("/manifest.json")
+  const wider = (url: string) => new URL(url).pathname.endsWith("/manifest.json")
     ? communityFetch(url).then(async (r) => new Response(JSON.stringify({ ...(await r.json()), scopes: ["read:notes", "write:notes"] })))
     : communityFetch(url);
   it.each([
@@ -1273,7 +1294,7 @@ describe("the aquamarine object", () => {
     // With an update offered too, Reconnect stays the row's filled button and Update is outlined.
     const fetchBefore = host.fetchFn;
     const newer = { ...MANIFEST, scopes: ["write:tasks"], description: "Counts words", version: "1.1.0" };
-    host.fetchFn = ((url: string) => Promise.resolve(new Response(url.endsWith("manifest.json") ? JSON.stringify(newer) : url.endsWith("index.json") ? JSON.stringify([{ id: "probe", name: "Probe", url: "probe/", version: "1.1.0" }]) : ""))) as typeof fetch;
+    host.fetchFn = ((url: string) => Promise.resolve(new Response(new URL(url).pathname.endsWith("manifest.json") ? JSON.stringify(newer) : url.endsWith("index.json") ? JSON.stringify([{ id: "probe", name: "Probe", url: "probe/", version: "1.1.0" }]) : ""))) as typeof fetch;
     const el = document.createElement("div");
     document.body.append(el);
     const dispose = render(() => <Extensions store={store} />, el);
