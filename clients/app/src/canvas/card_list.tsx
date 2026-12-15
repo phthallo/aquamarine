@@ -14,7 +14,7 @@ import { cardTitle } from "./surface";
 import { readingOrder } from "./viewport";
 import "../styles/canvas.css";
 
-export interface CardListProps {
+interface CardListProps {
   store: Store;
   nav: CardNav;
   body: string;

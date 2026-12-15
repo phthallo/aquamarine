@@ -17,7 +17,7 @@
 
 import type { PointerLike } from "./pen_input";
 
-export const SLOP = 8;
+const SLOP = 8;
 export const PRESS_MS = 500;
 
 export type Gesture =

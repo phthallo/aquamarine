@@ -28,7 +28,7 @@ export function cardPage(pages: Map<string, Page>, node: FileNode): Page | null 
 const IMAGE = /\.(png|jpe?g|gif|webp|avif|svg)$/i;
 export const isImagePath = (path: string) => IMAGE.test(path);
 export const isAttachmentPath = (path: string) => !/\.(md|canvas)$/i.test(path);
-export const baseName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
+export { baseName } from "../model";
 
 // The record a text card holds when its whole text is one reference link,
 // `[Label](aquamarine:<extension>/<id>)`: "<extension>/<id>" and the label.
@@ -38,7 +38,7 @@ export function soleRecord(text: string): { record: string; label: string } | nu
   return ref ? { record: `${ref.extensionId}/${ref.recordId}`, label: m![1].replace(/\\(.)/g, "$1") } : null;
 }
 
-export const CARD_SIZE = { note: { width: 400, height: 400 }, record: { width: 260, height: 60 } };
+const CARD_SIZE ={ note: { width: 400, height: 400 }, record: { width: 260, height: 60 } };
 
 // A card for a note or canvas dropped at `at`, centred there, carrying the
 // page's id so a rename or move keeps it.
