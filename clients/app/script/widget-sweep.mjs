@@ -26,12 +26,20 @@ import { fileURLToPath } from "node:url";
 
 const app = fileURLToPath(new URL("..", import.meta.url));
 // drive.mjs keeps its session under $XDG_STATE_HOME/aquamarine-drive; the
-// sweep points it at a folder of its own.
+// sweep points it at a folder of its own, so it is told drive-server's
+// database, which drive-server names in its own state folder.
+const driveState = join(process.env.XDG_STATE_HOME || join(homedir(), ".local/state"), "aquamarine-drive");
 const stateHome = join(process.env.XDG_STATE_HOME || join(homedir(), ".local/state"), "aquamarine-widget-sweep");
 const sessionFile = join(stateHome, "aquamarine-drive", "session.json");
+const databaseFile = join(driveState, "database");
+if (!process.env.AQUAMARINE_DRIVE_DATABASE && !existsSync(databaseFile)) {
+  console.error(`widget-sweep: ${databaseFile} is missing: start script/drive-server with the same XDG_STATE_HOME`);
+  process.exit(1);
+}
+const database = process.env.AQUAMARINE_DRIVE_DATABASE || readFileSync(databaseFile, "utf8").trim();
 const args = process.argv.slice(2);
 if (args[0] === "seed") {
-  execFileSync(process.execPath, [join(app, "script/drive.mjs"), "seed"], { stdio: "inherit", env: { ...process.env, XDG_STATE_HOME: stateHome } });
+  execFileSync(process.execPath, [join(app, "script/drive.mjs"), "seed"], { stdio: "inherit", env: { ...process.env, XDG_STATE_HOME: stateHome, AQUAMARINE_DRIVE_DATABASE: database } });
   process.exit(0);
 }
 if (!existsSync(sessionFile)) {
@@ -192,7 +200,7 @@ async function screens() {
 
 function setPrefs(prefs) {
   const json = JSON.stringify(prefs).replaceAll("'", "''");
-  execFileSync("podman", ["exec", "-i", "aquamarine-pg", "psql", "-U", "aquamarine", "-d", "aquamarine_drive", "-v", "ON_ERROR_STOP=1", "-tA"], {
+  execFileSync("podman", ["exec", "-i", "aquamarine-pg", "psql", "-U", "aquamarine", "-d", database, "-v", "ON_ERROR_STOP=1", "-tA"], {
     input: `UPDATE memberships SET preferences = COALESCE(preferences, '{}'::jsonb) || '${json}'::jsonb WHERE account_id = '${session.account}';`,
     encoding: "utf8"
   });

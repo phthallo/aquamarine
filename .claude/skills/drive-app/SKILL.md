@@ -7,7 +7,9 @@ description: Check a clients/app change by using the real app in headless Chromi
 
 `clients/app/script/drive.mjs` signs in as a seeded user and runs steps in one
 headless Chromium. `script/drive-server` runs the server on 127.0.0.1:3971 with
-its own database, `aquamarine_drive`, so the development database is never touched.
+its own database, so the development database is never touched. The database is
+named after the state folder (`aquamarine_drive_<hash>`), so agents with their
+own `XDG_STATE_HOME` never claim each other's queued jobs.
 
 ## Start
 

@@ -9,7 +9,7 @@
 // agents driving at once don't collide. AQUAMARINE_DRIVE_AI_PORT moves the
 // stand-in model off 3972; give the same value to seed and to every drive.
 //
-// seed makes a user with a workspace in aquamarine_drive and keeps its
+// seed makes a user with a workspace in drive-server's database and keeps its
 // session. --ai turns AI on and adds a provider that answers from a stand-in
 // model this script serves on 127.0.0.1:3972 while it drives. --long adds a
 // long note and 300 tasks. --video records the run as a WebM in <dir>.
@@ -46,8 +46,16 @@ function fail(message) {
   process.exit(1);
 }
 
+// script/drive-server writes the name of its database to the state folder.
+function database() {
+  if (process.env.AQUAMARINE_DRIVE_DATABASE) return process.env.AQUAMARINE_DRIVE_DATABASE;
+  const file = join(state, "database");
+  if (!existsSync(file)) fail(`${file} is missing: start script/drive-server with the same XDG_STATE_HOME`);
+  return readFileSync(file, "utf8").trim();
+}
+
 function psql(sql) {
-  return execFileSync("podman", ["exec", "-i", "aquamarine-pg", "psql", "-U", "aquamarine", "-d", "aquamarine_drive", "-v", "ON_ERROR_STOP=1", "-tA"], { input: sql, encoding: "utf8" }).trim();
+  return execFileSync("podman", ["exec", "-i", "aquamarine-pg", "psql", "-U", "aquamarine", "-d", database(), "-v", "ON_ERROR_STOP=1", "-tA"], { input: sql, encoding: "utf8" }).trim();
 }
 
 const AI_PORT = Number(process.env.AQUAMARINE_DRIVE_AI_PORT) || 3972;
