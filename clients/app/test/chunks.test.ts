@@ -19,8 +19,13 @@ const MISSING = "Failed to fetch dynamically imported module: https://s/client/a
 async function page() {
   vi.resetModules();
   document.body.replaceChildren();
-  (await import("../src/chunks")).watchMissingChunks();
+  const chunks = await import("../src/chunks");
+  chunks.watchMissingChunks();
+  return chunks;
 }
+
+// The server's /version naming `commit` as the web app it hands out.
+const serving = (commit: string) => async () => ({ version: "0.1.0", commit, web_commit: commit, built_at: null });
 
 describe("a lazy file missing after a deploy", () => {
   beforeEach(() => { reloadApp.mockClear(); sessionStorage.clear(); vi.useRealTimers(); });
@@ -42,6 +47,25 @@ describe("a lazy file missing after a deploy", () => {
     document.getElementById("note")!.hidden = true;
     reject(new TypeError(MISSING));
     expect(shown()).toBeNull();
+  });
+
+  it("saves what is open before reloading into a newer build, and asks instead when the server is still on this one", async () => {
+    const { CLIENT_VERSION } = await import("../src/diagnostics");
+    const order: string[] = [];
+    reloadApp.mockImplementation(() => order.push("reload"));
+    let chunks = await page();
+    chunks.reloadWith({ serverVersion: serving("0000000"), save: async () => { await Promise.resolve(); order.push("saved"); } });
+    reject(new TypeError(MISSING));
+    await vi.waitFor(() => expect(order).toEqual(["saved", "reload"]));
+
+    sessionStorage.clear();
+    order.length = 0;
+    chunks = await page();
+    chunks.reloadWith({ serverVersion: serving(CLIENT_VERSION.commit), save: async () => { order.push("saved"); } });
+    reject(new TypeError(MISSING));
+    await vi.waitFor(() => expect(shown()).toBe("Part of Aquamarine didn't load. Reload to try again.Reload"));
+    expect(order).toEqual([]);
+    reloadApp.mockReset();
   });
 
   it("reloads again once the window has passed, and counts Chrome's MIME type wording", async () => {

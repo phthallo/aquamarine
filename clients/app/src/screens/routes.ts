@@ -8,6 +8,7 @@ import { viewsScreen } from "./views";
 import { tagScreen } from "./tag";
 import { extensionViewScreen } from "../extensions/view";
 import { currentRoute } from "../merged_routes";
+import { isMissingChunk, missingChunk } from "../chunks";
 
 export const ROUTE_NAMES: Record<string, string> = {
   today: "Today", tasks: "Lists", calendar: "Calendar", routines: "Routines", pages: "Notes", settings: "Settings",
@@ -25,6 +26,9 @@ function lazyScreen(load: () => Promise<Screen>): Screen {
     if (disposed) return screen.dispose?.();
     inner = screen;
     placeholder.replaceWith(screen.el);
+  }, (e) => {
+    if (!isMissingChunk(e)) throw e;
+    void missingChunk();
   });
   return {
     get el() { return inner?.el ?? placeholder; },

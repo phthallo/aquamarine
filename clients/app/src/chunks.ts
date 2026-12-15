@@ -1,3 +1,4 @@
+import { staleClient, type ServerVersion } from "./diagnostics";
 import { note } from "./notify";
 import { inTauri, reloadApp } from "./platform";
 
@@ -14,6 +15,7 @@ export function isMissingChunk(e: unknown) {
 
 export const UPDATED = "Aquamarine was updated. Reload to get the latest version.";
 const OFFLINE = "You're offline. Reload when you're back online.";
+const NOT_LOADED = "Part of Aquamarine didn't load. Reload to try again.";
 
 // The first missing file reloads the tab, which loads the new files. A
 // second within this window means reloading didn't help, so the note asks
@@ -33,23 +35,35 @@ function markReload() {
   }
 }
 
+// What a reload needs from the open app, once there is one: the server's
+// version, to tell a deploy from a file missing for another reason, and a
+// save of what is open, as closing the page does.
+export interface Reloading {
+  serverVersion: () => Promise<ServerVersion | null>;
+  save: () => Promise<unknown>;
+}
+let app: Reloading | null = null;
+export function reloadWith(reloading: Reloading) {
+  app = reloading;
+}
+
+const ask = (text: string) => note(text, "warning", { label: "Reload", run: reloadApp }, { stay: true, primary: true });
+
 let told = false;
-export function missingChunk() {
+export async function missingChunk() {
   if (told) return;
   // Offline, the same import error means the network is down, and a reload
   // would land on the browser's error page. A failure once back online is
   // handled as a missing file.
-  if (!navigator.onLine) {
-    note(OFFLINE, "warning", { label: "Reload", run: reloadApp }, { stay: true, primary: true });
-    return;
-  }
+  if (!navigator.onLine) return void ask(OFFLINE);
   told = true;
   // The desktop app's files are on the device, so a deploy can't remove them.
-  if (!inTauri() && markReload()) {
-    reloadApp();
-    return;
-  }
-  note(UPDATED, "warning", { label: "Reload", run: reloadApp }, { stay: true, primary: true });
+  if (inTauri()) return void ask(UPDATED);
+  // With the server still on this build, a reload would load the same files.
+  if (app && !staleClient(await app.serverVersion().catch(() => null))) return void ask(NOT_LOADED);
+  if (!markReload()) return void ask(UPDATED);
+  if (app) await app.save().catch(() => {});
+  reloadApp();
 }
 
 export function watchMissingChunks() {
