@@ -852,7 +852,7 @@ export function Shell(props: { store: Store }) {
       </Show>
       <div class="drawer-scrim" onClick={() => setDrawer(false)} aria-hidden="true" />
       <aside class="side" classList={{ rail: rail() }} ref={(el) => { side = el; bridgeTaskDrag(el); }}>
-        <div class="head" classList={{ stacked: !narrow() && !rail() }}>
+        <div class="head">
           <button class="workspace" ref={workspaceButton} aria-haspopup="dialog" aria-expanded={menuOpen() ? "true" : "false"} onClick={() => setMenuOpen(!menuOpen())} title={`Switch workspace: ${store().workspaceName || "Workspace"}`} aria-label={`Switch workspace: ${store().workspaceName || "Workspace"}${store().me?.invitations?.length ? ", pending invitation" : ""}`}>
             <Logo size={18} />
             <span class="name">{store().workspaceName || "Workspace"}</span>
