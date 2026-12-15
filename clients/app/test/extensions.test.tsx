@@ -19,7 +19,7 @@ import { person, identityKey, identityIndex, grant, encryptPages } from "./accou
 import { inlineSandbox, workerSource, DENIED_GLOBALS, RELAY } from "../src/extensions/sandbox";
 import { validateManifest, validateIndex } from "../src/extensions/manifest";
 import { sanitizeWidget } from "../src/extensions/widget";
-import { extensionViewScreen, sanitizeView } from "../src/extensions/view";
+import { ARRIVING_MS, extensionViewScreen, sanitizeView } from "../src/extensions/view";
 import { viewRoute } from "../src/screens/routes";
 import { pageScreen } from "../src/screens/pages";
 import { eventEditor } from "../src/screens/calendar";
@@ -741,6 +741,56 @@ describe("install, enable, disable, uninstall", () => {
     await installAndEnable(again, (await again.index()).find((e) => e.id === "word-count")!);
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     expect(again.states()).toMatchObject([{ id: "word-count", enabled: true }]);
+  });
+
+  it("says Loading in a tab while its extension, on on another device, installs and starts here, and what is missing only once that is settled", async () => {
+    const nav = { go: vi.fn() } as unknown as Nav;
+    const open = async (store: Store) => {
+      const screen = extensionViewScreen(store, nav, viewRoute("recipes", "recipes"));
+      document.body.append(screen.el);
+      await settle();
+      return screen;
+    };
+    const close = (screen: { el: HTMLElement; dispose?: () => void }) => { screen.dispose?.(); screen.el.remove(); };
+    const approved = { recipes: { scopes: [] as string[], source: "official" } };
+
+    // Its code is on its way: Loading, then the tab itself.
+    let release!: () => void;
+    const code = new Promise<void>((r) => { release = r; });
+    const b = await secondDevice(fakeServer({ preferences: { extensions: approved } }), async (h) => {
+      h.fetchFn = (async (url: string) => { if (url.endsWith("/main.js")) await code; return communityFetch(url); }) as typeof fetch;
+    });
+    const arriving = await open(b.store);
+    expect(arriving.el.querySelector(".empty")?.textContent).toBe("Loading");
+    release();
+    await vi.waitFor(() => expect(arriving.el.querySelector(".ext-frame-slot")).not.toBeNull());
+    expect(arriving.el.textContent).not.toMatch(/isn't installed|is off/);
+    close(arriving);
+
+    // The index can't be read, so it stays to be installed by hand.
+    const c = await secondDevice(fakeServer({ preferences: { extensions: approved } }), async (h) => {
+      h.fetchFn = (() => Promise.resolve(new Response("down", { status: 503 }))) as typeof fetch;
+    });
+    const missing = await open(c.store);
+    expect(missing.el.textContent).toContain("This tab's extension isn't installed on this device. Install it");
+    close(missing);
+
+    // The account never loads, so the approvals are never known: Loading
+    // gives way to the notice after a while.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: fakeServer().fetch });
+      const host = new ExtensionHost(store, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox });
+      await host.load();
+      const unknown = extensionViewScreen(store, nav, viewRoute("recipes", "recipes"));
+      document.body.append(unknown.el);
+      expect(unknown.el.querySelector(".empty")?.textContent).toBe("Loading");
+      vi.advanceTimersByTime(ARRIVING_MS);
+      expect(unknown.el.textContent).toContain("This tab's extension isn't installed on this device. Install it");
+      close(unknown);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   const tamper =(url: string) => url.endsWith("/main.js")

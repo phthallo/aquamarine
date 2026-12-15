@@ -250,6 +250,8 @@ export class ExtensionHost extends EventTarget {
   // `<account>:<id>` of approved extensions this device tried to install by
   // itself this session.
   private installTried = new Set<string>();
+  // Ids installing by themselves now.
+  private autoInstalling = new Set<string>();
   // `<account>:<id>` installed here this session while already approved:
   // the person chose it here, so it turning on by itself needs no note.
   private installedApproved = new Set<string>();
@@ -588,8 +590,9 @@ export class ExtensionHost extends EventTarget {
   // read, nothing is installed and its tab offers Install. Following the
   // approvals then turns it on.
   private async autoInstall(id: string, approval: Approval) {
-    if (approval.source !== "official" || !this.indexIsOfficial || this.store.read(this.key("ext_removed", id))) return;
+    if (!this.mayAutoInstall(id, approval)) return;
     const account = this.store.accountId;
+    this.autoInstalling.add(id);
     try {
       const entry = (await this.index()).find((e) => e.id === id);
       if (!entry?.sha256 || this.store.accountId !== account || this.installed.has(id)) return;
@@ -601,7 +604,30 @@ export class ExtensionHost extends EventTarget {
       this.installedApproved.delete(`${account}:${id}`);
     } catch {
       // The tab's Install line stays for the person to try.
+    } finally {
+      this.autoInstalling.delete(id);
+      this.changed();
     }
+  }
+
+  private mayAutoInstall(id: string, approval: Approval) {
+    return approval.source === "official" && this.indexIsOfficial && !this.store.read(this.key("ext_removed", id));
+  }
+
+  // Whether this device is still finding out if the extension runs here:
+  // the account's approvals have not loaded, or it is on elsewhere and is
+  // being installed or turned on here by itself.
+  arriving(id: string): boolean {
+    if (this.running.has(id)) return false;
+    if (this.busy.has(id) || this.autoInstalling.has(id)) return true;
+    if (this.list(this.enabledKey).includes(id)) return this.installed.has(id) && !this.errors.has(id);
+    const approvals = this.approvals();
+    if (!approvals) return true;
+    const approval = approvals[id];
+    if (!approval) return false;
+    const tried = `${this.store.accountId}:${id}`;
+    if (!this.installed.has(id)) return !this.installTried.has(tried) && this.mayAutoInstall(id, approval);
+    return !this.autoTried.has(tried) && this.approvalCovers(id, approval);
   }
 
   private async autoEnable(id: string) {
