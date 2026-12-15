@@ -78,6 +78,7 @@ export interface SurfaceProps {
 // selects the card but leaves the press to the control.
 const LIVE = "[data-canvas-live]";
 const NEW_TEXT = { width: 240, height: 120 };
+const FOCUSABLE = "a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])";
 const editable = (n: CanvasNode) => n.type === "text" || n.type === "group";
 
 const ARROW_STEP = 8;
@@ -183,7 +184,7 @@ export default function Surface(props: SurfaceProps) {
     if (!fitted && r.width && r.height) {
       fitted = true;
       const nodes = canvas().nodes;
-      setView(openingView(nodes, nodes.filter((n) => n.type !== "group"), r.width, r.height, phone() && narrow()));
+      setView(openingView(nodes, nodes.filter((n) => n.type !== "group"), r.width, r.height, narrow()));
     }
   };
   onMount(() => {
@@ -209,18 +210,28 @@ export default function Surface(props: SurfaceProps) {
     const styles = getComputedStyle(root);
     ctx.setTransform(dpr * v.zoom, 0, 0, dpr * v.zoom, dpr * v.x, dpr * v.y);
     ctx.clearRect(-v.x / v.zoom, -v.y / v.zoom, width / v.zoom, height / v.zoom);
+    const css = (name: string) => styles.getPropertyValue(name).trim();
+    const surface = css("--surface"), line = css("--line-strong"), accent = css("--accent");
     for (const n of drawn()) {
-      // Card fills are close to the background, so far away they would vanish.
-      ctx.fillStyle = styles.getPropertyValue(n.type === "group" ? "--line" : "--line-strong").trim() || "#ccc";
-      if (n.type === "group") ctx.globalAlpha = 0.5;
-      ctx.fillRect(n.x, n.y, n.width, n.height);
-      ctx.globalAlpha = 1;
-      if (isSelected(n.id)) {
-        ctx.strokeStyle = styles.getPropertyValue("--accent").trim() || "#36c";
-        ctx.lineWidth = 2 / v.zoom;
-        ctx.strokeRect(n.x, n.y, n.width, n.height);
+      // The same look as the cards up close: a card fill, a tint for a preset
+      // colour, a 1 px border, and only a dashed outline for a group.
+      const tint = n.color && /^[1-6]$/.test(n.color) ? css(`--canvas-c${n.color}`) : n.color;
+      if (n.type !== "group") {
+        ctx.fillStyle = surface;
+        ctx.fillRect(n.x, n.y, n.width, n.height);
+        if (tint) {
+          ctx.globalAlpha = 0.14;
+          ctx.fillStyle = tint;
+          ctx.fillRect(n.x, n.y, n.width, n.height);
+          ctx.globalAlpha = 1;
+        }
       }
+      ctx.setLineDash(n.type === "group" ? [6 / v.zoom, 4 / v.zoom] : []);
+      ctx.strokeStyle = isSelected(n.id) ? accent : tint || line;
+      ctx.lineWidth = (isSelected(n.id) ? 2 : 1) / v.zoom;
+      ctx.strokeRect(n.x, n.y, n.width, n.height);
     }
+    ctx.setLineDash([]);
   });
 
   const local = (clientX: number, clientY: number): Point => {
@@ -526,7 +537,7 @@ export default function Surface(props: SurfaceProps) {
         if (only.length === 1) { done(); open(only[0]); }
         return;
       }
-      case "Tab": if (tabTo(e.shiftKey ? -1 : 1)) done(); else root.focus({ preventScroll: true }); return;
+      case "Tab": if (tabTo(e.shiftKey ? -1 : 1) || leave(!e.shiftKey)) done(); else root.focus({ preventScroll: true }); return;
     }
     const arrows: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
     const arrow = arrows[e.key];
@@ -541,6 +552,20 @@ export default function Surface(props: SurfaceProps) {
 
   function onKeyUp(e: KeyboardEvent) {
     if (e.key === " ") setSpace(false);
+  }
+
+  // Moves focus to the next control outside the cards (the pen tools, then
+  // the page), so leaving the canvas skips the links and buttons inside cards.
+  function leave(forward: boolean) {
+    const world = root.querySelector(".canvas-world");
+    const side = forward ? Node.DOCUMENT_POSITION_FOLLOWING : Node.DOCUMENT_POSITION_PRECEDING;
+    const all = [...document.querySelectorAll<HTMLElement>(FOCUSABLE)]
+      .filter((el) => el !== root && !el.contains(root) && !world?.contains(el) && root.compareDocumentPosition(el) & side);
+    for (const el of forward ? all : all.reverse()) {
+      el.focus();
+      if (document.activeElement === el) return true;
+    }
+    return false;
   }
 
   // Tab and Shift+Tab go through the cards in reading order, bringing each
@@ -686,7 +711,7 @@ export default function Surface(props: SurfaceProps) {
         <EmptyState
           size="line"
           class="canvas-empty"
-          title={phone() ? "Drag notes or records here." : "Drag notes or records here, or double-click to write."}
+          title="Drag notes or records here."
           action={props.readOnly ? undefined : <Button size="sm" variant="outline" onPointerDown={(e: PointerEvent) => e.stopPropagation()} onClick={() => { const r = root.getBoundingClientRect(); write(r.left + r.width / 2, r.top + r.height / 2); }}>Add text card</Button>}
         />
       </Show>
@@ -750,7 +775,7 @@ function EdgeLabel(props: { canvas: Canvas; id: string; onDone: (label: string |
   const finish = (label: string | null) => { if (!done) { done = true; props.onDone(label); } };
   return (
     <input
-      class="canvas-edge-input"
+      class="canvas-inline-input canvas-edge-input"
       aria-label="Arrow label"
       value={edge.label ?? ""}
       style={{ left: `${spot.x}px`, top: `${spot.y}px` }}
