@@ -2081,7 +2081,7 @@ async fn result(
                 task.f.created_by = writes.author.clone();
                 tasks::insert(conn, &mut writes.changes, ws, task, tag_names).await?
             } else {
-                let before = tasks::find(conn, ws, &id).await?;
+                let before = tasks::find_for_update(conn, ws, &id).await?;
                 let mut task = before.clone();
                 let tag_names = task.assign(&params, conn, ws).await?;
                 tasks::save(conn, &mut writes.changes, ws, &before, task, tag_names).await?
@@ -2089,7 +2089,7 @@ async fn result(
             with_when(one(conn, ws, "Task", task.id).await?, ws.zone)
         }
         "tasks_complete" | "tasks_reopen" => {
-            let before = tasks::find(conn, ws, &id).await?;
+            let before = tasks::find_for_update(conn, ws, &id).await?;
             let task = if name == "tasks_complete" {
                 tasks::complete_task(conn, &mut writes.changes, ws, &before).await?
             } else {
@@ -2098,7 +2098,7 @@ async fn result(
             one(conn, ws, "Task", task.id).await?
         }
         "tasks_pause" | "tasks_resume" | "tasks_unschedule" => {
-            let before = tasks::find(conn, ws, &id).await?;
+            let before = tasks::find_for_update(conn, ws, &id).await?;
             let mut task = before.clone();
             match name {
                 "tasks_pause" => task.f.paused_at = Some(time::now()),

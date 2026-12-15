@@ -194,6 +194,16 @@ const LIST_LIMIT = 500;
 // Where an extension's task writes wait in the record outbox: no collection
 // can have this name (manifest.ts NAME).
 const TASKS = "#tasks";
+// One record of `collection` in a message: "books" is a book, "gift_ideas" a
+// gift idea. Unlike manifest.ts `singular`, it keeps the words apart and
+// knows "people", which no keyword names.
+function oneOf(collection: string) {
+  if (collection === TASKS) return "task";
+  const words = collection.split("_").filter(Boolean);
+  const last = words.pop() ?? "record";
+  const one = last === "people" ? "person" : last.endsWith("ies") ? `${last.slice(0, -3)}y` : last.endsWith("s") && !/(ss|us)$/.test(last) ? last.slice(0, -1) : last;
+  return [...words, one].join(" ");
+}
 // The most of an extension's calendar events the server lists at once.
 const EVENT_LIST_LIMIT = 200;
 
@@ -1820,7 +1830,13 @@ export class ExtensionHost extends EventTarget {
   private async sendRecordWrite(ext: Running, write: ExtensionRecordWrite, queued = false) {
     const path = write.collection === TASKS ? "/tasks" : `/extensions/${write.ext}/records/${write.collection}`;
     if (write.op === "create") return ext.api.post<StoredRecord>(path, write.body);
-    if (write.op === "update") return write.changes ? this.sendSealedUpdate(ext, write, queued) : ext.api.patch<StoredRecord>(`${path}/${write.record}`, write.body);
+    if (write.op === "update") {
+      try {
+        return await (write.changes ? this.sendSealedUpdate(ext, write, queued) : ext.api.patch<StoredRecord>(`${path}/${write.record}`, write.body));
+      } catch (e) {
+        throw e instanceof ApiError && e.status === 404 ? new ApiError(404, `This ${oneOf(write.collection)} was deleted, so your change wasn't saved.`, e.data) : e;
+      }
+    }
     await ext.api.delete(`${path}/${write.record}`);
     return null;
   }

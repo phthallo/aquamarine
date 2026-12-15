@@ -134,6 +134,49 @@ describe("kept outbox", () => {
     expect(server.state.requests.filter((r) => r.method === "PATCH")).toEqual([]);
   });
 
+  it("says once that a task another member deleted kept none of the changes queued for it, and does not bring it back", async () => {
+    const server = fakeServer({ tasks: [{ id: "t1", title: "Buy milk", status: "inbox", position: 1, tags: [] }, { id: "t2", title: "Call mum", status: "inbox", position: 2, tags: [] }] });
+    const store = new Store(memoryStorage(signedIn), { fetch: server.fetch });
+    const refusals = [];
+    store.addEventListener("refused", (e) => refusals.push(e.detail));
+    await store.refresh();
+
+    server.state.down = true;
+    await store.updateTask("t1", { title: "Buy oat milk" });
+    await store.completeTask("t1");
+    await store.updateTask("t2", { title: "Call mum back" });
+    await store.flush();
+    server.state.tasks = server.state.tasks.filter((t) => t.id !== "t1");
+    server.state.down = false;
+    await store.refresh();
+    await vi.waitFor(() => expect(store.pending).toBe(0));
+
+    expect(refusals).toEqual(["This task was deleted, so your change wasn't saved."]);
+    expect(store.pending).toBe(0);
+    expect(store.tasks.has("t1")).toBe(false);
+    expect(server.state.tasks.map((t) => [t.id, t.title])).toEqual([["t2", "Call mum back"]]);
+  });
+
+  it("leaves a workspace that is gone when a queued task edit finds it so, without waiting out its own sync", async () => {
+    const server = fakeServer();
+    const store = new Store(memoryStorage(signedIn), { fetch: server.fetch });
+    const refusals = [];
+    store.addEventListener("refused", (e) => refusals.push(e.detail));
+    await store.refresh();
+    server.me.accounts = [{ id: "a2", name: "Work" }];
+
+    server.state.down = true;
+    await store.updateTask("t1", { title: "Buy oat milk" });
+    await store.flush();
+    server.state.tasks = [];
+    server.state.down = false;
+    const started = Date.now();
+    await store.refresh().catch(() => {});
+    await vi.waitFor(() => expect(store.accountId).toBe("a2"));
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect(refusals).toEqual(["1 unsent change for Personal was dropped because you no longer have access."]);
+  });
+
   it("drops the delete queued behind a refused create instead of sending it", async () => {
     const server = fakeServer();
     let release;

@@ -1678,6 +1678,27 @@ describe("extension records while the server cannot be reached", () => {
     expect(patches.map((r: { body: { data: unknown } }) => r.body.data)).toEqual([{ title: "Dune Messiah", shelf: "read" }, { title: "Children of Dune" }]);
     expect(stored(server, book.id)).toEqual({ title: "Children of Dune", shelf: "read" });
   });
+
+  it("says once that a record another member deleted kept none of the edits queued for it, and does not bring it back", async () => {
+    const { call, server, store } = await running("", [], BOOKS);
+    const book = (await call("records.create", "books", { title: "Dune" })) as { id: string };
+    await call("records.list", "books");
+    const refusals: string[] = [];
+    store.addEventListener("refused", (e) => refusals.push((e as CustomEvent<string>).detail));
+
+    server.state.down = true;
+    await call("records.update", "books", book.id, { shelf: "read" });
+    await call("records.update", "books", book.id, { title: "Dune Messiah" });
+    await store.flush();
+    server.state.records = server.state.records.filter((r: { id: string }) => r.id !== book.id);
+    server.state.down = false;
+    await store.refresh();
+    await vi.waitFor(() => expect(store.pending).toBe(0));
+
+    expect(refusals).toEqual(["This book was deleted, so your change wasn't saved."]);
+    await vi.waitFor(async () => expect(await call("records.list", "books")).toEqual([]));
+    await expect(call("records.update", "books", book.id, { shelf: "unread" })).rejects.toThrow("This book was deleted, so your change wasn't saved.");
+  });
 });
 
 describe("end-to-end encrypted collections", () => {
@@ -1922,6 +1943,42 @@ describe("end-to-end encrypted collections", () => {
     await store.refresh();
     await vi.waitFor(() => expect(store.pending).toBe(0));
     expect(await onServer()).toEqual({ text: "Plum crumble", done: true });
+  });
+
+  it("keeps an encrypted edit queued, and sends it later, while the record keeps changing on the server", async () => {
+    const { call, server, store } = await running("", [], NOTES);
+    const [plum] = await encryptedNotes(server, store, [{ text: "Plum", done: false }]);
+    await call("records.list", "notes");
+    const keys = keysFor(store);
+    const onServer = async () => (await keys.open(server.state.records.find((r: any) => r.id === plum) as any)).data;
+
+    server.state.down = true;
+    await call("records.update", "notes", plum, { done: true });
+    await store.flush();
+    const from = server.state.requests.length;
+    const patches = () => server.state.requests.slice(from).filter((r: { method: string }) => r.method === "PATCH").length;
+    server.state.down = false;
+    server.state.refuse = 409;
+    await store.refresh();
+    await vi.waitFor(() => expect(patches()).toBe(3));
+    await store.flush();
+    expect(store.pending).toBe(1);
+    expect(await onServer()).toEqual({ text: "Plum", done: false });
+
+    // A retry right away would meet the same change, so it waits.
+    await store.flush();
+    expect(patches()).toBe(3);
+
+    server.state.refuse = false;
+    const now = Date.now.bind(Date);
+    const later = vi.spyOn(Date, "now").mockImplementation(() => now() + 60 * 60 * 1000);
+    try {
+      await store.flush();
+      await vi.waitFor(() => expect(store.pending).toBe(0));
+    } finally {
+      later.mockRestore();
+    }
+    expect(await onServer()).toEqual({ text: "Plum", done: true });
   });
 
   it("keeps the fields another device saved to an encrypted record between this device's read and its save", async () => {
@@ -3828,6 +3885,25 @@ describe("note references", () => {
     expect(store.tasks.has(uuid(90))).toBe(true);
     expect(server.state.tasks.filter((t: { title: string }) => t.title === "Call Anna")).toMatchObject([{ id: made.id, due_on: "2026-12-21", extension_id: "probe" }]);
     expect(store.tasks.get(made.id)).toMatchObject({ due_on: "2026-12-21" });
+  });
+
+  it("says once that a task another member deleted kept none of an extension's changes queued for it", async () => {
+    const { server, store, call } = await running("", ["read:tasks", "write:tasks"]);
+    server.state.tasks.push({ id: uuid(90), title: "Buy stakes", status: "inbox", position: 2, tags: [] });
+    await store.refresh();
+    const refusals: string[] = [];
+    store.addEventListener("refused", (e) => refusals.push((e as CustomEvent<string>).detail));
+    server.state.down = true;
+    await call("tasks.update", uuid(90), { due_on: "2026-12-21" });
+    await call("tasks.update", uuid(90), { title: "Buy bean stakes" });
+    await store.flush();
+
+    server.state.tasks = server.state.tasks.filter((t: { id: string }) => t.id !== uuid(90));
+    server.state.down = false;
+    await store.refresh();
+    await vi.waitFor(() => expect(store.pending).toBe(0));
+    expect(refusals).toEqual(["This task was deleted, so your change wasn't saved."]);
+    await vi.waitFor(() => expect(store.tasks.has(uuid(90))).toBe(false));
   });
 
   // The server's rule parser decides what a calendar can repeat by; the host

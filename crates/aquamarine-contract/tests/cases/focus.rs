@@ -17,6 +17,7 @@ pub const CASES: &[Case] = &[
     case("focus/notifications-per-member", notifications_per_member),
     case("focus/finished-webhook", finished_webhook),
     case("focus/finished-meanwhile", finished_meanwhile),
+    case("focus/paused-meanwhile", paused_meanwhile),
 ];
 
 /// Ending a session sends one signed focus_session.finished carrying the
@@ -138,6 +139,47 @@ fn finished_meanwhile(env: &Env) -> Outcome {
     let now = ws.get(&format!("/tasks/{task}"))?;
     now.same("/title", json!("Write the intro"))?;
     now.same("/status", json!("done"))
+}
+
+/// Starting a session on a paused task while another member renames it, and
+/// pausing it again at the finish while they rename it once more: the task
+/// keeps each new title.
+fn paused_meanwhile(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let task = ws.create("/tasks", json!({ "title": "Read" }))?;
+    ws.post(&format!("/tasks/{task}/pause"), json!({}))?.ok()?;
+    let started = meanwhile(
+        env,
+        "tasks",
+        &task,
+        "UPDATE tasks SET title = 'Read chapter one' WHERE id = $1",
+        || ws.post("/focus_sessions", json!({ "task_id": task })),
+    )?;
+    started.status(201)?;
+    let id = aquamarine_contract::id_of(&started.body)?;
+    let now = ws.get(&format!("/tasks/{task}"))?;
+    now.same("/title", json!("Read chapter one"))?;
+    now.same("/paused_at", Value::Null)?;
+
+    meanwhile(
+        env,
+        "tasks",
+        &task,
+        "UPDATE tasks SET title = 'Read chapter two' WHERE id = $1",
+        || {
+            ws.post(
+                &format!("/focus_sessions/{id}/finish"),
+                json!({ "outcome": "stopped", "then": "pause" }),
+            )
+        },
+    )?
+    .ok()?;
+    let now = ws.get(&format!("/tasks/{task}"))?;
+    now.same("/title", json!("Read chapter two"))?;
+    if now.at("/paused_at").is_null() {
+        return Err("the task was not paused".into());
+    }
+    Ok(())
 }
 
 fn focus_running(env: &Env) -> Outcome {

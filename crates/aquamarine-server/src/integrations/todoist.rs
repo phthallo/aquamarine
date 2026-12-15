@@ -217,7 +217,7 @@ async fn apply_item(
     let link = Link::by_external(&mut tx, connection.id, &external_id).await?;
     let before = match &link {
         Some(link) if link.record_type == "Task" => {
-            tasks::find(&mut tx, ws, &link.record_id.to_string())
+            tasks::find_for_update(&mut tx, ws, &link.record_id.to_string())
                 .await
                 .ok()
         }

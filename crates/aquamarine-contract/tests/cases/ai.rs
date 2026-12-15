@@ -5,7 +5,7 @@ use aquamarine_contract::{Body, Env, Outcome, Workspace};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::{Case, case, run_job};
+use super::{Case, case, meanwhile, run_job};
 
 pub const CASES: &[Case] = &[
     case("ai/settings", settings),
@@ -30,6 +30,7 @@ pub const CASES: &[Case] = &[
     case("ai/runs-are-rate-limited", runs_rate_limited),
     case("ai/action-refusals", action_refusals),
     case("ai/extension-record-undo", extension_record_undo),
+    case("ai/task-edit-meanwhile", task_edit_meanwhile),
     case("ai/project-undo", project_undo),
     case("ai/task-from-a-note-line", task_from_note_line),
     case("ai/orphan-action-refused", orphan_action_refused),
@@ -2167,6 +2168,46 @@ fn extension_record_undo(env: &Env) -> Outcome {
         .same("/status", json!("undone"))?;
     ws.get(&path)?
         .same("/data", json!({ "name": "Mo", "nickname": "M" }))
+}
+
+/// The assistant renames a task while another member ticks it: the tick
+/// stays. Undone while that member renames it again: the undo is refused
+/// and their title stays.
+fn task_edit_meanwhile(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    let (_, second) = conversation(&ws)?;
+    let task = ws.create("/tasks", json!({ "title": "Water" }))?;
+    let rename = proposed(
+        &ws,
+        second,
+        "tasks_update",
+        json!({ "id": task, "title": "Water the beds" }),
+    )?;
+    meanwhile(
+        env,
+        "tasks",
+        &task,
+        "UPDATE tasks SET status = 'done', completed_at = now(), updated_at = now() WHERE id = $1",
+        || ws.post(&format!("/ai/actions/{rename}/apply"), json!({})),
+    )?
+    .same("/status", json!("applied"))?;
+    let path = format!("/tasks/{task}");
+    let now = ws.get(&path)?;
+    now.same("/title", json!("Water the beds"))?;
+    now.same("/status", json!("done"))?;
+
+    meanwhile(
+        env,
+        "tasks",
+        &task,
+        "UPDATE tasks SET title = 'Water the bean beds', updated_at = now() WHERE id = $1",
+        || ws.post(&format!("/ai/actions/{rename}/undo"), json!({})),
+    )?
+    .refused(
+        409,
+        "This was edited after the change, so undo would lose that edit.",
+    )?;
+    ws.get(&path)?.same("/title", json!("Water the bean beds"))
 }
 
 /// Undoing a project the assistant made deletes it, unless tasks were put

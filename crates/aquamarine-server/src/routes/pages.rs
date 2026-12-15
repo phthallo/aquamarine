@@ -1793,9 +1793,10 @@ pub(crate) async fn archive_page(
         return Err(offline_conflict(publication.link(), linked_from));
     }
     if page.container() {
+        // Locked, as `lock` locks the page: each child is written back whole.
         let children = sqlx::query(&format!(
             "SELECT {COLUMNS} FROM pages WHERE parent_id = $1 AND archived_at IS NULL \
-             ORDER BY position, created_at"
+             ORDER BY position, created_at FOR UPDATE"
         ))
         .bind(page.id)
         .fetch_all(&mut *conn)
