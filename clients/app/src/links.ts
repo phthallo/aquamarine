@@ -7,33 +7,19 @@ import type { Store } from "./store";
 import type { Page } from "./types";
 import { noteTitle } from "./format";
 import { hostFor, type ReferenceEntry, type ReferenceMatch } from "./extensions/host";
-import { parseReference, referencesIn } from "./references";
+import { parseCoreRef, referencesIn, type CoreKind } from "./references";
 import { keysFor } from "./collection_keys";
 import { linkIndexFor } from "./link_index";
 import { ApiError } from "./api";
 
+export { parseAnyRef, parseCoreRef, type AnyRef, type CoreKind } from "./references";
+
 export const CORE = "aquamarine";
-export type CoreKind = "note" | "task" | "event" | "project" | "routine";
-const CORE_REF = /^aquamarine\/(note|task|event|project|routine)-([\w-]{1,57})$/;
 const CORE_ICONS: Record<CoreKind, string> = { note: "file", task: "check-square", event: "calendar", project: "folder", routine: "refresh" };
 const SUGGESTIONS = 8;
 
 export function coreRef(kind: CoreKind, id: string) {
   return `${CORE}/${kind}-${id}`;
-}
-
-export function parseCoreRef(ref: string): { kind: CoreKind; id: string } | null {
-  const m = CORE_REF.exec(ref);
-  return m ? { kind: m[1] as CoreKind, id: m[2] } : null;
-}
-
-// The record an `aquamarine:` href names; `core` is set when it is the
-// app's own note, task, event, project or routine.
-export interface AnyRef { extensionId: string; recordId: string; core: { kind: CoreKind; id: string } | null }
-
-export function parseAnyRef(href: string): AnyRef | null {
-  const ref = parseReference(href);
-  return ref && { ...ref, core: parseCoreRef(`${ref.extensionId}/${ref.recordId}`) };
 }
 
 // A record that links to another. `kind` "record" is an extension's.

@@ -147,20 +147,27 @@ export function fileNoteTitle(path: string): string | null {
   return title || null;
 }
 
+// The name a file card showing a canvas links by, as the server reads it:
+// "Plans/Board.canvas" is "Board.canvas", which goes only to a canvas.
+export function fileCanvasName(path: string): string | null {
+  const name = path.slice(path.lastIndexOf("/") + 1);
+  return /^.+\.canvas$/i.test(name) ? `${name.slice(0, -7)}.canvas` : null;
+}
+
 // The Markdown of the text cards, for the links and references they hold.
 export function canvasMarkdown(canvas: Canvas): string {
   return canvas.nodes.filter((n): n is TextNode => n.type === "text").map((n) => n.text).join("\n\n");
 }
 
-// The notes a canvas's file cards show: by id where a card carries one,
-// else by the title in its path.
+// The notes and canvases a canvas's file cards show: by id where a card
+// carries one, else by the link name of its path.
 export function fileNotes(canvas: Canvas): { ids: string[]; titles: string[] } {
   const ids = new Set<string>(), titles = new Set<string>();
   for (const n of canvas.nodes) {
     if (n.type !== "file") continue;
     if (typeof n.x_aquamarine_page === "string") ids.add(n.x_aquamarine_page);
     else {
-      const title = fileNoteTitle(n.file);
+      const title = fileNoteTitle(n.file) ?? fileCanvasName(n.file);
       if (title != null) titles.add(title);
     }
   }

@@ -49,7 +49,7 @@ export function isDaily(page: Page) {
 }
 
 function shown(page: Page | undefined): page is Page {
-  return !!page && isNote(page) && !page.archived_at && !page.template && !page.title.endsWith(CONFLICT_COPY);
+  return !!page && (isNote(page) || page.kind === "canvas") && !page.archived_at && !page.template && !page.title.endsWith(CONFLICT_COPY);
 }
 
 // The label each reference link in `body` was written with.

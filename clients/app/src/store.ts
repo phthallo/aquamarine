@@ -2,7 +2,7 @@ import { Api, ApiError, Superseded, serverAddress, type SignInResult } from "./a
 import type { Account, AiAction, AiContext, Calendar, CalendarDay, CalendarEvent, Change, FocusSession, FocusThen, JournalSource, Me, Notification, Page, PageKind, Project, Routine, RoutineAttrs, RoutineStep, SearchResults, Task, Today } from "./types";
 import type { AutoplanPlacement, ImportResult, OnboardingStep, OnboardingUpdate, PagePublication, Publication, PublicationSettings } from "./types";
 import { fmtTime, isoDate, setDateFormat } from "./format";
-import { fileName, setLinkStyle, withoutCopyNumber } from "./note_links";
+import { canvasLinkTitle, fileName, setLinkStyle, withoutCopyNumber } from "./note_links";
 import { dailyNotesOn, dateOrder } from "./date_phrases";
 import { addDays, weekTitle } from "./calendar";
 import { dayOf, instant, validTimezone } from "./zone";
@@ -3984,8 +3984,9 @@ export class Store extends EventTarget {
   }
 
   // The note a [[link]] goes to: a title before an alias, and a note in the
-  // trash only when no other has the name. Encrypted notes are resolved
-  // here; the server cannot read their titles.
+  // trash only when no other has the name. A canvas of the name comes after
+  // every note, and a name ending ".canvas" goes only to a canvas.
+  // Encrypted notes are resolved here; the server cannot read their titles.
   linkTarget(name: string): Page | null {
     return this.linkResolver()(name);
   }
@@ -4056,24 +4057,34 @@ export class Store extends EventTarget {
       if (same) return cache;
     }
     const pages = [...this.pages.values()];
-    const notes = pages.filter(isNote);
-    const names = new Map<string, string>();
-    const add = (name: string, id: string) => { if (name && !names.has(name)) names.set(name, id); };
-    for (const group of [notes.filter((p) => !p.archived_at), notes.filter((p) => p.archived_at)]) {
-      for (const p of group) add(p.title.trim().toLowerCase(), p.id);
-      for (const p of group) for (const a of namesOf(p).aliases) add(a, p.id);
-    }
-    // A Markdown link names a note by its file (note_links.ts), which drops
-    // characters such as ":" and may end in " (2)".
-    const files = new Map<string, string>();
-    for (const group of [notes.filter((p) => !p.archived_at), notes.filter((p) => p.archived_at)]) {
-      for (const p of group) { const name = fileName(p.title).toLowerCase(); if (!files.has(name)) files.set(name, p.id); }
-    }
+    // Names to pages, by title and alias, then by file name: a Markdown link
+    // names a page by its file (note_links.ts), which drops characters such
+    // as ":" and may end in " (2)". Pages outside the trash come first.
+    const named = (kind: (p: Page) => boolean) => {
+      const of = pages.filter(kind);
+      const groups = [of.filter((p) => !p.archived_at), of.filter((p) => p.archived_at)];
+      const names = new Map<string, string>();
+      const files = new Map<string, string>();
+      const add = (map: Map<string, string>, name: string, id: string) => { if (name && !map.has(name)) map.set(name, id); };
+      for (const group of groups) {
+        for (const p of group) add(names, p.title.trim().toLowerCase(), p.id);
+        for (const p of group) for (const a of namesOf(p).aliases) add(names, a, p.id);
+      }
+      for (const group of groups) for (const p of group) add(files, fileName(p.title).toLowerCase(), p.id);
+      return (name: string) => {
+        const found = names.get(name) ?? files.get(name);
+        if (found) return found;
+        const plain = withoutCopyNumber(name);
+        return plain == null ? undefined : names.get(plain) ?? files.get(plain);
+      };
+    };
+    const note = named(isNote);
+    const canvas = named((p) => p.kind === "canvas");
+    // A name ending ".canvas" goes only to a canvas; any other goes to a note
+    // before a canvas of that name, as Obsidian and the server resolve it.
     const resolve = (name: string) => {
-      const found = names.get(name) ?? files.get(name);
-      if (found) return found;
-      const plain = withoutCopyNumber(name);
-      return plain == null ? undefined : names.get(plain) ?? files.get(plain);
+      const title = canvasLinkTitle(name);
+      return title != null ? canvas(title) : note(name) ?? canvas(name);
     };
     const graph = new Map<string, LinkEdges>();
     const edges = (id: string) => { let e = graph.get(id); if (!e) graph.set(id, (e = { out: new Set(), in: new Set() })); return e; };

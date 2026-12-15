@@ -4,7 +4,7 @@ import type StateInline from "markdown-it/lib/rules_inline/state_inline.mjs";
 import type StateBlock from "markdown-it/lib/rules_block/state_block.mjs";
 import { Fragment, Schema, type Node, type NodeSpec } from "prosemirror-model";
 import { MarkdownParser, MarkdownSerializer, defaultMarkdownParser, defaultMarkdownSerializer, schema as base, type MarkdownSerializerState } from "prosemirror-markdown";
-import { parseReference } from "../references";
+import { parseAnyRef } from "../references";
 import { linkText, noteLinkParts } from "../note_links";
 import { BREAK, END, FENCE, START, marker, regions, type Marker } from "../columns";
 import { calloutHeader, calloutType, isCalloutKind } from "../callout";
@@ -77,7 +77,7 @@ const nodes = base.spec.nodes
         const href = `aquamarine:${el.dataset.ref}`;
         // Pasted HTML can carry any data-ref; only a real address may be
         // written back into the Markdown.
-        if (!parseReference(href)) return false;
+        if (!parseAnyRef(href)) return false;
         const label = (el.dataset.label || el.textContent || "").replace(/[\n\r]+/g, " ");
         return { raw: `[${label.replace(/[[\]\\]/g, "\\$&")}](${href})`, href, label };
       }
