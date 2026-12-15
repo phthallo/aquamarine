@@ -393,6 +393,23 @@ describe("workspace", () => {
     expect(kinds(ws)).toEqual(["tags", "counts", "main"]);
   });
 
+  it("moves a screen that is already open instead of opening it twice", async () => {
+    const { ws } = await setup({ root: { type: "split", dir: "row", children: [leaf({ kind: "screen", route: "pages" }), { type: "main" }], sizes: [0.3, 0.7] }, tabs: [{ route: "today" }, { route: "routines" }], active: 0 });
+    ws.setRoute("today");
+    // Notes, dropped from the sidebar on the main view's right edge, moves its pane there.
+    drag({ type: "route", route: "pages" }, ws.el.querySelector(".main-leaf .leaf-body"), 95, 50);
+    expect(kinds(ws)).toEqual(["main", "screen"]);
+    // Routines, open as a tab, leaves the tab row for the pane it is dropped on.
+    drag({ type: "route", route: "routines" }, ws.el.querySelector('[data-kind="screen"] .leaf-head'));
+    expect(ws.layout.tabs.map((t) => t.route)).toEqual(["today"]);
+    expect(ws.layout.root.children[1].widgets.map((w) => w.route)).toEqual(["pages", "routines"]);
+    // The only tab, Today, would come straight back, so it stays.
+    drag(ws.el.querySelector(".tab"), ws.el.querySelector(".main-leaf .leaf-body"), 50, 95);
+    drag(ws.el.querySelector(".tab"), ws.el.querySelector(".main-leaf .leaf-body"), 50, 95);
+    expect(ws.layout.tabs.map((t) => t.route)).toEqual(["today"]);
+    expect(kinds(ws)).toEqual(["main", "screen+screen"]);
+  });
+
   it("tiles or stacks a sidebar entry as a screen widget and opens it as a tab", async () => {
     const { ws, tabChanges } = await setup({ root: { type: "split", dir: "row", children: [leaf({ kind: "counts" }), { type: "main" }], sizes: [0.3, 0.7] } });
     ws.setRoute("today");

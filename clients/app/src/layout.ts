@@ -127,6 +127,21 @@ export function leaves(layout: Layout, node: LayoutNode = layout.root, out: (Lea
   return out;
 }
 
+const IDENTITY = ["kind", "page_id", "task_id", "routine_id", "route", "view"] as const;
+export function sameWidget(a: Widget, b: Widget) {
+  return IDENTITY.every((k) => (a[k] ?? null) === (b[k] ?? null)) && JSON.stringify(a.filter ?? null) === JSON.stringify(b.filter ?? null);
+}
+
+// Where a widget like `widget` is already open in a pane, or null.
+export function findWidget(layout: Layout, widget: Widget): { leaf: LeafNode; index: number } | null {
+  for (const leaf of leaves(layout)) {
+    if (leaf.type !== "leaf") continue;
+    const index = leaf.widgets.findIndex((w) => sameWidget(w, widget));
+    if (index >= 0) return { leaf, index };
+  }
+  return null;
+}
+
 // Splits `node` on `side`, giving half of its space to a new leaf holding
 // `widget`. A split in the same direction gains a sibling of DOCK_SHARE
 // instead of a nested split. Returns the new leaf.
