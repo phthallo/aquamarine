@@ -1,5 +1,5 @@
 import type { Store } from "./store";
-import type { Parsed } from "./types";
+import type { Member, Parsed } from "./types";
 import { fmtDay, fmtMinutes } from "./format";
 import { PRIORITIES, REPEATS } from "./task_choices";
 
@@ -19,6 +19,35 @@ export function taskAtCaret(text: string, caret: number) {
   const end = text.indexOf("\n", caret);
   const line = text.slice(start, end < 0 ? text.length : end);
   return line.match(TASK_LINE)?.[1].trim() || null;
+}
+
+// The device's copy of the server's "@name" rule (`captures::take_member`),
+// for when a draft may not be sent to be parsed: lower case, without accents.
+const fold = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+const MENTION = /(^|\s)@([\p{L}\p{N}][\p{L}\p{N}_'’-]*)(?:[ \t]+([\p{L}\p{N}][\p{L}\p{N}_'’-]*))?/gu;
+
+// The member an "@name" in `line` names, and the line without it. A full
+// name wins over a first name, and a first name two members share names
+// nobody. Only a workspace with other members has anyone to name.
+export function takeMember(line: string, members: readonly Member[]): { title: string; member: Member } | null {
+  if (members.length < 2) return null;
+  const named = (name: string) => {
+    const only = (found: readonly Member[]) => (found.length === 1 ? found[0] : undefined);
+    const words = (m: Member) => m.name.trim().split(/\s+/);
+    return only(members.filter((m) => fold(words(m).join(" ")) === fold(name)))
+      ?? only(members.filter((m) => fold(words(m)[0] ?? "") === fold(name)));
+  };
+  for (const match of line.matchAll(MENTION)) {
+    const [whole, , first, second] = match;
+    const tries: [string, string][] = second ? [[`${first} ${second}`, whole], [first!, whole.slice(0, whole.indexOf(first!) + first!.length)]] : [[first!, whole]];
+    const found = tries.map(([name, text]) => [named(name), text] as const).find(([member]) => member);
+    if (!found) continue;
+    const [member, text] = found;
+    const title = (line.slice(0, match.index) + line.slice(match.index + text.length)).replace(/\s{2,}/g, " ").trim();
+    // A line of only the name is a task called that name.
+    if (title) return { title, member: member! };
+  }
+  return null;
 }
 
 // What the rule-based parser read from a task line, as the parts of one line:

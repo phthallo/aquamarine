@@ -1407,16 +1407,27 @@ async fn index(
     } else {
         None
     };
+    // As `tasks_list`: `me` is the caller's own and unassigned tasks.
+    let (owner, member) = match params.text("assignee").trim() {
+        "" | "everyone" => ("everyone", None),
+        "me" => ("mine", Some(ctx.user.id)),
+        "unassigned" => ("unassigned", None),
+        id => ("of", Some(member_of(&mut conn, &ws, id).await?)),
+    };
     let found = sqlx::query(&format!(
         "SELECT {COLUMNS} FROM tasks WHERE account_id = $1 AND parent_id IS NULL \
          AND ($2::text[] IS NULL OR status = ANY($2)) \
          AND ($3::timestamp IS NULL OR scheduled_at BETWEEN $3 AND $4) \
+         AND CASE $5::text WHEN 'mine' THEN assignee_id IS NULL OR assignee_id = $6 \
+           WHEN 'of' THEN assignee_id = $6 WHEN 'unassigned' THEN assignee_id IS NULL ELSE true END \
          ORDER BY position, created_at LIMIT 5000"
     ))
     .bind(ws.account_id)
     .bind(statuses)
     .bind(range.map(|r| r.0))
     .bind(range.map(|r| r.1))
+    .bind(owner)
+    .bind(member)
     .fetch_all(&mut *conn)
     .await?;
     Ok(Json(serialize(&mut conn, &ws, &rows(&found)?).await?))
