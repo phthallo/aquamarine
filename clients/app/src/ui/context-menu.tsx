@@ -34,7 +34,7 @@ function ReopenElsewhere() {
     const body = document.body
     const blocked = body.style.pointerEvents
     body.style.pointerEvents = ""
-    const target = document.elementFromPoint(e.clientX, e.clientY) ?? (e.target as Element)
+    const target = document.elementFromPoint?.(e.clientX, e.clientY) ?? (e.target as Element)
     body.style.pointerEvents = blocked
     if (target.closest("[role=menu]")) { e.preventDefault(); return }
     menu.close(true)
