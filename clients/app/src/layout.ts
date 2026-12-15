@@ -187,6 +187,12 @@ export function removeWidget(layout: Layout, leaf: LeafNode, index: number) {
   return widget;
 }
 
+// Closes a pane with every widget in it.
+export function closeLeaf(layout: Layout, leaf: LeafNode) {
+  leaf.widgets.length = 0;
+  removeNode(layout, leaf);
+}
+
 function removeNode(layout: Layout, node: LayoutNode) {
   const parent = parentOf(layout, node);
   if (!parent) return;

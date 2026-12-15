@@ -10,7 +10,7 @@ Widgets on the Today dashboard are a different arrangement and are described in 
 
 ## The simple case
 
-The user opens the tray and clicks "Links". A pane with the links widget appears on the right of the window and takes about 30% of the width. They drag its header to the left edge of the main view. A line shows the left edge; they release; the pane now sits on the left. They click the pane's "x" (labelled "Remove Links"): the pane goes and the main view takes the space back.
+The user opens the tray and clicks "Links". A pane with the links widget appears on the right of the window and takes about 30% of the width. They drag its header to the left edge of the main view. A line shows the left edge; they release; the pane now sits on the left. They click the pane's "x" (labelled "Close pane"): the pane goes and the main view takes the space back.
 
 ## The interaction, event by event
 
@@ -41,9 +41,10 @@ stateDiagram-v2
 - **One frame.** Every widget has the same padding, text size, section headings and empty line. A widget with nothing to show says so in one grey line, followed by the one action that fills it when there is one ("No projects yet" with "New project"; "No steps yet" with "Add a step"). That line is centred in the room left under anything else the widget shows, so a tall tile is not a line at the top and empty space below. In a widget with headed sections (Links in a narrow tile: "Linked from 0", then "None") the line stays under its heading. A list keeps its rows at the top. A widget with a fixed set of rows (This week, Calendar, Counts) lets each row grow to a capped height in a tall tile, and in a short tile keeps its rows at their natural height and scrolls. The frame is `clients/app/src/ui/widget.tsx`; a new widget is built from it, and `clients/app/script/widget-sweep.mjs` measures every widget's empty space and clipping across tile sizes and themes. Its `fill --worst` adds records at the limits (titles with no spaces, Arabic, Hebrew, CJK and emoji, 40 tasks and 15 overlapping events today), and `screens` checks Today, Lists, Calendar, Search and notes at 1440x900 and 390x844 for text out of its box, cut-off controls and Arabic or Hebrew cut at its start.
 - **Open the full screen.** A widget that summarises a screen has an arrow button in its pane header: "Open note", "Open task", "Open routine", "Open calendar" (Calendar and This week), "Open list" (Task list, with its filter) and "Open notes" (Recent notes). On a narrow screen the header shows only these buttons, beside the pane picker.
 - **Drag from elsewhere.** A page, task, routine, project, route (such as a sidebar entry or its filter) or a tab can be dragged onto the window. A page becomes a note widget, a task a task widget, a routine a routine widget, a project a task list filtered to it, and a route a task list or a whole-screen widget. Dragging a tab turns it into a widget and closes the tab.
-- **Drag a widget** by its small tab in the pane header (title "Drag to move. Shift+arrows dock it to an edge of the screen. Delete removes it.").
+- **Drag a widget** by its small tab in the pane header (title "Drag to move. Shift+arrows dock it to an edge of the screen. Delete closes it.").
 - **Resize** by pressing on a divider (labelled "Resize panes") or by focusing it and using the arrow keys.
-- **Remove** with the "x" (labelled "Remove <widget name>", title "Remove") or Delete on a focused widget tab.
+- **Close a pane** with the "x" at the right of its header (labelled "Close pane"), shown while the pointer is over the pane or the button has keyboard focus, and always on a touch screen. Close tab in the palette, or Ctrl+W, closes the shown widget of the pane last clicked or focused, and the pane with its last widget.
+- **Close one widget** of a pane holding several with the "x" on its tab (labelled "Close <widget name>"), or Delete on a focused widget tab.
 
 ### Ending at once
 
@@ -68,7 +69,7 @@ A press that moves past the drag threshold ([actions and input](../foundations/a
 - **Split.** The dropped widget becomes a new pane on that side. In a split already running in that direction it takes up to 30% of the split (a smaller share when there are many panes). Otherwise it takes half of the pane it was dropped next to. A split in the other direction is made if needed.
 - **Stack.** The widget is added to the pane's row at the drop place and becomes the shown one.
 - **Move.** Moving a widget out of a pane takes it from there. A pane left with no widgets goes; a split left with one child is replaced by the child, and the remaining panes share the space.
-- **Remove.** The widget goes. If it was the last in its pane, the pane goes. In a narrow window the main view is then shown.
+- **Close.** The widget goes. If it was the last in its pane, the pane goes. In a narrow window the main view is then shown.
 - **Resize.** Releasing the divider (or each arrow press, 5% of the split) saves the layout.
 - **Keys on a focused widget tab.** Arrow keys move between widget tabs. Shift+arrow docks the widget to that edge of the whole window as a pane of its own; focus stays on it.
 
