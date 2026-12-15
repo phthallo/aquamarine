@@ -125,6 +125,19 @@ describe("calculator lines", () => {
     expect(shown(line)).toBe(answer);
   });
 
+  // On Tuesday 3 November 2026: Sydney is UTC+11, London UTC+0.
+  it.each([
+    ["3pm sydney in london", "4:00 AM"],
+    ["9am London to Sydney", "8:00 PM"],
+    ["11pm london in tokyo", "8:00 AM Wed"],
+    ["9:30am new york to los angeles", "6:30 AM"],
+    ["15:00 utc in perth", "11:00 PM"],
+    ["8 am san francisco in delhi", "9:30 PM"],
+    ["12am sydney in london", "1:00 PM Mon"]
+  ])("%s gives %s", (line, answer) => {
+    expect(shown(line)?.replace(/\s/g, " ")).toBe(answer);
+  });
+
   // Lines that are not one calculation: nothing shows.
   it.each([
     ["a bare number", "42"],
@@ -158,6 +171,9 @@ describe("calculator lines", () => {
     ["a countdown to a day gone", "days until 2026-11-01"],
     ["a count since a day to come", "days since 2026-12-25"],
     ["a countdown to no day", "until further notice"],
+    ["a time without am, pm or minutes", "3 sydney in london"],
+    ["a place with no time zone", "3pm narnia in london"],
+    ["an hour past 12 with pm", "13pm sydney in london"],
     ["a count since a word for a day to come", "days since tomorrow"],
     ["a count since next week", "since next week"],
     ["a count since a past word", "since yesterday"],

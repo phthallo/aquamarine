@@ -3,6 +3,7 @@ import { datePhrases, type DateOrder } from "../date_phrases";
 import { fmtDayMonth } from "../format";
 import { MASK } from "../suggestions";
 import { convert, findUnit, ounce, type Dimension, type Unit } from "./units";
+import { convertTime } from "./zones";
 
 // The calculator in notes: a line that is one calculation as a whole
 // ("25*18+120", "5 km in mi", "120 EUR in AUD", "today + 10 days") gets
@@ -560,6 +561,8 @@ function define(name: string, expr: string, ghost: boolean, answered: boolean, o
 }
 
 function evaluate(expr: string, ghost: boolean, opts: CalcOptions, locale: NumberLocale): Calculation | null {
+  const time = convertTime(expr, opts.today, locale.tag);
+  if (time) return { value: { number: 0, unit: null, text: time, kind: "date", shown: true }, ghost };
   const phrases = datePhrases(expr, opts.today, opts.order ?? null);
   if (phrases.length) {
     const value = dateMath(expr, opts);
