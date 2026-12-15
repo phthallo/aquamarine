@@ -3419,6 +3419,15 @@ li:has(> .ext-row-menu > details[open]) { z-index: 1; }
 .ext-row-menu { position: absolute; top: 50%; right: 8px; transform: translateY(-50%); }
 .ext-row-menu > details.ext-more { display: inline-block; }
 li:has(> .ext-row-menu) > :first-child { padding-right: calc(var(--btn-h-sm) + 16px); }
+/* A list row's button reaches 8px past the row on each side and sets its own padding. */
+.ext-rows > li:has(> .ext-row-menu) > button[data-go]:first-child { padding-right: calc(var(--btn-h-sm) + 24px); }
+/* An icon-only action is a plain icon, as in the app's own headers; a filled one stays filled. */
+details.ext-more > summary.ext-more-button,
+[data-tile="compact"] .btn.ext-adaptive[data-icon-only],
+[data-tile="medium"] .btn.ext-adaptive[data-icon-only="medium"] { border-color: transparent; background: transparent; color: var(--ink-2); }
+@media (hover: hover) and (pointer: fine) {
+  :is(details.ext-more > summary.ext-more-button, [data-tile="compact"] .btn.ext-adaptive[data-icon-only], [data-tile="medium"] .btn.ext-adaptive[data-icon-only="medium"]):hover { background: var(--state-hover); color: var(--ink); }
+}
 @media (hover: hover) and (pointer: fine) {
   li:not(:hover, :focus-within) > .ext-row-menu > details.ext-more:not([open]) { opacity: 0; }
 }
