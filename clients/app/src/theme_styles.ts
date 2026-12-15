@@ -349,8 +349,7 @@ ${WEEK} .witem, ${WEEK} .witem > button { gap: 12px; font-size: inherit; color: 
 ${WEEK} .witem .time, ${WEEK} .witem .time:empty { display: block; flex: 0 0 7ch; white-space: nowrap; }
 ${WEEK} .witem.wtask .title::before { content: "[ ] "; color: var(--ink-2); }`;
 
-// A Mac source list: tinted sidebar, Safari-style equal tabs with a raised
-// current one, Reminders-style ring checkboxes and soft rounded panels.
+// A Mac source list: tinted sidebar, a raised current tab, Reminders-style ring checkboxes and soft rounded panels.
 export const MACOS_CSS = `
 :root { --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", system-ui, sans-serif; }
 .app > .side { background: color-mix(in srgb, var(--surface-2) 85%, transparent); backdrop-filter: blur(30px) saturate(1.8); }
@@ -358,10 +357,8 @@ export const MACOS_CSS = `
 .side nav a[aria-current="page"] { background: color-mix(in srgb, var(--ink) 10%, transparent); font-weight: 400; }
 .side nav .glyph { color: var(--accent); }
 .side .tree-head { font-size: 11px; font-weight: 700; color: color-mix(in srgb, var(--ink) 45%, transparent); }
-.workspace .tabs { background: var(--surface-2); align-items: center; padding: 0 6px; }
-.workspace .tabs .tab-list { flex: 1; margin-bottom: 0; gap: 6px; }
-.workspace .tabs .tab-item { flex: 1; max-width: 260px; }
-.tab { width: 100%; justify-content: center; border: 0; border-radius: 6px; padding-top: 4px; padding-bottom: 4px; font-size: 12px; }
+.workspace .tabs { background: var(--surface-2); }
+.tab { border: 0; border-radius: 6px 6px 0 0; font-size: 12px; }
 .tab[aria-selected="true"] { background: var(--bg); color: var(--ink); box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.12), 0 1px 2px rgba(0, 0, 0, 0.08); }
 .leaf-head { background: var(--bg); border-bottom: 0; font-size: 15px; font-weight: 700; color: var(--ink); }
 .doc .title-input, .page > header h1 { font-size: 26px; font-weight: 700; letter-spacing: -0.01em; }
@@ -480,16 +477,15 @@ ${WEEK} .witem .time, ${WEEK} .witem .time:empty { display: block; flex: 0 0 56p
 ${WEEK} .witem .title { padding: 0 6px; }`;
 
 // Claude.ai: warm paper, serif headings and prose, white rounded panels
-// with a soft shadow, and a quiet pill for the open tab.
+// with a soft shadow, and a quiet tint for the open tab.
 export const CLAUDE_CSS = `
 :root { --font-serif: "Tiempos Text", "Copernicus", "Source Serif 4", ui-serif, Georgia, "Iowan Old Style", serif; }
 .app > .side { border-right: 0; }
 .side nav a, .side nav button.nav { border-radius: 8px; }
 .side nav a[aria-current="page"] { background: color-mix(in srgb, var(--ink) 6%, transparent); }
 .app > .status { border-top: 0; background: var(--bg); }
-.workspace .tabs { background: var(--bg); border-bottom: 0; align-items: center; }
-.workspace .tabs .tab-list { margin-bottom: 0; }
-.tab { border: 0; border-radius: 8px; padding-top: 6px; padding-bottom: 6px; }
+.workspace .tabs { background: var(--bg); border-bottom: 0; }
+.tab { border: 0; border-radius: 8px 8px 0 0; }
 .tab[aria-selected="true"] { background: var(--surface-2); }
 .leaf-head { background: var(--surface); border-bottom: 0.5px solid var(--line); font-family: var(--font-serif); font-size: 17px; font-weight: 400; color: var(--ink); }
 .leaf-body { --pane-bg: var(--surface); background: var(--pane-bg); }
