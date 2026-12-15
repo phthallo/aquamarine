@@ -11,9 +11,10 @@ import { noteTitle } from "../../format";
 import { attempt, finishTask } from "../../notify";
 import { CheckButton } from "../../ui/check-button";
 import { useStore } from "../../solid";
+import { COARSE, useMedia } from "../../ui/responsive";
 import { RecordCard } from "../../ui/record_card";
 import { parseCoreRef } from "../../references";
-import type { CanvasNode, FileNode, GroupNode, LinkNode, TextNode } from "../model";
+import { fileNoteTitle, type CanvasNode, type FileNode, type GroupNode, type LinkNode, type TextNode } from "../model";
 import type { CardSlot } from "../surface";
 import { baseName, cardPage, isAttachmentPath, isImagePath, soleRecord } from "./resolve";
 import "../../styles/canvas_cards.css";
@@ -21,7 +22,7 @@ import "../../styles/canvas_cards.css";
 const RichEditor = lazy(() => import("../../screens/page_editors").then((m) => ({ default: m.RichEditor })));
 
 export type CardNav = Pick<Nav, "go" | "page">;
-interface Ctx { store: Store; nav: CardNav; slot: CardSlot }
+export interface Ctx { store: Store; nav: CardNav; slot: CardSlot }
 
 // The surface calls a card once and keeps its element while the card moves
 // or changes, so the body reads the node through the slot's getter.
@@ -33,6 +34,25 @@ export function CanvasCard(props: Ctx) {
   if (type === "link") return <LinkCard node={node<LinkNode>} />;
   if (type === "group") return <GroupLabel {...props} node={node<GroupNode>} />;
   return <div class="card-title">{String(type)}</div>;
+}
+
+// The slot for a card drawn outside the surface, as the phone list draws
+// them: drawn in full, never selected, and edited when the caller says.
+export function cardSlot(o: { node: () => CanvasNode; editing: () => boolean; change: (next: CanvasNode) => void; stopEditing: () => void }): CardSlot {
+  return {
+    get node() { return o.node(); },
+    get level() { return "full" as const; },
+    get selected() { return false; },
+    get editing() { return o.editing(); },
+    change: o.change,
+    stopEditing: o.stopEditing
+  };
+}
+
+// Whether a tap on a card outside the surface starts editing it: a text card,
+// tapped anywhere but on its checkbox, link or record.
+export function tapEdits(node: CanvasNode, target: EventTarget | null): boolean {
+  return node.type === "text" && !(target instanceof Element && target.closest("[data-canvas-live], a"));
 }
 
 // Loads a note's body once; the store's change event redraws the card.
@@ -47,7 +67,7 @@ function FileCard(props: Ctx & { node: () => FileNode }) {
   const page = createMemo(() => (store(), cardPage(props.store.pages, props.node())));
   const attachment = () => (isAttachmentPath(props.node().file) ? store().attachments.lookup(baseName(props.node().file)) : null);
   return (
-    <Switch fallback={<Missing label={baseName(props.node().file)} />}>
+    <Switch fallback={<Missing label={fileNoteTitle(props.node().file) ?? baseName(props.node().file)} />}>
       <Match when={page()}>{(p) => <NoteBody store={props.store} page={p()} />}</Match>
       <Match when={attachment()}>{(a) => (
         <Show when={isImagePath(a().name) && a().url} fallback={
@@ -60,7 +80,7 @@ function FileCard(props: Ctx & { node: () => FileNode }) {
   );
 }
 
-function NoteBody(props: { store: Store; page: Page }) {
+export function NoteBody(props: { store: Store; page: Page }) {
   const store = useStore(props.store);
   const resolve = createMemo(() => store().linkResolver());
   // Re-read through the store so a loaded body or a rename redraws the card.
@@ -93,11 +113,12 @@ function TextCard(props: Ctx & { node: () => TextNode }) {
   );
 }
 
-function Prose(props: { store: Store; text: string }) {
+export function Prose(props: { store: Store; text: string }) {
   const store = useStore(props.store);
   const resolve = createMemo(() => store().linkResolver());
+  const coarse = useMedia(COARSE);
   return (
-    <Show when={props.text.trim()} fallback={<div class="card-placeholder">Double-click to write</div>}>
+    <Show when={props.text.trim()} fallback={<div class="card-placeholder">{coarse() ? "Tap to write" : "Double-click to write"}</div>}>
       <div class="prose card-prose" innerHTML={render(props.text, { exists: (t) => resolve()(t) != null, attachment: store().attachments.lookup })} />
     </Show>
   );
@@ -105,7 +126,7 @@ function Prose(props: { store: Store; text: string }) {
 
 // A record card: the record's chip, and for a task its checkbox, for an
 // event its time.
-function RecordBody(props: { store: Store; nav: CardNav; record: string; label: string }) {
+export function RecordBody(props: { store: Store; nav: CardNav; record: string; label: string }) {
   const store = useStore(props.store);
   const core = () => parseCoreRef(props.record);
   const task = () => (core()?.kind === "task" ? store().tasks.get(core()!.id) ?? null : null);
@@ -128,7 +149,7 @@ function RecordBody(props: { store: Store; nav: CardNav; record: string; label: 
 }
 
 // Markdown is kept as typed; the card changes once, when editing stops.
-function TextEditor(props: Ctx & { node: () => TextNode }) {
+export function TextEditor(props: Ctx & { node: () => TextNode }) {
   const store = useStore(props.store);
   const resolve = createMemo(() => store().linkResolver());
   const start = props.node().text;
@@ -191,7 +212,7 @@ function GroupInput(props: Ctx & { node: () => GroupNode }) {
   };
   onCleanup(commit);
   return (
-    <input class="canvas-group-label card-group-input" data-canvas-live aria-label="Group name" value={draft()}
+    <input class="canvas-group-label canvas-inline-input card-group-input" data-canvas-live aria-label="Group name" value={draft()}
       ref={(el) => queueMicrotask(() => el.select())}
       onInput={(e) => setDraft(e.currentTarget.value)} onBlur={commit}
       onKeyDown={(e) => {

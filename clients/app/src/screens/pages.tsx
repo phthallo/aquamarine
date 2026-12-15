@@ -18,6 +18,7 @@ import { Segmented } from "~/ui/segmented";
 import { NARROW, useMedia } from "~/ui/responsive";
 import { noteMore, setNoteMore, type NoteMore } from "./bottom_nav";
 import { attempt, note, undoNote } from "../notify";
+import { parseCanvas } from "../canvas/model";
 import { LoadState } from "./load_state";
 import { editedAt, fmtDate, fmtFullDate, fmtRelative, isoDate, noteTitle } from "../format";
 import { tagChipClass } from "../views/task_views";
@@ -88,7 +89,7 @@ function openReference(store: Store, nav: Pick<Nav, "go">, href: string, label: 
 // The editors carry CodeMirror and ProseMirror, which most screens never use.
 const RichEditor = lazy(() => import("./page_editors").then((m) => ({ default: m.RichEditor })));
 const SourceEditor = lazy(() => import("./page_editors").then((m) => ({ default: m.SourceEditor })));
-// The pen layer is fetched alongside the surface, not after it.
+// The pen layer is fetched alongside the surface and cards, not after them.
 const CanvasInk = lazy(() => import("../canvas/ink_layer").then((m) => ({ default: m.InkLayer })));
 const CanvasPage = lazy(() => { void CanvasInk.preload(); return import("../canvas/canvas_page"); });
 const CanvasList = lazy(() => import("../canvas/card_list"));
@@ -493,6 +494,15 @@ function PageEditor(props: PageViewProps) {
     if (page && isNoteOrCanvas(page)) undoNote(`Archived ${noteTitle(page)}`, () => props.store.restorePage(id), () => props.store.archivePage(id, options));
   }
 
+  // The canvas as it is on screen, unsaved changes included.
+  function exportCanvas(format: "svg" | "png") {
+    void attempt(async () => {
+      const { exportCanvas: save } = await import("../canvas/export");
+      const canvas = parseCanvas(body()) ?? { nodes: [], edges: [] };
+      if (await save(canvas, title(), format)) note(`Exported ${title().trim() || "Canvas"} as ${format.toUpperCase()}`);
+    });
+  }
+
   // From the text as typed, saved first.
   async function convertTo(to: RecordKind, mode: ConvertMode) {
     flush();
@@ -696,7 +706,7 @@ function PageEditor(props: PageViewProps) {
                 <IconButton size="sm" label="Restore" onClick={() => attempt(() => props.store.restorePage(p().id))}><ArchiveRestore size={14} /></IconButton>
                 <IconButton size="sm" label="Delete" title="Delete for good" onClick={async () => { if (await deleteForever(props.store, p())) props.nav.go("pages"); }}><Trash2 size={14} /></IconButton>
               </Show>
-              <Show when={!p().archived_at}><NoteMenu store={props.store} nav={props.nav} pageId={p().id} hideTrigger={phone()} open={optionsAt() !== null} anchor={optionsAt()} onOpenChange={(open) => { if (!open) setOptionsAt(null); }} title={title()} body={body()} onGraph={() => openGraph(props.store, props.nav, p().id)} onHistory={() => history(p().id)} onProperties={(patch) => { setBody(setProperties(body(), patch)); changed(); }} onConvert={p().locked ? undefined : convertTo} /></Show>
+              <Show when={!p().archived_at}><NoteMenu store={props.store} nav={props.nav} pageId={p().id} hideTrigger={phone()} open={optionsAt() !== null} anchor={optionsAt()} onOpenChange={(open) => { if (!open) setOptionsAt(null); }} title={title()} body={body()} onGraph={() => openGraph(props.store, props.nav, p().id)} onHistory={() => history(p().id)} onProperties={(patch) => { setBody(setProperties(body(), patch)); changed(); }} onConvert={p().locked ? undefined : convertTo} onExport={p().kind === "canvas" ? exportCanvas : undefined} /></Show>
             </span>
           )}
         </Show>
@@ -809,7 +819,7 @@ function UploadSummary(props: { store: Store; uploads: Upload[] }) {
 // The note's … menu: how suggestions while writing behave in this note,
 // over the per-kind choices in Settings.
 // On a phone it has no button of its own: More opens it, under `anchor`.
-function NoteMenu(props: { store: Store; nav: Pick<Nav, "go">; pageId: string; title: string; body: string; onGraph: () => void; onHistory: () => void; onProperties: (patch: Record<string, string | null>) => void; onConvert?: ((to: RecordKind, mode: ConvertMode) => void) | undefined; hideTrigger: boolean; open: boolean; anchor: DOMRect | null; onOpenChange: (open: boolean) => void }) {
+function NoteMenu(props: { store: Store; nav: Pick<Nav, "go">; pageId: string; title: string; body: string; onGraph: () => void; onHistory: () => void; onProperties: (patch: Record<string, string | null>) => void; onConvert?: ((to: RecordKind, mode: ConvertMode) => void) | undefined; onExport?: ((format: "svg" | "png") => void) | undefined; hideTrigger: boolean; open: boolean; anchor: DOMRect | null; onOpenChange: (open: boolean) => void }) {
   const [triggered, setTriggered] = createSignal(false);
   // Values per line live in the frontmatter, so they reach the workspace
   // folder and Obsidian keeps them.
@@ -857,6 +867,12 @@ function NoteMenu(props: { store: Store; nav: Pick<Nav, "go">; pageId: string; t
           <DropdownMenuItem onSelect={() => setTemplate(props.store, props.pageId, false)}>Stop using as template</DropdownMenuItem>
         </Show>
         <Show when={props.onConvert}>{(onConvert) => <ConvertItems from="note" convert onPick={onConvert()} />}</Show>
+        <Show when={props.onExport}>{(onExport) => (
+          <>
+            <DropdownMenuItem onSelect={() => onExport()("svg")}>Export as SVG</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => onExport()("png")}>Export as PNG</DropdownMenuItem>
+          </>
+        )}</Show>
         <DropdownMenuSeparator />
         <DropdownMenuGroup>
           <DropdownMenuGroupLabel>Suggestions in this note</DropdownMenuGroupLabel>

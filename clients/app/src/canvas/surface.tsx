@@ -13,12 +13,13 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack, type Accessor, type JSX } from "solid-js";
 import { deleteNote } from "../notify";
 import { Button } from "../ui/button";
-import { COARSE, useMedia } from "../ui/responsive";
+import { EmptyState } from "../ui/empty-state";
+import { COARSE, NARROW, useMedia } from "../ui/responsive";
 import { addEdge, nodeId, deleteEdges, deleteNodes, duplicateNodes, groupAround, labelEdge, moveNodes, resizeNode, restack } from "./edit";
 import { anchor, edgePoints, Edges, labelAt, type Point } from "./edges";
 import { fileNoteTitle, parseCanvas, serializeCanvas, type Canvas, type CanvasEdge, type CanvasNode, type Side } from "./model";
 import { TouchGestures, type Gesture } from "./touch";
-import { cull, DOM_CAP, drawnRect, fit, levelFor, panBy, readingOrder, toCanvas, transformCss, wheelFactor, zoomAt, type Box, type Level, type View } from "./viewport";
+import { cull, DOM_CAP, drawnRect, fit, levelFor, openingView, panBy, readingOrder, toCanvas, transformCss, wheelFactor, zoomAt, type Box, type Level, type View } from "./viewport";
 import "../styles/canvas.css";
 
 // What an ink layer (canvas/ink*) gets to draw in canvas coordinates.
@@ -79,6 +80,7 @@ export interface SurfaceProps {
 // selects the card but leaves the press to the control.
 const LIVE = "[data-canvas-live]";
 const NEW_TEXT = { width: 240, height: 120 };
+const FOCUSABLE = "a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])";
 const editable = (n: CanvasNode) => n.type === "text" || n.type === "group";
 
 const ARROW_STEP = 8;
@@ -108,8 +110,10 @@ type Drag =
 
 export default function Surface(props: SurfaceProps) {
   let root!: HTMLDivElement;
-  let rects: HTMLCanvasElement | undefined;
+  // A signal, so the drawing waits for the element when the canvas opens at this level.
+  const [rectsEl, setRectsEl] = createSignal<HTMLCanvasElement>();
   const phone = useMedia(COARSE);
+  const narrow = useMedia(NARROW);
   const empty: Canvas = { nodes: [], edges: [] };
   let sent = props.body;
   const [canvas, setCanvas] = createSignal<Canvas>(parseCanvas(props.body) ?? empty);
@@ -181,7 +185,8 @@ export default function Surface(props: SurfaceProps) {
     setSize({ width: r.width, height: r.height });
     if (!fitted && r.width && r.height) {
       fitted = true;
-      setView(fit(canvas().nodes, r.width, r.height));
+      const nodes = canvas().nodes;
+      setView(openingView(nodes, nodes.filter((n) => n.type !== "group"), r.width, r.height, narrow()));
     }
   };
   onMount(() => {
@@ -195,6 +200,7 @@ export default function Surface(props: SurfaceProps) {
 
   // The far zoom level: every card a rectangle in one 2D canvas.
   createEffect(() => {
+    const rects = rectsEl();
     if (level() !== "rects" || !rects) return;
     const { width, height } = size();
     const dpr = window.devicePixelRatio || 1;
@@ -206,18 +212,28 @@ export default function Surface(props: SurfaceProps) {
     const styles = getComputedStyle(root);
     ctx.setTransform(dpr * v.zoom, 0, 0, dpr * v.zoom, dpr * v.x, dpr * v.y);
     ctx.clearRect(-v.x / v.zoom, -v.y / v.zoom, width / v.zoom, height / v.zoom);
+    const css = (name: string) => styles.getPropertyValue(name).trim();
+    const surface = css("--surface"), line = css("--line-strong"), accent = css("--accent");
     for (const n of drawn()) {
-      // Card fills are close to the background, so far away they would vanish.
-      ctx.fillStyle = styles.getPropertyValue(n.type === "group" ? "--line" : "--line-strong").trim() || "#ccc";
-      if (n.type === "group") ctx.globalAlpha = 0.5;
-      ctx.fillRect(n.x, n.y, n.width, n.height);
-      ctx.globalAlpha = 1;
-      if (isSelected(n.id)) {
-        ctx.strokeStyle = styles.getPropertyValue("--accent").trim() || "#36c";
-        ctx.lineWidth = 2 / v.zoom;
-        ctx.strokeRect(n.x, n.y, n.width, n.height);
+      // The same look as the cards up close: a card fill, a tint for a preset
+      // colour, a 1 px border, and only a dashed outline for a group.
+      const tint = n.color && /^[1-6]$/.test(n.color) ? css(`--canvas-c${n.color}`) : n.color;
+      if (n.type !== "group") {
+        ctx.fillStyle = surface;
+        ctx.fillRect(n.x, n.y, n.width, n.height);
+        if (tint) {
+          ctx.globalAlpha = 0.14;
+          ctx.fillStyle = tint;
+          ctx.fillRect(n.x, n.y, n.width, n.height);
+          ctx.globalAlpha = 1;
+        }
       }
+      ctx.setLineDash(n.type === "group" ? [6 / v.zoom, 4 / v.zoom] : []);
+      ctx.strokeStyle = isSelected(n.id) ? accent : tint || line;
+      ctx.lineWidth = (isSelected(n.id) ? 2 : 1) / v.zoom;
+      ctx.strokeRect(n.x, n.y, n.width, n.height);
     }
+    ctx.setLineDash([]);
   });
 
   const local = (clientX: number, clientY: number): Point => {
@@ -250,6 +266,7 @@ export default function Surface(props: SurfaceProps) {
   }
 
   function onPointerDown(e: PointerEvent) {
+    lastPointer = e.pointerType;
     if (labelling()) return;
     const target = e.target as Element;
     const editingId = editing();
@@ -383,6 +400,7 @@ export default function Surface(props: SurfaceProps) {
   // selection as one undo step.
   const fingers = new TouchGestures();
   let drawing = false;
+  let lastPointer = "mouse";
   let pressTimer: ReturnType<typeof setTimeout> | undefined;
   let held: { before: Canvas; ids: string[]; dx: number; dy: number } | null = null;
   onCleanup(() => clearTimeout(pressTimer));
@@ -512,6 +530,7 @@ export default function Surface(props: SurfaceProps) {
       case "-": case "_": done(); setView(zoomAt(view(), center().x, center().y, 1 / KEY_ZOOM)); return;
       case "0": done(); setView(fit(canvas().nodes, size().width, size().height)); return;
       case "Escape":
+        if (editing()) { done(); stopEditing(); return; }
         if (selected().size) { done(); setSelected(new Set<string>()); root.focus(); }
         return;
       case "Delete": case "Backspace": done(); removeSelected(); return;
@@ -520,7 +539,7 @@ export default function Surface(props: SurfaceProps) {
         if (only.length === 1) { done(); open(only[0]); }
         return;
       }
-      case "Tab": done(); tabTo(e.shiftKey ? -1 : 1); return;
+      case "Tab": if (tabTo(e.shiftKey ? -1 : 1) || leave(!e.shiftKey)) done(); else root.focus({ preventScroll: true }); return;
     }
     const arrows: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
     const arrow = arrows[e.key];
@@ -537,17 +556,33 @@ export default function Surface(props: SurfaceProps) {
     if (e.key === " ") setSpace(false);
   }
 
+  // Moves focus to the next control outside the cards (the pen tools, then
+  // the page), so leaving the canvas skips the links and buttons inside cards.
+  function leave(forward: boolean) {
+    const world = root.querySelector(".canvas-world");
+    const side = forward ? Node.DOCUMENT_POSITION_FOLLOWING : Node.DOCUMENT_POSITION_PRECEDING;
+    const all = [...document.querySelectorAll<HTMLElement>(FOCUSABLE)]
+      .filter((el) => el !== root && !el.contains(root) && !world?.contains(el) && root.compareDocumentPosition(el) & side);
+    for (const el of forward ? all : all.reverse()) {
+      el.focus();
+      if (document.activeElement === el) return true;
+    }
+    return false;
+  }
+
   // Tab and Shift+Tab go through the cards in reading order, bringing each
   // into view and selecting it.
+  // False past the last card or before the first, so Tab can leave the canvas.
   function tabTo(dir: 1 | -1) {
-    const cards = canvas().nodes.filter((n) => n.type !== "group");
-    if (!cards.length) return;
+    const cards = canvas().nodes;
     const order = readingOrder(cards).map((i) => cards[i]);
     const now = order.findIndex((n) => isSelected(n.id));
-    const next = order[now < 0 ? (dir > 0 ? 0 : order.length - 1) : (now + dir + order.length) % order.length];
+    const next = order[now < 0 ? (dir > 0 ? 0 : order.length - 1) : now + dir];
+    if (!next) return false;
     setSelected(new Set([next.id]));
     reveal(next);
     queueMicrotask(() => root.querySelector<HTMLElement>(`[data-node="${CSS.escape(next.id)}"]`)?.focus({ preventScroll: true }));
+    return true;
   }
 
   // Pans so the card is in view, zooming to where cards are drawn in full
@@ -601,6 +636,9 @@ export default function Surface(props: SurfaceProps) {
     const p = at(clientX, clientY);
     const made: CanvasNode = { id: nodeId(), type: "text", text: "", x: Math.round(p.x - NEW_TEXT.width / 2), y: Math.round(p.y - NEW_TEXT.height / 2), ...NEW_TEXT };
     add([made]);
+    // Before editing starts, so a card editor that takes focus keeps it; the
+    // empty-state button that called this is about to unmount with focus.
+    root.focus({ preventScroll: true });
     setEditing(made.id);
   }
 
@@ -633,17 +671,20 @@ export default function Surface(props: SurfaceProps) {
       onKeyDown={onKeyDown}
       onKeyUp={onKeyUp}
       onDblClick={(e) => {
-        const target = e.target as Element;
+        // A press captures the pointer to the surface, so the browser aims
+        // the double-click at the surface itself; find what is under it.
+        const target = (e.target === root ? document.elementFromPoint?.(e.clientX, e.clientY) : e.target as Element) ?? root;
         if (target.closest(LIVE) || target.closest(".canvas-edge")) return;
         const id = target.closest<HTMLElement>("[data-node]")?.dataset.node;
         const n = id ? node(id) : undefined;
         if (n) { if (editing() !== n.id) open(n); return; }
-        // A double-click on empty space starts a text card there.
-        if (!props.readOnly) write(e.clientX, e.clientY);
+        // A double-click on empty space starts a text card there. Not a
+        // double-tap: two quick taps while panning are common on phones.
+        if (!props.readOnly && lastPointer !== "touch") write(e.clientX, e.clientY);
       }}
     >
       <Show when={level() === "rects"}>
-        <canvas ref={rects} class="canvas-rects" style={{ width: `${size().width}px`, height: `${size().height}px` }} />
+        <canvas ref={setRectsEl} class="canvas-rects" style={{ width: `${size().width}px`, height: `${size().height}px` }} />
       </Show>
       <div class="canvas-world" data-level={level()} style={{ transform: transformCss(view()) }}>
         {/* By id, so a moved or edited card keeps its element and what is in it. */}
@@ -669,12 +710,12 @@ export default function Surface(props: SurfaceProps) {
         {props.ink?.(inkSlot)}
       </div>
       <Show when={!canvas().nodes.length}>
-        <div class="canvas-empty">
-          <p>Drag notes or records here, or double-click to write.</p>
-          <Show when={!props.readOnly}>
-            <Button size="sm" variant="outline" onPointerDown={(e: PointerEvent) => e.stopPropagation()} onClick={() => { const r = root.getBoundingClientRect(); write(r.left + r.width / 2, r.top + r.height / 2); }}>Add text card</Button>
-          </Show>
-        </div>
+        <EmptyState
+          size="line"
+          class="canvas-empty"
+          title="Drag notes or records here."
+          action={props.readOnly ? undefined : <Button size="sm" variant="outline" onPointerDown={(e: PointerEvent) => e.stopPropagation()} onClick={() => { const r = root.getBoundingClientRect(); write(r.left + r.width / 2, r.top + r.height / 2); }}>Add text card</Button>}
+        />
       </Show>
     </div>
   );
@@ -736,7 +777,7 @@ function EdgeLabel(props: { canvas: Canvas; id: string; onDone: (label: string |
   const finish = (label: string | null) => { if (!done) { done = true; props.onDone(label); } };
   return (
     <input
-      class="canvas-edge-input"
+      class="canvas-inline-input canvas-edge-input"
       aria-label="Arrow label"
       value={edge.label ?? ""}
       style={{ left: `${spot.x}px`, top: `${spot.y}px` }}
