@@ -287,7 +287,7 @@ export function InkLayer(props: { slot: InkSlot }) {
       </svg>
       <Show when={mounted() && !slot.readOnly}>
         <Portal mount={slot.root}>
-          <div class="canvas-ink-tools" role="toolbar" aria-label="Pen">
+          <div class="canvas-ink-tools" role="toolbar" aria-label="Pen" data-bottom-chrome>
             <Segmented<Tool>
               class="icon-segment"
               label="Tool"

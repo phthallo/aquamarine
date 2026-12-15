@@ -74,7 +74,7 @@ export function PointMenu(props: { at: { x: number; y: number }; label: string; 
 
 export function ZoomPill(props: { zoom: number; onStep: (factor: number) => void; onFit: () => void; onActual: () => void; onSelection?: (() => void) | undefined }) {
   return (
-    <div class="canvas-pill canvas-zoom" data-canvas-chrome role="toolbar" aria-label="Zoom" onPointerDown={keep}>
+    <div class="canvas-pill canvas-zoom" data-canvas-chrome data-bottom-chrome role="toolbar" aria-label="Zoom" onPointerDown={keep}>
       <IconButton size="sm" label="Zoom out" title={`Zoom out (${keyLabel("-")})`} onClick={() => props.onStep(1 / 1.25)}><Minus size={14} /></IconButton>
       <DropdownMenu placement="top-end">
         <DropdownMenuTrigger as={Button} size="sm" variant="ghost" class="canvas-zoom-level" aria-label={`Zoom ${Math.round(props.zoom * 100)}%, zoom options`}>{Math.round(props.zoom * 100)}%</DropdownMenuTrigger>

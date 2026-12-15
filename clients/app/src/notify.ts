@@ -208,7 +208,9 @@ export function clearNote() {
 // script animation writes styles every frame, and placing the note measures
 // the page. Under a modal dialog the page takes no pointer events, so
 // elementsFromPoint finds only the dialog.
-const IN_FLOW_BARS = ".gate-foot, .gate-actions, [role=dialog], [role=alertdialog]";
+// A bar along the bottom that is neither fixed nor sticky, such as a grid
+// row or a toolbar floating inside its pane, carries data-bottom-chrome.
+const IN_FLOW_BARS = ".gate-foot, .gate-actions, [role=dialog], [role=alertdialog], [data-bottom-chrome]";
 const CONTROLS = "a[href], button, input, textarea, select, [contenteditable], [role=button], [tabindex]:not([tabindex='-1'])";
 const TALL_BAR = 200;
 const NOTE_GAP = 8;

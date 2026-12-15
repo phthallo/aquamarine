@@ -52,4 +52,24 @@ describe("note placement", () => {
     tray.remove();
     world.remove();
   });
+
+  it.each([
+    ["marked as bottom chrome, such as the canvas toolbar or the bottom nav", true, "52px"],
+    ["not marked, such as a card on the page", false, "0px"]
+  ])("lifts off a bar along the bottom that is neither fixed nor sticky only when %s", async (_, marked, lift) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "requestAnimationFrame", "cancelAnimationFrame", "Date"] });
+    const bar = document.createElement("div");
+    bar.style.position = "absolute";
+    if (marked) bar.setAttribute("data-bottom-chrome", "");
+    bar.getBoundingClientRect = () => rect(312, 700, 400, 44);
+    document.body.append(bar);
+    document.elementsFromPoint = () => [bar];
+    note("Task done", "", { label: "Undo", run() {} }, { stay: true });
+    const el = document.getElementById("note")!;
+    el.style.bottom = "24px";
+    el.getBoundingClientRect = () => rect(312, 704 - (Number.parseFloat(el.style.getPropertyValue("--note-lift")) || 0), 400, 40);
+    await frames(20);
+    expect(el.style.getPropertyValue("--note-lift") || "0px").toBe(lift);
+    bar.remove();
+  });
 });
