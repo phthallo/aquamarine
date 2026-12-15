@@ -2248,8 +2248,23 @@ export class Store extends EventTarget {
     return undefined;
   }
 
+  // A repeating event is placed by its rule, so until the WebAssembly has
+  // loaded Today keeps the version it has. The latest placement of an id
+  // wins.
+  private unplaced = new Map<string, CalendarEvent>();
+
   private placeOnToday(id: string, event: CalendarEvent | null) {
     if (!this.today) return;
+    if (event?.recurrence && !wasmLoaded()) {
+      this.unplaced.set(id, event);
+      void wasmReady.then(() => {
+        if (this.unplaced.get(id) !== event) return;
+        this.placeOnToday(id, event);
+        this.changed();
+      });
+      return;
+    }
+    this.unplaced.delete(id);
     const day = { date: this.today.date, events: this.today.events.filter((e) => e.id !== id) };
     if (event) placeEvent([day], event);
     this.today = { ...this.today, events: day.events };
