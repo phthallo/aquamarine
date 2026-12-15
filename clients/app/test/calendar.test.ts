@@ -45,13 +45,13 @@ describe("calendar placement", () => {
     });
   });
 
-  it("shows only the lanes a column has room for, at 48 px or wider, and puts the rest of a cluster behind its first start", () => {
+  it("shows only the lanes a column has room for, at 48 px or wider, and puts the rest of a cluster behind a +N at the first hidden block's start", () => {
     // Lanes: a column's width less the "+N" strip, in blocks of 48 px and a 4 px gap, from 1 to 3.
     expect([60, 130, 160, 200, 1000].map(lanesThatFit)).toEqual([1, 1, 2, 3, 3]);
     const five = ["a", "b", "c", "d", "e"].map((id, i) => timed(id, at(9, i * 10), at(11)));
     const { placed, more } = fitLanes([...five, timed("late", at(13), at(14))], 3);
     expect(placed.map((p) => [p.item, p.lane, p.lanes, !!p.capped])).toEqual([["a", 0, 3, true], ["b", 1, 3, true], ["c", 2, 3, true], ["late", 0, 1, false]]);
-    expect(more).toEqual([{ start: at(9), hidden: [five[3], five[4]] }]);
+    expect(more).toEqual([{ start: at(9, 30), hidden: [five[3], five[4]] }]);
     expect(blockStyle(placed[0], 8).width).toBe("calc((100% - 30px) / 3 - 4px)");
     expect(fitLanes(five, 5).more).toEqual([]);
   });
