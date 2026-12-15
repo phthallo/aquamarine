@@ -8,6 +8,7 @@ use std::sync::LazyLock;
 use chrono::{NaiveDate, NaiveDateTime};
 use chrono_tz::Tz;
 use regex::Regex;
+use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 use zip::CompressionMethod;
@@ -97,12 +98,36 @@ type Tree = HashMap<Uuid, (Option<Uuid>, String, String)>;
 
 /// Each page of the account by id, with its parent, kind and title.
 async fn tree(conn: &mut PgConnection, account: Uuid) -> Result<Tree, ApiError> {
-    let mut tree = Tree::new();
-    for row in sqlx::query("SELECT id, parent_id, kind, title FROM pages WHERE account_id = $1")
+    let rows = sqlx::query("SELECT id, parent_id, kind, title FROM pages WHERE account_id = $1")
         .bind(account)
         .fetch_all(&mut *conn)
-        .await?
-    {
+        .await?;
+    tree_of(&rows)
+}
+
+/// The pages among `ids` and all their ancestors, as [`tree`] holds them.
+async fn ancestors(conn: &mut PgConnection, account: Uuid, ids: &[Uuid]) -> Result<Tree, ApiError> {
+    if ids.is_empty() {
+        return Ok(Tree::new());
+    }
+    let rows = sqlx::query(
+        "WITH RECURSIVE up AS ( \
+           SELECT id, parent_id, kind, title FROM pages WHERE account_id = $1 AND id = ANY($2) \
+           UNION \
+           SELECT p.id, p.parent_id, p.kind, p.title FROM pages p JOIN up ON p.id = up.parent_id \
+           WHERE p.account_id = $1) \
+         SELECT id, parent_id, kind, title FROM up",
+    )
+    .bind(account)
+    .bind(ids)
+    .fetch_all(&mut *conn)
+    .await?;
+    tree_of(&rows)
+}
+
+fn tree_of(rows: &[PgRow]) -> Result<Tree, ApiError> {
+    let mut tree = Tree::new();
+    for row in rows {
         tree.insert(
             row.try_get("id")?,
             (
@@ -122,15 +147,31 @@ pub(super) async fn only_note_at(
     account: Uuid,
     paths: &[String],
 ) -> Result<HashMap<String, Uuid>, ApiError> {
+    let wanted: Vec<String> = paths.iter().map(|path| path.to_lowercase()).collect();
+    let names: Vec<&str> = wanted
+        .iter()
+        .map(|path| {
+            let name = &path[path.rfind('/').map_or(0, |i| i + 1)..];
+            name.strip_suffix(".md").unwrap_or(name)
+        })
+        .collect();
+    // Only notes whose file name could be one of `names`, as `file_name`
+    // writes it; their full paths are checked below.
     let rows = sqlx::query(
         "SELECT id, parent_id, title FROM pages \
-         WHERE account_id = $1 AND archived_at IS NULL AND kind = 'page'",
+         WHERE account_id = $1 AND archived_at IS NULL AND kind = 'page' \
+         AND (lower(btrim(translate(title, E'\\\\/:*?\"<>|', '---------'), E' \\t\\n\\x0b\\x0c\\r')) = ANY($2) \
+              OR ('untitled' = ANY($2) AND title ~ '^[[:space:].]*$'))",
     )
     .bind(account)
+    .bind(&names)
     .fetch_all(&mut *conn)
     .await?;
-    let tree = tree(conn, account).await?;
-    let wanted: Vec<String> = paths.iter().map(|path| path.to_lowercase()).collect();
+    let parents: Vec<Uuid> = rows
+        .iter()
+        .filter_map(|row| row.try_get::<Option<Uuid>, _>("parent_id").ok().flatten())
+        .collect();
+    let tree = ancestors(conn, account, &parents).await?;
     let mut found: HashMap<String, Vec<Uuid>> = HashMap::new();
     for row in rows {
         let title: String = row.try_get("title")?;

@@ -195,7 +195,9 @@ pub fn unlinked_note_paths(body: &str) -> Vec<String> {
 }
 
 /// `body` with each note card without a note id given the id `found` holds
-/// for its lowercased path, or `None` when no card changed.
+/// for its lowercased path, or `None` when no card changed. The ids are
+/// left out when they would take the body over its size limit, so a body
+/// the client sent within the limit is never refused for them.
 pub fn with_pages(body: &str, found: &HashMap<String, Uuid>) -> Option<String> {
     edit_file_nodes(body, |node| {
         if node.contains_key(PAGE_FIELD) {
@@ -208,6 +210,7 @@ pub fn with_pages(body: &str, found: &HashMap<String, Uuid>) -> Option<String> {
         node.insert(PAGE_FIELD.into(), json!(id.to_string()));
         true
     })
+    .filter(|body| body.len() <= BODY_LIMIT)
 }
 
 /// `body` with each card's file set to the path `paths` holds for its note
@@ -547,6 +550,24 @@ mod tests {
             "x".repeat(BODY_LIMIT)
         );
         assert_eq!(problem(&long), Some("is too long (maximum is 2 MB)".into()));
+    }
+
+    #[test]
+    fn note_ids_are_not_added_when_they_would_take_the_body_over_the_limit() {
+        let body = |text: &str| {
+            json!({ "nodes": [
+                { "id": "a", "type": "file", "file": "Budget.md", "x": 0, "y": 0, "width": 1, "height": 1 },
+                { "id": "b", "type": "text", "text": text, "x": 0, "y": 0, "width": 1, "height": 1 },
+            ] })
+            .to_string()
+        };
+        let found = HashMap::from([("budget.md".to_string(), Uuid::nil())]);
+        let small = body("");
+        assert!(with_pages(&small, &found).is_some_and(|b| b.contains(PAGE_FIELD)));
+
+        let full = body(&"x".repeat(BODY_LIMIT - small.len() - 10));
+        assert_eq!(problem(&full), None);
+        assert_eq!(with_pages(&full, &found), None);
     }
 
     #[test]

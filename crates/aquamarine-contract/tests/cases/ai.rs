@@ -2775,6 +2775,15 @@ pub(super) fn listen_raw(
     }))
 }
 
+/// A local port nothing listens on now, for a listener that must not clash
+/// with servers other runs leave up.
+pub(super) fn free_port() -> Result<u16, String> {
+    std::net::TcpListener::bind(("127.0.0.1", 0))
+        .and_then(|listener| listener.local_addr())
+        .map(|addr| addr.port())
+        .map_err(|e| format!("cannot find a free port: {e}"))
+}
+
 /// One HTTP request read from an accepted connection, or None when the
 /// client closed or stalled before sending all of it.
 fn read_request(stream: &mut std::net::TcpStream) -> Option<super::settings::Delivery> {
@@ -12497,15 +12506,16 @@ fn workflow_encrypted_workspace(env: &Env) -> Outcome {
         .into_iter()
         .map(|a| &*Box::leak(a.to_string().into_boxed_str()))
         .collect();
+        let port = free_port()?;
         model = Some(listen_in_turn(
-            3982,
+            port,
             requests.clone(),
             stop.clone(),
             Box::leak(answers.into_boxed_slice()),
         )?);
         ws.create(
             "/ai/providers",
-            json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:3982/v1", "model": "llama3" }),
+            json!({ "name": "Local", "kind": "openai", "base_url": format!("http://127.0.0.1:{port}/v1"), "model": "llama3" }),
         )?;
         let workflow = ws.create(
             "/workflows",
