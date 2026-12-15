@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, afterEach } from "vitest";
+import { describe, it, expect, vi, afterEach, onTestFinished } from "vitest";
 import { render } from "@solidjs/testing-library";
 import { createSignal } from "solid-js";
 import { Store } from "../src/store";
@@ -103,6 +103,27 @@ describe("canvas cards", () => {
       tapEdits(file("Plan.md"), container.querySelector(".card-record"))
     ]).toEqual([true, false, false, false]);
     done();
+  });
+
+  it("fills a card with the image it names, and shows another attachment as its name", async () => {
+    // jsdom has no blob URLs.
+    Object.assign(URL, { createObjectURL: () => "blob:beach", revokeObjectURL: () => {} });
+    onTestFinished(() => {
+      delete (URL as { createObjectURL?: unknown }).createObjectURL;
+      delete (URL as { revokeObjectURL?: unknown }).revokeObjectURL;
+    });
+    const { container, server, store, done } = await mount(file("Attachments/beach.png"));
+    const row = (id: string, name: string, type: string) => ({ id, name, content_type: type, size: 3, sha256: "x", sealed: false, created_at: "2026-12-15T00:00:00Z", bytes: new Uint8Array([1, 2, 3]) });
+    server.state.attachments.push(row("a1", "beach.png", "image/png"));
+    await store.attachments.load();
+    await vi.waitFor(() => expect(container.querySelector<HTMLImageElement>("img.card-image")?.getAttribute("src")).toBe("blob:beach"));
+    expect(container.querySelector("img.card-image")?.getAttribute("alt")).toBe("beach.png");
+    done();
+    const pdf = await mount(file("Ferry.pdf"));
+    pdf.server.state.attachments.push(row("a2", "Ferry.pdf", "application/pdf"));
+    await pdf.store.attachments.load();
+    await vi.waitFor(() => expect(pdf.container.querySelector(".card-file a")?.textContent).toBe("Ferry.pdf"));
+    pdf.done();
   });
 
   it("shows an encrypted note this device cannot read without its title", async () => {
