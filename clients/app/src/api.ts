@@ -272,7 +272,7 @@ export class Api {
   updateOnboarding(step: SetupStep | null, body: SetupUpdate) {
     return this.patch<SetupState>("/onboarding", { ...(step ? { step } : {}), ...body });
   }
-  onboardingFollowUp(body: { question: Question; answers: MemberAnswers; follow_ups: Partial<Record<Question, FollowUp>> }) {
+  onboardingFollowUp(body: { question: Question; answers: MemberAnswers; follow_ups: Partial<Record<Question, FollowUp>>; facts: Fact[] }) {
     return this.post<{ follow_up: string | null; facts: Fact[] }>("/onboarding/follow_up", body);
   }
   onboardingDraftTasks(body: { answers: MemberAnswers; follow_ups: Partial<Record<Question, FollowUp>>; facts: Fact[]; projects: string[] }) {

@@ -174,12 +174,14 @@ async fn follow_up(
         .ok_or_else(|| params::invalid(&["Question is not included in the list".into()]))?
         .to_string();
     let (answers, follow_ups) = sent_answers(&params)?;
+    let known = sent_facts(&params)?;
     let titles = names(&params, "titles", "Titles", MAX_TITLES, MAX_TITLE)?;
     let asked = json!({
         "today": today(ctx.zone),
         "question": question,
         "answers": answers,
         "follow_ups": follow_ups,
+        "known": known,
         "titles": titles,
     });
     let answer = ask(
@@ -191,17 +193,49 @@ async fn follow_up(
         follow_up_schema(),
     )
     .await?;
-    Ok(Json(followed(&answer, &question, &follow_ups)))
+    Ok(Json(followed(&answer, &question, &follow_ups, &known)))
+}
+
+/// The facts already noted from other answers, as sent; none when left out.
+fn sent_facts(params: &Params) -> Result<Vec<Fact>, ApiError> {
+    let mut errors = Vec::new();
+    let facts = match params.get("facts") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(given) => read_facts(given, &mut errors),
+    };
+    if !errors.is_empty() {
+        return Err(params::invalid(&errors));
+    }
+    Ok(facts)
+}
+
+/// What makes two facts the same one: a project's or person's name, any
+/// other fact's text, ignoring case and spacing.
+fn fact_key(fact: &Fact) -> (String, String) {
+    let said = match fact.kind.as_str() {
+        "project" | "person" => fact.value.as_ref().and_then(|v| v.name.as_deref()),
+        _ => None,
+    }
+    .unwrap_or(&fact.text);
+    let said = said
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase();
+    (fact.kind.clone(), said)
 }
 
 /// The model's answer as the route answers it: no follow-up when this
 /// question already had one or the model's is blank or too long, and only
-/// the facts that pass [`fact`], all about `question`.
+/// the facts that pass [`fact`], all about `question`, without the ones
+/// `known` already holds or the reply repeats.
 fn followed(
     answer: &Value,
     question: &str,
     follow_ups: &BTreeMap<String, FollowUp>,
+    known: &[Fact],
 ) -> FollowUpAnswer {
+    let mut seen: std::collections::HashSet<_> = known.iter().map(fact_key).collect();
     let follow_up = answer
         .get("follow_up")
         .and_then(Value::as_str)
@@ -215,6 +249,7 @@ fn followed(
         .into_iter()
         .flatten()
         .filter_map(|raw| fact(&fact_value(raw, question)).ok())
+        .filter(|f| seen.insert(fact_key(f)))
         .take(FACTS_MAX)
         .collect();
     FollowUpAnswer { follow_up, facts }
@@ -247,14 +282,7 @@ async fn draft_tasks(
 ) -> Result<Json<DraftTasks>, ApiError> {
     require_ai_enabled(&ctx.user)?;
     let (answers, follow_ups) = sent_answers(&params)?;
-    let mut errors = Vec::new();
-    let facts = match params.get("facts") {
-        None | Some(Value::Null) => Vec::new(),
-        Some(given) => read_facts(given, &mut errors),
-    };
-    if !errors.is_empty() {
-        return Err(params::invalid(&errors));
-    }
+    let facts = sent_facts(&params)?;
     let projects = names(&params, "projects", "Projects", MAX_PROJECTS, MAX_PROJECT)?;
     let titles = names(&params, "titles", "Titles", MAX_TITLES, MAX_TITLE)?;
     let asked = json!({
@@ -321,7 +349,9 @@ piece of work, with name, and ends as YYYY-MM when an end month is known; \"week
 something on set weekdays, with label, days as lowercase weekday names, and start and end \
 as HH:MM when known; \"person\" for someone they deal with, with name and role; \"note\" \
 for anything else. Leave fields that do not apply as \"\" or []. Read months against \
-\"today\". State only what the person said.";
+\"today\". State only what the person said.
+State each thing once. \"known\" holds the facts already noted from their other answers: \
+leave out anything one of them already says, even in other words.";
 
 const DRAFT_SYSTEM: &str = "\
 You help a person set up a planner app. You get their answers to four questions, the \
@@ -383,4 +413,33 @@ fn draft_schema() -> Value {
         "required": ["tasks"],
         "additionalProperties": false,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn flat(kind: &str, text: &str, name: &str) -> Value {
+        json!({ "kind": kind, "text": text, "name": name, "ends": "", "label": "", "days": [], "start": "", "end": "", "role": "" })
+    }
+
+    #[test]
+    fn followed_leaves_out_facts_already_known_or_repeated_in_the_reply() {
+        let known = vec![
+            fact(&json!({ "question": "working_on", "text": "Runs Voyage", "kind": "project", "value": { "name": "Voyage" } })).unwrap(),
+            fact(&json!({ "question": "working_on", "text": "Needs two hours a day", "kind": "note" })).unwrap(),
+        ];
+        let answer = json!({ "follow_up": "", "facts": [
+            flat("project", "Voyage again", "  voyage "),
+            flat("note", "needs two  hours a day", ""),
+            flat("note", "Lab on Tuesdays", ""),
+            flat("note", "Lab on tuesdays", ""),
+            flat("person", "Sam, a tutor", "Sam"),
+            flat("project", "Sam's thesis", "Sam"),
+        ] });
+        let reply = followed(&answer, "days", &BTreeMap::new(), &known);
+        let texts: Vec<_> = reply.facts.iter().map(|f| f.text.as_str()).collect();
+        assert_eq!(texts, ["Lab on Tuesdays", "Sam, a tutor", "Sam's thesis"]);
+        assert!(reply.facts.iter().all(|f| f.question == "days"));
+    }
 }

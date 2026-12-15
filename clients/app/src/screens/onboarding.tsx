@@ -20,7 +20,7 @@ import { CalendarFeeds } from "./settings/calendar_feeds";
 import { ProviderConnect } from "./settings/connections";
 import { Import } from "./settings/import";
 import {
-  ANSWER_MAX, FACTS_MAX, HOURS, QUESTIONS, USES, answerNames, answerProjects, clock, hoursPreset, suggestedProjects,
+  ANSWER_MAX, HOURS, QUESTIONS, USES, answerNames, answerProjects, clock, hoursPreset, mergeFacts, normalise, suggestedProjects, uniqueFacts,
   type DraftTask, type Fact, type FollowUp, type Hours, type MemberAnswers, type Question, type SetupStep, type SetupUpdate, type Use
 } from "../onboarding_plan";
 import { CRASH_HINT, CRASH_QUESTION } from "../crash_queue";
@@ -219,7 +219,7 @@ export function Onboarding(props: { store: Store }) {
       if (state.member && !state.member.done) {
         setAnswers({ ...NO_ANSWERS, ...state.member.answers });
         setFollowUps(state.member.follow_ups);
-        setFacts(state.member.facts);
+        setFacts(uniqueFacts(state.member.facts));
         setQAt(Math.min(Math.max(state.member.at, 0), QUESTIONS.length - 1));
       }
       if (resumed) {
@@ -366,20 +366,25 @@ export function Onboarding(props: { store: Store }) {
     const id = question().id;
     const text = skipped ? null : draft().trim().slice(0, ANSWER_MAX) || null;
     const followUp = asking();
+    const changed = !followUp && text !== answers()[id];
     if (followUp) setFollowUps({ ...followUps(), [id]: { question: followUp, answer: text } });
     else setAnswers({ ...answers(), [id]: text });
-    // A question with no answer keeps nothing the model made of an earlier one.
-    if (!followUp && !text) {
-      setFacts(facts().filter((f) => f.question !== id));
+    // A changed answer gets a new follow-up; the old one may ask about
+    // something no longer said. No answer keeps nothing the model made of
+    // an earlier one.
+    if (changed || (!followUp && !text)) {
       const { [id]: _dropped, ...rest } = followUps();
       setFollowUps(rest);
     }
+    if (!followUp && !text) setFacts(facts().filter((f) => f.question !== id));
     let ask: string | null = null;
     if (text && withModel()) {
       setThinking(true);
       try {
-        const reply = await api().onboardingFollowUp({ question: id, answers: answers(), follow_ups: followUps() });
-        setFacts([...facts().filter((f) => f.question !== id), ...reply.facts].slice(0, FACTS_MAX));
+        // Only other questions' facts: this answer's own are made again.
+        const known = facts().filter((f) => f.question !== id);
+        const reply = await api().onboardingFollowUp({ question: id, answers: answers(), follow_ups: followUps(), facts: known });
+        setFacts(mergeFacts(facts(), id, reply.facts));
         if (!followUp) ask = reply.follow_up;
       } catch {
         setModelDown(`${model()!.name} could not be reached. Setup continues with your answers.`);
@@ -410,6 +415,12 @@ export function Onboarding(props: { store: Store }) {
     void saveMember();
   }
 
+  // A project or person, under every question that named it.
+  function removeFacts(kind: "project" | "person", name: string) {
+    setFacts(facts().filter((f) => !(f.kind === kind && normalise(f.value?.name || "") === normalise(name))));
+    void saveMember();
+  }
+
   // The look step does not take `accent`, which a preset resets.
   function saveLook({ accent: _accent, ...preferences }: Record<string, unknown>) {
     attempt(() => props.store.onboardingStep("look", { preferences }));
@@ -426,15 +437,22 @@ export function Onboarding(props: { store: Store }) {
 
   // What the model made of the answers, where it answered; otherwise the
   // fixed rules of answerProjects for the first answer, and each
-  // comma-separated name in the last a person.
+  // comma-separated name in the last a person. With a model, removing the
+  // last project leaves none rather than the raw answer's lines.
   const factsOf = (kind: Fact["kind"]) => facts().filter((f) => f.kind === kind);
   const answeredProjects = (): PictureProject[] => {
-    const named = factsOf("project").flatMap((f) => (f.value?.name ? [{ name: f.value.name, ends: f.value.ends ?? null }] : []));
-    return named.length ? named : answerProjects(answers().working_on).map((name) => ({ name }));
+    const named = factsOf("project").flatMap((f) => {
+      const name = f.value?.name;
+      return name ? [{ name, ends: f.value?.ends ?? null, remove: () => removeFacts("project", name) }] : [];
+    });
+    return named.length || withModel() ? named : answerProjects(answers().working_on).map((name) => ({ name }));
   };
   const answeredPeople = () => {
-    const named = factsOf("person").flatMap((f) => (f.value?.name ? [{ name: f.value.name, role: f.value.role }] : []));
-    return named.length ? named : answerNames(answers().people).map((name) => ({ name }));
+    const named = factsOf("person").flatMap((f) => {
+      const name = f.value?.name;
+      return name ? [{ name, role: f.value?.role, remove: () => removeFacts("person", name) }] : [];
+    });
+    return named.length || withModel() ? named : answerNames(answers().people).map((name) => ({ name }));
   };
   const suggested = () => {
     const named = answeredProjects().map((p) => p.name);

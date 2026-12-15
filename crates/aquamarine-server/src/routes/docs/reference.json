@@ -177,7 +177,7 @@
           ],
           "path": "/onboarding/follow_up",
           "scope": "full",
-          "description": "Takes `question` (`working_on`, `days`, `dropping` or `people`), `answers`, `follow_ups` and optional `titles` (at most 200), and asks the member's model for one follow-up question to that answer and short facts. Answers `{follow_up, facts}`: `follow_up` is null when that question already has one; facts that fail the limits of `PATCH /onboarding` are left out. Nothing is stored. Answers 403 with AI off, 422 without a provider, 429 past 40 model requests an hour, and 502 naming the model when it fails."
+          "description": "Takes `question` (`working_on`, `days`, `dropping` or `people`), `answers`, `follow_ups`, optional `facts` (those already noted from other answers, in the shape `PATCH /onboarding` takes) and optional `titles` (at most 200), and asks the member's model for one follow-up question to that answer and short facts. Answers `{follow_up, facts}`: `follow_up` is null when that question already has one; facts that fail the limits of `PATCH /onboarding`, and those with the kind and name (or text) of one sent or one earlier in the reply, are left out. Nothing is stored. Answers 403 with AI off, 422 without a provider, 429 past 40 model requests an hour, and 502 naming the model when it fails."
         },
         {
           "verbs": [
