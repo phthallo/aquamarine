@@ -3119,6 +3119,8 @@ form:not(:has(select[data-picker="choices"] option:checked)) .ext-needs-choice {
 .ext-form-section > h2 { margin: 0; font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); }
 .ext-repeat { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .ext-repeat > select, .ext-repeat > input[type="text"] { flex: 1 1 160px; width: auto; }
+/* A select the app has drawn shares the row as the native one would. */
+.ext-repeat > .ext-select { flex: 1 1 160px; min-width: 0; }
 .ext-repeat > .ext-link { font-size: var(--text-sm); }
 .ext-repeat + .ext-repeat { padding-top: 10px; border-top: 1px solid var(--line); }
 .ext-form input[type="number"] { appearance: textfield; -moz-appearance: textfield; }
