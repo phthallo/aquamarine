@@ -534,11 +534,14 @@ function quickLog(record, everyone, last = "") {
   const draft = logDrafts.get(record.id) || {};
   const kinds = [...Object.entries(KINDS), [LIFE_EVENT, "Life event"]];
   const kindOptions = kinds.map(([k, label]) => `<option value="${k}"${k === (draft.kind || "talked") ? " selected" : ""}>${label}</option>`).join("");
-  const next = `<div class="ext-next">` +
-    aquamarine.ui.writingField("next_time", p.next_time || "", { action: "next_time", label: "Next time", maxLength: 2000 }) + `</div>`;
+  const field = aquamarine.ui.writingField("next_time", p.next_time || "", { action: "next_time", label: "Next time", maxLength: 2000 });
+  // An empty Next time waits behind a link, so the page leads with the log.
+  const next = p.next_time
+    ? `<div class="ext-next">${field}</div>`
+    : `<details class="ext-next ext-next-add"><summary class="ext-link">Add next time</summary>${field}</details>`;
   return next +
     `<form class="ext-quicklog" data-action="log">` +
-      `<textarea name="summary" rows="2" maxlength="5000" placeholder="What did you talk about?" aria-label="What did you talk about?">${escape(draft.summary || "")}</textarea>` +
+      `<textarea name="summary" rows="1" maxlength="5000" placeholder="What did you talk about?" aria-label="What did you talk about?">${escape(draft.summary || "")}</textarea>` +
       `<div class="ext-quicklog-row">` +
         `<select name="kind" aria-label="What happened">${kindOptions}</select>` +
         `<input type="date" name="date" value="${escape(draft.date || iso(today()))}" aria-label="When" required>` +

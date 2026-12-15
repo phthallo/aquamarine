@@ -2954,10 +2954,14 @@ body:has(.today-tray .composer, .canvas-page) .ai-pill-ask:not(:focus-within, :h
 .ext-fieldset { border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px 12px; margin: 0; display: flex; flex-direction: column; gap: 10px; }
 .ext-fieldset legend { font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); padding: 0 4px; }
 .ext-next { margin: 0 0 12px; }
-.ext-quicklog { display: flex; flex-direction: column; gap: 8px; margin: 0 0 24px; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); }
+.ext-next-add > summary { display: inline-block; color: var(--ink-2); font-size: var(--text-sm); }
+.ext-next-add > summary::before { content: none; }
+.ext-next-add[open] > summary { display: none; }
+.ext-quicklog { display: flex; flex-direction: column; gap: 8px; margin: 0 0 24px; }
 .ext-quicklog > textarea { width: 100%; box-sizing: border-box; min-height: 0; field-sizing: content; resize: none; font: inherit; line-height: 1.5; }
 .ext-quicklog-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .ext-quicklog-row > select, .ext-quicklog-row > input[type="date"] { flex: 0 0 auto; width: auto; }
+.ext-quicklog-row > .ext-select { flex: 0 0 auto; width: auto; min-width: 0; }
 .ext-quicklog-more { display: contents; }
 .ext-quicklog-more > summary { list-style: none; cursor: pointer; }
 .ext-quicklog-more > summary::-webkit-details-marker { display: none; }

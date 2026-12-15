@@ -135,6 +135,8 @@ describe("A person's overview", () => {
     const overview = await page(host, ana);
     const form = overview.querySelector('form[data-action="log"]')!;
     expect([...form.querySelectorAll('select[name="kind"] option')].map((o) => o.textContent)).toContain("Life event");
+    const emptyNext = overview.querySelector("details.ext-next-add")!;
+    expect([emptyNext.querySelector("summary")?.textContent, !!emptyNext.querySelector('textarea[name="next_time"]')]).toEqual(["Add next time", true]);
 
     await host.viewAction("people", "people", "log", { kind: "meal", date: "2026-03-01", summary: "Dumplings" }, ana);
     await host.viewAction("people", "people", "log", { kind: "life_event", date: "2026-02-01", summary: "Moved to Lisbon" }, ana);
@@ -145,7 +147,8 @@ describe("A person's overview", () => {
     const entries = [...timeline.querySelectorAll(".ext-log-list > li")].map((li) => li.textContent);
     expect(entries.some((t) => t?.includes("Meal") && t.includes("Dumplings"))).toBe(true);
     expect(entries.some((t) => t?.includes("Moved to Lisbon") && t.includes("Life event"))).toBe(true);
-    expect((await page(host, ana)).querySelector<HTMLTextAreaElement>('textarea[name="next_time"]')!.value).toBe("Ask about the flat");
+    const after = await page(host, ana);
+    expect([after.querySelector<HTMLTextAreaElement>('textarea[name="next_time"]')!.value, after.querySelector("details.ext-next-add")]).toEqual(["Ask about the flat", null]);
   });
 
   it("lists dates first, each yearly one with a task button, and names contacts by their label", async () => {
