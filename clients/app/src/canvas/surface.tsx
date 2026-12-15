@@ -225,7 +225,9 @@ export default function Surface(props: SurfaceProps) {
     for (const n of drawn()) {
       // The same look as the cards up close: a card fill, a tint for a preset
       // colour, a 1 px border, and only a dashed outline for a group.
-      const tint = n.color && /^[1-6]$/.test(n.color) ? css(`--canvas-c${n.color}`) : n.color;
+      const preset = n.color && /^[1-6]$/.test(n.color);
+      const tint = preset ? css(`--canvas-c${n.color}`) : n.color;
+      const edge = preset ? css(`--canvas-c${n.color}-line`) : n.color;
       if (n.type !== "group") {
         ctx.fillStyle = surface;
         ctx.fillRect(n.x, n.y, n.width, n.height);
@@ -237,7 +239,7 @@ export default function Surface(props: SurfaceProps) {
         }
       }
       ctx.setLineDash(n.type === "group" ? [6 / v.zoom, 4 / v.zoom] : []);
-      ctx.strokeStyle = isSelected(n.id) ? accent : tint || line;
+      ctx.strokeStyle = isSelected(n.id) ? accent : edge || line;
       ctx.lineWidth = (isSelected(n.id) ? 2 : 1) / v.zoom;
       ctx.strokeRect(n.x, n.y, n.width, n.height);
     }

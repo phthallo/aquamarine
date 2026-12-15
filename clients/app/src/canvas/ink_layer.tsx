@@ -39,7 +39,7 @@ const swatchOf = (color: string | undefined) => SWATCHES.find((k) => SWATCH[k] =
 const SIZE_NAMES = ["Thin", "Medium", "Thick"];
 const capital = (s: string) => s[0].toUpperCase() + s.slice(1);
 
-export const inkFill = (color: string | undefined) => (color === undefined ? "var(--ink)" : (INK_COLORS as readonly string[]).includes(color) ? `var(--canvas-c${color})` : color);
+export const inkFill = (color: string | undefined) => (color === undefined ? "var(--ink)" : (INK_COLORS as readonly string[]).includes(color) ? `var(--canvas-c${color}-line)` : color);
 
 type Freehand = Awaited<ReturnType<typeof loadFreehand>>;
 
