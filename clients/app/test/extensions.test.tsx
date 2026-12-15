@@ -23,7 +23,7 @@ import { extensionViewScreen, sanitizeView } from "../src/extensions/view";
 import { viewRoute } from "../src/screens/routes";
 import { pageScreen } from "../src/screens/pages";
 import { eventEditor } from "../src/screens/calendar";
-import type { Nav } from "../src/screens/shell";
+import { SWAP_WAIT_MS, swapScreen, type Nav } from "../src/screens/shell";
 import type { AiSuggestionRequest, CalendarEvent } from "../src/types";
 import { saveAutonomy, saveSuggestions } from "../src/suggest_setting";
 import { EditorView } from "@codemirror/view";
@@ -3100,6 +3100,35 @@ describe("extension tabs", () => {
     frame.el.querySelector<HTMLElement>(".ext-tag-input")!.click();
     expect(document.activeElement).toBe(frame.el.querySelector(".ext-tag-input > input"));
     frame.destroy();
+  });
+
+  it("keeps one view on show while the next one starts, swaps once the next has drawn, and never puts one view's content in the other's frame", async () => {
+    const { host, store } = await running(`
+      aquamarine.views.register({ id: "books", name: "Books", render: () => "<h1>Books list</h1>" });
+      aquamarine.views.register({ id: "films", name: "Films", render: () => new Promise((r) => setTimeout(() => r("<h1>Films list</h1>"), 50)) });
+    `);
+    host.makeFrame = inlineFrame;
+    const nav = { go: () => {} } as unknown as Nav;
+    const main = document.createElement("div");
+    document.body.append(main);
+    const books = extensionViewScreen(store, nav, viewRoute("probe", "books"));
+    swapScreen(main, books, false, () => {});
+    await vi.waitFor(() => expect(main.textContent).toContain("Books list"));
+
+    const films = extensionViewScreen(store, nav, viewRoute("probe", "films"));
+    let swapped = false;
+    const started = Date.now();
+    let took = 0;
+    swapScreen(main, films, true, () => { swapped = true; took = Date.now() - started; books.dispose?.(); });
+    const frameText = (screen: { el: HTMLElement }) => screen.el.querySelector(".ext-frame-slot")?.textContent ?? "";
+    // Before Films draws: Books stays on show and Films is laid out under it.
+    expect([swapped, [...main.children].map((c) => c.classList.contains("screen-staged")), frameText(books)]).toEqual([false, [false, true], "Books list"]);
+
+    await vi.waitFor(() => expect(swapped).toBe(true), { timeout: SWAP_WAIT_MS });
+    // Swapped by Films drawing, well before the wait runs out.
+    expect([[...main.children], frameText(films), films.el.classList.contains("screen-staged"), took < SWAP_WAIT_MS]).toEqual([[films.el], "Films list", false, true]);
+    films.dispose?.();
+    main.remove();
   });
 
   it("steps back in history when an extension's back link or Save leads to the page before", async () => {

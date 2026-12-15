@@ -49,7 +49,9 @@ export function extensionViewScreen(store: Store, nav: Nav, route: string): Scre
   const parse = (r: string) => { const [, ext = "", view = "", ...rest] = r.split("/"); return { ext, view, path: rest.join("/") }; };
   const first = parse(route);
   const [path, setPath] = createSignal(first.path);
-  const screen = mountScreen(() => <ExtensionView store={store} nav={nav} extensionId={first.ext} viewId={first.view} path={path()} />, "page ext-view");
+  let painted!: () => void;
+  const ready = new Promise<void>((resolve) => { painted = resolve; });
+  const screen = mountScreen(() => <ExtensionView store={store} nav={nav} extensionId={first.ext} viewId={first.view} path={path()} onPainted={painted} />, "page ext-view");
   // Another path of the same view renders into the same frame, so the old
   // content stays until the new one replaces it.
   const show = (next: string) => {
@@ -58,7 +60,7 @@ export function extensionViewScreen(store: Store, nav: Nav, route: string): Scre
     setPath(nextPath);
     return true;
   };
-  return { ...screen, show };
+  return { ...screen, show, ready };
 }
 
 function typing(target: EventTarget | null) {
@@ -66,7 +68,9 @@ function typing(target: EventTarget | null) {
   return !!el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
 }
 
-function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; viewId: string; path: string }) {
+// `onPainted` runs once the view has something to show: the frame's first
+// drawn render or an error.
+function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; viewId: string; path: string; onPainted?: () => void }) {
   const store = useStore(props.store);
   const [html, setHtml] = createSignal<string | null>(null);
   const [error, setError] = createSignal<string | null>(null);
@@ -116,6 +120,7 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
   // A render that failed offline is tried again once the server answers.
   const reachable = createMemo(() => !store().offline);
   createEffect(on(reachable, (up) => { if (up && error()) load(); }, { defer: true }));
+  createEffect(() => { if (error()) props.onPainted?.(); });
 
   // The view's paths this tab went through, newest last. Going to the path
   // before is a step back in history, so Back after Save or a back link does
@@ -200,6 +205,7 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
           el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX, clientY }));
         },
         height: (px) => { if (frame) frame.el.style.height = `${px}px`; },
+        drawn: () => props.onPainted?.(),
         unsaved: (dirty) => { if (frame) host()?.setUnsaved(props.extensionId, frame, dirty); }
       });
     }
@@ -268,7 +274,7 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
         </Show>
       }>
         <ExtensionProposals store={props.store} extensionId={props.extensionId} />
-        <Show when={html() === null}><p class="empty">Loading</p></Show>
+        <Show when={html() === null}><p class="empty ext-loading">Loading</p></Show>
         <div ref={(el) => { slot = el; if (frame && frame.el.parentElement !== el) el.append(frame.el); }} class="ext-frame-slot" />
       </Show>
     </div>
