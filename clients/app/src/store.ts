@@ -3984,8 +3984,9 @@ export class Store extends EventTarget {
   // never redrawn for them.
   members: Member[] = [];
   get shared() { return this.members.length > 1; }
-  // Whether a task is for the signed-in member: theirs, or nobody's.
-  mine(task: Pick<Task, "assignee_id">) { return !task.assignee_id || task.assignee_id === this.me?.user.id; }
+  // Whether a task is for the signed-in member: theirs, or nobody's. Without
+  // a member list the workspace counts as one member's, so every task is.
+  mine(task: Pick<Task, "assignee_id">) { return !this.shared || !task.assignee_id || task.assignee_id === this.me?.user.id; }
   memberName(userId: string | null | undefined) { return this.members.find((m) => m.user_id === userId)?.name ?? null; }
   private loadMembers(generation: number) {
     void this.api.members().then((list) => {

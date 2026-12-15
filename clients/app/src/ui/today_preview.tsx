@@ -112,6 +112,8 @@ export class PreviewStore extends EventTarget {
   draftError(_id: string) { return null; }
   eventNotSent(_id: string) { return null; }
   dailyNoteOf(_date: string) { return null; }
+  // A workspace of one: every task is the visitor's.
+  mine(_task: Task) { return true; }
 
   // The workspace is on the device's zone, so Today shows no zone notice.
   fill(day: PreviewDay, date: string) {
