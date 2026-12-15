@@ -49,7 +49,7 @@ export function ExtensionWidget(props: WidgetProps) {
     if (markup === null || !host) return;
     if (!frame) {
       const card = !!slot?.closest(".card-body");
-      frame = host.makeFrame(card ? "card" : "widget");
+      frame = host.makeFrame(card ? "card" : "widget", () => host.styleOf(parts()[1]));
       frame.el.setAttribute("title", "Extension widget");
       connectFrame(frame, {
         note: (id) => { if (PAGE_ID.test(id)) props.nav.go(`page/${id}`); },

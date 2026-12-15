@@ -240,7 +240,8 @@ of a form element: the app removes it. The recipes extension uses
 `icon` is one of `chef-hat`, `users`, `book`, `heart`, `star` or `box`.
 The app's `ext-*` classes and its buttons (`btn`, `btn-primary`,
 `btn-danger`, `small`) follow the person's theme; [components](components.md#classes)
-lists them all. There is no way to add your own CSS. Use one `btn-primary` per
+lists them all. For a layout they don't cover, [`ui.style`](components.md#uistyle)
+takes CSS for classes that start with your extension's id. Use one `btn-primary` per
 view, usually in the header; an empty state's button is a `btn`. A
 `btn-danger` with `data-confirm` shows as red text, because the dialog
 that follows holds the filled button. An `ext-needs-choice` field in a

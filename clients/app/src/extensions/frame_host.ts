@@ -20,7 +20,9 @@ export interface Frame extends Port {
   destroy(): void;
 }
 
-export type FrameFactory = (kind: FrameKind) => Frame;
+// `ownCss` answers the extension's checked `ui.style` sheet, which only its
+// own frames get.
+export type FrameFactory = (kind: FrameKind, ownCss?: () => string) => Frame;
 
 // Forms are allowed in the sandbox only so their submit event fires;
 // form-action keeps them from navigating the frame. Images are only the
@@ -76,9 +78,16 @@ function appStylesheet() {
   return text;
 }
 
-function styleMessage(kind: FrameKind) {
+// The extension's sheet comes before the theme's, so the person's custom CSS
+// still wins.
+function styleMessage(kind: FrameKind, ownCss: string) {
   if (!look) return null;
-  return { t: "style", dataset: look.dataset, sheets: [appStylesheet(), ...look.sheets, FRAME_CSS[kind]] };
+  return { t: "style", dataset: look.dataset, sheets: [appStylesheet(), ...(ownCss ? [ownCss] : []), ...look.sheets, FRAME_CSS[kind]] };
+}
+
+// After an extension's `ui.style` sheet changes.
+export function restyleFrames() {
+  for (const frame of live) frame.post({ t: "restyle" });
 }
 
 let previewing: Record<string, unknown> | null = null;
@@ -104,13 +113,12 @@ export function previewFrameLook(prefs: Record<string, unknown>) {
 }
 
 // The frame is its own document, so it needs its own language for screen
-// readers, and a view's content its own main landmark.
+// readers. It sits inside the app's main landmark, so it adds none.
 function frameDocument(kind: FrameKind, lang: string) {
-  const box = kind === "view" ? "main" : "div";
-  return `<!doctype html><html lang="${/^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*$/.test(lang) ? lang : "en"}"><meta http-equiv="Content-Security-Policy" content="${VIEW_POLICY}"><script>${RELAY}</script><body><${box} class="${WRAP[kind]}"><div class="ext-html"></div></${box}></body></html>`;
+  return `<!doctype html><html lang="${/^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*$/.test(lang) ? lang : "en"}"><meta http-equiv="Content-Security-Policy" content="${VIEW_POLICY}"><script>${RELAY}</script><body><div class="${WRAP[kind]}"><div class="ext-html"></div></div></body></html>`;
 }
 
-export function sandboxedFrame(kind: FrameKind): Frame {
+export function sandboxedFrame(kind: FrameKind, ownCss: () => string = () => ""): Frame {
   const iframe = document.createElement("iframe");
   // Without allow-forms Chromium drops a form's submit event.
   iframe.setAttribute("sandbox", "allow-scripts allow-forms");
@@ -143,7 +151,7 @@ export function sandboxedFrame(kind: FrameKind): Frame {
       toHost?.(e.data);
     };
     iframe.contentWindow?.postMessage({ t: "view", source: SCRIPT }, "*", [channel.port2]);
-    const style = styleMessage(kind);
+    const style = styleMessage(kind, ownCss());
     if (style) send(style);
     retile();
     if (lastRender) send(lastRender);
@@ -153,7 +161,7 @@ export function sandboxedFrame(kind: FrameKind): Frame {
     el: iframe,
     post: (m) => {
       const message = m as { t?: string };
-      if (message.t === "restyle") { const style = styleMessage(kind); if (style) send(style); return; }
+      if (message.t === "restyle") { const style = styleMessage(kind, ownCss()); if (style) send(style); return; }
       if (message.t === "render") lastRender = m;
       send(m);
     },

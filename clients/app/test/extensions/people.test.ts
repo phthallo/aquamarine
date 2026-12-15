@@ -57,7 +57,7 @@ describe("People list", () => {
     const few = await people([{ name: "Sam", birthday: "1990-11-07" }, { name: "Ana", job: "Nurse" }]);
     expect(few.querySelector('input[type="search"], [placeholder="Search people"]')).toBeNull();
     const everyone = [...few.querySelectorAll("section")].find((s) => s.querySelector("h2")?.textContent?.startsWith("Everyone"))!;
-    const lines = [...everyone.querySelectorAll(".ext-person")].map((b) => b.querySelector(".muted")?.textContent ?? "");
+    const lines = [...everyone.querySelectorAll(".people-row")].map((b) => b.querySelector(".muted")?.textContent ?? "");
     expect(lines).toEqual(["Nurse", "Birthday in 4 days"]);
 
     const many = await people(Array.from({ length: 10 }, (_, i) => ({ name: `Person ${i}` })));
@@ -69,7 +69,7 @@ describe("People list", () => {
     vi.setSystemTime(new Date("2026-11-03T09:00:00"));
     const list = await people([{ name: "Sam", birthday: "1990-11-07", dates: [{ label: "Anniversary", date: "2020-11-20", yearly: true }] }]);
     const soon = [...list.querySelectorAll("section")].find((s) => s.querySelector("h2")?.textContent === "Coming up")!;
-    const rows = [...soon.querySelectorAll(".ext-person")];
+    const rows = [...soon.querySelectorAll(".people-row")];
     expect(rows).toHaveLength(1);
     expect(rows[0].querySelector(".muted")?.textContent).toBe("Birthday, turns 36, anniversary in 17 days");
     expect(rows[0].querySelector(".ext-aside")?.textContent).toBe("In 4 days");
@@ -91,7 +91,7 @@ describe("asking the AI about a person", () => {
     frame.post({ t: "render", html: await shown(store, host, "") });
     await settle();
     await settle();
-    const row = frame.el.querySelector(".ext-person")!;
+    const row = frame.el.querySelector(".people-row")!;
     row.dispatchEvent(new Event("pointerover", { bubbles: true }));
     row.querySelector("strong")!.dispatchEvent(new Event("pointerover", { bubbles: true }));
     await settle();
@@ -135,7 +135,7 @@ describe("A person's overview", () => {
     const overview = await page(host, ana);
     const form = overview.querySelector('form[data-action="log"]')!;
     expect([...form.querySelectorAll('select[name="kind"] option')].map((o) => o.textContent)).toContain("Life event");
-    const emptyNext = overview.querySelector("details.ext-next-add")!;
+    const emptyNext = overview.querySelector("details.people-next-add")!;
     expect([emptyNext.querySelector("summary")?.textContent, !!emptyNext.querySelector('textarea[name="next_time"]')]).toEqual(["Add next time", true]);
 
     await host.viewAction("people", "people", "log", { kind: "meal", date: "2026-03-01", summary: "Dumplings" }, ana);
@@ -144,11 +144,11 @@ describe("A person's overview", () => {
     await store.refresh();
 
     const timeline = await page(host, `${ana}/timeline`);
-    const entries = [...timeline.querySelectorAll(".ext-log-list > li")].map((li) => li.textContent);
+    const entries = [...timeline.querySelectorAll(".people-log-list > li")].map((li) => li.textContent);
     expect(entries.some((t) => t?.includes("Meal") && t.includes("Dumplings"))).toBe(true);
     expect(entries.some((t) => t?.includes("Moved to Lisbon") && t.includes("Life event"))).toBe(true);
     const after = await page(host, ana);
-    expect([after.querySelector<HTMLTextAreaElement>('textarea[name="next_time"]')!.value, after.querySelector("details.ext-next-add")]).toEqual(["Ask about the flat", null]);
+    expect([after.querySelector<HTMLTextAreaElement>('textarea[name="next_time"]')!.value, after.querySelector("details.people-next-add")]).toEqual(["Ask about the flat", null]);
   });
 
   it("lists dates first, each yearly one with a task button, and names contacts by their label", async () => {
@@ -210,7 +210,7 @@ describe("A person's overview", () => {
   it("keeps empty optional parts of the form behind Add details, and shows a missing name under its field", async () => {
     const { host, ids: [ana] } = await running([{ name: "Ana" }, { name: "Ben", food: "Vegan" }]);
     const legends = async (path: string) => [...(await page(host, path)).querySelectorAll("legend")].map((l) => l.textContent);
-    const addDetails = async (path: string) => [...(await page(host, path)).querySelectorAll('.ext-add-menu button[name="op"]')].map((b) => b.textContent);
+    const addDetails = async (path: string) => [...(await page(host, path)).querySelectorAll('.people-add-menu button[name="op"]')].map((b) => b.textContent);
     expect(await legends("new")).toEqual(["Basics", "Reach", "Relationship to you", "People they know"]);
     expect(await addDetails("new")).toContain("Food");
 

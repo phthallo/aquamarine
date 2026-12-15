@@ -3716,3 +3716,30 @@ describe("sandbox", () => {
     expect(html).toBe('<p>hi  <a href="https://ok">link</a> <button data-command="total">go</button></p>');
   });
 });
+
+describe("ui.style", () => {
+  it("keeps a sheet for the extension's own classes and refuses one that loads anything or styles the app", async () => {
+    const good = ".probe-steps .ext-chips > li { color: var(--ink-3); } @media (max-width: 600px) { .probe-row { --probe-gap: 4px; } }";
+    const refused: [string, RegExp][] = [
+      ['@import "x.css"; .probe-a { color: red; }', /@import/],
+      [".probe-a { background: url(https://evil/leak); }", /url\(\)/],
+      ["@font-face { font-family: x; }", /@font-face/],
+      [".probe-a { background: \\75 rl(x); }", /escapes/],
+      [".ext-notice { color: red; }", /own classes/],
+      [".probe-a, .btn-primary { color: red; }", /own classes/],
+      [":root .probe-a { color: red; }", /page itself/],
+      [".probe-a { --ink: red; }", /tokens/],
+      [".probe-a { .x { color: red; } }", /nested/],
+      [`.probe-a { content: "${"x".repeat(33 * 1024)}"; }`, /32 KB/]
+    ];
+    const { host } = await running(`aquamarine.ui.style(${JSON.stringify(good)});`);
+    expect(host.styleOf("probe")).toBe(good);
+    expect(host.errors.get("probe")).toBeUndefined();
+    for (const [css, why] of refused) {
+      const { host: other } = await running(`aquamarine.ui.style(${JSON.stringify(good)}); aquamarine.ui.style(${JSON.stringify(css)});`);
+      expect(other.errors.get("probe")).toMatch(why);
+      // A refused sheet leaves the last good one in place.
+      expect(other.styleOf("probe")).toBe(good);
+    }
+  });
+});

@@ -10,13 +10,13 @@ const frameDoc = (kind: "view" | "widget") => {
 };
 
 describe("an extension's frame document", () => {
-  it("has the app's language and puts a view's content in a main landmark, as its own document needs", () => {
+  it("has the app's language, as its own document needs, and no second main landmark", () => {
     document.documentElement.lang = "en";
     const view = frameDoc("view");
     expect(view.documentElement.lang).toBe("en");
-    expect(view.querySelector("main.ext-view-body > .ext-html")).not.toBeNull();
-    // A widget sits inside a page that has its own main.
-    expect(frameDoc("widget").querySelector("main")).toBeNull();
+    expect(view.querySelector(".ext-view-body > .ext-html")).not.toBeNull();
+    // The frame sits inside the app's own main.
+    expect(view.querySelector("main")).toBeNull();
   });
 
   it("falls back to English when the app's language is not a language tag", () => {

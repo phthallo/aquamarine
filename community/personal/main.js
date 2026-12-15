@@ -13,6 +13,42 @@ const MEMORY_LIMIT = 2000;
 const NOTE_REF = /^aquamarine\/note-([\w-]+)$/;
 const RECORD_REF = /^[a-z0-9][a-z0-9-]{1,63}\/[\w-]{1,64}$/;
 
+aquamarine.ui.style(`
+.personal-grid { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 40px; }
+.personal-main > .ext-lede { margin: 0 0 28px; font-size: var(--text-lg); line-height: 1.55; color: var(--ink); }
+.personal-main > .ext-lede:has(+ .muted) { margin-bottom: 6px; }
+.personal-main > .muted { margin: 0 0 28px; font-size: var(--text-sm); }
+.personal-memory { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; padding: 0; border: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.personal-rows { list-style: none; margin: 0; padding: 0; }
+.personal-rows > li { display: flex; }
+.personal-row { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; min-height: 40px; margin: 0 -8px; padding: 8px; border: 0; border-radius: var(--radius); background: none; font: inherit; color: var(--ink); text-align: left; cursor: pointer; }
+@media (hover: hover) and (pointer: fine) { .personal-row:hover { background: var(--state-hover); } }
+.personal-row > strong, .personal-row-head > strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.personal-row-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.personal-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.personal-para { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; max-width: 65ch; font-size: var(--text-sm); line-height: 1.5; color: var(--ink-2); }
+.personal-side > .section { margin: 0 0 24px; }
+.personal-side p { margin: 0; font-size: var(--text-sm); line-height: 1.5; color: var(--ink-2); }
+.personal-close { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; font-size: var(--text-sm); }
+.personal-person { display: inline-flex; align-items: center; gap: 8px; margin-left: -4px; padding: 2px 6px 2px 4px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--ink); font: inherit; cursor: pointer; }
+@media (hover: hover) and (pointer: fine) { .personal-person:hover { background: var(--state-hover); } }
+.personal-person:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.personal-side .ext-link:not(.danger) { color: var(--ink); }
+.personal-side .ext-link:focus-visible { text-decoration: underline; }
+@container ext-view (width < 900px) {
+  .personal-grid { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .personal-para { -webkit-line-clamp: 1; }
+  .personal-side > .section:first-child { margin-top: 28px; }
+}
+.personal-page, header:has(+ .personal-page) { max-width: var(--reading-max); }
+.personal-copy { padding: 8px 0 16px; }
+.personal-copy-head { display: flex; align-items: baseline; gap: 12px; margin: 0; }
+.personal-copy-head .ext-link { margin-left: auto; font-size: var(--text-sm); }
+.personal-copy .muted { margin: 2px 0 6px; font-size: var(--text-sm); }
+.personal-copy .personal-para { display: block; white-space: pre-wrap; }
+.personal-questions { display: flex; flex-direction: column; gap: 24px; }
+`);
+
 // Version 1's records, kept only so "Move" can turn them into notes.
 const PAGES = "pages";
 const RELATIONSHIPS = "relationships";

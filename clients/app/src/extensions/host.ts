@@ -20,7 +20,8 @@
 import spec from "./spec.json";
 import { validateManifest, validateIndex, compareVersions, effectiveScopes, APP_VERSION, API_VERSION, type Manifest, type IndexEntry } from "./manifest";
 import { workerSandbox, type Sandbox, type SandboxFactory } from "./sandbox";
-import { sandboxedFrame, type FrameFactory } from "./frame_host";
+import { sandboxedFrame, restyleFrames, type FrameFactory } from "./frame_host";
+import { extensionStyle } from "./style_check";
 import { Api, ApiError, Superseded, secureAddress } from "../api";
 import { onDevice, startWorkflowRun } from "../device_workflows";
 import { RECORD_READ_STALE, sameInstant, type Store } from "../store";
@@ -150,6 +151,8 @@ interface Running {
   views: Map<string, ViewEntry>;
   // The one row it offers Today's tray, once it may show there.
   tray: TrayOffer | null;
+  // Its checked `ui.style` sheet, for its own frames.
+  style: string;
   seq: number;
   pending: Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }>;
   // Commands the person started that have not finished; workspace.open
@@ -1055,7 +1058,7 @@ export class ExtensionHost extends EventTarget {
       manifest: { id: manifest.id, name: manifest.name, version: manifest.version, collections: Object.fromEntries(Object.entries(manifest.collections).map(([name, c]) => [name, c.schema])) },
       methods: Object.keys(METHOD_SCOPES), appVersion: APP_VERSION, apiVersion: API_VERSION
     });
-    const running: Running = { manifest, sandbox, api, widgets: new Map(), commands: new Map(), views: new Map(), tray: null, seq: 0, pending: new Map(), commandsRunning: 0 };
+    const running: Running = { manifest, sandbox, api, widgets: new Map(), commands: new Map(), views: new Map(), tray: null, style: "", seq: 0, pending: new Map(), commandsRunning: 0 };
     this.running.set(id, running);
     sandbox.onMessage((m) => this.receive(running, m));
     if (this.store.read(this.key("ext_registered", id)) !== manifest.version) {
@@ -1194,6 +1197,11 @@ export class ExtensionHost extends EventTarget {
     try {
       if (what === "tray") return this.offerTray(ext, def);
       const d = obj(def, "registration");
+      if (what === "style") {
+        ext.style = extensionStyle(ext.manifest.id, d.css);
+        restyleFrames();
+        return;
+      }
       const name = str(d.name, "name").slice(0, 60);
       if (what === "widget") {
         const kind = str(d.kind, "widget kind");
@@ -1370,6 +1378,11 @@ export class ExtensionHost extends EventTarget {
   }
 
   // Views ----------------------------------------------------------------------
+
+  // The extension's `ui.style` sheet, for its own views and widgets.
+  styleOf(id: string) {
+    return this.running.get(id)?.style ?? "";
+  }
 
   // In the order of ordered(), so an update, which starts the extension again, keeps its place.
   views(): ViewEntry[] {
