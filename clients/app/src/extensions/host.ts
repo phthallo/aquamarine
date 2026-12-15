@@ -125,7 +125,8 @@ export function manifestChanges(before: Manifest, after: Manifest, choice: strin
 
 // One entry of the synced `extensions` preference. `choice` is the option
 // picked for the manifest's `scopeChoices`.
-interface Approval { scopes: string[]; source: string; choice?: string }
+// `at`: when it was first turned on in the workspace, which orders the sidebar.
+interface Approval { scopes: string[]; source: string; choice?: string; at?: string }
 
 // The `auto-enable` event's detail: `enabled` false means the copy here
 // asks for more scopes than were approved, or comes from another source,
@@ -369,7 +370,7 @@ export class ExtensionHost extends EventTarget {
     return Object.fromEntries(Object.entries(value as Record<string, any>).flatMap(([id, a]) => {
       if (!a || typeof a !== "object" || typeof a.source !== "string") return [];
       const scopes = Array.isArray(a.scopes) ? a.scopes.filter((s: unknown) => typeof s === "string") : [];
-      return [[id, { scopes, source: a.source, ...(typeof a.choice === "string" ? { choice: a.choice } : {}) }]];
+      return [[id, { scopes, source: a.source, ...(typeof a.choice === "string" ? { choice: a.choice } : {}), ...(typeof a.at === "string" ? { at: a.at } : {}) }]];
     }));
   }
 
@@ -454,7 +455,8 @@ export class ExtensionHost extends EventTarget {
     const value = me.account.preferences?.extensions;
     const known = !!value && typeof value === "object" && !Array.isArray(value) && id in value;
     if (!approval && !known) return;
-    this.store.setExtensionApproval(id, approval);
+    const at = approval && (this.approvals()?.[id]?.at ?? new Date().toISOString());
+    this.store.setExtensionApproval(id, approval && { ...approval, at });
   }
 
   // Extensions this device enabled before approvals synced have none, which
@@ -1342,7 +1344,24 @@ export class ExtensionHost extends EventTarget {
 
   // In install order, so an update, which starts the extension again, keeps its place.
   views(): ViewEntry[] {
-    return [...this.installed.keys()].flatMap((id) => [...(this.running.get(id)?.views.values() ?? [])]);
+    return this.ordered().flatMap((id) => [...(this.running.get(id)?.views.values() ?? [])]);
+  }
+
+  // Installed ids in the order they were first turned on in the workspace,
+  // the same on every device and every load. A new device installs them in
+  // the order their downloads finish, so that order is used only for ones
+  // never turned on. Ones turned on before the time was kept come first,
+  // by name.
+  ordered(): string[] {
+    const approved = this.approvals() ?? {};
+    const key = (id: string, i: number): [number, string | number] => {
+      const a = approved[id];
+      if (!a) return [2, i];
+      return a.at ? [1, a.at] : [0, this.installed.get(id)?.manifest.name.toLowerCase() ?? id];
+    };
+    return [...this.installed.keys()].map((id, i) => ({ id, k: key(id, i) }))
+      .sort((x, y) => x.k[0] - y.k[0] || (x.k[1] < y.k[1] ? -1 : x.k[1] > y.k[1] ? 1 : 0))
+      .map(({ id }) => id);
   }
 
   viewEntry(extensionId: string, viewId: string): ViewEntry | null {

@@ -554,6 +554,24 @@ describe("install, enable, disable, uninstall", () => {
   }
   const mints = (server: ReturnType<typeof fakeServer>, id: string) => server.state.requests.filter((r: any) => r.method === "POST" && r.path === "/settings/devices" && r.body?.extension_id === id).length;
 
+  it("lists extension views in the order they were first turned on, also on a device that installed them in another order", async () => {
+    const { server, store, host } = await workspace();
+    const index = await host.index();
+    const viewOrder = (h: ExtensionHost) => [...new Set(h.views().map((v) => v.extensionId))];
+    for (const id of ["recipes", "people"]) {
+      await host.install(index.find((e) => e.id === id)!);
+      await host.enable(id);
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    await store.flush();
+    expect(viewOrder(host)).toEqual(["recipes", "people"]);
+
+    const b = await secondDevice(server, async (h) => {
+      for (const id of ["people", "recipes"]) await h.install(index.find((e) => e.id === id)!);
+    });
+    await vi.waitFor(() => expect(viewOrder(b.host)).toEqual(["recipes", "people"]));
+  });
+
   it("turns on by itself on another device with the same code, and off everywhere from its note", async () => {
     const { server, store, host } = await workspace();
     const entry = (await host.index()).find((e) => e.id === "people")!;
@@ -688,7 +706,7 @@ describe("install, enable, disable, uninstall", () => {
     });
     expect(b.host.states()[0]).toMatchObject({ id: "word-count", enabled: true, running: true });
     await b.store.flush();
-    expect((await b.store.api.me()).account.preferences?.extensions).toEqual({ "word-count": { scopes: ["read:notes"], source: "official" } });
+    expect((await b.store.api.me()).account.preferences?.extensions).toEqual({ "word-count": { scopes: ["read:notes"], source: "official", at: expect.any(String) } });
   });
 
   it("turns off an extension enabled only here once the synced list exists without it", async () => {
@@ -761,7 +779,7 @@ describe("install, enable, disable, uninstall", () => {
       // A tool-less extension reaches the assistant's prompt only through its description.
       expect(server.state.extensions.personal.description).toMatch(/^Your notes tagged personal/);
       await store.flush();
-      expect((await store.api.me()).account.preferences?.extensions).toEqual({ personal: { scopes: NOTES, source: "official", choice: "none" } });
+      expect((await store.api.me()).account.preferences?.extensions).toEqual({ personal: { scopes: NOTES, source: "official", choice: "none", at: expect.any(String) } });
 
       const change = await vi.waitFor(() => found([...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "No other extensions")));
       change.click();
@@ -773,7 +791,7 @@ describe("install, enable, disable, uninstall", () => {
       expect(server.state.requests.some((r: any) => r.method === "DELETE" && r.path === "/settings/devices/d2")).toBe(true);
       await vi.waitFor(() => found([...el.querySelectorAll("button")].find((b) => b.textContent === "All extensions")));
       await store.flush();
-      expect((await store.api.me()).account.preferences?.extensions).toEqual({ personal: { scopes: EVERY, source: "official", choice: "all" } });
+      expect((await store.api.me()).account.preferences?.extensions).toEqual({ personal: { scopes: EVERY, source: "official", choice: "all", at: expect.any(String) } });
     } finally {
       dispose();
       el.remove();
