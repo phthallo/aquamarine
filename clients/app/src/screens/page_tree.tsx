@@ -90,8 +90,15 @@ export function PageTree(props: TreeProps) {
   };
 
   // Store.pageTree builds the whole tree on each read; read it once per change,
-  // not once per row.
-  const tree = createMemo(() => store().pageTree);
+  // not once per row. A change that leaves the tree's pages and order as they
+  // were, such as one to a task, keeps the old tree, so no row is drawn again.
+  const tree = createMemo(() => store().pageTree, undefined, { equals: sameTree });
+  // Why each draft note was refused, and the tag colours, read once per change.
+  const refusals = createMemo(() => {
+    const s = store();
+    return new Map(s.notSaved.filter((n) => n.kind === "page").map((n) => [n.id, s.draftError(n.id)]));
+  }, undefined, { equals: (a, b) => a.size === b.size && [...a].every(([id, why]) => b.get(id) === why) });
+  const tagColors = createMemo(() => store().tagColors);
   const top = () => tree().get("") || [];
   const loose = () => top().filter((p) => p.kind !== "section");
   const sections = () => top().filter((p) => p.kind === "section");
@@ -169,7 +176,7 @@ export function PageTree(props: TreeProps) {
       <Show when={renaming() === p.page.id && renamingStarred() === !!p.starred} fallback={<>
         <span class="title">{noteTitle(p.page)}</span>
         <Show when={p.page.template}><span class="tree-note">template</span></Show>
-        <Show when={store().draftError(p.page.id)}>{(reason) => <span class="draft-error" title={reason()}>Not saved</span>}</Show>
+        <Show when={refusals().get(p.page.id)}>{(reason) => <span class="draft-error" title={reason()}>Not saved</span>}</Show>
       </>}>
         <input
           class="rename"
@@ -408,7 +415,7 @@ export function PageTree(props: TreeProps) {
         <Show when={props.detail}>
           <Show when={p.page.tags?.length}>
             <span class="tags">
-              <For each={p.page.tags.slice(0, 3)}>{(tag) => <span class={tagChipClass(store().tagColors[tag])} data-tag-menu={tag}>{tag}</span>}</For>
+              <For each={p.page.tags.slice(0, 3)}>{(tag) => <span class={tagChipClass(tagColors()[tag])} data-tag-menu={tag}>{tag}</span>}</For>
             </span>
           </Show>
           <span class="when">{fmtRelative(editedAt(p.page), "short")}</span>
@@ -455,7 +462,7 @@ export function PageTree(props: TreeProps) {
     if (e.detail !== 2 && renaming() !== p.id) toggle(p);
   }
 
-  const starred = createMemo(() => (props.favorites ? store().pageList.filter((p) => p.favorite && isNoteOrCanvas(p)).sort((a, b) => noteTitle(a).localeCompare(noteTitle(b))) : []));
+  const starred = createMemo(() => (props.favorites ? store().pageList.filter((p) => p.favorite && isNoteOrCanvas(p)).sort((a, b) => noteTitle(a).localeCompare(noteTitle(b))) : []), undefined, { equals: sameList });
 
   function Nodes(p: { list: Page[]; depth: number }) {
     return (
@@ -515,4 +522,15 @@ export function PageTree(props: TreeProps) {
     <Show when={menuRow()?.page} keyed>{(page) => <Menu page={page} />}</Show>
     </ContextMenu>
   );
+}
+
+const sameList = <T,>(a: T[], b: T[]) => a.length === b.length && a.every((x, i) => x === b[i]);
+
+function sameTree(a: Map<string, Page[]>, b: Map<string, Page[]>) {
+  if (a.size !== b.size) return false;
+  for (const [key, list] of a) {
+    const other = b.get(key);
+    if (!other || !sameList(list, other)) return false;
+  }
+  return true;
 }

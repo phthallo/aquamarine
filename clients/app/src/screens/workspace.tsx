@@ -459,9 +459,12 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
   function Tabs(props: { node: LayoutNode }) {
     const s = useStore(store);
     let list!: HTMLDivElement;
-    // Tabs keep a minimum width, so a full strip scrolls: keep the active one in it.
+    // Tabs keep a minimum width, so a full strip scrolls: keep the active one
+    // in it. Layout is read only when the strip changes, since reading it
+    // after every store change forced a layout of the whole page.
+    const strip = createMemo(() => (tick(), s(), `${layout.active}\n${layout.tabs.map(tabName).join("\n")}`));
     createEffect(() => {
-      tick();
+      strip();
       const tab = list.querySelectorAll<HTMLElement>(".tab")[layout.active];
       if (!tab) return;
       const t = tab.getBoundingClientRect(), l = list.getBoundingClientRect();
