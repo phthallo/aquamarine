@@ -807,7 +807,7 @@ dialog { border: 1px solid var(--line); border-radius: var(--radius-lg); backgro
   :root .chip-remove::after { content: ""; position: absolute; inset: -15px -6px; }
   :root :is(.search-box, .page-row) { min-height: 44px; }
   :root .tl-pick { min-height: 44px; align-items: center; }
-  :root .tl-gap-task .tl-pick { justify-content: center; }
+  :root .tl-gap-task .tl-pick { justify-content: center; align-items: stretch; }
   /* Small controls that keep their drawn size: an invisible area takes the
      tap, grown only along the sides shorter than 44px. */
   :root :is(.tl-fold, .tl-now-title, .tray-head-actions .link, .more-sync .link, .gate .link) { position: relative; }
