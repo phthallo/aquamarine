@@ -1490,7 +1490,7 @@ describe("pages tree", () => {
     page.dispose!();
   });
 
-  it("renames a page with F2, and with a double click only when double-click opens a tab is off, but never a locked one", async () => {
+  it("renames a page with F2 but never with a double click, and never a locked one", async () => {
     const server = fakeServer({ pages: tree });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
     await store.refresh();
@@ -1500,15 +1500,11 @@ describe("pages tree", () => {
     const row = () => q<HTMLElement>(screen.el, ".tree-row.note");
     const editing = () => screen.el.querySelector(".page-tree input");
 
-    // Off by default, so a double click renames.
-    row().dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
-    expect(editing()).not.toBeNull();
-    editing()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    expect(editing()).toBeNull();
-
-    await store.updatePreferences({ double_click_new_tab: true });
-    row().dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
-    expect(editing()).toBeNull();
+    for (const double_click_new_tab of [false, true]) {
+      await store.updatePreferences({ double_click_new_tab });
+      row().dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
+      expect(editing()).toBeNull();
+    }
     row().dispatchEvent(new KeyboardEvent("keydown", { key: "F2", bubbles: true, cancelable: true }));
     expect(editing()).not.toBeNull();
     editing()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
