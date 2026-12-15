@@ -788,19 +788,36 @@ export default function Surface(props: SurfaceProps) {
 
   // The arrows are drawn in an SVG that screen readers skip, so each card
   // names its own: "Selected. Arrow to B: label. Arrow from C."
+  // Card titles by id. A move keeps each card's text, so the last pass's
+  // titles are found by text and the map stays equal: a drag rebuilds no
+  // arrow names.
+  let textTitles = new Map<string, string>();
+  const titles = createMemo(() => {
+    const out = new Map<string, string>();
+    const seen = new Map<string, string>();
+    for (const n of canvas().nodes) {
+      if (n.type !== "text") { out.set(n.id, cardTitle(n)); continue; }
+      const key = `${shapeOf(n) ?? ""}\n${n.text}`;
+      const title = seen.get(key) ?? textTitles.get(key) ?? cardTitle(n);
+      seen.set(key, title);
+      out.set(n.id, title);
+    }
+    textTitles = seen;
+    return out;
+  }, new Map<string, string>(), { equals: (a, b) => a.size === b.size && [...a].every(([id, t]) => b.get(id) === t) });
   const arrows = createMemo(() => {
     const by = new Map<string, string[]>();
     const add = (id: string, s: string) => { const l = by.get(id); if (l) l.push(s); else by.set(id, [s]); };
-    for (const e of canvas().edges) {
-      const a = node(e.fromNode), b = node(e.toNode);
-      if (!a || !b) continue;
+    const title = titles();
+    for (const e of edgeList()) {
+      const a = title.get(e.fromNode), b = title.get(e.toNode);
+      if (a === undefined || b === undefined) continue;
       const label = e.label ? `: ${e.label}` : "";
-      add(a.id, `Arrow to ${cardTitle(b)}${label}.`);
-      add(b.id, `Arrow from ${cardTitle(a)}${label}.`);
+      add(e.fromNode, `Arrow to ${b}${label}.`);
+      add(e.toNode, `Arrow from ${a}${label}.`);
     }
     return by;
-  // Equal after a move, so a drag does not redraw every card's attributes.
-  }, new Map<string, string[]>(), { equals: (a, b) => a.size === b.size && [...a].every(([id, l]) => { const m = b.get(id); return !!m && m.length === l.length && l.every((s, i) => s === m[i]); }) });
+  });
   const described = (n: CanvasNode) => [isSelected(n.id) ? "Selected." : "", ...(arrows().get(n.id) ?? [])].filter(Boolean).join(" ");
 
   // Cards an arrow from `from` may go to, in reading order starting after
