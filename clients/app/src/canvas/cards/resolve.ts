@@ -1,0 +1,57 @@
+// What a card shows, worked out from its node alone: the page a file card
+// stands for, the record a text card holds, and the node a drop makes.
+
+import type { Page } from "../../types";
+import { pagePath } from "../../vault";
+import { coreRef, type CoreKind } from "../../links";
+import { parseAnyRef, referenceMarkdown } from "../../references";
+import { nodeId } from "../edit";
+import { fileCanvasName, fileNoteTitle, PAGE_FIELD, type FileNode, type TextNode } from "../model";
+
+// The page a file card shows: the one its x_aquamarine_page names, else the
+// note or canvas at its path, else one with the title the path names. Null
+// when none is left, or the page is in the trash.
+export function cardPage(pages: Map<string, Page>, node: FileNode): Page | null {
+  const live = (p: Page | undefined) => (p && !p.archived_at ? p : null);
+  const byId = typeof node[PAGE_FIELD] === "string" ? live(pages.get(node[PAGE_FIELD])) : null;
+  if (byId) return byId;
+  const all = [...pages.values()].filter((p) => !p.archived_at && (p.kind === "canvas" || !p.kind || p.kind === "page"));
+  const atPath = all.find((p) => pagePath(p, pages) === node.file);
+  if (atPath) return atPath;
+  const title = fileNoteTitle(node.file);
+  const canvas = fileCanvasName(node.file);
+  const want = (title ?? canvas?.slice(0, -".canvas".length))?.toLowerCase();
+  if (!want) return null;
+  return all.find((p) => (canvas ? p.kind === "canvas" : p.kind !== "canvas") && p.title.trim().toLowerCase() === want) ?? null;
+}
+
+const IMAGE = /\.(png|jpe?g|gif|webp|avif|svg)$/i;
+export const isImagePath = (path: string) => IMAGE.test(path);
+export const isAttachmentPath = (path: string) => !/\.(md|canvas)$/i.test(path);
+export const baseName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
+
+// The record a text card holds when its whole text is one reference link,
+// `[Label](aquamarine:<extension>/<id>)`: "<extension>/<id>" and the label.
+export function soleRecord(text: string): { record: string; label: string } | null {
+  const m = /^\[((?:[^\]\\]|\\.)*)\]\((aquamarine:[^)\s]+)\)$/.exec(text.trim());
+  const ref = m && parseAnyRef(m[2]);
+  return ref ? { record: `${ref.extensionId}/${ref.recordId}`, label: m![1].replace(/\\(.)/g, "$1") } : null;
+}
+
+export const CARD_SIZE = { note: { width: 400, height: 400 }, record: { width: 260, height: 60 } };
+
+// A card for a note or canvas dropped at `at`, centred there, carrying the
+// page's id so a rename or move keeps it.
+export function pageCard(page: Page, pages: Map<string, Page>, at: { x: number; y: number }): FileNode {
+  const { width, height } = CARD_SIZE.note;
+  return { id: nodeId(), type: "file", file: pagePath(page, pages), [PAGE_FIELD]: page.id, x: Math.round(at.x - width / 2), y: Math.round(at.y - height / 2), width, height };
+}
+
+// A card for a task, event, project or routine: a text node holding one
+// reference link, which Obsidian shows as a link.
+export function recordCard(kind: Exclude<CoreKind, "note">, id: string, title: string, at: { x: number; y: number }): TextNode {
+  const { width, height } = CARD_SIZE.record;
+  const ref = coreRef(kind, id);
+  const slash = ref.indexOf("/");
+  return { id: nodeId(), type: "text", text: referenceMarkdown("", title || "Untitled", ref.slice(0, slash), ref.slice(slash + 1)), x: Math.round(at.x - width / 2), y: Math.round(at.y - height / 2), width, height };
+}

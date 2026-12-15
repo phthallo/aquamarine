@@ -640,7 +640,9 @@ export default function Surface(props: SurfaceProps) {
       onKeyDown={onKeyDown}
       onKeyUp={onKeyUp}
       onDblClick={(e) => {
-        const target = e.target as Element;
+        // A press captures the pointer to the surface, so the browser aims
+        // the double-click at the surface itself; find what is under it.
+        const target = (e.target === root ? document.elementFromPoint?.(e.clientX, e.clientY) : e.target as Element) ?? root;
         if (target.closest(LIVE) || target.closest(".canvas-edge")) return;
         const id = target.closest<HTMLElement>("[data-node]")?.dataset.node;
         const n = id ? node(id) : undefined;
