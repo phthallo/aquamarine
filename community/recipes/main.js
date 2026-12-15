@@ -238,40 +238,46 @@ function recipePage(record) {
   const scale = base ? servings / base : 1;
   const view = d.view === "table" ? "table" : "steps";
   const total = (d.prep_minutes || 0) + (d.cook_minutes || 0);
+  // One line: times, the servings stepper, then Steps or Table.
   const facts = [
     ["Prep", minutesText(d.prep_minutes)],
     ["Cook", minutesText(d.cook_minutes)],
     ...(d.prep_minutes && d.cook_minutes ? [["Total", minutesText(total)]] : [])
-  ].filter(([, v]) => v).map(([k, v]) => `<div><dt>${k}</dt><dd>${escape(v)}</dd></div>`).join("");
+  ].filter(([, v]) => v).map(([k, v]) => `<span class="recipe-fact"><span class="muted">${k}</span> ${escape(v)}</span>`).join("");
   const step = servings >= 2 ? 1 : 0.5;
   const scaler = base
-    ? `<div class="recipe-scaler"><dt>Makes</dt><dd>` +
+    ? `<span class="recipe-scaler" role="group" aria-label="Servings">` +
         `<button type="button" class="btn small" data-action="servings" data-value="${Math.max(0.5, servings - step)}" aria-label="Fewer"${servings <= 0.5 ? " disabled" : ""}>−</button>` +
-        `<input type="number" min="0.25" step="any" value="${escape(servings)}" data-action="servings" aria-label="Servings">` +
+        `<input type="number" min="0.25" step="any" value="${escape(servings)}" data-action="servings" aria-label="Servings" size="3">` +
         `<button type="button" class="btn small" data-action="servings" data-value="${servings + step}" aria-label="More">+</button>` +
         `<span>${escape(d.servings_unit || "servings")}</span>` +
         `${servings !== base ? `<button type="button" class="ext-link" data-action="servings" data-value="${escape(base)}">Reset</button>` : ""}` +
-      `</dd></div>`
+      `</span>`
     : "";
-  const source = /^https?:\/\//.test(d.source_url || "") ? `<p class="recipe-source">From <button type="button" class="ext-link" data-url="${escape(d.source_url)}">${escape(hostname(d.source_url))}</button></p>` : "";
-  const credits = (d.credits || []).length ? `<p class="recipe-source">Credit: ${d.credits.map((r) => aquamarine.ui.recordLink(r)).join(", ")}</p>` : "";
-  return `<button type="button" class="ext-back" data-go="">Recipes</button>` +
-    `<header><h1>${escape(d.name)}</h1><div class="actions">${aquamarine.ui.overflowMenu([
-      { label: "Delete recipe", action: "delete", danger: true, collapse: "always" },
-      { label: "Edit", icon: "pencil", go: `${record.id}/edit`, primary: true }
-    ])}</div></header>` +
+  const from = /^https?:\/\//.test(d.source_url || "") ? `From <button type="button" class="ext-link" data-url="${escape(d.source_url)}">${escape(hostname(d.source_url))}</button>` : "";
+  const credit = (d.credits || []).length ? `by ${d.credits.map((r) => aquamarine.ui.recordLink(r)).join(", ")}` : "";
+  const origin = from || credit ? `<p class="recipe-source">${[from, credit].filter(Boolean).join(" · ")}</p>` : "";
+  return aquamarine.ui.recordHeader({
+      back: { label: "Recipes", go: "" },
+      title: d.name,
+      record: `recipes/${record.id}`,
+      actions: [
+        { label: "Edit", icon: "pencil", go: `${record.id}/edit`, key: "e", primary: true },
+        { label: "Delete recipe", action: "delete", danger: true }
+      ]
+    }) +
     (d.photo ? `<div class="recipe-photo">${aquamarine.ui.image(d.photo, { alt: d.name })}</div>` : "") +
     (d.description ? `<p class="ext-lede">${escape(d.description)}</p>` : "") +
     ((record.tags || []).length ? `<p class="ext-tag-chips">${record.tags.map((t) => aquamarine.ui.tag(t)).join("")}</p>` : "") +
-    `<div class="recipe-bar">${facts || scaler ? `<dl class="recipe-facts">${facts}${scaler}</dl>` : ""}` +
+    origin +
+    `<div class="recipe-bar">${facts}${scaler}` +
       `<div class="ext-toggle" role="group" aria-label="Layout">` +
         `<button data-action="view" data-value="steps" aria-pressed="${view === "steps"}">Steps</button>` +
         `<button data-action="view" data-value="table" aria-pressed="${view === "table"}">Table</button>` +
       `</div>` +
     `</div>` +
-    source + credits +
     (view === "table" ? tableView(d, scale) : stepsView(d, scale)) +
-    `<section class="section"><h2>Linked from</h2>${aquamarine.ui.mentions(record.id, { empty: "Nothing links this recipe yet. Type % in a note, or link it from a task, event or person." })}</section>`;
+    `<section class="section"><h2>Linked from</h2>${aquamarine.ui.mentions(record.id, { empty: "None yet" })}</section>`;
 }
 
 function hostname(url) {
@@ -331,12 +337,12 @@ function shortText(text, n = 40) {
 function stepFieldset(step, i, steps, inputs) {
   const earlier = steps.slice(0, i).map((s, j) =>
     `<label class="recipe-use"><input type="checkbox" name="step_uses_${i}[]" value="${j}"${inputs[i].includes(j) ? " checked" : ""}><span>${j + 1}. ${escape(shortText(s.instruction))}</span></label>`).join("");
-  const button = (op, label, aria, extra = "") => `<button class="ext-link${extra}" name="op" value="${op}:${i}" aria-label="${aria} step ${i + 1}">${label}</button>`;
+  const button = (op, glyph, aria) => `<button class="btn-quiet small recipe-step-tool" name="op" value="${op}:${i}" aria-label="${aria} step ${i + 1}" title="${aria}">${glyph}</button>`;
   return `<li class="recipe-edit-step">` +
     `<div class="recipe-edit-head"><h3>Step ${i + 1}</h3><span class="recipe-edit-tools">` +
-      (i > 0 ? button("up", "Move up", "Move up") : "") +
-      (i < steps.length - 1 ? button("down", "Move down", "Move down") : "") +
-      button("remove", "Remove", "Remove", " danger") +
+      (i > 0 ? button("up", "↑", "Move up") : "") +
+      (i < steps.length - 1 ? button("down", "↓", "Move down") : "") +
+      button("remove", `<span class="ext-icon" data-icon="x"></span>`, "Remove") +
     `</span></div>` +
     `<input type="hidden" name="step_index[]" value="${i}">` +
     `<div class="ext-row">` +
@@ -344,6 +350,8 @@ function stepFieldset(step, i, steps, inputs) {
       `<label class="ext-field recipe-minutes"><span>Minutes</span><input type="number" name="step_minutes[]" value="${escape(step.minutes ?? "")}" min="0" step="1"></label>` +
     `</div>` +
     `<label class="ext-field"><span>Ingredients it adds, one per line</span><textarea name="step_ingredients[]" rows="${Math.max(2, (step.ingredients || []).length + 1)}" placeholder="e.g. ½ cup butter, softened">${escape((step.ingredients || []).map(ingredientLine).join("\n"))}</textarea></label>` +
+    // What the lines were read as, each in its category's colour.
+    ((step.ingredients || []).length ? `<ul class="ext-chips recipe-parsed" aria-label="Read as">${step.ingredients.map((g) => `<li class="recipe-cat-${categoryOf(g)}" title="${escape(CATEGORY_NAMES.get(categoryOf(g)) || "")}">${ingredientText(g, 1)}</li>`).join("")}</ul>` : "") +
     (earlier ? `<fieldset class="recipe-uses"><legend>Combines</legend>${earlier}</fieldset>` : "") +
   `</li>`;
 }
@@ -355,25 +363,31 @@ function editPage(record, draft) {
   const { inputs } = inputsOf(steps);
   const field = (name, label, value, type = "text", extra = "") =>
     `<label class="ext-field"><span>${label}</span><input type="${type}" name="${name}" value="${escape(value ?? "")}"${extra}></label>`;
-  const cancel = record ? escape(record.id) : "";
-  return `<form class="ext-form" data-action="save" novalidate>` +
-    // The first submit button is the one Enter presses, so a hidden Save comes
-    // before the form's Add buttons.
-    `<button class="ext-sr" name="op" value="save" tabindex="-1" aria-hidden="true">Save</button>` +
-    `<header><h1>${record ? `Edit ${escape(record.data.name)}` : "New recipe"}</h1></header>` +
-    (problem ? `<p class="ext-error" role="alert">${escape(problem)}</p>` : "") +
+  const back = record ? { label: record.data.name, go: record.id } : { label: "Recipes", go: "" };
+  // Header Save comes first in the form, so Enter presses it, not Add a step.
+  return aquamarine.ui.formPage({
+    back,
+    title: record ? `Edit ${record.data.name}` : "New recipe",
+    action: "save",
+    error: problem,
+    // A draft is the form after Add a step, Import or a failed save: changed already.
+    ready: !!draft,
+    novalidate: true,
+    fields: aquamarine.ui.raw(
     (record ? "" : `<section class="ext-form-section"><div class="ext-row">` +
       `<label class="ext-field"><span>Import from a web page</span><input type="url" name="import_url" value="${escape(draft?.import_url || "")}" placeholder="https://" autocomplete="off"></label>` +
       `<div class="recipe-import-go"><button class="btn" name="op" value="import">Import</button></div>` +
     `</div></section>`) +
     `<section class="ext-form-section">` +
-      `<div class="ext-photo-field">` +
-        (photo && !draft?.remove_photo ? `<span class="recipe-thumb">${aquamarine.ui.image(photo)}</span>` : "") +
-        aquamarine.ui.imageInput("photo", { label: photo ? "Change photo" : "Add a photo" }) +
-        (draft?.photo_pending ? `<input type="hidden" name="photo_pending" value="${escape(draft.photo_pending)}"><span class="muted">New photo chosen</span>` : "") +
-        (photo ? `<label class="ext-check"><input type="checkbox" name="remove_photo" value="1"${draft?.remove_photo ? " checked" : ""}> Remove photo</label>` : "") +
+      `<div class="ext-row recipe-name-row">` +
+        field("recipe_name", "Name", d.name, "text", " maxlength=\"200\" autocomplete=\"off\"") +
+        `<div class="ext-photo-field">` +
+          (photo && !draft?.remove_photo ? `<span class="recipe-thumb">${aquamarine.ui.image(photo)}</span>` : "") +
+          aquamarine.ui.imageInput("photo", { label: photo ? "Change photo" : "Add a photo" }) +
+          (draft?.photo_pending ? `<input type="hidden" name="photo_pending" value="${escape(draft.photo_pending)}"><span class="muted">New photo chosen</span>` : "") +
+          (photo ? `<label class="ext-check"><input type="checkbox" name="remove_photo" value="1"${draft?.remove_photo ? " checked" : ""}> Remove photo</label>` : "") +
+        `</div>` +
       `</div>` +
-      field("recipe_name", "Name", d.name, "text", " maxlength=\"200\" autocomplete=\"off\"") +
       `<label class="ext-field"><span>Description</span><textarea name="description" rows="2" maxlength="2000">${escape(d.description || "")}</textarea></label>` +
       `<div class="ext-row">` +
         field("servings", "Makes", d.servings, "number", " min=\"0\" step=\"any\"") +
@@ -384,16 +398,14 @@ function editPage(record, draft) {
       `<div class="ext-row">` +
         field("source_url", "Source", d.source_url, "url", " placeholder=\"https://\"") +
       `</div>` +
-      `<label class="ext-field"><span>Tags</span>${aquamarine.ui.tagPicker("tags", d.tags || [], { placeholder: "baking" })}</label>` +
+      `<label class="ext-field"><span>Tags</span>${aquamarine.ui.tagPicker("tags", d.tags || [], { placeholder: "Add a tag" })}</label>` +
       `<div class="ext-field"><span>Credit</span>${aquamarine.ui.recordPicker("credits", d.credits, { placeholder: "Who this recipe is from" })}</div>` +
     `</section>` +
     `<section class="ext-form-section"><h2>Steps</h2>` +
-      `<p class="muted recipe-hint">Ingredients are grouped by a category guessed from their name. To pick one, end the line with ${CATEGORIES.map(([id]) => `#${id}`).join(", ")}.</p>` +
       `<ol class="recipe-edit-steps">${steps.map((s, i) => stepFieldset(s, i, steps, inputs)).join("")}</ol>` +
-      `<div><button class="btn small" name="op" value="add">Add a step</button></div>` +
-    `</section>` +
-    `<div class="form-actions"><button class="btn-primary" name="op" value="save">Save</button><button type="button" class="btn" data-go="${cancel}">Cancel</button></div>` +
-  `</form>`;
+      `<div><button class="btn small" name="op" value="add"><span class="ext-icon" data-icon="plus"></span>Add a step</button></div>` +
+    `</section>`)
+  });
 }
 
 

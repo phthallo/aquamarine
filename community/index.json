@@ -13,9 +13,9 @@
     "name": "Recipes",
     "description": "A Recipes tab with photos, steps, ingredients grouped by kind, scaling by servings, a table view, filters and sorting, and the notes that mention each recipe. Import a recipe from a web page's address, or have an MCP client import one.",
     "author": "Aquamarine",
-    "version": "1.9.1",
+    "version": "1.10.0",
     "url": "recipes/",
-    "sha256": "bc60a52bbb30c8dd0dbeaaa965ed1184a7fa7431cf8fa8971bcc12d16f21c2a5"
+    "sha256": "890a4e712eca9612651a7432d7b31a2c8600eabf6b7d9a1ebdbb1884aec13c85"
   },
   {
     "id": "people",
@@ -31,17 +31,17 @@
     "name": "Personal",
     "description": "Your notes tagged personal, grouped into themes, years and projects, under the first paragraph of your memory note.",
     "author": "Aquamarine",
-    "version": "2.3.0",
+    "version": "2.4.0",
     "url": "personal/",
-    "sha256": "55413b0e5c4c65d25bd0a7ffe0a7ee09fb17d737eb424121ef518b2ec28c7c51"
+    "sha256": "2c6ed4796da7f64a93556861002c54df690b0cef1e1d5187ee1e7ec993e76b99"
   },
   {
     "id": "subscriptions",
     "name": "Subscriptions",
     "description": "A Subscriptions tab with what you pay for, what it comes to a month and a year in each currency, each renewal on your calendar, and a task to cancel or keep it a few days before it renews.",
     "author": "Aquamarine",
-    "version": "1.2.1",
+    "version": "1.3.0",
     "url": "subscriptions/",
-    "sha256": "5750112c0cc2eca6aa15638b1a23b856ebee8bd7133d92500b021d8adf8ec0e2"
+    "sha256": "986551b859c182f7014d454ccdfe5f5e53814fdf911603a04da5d2fbe4ca3cea"
   }
 ]

@@ -8,6 +8,7 @@
 const SUBS = "subscriptions";
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const DEFAULT_REMIND = 3;
+const REMIND_CHOICES = [0, 1, 3, 7, 14];
 const NAMED = {
   weekly: { every: 1, unit: "week" },
   monthly: { every: 1, unit: "month" },
@@ -428,21 +429,66 @@ function byName(a, b) {
   return a.data.name.localeCompare(b.data.name);
 }
 
+function byRenewal(a, b) {
+  return (a.data.next_renewal || "9999").localeCompare(b.data.next_renewal || "9999") || byName(a, b);
+}
+
+// The first currency's monthly total is the one large figure.
 function totalsBlock(records) {
   const sums = totals(records);
   if (!sums.length) return "";
-  const line = (t) => `≈ ${money(t.month, t.currency)} / month · ${money(t.year, t.currency, { whole: true })} / year`;
-  return html`<p class="ext-lede"><strong>${line(sums[0])}</strong>${sums.slice(1).map((t) => html`<br><span class="muted">${line(t)}</span>`)}</p>`;
+  const year = (t) => `${money(t.year, t.currency, { whole: true })} / year`;
+  const [first, ...rest] = sums;
+  return html`<div class="sub-totals"><p><strong class="sub-total">≈ ${money(first.month, first.currency)}</strong> <span class="muted">/ month · ${year(first)}</span></p>` +
+    html`${rest.map((t) => html`<p class="muted">≈ ${money(t.month, t.currency)} / month · ${year(t)}</p>`)}</div>`;
 }
 
+function monthName(ymd, today) {
+  const [y, m] = ymd.split("-").map(Number);
+  const name = new Date(Date.UTC(y, m - 1, 1)).toLocaleString(undefined, { month: "long", timeZone: "UTC" });
+  return String(y) === today.slice(0, 4) ? name : `${name} ${y}`;
+}
+
+// "This week" (the next seven days), "Later in <this month>", then by month.
+function dateGroups(active, today) {
+  const weekEnd = addDays(today, 6);
+  const groups = new Map();
+  for (const r of [...active].sort(byRenewal)) {
+    const day = r.data.next_renewal || "";
+    const key = !DAY.test(day) ? "No renewal date"
+      : day <= weekEnd ? "This week"
+        : day.slice(0, 7) === today.slice(0, 7) ? `Later in ${monthName(day, today)}`
+          : monthName(day, today);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(r);
+  }
+  return groups;
+}
+
+function categoryGroups(active) {
+  const groups = new Map();
+  for (const r of [...active].sort(byName)) {
+    const category = (r.data.category || "").trim() || "Other";
+    if (!groups.has(category)) groups.set(category, []);
+    groups.get(category).push(r);
+  }
+  const order = [...groups.keys()].sort((a, b) => (a === "Other") - (b === "Other") || a.localeCompare(b));
+  return new Map(order.map((c) => [c, groups.get(c)]));
+}
+
+async function grouping() {
+  const { group } = await aquamarine.settings.get().catch(() => ({}));
+  return group === "category" ? "category" : "date";
+}
+
+// Paused rows sit under their own "Paused" heading, so they carry no chip.
 function row(r, size) {
   const d = r.data;
   const active = isActive(d);
   const price = `${money(Number(d.amount) || 0, d.currency)} ${cycleText(d.cycle)}`;
   // One template: joining html values with + makes a plain string, which the
   // list's own template would then escape.
-  const aside = !active ? html`<span class="ext-aside"><span class="chip">Paused</span></span>`
-    : DAY.test(d.next_renewal || "") ? html`<span class="ext-aside">${size === "compact" ? "" : "Renews "}${aquamarine.ui.date(d.next_renewal)}</span>` : "";
+  const aside = active && DAY.test(d.next_renewal || "") ? html`<span class="ext-aside">${size === "compact" ? "" : "Renews "}${aquamarine.ui.date(d.next_renewal)}</span>` : "";
   return html`<li><button type="button" class="ext-item" data-go="${r.id}"><span class="ext-item-text"><strong>${d.name}</strong><span class="muted">${price}${unknownCurrency(d)}</span></span>${aside}</button></li>`;
 }
 
@@ -454,24 +500,20 @@ async function listPage(records, size) {
   const shown = notice ? html`<p class="ext-notice" role="status">${notice}</p>` : "";
   notice = "";
   if (!records.length) {
-    const aiOn = (await aquamarine.workspace.info().catch(() => null))?.ai_off === false;
-    const text = aiOn ? "No subscriptions yet. Add what you pay for, or press Ctrl+J and ask the AI to add them." : "No subscriptions yet. Add what you pay for.";
     // The empty state has its own add button.
-    return html`<header><h1>Subscriptions</h1></header>` + shown + html`<div class="ext-empty"><p>${text}</p><button type="button" class="btn" data-go="new">Add a subscription</button></div>`;
+    return html`<header><h1>Subscriptions</h1></header>` + shown + html`<div class="ext-empty"><p>No subscriptions yet.</p><button type="button" class="btn" data-go="new">Add a subscription</button></div>`;
   }
   const header = html`<header><h1>Subscriptions</h1><div class="actions">${aquamarine.ui.overflowMenu([{ label: "New subscription", icon: "plus", go: "new", key: "n", primary: true }])}</div></header>`;
+  const by = await grouping();
   const active = records.filter((r) => isActive(r.data));
-  const groups = new Map();
-  for (const r of active.sort(byName)) {
-    const category = (r.data.category || "").trim() || "Other";
-    if (!groups.has(category)) groups.set(category, []);
-    groups.get(category).push(r);
-  }
-  const order = [...groups.keys()].sort((a, b) => (a === "Other") - (b === "Other") || a.localeCompare(b));
+  const groups = by === "date" ? dateGroups(active, dayIn(new Date(), await workspaceZone())) : categoryGroups(active);
   const inactive = records.filter((r) => !isActive(r.data)).sort(byName);
-  return header + shown + totalsBlock(records) +
-    order.map((c) => html`<section class="section"><h2>${c}</h2><ul class="ext-rows">${groups.get(c).map((r) => row(r, size))}</ul></section>`).join("") +
-    (inactive.length ? html`<section class="section"><h2>Inactive</h2><ul class="ext-rows">${inactive.map((r) => row(r, size))}</ul></section>` : "");
+  const pressed = (value) => (by === value ? "true" : "false");
+  const option = (value, label) => html`<button type="button" data-action="group" data-value="${value}" aria-pressed="${pressed(value)}">${label}</button>`;
+  const toggle = html`<div class="ext-toggle" role="group" aria-label="Group by">${option("date", "Date")}${option("category", "Category")}</div>`;
+  return header + shown + html`<div class="sub-summary">${aquamarine.ui.raw(totalsBlock(records))}${toggle}</div>` +
+    [...groups].map(([title, rows]) => html`<section class="section"><h2>${title}</h2><ul class="ext-rows">${rows.map((r) => row(r, size))}</ul></section>`).join("") +
+    (inactive.length ? html`<section class="section"><h2>Paused</h2><ul class="ext-rows">${inactive.map((r) => row(r, size))}</ul></section>` : "");
 }
 
 function detailPage(record) {
@@ -480,18 +522,22 @@ function detailPage(record) {
   const fact = (label, value) => (value ? html`<dt>${label}</dt><dd>${value}</dd>` : "");
   const shown = notice ? html`<p class="ext-notice" role="status">${notice}</p>` : "";
   notice = "";
-  return html`<button type="button" class="ext-back" data-go="">Subscriptions</button>` +
-    html`<header><h1>${d.name}</h1><div class="actions">${aquamarine.ui.overflowMenu([
-      { label: isActive(d) ? "Pause" : "Resume", action: "active", value: record.id, collapse: "always" },
-      { label: "Delete subscription", action: "delete", value: record.id, danger: true, collapse: "always" },
-      { label: "Edit", icon: "pencil", go: `${record.id}/edit`, key: "e", primary: true }
-    ])}</div></header>` +
+  const active = isActive(d);
+  return aquamarine.ui.recordHeader({
+    back: { label: "Subscriptions", go: "" },
+    title: active ? d.name : html`${d.name} <span class="chip">Paused</span>`,
+    record: `${SUBS}/${record.id}`,
+    actions: [
+      { label: "Edit", icon: "pencil", go: `${record.id}/edit`, key: "e", primary: true },
+      active ? { label: "Pause", action: "active", value: record.id } : { label: "Resume", action: "active", value: record.id, collapse: "never" },
+      { label: "Delete subscription", action: "delete", value: record.id, danger: true }
+    ]
+  }) +
     shown +
     html`<dl class="ext-facts-list">` +
     fact("Price", html`${money(Number(d.amount) || 0, d.currency)} ${cycleText(d.cycle)}${unknownCurrency(d)}`) +
-    fact("Next renewal", isActive(d) && DAY.test(d.next_renewal || "") ? aquamarine.ui.date(d.next_renewal) : "") +
-    fact("Status", isActive(d) ? "Active" : "Paused or cancelled") +
-    fact("Reminder", isActive(d) ? (remind > 0 ? `${remind} ${remind === 1 ? "day" : "days"} before it renews` : "Off") : "") +
+    fact("Next renewal", active && DAY.test(d.next_renewal || "") ? aquamarine.ui.date(d.next_renewal) : "") +
+    fact("Reminder", active ? (remind > 0 ? `${remind} ${remind === 1 ? "day" : "days"} before it renews` : "Off") : "") +
     fact("Category", (d.category || "").trim() || "Other") +
     fact("Website", /^https?:\/\//.test(d.website || "") ? html`<button type="button" class="ext-link" data-url="${d.website}">${d.website}</button>` : d.website) +
     fact("Shared with", (d.shared_with || []).length ? aquamarine.ui.raw(d.shared_with.map((ref) => aquamarine.ui.recordLink(ref)).join(", ")) : "") +
@@ -507,29 +553,38 @@ function field(label, input, key) {
 
 function editPage(record, draft, { currency, used, home }) {
   const d = draft || record?.data || { currency, cycle: "monthly", remind_days: DEFAULT_REMIND };
+  return aquamarine.ui.formPage({
+    back: record ? { label: record.data.name, go: record.id } : { label: "Subscriptions", go: "" },
+    title: record ? `Edit ${record.data.name}` : "New subscription",
+    action: "save",
+    error: problem && !problem.field ? problem.text : null,
+    ready: !!draft,
+    fields: aquamarine.ui.raw(editFields(d, { currency, used, home }))
+  });
+}
+
+function editFields(d, { currency, used, home }) {
+  const option = (value, label, on) => html`<option value="${value}"${on ? aquamarine.ui.raw(" selected") : ""}>${label}</option>`;
   const cycle = cycleValue(d.cycle);
   const choices = CYCLE_CHOICES.some(([v]) => v === cycle) ? CYCLE_CHOICES : [...CYCLE_CHOICES, [cycle, `Every ${cycleText(cycleFromValue(cycle)).replace(/^every /, "")}`]];
-  const error = problem && !problem.field ? html`<p class="ext-error" role="alert">${problem.text}</p>` : "";
-  const back = record ? record.id : "";
-  return html`<button type="button" class="ext-back" data-go="${back}">${record ? record.data.name : "Subscriptions"}</button>` +
-    html`<header><h1>${record ? "Edit subscription" : "New subscription"}</h1></header>` + error +
-    html`<form class="ext-form" data-action="save">` +
-    field("Name", html`<input name="sub_name" value="${d.name ?? ""}" maxlength="120" required>`, "name") +
+  // A reminder saved over MCP or before the menu keeps its own entry.
+  const remind = Number.isInteger(d.remind_days) ? d.remind_days : DEFAULT_REMIND;
+  const reminders = REMIND_CHOICES.includes(remind) ? REMIND_CHOICES : [...REMIND_CHOICES, remind].sort((a, b) => a - b);
+  const remindLabel = (n) => (n === 0 ? "Off" : `${n} ${n === 1 ? "day" : "days"} before`);
+  return field("Name", html`<input name="sub_name" value="${d.name ?? ""}" maxlength="120" required>`, "name") +
     html`<div class="ext-row">` +
     field("Price", html`<input type="number" name="amount" value="${d.amount ?? ""}" min="0" step="0.01" required>`, "amount") +
     field("Currency", html`<select name="currency" required>${currencyOptions(d.currency ?? currency, used, home)}</select>`, "currency") +
-    field("Renews", html`<select name="cycle">${choices.map(([v, label]) => html`<option value="${v}"${v === cycle ? aquamarine.ui.raw(" selected") : ""}>${label}</option>`)}</select>`, "cycle") +
+    field("Renews", html`<select name="cycle">${choices.map(([v, label]) => option(v, label, v === cycle))}</select>`, "cycle") +
     html`</div><div class="ext-row">` +
     field("Next renewal", html`<input type="date" name="next_renewal" value="${d.next_renewal ?? ""}" required>`, "next_renewal") +
-    field("Remind me, days before", html`<input type="number" name="remind_days" value="${d.remind_days ?? DEFAULT_REMIND}" min="0" max="60" step="1">`) +
+    field("Reminder", html`<select name="remind_days">${reminders.map((n) => option(n, remindLabel(n), n === remind))}</select>`) +
     html`</div>` +
     field("Category", html`<input name="category" value="${d.category ?? ""}" maxlength="60" placeholder="e.g. Streaming">`) +
     field("Website", html`<input type="url" name="website" value="${d.website ?? ""}" maxlength="2000">`) +
     html`<div class="ext-field"><span>Shared with</span>${aquamarine.ui.recordPicker("shared_with", d.shared_with || [], { placeholder: "Add a person" })}</div>` +
     field("Notes", html`<textarea name="notes" rows="3" maxlength="5000">${d.notes ?? ""}</textarea>`) +
-    html`<label class="ext-check"><input type="checkbox" name="active" value="1"${isActive(d) ? aquamarine.ui.raw(" checked") : ""}><span>Active</span></label>` +
-    html`<div class="ext-row-actions"><button type="submit" class="btn-primary">Save</button><button type="button" class="btn" data-go="${back}">Cancel</button></div>` +
-    html`</form>`;
+    html`<label class="ext-check"><input type="checkbox" name="active" value="1"${isActive(d) ? aquamarine.ui.raw(" checked") : ""}><span>Active</span></label>`;
 }
 
 const list = (value) => (Array.isArray(value) ? value : value == null || value === "" ? [] : [value]);
@@ -607,6 +662,10 @@ aquamarine.views.register({
       // the calendar and tasks while it is open.
       reconcile().catch(() => {});
       return { go: saved };
+    }
+    if (name === "group") {
+      await aquamarine.settings.set({ ...(await aquamarine.settings.get().catch(() => ({}))), group: data.value === "category" ? "category" : "date" });
+      return;
     }
     if (name === "active") {
       const record = await aquamarine.records.get(SUBS, String(data.value));
