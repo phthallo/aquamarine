@@ -125,7 +125,9 @@ export function note(text: string, kind = "", action?: { label: string; run: () 
     box.addEventListener("pointerleave", () => { if (!box.contains(document.activeElement)) pauseNote(false); });
     box.addEventListener("focusin", () => pauseNote(true));
     box.addEventListener("focusout", (e) => { if (!box.contains(e.relatedTarget as Node | null) && !box.matches(":hover")) pauseNote(false); });
-    document.body.append(el);
+    // First in the body: popovers share its layer and, mounted after it,
+    // draw over it.
+    document.body.prepend(el);
     // On phones the app moves down by the note's height (app.css), so the
     // note covers nothing; 0px while it is hidden.
     if (typeof ResizeObserver === "function") {
@@ -163,7 +165,7 @@ export function note(text: string, kind = "", action?: { label: string; run: () 
   }
   shown.className = `note ${kind}`;
   shown.hidden = false;
-  placeNote();
+  queuePlace();
   noteMs = action ? ACTION_MS : kind === "error" || kind === "warning" ? 6000 : 2500;
   noteStays = !!opts.stay;
   const count = ++noteCount;
@@ -215,6 +217,8 @@ let queued = false;
 // so each is checked on its own.
 function isBar(el: Element, note: HTMLElement) {
   if (note.contains(el) || el === document.body || el === document.documentElement) return false;
+  // A popover draws over the note (app.css), so the note stays where it is.
+  if (el.closest("[data-popper-positioner]")) return false;
   if (el.matches(IN_FLOW_BARS)) return true;
   const position = getComputedStyle(el).position;
   if (position !== "fixed" && position !== "sticky") return false;

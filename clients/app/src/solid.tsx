@@ -4,11 +4,13 @@ import { render } from "solid-js/web";
 // The store still signals changes as one event. A component calls the
 // accessor from `useStore` inside its computations to run them again on
 // every change, until the store itself is made of fine-grained signals.
-export function useStore<T extends EventTarget>(store: T): Accessor<T> {
+// `events` adds others to hear, such as the store's QUIET_CHANGE for a
+// view of the outbox count.
+export function useStore<T extends EventTarget>(store: T, events: string[] = []): Accessor<T> {
   const [version, setVersion] = createSignal(0);
   const bump = () => setVersion((v) => v + 1);
-  store.addEventListener("change", bump);
-  onCleanup(() => store.removeEventListener("change", bump));
+  for (const name of ["change", ...events]) store.addEventListener(name, bump);
+  onCleanup(() => { for (const name of ["change", ...events]) store.removeEventListener(name, bump); });
   return () => {
     version();
     return store;
