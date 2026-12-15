@@ -197,9 +197,20 @@ export interface FrameHandlers {
   // "<collection>/<id>", or null when there is none.
   point?(ref: string | null, label: string): void;
   ask?(ref: string, label: string): void;
-  // A right-click on one of the frame's records, at a point in the frame.
-  menu?(ref: string, label: string, x: number, y: number): void;
+  // A right-click on one of the frame's records, at a point in the frame,
+  // with the record's own items; `pick` runs one in the frame.
+  menu?(ref: string, label: string, x: number, y: number, items: FrameMenuItem[], pick: (index: number) => void): void;
+  // Whether the frame shows a form with changes not yet saved.
+  unsaved?(dirty: boolean): void;
 }
+
+export interface FrameMenuItem { label: string; icon: string; danger: boolean }
+
+// At most 12 items, each with a short label; the frame decides the order.
+const menuItems = (v: unknown): FrameMenuItem[] => (Array.isArray(v) ? v.slice(0, 12) : []).flatMap((i) => {
+  const label = str(i?.label, 80)?.trim();
+  return label ? [{ label, icon: str(i.icon, 40) ?? "", danger: i.danger === true }] : [];
+});
 
 const REF = /^([a-z0-9][a-z0-9-]{1,63})\/([\w-]{1,64})$/;
 const OWN_RECORD = /^[a-z][a-z0-9_]{0,30}\/[\w-]{1,64}$/;
@@ -329,7 +340,9 @@ export function connectFrame(frame: Frame, handlers: FrameHandlers) {
       }
       case "menu": {
         const ref = str(m.ref, 100) ?? "";
-        if (OWN_RECORD.test(ref) && Number.isFinite(m.x) && Number.isFinite(m.y) && activated()) handlers.menu?.(ref, str(m.label, 200) ?? "", m.x, m.y);
+        if (OWN_RECORD.test(ref) && Number.isFinite(m.x) && Number.isFinite(m.y) && activated()) {
+          handlers.menu?.(ref, str(m.label, 200) ?? "", m.x, m.y, menuItems(m.items), (index) => frame.post({ t: "pick", index }));
+        }
         break;
       }
       case "keys": keys = strings(m.keys, 200, 20); break;
@@ -341,6 +354,7 @@ export function connectFrame(frame: Frame, handlers: FrameHandlers) {
       case "state":
         frame.el.toggleAttribute("data-open-layer", m.open === true);
         frame.el.toggleAttribute("data-unsaved", m.dirty === true);
+        handlers.unsaved?.(m.dirty === true);
         if (m.open === true) layered.add(frame);
         else layered.delete(frame);
         break;

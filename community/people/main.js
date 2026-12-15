@@ -40,6 +40,8 @@ let notice = "";
 let problem = "";
 // Errors shown under their field on the edit form, by field name.
 let fieldErrors = {};
+// Actions a list row's ⋯ menu runs on the person named in its value.
+const ROW_ACTIONS = new Set(["archive", "delete"]);
 // The edit form while rows are added or removed, by path. Dropped when the
 // person leaves the form.
 const drafts = new Map();
@@ -289,9 +291,14 @@ const nameOf = (data) => String(data.name || "").trim() || "No name";
 const shown = (data) => ({ ...data, name: nameOf(data) });
 
 function row(p, detail, aside = "") {
+  const menu = aquamarine.ui.rowMenu([
+    { label: "Edit", go: `${p.id}/edit` },
+    { label: p.data.archived ? "Unarchive" : "Archive", action: "archive", value: p.id },
+    { label: "Delete person", action: "delete", value: p.id, danger: true }
+  ]);
   return `<li data-record="people/${escape(p.id)}"><button type="button" class="ext-person" data-go="${escape(p.id)}">${avatar(p.data)}` +
     `<span class="ext-person-text"><strong>${escape(nameOf(p.data))}</strong>${detail ? `<span class="muted">${detail}</span>` : ""}</span>` +
-    `${aside ? `<span class="ext-aside">${aside}</span>` : ""}</button></li>`;
+    `${aside ? `<span class="ext-aside">${aside}</span>` : ""}</button>${menu}</li>`;
 }
 
 function tagsOf(p) {
@@ -492,8 +499,8 @@ function overviewTab(record, everyone, interactions) {
 
 function notesSection(record) {
   const p = shown(record.data);
-  return `<section class="section ext-notes-section"><h2>Notes</h2>` +
-      aquamarine.ui.autosave("notes", p.notes || "", { action: "notes", multiline: true, rows: 4, maxLength: 20000, label: `Notes about ${p.name}` }) +
+  return `<section class="section">` +
+      aquamarine.ui.writingField("notes", p.notes || "", { action: "notes", label: "Notes", maxLength: 20000 }) +
     `</section>` +
     `<section class="section"><h2>Linked from</h2>${aquamarine.ui.mentions(record.id, { empty: `Nothing links ${p.name} yet. Type @ in a note, or link them from a task, event or recipe.`, noteAction: { action: "log_note", label: "Log as hangout" } })}</section>`;
 }
@@ -527,11 +534,14 @@ function quickLog(record, everyone, last = "") {
   const draft = logDrafts.get(record.id) || {};
   const kinds = [...Object.entries(KINDS), [LIFE_EVENT, "Life event"]];
   const kindOptions = kinds.map(([k, label]) => `<option value="${k}"${k === (draft.kind || "talked") ? " selected" : ""}>${label}</option>`).join("");
-  const next = `<div class="ext-next"><span aria-hidden="true">Next time</span>` +
-    aquamarine.ui.autosave("next_time", p.next_time || "", { action: "next_time", multiline: true, rows: 1, maxLength: 2000, label: `Next time with ${p.name}` }) + `</div>`;
+  const field = aquamarine.ui.writingField("next_time", p.next_time || "", { action: "next_time", label: "Next time", maxLength: 2000 });
+  // An empty Next time waits behind a link, so the page leads with the log.
+  const next = p.next_time
+    ? `<div class="ext-next">${field}</div>`
+    : `<details class="ext-next ext-next-add"><summary class="ext-link">Add next time</summary>${field}</details>`;
   return next +
     `<form class="ext-quicklog" data-action="log">` +
-      `<textarea name="summary" rows="2" maxlength="5000" placeholder="What did you talk about?" aria-label="What did you talk about?">${escape(draft.summary || "")}</textarea>` +
+      `<textarea name="summary" rows="1" maxlength="5000" placeholder="What did you talk about?" aria-label="What did you talk about?">${escape(draft.summary || "")}</textarea>` +
       `<div class="ext-quicklog-row">` +
         `<select name="kind" aria-label="What happened">${kindOptions}</select>` +
         `<input type="date" name="date" value="${escape(draft.date || iso(today()))}" aria-label="When" required>` +
@@ -974,7 +984,9 @@ aquamarine.views.register({
     }
   },
   async action(name, data, { path }) {
-    const [id] = path.split("/");
+    // A list row's menu names its person in the value; a person's page is the path.
+    const [pathId] = path.split("/");
+    const id = ROW_ACTIONS.has(name) && typeof data.value === "string" && data.value ? data.value : pathId;
     if (name === "save") {
       const draft = formToDraft(data);
       const [op, arg] = String(data.op || "save").split(":");

@@ -92,6 +92,11 @@ describe("subscriptions extension", () => {
     const id = s.add({ name: "Netflix", amount: 16.99, currency: "AUD", cycle: "monthly", next_renewal: "2030-01-20" });
     expect(await linkPill(s.store, `subscriptions/${id}`)).toEqual({ text: "Netflix", icon: "star" });
     expect(s.host.references().map((r) => r.extensionId)).not.toContain("subscriptions");
+
+    // The saved copy loads again when the app starts.
+    const relaunched = new ExtensionHost(s.store, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox });
+    await relaunched.load();
+    expect([relaunched.states().map((e) => [e.id, e.error]), relaunched.folderErrors()]).toEqual([[["subscriptions", null]], []]);
   });
 
   it("keeps one event each past the 200 events a calendar list returns", async () => {
@@ -204,6 +209,13 @@ describe("subscriptions extension", () => {
     expect([s.data(dol).currency, s.data(yen).currency, s.data(kro).currency]).toEqual(["AUD", "JPY", "KRO"]);
     const flagged = [...list.querySelectorAll(".ext-rows li")].filter((li) => li.textContent!.includes("Unknown currency")).map((li) => li.querySelector("strong")!.textContent);
     expect(flagged).toEqual(["Svenska Dagbladet"]);
+    // KRO stays out of the totals, which say how many they leave out and link to them.
+    const totals = [...list.querySelectorAll(".sub-totals p")].map((p) => p.textContent);
+    expect(totals.some((t) => t!.includes("KRO"))).toBe(false);
+    const uncounted = list.querySelector<HTMLElement>(".sub-totals [data-go]")!;
+    expect([uncounted.textContent, uncounted.dataset.go]).toEqual(["1 not counted: unknown currency", "unknown"]);
+    const only = new DOMParser().parseFromString(await s.view("unknown"), "text/html");
+    expect([...only.querySelectorAll(".ext-rows strong")].map((b) => b.textContent)).toEqual(["Svenska Dagbladet"]);
 
     const edit = new DOMParser().parseFromString(await s.view(`${kro}/edit`), "text/html");
     const select = edit.querySelector<HTMLSelectElement>("select[name=currency]")!;
@@ -214,6 +226,7 @@ describe("subscriptions extension", () => {
     expect(refused.querySelector("select[name=currency]")!.closest("label")!.querySelector(".ext-field-error")!.textContent).toBe("Choose a currency from the list.");
     await s.act("save", { ...form, currency: "SEK" }, `${kro}/edit`);
     expect(s.data(kro).currency).toBe("SEK");
+    expect(new DOMParser().parseFromString(await s.list(), "text/html").querySelector(".sub-totals [data-go]")).toBeNull();
   });
 
   it("groups active subscriptions by when they renew, or by category once switched, with paused ones last", async () => {
@@ -288,6 +301,22 @@ describe("subscriptions extension", () => {
     await s.act("active", { value: id });
     expect(s.events()).toHaveLength(1);
     expect(s.openTasks()).toEqual([expect.objectContaining({ title: "Cancel or keep Netflix?", due_on: "2026-03-17" })]);
+  });
+
+  it("gives each list row a menu whose Pause and Delete act on that row's subscription", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    today("2026-03-10");
+    const s = await subscriptions();
+    s.add({ name: "Netflix", amount: 15.99, currency: "USD", cycle: "monthly", next_renewal: "2026-03-20" });
+    const spotify = s.add({ name: "Spotify", amount: 12.99, currency: "USD", cycle: "monthly", next_renewal: "2026-03-25" });
+    const el = document.createElement("div");
+    el.innerHTML = await s.list();
+    const row = el.querySelector(`li[data-record="subscriptions/${spotify}"]`)!;
+    const items = [...row.querySelectorAll(".ext-row-menu .ext-more-items > button")].map((b) => [b.textContent, b.getAttribute("data-action"), b.getAttribute("data-value")]);
+    expect(items).toEqual([["Edit", null, null], ["Pause", "active", spotify], ["Delete subscription", "delete", spotify]]);
+
+    await s.outcome("delete", { value: spotify });
+    expect(s.records().map((r: any) => r.data.name)).toEqual(["Netflix"]);
   });
 
   it("deletes a subscription with its renewals, and Undo brings all of it back", async () => {

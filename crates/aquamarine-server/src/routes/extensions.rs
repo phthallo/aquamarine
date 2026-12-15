@@ -332,7 +332,8 @@ async fn update(
             install
         }
         Some(install) => {
-            let install = sqlx::query_as(&format!(
+            let updated = newer(&version, &install.version);
+            let install: Install = sqlx::query_as(&format!(
                 "UPDATE extension_installs SET name = $2, version = $3, declaration = $4, \
                  updated_at = $5 WHERE id = $1 RETURNING {COLUMNS}"
             ))
@@ -345,6 +346,18 @@ async fn update(
             .await?;
             super::workflows::redeclare(&mut tx, ctx.account.id, &extension_id, &declaration)
                 .await?;
+            // One entry per new version, whichever device updated it first.
+            if updated {
+                super::notifications::notify_all(
+                    &mut tx,
+                    ctx.account.id,
+                    super::notifications::EXTENSION_UPDATED,
+                    &format!("Updated {name} to {version}"),
+                    None,
+                    &format!("/{}/settings/extensions", ctx.account.id),
+                )
+                .await?;
+            }
             install
         }
         None => {
@@ -367,6 +380,17 @@ async fn update(
     };
     tx.commit().await?;
     Ok(Json(install.json(ctx.zone)))
+}
+
+/// Whether `version` is a later `x.y.z` than `was`. Versions are checked as
+/// semantic before an install is saved.
+fn newer(version: &str, was: &str) -> bool {
+    let parts = |v: &str| {
+        v.split('.')
+            .map(|p| p.parse::<u64>().unwrap_or(0))
+            .collect::<Vec<_>>()
+    };
+    parts(version) > parts(was)
 }
 
 /// `DELETE /extensions/:extension_id`. Its records and wrapped keys stay;

@@ -147,6 +147,26 @@ fn update_and_index(env: &Env) -> Outcome {
     if ids != vec![json!("people"), json!("recipes")] {
         return Err(format!("installed: {ids:?}"));
     }
+    // A later version leaves one entry in the notifications list; the same
+    // version again, or an older one, leaves none.
+    let mut later = manifest("recipes")?;
+    later["version"] = json!("99.0.0");
+    for body in [later.clone(), later, manifest("recipes")?] {
+        ws.put("/extensions/recipes", body)?.status(200)?;
+    }
+    let list = ws.get("/notifications")?;
+    let titles: Vec<Value> = list
+        .body
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|n| n["kind"] == "extension_updated")
+        .map(|n| json!([n["title"], n["path"]]))
+        .collect();
+    let path = format!("/{}/settings/extensions", ws.account());
+    if titles != vec![json!(["Updated Recipes to 99.0.0", path])] {
+        return Err(format!("update notifications: {titles:?}"));
+    }
     Ok(())
 }
 

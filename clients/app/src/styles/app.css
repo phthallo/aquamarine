@@ -1017,6 +1017,7 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
 /* The column is centred in the pane, as the note editor's is. */
 :where(.ext-view-body:not(.ext-wide) > :not(.ext-frame-slot)) { max-width: var(--reading-max); margin-inline: auto; }
 .ext-view-body.ext-wide { container: ext-view / inline-size; }
+:where(.ext-view-body.ext-wide > :not(.ext-frame-slot)) { max-width: 1400px; margin-inline: auto; }
 /* Board views need the width: five 170px columns fit a 980px content column only with narrow gutters. */
 .page.wide { --page-max: none; padding-bottom: 40px; }
 .page > header { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin-bottom: 20px; padding-bottom: var(--heading-rule-gap); }
@@ -2998,13 +2999,15 @@ body:has(.today-tray .composer, .canvas-page) .ai-pill-ask:not(:focus-within, :h
 .ext-row { display: flex; flex-wrap: wrap; gap: 12px; }
 .ext-fieldset { border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px 12px; margin: 0; display: flex; flex-direction: column; gap: 10px; }
 .ext-fieldset legend { font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); padding: 0 4px; }
-.ext-next { display: grid; grid-template-columns: auto 1fr; align-items: start; gap: 12px; margin: 0 0 10px; }
-.ext-next > span { padding-top: 9px; font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); }
-.ext-next textarea { width: 100%; box-sizing: border-box; min-height: 0; field-sizing: content; resize: none; font: inherit; line-height: 1.5; }
-.ext-quicklog { display: flex; flex-direction: column; gap: 8px; margin: 0 0 24px; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); }
+.ext-next { margin: 0 0 12px; }
+.ext-next-add > summary { display: inline-block; color: var(--ink-2); font-size: var(--text-sm); }
+.ext-next-add > summary::before { content: none; }
+.ext-next-add[open] > summary { display: none; }
+.ext-quicklog { display: flex; flex-direction: column; gap: 8px; margin: 0 0 24px; }
 .ext-quicklog > textarea { width: 100%; box-sizing: border-box; min-height: 0; field-sizing: content; resize: none; font: inherit; line-height: 1.5; }
 .ext-quicklog-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .ext-quicklog-row > select, .ext-quicklog-row > input[type="date"] { flex: 0 0 auto; width: auto; }
+.ext-quicklog-row > .ext-select { flex: 0 0 auto; width: auto; min-width: 0; }
 .ext-quicklog-more { display: contents; }
 .ext-quicklog-more > summary { list-style: none; cursor: pointer; }
 .ext-quicklog-more > summary::-webkit-details-marker { display: none; }
@@ -3040,7 +3043,6 @@ form:not(:has(select[data-picker="choices"] option:checked)) .ext-needs-choice {
    field would grow down, as a label is a column. */
 .ext-log > input[type="text"], .ext-log > .ext-field:has(> input[type="text"]) { flex: 1 1 200px; }
 .ext-log > .ext-tag-input { flex: 1 1 220px; }
-.ext-notes-section textarea { display: block; width: 100%; box-sizing: border-box; min-height: 96px; field-sizing: content; resize: vertical; font: inherit; line-height: 1.5; }
 .ext-log-list { list-style: none; margin: 0; padding: 0; }
 .ext-log-list > li { padding: 10px 0; border-bottom: 1px solid var(--line); font-size: var(--text-base); }
 .ext-log-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
@@ -3097,6 +3099,8 @@ form:not(:has(select[data-picker="choices"] option:checked)) .ext-needs-choice {
 .ext-field.ext-inline-field { flex-direction: row; align-items: center; gap: 8px; font-size: var(--text-base); color: var(--ink); }
 .ext-inline-field input[type="number"] { width: 80px; }
 .ext-field abbr { text-decoration: none; color: var(--danger); }
+/* Chrome draws a date field 1px taller than a text field. */
+.ext-field input:is([type="date"], [type="time"], [type="datetime-local"]) { box-sizing: border-box; height: 36px; }
 .ext-field.invalid input, .ext-field.invalid select, .ext-field.invalid textarea { border-color: var(--danger); }
 .ext-field-error { color: var(--danger); }
 
@@ -3118,10 +3122,25 @@ details.ext-more > summary.ext-more-button { width: var(--btn-h-sm); padding: 0;
 .section > .ext-section-head > h2 { margin: 0; font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); display: flex; align-items: center; gap: 8px; }
 .section > .ext-section-head .count { font-weight: 400; color: var(--ink-3); }
 .ext-inline-form > .actions { display: flex; justify-content: flex-end; gap: 6px; }
+/* Save sits at the right end in every extension form, as in a form page's header. */
+.ext-form > .form-actions { justify-content: flex-end; }
 .ext-autosave { display: flex; flex-direction: column; gap: 4px; }
 .ext-save-state { font-size: var(--text-xs); color: var(--ink-3); }
 .ext-save-state:empty { display: none; }
 .ext-save-state:has(button) { color: var(--danger); }
+/* ui.writingField: text in a note, not a form box. The negative margin keeps
+   the text in line with the label while the tint reaches past it. */
+.ext-writing { display: flex; flex-direction: column; gap: 2px; }
+.ext-writing-label { font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); }
+.ext-writing textarea { display: block; width: calc(100% + 16px); min-height: 0; margin: 0 -8px; padding: 4px 8px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--ink); font: inherit; line-height: 1.65; field-sizing: content; resize: none; }
+.ext-writing textarea:hover { background: var(--state-hover); }
+.ext-writing textarea:focus-visible { background: color-mix(in srgb, var(--ink) 8%, transparent); }
+.ext-writing .ext-save-state { padding-top: 2px; }
+.ext-switch { position: relative; flex: none; width: 36px; height: 20px; padding: 0; border: 2px solid transparent; border-radius: 999px; background: var(--input); cursor: pointer; transition: background-color 150ms var(--ease-out); }
+.ext-switch[aria-checked="true"] { background: var(--primary); }
+.ext-switch-thumb { position: absolute; top: 0; left: 0; width: 16px; height: 16px; border-radius: 50%; background: var(--background); box-shadow: 0 1px 2px rgb(0 0 0 / 0.2); transition: transform 150ms var(--ease-out); }
+.ext-switch[aria-checked="true"] .ext-switch-thumb { transform: translateX(16px); }
+.ext-switch:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
 /* The aquamarine.ui builders (src/extensions/ui.js). */
 .ext-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -3194,11 +3213,24 @@ button.ext-more { display: flex; margin: 12px auto 0; }
 .ext-combo-list li { padding: 5px 8px; border-radius: var(--radius); font-size: var(--text-sm); color: var(--ink); cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (hover: hover) and (pointer: fine) { .ext-combo-list li:hover { background: var(--state-hover); } }
 .ext-combo-list li[aria-selected="true"] { background: var(--option-active); }
-.ext-tag-input { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 4px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--bg); }
+.ext-tag-input { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; box-sizing: border-box; min-height: 36px; padding: 2px 4px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--bg); }
+/* A select drawn by frame.js: one field height with the other fields, the
+   chosen option in full where the row has room, and a list like the app's menus. */
+.ext-select { position: relative; display: flex; min-width: 100%; }
+.ext-select-button { display: flex; align-items: center; gap: 8px; width: 100%; box-sizing: border-box; height: 36px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--bg); color: var(--ink); font: inherit; font-size: var(--text-base); text-align: left; cursor: pointer; }
+.ext-select-button:focus-visible { outline: none; border-color: var(--accent); }
+.ext-select-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ext-select-button::after { content: ""; flex: none; width: 6px; height: 6px; margin: -3px 2px 0; border-right: 1.5px solid var(--ink-3); border-bottom: 1.5px solid var(--ink-3); transform: rotate(45deg); }
+.ext-field.invalid .ext-select-button { border-color: var(--danger); }
+.ext-select-list { right: auto; min-width: 100%; width: max-content; max-width: min(360px, 90vw); }
+.ext-select-list li[data-chosen] { font-weight: 600; }
+.ext-row > .ext-field:has(.ext-select) { flex: 1 0 auto; }
+.ext-toolbar .ext-select { flex: 0 0 auto; width: auto; min-width: 0; }
+[data-tile="compact"] .ext-toolbar .ext-select { flex: 1 1 0; }
 .ext-tag-input:focus-within { border-color: var(--accent); }
 .ext-tag-input .ext-chips { margin: 0; }
 .ext-tag-input .ext-chips > li { display: inline-flex; align-items: center; gap: 2px; padding-right: 2px; color: var(--ink); }
-.ext-tag-input > input { flex: 1 1 120px; min-width: 0; border: 0; outline: 0; min-height: 26px; padding: 0 4px; background: none; }
+.ext-tag-input > input { flex: 1 1 120px; min-width: 0; border: 0; outline: 0; height: 30px; min-height: 0; padding: 0 4px; background: none; }
 .ext-chip-remove { border: 0; background: none; padding: 0 4px; font: inherit; line-height: 1; color: var(--ink-3); cursor: pointer; border-radius: 999px; }
 @media (hover: hover) and (pointer: fine) { .ext-chip-remove:hover { color: var(--ink); background: var(--state-hover); } }
 
@@ -3306,6 +3338,7 @@ button.ext-more { display: flex; margin: 12px auto 0; }
 .sub-totals > p + p { margin-top: 2px; font-size: var(--text-sm); }
 .sub-total { font-size: var(--text-2xl); font-weight: 600; color: var(--ink); }
 .ext-row > .recipe-import-go { align-self: flex-end; }
+.sub-totals .sub-uncounted { color: var(--ink-3); }
 .recipe-uses { border: 0; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
 .recipe-uses legend { float: left; margin-right: 6px; padding: 0; font-size: var(--text-sm); color: var(--ink-2); line-height: 26px; }
 .recipe-use { display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; min-height: 26px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); font-size: var(--text-sm); color: var(--ink-2); cursor: pointer; }
@@ -3338,7 +3371,10 @@ button.ext-more { display: flex; margin: 12px auto 0; }
 .personal-para { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; max-width: 65ch; font-size: var(--text-sm); line-height: 1.5; color: var(--ink-2); }
 .personal-side > .section { margin: 0 0 24px; }
 .personal-side p { margin: 0; font-size: var(--text-sm); line-height: 1.5; color: var(--ink-2); }
-.personal-close { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: var(--text-sm); }
+.personal-close { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; font-size: var(--text-sm); }
+.personal-person { display: inline-flex; align-items: center; gap: 8px; margin-left: -4px; padding: 2px 6px 2px 4px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--ink); font: inherit; cursor: pointer; }
+@media (hover: hover) and (pointer: fine) { .personal-person:hover { background: var(--state-hover); } }
+.personal-person:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 /* New page is the index's one accent action, so the side column's links stay quiet. */
 .personal-side .ext-link:not(.danger) { color: var(--ink); }
 .personal-side .ext-link:focus-visible { text-decoration: underline; }
@@ -3348,20 +3384,13 @@ button.ext-more { display: flex; margin: 12px auto 0; }
   .personal-side > .section:first-child { margin-top: 28px; }
 }
 /* The view is wide for the index; its other paths keep the reading width. */
-.personal-page { max-width: var(--reading-max); }
+.personal-page, header:has(+ .personal-page) { max-width: var(--reading-max); }
 .personal-copy { padding: 8px 0 16px; }
 .personal-copy-head { display: flex; align-items: baseline; gap: 12px; margin: 0; }
 .personal-copy-head .ext-link { margin-left: auto; font-size: var(--text-sm); }
 .personal-copy .muted { margin: 2px 0 6px; font-size: var(--text-sm); }
 .personal-copy .personal-para { display: block; white-space: pre-wrap; }
-.personal-question { gap: 8px; padding: 16px 0; border-top: 1px solid var(--line); }
-.personal-page > .muted + .personal-question { margin-top: 12px; }
-.personal-question .ext-field > span { font-size: var(--text-base); color: var(--ink); }
-.personal-question .form-actions { margin: 0; }
-.personal-answer { display: grid; }
-.personal-answer > * { grid-area: 1 / 1; }
-.personal-ghost { visibility: hidden; }
-.personal-saved { align-self: center; margin: 0; padding: 0 12px; font-size: var(--text-sm); color: var(--ink-2); }
+.personal-questions { display: flex; flex-direction: column; gap: 24px; }
 
 /* Pane-sized layout. Every screen sits in a tile (see the toolkit rules
    below), so these follow the pane, not the window. */
@@ -3508,7 +3537,7 @@ details.ext-more > summary { list-style: none; display: inline-flex; align-items
 details.ext-more > summary::-webkit-details-marker { display: none; }
 details.ext-more > summary::before, details.ext-more[open] > summary::before { content: none; }
 .ext-more-items { position: absolute; right: 0; top: calc(100% + 4px); z-index: calc(var(--z-sticky) + 1); display: flex; flex-direction: column; min-width: 160px; padding: 4px; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
-.ext-more-items > button { display: none; align-items: center; gap: 8px; padding: 6px 8px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--ink); font: inherit; font-size: var(--text-sm); text-align: left; cursor: pointer; }
+.ext-more-items > button { display: none; align-items: center; gap: 8px; padding: 6px 8px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--ink); font: inherit; font-size: var(--text-sm); text-align: left; white-space: nowrap; cursor: pointer; }
 .ext-more-items > button:focus-visible { background: var(--state-hover); }
 @media (hover: hover) and (pointer: fine) { .ext-more-items > button:hover { background: var(--state-hover); } }
 [data-tile="compact"] .ext-overflow > [data-collapse],
@@ -3520,6 +3549,20 @@ details.ext-more > summary::before, details.ext-more[open] > summary::before { c
 .ext-overflow > [data-collapse="always"] { display: none; }
 .ext-more-items > [data-collapse="always"] { display: flex; }
 .ext-overflow:has(> [data-collapse="always"]) > .ext-more { display: inline-block; }
+/* An extension's item with no icon in the app's own menu. */
+.menu-icon-slot { display: inline-block; flex: none; width: 14px; height: 14px; }
+/* Every item keeps a 14px icon slot so labels line up, as in the app's menus. */
+.ext-more-items > button > .ext-icon { display: inline-flex; flex: none; width: 14px; color: var(--ink-2); }
+.ext-more-items > button.ext-danger, .ext-more-items > button.ext-danger > .ext-icon { color: var(--danger); }
+/* ui.rowMenu: the ⋯ at the end of a list row, shown on hover or focus where there is a pointer. */
+li:has(> .ext-row-menu) { position: relative; }
+li:has(> .ext-row-menu > details[open]) { z-index: 1; }
+.ext-row-menu { position: absolute; top: 50%; right: 8px; transform: translateY(-50%); }
+.ext-row-menu > details.ext-more { display: inline-block; }
+li:has(> .ext-row-menu) > :first-child { padding-right: calc(var(--btn-h-sm) + 16px); }
+@media (hover: hover) and (pointer: fine) {
+  li:not(:hover, :focus-within) > .ext-row-menu > details.ext-more:not([open]) { opacity: 0; }
+}
 [data-tile="compact"] .ext-adaptive[data-icon-only] .ext-label,
 [data-tile="medium"] .ext-adaptive[data-icon-only="medium"] .ext-label { display: none; }
 

@@ -145,12 +145,13 @@ function monthlyAmount(amount, cycle) {
 const isActive = (data) => data.active !== false;
 
 // Active subscriptions' cost a month by currency, the most common first.
+// One in an unknown currency is left out: its amount means nothing summed.
 function totals(records) {
   const sums = new Map();
   const counts = new Map();
   for (const r of records) {
     const cycle = cycleOf(r.data.cycle);
-    if (!isActive(r.data) || !cycle) continue;
+    if (!isActive(r.data) || !cycle || !isCode(r.data.currency)) continue;
     const code = r.data.currency;
     sums.set(code, (sums.get(code) || 0) + monthlyAmount(r.data.amount, cycle));
     counts.set(code, (counts.get(code) || 0) + 1);
@@ -434,13 +435,23 @@ function byRenewal(a, b) {
 }
 
 // The first currency's monthly total is the one large figure.
+const unknownActive = (records) => records.filter((r) => isActive(r.data) && !isCode(r.data.currency));
+
 function totalsBlock(records) {
   const sums = totals(records);
-  if (!sums.length) return "";
+  const left = unknownActive(records).length;
+  if (!sums.length && !left) return "";
   const year = (t) => `${money(t.year, t.currency, { whole: true })} / year`;
   const [first, ...rest] = sums;
-  return html`<div class="sub-totals"><p><strong class="sub-total">≈ ${money(first.month, first.currency)}</strong> <span class="muted">/ month · ${year(first)}</span></p>` +
-    html`${rest.map((t) => html`<p class="muted">≈ ${money(t.month, t.currency)} / month · ${year(t)}</p>`)}</div>`;
+  const main = first ? html`<p><strong class="sub-total">≈ ${money(first.month, first.currency)}</strong> <span class="muted">/ month · ${year(first)}</span></p>` : "";
+  const uncounted = left ? html`<p><button type="button" class="ext-link sub-uncounted" data-go="unknown">${left.toLocaleString()} not counted: unknown currency</button></p>` : "";
+  return html`<div class="sub-totals">${main}${rest.map((t) => html`<p class="muted">≈ ${money(t.month, t.currency)} / month · ${year(t)}</p>`)}${uncounted}</div>`;
+}
+
+function unknownPage(records) {
+  const rows = unknownActive(records).sort(byName);
+  const body = rows.length ? html`<ul class="ext-rows">${rows.map((r) => row(r))}</ul>` : html`<div class="ext-empty"><p>Every subscription has a currency.</p></div>`;
+  return html`<button type="button" class="ext-back" data-go="" data-key="Escape">Subscriptions</button><header><h1>Unknown currency</h1></header>${body}`;
 }
 
 function monthName(ymd, today) {
@@ -489,7 +500,12 @@ function row(r, size) {
   // One template: joining html values with + makes a plain string, which the
   // list's own template would then escape.
   const aside = active && DAY.test(d.next_renewal || "") ? html`<span class="ext-aside">${size === "compact" ? "" : "Renews "}${aquamarine.ui.date(d.next_renewal)}</span>` : "";
-  return html`<li><button type="button" class="ext-item" data-go="${r.id}"><span class="ext-item-text"><strong>${d.name}</strong><span class="muted">${price}${unknownCurrency(d)}</span></span>${aside}</button></li>`;
+  const menu = aquamarine.ui.rowMenu([
+    { label: "Edit", go: `${r.id}/edit` },
+    { label: active ? "Pause" : "Resume", action: "active", value: r.id },
+    { label: "Delete subscription", action: "delete", value: r.id, danger: true }
+  ]);
+  return html`<li data-record="${SUBS}/${r.id}"><button type="button" class="ext-item" data-go="${r.id}"><span class="ext-item-text"><strong>${d.name}</strong><span class="muted">${price}${unknownCurrency(d)}</span></span>${aside}</button>${menu}</li>`;
 }
 
 function unknownCurrency(d) {
@@ -628,6 +644,7 @@ aquamarine.views.register({
     if (id !== "new" && sub !== "edit") drafts.clear();
     try {
       if (!id) return listPage(await reconcile().catch(() => aquamarine.records.list(SUBS, { limit: LIST_LIMIT })), size);
+      if (id === "unknown") return unknownPage(await aquamarine.records.list(SUBS, { limit: LIST_LIMIT }));
       const currencies = async () => {
         const all = await aquamarine.records.list(SUBS, { limit: LIST_LIMIT });
         return { currency: await defaultCurrency(all), used: all.map((r) => r.data.currency), home: await homeCurrency() };

@@ -8,7 +8,7 @@ import { useStore, mountScreen } from "../solid";
 import type { Store } from "../store";
 import type { Nav, Screen } from "../screens/shell";
 import { hostFor, type ViewToast } from "./host";
-import { extensionSettingsRoute } from "./menu";
+import { extensionSettingsRoute, frameRecordMenus } from "./menu";
 import { openExtensionUrl } from "./open_url";
 import { confirm } from "../screens/confirm";
 import { inAi } from "../keys";
@@ -28,7 +28,7 @@ const DATA_ATTR = [
   "data-command", "data-action", "data-value", "data-go", "data-note", "data-key",
   "data-confirm", "data-confirm-body", "data-confirm-label", "data-confirm-danger", "data-picker", "data-reorder", "data-chart", "data-points",
   "data-icon", "data-icon-only", "data-collapse", "data-mentions", "data-empty", "data-note-action", "data-note-action-label", "data-image", "data-image-size", "data-alt", "data-image-input", "data-ref", "data-tag",
-  "data-record", "data-ask", "data-guard", "data-save", "data-autosave"
+  "data-record", "data-ask", "data-guard", "data-save", "data-autosave", "data-refresh"
 ];
 const PURIFY = {
   FORBID_TAGS: ["img", "picture", "source", "video", "audio", "iframe", "object", "embed", "svg", "math", "link", "style", "meta", "base"],
@@ -184,9 +184,10 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
         },
         ask: (ref, label) => props.store.ai.askAbout(`record:${props.extensionId}/${ref}`, label, entry()?.name),
         // The app's right-click menu, opened on the frame as the record it now stands for.
-        menu: (ref, label, x, y) => {
+        menu: (ref, label, x, y, items, pick) => {
           if (!frame) return;
           const el = frame.el;
+          frameRecordMenus.set(el, { items, pick });
           el.dataset.ref = `record:${props.extensionId}/${ref}`;
           el.dataset.refLabel = label;
           el.dataset.refKind = entry()?.name || "Record";
@@ -195,7 +196,8 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
           const clientY = Math.min(Math.max(box.top + y, box.top), box.bottom);
           el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX, clientY }));
         },
-        height: (px) => { if (frame) frame.el.style.height = `${px}px`; }
+        height: (px) => { if (frame) frame.el.style.height = `${px}px`; },
+        unsaved: (dirty) => { if (frame) host()?.setUnsaved(props.extensionId, frame, dirty); }
       });
     }
     // The slot is new whenever the view comes back from its fallback.
@@ -207,7 +209,10 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
     if (markup === null || !h) return;
     ensureFrame(h).post({ t: "render", html: markup, wide: entry()?.wide === true });
   }));
-  onCleanup(() => frame?.destroy());
+  onCleanup(() => {
+    if (frame) host()?.setUnsaved(props.extensionId, frame, false);
+    frame?.destroy();
+  });
 
   function toast(t: ViewToast) {
     const undo = t.undo;

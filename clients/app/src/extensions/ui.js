@@ -243,7 +243,7 @@ export function buildForm(schema, values = {}, opts = {}) {
   if (opts.title) return formPage({ back: opts.back, title: opts.title, action: opts.action || "save", fields, submit: opts.submit || "Save", cancel: opts.cancel, error: opts.error, confirm: opts.confirm });
   const error = opts.error ? html`<div class="ext-error" role="alert">${opts.error}</div>` : "";
   const cancel = opts.cancel != null ? html`<button type="button" class="btn" data-go="${opts.cancel}">Cancel</button>` : "";
-  return html`<form class="ext-form" data-action="${opts.action || "save"}"${raw(attr("data-confirm", opts.confirm))}>${error}${fields}<div class="form-actions"><button type="submit" class="btn-primary">${opts.submit || "Save"}</button>${cancel}</div></form>`;
+  return html`<form class="ext-form" data-action="${opts.action || "save"}"${raw(attr("data-confirm", opts.confirm))}>${error}${fields}<div class="form-actions">${cancel}<button type="submit" class="btn-primary">${opts.submit || "Save"}</button></div></form>`;
 }
 
 const listOf = (value) => (Array.isArray(value) ? value : value == null || value === "" ? [] : String(value).split(","));
@@ -393,11 +393,31 @@ export function overflowMenu(actions, { label = "More actions" } = {}) {
     return html`<button type="button" class="${buttonClass(a)} small ext-adaptive" aria-label="${a.label}" title="${a.title || a.label}"${raw(doing(a) + collapse + attr("data-icon-only", iconOnly))}><span class="ext-icon" data-icon="${a.icon}"></span><span class="ext-label">${a.label}</span></button>`;
   };
   const folding = list.filter((a) => collapseOf(a) !== "never");
-  const menu = folding.length
-    ? html`<details class="ext-more"><summary class="btn small ext-more-button" aria-label="${label}" title="${label}"><span class="ext-icon" data-icon="more"></span></summary><div class="ext-more-items" role="group" aria-label="${label}">${folding.map((a) =>
-      html`<button type="button" data-collapse="${collapseOf(a)}"${raw(doing(a, { key: false }))}>${a.icon ? html`<span class="ext-icon" data-icon="${a.icon}"></span>` : ""}${a.label}</button>`)}</div></details>`
-    : "";
+  const menu = folding.length ? moreMenu(folding, label, collapseOf) : "";
   return html`<div class="ext-overflow">${list.filter((a) => !a.primary).map(button)}${menu}${list.filter((a) => a.primary).map(button)}</div>`;
+}
+
+// Icons for menu items that name none, so every item in a menu has one.
+const MENU_ICONS = [[/^(edit|rename)\b/i, "pencil"], [/^(delete|remove)\b/i, "trash"], [/^(archive|unarchive)\b/i, "archive"],
+  [/^(favorite|unfavorite|star)\b/i, "star"], [/^share\b/i, "share"], [/^download\b/i, "download"], [/^(open|view)\b/i, "file"],
+  [/^(add|new)\b/i, "plus"], [/^ask\b/i, "search"], [/^(settings|options)\b/i, "settings"]];
+const menuIcon = (a) => a.icon || (MENU_ICONS.find(([re]) => re.test(a.label)) || [])[1] || "";
+
+// The ⋯ button and the menu it opens. Each item has an icon (an empty slot
+// keeps the labels in line when none fits), and a danger item is red.
+function moreMenu(actions, label, collapseOf = () => "always") {
+  return html`<details class="ext-more"><summary class="btn small ext-more-button" aria-label="${label}" title="${label}"><span class="ext-icon" data-icon="more"></span></summary><div class="ext-more-items" role="group" aria-label="${label}">${actions.map((a) =>
+    html`<button type="button" data-collapse="${collapseOf(a)}"${raw(attr("class", a.danger ? "ext-danger" : null) + doing(a, { key: false }))}><span class="ext-icon" data-icon="${menuIcon(a)}"></span>${a.label}</button>`)}</div></details>`;
+}
+
+// The ⋯ menu at the end of a list row marked `data-record`. Right-clicking
+// the row opens the same items in the app's menu, after Open when the row
+// has a data-go button of its own. A row action acts on a record other than
+// the page's, so give each one the record's id as its `value`.
+/** @param {Array<{ label: string, icon?: string, action?: string, go?: string, ask?: boolean, value?: string, danger?: boolean, confirm?: string, body?: string }>} actions */
+export function rowMenu(actions, { label = "More actions" } = {}) {
+  const list = (actions || []).filter(Boolean);
+  return list.length ? html`<div class="ext-row-menu">${moreMenu(list, label)}</div>` : "";
 }
 
 // Record pages and forms -----------------------------------------------------
@@ -438,10 +458,13 @@ export function recordHeader({ back, title, subtitle, media, record, toggles = [
 }
 
 // A heading with at most one quiet action at the end of its row.
-export function section(title, body, { action, count } = {}) {
+export function section(title, body, { action, toggle, count } = {}) {
+  if (action && toggle) throw new Error(`"${title}" can have an action or a toggle, not both`);
   const button = action
     ? html`<button type="button" class="btn-quiet small ext-section-action"${raw(doing(action))}>${action.icon ? html`<span class="ext-icon" data-icon="${action.icon}"></span>` : ""}${action.label}</button>`
-    : "";
+    : toggle
+      ? html`<button type="button" class="ext-switch" role="switch" aria-checked="${toggle.on ? "true" : "false"}" aria-label="${title}"${raw(doing(toggle))}><span class="ext-switch-thumb"></span></button>`
+      : "";
   return html`<section class="section ext-section"><div class="ext-section-head"><h2>${title}${count ? html` <span class="count">${count}</span>` : ""}</h2>${button}</div>${body ?? ""}</section>`;
 }
 
@@ -468,7 +491,7 @@ function formFields(fields) {
 }
 
 // The actions of a form: Cancel, then Save, the screen's one filled button.
-// Save waits for a change, and leaving a changed form asks first.
+// Save is always enabled, and leaving a changed form asks first.
 function formActions({ submit = "Save", cancel }) {
   return html`<div class="actions">${cancel != null ? html`<button type="button" class="btn-quiet small" data-go="${cancel}">Cancel</button>` : ""}<button type="submit" class="btn-primary small" data-save>${submit}</button></div>`;
 }
@@ -490,14 +513,23 @@ export function inlineForm(fields, { action = "save", submit = "Save", cancel, r
 // A field that saves itself a second after typing stops, and on leaving it.
 // It shows "Saving…" only when a save takes a while, and an error with
 // Retry when one fails; a saved field looks like any other.
-/** @param {string} name @param {string | null | undefined} value @param {{ action: string, multiline?: boolean, placeholder?: string, label?: string, rows?: number, maxLength?: number }} options */
-export function autosave(name, value, { action, multiline = false, placeholder = "", label, rows = 6, maxLength } = {}) {
+/** @param {string} name @param {string | null | undefined} value @param {{ action: string, multiline?: boolean, placeholder?: string, label?: string, rows?: number, maxLength?: number, id?: string }} options */
+export function autosave(name, value, { action, multiline = false, placeholder = "", label, rows = 6, maxLength, id } = {}) {
   if (typeof action !== "string") throw new Error("an autosave field needs an action");
-  const extra = raw(attr("maxlength", maxLength) + attr("placeholder", placeholder) + attr("aria-label", label));
+  const extra = raw(attr("id", id) + attr("maxlength", maxLength) + attr("placeholder", placeholder) + attr("aria-label", label));
   const input = multiline
     ? html`<textarea name="${name}" rows="${rows}" data-autosave="${action}"${extra}>${value ?? ""}</textarea>`
     : html`<input type="text" name="${name}" value="${value ?? ""}" data-autosave="${action}"${extra}>`;
   return html`<div class="ext-autosave">${input}<span class="ext-save-state" aria-live="polite"></span></div>`;
+}
+
+// Free text written as in a note: a quiet label over a borderless field that
+// grows with its text and saves itself as ui.autosave does.
+/** @param {string} name @param {string | null | undefined} value @param {{ action: string, label: string, placeholder?: string, maxLength?: number }} options */
+export function writingField(name, value, { action, label, placeholder = "", maxLength } = {}) {
+  if (typeof label !== "string" || !label) throw new Error("a writing field needs a label");
+  const id = `ext-writing-${String(name).replace(/[^\w-]/g, "-")}`;
+  return html`<div class="ext-writing"><label class="ext-writing-label" for="${id}">${label}</label>${autosave(name, value, { action, multiline: true, placeholder, rows: 1, maxLength, id })}</div>`;
 }
 
 export function sortable(items, { action, value, label }) {
@@ -857,8 +889,8 @@ export function createUi({ call, collections = {}, registerView }) {
   const api = Object.freeze({
     html, raw, escape: escapeHtml, list, table, crud, form, readForm: read,
     confirm: confirmButton, date: formatDate, stats, progress, checklist,
-    note: noteLink, notePicker, tag, tagPicker, choicesPicker, recordPicker, recordLink, sortable, chart, overflowMenu, adaptiveButton, mentions, image, imageInput, tabs,
-    recordHeader, formPage, field: labelledField, fieldRow, repeatRow, section, inlineForm, autosave, avatar
+    note: noteLink, notePicker, tag, tagPicker, choicesPicker, recordPicker, recordLink, sortable, chart, overflowMenu, rowMenu, adaptiveButton, mentions, image, imageInput, tabs,
+    recordHeader, formPage, field: labelledField, fieldRow, repeatRow, section, inlineForm, autosave, writingField, avatar
   });
   return { api, act };
 }

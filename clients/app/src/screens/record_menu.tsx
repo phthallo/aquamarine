@@ -1,4 +1,5 @@
-import { Match, Show, Switch } from "solid-js";
+import { For, Match, Show, Switch } from "solid-js";
+import { Dynamic } from "solid-js/web";
 import { Check, Copy, FileText, ListChecks, MessageCircle, Palette, PanelTop, Play, Plus, Puzzle, RotateCcw, Star, Timer, Trash2 } from "lucide-solid";
 import type { Store } from "../store";
 import { isNoteOrCanvas } from "../page_kind";
@@ -12,7 +13,9 @@ import { openRecord } from "./open_reference";
 import { attrIs } from "../point_context";
 import { parseRule } from "../recurrence";
 import { wasmLoaded } from "../wasm";
-import { extensionSettingsRoute } from "../extensions/menu";
+import { extensionSettingsRoute, frameRecordMenus } from "../extensions/menu";
+import { EXTENSION_ICONS } from "../extensions/icons";
+import type { FrameMenuItem } from "../extensions/frame_host";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 
 export type MenuTarget =
@@ -83,6 +86,18 @@ function findEvent(store: Store, id: string, starts: string | undefined): Calend
   return undefined;
 }
 
+// One item an extension's frame gave, drawn like the app's own items: its
+// icon, or an empty slot of the same width.
+function FrameItem(props: { item: FrameMenuItem; pick: () => void }) {
+  const icon = Object.hasOwn(EXTENSION_ICONS, props.item.icon) ? EXTENSION_ICONS[props.item.icon] : null;
+  return (
+    <DropdownMenuItem danger={props.item.danger} onSelect={props.pick}>
+      <Show when={icon} fallback={<span class="menu-icon-slot" aria-hidden="true" />}>{(Icon) => <Dynamic component={Icon()} size={14} />}</Show>
+      {props.item.label}
+    </DropdownMenuItem>
+  );
+}
+
 export interface MenuAt { target: MenuTarget; x: number; y: number; within: Element | null }
 
 // The point a menu opens at: the pointer, or below the element when the
@@ -115,6 +130,8 @@ export function RecordMenu(props: { store: Store; nav: Nav; at: MenuAt; onClose:
   const listOf = { filter: { project_id: id } };
   // Ctrl+J asks about the same things: whatever carries a `data-ref` the AI reads.
   const asked = t.el.dataset.ref && t.kind !== "link" ? t.el.dataset.ref : null;
+  // An extension record's own Open and ⋯ items, from its view's frame.
+  const frameMenu = t.kind === "record" ? frameRecordMenus.get(t.el) : undefined;
 
   function toggleDone() {
     const done = task()?.status === "done";
@@ -196,9 +213,13 @@ export function RecordMenu(props: { store: Store; nav: Nav; at: MenuAt; onClose:
           <Match when={t.kind === "link" && t}>{(l) => (
             <DropdownMenuItem onSelect={() => openRecord(props.store, props.nav, l().extensionId, l().recordId, l().el.textContent || "")}><FileText size={14} />Open</DropdownMenuItem>
           )}</Match>
-          <Match when={t.kind === "record" && t}>{(r) => (
-            <DropdownMenuItem onSelect={() => props.nav.go(extensionSettingsRoute(r().extensionId))}><Puzzle size={14} />Extension settings</DropdownMenuItem>
-          )}</Match>
+          <Match when={t.kind === "record" && frameMenu}>{(menu) => <>
+            <For each={menu().items.filter((i) => !i.danger)}>{(item) => <FrameItem item={item} pick={() => menu().pick(menu().items.indexOf(item))} />}</For>
+            <Show when={menu().items.some((i) => i.danger)}>
+              <DropdownMenuSeparator />
+              <For each={menu().items.filter((i) => i.danger)}>{(item) => <FrameItem item={item} pick={() => menu().pick(menu().items.indexOf(item))} />}</For>
+            </Show>
+          </>}</Match>
         </Switch>
         <Show when={asked && store().aiEnabled && asked}>{(ref) => <>
           <DropdownMenuSeparator />
@@ -207,6 +228,10 @@ export function RecordMenu(props: { store: Store; nav: Nav; at: MenuAt; onClose:
         <Show when={tag}>{(name) => <>
           <DropdownMenuSeparator />
           <DropdownMenuItem onSelect={() => props.onTag(name())}><Palette size={14} />Colour of #{name()}</DropdownMenuItem>
+        </>}</Show>
+        <Show when={t.kind === "record" && t}>{(r) => <>
+          <Show when={frameMenu?.items.length || (asked && store().aiEnabled)}><DropdownMenuSeparator /></Show>
+          <DropdownMenuItem onSelect={() => props.nav.go(extensionSettingsRoute(r().extensionId))}><Puzzle size={14} />Extension settings</DropdownMenuItem>
         </>}</Show>
       </DropdownMenuContent>
     </DropdownMenu>

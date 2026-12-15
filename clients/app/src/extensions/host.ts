@@ -39,6 +39,8 @@ import { wasmLoaded, wasmReady } from "../wasm";
 import { workspaceCurrency } from "../currency";
 
 const CODE_LIMIT = 512 * 1024;
+// How often a running app looks for new versions of official extensions.
+const UPDATE_CHECK_MS = 30 * 60_000;
 const RENDER_LIMIT = 200 * 1024;
 const KEPT_RENDERS = 30;
 const renderKey = (extensionId: string, viewId: string, path: string) => `${extensionId}\n${viewId}\n${path}`;
@@ -123,7 +125,8 @@ export function manifestChanges(before: Manifest, after: Manifest, choice: strin
 
 // One entry of the synced `extensions` preference. `choice` is the option
 // picked for the manifest's `scopeChoices`.
-interface Approval { scopes: string[]; source: string; choice?: string }
+// `at`: when it was first turned on in the workspace, which orders the sidebar.
+interface Approval { scopes: string[]; source: string; choice?: string; at?: string }
 
 // The `auto-enable` event's detail: `enabled` false means the copy here
 // asks for more scopes than were approved, or comes from another source,
@@ -170,6 +173,8 @@ export interface HostOptions {
   fetch?: typeof globalThis.fetch;
   sandbox?: SandboxFactory;
   frame?: FrameFactory;
+  // Whether official extensions update by themselves (see autoUpdate).
+  autoUpdate?: boolean;
 }
 
 // Handlers reach the host's private helpers, so `this` is typed loosely.
@@ -217,9 +222,12 @@ export class ExtensionHost extends EventTarget {
   fetchFn: typeof globalThis.fetch;
   makeSandbox: SandboxFactory;
   makeFrame: FrameFactory;
+  private autoUpdates: boolean;
   installed = new Map<string, Installed>();
   running = new Map<string, Running>();
   errors = new Map<string, string>();
+  // Keys of `errors` that name a folder in the workspace folder, not an extension id.
+  private folderKeys = new Set<string>();
   loaded = false;
   private account: string | null = null;
   // The shell sets these: what the active tab shows, and a way to open a route.
@@ -241,8 +249,9 @@ export class ExtensionHost extends EventTarget {
   // their token.
   private ended = new Set<string>();
 
-  constructor(store: Store, { fs = null, fetch: fetchFn, sandbox = workerSandbox, frame = sandboxedFrame }: HostOptions = {}) {
+  constructor(store: Store, { fs = null, fetch: fetchFn, sandbox = workerSandbox, frame = sandboxedFrame, autoUpdate = false }: HostOptions = {}) {
     super();
+    this.autoUpdates = autoUpdate;
     this.store = store;
     this.fs = fs;
     this.fetchFn = fetchFn || store.fetchFn || globalThis.fetch.bind(globalThis);
@@ -271,10 +280,12 @@ export class ExtensionHost extends EventTarget {
       for (const id of this.installed.keys()) this.errors.delete(id);
       this.readInstalled();
       this.rescan();
+      void this.autoUpdate(true);
     } else if (this.loaded && this.folder !== this.scanned) {
       this.rescan();
     } else if (this.loaded) {
       this.followApprovals();
+      void this.autoUpdate();
     }
     if (this.syncWaiters.length && this.syncedState()) {
       for (const resolve of this.syncWaiters.splice(0)) resolve();
@@ -296,6 +307,7 @@ export class ExtensionHost extends EventTarget {
     await this.scanFolder();
     this.startEnabled();
     this.changed();
+    void this.autoUpdate(true);
   }
 
   // The open workspace's installs. Copies saved before installs were kept
@@ -362,7 +374,7 @@ export class ExtensionHost extends EventTarget {
     return Object.fromEntries(Object.entries(value as Record<string, any>).flatMap(([id, a]) => {
       if (!a || typeof a !== "object" || typeof a.source !== "string") return [];
       const scopes = Array.isArray(a.scopes) ? a.scopes.filter((s: unknown) => typeof s === "string") : [];
-      return [[id, { scopes, source: a.source, ...(typeof a.choice === "string" ? { choice: a.choice } : {}) }]];
+      return [[id, { scopes, source: a.source, ...(typeof a.choice === "string" ? { choice: a.choice } : {}), ...(typeof a.at === "string" ? { at: a.at } : {}) }]];
     }));
   }
 
@@ -447,7 +459,8 @@ export class ExtensionHost extends EventTarget {
     const value = me.account.preferences?.extensions;
     const known = !!value && typeof value === "object" && !Array.isArray(value) && id in value;
     if (!approval && !known) return;
-    this.store.setExtensionApproval(id, approval);
+    const at = approval && (this.approvals()?.[id]?.at ?? new Date().toISOString());
+    this.store.setExtensionApproval(id, approval && { ...approval, at });
   }
 
   // Extensions this device enabled before approvals synced have none, which
@@ -601,6 +614,68 @@ export class ExtensionHost extends EventTarget {
     this.dispatchEvent(new CustomEvent<AutoEnable>("auto-enable", { detail }));
   }
 
+  // Ids whose new version is being installed now, which Settings shows as
+  // "Updating…".
+  updating = new Set<string>();
+  private updatesCheckedAt = 0;
+
+  // Official extensions from the server's own index move to a new version
+  // by themselves, at start and at most every UPDATE_CHECK_MS after, unless
+  // that version asks for more access: those keep their Update button. The
+  // server adds "Updated <name> to <version>" to the notifications list.
+  async autoUpdate(force = false) {
+    if (!this.autoUpdates || (!force && Date.now() - this.updatesCheckedAt < UPDATE_CHECK_MS)) return;
+    // Before the account has loaded, the next sync checks again.
+    if (!this.indexIsOfficial || !this.store.manager) return;
+    this.updatesCheckedAt = Date.now();
+    let entries: IndexEntry[];
+    try { entries = await this.index(); } catch { return; }
+    const due = this.updates(entries).filter((entry) => this.installed.get(entry.id)?.official && !this.updating.has(entry.id));
+    for (const entry of due) if (this.unsaved.has(entry.id)) this.heldUpdates.set(entry.id, entry);
+    await this.updateEach(due.filter((entry) => !this.heldUpdates.has(entry.id)), (entry) => this.updateOfficial(entry));
+  }
+
+  private async updateOfficial(entry: IndexEntry) {
+    const next = await this.preview(entry);
+    const current = this.installed.get(entry.id);
+    if (!current || manifestChanges(current.manifest, next, this.choiceOf(entry.id)).scopesAdded.length) return;
+    // Installing restarts the extension and redraws its views, which would
+    // drop a form being filled in; it waits until that form is left.
+    if (this.unsaved.has(entry.id)) { this.heldUpdates.set(entry.id, entry); return; }
+    await this.install(entry, next);
+  }
+
+  // Views of each extension that show a changed form, and updates waiting
+  // for them to close or move on.
+  private unsaved = new Map<string, Set<object>>();
+  private heldUpdates = new Map<string, IndexEntry>();
+
+  // Called by a view of `id` whenever its form becomes changed or not, and
+  // with false when the view closes.
+  setUnsaved(id: string, view: object, dirty: boolean) {
+    const views = this.unsaved.get(id) ?? new Set<object>();
+    if (dirty) views.add(view);
+    else views.delete(view);
+    if (views.size) { this.unsaved.set(id, views); return; }
+    this.unsaved.delete(id);
+    const entry = this.heldUpdates.get(id);
+    if (!entry) return;
+    this.heldUpdates.delete(id);
+    void this.updateEach([entry], (e) => this.updateOfficial(e));
+  }
+
+  // Runs `update` for each entry one after another, with every one of them
+  // marked as updating from the start. A failed one keeps its Update button.
+  async updateEach(entries: IndexEntry[], update: (entry: IndexEntry) => Promise<unknown>) {
+    for (const entry of entries) this.updating.add(entry.id);
+    this.changed();
+    for (const entry of entries) {
+      try { await update(entry); } catch { /* left for its Update button */ }
+      this.updating.delete(entry.id);
+      this.changed();
+    }
+  }
+
   // The extensions folder last scanned, so a workspace switch or a newly
   // chosen workspace folder brings in that folder's extensions.
   private scanned: string | null = null;
@@ -623,7 +698,8 @@ export class ExtensionHost extends EventTarget {
         if (this.installed.has(manifest.id)) throw new Error(`${manifest.name} is already installed. Remove that copy to load this one.`);
         this.installed.set(manifest.id, { manifest, code, source: "folder", official: false });
       } catch (e) {
-        this.errors.set(entry.name, `${entry.name}: ${(e as Error).message}`);
+        this.errors.set(entry.name, (e as Error).message);
+        this.folderKeys.add(entry.name);
       }
     }
   }
@@ -647,9 +723,10 @@ export class ExtensionHost extends EventTarget {
       .sort((a, b) => a.manifest.name.localeCompare(b.manifest.name));
   }
 
-  // Problems with folders that did not load as extensions.
-  folderErrors() {
-    return [...this.errors.entries()].filter(([id]) => !this.installed.has(id)).map(([, message]) => message);
+  // Folders in the workspace folder, and saved installs, that did not load
+  // as extensions.
+  folderErrors(): { name: string; folder: boolean; message: string }[] {
+    return [...this.errors.entries()].filter(([key]) => !this.installed.has(key)).map(([name, message]) => ({ name, folder: this.folderKeys.has(name), message }));
   }
 
   // Index and install --------------------------------------------------------
@@ -1294,9 +1371,26 @@ export class ExtensionHost extends EventTarget {
 
   // Views ----------------------------------------------------------------------
 
-  // In install order, so an update, which starts the extension again, keeps its place.
+  // In the order of ordered(), so an update, which starts the extension again, keeps its place.
   views(): ViewEntry[] {
-    return [...this.installed.keys()].flatMap((id) => [...(this.running.get(id)?.views.values() ?? [])]);
+    return this.ordered().flatMap((id) => [...(this.running.get(id)?.views.values() ?? [])]);
+  }
+
+  // Installed ids in the order they were first turned on in the workspace,
+  // the same on every device and every load. A new device installs them in
+  // the order their downloads finish, so that order is used only for ones
+  // never turned on. Ones turned on before the time was kept come first,
+  // by name.
+  ordered(): string[] {
+    const approved = this.approvals() ?? {};
+    const key = (id: string, i: number): [number, string | number] => {
+      const a = approved[id];
+      if (!a) return [2, i];
+      return a.at ? [1, a.at] : [0, this.installed.get(id)?.manifest.name.toLowerCase() ?? id];
+    };
+    return [...this.installed.keys()].map((id, i) => ({ id, k: key(id, i) }))
+      .sort((x, y) => x.k[0] - y.k[0] || (x.k[1] < y.k[1] ? -1 : x.k[1] > y.k[1] ? 1 : 0))
+      .map(({ id }) => id);
   }
 
   viewEntry(extensionId: string, viewId: string): ViewEntry | null {
@@ -1794,6 +1888,12 @@ const HANDLERS: Record<string, Handler> = {
     const aiOff = !this.store.aiEnabled;
     if (found) return workflowStatus(found, aiOff);
     return { set_up: false, ai_off: aiOff, enabled: false, runs_on: manifestWorkflow(ext, key).runs_on === "device" ? "device" : "server", due: false, last_run: null, waiting: 0 } satisfies ExtensionWorkflowStatus;
+  },
+  async "workflows.pause"(ext, [key]) {
+    if (!ext.commandsRunning) throw new Error("workflows.pause only works while one of the extension's commands or a view's action runs");
+    const found = await extensionWorkflow(this, ext, key);
+    if (!found) throw new Error("the workflow is not set up: call workflows.ensure first");
+    return workflowStatus(await this.store.api.updateWorkflow(found.id, { enabled: false }), !this.store.aiEnabled);
   },
   async "workflows.run"(ext, [key]) {
     if (!ext.commandsRunning) throw new Error("workflows.run only works while one of the extension's commands or a view's action runs");

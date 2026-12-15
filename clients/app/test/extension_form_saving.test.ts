@@ -25,4 +25,24 @@ describe("extension form submit", () => {
     expect([button().textContent, button().disabled, button().getAttribute("aria-busy")]).toEqual(["Save", false, null]);
     frame.destroy();
   });
+
+  it("draws a select as the app's menu button that sends the chosen value and runs its action", async () => {
+    const frame = inlineFrame("view");
+    document.body.append(frame.el);
+    const acts: [string, Record<string, unknown>][] = [];
+    connectFrame(frame, { note: () => {}, url: () => {}, command: () => {}, suggest: () => [], act: (action, data) => acts.push([action, data]) });
+    frame.post({ t: "render", html: `<label class="ext-field"><span>Sort</span><select name="sort" data-action="sort"><option value="new">Newest</option><option value="az">Name A to Z</option></select></label>` });
+    await settle();
+    const button = () => frame.el.querySelector<HTMLButtonElement>(".ext-select-button")!;
+    const options = () => [...frame.el.querySelectorAll("[role=option]")].map((o) => o.textContent);
+    expect([button().textContent, frame.el.querySelector("select")!.hidden, button().getAttribute("aria-expanded")]).toEqual(["Newest", true, "false"]);
+
+    button().click();
+    expect([button().getAttribute("aria-expanded"), options()]).toEqual(["true", ["Newest", "Name A to Z"]]);
+    button().dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    button().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await settle();
+    expect([button().textContent, acts]).toEqual(["Name A to Z", [["sort", { value: "az" }]]]);
+    frame.destroy();
+  });
 });

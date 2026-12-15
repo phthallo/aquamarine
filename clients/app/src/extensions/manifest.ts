@@ -194,7 +194,8 @@ export function validateManifest(raw: unknown, appVersion = APP_VERSION): Manife
   const references = rawReferences.map((r: Record<string, unknown> | null) => {
     // Without a prefix the reference names its records' links but nothing
     // typed in a note opens its picker.
-    const typed = r?.prefix != null;
+    // A saved manifest holds "" for no prefix.
+    const typed = r?.prefix != null && r.prefix !== "";
     const prefix = typed ? String(r!.prefix) : "";
     if (typed && (prefix.length !== 1 || !PREFIXES.includes(prefix))) throw new Error(`manifest.json reference prefix must be one of ${PREFIXES.split("").join(" ")}`);
     if (!Object.hasOwn(collections, String(r?.collection))) throw new Error(`manifest.json reference ${prefix} must name a declared collection`);

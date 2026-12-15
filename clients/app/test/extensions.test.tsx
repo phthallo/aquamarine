@@ -280,7 +280,7 @@ describe("install, enable, disable, uninstall", () => {
     }
   });
 
-  it("keeps an extension installed from Available in its place, marked Installed, until the section closes", async () => {
+  it("moves an extension installed from Available into Installed, so it is listed once", async () => {
     const { host, store } = await workspace();
     const mount = () => {
       const el = document.createElement("div");
@@ -290,24 +290,17 @@ describe("install, enable, disable, uninstall", () => {
     };
     const group = (el: HTMLElement) => [...el.querySelectorAll(".group")].find((g) => g.querySelector("h2")?.textContent === "Available")!;
     const available = (el: HTMLElement) => [...group(el).querySelectorAll(".row label")].map((l) => l.firstChild?.textContent);
-    const first = mount();
+    const installedNames = (el: HTMLElement) => [...el.querySelector("#extensions")!.querySelectorAll(".row label")].map((l) => l.firstChild?.textContent?.trim());
+    const page = mount();
     try {
-      const names = await vi.waitFor(() => { const n = available(first.el); if (!n.includes("Recipes")) throw new Error("not shown yet"); return n; });
-      const row = [...group(first.el).querySelectorAll(".row")].find((r) => r.querySelector("label")?.firstChild?.textContent === "Recipes")!;
+      await vi.waitFor(() => { if (!available(page.el).includes("Recipes")) throw new Error("not shown yet"); });
+      const row = [...group(page.el).querySelectorAll(".row")].find((r) => r.querySelector("label")?.firstChild?.textContent === "Recipes")!;
       [...row.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Install")!.click();
       await vi.waitFor(() => expect(host.states().map((s) => s.id)).toContain("recipes"));
-      await vi.waitFor(() => expect(row.textContent).toContain("Installed"));
-      expect(available(first.el)).toEqual(names);
-      expect(row.querySelector("button")).toBeNull();
+      await vi.waitFor(() => expect(available(page.el)).not.toContain("Recipes"));
+      expect(installedNames(page.el)).toContain("Recipes");
     } finally {
-      first.close();
-    }
-    const second = mount();
-    try {
-      await vi.waitFor(() => expect(available(second.el).length).toBeGreaterThan(0));
-      expect(available(second.el)).not.toContain("Recipes");
-    } finally {
-      second.close();
+      page.close();
     }
   });
 
@@ -534,10 +527,63 @@ describe("install, enable, disable, uninstall", () => {
     }
   });
 
-  it("updates every out-of-date extension with Update all, asking only about updates that change access", async () => {
+  it("updates official extensions by itself at start, except one whose new version asks for more access", async () => {
     const { store, host } = await workspace();
     const index = await host.index();
-    for (const id of ["people", "recipes"]) {
+    for (const id of ["word-count", "people"]) await host.install(index.find((e) => e.id === id)!);
+    const older = (id: string, changes: Record<string, unknown>) => {
+      const saved = JSON.parse(store.read(`ext:a1:${id}`)!);
+      store.write(`ext:a1:${id}`, JSON.stringify({ ...saved, manifest: { ...saved.manifest, version: "0.0.1", ...changes } }));
+    };
+    older("word-count", {});
+    older("people", { scopes: ["write:tasks"] });
+    const again = new ExtensionHost(store, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox, autoUpdate: true });
+    await again.load();
+    const version = (id: string) => again.states().find((s) => s.id === id)!.manifest.version;
+    await vi.waitFor(() => expect(version("word-count")).toBe(index.find((e) => e.id === "word-count")!.version));
+    expect([version("people"), again.updates(index).map((e) => e.id)]).toEqual(["0.0.1", ["people"]]);
+  });
+
+  it("holds an update while a view of the extension shows a changed form, and applies it once the view closes", async () => {
+    const { store } = await workspace();
+    // The official index now offers a People newer than the copy in the repository.
+    const newer = (url: string) => communityFetch(url).then(async (res) => {
+      if (!/(index\.json|people\/manifest\.json)$/.test(url)) return res;
+      const json = await res.json();
+      const bump = (m: { id?: string; version: string }) => (m.id === "people" ? { ...m, version: "99.0.0" } : m);
+      return new Response(JSON.stringify(Array.isArray(json) ? json.map(bump) : bump(json)), { status: 200 });
+    });
+    const host = new ExtensionHost(store, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox, autoUpdate: true });
+    await host.load();
+    await host.install((await host.index()).find((e) => e.id === "people")!);
+    await host.enable("people");
+    const version = () => host.states().find((s) => s.id === "people")!.manifest.version;
+    const before = version();
+    host.makeFrame = inlineFrame;
+    const nav = { go: (route: string) => { location.hash = `#/${route}`; } } as unknown as Nav;
+    location.hash = `#/${viewRoute("people", "people", "new")}`;
+    const screen = extensionViewScreen(store, nav, viewRoute("people", "people", "new"));
+    document.body.append(screen.el);
+    const nameField = () => screen.el.querySelector<HTMLInputElement>("form.ext-form-page [name='full_name']");
+    const name = await vi.waitFor(() => nameField() ?? Promise.reject(new Error("no form yet")));
+    name.value = "Ana";
+    name.dispatchEvent(new Event("input", { bubbles: true }));
+
+    host.fetchFn = newer as typeof fetch;
+    expect(host.updates(await host.index()).map((e) => e.id)).toEqual(["people"]);
+    await host.autoUpdate(true);
+    await settle();
+    expect([version(), nameField()?.value]).toEqual([before, "Ana"]);
+
+    screen.dispose?.();
+    screen.el.remove();
+    await vi.waitFor(() => expect(version()).toBe("99.0.0"));
+  });
+
+  it("updates every out-of-date extension with Update all, showing Updating on each row at once, asking only about updates that change access", async () => {
+    const { store, host } = await workspace();
+    const index = await host.index();
+    for (const id of ["people", "recipes", "personal"]) {
       await host.install(index.find((e) => e.id === id)!);
       const saved = JSON.parse(store.read(`ext:a1:${id}`)!);
       store.write(`ext:a1:${id}`, JSON.stringify({ ...saved, manifest: { ...saved.manifest, version: "0.0.1" } }));
@@ -549,9 +595,18 @@ describe("install, enable, disable, uninstall", () => {
     const dispose = render(() => <Extensions store={store} />, el);
     try {
       const all = await vi.waitFor(() => [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Update all") ?? Promise.reject(new Error("not shown yet")));
+      // Downloads wait until every row has been checked, so the rows show
+      // Updating before the first update finishes.
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => { release = resolve; });
+      again.fetchFn = ((url: string) => held.then(() => communityFetch(url))) as typeof fetch;
       all.click();
+      await vi.waitFor(() => expect([...el.querySelectorAll("[role=status]")].map((s) => s.textContent)).toEqual(["Updating…", "Updating…", "Updating…"]));
+      expect(el.textContent).not.toContain("Update to");
+      release();
       await vi.waitFor(() => expect(again.states().map((s) => [s.id, s.manifest.version]).sort())
-        .toEqual(["people", "recipes"].map((id) => [id, index.find((e) => e.id === id)!.version])));
+        .toEqual(["people", "personal", "recipes"].map((id) => [id, index.find((e) => e.id === id)!.version])));
+      await vi.waitFor(() => expect(el.querySelectorAll("[role=status]").length).toBe(0));
       expect(document.querySelector(".update-changes")).toBeNull();
     } finally {
       dispose();
@@ -573,6 +628,24 @@ describe("install, enable, disable, uninstall", () => {
     return { store, host, events };
   }
   const mints = (server: ReturnType<typeof fakeServer>, id: string) => server.state.requests.filter((r: any) => r.method === "POST" && r.path === "/settings/devices" && r.body?.extension_id === id).length;
+
+  it("lists extension views in the order they were first turned on, also on a device that installed them in another order", async () => {
+    const { server, store, host } = await workspace();
+    const index = await host.index();
+    const viewOrder = (h: ExtensionHost) => [...new Set(h.views().map((v) => v.extensionId))];
+    for (const id of ["recipes", "people"]) {
+      await host.install(index.find((e) => e.id === id)!);
+      await host.enable(id);
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    await store.flush();
+    expect(viewOrder(host)).toEqual(["recipes", "people"]);
+
+    const b = await secondDevice(server, async (h) => {
+      for (const id of ["people", "recipes"]) await h.install(index.find((e) => e.id === id)!);
+    });
+    await vi.waitFor(() => expect(viewOrder(b.host)).toEqual(["recipes", "people"]));
+  });
 
   it("turns on by itself on another device with the same code, and off everywhere from its note", async () => {
     const { server, store, host } = await workspace();
@@ -714,7 +787,7 @@ describe("install, enable, disable, uninstall", () => {
     });
     expect(b.host.states()[0]).toMatchObject({ id: "word-count", enabled: true, running: true });
     await b.store.flush();
-    expect((await b.store.api.me()).account.preferences?.extensions).toEqual({ "word-count": { scopes: ["read:notes"], source: "official" } });
+    expect((await b.store.api.me()).account.preferences?.extensions).toEqual({ "word-count": { scopes: ["read:notes"], source: "official", at: expect.any(String) } });
   });
 
   it("turns off an extension enabled only here once the synced list exists without it", async () => {
@@ -787,7 +860,7 @@ describe("install, enable, disable, uninstall", () => {
       // A tool-less extension reaches the assistant's prompt only through its description.
       expect(server.state.extensions.personal.description).toMatch(/^Your notes tagged personal/);
       await store.flush();
-      expect((await store.api.me()).account.preferences?.extensions).toEqual({ personal: { scopes: NOTES, source: "official", choice: "none" } });
+      expect((await store.api.me()).account.preferences?.extensions).toEqual({ personal: { scopes: NOTES, source: "official", choice: "none", at: expect.any(String) } });
 
       const change = await vi.waitFor(() => found([...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "No other extensions")));
       change.click();
@@ -799,7 +872,7 @@ describe("install, enable, disable, uninstall", () => {
       expect(server.state.requests.some((r: any) => r.method === "DELETE" && r.path === "/settings/devices/d2")).toBe(true);
       await vi.waitFor(() => found([...el.querySelectorAll("button")].find((b) => b.textContent === "All extensions")));
       await store.flush();
-      expect((await store.api.me()).account.preferences?.extensions).toEqual({ personal: { scopes: EVERY, source: "official", choice: "all" } });
+      expect((await store.api.me()).account.preferences?.extensions).toEqual({ personal: { scopes: EVERY, source: "official", choice: "all", at: expect.any(String) } });
     } finally {
       dispose();
       el.remove();
@@ -1080,33 +1153,39 @@ describe("the aquamarine object", () => {
       expect(later.trayRows("2026-11-04")).toEqual([]);
     });
 
-    it("saves an answer from the Personal tab's questions in place, and drops it on the next visit", async () => {
-      const { server, host } = await personal();
-      const rows = async () => {
+    it("saves each answer on the Personal tab's questions page into the memory note under its heading, with no Save button", async () => {
+      const { server, host } = await personal({ pages: [{ id: uuid(1), title: "Memory", body: "I like tea.", updated_at: "2026-11-01T10:00:00Z" }] });
+      const page = async () => {
         const el = document.createElement("div");
         el.innerHTML = sanitizeView(await host.renderView("personal", "personal", "questions"));
-        return [...el.querySelectorAll(".personal-question")].map((r) => ({
-          text: r.querySelector(".ext-field > span")!.textContent,
-          save: !!r.querySelector("button[type=submit]"),
-          saved: r.querySelector(".personal-saved")?.textContent ?? null,
-          kept: !!r.querySelector("textarea") && !!r.querySelector("button")
-        }));
+        return el;
       };
-      await vi.waitFor(async () => expect(await host.renderView("personal", "personal", "")).toContain("12 questions left for your memory note."));
-      const before = await rows();
-      expect(before[1]).toMatchObject({ text: "What city or town do you live in?", save: true, saved: null });
+      const fields = (el: Element) => [...el.querySelectorAll(".ext-writing")].map((f) => [f.querySelector("label")!.textContent, f.querySelector("textarea")!.value]);
+      const memory = () => server.state.pages.find((p: { title: string }) => p.title === "Memory")?.body;
+      const side = async () => {
+        const el = document.createElement("div");
+        el.innerHTML = sanitizeView(await host.renderView("personal", "personal", ""));
+        return [...el.querySelectorAll(".personal-side h2")].map((h) => h.textContent);
+      };
+      await vi.waitFor(async () => expect(await side()).toContain("Questions 12"));
+      const before = await page();
+      expect(fields(before)[1]).toEqual(["What city or town do you live in?", ""]);
+      expect(before.querySelector("textarea[name=answer_home]")!.getAttribute("placeholder")).toBe("Leeds, in a flat near the canal");
+      expect(before.querySelectorAll("button[type=submit], form").length).toBe(0);
+      expect([before.querySelector("[data-note]")!.textContent, before.querySelector("[data-note]")!.getAttribute("data-note")]).toEqual(["Open memory note", uuid(1)]);
 
-      await host.viewAction("personal", "personal", "answer_question", { question: "home", answer: "Leeds" }, "questions");
-      expect(server.state.pages.find((p: { title: string }) => p.title === "Memory").body).toBe("## Where I live\n\nLeeds\n");
-      const after = await rows();
-      expect(after.map((r) => r.text)).toEqual(before.map((r) => r.text));
-      expect(after[1]).toEqual({ text: "What city or town do you live in?", save: false, saved: "Saved to your memory note", kept: true });
-      expect(after[2]).toEqual(before[2]);
+      // Each field saves alone, as ui.autosave posts it.
+      await host.viewAction("personal", "personal", "answer_question", { answer_home: "Leeds" }, "questions");
+      await host.viewAction("personal", "personal", "answer_question", { answer_food: "Vegetarian" }, "questions");
+      expect(memory()).toBe("I like tea.\n\n## Where I live\n\nLeeds\n\n## Food\n\nVegetarian\n");
+      expect(fields(await page())[1]).toEqual(["What city or town do you live in?", "Leeds"]);
+      expect(await side()).toContain("Questions 10");
 
-      await host.renderView("personal", "personal", "");
-      const next = (await rows()).map((r) => r.text);
-      expect(next).not.toContain("What city or town do you live in?");
-      expect(next).toHaveLength(11);
+      // Saving again replaces the answer; clearing a field takes its section out.
+      await host.viewAction("personal", "personal", "answer_question", { answer_home: "Leeds, near the canal" }, "questions");
+      await host.viewAction("personal", "personal", "answer_question", { answer_food: "" }, "questions");
+      expect(memory()).toBe("I like tea.\n\n## Where I live\n\nLeeds, near the canal\n");
+      expect(await side()).toContain("Questions 11");
     });
   });
 
@@ -1188,7 +1267,7 @@ describe("the aquamarine object", () => {
     expect(host.states()[0]).toMatchObject({ enabled: true, running: false, error: "Its access ended." });
     expect(host.canReconnect("probe")).toBe(true);
 
-    // In Settings the reason has its own line under the name, and the description goes.
+    // In Settings the reason sits after the name.
     // With an update offered too, Reconnect stays the row's filled button and Update is outlined.
     const fetchBefore = host.fetchFn;
     const newer = { ...MANIFEST, scopes: ["write:tasks"], description: "Counts words", version: "1.1.0" };
@@ -1200,8 +1279,8 @@ describe("the aquamarine object", () => {
       const warning = await vi.waitFor(() => el.querySelector<HTMLElement>(".row label .row-warning") ?? Promise.reject(new Error("not shown yet")));
       expect(warning.textContent).toBe("Its access ended.");
       const row = warning.closest(".row")!;
-      expect(row.querySelector(".hint")!.textContent).not.toContain("Counts words");
-      expect(row.querySelector(".hint")!.textContent).not.toContain("Its access ended.");
+      // One line: the description and access open from the row's menu.
+      expect([row.querySelector(".hint"), row.textContent!.includes("Counts words")]).toEqual([null, false]);
       const buttons = await vi.waitFor(() => {
         const list = [...row.querySelectorAll<HTMLButtonElement>("button")].filter((b) => b.textContent);
         if (!list.some((b) => b.textContent?.startsWith("Update to"))) throw new Error("no update yet");
@@ -2140,20 +2219,14 @@ describe("extension tabs", () => {
       ["Years 2", [["2025", "Stayed."], ["2024", "Moved on 21 November and unpacked, typed [[2024-11-21]]."]]],
       ["Projects 1", [["Aquamarine", "Notes app."]]]
     ]);
-    const people = [...first.querySelectorAll(".personal-side .ext-section")].find((s) => s.querySelector("h2")!.textContent === "People close to you")!;
-    expect([...people.querySelectorAll("[data-action]")].map((b) => [b.getAttribute("data-action"), b.className])).toEqual([["close_people", "btn-quiet small ext-section-action"]]);
+    // With nobody close yet the block is left out, not explained.
+    expect(texts(first, ".personal-side h2")).not.toContain("People close to you");
 
     const version = store.extensionRecordsVersion;
     release();
     await vi.waitFor(() => expect(store.extensionRecordsVersion).toBeGreaterThan(version));
     expect(rows(await render())[0]).toEqual(["Themes 3", [["health", "Doctor in March."], ["Sleep", "Bed by eleven, see runs"], ["Work", "Shipping."]]]);
     expect(texts(await render("compact"), ".personal-main section strong")).toEqual(["health", "Sleep", "Work", "2025", "2024", "Aquamarine"]);
-
-    // People's list filters live inside People, so the row opens its list as it is.
-    const opened: string[] = [];
-    host.open = (route) => opened.push(route);
-    await host.viewAction("personal", "personal", "close_people", {}, "");
-    expect(opened).toEqual(["ext/people/people"]);
   });
 
   it("lists what people are to the person on the Personal index while its scope option reaches People", async () => {
@@ -2168,10 +2241,10 @@ describe("extension tabs", () => {
     const close = async () => {
       const el = document.createElement("div");
       el.innerHTML = sanitizeView(await host.renderView("personal", "personal", ""));
-      return [...el.querySelectorAll(".personal-close li")].map((li) => li.textContent);
+      return [...el.querySelectorAll(".personal-close li")].map((li) => `${li.querySelector(".ext-avatar")!.textContent} ${li.querySelector(".personal-person > span:last-child")!.textContent} ${li.querySelector(".muted")!.textContent}`);
     };
     expect(await host.call("personal", "people.closeness", [])).toEqual([{ id: "p1", name: "Priya", label: "sister" }]);
-    expect(await close()).toEqual(["Priya sister"]);
+    expect(await close()).toEqual(["P Priya sister"]);
 
     await host.setScopeChoice("personal", "none");
     await expect(host.call("personal", "people.closeness", [])).rejects.toBeInstanceOf(ScopeError);
@@ -2332,48 +2405,58 @@ describe("extension tabs", () => {
     const status = async () => {
       const el = document.createElement("div");
       el.innerHTML = sanitizeView(await host.renderView("personal", "personal", ""));
-      const line = el.querySelector(".personal-status");
+      const section = [...el.querySelectorAll(".personal-side section")].find((s) => s.querySelector("h2")!.textContent === "Daily update");
       const menu = [...el.querySelectorAll(".ext-more-items [data-action]")].map((b) => b.getAttribute("data-action"));
-      // The section's one action sits in its heading row, any link in the line.
-      return line ? [line.textContent!.trim(), [...line.closest("section")!.querySelectorAll("[data-action]")].map((b) => b.getAttribute("data-action")), menu.includes("update_now")] : null;
+      // The heading row holds a switch, or one action; the line under it is state only.
+      return section ? [
+        section.querySelector(".personal-status")?.textContent!.trim() ?? "",
+        section.querySelector("[role=switch]")?.getAttribute("aria-checked") ?? null,
+        [...section.querySelectorAll("[data-action]")].map((b) => b.getAttribute("data-action")),
+        menu.includes("update_now")
+      ] : null;
     };
     const ensures = () => server.state.requests.filter((r: any) => r.method === "PUT" && r.path === "/workflows/extensions/personal/daily").length;
 
-    expect(await status()).toEqual(["Keep these pages updated from your notes.", ["turn_on"], false]);
+    expect(await status()).toEqual(["", "false", ["turn_on"], false]);
     // What the update sends is said in the Turn on confirm, the consent point.
     const offer = document.createElement("div");
     offer.innerHTML = sanitizeView(await host.renderView("personal", "personal", ""));
     const turnOn = offer.querySelector<HTMLElement>("[data-action=turn_on]")!;
-    expect([turnOn.dataset.confirm, turnOn.dataset.confirmBody]).toEqual(["Turn on the daily update?", "Once a day, sends the notes you changed to your AI model and updates these pages. You can undo each update."]);
+    expect([turnOn.getAttribute("role"), turnOn.dataset.confirm, turnOn.dataset.confirmBody]).toEqual(["switch", "Turn on the daily update?", "Once a day, sends the notes you changed to your AI model and updates these pages. You can undo each update."]);
     await host.viewAction("personal", "personal", "turn_on", {}, "");
     expect(ensures()).toBe(1);
     const workflow = server.state.workflows[0];
     expect(workflow).toMatchObject({ name: "Update Personal pages", runs_on: "device", saves: true, enabled: true, extension: { id: "personal", key: "daily" } });
-    expect(await status()).toEqual(["Updates once a day.", [], true]);
+    expect(await status()).toEqual(["", "true", ["turn_off"], true]);
 
     const ranAt = new Date(Date.now() - 5 * 60_000).toISOString();
     // No Update now while a run is due, running or paused, so two runs never write the same pages.
-    const states: [Record<string, unknown>, string | RegExp, string[], boolean][] = [
+    const states: [Record<string, unknown>, string | RegExp, string, string[], boolean][] = [
       // "yesterday" when the test runs in the first five minutes of the day.
-      [{ last_run: { id: "r1", status: "done", at: ranAt, error: null, waiting: 0 } }, /^Updated (5 minutes ago|yesterday)\.$/, [], true],
-      [{ last_run: { id: "r1", status: "failed", at: ranAt, error: "The provider answered 401.", waiting: 0 } }, "Last update failed: The provider answered 401.", [], true],
-      [{ due: true }, "Runs the next time the app is open.", [], false],
-      [{ last_run: { id: "r1", status: "running", at: ranAt, error: null, waiting: 0 } }, "Updating now.", [], false],
-      [{ enabled: false }, "Paused.", ["turn_on"], false]
+      [{ last_run: { id: "r1", status: "done", at: ranAt, error: null, waiting: 0 } }, /^Last run (5 minutes ago|yesterday)$/, "true", ["turn_off"], true],
+      [{ last_run: { id: "r1", status: "failed", at: ranAt, error: "The provider answered 401.", waiting: 0 } }, "Last update failed: The provider answered 401.", "true", ["turn_off"], true],
+      [{ due: true }, "Runs the next time the app is open.", "true", ["turn_off"], false],
+      [{ last_run: { id: "r1", status: "running", at: ranAt, error: null, waiting: 0 } }, "Updating now.", "true", ["turn_off"], false],
+      [{ enabled: false }, "", "false", ["turn_on"], false]
     ];
-    for (const [fields, text, actions, update] of states) {
+    for (const [fields, text, on, actions, update] of states) {
       Object.assign(workflow, { enabled: true, due: false, last_run: null }, fields);
-      expect(await status()).toEqual([typeof text === "string" ? text : expect.stringMatching(text), actions, update]);
+      expect(await status()).toEqual([typeof text === "string" ? text : expect.stringMatching(text), on, actions, update]);
     }
+    // The switch resumes it and pauses it again.
     await host.viewAction("personal", "personal", "turn_on", {}, "");
     expect([ensures(), workflow.enabled]).toEqual([2, true]);
+    await host.viewAction("personal", "personal", "turn_off", {}, "");
+    expect(workflow.enabled).toBe(false);
+    await host.viewAction("personal", "personal", "turn_on", {}, "");
+    expect([ensures(), workflow.enabled]).toEqual([3, true]);
 
     // Changes the run proposed and the member has not yet decided, which a new run would propose again.
     const opened: string[] = [];
     host.open = (route) => opened.push(route);
     for (const [waiting, text] of [[1, "1 change waiting"], [1200, "1,200 changes waiting"]] as const) {
       Object.assign(workflow, { waiting });
-      expect(await status()).toEqual([`Updates once a day. ${text}`, ["review_changes"], false]);
+      expect(await status()).toEqual([text, "true", ["turn_off", "review_changes"], false]);
     }
     await host.viewAction("personal", "personal", "review_changes", {}, "");
     expect(opened).toEqual([`settings/workflows?workflow=${workflow.id}`]);
@@ -2382,7 +2465,7 @@ describe("extension tabs", () => {
     // With Use AI off nothing runs, so the line says so before Update now can fail.
     server.me.user.ai_enabled = false;
     await store.refresh();
-    expect(await status()).toEqual(["Needs AI, which is off.", ["ai_settings"], false]);
+    expect(await status()).toEqual(["Needs AI, which is off.", null, ["ai_settings"], false]);
     await host.viewAction("personal", "personal", "ai_settings", {}, "");
     expect(opened.at(-1)).toBe("settings/behaviour");
     server.me.user.ai_enabled = true;
@@ -2425,7 +2508,7 @@ describe("extension tabs", () => {
 
     let view = await render();
     // "yesterday" when the test runs in the first five minutes of the day.
-    expect(line(view)).toMatch(/^Changed 3 pages (5 minutes ago|yesterday)\. Show changes$/);
+    expect(line(view)).toMatch(/^Changed 3 pages (5 minutes ago|yesterday)\. Undo Show changes$/);
     expect(dotted(view)).toEqual(["Health", "Sleep", "Work"]);
     expect(view.querySelector(".personal-dot")!.getAttribute("title")).toBe("Changed by the daily update");
 
@@ -2437,13 +2520,13 @@ describe("extension tabs", () => {
     expect(undone.toast?.text).toBe("Undid 2 of 3. Work was edited since.");
     expect(server.state.workflowRuns[workflow.id][0].actions.map((a: any) => a.status)).toEqual(["undone", "undone", "applied"]);
     view = await render();
-    expect(line(view)).toMatch(/^Changed 1 page (5 minutes ago|yesterday)\. Show changes$/);
+    expect(line(view)).toMatch(/^Changed 1 page (5 minutes ago|yesterday)\. Undo Show changes$/);
     expect(dotted(view)).toEqual(["Work"]);
 
     delete server.state.workflowRuns[workflow.id][0].actions[2].undo_refused;
     expect((await host.viewAction("personal", "personal", "undo_run", {}, "")).toast?.text).toBe("Undid 1 change");
     view = await render();
-    expect(line(view)).toMatch(/^Updated (5 minutes ago|yesterday)\.$/);
+    expect(line(view)).toMatch(/^Last run (5 minutes ago|yesterday)$/);
     expect(dotted(view)).toEqual([]);
   });
 
@@ -2467,6 +2550,11 @@ describe("extension tabs", () => {
     expect(editing.querySelector("form")!.getAttribute("data-guard")).toBe("");
     await act("save", { ...BANANA_BREAD, step_ingredients: ingredients, op: "add" }, `${bread}/edit`);
     expect((await render(`${bread}/edit`)).querySelector("form")!.getAttribute("data-guard")).toBe("ready");
+    // Typing in an ingredients box redraws its chips; an address with no name yet is not imported.
+    await act("save", { recipe_name: "", import_url: "https://example.com/toast", step_index: ["0"], step_instruction: ["Toast"], step_ingredients: ["1 slice bread"], op: "preview" }, "new");
+    const typing = await render("new");
+    expect([...typing.querySelectorAll(".recipe-parsed li")].map((li) => li.textContent)).toEqual(["1 slice bread"]);
+    expect(typing.querySelector(".ext-error")).toBeNull();
     const groups = [...(await render(bread)).querySelectorAll(".recipe-ingredients h3")].map((h) => `${h.textContent}: ${[...h.nextElementSibling!.querySelectorAll("li")].map((li) => li.textContent).join("; ")}`);
     expect(groups).toEqual([
       "Produce: 3 ripe bananas, mashed",
@@ -2845,7 +2933,7 @@ describe("extension tabs", () => {
     expect(book(id)).toEqual({ name: "Piranesi", read: true, shelf: "home", tags: ["fantasy"] });
   });
 
-  it("keeps a form page's Save off until a change, asks before leaving a changed one, and saves on Ctrl+Enter", async () => {
+  it("keeps a form page's Save on, puts a missing field's error under it, asks before leaving a changed form, and saves on Ctrl+Enter", async () => {
     const books = { schema: { type: "object", additionalProperties: false, required: ["name"], properties: { name: { type: "string", maxLength: 300 } } } };
     const { host } = await running(`aquamarine.ui.crud({ id: "books", name: "Books", icon: "book", collection: "books", singular: "book" })`, [], { collections: { books } });
     const b1 = (await host.viewAction("probe", "books", "crud:books:save", { "f.name": "Piranesi" }, "new")).path;
@@ -2859,14 +2947,21 @@ describe("extension tabs", () => {
     const save = () => frame.el.querySelector<HTMLButtonElement>("[data-save]")!;
     const name = frame.el.querySelector<HTMLTextAreaElement>("[name='f.name']")!;
 
-    expect(save().disabled).toBe(true);
+    expect(save().disabled).toBe(false);
     frame.el.querySelector<HTMLElement>(".ext-back")!.click();
     await settle();
     expect(went).toEqual([[b1, null]]);
 
+    // An empty required field: the reason goes under it, it takes focus, nothing is sent.
+    name.value = "";
+    name.dispatchEvent(new Event("input", { bubbles: true }));
+    save().click();
+    await settle();
+    expect([acted, name.closest(".ext-field")!.querySelector(".ext-field-error")?.textContent, document.activeElement === name]).toEqual([[], "Required", true]);
+
     name.value = "Piranesi (2020)";
     name.dispatchEvent(new Event("input", { bubbles: true }));
-    expect(save().disabled).toBe(false);
+    expect(name.closest(".ext-field")!.querySelector(".ext-field-error")).toBeNull();
     frame.el.querySelector<HTMLElement>(".ext-form-head [data-go]")!.click();
     await settle();
     expect(went[1]).toEqual([b1, "Discard changes?"]);
@@ -2875,10 +2970,15 @@ describe("extension tabs", () => {
     await settle();
     expect(acted.map(([action, data]) => [action, data["f.name"]])).toEqual([["crud:books:save", "Piranesi (2020)"]]);
 
-    // A form drawn again with its errors is one the person changed.
+    // A form the view sends back with its errors counts as changed, and its
+    // first field with an error takes focus.
     await host.viewAction("probe", "books", "crud:books:save", { "f.name": "" }, `${b1}/edit`);
+    frame.el.querySelector<HTMLFormElement>("form")!.requestSubmit();
     await draw(await host.renderView("probe", "books", `${b1}/edit`));
-    expect(save().disabled).toBe(false);
+    expect(document.activeElement).toBe(frame.el.querySelector("[name='f.name']"));
+    frame.el.querySelector<HTMLElement>(".ext-form-head [data-go]")!.click();
+    await settle();
+    expect(went.at(-1)).toEqual([b1, "Discard changes?"]);
     frame.destroy();
   });
 
@@ -2997,6 +3097,36 @@ describe("extension tabs", () => {
     await settle();
     expect(acted).toHaveLength(2);
     expect(acted[1]).toEqual(["notes", { notes: "Likes tea, not coffee" }]);
+    frame.destroy();
+  });
+
+  it("sends a data-refresh field's form once typing pauses, and keeps the field and its caret through the render that follows", async () => {
+    const frame = inlineFrame("view");
+    document.body.append(frame.el);
+    const acted: [string, Record<string, unknown>][] = [];
+    connectFrame(frame, { note: () => {}, url: () => {}, command: () => {}, suggest: () => [], act: (action, data) => acted.push([action, data]) });
+    const form = (lines: string, read: string) => `<form data-action="save"><input name="recipe_name" value="Bread"><textarea name="lines" data-refresh="preview">${lines}</textarea><p class="read">${read}</p></form>`;
+    frame.post({ t: "render", html: sanitizeView(form("", "")) });
+    await settle();
+    const lines = () => frame.el.querySelector<HTMLTextAreaElement>("textarea[name=lines]")!;
+    lines().focus();
+    for (const typed of ["1/2 cup", "1/2 cup flour"]) {
+      lines().value = typed;
+      lines().setSelectionRange(typed.length, typed.length);
+      lines().dispatchEvent(new Event("input", { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    expect(acted).toEqual([]);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(acted).toEqual([["save", { recipe_name: "Bread", lines: "1/2 cup flour", op: "preview" }]]);
+
+    // The view's redraw reads the line as ½ cup flour; the person keeps what they typed.
+    lines().value = "1/2 cup flour, sifted";
+    lines().setSelectionRange(5, 5);
+    frame.post({ t: "render", html: sanitizeView(form("½ cup flour", "½ cup flour")) });
+    await settle();
+    expect(frame.el.querySelector(".read")!.textContent).toBe("½ cup flour");
+    expect([lines().value, lines().selectionStart, frame.el.ownerDocument.activeElement === lines()]).toEqual(["1/2 cup flour, sifted", 5, true]);
     frame.destroy();
   });
 

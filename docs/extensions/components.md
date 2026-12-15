@@ -236,13 +236,23 @@ aquamarine.ui.formPage({
 });
 ```
 
-Cancel and Save sit beside the title. Save stays off until something in
-the form changes (or the form comes back with errors), Ctrl+Enter saves,
+Cancel and Save sit beside the title, Save at the right end, as in every
+extension form. Save is always enabled; never disable it. Ctrl+Enter saves,
 and leaving a changed form, by the back link, Cancel, Escape or Android's
-Back, asks "Discard changes?" first. `ready: true` turns Save on from the start, for
-a form the extension filled in for the person. `cancel` is the path Cancel goes to (the back
-link's by default). Put a field's own error under it with `ui.field`;
-`error` is for the form as a whole. New records are titled
+Back, asks
+"Discard changes?" first. `ready: true` marks a form the extension filled
+in for the person as changed from the start, so leaving it asks too.
+`cancel` is the path Cancel goes to (the back link's by default).
+
+Errors go under the field they are about, never in a line under the
+heading. Pressing Save first checks what the markup asks for (`required`,
+`type="email"`, `min`, `maxlength` and the rest): each field that fails
+gets its reason under it ("Required", "Enter an email address, such as
+name@example.com", "At least 1"), the first takes focus, and nothing is
+sent. Checks only the action can make go in the field's `error` with
+`ui.field`; when a form comes back with one, the first field with an
+error takes focus. `error` is for a problem with the form as a whole, such
+as a photo that could not be saved. New records are titled
 "New <singular>" and edits "Edit <name>".
 
 `ui.field(label, input, { error, required, hint })` is one labelled
@@ -250,14 +260,25 @@ field, `ui.fieldRow(...fields)` sets fields side by side, and
 `ui.repeatRow(html, { remove: { label, action, value } })` is one of
 several rows of the same kind with a remove button at its end.
 
+### Selects and dates
+
+Write a plain `<select>` and the app draws it as its own menu button, the
+same height as a text field, with the list the app's menus use. The chosen
+option shows in full where the row has room. The `<select>` stays in the
+form, hidden: its value is what the form sends, `required` still applies,
+and a `data-action` on it still runs when the choice changes. Arrow keys,
+Enter, Escape and a first letter work as in the app's menus.
+`<input type="date">` stays the browser's date field, as in the app's own
+task and event forms, at the same height as the other fields.
+
 ### ui.inlineForm
 
 ```js
 aquamarine.ui.inlineForm(html`<input name="idea" aria-label="Gift idea">`, { action: "gift", submit: "Add", cancel: { action: "close-gift" } });
 ```
 
-A short form that opens in place, with Cancel and Save under it. It has
-the same Save and leaving rules as `ui.formPage`.
+A short form that opens in place, with Cancel and Save under it at the
+right end. It has the same Save, error and leaving rules as `ui.formPage`.
 
 ### ui.section
 
@@ -265,8 +286,40 @@ the same Save and leaving rules as `ui.formPage`.
 aquamarine.ui.section("Gift ideas", list, { count: gifts.length, action: { label: "Add", icon: "plus", action: "open-gift" } });
 ```
 
-A heading with an optional count and at most one quiet action at the end
-of its row.
+A heading with an optional count and at most one control at the end of
+its row: a quiet `action`, or a `toggle` for something that is on or off.
+
+```js
+aquamarine.ui.section("Daily update", status, { toggle: { on: false, label: "Turn on", action: "turn_on", confirm: "Turn on the daily update?", body: "Once a day, sends the notes you changed to your AI model." } });
+```
+
+A toggle is a switch. `label` names what a click does and is the confirm
+button's text when `confirm` is set. Put what turning it on means in the
+confirm, where the person decides, not in the section.
+
+A section is a heading, an optional count, one optional control and its
+content. It has no slot for a line describing the section, and its content
+should not be one either: no "Set what someone is to you on their page in
+People", no "11 questions left for your memory note". When a section has
+nothing to show, leave it out. A short status line, such as "Updating now"
+or a failure's reason, is content.
+
+### ui.writingField
+
+```js
+aquamarine.ui.writingField("answer_people", answer, { action: "answer", label: "Who are the people you see or talk to most?", placeholder: "Sam, my sister; Ana from work" });
+```
+
+Free text the person writes as they would in a note: `label` above as a
+quiet heading, then a field with no border and no resize handle that grows
+with its text, in the note body's type. It saves as `ui.autosave` does,
+with no Save button. A faint tint on hover and focus shows it can be typed
+in. Use it for any free-text answer or note that stands on its own; keep
+`<textarea>` inside a `ui.formPage` for text saved with the rest of a form.
+
+`placeholder` is an example answer, with no "e.g." in front. A saved answer
+is drawn back into the same field, so there is no separate read view. The
+`name` must be unique on the page.
 
 ### ui.autosave
 
@@ -279,6 +332,19 @@ calling `action` with `{ notes: "<text>" }`. A saved field looks like any
 other: "Saving…" shows only when a save takes more than 400 ms, and a
 failed save shows "Couldn't save." with Retry. Write no caption about
 saving next to it.
+
+### Redrawing while someone types
+
+```html
+<textarea name="step_ingredients[]" data-refresh="preview"></textarea>
+```
+
+A field inside a form with `data-action` that has `data-refresh` sends the
+whole form to that action 300 ms after typing pauses, with `op` set to the
+attribute's value. Keep what the form holds as a draft and draw the page
+again from it, such as the ingredients a recipe step reads. Nothing is
+saved. The field being typed in keeps its text and caret through the
+render.
 
 ## ui.confirm
 
@@ -368,6 +434,36 @@ app draws a divider between them and the actions.
 
 `key` shortcuts keep working when the button is in the menu. `label` names
 the More button (default "More actions").
+
+Every item in the menu has an icon. An item with no `icon` gets one from the
+first word of its label (Edit, Rename, Delete, Remove, Archive, Favorite,
+Share, Download, Open, Add, New, Ask, Settings), or an empty slot so the
+labels stay in line. `danger` items are red; put them last.
+
+## ui.rowMenu
+
+The ⋯ menu at the end of one row of a list, with the same items a record's
+page puts in its More menu:
+
+```js
+`<li data-record="books/${b.id}"><button type="button" data-go="${b.id}">${title}</button>` +
+  aquamarine.ui.rowMenu([
+    { label: "Edit", go: `${b.id}/edit` },
+    { label: "Archive", action: "archive", value: b.id },
+    { label: "Delete book", action: "delete", value: b.id, danger: true }
+  ]) + `</li>`
+```
+
+Put it last in an `<li data-record="<collection>/<id>">` whose first child is
+the row's `data-go` button. The ⋯ shows while the pointer is over the row
+or the row has focus, and always on touch screens.
+
+Right-clicking the row opens the app's own menu with Open (the row's
+`data-go`), then these items, then Extension settings. A row without a
+`rowMenu` gets Open and Extension settings. Row actions run on the list's
+path, not the record's, so give each one the record's id as `value` and
+read it in the action. Items take the fields of an
+[overflowMenu](#uioverflowmenu) action except `collapse`, `primary` and `key`.
 
 ## ui.adaptiveButton
 

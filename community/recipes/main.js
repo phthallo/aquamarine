@@ -211,15 +211,19 @@ function listPage(recipes, everyone, size) {
     const d = r.data;
     const time = minutesText(totalMinutes(d));
     const tags = compact ? [] : (r.tags || []).slice(0, 3);
-    return `<li><button type="button" class="ext-item" data-go="${escape(r.id)}">` +
+    const menu = aquamarine.ui.rowMenu([
+      { label: "Edit", go: `${r.id}/edit` },
+      { label: "Delete recipe", action: "delete", value: r.id, danger: true }
+    ]);
+    return `<li data-record="${COLLECTION}/${escape(r.id)}"><button type="button" class="ext-item" data-go="${escape(r.id)}">` +
       (d.photo ? `<span class="recipe-thumb" aria-hidden="true">${aquamarine.ui.image(d.photo)}</span>` : "") +
       `<span class="ext-item-text"><strong>${escape(d.name)}</strong>${d.description && !compact ? `<span class="muted ext-clamp">${escape(d.description)}</span>` : ""}</span>` +
       `${tags.length ? `<span class="ext-tags">${tags.map((t) => aquamarine.ui.tag(t, { link: false })).join("")}</span>` : ""}` +
-      `<span class="ext-aside">${escape(time)}</span></button></li>`;
+      `<span class="ext-aside">${escape(time)}</span></button>${menu}</li>`;
   }).join("");
   const empty = everyone.length
     ? `<div class="ext-empty"><p>No recipe matches these filters.</p><button type="button" class="btn" data-action="clear">Show all recipes</button></div>`
-    : `<div class="ext-empty"><p>Write one in, or import one from a web page.</p><button type="button" class="btn" data-go="new">Add a recipe</button></div>`;
+    : `<div class="ext-empty"><p>No recipes yet.</p><button type="button" class="btn" data-go="new">Add a recipe</button></div>`;
   const count = filterCount();
   const toggle = everyone.length
     ? `<button type="button" class="btn small${count ? " on" : ""}" data-action="filters" aria-pressed="${showFilters}">${count ? `Filter · ${count}` : "Filter"}</button>`
@@ -349,7 +353,7 @@ function stepFieldset(step, i, steps, inputs) {
       `<label class="ext-field recipe-instruction"><span>Instruction</span><textarea name="step_instruction[]" rows="2" maxlength="2000" placeholder="e.g. cream together until fluffy">${escape(step.instruction || "")}</textarea></label>` +
       `<label class="ext-field recipe-minutes"><span>Minutes</span><input type="number" name="step_minutes[]" value="${escape(step.minutes ?? "")}" min="0" step="1"></label>` +
     `</div>` +
-    `<label class="ext-field"><span>Ingredients it adds, one per line</span><textarea name="step_ingredients[]" rows="${Math.max(2, (step.ingredients || []).length + 1)}" placeholder="e.g. ½ cup butter, softened">${escape((step.ingredients || []).map(ingredientLine).join("\n"))}</textarea></label>` +
+    `<label class="ext-field"><span>Ingredients it adds, one per line</span><textarea name="step_ingredients[]" data-refresh="preview" rows="${Math.max(2, (step.ingredients || []).length + 1)}" placeholder="e.g. ½ cup butter, softened">${escape((step.ingredients || []).map(ingredientLine).join("\n"))}</textarea></label>` +
     // What the lines were read as, each in its category's colour.
     ((step.ingredients || []).length ? `<ul class="ext-chips recipe-parsed" aria-label="Read as">${step.ingredients.map((g) => `<li class="recipe-cat-${categoryOf(g)}" title="${escape(CATEGORY_NAMES.get(categoryOf(g)) || "")}">${ingredientText(g, 1)}</li>`).join("")}</ul>` : "") +
     (earlier ? `<fieldset class="recipe-uses"><legend>Combines</legend>${earlier}</fieldset>` : "") +
@@ -571,15 +575,17 @@ aquamarine.views.register({
     if (name === "servings") { const n = Number(data.value); if (n > 0) servingsFor.set(id, n); return; }
     if (name === "view") { await aquamarine.records.update(COLLECTION, id, { view: data.value === "table" ? "table" : "steps" }); return; }
     if (name === "delete") {
-      const record = await aquamarine.records.get(COLLECTION, id);
-      await aquamarine.records.delete(COLLECTION, id);
-      deleted.set(id, record);
+      // From a list row's menu the recipe is the value, not the page.
+      const target = String(data.value || id);
+      const record = await aquamarine.records.get(COLLECTION, target);
+      await aquamarine.records.delete(COLLECTION, target);
+      deleted.set(target, record);
       if (record.data.photo) {
         setTimeout(() => {
-          if (deleted.get(id) === record) aquamarine.files.delete(record.data.photo).catch(() => {});
+          if (deleted.get(target) === record) aquamarine.files.delete(record.data.photo).catch(() => {});
         }, PHOTO_KEPT_MS);
       }
-      return { go: "", toast: { text: `Deleted ${record.data.name}`, undo: { action: "restore", value: id, label: "Undo" } } };
+      return { go: "", toast: { text: `Deleted ${record.data.name}`, undo: { action: "restore", value: target, label: "Undo" } } };
     }
     if (name === "restore") {
       const record = deleted.get(String(data.value));
@@ -591,7 +597,8 @@ aquamarine.views.register({
     // Enter in the address field presses the hidden Save, so a form with an
     // address and no name imports too.
     const importUrl = String(data.import_url || "").trim();
-    if (name === "save" && (data.op === "import" || (importUrl && !String(data.recipe_name || "").trim()))) {
+    const saving = !data.op || data.op === "save";
+    if (name === "save" && (data.op === "import" || (saving && importUrl && !String(data.recipe_name || "").trim()))) {
       if (!importUrl) { problem = "Paste the address of a recipe page."; drafts.set(path, formToDraft(data)); return; }
       try {
         drafts.set(path, importedDraft(await aquamarine.web.recipe(importUrl)));
