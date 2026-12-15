@@ -21,6 +21,7 @@ pub const CASES: &[Case] = &[
     case("sealed/key-token-create", key_token_create),
     case("sealed/key-token-opens-and-seals", key_token_ring),
     case("sealed/key-token-opens-notes-through-mcp", key_token_mcp),
+    case("sealed/today-marks-encrypted-events", today_mcp),
     case(
         "sealed/assistant-model-gets-no-ciphertext",
         assistant_no_ciphertext,
@@ -1059,6 +1060,38 @@ fn mcp_text(
         .call_out("POST", "/mcp", &headers, Some(body.to_string().as_bytes()))?;
     resp.status(200)?;
     Ok(resp.at(pointer).as_str().unwrap_or_default().to_string())
+}
+
+/// The MCP tool `today` lists a sealed event with a note that it is
+/// encrypted and no ciphertext. A token that carries keys can't hold the
+/// task and routine scopes `today` needs, so no MCP client opens one here.
+fn today_mcp(env: &Env) -> Outcome {
+    let Sealed {
+        ws, events: key, ..
+    } = sealed_workspace(env)?;
+    let dinner = Uuid::new_v4().to_string();
+    let ciphertext = seal(
+        &key,
+        &ws,
+        "calendar_events",
+        &dinner,
+        json!({ "title": "Dinner", "location": "Home", "meeting_url": "", "record_refs": "" }),
+    )?;
+    ws.post(
+        "/calendar_events",
+        json!({ "id": dinner, "ciphertext": ciphertext, "key_version": 1,
+                "starts_at": "2026-12-16T18:00:00Z", "ends_at": "2026-12-16T19:00:00Z" }),
+    )?
+    .status(201)?;
+    let plain = ws.scoped(&["read:tasks", "read:calendar", "read:routines"])?;
+    let read = mcp_tool(&ws, &plain, "today", json!({ "date": "2026-12-16" }))?;
+    if read.contains("Dinner") || read.contains(&ciphertext) || !read.contains(&dinner) {
+        return Err(format!("today answered {read}"));
+    }
+    if !read.contains("can't be read here") {
+        return Err(format!("the sealed event is not marked encrypted: {read}"));
+    }
+    Ok(())
 }
 
 /// The MCP notes and events tools open sealed rows for a token that holds

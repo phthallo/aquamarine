@@ -450,6 +450,7 @@ message reaches the tool (`src/routes/ai/endpoint.rs`, `create`, `sign_in`,
 | `routines_start` | `write:routines` |
 | `events_list` | `read:calendar` |
 | `events_create`, `events_update`, `events_delete` | `write:calendar` |
+| `today` | `read:tasks`, `read:calendar` and `read:routines` |
 | `search` | any `read:` scope |
 
 The in-app assistant has more tools (`AI_TOOLS` in the same file: `notes_move`,

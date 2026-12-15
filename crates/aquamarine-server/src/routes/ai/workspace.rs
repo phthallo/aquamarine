@@ -73,7 +73,8 @@ impl Writes {
 /// One of `McpWorkspace::AGENT_TOOLS`.
 pub(super) struct Tool {
     pub(super) name: &'static str,
-    /// The `ApiScope` an MCP token needs, or [`ANY_READ`] or [`ANY_WRITE`].
+    /// The `ApiScope` an MCP token needs, several separated by spaces when
+    /// it needs them all, or [`ANY_READ`] or [`ANY_WRITE`].
     pub(super) scope: &'static str,
     pub(super) write: bool,
     pub(super) description: &'static str,
@@ -85,6 +86,22 @@ pub(super) const ANY_READ: &str = "any read";
 /// Any write scope, or `run:workflows`, will do. The tool
 /// itself only reads.
 pub(super) const ANY_WRITE: &str = "any write";
+/// What `today` reads, as `GET /today` does, besides the workspace.
+const TODAY_SCOPES: &str = "read:tasks read:calendar read:routines";
+/// The oldest overdue tasks `today` lists.
+const TODAY_OVERDUE: usize = 20;
+
+/// The scopes of a [`Tool::scope`] that names them, all of which it needs.
+pub(super) fn each_scope(scope: &str) -> impl Iterator<Item = &str> {
+    scope.split(' ')
+}
+
+/// Whether the workspace tool `name` reads or writes calendar events, so it
+/// opens them with a key ring where they are end-to-end encrypted.
+pub(super) fn reads_events(name: &str) -> bool {
+    name.starts_with("events_") || name == "today"
+}
+
 /// Served to MCP clients only, by `endpoint::call`; the app's own AI never
 /// sees them, so no run can start a workflow, and no run marks the person's
 /// notifications read before they have seen them.
@@ -417,6 +434,13 @@ pub(super) fn tools() -> Vec<Tool> {
             &["id"],
         ),
         tool(
+            "today",
+            TODAY_SCOPES,
+            "What is on your Today for a day, today by default: `tasks` scheduled or due that day, `overdue` tasks (the oldest 20, with `overdue_count`), calendar `events` and the `routines` set for that weekday. Each task and event has `when`, its day and time in words.",
+            json!({ "date": { "type": "string", "description": "YYYY-MM-DD" } }),
+            &[],
+        ),
+        tool(
             "search",
             ANY_READ,
             "Search notes, tasks, projects, routines, calendar events (by title and location) and extension records (by their title field); only the families the token can read are searched. Notes, tasks and events come best title match first: the title equal to the query, then starting with it, then holding it, then a match in the body only.",
@@ -653,7 +677,7 @@ pub(super) async fn run(
 ) -> Result<Reply, ApiError> {
     let collection = if name.starts_with("notes_") {
         Some("pages")
-    } else if name.starts_with("events_") {
+    } else if reads_events(name) {
         Some("calendar_events")
     } else {
         None
@@ -2146,6 +2170,47 @@ async fn result(
             };
             one(conn, ws, "RoutineRun", run).await?
         }
+        "today" => {
+            let date = if present(args, "date") {
+                time::parse_date(&text(args, "date")).ok_or_else(|| refused("invalid date"))?
+            } else {
+                time::today(ws.zone)
+            };
+            let day = views::day(conn, ws, writes.user, date).await?;
+            let listed: Vec<tasks::Stored> = day.scheduled.into_iter().chain(day.due).collect();
+            let overdue_count = day.overdue.len();
+            let overdue = &day.overdue[..overdue_count.min(TODAY_OVERDUE)];
+            let start = time::local(ws.zone, date.and_time(NaiveTime::MIN));
+            let end = time::local(ws.zone, (date + Days::new(1)).and_time(NaiveTime::MIN));
+            let events =
+                calendar::occurring_json(conn, account, (start, end), ws.zone, 500, keys).await?;
+            let routines = records::routines(conn, ws.zone, &day.routines).await?;
+            let brief_tasks = |found: Vec<aquamarine_core::api::tasks::Task>| -> Vec<Value> {
+                found
+                    .iter()
+                    .map(|t| brief(&json!(t), TODAY_TASK_FIELDS, ws.zone))
+                    .collect()
+            };
+            let routines: Vec<Value> = routines
+                .iter()
+                .map(|r| {
+                    let mut routine = brief(r, &["id", "name", "finish_by"], ws.zone);
+                    routine["steps"] = json!(r["steps"].as_array().map_or(0, Vec::len));
+                    routine
+                })
+                .collect();
+            json!({
+                "date": date.to_string(),
+                "tasks": brief_tasks(tasks::serialize(conn, ws, &listed).await?),
+                "overdue": brief_tasks(tasks::serialize(conn, ws, overdue).await?),
+                "overdue_count": overdue_count,
+                "events": events
+                    .iter()
+                    .map(|e| brief(e, TODAY_EVENT_FIELDS, ws.zone))
+                    .collect::<Vec<_>>(),
+                "routines": routines,
+            })
+        }
         "search" => search(conn, ws, &text(args, "query"), |_| true).await?,
         _ => return Err(ApiError::not_found()),
     })
@@ -2312,6 +2377,50 @@ pub(super) async fn search(
         "events": events,
         "records": records,
     }))
+}
+
+/// The fields of a task that `today` lists.
+const TODAY_TASK_FIELDS: &[&str] = &[
+    "id",
+    "title",
+    "status",
+    "priority",
+    "due_on",
+    "scheduled_at",
+    "duration_minutes",
+    "project_id",
+    "assignee_id",
+];
+/// The fields of an event that `today` lists. A sealed event the reader
+/// cannot open keeps its ciphertext, which the MCP endpoint and the model's
+/// copy replace with a note that it is encrypted.
+const TODAY_EVENT_FIELDS: &[&str] = &[
+    "id",
+    "title",
+    "starts_at",
+    "ends_at",
+    "all_day",
+    "location",
+    "read_only",
+    "ciphertext",
+    "key_version",
+];
+
+/// `record`'s `fields` that are set, with `when` as [`with_when`] adds it.
+fn brief(record: &Value, fields: &[&str], zone: Tz) -> Value {
+    let mut out: Map<String, Value> = fields
+        .iter()
+        .filter_map(|f| {
+            record
+                .get(*f)
+                .filter(|v| !v.is_null())
+                .map(|v| ((*f).to_string(), v.clone()))
+        })
+        .collect();
+    if let Some(words) = when(record, zone, time::today(zone)) {
+        out.insert("when".into(), json!(words));
+    }
+    Value::Object(out)
 }
 
 /// A saved task or event with `when`: its day and time as a reply names

@@ -99,7 +99,7 @@ impl Caller {
         match scope {
             ANY_READ => READ_SCOPES.iter().any(|s| self.session.allows(s)),
             ANY_WRITE => any_write_or_workflows(&self.session),
-            _ => self.session.allows(scope),
+            _ => workspace::each_scope(scope).all(|s| self.session.allows(s)),
         }
     }
 
@@ -453,8 +453,13 @@ async fn denial(message: &Map<String, Value>, caller: &Caller) -> Result<Option<
         }
         _ => return Ok(None),
     };
-    Ok((!session.allows(scope))
-        .then(|| json!({ "error": format!("scope {scope} required"), "scopes": [scope] })))
+    let missing: Vec<&str> = workspace::each_scope(scope)
+        .filter(|s| !session.allows(s))
+        .collect();
+    Ok((!missing.is_empty()).then(|| {
+        let names = missing.join(", ");
+        json!({ "error": format!("scope {names} required"), "scopes": missing })
+    }))
 }
 
 /// The MCP server of one request's workspace; [`Caller`] comes with the
