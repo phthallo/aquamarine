@@ -15,8 +15,10 @@
 // every sidebar link (People's included), the note in the page tree,
 // Settings, a tag chip, Today's "Open calendar" and a tab. A single click
 // must not add or close a tab with either setting; only a double click,
-// with the setting on, adds exactly one.
-// Then the phone pass, at 390x844 with touch, where a tap opens a link at
+// with the setting on, adds exactly one. Then, in a short window, it checks
+// that scrollIntoView in Settings scrolls only the settings pane, never the
+// shell around it.
+// Last, the phone pass, at 390x844 with touch, where a tap opens a link at
 // once with either setting: it taps each link in the drawer (People and the
 // note included), which must close the drawer, each item of the bottom bar,
 // and Settings and an open tab in the More sheet.
@@ -148,6 +150,34 @@ async function installPeople(context, url, appPath) {
     throw new Error(`installing People: ${e.message.split("\n")[0]}`);
   }
   console.log("installed People from the local community index");
+  await page.close();
+}
+
+// In a short window, scrollIntoView on a setting below the fold scrolls the
+// settings pane and nothing around it: the page, the shell, the sidebar and
+// the content box keep scrollTop 0, so the tab strip stays in view.
+async function shellStays(context, url, appPath) {
+  const page = await context.newPage();
+  await page.setViewportSize({ width: 1396, height: 468 });
+  await page.goto(`${url}${appPath}#/settings/general`);
+  const target = page.locator("#pref-double_click_new_tab");
+  if (!(await target.waitFor({ state: "attached", timeout: 30000 }).then(() => true, () => false))) {
+    await page.close();
+    return fail("shell scroll: Settings › General has no #pref-double_click_new_tab");
+  }
+  const result = await target.evaluate((el) => {
+    el.scrollIntoView();
+    const tops = { page: document.scrollingElement.scrollTop };
+    for (const s of [".app", ".app > .side", ".app > .content"]) tops[s] = document.querySelector(s)?.scrollTop ?? 0;
+    const pane = document.querySelector(".workspace .main").getBoundingClientRect();
+    const at = el.parentElement.getBoundingClientRect();
+    return { tops, shown: at.top >= pane.top && at.bottom <= pane.bottom };
+  });
+  const moved = Object.entries(result.tops).filter(([, top]) => top !== 0);
+  if (moved.length) fail(`shell scroll: scrollIntoView in Settings scrolled ${moved.map(([s, top]) => `${s} to ${top}`).join(", ")}`);
+  else if (!result.shown) fail("shell scroll: scrollIntoView in Settings left the switch outside the settings pane");
+  else console.log("ok   scrollIntoView in Settings scrolls only the settings pane");
+  if (moved.length || !result.shown) await page.screenshot({ path: join(out, "shell-scroll.png") }).catch(() => {});
   await page.close();
 }
 
@@ -412,6 +442,7 @@ try {
   await authorize(context, started.url, seeded);
   await installPeople(context, started.url, `/${seeded.account}/app`);
   for (const doubleClick of [false, true]) await walk(context, started.url, seeded, doubleClick);
+  await shellStays(context, started.url, `/${seeded.account}/app`);
   const state = await context.storageState({ indexedDB: true });
   for (const doubleClick of [false, true]) await walkPhone(browser, started.url, seeded, state, doubleClick);
   console.log(failures.length ? `${failures.length} failed; screenshots and the server log are in ${out}` : "click walk passed");
