@@ -389,7 +389,8 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
   };
   const titleOf = (item: Item) => (item.kind === "task" ? item.task.title : item.kind === "proposed" ? item.placement.title : item.event.title) || "Untitled";
   // The blocks of a cluster with more overlaps than lanes, behind a "+N"
-  // button at its top that opens them in the list the all-day row uses.
+  // button at the first hidden block's start that opens them in the list the
+  // all-day row uses.
   const MoreBlocks = (p: { more: More<Item>; date: string; top: string }) => {
     const [opened, setOpened] = createSignal(false);
     return (

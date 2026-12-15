@@ -27,7 +27,7 @@ export interface Placed<T> extends Timed<T> {
 }
 
 // The blocks of one cluster left out for want of lanes, shown from a "+N"
-// button at the top of the cluster.
+// button at the start of the earliest of them.
 export interface More<T> {
   start: Date;
   hidden: Timed<T>[];
@@ -60,7 +60,8 @@ export function fitLanes<T>(items: Timed<T>[], max: number, hourHeight = HOUR_HE
     const count = laneEnds.length;
     if (count > max) {
       for (const { timed, lane } of cluster) if (lane < max) result.push({ ...timed, lane, lanes: max, capped: true });
-      more.push({ start: cluster[0].timed.start, hidden: cluster.filter((c) => c.lane >= max).map((c) => c.timed) });
+      const hidden = cluster.filter((c) => c.lane >= max).map((c) => c.timed);
+      more.push({ start: hidden[0].start, hidden });
     } else {
       for (const { timed, lane } of cluster) result.push({ ...timed, lane, lanes: count });
     }
