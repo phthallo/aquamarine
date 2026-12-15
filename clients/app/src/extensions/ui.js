@@ -329,7 +329,7 @@ export function image(handle, { alt = "", round = false, size = 0 } = {}) {
 }
 
 export function imageInput(name, { label = "Choose a photo" } = {}) {
-  return html`<label class="ext-image-input"><input type="file" accept="image/png,image/jpeg,image/webp,image/gif" data-image-input><input type="hidden" name="${name}"><span class="btn small">${label}</span></label>`;
+  return html`<label class="ext-image-input"><input type="file" accept="image/png,image/jpeg,image/webp,image/gif" data-image-input><input type="hidden" name="${name}"><span class="btn">${label}</span></label>`;
 }
 
 // A row of tabs, each going to a path of the view; `current` is the path

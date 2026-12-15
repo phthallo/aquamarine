@@ -2209,7 +2209,7 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .settings .row:not(.block) > :is(select, .segment, .tz-trigger) { flex: 0 1 var(--settings-control); width: var(--settings-control); min-width: 0; }
 .settings .row:not(.block) > .segment > button { flex: 1; }
 /* As tall as the selects and fields beside it. */
-.settings .row:not(.block) > .segment { min-height: 36px; }
+.settings .row:not(.block) > .segment { min-height: var(--btn-h); }
 .settings .row.block { flex-direction: column; align-items: stretch; }
 .settings .secret { display: flex; align-items: flex-start; gap: 8px; }
 .settings .secret .token { flex: 1; min-width: 0; }
@@ -2239,8 +2239,7 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .settings .row.add-row { flex-direction: column; align-items: stretch; flex-wrap: nowrap; gap: 8px; }
 .add-row-line { display: flex; align-items: center; gap: 8px; }
 .add-row-line > input { flex: 1 1 auto; min-width: 0; width: auto; }
-/* Add is as tall as the field beside it. */
-.add-row-line > button { flex: none; align-self: stretch; height: auto; min-width: 64px; }
+.add-row-line > button { flex: none; min-width: 64px; }
 .add-row-details { display: flex; flex-direction: column; gap: 10px; }
 .add-row-error { min-height: calc(var(--text-xs) * 1.5); margin-top: -4px; font-size: var(--text-xs); line-height: 1.5; color: var(--danger); }
 /* A borderless button alone on a row: its text lines up with the labels above. */
@@ -2765,7 +2764,7 @@ body:has(.today-tray .composer, .canvas-page) .ai-pill-ask:not(:focus-within, :h
 
 /* Tag and category pickers */
 .pick { position: relative; }
-.pick .box { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: 36px; padding: 4px 6px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--bg); cursor: text; transition: border-color var(--t-state) var(--ease-out); }
+.pick .box { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: var(--btn-h); padding: 4px 6px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--bg); cursor: text; transition: border-color var(--t-state) var(--ease-out); }
 .pick .box:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
 .pick .box input { flex: 1 1 48px; min-width: 48px; min-height: 26px; padding: 0 4px; border: 0; background: none; }
 .pick .box input:focus { outline: none; }
@@ -3117,7 +3116,7 @@ form:not(:has(select[data-picker="choices"] option:checked)) .ext-needs-choice {
 .ext-form > header .actions { display: flex; gap: 6px; }
 .ext-form textarea { min-height: 0; }
 .ext-form input, .ext-form select, .ext-form textarea { font-size: var(--text-base); color: var(--ink); }
-.ext-form input[type="tel"] { width: 100%; min-height: 36px; padding: 6px 10px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--bg); }
+.ext-form input[type="tel"] { width: 100%; min-height: var(--btn-h); padding: 4px 10px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--bg); }
 .ext-form-section { display: flex; flex-direction: column; gap: 12px; padding-top: 8px; }
 .ext-form-section > h2 { margin: 0; font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); }
 .ext-repeat { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
@@ -3136,7 +3135,7 @@ form:not(:has(select[data-picker="choices"] option:checked)) .ext-needs-choice {
 .ext-inline-field input[type="number"] { width: 80px; }
 .ext-field abbr { text-decoration: none; color: var(--danger); }
 /* Chrome draws a date field 1px taller than a text field. */
-.ext-field input:is([type="date"], [type="time"], [type="datetime-local"]) { box-sizing: border-box; height: 36px; }
+.ext-field input:is([type="date"], [type="time"], [type="datetime-local"]) { box-sizing: border-box; height: var(--btn-h); }
 .ext-field.invalid input, .ext-field.invalid select, .ext-field.invalid textarea { border-color: var(--danger); }
 .ext-field-error { color: var(--danger); }
 .field :is(input, select, textarea)[aria-invalid="true"] { border-color: var(--danger); }
@@ -3250,14 +3249,13 @@ button.ext-more { display: flex; margin: 12px auto 0; }
 .ext-combo-list li { padding: 5px 8px; border-radius: var(--radius-sm); font-size: var(--text-sm); color: var(--ink); cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (hover: hover) and (pointer: fine) { .ext-combo-list li:hover { background: var(--state-hover); } }
 .ext-combo-list li[aria-selected="true"] { background: var(--option-active); }
-.ext-tag-input { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; box-sizing: border-box; min-height: 36px; padding: 2px 4px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--bg); }
+.ext-tag-input { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; box-sizing: border-box; min-height: var(--btn-h); padding: 2px 4px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--bg); }
 /* A select drawn by frame.js: one field height with the other fields, the
    chosen option in full where the row has room, and a list like the app's menus. */
 .ext-select { position: relative; display: flex; min-width: 100%; }
 /* The same box, text size and height as the text fields beside it. */
-.ext-select-button { display: flex; align-items: center; gap: 8px; width: 100%; box-sizing: border-box; min-height: 36px; padding: 6px 10px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--bg); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.ext-select-button { display: flex; align-items: center; gap: 8px; width: 100%; box-sizing: border-box; min-height: var(--btn-h); padding-block: 4px; padding-left: 10px; border: 1px solid var(--line-strong); border-radius: var(--radius); background-color: var(--bg); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
 @media (max-width: 767.98px), (pointer: coarse) and (max-height: 500px) { .ext-select-button { font-size: 16px; } }
-@media (pointer: coarse) { .ext-select-button { min-height: 44px; } }
 .ext-select-button:focus-visible { outline: none; border-color: var(--accent); }
 .ext-select-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ext-select-button::after { content: ""; flex: none; width: 6px; height: 6px; margin: -3px 2px 0; border-right: 1.5px solid var(--ink-3); border-bottom: 1.5px solid var(--ink-3); transform: rotate(45deg); }
@@ -3347,7 +3345,7 @@ button.ext-more { display: flex; margin: 12px auto 0; }
 .erow .repeat-days { display: inline-flex; gap: 2px; padding-left: 11px; }
 .erow .repeat-days .chip { justify-content: center; min-width: 26px; min-height: 26px; padding: 0; }
 .confirm label.row { display: flex; align-items: center; gap: 8px; font-size: var(--text-sm); cursor: pointer; }
-.tz-trigger { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; min-height: 36px; padding: 6px 10px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--bg); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.tz-trigger { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; min-height: var(--btn-h); padding-block: 4px; padding-left: 10px; border: 1px solid var(--line-strong); border-radius: var(--radius); background-color: var(--bg); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
 .tz-trigger::after { content: ""; flex: none; width: 6px; height: 6px; margin: -3px 0 0 auto; border: solid var(--ink-3); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
 @media (hover: hover) and (pointer: fine) { .tz-trigger:hover { background: color-mix(in srgb, var(--ink) 6%, var(--bg)); } }
 .tz-trigger .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
