@@ -3251,7 +3251,10 @@ button.ext-more { display: flex; margin: 12px auto 0; }
 /* A select drawn by frame.js: one field height with the other fields, the
    chosen option in full where the row has room, and a list like the app's menus. */
 .ext-select { position: relative; display: flex; min-width: 100%; }
-.ext-select-button { display: flex; align-items: center; gap: 8px; width: 100%; box-sizing: border-box; height: 36px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--bg); color: var(--ink); font: inherit; font-size: var(--text-base); text-align: left; cursor: pointer; }
+/* The same box, text size and height as the text fields beside it. */
+.ext-select-button { display: flex; align-items: center; gap: 8px; width: 100%; box-sizing: border-box; min-height: 36px; padding: 6px 10px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--bg); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+@media (max-width: 767.98px), (pointer: coarse) and (max-height: 500px) { .ext-select-button { font-size: 16px; } }
+@media (pointer: coarse) { .ext-select-button { min-height: 44px; } }
 .ext-select-button:focus-visible { outline: none; border-color: var(--accent); }
 .ext-select-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ext-select-button::after { content: ""; flex: none; width: 6px; height: 6px; margin: -3px 2px 0; border-right: 1.5px solid var(--ink-3); border-bottom: 1.5px solid var(--ink-3); transform: rotate(45deg); }
