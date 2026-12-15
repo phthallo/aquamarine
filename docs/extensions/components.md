@@ -160,8 +160,9 @@ if (name === "save") {
 Pass `errors` (an object of field → message) and `error` (one message for
 the form) back to `ui.form` to show them. Options: `action` (default
 `"save"`), `submit` (button text), `cancel` (a path for a Cancel button),
-`title`, `fields` (which properties, in order) and `confirm` (ask this
-first).
+`title`, `back` (`{ label, go }` for the back link), `fields` (which
+properties, in order) and `confirm` (ask this first). With a `title` the
+form is a [`ui.formPage`](#uiformpage).
 
 `readForm` returns `{ data, errors, ok }` with the values converted to the
 schema's types. A field left empty is `null` in `data`, which
@@ -189,6 +190,95 @@ Two keywords the server ignores change how the form looks:
 
 The fields are named `f.<property>`, which keeps a property called `name`
 or `id` from being removed with the form properties of the same name.
+
+## Record pages and forms
+
+Every record page and edit form in the bundled extensions is built from
+these, so they line up the same way: the back link, then the title with
+its controls centred on it.
+
+### ui.recordHeader
+
+```js
+aquamarine.ui.recordHeader({
+  back: { label: "Recipes", go: "" },
+  title: recipe.data.title,
+  subtitle: "Serves 4 · 1 hr",
+  media: { image: recipe.data.photo, name: recipe.data.title },
+  record: `recipes/${recipe.id}`,
+  toggles: [{ label: "Favorite", icon: "star", on: recipe.data.favorite, action: "favorite", value: recipe.id }],
+  actions: [
+    { label: "Edit", icon: "pencil", go: `${recipe.id}/edit`, key: "e", primary: true },
+    { label: "Delete recipe", action: "delete", value: recipe.id, confirm: "Delete this recipe?", danger: true }
+  ]
+});
+```
+
+A record page has no filled button. The action marked `primary` stays
+in the row as an outlined button (its icon alone on a narrow pane), and
+the rest go in the More menu; `collapse: "never"` keeps another one in
+the row. Toggles are icon buttons with `aria-pressed`, drawn filled while
+`on`. `media` draws a photo, or the initials of `name` when there is
+none.
+
+### ui.formPage
+
+```js
+aquamarine.ui.formPage({
+  back: { label: book.data.name, go: book.id },
+  title: `Edit ${book.data.name}`,
+  action: "save",
+  fields: [
+    { html: aquamarine.ui.field("Name", html`<input name="name" value="${book.data.name}" required>`, { error: errors.name }) },
+    { title: "Details", html: aquamarine.ui.fieldRow(pagesField, shelfField) }
+  ],
+  error: problem
+});
+```
+
+Cancel and Save sit beside the title. Save stays off until something in
+the form changes (or the form comes back with errors), Ctrl+Enter saves,
+and leaving a changed form, by the back link, Cancel or Escape, asks
+"Discard changes?" first. `ready: true` turns Save on from the start, for
+a form the extension filled in for the person. `cancel` is the path Cancel goes to (the back
+link's by default). Put a field's own error under it with `ui.field`;
+`error` is for the form as a whole. New records are titled
+"New <singular>" and edits "Edit <name>".
+
+`ui.field(label, input, { error, required, hint })` is one labelled
+field, `ui.fieldRow(...fields)` sets fields side by side, and
+`ui.repeatRow(html, { remove: { label, action, value } })` is one of
+several rows of the same kind with a remove button at its end.
+
+### ui.inlineForm
+
+```js
+aquamarine.ui.inlineForm(html`<input name="idea" aria-label="Gift idea">`, { action: "gift", submit: "Add", cancel: { action: "close-gift" } });
+```
+
+A short form that opens in place, with Cancel and Save under it. It has
+the same Save and leaving rules as `ui.formPage`.
+
+### ui.section
+
+```js
+aquamarine.ui.section("Gift ideas", list, { count: gifts.length, action: { label: "Add", icon: "plus", action: "open-gift" } });
+```
+
+A heading with an optional count and at most one quiet action at the end
+of its row.
+
+### ui.autosave
+
+```js
+aquamarine.ui.autosave("notes", person.data.notes, { action: "notes", multiline: true, label: "Notes" });
+```
+
+A field that saves a second after typing stops and when it loses focus,
+calling `action` with `{ notes: "<text>" }`. A saved field looks like any
+other: "Saving…" shows only when a save takes more than 400 ms, and a
+failed save shows "Couldn't save." with Retry. Write no caption about
+saving next to it.
 
 ## ui.confirm
 
