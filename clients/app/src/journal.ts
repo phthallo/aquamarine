@@ -13,16 +13,24 @@ const pad = (n: number) => String(n).padStart(2, "0");
 // of `tz`, the workspace's zone that picks the daily note (unset: this
 // device's). Tasks link to an entry by its stamp, so one in a minute `body`
 // already has gets the seconds too, moved on until the stamp is free.
-export function journalEntry(at: Date, text: string, body = "", tz?: string): string {
+// `author`: the writer's name, given in a workspace with other members.
+export function journalEntry(at: Date, text: string, body = "", tz?: string, author?: string | null): string {
   const clock = wallClock(at, tz);
   const minute = `${pad(clock.hour)}:${pad(clock.minute)}`;
   const used = new Set(journalEntries(body).map((e) => e.anchor));
   let time = minute;
   for (let s = at.getSeconds(); used.has(time) && s < 60; s++) time = `${minute}:${pad(s)}`;
-  return `**${time}** ${text.trim()}`;
+  const name = author?.replace(/[*\n]/g, "").trim();
+  return `**${time}${name ? ` · ${name}` : ""}** ${text.trim()}`;
 }
 
-const STAMP = /^\*\*(\d{2}:\d{2}(?::\d{2})?)\*\*\s/;
+const STAMP = /^\*\*(\d{2}:\d{2}(?::\d{2})?)(?: · [^*\n]+)?\*\*\s/;
+
+// The writer's name for a journal entry: the person's own, in a workspace
+// with other members; none in a workspace of one.
+export function journalAuthor(me: { user: { name: string }; account: { others?: unknown[] } } | null | undefined) {
+  return me?.account.others?.length ? me.user.name : null;
+}
 
 // The HH:MM or HH:MM:SS stamp an entry starts with, which tasks made from
 // it keep.

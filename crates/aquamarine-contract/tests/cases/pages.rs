@@ -14,6 +14,7 @@ pub const CASES: &[Case] = &[
     case("pages/create-invalid", create_invalid),
     case("pages/show", show),
     case("pages/update", update),
+    case("pages/edited-by", edited_by),
     case("pages/versions", versions),
     case("pages/update-frontmatter", update_frontmatter),
     case("pages/links-and-changes", links_and_changes),
@@ -571,6 +572,54 @@ fn show(env: &Env) -> Outcome {
         .status(404)?;
     ws.get(&format!("/pages/{id}"))?
         .same("/title", json!("Ideas"))
+}
+
+/// In a workspace of one a note names no editor; once there are two
+/// members, it names the last one who changed its title or body, and /me
+/// lists the other members by name.
+fn edited_by(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let id = ws.create("/pages", json!({ "title": "Plan", "body": "Alone" }))?;
+    let alone = ws.get(&format!("/pages/{id}"))?;
+    if alone.at("/edited_by") != &Value::Null {
+        return Err(format!(
+            "a workspace of one named {}",
+            alone.at("/edited_by")
+        ));
+    }
+    ws.get("/me")?.same("/account/others", Value::Null)?;
+
+    let (identity, lee, _, _) = env.identity("lee", Some("Lee"))?;
+    let lee = lee.ok_or("no user")?;
+    env.member(ws.account_id, lee, 0)?;
+    let token = env.session(identity, None, None)?;
+    let account = ws.account();
+    let as_lee = |method: &str, path: &str, body: &Value| {
+        env.call(method, path, Some(&token), Some(&account), Body::Json(body))
+    };
+    as_lee(
+        "PATCH",
+        &format!("/pages/{id}"),
+        &json!({ "body": "Lee's words" }),
+    )?
+    .ok()?;
+    ws.get(&format!("/pages/{id}"))?.same(
+        "/edited_by",
+        json!({ "id": lee.to_string(), "name": "Lee" }),
+    )?;
+    ws.get("/me")?.same(
+        "/account/others",
+        json!([{ "user_id": lee.to_string(), "name": "Lee" }]),
+    )?;
+
+    // A change that leaves the text alone keeps the editor.
+    ws.post(&format!("/pages/{id}/favorite"), json!({}))?.ok()?;
+    ws.get(&format!("/pages/{id}"))?
+        .same("/edited_by/name", json!("Lee"))?;
+    ws.patch(&format!("/pages/{id}"), json!({ "title": "Kim's plan" }))?
+        .ok()?;
+    ws.get(&format!("/pages/{id}"))?
+        .same("/edited_by/name", json!("Kim"))
 }
 
 fn update(env: &Env) -> Outcome {

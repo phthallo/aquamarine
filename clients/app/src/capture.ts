@@ -3,7 +3,7 @@ import { Superseded } from "./api";
 import { isoDate } from "./format";
 import { TASK_LINE } from "./quick_parse";
 import type { AiBlock, AiRun, JournalSource } from "./types";
-import { aiNote, entryAnchor, journalEntries, journalEntry, withAddition, withJournalEntry, withoutJournalEntry } from "./journal";
+import { aiNote, entryAnchor, journalAuthor, journalEntries, journalEntry, withAddition, withJournalEntry, withoutJournalEntry } from "./journal";
 import { errorText, note, undoNote } from "./notify";
 import type { Upload } from "./attachments";
 import { CORE, keysFor } from "./collection_keys";
@@ -872,7 +872,7 @@ export class CaptureChat {
       const body = await this.body(page.id);
       current();
       if (body == null) throw new Error("The daily note couldn't be opened.");
-      const entry = journalEntry(message.sent, message.text, body, this.store.timezone);
+      const entry = journalEntry(message.sent, message.text, body, this.store.timezone, journalAuthor(this.store.me));
       // The write is queued before updatePage first waits; marked written
       // at once, so abandonWrites never keeps a message already in the note.
       const queued = store.updatePage(page.id, { body: withJournalEntry(body, entry) });

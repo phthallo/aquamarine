@@ -3103,7 +3103,7 @@ export class Store extends EventTarget {
     const known = this.pages.get(id);
     const now = new Date().toISOString();
     const edited = attrs.title != null || attrs.body != null || attrs.icon !== undefined;
-    const page = { ...(known || { id, title: "", tags: [], links: [] }), ...attrs, id, updated_at: now, ...(edited ? { edited_at: now } : {}) } as Page;
+    const page = { ...(known || { id, title: "", tags: [], links: [] }), ...attrs, id, updated_at: now, ...(edited ? { edited_at: now, edited_by: undefined } : {}) } as Page;
     this.pages.set(id, page);
     const baseBody = attrs.body != null ? base ?? known?.body : undefined;
     // The record's updated_at is the server's while no write to it waits;
