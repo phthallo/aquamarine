@@ -1811,11 +1811,11 @@ a.record-card.missing { color: var(--ink-3); font-style: italic; }
    text's. */
 @container (min-width: 1000px) {
   .doc :has(> .suggest-pills) { position: relative; }
-  .doc .suggest-pills { position: absolute; top: 0; right: calc(100% + 16px); width: 164px; text-align: right; }
+  .doc .suggest-pills { position: absolute; top: 0; right: calc(100% + 28px); width: 152px; text-align: right; }
   /* A list item's text is indented 22px per level. */
-  .doc .rich li .suggest-pills { right: calc(100% + 38px); }
-  .doc .rich li li .suggest-pills { right: calc(100% + 60px); }
-  .doc .rich li li li .suggest-pills { right: calc(100% + 82px); }
+  .doc .rich li .suggest-pills { right: calc(100% + 50px); }
+  .doc .rich li li .suggest-pills { right: calc(100% + 72px); }
+  .doc .rich li li li .suggest-pills { right: calc(100% + 94px); }
   .doc .suggest-pills > * { margin-left: 0; }
   .doc .suggest-pills > * + *::before { content: "\A"; white-space: pre; }
   .doc .suggest-pills .suggest-plan > span { white-space: normal; }
