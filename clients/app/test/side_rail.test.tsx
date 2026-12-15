@@ -20,7 +20,7 @@ async function mount(sidebar: object = {}) {
   const root = document.createElement("div");
   document.body.append(root);
   const dispose = render(() => <Shell store={store} />, root);
-  const side = await vi.waitFor(() => root.querySelector<HTMLElement>("aside.side") ?? Promise.reject(new Error("no sidebar")));
+  const side = await vi.waitFor(() => root.querySelector<HTMLElement>(".app .side") ?? Promise.reject(new Error("no sidebar")));
   return { root, side, dispose };
 }
 

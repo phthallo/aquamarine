@@ -60,7 +60,7 @@ ${WEEK} .witem:is(.wevent, .wtask) > button { border-radius: 0; background: none
 
 // Black chrome, a gradient page header, a heavy title, pill tabs and chips.
 export const SPOTIFY_CSS = `
-.app > .side { background: #000000; border-right: 0; ${regionTokens("#000000", "#ffffff", "#b3b3b3")} }
+.app .side { background: #000000; border-right: 0; ${regionTokens("#000000", "#ffffff", "#b3b3b3")} }
 .app > .status { background: #000000; border-top: 0; }
 .side nav a[aria-current="page"] { background: #2a2a2a; color: var(--ink); font-weight: 700; }
 .workspace .tabs { background: #000000; border-bottom: 0; }
@@ -108,7 +108,7 @@ ${WEEK} .witem .time { opacity: 1; }`;
 // Channel-style headers with a dark hairline, quiet square-ish chips and
 // a darker well for the status bar.
 export const DISCORD_CSS = `
-.app > .side { border-right: 0; }
+.app .side { border-right: 0; }
 .app > .status { border-top: 0; background: color-mix(in srgb, var(--surface-2) 70%, var(--surface)); }
 .side nav a, .side nav button.nav { font-weight: 500; }
 @media (hover: hover) and (pointer: fine) { .side nav a:hover, .side nav button.nav:hover { background: color-mix(in srgb, var(--ink-2) 12%, transparent); } }
@@ -157,7 +157,7 @@ ${WEEK} .witem .time { font-size: 12px; }`;
 // ink and panel titles are black-weight.
 export const slackCss = (side: string) => `
 :root { --font-sans: Lato, "Helvetica Neue", Arial, sans-serif; }
-.app > .side { background: ${side}; border-right: 0; ${regionTokens(side, "#ffffff", "#cfc3cf")} --accent: #ffffff; --focus: #ffffff; }
+.app .side { background: ${side}; border-right: 0; ${regionTokens(side, "#ffffff", "#cfc3cf")} --accent: #ffffff; --focus: #ffffff; }
 .app > .status { background: ${side}; border-top: 0; color: #cfc3cf; }
 .side .workspace .name { font-size: 18px; font-weight: 900; }
 .side .tree-head { font-size: 15px; font-weight: 400; }
@@ -308,7 +308,7 @@ ${WEEK} .witem.wtask .title::before { content: "[ ] "; color: var(--ink-2); }`;
 // ring checkboxes and soft rounded panels.
 export const MACOS_CSS = `
 :root { --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", system-ui, sans-serif; }
-.app > .side { background: color-mix(in srgb, var(--surface-2) 85%, transparent); backdrop-filter: blur(30px) saturate(1.8); }
+.app .side { background: color-mix(in srgb, var(--surface-2) 85%, transparent); backdrop-filter: blur(30px) saturate(1.8); }
 .side nav a, .side nav button.nav { font-size: 13px; }
 .side nav a[aria-current="page"] { background: color-mix(in srgb, var(--ink) 10%, transparent); font-weight: 400; }
 .side nav .glyph { color: var(--accent); }
@@ -372,7 +372,7 @@ export const RETRO_CSS = `
 .leaf-body { box-shadow: ${SUNKEN}; }
 .tab { border: 0; color: #ffffff; }
 .tab[aria-selected="true"] { background: #c0c0c0; color: #000000; box-shadow: ${RAISED}; }
-.app > .side { border-right: 0; box-shadow: ${RAISED}; }
+.app .side { border-right: 0; box-shadow: ${RAISED}; }
 .side nav a[aria-current="page"] { background: #000080; color: #ffffff; }
 .side nav a[aria-current="page"] .glyph { color: #ffffff; }
 .app > .status { box-shadow: ${SUNKEN}; border-top: 0; }
@@ -425,7 +425,7 @@ ${WEEK} .witem .time { color: inherit; }`;
 // with a soft shadow, and a quiet tint for the open tab.
 export const CLAUDE_CSS = `
 :root { --font-serif: "Tiempos Text", "Copernicus", "Source Serif 4", ui-serif, Georgia, "Iowan Old Style", serif; }
-.app > .side { border-right: 0; }
+.app .side { border-right: 0; }
 .side nav a, .side nav button.nav { border-radius: 8px; }
 .side nav a[aria-current="page"] { background: color-mix(in srgb, var(--ink) 6%, transparent); }
 .app > .status { border-top: 0; background: var(--bg); }
