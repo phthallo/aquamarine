@@ -3117,6 +3117,7 @@ form:not(:has(select[data-picker="choices"] option:checked)) .ext-needs-choice {
 .ext-field input:is([type="date"], [type="time"], [type="datetime-local"]) { box-sizing: border-box; height: 36px; }
 .ext-field.invalid input, .ext-field.invalid select, .ext-field.invalid textarea { border-color: var(--danger); }
 .ext-field-error { color: var(--danger); }
+.field :is(input, select, textarea)[aria-invalid="true"] { border-color: var(--danger); }
 
 /* ui.recordHeader, ui.formPage, ui.section, ui.inlineForm, ui.autosave. */
 .ext-html > header.ext-record-head { align-items: center; flex-wrap: nowrap; gap: 12px; }

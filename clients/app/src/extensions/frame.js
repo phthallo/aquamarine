@@ -690,8 +690,8 @@ function recordMenuItems(about) {
 }
 
 // Why a field fails the checks its markup asks for, in the words the
-// toolkit's own form checks use.
-function problemOf(el) {
+// toolkit's own form checks use. The app's own forms use it too (ui/check_fields.ts).
+export function problemOf(el) {
   var v = el.validity;
   if (v.valueMissing) return el.tagName === "SELECT" ? "Choose one" : "Required";
   if (v.typeMismatch) return el.type === "email" ? "Enter an email address, such as name@example.com" : el.type === "url" ? "Enter a web address, such as https://example.com" : "Check this";

@@ -12,6 +12,7 @@ import { confirm } from "../confirm";
 import { confirmPause } from "./workflows";
 import { hostFor, manifestChanges, type ExtensionHost, type ExtensionState } from "../../extensions/host";
 import { chosenOption, effectiveScopes, narrowScope, type IndexEntry, type Manifest } from "../../extensions/manifest";
+import { checkFields } from "../../ui/check_fields";
 
 // Scopes that reach beyond the family name suggests.
 const LABELS: Record<string, string> = {
@@ -318,6 +319,7 @@ export function ExtensionSources(props: { store: Store }) {
   const [indexUrl, setIndexUrl] = createSignal<string | null>(null);
   async function saveIndex(e: Event) {
     e.preventDefault();
+    if (!checkFields(e.currentTarget as HTMLFormElement)) return;
     if (await attempt(() => host()!.setIndexUrl(indexUrl() ?? ""))) setIndexUrl(null);
   }
   return (
@@ -326,10 +328,12 @@ export function ExtensionSources(props: { store: Store }) {
         <h2>Sources</h2>
         <Row label="Index" hint={indexUrl() == null ? host()!.indexUrl : "Leave it empty for the server's own."}>
           <Show when={indexUrl() != null} fallback={<Button size="sm" variant="outline" onClick={() => setIndexUrl(props.store.read("ext_index_url") || "")}>Change</Button>}>
-            <form class="row" onSubmit={saveIndex}>
-              <input type="url" aria-label="Index URL" placeholder="https://…/index.json" value={indexUrl()!} onInput={(e) => setIndexUrl(e.currentTarget.value)} />
-              <Button size="sm" type="submit">Save</Button>
-              <Button size="sm" variant="outline" type="button" onClick={() => setIndexUrl(null)}>Cancel</Button>
+            <form class="field" onSubmit={saveIndex} noValidate>
+              <div class="row">
+                <input type="url" aria-label="Index URL" placeholder="https://…/index.json" value={indexUrl()!} onInput={(e) => setIndexUrl(e.currentTarget.value)} />
+                <Button size="sm" type="submit">Save</Button>
+                <Button size="sm" variant="outline" type="button" onClick={() => setIndexUrl(null)}>Cancel</Button>
+              </div>
             </form>
           </Show>
         </Row>
