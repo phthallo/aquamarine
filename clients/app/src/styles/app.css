@@ -2274,7 +2274,18 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .settings-subpage > fieldset > .group:first-child > h2:first-child { display: none; }
 .settings button.row.subpage-link { width: calc(100% + 16px); margin-inline: -8px; padding-inline: 8px; border: 0; border-radius: 0; background: none; font: inherit; font-size: var(--text-base); color: var(--ink); text-align: left; cursor: pointer; }
 .settings .group > .row:not(.add, .empty, .loading) + button.row.subpage-link { border-top: 1px solid var(--line); }
-@media (hover: hover) and (pointer: fine) { .settings button.row.subpage-link:hover { background: var(--state-hover); } }
+/* The row reaches 8px past the group on each side for its hover fill; its
+   separator stops at the group's edges, as other rows' do. */
+.settings :is(.group, .group > fieldset) > .row:not(.add, .empty, .loading) + button.row.subpage-link,
+.settings .group > fieldset:has(> .row:last-child) + button.row.subpage-link {
+  border-top-color: transparent;
+  background-image: linear-gradient(var(--line), var(--line));
+  background-position: 8px 0;
+  background-size: calc(100% - 16px) 1px;
+  background-repeat: no-repeat;
+  background-origin: border-box;
+}
+@media (hover: hover) and (pointer: fine) { .settings button.row.subpage-link:hover { background-color: var(--state-hover); } }
 .settings button.row.subpage-link:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .settings .subpage-link > svg { flex: none; color: var(--ink-3); }
 .settings .pager { display: flex; align-items: center; justify-content: flex-end; gap: 2px; padding-top: 6px; }
