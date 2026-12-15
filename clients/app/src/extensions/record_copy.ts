@@ -7,7 +7,7 @@
 
 import type { StoredRecord } from "../collection_keys";
 import { request } from "../idb";
-import type { Store } from "../store";
+import { COPY_FORGOTTEN, type CopyForgotten, type Store } from "../store";
 
 interface Collection {
   // The copy holds the whole collection: a full list was read into it.
@@ -23,6 +23,8 @@ const PREFIX = "ext_records:";
 interface Kept {
   read(key: string): Promise<string | null>;
   write(key: string, text: string): Promise<void>;
+  // Deletes `key`, or every key when null.
+  remove(key: string | null): Promise<void>;
 }
 
 function indexedDbKept(): Kept {
@@ -48,6 +50,11 @@ function indexedDbKept(): Kept {
     async write(key, text) {
       const db = await database();
       await request(db.transaction(STORE, "readwrite").objectStore(STORE).put(text, key));
+    },
+    async remove(key) {
+      const db = await database();
+      const store = db.transaction(STORE, "readwrite").objectStore(STORE);
+      await request(key == null ? store.clear() : store.delete(key));
     }
   };
 }
@@ -55,7 +62,12 @@ function indexedDbKept(): Kept {
 function storageKept(store: Store): Kept {
   return {
     async read(key) { return store.read(`${PREFIX}${key}`); },
-    async write(key, text) { store.write(`${PREFIX}${key}`, text); }
+    async write(key, text) { store.write(`${PREFIX}${key}`, text); },
+    async remove(key) {
+      const storage = store.storage;
+      const keys = Array.from({ length: storage.length ?? 0 }, (_, i) => storage.key?.(i)).filter((k): k is string => !!k?.startsWith(PREFIX));
+      for (const k of keys) if (key == null || k === `${PREFIX}${key}`) storage.removeItem(k);
+    }
   };
 }
 
@@ -69,6 +81,13 @@ export class RecordCopy {
 
   constructor(private store: Store) {
     this.kept = typeof indexedDB === "undefined" ? storageKept(store) : indexedDbKept();
+    // Leaving a workspace or signing out takes this copy with the snapshot.
+    store.addEventListener(COPY_FORGOTTEN, (e) => {
+      const gone = (e as CustomEvent<CopyForgotten>).detail;
+      const key = gone ? `${gone.server}|${gone.account}` : null;
+      if (key == null || key === this.key) this.loading = null;
+      this.saving = this.saving.then(() => this.kept.remove(key)).catch((err) => console.warn("The offline copy of extension records could not be removed", err));
+    });
   }
 
   // The open workspace's copy, read once per workspace.
