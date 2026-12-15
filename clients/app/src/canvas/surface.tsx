@@ -70,6 +70,8 @@ export interface SurfaceProps {
   // Enter or a double-click on a file or link card; text and group cards
   // start editing instead.
   onOpen?: ((node: CanvasNode) => void) | undefined;
+  // A card's accessible name; cardTitle without it.
+  cardLabel?: ((node: CanvasNode) => string) | undefined;
   // A card's body at the full level, and a group's label. Without it, the
   // plain bodies below.
   card?: ((node: CanvasNode, slot: CardSlot) => JSX.Element) | undefined;
@@ -781,7 +783,7 @@ export default function Surface(props: SurfaceProps) {
         <For each={domNodes().map((n) => n.id)}>
           {(id) => (
             <Show when={byId().get(id)}>
-              {(n) => <Card node={n()} level={level()} selected={isSelected(id)} target={linking()?.to === id} described={described(n())} editing={editing() === id} handles={!props.readOnly && editing() !== id && selected().size === 1 && isSelected(id)} body={props.card && ((node) => props.card!(node, slotFor(n, level)))} />}
+              {(n) => <Card node={n()} label={props.cardLabel?.(n()) ?? cardTitle(n())} level={level()} selected={isSelected(id)} target={linking()?.to === id} described={described(n())} editing={editing() === id} handles={!props.readOnly && editing() !== id && selected().size === 1 && isSelected(id)} body={props.card && ((node) => props.card!(node, slotFor(n, level)))} />}
             </Show>
           )}
         </For>
@@ -817,7 +819,7 @@ export default function Surface(props: SurfaceProps) {
   );
 }
 
-function Card(props: { node: CanvasNode; level: Level; selected: boolean; target: boolean; described: string; editing: boolean; handles: boolean; body?: ((node: CanvasNode) => JSX.Element) | undefined }) {
+function Card(props: { node: CanvasNode; label: string; level: Level; selected: boolean; target: boolean; described: string; editing: boolean; handles: boolean; body?: ((node: CanvasNode) => JSX.Element) | undefined }) {
   const n = () => props.node;
   return (
     <div
@@ -829,7 +831,7 @@ function Card(props: { node: CanvasNode; level: Level; selected: boolean; target
       tabindex="-1"
       role="group"
       aria-roledescription={n().type === "group" ? "group" : "card"}
-      aria-label={cardTitle(n())}
+      aria-label={props.label}
       aria-description={props.described || undefined}
       style={{ left: `${n().x}px`, top: `${n().y}px`, width: `${n().width}px`, height: `${n().height}px` }}
     >
