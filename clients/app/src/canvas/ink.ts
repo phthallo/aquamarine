@@ -2,7 +2,9 @@
 // `x_aquamarine_ink` array, which Obsidian keeps on save (canvas plan, phase
 // 0), as plain points; the smoothed outline is drawn from them.
 
-export const INK_KEY = "x_aquamarine_ink";
+import { INK } from "./merge";
+import type { Canvas } from "./model";
+
 export const MAX_POINTS = 2000;
 // The three pen sizes, as the stroke's width in canvas pixels.
 export const INK_SIZES = [2, 4, 8] as const;
@@ -34,7 +36,7 @@ export function strokeId() {
 // The strokes of a parsed canvas file. Malformed entries are left out, so a
 // file edited by hand still opens.
 export function readInk(doc: Record<string, unknown>): Stroke[] {
-  const raw = doc[INK_KEY];
+  const raw = doc[INK];
   if (!Array.isArray(raw)) return [];
   const strokes: Stroke[] = [];
   for (const s of raw as unknown[]) {
@@ -50,9 +52,9 @@ export function readInk(doc: Record<string, unknown>): Stroke[] {
 
 // The canvas file with `strokes` as its ink. Other keys are kept as they were;
 // with no strokes the key is left out.
-export function writeInk(doc: Record<string, unknown>, strokes: Stroke[]): Record<string, unknown> {
-  const { [INK_KEY]: _old, ...rest } = doc;
-  return strokes.length ? { ...rest, [INK_KEY]: strokes } : rest;
+export function writeInk(doc: Canvas, strokes: Stroke[]): Canvas {
+  const { [INK]: _old, ...rest } = doc;
+  return strokes.length ? { ...rest, [INK]: strokes } : rest;
 }
 
 // A finished stroke from the samples of one pointer: points rounded to half a

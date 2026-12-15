@@ -1,21 +1,22 @@
 import { describe, it, expect } from "vitest";
-import { INK_KEY, MAX_POINTS, erasedBy, makeStroke, readInk, writeInk, type InkPoint, type Stroke } from "../src/canvas/ink";
+import { MAX_POINTS, erasedBy, makeStroke, readInk, writeInk, type InkPoint, type Stroke } from "../src/canvas/ink";
+import { INK } from "../src/canvas/merge";
 import { PenInput, type PointerLike } from "../src/canvas/pen_input";
 
 const stroke = (id: string, points: InkPoint[], size = 4): Stroke => ({ id, points, size });
 
 describe("canvas ink storage", () => {
   it("keeps strokes in x_aquamarine_ink beside the canvas's other keys, and leaves out what it cannot draw", () => {
-    const doc = { nodes: [{ id: "a", type: "text", text: "Hi", x: 0, y: 0, width: 10, height: 10 }], edges: [], x_other: 1 };
+    const doc = { nodes: [{ id: "a", type: "text" as const, text: "Hi", x: 0, y: 0, width: 10, height: 10 }], edges: [], x_other: 1 };
     const drawn = [stroke("s1", [[0, 0], [10, 5]]), { ...stroke("s2", [[1, 1, 0.4]], 8), color: "3", pen: true }];
     const saved = JSON.parse(JSON.stringify(writeInk(doc, drawn)));
     expect(saved.nodes).toEqual(doc.nodes);
     expect(saved.x_other).toBe(1);
     expect(readInk(saved)).toEqual(drawn);
 
-    saved[INK_KEY].push(null, { id: "", points: [[0, 0]], size: 4 }, { id: "s3", points: [["a", 0]], size: 4 }, { id: "s4", points: [[0, 0]], size: -1 }, { id: "s5", points: [[2, 2], [3]], size: 2 });
+    saved[INK].push(null, { id: "", points: [[0, 0]], size: 4 }, { id: "s3", points: [["a", 0]], size: 4 }, { id: "s4", points: [[0, 0]], size: -1 }, { id: "s5", points: [[2, 2], [3]], size: 2 });
     expect(readInk(saved).map((s) => [s.id, s.points])).toEqual([["s1", [[0, 0], [10, 5]]], ["s2", [[1, 1, 0.4]]], ["s5", [[2, 2]]]]);
-    expect(INK_KEY in writeInk(saved, [])).toBe(false);
+    expect(INK in writeInk(saved, [])).toBe(false);
   });
 
   it("rounds points to half a pixel, drops repeats, keeps pen pressure and simplifies past 2,000 points", () => {
@@ -65,39 +66,25 @@ describe("pen input", () => {
   const ev = (pointerType: string, over: Partial<PointerLike> = {}): PointerLike => ({ pointerId: ++next, pointerType, pressure: 0.5, button: 0, buttons: 1, clientX: 10, clientY: 20, ...over });
   const input = () => new PenInput((x, y) => ({ x: x / 2, y: y / 2 }));
 
-  it("draws with a finger until a pen touches the canvas, then leaves fingers to pan", () => {
+  it("draws one stroke at a time with a pen, and ignores a finger landing during it", () => {
     const pen = input();
-    const finger = ev("touch");
-    expect(pen.down(finger, "pen")).toBe("draw");
-    expect(pen.up(finger)?.samples).toEqual([{ x: 5, y: 10 }]);
-
     const stylus = ev("pen", { pressure: 0.8 });
     expect(pen.down(stylus, "pen")).toBe("draw");
     expect(pen.down(ev("touch"), "pen")).toBe("pass");
+    expect(pen.down(ev("pen"), "pen")).toBe("pass");
     expect(pen.up(stylus)).toEqual({ samples: [{ x: 5, y: 10, pressure: 0.8 }], pen: true, erase: false });
-    // The palm resting after the pen lifted still does not draw.
-    expect(pen.down(ev("touch"), "pen")).toBe("pass");
-  });
-
-  it("drops a finger stroke when a second finger lands, so two fingers pinch", () => {
-    const pen = input();
-    const one = ev("touch"), two = ev("touch");
-    expect(pen.down(one, "pen")).toBe("draw");
-    pen.move({ ...one, clientX: 40 });
-    expect(pen.down(two, "pen")).toBe("pass");
-    expect(pen.drawing).toBe(false);
-    expect(pen.up(one)).toBeNull();
-    expect(pen.up(two)).toBeNull();
-    // With both lifted, one finger draws again.
-    expect(pen.down(ev("touch"), "pen")).toBe("draw");
   });
 
   it.each([
-    ["mouse, primary button", ev("mouse"), "pen", "draw"],
-    ["mouse, right button", ev("mouse", { button: 2, buttons: 2 }), "pen", "pass"],
+    ["pen with the select tool", ev("pen"), "select", "draw"],
+    ["mouse, primary button, pen tool", ev("mouse"), "pen", "draw"],
+    ["mouse, primary button, select tool", ev("mouse"), "select", "pass"],
+    ["mouse, right button, pen tool", ev("mouse", { button: 2, buttons: 2 }), "pen", "pass"],
     ["pen with the eraser tool", ev("pen"), "eraser", "erase"],
     ["pen's eraser end", ev("pen", { buttons: 32 }), "pen", "erase"],
-    ["finger with the eraser tool", ev("touch"), "eraser", "erase"]
+    ["mouse with the eraser tool", ev("mouse"), "eraser", "erase"],
+    ["finger with the pen tool", ev("touch"), "pen", "pass"],
+    ["finger with the eraser tool", ev("touch"), "eraser", "pass"]
   ] as const)("%s", (_name, e, tool, wanted) => {
     expect(input().down(e, tool)).toBe(wanted);
   });
