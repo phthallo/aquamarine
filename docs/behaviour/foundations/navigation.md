@@ -66,7 +66,7 @@ In the web app the route shows in the address bar after `#/`, so a route can be 
 
 ### Ending at once
 
-Opening the route the current tab already shows does nothing. Keyboard navigation, palette entries, and clicks with a modifier key open at once in the current tab ([actions and input](actions-and-input.md#starting)).
+Opening the route the current tab already shows does nothing. Opening a route that another tab shows without a filter switches to that tab, so one screen is never open in two such tabs; the current tab keeps what it showed. In the web app this also applies to Back and Forward. Keyboard navigation, palette entries, and clicks with a modifier key open at once in the current tab ([actions and input](actions-and-input.md#starting)).
 
 ### Becoming extended
 

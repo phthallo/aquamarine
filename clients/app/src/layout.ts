@@ -239,6 +239,12 @@ export function openTab(layout: Layout, route: string, extra: Partial<Tab> = {})
   return layout;
 }
 
+// Another tab that already shows `route` with no filter, or -1. Opening the
+// route in the current tab switches to that tab instead of copying it.
+export function tabShowing(layout: Layout, route: string) {
+  return layout.tabs.findIndex((t, i) => i !== layout.active && t.route === route && !t.filter);
+}
+
 export function closeTab(layout: Layout, index: number) {
   if (layout.tabs.length === 1) {
     layout.tabs[0] = { route: "today" };
