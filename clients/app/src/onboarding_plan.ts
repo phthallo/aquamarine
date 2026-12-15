@@ -59,6 +59,8 @@ export interface MemberSetup {
   // Left out until the model drafts first tasks.
   drafts?: DraftTask[];
   added?: number[];
+  // Left out while the projects follow the answers.
+  projects?: string[];
   done: boolean;
 }
 

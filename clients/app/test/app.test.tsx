@@ -685,7 +685,7 @@ describe("app", () => {
     expect(saved.member.facts.map((f: { text: string }) => f.text)).toEqual([hours.text, "Lab on Tuesdays"]);    store.stop();
   });
 
-  it("keeps drafted tasks on a renamed or removed project, and keeps the drafts and picks across a reload", async () => {
+  it("keeps drafted tasks on a renamed or removed project, and keeps the drafts, picks and project names across a reload", async () => {
     const server = fakeServer({ onboarded: false });
     server.state.onboardingStep = "model";
     const ai = withAi(server, {
@@ -721,6 +721,7 @@ describe("app", () => {
     await wait();
     expect(server.state.member.drafts).toEqual([{ title: "Outline the methods section", minutes: 45, project: "PhD thesis" }, { title: "Book a van", minutes: 20, project: null }]);
     expect(server.state.member.added).toEqual([0]);
+    expect(server.state.member.projects).toEqual(["PhD thesis"]);
 
     // A reload shows the same drafts and picks without drafting again.
     unmount();
@@ -731,6 +732,8 @@ describe("app", () => {
     await wait();
     expect(heading(reloaded.container)).toBe("Projects");
     expect([...reloaded.container.querySelectorAll(".onb-draft.added > span")].map((s) => s.firstChild?.textContent)).toEqual(["Outline the methods section"]);
+    expect([...reloaded.container.querySelectorAll<HTMLInputElement>("input[aria-label^='Project']")].map((i) => i.value)).toEqual(["PhD thesis"]);
+    expect([...reloaded.container.querySelectorAll(".onb-draft small")].map((s) => s.textContent)).toEqual(["PhD thesis, 45 min", "20 min"]);
     expect(ai.calls.filter((c) => c.path === "/onboarding/draft_tasks")).toHaveLength(1);
     again.stop();
   });

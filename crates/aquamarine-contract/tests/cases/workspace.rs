@@ -273,10 +273,14 @@ fn onboarding_update(env: &Env) -> Outcome {
     ]);
     ws.patch(
         "/onboarding",
-        json!({ "member": { "drafts": drafts, "added": [1, 1] } }),
+        json!({ "member": { "drafts": drafts, "added": [1, 1], "projects": [" PhD thesis "] } }),
     )?;
     let member = ws.get("/onboarding")?.at("/member").clone();
-    if member["drafts"] != drafts || member["added"] != json!([1]) || member["at"] != json!(2) {
+    if member["drafts"] != drafts
+        || member["added"] != json!([1])
+        || member["projects"] != json!(["PhD thesis"])
+        || member["at"] != json!(2)
+    {
         return Err(format!("member after saving drafts: {member}"));
     }
     Ok(())
@@ -449,11 +453,12 @@ fn onboarding_invalid(env: &Env) -> Outcome {
     .refused(422, "Member facts are too many (maximum is 40)")?;
     ws.patch(
         "/onboarding",
-        json!({ "member": { "drafts": [{ "title": "Read", "minutes": 0, "project": null }], "added": [0] } }),
+        json!({ "member": { "drafts": [{ "title": "Read", "minutes": 0, "project": null }], "added": [0],
+            "projects": ["Thesis", " "] } }),
     )?
     .refused(
         422,
-        "Task minutes must be from 1 to 480 and Member added is not one of the drafts",
+        "Task minutes must be from 1 to 480, Member added is not one of the drafts, and Member projects is invalid",
     )?;
     ws.get("/onboarding")?.same("/member/facts", json!([]))?;
     ws.patch(
