@@ -76,7 +76,13 @@ export interface SurfaceProps {
   onReady?: ((api: SurfaceApi) => void) | undefined;
   // The pen layer, drawn above the cards.
   ink?: ((slot: InkSlot) => JSX.Element) | undefined;
+  // The canvas the view is kept for: a surface opened again with the same
+  // key, such as after the list view, shows the last view, not the opening fit.
+  viewKey?: string | null | undefined;
 }
+
+// The last view of each canvas, for this session.
+const keptViews = new Map<string, View>();
 
 // A pointerdown inside one of these (a task's checkbox, a link, an editor)
 // selects the card but leaves the press to the control.
@@ -194,9 +200,14 @@ export default function Surface(props: SurfaceProps) {
     if (!fitted && r.width && r.height) {
       fitted = true;
       const nodes = canvas().nodes;
-      setView(openingView(nodes, nodes.filter((n) => n.type !== "group"), r.width, r.height, narrow()));
+      const kept = props.viewKey ? keptViews.get(props.viewKey) : undefined;
+      setView(kept ?? openingView(nodes, nodes.filter((n) => n.type !== "group"), r.width, r.height, narrow()));
     }
   };
+  createEffect(() => {
+    const v = view();
+    if (fitted && props.viewKey) keptViews.set(props.viewKey, v);
+  });
   onMount(() => {
     measure();
     const ro = new ResizeObserver(measure);
