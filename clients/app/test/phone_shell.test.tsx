@@ -1,11 +1,14 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, afterEach } from "vitest";
+import { describe, it, expect, vi, afterEach, beforeAll } from "vitest";
 import { render } from "solid-js/web";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { Shell } from "../src/screens/shell";
 import { screen } from "./screen_media";
 import { watchKeyboardInset } from "../src/ui/keyboard-inset";
+import { preload } from "./preload";
+
+beforeAll(() => preload("screens/today", "screens/views", "screens/pages"));
 
 afterEach(() => { vi.unstubAllGlobals(); document.body.replaceChildren(); });
 

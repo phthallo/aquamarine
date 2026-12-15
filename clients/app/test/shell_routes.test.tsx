@@ -1,10 +1,13 @@
 // @vitest-environment jsdom
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, beforeAll } from "vitest";
 import { render } from "solid-js/web";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { Shell } from "../src/screens/shell";
 import { encryptPages } from "./account_key_fixture";
+import { preload } from "./preload";
+
+beforeAll(() => preload("screens/today", "screens/views", "screens/pages", "screens/calendar", "screens/tag"));
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
