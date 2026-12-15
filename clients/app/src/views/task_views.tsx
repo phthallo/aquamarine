@@ -183,9 +183,17 @@ export function TaskView(props: { view: string; tasks: Task[] } & ViewOptions) {
   const rows: RowCache = { pass: 0, rows: new Map() };
   onCleanup(() => { for (const row of rows.rows.values()) row.dispose(); });
   const draw = () => {
+    const had = document.activeElement;
     rows.pass++;
     const out = RENDER[id()](roots(), { ...ctx(), onToggle: props.onToggle && toggle, settling: settling(), rows });
-    for (const [key, row] of rows.rows) if (row.pass !== rows.pass) { row.dispose(); rows.rows.delete(key); }
+    let kept = false;
+    for (const [key, row] of rows.rows) {
+      if (row.pass !== rows.pass) { row.dispose(); rows.rows.delete(key); }
+      else if (had && row.node instanceof Node && row.node.contains(had)) kept = true;
+    }
+    // A kept row moves into the new group, and moving an element takes focus
+    // off it. This runs once it is in place, before focus_return's watcher.
+    if (kept && had instanceof HTMLElement) queueMicrotask(() => { if (had.isConnected && (!document.activeElement || document.activeElement === document.body)) had.focus({ preventScroll: true }); });
     return out;
   };
   return <div class={`view view-${id()}`} onPointerLeave={settle}>{draw()}</div>;
