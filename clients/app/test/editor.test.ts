@@ -891,7 +891,7 @@ describe("typing Markdown in the rich editor", () => {
 
 describe("pasting into the rich editor", () => {
   // Pastes the clipboard at "|" in `source` and returns the note's Markdown.
-  function pasted(source: string, clipboard: Record<string, string>, shown?: (view: EditorView) => void) {
+  function pasted(source: string, clipboard: Record<string, string>, shown?: (view: EditorView) => void, keys?: KeyboardEventInit) {
     const at = source.indexOf("|");
     const parsed = fromMarkdown(source.replace("|", ""));
     const view = createView(document.createElement("div"), createState(parsed.doc, { placeholder: "" }), {
@@ -901,6 +901,7 @@ describe("pasting into the rich editor", () => {
     let pos = 0;
     view.state.doc.descendants((node, p) => { if (!pos && node.isText) { const i = parsed.source.indexOf(node.text!); if (i >= 0 && at >= i && at <= i + node.text!.length) pos = p + at - i; } });
     view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, pos || 1)));
+    if (keys) view.dom.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, ...keys }));
     const event = new Event("paste", { bubbles: true, cancelable: true });
     Object.defineProperty(event, "clipboardData", { value: { files: [], types: Object.keys(clipboard), getData: (t: string) => clipboard[t] ?? "" } });
     view.dom.dispatchEvent(event);
@@ -931,6 +932,13 @@ describe("pasting into the rich editor", () => {
     ["Markdown from a code editor, with HTML that only colours it", { "text/html": "<div style=\"color: #d4d4d4;font-family: monospace\"><div><span style=\"color: #569cd6;\"># Title</span></div><div><span>- one</span></div></div>", "text/plain": "# Title\n- one" }, "# Title\n\n- one\n"]
   ])("keeps %s as Markdown", (_name, clipboard, markdown) => {
     expect(pasted("", clipboard)).toBe(markdown);
+  });
+
+  it.each([
+    ["Markdown from a code editor", { "text/html": "<div style=\"color: #d4d4d4\"><div><span># Title</span></div><div><span>- one</span></div></div>", "text/plain": "# Title\n- one" }],
+    ["Markdown alone", { "text/plain": "# Title\n- one" }]
+  ])("pastes %s as plain text on Shift+Ctrl+V", (_name, clipboard) => {
+    expect(pasted("", clipboard, undefined, { key: "V", ctrlKey: true, shiftKey: true })).toBe("\\# Title\n\n\\- one\n");
   });
 
   // (what was copied, the note with | at the caret, the clipboard text, the note after)

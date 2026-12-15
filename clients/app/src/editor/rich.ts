@@ -737,6 +737,9 @@ export function replaceState(before: EditorState, doc: Node, options: Parameters
 }
 
 export function createView(parent: HTMLElement, state: EditorState, options: RichOptions) {
+  // Shift+Ctrl+V pastes plain text. A paste event doesn't say whether Shift
+  // was held, so the last key press decides, as ProseMirror's own paste does.
+  let shift = false;
   const view: EditorView = new EditorView(parent, {
     state,
     nodeViews: {
@@ -762,7 +765,7 @@ export function createView(parent: HTMLElement, state: EditorState, options: Ric
       // Text copied from a code editor comes with HTML that only colours
       // it; its Markdown is read as Markdown, as when it comes alone.
       const html = event.clipboardData?.getData("text/html") || "";
-      if (!html || SEMANTIC_HTML.test(html)) return false;
+      if (shift || !html || SEMANTIC_HTML.test(html)) return false;
       const slice = markdownSlice(event.clipboardData?.getData("text/plain") || "", v.state.selection.$from);
       if (!slice) return false;
       event.preventDefault();
@@ -789,6 +792,8 @@ export function createView(parent: HTMLElement, state: EditorState, options: Ric
       return false;
     },
     handleDOMEvents: {
+      keydown(_v, event) { shift = event.shiftKey; return false; },
+      keyup(_v, event) { if (event.key === "Shift") shift = false; return false; },
       // A day in words shown as its link opens on the press: the caret
       // landing in the words would show the link again before the click.
       mousedown(_v, event) {

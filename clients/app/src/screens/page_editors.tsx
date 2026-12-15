@@ -14,6 +14,7 @@ import { noteSuggestions, type SuggestSource } from "./note_suggestions";
 import { render, splitFrontmatter, type AttachmentLookup } from "../markdown";
 import type { NoteEdit } from "../attachments";
 import { NodeSelection, TextSelection } from "prosemirror-state";
+import { splitBlock } from "prosemirror-commands";
 import { parseReference, referenceHref, referenceLabel, referenceMarkdown } from "../references";
 import { referencePicker, WIKILINK_CLAIM, type ReferenceSource } from "./reference_picker";
 import { CaretMenu, stepIndex } from "./caret_menu";
@@ -356,12 +357,30 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
     }
   };
 
+  // A file dropped at the end of a line goes on a line of its own.
+  const dropEdit: NoteEdit = {
+    insert(markdown) {
+      if (removed()) return;
+      const { state } = view!;
+      const { $from, empty } = state.selection;
+      const block = $from.parent;
+      let tr = state.tr;
+      // A table cell can't be split, so the file goes in at the caret.
+      if (!empty || !block.isTextblock || $from.parentOffset !== block.content.size || (block.content.size > 0 && !splitBlock(state, (t) => { tr = t; }))) {
+        noteEdit.insert(markdown);
+        return;
+      }
+      view!.dispatch(tr.replaceSelectionWith(schema.nodes.wikilink.create({ raw: markdown }), false).scrollIntoView());
+    },
+    replace: (markdown, next) => noteEdit.replace(markdown, next)
+  };
+
   // The link for each added file goes where it was dropped or pasted.
   function addFiles(files: File[], at: number | null) {
     const source = props.attachments;
     if (!view || !source) return;
     if (at != null) view.dispatch(view.state.tr.setSelection(TextSelection.near(view.state.doc.resolve(at))));
-    for (const file of files) source.add(file, noteEdit);
+    for (const file of files) source.add(file, at != null ? dropEdit : noteEdit);
     view.focus();
   }
 
@@ -766,11 +785,26 @@ export function SourceEditor(props: { body: string; onBody: (body: string) => vo
       if (at >= 0) view!.dispatch({ changes: { from: at, to: at + markdown.length, insert: next } });
     }
   };
+  // A file dropped at the end of a line goes on a line of its own.
+  const dropEdit: NoteEdit = {
+    insert(markdown) {
+      if (!view) return;
+      const { from, empty } = view.state.selection.main;
+      const line = view.state.doc.lineAt(from);
+      if (!empty || from !== line.to) {
+        noteEdit.insert(markdown);
+        return;
+      }
+      const insert = line.text.trim() ? `\n\n${markdown}` : markdown;
+      view.dispatch({ changes: { from, insert }, selection: { anchor: from + insert.length }, scrollIntoView: true });
+    },
+    replace: (markdown, next) => noteEdit.replace(markdown, next)
+  };
   function addFiles(files: File[], at: number | null) {
     const source = props.attachments;
     if (!view || !source) return;
     if (at != null) view.dispatch({ selection: { anchor: at } });
-    for (const file of files) source.add(file, noteEdit);
+    for (const file of files) source.add(file, at != null ? dropEdit : noteEdit);
     view.focus();
   }
 

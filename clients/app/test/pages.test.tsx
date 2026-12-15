@@ -115,6 +115,32 @@ describe("page uploads", () => {
     expect(nav.newPage).not.toHaveBeenCalled();
   });
 
+  it.each(["Edit", "Source"] as const)("puts each file dropped at the end of a line on a line of its own: %s", async (mode) => {
+    const { server, screen, el } = await open([{ id: "p1", title: "Trip", body: "Day one\n", updated_at: "2026-11-01T10:00:00Z" }], "p1");
+    await showMode(screen, mode);
+    // jsdom has no layout: the drop lands at the end of "Day one".
+    const range = Range.prototype as unknown as { getClientRects?: () => DOMRect[]; getBoundingClientRect?: () => DOMRect };
+    range.getClientRects = () => [];
+    range.getBoundingClientRect = () => new DOMRect();
+    onTestFinished(() => { delete range.getClientRects; delete range.getBoundingClientRect; });
+    if (mode === "Source") source(el).posAtCoords = () => "Day one".length;
+    else {
+      const text = q<HTMLElement>(el, ".rich-host p").firstChild!;
+      const doc = document as unknown as { elementFromPoint?: () => Element; caretRangeFromPoint?: () => Range };
+      doc.elementFromPoint = () => text.parentElement!;
+      doc.caretRangeFromPoint = () => { const r = document.createRange(); r.setStart(text, "Day one".length); return r; };
+      onTestFinished(() => { delete doc.elementFromPoint; delete doc.caretRangeFromPoint; });
+    }
+    const drop = new Event("drop", { bubbles: true, cancelable: true });
+    const files = [new File(["x"], "map.png", { type: "image/png" }), new File(["y"], "notes.txt", { type: "text/plain" })];
+    Object.assign(drop, { clientX: 0, clientY: 0, dataTransfer: { files, types: ["Files"], getData: () => "" } });
+    q(el, mode === "Edit" ? ".rich-host .ProseMirror" : ".source-host .cm-content").dispatchEvent(drop);
+    await vi.waitFor(() => expect(server.state.attachments).toHaveLength(2));
+    screen.shortcut!(new KeyboardEvent("keydown", { key: "s", ctrlKey: true }));
+    await vi.waitFor(() => expect(server.state.pages[0].body).toBe("Day one\n\n![[map.png]]\n\n[[notes.txt]]\n"));
+    screen.dispose!();
+  });
+
   it("adds a photo or a table from the Insert list in the toolbar on a touch screen", async () => {
     const matchMedia = window.matchMedia;
     window.matchMedia = ((query: string) => ({ matches: query === "(pointer: coarse)", media: query, addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia;
@@ -1166,6 +1192,32 @@ describe("page", () => {
       localStorage.clear();
       vi.useRealTimers();
     }
+  });
+
+  const paste = (el: Element, text: string) => {
+    const event = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "clipboardData", { value: { files: [], types: ["text/plain"], getData: (t: string) => (t === "text/plain" ? text : "") } });
+    el.dispatchEvent(event);
+  };
+
+  // A line after the list takes the caret off it.
+  const items = "- call the landlord on friday\n1. ring the bank on monday\n- [ ] book the dentist on tuesday\n\nend";
+  // (editor, how the list went in, the tasks Auto adds)
+  it.each([
+    ["Edit", "pasted", ["book the dentist"]],
+    ["Source", "pasted", ["book the dentist"]],
+    ["Source", "typed", ["call the landlord", "ring the bank", "book the dentist"]]
+  ] as const)("adds tasks on Auto only from pasted checkboxes, not pasted list items: %s, %s", async (mode, how, titles) => {
+    const { server, screen } = await writeTodo(undefined, "");
+    await showMode(screen, mode);
+    if (how === "typed") write(screen.el, items);
+    else paste(q(screen.el, mode === "Edit" ? ".rich-host .ProseMirror" : ".source-host .cm-content"), items);
+    await vi.waitFor(() => expect(server.state.tasks).toHaveLength(titles.length));
+    await wait(100);
+    expect(server.state.tasks.map((t: { title: string }) => t.title).sort()).toEqual([...titles].sort());
+    if (how === "pasted") expect([...screen.el.querySelectorAll(".suggest")].map((s) => s.textContent)).toEqual(expect.arrayContaining([expect.stringMatching(/friday/i), expect.stringMatching(/monday/i)]));
+    screen.dispose!();
+    localStorage.clear();
   });
 
   it("adds a task for an instruction with a day without AI, and Undo removes it and puts the words back", async () => {
