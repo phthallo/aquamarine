@@ -2405,7 +2405,15 @@ describe("extension tabs", () => {
 
     const walnuts = server.state.records.find((r: any) => r.id === bread)!.data.steps[5].ingredients[0];
     expect(walnuts).toEqual({ amount: 0.5, unit: "cup", food: "walnuts", note: "chopped", category: "baking" });
-    expect((await render(`${bread}/edit`)).textContent).toContain("½ cup walnuts, chopped #baking");
+    const editing = await render(`${bread}/edit`);
+    expect(editing.textContent).toContain("½ cup walnuts, chopped #baking");
+    // Under each step, what its lines were read as and in which category.
+    const read = [...editing.querySelectorAll(".recipe-edit-step")[5].querySelectorAll(".recipe-parsed li")].map((li) => [li.textContent, li.getAttribute("title")]);
+    expect(read).toEqual([["½ cup walnuts, chopped", "Baking"]]);
+    // After Add a step the form holds unsaved changes, so Save stays on.
+    expect(editing.querySelector("form")!.getAttribute("data-guard")).toBe("");
+    await act("save", { ...BANANA_BREAD, step_ingredients: ingredients, op: "add" }, `${bread}/edit`);
+    expect((await render(`${bread}/edit`)).querySelector("form")!.getAttribute("data-guard")).toBe("ready");
     const groups = [...(await render(bread)).querySelectorAll(".recipe-ingredients h3")].map((h) => `${h.textContent}: ${[...h.nextElementSibling!.querySelectorAll("li")].map((li) => li.textContent).join("; ")}`);
     expect(groups).toEqual([
       "Produce: 3 ripe bananas, mashed",
