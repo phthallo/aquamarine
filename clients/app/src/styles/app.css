@@ -809,6 +809,7 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
 .workspace-list [role="option"][aria-selected="true"] { background: var(--option-active); }
 .workspace-list .name { display: flex; flex: 1; align-items: baseline; gap: 6px; min-width: 0; }
 .workspace-list .label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.workspace-list .workspace-more { color: var(--ink-2); font-size: var(--text-xs); }
 .workspace-list .hint { flex: none; font-size: var(--text-xs); color: var(--ink-3); }
 .workspace-list svg { flex: none; color: var(--accent-text); }
 .workspace-none { margin: 0; padding: 6px var(--space); font-size: var(--text-sm); color: var(--ink-3); }
