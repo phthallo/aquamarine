@@ -389,10 +389,11 @@ describe("today's tray when the daily note can't be written", () => {
     const server = fakeServer({});
     const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
     const store = new Store(storage, { fetch: server.fetch });
-    await store.refresh();
     let fail!: () => void;
     const read = store.readKept.bind(store);
     store.readKept = (key) => (key.includes("|a1|") ? new Promise((_, reject) => (fail = () => reject(new Error("unreadable")))) : read(key));
+    // A sync reads the kept list too (retryWaiting).
+    await store.refresh();
     const reading = store.captureChat.restore();
     await store.switchWorkspace("a2");
     fail();

@@ -76,6 +76,11 @@ const REMOVED_MAX = 500;
 // The `failed` text of a message that could not be written for want of the
 // server; the tray shows it after "Not in today's note: ".
 const WAITING = "it goes in once the server can be reached.";
+
+// Kept only until the server can be reached: pending, not failed.
+export function waitsForServer(message: CaptureMessage) {
+  return message.failed === WAITING;
+}
 interface Kept { id: string; text: string; sent: string; day: string | null; failed: string }
 interface KeptList { captures: Kept[]; removed: string[]; plain: boolean }
 // Where the entries held while filing is set to Suggest are kept, sealed
@@ -472,11 +477,11 @@ export class CaptureChat {
   }
 
   // After a sync that reached the server: the messages kept for want of it,
-  // this tab's and those the tray read back from the kept list, are
-  // written now.
+  // this tab's and those read back from the kept list, are written now,
+  // whichever screen is open.
   async retryWaiting() {
-    await this.restoring?.done;
-    for (const m of [...this.live.values()]) if (m.failed === WAITING && !m.retrying) void this.retry(m.id);
+    await this.restore();
+    for (const m of [...this.live.values()]) if (waitsForServer(m) && !m.retrying) void this.retry(m.id);
     await this.queue;
   }
 

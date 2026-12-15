@@ -351,7 +351,10 @@ describe("encryption keys after a restart with no network", () => {
     }
   });
 
-  it("keeps a line for today's note whose body this device never loaded, and writes it once after reconnecting", async () => {
+  it.each([
+    ["with the Today tray open", true],
+    ["with another screen open", false]
+  ])("keeps a line for today's note whose body this device never loaded, and writes it once after reconnecting %s", async (_, trayOpen) => {
     const storage = memoryStorage(signedIn);
     const server = fakeServer({ today: "2026-12-15", pages: [{ id: "d1", title: "2026-12-15", body: "# Plan\n", updated_at: "2026-12-15T08:00:00Z" }] });
     const first = new Store(storage, { fetch: server.fetch });
@@ -366,11 +369,13 @@ describe("encryption keys after a restart with no network", () => {
       expect(store.captureChat.messages[0].failed).toBeTruthy();
       expect(store.pending).toBe(0);
       await vi.waitFor(() => expect(store.unsaved).toBe(false));
-      // Reopened, still offline: the tray reads the line back.
+      // Reopened, still offline. The tray, when it shows, reads the line back.
       store.stop();
       store = Store.load(storage, { fetch: server.fetch });
-      await store.captureChat.restore();
-      expect(store.captureChat.messages.map((m) => [m.text, !!m.failed])).toEqual([["Buy bread", true]]);
+      if (trayOpen) {
+        await store.captureChat.restore();
+        expect(store.captureChat.messages.map((m) => [m.text, !!m.failed])).toEqual([["Buy bread", true]]);
+      }
 
       // Another device adds to the note meanwhile.
       const note = server.state.pages.find((p: { id: string }) => p.id === "d1");
@@ -379,11 +384,11 @@ describe("encryption keys after a restart with no network", () => {
       server.state.down = false;
       await store.refresh();
       await vi.waitFor(() => {
+        expect(note.body.split("Buy bread")).toHaveLength(2);
         expect(store.captureChat.messages.filter((m) => m.failed)).toEqual([]);
         expect(store.pending).toBe(0);
       });
       expect(note.body.startsWith("# Plan\nCall Sam\n")).toBe(true);
-      expect(note.body.split("Buy bread")).toHaveLength(2);
     } finally {
       store.stop();
     }
