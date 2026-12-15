@@ -400,7 +400,11 @@ pub fn cards(body: &str) -> Value {
     let connections: Vec<Value> = edges
         .iter()
         .map(|e| {
-            let mut out = json!({ "from": field(e, "fromNode"), "to": field(e, "toNode") });
+            let mut out = json!({
+                "id": field(e, "id"),
+                "from": field(e, "fromNode"),
+                "to": field(e, "toNode"),
+            });
             if !field(e, "label").is_empty() {
                 out["label"] = json!(field(e, "label"));
             }
@@ -838,7 +842,7 @@ mod tests {
         assert_eq!(read["cards"][3]["label"], json!("Ideas"));
         assert_eq!(
             read["connections"],
-            json!([{ "from": "a", "to": "b", "label": "costs" }])
+            json!([{ "id": "e", "from": "a", "to": "b", "label": "costs" }])
         );
     }
 

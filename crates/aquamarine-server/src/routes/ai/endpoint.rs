@@ -978,6 +978,11 @@ fn unconfirmed_loss(name: &str, args: &Map<String, Value>) -> bool {
     let loses = match name {
         "events_delete" | "notes_replace_section" => true,
         "notes_update" => args.get("body").is_some_and(|b| !b.is_null()),
+        "notes_edit_canvas" => ["remove", "disconnect"].iter().any(|key| {
+            args.get(*key)
+                .and_then(Value::as_array)
+                .is_some_and(|l| !l.is_empty())
+        }),
         _ => false,
     };
     loses && args.get("confirm") != Some(&Value::Bool(true))
@@ -1345,6 +1350,21 @@ mod tests {
                 true,
             ),
             ("notes_append", json!({ "id": "p", "text": "t" }), false),
+            (
+                "notes_edit_canvas",
+                json!({ "id": "p", "remove": ["a"] }),
+                true,
+            ),
+            (
+                "notes_edit_canvas",
+                json!({ "id": "p", "disconnect": ["e"], "confirm": true }),
+                false,
+            ),
+            (
+                "notes_edit_canvas",
+                json!({ "id": "p", "place": [{ "card": "a", "x": 0 }], "remove": [] }),
+                false,
+            ),
             ("events_update", json!({ "id": "e", "title": "x" }), false),
         ];
         for (name, args, expected) in cases {

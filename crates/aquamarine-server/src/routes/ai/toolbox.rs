@@ -54,6 +54,7 @@ const SEALED_TEXT_TOOLS: &[(&str, &str)] = &[
     ("notes_append", "pages"),
     ("notes_replace_section", "pages"),
     ("notes_add_card", "pages"),
+    ("notes_edit_canvas", "pages"),
     ("notes_publish", "pages"),
     ("events_update", "calendar_events"),
     ("events_delete", "calendar_events"),
@@ -1427,6 +1428,10 @@ pub(super) async fn summary(
             _ => format!("Add to {}", page(conn, account, &arg("id")).await?),
         },
         "notes_add_card" => format!("Add a card to {}", page(conn, account, &arg("id")).await?),
+        "notes_edit_canvas" => format!(
+            "Change the cards of {}",
+            page(conn, account, &arg("id")).await?
+        ),
         "notes_replace_section" => format!(
             "Edit {}: rewrite {}",
             page(conn, account, &arg("id")).await?,

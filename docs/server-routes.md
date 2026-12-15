@@ -344,7 +344,8 @@ Canvases (`kind: "canvas"`, cases `pages/canvas-links`,
 `pages/canvas-export-note-ids`, `pages/canvas-link-targets`,
 `pages/canvas-plugin-nodes`,
 `pages/canvas-refused`, `pages/canvas-search-and-export`,
-`mcp/canvas-notes`, `ai/ask-reads-canvas-cards`): the body is a JSON
+`mcp/canvas-notes`, `mcp/canvas-add-card`, `mcp/canvas-edit-cards`,
+`ai/ask-reads-canvas-cards`): the body is a JSON
 Canvas 1.0 file, and an empty body is an empty canvas. A plain body that is
 not one answers 422 "Body is not a JSON Canvas: it ..." with the first
 problem: not a JSON object, `nodes` or `edges` not a list, a node or edge
@@ -373,9 +374,18 @@ any case), and the export sets the `file` of each node with an id to the
 path that note was written to, " (2)" included. A node without an id keeps
 its path. A canvas is written again only when a node changed, and then its
 fields are in name order. The AI's `notes_get` answers `canvas` (cards with id,
-kind, title or text, position and size, and connections) in place of
-`body`; `notes_update` with a body, `notes_append` and
-`notes_replace_section` refuse a canvas.
+kind, title or text, position and size, and connections with id and
+label) in place of `body`; `notes_update` with a body, `notes_append` and
+`notes_replace_section` refuse a canvas. `notes_add_card` adds a text or
+note card at a free spot, and `notes_edit_canvas` moves or resizes cards
+(`place`; a group takes the cards wholly inside it, and a size is at least
+60 by 40), removes cards with their connections (`remove`), connects two
+cards with an optional label (`connect`) and removes connections
+(`disconnect`). An edit that names a missing card or connection changes
+nothing, and every other field of the canvas is kept. On an end-to-end
+encrypted canvas only a token that holds the key can make either change,
+and `remove` or `disconnect` there need `confirm: true`, as nothing keeps a
+copy to undo them with.
 
 ### Unit 8: Publications and publishing domains (API)
 

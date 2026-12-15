@@ -31,7 +31,97 @@ pub const CASES: &[Case] = &[
     ),
     case("sealed/edited-by-names-only-the-member", edited_by),
     case("sealed/key-token-adds-a-canvas-card", key_token_canvas_card),
+    case("sealed/key-token-edits-canvas-cards", key_token_canvas_edit),
 ];
+
+/// A key token moves and connects the cards of a sealed canvas, and removes
+/// one only with `confirm: true`, as nothing keeps a copy to undo it with;
+/// the server stores the result sealed. A token without the key is refused
+/// and sees no card text.
+fn key_token_canvas_edit(env: &Env) -> Outcome {
+    let Sealed {
+        ws,
+        kim,
+        pages: key,
+        ..
+    } = sealed_workspace(env)?;
+    let canvas = json!({
+        "nodes": [
+            { "id": "a", "type": "text", "text": "Ask about the deposit", "x": 0, "y": 0, "width": 240, "height": 120 },
+            { "id": "b", "type": "text", "text": "Call the bank", "x": 300, "y": 0, "width": 240, "height": 120 },
+            { "id": "c", "type": "text", "text": "Sign", "x": 600, "y": 0, "width": 240, "height": 120 }
+        ],
+        "edges": [{ "id": "e", "fromNode": "a", "toNode": "b" }]
+    })
+    .to_string();
+    let board = Uuid::new_v4().to_string();
+    ws.post(
+        "/pages",
+        json!({ "id": board, "kind": "canvas", "key_version": 1,
+                "ciphertext": seal(&key, &ws, "pages", &board, json!({ "title": "Board", "body": canvas }))? }),
+    )?
+    .status(201)?;
+
+    let plain = ws.scoped(&["read:notes", "write:notes"])?;
+    let refused = mcp_tool(
+        &ws,
+        &plain,
+        "notes_edit_canvas",
+        json!({ "id": board, "place": [{ "card": "a", "x": 0, "y": 500 }] }),
+    )?;
+    if !refused.contains("end-to-end encrypted") || refused.contains("Ask about the deposit") {
+        return Err(format!("a token without the key: {refused}"));
+    }
+
+    let token = new_token(
+        &ws,
+        &kim,
+        &["read:notes", "write:notes"],
+        &[(CORE, "pages", key.as_slice())],
+    );
+    let header = token.header(&token.send(&ws)?)?;
+    let edited = mcp_tool(
+        &ws,
+        &header,
+        "notes_edit_canvas",
+        json!({ "id": board, "place": [{ "card": "a", "x": 0, "y": 500 }],
+                "connect": [{ "from": "b", "to": "c", "label": "then" }] }),
+    )?;
+    if !edited.contains("then") {
+        return Err(format!("notes_edit_canvas: {edited}"));
+    }
+    let unconfirmed = mcp_tool(
+        &ws,
+        &header,
+        "notes_edit_canvas",
+        json!({ "id": board, "remove": ["b"] }),
+    )?;
+    if !unconfirmed.contains("confirm: true") {
+        return Err(format!("a removal without confirm: {unconfirmed}"));
+    }
+    mcp_tool(
+        &ws,
+        &header,
+        "notes_edit_canvas",
+        json!({ "id": board, "remove": ["b"], "confirm": true }),
+    )?;
+
+    let stored = ws.get(&format!("/pages/{board}"))?;
+    stored.same("/body", Value::Null)?;
+    let opened = open(&key, &ws, (CORE, "pages"), &stored.body)?;
+    let canvas: Value =
+        serde_json::from_str(opened["body"].as_str().unwrap_or_default()).unwrap_or_default();
+    let cards: Vec<_> = canvas["nodes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|n| (n["id"].clone(), n["y"].clone()))
+        .collect();
+    if cards != [(json!("a"), json!(500)), (json!("c"), json!(0))] || canvas["edges"] != json!([]) {
+        return Err(format!("sealed canvas holds {canvas}"));
+    }
+    Ok(())
+}
 
 /// A key token reads a sealed canvas's cards and adds a card, which the
 /// server stores sealed; a token without the key is refused and sees no
