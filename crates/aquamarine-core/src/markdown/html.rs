@@ -1,6 +1,7 @@
+use std::collections::{HashMap, HashSet};
 use std::fmt::{self, Write};
 
-use comrak::html::{Context, escape, escape_href, format_node_default};
+use comrak::html::{ChildRendering, Context, escape, escape_href, format_node_default};
 use comrak::nodes::{AstNode, NodeValue};
 use comrak::{Arena, create_formatter, parse_document};
 
@@ -71,10 +72,122 @@ fn render_body(body: String, opts: &RenderOptions<'_>) -> String {
     let root = parse_document(&arena, &text, &options);
     unwrap_unsafe_urls(root);
     plain_tokens_where_no_html(root, &plain);
+    let sizes = image_sizes(root);
+    let aligned = aligned_blocks(root);
     let mut out = String::new();
-    Formatter::format_document(root, &options, &mut out, Ctx { links })
-        .expect("writing to a String");
+    Formatter::format_document(
+        root,
+        &options,
+        &mut out,
+        Ctx {
+            links,
+            sizes,
+            aligned,
+        },
+    )
+    .expect("writing to a String");
     out
+}
+
+/// A node's identity, for the formatter to look up what was found about it.
+fn key(node: &AstNode<'_>) -> usize {
+    std::ptr::from_ref(node) as usize
+}
+
+/// The lines that open and close an aligned block (`markdown_doc.ts`).
+const ALIGN_OPEN: [&str; 4] = [
+    "<div align=\"left\">",
+    "<div align=\"center\">",
+    "<div align=\"right\">",
+    "<div align=\"justify\">",
+];
+
+/// The `<div align>` and `</div>` HTML blocks on the page that pair up,
+/// each an opening line followed later by a closing one. An unpaired line
+/// stays text, so it cannot leave an element open.
+fn aligned_blocks<'a>(root: &'a AstNode<'a>) -> HashSet<usize> {
+    let mut found = HashSet::new();
+    let mut open = None;
+    for node in root.children() {
+        let NodeValue::HtmlBlock(block) = &node.data().value else {
+            continue;
+        };
+        let line = block.literal.trim_end();
+        if ALIGN_OPEN.contains(&line) {
+            open = Some(key(node));
+        } else if line == "</div>"
+            && let Some(start) = open.take()
+        {
+            found.insert(start);
+            found.insert(key(node));
+        }
+    }
+    found
+}
+
+/// Obsidian's image size after the alt text: `alt|300` or `alt|300x200`,
+/// with `bare` also a size alone. A bar escaped for a table cell counts as
+/// a bar. Returns the alt text, the width and the height.
+pub(crate) fn image_size(text: &str, bare: bool) -> Option<(&str, u32, Option<u32>)> {
+    let (alt, size) = match text.rfind('|') {
+        Some(i) => (
+            text[..i].strip_suffix('\\').unwrap_or(&text[..i]),
+            &text[i + 1..],
+        ),
+        None if bare => ("", text),
+        None => return None,
+    };
+    let size = size.trim_matches([' ', '\t']);
+    let (width, height) = match size.split_once('x') {
+        Some((w, h)) => (w, Some(h)),
+        None => (size, None),
+    };
+    let number = |s: &str| {
+        (!s.is_empty() && s.len() <= 5 && s.bytes().all(|c| c.is_ascii_digit()))
+            .then(|| s.parse::<u32>().ok())
+            .flatten()
+    };
+    let width = number(width).filter(|&w| w > 0)?;
+    let height = match height {
+        Some(h) => number(h)?,
+        None => 0,
+    };
+    Some((alt, width, (height > 0).then_some(height)))
+}
+
+/// The size each image's alt text ends with, taken out of the alt text.
+/// Only an alt text that is all plain text is read.
+fn image_sizes<'a>(root: &'a AstNode<'a>) -> HashMap<usize, (u32, Option<u32>)> {
+    let images: Vec<_> = root
+        .descendants()
+        .filter(|n| matches!(n.data().value, NodeValue::Image(_)))
+        .collect();
+    let mut sizes = HashMap::new();
+    for image in images {
+        let children: Vec<_> = image.children().collect();
+        let mut alt = String::new();
+        let plain = children.iter().all(|c| match &c.data().value {
+            NodeValue::Text(t) => {
+                alt.push_str(t);
+                true
+            }
+            _ => false,
+        });
+        let Some((rest, width, height)) = image_size(&alt, false).filter(|_| plain) else {
+            continue;
+        };
+        let rest = rest.to_string();
+        for child in children.iter().skip(1) {
+            child.detach();
+        }
+        if let Some(first) = children.first()
+            && let NodeValue::Text(t) = &mut first.data_mut().value
+        {
+            *t = rest.into();
+        }
+        sizes.insert(key(image), (width, height));
+    }
+    sizes
 }
 
 /// `==text==` outside code as `<mark>text</mark>`, as the client wrote it
@@ -219,6 +332,10 @@ fn plain_tokens_where_no_html<'a>(root: &'a AstNode<'a>, plain: &[String]) {
 struct Ctx {
     /// The HTML for each token.
     links: Vec<String>,
+    /// The width and height of each sized image, by [`key`].
+    sizes: HashMap<usize, (u32, Option<u32>)>,
+    /// The `<div align>` and `</div>` blocks written as HTML, by [`key`].
+    aligned: HashSet<usize>,
 }
 
 create_formatter!(Formatter<Ctx>, {
@@ -236,8 +353,12 @@ create_formatter!(Formatter<Ctx>, {
             }
         }
     },
-    NodeValue::HtmlBlock(ref block) => |context, entering| {
-        if entering {
+    NodeValue::HtmlBlock(ref block) => |context, node, entering| {
+        if entering && context.user.aligned.contains(&key(node)) {
+            context.cr()?;
+            context.write_str(block.literal.trim_end())?;
+            context.lf()?;
+        } else if entering {
             context.cr()?;
             context.write_str("<p>")?;
             write_text(context, block.literal.trim_end())?;
@@ -276,6 +397,28 @@ create_formatter!(Formatter<Ctx>, {
         } else {
             context.write_str("</li>\n")?;
         }
+    },
+    NodeValue::Image(ref image) => |context, node, entering| {
+        let Some(&(width, height)) = context.user.sizes.get(&key(node)) else {
+            return format_node_default(context, node, entering);
+        };
+        if entering {
+            // unwrap_unsafe_urls has taken out every image with an unsafe address.
+            context.write_str("<img src=\"")?;
+            context.escape_href(&image.url)?;
+            context.write_str("\" alt=\"")?;
+            return Ok(ChildRendering::Plain);
+        }
+        write!(context, "\" width=\"{width}\"")?;
+        if let Some(height) = height {
+            write!(context, " height=\"{height}\"")?;
+        }
+        if !image.title.is_empty() {
+            context.write_str(" title=\"")?;
+            context.escape(&image.title)?;
+            context.write_str("\"")?;
+        }
+        context.write_str(" />")?;
     },
     NodeValue::Link(ref link) => |context, node, entering| {
         match reference(&link.url) {

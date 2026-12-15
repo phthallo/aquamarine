@@ -133,5 +133,26 @@
       "<blockquote><p>quoted</p></blockquote>"
     ],
     "lacks": ["[^"]
+  },
+  {
+    "name": "image sizes",
+    "source": "![a cat|300](/cat.png) ![|120x80](/dog.png \"Rex\") ![plain](/fox.png)\n\n| pic |\n| --- |\n| ![cell\\|200](/owl.png) |\n",
+    "has": [
+      "<img src=\"/cat.png\" alt=\"a cat\" width=\"300\">",
+      "<img src=\"/dog.png\" alt=\"\" width=\"120\" height=\"80\" title=\"Rex\">",
+      "<img src=\"/fox.png\" alt=\"plain\">",
+      "<img src=\"/owl.png\" alt=\"cell\" width=\"200\">"
+    ],
+    "lacks": ["|300", "|120", "|200"]
+  },
+  {
+    "name": "aligned blocks",
+    "source": "<div align=\"center\">\n\n## Title **bold**\n\n</div>\n\n<div align=\"right\">\n\n![x|90](/x.png)\n\n</div>\n\nafter\n",
+    "has": [
+      "<div align=\"center\"><h2>Title <strong>bold</strong></h2></div>",
+      "<div align=\"right\"><p><img src=\"/x.png\" alt=\"x\" width=\"90\"></p></div>",
+      "<p>after</p>"
+    ],
+    "lacks": ["&lt;div", "&lt;/div"]
   }
 ]
