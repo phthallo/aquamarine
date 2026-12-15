@@ -17,7 +17,7 @@ use flate2::Compression;
 use flate2::write::GzEncoder;
 use sha2::{Digest, Sha256};
 
-use super::web_app::{accepts, compressible};
+use super::web_app::{accepts, compressible, if_none_match};
 use crate::AppState;
 use crate::embed::embedded_bytes;
 
@@ -210,18 +210,6 @@ const VERSIONED_CACHE_CONTROL: &str = if cfg!(debug_assertions) {
     "public, max-age=31536000, immutable"
 };
 
-/// Whether `If-None-Match` names `etag`, by weak comparison as RFC 9110
-/// asks for GET.
-fn matches(headers: &HeaderMap, etag: &str) -> bool {
-    let bare = |tag: &str| tag.trim().trim_start_matches("W/").to_string();
-    headers
-        .get_all(header::IF_NONE_MATCH)
-        .iter()
-        .filter_map(|v| v.to_str().ok())
-        .flat_map(|v| v.split(','))
-        .any(|tag| tag.trim() == "*" || bare(tag) == bare(etag))
-}
-
 async fn serve(
     path: &'static str,
     content_type: &'static str,
@@ -248,7 +236,7 @@ async fn serve(
     } else {
         CACHE_CONTROL
     };
-    let mut response = if matches(headers, &etag) {
+    let mut response = if if_none_match(headers, &etag) {
         StatusCode::NOT_MODIFIED.into_response()
     } else {
         let mut response = bytes.into_response();
