@@ -471,39 +471,19 @@ function PageEditor(props: PageViewProps) {
     titleField.style.height = "auto";
     titleField.style.height = `${titleField.scrollHeight}px`;
   }
-  // The title and the toolbar share a row while the title fits on one line
-  // beside it; a longer title takes the row and the toolbar goes under it.
-  // Add property's label shows only under the title, so the room is
-  // measured without it.
   let head: HTMLDivElement | undefined;
-  let toolbar: HTMLDivElement | undefined;
-  const [stacked, setStacked] = createSignal(false);
-  function placeTitle() {
-    if (!titleField || !head || !toolbar) return;
-    const style = titleField.style;
-    style.width = "0";
-    style.flexGrow = "0";
-    style.whiteSpace = "pre";
-    const needed = titleField.scrollWidth;
-    style.width = style.flexGrow = style.whiteSpace = "";
-    const gap = parseFloat(getComputedStyle(head).columnGap) || 0;
-    const label = toolbar.querySelector<HTMLElement>(".add-property-label")?.offsetWidth ?? 0;
-    setStacked(needed > head.clientWidth - (toolbar.offsetWidth - label) - gap);
+  createEffect(on(title, () => queueMicrotask(fitTitle)));
+  let headWidth = -1;
+  const headResize = new ResizeObserver(([entry]) => {
+    if (entry.contentRect.width === headWidth) return;
+    headWidth = entry.contentRect.width;
     fitTitle();
-  }
-  createEffect(on(title, () => queueMicrotask(placeTitle)));
-  const widths = new WeakMap<Element, number>();
-  const headResize = new ResizeObserver((entries) => {
-    if (entries.every((e) => widths.get(e.target) === e.contentRect.width)) return;
-    for (const e of entries) widths.set(e.target, e.contentRect.width);
-    placeTitle();
   });
   createEffect(on(loading, (busy) => {
-    if (busy || !head || !toolbar) return;
+    if (busy || !head) return;
     headResize.disconnect();
     headResize.observe(head);
-    headResize.observe(toolbar);
-    placeTitle();
+    fitTitle();
   }));
   onCleanup(() => headResize.disconnect());
 
@@ -889,9 +869,12 @@ function PageEditor(props: PageViewProps) {
       <Show when={writing()}>
         <button type="button" class="writing-exit" aria-label="Leave writing mode" title="Leave writing mode (Esc)" onClick={() => setWriting(false)}><Minimize2 size={14} /></button>
       </Show>
-      <div class="note-head" classList={{ stacked: phone() || stacked() }} ref={head}>
-      {titleInput()}
-      <div class="toolbar" ref={toolbar}>
+      <div class="note-head" ref={head}>
+      <div class="toolbar">
+        <span class="toolbar-start">
+          <NoteStatus edited={page() && editedAt(page()!)} by={editedByOther(store(), page())} state={shownState()} />
+          <Show when={page()?.template}><span title="New notes can start from this one">Template</span></Show>
+        </span>
         <Show when={canAddProperty() && unsetProperties().length}>
           <DropdownMenu>
             <DropdownMenuTrigger as="button" type="button" class={`${buttonVariants({ variant: "ghost", size: "sm" })} add-property`} aria-label="Add property" title="Add property"><Plus size={14} /><span class="add-property-label">Add property</span></DropdownMenuTrigger>
@@ -902,13 +885,12 @@ function PageEditor(props: PageViewProps) {
             </DropdownMenuContent>
           </DropdownMenu>
         </Show>
-        <Show when={page()?.template}><span title="New notes can start from this one">Template</span></Show>
-        <NoteStatus edited={page() && editedAt(page()!)} by={editedByOther(store(), page())} state={shownState()} />
         <Show when={!phone()}>{modeSwitch()}</Show>
         <IconButton size="sm" class="writing-toggle" label="Writing mode" title={`Writing mode (${keyLabel("Mod+Shift+Enter")})`} onClick={toggleWriting}><Focus size={14} /></IconButton>
         {pageActions()}
       </div>
       </div>
+      {titleInput()}
       {notices()}
       <Show when={!proposed()}><Show
         when={mode() !== "read" && !page()?.locked && !waitingForKeys()}
