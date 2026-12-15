@@ -90,6 +90,18 @@ describe("sign-in", () => {
     store.stop();
   });
 
+  it("opens the workspace an invited newcomer joined, which the server lists first", async () => {
+    const { store, server } = make({ newUser: true }, { server: "https://s" });
+    server.me.accounts.unshift({ id: "a2", name: "Ann's workspace" });
+    const device = await store.githubDeviceCode();
+    await store.githubPoll(device.device_code);
+    await store.githubPoll(device.device_code);
+    await store.createProfile("Ben");
+    expect(store.accounts.map((a) => a.id)).toEqual(["a2", "a1"]);
+    expect(store.accountId).toBe("a2");
+    store.stop();
+  });
+
   it("drops the token on 401", async () => {
     const { store, server } = make({}, { server: "https://s", token: "old", account: "a1" });
     server.state.unauthorized = true;

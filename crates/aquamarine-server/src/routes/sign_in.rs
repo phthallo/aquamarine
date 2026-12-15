@@ -956,9 +956,11 @@ async fn profile_create(
                 return Ok((StatusCode::UNPROCESSABLE_ENTITY, html(page)).into_response());
             }
         };
+        // The oldest, as `POST /profile` lists them: a workspace the person
+        // was invited to comes before the one just made for them.
         let first: Uuid = sqlx::query_scalar(
             "SELECT a.id FROM accounts a JOIN memberships m ON m.account_id = a.id \
-             WHERE m.user_id = $1 ORDER BY a.id LIMIT 1",
+             WHERE m.user_id = $1 ORDER BY a.created_at, a.id LIMIT 1",
         )
         .bind(user)
         .fetch_one(&mut *tx)
