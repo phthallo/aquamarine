@@ -1,4 +1,4 @@
-import { For, Show, batch, createRoot, createSignal, onCleanup, onMount, type JSX } from "solid-js";
+import { Index, Show, batch, createEffect, createMemo, createRoot, createSignal, on, onCleanup, onMount, type Accessor, type JSX } from "solid-js";
 import type { Task, Project } from "../types";
 import { dayLabel, fmtMinutes as minutes, isoDate, localDay } from "../format";
 import { taskMeta } from "./task_meta";
@@ -65,6 +65,7 @@ export function tagChipClass(color?: string) {
 }
 
 interface Ctx {
+  view: ViewId;
   tz: string | undefined;
   today: string;
   anchor: string;
@@ -98,9 +99,14 @@ interface Ctx {
   rows?: RowCache;
 }
 
-// The rows a view drew, by task and card options, with what each showed.
-// `pass` counts the view's renders; a row not used in the latest is dropped.
-interface RowCache { pass: number; rows: Map<string, { deps: unknown[]; node: JSX.Element; dispose: () => void; pass: number }> }
+// The rows a view drew, by task and card options, with what each showed,
+// and the groups, columns and other parts around them (see `keep`).
+// `pass` counts the view's renders; a row or part not used in the latest is dropped.
+interface RowCache {
+  pass: number;
+  rows: Map<string, { deps: unknown[]; node: JSX.Element; dispose: () => void; pass: number }>;
+  parts: Map<string, { node: JSX.Element; set: (input: unknown) => void; dispose: () => void; pass: number }>;
+}
 
 export const SETTLE_MS = 1500;
 
@@ -122,6 +128,7 @@ export function TaskView(props: { view: string; tasks: Task[] } & ViewOptions) {
     const tz = validTimezone(props.timezone);
     const today = props.today || dayOf(new Date(), tz);
     return {
+      view: id(),
       tz,
       today,
       anchor: props.anchor || today,
@@ -180,12 +187,13 @@ export function TaskView(props: { view: string; tasks: Task[] } & ViewOptions) {
     return held.size ? props.tasks.map((t) => (held.has(t.id) && isDone(t) ? held.get(t.id)! : t)) : props.tasks;
   };
   const roots = () => shown().filter((t) => t.parent_id == null);
-  const rows: RowCache = { pass: 0, rows: new Map() };
-  onCleanup(() => { for (const row of rows.rows.values()) row.dispose(); });
+  const rows: RowCache = { pass: 0, rows: new Map(), parts: new Map() };
+  onCleanup(() => { for (const row of [...rows.rows.values(), ...rows.parts.values()]) row.dispose(); });
   const draw = () => {
     const had = document.activeElement;
     rows.pass++;
     const out = RENDER[id()](roots(), { ...ctx(), onToggle: props.onToggle && toggle, settling: settling(), rows });
+    for (const [key, part] of rows.parts) if (part.pass !== rows.pass) { part.dispose(); rows.parts.delete(key); }
     let kept = false;
     for (const [key, row] of rows.rows) {
       if (row.pass !== rows.pass) { row.dispose(); rows.rows.delete(key); }
@@ -229,9 +237,9 @@ function list(tasks: Task[], ctx: Ctx) {
   const done = recentlyDone(tasks, Infinity);
   if (done.length) sections.push(group("Done", done.slice(0, ctx.doneShown), ctx, null));
   if (done.length > ctx.doneShown) {
-    sections.push(<Button variant="link" size="sm" class="vmore h-auto p-0" onClick={ctx.showOlderDone}>Show older</Button>);
+    sections.push(keep(ctx, "older", ctx, (c) => <Button variant="link" size="sm" class="vmore h-auto p-0" onClick={() => c().showOlderDone()}>Show older</Button>));
   }
-  return <div class="vlist">{sections}</div>;
+  return keep(ctx, "list", sections, (s) => <div class="vlist">{s()}</div>);
 }
 
 function kanban(tasks: Task[], ctx: Ctx) {
@@ -241,7 +249,7 @@ function kanban(tasks: Task[], ctx: Ctx) {
   const at = (t: Task) => (isDone(t) ? 3 : (t.board_column ?? 0) === 3 ? 0 : t.board_column ?? 0);
   // Backlog is ordered by day, so what is due soon comes first; dragging
   // still orders the cards of one day, and those with none.
-  return board(COLUMNS.map((name, n) => {
+  return board(ctx, COLUMNS.map((name, n) => {
     const here = tasks.filter((t) => at(t) === n);
     const cards = n === 0 ? sortByDay(here, ctx.tz) : byPosition(here);
     const fold = n === 3 ? { open: ctx.doneOpen, set: ctx.setDoneOpen } : undefined;
@@ -252,15 +260,16 @@ function kanban(tasks: Task[], ctx: Ctx) {
 // Columns share the width equally; the count is a CSS variable so the
 // stylesheet can give each the same fraction and switch to a scrolling
 // strip on narrow screens.
-function board(columns: JSX.Element[], className = "") {
-  return <div class={`vboard ${className}`.trim()} style={{ "--cols": String(columns.length) }}>{columns}</div>;
+function board(ctx: Ctx, columns: JSX.Element[], className = "") {
+  return keep(ctx, "board", columns, (c) => <div class={`vboard ${className}`.trim()} style={{ "--cols": String(c().length) }}>{c()}</div>);
 }
 
 function grid(tasks: Task[], ctx: Ctx) {
   const open = sortByDay(tasks.filter(notDone), ctx.tz);
-  const groups: [string, Task[], () => Patch][] = ctx.projects.map((p) => [p.name, open.filter((t) => t.project_id === p.id), () => ({ project_id: p.id })]);
-  groups.push(["No project", open.filter((t) => !ctx.projects.some((p) => p.id === t.project_id)), () => ({ project_id: null })]);
-  return <div class="vgrid">{groups.map(([name, cards, patch]) => column(name, cards, ctx, patch))}</div>;
+  const groups: [string, Task[], () => Patch, string][] = ctx.projects.map((p) => [p.name, open.filter((t) => t.project_id === p.id), () => ({ project_id: p.id }), `project:${p.id}`]);
+  groups.push(["No project", open.filter((t) => !ctx.projects.some((p) => p.id === t.project_id)), () => ({ project_id: null }), "No project"]);
+  const columns = groups.map(([name, cards, patch, key]) => column(name, cards, ctx, patch, undefined, undefined, { key }));
+  return keep(ctx, "grid", columns, (c) => <div class="vgrid">{c()}</div>);
 }
 
 function planner(tasks: Task[], ctx: Ctx) {
@@ -271,16 +280,15 @@ function planner(tasks: Task[], ctx: Ctx) {
   const before = days[0] < ctx.today ? days[0] : ctx.today;
   const overdue = sortByDay(tasks.filter((t) => { const d = taskDay(t, ctx.tz); return notDone(t) && d != null && d < before; }), ctx.tz);
   const late = overdue.length ? [column(<span class="late">Overdue</span>, overdue, ctx, null, {}, null, { key: "overdue" })] : [];
-  return (
-    <>
-      {nav(ctx, "week", range, addDays(ctx.anchor, -7), addDays(ctx.anchor, 7))}
-      {board([...late, ...days.map((day) => {
-        const cards = sortByDay(tasks.filter((t) => taskDay(t, ctx.tz) === day), ctx.tz);
-        const head = <span class={day === ctx.today ? "today" : ""}>{DAYS[localDay(day).getDay()]} <b>{localDay(day).getDate()}</b></span>;
-        return column(head, cards, ctx, (t) => moveToDay(t, day, ctx.tz), { groupDay: day }, undefined, { key: day });
-      })], "days")}
-    </>
-  );
+  // Plain nodes, not a fragment: the view keeps both from one draw to the next.
+  return [
+    nav(ctx, "week", range, addDays(ctx.anchor, -7), addDays(ctx.anchor, 7)),
+    board(ctx, [...late, ...days.map((day) => {
+      const cards = sortByDay(tasks.filter((t) => taskDay(t, ctx.tz) === day), ctx.tz);
+      const head = <span class={day === ctx.today ? "today" : ""}>{DAYS[localDay(day).getDay()]} <b>{localDay(day).getDate()}</b></span>;
+      return column(head, cards, ctx, (t) => moveToDay(t, day, ctx.tz), { groupDay: day }, undefined, { key: day });
+    })], "days")
+  ];
 }
 
 function skyline(tasks: Task[], ctx: Ctx) {
@@ -293,7 +301,7 @@ function skyline(tasks: Task[], ctx: Ctx) {
   // week, next month (or 1 January in December), and no date.
   const days = [ctx.today, addDays(ctx.today, 1), addDays(endOfWeek(ctx.today, ctx.weekStart), 1), nextMonth(ctx.today), null];
   // Today's cards leave today out, so only late ones show a date.
-  return board(names.map((name, i) =>
+  return board(ctx, names.map((name, i) =>
     column(name, open.filter((t) => skylineBucket(t, ctx.today, ctx.weekStart, ctx.tz) === i), ctx, null, i === 0 ? { groupDay: ctx.today } : {}, () => (days[i] ? { due_on: days[i] } : {}))));
 }
 
@@ -302,7 +310,7 @@ function stream(tasks: Task[], ctx: Ctx) {
   const missed = open.filter((t) => { const d = taskDay(t, ctx.tz); return d != null && d < ctx.today; });
   // Undated tasks come last, after the dated ones.
   const upcoming = open.filter((t) => { const d = taskDay(t, ctx.tz); return d == null || d >= ctx.today; });
-  return board([
+  return board(ctx, [
     column("Missed", missed, ctx, null),
     column("Upcoming", upcoming, ctx, null, {}, () => ({ due_on: ctx.today })),
     column("Completed", recentlyDone(tasks, 30), ctx, null, { showDay: false })
@@ -312,7 +320,7 @@ function stream(tasks: Task[], ctx: Ctx) {
 function workload(tasks: Task[], ctx: Ctx) {
   const open = sortByDay(tasks.filter(notDone), ctx.tz);
   const buckets = [...WORKLOAD.map(([size]) => size), "Unsized"];
-  return board(buckets.map((size, i) => {
+  return board(ctx, buckets.map((size, i) => {
     const cards = open.filter((t) => workloadBucket(t) === i);
     const total = cards.reduce((sum, t) => sum + (t.duration_minutes || 0), 0);
     const head = <span>{size}<Show when={total}><small>{minutes(total)}</small></Show></span>;
@@ -327,14 +335,11 @@ function matrix(tasks: Task[], ctx: Ctx) {
     ["Urgent and important", true, true], ["Important", true, false],
     ["Urgent", false, true], ["Neither", false, false]
   ];
-  return (
-    <div class="vmatrix">
-      {cells.map(([name, important, urgent]) => {
-        const cards = open.filter((t) => isImportant(t) === important && isUrgent(t, ctx.today, ctx.tz) === urgent);
-        return column(name, cards, ctx, (t) => matrixPatch(t, important, urgent, ctx));
-      })}
-    </div>
-  );
+  const columns = cells.map(([name, important, urgent]) => {
+    const cards = open.filter((t) => isImportant(t) === important && isUrgent(t, ctx.today, ctx.tz) === urgent);
+    return column(name, cards, ctx, (t) => matrixPatch(t, important, urgent, ctx));
+  });
+  return keep(ctx, "matrix", columns, (c) => <div class="vmatrix">{c()}</div>);
 }
 
 function calendar(tasks: Task[], ctx: Ctx) {
@@ -354,24 +359,34 @@ function calendar(tasks: Task[], ctx: Ctx) {
     if (list) list.push(t);
     else byDay.set(day, [t]);
   }
-  return (
-    <>
-      {nav(ctx, "month", `${MONTHS_LONG[d.getMonth()]} ${d.getFullYear()}`, prev, next)}
-      <div class="vcal">
-        {Array.from({ length: 7 }, (_, i) => <div class="vcal-head">{DAYS[(startDow + i) % 7]}</div>)}
-        {cells.map((day) => (
-          <div
-            class={["vcal-day", day.slice(0, 7) !== first.slice(0, 7) ? "outside" : "", day === ctx.today ? "today" : ""].join(" ").trim()}
-            onClick={ctx.onAdd ? (e) => { if (!(e.target as Element).closest(".vcard")) ctx.onAdd!({ due_on: day }); } : undefined}
-            {...dropZone(ctx, (t) => moveToDay(t, day, ctx.tz))}
-          >
-            <div class="n">{localDay(day).getDate()}</div>
-            {(byDay.get(day) || []).map((t) => card(t, ctx, { showDay: false, compact: true }))}
-          </div>
-        ))}
+  const heads = Array.from({ length: 7 }, (_, i) => DAYS[(startDow + i) % 7]);
+  // Kept by position in the grid, so a month change updates the cells.
+  const days = cells.map((day, i) => {
+    const input = {
+      ctx, day,
+      class: ["vcal-day", day.slice(0, 7) !== first.slice(0, 7) ? "outside" : "", day === ctx.today ? "today" : ""].join(" ").trim(),
+      cards: (byDay.get(day) || []).map((t) => card(t, ctx, { showDay: false, compact: true }))
+    };
+    return keep(ctx, `day:${i}`, input, (c) => (
+      <div
+        class={c().class}
+        onClick={(e) => { const { ctx, day } = c(); if (ctx.onAdd && !(e.target as Element).closest(".vcard")) ctx.onAdd({ due_on: day }); }}
+        {...liveZone(() => dropZone(c().ctx, (t) => moveToDay(t, c().day, c().ctx.tz)))}
+      >
+        <div class="n">{localDay(c().day).getDate()}</div>
+        {c().cards}
       </div>
-    </>
-  );
+    ));
+  });
+  return [
+    nav(ctx, "month", `${MONTHS_LONG[d.getMonth()]} ${d.getFullYear()}`, prev, next),
+    keep(ctx, "cal", { heads, days }, (c) => (
+      <div class="vcal">
+        <Index each={c().heads}>{(name) => <div class="vcal-head">{name()}</div>}</Index>
+        {c().days}
+      </div>
+    ))
+  ];
 }
 
 // Pieces ------------------------------------------------------------------
@@ -392,38 +407,44 @@ interface ColumnOptions { fold?: Fold | undefined; ordered?: boolean; key?: stri
 // task made here starts with. A column that takes drops takes new tasks
 // the same way unless told otherwise.
 function column(head: JSX.Element, cards: Task[], ctx: Ctx, patch: PatchFor | null, cardOptions?: CardOptions, add: (() => Patch) | null = patch && (() => patch({} as Task)), { fold, ordered, key }: ColumnOptions = {}) {
-  const addable = Boolean(ctx.onAdd && add);
-  const name = typeof head === "string" ? <span>{head}</span> : head;
   const page = `column:${key ?? (typeof head === "string" ? head : "")}`;
   const shown = ctx.rowsShown(page, COLUMN_PAGE);
-  return (
-    <section class={fold && !fold.open ? "vcol folded" : "vcol"} {...(patch ? dropZone(ctx, patch, ordered ? cards : undefined) : {})}>
-      <h2>
-        {fold
-          ? <button type="button" class="vfold" aria-expanded={fold.open} onClick={() => fold.set(!fold.open)}>{fold.open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}{name}</button>
-          : name}
-        <span class="count">{cards.length}</span>{addButton(ctx, add)}
-      </h2>
-      <Show when={!fold || fold.open}>
-        <div class={addable ? "vcards addable" : "vcards"} onClick={addable ? addOnEmptySpace(ctx, add!) : undefined}>
-          <For each={cards.slice(0, shown)} fallback={<div class="vnone" />}>{(t) => card(t, ctx, cardOptions)}</For>
-          <Show when={cards.length > shown}>
-            <MoreRows count={Math.min(COLUMN_PAGE, cards.length - shown)} onMore={() => ctx.showMoreRows(page, COLUMN_PAGE)} />
+  const nodes = !fold || fold.open ? cards.slice(0, shown).map((t) => card(t, ctx, cardOptions)) : [];
+  return keep(ctx, page, { head, cards, nodes, shown, ctx, patch, add, fold, ordered }, (c) => {
+    const addable = () => Boolean(c().ctx.onAdd && c().add);
+    const title = () => <Show when={typeof c().head === "string" && (c().head as string)} fallback={c().head}>{(text) => <span>{text()}</span>}</Show>;
+    return (
+      <section class={c().fold && !c().fold!.open ? "vcol folded" : "vcol"} {...liveZone(() => (c().patch ? dropZone(c().ctx, c().patch, c().ordered ? c().cards : undefined) : {}))}>
+        <h2>
+          <Show when={c().fold} fallback={title()}>
+            {(fold) => <button type="button" class="vfold" aria-expanded={fold().open} onClick={() => fold().set(!fold().open)}>{fold().open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}{title()}</button>}
           </Show>
-        </div>
-      </Show>
-    </section>
-  );
+          <span class="count">{c().cards.length}</span>{addButton(c)}
+        </h2>
+        <Show when={!c().fold || c().fold!.open}>
+          <div class={addable() ? "vcards addable" : "vcards"} onClick={(e) => { if (addable()) addOnEmptySpace(c().ctx, c().add!)(e); }}>
+            <Show when={c().nodes.length} fallback={<div class="vnone" />}>{c().nodes}</Show>
+            <Show when={c().cards.length > c().shown}>
+              <MoreRows count={Math.min(COLUMN_PAGE, c().cards.length - c().shown)} shown={c().shown} onMore={() => c().ctx.showMoreRows(page, COLUMN_PAGE)} />
+            </Show>
+          </div>
+        </Show>
+      </section>
+    );
+  });
 }
 
 // The button under a group's rendered rows. It also loads the next page by
 // itself once it scrolls within a screen of view.
-function MoreRows(props: { count: number; onMore: () => void }) {
+function MoreRows(props: { count: number; shown: number; onMore: () => void }) {
   let el!: HTMLButtonElement;
   onMount(() => {
     if (typeof IntersectionObserver === "undefined") return;
     const watch = new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) props.onMore(); }, { rootMargin: "100% 0px" });
-    watch.observe(el);
+    // Watched again once a page has loaded, so a button still near the
+    // screen loads the next one too.
+    const shown = createMemo(() => props.shown);
+    createEffect(on(shown, () => { watch.disconnect(); watch.observe(el); }));
     onCleanup(() => watch.disconnect());
   });
   return <Button ref={el} variant="link" size="sm" class="vmore h-auto p-0" onClick={() => props.onMore()}>Show {props.count} more</Button>;
@@ -431,21 +452,59 @@ function MoreRows(props: { count: number; onMore: () => void }) {
 
 // An `ordered` group takes drops of its own cards, to reorder them.
 function group(name: string, cards: Task[], ctx: Ctx, add: (() => Patch) | null, ordered = false, cardOptions?: CardOptions, empty = "") {
-  const addable = Boolean(ctx.onAdd && add);
+  const shown = ctx.rowsShown(name);
+  const nodes = cards.slice(0, shown).map((t) => card(t, ctx, cardOptions));
+  return keep(ctx, `group:${name}`, { cards, nodes, shown, ctx, add, ordered, empty }, (g) => {
+    const addable = () => Boolean(g().ctx.onAdd && g().add);
+    return (
+      <section class={addable() ? "vgroup addable" : "vgroup"} onClick={(e) => { if (addable()) addOnEmptySpace(g().ctx, g().add!)(e); }} {...liveZone(() => (g().ordered ? dropZone(g().ctx, null, g().cards) : {}))}>
+        <h2>{name}<span class="count">{g().cards.length}</span>{addButton(g)}</h2>
+        <Show when={g().nodes.length} fallback={<div class="vnone">{g().empty || undefined}</div>}>{g().nodes}</Show>
+        <Show when={g().cards.length > g().shown}>
+          <MoreRows count={Math.min(ROW_PAGE, g().cards.length - g().shown)} shown={g().shown} onMore={() => g().ctx.showMoreRows(name)} />
+        </Show>
+      </section>
+    );
+  });
+}
+
+function addButton(part: Accessor<{ ctx: Ctx; add: (() => Patch) | null }>) {
   return (
-    <section class={addable ? "vgroup addable" : "vgroup"} onClick={addable ? addOnEmptySpace(ctx, add!) : undefined} {...(ordered ? dropZone(ctx, null, cards) : {})}>
-      <h2>{name}<span class="count">{cards.length}</span>{addButton(ctx, add)}</h2>
-      <For each={cards.slice(0, ctx.rowsShown(name))} fallback={<div class="vnone">{empty || undefined}</div>}>{(t) => card(t, ctx, cardOptions)}</For>
-      <Show when={cards.length > ctx.rowsShown(name)}>
-        <MoreRows count={Math.min(ROW_PAGE, cards.length - ctx.rowsShown(name))} onMore={() => ctx.showMoreRows(name)} />
-      </Show>
-    </section>
+    <Show when={part().ctx.onAdd && part().add}>
+      <IconButton size="sm" class="vadd" label="Add task" onClick={() => part().ctx.onAdd!(part().add!())}><Plus size={14} /></IconButton>
+    </Show>
   );
 }
 
-function addButton(ctx: Ctx, add: (() => Patch) | null) {
-  if (!ctx.onAdd || !add) return null;
-  return <IconButton size="sm" class="vadd" label="Add task" onClick={() => ctx.onAdd!(add())}><Plus size={14} /></IconButton>;
+// A part of the view, such as a group or a column, drawn once and kept from
+// one draw to the next: `input` reaches it through a signal, so its element,
+// and focus, scroll and a Show more button inside it, survive a change to
+// another task. A key used twice in one draw gets a second part of its own.
+function keep<P>(ctx: Ctx, key: string, input: P, build: (input: Accessor<P>) => JSX.Element): JSX.Element {
+  const cache = ctx.rows;
+  const at = `${ctx.view}:${key}`;
+  const kept = cache?.parts.get(at);
+  if (!cache || kept?.pass === cache.pass) return build(() => input);
+  if (kept) {
+    kept.set(input);
+    kept.pass = cache.pass;
+    return kept.node;
+  }
+  return createRoot((dispose) => {
+    const [get, set] = createSignal(input, { equals: false });
+    const node = build(get);
+    cache.parts.set(at, { node, set: (next) => set(() => next as P), dispose, pass: cache.pass });
+    return node;
+  });
+}
+
+// Drop handlers for a kept part, asking for its latest drop zone each time.
+function liveZone(zone: () => DropHandlers) {
+  return {
+    onDragOver: (e: DragEvent) => zone().onDragOver?.(e),
+    onDragLeave: (e: DragEvent) => zone().onDragLeave?.(e),
+    onDrop: (e: DragEvent) => zone().onDrop?.(e)
+  };
 }
 
 // Clicking the empty part of a column, not a card, also adds a task there.
@@ -457,20 +516,21 @@ function addOnEmptySpace(ctx: Ctx, add: () => Patch) {
 }
 
 function nav(ctx: Ctx, unit: string, label: string, back: string, forward: string) {
-  const go = (to: string) => ctx.onNavigate?.(to);
-  return (
-    <div class="vnav">
-      <Stepper unit={unit} onStep={(d) => go(d < 0 ? back : forward)}>
-        <Button size="sm" variant="outline" onClick={() => go(ctx.today)}>Today</Button>
-      </Stepper>
-      <span class="range">{label}</span>
-    </div>
-  );
+  return keep(ctx, "nav", { ctx, label, back, forward }, (n) => {
+    const go = (to: string) => n().ctx.onNavigate?.(to);
+    return (
+      <div class="vnav">
+        <Stepper unit={unit} onStep={(d) => go(d < 0 ? n().back : n().forward)}>
+          <Button size="sm" variant="outline" onClick={() => go(n().ctx.today)}>Today</Button>
+        </Stepper>
+        <span class="range">{n().label}</span>
+      </div>
+    );
+  });
 }
 
-// A row is drawn again only when something it shows has changed; any task
-// change draws the whole view again, which with hundreds of rows took
-// hundreds of milliseconds a tick.
+// A row is drawn again only when something it shows has changed; drawing
+// every row again took hundreds of milliseconds a tick with hundreds of rows.
 function card(task: Task, ctx: Ctx, options: CardOptions = {}): JSX.Element {
   const cache = ctx.rows;
   if (!cache) return drawCard(task, ctx, options);
@@ -558,7 +618,9 @@ let dragged: Task | null = null;
 // `patchFor` moves a task dropped from elsewhere. With `order`, the cards
 // the zone shows in position order, a drop between two cards also puts the
 // task there.
-function dropZone(ctx: Ctx, patchFor: PatchFor | null, order?: Task[]) {
+type DropHandlers = Partial<Record<"onDragOver" | "onDragLeave" | "onDrop", (e: DragEvent) => void>>;
+
+function dropZone(ctx: Ctx, patchFor: PatchFor | null, order?: Task[]): DropHandlers {
   const moves = Boolean(patchFor && ctx.onMove);
   const reorders = Boolean(order && ctx.onReorder);
   if (!moves && !reorders) return {};
