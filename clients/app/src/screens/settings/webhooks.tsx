@@ -1,11 +1,11 @@
 import { createSignal, For, Show } from "solid-js";
 import type { Store } from "../../store";
 import type { Webhook } from "../../types";
-import { Button } from "~/ui/button";
+import { AddRow } from "~/ui/add-row";
 import { Switch, SwitchControl, SwitchThumb } from "~/ui/switch";
-import { attempt } from "../../notify";
+import { attempt, errorText } from "../../notify";
 import { fmtRelative } from "../../format";
-import { AddForm, MoreMenu, removeItem, Row, Secret, SettingsList, useLoad } from "./row";
+import { MoreMenu, removeItem, Row, Secret, SettingsList, undoAdd, useLoad } from "./row";
 
 // The server's Webhook::EVENTS.
 export const WEBHOOK_EVENTS = [
@@ -35,22 +35,27 @@ const hint = (w: Webhook) =>
 export function Webhooks(props: { store: Store }) {
   const { value: loaded, setValue: setWebhooks, error, load } = useLoad(() => props.store.api.webhooks());
   const webhooks = (): Webhook[] => loaded() || [];
-  const [url, setUrl] = createSignal("");
   const [events, setEvents] = createSignal<string[]>(WEBHOOK_EVENTS);
   const [secret, setSecret] = createSignal<string | null>(null);
   const api = () => props.store.api;
 
   const replace = (w: Webhook) => setWebhooks(webhooks().map((x) => (x.id === w.id ? w : x)));
 
-  const [adding, setAdding] = createSignal(false);
-  async function add(e: SubmitEvent) {
-    e.preventDefault();
-    const ok = await attempt(async () => {
-      const webhook = await api().createWebhook(url().trim(), events());
+  async function add(url: string) {
+    if (!events().length) return "Choose at least one event.";
+    try {
+      const webhook = await api().createWebhook(url, events());
       setSecret(webhook.secret || null);
       setWebhooks([...webhooks(), webhook]);
-    });
-    if (ok) { setUrl(""); setAdding(false); }
+      setEvents(WEBHOOK_EVENTS);
+      undoAdd("Added the webhook", async () => {
+        await api().deleteWebhook(webhook.id);
+        setWebhooks(webhooks().filter((w) => w.id !== webhook.id));
+        setSecret(null);
+      });
+    } catch (e) {
+      return errorText(e);
+    }
   }
 
   const remove = (w: Webhook) =>
@@ -59,11 +64,6 @@ export function Webhooks(props: { store: Store }) {
   return (
     <div class="group">
       <h2>Webhooks</h2>
-      <Show when={secret()}>
-        <Row label="New secret" hint="It is shown once." block>
-          <Secret value={secret()!} />
-        </Row>
-      </Show>
       <SettingsList items={loaded()} error={error()} retry={load} empty="No webhooks" label="Webhooks">{(w) => {
         // Moves at once; a failed save puts it back.
         const [enabled, setEnabled] = createSignal(w.enabled);
@@ -80,12 +80,7 @@ export function Webhooks(props: { store: Store }) {
           </Row>
         );
       }}</SettingsList>
-      <AddForm label="Add webhook" open={adding()} onOpen={() => setAdding(true)}>
-        <form class="row block" onSubmit={add}>
-          <div>
-            <label for="webhook-url">New webhook</label>
-          </div>
-          <input type="url" id="webhook-url" required value={url()} placeholder="https://hooks.yourserver.com/aquamarine" onInput={(e) => setUrl(e.currentTarget.value)} />
+      <AddRow label="Add a webhook URL" placeholder="https://hooks.yourserver.com/aquamarine" type="url" onAdd={add} details={() => (
           <div class="webhook-events" role="group" aria-label="Events">
             <For each={EVENT_GROUPS}>{([name, group]) => (
               <div role="group" aria-label={name}>
@@ -105,12 +100,13 @@ export function Webhooks(props: { store: Store }) {
               </div>
             )}</For>
           </div>
-          <div class="form-actions">
-            <Button size="sm" type="submit">Add webhook</Button>
-            <Button size="sm" variant="outline" type="button" onClick={() => setAdding(false)}>Cancel</Button>
-          </div>
-        </form>
-      </AddForm>
+      )} />
+      {/* Under the add row, so the list above it stays where it was. */}
+      <Show when={secret()}>
+        <Row label="New secret" hint="It is shown once." block>
+          <Secret value={secret()!} />
+        </Row>
+      </Show>
     </div>
   );
 }

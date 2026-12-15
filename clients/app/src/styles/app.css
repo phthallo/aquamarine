@@ -2136,6 +2136,15 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .settings .settings-title { font-size: var(--text-2xl); font-weight: 600; color: var(--ink); margin: 0 0 16px; }
 .settings .settings-title + .group, .settings-subpage > :first-child, .settings-subpage > :first-child > .group:first-child { margin-top: 0; }
 .settings .row.add { border: 0; min-height: 0; padding: 8px 0 0; justify-content: flex-start; }
+/* ui/add-row.tsx: the field and Add, the fields that follow from it, and an
+   error line that is always there so an error moves nothing. */
+.add-row { display: flex; flex-direction: column; align-items: stretch; gap: 8px; }
+.settings .row.add-row { flex-direction: column; align-items: stretch; flex-wrap: nowrap; gap: 8px; }
+.add-row-line { display: flex; align-items: center; gap: 8px; }
+.add-row-line > input { flex: 1 1 auto; min-width: 0; width: auto; }
+.add-row-line > button { flex: none; min-width: 64px; }
+.add-row-details { display: flex; flex-direction: column; gap: 10px; }
+.add-row-error { min-height: calc(var(--text-xs) * 1.5); margin-top: -4px; font-size: var(--text-xs); line-height: 1.5; color: var(--danger); }
 /* A borderless button alone on a row: its text lines up with the labels above. */
 .settings .row > .edge:only-child { margin-left: calc(-1 * var(--btn-pad-sm)); }
 .settings .workflow-examples .row { justify-content: flex-start; gap: 8px; }

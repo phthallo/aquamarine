@@ -66,6 +66,7 @@ function aiServer(servers: any[] = [], done: Record<string, unknown> = {}, provi
       return json({ ...s, tools: s.tools.map((t: any) => ({ ...t, allowed: body.allowed_tools.includes(t.name) })) });
     }
     if (path === "/ai/providers/p1" && method === "PATCH") return json({ ...providers[0], ...body });
+    if (path === "/ai/providers" && method === "POST") return json({ id: "p9", ...body, selected: false, key_set: true }, 201);
     if (path === "/ai/servers/s1/sign_in") return json({ url: "https://s/integrations/mcp/start?token=abc" });
     if (path === "/ai/runs") return json({ id: "r1", conversation_id: "r1", prompt: body.prompt, reply: null, status: "running", error: null, question: null, actions: [] }, 202);
     if (path === "/ai/runs/r1/cancel") cancelled = true;
@@ -283,11 +284,10 @@ describe("AI", () => {
 
     const el = await openTab(store, "models-and-tools/mcp-servers");
     expect([...el.querySelectorAll("a")].find((a) => a.textContent === "MCP clients")?.getAttribute("href")).toBe("#/settings/sign-in-and-devices/mcp-clients");
-    fireEvent.click(button(el, "Add MCP server"));
-    const form = el.querySelector<HTMLFormElement>("form:has(#ai-server-name)")!;
-    fireEvent.input(form.querySelector("#ai-server-name")!, { target: { value: "Notion" } });
-    fireEvent.input(form.querySelector('[aria-label="Server URL"]')!, { target: { value: "https://mcp.notion.com/mcp" } });
-    fireEvent.submit(form);
+    // The address alone adds it, named after its host, with OAuth sign-in.
+    const field = el.querySelector<HTMLInputElement>('[aria-label="Add an MCP server"]')!;
+    fireEvent.input(field, { target: { value: "https://mcp.notion.com/mcp" } });
+    fireEvent.submit(field.form!);
     await wait();
     expect(ai.find((r) => r.path === "/ai/servers")!.body).toEqual({ name: "Notion", url: "https://mcp.notion.com/mcp", auth_kind: "oauth" });
     expect(openExternal).toHaveBeenCalledWith("https://s/integrations/mcp/start?token=abc");
@@ -421,6 +421,41 @@ describe("AI", () => {
     expect(await agree()).toContain("Paragraphs are sent to Claude (api.anthropic.com) and to your decision model (api.typesafe.ai).");
     expect(toggle().checked).toBe(true);
     expect(await aiSuggestionsOn(store)).toEqual({ on: true, sealed: true });
+    el.remove();
+    store.stop();
+  });
+
+  it("adds a model from a pasted key alone, or asks for the model when the key doesn't say", async () => {
+    const { ai, fetch } = aiServer();
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    const el = await openTab(store, "models-and-tools/models");
+    const field = el.querySelector<HTMLInputElement>('[aria-label="Add a model"]')!;
+    const posted = () => ai.filter((r) => r.path === "/ai/providers" && r.method === "POST").map((r) => r.body);
+
+    fireEvent.input(field, { target: { value: " sk-ant-abc " } });
+    fireEvent.submit(field.form!);
+    await wait();
+    expect(posted()).toEqual([{ kind: "anthropic", name: "Anthropic", base_url: null, model: "claude-opus-5-5", api_key: "sk-ant-abc" }]);
+
+    fireEvent.input(field, { target: { value: "gsk_abc" } });
+    fireEvent.submit(field.form!);
+    await wait();
+    expect(posted()).toHaveLength(1);
+    expect(field.form!.querySelector("[role=alert]")!.textContent).toBe("Enter the model's name.");
+    fireEvent.input(field.form!.querySelector('[name="model"]')!, { target: { value: "llama-4" } });
+    fireEvent.submit(field.form!);
+    await wait();
+    expect(posted()[1]).toEqual({ kind: "openai", name: "Groq", base_url: "https://api.groq.com/openai/v1", model: "llama-4", api_key: "gsk_abc" });
+
+    // A detail the user typed stays when the key changes; the others follow it.
+    const detail = (name: string) => field.form!.querySelector<HTMLInputElement>(`[name="${name}"]`)!;
+    fireEvent.input(field, { target: { value: "sk-or-a" } });
+    expect(detail("name").value).toBe("OpenRouter");
+    fireEvent.input(detail("name"), { target: { value: "Work router" } });
+    fireEvent.input(field, { target: { value: "sk-ant-b" } });
+    expect(detail("name").value).toBe("Work router");
+    expect(detail("model").value).toBe("claude-opus-5-5");
     el.remove();
     store.stop();
   });

@@ -2,10 +2,11 @@ import { createSignal, For, onCleanup, Show } from "solid-js";
 import type { Store } from "../../store";
 import type { PublishingDomain } from "../../types";
 import { Button } from "~/ui/button";
-import { attempt, note } from "../../notify";
+import { AddRow } from "~/ui/add-row";
+import { attempt, errorText, note } from "../../notify";
 import { fmtRelative } from "../../format";
 import { shortList } from "../takedown";
-import { AddForm, MoreMenu, removeItem, Row, SettingsList, useLoad } from "./row";
+import { MoreMenu, removeItem, Row, SettingsList, undoAdd, useLoad } from "./row";
 
 const STATUS = {
   pending: { label: "Waiting for DNS", tone: "warn" },
@@ -20,7 +21,6 @@ const DOMAIN_POLL_MS = 60_000;
 export function Domains(props: { store: Store }) {
   const { value: loaded, setValue, error, load } = useLoad(() => props.store.api.publishingDomains());
   const domains = (): PublishingDomain[] => loaded() || [];
-  const [host, setHost] = createSignal("");
   const [checking, setChecking] = createSignal<string>();
   const api = () => props.store.api;
   // Counts changes made here, so a poll answer read before one is dropped.
@@ -40,10 +40,17 @@ export function Domains(props: { store: Store }) {
   }, DOMAIN_POLL_MS);
   onCleanup(() => clearInterval(poll));
 
-  const [adding, setAdding] = createSignal(false);
-  async function add(e: SubmitEvent) {
-    e.preventDefault();
-    if (await attempt(async () => setDomains([...domains(), await api().addPublishingDomain(host().trim())]))) { setHost(""); setAdding(false); }
+  async function add(host: string) {
+    try {
+      const d = await api().addPublishingDomain(host);
+      setDomains([...domains(), d]);
+      undoAdd(`Added ${d.host}`, async () => {
+        await api().removePublishingDomain(d.id);
+        setDomains(domains().filter((x) => x.id !== d.id));
+      });
+    } catch (e) {
+      return errorText(e);
+    }
   }
 
   async function check(d: PublishingDomain) {
@@ -102,16 +109,7 @@ export function Domains(props: { store: Store }) {
           </Show>
         </>
       )}</SettingsList>
-      <AddForm label="Add domain" open={adding()} onOpen={() => setAdding(true)}>
-        <Row label="Domain" for="domain-host" hint="Published pages move to it from their Publish panel.">
-          <form class="row" onSubmit={add}>
-            <input type="text" id="domain-host" required value={host()} placeholder="notes.yourdomain.com" spellcheck={false} autocapitalize="off"
-              onInput={(e) => setHost(e.currentTarget.value)} />
-            <Button size="sm" type="submit">Add</Button>
-            <Button size="sm" variant="outline" type="button" onClick={() => setAdding(false)}>Cancel</Button>
-          </form>
-        </Row>
-      </AddForm>
+      <AddRow label="Add a domain" placeholder="notes.yourdomain.com" onAdd={add} />
     </div>
   );
 }

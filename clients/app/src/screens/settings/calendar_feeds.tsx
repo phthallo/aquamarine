@@ -1,14 +1,14 @@
 import { createSignal, onCleanup, Show } from "solid-js";
 import type { Store } from "../../store";
 import type { CalendarFeed } from "../../types";
-import { Button } from "~/ui/button";
+import { AddRow } from "~/ui/add-row";
 import { ColorSwatches } from "~/ui/color-swatches";
 import { Switch, SwitchControl, SwitchThumb } from "~/ui/switch";
-import { attempt, deleteNote, undoWindow } from "../../notify";
+import { attempt, deleteNote, errorText, undoWindow } from "../../notify";
 import { fmtRelative } from "../../format";
 import { confirm } from "../confirm";
 import { TAG_COLORS } from "./tags";
-import { MoreMenu, Row, SettingsList, useLoad } from "./row";
+import { MoreMenu, Row, SettingsList, undoAdd, useLoad } from "./row";
 
 const NAME_LIMIT = 100;
 // Kept on the device per workspace once the notice was read, so it is said
@@ -45,24 +45,26 @@ async function noticeAccepted(store: Store) {
 export function CalendarFeeds(props: { store: Store; onChange?: () => void; setup?: boolean }) {
   const api = () => props.store.api;
   const { value: list, setValue: setList, error, load } = useLoad(() => api().calendarFeeds());
-  const [url, setUrl] = createSignal("");
-  const [adding, setAdding] = createSignal(false);
   const [renaming, setRenaming] = createSignal<string | null>(null);
   const replace = (f: CalendarFeed) => setList((list() || []).map((x) => (x.id === f.id ? f : x)));
   // A feed's sync logs no changes, so Today is read again here.
   const changed = () => { props.onChange?.(); void props.store.refresh(); };
 
-  async function add(e: SubmitEvent) {
-    e.preventDefault();
-    if (!url().trim() || adding()) return;
-    if (!(await noticeAccepted(props.store))) return;
-    setAdding(true);
-    const ok = await attempt(async () => {
-      const feed = await api().addCalendarFeed(url().trim());
+  // Declining the notice keeps the link in the field.
+  async function add(url: string) {
+    if (!(await noticeAccepted(props.store))) return "Not added.";
+    try {
+      const feed = await api().addCalendarFeed(url);
       setList([...(list() || []), feed]);
-    });
-    setAdding(false);
-    if (ok) { setUrl(""); changed(); }
+      changed();
+      undoAdd(`Added ${feed.name}`, async () => {
+        await api().deleteCalendarFeed(feed.id);
+        setList((list() || []).filter((x) => x.id !== feed.id));
+        changed();
+      });
+    } catch (e) {
+      return errorText(e);
+    }
   }
 
   async function update(f: CalendarFeed, attrs: Partial<Pick<CalendarFeed, "name" | "colour" | "visible">>) {
@@ -154,20 +156,7 @@ export function CalendarFeeds(props: { store: Store; onChange?: () => void; setu
         </Row>
       )}</SettingsList>
       </Show>
-      <form class="row block" onSubmit={add}>
-        <div><label for="calendar-feed-url">Add a calendar by link</label></div>
-        <div class="row">
-          <input
-            type="url"
-            id="calendar-feed-url"
-            value={url()}
-            placeholder="https://… or webcal://…"
-            autocomplete="off"
-            onInput={(e) => setUrl(e.currentTarget.value)}
-          />
-          <Button size="sm" variant={props.setup ? "outline" : "default"} type="submit" disabled={adding() || !url().trim()}>{adding() ? "Adding" : "Add"}</Button>
-        </div>
-      </form>
+      <AddRow label="Add a calendar by link" placeholder="Calendar link: https://… or webcal://…" type="url" onAdd={add} />
     </div>
   );
 }

@@ -1,10 +1,11 @@
-import { createSignal, For, Show } from "solid-js";
+import { For, Show } from "solid-js";
 import type { Store } from "../../store";
 import type { Invitation, Member, Members as MemberList } from "../../types";
+import { AddRow } from "~/ui/add-row";
 import { Button } from "~/ui/button";
 import { Chip } from "~/ui/chip";
-import { attempt } from "../../notify";
-import { removeItem, Row, SettingsList, useLoad } from "./row";
+import { attempt, errorText } from "../../notify";
+import { removeItem, Row, SettingsList, undoAdd, useLoad } from "./row";
 import { withUnopenedKeys } from "../confirm";
 import { Superseded } from "../../api";
 
@@ -14,7 +15,6 @@ const ROLES = { owner: "Owner", admin: "Admin", member: "Member" } as const;
 // and remove; only the owner sets roles.
 export function Members(props: { store: Store }) {
   const { value: loaded, setValue: setList, error, load } = useLoad(() => props.store.api.members());
-  const [email, setEmail] = createSignal("");
   const api = () => props.store.api;
   const list = (): MemberList => loaded() || { members: [], invitations: [] };
 
@@ -27,10 +27,18 @@ export function Members(props: { store: Store }) {
     if (!(await attempt(async () => setList(await api().setMemberRole(m.id, role))))) select.value = m.role;
   }
 
-  async function invite(e: SubmitEvent) {
-    e.preventDefault();
-    const ok = await attempt(async () => setList(await api().invite(email().trim())));
-    if (ok) setEmail("");
+  async function invite(email: string) {
+    try {
+      const next = await api().invite(email);
+      setList(next);
+      const sent = next.invitations.find((i) => i.email_address.toLowerCase() === email.toLowerCase());
+      if (sent) undoAdd(`Invited ${email}`, async () => {
+        await api().deleteInvitation(sent.id);
+        setList({ ...list(), invitations: list().invitations.filter((i) => i.id !== sent.id) });
+      });
+    } catch (e) {
+      return errorText(e);
+    }
   }
 
   const remove = (m: Member) => removeItem(m, (update) => setList({ ...list(), members: update(list().members) }),
@@ -67,12 +75,7 @@ export function Members(props: { store: Store }) {
         </Row>
       )}</For>
       <Show when={manager()}>
-        <Row label="Invite">
-          <form class="row" onSubmit={invite}>
-            <input type="email" required value={email()} placeholder="sam@company.com" aria-label="Email address" spellcheck={false} onInput={(e) => setEmail(e.currentTarget.value)} />
-            <Button size="sm" type="submit">Invite</Button>
-          </form>
-        </Row>
+        <AddRow label="Invite by email" placeholder="sam@company.com" type="email" submit="Invite" onAdd={invite} />
       </Show>
     </div>
   );

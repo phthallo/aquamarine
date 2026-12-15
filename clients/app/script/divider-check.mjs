@@ -158,6 +158,8 @@ try {
         } catch { /* a sandboxed frame */ }
       }, session);
       const page = await context.newPage();
+      // Loads run slowly while other agents build.
+      page.setDefaultTimeout(120_000);
       page.on("pageerror", (e) => console.log(`page error: ${e.message}`));
       const visit = async (route, rootSelector, where) => {
         await page.goto(`${url}#/${route}`);

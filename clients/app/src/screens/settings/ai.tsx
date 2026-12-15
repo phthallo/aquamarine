@@ -5,12 +5,13 @@ import type { AiProvider, AiServer, AiSettings, AiWebSearch } from "../../types"
 import { Button } from "~/ui/button";
 import { Chip } from "~/ui/chip";
 import { Switch, SwitchControl, SwitchThumb } from "~/ui/switch";
-import { attempt, note } from "../../notify";
+import { AddRow, derived } from "~/ui/add-row";
+import { attempt, errorText, note } from "../../notify";
 import { openExternal } from "../../platform";
 import { confirm } from "../confirm";
 import { keyLabel } from "../palette";
 import { Segmented, type SegmentOption } from "~/ui/segmented";
-import { AddForm, Field, FormActions, LoadState, MoreMenu, NEEDS_AI, Row, SwitchRow, useLoad } from "./row";
+import { AddForm, Field, FormActions, LoadState, MoreMenu, NEEDS_AI, Row, SwitchRow, undoAdd, useLoad } from "./row";
 import { Workflows } from "./workflows";
 import { ManagersOnly, PrefRow } from "./prefs";
 import { aiEndpoints, aiEndpointsChanged, endpointsSentence, notesSealed, saveAiSuggestions, saveAutonomy, savedAiHosts, savedAiSuggestions, savedAutonomy, saveSuggestions, suggestionsOn, mistakeChecksOn, saveMistakeChecks, suggestionSaves, aiSuggestionsOn } from "../../suggest_setting";
@@ -256,6 +257,26 @@ function SuggestionKinds(props: { store: Store }) {
   );
 }
 
+type ProviderGuess = { kind: AiProvider["kind"]; name: string; base_url?: string; api_key?: string; model?: string };
+
+// What a pasted API key or server address says about the model: the
+// provider from the key's prefix, or an OpenAI-compatible server at the address.
+export function guessProvider(text: string): ProviderGuess {
+  const t = text.trim();
+  if (/^https?:\/\//i.test(t)) {
+    let host = "";
+    try { host = new URL(t).hostname; } catch { /* named below as a plain server */ }
+    if (host.endsWith("anthropic.com")) return { kind: "anthropic", name: "Anthropic", base_url: t, model: "claude-opus-5-5" };
+    return { kind: "openai", name: host || "Model server", base_url: t };
+  }
+  if (t.startsWith("sk-ant-")) return { kind: "anthropic", name: "Anthropic", api_key: t, model: "claude-opus-5-5" };
+  if (t.startsWith("sk-or-")) return { kind: "openai", name: "OpenRouter", base_url: "https://openrouter.ai/api/v1", api_key: t };
+  if (t.startsWith("gsk_")) return { kind: "openai", name: "Groq", base_url: "https://api.groq.com/openai/v1", api_key: t };
+  if (t.startsWith("xai-")) return { kind: "openai", name: "xAI", base_url: "https://api.x.ai/v1", api_key: t };
+  if (t.startsWith("sk-")) return { kind: "openai", name: "OpenAI", base_url: "https://api.openai.com/v1", api_key: t };
+  return { kind: "openai", name: "Model", api_key: t };
+}
+
 // "Test" in a menu: it calls the model, so it needs "Use AI".
 const testAction = (enabled: boolean, run: () => void) => ({ label: "Test", run, disabled: !enabled, title: enabled ? undefined : NEEDS_AI });
 
@@ -266,11 +287,10 @@ function Providers(props: { store: Store; providers: AiProvider[]; enabled: bool
   const [baseUrl, setBaseUrl] = createSignal("");
   const [model, setModel] = createSignal("");
   const [key, setKey] = createSignal("");
-  const [adding, setAdding] = createSignal(false);
   const [editing, setEditing] = createSignal<AiProvider | null>(null);
 
   function reset() {
-    setAdding(false); setEditing(null); setKind("anthropic"); setName(""); setBaseUrl(""); setModel(""); setKey("");
+    setEditing(null); setKind("anthropic"); setName(""); setBaseUrl(""); setModel(""); setKey("");
   }
   function edit(p: AiProvider) {
     setEditing(p); setKind(p.kind); setName(p.name); setBaseUrl(p.base_url ?? ""); setModel(p.model); setKey("");
@@ -280,12 +300,32 @@ function Providers(props: { store: Store; providers: AiProvider[]; enabled: bool
     e.preventDefault();
     const attrs = { kind: kind(), name: name().trim(), base_url: baseUrl().trim() || null, model: model().trim(), api_key: key().trim() || undefined };
     const current = editing();
+    if (!current) return;
     const ok = await attempt(async () => {
-      if (current) await api().updateAiProvider(current.id, attrs);
-      else await api().createAiProvider(attrs);
+      await api().updateAiProvider(current.id, attrs);
       props.reload();
     });
     if (ok) reset();
+  }
+  // From the add row: the pasted key or address, and the fields under it.
+  async function add(text: string, form: HTMLFormElement) {
+    const guess = guessProvider(text);
+    const field = (n: string) => String(new FormData(form).get(n) ?? "").trim();
+    const attrs = {
+      kind: guess.kind,
+      name: field("name") || guess.name,
+      base_url: field("base_url") || guess.base_url || null,
+      model: field("model") || guess.model || "",
+      api_key: guess.api_key ?? (field("api_key") || undefined)
+    };
+    if (!attrs.model) return "Enter the model's name.";
+    try {
+      const made = await api().createAiProvider(attrs);
+      props.reload();
+      undoAdd(`Added ${attrs.name}`, async () => { await api().deleteAiProvider(made.id); props.reload(); });
+    } catch (e) {
+      return errorText(e);
+    }
   }
   async function select(p: AiProvider) {
     if (await attempt(() => api().updateAiProvider(p.id, { selected: true }))) props.onChange(props.providers.map((x) => ({ ...x, selected: x.id === p.id })));
@@ -314,10 +354,21 @@ function Providers(props: { store: Store; providers: AiProvider[]; enabled: bool
           </div>
         </Row>
       )}</For>
-      <AddForm label="Add model" open={adding() || editing() != null} onOpen={() => setAdding(true)}>
+      <AddRow label="Add a model" placeholder="Paste an API key or a server address" type="password" onAdd={add} details={(text) => {
+        const guess = () => guessProvider(text());
+        return (
+          <div class="ai-fields">
+            <Field label="Name"><input type="text" name="name" {...derived(() => guess().name)} /></Field>
+            <Field label="Model"><input type="text" name="model" {...derived(() => guess().model ?? "")} placeholder={guess().kind === "anthropic" ? "claude-opus-5-5" : "llama3.1"} /></Field>
+            <Field label={guess().base_url ? "Server" : "Server, optional"}><input type="url" name="base_url" {...derived(() => guess().base_url ?? "")} placeholder="https://api.openai.com/v1" /></Field>
+            <Show when={!guess().api_key}><Field label="API key, optional"><input type="password" name="api_key" autocomplete="off" /></Field></Show>
+          </div>
+        );
+      }} />
+      <Show when={editing()}>
         <form class="row block ai-form" onSubmit={save}>
           <div>
-            <div class="form-title">{editing() ? `Edit ${editing()!.name}` : "Add a model"}</div>
+            <div class="form-title">Edit {editing()!.name}</div>
             <div class="hint">Anthropic or any OpenAI-compatible server.</div>
           </div>
           <div class="ai-fields">
@@ -340,9 +391,9 @@ function Providers(props: { store: Store; providers: AiProvider[]; enabled: bool
               <input type="password" autocomplete="off" placeholder={editing()?.key_set ? `Blank keeps key ending ${editing()!.key_hint?.replace("…", "")}` : ""} aria-label="API key" value={key()} onInput={(e) => setKey(e.currentTarget.value)} />
             </Field>
           </div>
-          <FormActions submit={editing() ? "Save" : "Add model"} onCancel={reset} />
+          <FormActions submit="Save" onCancel={reset} />
         </form>
-      </AddForm>
+      </Show>
     </div>
   );
 }
@@ -543,13 +594,12 @@ function Servers(props: { store: Store; servers: AiServer[]; enabled: boolean; o
   const [headerName, setHeaderName] = createSignal("Authorization");
   const [headerValue, setHeaderValue] = createSignal("");
   const [open, setOpen] = createSignal<string | null>(null);
-  const [adding, setAdding] = createSignal(false);
   const [editing, setEditing] = createSignal<AiServer | null>(null);
   // A saved header value stays when the field is left blank.
   const keepsHeader = () => editing()?.auth_kind === "header" && editing()!.header_set;
 
   function reset() {
-    setAdding(false); setEditing(null); setName(""); setUrl(""); setAuth("oauth"); setHeaderName("Authorization"); setHeaderValue("");
+    setEditing(null); setName(""); setUrl(""); setAuth("oauth"); setHeaderName("Authorization"); setHeaderValue("");
   }
   function edit(s: AiServer) {
     setEditing(s); setName(s.name); setUrl(s.url); setAuth(s.auth_kind); setHeaderName(s.header_name ?? "Authorization"); setHeaderValue("");
@@ -564,13 +614,31 @@ function Servers(props: { store: Store; servers: AiServer[]; enabled: boolean; o
         props.replace(await api().updateAiServer(current.id, attrs));
         return;
       }
-      const server = await api().createAiServer(attrs);
-      props.onChange([...props.servers, server]);
-      if (!props.enabled) return;
-      if (server.auth_kind === "oauth") await signIn(server);
-      else await refresh(server);
     });
     if (ok) reset();
+  }
+  // From the add row: the address, named after its host unless renamed.
+  async function add(address: string, form: HTMLFormElement) {
+    const data = new FormData(form);
+    const field = (n: string) => String(data.get(n) ?? "").trim();
+    const kind = (field("auth_kind") || "oauth") as AiServer["auth_kind"];
+    const value = String(data.get("header_value") ?? "");
+    if (kind === "header" && !value) return "Enter the header value.";
+    const header = kind === "header" ? { header_name: field("header_name") || "Authorization", header_value: value } : {};
+    let server: AiServer;
+    try {
+      server = await api().createAiServer({ name: field("name") || serverName(address), url: address, auth_kind: kind, ...header });
+    } catch (e) {
+      return errorText(e);
+    }
+    props.onChange([...props.servers, server]);
+    undoAdd(`Added ${server.name}`, async () => {
+      await api().deleteAiServer(server.id);
+      props.onChange(props.servers.filter((s) => s.id !== server.id));
+    });
+    if (!props.enabled) return;
+    if (server.auth_kind === "oauth") await signIn(server);
+    else await refresh(server);
   }
   async function refresh(s: AiServer, announce = false) {
     try {
@@ -641,11 +709,12 @@ function Servers(props: { store: Store; servers: AiServer[]; enabled: boolean; o
           </Show>
         </>
       )}</For>
-      <AddForm label="Add MCP server" open={adding() || editing() != null} onOpen={() => setAdding(true)}>
+      <AddRow label="Add an MCP server" placeholder="Connector address, such as https://mcp.notion.com/mcp" type="url" onAdd={add}
+        details={(address) => <ServerDetails name={() => serverName(address())} />} />
+      <Show when={editing()}>
         <form class="row block ai-form" onSubmit={save}>
           <div>
-            <div class="form-title">{editing() ? `Edit ${editing()!.name}` : "Add an MCP server"}</div>
-            <div class="hint">A connector URL from a service such as Slack, Notion, Linear or GitHub. Each of its tools asks before every call until you allow it with "Tools" on the server's row.</div>
+            <div class="form-title">Edit {editing()!.name}</div>
           </div>
           <div class="ai-fields">
             <Field label="Name">
@@ -670,9 +739,39 @@ function Servers(props: { store: Store; servers: AiServer[]; enabled: boolean; o
               </Field>
             </Show>
           </div>
-          <FormActions submit={editing() ? "Save" : "Add server"} onCancel={reset} />
+          <FormActions submit="Save" onCancel={reset} />
         </form>
-      </AddForm>
+      </Show>
+    </div>
+  );
+}
+
+// "mcp.notion.com" is Notion; an address with no such name keeps its host.
+export function serverName(address: string) {
+  let host = "";
+  try { host = new URL(address).hostname; } catch { return "MCP server"; }
+  const parts = host.split(".").filter((p) => !/^(mcp|api|www|app)$/.test(p));
+  const word = parts.length > 1 ? parts[parts.length - 2] : parts[0] || host;
+  return /^(localhost|\d+)$/.test(word) ? host : word[0].toUpperCase() + word.slice(1);
+}
+
+// The add row's fields under the address: its name and how it signs in.
+function ServerDetails(props: { name: () => string }) {
+  const [auth, setAuth] = createSignal<AiServer["auth_kind"]>("oauth");
+  return (
+    <div class="ai-fields">
+      <Field label="Name"><input type="text" name="name" {...derived(props.name)} /></Field>
+      <Field label="Sign-in">
+        <select name="auth_kind" value={auth()} onChange={(e) => setAuth(e.currentTarget.value as AiServer["auth_kind"])}>
+          <option value="oauth">OAuth sign-in</option>
+          <option value="header">Header or token</option>
+          <option value="none">None</option>
+        </select>
+      </Field>
+      <Show when={auth() === "header"}>
+        <Field label="Header name"><input type="text" name="header_name" value="Authorization" /></Field>
+        <Field label="Header value"><input type="password" name="header_value" autocomplete="off" placeholder="Bearer …" /></Field>
+      </Show>
     </div>
   );
 }

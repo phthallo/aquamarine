@@ -1,14 +1,15 @@
 import { createSignal, onMount, For, Show } from "solid-js";
 import type { Store } from "../../store";
 import type { AiAction, Device } from "../../types";
+import { AddRow } from "~/ui/add-row";
 import { Button } from "~/ui/button";
-import { attempt } from "../../notify";
+import { attempt, errorText } from "../../notify";
 import { fmtDate, fmtRelative } from "../../format";
 import { CORE, keysFor } from "../../collection_keys";
 import { hostFor } from "../../extensions/hosts";
 import { confirm } from "../confirm";
 import { openExternal } from "../../platform";
-import { AddForm, removeItem, Row, Secret, SettingsList, useLoad, usePaging } from "./row";
+import { removeItem, Row, Secret, SettingsList, undoAdd, useLoad, usePaging } from "./row";
 
 const EXPIRY_DAYS = [7, 30, 90, 365];
 
@@ -65,8 +66,6 @@ function meta(store: Store, d: Device) {
 export function Devices(props: { store: Store }) {
   const { value: list, setValue: setDevices, error, load } = useLoad(() => props.store.api.devices());
   const devices = (): Device[] => list() || [];
-  const [name, setName] = createSignal("");
-  const [adding, setAdding] = createSignal(false);
   const [token, setToken] = createSignal<string | null>(null);
   const [limited, setLimited] = createSignal(false);
   // 0 no access, 1 read, 2 read and change.
@@ -85,16 +84,22 @@ export function Devices(props: { store: Store }) {
   const apps = () => devices().filter((d) => d.kind !== "browser" && d.kind !== "runner" && d.kind !== "extension").sort(byUse);
   const extensions = () => devices().filter((d) => d.kind === "extension").sort(byUse);
   const browsers = () => devices().filter((d) => d.kind === "browser").sort(byUse);
-  async function add(e: SubmitEvent) {
-    e.preventDefault();
+  async function add(name: string) {
     const scopes = limited() ? [...FAMILIES.flatMap(([f]) => level(f) ? familyScopes(f, level(f) === 2) : []), ...WORKFLOW_SCOPES.map(([s]) => s).filter((s) => workflowScopes().includes(s))] : undefined;
-    if (scopes && !scopes.length) return attempt(() => { throw new Error("Choose at least one kind of access."); });
-    const ok = await attempt(async () => {
-      const device = await api().createDevice(name().trim(), scopes);
+    if (scopes && !scopes.length) return "Choose at least one kind of access.";
+    try {
+      const device = await api().createDevice(name, scopes);
       setToken(device.token || null);
       setDevices([device, ...devices()]);
-    });
-    if (ok) { setName(""); setLimited(false); setLevels({}); setWorkflowScopes([]); setAdding(false); }
+      setLimited(false); setLevels({}); setWorkflowScopes([]);
+      undoAdd(`Added ${name}`, async () => {
+        await api().deleteDevice(device.id);
+        setDevices(devices().filter((d) => d.id !== device.id));
+        setToken(null);
+      });
+    } catch (e) {
+      return errorText(e);
+    }
   }
 
   async function signOut(d: Device) {
@@ -135,11 +140,6 @@ export function Devices(props: { store: Store }) {
     <>
       <div class="group">
         <h2>Apps and tokens</h2>
-        <Show when={token()}>
-          <Row label="New token" hint="It is shown once." block>
-            <Secret value={token()!} />
-          </Row>
-        </Show>
         <SettingsList items={list() && apps()} error={error()} retry={load} empty="No device tokens" label="Apps and tokens">{(d) => (
           <Row label={label(d)} hint={meta(props.store, d)}>
             <div class="row">
@@ -150,10 +150,8 @@ export function Devices(props: { store: Store }) {
             </div>
           </Row>
         )}</SettingsList>
-        <AddForm label="Add device token" open={adding()} onOpen={() => setAdding(true)}>
-          <Row label="New device token" block>
-            <form class="stack tight" onSubmit={add}>
-              <input type="text" value={name()} placeholder="Device name" aria-label="Device name" maxLength={60} onInput={(e) => setName(e.currentTarget.value)} />
+        <AddRow label="Add a device token" placeholder="Device name, such as Work laptop" maxLength={60} onAdd={add} details={() => (
+            <>
               <div class="check-list" role="radiogroup" aria-label="Access">
                 <label class="row"><input type="radio" name="device-access" checked={!limited()} onChange={() => setLimited(false)} /> Full access</label>
                 <label class="row"><input type="radio" name="device-access" checked={limited()} onChange={() => setLimited(true)} /> Limited access</label>
@@ -175,13 +173,14 @@ export function Devices(props: { store: Store }) {
                   </div>
                 </div>
               </Show>
-              <div class="form-actions">
-                <Button size="sm" type="submit">Create</Button>
-                <Button size="sm" variant="outline" type="button" onClick={() => setAdding(false)}>Cancel</Button>
-              </div>
-            </form>
+            </>
+        )} />
+        {/* Under the add row, so the list above it stays where it was. */}
+        <Show when={token()}>
+          <Row label="New token" hint="It is shown once." block>
+            <Secret value={token()!} />
           </Row>
-        </AddForm>
+        </Show>
         <div class="row"><a class="text-sm" href={connectDocs()} onClick={openConnectDocs}>Connect an AI client</a></div>
         <Show when={extensions().length}>
           <details class="token-group">
@@ -217,8 +216,6 @@ export function McpAccess(props: { store: Store }) {
   const [changes, setChanges] = createSignal<AiAction[]>([]);
   const [encrypted, setEncrypted] = createSignal<[string, string][]>([]);
   const [token, setToken] = createSignal<string | null>(null);
-  const [adding, setAdding] = createSignal(false);
-  const [keyName, setKeyName] = createSignal("");
   const [chosen, setChosen] = createSignal<string[]>([]);
   const [writes, setWrites] = createSignal(false);
   const [days, setDays] = createSignal(30);
@@ -236,18 +233,19 @@ export function McpAccess(props: { store: Store }) {
     if (!ok) loadChanges();
   }
 
-  async function addKeyToken(e: SubmitEvent) {
-    e.preventDefault();
+  async function addKeyToken(name: string) {
     const collections = encrypted().filter(([ext, c]) => chosen().includes(`${ext}/${c}`));
-    if (!collections.length) return attempt(() => { throw new Error("Choose at least one collection."); });
-    const ok = await attempt(async () => {
+    if (!collections.length) return "Choose at least one collection.";
+    try {
       // Pages and calendar events are reached through the notes and calendar scopes.
       const families = [...new Set(collections.map(([ext, c]): Family => ext !== CORE ? "extensions" : c === "pages" ? "notes" : "calendar"))];
       const scopes = families.flatMap((f) => familyScopes(f, writes()));
-      const made = await keys().createKeyToken(keyName().trim() || "MCP client", collections, scopes, new Date(Date.now() + days() * 86_400_000));
+      const made = await keys().createKeyToken(name, collections, scopes, new Date(Date.now() + days() * 86_400_000));
       setToken(made.token);
-    });
-    if (ok) { setKeyName(""); setChosen([]); setAdding(false); }
+      setChosen([]);
+    } catch (e) {
+      return errorText(e);
+    }
   }
 
   const address = () => new URL("/mcp", props.store.server || location.origin).href;
@@ -264,16 +262,9 @@ export function McpAccess(props: { store: Store }) {
         <Row label="Device token" hint="Make one under Apps and tokens.">
           <a href="#/settings/sign-in-and-devices">Apps and tokens</a>
         </Row>
-        <Show when={token()}>
-          <Row label="New token" hint="It is shown once." block>
-            <Secret value={token()!} />
-          </Row>
-        </Show>
         <Show when={encrypted().length && keys().desktop}>
-          <AddForm label="Add MCP token with keys" open={adding()} onOpen={() => setAdding(true)}>
-            <Row label="New MCP token with keys" hint="Sent only in the Authorization header." block>
-              <form class="stack tight" onSubmit={addKeyToken}>
-                <input type="text" value={keyName()} placeholder="Client name" aria-label="Client name" maxLength={60} onInput={(e) => setKeyName(e.currentTarget.value)} />
+          <AddRow label="Add an MCP token with keys" placeholder="Client name" maxLength={60} onAdd={addKeyToken} details={() => (
+              <>
                 <For each={encrypted()}>{([ext, c]) => (
                   <label class="row">
                     <input type="checkbox" checked={chosen().includes(`${ext}/${c}`)}
@@ -287,13 +278,13 @@ export function McpAccess(props: { store: Store }) {
                     <For each={EXPIRY_DAYS}>{(n) => <option value={n}>{n} days</option>}</For>
                   </select>
                 </label>
-                <div class="form-actions">
-                  <Button size="sm" type="submit">Create</Button>
-                  <Button size="sm" variant="outline" type="button" onClick={() => setAdding(false)}>Cancel</Button>
-                </div>
-              </form>
-            </Row>
-          </AddForm>
+              </>
+          )} />
+        </Show>
+        <Show when={token()}>
+          <Row label="New token" hint="It is shown once." block>
+            <Secret value={token()!} />
+          </Row>
         </Show>
       </div>
       <div class="group">

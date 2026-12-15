@@ -4,7 +4,7 @@ import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
 import { Switch as Toggle, SwitchControl, SwitchThumb } from "~/ui/switch";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "~/ui/dropdown-menu";
-import { attempt, note } from "../../notify";
+import { attempt, note, undoNote } from "../../notify";
 import { confirm } from "../confirm";
 
 export type MenuAction = { label: string; run: () => void; disabled?: boolean; title?: string | undefined };
@@ -34,6 +34,11 @@ export function AddForm(props: { label: string; open: boolean; onOpen: () => voi
       <div class="row add"><Button size="sm" variant="outline" disabled={props.disabled} title={props.title} onClick={() => props.onOpen()}>{props.label}</Button></div>
     }>{props.children}</Show>
   );
+}
+
+// After an add: a note with Undo, which takes the new entry out again.
+export function undoAdd(text: string, remove: () => Promise<unknown>) {
+  undoNote(text, () => attempt(remove));
 }
 
 // Shown on controls that stay disabled while "Use AI" is off.
