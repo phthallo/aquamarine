@@ -1,0 +1,77 @@
+import { describe, expect, it } from "vitest";
+import { cull, DOM_CAP, drawnRect, fit, levelFor, readingOrder, toCanvas, toScreen, wheelFactor, zoomAt, type Box } from "../src/canvas/viewport";
+
+describe("canvas viewport", () => {
+  // (zoom before, factor, zoom after)
+  it.each([
+    [1, 2, 2],
+    [1, 0.5, 0.5],
+    [3, 2, 4],
+    [0.06, 0.5, 0.05]
+  ])("zooms %s by %s to %s and keeps the point under the pointer in place", (before, factor, after) => {
+    const view = { x: 120, y: -40, zoom: before };
+    const under = toCanvas(view, 300, 200);
+    const next = zoomAt(view, 300, 200, factor);
+    expect(next.zoom).toBe(after);
+    const back = toScreen(next, under.x, under.y);
+    expect(back.x).toBeCloseTo(300);
+    expect(back.y).toBeCloseTo(200);
+  });
+
+  it("zooms in on a wheel turned up and out on one turned down, a mouse notch by about 1.2×", () => {
+    expect(wheelFactor(-100, 0)).toBeCloseTo(1.2, 1);
+    expect(wheelFactor(100, 0)).toBeCloseTo(1 / 1.2, 1);
+    expect(wheelFactor(-3, 1)).toBeCloseTo(wheelFactor(-100, 0), 1);
+  });
+
+  it("fits every card in the surface without zooming in past 1, and centres an empty canvas on its origin", () => {
+    const cards = [{ x: -500, y: 0, width: 200, height: 100 }, { x: 1500, y: 900, width: 200, height: 100 }];
+    const view = fit(cards, 1000, 600, 50);
+    for (const c of cards) {
+      const a = toScreen(view, c.x, c.y), b = toScreen(view, c.x + c.width, c.y + c.height);
+      expect(Math.min(a.x, a.y)).toBeGreaterThanOrEqual(49.9);
+      expect(b.x).toBeLessThanOrEqual(950.1);
+      expect(b.y).toBeLessThanOrEqual(550.1);
+    }
+    expect(fit([{ x: 0, y: 0, width: 100, height: 50 }], 1000, 600).zoom).toBe(1);
+    expect(fit([], 1000, 600)).toEqual({ x: 500, y: 300, zoom: 1 });
+  });
+
+  it("draws the cards in view and a quarter screen around it, and no others", () => {
+    const view = { x: 0, y: 0, zoom: 2 };
+    // 800×400 on screen at zoom 2 is 400×200 of canvas; a quarter screen is 100 by 50 more on each side.
+    const rect = drawnRect(view, 800, 400);
+    expect(rect).toEqual({ x: -100, y: -50, width: 600, height: 300 });
+    const cards: Box[] = [
+      { x: 10, y: 10, width: 20, height: 20 },
+      { x: -95, y: -45, width: 10, height: 10 },
+      { x: -130, y: 0, width: 20, height: 20 },
+      { x: 490, y: 240, width: 50, height: 50 },
+      { x: 0, y: 260, width: 10, height: 10 }
+    ];
+    expect(cull(cards, rect)).toEqual([0, 1, 3]);
+  });
+
+  // (zoom, cards drawn, cap, level)
+  it.each([
+    [1, 10, DOM_CAP.desktop, "full"],
+    [0.5, 300, DOM_CAP.desktop, "full"],
+    [0.5, 301, DOM_CAP.desktop, "title"],
+    [0.49, 10, DOM_CAP.desktop, "title"],
+    [0.3, 151, DOM_CAP.phone, "rects"],
+    [0.2, 150, DOM_CAP.phone, "title"],
+    [0.19, 1, DOM_CAP.desktop, "rects"]
+  ] as const)("draws cards at zoom %s with %s of them and a cap of %s as %s", (zoom, drawn, cap, level) => {
+    expect(levelFor(zoom, drawn, cap)).toBe(level);
+  });
+
+  it("orders cards for Tab by rows, left to right in a row even when their tops differ a little", () => {
+    const cards: Box[] = [
+      { x: 400, y: 10, width: 100, height: 80 },
+      { x: 0, y: 200, width: 100, height: 80 },
+      { x: 0, y: 30, width: 100, height: 80 },
+      { x: 200, y: 0, width: 100, height: 80 }
+    ];
+    expect(readingOrder(cards)).toEqual([2, 3, 0, 1]);
+  });
+});
