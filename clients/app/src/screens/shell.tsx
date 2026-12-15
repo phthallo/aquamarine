@@ -1,5 +1,5 @@
 import { createSignal, createEffect, createMemo, on, onCleanup, For, Index, Match, Show, Switch } from "solid-js";
-import { Sun, Repeat, FileText, Search, Bell, Plus, Settings, Timer, RefreshCw, CloudOff, NotebookPen, Puzzle, Rows3, FolderPlus, Check, RotateCw, Moon, SunMoon, FolderOpen, MessageSquare, SquarePlus, LogOut, ArrowLeftRight, CircleStop, SquareCheck, Menu, Folder, Inbox, MessageCircle, Star, X, LayoutGrid, Circle, ChevronDown } from "lucide-solid";
+import { Sun, Repeat, FileText, Search, Bell, Plus, Settings, Timer, RefreshCw, CloudOff, NotebookPen, Puzzle, Rows3, FolderPlus, RotateCw, Moon, SunMoon, FolderOpen, MessageSquare, SquarePlus, LogOut, ArrowLeftRight, CircleStop, SquareCheck, Menu, Folder, Inbox, MessageCircle, Star, X, LayoutGrid, Circle, ChevronDown } from "lucide-solid";
 import { hostFor } from "../extensions/host";
 import { viewRoute, VIEW_ICONS } from "../extensions/view";
 import { useStore } from "../solid";
@@ -22,6 +22,7 @@ import { attempt, note, redoLast, undoLast } from "../notify";
 import { pageScreen } from "./pages";
 import { PageTree } from "./page_tree";
 import { Notifications } from "./notifications";
+import { WorkspaceList } from "./workspace_list";
 import { Popover, PopoverTrigger, PopoverContent } from "~/ui/popover";
 import { Palette, dayWords, isMac, isPaletteKey, keyLabel, paletteKeys, type Command, type Icon, type PaletteItem } from "./palette";
 import { SETTINGS_TABS, confirmSignOut, settingsTabSlug } from "./settings_tabs";
@@ -775,25 +776,8 @@ export function Shell(props: { store: Store }) {
   let workspaceButton: HTMLButtonElement | undefined;
   // Escape returns focus to the workspace name; a click elsewhere keeps it there.
   let escapedMenu = false;
-  const accountsCurrentFirst = () => [...store().accounts].sort((a, b) => Number(b.id === s.accountId) - Number(a.id === s.accountId));
   const workspaceMenu = () => (
-    <>
-      <div class="workspace-list">
-        <For each={accountsCurrentFirst()}>{(a) => (
-          <button aria-current={a.id === s.accountId ? "true" : undefined} onClick={async () => { setMenuOpen(false); if (a.id !== s.accountId && await confirmLeave(s, "Switch")) s.switchWorkspace(a.id); }}>
-            <span class="name">
-              {a.name}
-              <Show when={a.onboarded === false}><span class="hint">Not set up</span></Show>
-              <Show when={store().vault?.available}>
-                <Show when={store().vault.pathFor(a.id)} fallback={<span class="hint">No folder yet</span>}>
-                  {(path) => <span class="folder-path" title={path()}>{store().vault.displayPath(path())}</span>}
-                </Show>
-              </Show>
-            </span>
-            <Show when={a.id === s.accountId}><Check size={14} /></Show>
-          </button>
-        )}</For>
-      </div>
+    <WorkspaceList store={store()} current={s.accountId} focus={!narrow()} onPick={async (a) => { setMenuOpen(false); if (a.id !== s.accountId && await confirmLeave(s, "Switch")) s.switchWorkspace(a.id); }}>
       <For each={store().me?.invitations || []}>{(invite) => (
         <div class="workspace-invitation">
           <span class="name">{invite.account_name}<span class="hint">Invitation</span></span>
@@ -812,7 +796,7 @@ export function Shell(props: { store: Store }) {
           <button type="button" class="danger" onClick={() => { setMenuOpen(false); void deleteWorkspace(s); }}><Trash2 size={14} aria-hidden="true" />Delete workspace…</button>
         </Show>
       </div>
-    </>
+    </WorkspaceList>
   );
 
   return (
@@ -848,7 +832,7 @@ export function Shell(props: { store: Store }) {
       </Show>
       <div class="drawer-scrim" onClick={() => setDrawer(false)} aria-hidden="true" />
       <aside class="side" classList={{ rail: rail() }} ref={(el) => { side = el; bridgeTaskDrag(el); }}>
-        <div class="head" classList={{ stacked: !narrow() && !rail() }}>
+        <div class="head">
           <button class="workspace" ref={workspaceButton} aria-haspopup="dialog" aria-expanded={menuOpen() ? "true" : "false"} onClick={() => setMenuOpen(!menuOpen())} title={`Switch workspace: ${store().workspaceName || "Workspace"}`} aria-label={`Switch workspace: ${store().workspaceName || "Workspace"}${store().me?.invitations?.length ? ", pending invitation" : ""}`}>
             <Logo size={18} />
             <span class="name">{store().workspaceName || "Workspace"}</span>
@@ -1036,7 +1020,8 @@ export function Shell(props: { store: Store }) {
         </PopoverContent>
       </Popover>
       <Dialog open={narrow() && menuOpen()} onOpenChange={setMenuOpen}>
-        <DialogContent class="workspace-sheet" sheet={false}>
+        {/* The filter waits for a tap, so the keyboard does not cover the list on open. */}
+        <DialogContent class="workspace-sheet" sheet={false} onOpenAutoFocus={(e: Event) => { const sheet = document.querySelector<HTMLElement>(".workspace-sheet"); if (sheet?.querySelector(".workspace-filter")) { e.preventDefault(); sheet.focus(); } }}>
           <DialogTitle>Workspaces</DialogTitle>
           {workspaceMenu()}
         </DialogContent>
