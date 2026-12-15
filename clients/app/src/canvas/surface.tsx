@@ -587,6 +587,7 @@ export default function Surface(props: SurfaceProps) {
   let lastPointer = "mouse";
   let pressTimer: ReturnType<typeof setTimeout> | undefined;
   let held: { before: Canvas; ids: string[]; dx: number; dy: number } | null = null;
+  const [touchMoving, setTouchMoving] = createSignal(false);
   let pressedAt: Point | null = null;
   let lastTap: { x: number; y: number; at: number } | null = null;
   // The last finger came down on a link or a button, whose own click
@@ -658,6 +659,7 @@ export default function Surface(props: SurfaceProps) {
             const z = view().zoom;
             held.dx += g.dx / z;
             held.dy += g.dy / z;
+            setTouchMoving(true);
             setCanvas(moveNodes(held.before, held.ids, held.dx, held.dy));
           }
           break;
@@ -665,6 +667,7 @@ export default function Surface(props: SurfaceProps) {
         case "release": {
           if (held && (held.dx || held.dy)) commit(canvas(), held.before);
           held = null;
+          setTouchMoving(false);
           const box = drag();
           if (box?.kind === "marquee" && box.id === TOUCH_BOX) {
             setDrag(null);
@@ -678,6 +681,7 @@ export default function Surface(props: SurfaceProps) {
         case "cancel":
           if (held) setCanvas(held.before);
           held = null;
+          setTouchMoving(false);
           if (drag()?.id === TOUCH_BOX) setDrag(null);
           pressedAt = null;
           break;
@@ -1132,7 +1136,7 @@ export default function Surface(props: SurfaceProps) {
   // surface pixels, or under the selection when the top is too near.
   const bar = createMemo(() => {
     const d = drag();
-    if (props.readOnly || editing() || labelling() || linking() || (d && d.kind !== "pan") || menu()) return null;
+    if (props.readOnly || editing() || labelling() || linking() || (d && d.kind !== "pan") || touchMoving() || menu()) return null;
     const nodes = selectedNodes();
     const edges = canvas().edges.filter((x) => selected().has(x.id));
     if (!nodes.length && !edges.length) return null;
