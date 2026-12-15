@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { mockIPC, clearMocks } from "@tauri-apps/api/mocks";
 import { Store } from "../src/store";
-import { notesLinking } from "../src/note_rename";
+import { notesLinking, renameNote } from "../src/note_rename";
 import { fakeServer, memoryStorage, SIGN_IN_CODE } from "./fake_server.js";
 import searchDates from "../../../crates/aquamarine-core/src/dates/search_cases.json";
 
@@ -1843,5 +1843,24 @@ describe("Markdown links to notes' files", () => {
     expect(store.backlinksOf(store.pages.get("canvas")).map((p) => p.id)).toEqual(["card", "md", "wiki"]);
     expect(store.backlinksOf(store.pages.get("note")).map((p) => p.id)).toEqual(["plain"]);
     expect(store.backlinksOf(store.pages.get("map")).map((p) => p.id)).toEqual(["plain"]);
+  });
+
+  it("rewrite the links to a renamed canvas, its bare name only when no note has it", async () => {
+    const store = offline();
+    const cards = (file) => JSON.stringify({ nodes: [{ id: "f", type: "file", file, x: 0, y: 0, width: 10, height: 10 }], edges: [] });
+    for (const p of [
+      page("note", "Board", ""),
+      page("canvas", "Board", "", { kind: "canvas", links: [] }),
+      page("map", "Map", "", { kind: "canvas", links: [] }),
+      page("wiki", "Wiki", "[[Board.canvas]] [[Board]] [[Map]] [m](Map.md)"),
+      page("card", "Card", cards("Plans/Board.canvas"), { kind: "canvas", links: [] })
+    ]) store.pages.set(p.id, p);
+    expect(notesLinking(store, store.pages.get("canvas"), "Board")).toEqual(["wiki", "card"]);
+    expect(await renameNote(store, store.pages.get("canvas"), "Plan")).toBe(0);
+    expect(store.pages.get("wiki").body).toBe("[[Plan.canvas]] [[Board]] [[Map]] [m](Map.md)");
+    expect(JSON.parse(store.pages.get("card").body).nodes[0].file).toBe("Plans/Plan.canvas");
+    expect(await renameNote(store, store.pages.get("map"), "Atlas")).toBe(0);
+    expect(store.pages.get("wiki").body).toBe("[[Plan.canvas]] [[Board]] [[Atlas]] [m](Atlas.md)");
+    expect(store.backlinksOf(store.pages.get("note")).map((p) => p.id)).toEqual(["wiki"]);
   });
 });

@@ -1,9 +1,9 @@
 import { createSignal, createEffect, createMemo, ErrorBoundary, lazy, on, onCleanup, onMount, For, Show, Suspense, type JSX } from "solid-js";
 import type { AttachmentSource } from "./page_editors";
-import { Copy, Archive, ArchiveRestore, BookOpen, CalendarDays, ChevronRight, Ellipsis, Network, NotebookPen, FileCode, FilePlus, FileText, Focus, Folder, FolderPlus, Globe, History, LayoutTemplate, Link, Minimize2, Pencil, Plus, Rows3, Star, Tag, Trash2, Underline } from "lucide-solid";
+import { Copy, Archive, ArchiveRestore, BookOpen, CalendarDays, ChevronRight, Ellipsis, Network, NotebookPen, FileCode, FilePlus, FileText, Focus, Folder, FolderPlus, Globe, History, LayoutDashboard, LayoutTemplate, Link, Minimize2, Pencil, Plus, Rows3, Star, Tag, Trash2, Underline } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { mountScreen, useStore } from "../solid";
-import { isLocal, isNote, type Store } from "../store";
+import { isLocal, isNote, isNoteOrCanvas, type Store } from "../store";
 import type { Nav, Screen } from "./shell";
 import type { Page, Routine } from "../types";
 import { TaskRow } from "./tasks";
@@ -87,6 +87,7 @@ function openReference(store: Store, nav: Pick<Nav, "go">, href: string, label: 
 // The editors carry CodeMirror and ProseMirror, which most screens never use.
 const RichEditor = lazy(() => import("./page_editors").then((m) => ({ default: m.RichEditor })));
 const SourceEditor = lazy(() => import("./page_editors").then((m) => ({ default: m.SourceEditor })));
+const CanvasSurface = lazy(() => import("../canvas/surface"));
 // Fetched while the browser is idle, so the first note opened does not wait
 // for it. A failure here is left for the open itself to report.
 if (typeof requestIdleCallback === "function") requestIdleCallback(() => { import("./page_editors").catch(() => {}); }, { timeout: 10_000 });
@@ -117,6 +118,7 @@ export function Pages(props: { store: Store; nav: Pick<Nav, "page" | "newPage" |
           { label: "Today's note", icon: NotebookPen, title: "Open today's daily note", run: () => props.nav.daily() },
           { label: "New note", icon: Plus, primary: true, run: () => props.nav.newPage(), options: [
             { label: "New note", icon: FilePlus, run: () => props.nav.newPage() },
+            { label: "New canvas", icon: LayoutDashboard, run: () => props.nav.page(props.store.createPage("Canvas", "", null, "canvas").id) },
             { label: "New note from template", icon: LayoutTemplate, run: () => newFromTemplate(props.store, props.nav) },
             { label: "New folder", icon: FolderPlus, run: () => tree?.create("folder") },
             { label: "New section", icon: Rows3, run: () => tree?.create("section") }
@@ -457,6 +459,8 @@ function PageEditor(props: PageViewProps) {
     const target = props.store.linkTarget(name);
     if (target) props.nav.page(target.id);
     else if (props.store.attachments.find(name)) void props.store.attachments.download(name);
+    // TODO(canvas surface): a missing "Board.canvas" (canvasLinkTitle) should
+    // make a canvas titled "Board" once the surface has a new-canvas path.
     else props.nav.newPage(name);
   }
 
@@ -483,7 +487,7 @@ function PageEditor(props: PageViewProps) {
     if (!options) return;
     if (!(await attempt(() => props.store.archivePage(id, options)))) return;
     props.nav.go("pages");
-    if (page && isNote(page)) undoNote(`Archived ${noteTitle(page)}`, () => props.store.restorePage(id), () => props.store.archivePage(id, options));
+    if (page && isNoteOrCanvas(page)) undoNote(`Archived ${noteTitle(page)}`, () => props.store.restorePage(id), () => props.store.archivePage(id, options));
   }
 
   // From the text as typed, saved first.
@@ -631,7 +635,7 @@ function PageEditor(props: PageViewProps) {
   const hasOptions = createMemo(() => !!serverId() && !!page() && !page()!.archived_at);
   createEffect(() => {
     if (!phone()) return;
-    const mine: NoteMore = { mode: modeSwitch(true), openOptions: hasOptions() ? setOptionsAt : undefined };
+    const mine: NoteMore = { mode: page()?.kind === "canvas" ? null : modeSwitch(true), openOptions: hasOptions() ? setOptionsAt : undefined };
     setNoteMore(mine);
     onCleanup(() => { if (noteMore() === mine) setNoteMore(null); });
   });
@@ -671,8 +675,10 @@ function PageEditor(props: PageViewProps) {
         <Show when={page() && editedAt(page()!)}>{(at) => <span>Edited {fmtRelative(at())}</span>}</Show>
         <Show when={page()?.template}><span title="New notes can start from this one">Template</span></Show>
         <span class="spacer" />
-        <Show when={!phone()}>{modeSwitch()}</Show>
-        <IconButton size="sm" class="writing-toggle" label="Writing mode" title={`Writing mode (${keyLabel("Mod+Shift+Enter")})`} onClick={toggleWriting}><Focus size={14} /></IconButton>
+        <Show when={page()?.kind !== "canvas"}>
+          <Show when={!phone()}>{modeSwitch()}</Show>
+          <IconButton size="sm" class="writing-toggle" label="Writing mode" title={`Writing mode (${keyLabel("Mod+Shift+Enter")})`} onClick={toggleWriting}><Focus size={14} /></IconButton>
+        </Show>
         <Show when={serverId() ? page() : undefined}>
           {(p) => (
             <span class="page-actions">
@@ -728,7 +734,12 @@ function PageEditor(props: PageViewProps) {
         )}
       </Show>
       <Show when={serverId()}>{(id) => <NoteProposal store={props.store} pageId={id()} body={body()} title={title()} reading={mode() === "read"} />}</Show>
-      <Show when={!proposed()}><Show
+      <Show when={page()?.kind === "canvas"}>
+        <Suspense>
+          <CanvasSurface body={body()} onBody={(next) => { setBody(next); changed(); }} readOnly={!!page()?.locked || waitingForKeys()} />
+        </Suspense>
+      </Show>
+      <Show when={!proposed() && page()?.kind !== "canvas"}><Show
         when={mode() !== "read" && !page()?.locked && !waitingForKeys()}
         fallback={
           <Reader store={props.store} body={body()} backlinks={backlinks()} onEdit={edit} openLink={openLink} />
@@ -752,8 +763,10 @@ function PageEditor(props: PageViewProps) {
       <UploadSummary store={props.store} uploads={(store(), props.store.attachments.uploads.filter((u) => (u.page == null || pageId() == null ? u.page === pageId() : props.store.serverId(u.page) === props.store.serverId(pageId()!))))} />
       <Show when={page()}>{(p) => <LinkedRecords store={props.store} nav={props.nav} pageId={p().id} />}</Show>
       <footer class="doc-status">
-        <span>{wordCount(body())} {wordCount(body()) === 1 ? "word" : "words"}</span>
-        <span>{withoutFrontmatter(body()).length} {withoutFrontmatter(body()).length === 1 ? "character" : "characters"}</span>
+        <Show when={page()?.kind !== "canvas"}>
+          <span>{wordCount(body())} {wordCount(body()) === 1 ? "word" : "words"}</span>
+          <span>{withoutFrontmatter(body()).length} {withoutFrontmatter(body()).length === 1 ? "character" : "characters"}</span>
+        </Show>
         <Show when={backlinks().length}>{(n) => <span>{n()} {n() === 1 ? "backlink" : "backlinks"}</span>}</Show>
       </footer>
     </Show>
