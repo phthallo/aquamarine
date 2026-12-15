@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { bugReportUrl, clearFailures, diagnosticsReport, recordError, recordRequestFailure, recentFailures } from "../src/diagnostics";
 
 const context = {
@@ -35,9 +35,23 @@ describe("the diagnostics report", () => {
   it("links the bug form with only the version and platform filled in", () => {
     recordError(new Error("Sync failed for note 4f1c"));
 
-    const url = bugReportUrl({ version: "0.2.0", commit: "3e5a9c1d0b7f" }, "desktop");
+    const url = bugReportUrl({ version: "0.2.0", commit: "3e5a9c1d0b7f" });
 
-    expect(url).toBe("https://github.com/phthallo/aquamarine/issues/new?template=bug.yml&version=v0.2.0%20(3e5a9c1)&platform=desktop");
+    expect(url).toBe("https://github.com/phthallo/aquamarine/issues/new?template=bug.yml&version=v0.2.0%20(3e5a9c1)&platform=web");
+  });
+
+  it.each([
+    ["Mozilla/5.0 (X11; Linux x86_64)", "desktop"],
+    ["Mozilla/5.0 (Linux; Android 15; Pixel 8)", "android"]
+  ])("names the app's platform in the bug form inside Tauri on %s", (agent, platform) => {
+    vi.stubGlobal("navigator", { ...navigator, userAgent: agent });
+    window.__TAURI_INTERNALS__ = {};
+    try {
+      expect(bugReportUrl({ version: "0.2.0", commit: "3e5a9c1d0b7f" })).toMatch(new RegExp(`&platform=${platform}$`));
+    } finally {
+      delete window.__TAURI_INTERNALS__;
+      vi.unstubAllGlobals();
+    }
   });
 
   it("keeps the last 50 failures", () => {
