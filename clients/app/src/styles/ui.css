@@ -89,6 +89,7 @@
   --radius-lg: var(--radius-lg);
   --radius-xl: var(--radius-xl);
 
+  --shadow-sm: var(--shadow);
   --shadow-md: var(--shadow);
   --shadow-lg: var(--shadow);
 

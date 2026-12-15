@@ -52,7 +52,7 @@ type SeparatorProps<T extends ValidComponent = "hr"> = ContextMenuPrimitive.Cont
 
 const ContextMenuSeparator = <T extends ValidComponent = "hr">(props: PolymorphicProps<T, SeparatorProps<T>>) => {
   const [, rest] = splitProps(props as SeparatorProps, ["class"])
-  return <ContextMenuPrimitive.Separator class={cn("-mx-1 my-1 h-px bg-muted", props.class)} {...rest} />
+  return <ContextMenuPrimitive.Separator class={cn("-mx-1 my-1 h-px bg-border", props.class)} {...rest} />
 }
 
 type SubTriggerProps<T extends ValidComponent = "div"> = ContextMenuPrimitive.ContextMenuSubTriggerProps<T> & {
