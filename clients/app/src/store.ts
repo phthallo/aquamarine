@@ -312,6 +312,18 @@ function names(e: Entry): unknown[] {
   const attrs = ("attrs" in e ? e.attrs : {}) as Record<string, unknown>;
   return ["id" in e ? e.id : null, "task_id" in e ? e.task_id : null, "parent_id" in e ? e.parent_id : null, attrs.parent_id, attrs.project_id, attrs.page_id, e.kind === "capture" ? e.from?.pageId : null];
 }
+// Whether two writes are to the same record: a task's, or one of an
+// extension's records.
+function sameRecord(a: Entry, b: Entry) {
+  if (a.kind === "ext_record" || b.kind === "ext_record") {
+    return a.kind === "ext_record" && b.kind === "ext_record" && a.ext === b.ext && a.collection === b.collection && a.record === b.record;
+  }
+  return a.kind.startsWith("task.") && b.kind.startsWith("task.") && "id" in a && "id" in b && a.id === b.id;
+}
+// Writes that change a record already on the server, so a 404 says another
+// member deleted it.
+const TASK_EDITS = new Set(["task.update", "task.complete", "task.reopen", "task.pause", "task.resume", "task.unschedule"]);
+const editsRecord = (e: Entry) => TASK_EDITS.has(e.kind) || (e.kind === "ext_record" && e.op === "update");
 // The kinds of create whose record stays as a draft when refused.
 const DRAFTS = new Set(["task.create", "capture", "page.create"]);
 const CAPTURE_BULLET = /^\s*(?:(?:[-*•]|\d+[.)])\s+(?:\[[ x]\]\s+)?|\[[ x]\]\s+)+/i;
@@ -1868,14 +1880,22 @@ export class Store extends EventTarget {
   // confirm. True when this device left the workspace.
   private async leaveIfGone(e: unknown): Promise<boolean> {
     const account = this.accountId;
-    if (!(e instanceof ApiError) || !account || !(e.status === 404 || (e.status === 403 && !e.data?.locked))) return false;
-    const mine = await new Api({ server: this.server!, token: this.token, fetch: this.fetchFn }).me().catch(() => null);
-    if (!mine || mine.accounts.some((a) => a.id === account) || account !== this.accountId) return false;
+    const mine = await this.goneFrom(e);
+    if (!mine || !account) return false;
     const known = this.accounts.find((a) => a.id === account)?.name ?? "";
     const unsent = await this.leaveWorkspace(account, mine.accounts);
     if (unsent) this.saidDropped(unsent, known);
     else this.dispatchEvent(new CustomEvent("refused", { detail: `${known || "This workspace"} was deleted, or you no longer have access to it.` }));
     return true;
+  }
+
+  // The person's /me when `e` came from the open workspace being gone from
+  // their list, else null.
+  private async goneFrom(e: unknown) {
+    const account = this.accountId;
+    if (!(e instanceof ApiError) || !account || !(e.status === 404 || (e.status === 403 && !e.data?.locked))) return null;
+    const mine = await new Api({ server: this.server!, token: this.token, fetch: this.fetchFn }).me().catch(() => null);
+    return !mine || mine.accounts.some((a) => a.id === account) || account !== this.accountId ? null : mine;
   }
 
   // Incremental fetch from the change feed, after the outbox flushes.
@@ -2516,6 +2536,22 @@ export class Store extends EventTarget {
           this.changed();
           return;
         }
+        // Another member deleted the record: every change queued for it
+        // goes, said once, and the record is not brought back.
+        if (e.status === 404 && editsRecord(entry)) {
+          // The whole workspace may be gone. Leaving it waits for this
+          // flush, so it starts once the flush has ended.
+          if (await this.goneFrom(e)) {
+            void this._flushing?.catch(() => {}).then(() => this.leaveIfGone(e)).catch(() => {});
+            return;
+          }
+          if (this.stale(generation)) return;
+          this.outbox = this.outbox.filter((other) => other === entry || !sameRecord(other, entry));
+          this.dequeue(entry);
+          this.dispatchEvent(new CustomEvent("refused", { detail: entry.kind === "ext_record" ? e.message : "This task was deleted, so your change wasn't saved." }));
+          await this.revert(entry, generation);
+          continue;
+        }
         // Note or event text this device has no key to seal stays queued,
         // held until the key arrives (releaseKeyWaits), never reverted.
         if (refusal.data?.locked && splitEntry(entry) && (!isCreate(entry) || entry.kind === "event.create" || this.keepsDraft(entry))) {
@@ -2655,6 +2691,7 @@ export class Store extends EventTarget {
       if (!(e instanceof ApiError)) throw e;
       if (e.status === 404 && "id" in entry) {
         this.tasks.delete(entry.id);
+        this.dropSubtask(entry.id);
         this.projects.delete(entry.id);
         this.routines.delete(entry.id);
       }
