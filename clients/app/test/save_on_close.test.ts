@@ -197,6 +197,34 @@ describe("saving on close", () => {
     store.stop();
   });
 
+  it("shows an edit kept unsent from before a crash after an offline start, so typing on goes on from it", async () => {
+    const server = fakeServer();
+    const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
+    // The same tab after the crash: jsdom has no Web Locks, so a store takes
+    // over only its own tab's outbox.
+    const session = memoryStorage();
+    const store = new Store(storage, { fetch: server.fetch, session });
+    await store.refresh();
+    store.createPage("Trip", "Pack", null);
+    await store.flush();
+    const id = [...store.pages.values()].find((p) => p.title === "Trip")!.id;
+    server.state.down = true;
+    await store.saveNow();
+    await store.updatePage(id, { body: "Pack socks" });
+    // Crashes inside the records copy's wait: no pagehide, no stop.
+    const next = await Store.open(storage, { fetch: server.fetch, session });
+    await vi.waitFor(() => expect(next.pages.get(id)?.body).toBe("Pack socks"));
+
+    await next.updatePage(id, { body: "Pack socks and boots" });
+    server.state.down = false;
+    await vi.waitFor(async () => {
+      await next.flush();
+      expect(server.state.pages.find((p: { id: string }) => p.id === id).body).toBe("Pack socks and boots");
+    });
+    next.stop();
+    store.stop();
+  });
+
   it("writes the records copy once for a run of changes, with the last one", async () => {
     const server = fakeServer();
     const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
