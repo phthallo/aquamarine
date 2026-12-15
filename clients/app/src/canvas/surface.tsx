@@ -11,16 +11,18 @@
 // Keys: + - 0, arrows, Tab, Enter, Escape, Delete, Ctrl+D, Ctrl+G, Ctrl+] and Ctrl+[, Ctrl+Z.
 
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack, type Accessor, type JSX } from "solid-js";
+import { Copy, Spline, Trash2 } from "lucide-solid";
 import { deleteNote } from "../notify";
 import { Button } from "../ui/button";
 import { EmptyState } from "../ui/empty-state";
 import { COARSE, NARROW, useMedia } from "../ui/responsive";
-import { addEdge, nodeId, deleteEdges, deleteNodes, duplicateNodes, groupAround, labelEdge, moveNodes, resizeNode, restack } from "./edit";
+import { addEdge, nodeId, deleteEdges, deleteNodes, duplicateNodes, extract, freeSpot, groupAround, insert, labelEdge, moveNodes, moving, newNode, recolour, resizeNode, restack, setBackground, SHAPE_NAMES, snap, type NewKind } from "./edit";
 import { colourStyle, customLine } from "./colour";
+import { COLOURS, PointMenu, SelectionBar, ZoomPill, type MenuEntry } from "./controls";
 import { anchor, edgePoints, Edges, facingSides, labelAt, type Point } from "./edges";
-import { baseName, fileNoteTitle, parseCanvas, presetVar, serializeCanvas, type Canvas, type CanvasEdge, type CanvasNode, type Side } from "./model";
+import { backgroundOf, BACKGROUNDS, baseName, fileNoteTitle, parseCanvas, presetVar, serializeCanvas, shapeOf, type Canvas, type CanvasEdge, type CanvasNode, type Side } from "./model";
 import { TouchGestures, type Gesture } from "./touch";
-import { cull, DOM_CAP, drawnRect, fit, keepMounted, levelFor, openingView, panBy, readingOrder, toCanvas, transformCss, wheelFactor, zoomAt, type Box, type Level, type View } from "./viewport";
+import { bounds, cull, DOM_CAP, drawnRect, fit, keepMounted, levelFor, openingView, panBy, readingOrder, toCanvas, toScreen, transformCss, wheelFactor, zoomAt, type Box, type Level, type View } from "./viewport";
 import "../styles/canvas.css";
 
 // What an ink layer (canvas/ink*) gets to draw in canvas coordinates.
@@ -38,6 +40,10 @@ export interface InkSlot {
   setDrawing(on: boolean): void;
   // An empty text card at the centre of the view, being edited.
   addText(): void;
+  // A new card or frame of `kind` at the centre of the view, being edited.
+  addNew(kind: NewKind): void;
+  // The search for a note or record to add, or null when the page has none.
+  readonly openAdd: (() => void) | null;
 }
 
 // What a card body (canvas/cards) gets from the surface. Its fields are
@@ -79,6 +85,10 @@ export interface SurfaceProps {
   onReady?: ((api: SurfaceApi) => void) | undefined;
   // The pen layer, drawn above the cards.
   ink?: ((slot: InkSlot) => JSX.Element) | undefined;
+  // Opens the search for a note or record to put at `at`, in canvas units.
+  onAddRecord?: ((at: Point) => void) | undefined;
+  // Files pasted or dropped on the surface, to be put at `at`.
+  onFiles?: ((files: File[], at: Point) => void) | undefined;
   // The canvas the view is kept for: a surface opened again with the same
   // key, such as after the list view, shows the last view, not the opening fit.
   viewKey?: string | null | undefined;
@@ -90,9 +100,6 @@ const keptViews = new Map<string, View>();
 // A pointerdown inside one of these (a task's checkbox, a link, an editor)
 // selects the card but leaves the press to the control.
 const LIVE = "[data-canvas-live]";
-const NEW_TEXT = { width: 240, height: 120 };
-// The same step as a duplicate.
-const ADD_STEP = 24;
 const FOCUSABLE = "a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])";
 const editable = (n: CanvasNode) => n.type === "text" || n.type === "group";
 
@@ -102,10 +109,18 @@ const KEY_ZOOM = 1.25;
 // A press that moves less than this is a click.
 const CLICK_SLOP = 4;
 const SIDES: Side[] = ["top", "right", "bottom", "left"];
+const BACKGROUND_NAMES = { dots: "Dots", grid: "Grid", lines: "Lines", none: "None" } as const;
+// Room the floating title, toolbar and zoom pill take, kept clear by a fit.
+const FIT_PAD = 72;
+// How near, in screen pixels, a moved card's edge or middle snaps to another's.
+const SNAP = 6;
+// Two taps on empty space this close together zoom in.
+const DOUBLE_TAP_MS = 300;
+const CHROME = "[data-canvas-chrome]";
 
 export function cardTitle(node: CanvasNode): string {
   switch (node.type) {
-    case "text": return (node.text.split("\n").find((l) => l.trim()) ?? "").replace(/^#+\s*/, "").trim() || "Text";
+    case "text": return (node.text.split("\n").find((l) => l.trim()) ?? "").replace(/^#+\s*/, "").trim() || SHAPE_NAMES[shapeOf(node) ?? "text"];
     case "file": return fileNoteTitle(node.file) ?? baseName(node.file);
     case "link": return node.url;
     case "group": return node.label || "Group";
@@ -116,7 +131,7 @@ export function cardTitle(node: CanvasNode): string {
 
 type Drag =
   | { kind: "pan"; id: number; x: number; y: number; start: View; moved: boolean }
-  | { kind: "move"; id: number; x: number; y: number; before: Canvas; ids: string[]; moved: boolean }
+  | { kind: "move"; id: number; x: number; y: number; before: Canvas; ids: string[]; moved: boolean; box: Box | null; others: Box[] }
   | { kind: "resize"; id: number; x: number; y: number; before: Canvas; node: CanvasNode }
   | { kind: "marquee"; id: number; from: Point; to: Point; add: Set<string> }
   | { kind: "edge"; id: number; from: string; side: Side; to: Point };
@@ -258,7 +273,7 @@ export default function Surface(props: SurfaceProps) {
       fitted = true;
       const nodes = canvas().nodes;
       const kept = props.viewKey ? keptViews.get(props.viewKey) : undefined;
-      setView(kept ?? openingView(nodes, nodes.filter((n) => n.type !== "group"), r.width, r.height, narrow()));
+      setView(kept ?? openingView(nodes, nodes.filter((n) => n.type !== "group"), r.width, r.height, narrow(), 16, FIT_PAD));
     }
   };
   createEffect(() => {
@@ -272,6 +287,20 @@ export default function Surface(props: SurfaceProps) {
     // Not passive, so the page itself never scrolls or zooms under the canvas.
     root.addEventListener("wheel", onWheel, { passive: false });
     onCleanup(() => { ro.disconnect(); root.removeEventListener("wheel", onWheel); });
+    // A phone's keyboard opening over a card being written in: the browser
+    // would scroll the page to the caret. Undo that and pan the card into the
+    // part left above the keyboard instead.
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const keyboard = () => {
+      const id = editing();
+      if (!id) return;
+      for (let el: HTMLElement | null = root.parentElement; el; el = el.parentElement) if (el.scrollTop) el.scrollTop = 0;
+      const n = canvas().nodes.find((x) => x.id === id);
+      if (n) reveal(n);
+    };
+    vv.addEventListener("resize", keyboard);
+    onCleanup(() => vv.removeEventListener("resize", keyboard));
   });
 
   // The far zoom level: every card a rectangle in one 2D canvas.
@@ -296,20 +325,35 @@ export default function Surface(props: SurfaceProps) {
       const preset = presetVar(n.color);
       const tint = preset ? css(preset) : n.color;
       const edge = preset ? css(`${preset}-line`) : n.color && customLine(n.color, css("--ink"), surface);
+      const shape = shapeOf(n);
+      const path = shape === "ellipse" || shape === "diamond";
+      if (path) {
+        ctx.beginPath();
+        if (shape === "ellipse") ctx.ellipse(n.x + n.width / 2, n.y + n.height / 2, n.width / 2, n.height / 2, 0, 0, Math.PI * 2);
+        else {
+          ctx.moveTo(n.x + n.width / 2, n.y);
+          ctx.lineTo(n.x + n.width, n.y + n.height / 2);
+          ctx.lineTo(n.x + n.width / 2, n.y + n.height);
+          ctx.lineTo(n.x, n.y + n.height / 2);
+          ctx.closePath();
+        }
+      }
+      const fill = () => (path ? ctx.fill() : ctx.fillRect(n.x, n.y, n.width, n.height));
       if (n.type !== "group") {
         ctx.fillStyle = surface;
-        ctx.fillRect(n.x, n.y, n.width, n.height);
+        fill();
         if (tint) {
           ctx.globalAlpha = 0.14;
           ctx.fillStyle = tint;
-          ctx.fillRect(n.x, n.y, n.width, n.height);
+          fill();
           ctx.globalAlpha = 1;
         }
       }
       ctx.setLineDash(n.type === "group" ? [6 / v.zoom, 4 / v.zoom] : []);
       ctx.strokeStyle = isSelected(n.id) ? accent : edge || line;
       ctx.lineWidth = (isSelected(n.id) ? 2 : 1) / v.zoom;
-      ctx.strokeRect(n.x, n.y, n.width, n.height);
+      if (path) ctx.stroke();
+      else ctx.strokeRect(n.x, n.y, n.width, n.height);
     }
     ctx.setLineDash([]);
   });
@@ -343,8 +387,19 @@ export default function Surface(props: SurfaceProps) {
     setSelected(next);
   }
 
+  // A drag of the selection, snapping to the cards that stay put.
+  function moveDrag(id: number, x: number, y: number): Drag {
+    const ids = [...selected()].filter((s) => byId().has(s));
+    const all = moving(canvas(), ids);
+    const box = bounds(canvas().nodes.filter((n) => all.has(n.id)));
+    const near = box ? drawnRect(view(), size().width, size().height) : null;
+    const others = near ? canvas().nodes.filter((n) => !all.has(n.id) && n.x < near.x + near.width && near.x < n.x + n.width && n.y < near.y + near.height && near.y < n.y + n.height) : [];
+    return { kind: "move", id, x, y, before: canvas(), ids, moved: false, box, others };
+  }
+
   function onPointerDown(e: PointerEvent) {
     lastPointer = e.pointerType;
+    if ((e.target as Element).closest(CHROME)) return;
     setLinking(null);
     if (labelling()) return;
     const target = e.target as Element;
@@ -387,7 +442,7 @@ export default function Surface(props: SurfaceProps) {
       const id = card.dataset.node!;
       if (e.shiftKey) select(id, true);
       else if (!isSelected(id)) setSelected(new Set([id]));
-      if (!props.readOnly && isSelected(id)) setDrag({ kind: "move", id: e.pointerId, x: e.clientX, y: e.clientY, before: canvas(), ids: [...selected()].filter((s) => byId().has(s)), moved: false });
+      if (!props.readOnly && isSelected(id)) setDrag(moveDrag(e.pointerId, e.clientX, e.clientY));
       return;
     }
     if (!panning && e.shiftKey) {
@@ -413,7 +468,10 @@ export default function Surface(props: SurfaceProps) {
       case "move":
         if (far || d.moved) {
           const z = view().zoom;
-          setCanvas(moveNodes(d.before, d.ids, (e.clientX - d.x) / z, (e.clientY - d.y) / z));
+          let dx = (e.clientX - d.x) / z, dy = (e.clientY - d.y) / z;
+          // Alt moves freely.
+          if (d.box && !e.altKey) ({ dx, dy } = snap(d.box, d.others, dx, dy, SNAP / z));
+          setCanvas(moveNodes(d.before, d.ids, dx, dy));
           if (!d.moved) setDrag({ ...d, moved: true });
         }
         break;
@@ -482,6 +540,8 @@ export default function Surface(props: SurfaceProps) {
   let lastPointer = "mouse";
   let pressTimer: ReturnType<typeof setTimeout> | undefined;
   let held: { before: Canvas; ids: string[]; dx: number; dy: number } | null = null;
+  let pressedAt: Point | null = null;
+  let lastTap: { x: number; y: number; at: number } | null = null;
   onCleanup(() => clearTimeout(pressTimer));
 
   function onSelectedHandle(target: Element) {
@@ -500,8 +560,16 @@ export default function Surface(props: SurfaceProps) {
         case "tap": {
           const id = cardAt(g.x, g.y);
           const n = id ? node(id) : undefined;
-          if (!n) setSelected(new Set<string>());
-          else if (isSelected(n.id) && selected().size === 1) open(n);
+          const now = performance.now();
+          if (!n) {
+            setSelected(new Set<string>());
+            // A double tap on empty space zooms in on it, or fits once close.
+            if (lastTap && now - lastTap.at < DOUBLE_TAP_MS && Math.hypot(g.x - lastTap.x, g.y - lastTap.y) < 24) {
+              const c = local(g.x, g.y);
+              setView(view().zoom >= 2 ? fitView() : zoomAt(view(), c.x, c.y, 2));
+              lastTap = null;
+            } else lastTap = { x: g.x, y: g.y, at: now };
+          } else if (isSelected(n.id) && selected().size === 1) open(n);
           else setSelected(new Set([n.id]));
           break;
         }
@@ -514,6 +582,7 @@ export default function Surface(props: SurfaceProps) {
           break;
         }
         case "press": {
+          pressedAt = { x: g.x, y: g.y };
           const id = cardAt(g.x, g.y);
           if (!id || !byId().has(id)) break;
           if (!isSelected(id)) setSelected(new Set([...selected(), id]));
@@ -522,6 +591,7 @@ export default function Surface(props: SurfaceProps) {
           break;
         }
         case "drag":
+          pressedAt = null;
           if (held) {
             const z = view().zoom;
             held.dx += g.dx / z;
@@ -532,10 +602,14 @@ export default function Surface(props: SurfaceProps) {
         case "release":
           if (held && (held.dx || held.dy)) commit(canvas(), held.before);
           held = null;
+          // A long press that lifts without moving opens the menu there.
+          if (pressedAt) openMenu(pressedAt.x, pressedAt.y);
+          pressedAt = null;
           break;
         case "cancel":
           if (held) setCanvas(held.before);
           held = null;
+          pressedAt = null;
           break;
       }
     }
@@ -566,6 +640,7 @@ export default function Surface(props: SurfaceProps) {
 
   function onKeyDown(e: KeyboardEvent) {
     const target = e.target as HTMLElement;
+    if (target.closest(CHROME)) return;
     const editingId = editing();
     if (editingId && target.closest("[data-node]")?.getAttribute("data-node") === editingId) {
       if (e.key === "Escape") { e.preventDefault(); stopEditing(); }
@@ -587,9 +662,7 @@ export default function Surface(props: SurfaceProps) {
       const only = selectedNodes();
       if (only.length === 1 && only[0].type !== "group" && targets(only[0].id).length) {
         done();
-        setLinking({ from: only[0].id, to: only[0].id });
-        pickTarget(1);
-        say(`Connect ${cardTitle(only[0])} to ${cardTitle(node(linking()!.to)!)}. Tab or arrow keys pick another card, Enter connects, Escape cancels.`);
+        startLinking(only[0]);
         return;
       }
     }
@@ -607,21 +680,8 @@ export default function Surface(props: SurfaceProps) {
       say(`${canvas().nodes.length} ${canvas().nodes.length === 1 ? "card" : "cards"} selected`);
       return;
     }
-    if (mod && e.key.toLowerCase() === "d") {
-      done();
-      const ids = selectedNodes().map((n) => n.id);
-      if (!ids.length || props.readOnly) return;
-      const copy = duplicateNodes(canvas(), ids);
-      commit(copy.canvas);
-      setSelected(new Set(copy.ids));
-      return;
-    }
-    if (mod && e.key.toLowerCase() === "g") {
-      done();
-      const made = props.readOnly ? null : groupAround(canvas(), selectedNodes().map((n) => n.id));
-      if (made) { commit(made.canvas); setSelected(new Set([made.id])); }
-      return;
-    }
+    if (mod && e.key.toLowerCase() === "d") { done(); duplicate(); return; }
+    if (mod && e.key.toLowerCase() === "g") { done(); group(); return; }
     if (mod && (e.key === "]" || e.key === "[")) {
       done();
       const ids = selectedNodes().map((n) => n.id);
@@ -629,10 +689,27 @@ export default function Surface(props: SurfaceProps) {
       return;
     }
     if (mod) return;
+    // Shift+1, Shift+2 and Shift+0 by the key itself, whatever the layout types.
+    if (e.shiftKey && e.code === "Digit1") { done(); setView(fitView()); return; }
+    if (e.shiftKey && e.code === "Digit2") { done(); zoomToSelection(); return; }
+    if (e.shiftKey && e.code === "Digit0") { done(); zoomActual(); return; }
+    if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
+      done();
+      const sel = bounds(selectedNodes());
+      const r = root.getBoundingClientRect();
+      const p = sel ? toScreen(view(), sel.x + sel.width, sel.y) : { x: size().width / 2, y: size().height / 2 };
+      openMenu(r.left + p.x, r.top + p.y, true);
+      return;
+    }
+    if (e.key === "[" && !props.readOnly && props.onAddRecord) {
+      // [[ opens the search for a note or record, as in a note.
+      if (bracketAt && performance.now() - bracketAt < 1000) { done(); bracketAt = 0; props.onAddRecord(middle()); return; }
+      bracketAt = performance.now();
+    }
     switch (e.key) {
       case "+": case "=": done(); setView(zoomAt(view(), center().x, center().y, KEY_ZOOM)); return;
       case "-": case "_": done(); setView(zoomAt(view(), center().x, center().y, 1 / KEY_ZOOM)); return;
-      case "0": done(); setView(fit(canvas().nodes, size().width, size().height)); return;
+      case "0": done(); setView(fitView()); return;
       case "Escape":
         if (editing()) { done(); stopEditing(); return; }
         if (selected().size) { done(); setSelected(new Set<string>()); root.focus(); }
@@ -739,10 +816,20 @@ export default function Surface(props: SurfaceProps) {
     say(`Arrow from ${cardTitle(a)} to ${cardTitle(b)}. Enter adds a label, Delete removes it.`);
   }
 
+  // The part of the surface above a phone's keyboard.
+  function shownHeight() {
+    const vv = window.visualViewport;
+    const { height } = size();
+    if (!vv) return height;
+    const top = root.getBoundingClientRect().top;
+    return Math.max(80, Math.min(height, vv.offsetTop + vv.height - top));
+  }
+
   // Pans so the card is in view, zooming to where cards are drawn in full
   // when the view is further out.
   function reveal(n: CanvasNode) {
-    const { width, height } = size();
+    const { width } = size();
+    const height = shownHeight();
     if (!width || !height) return;
     let v = view();
     if (v.zoom < 0.5) v = zoomAt(v, width / 2, height / 2, 0.5 / v.zoom);
@@ -771,6 +858,202 @@ export default function Surface(props: SurfaceProps) {
     setSelected(new Set(nodes.map((n) => n.id)));
   }
 
+  const fitView = (boxes: readonly Box[] = canvas().nodes) => fit(boxes, size().width, size().height, FIT_PAD);
+  function zoomToSelection() {
+    const sel = selectedNodes();
+    if (sel.length) setView(fitView(sel));
+  }
+  const zoomActual = () => setView(zoomAt(view(), size().width / 2, size().height / 2, 1 / view().zoom));
+  // The middle of the view, in canvas units.
+  const middle = () => toCanvas(view(), size().width / 2, size().height / 2);
+  let bracketAt = 0;
+
+  // A new card of `kind` at `at` (canvas units), stepped past any card
+  // already there; text and shapes start being edited.
+  function addNew(kind: NewKind, at = middle(), step = true) {
+    if (props.readOnly) return;
+    const made = newNode(kind, at);
+    // From a toolbar or menu, the card goes to the nearest free spot, so a
+    // run of new stickies lays out instead of piling up. A frame goes where
+    // asked, as it is meant to go round cards.
+    if (step && kind !== "frame") Object.assign(made, freeSpot(made, canvas().nodes));
+    add([made]);
+    reveal(made);
+    // Before editing starts, so a card editor that takes focus keeps it; the
+    // empty-state button that called this is about to unmount with focus.
+    root.focus({ preventScroll: true });
+    setEditing(made.id);
+  }
+
+  // Copy and paste go through the system clipboard as JSON Canvas text, so
+  // cards move between canvases, tabs and Obsidian alike.
+  async function copySelection(cut = false) {
+    const ids = selectedNodes().map((n) => n.id);
+    if (!ids.length) return false;
+    const text = serializeCanvas(extract(canvas(), ids));
+    clipboard = text;
+    await navigator.clipboard?.writeText(text).catch(() => {});
+    if (cut) removeSelected();
+    return true;
+  }
+  let clipboard = "";
+  // Text from the clipboard: a canvas piece, a web address, or plain text.
+  function pasteText(text: string, at = middle()) {
+    if (props.readOnly || !text.trim()) return;
+    const piece = text.trim().startsWith("{") ? parseCanvas(text.trim()) : null;
+    if (piece?.nodes.length) {
+      const made = insert(canvas(), piece, at);
+      commit(made.canvas);
+      setSelected(new Set(made.ids));
+      return;
+    }
+    const url = /^https?:\/\/\S+$/i.test(text.trim()) ? text.trim() : null;
+    const box = { id: nodeId(), x: Math.round(at.x - 120), y: Math.round(at.y - 60), width: 240, height: url ? 60 : 120 };
+    add([url ? { ...box, type: "link", url } : { ...box, type: "text", text }]);
+  }
+  async function pasteFromMenu(at: Point) {
+    const text = await navigator.clipboard?.readText().catch(() => clipboard) ?? clipboard;
+    pasteText(text || clipboard, at);
+  }
+  function onPaste(e: ClipboardEvent) {
+    if ((e.target as Element).closest("input, textarea, [contenteditable=true]") || editing()) return;
+    const files = [...(e.clipboardData?.files ?? [])];
+    const spot = pointer ? at(pointer.x, pointer.y) : middle();
+    if (files.length && props.onFiles && !props.readOnly) { e.preventDefault(); props.onFiles(files, spot); return; }
+    const text = e.clipboardData?.getData("text/plain") ?? "";
+    if (text) { e.preventDefault(); pasteText(text, spot); }
+  }
+  function onCopy(e: ClipboardEvent) {
+    if ((e.target as Element).closest("input, textarea, [contenteditable=true]") || editing() || !selectedNodes().length) return;
+    e.preventDefault();
+    const text = serializeCanvas(extract(canvas(), selectedNodes().map((n) => n.id)));
+    clipboard = text;
+    e.clipboardData?.setData("text/plain", text);
+    if (e.type === "cut") removeSelected();
+  }
+  // The pointer over the surface, in client pixels, for where a paste goes.
+  let pointer: Point | null = null;
+
+  const setColour = (ids: string[], value: string) => commit(recolour(canvas(), ids, value === "none" ? undefined : value));
+  const colourOf = (ids: string[]) => {
+    const items = [...canvas().nodes, ...canvas().edges].filter((x) => ids.includes(x.id));
+    const first = items[0]?.color ?? "none";
+    return items.every((x) => (x.color ?? "none") === first) ? first : "";
+  };
+  const colourEntry = (ids: string[]): MenuEntry => ({ label: "Colour", value: colourOf(ids), options: COLOURS, choose: (v) => setColour(ids, v) });
+
+  // The menu for what is at a client point: the card or arrow under it, the
+  // selection when the point is on it, or the empty surface.
+  const [menu, setMenu] = createSignal<{ at: Point; label: string; entries: MenuEntry[] } | null>(null);
+  function openMenu(clientX: number, clientY: number, fromKeys = false, under?: Element) {
+    const el = fromKeys ? null : under ?? document.elementFromPoint(clientX, clientY);
+    const edgeId = el?.closest<SVGElement>("[data-edge]")?.dataset.edge;
+    const cardId = el?.closest<HTMLElement>("[data-node]")?.dataset.node;
+    const spot = fromKeys ? middle() : at(clientX, clientY);
+    if (edgeId) { if (!isSelected(edgeId)) setSelected(new Set([edgeId])); }
+    else if (cardId) { if (!isSelected(cardId)) setSelected(new Set([cardId])); }
+    else if (!fromKeys) setSelected(new Set<string>());
+    const nodes = selectedNodes();
+    const edges = canvas().edges.filter((x) => selected().has(x.id));
+    const ro = !!props.readOnly;
+    let entries: MenuEntry[];
+    let label: string;
+    if (nodes.length) {
+      const ids = nodes.map((n) => n.id);
+      const one = nodes.length === 1 ? nodes[0] : null;
+      label = one ? cardTitle(one) : `${nodes.length} cards`;
+      entries = [
+        ...(one && (one.type === "file" || one.type === "link") ? [{ label: "Open", run: () => open(one), keys: "Enter" }] : []),
+        ...(one && editable(one) && !ro ? [{ label: one.type === "group" ? "Rename" : "Edit", run: () => open(one), keys: "Enter" }] : []),
+        { label: "Copy", run: () => void copySelection(), keys: "Mod+C" },
+        ...(ro ? [] : [
+          { label: "Duplicate", run: duplicate, keys: "Mod+D" },
+          colourEntry([...ids, ...edges.map((x) => x.id)]),
+          "-" as const,
+          { label: "Bring to front", run: () => commit(restack(canvas(), ids, "front")), keys: "Mod+]" },
+          { label: "Send to back", run: () => commit(restack(canvas(), ids, "back")), keys: "Mod+[" },
+          ...(nodes.length > 1 ? [{ label: "Group", run: group, keys: "Mod+G" }] : []),
+          ...(one && one.type !== "group" ? [{ label: "Connect to…", run: () => startLinking(one), keys: "C" }] : []),
+          "-" as const,
+          { label: "Delete", run: removeSelected, keys: "Delete", danger: true }
+        ])
+      ];
+    } else if (edges.length) {
+      label = edges.length === 1 ? "Arrow" : `${edges.length} arrows`;
+      entries = ro ? [] : [
+        ...(edges.length === 1 ? [{ label: edges[0].label ? "Edit label" : "Add label", run: () => setLabelling(edges[0].id), keys: "Enter" }] : []),
+        colourEntry(edges.map((x) => x.id)),
+        "-",
+        { label: "Delete", run: removeSelected, keys: "Delete", danger: true }
+      ];
+    } else {
+      label = "Canvas";
+      entries = [
+        ...(ro ? [] : [
+          { label: "Add text", run: () => addNew("text", spot) },
+          { label: "Add shape", items: (["rectangle", "ellipse", "diamond", "sticky", "frame"] as const).map((k) => ({ label: SHAPE_NAMES[k], run: () => addNew(k, spot) })) },
+          ...(props.onAddRecord ? [{ label: "Add note or record…", run: () => props.onAddRecord!(spot), keys: "[[" }] : []),
+          { label: "Paste", run: () => void pasteFromMenu(spot), keys: "Mod+V" },
+          "-" as const
+        ]),
+        { label: "Select all", run: () => setSelected(new Set(canvas().nodes.map((n) => n.id))), keys: "Mod+A" },
+        { label: "Zoom to fit", run: () => setView(fitView()), keys: "Shift+1" },
+        ...(ro ? [] : [{ label: "Background", value: backgroundOf(canvas()), options: BACKGROUNDS.map((b) => [b, BACKGROUND_NAMES[b]] as const), choose: (v: string) => commit(setBackground(canvas(), v as (typeof BACKGROUNDS)[number])) }])
+      ];
+    }
+    if (entries.length) setMenu({ at: { x: clientX, y: clientY }, label, entries });
+  }
+  function onContextMenu(e: MouseEvent) {
+    const target = e.target as Element;
+    // Text being edited keeps the browser's own menu, for spelling and paste.
+    if (target.closest(CHROME) || target.closest("input, textarea, [contenteditable=true]")) return;
+    e.preventDefault();
+    // A touch long press is the surface's own gesture (touch.ts).
+    if (lastPointer === "touch") return;
+    openMenu(e.clientX, e.clientY, false, target);
+  }
+
+  function duplicate() {
+    const ids = selectedNodes().map((n) => n.id);
+    if (!ids.length || props.readOnly) return;
+    const copy = duplicateNodes(canvas(), ids);
+    commit(copy.canvas);
+    setSelected(new Set(copy.ids));
+  }
+  function group() {
+    const made = props.readOnly ? null : groupAround(canvas(), selectedNodes().map((n) => n.id));
+    if (made) { commit(made.canvas); setSelected(new Set([made.id])); }
+  }
+  function startLinking(from: CanvasNode) {
+    if (!targets(from.id).length) return;
+    setSelected(new Set([from.id]));
+    setLinking({ from: from.id, to: from.id });
+    pickTarget(1);
+    root.focus({ preventScroll: true });
+    say(`Connect ${cardTitle(from)} to ${cardTitle(node(linking()!.to)!)}. Tab or arrow keys pick another card, Enter connects, Escape cancels.`);
+  }
+
+  // Where the selection bar sits: centred over the selection's top edge in
+  // surface pixels, or under the selection when the top is too near.
+  const bar = createMemo(() => {
+    const d = drag();
+    if (props.readOnly || editing() || labelling() || linking() || (d && d.kind !== "pan") || menu()) return null;
+    const nodes = selectedNodes();
+    const edges = canvas().edges.filter((x) => selected().has(x.id));
+    if (!nodes.length && !edges.length) return null;
+    const b = bounds(nodes);
+    if (!b) return { x: size().width / 2, y: 64, below: false, nodes, edges };
+    const top = toScreen(view(), b.x + b.width / 2, b.y);
+    const bottom = toScreen(view(), b.x, b.y + b.height);
+    const below = top.y < 110;
+    // The bar's width, roughly: its buttons and padding; kept on screen.
+    const half = ((edges.length && !nodes.length ? 3 : nodes.length === 1 ? 5 : 4) * (phone() ? 44 : 28) + 12) / 2;
+    const x = Math.max(8 + half, Math.min(size().width - 8 - half, top.x));
+    const y = below ? Math.min(bottom.y + 12, size().height - 120) : top.y - 12;
+    if (y < 0 || y > size().height || bottom.x > size().width + b.width * view().zoom) return null;
+    return { x, y, below, nodes, edges };
+  });
+
   const slotFor = (n: () => CanvasNode, level: () => Level): CardSlot => ({
     get node() { return n(); },
     get level() { return level(); },
@@ -786,18 +1069,8 @@ export default function Surface(props: SurfaceProps) {
   onMount(() => props.onReady?.({ root, toCanvas: at, add, edit: (id) => { if (!props.readOnly) setEditing(id); }, selected }));
 
   // A new empty text card centred on a client point, being edited.
-  function write(clientX: number, clientY: number, clear = false) {
-    const p = at(clientX, clientY);
-    let x = Math.round(p.x - NEW_TEXT.width / 2), y = Math.round(p.y - NEW_TEXT.height / 2);
-    // Steps down and right past cards already sitting on that spot, so
-    // repeated Add presses don't stack.
-    while (clear && canvas().nodes.some((n) => n.x === x && n.y === y)) { x += ADD_STEP; y += ADD_STEP; }
-    const made: CanvasNode = { id: nodeId(), type: "text", text: "", x, y, ...NEW_TEXT };
-    add([made]);
-    // Before editing starts, so a card editor that takes focus keeps it; the
-    // empty-state button that called this is about to unmount with focus.
-    root.focus({ preventScroll: true });
-    setEditing(made.id);
+  function write(clientX: number, clientY: number) {
+    addNew("text", at(clientX, clientY), false);
   }
 
   const inkSlot: InkSlot = {
@@ -811,13 +1084,22 @@ export default function Surface(props: SurfaceProps) {
       drawing = on;
       if (on) gesture(fingers.penDown());
     },
-    addText
+    addText,
+    addNew: (kind) => addNew(kind),
+    get openAdd() { const go = props.onAddRecord; return go && !props.readOnly ? () => go(middle()) : null; }
   };
   function addText() {
-    if (props.readOnly) return;
-    const r = root.getBoundingClientRect();
-    write(r.left + r.width / 2, r.top + r.height / 2, true);
+    addNew("text");
   }
+  const background = createMemo(() => backgroundOf(canvas()));
+  // The pattern moves and scales with the canvas, as the cards do.
+  const patternStyle = () => {
+    const v = view();
+    let size = 24 * v.zoom;
+    // Far out the pattern would turn to noise: every fourth line is kept.
+    while (size < 12) size *= 4;
+    return { "background-size": `${size}px ${size}px`, "background-position": `${v.x}px ${v.y}px` };
+  };
 
   return (
     <div
@@ -828,8 +1110,21 @@ export default function Surface(props: SurfaceProps) {
       role="application"
       aria-roledescription="canvas"
       aria-label={`Canvas, ${canvas().nodes.length} ${canvas().nodes.length === 1 ? "card" : "cards"}`}
+      data-background={background()}
+      style={background() === "none" ? undefined : patternStyle()}
       onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
+      onPointerMove={(e) => { pointer = { x: e.clientX, y: e.clientY }; onPointerMove(e); }}
+      onContextMenu={onContextMenu}
+      onCopy={onCopy}
+      onCut={onCopy}
+      onPaste={onPaste}
+      onDragOver={(e) => { if (props.onFiles && !props.readOnly && e.dataTransfer?.types.includes("Files")) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; } }}
+      onDrop={(e) => {
+        const files = [...(e.dataTransfer?.files ?? [])];
+        if (!files.length || !props.onFiles || props.readOnly) return;
+        e.preventDefault();
+        props.onFiles(files, at(e.clientX, e.clientY));
+      }}
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerCancel}
       onKeyDown={onKeyDown}
@@ -887,6 +1182,19 @@ export default function Surface(props: SurfaceProps) {
         />
       </Show>
       <div class="sr-only" role="status">{said()}</div>
+      <ZoomPill zoom={view().zoom} onStep={(f) => setView(zoomAt(view(), size().width / 2, size().height / 2, f))} onFit={() => setView(fitView())} onActual={zoomActual}
+        onSelection={selectedNodes().length ? zoomToSelection : undefined} />
+      <Show when={bar()}>{(b) => (
+        <SelectionBar x={b().x} y={b().y} below={b().below}
+          colour={{ value: colourOf([...b().nodes, ...b().edges].map((x) => x.id)) || "none", choose: (v) => setColour([...b().nodes, ...b().edges].map((x) => x.id), v) }}
+          actions={[
+            ...(b().nodes.length === 1 && b().nodes[0].type !== "group" && !b().edges.length ? [{ label: "Connect", icon: <Spline size={14} />, run: () => startLinking(b().nodes[0]), keys: "C" }] : []),
+            ...(b().nodes.length ? [{ label: "Duplicate", icon: <Copy size={14} />, run: duplicate, keys: "Mod+D" }] : []),
+            { label: "Delete", icon: <Trash2 size={14} />, run: removeSelected, keys: "Delete" }
+          ]}
+          onMore={(p) => openMenu(p.x, p.y, true)} />
+      )}</Show>
+      <Show when={menu()} keyed>{(m) => <PointMenu at={m.at} label={m.label} entries={m.entries} onClose={() => { setMenu(null); root.focus({ preventScroll: true }); }} />}</Show>
     </div>
   );
 }
@@ -899,6 +1207,7 @@ function Card(props: { node: CanvasNode; label: string; level: Level; selected: 
       classList={{ selected: props.selected, target: props.target, editing: props.editing, group: n().type === "group", unknown: !["text", "file", "link", "group"].includes(n().type) }}
       data-node={n().id}
       data-type={n().type}
+      data-shape={shapeOf(n()) ?? undefined}
       data-color={n().color}
       tabindex="-1"
       role="group"
@@ -907,6 +1216,10 @@ function Card(props: { node: CanvasNode; label: string; level: Level; selected: 
       aria-description={props.described || undefined}
       style={{ left: `${n().x}px`, top: `${n().y}px`, width: `${n().width}px`, height: `${n().height}px`, ...colourStyle(n().color) }}
     >
+      {/* A diamond's outline: a border cannot follow a clipped box. */}
+      <Show when={shapeOf(n()) === "diamond"}>
+        <svg class="canvas-diamond" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><polygon points="50,1 99,50 50,99 1,50" /></svg>
+      </Show>
       <Show when={n().type === "group"} fallback={
         <Show when={props.level === "full"} fallback={<div class="canvas-card-title">{cardTitle(n())}</div>}>
           {props.body ? untrack(() => props.body!(n())) : <CardBody node={n()} />}

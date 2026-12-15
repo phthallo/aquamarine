@@ -2,7 +2,7 @@
 // as it was, so a change can be undone by putting the old one back. Fields
 // this app does not know stay on the nodes and edges they were on.
 
-import type { Canvas, CanvasEdge, CanvasNode, Side } from "./model";
+import { BACKGROUND_FIELD, SHAPE_FIELD, type Background, type Canvas, type CanvasEdge, type CanvasNode, type Shape, type Side } from "./model";
 import { bounds, type Box } from "./viewport";
 
 const MIN_WIDTH = 60;
@@ -109,4 +109,94 @@ export function labelEdge(canvas: Canvas, id: string, label: string): Canvas {
 export function deleteEdges(canvas: Canvas, ids: readonly string[]): Canvas {
   const gone = new Set(ids);
   return { ...canvas, edges: canvas.edges.filter((e) => !gone.has(e.id)) };
+}
+
+export type NewKind = "text" | Shape | "frame";
+export const SHAPE_NAMES: Record<NewKind, string> = { text: "Text", rectangle: "Rectangle", ellipse: "Ellipse", diamond: "Diamond", sticky: "Sticky note", frame: "Frame" };
+const NEW_SIZE: Record<NewKind, { width: number; height: number }> = {
+  text: { width: 240, height: 120 },
+  rectangle: { width: 200, height: 120 },
+  ellipse: { width: 200, height: 140 },
+  diamond: { width: 200, height: 160 },
+  sticky: { width: 200, height: 200 },
+  frame: { width: 480, height: 320 }
+};
+
+// A new empty card of `kind` centred on `at`. A sticky note starts yellow;
+// a frame is a JSON Canvas group named "Frame".
+export function newNode(kind: NewKind, at: { x: number; y: number }): CanvasNode {
+  const { width, height } = NEW_SIZE[kind];
+  const box = { id: nodeId(), x: Math.round(at.x - width / 2), y: Math.round(at.y - height / 2), width, height };
+  if (kind === "frame") return { ...box, type: "group", label: "Frame" };
+  if (kind === "text") return { ...box, type: "text", text: "" };
+  return { ...box, type: "text", text: "", [SHAPE_FIELD]: kind, ...(kind === "sticky" ? { color: "3" } : {}) };
+}
+
+// Sets or, with undefined, clears the colour of the nodes and edges.
+export function recolour(canvas: Canvas, ids: readonly string[], color: string | undefined): Canvas {
+  const chosen = new Set(ids);
+  const paint = <T extends { id: string; color?: string }>(item: T): T => {
+    if (!chosen.has(item.id)) return item;
+    const { color: _old, ...rest } = item;
+    return (color ? { ...rest, color } : rest) as T;
+  };
+  return { ...canvas, nodes: canvas.nodes.map(paint), edges: canvas.edges.map(paint) };
+}
+
+export function setBackground(canvas: Canvas, background: Background): Canvas {
+  const { [BACKGROUND_FIELD]: _old, ...rest } = canvas;
+  return (background === "dots" ? rest : { ...rest, [BACKGROUND_FIELD]: background }) as Canvas;
+}
+
+// The nodes and the edges between them, as a canvas of their own: what a
+// copy puts on the clipboard.
+export function extract(canvas: Canvas, ids: readonly string[]): Canvas {
+  const chosen = moving(canvas, ids);
+  return { nodes: canvas.nodes.filter((n) => chosen.has(n.id)), edges: canvas.edges.filter((e) => chosen.has(e.fromNode) && chosen.has(e.toNode)) };
+}
+
+// `piece` added with new ids, its middle at `at`. Returns the canvas and the
+// new nodes' ids.
+export function insert(canvas: Canvas, piece: Canvas, at: { x: number; y: number }): { canvas: Canvas; ids: string[] } {
+  const b = bounds(piece.nodes);
+  if (!b) return { canvas, ids: [] };
+  const dx = Math.round(at.x - (b.x + b.width / 2)), dy = Math.round(at.y - (b.y + b.height / 2));
+  const map = new Map(piece.nodes.map((n) => [n.id, nodeId()]));
+  const nodes = piece.nodes.map((n) => ({ ...n, id: map.get(n.id)!, x: n.x + dx, y: n.y + dy }));
+  const edges = piece.edges.filter((e) => map.has(e.fromNode) && map.has(e.toNode)).map((e) => ({ ...e, id: nodeId(), fromNode: map.get(e.fromNode)!, toNode: map.get(e.toNode)! }));
+  return { canvas: { ...canvas, nodes: [...canvas.nodes, ...nodes], edges: [...canvas.edges, ...edges] }, ids: nodes.map((n) => n.id) };
+}
+
+// Where `box` can go without overlapping a card in `nodes`: where it is, or
+// the nearest such spot on rings of steps around it. Groups do not count.
+export function freeSpot(box: Box, nodes: readonly CanvasNode[], gap = 24): { x: number; y: number } {
+  const cards = nodes.filter((n) => n.type !== "group");
+  const clear = (x: number, y: number) => !cards.some((n) => x < n.x + n.width + gap && n.x < x + box.width + gap && y < n.y + n.height + gap && n.y < y + box.height + gap);
+  if (clear(box.x, box.y)) return { x: box.x, y: box.y };
+  const sx = box.width + gap, sy = box.height + gap;
+  for (let ring = 1; ring <= 6; ring++) {
+    const spots: [number, number][] = [];
+    for (let i = -ring; i <= ring; i++) for (let j = -ring; j <= ring; j++) if (Math.max(Math.abs(i), Math.abs(j)) === ring) spots.push([i, j]);
+    spots.sort((a, b) => Math.hypot(a[0] * sx, a[1] * sy) - Math.hypot(b[0] * sx, b[1] * sy));
+    for (const [i, j] of spots) if (clear(box.x + i * sx, box.y + j * sy)) return { x: box.x + i * sx, y: box.y + j * sy };
+  }
+  return { x: box.x, y: box.y };
+}
+
+// The move (dx, dy) of `box` adjusted so one of its edges or its middle
+// lines up with another card's, when one is within `reach` on that axis.
+export function snap(box: Box, others: readonly Box[], dx: number, dy: number, reach: number): { dx: number; dy: number } {
+  const axis = (start: number, size: number, d: number, lines: number[]) => {
+    let best = reach + 1, out = d;
+    for (const mine of [start + d, start + d + size / 2, start + d + size]) {
+      for (const line of lines) {
+        const gap = Math.abs(line - mine);
+        if (gap < best) { best = gap; out = d + line - mine; }
+      }
+    }
+    return best <= reach ? out : d;
+  };
+  const xs = others.flatMap((o) => [o.x, o.x + o.width / 2, o.x + o.width]);
+  const ys = others.flatMap((o) => [o.y, o.y + o.height / 2, o.y + o.height]);
+  return { dx: axis(box.x, box.width, dx, xs), dy: axis(box.y, box.height, dy, ys) };
 }

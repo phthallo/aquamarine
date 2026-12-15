@@ -863,6 +863,12 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
 }
 .side .tree-head .icon-btn:first-of-type { margin-left: auto; }
 .side .tree-head .icon-btn { width: 20px; height: 20px; display: inline-flex; align-items: center; justify-content: center; }
+/* Five 44 px buttons do not fit beside "Notes" in a tablet's sidebar: they
+   keep their height and give up a little width. */
+@media (pointer: coarse) {
+  .side .tree-head { gap: 0; padding-inline: 12px 8px; }
+  .side .tree-head .icon-btn { min-width: 38px !important; }
+}
 .side .tree { flex: 1; overflow-y: auto; padding: 0 8px 8px; }
 .side .tree .empty { padding: 6px 8px; font-size: var(--text-sm); color: var(--ink-3); }
 

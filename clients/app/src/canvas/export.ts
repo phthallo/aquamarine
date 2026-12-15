@@ -11,7 +11,7 @@ import { inkFill } from "./ink_layer";
 import { loadFreehand, strokePath } from "./ink_path";
 import { soleRecord } from "./cards/resolve";
 import { customLine } from "./colour";
-import { PRESET_COLORS, type Canvas, type CanvasNode, type FileNode } from "./model";
+import { PRESET_COLORS, shapeOf, type Canvas, type CanvasNode, type FileNode } from "./model";
 import { bounds, type Box } from "./viewport";
 
 const PAD = 32;
@@ -235,7 +235,14 @@ function cardSvg(node: CanvasNode, look: Look, clipId: string, opts: ExportOptio
   // A hex colour of its own is drawn as a light tint, as presets are.
   const paint = custom ? `fill="${esc(custom)}" fill-opacity="0.14"` : `fill="${esc(fill)}"`;
   const stroke = custom ? customLine(custom, card.color, card.fill) : border;
-  let out = `<rect ${box} ${paint} stroke="${esc(stroke)}"${isGroup || gone ? ` stroke-dasharray="6 4"` : ""}/>`;
+  const shape = shapeOf(node);
+  const dashed = isGroup || gone ? ` stroke-dasharray="6 4"` : "";
+  const { x: bx, y: by, width: bw, height: bh } = node;
+  let out = shape === "ellipse"
+    ? `<ellipse cx="${n(bx + bw / 2)}" cy="${n(by + bh / 2)}" rx="${n(bw / 2)}" ry="${n(bh / 2)}" ${paint} stroke="${esc(stroke)}"/>`
+    : shape === "diamond"
+      ? `<polygon points="${n(bx + bw / 2)},${n(by)} ${n(bx + bw)},${n(by + bh / 2)} ${n(bx + bw / 2)},${n(by + bh)} ${n(bx)},${n(by + bh / 2)}" ${paint} stroke="${esc(stroke)}"/>`
+      : `<rect ${box} ${paint} stroke="${esc(stroke)}"${dashed}/>`;
   if (node.type === "group") {
     if (node.label) out += `<text x="${n(node.x + 2)}" y="${n(node.y - 6)}" fill="${look.group.label}" style="font: ${esc(look.group.labelFont)}">${esc(node.label)}</text>`;
     return out;

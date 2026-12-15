@@ -868,6 +868,7 @@ export function Shell(props: { store: Store }) {
           <IconButton label="Daily note" onClick={() => nav.daily()}><NotebookPen size={13} /></IconButton>
           <IconButton label="New section" onClick={() => tree?.create("section")}><Rows3 size={13} /></IconButton>
           <IconButton label="New folder" onClick={() => tree?.create("folder")}><FolderPlus size={13} /></IconButton>
+          <IconButton label="New canvas" onClick={() => nav.page(s.createPage("Canvas", "", null, "canvas").id)}><LayoutDashboard size={13} /></IconButton>
           <IconButton label="New note" onClick={() => nav.newPage()}><Plus size={14} /></IconButton>
         </div>
         <div class="tree">

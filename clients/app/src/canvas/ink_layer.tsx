@@ -9,7 +9,9 @@
 
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, untrack } from "solid-js";
 import { Portal } from "solid-js/web";
-import { Circle, Eraser, MousePointer2, PenLine, Plus } from "lucide-solid";
+import { Circle, Diamond, Eraser, Frame, MousePointer2, PenLine, Plus, Shapes, Square, StickyNote, Type } from "lucide-solid";
+import type { JSX } from "solid-js";
+import { SHAPE_NAMES, type NewKind } from "./edit";
 import { ColorSwatches } from "~/ui/color-swatches";
 import { IconButton } from "~/ui/icon-button";
 import { Popover, PopoverContent, PopoverTrigger } from "~/ui/popover";
@@ -27,6 +29,8 @@ import "../styles/canvas_ink.css";
 // The eraser's reach, in screen pixels.
 const ERASER_RADIUS = 8;
 const TOOLS = ".canvas-ink-tools";
+// The surface's own floating controls, which the surface already leaves alone.
+const CHROME = "[data-canvas-chrome]";
 // What a pen with the select tool leaves to the surface.
 const SURFACE_TARGETS = "[data-node], [data-handle], .canvas-edge, .canvas-edge-input, [data-canvas-live]";
 // The drawn region is narrowed again once it is this many screens wide.
@@ -39,6 +43,13 @@ const SWATCHES = Object.keys(SWATCH);
 const swatchOf = (color: string | undefined) => SWATCHES.find((k) => SWATCH[k] === color) ?? "ink";
 const SIZE_NAMES = ["Thin", "Medium", "Thick"];
 const capital = (s: string) => s[0].toUpperCase() + s.slice(1);
+const SHAPE_TOOLS: [NewKind, () => JSX.Element][] = [
+  ["rectangle", () => <Square size={14} />],
+  ["ellipse", () => <Circle size={14} />],
+  ["diamond", () => <Diamond size={14} />],
+  ["sticky", () => <StickyNote size={14} />],
+  ["frame", () => <Frame size={14} />]
+];
 
 export const inkFill = (color: string | undefined) => {
   const preset = presetVar(color);
@@ -53,6 +64,8 @@ export function InkLayer(props: { slot: InkSlot }) {
   const [size, setSize] = createSignal<number>(INK_SIZES[1]);
   const [color, setColor] = createSignal<string | undefined>(undefined);
   const [colorsOpen, setColorsOpen] = createSignal(false);
+  const [shapesOpen, setShapesOpen] = createSignal(false);
+  let picked: NewKind | null = null;
   const narrow = useMedia(NARROW);
   const sizes = () => (
     <Segmented
@@ -122,6 +135,7 @@ export function InkLayer(props: { slot: InkSlot }) {
   });
 
   const inTools = (e: Event) => e.target instanceof Element && !!e.target.closest(TOOLS);
+  const inChrome = (e: Event) => e.target instanceof Element && !!e.target.closest(CHROME);
 
   function finish(pointerId: number) {
     slot.root.releasePointerCapture?.(pointerId);
@@ -145,7 +159,7 @@ export function InkLayer(props: { slot: InkSlot }) {
       e.stopPropagation();
       return;
     }
-    if (slot.readOnly) return;
+    if (slot.readOnly || inChrome(e)) return;
     const onCard = e.target instanceof Element && !!e.target.closest(SURFACE_TARGETS);
     const what = input.down(e, tool(), { onCard, panning: slot.root.classList.contains("panning") });
     took = what !== "pass";
@@ -199,7 +213,7 @@ export function InkLayer(props: { slot: InkSlot }) {
       e.stopPropagation();
       return;
     }
-    if (slot.readOnly || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+    if (slot.readOnly || inChrome(e) || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
     if (e.target instanceof Element && e.target.closest("input, textarea, select, [contenteditable=true], [contenteditable=''], [data-canvas-live]")) return;
     const k = e.key.toLowerCase();
     if (k === "p" || k === "e") {
@@ -285,7 +299,18 @@ export function InkLayer(props: { slot: InkSlot }) {
                 ["eraser", <Eraser size={14} />, "Eraser", "Eraser (E)"]
               ]}
             />
-            <IconButton size="sm" label="Add text card" onClick={() => slot.addText()}><Plus size={14} /></IconButton>
+            <IconButton size="sm" label="Add text card" title="Add text card (double-click)" onClick={() => slot.addText()}><Type size={14} /></IconButton>
+            <Popover open={shapesOpen()} onOpenChange={setShapesOpen} placement="top">
+              <PopoverTrigger as={IconButton} size="sm" label="Add shape"><Shapes size={14} /></PopoverTrigger>
+              {/* A picked shape is being edited, so focus stays with it, not the trigger. */}
+              <PopoverContent class="canvas-shape-picker flex w-auto gap-1 p-1" onPointerDown={(e: PointerEvent) => e.stopPropagation()}
+                onCloseAutoFocus={(e: Event) => { if (picked) { picked = null; e.preventDefault(); } }}>
+                <For each={SHAPE_TOOLS}>{([kind, icon]) => (
+                  <IconButton size="sm" label={SHAPE_NAMES[kind]} onClick={() => { picked = kind; setShapesOpen(false); slot.addNew(kind); }}>{icon()}</IconButton>
+                )}</For>
+              </PopoverContent>
+            </Popover>
+            <Show when={slot.openAdd}>{(go) => <IconButton size="sm" label="Add note or record" title="Add note or record ([[)" onClick={() => go()()}><Plus size={14} /></IconButton>}</Show>
             <Show when={tool() === "pen"}>
               <Show when={!narrow()}>{sizes()}</Show>
               <Popover open={colorsOpen()} onOpenChange={setColorsOpen} placement="top">

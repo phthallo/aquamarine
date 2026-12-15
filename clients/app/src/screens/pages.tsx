@@ -718,10 +718,12 @@ function PageEditor(props: PageViewProps) {
 
   return (
     <Show when={!loading()} fallback={<LoadState error={loadError()} retry={load} />}>
-      <Show when={writing()}>
-        <button type="button" class="writing-exit" aria-label="Leave writing mode" title="Leave writing mode (Esc)" onClick={() => setWriting(false)}><Minimize2 size={14} /></button>
-      </Show>
-      <div class="note-head" classList={{ stacked: phone() || stacked() }} ref={head}>
+      <Show when={page()?.kind === "canvas"} fallback={noteLayout()}>{canvasLayout()}</Show>
+    </Show>
+  );
+
+  function titleInput() {
+    return (
       <textarea
         class="title-input"
         dir="auto"
@@ -745,28 +747,18 @@ function PageEditor(props: PageViewProps) {
           changed();
         }}
         onBlur={() => void finishRename()}
-        onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); edit(); } }}
+        onKeyDown={(e) => {
+          if (e.key !== "Enter") return;
+          e.preventDefault();
+          if (page()?.kind === "canvas") e.currentTarget.closest(".canvas-page")?.querySelector<HTMLElement>(".canvas-surface")?.focus();
+          else edit();
+        }}
       />
-      <div class="toolbar" ref={toolbar}>
-        <Show when={canAddProperty() && unsetProperties().length}>
-          <DropdownMenu>
-            <DropdownMenuTrigger as="button" type="button" class={`${buttonVariants({ variant: "ghost", size: "sm" })} add-property`} aria-label="Add property" title="Add property"><Plus size={14} /><span class="add-property-label">Add property</span></DropdownMenuTrigger>
-            <DropdownMenuContent onCloseAutoFocus={(e: Event) => { if (focusProperty()) e.preventDefault(); }}>
-              <For each={unsetProperties()}>
-                {(key) => { const [label, Icon] = PROPERTY_MENU[key]; return <DropdownMenuItem onSelect={() => addProperty(key)}><Icon size={14} />{label}</DropdownMenuItem>; }}
-              </For>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </Show>
-        <Show when={page()?.template}><span title="New notes can start from this one">Template</span></Show>
-        <NoteStatus edited={page() && editedAt(page()!)} state={shownState()} />
-        <Show when={page()?.kind === "canvas" && phone()}>
-          <IconButton size="sm" label={canvasList() ? "Show as canvas" : "Show as list"} pressed={canvasList()} onClick={() => setCanvasList(!canvasList())}><Rows3 size={14} /></IconButton>
-        </Show>
-        <Show when={page()?.kind !== "canvas"}>
-          <Show when={!phone()}>{modeSwitch()}</Show>
-          <IconButton size="sm" class="writing-toggle" label="Writing mode" title={`Writing mode (${keyLabel("Mod+Shift+Enter")})`} onClick={toggleWriting}><Focus size={14} /></IconButton>
-        </Show>
+    );
+  }
+
+  function pageActions() {
+    return (
         <Show when={serverId() ? page() : undefined}>
           {(p) => (
             <span class="page-actions">
@@ -780,8 +772,12 @@ function PageEditor(props: PageViewProps) {
             </span>
           )}
         </Show>
-      </div>
-      </div>
+    );
+  }
+
+  function notices() {
+    return (
+      <>
       <Show when={page()?.locked}>
         <div class="empty">This note is end-to-end encrypted and this device has no key for it. Approve this device under Settings, Encryption.</div>
       </Show>
@@ -823,16 +819,70 @@ function PageEditor(props: PageViewProps) {
         )}
       </Show>
       <Show when={serverId()}>{(id) => <NoteProposal store={props.store} pageId={id()} body={body()} title={title()} reading={mode() === "read"} />}</Show>
-      <Show when={page()?.kind === "canvas"}>
+      </>
+    );
+  }
+
+  function uploads() {
+    return <UploadSummary store={props.store} uploads={(store(), props.store.attachments.uploads.filter((u) => (u.page == null || pageId() == null ? u.page === pageId() : props.store.serverId(u.page) === props.store.serverId(pageId()!))))} />;
+  }
+
+  // A canvas fills the pane edge to edge and never scrolls; its title,
+  // status and actions float over it, top left and top right.
+  function canvasLayout() {
+    const readOnly = () => !!page()?.locked || waitingForKeys();
+    const onBody = (next: string) => { setBody(next); changed(); };
+    return (
+      <div class="canvas-page" classList={{ listed: phone() && canvasList() }}>
         <Suspense>
           <Show when={phone() && canvasList()} fallback={
-            <CanvasPage store={props.store} nav={props.nav} pageId={page()?.id ?? null} title={title()} body={body()} onBody={(next) => { setBody(next); changed(); }} readOnly={!!page()?.locked || waitingForKeys()} ink={(slot) => <CanvasInk slot={slot} />} />
+            <CanvasPage store={props.store} nav={props.nav} pageId={page()?.id ?? null} title={title()} body={body()} onBody={onBody} readOnly={readOnly()} ink={(slot) => <CanvasInk slot={slot} />} />
           }>
-            <CanvasList store={props.store} nav={props.nav} body={body()} onBody={(next) => { setBody(next); changed(); }} readOnly={!!page()?.locked || waitingForKeys()} />
+            <CanvasList store={props.store} nav={props.nav} body={body()} onBody={onBody} readOnly={readOnly()} />
           </Show>
         </Suspense>
+        <div class="canvas-head">
+          <div class="canvas-pill canvas-title">{titleInput()}<NoteStatus edited={page() && editedAt(page()!)} state={shownState()} /></div>
+          <div class="canvas-pill canvas-actions">
+            <Show when={phone()}>
+              <IconButton size="sm" label={canvasList() ? "Show as canvas" : "Show as list"} pressed={canvasList()} onClick={() => setCanvasList(!canvasList())}><Rows3 size={14} /></IconButton>
+            </Show>
+            {pageActions()}
+          </div>
+          <div class="canvas-notices">{notices()}{uploads()}</div>
+        </div>
+      </div>
+    );
+  }
+
+  function noteLayout() {
+    return (
+      <>
+      <Show when={writing()}>
+        <button type="button" class="writing-exit" aria-label="Leave writing mode" title="Leave writing mode (Esc)" onClick={() => setWriting(false)}><Minimize2 size={14} /></button>
       </Show>
-      <Show when={!proposed() && page()?.kind !== "canvas"}><Show
+      <div class="note-head" classList={{ stacked: phone() || stacked() }} ref={head}>
+      {titleInput()}
+      <div class="toolbar" ref={toolbar}>
+        <Show when={canAddProperty() && unsetProperties().length}>
+          <DropdownMenu>
+            <DropdownMenuTrigger as="button" type="button" class={`${buttonVariants({ variant: "ghost", size: "sm" })} add-property`} aria-label="Add property" title="Add property"><Plus size={14} /><span class="add-property-label">Add property</span></DropdownMenuTrigger>
+            <DropdownMenuContent onCloseAutoFocus={(e: Event) => { if (focusProperty()) e.preventDefault(); }}>
+              <For each={unsetProperties()}>
+                {(key) => { const [label, Icon] = PROPERTY_MENU[key]; return <DropdownMenuItem onSelect={() => addProperty(key)}><Icon size={14} />{label}</DropdownMenuItem>; }}
+              </For>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </Show>
+        <Show when={page()?.template}><span title="New notes can start from this one">Template</span></Show>
+        <NoteStatus edited={page() && editedAt(page()!)} state={shownState()} />
+        <Show when={!phone()}>{modeSwitch()}</Show>
+        <IconButton size="sm" class="writing-toggle" label="Writing mode" title={`Writing mode (${keyLabel("Mod+Shift+Enter")})`} onClick={toggleWriting}><Focus size={14} /></IconButton>
+        {pageActions()}
+      </div>
+      </div>
+      {notices()}
+      <Show when={!proposed()}><Show
         when={mode() !== "read" && !page()?.locked && !waitingForKeys()}
         fallback={
           <Reader store={props.store} body={body()} backlinks={backlinks()} onEdit={edit} openLink={openLink} />
@@ -854,17 +904,16 @@ function PageEditor(props: PageViewProps) {
           suggestRef={(open) => { openSuggestion = open; }}
         />
       </Show></Show>
-      <UploadSummary store={props.store} uploads={(store(), props.store.attachments.uploads.filter((u) => (u.page == null || pageId() == null ? u.page === pageId() : props.store.serverId(u.page) === props.store.serverId(pageId()!))))} />
+      {uploads()}
       <Show when={page()}>{(p) => <LinkedRecords store={props.store} nav={props.nav} pageId={p().id} />}</Show>
       <footer class="doc-status">
-        <Show when={page()?.kind !== "canvas"}>
-          <span>{wordCount(body())} {wordCount(body()) === 1 ? "word" : "words"}</span>
-          <span>{withoutFrontmatter(body()).length} {withoutFrontmatter(body()).length === 1 ? "character" : "characters"}</span>
-        </Show>
+        <span>{wordCount(body())} {wordCount(body()) === 1 ? "word" : "words"}</span>
+        <span>{withoutFrontmatter(body()).length} {withoutFrontmatter(body()).length === 1 ? "character" : "characters"}</span>
         <Show when={backlinks().length}>{(n) => <span>{n()} {n() === 1 ? "backlink" : "backlinks"}</span>}</Show>
       </footer>
-    </Show>
-  );
+      </>
+    );
+  }
 }
 
 // One line under the note for its files on their way up; each embed shows

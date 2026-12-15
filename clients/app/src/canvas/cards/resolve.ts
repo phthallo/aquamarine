@@ -50,8 +50,13 @@ export function pageCard(page: Page, pages: Map<string, Page>, at: { x: number; 
 // A card for a task, event, project or routine: a text node holding one
 // reference link, which Obsidian shows as a link.
 export function recordCard(kind: Exclude<CoreKind, "note">, id: string, title: string, at: { x: number; y: number }): TextNode {
-  const { width, height } = CARD_SIZE.record;
   const ref = coreRef(kind, id);
   const slash = ref.indexOf("/");
-  return { id: nodeId(), type: "text", text: referenceMarkdown("", title || "Untitled", ref.slice(0, slash), ref.slice(slash + 1)), x: Math.round(at.x - width / 2), y: Math.round(at.y - height / 2), width, height };
+  return extensionCard(ref.slice(0, slash), ref.slice(slash + 1), title, at);
+}
+
+// A card for an extension's record, such as a person or a recipe.
+export function extensionCard(extensionId: string, recordId: string, title: string, at: { x: number; y: number }): TextNode {
+  const { width, height } = CARD_SIZE.record;
+  return { id: nodeId(), type: "text", text: referenceMarkdown("", title || "Untitled", extensionId, recordId), x: Math.round(at.x - width / 2), y: Math.round(at.y - height / 2), width, height };
 }
