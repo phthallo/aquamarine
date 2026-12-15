@@ -1,4 +1,4 @@
-import { For, Show, createSignal, onCleanup, onMount, type JSX } from "solid-js";
+import { For, Show, batch, createRoot, createSignal, onCleanup, onMount, type JSX } from "solid-js";
 import type { Task, Project } from "../types";
 import { dayLabel, fmtMinutes as minutes } from "../format";
 import { taskMeta } from "./task_meta";
@@ -95,7 +95,12 @@ interface Ctx {
   showMoreRows: (group: string, page?: number) => void;
   // Tasks just ticked, drawn done where they were.
   settling?: Map<string, Task>;
+  rows?: RowCache;
 }
+
+// The rows a view drew, by task and card options, with what each showed.
+// `pass` counts the view's renders; a row not used in the latest is dropped.
+interface RowCache { pass: number; rows: Map<string, { deps: unknown[]; node: JSX.Element; dispose: () => void; pass: number }> }
 
 export const SETTLE_MS = 1500;
 
@@ -160,19 +165,30 @@ export function TaskView(props: { view: string; tasks: Task[] } & ViewOptions) {
       props.onToggle?.(props.tasks.find((t) => t.id === task.id) ?? task);
       return;
     }
-    if (byPointer && !isDone(task)) {
-      setSettling(new Map(settling()).set(task.id, task));
-      clearTimeout(settleTimer);
-      settleTimer = setTimeout(settle, SETTLE_MS);
-    }
-    props.onToggle?.(task);
+    // One render for the held row and the store's change, not two.
+    batch(() => {
+      if (byPointer && !isDone(task)) {
+        setSettling(new Map(settling()).set(task.id, task));
+        clearTimeout(settleTimer);
+        settleTimer = setTimeout(settle, SETTLE_MS);
+      }
+      props.onToggle?.(task);
+    });
   };
   const shown = () => {
     const held = settling();
     return held.size ? props.tasks.map((t) => (held.has(t.id) && isDone(t) ? held.get(t.id)! : t)) : props.tasks;
   };
   const roots = () => shown().filter((t) => t.parent_id == null);
-  return <div class={`view view-${id()}`} onPointerLeave={settle}>{RENDER[id()](roots(), { ...ctx(), onToggle: props.onToggle && toggle, settling: settling() })}</div>;
+  const rows: RowCache = { pass: 0, rows: new Map() };
+  onCleanup(() => { for (const row of rows.rows.values()) row.dispose(); });
+  const draw = () => {
+    rows.pass++;
+    const out = RENDER[id()](roots(), { ...ctx(), onToggle: props.onToggle && toggle, settling: settling(), rows });
+    for (const [key, row] of rows.rows) if (row.pass !== rows.pass) { row.dispose(); rows.rows.delete(key); }
+    return out;
+  };
+  return <div class={`view view-${id()}`} onPointerLeave={settle}>{draw()}</div>;
 }
 
 // Views -------------------------------------------------------------------
@@ -444,7 +460,31 @@ function nav(ctx: Ctx, unit: string, label: string, back: string, forward: strin
   );
 }
 
-function card(task: Task, ctx: Ctx, { showDay = true, compact = false, groupDay }: CardOptions = {}) {
+// A row is drawn again only when something it shows has changed; any task
+// change draws the whole view again, which with hundreds of rows took
+// hundreds of milliseconds a tick.
+function card(task: Task, ctx: Ctx, options: CardOptions = {}): JSX.Element {
+  const cache = ctx.rows;
+  if (!cache) return drawCard(task, ctx, options);
+  const project = ctx.projects.find((p) => p.id === task.project_id);
+  const deps = [task, !!ctx.settling?.has(task.id), ctx.today, ctx.tz, ctx.timeFormat, project, (task.tags ?? []).map((t) => ctx.tagColors[t] ?? "").join(" "), journalLabel(task, ctx), ctx.onOpen, ctx.onToggle, ctx.onMove, ctx.onReorder, ctx.onSource, ctx.cardExtra, ctx.cardNotice];
+  const key = `${task.id} ${options.showDay ?? true} ${options.compact ?? false} ${options.groupDay ?? ""}`;
+  const kept = cache.rows.get(key);
+  // A task shown twice in one view gets a second row of its own.
+  if (kept?.pass === cache.pass) return drawCard(task, ctx, options);
+  if (kept && kept.deps.every((d, i) => d === deps[i])) {
+    kept.pass = cache.pass;
+    return kept.node;
+  }
+  kept?.dispose();
+  return createRoot((dispose) => {
+    const node = drawCard(task, ctx, options);
+    cache.rows.set(key, { deps, node, dispose, pass: cache.pass });
+    return node;
+  });
+}
+
+function drawCard(task: Task, ctx: Ctx, { showDay = true, compact = false, groupDay }: CardOptions = {}) {
   const settling = !!ctx.settling?.has(task.id);
   const done = isDone(task) || settling;
   const project = ctx.projects.find((p) => p.id === task.project_id);
