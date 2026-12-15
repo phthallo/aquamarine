@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "vitest";
+import { afterAll, afterEach, expect, test } from "vitest";
 import { render } from "solid-js/web";
 import type { Store } from "../src/store";
 import { TimelineScreen } from "../src/screens/today_timeline";
@@ -17,15 +17,22 @@ function strict<T extends object>(target: T, path: string): T {
   });
 }
 
+const zone = process.env.TZ;
 let dispose = () => {};
 afterEach(() => { dispose(); document.body.replaceChildren(); });
+afterAll(() => { process.env.TZ = zone; });
 
-test("the Today timeline draws the sample day from the preview's store alone", async () => {
+// Visitors' devices are on every zone, and the timeline reads more of the
+// store on some of them.
+test.each(["UTC", "Australia/Sydney", "America/Los_Angeles"])("the Today timeline draws the sample day from the preview's store alone on %s", async (tz) => {
+  process.env.TZ = tz;
+  expect(Intl.DateTimeFormat().resolvedOptions().timeZone).toBe(tz);
   const store = new PreviewStore();
-  const now = store.fill(SAMPLE_DAY, "2026-12-15", "UTC");
+  const now = store.fill(SAMPLE_DAY, "2026-12-15");
   const el = document.body.appendChild(document.createElement("div"));
   dispose = render(() => <TimelineScreen store={strict(store, "store") as unknown as Store} nav={NOOP_NAV} at={now} actions={timelineActions} />, el);
   await new Promise((r) => setTimeout(r, 50));
   expect(el.textContent).toContain("Book train to Montreal");
   expect(el.textContent).toContain("Call with Priya");
+  expect(el.querySelector(".zone-notice")).toBeNull();
 });

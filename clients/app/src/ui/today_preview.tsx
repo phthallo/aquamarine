@@ -62,6 +62,8 @@ const minutesOf = (hm: string) => {
   return (h || 0) * 60 + (m || 0);
 };
 
+const deviceZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+
 // The store's records for one set of answers. `now` is the preview's time.
 export function previewRecords(day: PreviewDay, date: string, timezone: string) {
   const at = (minutes: number) => instant(date, Math.floor(minutes / 60), minutes % 60, timezone).getTime();
@@ -110,8 +112,9 @@ export class PreviewStore extends EventTarget {
   eventNotSent(_id: string) { return null; }
   dailyNoteOf(_date: string) { return null; }
 
-  fill(day: PreviewDay, date: string, timezone: string) {
-    const { me, today, tasks, pages, now } = previewRecords(day, date, timezone);
+  // The workspace is on the device's zone, so Today shows no zone notice.
+  fill(day: PreviewDay, date: string) {
+    const { me, today, tasks, pages, now } = previewRecords(day, date, deviceZone());
     this.me = me;
     this.today = today;
     this.tasks = new Map(tasks.map((t) => [t.id, t]));
@@ -125,10 +128,9 @@ export class PreviewStore extends EventTarget {
 // sidebar.
 export function TodayPreview(props: { day: PreviewDay; class?: string }) {
   const store = new PreviewStore();
-  const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
   const date = isoDate(new Date());
   // The deep copy reads every answer, so the memo reruns when any changes.
-  const now = createMemo(() => store.fill(JSON.parse(JSON.stringify(props.day)) as PreviewDay, date, timezone));
+  const now = createMemo(() => store.fill(JSON.parse(JSON.stringify(props.day)) as PreviewDay, date));
   return (
     <div class={`app-preview is-bare ${props.class ?? ""}`} aria-hidden="true" inert>
       <div class="workspace"><div class="leaf main-leaf"><div class="leaf-body"><div class="main"><div class="page">
