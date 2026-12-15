@@ -102,6 +102,50 @@ describe("page tree", () => {
     store.stop();
   });
 
+  describe("row menu", () => {
+    async function mountNotes() {
+      const note = (id: string, title: string) => ({ id, title, kind: "page", parent_id: null, body: "", tags: [], updated_at: "2026-11-01T00:00:00Z" });
+      const server = fakeServer({ pages: [note("n1", "Alpha"), note("n2", "Beta")] });
+      const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+      await store.refresh();
+      const root = document.createElement("div");
+      document.body.append(root);
+      render(() => <PageTree store={store} nav={nav} />, root);
+      const beta = root.querySelector<HTMLElement>('[href="#/page/n2"]')!;
+      const item = (label: string) => [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((i) => i.textContent?.startsWith(label));
+      return { store, root, beta, item };
+    }
+    const keydown = (el: Element, init: KeyboardEventInit) => el.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }));
+    const touch = (type: string) => Object.assign(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: 5, clientY: 5 }), { pointerType: "touch" });
+
+    it.each([
+      ["right-click", (row: HTMLElement) => row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 5, clientY: 5 }))],
+      ["the ⋯ button", (row: HTMLElement) => row.querySelector<HTMLButtonElement>(".tree-menu")!.click()],
+      ["Shift+F10", (row: HTMLElement) => { row.focus(); keydown(row, { key: "F10", shiftKey: true }); }],
+      ["the ContextMenu key", (row: HTMLElement) => { row.focus(); keydown(row, { key: "ContextMenu" }); }],
+      ["a long press", (row: HTMLElement) => row.dispatchEvent(touch("pointerdown"))]
+    ])("opens for the row it was asked on with %s", async (_, open) => {
+      const { store, beta, item } = await mountNotes();
+      open(beta);
+      await vi.waitFor(() => expect(item("Rename")).toBeDefined(), { timeout: 2000 });
+      item("Rename")!.focus();
+      keydown(item("Rename")!, { key: "Enter" });
+      item("Rename")?.dispatchEvent(new KeyboardEvent("keyup", { key: "Enter", bubbles: true, cancelable: true }));
+      await vi.waitFor(() => expect(beta.querySelector("input.rename")).not.toBeNull());
+      store.stop();
+    });
+
+    it("gives focus back to its row when it closes", async () => {
+      const { store, beta, item } = await mountNotes();
+      beta.focus();
+      keydown(beta, { key: "F10", shiftKey: true });
+      await vi.waitFor(() => expect(document.activeElement?.closest("[role=menu]")).not.toBeNull());
+      keydown(document.activeElement!, { key: "Escape" });
+      await vi.waitFor(() => expect(document.activeElement).toBe(beta));
+      store.stop();
+    });
+  });
+
   it("stops a rename at the server's 200-character title limit", async () => {
     const { mount } = await setup();
     const tree = mount();
