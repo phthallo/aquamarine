@@ -212,7 +212,7 @@ function GroupInput(props: Ctx & { node: () => GroupNode }) {
   };
   onCleanup(commit);
   return (
-    <input class="canvas-group-label card-group-input" data-canvas-live aria-label="Group name" value={draft()}
+    <input class="canvas-group-label canvas-inline-input card-group-input" data-canvas-live aria-label="Group name" value={draft()}
       ref={(el) => queueMicrotask(() => el.select())}
       onInput={(e) => setDraft(e.currentTarget.value)} onBlur={commit}
       onKeyDown={(e) => {
