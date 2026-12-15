@@ -52,7 +52,7 @@ export interface CardSlot {
   stopEditing(): void;
 }
 
-// What drops and paste (canvas/cards) use to add to the canvas.
+// What drops (canvas/cards) use to add to the canvas.
 export interface SurfaceApi {
   root: HTMLElement;
   toCanvas(clientX: number, clientY: number): Point;
