@@ -1,7 +1,10 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
+import { EditorState, TextSelection } from "prosemirror-state";
+import { EditorView } from "prosemirror-view";
 import { contextText, findSuggestions, noteDay, noteStructure, planText, sourceBlocks, SuggestionTracker, Vocabulary, HOLD, MAX_VISIBLE, type Known } from "../src/suggestions";
 import { sentenceTitle } from "../src/suggest_card";
-import { richBlocks } from "../src/editor/suggest_rich";
+import { richBlocks, richSuggestions } from "../src/editor/suggest_rich";
+import type { SuggestHooks } from "../src/editor/suggest";
 import { fromMarkdown } from "../src/editor/markdown_doc";
 
 const TUESDAY = "2026-11-03";
@@ -92,6 +95,18 @@ describe("when an underline shows", () => {
   it(`after ${HOLD} edits past a word boundary, without a pause`, () => {
     expect(texts(typeOut(tracked(), "Grace Hopper i"))).toEqual([]);
     expect(texts(typeOut(tracked(), "Grace Hopper is"))).toEqual(["Grace Hopper"]);
+  });
+
+  it(`after ${HOLD} characters past a word boundary when one frame stands for several typed edits`, () => {
+    const burst = (text: string, edits: number) => {
+      const tracker = tracked();
+      tracker.update({ blocks: [{ from: 0, text: "Grace Hopper" }], caret: 12, changed: true });
+      return tracker.update({ blocks: [{ from: 0, text }], caret: text.length, changed: true, edits });
+    };
+    expect(texts(burst("Grace Hopper i", 2))).toEqual([]);
+    expect(texts(burst("Grace Hopper is", 3))).toEqual(["Grace Hopper"]);
+    // Typed and deleted again: only the characters past the match count.
+    expect(texts(burst("Grace Hopper i", 9))).toEqual([]);
   });
 
   it("at once when the sentence ends, the caret is before it or leaves the line, and stays while it matches", () => {
@@ -335,5 +350,29 @@ describe("the plan label", () => {
     expect(plan("Called the landlord on friday. ")).toBeNull();
     expect(plan("Can we call the landlord on friday? ")).toBeNull();
     expect(last(["before the move i need to:", "pay the landlord on friday. "], true)).toBe("task · due Fri 6");
+  });
+});
+
+describe("suggestions while typing in the rich editor", () => {
+  it("run at most twice for a burst of 10 typed keys, on the text after the last one", () => {
+    vi.useFakeTimers();
+    try {
+      const tracker = tracked();
+      const update = vi.spyOn(tracker, "update");
+      const hooks: SuggestHooks = { tracker, on: () => true, focused: () => true, composing: () => false, onResult: () => {}, onPick: () => {} };
+      const doc = fromMarkdown("Met").doc;
+      const view = new EditorView(document.createElement("div"), { state: EditorState.create({ doc, plugins: [richSuggestions(hooks)], selection: TextSelection.atEnd(doc) }) });
+      update.mockClear();
+      for (const key of " with Grac") {
+        view.dispatch(view.state.tr.insertText(key));
+        vi.advanceTimersByTime(40);
+      }
+      vi.advanceTimersByTime(600);
+      expect(update.mock.calls.length).toBeLessThanOrEqual(2);
+      expect(update.mock.calls.at(-1)![0]).toMatchObject({ changed: true, blocks: [{ text: "Met with Grac" }] });
+      view.destroy();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

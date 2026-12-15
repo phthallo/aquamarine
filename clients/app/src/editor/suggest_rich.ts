@@ -6,7 +6,7 @@ import { schema } from "./markdown_doc";
 import { mergeDateWords } from "../note_links";
 import { MASK, dateSpans, isTodo, type Block } from "../suggestions";
 import { ghostElement, ghostKey, NO_VALUES, noteTotalsElement, totalElement, totalId, valueElement, valueId, type ValueFrame } from "./line_values";
-import { EMPTY, extraClass, picked, pillsElement, pillsId, pillsOf, resultFor, unchecked, valueFrame, type Change, type SuggestHooks, type ValueState } from "./suggest";
+import { EMPTY, extraClass, picked, pillsElement, pillsId, pillsOf, resultFor, TYPED_SIZE, typingWait, unchecked, valueFrame, type Change, type SuggestHooks, type ValueState } from "./suggest";
 
 // The rich editor's (ProseMirror) suggestions.
 
@@ -87,28 +87,76 @@ export function refreshRichSuggestions(view: RichView) {
   if (!view.isDestroyed) view.dispatch(view.state.tr.setMeta(richSuggestKey, true));
 }
 
+// A few characters typed or deleted by hand, not a paste, an undo or a
+// replacement made by code.
+function typing(tr: Transaction) {
+  if (!tr.docChanged || tr.steps.length > 2 || isHistoryTransaction(tr) || tr.getMeta("paste") || tr.getMeta("uiEvent")) return false;
+  let size = 0;
+  tr.mapping.maps.forEach((map) => map.forEach((from, to, newFrom, newTo) => { size += to - from + newTo - newFrom; }));
+  return size <= TYPED_SIZE;
+}
+
 // Recomputed on each edit and caret move, and by refreshRichSuggestions
-// after focus or the known names change.
+// after focus or the known names change; typing waits (see TYPING_PAUSE in
+// suggest.ts).
 export function richSuggestions(hooks: SuggestHooks) {
   const vs: ValueState = { frame: NO_VALUES, dismissed: null };
+  // Typed edits since the last frame, and when the first of them came.
+  let typed = 0;
+  let firstAt = 0;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let editor: RichView | null = null;
+  const frameNow = () => {
+    if (timer) clearTimeout(timer);
+    timer = null;
+    if (typed && editor) refreshRichSuggestions(editor);
+  };
   return new Plugin<RichDecorations>({
     key: richSuggestKey,
     state: {
       init: (_config, state) => richDecorations(state, hooks, false, vs),
       apply(tr, old, _before, state) {
         if (hooks.composing()) return old.map(tr.mapping, tr.doc);
-        if (tr.docChanged || tr.selectionSet || tr.getMeta(richSuggestKey)) {
-          return richDecorations(state, hooks, tr.docChanged, vs, { history: isHistoryTransaction(tr), ...(tr.getMeta("paste") ? { pasted: insertedRanges(tr) } : {}) });
+        const asked = tr.getMeta(richSuggestKey);
+        if (!asked && editor && typing(tr)) {
+          if (!typed) firstAt = Date.now();
+          typed++;
+          return old.map(tr.mapping, tr.doc);
+        }
+        // A caret move while typed edits wait comes with their frame.
+        if (!asked && typed && !tr.docChanged) return old.map(tr.mapping, tr.doc);
+        if (tr.docChanged || tr.selectionSet || asked) {
+          const edits = typed + (tr.docChanged ? 1 : 0);
+          typed = 0;
+          return richDecorations(state, hooks, edits > 0, vs, { history: isHistoryTransaction(tr), ...(tr.getMeta("paste") ? { pasted: insertedRanges(tr) } : {}), ...(edits > 1 ? { edits } : {}) });
         }
         return old.map(tr.mapping, tr.doc);
       }
     },
+    view(view) {
+      editor = view;
+      return {
+        update() {
+          if (!typed) return;
+          if (timer) clearTimeout(timer);
+          timer = setTimeout(frameNow, typingWait(firstAt));
+        },
+        destroy() {
+          if (timer) clearTimeout(timer);
+          timer = null;
+          editor = null;
+        }
+      };
+    },
     props: {
       decorations: (state) => richSuggestKey.getState(state),
       handleKeyDown(view, event) {
-        const ghost = vs.frame.ghost;
-        if (!ghost || view.composing || event.isComposing) return false;
+        if (view.composing || event.isComposing) return false;
         const action = ghostKey(event);
+        // Tab inserts at the ghost's place, which only a new frame has for the typed text.
+        if (action === "insert" && typed) frameNow();
+        const ghost = vs.frame.ghost;
+        if (!ghost) return false;
         if (action === "insert") {
           event.preventDefault();
           view.dispatch(view.state.tr.insertText(ghost.insert, ghost.at).scrollIntoView());

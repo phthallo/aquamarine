@@ -1,8 +1,8 @@
-import { Prec, StateEffect, StateField, type Range } from "@codemirror/state";
-import { Decoration, EditorView, WidgetType, type DecorationSet } from "@codemirror/view";
+import { Prec, StateEffect, StateField, type Range, type Transaction } from "@codemirror/state";
+import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet } from "@codemirror/view";
 import { dateSpans, sourceBlocks } from "../suggestions";
 import { ghostElement, ghostKey, NO_VALUES, noteTotalsElement, totalElement, totalId, valueElement, valueId, type Ghost, type PlacedTotal, type PlacedValue, type ValueFrame } from "./line_values";
-import { EMPTY, extraClass, picked, pillsElement, pillsId, pillsOf, resultFor, unchecked, valueFrame, type Change, type Pills, type SuggestHooks, type ValueState } from "./suggest";
+import { EMPTY, extraClass, picked, pillsElement, pillsId, pillsOf, resultFor, TYPED_SIZE, typingWait, unchecked, valueFrame, type Change, type Pills, type SuggestHooks, type ValueState } from "./suggest";
 
 // The source editor's (CodeMirror) suggestions.
 
@@ -70,17 +70,58 @@ export function sourceSuggestions(hooks: SuggestHooks) {
     for (const pills of pillsOf(result)) ranges.push(Decoration.widget({ widget: new PillsWidget(pills, hooks), side: 1 }).range(pills.at));
     return Decoration.set(ranges, true);
   };
+  // Typed edits since the last frame, and when the first of them came
+  // (see TYPING_PAUSE).
+  let typed = 0;
+  let firstAt = 0;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let editor: EditorView | null = null;
+  const frameNow = () => {
+    if (timer) clearTimeout(timer);
+    timer = null;
+    if (typed && editor) refreshSourceSuggestions(editor);
+  };
+  const typing = (tr: Transaction) => {
+    if (!tr.docChanged || !(tr.isUserEvent("input.type") || tr.isUserEvent("delete"))) return false;
+    let size = 0;
+    tr.changes.iterChanges((fromA, toA, fromB, toB) => { size += toA - fromA + toB - fromB; });
+    return size <= TYPED_SIZE;
+  };
   const field = StateField.define<DecorationSet>({
     create: (state) => compute(state.doc.toString(), state.selection.main.head, state.selection.main.empty, false),
     update(value, tr) {
       const refresh = tr.effects.some((e) => e.is(refreshSource));
       if (hooks.composing() || !(tr.docChanged || tr.selection || refresh)) return value.map(tr.changes);
+      if (!refresh && editor && typing(tr)) {
+        if (!typed) firstAt = Date.now();
+        typed++;
+        return value.map(tr.changes);
+      }
+      // A caret move while typed edits wait comes with their frame.
+      if (!refresh && typed && !tr.docChanged) return value.map(tr.changes);
+      const edits = typed + (tr.docChanged ? 1 : 0);
+      typed = 0;
       const sel = tr.state.selection.main;
       const pasted: { from: number; to: number }[] = [];
       if (tr.isUserEvent("input.paste")) tr.changes.iterChangedRanges((_fa, _ta, from, to) => pasted.push({ from, to }));
-      return compute(tr.state.doc.toString(), sel.head, sel.empty, tr.docChanged, { history: tr.isUserEvent("undo") || tr.isUserEvent("redo"), ...(pasted.length ? { pasted } : {}) });
+      return compute(tr.state.doc.toString(), sel.head, sel.empty, edits > 0, { history: tr.isUserEvent("undo") || tr.isUserEvent("redo"), ...(pasted.length ? { pasted } : {}), ...(edits > 1 ? { edits } : {}) });
     },
     provide: (f) => EditorView.decorations.from(f)
+  });
+  const waiting = ViewPlugin.define((view) => {
+    editor = view;
+    return {
+      update() {
+        if (!typed) return;
+        if (timer) clearTimeout(timer);
+        timer = setTimeout(frameNow, typingWait(firstAt));
+      },
+      destroy() {
+        if (timer) clearTimeout(timer);
+        timer = null;
+        editor = null;
+      }
+    };
   });
   const events = EditorView.domEventHandlers({
     click: (event) => { picked(event, hooks); return false; },
@@ -90,9 +131,12 @@ export function sourceSuggestions(hooks: SuggestHooks) {
   // Ahead of the editor's own Tab, which indents.
   const keys = Prec.highest(EditorView.domEventHandlers({
     keydown: (event, view) => {
-      const ghost = vs.frame.ghost;
-      if (!ghost || view.composing || event.isComposing) return false;
+      if (view.composing || event.isComposing) return false;
       const action = ghostKey(event);
+      // Tab inserts at the ghost's place, which only a new frame has for the typed text.
+      if (action === "insert" && typed) frameNow();
+      const ghost = vs.frame.ghost;
+      if (!ghost) return false;
       if (action === "insert") {
         event.preventDefault();
         view.dispatch({ changes: { from: ghost.at, insert: ghost.insert }, selection: { anchor: ghost.at + ghost.insert.length }, scrollIntoView: true });
@@ -105,5 +149,5 @@ export function sourceSuggestions(hooks: SuggestHooks) {
       return false;
     }
   }));
-  return [field, events, keys];
+  return [field, waiting, events, keys];
 }
