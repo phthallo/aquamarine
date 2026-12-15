@@ -6,7 +6,8 @@ import { confirm } from "./screens/confirm";
 
 declare global {
   interface Window {
-    aquamarineAndroid?: { setDarkBars(dark: boolean): void; leave(): void };
+    // deviceInfo returns JSON: MainActivity.kt `Host.deviceInfo`.
+    aquamarineAndroid?: { setDarkBars(dark: boolean): void; leave(): void; deviceInfo?(): string };
   }
 }
 

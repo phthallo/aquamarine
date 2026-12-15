@@ -1,4 +1,4 @@
-import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { createSignal, For, lazy, onCleanup, onMount, Show } from "solid-js";
 import { useStore } from "../../solid";
 import type { Store } from "../../store";
 import { Button } from "~/ui/button";
@@ -176,27 +176,33 @@ function CrashReports(props: { store: Store }) {
   );
 }
 
+// This file loads at startup; the probe only when Diagnostics opens.
+const DeviceProbe = lazy(() => import("./device_probe"));
+
 // What to send with a bug report, on the Developer tab.
 export function Diagnostics(props: { store: Store }) {
   const [failures, setFailures] = createSignal(recentFailures());
   onCleanup(onFailures(() => setFailures(recentFailures())));
   return (
-    <div class="group about">
-      <h2>Diagnostics</h2>
-      <CrashReports store={props.store} />
-      <Row label="Copy diagnostics" hint="No tokens, emails or note text.">
-        <Button size="sm" variant="outline" onClick={() => copyDiagnostics(props.store, serverVersion() ?? undefined)}>Copy</Button>
-      </Row>
-      <Row label="Recent failures" hint={failures().length ? null : "None since this window opened"}>
+    <>
+      <div class="group about">
+        <h2>Diagnostics</h2>
+        <CrashReports store={props.store} />
+        <Row label="Copy diagnostics" hint="No tokens, emails or note text.">
+          <Button size="sm" variant="outline" onClick={() => copyDiagnostics(props.store, serverVersion() ?? undefined)}>Copy</Button>
+        </Row>
+        <Row label="Recent failures" hint={failures().length ? null : "None since this window opened"}>
+          <Show when={failures().length}>
+            <Button size="sm" variant="outline" onClick={clearFailures}>Clear</Button>
+          </Show>
+        </Row>
         <Show when={failures().length}>
-          <Button size="sm" variant="outline" onClick={clearFailures}>Clear</Button>
+          <ol class="failure-log">
+            <For each={[...failures()].reverse()}>{(f) => <FailureLine failure={f} />}</For>
+          </ol>
         </Show>
-      </Row>
-      <Show when={failures().length}>
-        <ol class="failure-log">
-          <For each={[...failures()].reverse()}>{(f) => <FailureLine failure={f} />}</For>
-        </ol>
-      </Show>
-    </div>
+      </div>
+      <DeviceProbe />
+    </>
   );
 }
