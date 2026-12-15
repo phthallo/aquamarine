@@ -1,0 +1,117 @@
+import { describe, expect, it, vi } from "vitest";
+import { precacheList } from "../src/sw/precache";
+import { CACHE_PREFIX, asset, dropOtherCaches, kindOf, page, type Deps } from "../src/sw/strategy";
+
+const ORIGIN = "https://aq.test";
+const WS = "6f1c2a40-0000-4000-8000-000000000001";
+
+// Cache and CacheStorage as far as the worker uses them, keyed by URL.
+class FakeCache {
+  entries = new Map<string, Response>();
+  async match(key: string | Request) { return this.entries.get(typeof key === "string" ? key : key.url)?.clone(); }
+  async put(key: string, response: Response) { this.entries.set(key, response); }
+  async delete(key: string) { return this.entries.delete(key); }
+}
+class FakeStorage {
+  caches = new Map<string, FakeCache>();
+  async keys() { return [...this.caches.keys()]; }
+  async delete(name: string) { return this.caches.delete(name); }
+}
+
+const html = (body: string) => new Response(body, { status: 200, headers: { "content-type": "text/html; charset=utf-8" } });
+const navigate = (path: string) => new Request(`${ORIGIN}${path}`);
+function deps(network: (r: Request) => Promise<Response>) {
+  const cache = new FakeCache();
+  const fetch = vi.fn(network);
+  return { cache, fetch, deps: { cache: async () => cache as unknown as Cache, fetch } satisfies Deps };
+}
+
+describe("precache list", () => {
+  it("keeps the entry and every chunk it loads now or later, with their CSS and files, and nothing of the other pages", () => {
+    const manifest = {
+      "index.html": { file: "assets/index-a.js", imports: ["_shared-b.js"], dynamicImports: ["src/screens/rich_editor.tsx"], css: ["assets/index-a.css"] },
+      "_shared-b.js": { file: "assets/shared-b.js", imports: ["index.html"] },
+      "src/screens/rich_editor.tsx": { file: "assets/rich_editor-c.js", imports: ["_shared-b.js"], dynamicImports: ["src/wasm.ts"], css: ["assets/rich_editor-c.css"] },
+      "src/wasm.ts": { file: "assets/wasm-d.js", assets: ["assets/aquamarine_wasm_bg-e.wasm"] },
+      "site.html": { file: "assets/site-f.js", imports: ["_shared-b.js"], css: ["assets/site-f.css"] },
+      "src/sw/sw.ts": { file: "sw.js" }
+    };
+    expect(precacheList(manifest)).toEqual([
+      "assets/aquamarine_wasm_bg-e.wasm", "assets/index-a.css", "assets/index-a.js", "assets/rich_editor-c.css",
+      "assets/rich_editor-c.js", "assets/shared-b.js", "assets/wasm-d.js"
+    ]);
+  });
+
+  it("fails the build when the manifest has no app entry", () => {
+    expect(() => precacheList({ "site.html": { file: "assets/site-f.js" } })).toThrow(/index\.html/);
+  });
+});
+
+describe("service worker routing", () => {
+  it.each([
+    ["GET", "navigate", `/${WS}/app`, "page"],
+    ["GET", "navigate", `/${WS}/app/`, "page"],
+    ["GET", "navigate", `/${WS}/app/page/x`, "page"],
+    ["GET", "cors", "/client/assets/index-a.js", "asset"],
+    ["GET", "cors", "/client/assets/aquamarine_wasm_bg-e.wasm", "asset"],
+    ["GET", "cors", "/api/v1/me", null],
+    ["GET", "cors", `/api/v1/pages?account=${WS}`, null],
+    ["POST", "cors", "/client/assets/index-a.js", null],
+    ["GET", "navigate", "/accounts", null],
+    ["GET", "navigate", "/", null],
+    ["GET", "cors", "/client/sw.js", null],
+    ["GET", "cors", "/client/version.json", null],
+    ["GET", "cors", `/${WS}/app`, null]
+  ] as const)("%s %s %s is %s", (method, mode, path, kind) => {
+    expect(kindOf({ method, mode, url: `${ORIGIN}${path}` }, ORIGIN)).toBe(kind);
+  });
+
+  it("leaves other origins alone", () => {
+    expect(kindOf({ method: "GET", mode: "cors", url: "https://cdn.test/client/assets/a.js" }, ORIGIN)).toBeNull();
+  });
+});
+
+describe("the app page", () => {
+  it("is fetched first and kept, and opens every deep link of that workspace offline", async () => {
+    let online = true;
+    const t = deps(async () => { if (!online) throw new TypeError("Failed to fetch"); return html("fresh"); });
+    expect(await (await page(navigate(`/${WS}/app`), t.deps)).text()).toBe("fresh");
+    online = false;
+    expect(await (await page(navigate(`/${WS}/app/page/x`), t.deps)).text()).toBe("fresh");
+    await expect(page(navigate("/other-workspace/app"), t.deps)).rejects.toThrow("Failed to fetch");
+  });
+
+  it("serves the kept copy when the server errors, and drops it once the server sends the browser elsewhere", async () => {
+    const answers = [html("v1"), new Response("Bad gateway", { status: 502 }), new Response(null, { status: 302, headers: { location: "/session/new" } })];
+    const t = deps(async () => answers.shift()!);
+    await page(navigate(`/${WS}/app`), t.deps);
+    expect(await (await page(navigate(`/${WS}/app`), t.deps)).text()).toBe("v1");
+    expect((await page(navigate(`/${WS}/app`), t.deps)).status).toBe(302);
+    expect(t.cache.entries.size).toBe(0);
+  });
+
+  it("never keeps a page that is not the app's HTML", async () => {
+    const t = deps(async () => new Response("The client is not built.", { status: 200, headers: { "content-type": "text/plain" } }));
+    await page(navigate(`/${WS}/app`), t.deps);
+    expect(t.cache.entries.size).toBe(0);
+  });
+});
+
+describe("hashed files", () => {
+  it("come from the cache once kept, and a failed fetch is not kept", async () => {
+    const answers = [new Response("missing", { status: 404 }), new Response("code", { status: 200 })];
+    const t = deps(async () => answers.shift()!);
+    const request = () => new Request(`${ORIGIN}/client/assets/late-g.js`);
+    expect((await asset(request(), t.deps)).status).toBe(404);
+    expect(await (await asset(request(), t.deps)).text()).toBe("code");
+    expect(await (await asset(request(), t.deps)).text()).toBe("code");
+    expect(t.fetch).toHaveBeenCalledTimes(2);
+  });
+});
+
+it("drops the caches of earlier builds and keeps this build's and anyone else's", async () => {
+  const storage = new FakeStorage();
+  for (const name of [`${CACHE_PREFIX}old`, `${CACHE_PREFIX}new`, "someone-else"]) storage.caches.set(name, new FakeCache());
+  await dropOtherCaches(storage as unknown as CacheStorage, `${CACHE_PREFIX}new`);
+  expect(await storage.keys()).toEqual([`${CACHE_PREFIX}new`, "someone-else"]);
+});

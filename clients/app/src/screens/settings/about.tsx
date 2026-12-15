@@ -14,6 +14,7 @@ import {
   clearWaiting, CRASH_HINT, CRASH_QUESTION, crashReports, deleteWaiting, onCrashReports, type CrashReport
 } from "../../crash_queue";
 import { unencrypted, UNENCRYPTED } from "../../api";
+import { checkOfflineShell } from "../../offline_shell";
 
 export function reportFor(store: Store, server: ServerVersion | null) {
   return diagnosticsReport({
@@ -38,7 +39,7 @@ export function checkServerVersion(store: Store, force = false) {
   if (!force && Date.now() - checkedAt < 5 * 60_000) return;
   checkedAt = Date.now();
   Promise.resolve().then(() => store.api.serverVersion()).then(
-    (v) => { setServerVersion(v); setServerVersionFailed(false); },
+    (v) => { setServerVersion(v); setServerVersionFailed(false); if (staleClient(v)) checkOfflineShell(); },
     () => setServerVersionFailed(true)
   );
 }

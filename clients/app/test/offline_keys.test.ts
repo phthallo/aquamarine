@@ -321,6 +321,36 @@ describe("encryption keys after a restart with no network", () => {
     expect(storage.getItem("key_answers")).toBeNull();
   });
 
+  it("writes a line to today's note in a workspace that encrypts nothing, and sends it once", async () => {
+    const storage = memoryStorage(signedIn);
+    const server = fakeServer({ today: "2026-12-15", pages: [{ id: "d1", title: "2026-12-15", body: "# Plan\n", updated_at: "2026-12-15T08:00:00Z" }] });
+    const first = new Store(storage, { fetch: server.fetch });
+    await first.refresh();
+    await keysFor(first).ready();
+    // The Today tray loads today's note when it shows; lists leave bodies out.
+    await first.loadPage("d1");
+    await first.snapshot();
+    first.stop();
+    server.state.down = true;
+    const store = Store.load(storage, { fetch: server.fetch });
+    try {
+      await store.captureChat.send("Buy bread");
+      expect(store.captureChat.messages[0].failed).toBeNull();
+      expect(store.captureChat.messages[0].pageId).toBe("d1");
+      await store.saveNow();
+      expect(store.pending).toBe(1);
+
+      server.state.down = false;
+      await store.refresh();
+      await vi.waitFor(() => expect(store.pending).toBe(0));
+      const body = server.state.pages.find((p: { id: string }) => p.id === "d1").body as string;
+      expect(body.startsWith("# Plan\n")).toBe(true);
+      expect(body.split("Buy bread")).toHaveLength(2);
+    } finally {
+      store.stop();
+    }
+  });
+
   it("deletes the cached key answers on sign-out", async () => {
     const { storage, server } = await synced();
     const store = Store.load(storage, { fetch: server.fetch });

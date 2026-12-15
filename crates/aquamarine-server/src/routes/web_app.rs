@@ -257,12 +257,13 @@ fn json_escape(json: &str) -> String {
 
 /// `AppController`'s policy: the desktop app's (tauri.conf.json), except
 /// that the web app only talks to its own server and an extension index
-/// over https, and allows inline styles for the custom CSS preference. The
+/// over https, allows inline styles for the custom CSS preference, and
+/// registers its service worker from `/client/sw.js`. The
 /// script nonce is added only when the page used one, as Rails does.
 fn set_policy(response: &mut Response, nonce: Option<&str>) {
     let nonce = nonce.map_or_else(String::new, |n| format!(" 'nonce-{n}'"));
     let policy = format!(
-        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob: {}{nonce}; worker-src blob:; \
+        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob: {}{nonce}; worker-src 'self' blob:; \
          connect-src 'self' https:; img-src 'self' data: blob: http: https:; \
          style-src 'self' 'unsafe-inline'; font-src 'self' data:; object-src 'none'; \
          base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
@@ -404,6 +405,14 @@ async fn asset(Path(path): Path<String>, headers: HeaderMap) -> Response {
         out.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
     } else if let Some(cache) = build_cache_control(&path) {
         out.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
+    }
+    // The web app's service worker answers for /:account_id/app as well as
+    // /client, so it registers with scope "/".
+    if path == "sw.js" {
+        out.insert(
+            header::HeaderName::from_static("service-worker-allowed"),
+            HeaderValue::from_static("/"),
+        );
     }
     if status == StatusCode::NOT_MODIFIED {
         if vary {

@@ -1,6 +1,7 @@
 // What the host gives the app beyond the webview. Inside Tauri the plugins
 // do it; in a plain browser (tests, vite dev) the nearest thing does, or
 // nothing.
+import { takeOverWaitingWorker } from "./offline_shell";
 
 declare global {
   interface Window { __TAURI_INTERNALS__?: unknown }
@@ -61,9 +62,10 @@ export function navigateTo(url: string) {
   location.assign(url);
 }
 
-// Reloads the app's webview. Open pages save on the way out (pagehide).
+// Reloads the app's webview. Open pages save on the way out (pagehide). In
+// a browser, a new build's waiting service worker takes over first.
 export function reloadApp() {
-  location.reload();
+  void takeOverWaitingWorker().finally(() => location.reload());
 }
 
 // Hands the person a file to keep: a save dialog in Tauri, a download in a

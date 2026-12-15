@@ -1,0 +1,74 @@
+// What the web app's service worker (sw.ts) answers, and how. Only sw.ts
+// imports this file, so the worker builds to one script with no imports.
+
+export const CACHE_PREFIX = "aquamarine-shell-";
+
+// The web app's page: /<workspace id>/app and its deep links.
+const PAGE = /^\/([^/]+)\/app(?:\/|$)/;
+
+export type Kind = "page" | "asset" | null;
+
+// API calls, the worker script, version.json and the server's other pages
+// are left to the network: the outbox and IndexedDB keep the app's data.
+export function kindOf(request: { method: string; mode: string; url: string }, origin: string): Kind {
+  if (request.method !== "GET") return null;
+  const url = new URL(request.url);
+  if (url.origin !== origin) return null;
+  if (request.mode === "navigate" && PAGE.test(url.pathname)) return "page";
+  if (url.pathname.startsWith("/client/assets/")) return "asset";
+  return null;
+}
+
+// One copy of the page per workspace, which its deep links open too: the
+// client reads the route from the address.
+export function pageKey(url: string) {
+  const u = new URL(url);
+  return `${u.origin}/${PAGE.exec(u.pathname)![1]}/app`;
+}
+
+export interface Deps {
+  cache: () => Promise<Cache>;
+  fetch: (request: Request) => Promise<Response>;
+}
+
+// Network first, so an online load always gets a fresh device token and
+// the current build. The cached copy answers when the network fails or the
+// server errors. A redirect or a refusal means the session ended or the
+// workspace is gone, and the copy holding that session's token goes too.
+export async function page(request: Request, deps: Deps): Promise<Response> {
+  const key = pageKey(request.url);
+  const cache = await deps.cache();
+  let response: Response;
+  try {
+    response = await deps.fetch(request);
+  } catch (e) {
+    const cached = await cache.match(key);
+    if (cached) return cached;
+    throw e;
+  }
+  if (response.status === 200 && (response.headers.get("content-type") ?? "").includes("text/html")) {
+    await cache.put(key, response.clone());
+    return response;
+  }
+  if (response.status >= 500) return (await cache.match(key)) ?? response;
+  await cache.delete(key);
+  return response;
+}
+
+// Files under assets/ are named by their content hash, so a kept copy is
+// always right. A file the list missed is kept once fetched.
+export async function asset(request: Request, deps: Deps): Promise<Response> {
+  const cache = await deps.cache();
+  const hit = await cache.match(request.url, { ignoreVary: true });
+  if (hit) return hit;
+  const response = await deps.fetch(request);
+  if (response.status === 200) await cache.put(request.url, response.clone());
+  return response;
+}
+
+// Removes the caches of earlier builds, pages included: a page of an
+// earlier build names files that are gone with them.
+export async function dropOtherCaches(store: CacheStorage, keep: string) {
+  const names = await store.keys();
+  await Promise.all(names.filter((n) => n.startsWith(CACHE_PREFIX) && n !== keep).map((n) => store.delete(n)));
+}

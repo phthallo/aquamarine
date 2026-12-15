@@ -2,10 +2,11 @@ import { defineConfig } from "vite";
 import solid from "vite-plugin-solid";
 import tailwindcss from "@tailwindcss/vite";
 import { fileURLToPath } from "node:url";
-import { readFileSync, readdirSync, rmSync } from "node:fs";
+import { readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import type { Plugin } from "vite";
+import { precacheList } from "./src/sw/precache";
 
 const repo = fileURLToPath(new URL("../..", import.meta.url));
 const src = fileURLToPath(new URL("./src/", import.meta.url));
@@ -49,6 +50,23 @@ function removeStaleAssets(): Plugin {
         if (!current.has(path) && !previous.has(path)) rmSync(join(dir, name));
       }
       previous = current;
+    }
+  };
+}
+
+// dist/sw.js, the web app's service worker (src/sw/sw.ts), with the files
+// it keeps for offline use, read from the build manifest.
+function serviceWorker(): Plugin {
+  return {
+    name: "service-worker",
+    apply: "build",
+    writeBundle(options) {
+      const dir = options.dir!;
+      const manifest = JSON.parse(readFileSync(join(dir, ".vite/manifest.json"), "utf8"));
+      const path = join(dir, "sw.js");
+      const code = readFileSync(path, "utf8");
+      if (!code.includes("__PRECACHE__")) throw new Error("sw.js does not name __PRECACHE__.");
+      writeFileSync(path, code.replaceAll("__PRECACHE__", JSON.stringify(precacheList(manifest))));
     }
   };
 }
@@ -101,7 +119,7 @@ hoverOnlyWithPointer.postcss = true;
 
 // Tauri serves the built files from dist and runs the dev server on 1420.
 export default defineConfig({
-  plugins: [solid(), tailwindcss(), removeStaleAssets(), versionFile(), preloadWasm()],
+  plugins: [solid(), tailwindcss(), removeStaleAssets(), versionFile(), preloadWasm(), serviceWorker()],
   css: { postcss: { plugins: [hoverOnlyWithPointer()] } },
   clearScreen: false,
   // Extensions compare their minAppVersion against __APP_VERSION__.
@@ -123,20 +141,26 @@ export default defineConfig({
     fs: { allow: [repo] }
   },
   // site.html carries the script tags of the home and docs pages;
-  // recovery.html is the desktop's recovery code window.
+  // recovery.html is the desktop's recovery code window. The service worker
+  // keeps a fixed name, which the browser checks for a new build.
   build: {
     target: ["es2022", "safari16"],
+    manifest: true,
     rollupOptions: {
       input: {
         index: fileURLToPath(new URL("./index.html", import.meta.url)),
         site: fileURLToPath(new URL("./site.html", import.meta.url)),
-        recovery: fileURLToPath(new URL("./recovery.html", import.meta.url))
+        recovery: fileURLToPath(new URL("./recovery.html", import.meta.url)),
+        sw: fileURLToPath(new URL("./src/sw/sw.ts", import.meta.url))
       },
-      // Screens load on first visit, which leaves many tiny shared chunks
-      // (icons, helpers), each one more request at startup. Rollup merges
-      // chunks under this size into others without running code an entry
-      // didn't run before. Larger values merge app code into site.html.
-      output: { experimentalMinChunkSize: 5_000 }
+      output: {
+        entryFileNames: (chunk) => (chunk.name === "sw" ? "sw.js" : "assets/[name]-[hash].js"),
+        // Screens load on first visit, which leaves many tiny shared chunks
+        // (icons, helpers), each one more request at startup. Rollup merges
+        // chunks under this size into others without running code an entry
+        // didn't run before. Larger values merge app code into site.html.
+        experimentalMinChunkSize: 5_000
+      }
     }
   },
   test: { include: ["test/**/*.test.{js,ts,tsx}"], environment: "jsdom", setupFiles: ["test/setup.ts"] }

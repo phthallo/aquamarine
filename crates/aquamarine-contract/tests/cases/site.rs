@@ -26,6 +26,7 @@ pub const CASES: &[Case] = &[
     case("site/web-app-assets", web_app_assets),
     case("site/file-encodings", file_encodings),
     case("site/client-root-revalidates", client_root_revalidates),
+    case("site/service-worker-scope", service_worker_scope),
 ];
 
 /// Each docs page: its path, `<title>` text and `h1`.
@@ -418,7 +419,7 @@ fn web_app_policy(resp: &Resp) -> Outcome {
     let relay = include_str!("../../../../clients/app/src/extensions/relay.js");
     let relay = STANDARD.encode(Sha256::digest(relay.trim()));
     let expected = format!(
-        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob: 'sha256-{relay}' 'nonce-{nonce}'; worker-src blob:; \
+        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob: 'sha256-{relay}' 'nonce-{nonce}'; worker-src 'self' blob:; \
          connect-src 'self' https:; img-src 'self' data: blob: http: https:; \
          style-src 'self' 'unsafe-inline'; font-src 'self' data:; object-src 'none'; \
          base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
@@ -642,6 +643,30 @@ fn client_root_revalidates(env: &Env) -> Outcome {
         }
     }
     Ok(())
+}
+
+/// The web app's service worker lives under `/client` but answers for
+/// `/:account_id/app` too, which needs leave for the scope "/"; no other
+/// file of the build gets it.
+fn service_worker_scope(env: &Env) -> Outcome {
+    let sw = env.call_out("GET", "/client/sw.js", &[], None)?;
+    status(&sw, 200)?;
+    if sw.header("service-worker-allowed") != Some("/")
+        || sw.header("content-type") != Some("text/javascript")
+        || sw.header("cache-control") != Some("no-cache")
+    {
+        return Err(format!(
+            "/client/sw.js: service-worker-allowed {:?}, content-type {:?}, cache-control {:?}",
+            sw.header("service-worker-allowed"),
+            sw.header("content-type"),
+            sw.header("cache-control")
+        ));
+    }
+    let index = env.call_out("GET", "/client/index.html", &[], None)?;
+    match index.header("service-worker-allowed") {
+        None => Ok(()),
+        Some(v) => Err(format!("/client/index.html: service-worker-allowed {v:?}")),
+    }
 }
 
 /// `/client`: the build's files, which the page's relative paths reach
