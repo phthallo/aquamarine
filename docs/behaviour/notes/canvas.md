@@ -78,6 +78,11 @@ Click an arrow to select it. Double-click it to type a label. Enter saves, Escap
 - The eraser removes whole strokes it passes within 8 screen pixels of. They fade while the button is held and go when it lifts, as one change, however many there were.
 - Strokes are stored in the canvas file's top-level `x_aquamarine_ink` list, which Obsidian keeps but does not draw. A read-only canvas shows its strokes and no toolbar.
 
+### Export
+
+- The note's options menu (the "..." beside the title) has Export as SVG and Export as PNG on a canvas. Either saves the whole canvas, whatever the view: every card, group, arrow and stroke, with a margin around them, in the current theme's colours and fonts. The file is named after the note, and a toast says it was exported.
+- Cards show their title or text, wrapped to the card and cut with an ellipsis where it runs out. Note, record and link previews are not drawn, only their titles. A PNG has two pixels per canvas unit, fewer when that would pass 8,192 pixels a side.
+
 ## Modifiers
 
 | Variant | Behaviour |
@@ -103,7 +108,8 @@ Click an arrow to select it. Double-click it to type a label. Enter saves, Escap
 
 ## Open questions and verification
 
-- **Not covered here.** Card contents for notes, records and links, and text editing (phase 4). Exporting the canvas or its ink as SVG or PNG (phase 5, not built yet).
+- **Not covered here.** Card contents for notes, records and links, and text editing (phase 4). Exporting a selection rather than the whole canvas.
 - **Not built yet:** ignoring touch while a stroke is drawn needs the surface's `setDrawing`, which comes with the touch gesture work.
 - Pen: `clients/app/test/canvas_ink_layer.test.tsx` "saves a pen stroke as one change, beside the cards, without the surface seeing the pen"; "leaves touch to the surface, and a mouse too until P or E picks a tool"; "removes every stroke one eraser press crosses in one change, and keeps the rest"; "leaves a pen on a card to the surface with the select tool, and inks over it with the pen tool"; "keeps a double-click that drew from the surface, so it starts no text card"; "pans instead of drawing while Space is held, with the pen tool on"; "takes Escape to leave the pen tool only, and lets it through to the surface with the select tool"; "draws only the strokes on screen and in the margin around it, and follows a pan". `clients/app/test/canvas_ink.test.ts` covers storage, rounding and simplifying, eraser hit tests and which pointer inks.
+- Export: `clients/app/test/canvas_export.test.ts` "draws cards, arrows and ink in the look's colours, framing all of them" and the text-wrapping test. The theme colours, the menu items and the saved files were checked by hand in Chromium, light and dark.
 - Behaviour above is from the canvas surface code in `clients/app/src/canvas/` (`surface.tsx`, `viewport.ts`, `edit.ts`, `edges.tsx`). It has not been checked against a running build.
