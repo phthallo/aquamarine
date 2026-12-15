@@ -13,6 +13,7 @@ pub const CASES: &[Case] = &[
     case("tasks/complete-and-reopen", complete_reopen),
     case("tasks/repeat-from-completion", repeat_from_completion),
     case("tasks/reminder", reminder),
+    case("tasks/assignee", assignee),
     case("tasks/unschedule", unschedule),
     case("tasks/reorder", reorder),
     case("tasks/autoplan", autoplan),
@@ -341,6 +342,69 @@ fn reminder(env: &Env) -> Outcome {
         json!({ "reminder_minutes": null }),
     )?
     .same("/reminder_minutes", Value::Null)
+}
+
+/// A task is for one member or for anyone. In a workspace of one nobody is
+/// assigned; once shared, a new task is its maker's unless the request
+/// names someone, "@name" in a capture names them, each member's Today
+/// leaves out the others' tasks, and a removed member's tasks go back to
+/// anyone.
+fn assignee(env: &Env) -> Outcome {
+    let kim = env.workspace()?;
+    let alone = kim.create("/tasks", json!({ "title": "Water plants" }))?;
+    kim.get(&format!("/tasks/{alone}"))?
+        .same("/assignee_id", Value::Null)?;
+    let (ben_identity, ben, _, ben_token) = env.identity("ben", Some("Ben Okafor"))?;
+    let ben = ben.expect("a user");
+    let membership = env.member(kim.account_id, ben, 0)?;
+    let ben_ws = Workspace {
+        env,
+        account_id: kim.account_id,
+        identity_id: ben_identity,
+        user_id: ben,
+        email: String::new(),
+        token: ben_token,
+    };
+    let due = today().to_string();
+    let kims = kim.create("/tasks", json!({ "title": "Book flights", "due_on": due }))?;
+    kim.get(&format!("/tasks/{kims}"))?
+        .same("/assignee_id", json!(kim.user_id.to_string()))?;
+    let bens = kim.create(
+        "/tasks",
+        json!({ "title": "Fix the gate", "due_on": due, "assignee_id": ben.to_string() }),
+    )?;
+    let anyones = kim.create(
+        "/tasks",
+        json!({ "title": "Buy milk", "due_on": due, "assignee_id": null }),
+    )?;
+    kim.get(&format!("/tasks/{anyones}"))?
+        .same("/assignee_id", Value::Null)?;
+    kim.post(
+        "/tasks",
+        json!({ "title": "Nobody's", "assignee_id": uuid::Uuid::new_v4().to_string() }),
+    )?
+    .refused(422, "Assignee must be a member of this workspace")?;
+    let titles = |resp: &aquamarine_contract::Resp| {
+        let mut titles = resp.pluck("/due", "title");
+        titles.sort_by_key(|t| t.to_string());
+        titles
+    };
+    let today_of = |ws: &Workspace| ws.get(&format!("/today?date={due}"));
+    if titles(&today_of(&kim)?) != vec![json!("Book flights"), json!("Buy milk")] {
+        return Err(format!("Kim's Today: {:?}", titles(&today_of(&kim)?)));
+    }
+    if titles(&today_of(&ben_ws)?) != vec![json!("Buy milk"), json!("Fix the gate")] {
+        return Err(format!("Ben's Today: {:?}", titles(&today_of(&ben_ws)?)));
+    }
+    let captured = kim.post("/captures", json!({ "text": "ring the plumber @ben" }))?;
+    captured.same("/tasks/0/title", json!("ring the plumber"))?;
+    captured.same("/tasks/0/assignee_id", json!(ben.to_string()))?;
+    kim.post("/parse", json!({ "text": "ring the plumber @Ben" }))?
+        .same("/assignee_id", json!(ben.to_string()))?;
+    kim.delete(&format!("/settings/members/{membership}"))?
+        .status(204)?;
+    kim.get(&format!("/tasks/{bens}"))?
+        .same("/assignee_id", Value::Null)
 }
 
 fn unschedule(env: &Env) -> Outcome {

@@ -67,7 +67,7 @@ pub(crate) const COLUMNS: &str = "id, project_id, parent_id, page_id, title, not
     duration_minutes, due_on, scheduled_at, recurrence, position, board_column, completed_at, \
     paused_at, created_at, updated_at, location, category, duration_before_focus, record_refs, \
     source_anchor, created_by, created_by_kind, repeat_from_completion, repeat_day, extension_id, \
-    reminder_minutes, reminder_user_id, reminded_at";
+    reminder_minutes, reminder_user_id, reminded_at, assignee_id";
 
 /// Who made a task, when not the person in the app. The kind is kept in
 /// `tasks.created_by_kind`, so that whether a workflow made a task never
@@ -191,6 +191,8 @@ pub(crate) struct Fields {
     pub(crate) reminder_user_id: Option<Uuid>,
     /// When the reminder for the task's current time was sent.
     pub(crate) reminded_at: Option<NaiveDateTime>,
+    /// The user id of the member the task is for; none is everyone's.
+    pub(crate) assignee_id: Option<Uuid>,
 }
 
 impl Fields {
@@ -219,6 +221,7 @@ impl Fields {
                 "reminder_minutes",
                 self.reminder_minutes != before.reminder_minutes,
             ),
+            ("assignee_id", self.assignee_id != before.assignee_id),
             ("paused_at", self.paused_at != before.paused_at),
         ]
         .into_iter()
@@ -259,6 +262,7 @@ impl Default for Fields {
             reminder_minutes: None,
             reminder_user_id: None,
             reminded_at: None,
+            assignee_id: None,
         }
     }
 }
@@ -318,6 +322,7 @@ impl Stored {
                 reminder_minutes: int("reminder_minutes")?,
                 reminder_user_id: row.try_get("reminder_user_id")?,
                 reminded_at: row.try_get("reminded_at")?,
+                assignee_id: row.try_get("assignee_id")?,
             },
             resizing_for_focus: false,
         })
@@ -368,6 +373,7 @@ impl Stored {
             recurrence: f.recurrence.clone(),
             repeat_from_completion: f.repeat_from_completion,
             reminder_minutes: f.reminder_minutes,
+            assignee_id: id(f.assignee_id),
             board_column: f.board_column.unwrap_or(0),
             location: f.location.clone(),
             category: f.category.clone(),
@@ -507,7 +513,14 @@ impl Stored {
             )),
             cleared => cleared.map(|_| None),
         };
+        let assignee_id = match p.assignee_id.sent().map(params::filled) {
+            Some(Some(id)) => Some(Some(member_of(conn, ws, &id).await?)),
+            cleared => cleared.map(|_| None),
+        };
         let f = &mut self.f;
+        if let Some(id) = assignee_id {
+            f.assignee_id = id;
+        }
         p.title.set(&mut f.title);
         p.notes.set(&mut f.notes);
         if let Some(id) = project_id {
@@ -589,6 +602,7 @@ struct TaskPatch {
     recurrence: Patch<String>,
     repeat_from_completion: Patch<bool>,
     reminder_minutes: Patch<i64>,
+    assignee_id: Patch<String>,
     board_column: Patch<i64>,
     location: Patch<String>,
     category: Patch<String>,
@@ -661,6 +675,94 @@ async fn project_of(conn: &mut PgConnection, ws: &Ws, id: &str) -> Result<Uuid, 
         .ok_or_else(ApiError::not_found)
 }
 
+const NOT_A_MEMBER: &str = "Assignee must be a member of this workspace";
+
+/// The user id `id` names, when that user is a member of the workspace.
+async fn member_of(conn: &mut PgConnection, ws: &Ws, id: &str) -> Result<Uuid, ApiError> {
+    let refused = || params::invalid(&[NOT_A_MEMBER.to_string()]);
+    let id = Uuid::parse_str(id).map_err(|_| refused())?;
+    sqlx::query_scalar("SELECT user_id FROM memberships WHERE account_id = $1 AND user_id = $2")
+        .bind(ws.account_id)
+        .bind(id)
+        .fetch_optional(&mut *conn)
+        .await?
+        .ok_or_else(refused)
+}
+
+/// A member a task can be assigned to.
+pub(crate) struct Member {
+    pub(crate) user_id: Uuid,
+    pub(crate) name: String,
+}
+
+/// The workspace's members, oldest first.
+pub(crate) async fn members(
+    conn: &mut PgConnection,
+    account_id: Uuid,
+) -> Result<Vec<Member>, sqlx::Error> {
+    sqlx::query_as::<_, (Uuid, String)>(
+        "SELECT u.id, u.name FROM memberships m JOIN users u ON u.id = m.user_id \
+         WHERE m.account_id = $1 ORDER BY m.created_at, u.id",
+    )
+    .bind(account_id)
+    .fetch_all(&mut *conn)
+    .await
+    .map(|rows| {
+        rows.into_iter()
+            .map(|(user_id, name)| Member { user_id, name })
+            .collect()
+    })
+}
+
+/// Lower case, without accents, so "José" and "jose" are one name.
+pub(crate) fn fold(text: &str) -> String {
+    use unicode_normalization::UnicodeNormalization;
+    use unicode_normalization::char::is_combining_mark;
+    text.nfd()
+        .filter(|c| !is_combining_mark(*c))
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// The member `name` names: the one with that full name, or else the one
+/// with that first name. A name two members share names nobody.
+pub(crate) fn member_named<'a>(members: &'a [Member], name: &str) -> Option<&'a Member> {
+    let name = fold(
+        name.split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .as_str(),
+    );
+    if name.is_empty() {
+        return None;
+    }
+    let only = |found: Vec<&'a Member>| match found.as_slice() {
+        [one] => Some(*one),
+        _ => None,
+    };
+    let full = |m: &Member| fold(&m.name.split_whitespace().collect::<Vec<_>>().join(" "));
+    let first = |m: &Member| fold(m.name.split_whitespace().next().unwrap_or_default());
+    only(members.iter().filter(|m| full(m) == name).collect())
+        .or_else(|| only(members.iter().filter(|m| first(m) == name).collect()))
+}
+
+/// Who a new task is for when its request names nobody: the member who made
+/// it in a shared workspace, and nobody in a workspace of one.
+pub(crate) async fn default_assignee(
+    conn: &mut PgConnection,
+    account_id: Uuid,
+    user: Uuid,
+) -> Result<Option<Uuid>, sqlx::Error> {
+    let shared: bool = sqlx::query_scalar(
+        "SELECT count(*) > 1 AND bool_or(user_id = $2) FROM memberships WHERE account_id = $1",
+    )
+    .bind(account_id)
+    .bind(user)
+    .fetch_one(&mut *conn)
+    .await?;
+    Ok(shared.then_some(user))
+}
+
 /// `account.tasks.find(id)`.
 pub(crate) async fn find(conn: &mut PgConnection, ws: &Ws, id: &str) -> Result<Stored, ApiError> {
     let id = Uuid::parse_str(id).map_err(|_| ApiError::not_found())?;
@@ -705,8 +807,8 @@ pub(crate) async fn insert(
          duration_minutes, due_on, scheduled_at, recurrence, position, board_column, completed_at, \
          paused_at, location, category, duration_before_focus, record_refs, source_anchor, \
          created_by, repeat_from_completion, repeat_day, created_at, updated_at, created_by_kind, \
-         extension_id, reminder_minutes, reminder_user_id) \
-         VALUES (COALESCE($26, gen_random_uuid()), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $25, $27, $28, $29, $30) \
+         extension_id, reminder_minutes, reminder_user_id, assignee_id) \
+         VALUES (COALESCE($26, gen_random_uuid()), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $25, $27, $28, $29, $30, $31) \
          RETURNING {COLUMNS}"
     ))
     .bind(ws.account_id)
@@ -739,6 +841,7 @@ pub(crate) async fn insert(
     .bind(&f.extension_id)
     .bind(int4(f.reminder_minutes))
     .bind(f.reminder_user_id)
+    .bind(f.assignee_id)
     .fetch_one(&mut *conn)
     .await?;
     let saved = Stored::from(&row)?;
@@ -850,7 +953,7 @@ pub(crate) async fn save(
          recurrence = $12, position = $13, board_column = $14, completed_at = $15, paused_at = $16, \
          location = $17, category = $18, duration_before_focus = $19, record_refs = $20, \
          source_anchor = $21, updated_at = $22, repeat_from_completion = $23, repeat_day = $24, \
-         reminder_minutes = $25, reminder_user_id = $26, reminded_at = $27 \
+         reminder_minutes = $25, reminder_user_id = $26, reminded_at = $27, assignee_id = $28 \
          WHERE id = $1 RETURNING {COLUMNS}"
     ))
     .bind(task.id)
@@ -880,6 +983,7 @@ pub(crate) async fn save(
     .bind(int4(f.reminder_minutes))
     .bind(f.reminder_user_id)
     .bind(f.reminded_at)
+    .bind(f.assignee_id)
     .fetch_one(&mut *conn)
     .await?;
     Ok(Stored::from(&row)?)
@@ -1025,6 +1129,7 @@ async fn spawn_next_occurrence(
         scheduled_at,
         reminder_minutes: f.reminder_minutes,
         reminder_user_id: f.reminder_user_id,
+        assignee_id: f.assignee_id,
         ..Fields::default()
     };
     let next_task = insert(conn, changes, ws, next_task, Some(names)).await?;
@@ -1050,6 +1155,7 @@ async fn spawn_next_occurrence(
             priority: sub.f.priority,
             duration_minutes: sub.f.duration_minutes,
             position: sub.f.position,
+            assignee_id: sub.f.assignee_id,
             ..Fields::default()
         };
         let names = sub_names.remove(&sub.id).unwrap_or_default();
@@ -1360,6 +1466,9 @@ async fn create(
         task.id = id;
     }
     let tag_names = task.assign(&params, &mut tx, &ws).await?;
+    if !params.has("assignee_id") {
+        task.f.assignee_id = default_assignee(&mut tx, ws.account_id, ctx.user.id).await?;
+    }
     task.remind(ctx.user.id, None);
     task.f.created_by = ctx
         .session

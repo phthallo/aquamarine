@@ -526,6 +526,7 @@ async fn destroy_profile(
         .execute(&mut *tx)
         .await?;
     let mut deleted = Vec::new();
+    let mut events = Vec::new();
     if let Some(user) = &ctx.user {
         let memberships: Vec<(Uuid, Uuid, i32, String)> = sqlx::query_as(
             "SELECT m.id, m.account_id, m.role, a.name FROM memberships m \
@@ -574,7 +575,9 @@ async fn destroy_profile(
                 delete_account(&mut tx, account).await?;
                 deleted.push((account, grants));
             } else {
-                super::members::remove(&mut tx, account, membership, user.id, identity).await?;
+                events.push(
+                    super::members::remove(&mut tx, account, membership, user.id, identity).await?,
+                );
             }
         }
         // Rows of theirs not bound to a workspace they own.
@@ -606,6 +609,9 @@ async fn destroy_profile(
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
+    for sent in events {
+        sent.send(&state.pool);
+    }
     for (account, grants) in deleted {
         after_delete(&state, account, grants);
     }

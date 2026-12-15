@@ -10,5 +10,7 @@ const RESTORED_FIELDS = [
 export function restoredFields(task: Task): Partial<Task> {
   const attrs: Partial<Task> = {};
   for (const key of RESTORED_FIELDS) if (task[key] != null) (attrs as Record<string, unknown>)[key] = task[key];
+  // Sent when null too: left out, the server gives the task to whoever restores it.
+  if ("assignee_id" in task) attrs.assignee_id = task.assignee_id ?? null;
   return attrs;
 }

@@ -22,6 +22,7 @@ pub const CASES: &[Case] = &[
     ),
     case("mcp/tasks-list-limit", tasks_list_limit),
     case("mcp/tasks-list-days", tasks_list_days),
+    case("mcp/tasks-assignee", tasks_assignee),
     case("mcp/notes-list-query-is-literal-text", notes_list_query),
     case("mcp/canvas-notes", canvas_notes),
     case("mcp/writes-are-recorded", writes_are_recorded),
@@ -501,6 +502,75 @@ fn tasks_list_limit(env: &Env) -> Outcome {
 
 /// `tasks_list` with `date`, and `to`, lists the tasks scheduled or due on
 /// those days, so a task due with no time is in a week's list.
+/// In a shared workspace `tasks_create` makes a task the caller's unless
+/// `assignee` names a member, "me" or nobody, and `tasks_list` lists the
+/// caller's and unassigned tasks unless asked for others'.
+fn tasks_assignee(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let (_, ben, _, _) = env.identity("ben", Some("Ben Okafor"))?;
+    let ben = ben.expect("a user").to_string();
+    env.member(ws.account_id, ben.parse().map_err(|_| "bad id")?, 0)?;
+    let kim = ws.user_id.to_string();
+    let made = |arguments: Value| -> Result<Value, String> {
+        structured(&call_tool(&ws, "tasks_create", arguments)?)
+    };
+    let mine = made(json!({ "title": "Book flights" }))?;
+    let bens = made(json!({ "title": "Fix the gate", "assignee": "ben" }))?;
+    let anyones = made(json!({ "title": "Buy milk", "assignee": null }))?;
+    let assignees = [&mine, &bens, &anyones].map(|t| t["assignee_id"].clone());
+    if assignees != [json!(kim), json!(ben), Value::Null] {
+        return Err(format!("assignees: {assignees:?}"));
+    }
+    let listed = |arguments: Value| -> Result<Vec<String>, String> {
+        let items = structured(&call_tool(&ws, "tasks_list", arguments)?)?;
+        let mut titles: Vec<String> = items["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|t| t["title"].as_str().map(str::to_string))
+            .collect();
+        titles.sort_unstable();
+        Ok(titles)
+    };
+    let cases: [(Value, &[&str]); 4] = [
+        (json!({}), &["Book flights", "Buy milk"]),
+        (
+            json!({ "assignee": "everyone" }),
+            &["Book flights", "Buy milk", "Fix the gate"],
+        ),
+        (json!({ "assignee": "unassigned" }), &["Buy milk"]),
+        (json!({ "assignee": "Ben Okafor" }), &["Fix the gate"]),
+    ];
+    for (arguments, titles) in cases {
+        let got = listed(arguments.clone())?;
+        if got != titles {
+            return Err(format!("tasks_list {arguments}: {got:?}"));
+        }
+    }
+    let updated = structured(&call_tool(
+        &ws,
+        "tasks_update",
+        json!({ "id": anyones["id"], "assignee": "me" }),
+    )?)?;
+    if updated["assignee_id"] != json!(kim) {
+        return Err(format!("tasks_update assignee: {}", updated["assignee_id"]));
+    }
+    let resp = call_tool(
+        &ws,
+        "tasks_create",
+        json!({ "title": "x", "assignee": "greg" }),
+    )?;
+    resp.same("/result/isError", json!(true))?;
+    let text = resp
+        .at("/result/content/0/text")
+        .as_str()
+        .unwrap_or_default();
+    if !text.starts_with("No member, or more than one, is called greg.") {
+        return Err(format!("unknown assignee: {text}"));
+    }
+    Ok(())
+}
+
 fn tasks_list_days(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     ws.create(

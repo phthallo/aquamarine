@@ -240,9 +240,11 @@ async fn changes(
     })))
 }
 
+/// Today's tasks for `user`: those assigned to them or to nobody.
 async fn tasks_where(
     conn: &mut PgConnection,
     ws: &Ws,
+    user: Uuid,
     condition: &str,
     date: Option<NaiveDate>,
     range: Option<(NaiveDateTime, NaiveDateTime)>,
@@ -258,7 +260,9 @@ async fn tasks_where(
     if let Some((from, to)) = range {
         query = query.bind(from).bind(to);
     }
-    tasks::rows(&query.fetch_all(&mut *conn).await?)
+    let mut found = tasks::rows(&query.fetch_all(&mut *conn).await?)?;
+    found.retain(|t| t.f.assignee_id.is_none_or(|a| a == user));
+    Ok(found)
 }
 
 /// `CalendarEvent.occurring`: the one-off events overlapping the range and
@@ -327,9 +331,11 @@ async fn today(
         .unwrap_or_else(|| time::today(ws.zone));
     let mut conn = state.pool.acquire().await?;
     let (from, to) = tasks::day_range(date, ws.zone);
+    let me = ctx.user.id;
     let scheduled = tasks_where(
         &mut conn,
         &ws,
+        me,
         "scheduled_at BETWEEN $2 AND $3 ORDER BY scheduled_at",
         None,
         Some((from, to)),
@@ -338,6 +344,7 @@ async fn today(
     let due = tasks_where(
         &mut conn,
         &ws,
+        me,
         "status <> 'done' AND scheduled_at IS NULL AND due_on = $2 ORDER BY position, created_at",
         Some(date),
         None,
@@ -346,6 +353,7 @@ async fn today(
     let overdue = tasks_where(
         &mut conn,
         &ws,
+        me,
         "status <> 'done' AND due_on < $2 ORDER BY due_on",
         Some(date),
         None,
@@ -368,9 +376,11 @@ async fn today(
     })
     .collect::<Vec<_>>();
     let inbox_count: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM tasks WHERE account_id = $1 AND parent_id IS NULL AND status = 'inbox'",
+        "SELECT COUNT(*) FROM tasks WHERE account_id = $1 AND parent_id IS NULL AND status = 'inbox' \
+         AND (assignee_id IS NULL OR assignee_id = $2)",
     )
     .bind(ws.account_id)
+    .bind(me)
     .fetch_one(&mut *conn)
     .await?;
     let now = time::now();

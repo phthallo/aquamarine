@@ -45,6 +45,9 @@ pub(super) struct Writes {
     /// The MCP client or workflow the writes are for, named on the tasks
     /// they make; `None` for the app's own AI.
     pub(super) author: Option<tasks::Creator>,
+    /// The member the tools run for: a task they make is theirs in a shared
+    /// workspace, and `tasks_list` lists theirs unless asked for others'.
+    pub(super) user: Option<Uuid>,
 }
 
 impl Writes {
@@ -53,6 +56,15 @@ impl Writes {
             changes: Changes::new(account),
             announce: Vec::new(),
             author: None,
+            user: None,
+        }
+    }
+
+    /// [`Writes::new`] for `user`.
+    pub(super) fn of(account: Uuid, user: Uuid) -> Self {
+        Self {
+            user: Some(user),
+            ..Self::new(account)
         }
     }
 }
@@ -114,6 +126,7 @@ pub(super) fn tools() -> Vec<Tool> {
         "scheduled_at": { "type": "string", "description": "ISO 8601 time" },
         "duration_minutes": { "type": "integer" },
         "reminder_minutes": { "type": ["integer", "null"], "minimum": 0, "maximum": tasks::MAX_REMINDER_MINUTES, "description": "Send a reminder this many minutes before the task's scheduled time, or before 09:00 on its due date; null removes it" },
+        "assignee": { "type": ["string", "null"], "description": "The member the task is for: their name (a first name alone will do), user id or \"me\"; null leaves it for anyone. A new task in a shared workspace is yours when this is left out." },
         "project_id": id,
         "page_id": id,
         "source_anchor": { "type": "string", "description": "HH:MM or HH:MM:SS stamp of the journal entry in page_id the task came from" },
@@ -293,9 +306,10 @@ pub(super) fn tools() -> Vec<Tool> {
         tool(
             "tasks_list",
             "read:tasks",
-            "List top-level tasks. `status` is inbox, planned or done; `date` lists the tasks scheduled or due on a day, and with `to` on every day through `to` (a week: date is its first day, to its last). `limit` defaults to 50.",
+            "List top-level tasks. `status` is inbox, planned or done; `date` lists the tasks scheduled or due on a day, and with `to` on every day through `to` (a week: date is its first day, to its last). `assignee` picks whose: a member's name or user id, \"me\", \"unassigned\" or \"everyone\"; left out, your tasks and the unassigned ones. `limit` defaults to 50.",
             json!({
                 "status": { "type": "string", "enum": STATUSES },
+                "assignee": { "type": "string" },
                 "date": { "type": "string", "description": "YYYY-MM-DD" },
                 "to": { "type": "string", "description": "YYYY-MM-DD, at most 31 days after date" },
                 "limit": { "type": "integer", "minimum": 1, "maximum": 200 },
@@ -1558,11 +1572,25 @@ async fn result(
                     tasks::day_range(to, ws.zone).1,
                 )
             });
+            let (whose, member) = match text(args, "assignee").trim() {
+                "" => ("mine", writes.user),
+                "everyone" | "anyone" | "all" => ("everyone", None),
+                "unassigned" | "none" | "nobody" => ("unassigned", None),
+                named => (
+                    "of",
+                    Some(assignee_named(conn, ws, writes.user, named).await?),
+                ),
+            };
             let rows = sqlx::query(&format!(
                 "SELECT {} FROM tasks WHERE account_id = $1 AND parent_id IS NULL \
                  AND ($2::text IS NULL OR status = $2) \
                  AND ($3::timestamp IS NULL OR scheduled_at BETWEEN $3 AND $4 \
                       OR due_on BETWEEN $6 AND $7) \
+                 AND CASE $9::text \
+                      WHEN 'mine' THEN $8::uuid IS NULL OR assignee_id IS NULL OR assignee_id = $8 \
+                      WHEN 'of' THEN assignee_id = $8 \
+                      WHEN 'unassigned' THEN assignee_id IS NULL \
+                      ELSE true END \
                  ORDER BY position, created_at LIMIT $5",
                 tasks::COLUMNS
             ))
@@ -1573,6 +1601,8 @@ async fn result(
             .bind(arg(args, "limit").map_or(50, to_i).clamp(1, 200))
             .bind(days.map(|d| d.0))
             .bind(days.map(|d| d.1))
+            .bind(member)
+            .bind(whose)
             .fetch_all(&mut *conn)
             .await?;
             task_values(conn, ws, &tasks::rows(&rows)?).await?
@@ -1598,10 +1628,24 @@ async fn result(
             body
         }
         "tasks_create" | "tasks_update" => {
-            let params = task_params(args);
+            let mut params = task_params(args);
+            if let Some(sent) = args.get("assignee") {
+                let id = match sent.as_str().map(str::trim) {
+                    None | Some("") => Value::Null,
+                    Some(named) => json!(
+                        assignee_named(conn, ws, writes.user, named)
+                            .await?
+                            .to_string()
+                    ),
+                };
+                params.0.insert("assignee_id".into(), id);
+            }
             let task = if name == "tasks_create" {
                 let mut task = tasks::Stored::new();
                 let tag_names = task.assign(&params, conn, ws).await?;
+                if let (None, Some(user)) = (args.get("assignee"), writes.user) {
+                    task.f.assignee_id = tasks::default_assignee(conn, ws.account_id, user).await?;
+                }
                 task.f.created_by = writes.author.clone();
                 tasks::insert(conn, &mut writes.changes, ws, task, tag_names).await?
             } else {
@@ -1681,6 +1725,33 @@ async fn task_values(
     stored: &[tasks::Stored],
 ) -> Result<Value, ApiError> {
     Ok(json!(tasks::serialize(conn, ws, stored).await?))
+}
+
+/// The user id of the member `named` names: "me" (the caller), a member's
+/// user id, or their name as `tasks::member_named` reads it.
+async fn assignee_named(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    me: Option<Uuid>,
+    named: &str,
+) -> Result<Uuid, ApiError> {
+    let members = tasks::members(conn, ws.account_id).await?;
+    let id = if named.eq_ignore_ascii_case("me") {
+        me
+    } else {
+        Uuid::parse_str(named).ok()
+    };
+    if let Some(member) = id.and_then(|id| members.iter().find(|m| m.user_id == id)) {
+        return Ok(member.user_id);
+    }
+    if let Some(member) = tasks::member_named(&members, named) {
+        return Ok(member.user_id);
+    }
+    let names: Vec<&str> = members.iter().map(|m| m.name.as_str()).collect();
+    Err(refused(&format!(
+        "No member, or more than one, is called {named}. The members are: {}",
+        names.join(", ")
+    )))
 }
 
 /// `task_attrs`: the ids it names are looked up in the workspace.

@@ -1251,7 +1251,7 @@ impl Toolbox {
             workspace::for_model(reply)
         } else {
             // Reads only: whatever a read logs is dropped.
-            let mut writes = Writes::new(ws.account_id);
+            let mut writes = Writes::of(ws.account_id, self.author.id);
             let reply = workspace::run(conn, ws, keys_from, &mut writes, &tool.name, &args).await?;
             workspace::for_model(reply)
         };

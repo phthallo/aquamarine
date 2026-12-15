@@ -56,6 +56,9 @@ pub struct Task {
     /// Minutes before the task's time that a reminder is sent.
     #[serde(default)]
     pub reminder_minutes: Option<i64>,
+    /// The user id of the member the task is for; none is everyone's.
+    #[serde(default)]
+    pub assignee_id: Option<String>,
     pub board_column: i64,
     pub location: Option<String>,
     pub category: Option<String>,

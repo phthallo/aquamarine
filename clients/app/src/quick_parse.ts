@@ -35,5 +35,7 @@ export function describeParsed(store: Store, parsed: Parsed) {
   const project = parsed.project_id ? store.projects.get(parsed.project_id) : undefined;
   if (project) parts.push(project.name);
   if (parsed.priority > 0 && PRIORITIES[parsed.priority]) parts.push(PRIORITIES[parsed.priority][1]);
+  const assignee = store.memberName(parsed.assignee_id);
+  if (assignee) parts.push(`For ${assignee}`);
   return parts;
 }

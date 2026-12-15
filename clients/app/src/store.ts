@@ -1,5 +1,5 @@
 import { Api, ApiError, Superseded, serverAddress, type SignInResult } from "./api";
-import type { Account, AiAction, AiContext, Calendar, CalendarDay, CalendarEvent, Change, FocusSession, FocusThen, JournalSource, Me, Notification, Page, PageKind, Project, Routine, RoutineAttrs, RoutineStep, SearchResults, Task, Today } from "./types";
+import type { Account, AiAction, AiContext, Calendar, CalendarDay, CalendarEvent, Change, FocusSession, FocusThen, JournalSource, Me, Member, Notification, Page, PageKind, Project, Routine, RoutineAttrs, RoutineStep, SearchResults, Task, Today } from "./types";
 import type { AutoplanPlacement, ImportResult, OnboardingStep, OnboardingUpdate, PagePublication, Publication, PublicationSettings } from "./types";
 import { fmtTime, isoDate, setDateFormat } from "./format";
 import { canvasLinkTitle, fileName, setLinkStyle, withoutCopyNumber } from "./note_links";
@@ -1717,6 +1717,7 @@ export class Store extends EventTarget {
       this.syncedAt = new Date();
       this.writeCopy("refreshed_at", Date.now());
       this.snapshot();
+      this.loadMembers(generation);
       // The page made its /me when it loaded; ask again once the lists show.
       // The cursor stays the one read before the lists.
       if (booted && me === booted) {
@@ -1868,6 +1869,7 @@ export class Store extends EventTarget {
         this.dropLeftWorkspaces(me, this.accounts);
         this.takeMe(me);
         this.accounts = me.accounts;
+        this.loadMembers(generation);
       }
       if (today) this.today = today;
       this._syncedDay = day;
@@ -3967,6 +3969,25 @@ export class Store extends EventTarget {
     return this.api.aiRun(prompt, memory ? { ...context, memory } : context, conversationId);
   }
 
+  // The open workspace's members, kept in the next snapshot so a start with
+  // no network still knows whether the workspace is shared. Empty until
+  // loaded, which reads as a workspace of one, so a workspace of one is
+  // never redrawn for them.
+  members: Member[] = [];
+  get shared() { return this.members.length > 1; }
+  // Whether a task is for the signed-in member: theirs, or nobody's.
+  mine(task: Pick<Task, "assignee_id">) { return !task.assignee_id || task.assignee_id === this.me?.user.id; }
+  memberName(userId: string | null | undefined) { return this.members.find((m) => m.user_id === userId)?.name ?? null; }
+  private loadMembers(generation: number) {
+    void this.api.members().then((list) => {
+      if (this.stale(generation)) return;
+      const was = this.shared;
+      const same = JSON.stringify(list.members) === JSON.stringify(this.members);
+      this.members = list.members;
+      if (!same && (was || this.shared)) this.changed();
+    }, () => {});
+  }
+
   // Whether the open workspace has one member, asked once per workspace. Not
   // knowing counts as shared, so decrypted text is never sent to be dropped.
   private aloneIn: { account: string | null; alone: Promise<boolean> } | null = null;
@@ -4273,6 +4294,7 @@ export class Store extends EventTarget {
     const kept = new Set([...this.cachedEvents().map((e) => e.id), ...this.outbox.flatMap((e) => ("id" in e ? [e.id] : []))]);
     const data = {
       me: this.me,
+      members: this.members,
       today: this.today,
       ...this.withHeld(),
       pages: [...this.pages.values()],
@@ -4683,10 +4705,12 @@ export class Store extends EventTarget {
     const raw = this.accountId ? part("snapshot") : null;
     this._snapshot = old ? null : raw;
     this._cursor = raw ? Number(part("cursor") || 0) : 0;
+    this.members = [];
     if (!raw) return;
     try {
       const data = JSON.parse(raw);
       this.me = data.me;
+      this.members = Array.isArray(data.members) ? data.members : [];
       this._sealedEvents = new Set(Array.isArray(data.sealedEvents) ? data.sealedEvents : []);
       // Saved without its text; the next sync fetches everything again.
       const kept = (r: object) => {

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
+import { filterCount } from "../src/views/task_filters";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { viewsScreen } from "../src/screens/views";
@@ -104,6 +105,41 @@ describe("views screen filters", () => {
     [...pane.el.querySelectorAll<HTMLButtonElement>(".project-bar .chip")].find((c) => c.textContent?.includes("Work"))!.click();
     expect([pane.filter.status, pane.filter.project_id]).toEqual([kept, "pr1"]);
     pane.el.remove();
+  });
+});
+
+describe("whose tasks Lists shows", () => {
+  const ben = { id: "m2", role: "member", user_id: "u2", name: "Ben", email_address: "ben@example.com", you: false, created_at: "2026-11-02T10:00:00Z" };
+  const ada = { id: "m1", role: "owner", user_id: "u1", name: "Ada", email_address: "ada@example.com", you: true, created_at: "2026-11-01T10:00:00Z" };
+  const assigned = [
+    { id: "a1", title: "Mine", status: "inbox", position: 1, tags: [], assignee_id: "u1" },
+    { id: "a2", title: "Ben's", status: "inbox", position: 2, tags: [], assignee_id: "u2" },
+    { id: "a3", title: "Anyone's", status: "inbox", position: 3, tags: [], assignee_id: null }
+  ];
+
+  it("in a shared workspace starts at Mine, keeps Everyone as a preference and leaves the filter's Clear alone", async () => {
+    const server = fakeServer({ tasks: assigned, members: [ada, ben] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const screen = viewsScreen(store, nav, "list");
+    document.body.append(screen.el);
+    await vi.waitFor(() => expect(titles(screen.el)).toEqual(["Mine", "Anyone's"]));
+    const everyone = [...screen.el.querySelectorAll<HTMLButtonElement>(".task-owner button")].find((b) => b.textContent === "Everyone")!;
+    everyone.click();
+    await vi.waitFor(() => expect(titles(screen.el)).toEqual(["Mine", "Ben's", "Anyone's"]));
+    await vi.waitFor(() => expect(store.pref("task_owner")).toBe("everyone"));
+    expect(filterCount(viewsScreen(store, nav, "list").filter)).toBe(0);
+    screen.el.remove();
+  });
+
+  it("in a workspace of one has no choice and shows every task", async () => {
+    const server = fakeServer({ tasks: assigned });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const screen = viewsScreen(store, nav, "list");
+    await wait(20);
+    expect(screen.el.querySelector(".task-owner")).toBeNull();
+    expect(titles(screen.el)).toEqual(["Mine", "Ben's", "Anyone's"]);
   });
 });
 

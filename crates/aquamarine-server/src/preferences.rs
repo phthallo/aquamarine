@@ -45,6 +45,7 @@ const MEMBER_KEYS: &[&str] = &[
     "extension_state",
     "workflow_fallback",
     "ask_model",
+    "task_owner",
 ];
 
 pub(crate) fn member_key(key: &str) -> bool {
@@ -124,7 +125,7 @@ const HASHES: &[(&str, Option<&[&str]>)] = &[
 const JOURNAL_SWEEP: &[&str] = &["off", "17:00", "18:00", "19:00", "20:00", "21:00", "22:00"];
 
 /// `Account::Preferences::DEFAULTS`, in its order.
-fn defaults() -> [(&'static str, Value); 38] {
+fn defaults() -> [(&'static str, Value); 39] {
     [
         ("theme", json!("system")),
         ("accent", json!("orange")),
@@ -183,6 +184,9 @@ fn defaults() -> [(&'static str, Value); 38] {
         // The member's model that answers on the Search page, by id;
         // blank means their chosen one.
         ("ask_model", json!("")),
+        // Whose tasks Lists shows in a shared workspace: the member's own
+        // and unassigned ones, or everyone's.
+        ("task_owner", json!("mine")),
     ]
 }
 
@@ -291,7 +295,8 @@ pub(crate) fn errors(stored: &Value) -> Vec<String> {
     let mut add = |key: &str, message: &str| {
         errors.push(format!("{} {message}", humanize(key)));
     };
-    let inclusions: [(&str, &[&str]); 13] = [
+    let inclusions: [(&str, &[&str]); 14] = [
+        ("task_owner", &["mine", "everyone"]),
         ("theme", &["system", "light", "dark"]),
         (
             "accent",
@@ -484,8 +489,9 @@ mod tests {
             "custom_css": null
         });
         let prefs = all(&stored);
-        assert_eq!(prefs.len(), 38);
+        assert_eq!(prefs.len(), 39);
         assert_eq!(prefs["link_style"], "wikilink");
+        assert_eq!(prefs["task_owner"], "mine");
         assert_eq!(prefs["theme"], "dark");
         assert_eq!(prefs["accent"], "orange");
         assert_eq!(prefs["focus_minutes"], 40);

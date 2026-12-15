@@ -11,12 +11,13 @@ import { autoplanSheet } from "./autoplan";
 import { ProjectBar } from "./projects";
 import { DraftNotice } from "./tasks";
 import { VIEWS, SHOWS_DONE, isViewId, planMove, recentlyDone, TaskView, type ViewId, type Patch } from "../views/task_views";
-import { EMPTY_FILTER, normalizeFilter, filterActive, filterCount, filterTasks, tagNames, FilterBar, type TaskFilter } from "../views/task_filters";
-import { CalendarClock, ChevronDown, ListFilter, Plus, Repeat } from "lucide-solid";
+import { EMPTY_FILTER, normalizeFilter, filterActive, filterCount, filterTasks, ownedTasks, tagNames, taskOwner, FilterBar, type TaskFilter, type TaskOwner } from "../views/task_filters";
+import { Segmented } from "~/ui/segmented";
+import { CalendarClock, ChevronDown, ListFilter, Plus, Repeat, UserRound, Users } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { ViewPicker } from "~/ui/view-picker";
 import { EmptyState } from "~/ui/empty-state";
-import { COMPACT_SCREEN_WIDTH, useBox } from "~/ui/responsive";
+import { COMPACT_SCREEN_WIDTH, atMost, useBox, useTileSize } from "~/ui/responsive";
 
 // Every task in one of the views. The chosen view is a workspace
 // preference, so the web app opens the same one.
@@ -40,6 +41,7 @@ export interface TaskViewsApi {
 }
 
 const SAVE_DELAY = 400;
+const OWNERS = [["mine", "Mine"], ["everyone", "Everyone"]] as const;
 
 export function TaskViews(props: { store: Store; nav: Nav; initial?: string | undefined; ref?: (api: TaskViewsApi) => void } & TaskViewsOptions) {
   const store = useStore(props.store);
@@ -116,7 +118,10 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
 
   props.ref?.({ get filter() { return filter(); }, get view() { return view(); } });
 
-  const tasks = createMemo(() => [...store().tasks.values()]);
+  const allTasks = createMemo(() => [...store().tasks.values()]);
+  const owner = () => taskOwner(store());
+  const tasks = createMemo(() => ownedTasks(store(), allTasks()));
+  const setOwner = (next: TaskOwner) => attempt(() => props.store.updatePreferences({ task_owner: next }));
   // The preview takes a moment to arrive; a second click would ask twice.
   const [planning, setPlanning] = createSignal(false);
   async function plan() {
@@ -143,6 +148,10 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
     return pane > 0 && pane <= COMPACT_SCREEN_WIDTH;
   });
   const shownView = () => (narrow() ? "list" : view());
+  // In a compact tile Mine / Everyone moves into the More menu, so the
+  // heading keeps its room.
+  const headSize = useTileSize(() => head);
+  const ownerInMenu = () => store().shared && atMost(headSize(), "compact");
   return (
     <>
       <Show when={!props.compact}>
@@ -150,6 +159,9 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
           {/* A project's list is titled as its tab is (workspace.tsx tabName). */}
           <h1>{props.title || (filter().project_id ? store().projects.get(String(filter().project_id))?.name : "") || "Lists"}</h1>
           <div class="actions">
+            <Show when={store().shared && !ownerInMenu()}>
+              <Segmented label="Whose tasks" class="task-owner" options={OWNERS} value={owner()} onChange={setOwner} />
+            </Show>
             <Show when={!narrow()}><ViewPicker label="View" options={VIEWS} value={view()} onChange={pick} /></Show>
             <Button size="sm" variant="outline" class={filterActive(filter()) ? "filter-btn on" : "filter-btn"} aria-expanded={showFilter() ? "true" : "false"} title="Filters" aria-label={filterCount(filter()) ? `Filters, ${filterCount(filter())} set` : "Filters"} onClick={() => setShowFilter(!showFilter())}>
               <ListFilter size={14} aria-hidden="true" />
@@ -159,6 +171,9 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
             <OverflowMenu actions={[
               { label: "Autoplan", icon: CalendarClock, collapse: "medium", title: store().offline ? "Needs a connection" : "Schedule unscheduled tasks into today's free time", disabled: store().offline || planning(), run: plan },
               { label: "Routines", icon: Repeat, collapse: "full", run: () => props.nav.open("routines") },
+              ...(ownerInMenu() ? [owner() === "mine"
+                ? { label: "Show everyone's tasks", icon: Users, collapse: "full" as const, run: () => setOwner("everyone") }
+                : { label: "Show only mine", icon: UserRound, collapse: "full" as const, run: () => setOwner("mine") }] : []),
               { label: "New task", icon: Plus, primary: true, run: () => props.nav.newTask({}) }
             ]} />
           </div>
@@ -182,7 +197,13 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
           <Button variant="link" size="sm" class="h-auto p-0" onClick={() => setFilter({ ...EMPTY_FILTER })}>Clear filters</Button>
         </p>
       </Show>
-      <Show when={tasks().length > 0} fallback={
+      <Show when={owner() === "mine" && !filterActive(filter()) && tasks().length === 0 && allTasks().length > 0}>
+        <p class="empty no-match" role="status">
+          No tasks are yours or unassigned
+          <Button variant="link" size="sm" class="h-auto p-0" onClick={() => setOwner("everyone")}>Show everyone's</Button>
+        </p>
+      </Show>
+      <Show when={allTasks().length > 0} fallback={
         <EmptyState title="No tasks yet" action={<Button size="sm" variant="outline" onClick={() => props.nav.newTask({})}>New task</Button>}>
           Tasks you add here, or write as <code>- [ ]</code> in a note, show up in this list.
         </EmptyState>

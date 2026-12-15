@@ -15,8 +15,10 @@ use uuid::Uuid;
 
 use super::{ADMIN, OWNER, ROLES, require_manager};
 use crate::auth::{Controller, Ctx, Rule};
+use crate::changes::Changes;
 use crate::params::{self, Params};
 use crate::queue::{self, Job};
+use crate::webhooks::Events;
 use crate::{ApiError, AppState, jobs, time};
 
 /// Per user, in any workspace: invitations they created or mailed in the
@@ -167,8 +169,9 @@ async fn destroy_member(
     }
     let identity: Uuid = row.try_get("identity_id")?;
     refuse_unopened_keys(&mut tx, account, identity, confirmed(&params)).await?;
-    remove(&mut tx, account, id, row.try_get("user_id")?, identity).await?;
+    let events = remove(&mut tx, account, id, row.try_get("user_id")?, identity).await?;
     tx.commit().await?;
+    events.send(&state.pool);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -202,8 +205,9 @@ async fn leave(
     }
     let identity = ctx.session.identity_id;
     refuse_unopened_keys(&mut tx, account, identity, confirmed(&params)).await?;
-    remove(&mut tx, account, id, ctx.user.id, identity).await?;
+    let events = remove(&mut tx, account, id, ctx.user.id, identity).await?;
     tx.commit().await?;
+    events.send(&state.pool);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -287,19 +291,37 @@ pub(crate) fn unopened_refusal(n: i64) -> Result<(), ApiError> {
 /// made here go (their key copies with them); their collection keys here
 /// go, each collection listed for re-keying; and their tokens bound to this
 /// workspace (scoped, MCP, key and extension tokens) are signed out, which
-/// takes the key grants to those sessions with them.
+/// takes the key grants to those sessions with them. Their tasks become
+/// unassigned; the answer is the events of those changes, to send once
+/// the transaction commits.
 pub(crate) async fn remove(
     tx: &mut PgConnection,
     account: Uuid,
     membership: Uuid,
     user: Uuid,
     identity: Uuid,
-) -> Result<(), ApiError> {
+) -> Result<Events, ApiError> {
     lock_account(&mut *tx, account).await?;
     sqlx::query("DELETE FROM memberships WHERE id = $1")
         .bind(membership)
         .execute(&mut *tx)
         .await?;
+    // Logged as changes, so other members' devices see the tasks again.
+    let unassigned: Vec<Uuid> = sqlx::query_scalar(
+        "UPDATE tasks SET assignee_id = NULL, updated_at = $3 \
+         WHERE account_id = $1 AND assignee_id = $2 RETURNING id",
+    )
+    .bind(account)
+    .bind(user)
+    .bind(time::now())
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut changes = Changes::new(account);
+    for task in unassigned {
+        changes.updated("Task", task);
+        changes.changed_fields("Task", task, &["assignee_id"]);
+    }
+    let events = changes.save(&mut *tx).await?;
     super::workflows::delete_of_member(&mut *tx, account, user).await?;
     let theirs = "account_id = $1 AND (identity_key_id IN (SELECT id FROM identity_keys WHERE identity_id = $2) \
                   OR session_id IN (SELECT id FROM sessions WHERE identity_id = $2))";
@@ -352,7 +374,7 @@ pub(crate) async fn remove(
         .bind(account)
         .execute(&mut *tx)
         .await?;
-    Ok(())
+    Ok(events)
 }
 
 /// `PATCH /settings/members/:id`: the owner makes a member an admin or an

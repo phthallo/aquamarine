@@ -1,5 +1,6 @@
 import { For, Show } from "solid-js";
 import type { Task, Project } from "../types";
+import type { Store } from "../store";
 import { taskDay } from "./task_views";
 import { Button } from "~/ui/button";
 
@@ -60,6 +61,17 @@ export function filterTasks(tasks: Task[], filter: unknown, tz?: string) {
     if (text && !haystack(t).includes(text)) return false;
     return true;
   });
+}
+
+// Whose tasks lists show, a member preference kept per workspace apart from
+// the filter, so Clear leaves it. Only a shared workspace has a choice, and
+// there it starts at the member's own tasks and the unassigned ones.
+export type TaskOwner = "mine" | "everyone";
+export function taskOwner(store: Store): TaskOwner {
+  return store.shared && store.pref("task_owner") !== "everyone" ? "mine" : "everyone";
+}
+export function ownedTasks<T extends Task>(store: Store, tasks: T[]): T[] {
+  return taskOwner(store) === "mine" ? tasks.filter((t) => store.mine(t)) : tasks;
 }
 
 function haystack(t: Task) {

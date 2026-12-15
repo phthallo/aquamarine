@@ -13,7 +13,7 @@ import { attempt, deleteNote, undoNote } from "../notify";
 import { unsavedGuard } from "./confirm";
 import { draggable, dropInto, dropTarget, type Payload } from "../dnd";
 import { moveTask, type TaskDestination } from "../task_drop";
-import { normalizeFilter, type TaskFilter } from "../views/task_filters";
+import { normalizeFilter, ownedTasks, type TaskFilter } from "../views/task_filters";
 import { FileText, Pencil, Plus } from "lucide-solid";
 
 // The server's Project::COLORS; the shared stylesheet has a `c-<name>` class for each.
@@ -28,10 +28,11 @@ export function ProjectBar(props: { store: Store; filter: TaskFilter; onFilter: 
   const f = () => normalizeFilter(props.filter);
   const openCounts = createMemo(() => {
     const counts = new Map<string, number>();
-    for (const t of store().tasks.values()) if (t.project_id && t.status !== "done") counts.set(t.project_id, (counts.get(t.project_id) ?? 0) + 1);
+    for (const t of ownedTasks(store(), [...store().tasks.values()])) if (t.project_id && t.status !== "done") counts.set(t.project_id, (counts.get(t.project_id) ?? 0) + 1);
     return counts;
   });
   const openCount = (p: Project) => openCounts().get(p.id) ?? 0;
+  const inboxCount = () => ownedTasks(store(), store().inbox).length;
   const isAll = () => !f().project_id && f().status === "open";
   const isInbox = () => !f().project_id && f().status === "inbox";
   const active = () => (f().project_id ? store().projects.get(f().project_id) : undefined);
@@ -94,7 +95,7 @@ export function ProjectBar(props: { store: Store; filter: TaskFilter; onFilter: 
     <div class="project-bar" role="toolbar" aria-label="Projects" ref={reorderTarget}>
       <Chip size="md" pressed={isAll()} onClick={() => pick({})}>All</Chip>
       <Chip size="md" pressed={isInbox()} ref={(el: HTMLButtonElement) => taskTarget(el, { kind: "inbox" })} onClick={() => pick({ status: "inbox" })}>
-        Unscheduled<Show when={store().inbox.length}><span class="count">{store().inbox.length}</span></Show>
+        Unscheduled<Show when={inboxCount()}><span class="count">{inboxCount()}</span></Show>
       </Chip>
       <For each={store().projectList}>{(p) => (
         <Chip

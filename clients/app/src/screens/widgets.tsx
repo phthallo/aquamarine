@@ -12,7 +12,7 @@ import { dayLabel, editedAt, fmtFullDate, fmtMonth, fmtRelative, fmtSecondsShort
 import { dayOf, wallClock } from "../zone";
 import { render, outline } from "../markdown";
 import { byDue, DraftNotice } from "./tasks";
-import { filterTasks } from "../views/task_filters";
+import { filterTasks, ownedTasks } from "../views/task_filters";
 import { ArrowUpRight, CalendarCheck, List as ListIcon, SlidersHorizontal } from "lucide-solid";
 import { projectEditor, projectTasks } from "./projects";
 import { WeekCard } from "./week_card";
@@ -555,7 +555,7 @@ function SimpleTasks(props: { store: Store; nav: Nav; filter?: unknown; grouped?
   const rows = createMemo(() => {
     const tz = store().pref("timezone");
     const open = (store().tasks.values() as unknown as Task[]);
-    return filterTasks([...open].filter((t) => t.status !== "done" && !t.parent_id), props.filter, tz)
+    return filterTasks(ownedTasks(store(), [...open].filter((t) => t.status !== "done" && !t.parent_id)), props.filter, tz)
       .map((t) => ({ task: t, day: taskDay(t, tz) }))
       .sort((a, b) => (a.day || "9999").localeCompare(b.day || "9999") || byDue(a.task, b.task));
   });
@@ -782,7 +782,7 @@ function RoutineWidget(props: WidgetProps) {
 function CountsWidget(props: WidgetProps) {
   const store = useStore(props.store);
   const today = () => store().today?.date || isoDate(new Date());
-  const open = () => store().openTasks;
+  const open = () => ownedTasks(store(), store().openTasks);
   const dueToday = () => open().filter((t) => taskDay(t, store().pref("timezone")) === today()).length;
   const overdue = () => open().filter((t) => { const d = taskDay(t, store().pref("timezone")); return d && d < today(); }).length;
   const Count = (p: { n: number; label: string; route: string; filter?: Record<string, unknown> }) => (
@@ -791,7 +791,7 @@ function CountsWidget(props: WidgetProps) {
   return (
     <WidgetBody>
       <div class="counts fill-rows">
-        <Count n={store().inbox.length} label="Unscheduled" route="tasks/list" filter={{ status: "inbox" }} />
+        <Count n={ownedTasks(store(), store().inbox).length} label="Unscheduled" route="tasks/list" filter={{ status: "inbox" }} />
         <Count n={dueToday()} label="Today" route="tasks/list" filter={{ from: today(), to: today() }} />
         <Count n={overdue()} label="Overdue" route="tasks/list" filter={{ to: addDays(today(), -1) }} />
         <Count n={open().length} label="Open" route="tasks/list" />
