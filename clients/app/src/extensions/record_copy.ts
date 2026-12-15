@@ -78,6 +78,10 @@ export class RecordCopy {
   private loading: Promise<Copy> | null = null;
   private saving: Promise<void> = Promise.resolve();
   private kept: Kept;
+  // When each row was last taken, put or removed here, per collection, so a
+  // list sent before that does not undo it.
+  private touched = new Map<string, Map<string, number>>();
+  private touches = 0;
 
   constructor(private store: Store) {
     this.kept = typeof indexedDB === "undefined" ? storageKept(store) : indexedDbKept();
@@ -119,10 +123,23 @@ export class RecordCopy {
 
   // Whether a list of the collection was read into the copy.
   async knows(ext: string, name: string) { return !!(await this.collections())[`${ext}/${name}`]; }
+  // Whether the copy holds every record of the collection.
+  async whole(ext: string, name: string) { return !!(await this.collections())[`${ext}/${name}`]?.full; }
+
+  // A mark to pass to `touchedSince`.
+  now() { return this.touches; }
+  touchedSince(ext: string, name: string, mark: number) {
+    return new Set([...this.touched.get(`${ext}/${name}`) ?? []].filter(([, at]) => at > mark).map(([id]) => id));
+  }
+  private touch(ext: string, name: string, id: string) {
+    const key = `${ext}/${name}`;
+    if (!this.touched.has(key)) this.touched.set(key, new Map());
+    this.touched.get(key)!.set(id, ++this.touches);
+  }
 
   // Rows the server sent. `full`: every record of the collection, so any
   // other is gone. Rows in `waiting` keep the local version: a write to
-  // them is still queued.
+  // them is still queued. True when the copy changed.
   async took(ext: string, name: string, rows: StoredRecord[], full: boolean, waiting: Set<string>) {
     const { copy, c } = await this.collection(ext, name);
     const next: Record<string, StoredRecord> = full ? Object.fromEntries(Object.entries(c.rows).filter(([id]) => waiting.has(id))) : { ...c.rows };
@@ -133,23 +150,27 @@ export class RecordCopy {
       const old = c.rows[row.id];
       if (!old || !row.updated_at || old.updated_at !== row.updated_at || String(old.tags) !== String(row.tags)) changed = true;
       next[row.id] = row;
+      this.touch(ext, name, row.id);
     }
     if (Object.keys(next).length !== Object.keys(c.rows).length) changed = true;
     c.rows = next;
     c.full ||= full;
     if (changed) this.save(copy);
+    return changed;
   }
 
   async rows(ext: string, name: string) { return Object.values((await this.collection(ext, name)).c.rows).sort(byRecent); }
   async row(ext: string, name: string, id: string): Promise<StoredRecord | null> { return (await this.collections())[`${ext}/${name}`]?.rows[id] ?? null; }
 
   async put(ext: string, name: string, row: StoredRecord) {
+    this.touch(ext, name, row.id);
     const { copy, c } = await this.collection(ext, name);
     c.rows[row.id] = row;
     this.save(copy);
   }
 
   async remove(ext: string, name: string, id: string) {
+    this.touch(ext, name, id);
     const copy = await this.collections();
     const c = copy[`${ext}/${name}`];
     if (!c || !(id in c.rows)) return;
