@@ -217,8 +217,6 @@ export interface FrameHandlers {
   menu?(ref: string, label: string, x: number, y: number, items: FrameMenuItem[], pick: (index: number) => void): void;
   // Whether the frame shows a form with changes not yet saved.
   unsaved?(dirty: boolean): void;
-  // The frame has put a render on its page.
-  drawn?(): void;
 }
 
 export interface FrameMenuItem { label: string; icon: string; danger: boolean }
@@ -363,7 +361,6 @@ export function connectFrame(frame: Frame, handlers: FrameHandlers) {
         break;
       }
       case "keys": keys = strings(m.keys, 200, 20); break;
-      case "drawn": handlers.drawn?.(); break;
       case "typing":
         if (Number.isFinite(m.top) && Number.isFinite(m.bottom)) reveal(frame.el, m.top, m.bottom);
         break;

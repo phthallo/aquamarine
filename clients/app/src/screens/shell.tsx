@@ -69,46 +69,6 @@ export interface Screen {
   // Puts focus where typing on the screen starts, such as a note's body.
   // False when the screen has no such place.
   focus?: () => boolean;
-  // Settles once the screen has painted its content, for a screen that
-  // paints after it mounts (an extension's frame). The screen before it
-  // stays on show until then, or until SWAP_WAIT_MS.
-  ready?: Promise<void>;
-}
-
-// How long a screen that is not ready yet waits before it is shown anyway,
-// with its own Loading line.
-export const SWAP_WAIT_MS = 300;
-
-// Puts `next` in `main` in place of what is there. With `stage`, a `next`
-// with `ready` is laid out hidden first, so the screen before it stays
-// painted until then. Answers a function that finishes the swap at once,
-// for a newer route.
-export function swapScreen(main: HTMLElement, next: Screen, stage: boolean, done: () => void): () => void {
-  let finished = false;
-  const finish = () => {
-    if (finished) return;
-    finished = true;
-    clearTimeout(timer);
-    next.el.classList.remove("screen-staged");
-    // Taking a frame out of the page reloads it, so the staged screen stays put.
-    if (next.el.parentNode === main) {
-      for (const child of [...main.childNodes]) if (child !== next.el) child.remove();
-    } else main.replaceChildren(next.el);
-    main.scrollTop = 0;
-    done();
-  };
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const shown = main.firstElementChild;
-  if (!stage || !next.ready || !shown) { finish(); return finish; }
-  shown.classList.add("screen-covering");
-  next.el.classList.add("screen-staged");
-  main.append(next.el);
-  timer = setTimeout(finish, SWAP_WAIT_MS);
-  // Two frames after: the new screen's own frame paints its first render
-  // a frame or so after it says it has one.
-  const afterPaint = () => requestAnimationFrame(() => requestAnimationFrame(finish));
-  next.ready.then(afterPaint, finish);
-  return finish;
 }
 
 export interface Nav {
@@ -401,8 +361,6 @@ export function Shell(props: { store: Store }) {
     return path || s.pref("start_page") || "today";
   }
 
-  // Finishes a swap still waiting for its screen, before the next one starts.
-  let finishSwap: (() => void) | null = null;
   function navigate(force = false) {
     const next = routeFromHash();
     const merged = currentRoute(next);
@@ -414,7 +372,6 @@ export function Shell(props: { store: Store }) {
       return;
     }
     if (next === route() && screen && !force) return;
-    finishSwap?.();
     const hadFocus = ws.main.contains(document.activeElement);
     const arriving = fromPalette;
     fromPalette = false;
@@ -426,19 +383,13 @@ export function Shell(props: { store: Store }) {
       arrive(hadFocus, arriving);
       return;
     }
-    // Only a tab replacing another tab stays up while the next one starts.
-    // Other screens go first, so one that saves as it closes (a note) has
-    // saved before the next one reads.
-    let old = screen;
-    if (!next.startsWith("ext/") || !route().startsWith("ext/")) { old?.dispose?.(); old = null; }
+    screen?.dispose?.();
     setRoute(next);
     ws.setRoute(next);
     screen = build(next, ws.activeTab);
-    finishSwap = swapScreen(ws.main, screen, !!old, () => {
-      finishSwap = null;
-      old?.dispose?.();
-      arrive(hadFocus, arriving);
-    });
+    ws.main.replaceChildren(screen.el);
+    ws.main.scrollTop = 0;
+    arrive(hadFocus, arriving);
   }
   // Opened from the palette, a screen takes focus where typing starts, else
   // on its heading, as one opened from a control on the old screen does.
@@ -641,7 +592,6 @@ export function Shell(props: { store: Store }) {
   }, { defer: true }));
 
   onCleanup(() => {
-    finishSwap?.();
     screen?.dispose?.();
     opener.dispose();
     unwatchFocus();

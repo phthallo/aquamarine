@@ -943,8 +943,6 @@ export function runFrame(root, port, keys, own) {
     port.post({ t: "keys", keys: [...root.querySelectorAll("[data-key]")].map((el) => el.dataset.key) });
     report();
     measure();
-    // The app keeps the screen before this one on show until now.
-    port.post({ t: "drawn" });
   };
 
   // The submit button of a form the app is still acting on. A render
