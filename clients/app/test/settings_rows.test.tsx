@@ -85,4 +85,32 @@ describe("settings rows", () => {
     el.remove();
     expect(repeated).toEqual([]);
   });
+
+  it("underline every link inside running text, so it reads as a link without its colour", async () => {
+    const underlined = cssFiles(join(repoRoot, "clients/app/src/styles"))
+      .flatMap((file) => declarations(readFileSync(file, "utf8")))
+      .filter(({ declaration }) => /^text-decoration\s*:\s*underline\b/.test(declaration))
+      .flatMap(({ selector }) => selectors(selector))
+      .filter((s) => !/:hover|:focus/.test(s));
+    const server = fakeServer();
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const el = settingsScreen(store).el;
+    document.body.append(el);
+    await tick();
+    const bare: string[] = [];
+    let checked = 0;
+    for (const tab of SETTINGS_TABS) {
+      [...el.querySelectorAll<HTMLElement>("[role=tab]")].find((t) => t.textContent === tab)!.click();
+      await tick();
+      await tick();
+      for (const a of el.querySelectorAll<HTMLAnchorElement>(":is(p, .hint, .group-hint) a")) {
+        checked++;
+        if (!underlined.some((s) => a.matches(s))) bare.push(`${tab}: ${a.textContent}`);
+      }
+    }
+    el.remove();
+    expect(checked).toBeGreaterThan(0);
+    expect(bare).toEqual([]);
+  });
 });
