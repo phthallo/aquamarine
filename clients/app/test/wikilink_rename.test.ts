@@ -46,6 +46,20 @@ describe("renameLinks", () => {
     ];
     for (const [source, old, next, out] of cases) expect(renameLinks(source, old, next), source).toBe(out);
   });
+
+  it("points links by a canvas's .canvas name at its new name, and bare links only while they go to it", () => {
+    const source = "[[Board.canvas]] [[board.CANVAS#x|y]] [[Board]] [a](Plans/Board.canvas) [b](Board.md) [c](Q4-%20map.canvas)";
+    // [old title, new title, bare links go to the canvas, rewritten]
+    const cases: [string, string, boolean, string | null][] = [
+      ["Board", "Plan", false, "[[Plan.canvas]] [[Plan.canvas#x|y]] [[Board]] [a](Plans/Plan.canvas) [b](Board.md) [c](Q4-%20map.canvas)"],
+      ["Board", "Plan", true, "[[Plan.canvas]] [[Plan.canvas#x|y]] [[Plan]] [a](Plans/Plan.canvas) [b](Plan.md) [c](Q4-%20map.canvas)"],
+      ["Q4: map", "Q1 map", false, "[[Board.canvas]] [[board.CANVAS#x|y]] [[Board]] [a](Plans/Board.canvas) [b](Board.md) [c](Q1%20map.canvas)"],
+      ["Map", "Plan", true, null]
+    ];
+    for (const [old, next, bare, out] of cases) expect(renameLinks(source, old, next, { canvas: true, bare }), `${old} ${bare}`).toBe(out);
+    // Renaming the note "Board" leaves the links that go only to the canvas.
+    expect(renameLinks(source, "Board", "Plan")).toBe("[[Board.canvas]] [[board.CANVAS#x|y]] [[Plan]] [a](Plans/Board.canvas) [b](Plan.md) [c](Q4-%20map.canvas)");
+  });
 });
 
 describe("renameCanvasLinks", () => {
@@ -76,6 +90,16 @@ describe("renameCanvasLinks", () => {
     expect(out.nodes.map((n: { file: string; x_aquamarine_page?: string }) => [n.file, n.x_aquamarine_page])).toEqual([
       ["Old place/Holiday.md", "p9"], ["Trip.md", "p2"], ["Holiday.md", undefined]
     ]);
+  });
+
+  it("points cards of a renamed canvas at its new .canvas file, and leaves note cards of the same name", () => {
+    const body = canvas(
+      { type: "file", file: "Plans/Board.canvas" },
+      { type: "file", file: "Board.md" },
+      { type: "text", text: "[[Board.canvas]] and [[Board]]" }
+    );
+    const out = JSON.parse(renameCanvasLinks(body, "Board", "Plan", "c1", { canvas: true, bare: false })!);
+    expect(out.nodes.map((n: { file?: string; text?: string }) => n.file ?? n.text)).toEqual(["Plans/Plan.canvas", "Board.md", "[[Plan.canvas]] and [[Board]]"]);
   });
 
   it("leaves a canvas that does not link the note, or is not a canvas, alone", () => {

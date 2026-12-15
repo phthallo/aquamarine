@@ -457,6 +457,8 @@ function PageEditor(props: PageViewProps) {
     const target = props.store.linkTarget(name);
     if (target) props.nav.page(target.id);
     else if (props.store.attachments.find(name)) void props.store.attachments.download(name);
+    // TODO(canvas surface): a missing "Board.canvas" (canvasLinkTitle) should
+    // make a canvas titled "Board" once the surface has a new-canvas path.
     else props.nav.newPage(name);
   }
 
