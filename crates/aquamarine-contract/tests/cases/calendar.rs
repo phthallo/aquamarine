@@ -593,7 +593,10 @@ fn feed_checks(env: &Env, down: &std::sync::atomic::AtomicBool, port: u16) -> Ou
         "/calendar_feeds",
         json!({ "url": format!("http://127.0.0.1:{port}/page.html") }),
     )?
-    .refused(422, "That link isn't a calendar file.")?;
+    .refused(
+        422,
+        "That link isn't a calendar file. Use the calendar's ICS or webcal link, and for a private calendar its secret address.",
+    )?;
     ws.post(
         "/calendar_feeds",
         json!({ "url": "ftp://example.com/a.ics" }),
