@@ -12,8 +12,6 @@ import { fmtDate, fmtDay, fmtMinutes, fmtSecondsShort, fmtTime, isoDate } from "
 import { dayOf, instant } from "../zone";
 import { draggable } from "../dnd";
 import { attempt, deleteNote, finishTask, undoNote } from "../notify";
-import { eventEditor } from "./calendar";
-import { openRecord } from "./open_reference";
 import { LoadState } from "./load_state";
 import { ZoneNotice } from "./zone_notice";
 import { DayTray } from "./today_tray";
@@ -443,9 +441,15 @@ function PlainRow(props: { store: Store; nav: Nav; row: Row | { kind: "missed"; 
   const store = useStore(props.store);
   const tz = () => store().pref("timezone") || undefined;
   const time = () => clock(props.row.at, store().timeFormat, tz());
+  // Imported on click: the home page draws this screen, and must not load
+  // the calendar and extension code with it.
   function openEvent(e: CalendarEvent) {
-    if (e.extension_id && e.record_id) openRecord(props.store, props.nav, e.extension_id, e.record_id);
-    else eventEditor(props.store, { event: e }).then((changed) => { if (changed) props.store.refresh(); });
+    const { extension_id, record_id } = e;
+    if (extension_id && record_id) {
+      void import("./open_reference").then((m) => { m.openRecord(props.store, props.nav, extension_id, record_id); });
+      return;
+    }
+    void import("./calendar").then((m) => m.eventEditor(props.store, { event: e })).then((changed) => { if (changed) props.store.refresh(); });
   }
   return (
     <Switch>

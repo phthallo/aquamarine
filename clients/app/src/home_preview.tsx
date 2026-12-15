@@ -2,7 +2,7 @@ import { render } from "solid-js/web";
 import base from "./styles/application.css?inline";
 import app from "./styles/app.css?inline";
 import kit from "./styles/ui.css?inline";
-import { AppPreview, SAMPLE_DAY } from "./ui/app_preview";
+import { SAMPLE_DAY, TodayPreview } from "./ui/today_preview";
 
 // The Today screen of the home page's app window (routes/home/app_hero.html):
 // the app's own timeline, drawn in a shadow root so the app's stylesheets and
@@ -32,5 +32,5 @@ export function mountHomePreview(slot: HTMLElement) {
   // gives the mount no width of its own.
   mount.style.cssText = "flex: 1; min-width: 0; height: 100%;";
   root.append(style, mount);
-  render(() => <AppPreview day={SAMPLE_DAY} bare />, mount);
+  render(() => <TodayPreview day={SAMPLE_DAY} />, mount);
 }

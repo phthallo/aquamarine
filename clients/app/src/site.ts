@@ -227,6 +227,14 @@ for (const host of document.querySelectorAll<HTMLElement>("[data-theme-picker]")
 }
 
 // The home page's app window shows the app's own Today screen. The docs
-// pages share this script, so they never load it.
+// pages share this script, so they never load it. It loads once the window
+// is near the viewport, so a phone that never scrolls to it never fetches it.
 const todaySlot = document.querySelector<HTMLElement>("[data-app-preview]");
-if (todaySlot) import("./home_preview").then((m) => m.mountHomePreview(todaySlot));
+if (todaySlot) {
+  const near = new IntersectionObserver((entries) => {
+    if (!entries.some((e) => e.isIntersecting)) return;
+    near.disconnect();
+    void import("./home_preview").then((m) => m.mountHomePreview(todaySlot));
+  }, { rootMargin: "200px" });
+  near.observe(todaySlot);
+}

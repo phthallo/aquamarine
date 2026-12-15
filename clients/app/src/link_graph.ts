@@ -1,7 +1,8 @@
 // A note's neighbourhood as a small graph: the notes and records it links
 // on one side, those that link it on the other. Built only from what is on
 // this device, so encrypted workspaces work the same as plain ones.
-import { CONFLICT_COPY, isNote, type Store } from "./store";
+import { CONFLICT_COPY, type Store } from "./store";
+import { isNote } from "./page_kind";
 import type { Page } from "./types";
 import { noteTitle } from "./format";
 import { coreRef, parseCoreRef, type CoreKind } from "./links";

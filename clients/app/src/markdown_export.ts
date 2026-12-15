@@ -1,5 +1,6 @@
 import { strToU8, unzipSync, zipSync, type Zippable } from "fflate";
-import { isNote, type Store } from "./store";
+import type { Store } from "./store";
+import { isNote } from "./page_kind";
 import { pageMarkdown, pagePath } from "./vault";
 
 // The workspace name as the server writes it in file names.

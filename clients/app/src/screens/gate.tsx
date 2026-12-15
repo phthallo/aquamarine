@@ -8,7 +8,8 @@ import { TextField, TextFieldInput, TextFieldLabel, TextFieldErrorMessage } from
 import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
 import { Logo } from "~/ui/logo";
 import { DuskField } from "~/ui/dusk_field";
-import { AppPreview, SAMPLE_DAY } from "~/ui/app_preview";
+import { AppPreview } from "~/ui/app_preview";
+import { SAMPLE_DAY } from "~/ui/today_preview";
 import { PersonPicture } from "~/ui/person_picture";
 import { NARROW, useMedia } from "~/ui/responsive";
 import { Mail } from "lucide-solid";

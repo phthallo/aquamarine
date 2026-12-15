@@ -1,4 +1,5 @@
-import { isNoteOrCanvas, type Store } from "../store";
+import type { Store } from "../store";
+import { isNoteOrCanvas } from "../page_kind";
 import type { Page } from "../types";
 import { attempt, undoNote } from "../notify";
 import { noteTitle } from "../format";

@@ -10,7 +10,7 @@ import type { Nav } from "./shell";
 import type { AiAction, Task } from "../types";
 import { allVerb, extensionOf, groupLabel, itemLabel, pendingTask, targetOf, type Verb } from "../ai_session";
 import { fmtDay, fmtMinutes, isoDate, parseTime } from "../format";
-import { PRIORITIES } from "./task_editor";
+import { PRIORITIES } from "../task_choices";
 import { todayDate } from "./tasks";
 import { compose, diffText, hunks, type Part } from "../text_diff";
 

@@ -1,5 +1,5 @@
 import { createSignal, createEffect, createMemo, on, onCleanup, For, Index, Match, Show, Switch } from "solid-js";
-import { Sun, ListChecks, CalendarDays, Repeat, FileText, Search, Bell, Plus, Settings, Timer, RefreshCw, CloudOff, NotebookPen, Puzzle, Rows3, FolderPlus, Check, RotateCw, Moon, SunMoon, FolderOpen, MessageSquare, SquarePlus, LogOut, ArrowLeftRight, CircleStop, SquareCheck, Menu, Folder, Inbox, MessageCircle, Star, X, LayoutGrid, Circle, ChevronDown } from "lucide-solid";
+import { Sun, Repeat, FileText, Search, Bell, Plus, Settings, Timer, RefreshCw, CloudOff, NotebookPen, Puzzle, Rows3, FolderPlus, Check, RotateCw, Moon, SunMoon, FolderOpen, MessageSquare, SquarePlus, LogOut, ArrowLeftRight, CircleStop, SquareCheck, Menu, Folder, Inbox, MessageCircle, Star, X, LayoutGrid, Circle, ChevronDown } from "lucide-solid";
 import { hostFor } from "../extensions/host";
 import { viewRoute, VIEW_ICONS } from "../extensions/view";
 import { useStore } from "../solid";
@@ -16,7 +16,7 @@ import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
 import { Logo } from "~/ui/logo";
-import { TOUCH_PHONE } from "~/ui/responsive";
+import { NARROW, TOUCH_PHONE } from "~/ui/responsive";
 import { fmtRelative, isoDate, noteTitle } from "../format";
 import { attempt, note, redoLast, undoLast } from "../notify";
 import { pageScreen } from "./pages";
@@ -44,7 +44,8 @@ import { taskEditor } from "./task_editor";
 import { viewsScreen } from "./views";
 import { NewWorkspaceDialog, renameWorkspace } from "./gate";
 import { deleteWorkspace } from "./takedown";
-import { NARROW, workspace } from "./workspace";
+import { workspace } from "./workspace";
+import { NAV } from "./nav";
 import { bridgeTaskDrag, draggable } from "../dnd";
 import { activePane, inAi, isTyping, listKey, screenKey } from "../keys";
 import { clickOpener, doubleClickMs, doubleClickOpensTab } from "../click_open";
@@ -95,11 +96,6 @@ export interface Nav {
   ai?(): void;
 }
 
-export const NAV: [string, string, Icon][] = [
-  ["today", "Today", Sun],
-  ["calendar", "Calendar", CalendarDays],
-  ["tasks", "Lists", ListChecks]
-];
 // Reached from a task or the palette, and from the sidebar once shown there.
 // The palette and notifications open over the app from the sidebar header.
 const MORE: [string, string, Icon][] = [

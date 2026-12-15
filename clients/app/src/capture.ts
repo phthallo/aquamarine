@@ -1,6 +1,7 @@
 import { isLocal, type Store } from "./store";
 import { Superseded } from "./api";
 import { isoDate } from "./format";
+import { TASK_LINE } from "./quick_parse";
 import type { AiBlock, AiRun, JournalSource } from "./types";
 import { aiNote, entryAnchor, journalEntries, journalEntry, withAddition, withJournalEntry, withoutJournalEntry } from "./journal";
 import { errorText, note, undoNote } from "./notify";
@@ -22,9 +23,6 @@ export interface SweepFound extends SweepItem { added: string | null }
 // An entry the AI would file, held while filing is set to Suggest; `filed`
 // once filed from the sweep, until undone.
 export interface FileFound { key: string; block: FilingBlock; entry: FiledEntry; filed: Filed | null; day: string | null }
-
-// A task line typed without the AI: "- [ ] call mum", "[ ] call mum".
-export const TASK_LINE = /^\s*(?:-\s*)?\[\s?\]\s+(.+)$/;
 
 type JournalBlock = Extract<AiBlock, { type: "journal" }>;
 

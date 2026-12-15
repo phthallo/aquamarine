@@ -50,9 +50,6 @@ export function zoneAt(rect: DOMRect, x: number, y: number): Side {
   return edges.reduce((a, b) => (b[1] < a[1] ? b : a))[0];
 }
 
-// Below NARROW the panes are shown one at a time instead of tiled.
-export { NARROW };
-
 export interface Workspace {
   el: HTMLElement;
   main: HTMLElement;
