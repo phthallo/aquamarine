@@ -89,7 +89,7 @@ const STEP_KEYS: &[&str] = &[
 pub(crate) const COLUMNS: &str =
     "id, name, icon, color, finish_by, days, position, archived_at, updated_at";
 
-const STEP_COLUMNS: &str =
+pub(crate) const STEP_COLUMNS: &str =
     "id, routine_id, name, icon, estimated_seconds, optional, position, page_id";
 
 pub(crate) const RUN_COLUMNS: &str =

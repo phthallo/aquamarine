@@ -437,10 +437,10 @@ pub(crate) async fn by_ids(
             (ids_of(&rows)?, routines(conn, zone, &rows).await?)
         }
         "RoutineStep" => {
-            let rows = fetch!(
-                "SELECT id, routine_id, name, icon, estimated_seconds, optional, position, page_id \
-                 FROM routine_steps WHERE id = ANY($1) AND account_id = $2"
-            )
+            let rows = fetch!(format!(
+                "SELECT {} FROM routine_steps WHERE id = ANY($1) AND account_id = $2",
+                routines::STEP_COLUMNS
+            ))
             .fetch_all(&mut *conn)
             .await?;
             let values = rows.iter().map(step).collect::<Result<Vec<_>, _>>()?;

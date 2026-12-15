@@ -3,6 +3,19 @@
 //! keys are each member's own and live in `memberships.preferences`; the
 //! rest belong to the workspace and live in `accounts.preferences`.
 use serde_json::{Map, Value, json};
+use sqlx::PgConnection;
+use uuid::Uuid;
+
+/// The stored preferences of workspace `account`, which must exist.
+pub(crate) async fn of_account(
+    conn: &mut PgConnection,
+    account: Uuid,
+) -> Result<Value, sqlx::Error> {
+    sqlx::query_scalar("SELECT preferences FROM accounts WHERE id = $1")
+        .bind(account)
+        .fetch_one(conn)
+        .await
+}
 
 /// The keys each member sets for themselves.
 const MEMBER_KEYS: &[&str] = &[

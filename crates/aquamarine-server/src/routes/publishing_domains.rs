@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
+use super::members::lock_account;
 use super::pages::publications::{self, Publication};
 use super::pages::{json_response, live};
 use crate::auth::{Controller, Ctx, Rule};
@@ -238,10 +239,7 @@ async fn create(
     let host = host.strip_suffix('.').unwrap_or(&host).to_string();
     let mut tx = state.pool.begin().await?;
     // Serializes creates in one workspace, so two cannot both pass the cap.
-    sqlx::query("SELECT id FROM accounts WHERE id = $1 FOR UPDATE")
-        .bind(ctx.account.id)
-        .execute(&mut *tx)
-        .await?;
+    lock_account(&mut tx, ctx.account.id).await?;
     let mut errors = Vec::new();
     if !valid_host(&host) {
         errors.push("Host is not a domain name".to_string());

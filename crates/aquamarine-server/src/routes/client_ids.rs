@@ -17,6 +17,19 @@ pub(crate) fn requested(params: &Params) -> Result<Option<Uuid>, ApiError> {
     sealed::client_id(params).map(Some)
 }
 
+/// Waits for, then holds until the transaction ends, the advisory lock
+/// named `key`.
+pub(crate) async fn xact_lock(conn: &mut PgConnection, key: &str) -> Result<(), sqlx::Error> {
+    // Every caller binds text: a connection caches the statement with the
+    // first caller's parameter type, and a Uuid's bytes sent as text are
+    // refused as invalid UTF-8.
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))")
+        .bind(key)
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}
+
 /// Whether `account` already has the record `id` in `table`, which makes
 /// this create a repeat. Another workspace's record with the id is a 409,
 /// and one this workspace made and then deleted is a 410, so a retry sent
@@ -30,13 +43,7 @@ pub(crate) async fn made(
     account: Uuid,
     id: Uuid,
 ) -> Result<bool, ApiError> {
-    // Text, as `pages::daily` binds to the same statement: a connection
-    // caches it with the first caller's parameter type, and a Uuid's bytes
-    // sent as text are refused as invalid UTF-8.
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))")
-        .bind(id.to_string())
-        .execute(&mut *conn)
-        .await?;
+    xact_lock(conn, &id.to_string()).await?;
     let owner: Option<Uuid> =
         sqlx::query_scalar(&format!("SELECT account_id FROM {table} WHERE id = $1"))
             .bind(id)

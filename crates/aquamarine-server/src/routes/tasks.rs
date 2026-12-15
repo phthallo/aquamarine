@@ -1229,10 +1229,7 @@ pub(crate) async fn webhook_record(
     account_id: Uuid,
     id: Uuid,
 ) -> Result<Option<String>, ApiError> {
-    let preferences: Value = sqlx::query_scalar("SELECT preferences FROM accounts WHERE id = $1")
-        .bind(account_id)
-        .fetch_one(&mut *conn)
-        .await?;
+    let preferences = crate::preferences::of_account(conn, account_id).await?;
     let ws = Ws {
         account_id,
         zone: Tz::UTC,

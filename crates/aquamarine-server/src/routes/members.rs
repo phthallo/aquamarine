@@ -124,9 +124,10 @@ async fn index(
     Ok(Json(payload(&mut conn, &ctx, &state.files).await?))
 }
 
-/// `Account#lock!` / `with_lock`: a re-key holds this row while it checks
-/// who gets the new key.
-async fn lock_account(conn: &mut PgConnection, account: Uuid) -> Result<(), ApiError> {
+/// `Account#lock!` / `with_lock`: holds the workspace's row until the
+/// transaction ends, so checks across the workspace (who gets a new key,
+/// a cap on creates) run one at a time.
+pub(crate) async fn lock_account(conn: &mut PgConnection, account: Uuid) -> Result<(), ApiError> {
     sqlx::query("SELECT id FROM accounts WHERE id = $1 FOR UPDATE")
         .bind(account)
         .execute(&mut *conn)

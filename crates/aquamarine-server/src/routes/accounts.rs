@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use super::members::lock_account;
 use super::pages::link;
 use super::sessions::accounts_of;
 use crate::auth::{Controller, Rule, Signed};
@@ -330,10 +331,7 @@ async fn add_member(
     user: Uuid,
     role: i32,
 ) -> Result<(), ApiError> {
-    sqlx::query("SELECT id FROM accounts WHERE id = $1 FOR UPDATE")
-        .bind(account)
-        .execute(&mut *conn)
-        .await?;
+    lock_account(&mut *conn, account).await?;
     // Joining a workspace that finished onboarding leaves the member's own
     // steps to do: an explicit `done: false`, where `{}` means nothing is owed.
     sqlx::query(
@@ -428,10 +426,7 @@ async fn destroy(
     if !member {
         return Err(ApiError::not_found());
     }
-    sqlx::query("SELECT id FROM accounts WHERE id = $1 FOR UPDATE")
-        .bind(account)
-        .execute(&mut *tx)
-        .await?;
+    lock_account(&mut tx, account).await?;
     let owner: Option<Uuid> = sqlx::query_scalar(
         "SELECT user_id FROM memberships WHERE account_id = $1 AND role = $2 ORDER BY id LIMIT 1",
     )
