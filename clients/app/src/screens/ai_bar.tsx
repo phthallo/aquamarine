@@ -476,6 +476,10 @@ function blockIndex(run: AiRun, block: AiBlock) {
   return i < 0 ? -2 : i;
 }
 
+// Sent from "Place on canvas" once the answer is placed, so a layout that
+// covers the canvas, such as the phone's command box, can close.
+export const AI_PLACED = "aquamarine:ai-placed";
+
 // While a canvas is open: a handle that drags the answer onto it, and
 // "Place on canvas", which puts it on the spot the thread was started on,
 // else in the middle of the view. A block a drag can't name (-2) shows
@@ -495,7 +499,7 @@ function ToCanvas(props: { store: Store; route: () => string; run: AiRun; block:
         <IconButton size="sm" class="ai-grip" label="Drag onto the canvas" title="Drag onto the canvas" tabindex="-1" {...draggable({ type: "answer", run_id: props.run.id, block: props.block }, () => props.text.slice(0, 40), true)}>
           <GripVertical size={14} />
         </IconButton>
-        <button type="button" class="link ai-link" data-tone="quiet" onClick={() => canvas().place(card(), spot())}>Place on canvas</button>
+        <button type="button" class="link ai-link" data-tone="quiet" onClick={(e) => { if (canvas().place(card(), spot())) e.currentTarget.dispatchEvent(new CustomEvent(AI_PLACED, { bubbles: true })); }}>Place on canvas</button>
       </div>
     )}</Show>
   );

@@ -65,7 +65,8 @@ export interface CardSlot {
 export interface SurfaceApi {
   root: HTMLElement;
   toCanvas(clientX: number, clientY: number): Point;
-  // Appends the nodes as one undo step and selects them.
+  // Appends the nodes as one undo step and selects them; a single card is
+  // panned into view.
   add(nodes: CanvasNode[]): void;
   edit(id: string): void;
   // The ids of the selected cards and arrows.
@@ -1140,7 +1141,9 @@ export default function Surface(props: SurfaceProps) {
     stopEditing
   });
 
-  onMount(() => props.onReady?.({ root, toCanvas: at, add, edit: (id) => { if (!props.readOnly) setEditing(id); }, selected }));
+  // One card added from outside, such as an AI answer, is panned into view.
+  const addShown = (nodes: CanvasNode[]) => { add(nodes); if (nodes.length === 1 && !props.readOnly) reveal(nodes[0]); };
+  onMount(() => props.onReady?.({ root, toCanvas: at, add: addShown, edit: (id) => { if (!props.readOnly) setEditing(id); }, selected }));
 
   // A new empty text card centred on a client point, being edited.
   function write(clientX: number, clientY: number) {
