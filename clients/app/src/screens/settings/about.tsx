@@ -103,7 +103,7 @@ export function About(props: { store: Store }) {
           <span class="version">{server() ? versionLine(server()!) : serverVersionFailed() ? "Unreachable" : "Loading"}</span>
         </Row>
         <Show when={store().operator}>
-          <Row label="Server stats" hint="Sign-ups, active people and crash reports for this server.">
+          <Row label="Server stats">
             <Button size="sm" variant="outline" onClick={() => { window.location.hash = "#/server-stats"; }}>Open</Button>
           </Row>
         </Show>
@@ -183,7 +183,7 @@ export function Diagnostics(props: { store: Store }) {
     <div class="group about">
       <h2>Diagnostics</h2>
       <CrashReports store={props.store} />
-      <Row label="Copy diagnostics" hint="Versions, workspace id, connection and recent failures. No tokens, emails or note text.">
+      <Row label="Copy diagnostics" hint="No tokens, emails or note text.">
         <Button size="sm" variant="outline" onClick={() => copyDiagnostics(props.store, serverVersion() ?? undefined)}>Copy</Button>
       </Row>
       <Row label="Recent failures" hint={failures().length ? null : "None since this window opened"}>

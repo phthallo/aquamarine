@@ -59,12 +59,12 @@ export function LauncherKey() {
   return (
     <Show when={key()}>{(k) => (
       <Show when={k().mode === "global"} fallback={
-        <Row label="Quick search key" hint="Bind a key to “aquamarine --launcher” in your desktop's keyboard settings. In Hyprland, add these lines:" block>
+        <Row label="Quick search key" hint="Bind a key to “aquamarine --launcher”. Hyprland:" block>
           <pre class="launcher-lines">{HYPRLAND_LINES}</pre>
           <div><Button size="sm" variant="outline" onClick={copy}>Copy</Button></div>
         </Row>
       }>
-        <Row label="Quick search key" hint="Opens search and the write box over any app." for="launcher-key">
+        <Row label="Quick search key" for="launcher-key">
           <div class="row">
             <input id="launcher-key" class="launcher-key" readonly value={k().keys ?? "Off"} aria-describedby="launcher-key-label"
               title="Press the new keys" onKeyDown={capture} />

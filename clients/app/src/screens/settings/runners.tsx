@@ -144,7 +144,7 @@ export function Runners(props: { store: Store }) {
               <Row label="Token" hint="Shown only once." block>
                 <Secret value={token()!} />
               </Row>
-              <Row label="On the runner's machine" hint="Paste the token when it waits for input. Once it shows a code, approve the runner under Settings > Encryption." block>
+              <Row label="On the runner's machine" hint="Paste the token, then approve under Encryption." block>
                 <Secret value={`aquamarine-runner init --server ${server()}`} />
               </Row>
               <Row label="Then start it" block>

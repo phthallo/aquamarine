@@ -143,7 +143,7 @@ export function AccountKey(props: { store: Store; copies: WorkflowKeyEntry[]; on
           <p class="muted">{LOST_DEVICE_KEY}</p>
         </Match>
         <Match when={!status() || status()!.state === "no_device_key"}>
-          <Row label="End-to-end encryption on this device" hint="Makes this device's key and checks for your account key.">
+          <Row label="End-to-end encryption on this device">
             <Button size="sm" variant="outline" disabled={waiting()} onClick={start}>Start</Button>
           </Row>
           <Show when={waiting()}>
@@ -152,23 +152,23 @@ export function AccountKey(props: { store: Store; copies: WorkflowKeyEntry[]; on
         </Match>
         <Match when={status()?.state === "none"}>
           <Show when={keys().desktop} fallback={<p class="muted">Set up the account key in the desktop app first.</p>}>
-            <Row label="Set up the account key" hint="End-to-end encrypted collections are locked with it. You get a recovery code once. Keep it somewhere safe.">
+            <Row label="Set up the account key" hint="You get a recovery code once.">
               <Button size="sm" onClick={() => run(() => keys().setUpAccountKey())}>Set up</Button>
             </Row>
           </Show>
         </Match>
         <Match when={status()?.state === "unapproved"}>
-          <Row label="Approve this device" hint="Open Settings on a desktop that holds your account key and approve this device. Check that it shows the same code.">
+          <Row label="Approve this device" hint="A desktop holding the key approves it.">
             <div class="row">
               <div class="token">{status()?.pairing_code}</div>
               <Button size="sm" variant="outline" onClick={() => refetch()}>Check again</Button>
             </div>
           </Row>
           <Show when={keys().desktop}>
-            <Row label="Use the recovery code" hint="If no other device holds the key. The code is typed into a separate window.">
+            <Row label="Use the recovery code" hint="When no other device holds the key.">
               <Button size="sm" variant="outline" onClick={() => run(() => keys().recover())}>Enter recovery code</Button>
             </Row>
-            <Row label="Replace the account key" hint="Only when the key and its recovery code are both lost.">
+            <Row label="Replace the account key" hint="Only if key and code are lost.">
               <Button size="sm" variant="danger-quiet" onClick={startOver}>Replace</Button>
             </Row>
           </Show>
@@ -177,7 +177,7 @@ export function AccountKey(props: { store: Store; copies: WorkflowKeyEntry[]; on
           <Show when={status()?.state === "reset"}>
             <p class="muted">Your account key was replaced since this device last trusted it. Continue only if you or your own device did this.</p>
           </Show>
-          <Row label="Trust the approval" hint="The device that approved this one showed this code. Continue only if they match.">
+          <Row label="Trust the approval" hint="Continue only if both devices show it.">
             <div class="row">
               <div class="token">{status()?.pairing_code}</div>
               <Button size="sm" onClick={() => run(() => keys().trustApproval())}>Codes match</Button>
@@ -191,7 +191,7 @@ export function AccountKey(props: { store: Store; copies: WorkflowKeyEntry[]; on
               : "This browser can read and write encrypted collections. Approving devices and sharing keys needs the desktop app."}
           </p>
           <Show when={full()}>
-            <Row label="Recovery code" hint="Make a new one if yours may have leaked.">
+            <Row label="Recovery code" hint="Replace it if it may have leaked.">
               <Button size="sm" variant="outline" onClick={newRecoveryCode}>Make a new recovery code</Button>
             </Row>
           </Show>

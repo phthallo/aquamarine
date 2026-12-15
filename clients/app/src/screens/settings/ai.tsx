@@ -20,12 +20,6 @@ import { AI_LAYOUTS, saveAiLayout, savedAiLayout, type AiLayout } from "../../ai
 import { saveSums, sumsOn } from "../../line_values/setting";
 import { fitText } from "~/lib/fit_text";
 
-const LAYOUT_HINT: Record<AiLayout, string> = {
-  anchored: "Answers float beside what they changed. Set per device.",
-  inplace: "Ask from the status bar. Set per device.",
-  command: `${keyLabel("Mod+J")} opens a box over the screen. Set per device.`,
-  docked: "The conversation docks under the screen. Set per device."
-};
 // The server refuses a longer About me.
 const ABOUT_ME_LIMIT = 2000;
 
@@ -88,7 +82,7 @@ export function AiSettingsPanel(props: { store: Store }) {
           <Row label="Use AI" hint={`${keyLabel("Mod+J")} opens the AI.`}>
             <Switch checked={moving() ?? s().ai_enabled} onChange={toggle}><SwitchControl size="sm" label="Use AI"><SwitchThumb /></SwitchControl></Switch>
           </Row>
-          <Row label="Layout" hint={LAYOUT_HINT[savedAiLayout()]}>
+          <Row label="Layout" hint="Set per device.">
             <select aria-label="AI layout" value={savedAiLayout()} onChange={(e) => saveAiLayout(e.currentTarget.value as AiLayout)}>
               <For each={AI_LAYOUTS}>{([value, label]) => <option value={value}>{label}</option>}</For>
             </select>
@@ -97,7 +91,7 @@ export function AiSettingsPanel(props: { store: Store }) {
             <textarea class="instructions" rows={4} aria-label="Instructions" value={s().ai_instructions} placeholder={s().ai_instructions_default} ref={(el) => queueMicrotask(() => fitText(el))}
               onInput={(e) => fitText(e.currentTarget)} onChange={(e) => saveInstructions(e.currentTarget.value)} />
           </Row>
-          <Row label="About me" hint="Sent with every request, followed by your note titled “Memory”." block>
+          <Row label="About me" hint="Sent with every request, plus note “Memory”." block>
             <textarea rows={3} maxLength={ABOUT_ME_LIMIT} aria-label="About me" value={s().ai_about_me ?? ""} onChange={(e) => saveAboutMe(e.currentTarget.value)} />
             <Button size="sm" variant="link" class="memory-link" onClick={openMemory}>{live().pageByTitle("Memory") ? "Open the Memory note" : "Make the Memory note"}</Button>
           </Row>
@@ -439,7 +433,7 @@ function DecisionModel(props: { store: Store; settings: AiSettings; enabled: boo
   const [model, setModel] = createSignal(s().decision_model ?? "");
   const [key, setKey] = createSignal("");
   const set = () => s().decision_key_set || !!s().decision_base_url;
-  const hint = "A small, fast model that classifies your notes and decides when to suggest, before your main model runs. Without one, your main model's provider does it. Used in encrypted workspaces only when you allow AI there.";
+  const hint = "Optional. Without one, your main model decides.";
   const info = () => DECISION_FORMATS[format()];
   // The default endpoint needs a key; the user's own may not.
   const keyRequired = () => !s().decision_key_set && format() === "system_one" && !baseUrl().trim();
@@ -553,7 +547,7 @@ function WebSearch(props: { store: Store; search: AiWebSearch | null; enabled: b
   return (
     <div class="group">
       <h2>Web search</h2>
-      <p class="group-hint">Lets models whose provider has no search built in look things up on the web. Any API in the same format works with its base URL.</p>
+      <p class="group-hint">For models without built-in search.</p>
       <Show when={props.search && !editing() ? props.search : null} fallback={
         <AddForm label="Add web search" open={editing()} onOpen={edit}>
           <form class="row block ai-form" onSubmit={save}>
@@ -675,7 +669,7 @@ function Servers(props: { store: Store; servers: AiServer[]; enabled: boolean; o
   return (
     <div class="group">
       <h2>MCP servers</h2>
-      <p class="group-hint">Servers your AI calls. Apps that reach this workspace are under <a href="#/settings/sign-in-and-devices/mcp-clients">MCP clients</a>.</p>
+      <p class="group-hint">Apps reaching this workspace are under<a href="#/settings/sign-in-and-devices/mcp-clients">MCP clients</a>.</p>
       <For each={props.servers} fallback={<div class="row empty">No MCP servers</div>}>{(s) => (
         <>
           <Row label={s.name} hint={hint(s)}>

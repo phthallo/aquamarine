@@ -28,7 +28,7 @@ export function Export(props: { store: Store }) {
       <Row label="Everything as JSON">
         <Button size="sm" variant="outline" disabled={busy() !== null} onClick={() => download("json")}>{busy() === "json" ? "Preparing" : "Download"}</Button>
       </Row>
-      <Row label="Notes as Markdown" hint="A zip that opens in Obsidian, one folder per note with subpages.">
+      <Row label="Notes as Markdown" hint="A zip that opens in Obsidian.">
         <Button size="sm" variant="outline" disabled={busy() !== null} onClick={() => download("zip")}>{busy() === "zip" ? "Preparing" : "Download"}</Button>
       </Row>
     </>

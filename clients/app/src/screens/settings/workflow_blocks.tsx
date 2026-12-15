@@ -665,19 +665,16 @@ export function WorkflowBlocksForm(props: Props) {
         <DayChecks codes={(s.start.days || "").split(",").filter(Boolean)} onChange={(codes) => setStart(s.key, "days", DAYS.map(([code]) => code as string).filter((code) => codes.includes(code)).join(","))} values={DAYS.map(([code, label]) => [code, label])} />
       </Show>
       <Show when={s.start.kind === "change" && s.start.on_record === "Page" && s.start.on_action === "updated"}>
-        <div class="hint">Starts at most once every 5 minutes while the note is being edited.</div>
+        <div class="hint">At most once every 5 minutes.</div>
       </Show>
       <Show when={s.start.missing && props.invalid?.card !== s.key}>
-        <div class="hint">{records().some((r) => r.extension_id && r.extension_id === s.start.extension_id) ? "This extension no longer has this collection" : "This extension is no longer installed"}, so this start does nothing. Remove it to change the starts or conditions.</div>
+        <div class="hint">{records().some((r) => r.extension_id && r.extension_id === s.start.extension_id) ? "Collection removed" : "Extension removed"}, so this never starts.</div>
       </Show>
       <Show when={s.start.on_record === EXTENSION && entryOf(s.start)?.sealed}>
-        <div class="hint">Encrypted, so conditions can check only its tags and who made the change.</div>
+        <div class="hint">Encrypted: conditions see only tags and author.</div>
       </Show>
       <Show when={s.start.kind === "call"}>
-        <div class="hint">
-          A token or MCP client allowed to run workflows can ask.
-          {props.noInput === "tool" ? " It can't send text, because this workflow runs one tool." : props.noInput === "key" ? " It can't send text, because this workflow holds a key copy." : ""}
-        </div>
+        <div class="hint">{props.noInput === "tool" ? "Runs one tool: callers can't send text." : props.noInput === "key" ? "Holds a key: callers can't send text." : "Started by tokens allowed to run workflows."}</div>
       </Show>
       {/* The saved warning is about the start and clock as saved, so an edit to either clears it. */}
       <Show when={s.start.id && props.warning?.starts.includes(s.start.id) && !touched().has(s.key) && clockText() === savedClock}>
@@ -984,7 +981,7 @@ export function WorkflowBlocksForm(props: Props) {
             </div>
           </Show>
           <Show when={draft().clock.length && draft().items.length}><div class="wf-join">and</div></Show>
-          <Show when={draft().starts.length} fallback={<div class="hint">Conditions apply only when the workflow has a start.</div>}>
+          <Show when={draft().starts.length} fallback={<div class="hint">Conditions need a start.</div>}>
             <Show when={unchecked()}><div class="hint">{unchecked()}</div></Show>
           </Show>
           <Show when={draft().items.length > 1}>

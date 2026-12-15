@@ -124,24 +124,16 @@ function General(props: { store: Store }) {
       <PrefRow store={props.store} name="task_view" />
       <ManagersOnly store={props.store}>
         <PrefRow store={props.store} name="timezone" label="Time zone" />
-        <Row label="Formats" for="pref-time_format">
-          <div class="row">
-            <Pref store={props.store} name="time_format" label="Clock" />
-            <Pref store={props.store} name="date_format" label="Dates" />
-          </div>
-        </Row>
+        <PrefRow store={props.store} name="time_format" />
+        <PrefRow store={props.store} name="date_format" />
         <PrefRow store={props.store} name="week_start" />
         <PrefRow store={props.store} name="link_style" />
       </ManagersOnly>
       <Show when={!touchPhone()}>
-        <Row label="Double-click opens in a new tab" for="pref-double_click_new_tab" hint="A single click then waits a moment before it opens.">
-          <div class="row">
-            <Show when={store().preferences.double_click_new_tab === true}>
-              <Pref store={props.store} name="double_click_ms" label="Double-click speed" />
-            </Show>
-            <Pref store={props.store} name="double_click_new_tab" />
-          </div>
-        </Row>
+        <PrefRow store={props.store} name="double_click_new_tab" />
+        <Show when={store().preferences.double_click_new_tab === true}>
+          <PrefRow store={props.store} name="double_click_ms" />
+        </Show>
       </Show>
       <StartOnLogin />
       <LauncherKey />
@@ -164,7 +156,7 @@ function StartOnLogin() {
   });
   return (
     <Show when={on() !== null}>
-      <SwitchRow label="Start when you log in" hint="Opens in the tray, so workflows run while the window is closed." checked={on()!} onChange={set} />
+      <SwitchRow label="Start when you log in" hint="Workflows run while the window is closed." checked={on()!} onChange={set} />
     </Show>
   );
 }
@@ -201,7 +193,7 @@ function Email(props: { store: Store }) {
 function SearchAnswers(props: { store: Store }) {
   return (
     <div class="group">
-      <p class="group-hint">Questions typed on the Search page are answered from your notes by one of your own models.</p>
+      <p class="group-hint">Answers Search questions from your notes.</p>
       <AskModel store={props.store} />
     </div>
   );
@@ -229,7 +221,7 @@ function Workspace(props: { store: Store }) {
   return (
     <>
       <div class="group">
-        <Row label="Name" for="workspace-name" hint={store().manager ? undefined : "Only the owner and admins can rename it."}>
+        <Row label="Name" for="workspace-name" hint={store().manager ? undefined : "Only owners and admins can rename it."}>
           <input type="text" id="workspace-name" maxLength={100} value={store().workspaceName} disabled={!store().manager || store().offline}
             onChange={(e) => {
               const input = e.currentTarget;
@@ -239,7 +231,7 @@ function Workspace(props: { store: Store }) {
             }} />
         </Row>
         <Show when={vault()?.skipped && !vault().enabled}>
-          <Row label="Folder" hint={`None: notes are kept only on the Aquamarine server at ${store().server}, with no copy as files on this phone.`}>
+          <Row label="Folder" hint="None: notes stay only on the server.">
             <Button size="sm" variant="outline" onClick={chooseVault}>Choose folder</Button>
           </Row>
         </Show>
@@ -475,7 +467,7 @@ function SubpageBody(props: { store: Store }) {
         <Match when={sub() === "saved-themes"}><div class="group"><ThemeEditor store={props.store} part="saved" /></div></Match>
         <Match when={sub() === "custom-css"}>
           <div class="group">
-            <PrefRow store={props.store} name="custom_css" block label="CSS" hint={`Loads after the theme's colours. Variables: ${CSS_VARIABLES}.`} />
+            <PrefRow store={props.store} name="custom_css" block label="CSS" hint={`Variables: ${CSS_VARIABLES}.`} />
             <PrefRow store={props.store} name="custom_css_in_extensions" label="Apply it to extension views and widgets" hint={null} />
           </div>
         </Match>

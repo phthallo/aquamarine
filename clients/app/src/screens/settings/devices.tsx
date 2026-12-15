@@ -255,11 +255,11 @@ export function McpAccess(props: { store: Store }) {
     <>
       <div class="group">
         <h2>MCP clients</h2>
-        <p class="group-hint">Apps that reach this workspace. The servers your AI calls are under <a href="#/settings/models-and-tools/mcp-servers">MCP servers</a>.</p>
-        <Row label="Server address" hint="Give an MCP client this address and a device token." block>
+        <p class="group-hint">Servers your AI calls are under<a href="#/settings/models-and-tools/mcp-servers">MCP servers</a>.</p>
+        <Row label="Server address" hint="Give it to an MCP client." block>
           <Secret value={address()} />
         </Row>
-        <Row label="Device token" hint="Make one under Apps and tokens.">
+        <Row label="Device token">
           <a href="#/settings/sign-in-and-devices">Apps and tokens</a>
         </Row>
         <Show when={encrypted().length && keys().desktop}>
