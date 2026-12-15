@@ -78,12 +78,20 @@ const STAGES = ["Sign in", "Workspace", "Set up"];
 
 // Where the person is in setting up: signing in, the workspace, then the
 // questions that set it up. Not shown to someone back after setting up.
-export function SetupSteps(props: { at: number; returning?: boolean }) {
+// `part` fills the current stage's bar to how far through its screens the
+// person is, the first of them counting as one.
+export function SetupSteps(props: { at: number; returning?: boolean; part?: { step: number; of: number } }) {
+  const current = (i: number) => i === props.at;
   return (
     <Show when={!props.returning}>
       <ol class="setup-steps" aria-label="Setup">
         <For each={STAGES}>{(name, i) => (
-          <li classList={{ on: i() <= props.at }} aria-current={i() === props.at ? "step" : undefined}>{name}</li>
+          <li classList={{ on: i() < props.at || (current(i()) && !props.part), part: current(i()) && !!props.part }}
+            style={current(i()) && props.part ? { "--done": `${(props.part.step / props.part.of) * 100}%` } : undefined}
+            aria-current={current(i()) ? "step" : undefined}>
+            {name}
+            <Show when={current(i()) && props.part}>{(part) => <span class="sr-only">, {part().step} of {part().of}</span>}</Show>
+          </li>
         )}</For>
       </ol>
     </Show>
