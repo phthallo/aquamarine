@@ -219,7 +219,7 @@ function listPage(recipes, everyone, size) {
   }).join("");
   const empty = everyone.length
     ? `<div class="ext-empty"><p>No recipe matches these filters.</p><button type="button" class="btn" data-action="clear">Show all recipes</button></div>`
-    : `<div class="ext-empty"><p>Write one in, or import one from a web page.</p><button type="button" class="btn" data-go="new">Add a recipe</button></div>`;
+    : `<div class="ext-empty"><p>No recipes yet.</p><button type="button" class="btn" data-go="new">Add a recipe</button></div>`;
   const count = filterCount();
   const toggle = everyone.length
     ? `<button type="button" class="btn small${count ? " on" : ""}" data-action="filters" aria-pressed="${showFilters}">${count ? `Filter · ${count}` : "Filter"}</button>`
