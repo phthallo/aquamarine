@@ -349,7 +349,7 @@ function stepFieldset(step, i, steps, inputs) {
       `<label class="ext-field recipe-instruction"><span>Instruction</span><textarea name="step_instruction[]" rows="2" maxlength="2000" placeholder="e.g. cream together until fluffy">${escape(step.instruction || "")}</textarea></label>` +
       `<label class="ext-field recipe-minutes"><span>Minutes</span><input type="number" name="step_minutes[]" value="${escape(step.minutes ?? "")}" min="0" step="1"></label>` +
     `</div>` +
-    `<label class="ext-field"><span>Ingredients it adds, one per line</span><textarea name="step_ingredients[]" rows="${Math.max(2, (step.ingredients || []).length + 1)}" placeholder="e.g. ½ cup butter, softened">${escape((step.ingredients || []).map(ingredientLine).join("\n"))}</textarea></label>` +
+    `<label class="ext-field"><span>Ingredients it adds, one per line</span><textarea name="step_ingredients[]" data-refresh="preview" rows="${Math.max(2, (step.ingredients || []).length + 1)}" placeholder="e.g. ½ cup butter, softened">${escape((step.ingredients || []).map(ingredientLine).join("\n"))}</textarea></label>` +
     // What the lines were read as, each in its category's colour.
     ((step.ingredients || []).length ? `<ul class="ext-chips recipe-parsed" aria-label="Read as">${step.ingredients.map((g) => `<li class="recipe-cat-${categoryOf(g)}" title="${escape(CATEGORY_NAMES.get(categoryOf(g)) || "")}">${ingredientText(g, 1)}</li>`).join("")}</ul>` : "") +
     (earlier ? `<fieldset class="recipe-uses"><legend>Combines</legend>${earlier}</fieldset>` : "") +
@@ -591,7 +591,8 @@ aquamarine.views.register({
     // Enter in the address field presses the hidden Save, so a form with an
     // address and no name imports too.
     const importUrl = String(data.import_url || "").trim();
-    if (name === "save" && (data.op === "import" || (importUrl && !String(data.recipe_name || "").trim()))) {
+    const saving = !data.op || data.op === "save";
+    if (name === "save" && (data.op === "import" || (saving && importUrl && !String(data.recipe_name || "").trim()))) {
       if (!importUrl) { problem = "Paste the address of a recipe page."; drafts.set(path, formToDraft(data)); return; }
       try {
         drafts.set(path, importedDraft(await aquamarine.web.recipe(importUrl)));

@@ -280,6 +280,19 @@ other: "Saving…" shows only when a save takes more than 400 ms, and a
 failed save shows "Couldn't save." with Retry. Write no caption about
 saving next to it.
 
+### Redrawing while someone types
+
+```html
+<textarea name="step_ingredients[]" data-refresh="preview"></textarea>
+```
+
+A field inside a form with `data-action` that has `data-refresh` sends the
+whole form to that action 300 ms after typing pauses, with `op` set to the
+attribute's value. Keep what the form holds as a draft and draw the page
+again from it, such as the ingredients a recipe step reads. Nothing is
+saved. The field being typed in keeps its text and caret through the
+render.
+
 ## ui.confirm
 
 A button that asks in the app's own dialog before it runs an action:

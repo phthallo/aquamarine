@@ -2415,6 +2415,11 @@ describe("extension tabs", () => {
     expect(editing.querySelector("form")!.getAttribute("data-guard")).toBe("");
     await act("save", { ...BANANA_BREAD, step_ingredients: ingredients, op: "add" }, `${bread}/edit`);
     expect((await render(`${bread}/edit`)).querySelector("form")!.getAttribute("data-guard")).toBe("ready");
+    // Typing in an ingredients box redraws its chips; an address with no name yet is not imported.
+    await act("save", { recipe_name: "", import_url: "https://example.com/toast", step_index: ["0"], step_instruction: ["Toast"], step_ingredients: ["1 slice bread"], op: "preview" }, "new");
+    const typing = await render("new");
+    expect([...typing.querySelectorAll(".recipe-parsed li")].map((li) => li.textContent)).toEqual(["1 slice bread"]);
+    expect(typing.querySelector(".ext-error")).toBeNull();
     const groups = [...(await render(bread)).querySelectorAll(".recipe-ingredients h3")].map((h) => `${h.textContent}: ${[...h.nextElementSibling!.querySelectorAll("li")].map((li) => li.textContent).join("; ")}`);
     expect(groups).toEqual([
       "Produce: 3 ripe bananas, mashed",
@@ -2945,6 +2950,36 @@ describe("extension tabs", () => {
     await settle();
     expect(acted).toHaveLength(2);
     expect(acted[1]).toEqual(["notes", { notes: "Likes tea, not coffee" }]);
+    frame.destroy();
+  });
+
+  it("sends a data-refresh field's form once typing pauses, and keeps the field and its caret through the render that follows", async () => {
+    const frame = inlineFrame("view");
+    document.body.append(frame.el);
+    const acted: [string, Record<string, unknown>][] = [];
+    connectFrame(frame, { note: () => {}, url: () => {}, command: () => {}, suggest: () => [], act: (action, data) => acted.push([action, data]) });
+    const form = (lines: string, read: string) => `<form data-action="save"><input name="recipe_name" value="Bread"><textarea name="lines" data-refresh="preview">${lines}</textarea><p class="read">${read}</p></form>`;
+    frame.post({ t: "render", html: sanitizeView(form("", "")) });
+    await settle();
+    const lines = () => frame.el.querySelector<HTMLTextAreaElement>("textarea[name=lines]")!;
+    lines().focus();
+    for (const typed of ["1/2 cup", "1/2 cup flour"]) {
+      lines().value = typed;
+      lines().setSelectionRange(typed.length, typed.length);
+      lines().dispatchEvent(new Event("input", { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    expect(acted).toEqual([]);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(acted).toEqual([["save", { recipe_name: "Bread", lines: "1/2 cup flour", op: "preview" }]]);
+
+    // The view's redraw reads the line as ½ cup flour; the person keeps what they typed.
+    lines().value = "1/2 cup flour, sifted";
+    lines().setSelectionRange(5, 5);
+    frame.post({ t: "render", html: sanitizeView(form("½ cup flour", "½ cup flour")) });
+    await settle();
+    expect(frame.el.querySelector(".read")!.textContent).toBe("½ cup flour");
+    expect([lines().value, lines().selectionStart, frame.el.ownerDocument.activeElement === lines()]).toEqual(["1/2 cup flour, sifted", 5, true]);
     frame.destroy();
   });
 

@@ -712,6 +712,11 @@ export function runFrame(root, port, keys, own) {
   // focus, one at a time. A render ends a save; "idle" means it failed.
   var AUTOSAVE_MS = 1000;
   var SLOW_MS = 400;
+  // A field marked data-refresh sends its whole form, with `op` set to the
+  // attribute's value, once typing pauses, so the view can redraw what it
+  // reads from the field. The render keeps the field and its caret.
+  var REFRESH_MS = 300;
+  var refreshTimer = null;
   var timers = new Map();
   var queued = [];
   var inFlight = null;
@@ -869,6 +874,13 @@ export function runFrame(root, port, keys, own) {
       if (s && !(inFlight && inFlight.name === input.name)) s.textContent = "";
       clearTimeout(timers.get(input.name));
       timers.set(input.name, setTimeout(() => autosave(input.name, false), AUTOSAVE_MS));
+    }
+    if (input.matches?.("[data-refresh]") && input.form?.dataset.action) {
+      clearTimeout(refreshTimer);
+      refreshTimer = setTimeout(() => {
+        if (!root.contains(input)) return;
+        port.post({ t: "act", action: input.form.dataset.action, data: { ...fields(input.form, null), op: input.dataset.refresh } });
+      }, REFRESH_MS);
     }
   });
   root.addEventListener("focusout", (e) => {
