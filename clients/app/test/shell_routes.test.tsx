@@ -59,9 +59,10 @@ describe("the sidebar in the shell", () => {
     document.body.append(root);
     const dispose = render(() => <Shell store={store} />, root);
     await wait(30);
-    const stops = [...root.querySelectorAll<HTMLElement>(".side a[href], .side button, .side [tabindex]:not([tabindex='-1'])")];
-    expect(stops[0]!.getAttribute("aria-label")).not.toBe("Resize sidebar");
-    expect(stops.at(-1)!.getAttribute("aria-label")).toBe("Resize sidebar");
+    const stops = [...root.querySelectorAll<HTMLElement>("a[href], button, [tabindex]:not([tabindex='-1'])")];
+    const inSidebar = stops.filter((el) => el.closest(".side"));
+    expect(inSidebar[0]!.getAttribute("aria-label")).not.toBe("Resize sidebar");
+    expect(stops[stops.indexOf(inSidebar.at(-1)!) + 1]!.getAttribute("aria-label")).toBe("Resize sidebar");
     dispose();
   });
 

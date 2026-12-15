@@ -894,9 +894,9 @@ export function Shell(props: { store: Store }) {
             <div class="side-panel">{notesPanel()}</div>
           </Show>
         </Show>
-        {/* Last, so it is the sidebar's last Tab stop rather than its first. */}
-        <SidebarResizer width={sidebar.width()} set={sidebar.set} />
       </aside>
+      {/* Outside the sidebar, which clips, so it can sit in the gap beside it. */}
+      <SidebarResizer width={sidebar.width()} set={sidebar.set} />
       <main class="content">{ws.el}</main>
       {/* Before the day's data loads (offline, a failed sync) it is this device's date. */}
       <Show when={chatOpen() && (store().today?.date || isoDate(new Date()))} keyed>{(date) => (

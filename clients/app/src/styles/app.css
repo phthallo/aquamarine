@@ -136,7 +136,7 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
   grid-template-rows: minmax(0, 1fr) auto auto auto;
   height: 100%;
 }
-.app > .side { grid-row: 1 / 4; }
+.app > .side { grid-row: 1 / 4; grid-column: 1; }
 .app > .content { grid-row: 1; grid-column: 2; }
 .app > .today-tray { grid-row: 2; grid-column: 2; }
 .app > .ai-bar { grid-row: 3; grid-column: 2; }
@@ -605,7 +605,7 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
   /* The whole drawer scrolls, so a short landscape screen reaches the tree. */
   .app > .side .tree { flex: none; overflow: visible; }
   .app.drawer-open > .side { transform: none; visibility: visible; box-shadow: var(--shadow); transition: transform 200ms var(--ease-out); }
-  .app > .side .side-resizer { display: none; }
+  .app > .side-resizer { display: none; }
   /* The bottom bar has these; Edit still lists them for the desktop sidebar. */
   .app > .side nav > a:is([href="#/today"], [href="#/calendar"], [href="#/tasks"], [href="#/pages"]) { display: none; }
   /* Same layer as the drawer, which comes after it in the DOM and so paints above it. */
@@ -761,7 +761,9 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 }
 @media (hover: hover) and (pointer: fine) { .side .workspace:hover { background: var(--state-hover); } }
 .side .head { display: flex; flex: none; align-items: center; gap: 2px; padding: 6px 8px 0; }
-.side-resizer { position: absolute; top: 0; right: 0; bottom: 0; z-index: calc(var(--z-raised) + 1); width: 4px; cursor: col-resize; touch-action: none; }
+/* Centred on the sidebar's right border, or in the gap with rounded panels. */
+.app > .side-resizer { grid-row: 1 / 4; grid-column: 1; justify-self: end; position: relative; z-index: calc(var(--z-raised) + 1); width: 4px; margin-right: -1.5px; cursor: col-resize; touch-action: none; }
+[data-panels="rounded"] .app > .side-resizer { margin: var(--gap) calc(-2px - var(--gap) / 2) 0 0; }
 .side-resizer:focus-visible, .resizing-sidebar .side-resizer { background: color-mix(in srgb, var(--accent) 40%, transparent); outline: none; }
 @media (hover: hover) and (pointer: fine) { .side-resizer:hover { background: color-mix(in srgb, var(--accent) 40%, transparent); outline: none; } }
 .resizing-sidebar, .resizing-sidebar * { cursor: col-resize !important; user-select: none; }
