@@ -574,7 +574,8 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
   .app > .bottom-nav { grid-row: 6; grid-column: 1; }
   .mobile-bar .icon-btn { flex: none; }
   .mobile-bar .pane-switch-slot { flex: 1; min-width: 0; align-self: stretch; display: flex; align-items: center; }
-  .app > .side { position: fixed; inset: 0 auto 0 0; z-index: var(--z-drawer); width: calc(min(300px, 85vw) + env(safe-area-inset-left)); padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom) env(safe-area-inset-left); overflow-y: auto; overscroll-behavior: contain; transform: translateX(-100%); visibility: hidden; transition: transform 200ms var(--ease-out), visibility 0s linear 200ms; }
+  /* Starts under the note strip (--note-h), which already covers the top inset. */
+  .app > .side { position: fixed; inset: var(--note-h, 0px) auto 0 0; z-index: var(--z-drawer); width: calc(min(300px, 85vw) + env(safe-area-inset-left)); padding: max(0px, env(safe-area-inset-top) - var(--note-h, 0px)) 0 env(safe-area-inset-bottom) env(safe-area-inset-left); overflow-y: auto; overscroll-behavior: contain; transform: translateX(-100%); visibility: hidden; transition: transform 200ms var(--ease-out), visibility 0s linear 200ms; }
   /* The whole drawer scrolls, so a short landscape screen reaches the tree. */
   .app > .side .tree { flex: none; overflow: visible; }
   .app.drawer-open > .side { transform: none; visibility: visible; box-shadow: var(--shadow); transition: transform 200ms var(--ease-out); }
