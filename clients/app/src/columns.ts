@@ -153,7 +153,7 @@ export function withoutMarkers(lines: string[]): string[] {
 }
 
 // The last line of the fenced code block that opens at `at`, or `at`.
-function skipFence(lines: string[], at: number) {
+export function skipFence(lines: string[], at: number) {
   const open = lines[at].match(FENCE);
   if (!open) return at;
   for (let i = at + 1; i < lines.length; i++) {

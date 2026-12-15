@@ -5,6 +5,7 @@ import { isRawLabel, urlLabel } from "./link_label";
 import { calloutType } from "./callout";
 import { linkText, mergeDateWords, pathLinkName, proseDatesIn } from "./note_links";
 import { MARK, columnsHtml, markColumns, withoutMarkers } from "./columns";
+import { imageSize } from "./image_size";
 
 // Obsidian-flavoured Markdown: frontmatter, [[wikilinks]], ==highlights==,
 // %%comments%%, footnotes, #tags and > [!type] callouts on top of GitHub
@@ -33,9 +34,10 @@ const MD_LINK = /\[((?:\\.|[^\]\\\n])*)\]\([^)\n]*\)/g;
 
 // One line of Markdown as a reader sees it: no heading, list, quote or
 // checkbox marks, no emphasis or code marks, links as their labels and no
-// embeds.
+// embeds. The lines around an aligned block read as nothing.
 export function plainText(line: string) {
   return line
+    .replace(/^<div align="(?:left|center|right|justify)">\s*$|^<\/div>\s*$/, "")
     .replace(LINE_MARKS, "")
     .replace(EMBED, "")
     .replace(WIKILINK, (_, _embed: string, title: string, label: string | undefined) => (label ?? title).trim())
@@ -406,11 +408,11 @@ function attachmentNode(l: WikiMatch, found: { name: string; url: string | null;
   if (image && found.url) {
     const img = document.createElement("img");
     img.src = found.url;
-    // Obsidian's `![[photo.png|300]]` sets the width.
-    const size = stripEdges(l.alias ?? "").match(/^(\d+)(?:x(\d+))?$/);
-    if (size) img.width = Number(size[1]);
+    // Obsidian's `![[photo.png|300]]` or `![[photo.png|a dog|300]]` sets the width.
+    const size = imageSize(stripEdges(l.alias ?? ""), true);
+    if (size) img.width = size.width;
     // A file name says nothing about the picture.
-    img.alt = size || wikiText(l) === l.title ? "" : wikiText(l);
+    img.alt = size ? size.alt : wikiText(l) === l.title ? "" : wikiText(l);
     img.setAttribute("loading", "lazy");
     img.setAttribute("decoding", "async");
     img.className = "attachment-image";
@@ -600,6 +602,12 @@ marked.use({
       if (note) return `<a href="#" class="wikilink" data-wiki="${escapeAttr(note)}">${words}</a>`;
       const label = isRawLabel(text, href) && urlLabel(href);
       return label ? `<a href="${escapeAttr(href)}" title="${escapeAttr(href)}">${escapeAttr(label)}</a>` : false;
+    },
+    // Obsidian's `![a dog|300](x.png)` sets the width.
+    image({ href, title, text }: Tokens.Image) {
+      const size = imageSize(text, false);
+      if (!size) return false;
+      return `<img src="${escapeAttr(href)}" alt="${escapeAttr(size.alt)}" width="${size.width}"${size.height ? ` height="${size.height}"` : ""}${title ? ` title="${escapeAttr(title)}"` : ""}>`;
     },
     blockquote({ tokens }: Tokens.Blockquote) {
       const html = this.parser.parse(tokens);

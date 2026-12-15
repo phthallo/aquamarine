@@ -6,8 +6,9 @@ import { Fragment, Schema, type Node, type NodeSpec } from "prosemirror-model";
 import { MarkdownParser, MarkdownSerializer, defaultMarkdownParser, defaultMarkdownSerializer, schema as base, type MarkdownSerializerState } from "prosemirror-markdown";
 import { parseAnyRef } from "../references";
 import { linkText, noteLinkParts } from "../note_links";
-import { BREAK, END, FENCE, START, marker, regions, type Marker } from "../columns";
+import { BREAK, END, FENCE, START, marker, regions, skipFence, type Marker } from "../columns";
 import { calloutHeader, calloutType, isCalloutKind } from "../callout";
+import { imageSize, sizeText } from "../image_size";
 
 // Markdown to and from the rich editor's document. A page body is cut into
 // its blocks and each block remembers the text it came from; a block the
@@ -32,7 +33,31 @@ const pastedTight = (dom: HTMLElement) => {
   return ![...dom.children].some((li) => li.querySelectorAll(":scope > p").length > 1);
 };
 
+// A paragraph or heading on the page or in a column may be aligned. Its
+// Markdown is wrapped in `<div align="…">` with blank lines inside, so the
+// text stays Markdown: GitHub aligns it, Obsidian shows it unaligned.
+export type Align = "" | "left" | "center" | "right" | "justify";
+const ALIGN_OPEN = /^<div align="(left|center|right|justify)">[ \t]*$/;
+const ALIGN_CLOSE = /^<\/div>[ \t]*$/;
+const alignAttrs = (align: string) => (align ? { "data-align": align, style: `text-align: ${align}` } : {});
+
 const nodes = base.spec.nodes
+  .update("paragraph", {
+    ...base.spec.nodes.get("paragraph")!,
+    attrs: { align: { default: "" } },
+    toDOM: (node) => ["p", alignAttrs(node.attrs.align), 0]
+  } as NodeSpec)
+  .update("heading", {
+    ...base.spec.nodes.get("heading")!,
+    attrs: { level: { default: 1 }, align: { default: "" } },
+    toDOM: (node) => [`h${node.attrs.level}`, alignAttrs(node.attrs.align), 0]
+  } as NodeSpec)
+  // `width` and `height` are Obsidian's size after the alt text.
+  .update("image", {
+    ...base.spec.nodes.get("image")!,
+    attrs: { src: {}, alt: { default: null }, title: { default: null }, width: { default: null }, height: { default: null } },
+    toDOM: (node) => ["img", { src: node.attrs.src, alt: node.attrs.alt, title: node.attrs.title, width: node.attrs.width, height: node.attrs.height }]
+  } as NodeSpec)
   .update("bullet_list", {
     ...base.spec.nodes.get("bullet_list")!,
     attrs: { tight: { default: false }, bullet: { default: "-" } },
@@ -324,6 +349,11 @@ const parser = new MarkdownParser(schema, tokenizer, {
   ordered_list: { block: "ordered_list", getAttrs: (tok: Token, tokens: Token[], i: number) => ({ order: Number(tok.attrGet("start")) || 1, tight: tight(tokens, i), delim: tok.markup || "." }) },
   s: { mark: "strike" },
   mark: { mark: "highlight" },
+  image: { node: "image", getAttrs: (tok: Token) => {
+    const alt = (tok.children ?? []).map((c) => c.content).join("");
+    const size = imageSize(alt, false);
+    return { src: tok.attrGet("src"), title: tok.attrGet("title") || null, alt: (size ? size.alt : alt) || null, width: size?.width ?? null, height: size?.height ?? null };
+  } },
   wikilink: { node: "wikilink", noCloseToken: true, getAttrs: (tok: Token) => ({ raw: tok.content }) },
   reference: { node: "reference", noCloseToken: true, getAttrs: (tok: Token) => ({ raw: tok.content, ...tok.meta }) },
   footnote_ref: { node: "footnote_ref", noCloseToken: true, getAttrs: (tok: Token) => ({ label: tok.meta.label }) },
@@ -355,6 +385,20 @@ function writeLines(state: MarkdownSerializerState, text: string) {
     if (line) s.write(line);
     else if (i) s.out += s.delim.trimEnd();
   });
+}
+
+// Whether a block in `parent` keeps its alignment when written: only the
+// page's and the columns' blocks are read from `<div align>`.
+export const alignsIn = (parent: Node) => parent.type === schema.topNodeType || parent.type === schema.nodes.column;
+
+function writeAligned(state: MarkdownSerializerState, node: Node, parent: Node) {
+  const { align } = node.attrs;
+  if (!align || !alignsIn(parent)) return false;
+  const plain = node.type.create({ ...node.attrs, align: "" }, node.content, node.marks);
+  const text = serializer.serialize(schema.topNodeType.create(null, plain), { tightLists: false }).replace(/\n+$/, "");
+  writeLines(state, `<div align="${align}">\n\n${text}\n\n</div>`);
+  state.closeBlock(node);
+  return true;
 }
 
 const trimBlankLines = (text: string) => text.replace(/^([ \t]*\n)+/, "").replace(/(\n[ \t]*)+$/, "");
@@ -504,6 +548,17 @@ const serializer = new MarkdownSerializer({
     if (inCell) state.write(" ");
     else defaultMarkdownSerializer.nodes.hard_break(state, node, parent, index);
   },
+  paragraph(state, node, parent, index) {
+    if (!writeAligned(state, node, parent)) defaultMarkdownSerializer.nodes.paragraph(state, node, parent, index);
+  },
+  heading(state, node, parent, index) {
+    if (!writeAligned(state, node, parent)) defaultMarkdownSerializer.nodes.heading(state, node, parent, index);
+  },
+  image(state, node, parent, index) {
+    const { alt, width, height } = node.attrs;
+    const sized = width ? node.type.create({ ...node.attrs, alt: `${alt || ""}|${sizeText(width, height)}` }) : node;
+    defaultMarkdownSerializer.nodes.image(state, sized, parent, index);
+  },
   wikilink(state, node) {
     state.write(node.attrs.raw);
   },
@@ -629,6 +684,8 @@ interface Item {
   // `base` is the line of the level that the tokens' line numbers count from.
   token?: { tokens: Token[]; at: number; base: number };
   layout?: { head: string; tail: string; columns: { marker: string; level: Level }[] };
+  // The paragraphs and headings between `<div align>` and `</div>`.
+  aligned?: { align: Align; level: Level };
 }
 interface Level { lines: string[]; items: Item[] }
 
@@ -653,8 +710,20 @@ function scan(source: string, env: { references?: References }, layouts = true):
       if (tok.level === 0 && tok.map && tok.nesting >= 0) items.push({ start: from + tok.map[0], end: from + tok.map[1], token: { tokens, at: i, base: from } });
     });
   };
+  // Lines `at` to `to` as blocks, each `<div align>` wrapper in them as one.
+  const plainOrAligned = (to: number) => {
+    for (let i = at; i < to; i = skipFence(lines, i) + 1) {
+      const wrapper = layouts ? alignedAt(lines, i, to, env) : null;
+      if (!wrapper) continue;
+      plain(i);
+      items.push({ start: i, end: wrapper.end, aligned: { align: wrapper.align, level: wrapper.level } });
+      at = wrapper.end;
+      i = wrapper.end - 1;
+    }
+    plain(to);
+  };
   for (const region of layouts ? regions(lines) : []) {
-    plain(region.start);
+    plainOrAligned(region.start);
     const columns = region.breaks.map((line, k) => {
       const body = lines.slice(line + 1, region.breaks[k + 1] ?? region.end);
       // The blank lines after a marker stay with the marker, not with the
@@ -665,8 +734,26 @@ function scan(source: string, env: { references?: References }, layouts = true):
     items.push({ start: region.start, end: region.end + 1, layout: { head: lines.slice(region.start, region.breaks[0]).join("\n"), tail: lines[region.end], columns } });
     at = region.end + 1;
   }
-  plain(lines.length);
+  plainOrAligned(lines.length);
   return { lines, items };
+}
+
+// A `<div align>` line at `start`, a blank line, paragraphs and headings, a
+// blank line and `</div>` before `to`, then a blank line or the end. `end`
+// is the line after `</div>`.
+function alignedAt(lines: string[], start: number, to: number, env: { references?: References }) {
+  const open = ALIGN_OPEN.exec(lines[start]);
+  if (!open || lines[start + 1]?.trim() !== "") return null;
+  let close = -1;
+  for (let i = start + 2; i < to; i = skipFence(lines, i) + 1) {
+    if (ALIGN_CLOSE.test(lines[i])) { close = i; break; }
+  }
+  if (close < start + 3 || lines[close - 1].trim() || (close + 1 < lines.length && lines[close + 1].trim())) return null;
+  const body = lines.slice(start + 2, close - 1).join("\n");
+  const tokens = tokenizer.parse(body, { ...env });
+  const blocks = tokens.filter((t) => t.level === 0 && t.nesting >= 0);
+  if (!blocks.length || !blocks.every((t) => t.type === "paragraph_open" || t.type === "heading_open")) return null;
+  return { align: open[1] as Align, end: close + 1, level: scan(`${body}\n`, env, false) };
 }
 
 function build(level: Level, parsed: Parsed, references: References, parent: Group | null, prefixes: string[] = []): Group[] {
@@ -690,7 +777,10 @@ function build(level: Level, parsed: Parsed, references: References, parent: Gro
       // block before them and put back if that block is rewritten.
       group.refs = lines.slice(start, end).filter((l, j) => (start + j < item.start || start + j >= item.end) && REF.test(l));
       const repairs = markerRepairs;
-      group.nodes = quoteNodes(item, lines, parsed, references, group) ?? blockNodes(item.token!, lines[item.start], source, references);
+      const aligned = item.aligned;
+      group.nodes = aligned
+        ? build(aligned.level, parsed, references, group).flatMap((g) => g.nodes).map((node) => node.type.create({ ...node.attrs, align: aligned.align }, node.content, node.marks))
+        : quoteNodes(item, lines, parsed, references, group) ?? blockNodes(item.token!, lines[item.start], source, references);
       // A repaired block is written afresh on the next save.
       if (markerRepairs !== repairs) {
         parsed.all.push(group);
@@ -853,7 +943,10 @@ export function fromMarkdown(source: string): Parsed {
 }
 
 // Blocks a following paragraph may touch without a blank line between.
-const TIGHT = new Set(["heading", "horizontal_rule", "code_block"]);
+// An aligned heading ends in `</div>`, which would take a line after it into
+// its HTML block.
+const TIGHT_TYPES = new Set(["heading", "horizontal_rule", "code_block"]);
+const TIGHT = { has: (node: Node) => TIGHT_TYPES.has(node.type.name) && !node.attrs.align };
 
 // The page being written, for the serializer of a column layout, which
 // writes its own blocks from their remembered text.
@@ -878,7 +971,7 @@ function joinBlocks(children: readonly Node[]) {
   // Where in `out` each block written from its remembered text starts.
   const spans: { at: number; group: Group }[] = [];
   const separate = () => {
-    const tightBefore = out.endsWith("\n") && !out.endsWith("\n\n") && last && TIGHT.has(last.type.name);
+    const tightBefore = out.endsWith("\n") && !out.endsWith("\n\n") && last && TIGHT.has(last);
     if (out && !tightBefore && !out.endsWith("\n\n")) out += out.endsWith("\n") ? "\n" : "\n\n";
   };
   // Rewritten blocks keep the spacing the blocks they replace had, where
@@ -890,7 +983,7 @@ function joinBlocks(children: readonly Node[]) {
     const replaced = between(prev, next);
     const trail = replaced.length ? replaced[replaced.length - 1].source.match(/\n*$/)![0] : "\n\n";
     last = fresh[fresh.length - 1];
-    out += trail === "\n" && TIGHT.has(last.type.name) ? "\n" : "\n\n";
+    out += trail === "\n" && TIGHT.has(last) ? "\n" : "\n\n";
     fresh = [];
     direct = false;
     return true;
