@@ -6,7 +6,16 @@ import * as SwitchPrimitive from "@kobalte/core/switch"
 
 import { cn } from "~/lib/utils"
 
-const Switch = SwitchPrimitive.Root
+type SwitchProps = SwitchPrimitive.SwitchRootProps & { class?: string | undefined }
+
+// Positioned, so Kobalte's hidden input is placed inside the switch: focus
+// and scrollIntoView then scroll the pane the switch is in.
+const Switch = <T extends ValidComponent = "div">(
+  props: PolymorphicProps<T, SwitchProps>
+) => {
+  const [local, others] = splitProps(props as SwitchProps, ["class"])
+  return <SwitchPrimitive.Root class={cn("relative", local.class)} {...others} />
+}
 
 type SwitchControlProps = SwitchPrimitive.SwitchControlProps & {
   class?: string | undefined
