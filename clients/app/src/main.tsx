@@ -18,7 +18,7 @@ import { confirm } from "./screens/confirm";
 import { onError, watchErrors } from "./diagnostics";
 import { watchKeyboardInset } from "./ui/keyboard-inset";
 import { watchTrayStatus } from "./tray_status";
-import { watchMissingChunks } from "./chunks";
+import { reloadWith, watchMissingChunks } from "./chunks";
 
 watchErrors();
 watchMissingChunks();
@@ -30,6 +30,7 @@ watchKeyboardInset();
 const launcher = inTauri() && (await import("@tauri-apps/api/window")).getCurrentWindow().label === "launcher";
 const DEVICE_NAMES = { web: "Web browser", desktop: "Desktop app", android: "Android app" } as const;
 const store = await Store.open(window.localStorage, { account: inTauri() ? null : pathAccount(), ownOutbox: launcher, deviceName: DEVICE_NAMES[clientKind()] });
+reloadWith({ serverVersion: () => store.api.serverVersion(), save: () => store.saveNow(true) });
 if (launcher) await bootLauncher(store);
 else await bootApp(store);
 
