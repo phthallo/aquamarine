@@ -10,7 +10,13 @@ body.site {
   font-family: "Geist", var(--font-sans);
   font-size: var(--site-text);
   background: var(--bg);
+  /* The footer sits at the bottom of a page shorter than the window. */
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
 }
+/* A page that scrolls and one that doesn't keep the same edges. */
+:root:has(> body.site) { scrollbar-gutter: stable; }
 .site { overflow-x: clip; }
 .site :is(.docs-body, .dl) h1 { font-size: var(--site-h1); line-height: 1.1; font-weight: 600; letter-spacing: -0.03em; }
 .site :is(.docs-body, .dl) a:not(.btn, .btn-primary) { color: var(--link); text-underline-offset: 3px; }
@@ -57,7 +63,7 @@ body.site {
 .site-main { width: var(--site-width); margin: 0 auto; padding: 0 0 96px; }
 
 /* Footer */
-.site-foot { border-top: 1px solid var(--line); padding: 32px 0 40px; font-size: 14px; }
+.site-foot { margin-top: auto; border-top: 1px solid var(--line); padding: 32px 0 40px; font-size: 14px; }
 .site-foot-inner { width: var(--site-width); margin: 0 auto; color: var(--ink-3); }
 .site-foot-cols { display: grid; grid-template-columns: minmax(0, 1.3fr) repeat(3, minmax(0, 1fr)); gap: 24px; }
 .site-foot-about p { margin: 10px 0 0; max-width: 32ch; }
