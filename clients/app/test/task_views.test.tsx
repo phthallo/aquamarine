@@ -213,6 +213,32 @@ describe("ticking a task in the List", () => {
     expect(groupOf("a")).toBe("Done");
     expect(node.querySelector("[data-settling]")).toBeNull();
   });
+
+  it("keeps focus and the row's element when another task changes", () => {
+    const [list, setList] = createSignal([task({ id: "a", title: "A", due_on: today }), task({ id: "b", title: "B", due_on: today })]);
+    const node = render(() => <TaskView view="list" tasks={list()} today={today} onToggle={() => {}} />).container.firstElementChild as HTMLElement;
+    const row = (id: string) => node.querySelector<HTMLElement>(`.vcard[data-id="${id}"]`)!;
+    const a = row("a");
+    q(a, ".check-btn").focus();
+    setList((all) => all.map((t) => (t.id === "b" ? { ...t, title: "B renamed" } : t)));
+    expect(row("b").textContent).toContain("B renamed");
+    expect(row("a")).toBe(a);
+    expect(document.activeElement).toBe(q(a, ".check-btn"));
+  });
+});
+
+describe("ticking a card on the board", () => {
+  it("moves it to the folded Done column and keeps the other columns' elements", () => {
+    const [list, setList] = createSignal([task({ id: "x", title: "X" }), task({ id: "y", title: "Y", board_column: 2 })]);
+    const onToggle = (t: Task) => setList((all) => all.map((x) => (x.id === t.id ? { ...x, status: "done", completed_at: "2026-11-03T10:00:00Z" } : x)));
+    const node = render(() => <TaskView view="kanban" tasks={list()} today={today} onToggle={onToggle} />).container.firstElementChild as HTMLElement;
+    const counts = () => [...node.querySelectorAll(".vcol > h2 .count")].map((n) => n.textContent);
+    const doing = node.querySelectorAll(".vcol")[2];
+    q(node, `.vcard[data-id="x"] .check-btn`).click();
+    expect(counts()).toEqual(["0", "0", "1", "1"]);
+    expect(node.querySelector(`.vcard[data-id="x"]`)).toBeNull();
+    expect(node.querySelectorAll(".vcol")[2]).toBe(doing);
+  });
 });
 
 describe("rendering", () => {
