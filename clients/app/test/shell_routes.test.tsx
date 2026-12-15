@@ -146,6 +146,27 @@ describe("opening what another tab already shows", () => {
     expect(tabs()).toEqual(["memory*", "Calendar", third.replace("*", "")]);
     dispose();
   });
+
+  it.each([
+    ["off", false],
+    ["on", true]
+  ])("switches to that tab when the app opens at its address, with double-click new tab %s", async (_name, on) => {
+    const server = fakeServer({
+      preferences: { double_click_new_tab: on, layout: { tabs: [{ route: "page/p1" }, { route: "calendar" }, { route: "today" }], active: 2 } },
+      pages: [{ id: "p1", title: "memory", icon: null, updated_at: "2026-11-01T10:00:00Z" }]
+    });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    location.hash = "#/page/p1";
+    const root = document.createElement("div");
+    document.body.append(root);
+    const dispose = render(() => <Shell store={store} />, root);
+    await store.refresh();
+    await wait(30);
+    const tabs = () => [...root.querySelectorAll(".tab")].map((t) => `${t.textContent}${t.getAttribute("aria-selected") === "true" ? "*" : ""}`);
+    expect(tabs()).toEqual(["memory*", "Calendar", "Today"]);
+    expect(location.hash).toBe("#/page/p1");
+    dispose();
+  });
 });
 
 describe("a tag chip in the shell", () => {

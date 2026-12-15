@@ -807,8 +807,12 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
         // comes along, also over the filter of a saved tab on the same route.
         const filter = !restore && open?.route === current ? open.filter : undefined;
         if (current && tab.route !== current) {
+          const other = restore ? -1 : tabShowing(layout, current);
           if (restore) {
             nav.go(tab.route);
+          } else if (other >= 0) {
+            layout.active = other;
+            save();
           } else {
             tab.route = current;
             delete tab.filter;
@@ -816,7 +820,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
           }
         }
         if (filter) {
-          tab.filter = filter;
+          layout.tabs[layout.active].filter = filter;
           save();
         }
         restore = false;
