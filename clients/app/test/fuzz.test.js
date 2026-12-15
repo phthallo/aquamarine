@@ -32,12 +32,10 @@ function check(ws, log) {
   expect(ws.el.querySelectorAll(".tabs").length, log).toBe(1);
   expect(ws.el.querySelectorAll(".leaf").length, log).toBe(leaves(ws.layout).length);
   for (const leaf of ws.el.querySelectorAll(".leaf")) expect(leaf.querySelector(".leaf-head, .tabs"), log).toBeTruthy();
-  for (const split of ws.el.querySelectorAll(".split")) {
-    const kids = [...split.children];
-    expect(kids.filter((k) => !k.classList.contains("divider")).length, log).toBeGreaterThan(1);
-    const tracks = split.style.gridTemplateColumns || split.style.gridTemplateRows;
-    expect(tracks.includes("NaN"), log).toBe(false);
-    expect(tracks.split(" ").filter((t) => t === "auto").length, log).toBe(kids.filter((k) => k.classList.contains("divider")).length);
+  const gaps = (n) => (n.type === "split" ? n.children.length - 1 + n.children.reduce((a, c) => a + gaps(c), 0) : 0);
+  expect(ws.el.querySelectorAll(".divider").length, log).toBe(gaps(ws.layout.root));
+  for (const el of ws.el.querySelectorAll(".leaf, .divider")) {
+    for (const k of ["--x", "--y", "--w", "--h"]) expect(el.style.getPropertyValue(k), log).toMatch(/^calc\(-?[\d.]+% \+ -?[\d.]+ \* var\(--split-gap\)\)$/);
   }
   expect(document.documentElement.classList.contains("layout-drag"), log).toBe(false);
   expect(document.querySelector(".drag-ghost"), log).toBeNull();
