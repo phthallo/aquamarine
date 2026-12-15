@@ -24,7 +24,8 @@ import { sandboxedFrame, restyleFrames, type FrameFactory } from "./frame_host";
 import { extensionStyle } from "./style_check";
 import { Api, ApiError, Superseded, secureAddress } from "../api";
 import { onDevice, startWorkflowRun } from "../device_workflows";
-import { RECORD_READ_STALE, sameInstant, type Store } from "../store";
+import { ExtensionNotReady, RECORD_READ_STALE, sameInstant, type ExtensionRecordSender, type ExtensionRecordWrite, type Store } from "../store";
+import { RecordCopy } from "./record_copy";
 import type { LocalFs } from "../platform";
 import type { AiRun, CalendarEvent, ExtensionWorkflowStatus, Page, TagUse, Task, UndoLastResult, Workflow } from "../types";
 import { CORE, keysFor, search, type CollectionKeys, type StoredRecord } from "../collection_keys";
@@ -188,6 +189,8 @@ const METHOD_SCOPES: Record<string, string | null> = Object.fromEntries(spec.met
 // carry no text; records check their own collection on the server.
 const PLAIN_WRITES = new Set(spec.methods.filter((m) => ["write:tasks", "write:calendar", "write:routines"].includes(m.scope ?? "") && !m.name.endsWith(".delete")).map((m) => m.name));
 const RECORD_WRITES = new Set(["records.create", "records.update", "records.delete"]);
+// The most records the server lists at once (extension_records.rs).
+const LIST_LIMIT = 500;
 
 const str = (value: unknown, what: string) => {
   if (typeof value !== "string" || !value) throw new Error(`${what} must be a non-empty string`);
@@ -223,6 +226,8 @@ export class ExtensionHost extends EventTarget {
   store: Store;
   fs: LocalFs | null;
   fetchFn: typeof globalThis.fetch;
+  // The extension records this device has read, with its queued writes.
+  private records: RecordCopy;
   makeSandbox: SandboxFactory;
   makeFrame: FrameFactory;
   private autoUpdates: boolean;
@@ -261,6 +266,8 @@ export class ExtensionHost extends EventTarget {
     this.makeSandbox = sandbox;
     this.makeFrame = frame;
     registerHost(store, this);
+    this.records = new RecordCopy(store);
+    store.extensionSender = this.recordSender();
     // The app makes the host after the first screen, so screens already
     // drawn read it again. Before subscribing, as this change is not one
     // the host itself acts on.
@@ -1061,6 +1068,9 @@ export class ExtensionHost extends EventTarget {
     const running: Running = { manifest, sandbox, api, widgets: new Map(), commands: new Map(), views: new Map(), tray: null, style: "", seq: 0, pending: new Map(), commandsRunning: 0 };
     this.running.set(id, running);
     sandbox.onMessage((m) => this.receive(running, m));
+    // Its writes kept while it was not running here go now.
+    this.sendBlocked.delete(id);
+    if (this.store.extensionWrites(id).length) void this.store.flush();
     if (this.store.read(this.key("ext_registered", id)) !== manifest.version) {
       this.registerData(manifest).catch((e) => { this.errors.set(id, `The server did not take its data: ${(e as Error).message}`); this.changed(); });
     }
@@ -1672,6 +1682,81 @@ export class ExtensionHost extends EventTarget {
     return task;
   }
 
+  // Record writes ---------------------------------------------------------------
+
+  // Ids in an extension's collection with a write still queued.
+  private recordsWaiting(ext: string, collection: string) {
+    return new Set(this.store.extensionWrites(ext, collection).map((w) => w.record));
+  }
+
+  // Sends a record write at once when none of the extension's is queued
+  // before it, so the server's refusal reaches the extension as before.
+  // Otherwise, or when there is no connection to the server, the write queues in the
+  // store's outbox and answers with the record as this device now has it.
+  private async writeRecord(ext: Running, write: ExtensionRecordWrite, local: () => Promise<StoredRecord | null> | StoredRecord | null): Promise<StoredRecord | null> {
+    const { ext: extId, collection, record } = write;
+    if (!this.store.offline && !this.store.extensionWrites(extId).length) {
+      try {
+        const row = await this.sendRecordWrite(ext, write);
+        if (write.op === "delete") await this.records.remove(extId, collection, record);
+        else if (row) await this.records.put(extId, collection, { ...row, extension_id: extId, collection });
+        return row;
+      } catch (e) {
+        // A server that answered with an error still tells the extension.
+        if (!(e instanceof ApiError && e.status === 0)) throw e;
+      }
+    }
+    const row = await local();
+    this.store.queueExtensionWrite(write);
+    if (write.op === "delete") await this.records.remove(extId, collection, record);
+    else if (row) await this.records.put(extId, collection, row);
+    return row;
+  }
+
+  private async sendRecordWrite(ext: Running, write: ExtensionRecordWrite) {
+    const path = `/extensions/${write.ext}/records/${write.collection}`;
+    if (write.op === "create") return ext.api.post<StoredRecord>(path, write.body);
+    if (write.op === "update") return ext.api.patch<StoredRecord>(`${path}/${write.record}`, write.body);
+    await ext.api.delete(`${path}/${write.record}`);
+    return null;
+  }
+
+  // Extensions whose session the server stopped taking: their queued writes
+  // wait until they start again.
+  private sendBlocked = new Set<string>();
+
+  // Sends the writes the store's outbox kept for extensions.
+  private recordSender(): ExtensionRecordSender {
+    return {
+      ready: (ext) => this.running.has(ext) && !this.sendBlocked.has(ext),
+      send: async (write) => {
+        const ext = this.running.get(write.ext);
+        if (!ext) throw new ExtensionNotReady();
+        let row: StoredRecord | null;
+        try {
+          row = await this.sendRecordWrite(ext, write);
+        } catch (e) {
+          if (e instanceof ApiError && e.unauthenticated) {
+            this.sendBlocked.add(write.ext);
+            throw new ExtensionNotReady();
+          }
+          // A create whose answer was lost, or a delete of a record gone already.
+          if (e instanceof ApiError && ((write.op === "create" && e.status === 409) || (write.op === "delete" && e.status === 404))) return;
+          throw e;
+        }
+        // The server's version, unless a later write to the record still waits.
+        const later = this.store.extensionWrites(write.ext, write.collection).some((w) => w !== write && w.record === write.record);
+        if (row && !later) await this.records.put(write.ext, write.collection, { ...row, extension_id: write.ext, collection: write.collection });
+      },
+      refused: (write) => {
+        void this.records.forget(write.ext, write.collection, write.record).then(() => {
+          this.store.extensionRecordsVersion++;
+          this.store.changed();
+        });
+      }
+    };
+  }
+
   // The device's keys when collection `name` is end-to-end encrypted. When
   // the list cannot load, the plain path runs; the server refuses plain
   // data for an encrypted collection, so nothing leaks that way.
@@ -1989,51 +2074,119 @@ const HANDLERS: Record<string, Handler> = {
     const o = options == null ? {} : obj(options, "options");
     const path = recordsPath(ext, name);
     const tag = typeof o.tag === "string" && o.tag.trim() ? o.tag : undefined;
-    const onDevice = async (keys: CollectionKeys) => search(await keys.openAll(await keys.readAll(ext.api, ext.manifest.id, String(name))), {
+    const narrow = {
       query: typeof o.query === "string" ? o.query : undefined, filter: o.filter == null ? undefined : obj(o.filter, "filter"), tag,
       limit: typeof o.limit === "number" ? o.limit : undefined, offset: typeof o.offset === "number" ? o.offset : undefined
-    });
+    };
+    const onDevice = async (keys: CollectionKeys) => search(await keys.openAll(await keys.readAll(ext.api, ext.manifest.id, String(name))), narrow);
+    const extId = ext.manifest.id;
+    const collection = String(name);
     const keys = await this.collectionKeys(ext, name);
-    if (keys) return onDevice(keys);
-    const query: Record<string, string> = {};
-    if (typeof o.query === "string" && o.query) query.query = o.query;
-    if (o.filter != null) query.filter = JSON.stringify(obj(o.filter, "filter"));
-    if (tag) query.tag = tag;
-    if (typeof o.limit === "number") query.limit = String(o.limit);
-    if (typeof o.offset === "number") query.offset = String(o.offset);
-    const rows = await ext.api.get<StoredRecord[]>(path, query);
-    if (Array.isArray(rows) && rows.some((r) => r?.ciphertext != null)) return onDevice(await this.sealedKeys(ext, name));
-    return rows;
+    // Answered from this device's copy while a write to the collection is
+    // queued, so the view shows it, and while the server cannot be reached.
+    const waiting = this.recordsWaiting(extId, collection);
+    const fromCopy = async () => {
+      const rows = (await this.records.rows(extId, collection)).map((r: StoredRecord) => ({ ...r, extension_id: extId, collection }));
+      const sealed = rows.some((r: StoredRecord) => r.ciphertext != null);
+      return search(sealed ? await (keys ?? await this.sealedKeys(ext, name)).openAll(rows) : rows, narrow);
+    };
+    try {
+      if (keys) {
+        const rows = await keys.readAll(ext.api, extId, collection);
+        await this.records.took(extId, collection, rows, true, waiting);
+        return waiting.size ? fromCopy() : search(await keys.openAll(rows), narrow);
+      }
+      const query: Record<string, string> = {};
+      if (typeof o.query === "string" && o.query) query.query = o.query;
+      if (o.filter != null) query.filter = JSON.stringify(obj(o.filter, "filter"));
+      if (tag) query.tag = tag;
+      if (typeof o.limit === "number") query.limit = String(o.limit);
+      if (typeof o.offset === "number") query.offset = String(o.offset);
+      const rows = await ext.api.get<StoredRecord[]>(path, query);
+      if (!Array.isArray(rows)) return rows;
+      const narrowed = query.query || query.filter || query.tag || Number(query.offset) > 0;
+      await this.records.took(extId, collection, rows, !narrowed && rows.length < Math.min(Number(query.limit ?? LIST_LIMIT), LIST_LIMIT), waiting);
+      if (rows.some((r) => r?.ciphertext != null)) return onDevice(await this.sealedKeys(ext, name));
+      return waiting.size ? fromCopy() : rows;
+    } catch (e) {
+      if (!(e instanceof ApiError && e.unreachable) || !(await this.records.knows(extId, collection))) throw e;
+      return fromCopy();
+    }
   },
   async "records.get"(ext, [name, recordId]) {
-    const row = await ext.api.get<StoredRecord>(`${recordsPath(ext, name)}/${id(recordId)}`).catch((e) => {
-      throw e instanceof ApiError && e.status === 404 ? new Error("not found") : e;
-    });
-    const keys = await this.collectionKeys(ext, name) ?? (row?.ciphertext != null ? await this.sealedKeys(ext, name) : null);
+    const extId = ext.manifest.id;
+    const collection = String(name);
+    const wanted = id(recordId);
+    const path = `${recordsPath(ext, name)}/${wanted}`;
+    let row: StoredRecord | null;
+    if (this.recordsWaiting(extId, collection).has(wanted)) row = await this.records.row(extId, collection, wanted);
+    else {
+      try {
+        row = await ext.api.get<StoredRecord>(path);
+        if (row) await this.records.put(extId, collection, row);
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 404) {
+          await this.records.remove(extId, collection, wanted);
+          throw new Error("not found");
+        }
+        row = e instanceof ApiError && e.unreachable ? await this.records.row(extId, collection, wanted) : null;
+        if (!row) throw e;
+      }
+    }
+    if (!row) throw new Error("not found");
+    const keys = await this.collectionKeys(ext, name) ?? (row.ciphertext != null ? await this.sealedKeys(ext, name) : null);
     return keys ? keys.open(row) : row;
   },
   async "records.create"(ext, [name, data, options]) {
-    const path = recordsPath(ext, name);
+    recordsPath(ext, name);
     const tags = tagOption(options);
     const wanted = options == null || obj(options, "options").id === undefined ? null : id(obj(options, "options").id);
-    const keys = await this.collectionKeys(ext, name);
-    if (!keys) return ext.api.post(path, { data: obj(data, "data"), ...tags, ...(wanted && { id: wanted }) });
     const values = obj(data, "data");
-    const row = await ext.api.post<StoredRecord>(path, { ...await keys.seal(ext.manifest.id, String(name), wanted ?? crypto.randomUUID(), values), ...tags });
-    return withData(row, values);
+    const recordId = wanted ?? crypto.randomUUID();
+    const keys = await this.collectionKeys(ext, name);
+    const body = keys ? { ...await keys.seal(ext.manifest.id, String(name), recordId, values), ...tags } : { data: values, ...tags, id: recordId };
+    const now = new Date().toISOString();
+    const local: StoredRecord = { id: recordId, extension_id: ext.manifest.id, collection: String(name), created_at: now, updated_at: now, tags: tags.tags ?? [], ...(keys ? { ciphertext: body.ciphertext as string, key_version: body.key_version as number } : { data: values }) };
+    const row = await this.writeRecord(ext, { ext: ext.manifest.id, collection: String(name), record: recordId, op: "create", body }, () => local);
+    return keys ? withData(row, values) : row;
   },
   async "records.update"(ext, [name, recordId, data, options]) {
-    const path = `${recordsPath(ext, name)}/${id(recordId)}`;
+    const extId = ext.manifest.id;
+    const collection = String(name);
+    const wanted = id(recordId);
     const tags = tagOption(options);
+    const changes = obj(data, "data");
     const keys = await this.collectionKeys(ext, name);
-    if (!keys) return ext.api.patch(path, { data: obj(data, "data"), ...tags });
-    const current = await keys.open(await ext.api.get<StoredRecord>(path));
-    const merged = Object.fromEntries(Object.entries({ ...current.data, ...obj(data, "data") }).filter(([, v]) => v != null));
-    const { ciphertext, key_version } = await keys.seal(ext.manifest.id, String(name), current.id, merged);
-    const row = await ext.api.patch<StoredRecord>(path, { ciphertext, key_version, ...tags });
-    return withData(row, merged);
+    const write: ExtensionRecordWrite = { ext: extId, collection, record: wanted, op: "update" };
+    const now = () => new Date().toISOString();
+    // The server merges a plain update itself; the local copy merges the
+    // same way only when the write is queued.
+    if (!keys) {
+      write.body = { data: changes, ...tags };
+      return this.writeRecord(ext, write, async () => {
+        const current = await this.records.row(extId, collection, wanted);
+        const data = Object.fromEntries(Object.entries({ ...current?.data, ...changes }).filter(([, v]) => v != null));
+        return { ...(current ?? { id: wanted, extension_id: extId, collection, created_at: now() }), updated_at: now(), data, ...(tags.tags && { tags: tags.tags }) };
+      });
+    }
+    // A sealed record is replaced whole, so it is merged here with the
+    // record as this device has it, queued writes included.
+    let current = await this.records.row(extId, collection, wanted);
+    if (!current || (!this.recordsWaiting(extId, collection).has(wanted) && this.store.online())) {
+      await HANDLERS["records.get"].call(this, ext, [name, wanted]);
+      current = await this.records.row(extId, collection, wanted);
+    }
+    if (!current) throw new Error("not found");
+    const merged = Object.fromEntries(Object.entries({ ...(await keys.open(current)).data, ...changes }).filter(([, v]) => v != null));
+    const { ciphertext, key_version } = await keys.seal(extId, collection, wanted, merged);
+    write.body = { ciphertext, key_version, ...tags };
+    const sealed: StoredRecord = { ...current, updated_at: now(), ciphertext, key_version, ...(tags.tags && { tags: tags.tags }) };
+    return withData(await this.writeRecord(ext, write, () => sealed), merged);
   },
-  async "records.delete"(ext, [name, recordId]) { await ext.api.delete(`${recordsPath(ext, name)}/${id(recordId)}`); },
+  async "records.delete"(ext, [name, recordId]) {
+    recordsPath(ext, name);
+    await this.writeRecord(ext, { ext: ext.manifest.id, collection: String(name), record: id(recordId), op: "delete" }, () => null);
+  },
   async "files.put"(ext, [image]) {
     const sealed = await sealImage(ext.manifest.id, image);
     await ext.api.post(filesPath(ext), { id: sealed.fileId, ciphertext: sealed.ciphertext });

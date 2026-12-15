@@ -78,11 +78,13 @@ async function workspace(ai?: (path: string, body: unknown) => unknown, options:
     if (answer instanceof Response) return answer;
     return new Response(JSON.stringify(answer), { status: 200, headers: { "Content-Type": "application/json" } });
   }) as typeof globalThis.fetch;
-  const store = new Store(storage, { fetch });
+  // The tab's sessionStorage, which a reload keeps.
+  const session = memoryStorage();
+  const store = new Store(storage, { fetch, session });
   await store.refresh();
   const host = new ExtensionHost(store, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox });
   await host.load();
-  return { server, store, host };
+  return { server, store, host, session };
 }
 
 // Installs an extension made of `code` with `scopes`, enabled, and returns a
@@ -1448,6 +1450,56 @@ function submitted(html: string, op: string) {
   }
   return out;
 }
+
+describe("extension records while the server cannot be reached", () => {
+  const BOOKS = { collections: { books: { schema: { type: "object" } } } };
+  const stored = (server: ReturnType<typeof fakeServer>, recordId: string) => server.state.records.find((r: { id: string }) => r.id === recordId)?.data;
+
+  it("keeps an edit made offline through a reload, shows it meanwhile, and sends it once the server answers", async () => {
+    const { call, server, store, session } = await running("", [], BOOKS);
+    const book = (await call("records.create", "books", { title: "Dune", read: false })) as { id: string };
+    await call("records.list", "books");
+
+    server.state.down = true;
+    await call("records.update", "books", book.id, { read: true });
+    expect(await call("records.list", "books")).toMatchObject([{ id: book.id, data: { title: "Dune", read: true } }]);
+    await store.snapshot();
+    store.stop();
+
+    const again = new Store(store.storage, { fetch: store.fetchFn, session });
+    await again.refresh().catch(() => {});
+    const host = new ExtensionHost(again, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox });
+    await host.load();
+    await settle();
+    await settle();
+    expect(await host.call("probe", "records.get", ["books", book.id])).toMatchObject({ data: { title: "Dune", read: true } });
+    expect(stored(server, book.id)).toEqual({ title: "Dune", read: false });
+
+    server.state.down = false;
+    await again.refresh();
+    await vi.waitFor(() => expect(stored(server, book.id)).toEqual({ title: "Dune", read: true }));
+    expect(again.pending).toBe(0);
+  });
+
+  it("sends two edits queued for one record in the order they were made", async () => {
+    const { call, server, store } = await running("", [], BOOKS);
+    const book = (await call("records.create", "books", { title: "Dune" })) as { id: string };
+    await call("records.list", "books");
+
+    server.state.down = true;
+    await call("records.update", "books", book.id, { title: "Dune Messiah", shelf: "read" });
+    await call("records.update", "books", book.id, { title: "Children of Dune" });
+    expect(await call("records.get", "books", book.id)).toMatchObject({ data: { title: "Children of Dune", shelf: "read" } });
+
+    const from = server.state.requests.length;
+    server.state.down = false;
+    await store.refresh();
+    await vi.waitFor(() => expect(store.pending).toBe(0));
+    const patches = server.state.requests.slice(from).filter((r: { method: string; path: string }) => r.method === "PATCH" && r.path === `/extensions/probe/records/books/${book.id}`);
+    expect(patches.map((r: { body: { data: unknown } }) => r.body.data)).toEqual([{ title: "Dune Messiah", shelf: "read" }, { title: "Children of Dune" }]);
+    expect(stored(server, book.id)).toEqual({ title: "Children of Dune", shelf: "read" });
+  });
+});
 
 describe("end-to-end encrypted collections", () => {
   const NOTES = { collections: { notes: { schema: { type: "object" } } } };
