@@ -41,6 +41,9 @@ let problem = "";
 // The edit form while rows are added or removed, by path. Dropped when the
 // person leaves the form.
 const drafts = new Map();
+// The Timeline's log form filled in from a note's "Log as hangout", by
+// person id, until it is logged.
+const logDrafts = new Map();
 // Deleted people by id, with what went with them, for Undo. The photo stays
 // stored until Undo can no longer be pressed.
 const deleted = new Map();
@@ -360,8 +363,9 @@ function listPage(everyone, interactions, ideas) {
       : everyone.length
         ? `<div class="ext-empty"><p>Everyone is archived.</p><button type="button" class="btn" data-go="new">Add person</button></div>`
         : `<div class="ext-empty"><p>Keep birthdays, how you met and when you last talked, for everyone you know.</p><button type="button" class="btn" data-go="new">Add your first person</button></div>`;
-  const actions = aquamarine.ui.overflowMenu([{ label: "Add person", icon: "plus", go: "new", primary: true }]);
-  return `<header><h1>People</h1><div class="actions">${actions}</div></header>` +
+  // The empty state has its own add button.
+  const actions = shown.length || filtering ? `<div class="actions">${aquamarine.ui.overflowMenu([{ label: "Add person", icon: "plus", go: "new", primary: true }])}</div>` : "";
+  return `<header><h1>People</h1>${actions}</header>` +
     (everyone.length >= SEARCH_FROM || filtering ? toolbar : "") + soonHtml + dueHtml + favoritesHtml + all;
 }
 
@@ -517,13 +521,14 @@ function timelineTab(record, everyone, interactions, gifts, debts) {
     if (!years.has(year)) years.set(year, []);
     years.get(year).push(item.html);
   }
-  const kindOptions = Object.entries(KINDS).map(([k, label]) => `<option value="${k}">${label}</option>`).join("");
+  const draft = logDrafts.get(record.id) || {};
+  const kindOptions = Object.entries(KINDS).map(([k, label]) => `<option value="${k}"${k === draft.kind ? " selected" : ""}>${label}</option>`).join("");
   return `<section class="section"><h2>Log a catch-up</h2>` +
       `<form class="ext-log" data-action="log">` +
         `<select name="kind" aria-label="What happened">${kindOptions}</select>` +
-        `<input type="date" name="date" value="${now}" aria-label="When" required>` +
+        `<input type="date" name="date" value="${escape(draft.date || now)}" aria-label="When" required>` +
         `<input type="time" name="time" aria-label="At (optional)">` +
-        `<input type="text" name="summary" maxlength="5000" placeholder="What you talked about or plan to do" aria-label="Summary">` +
+        `<input type="text" name="summary" maxlength="5000" value="${escape(draft.summary || "")}" placeholder="What you talked about or plan to do" aria-label="Summary">` +
         aquamarine.ui.choicesPicker("with", choices(everyone, record.id), [], { label: "With anyone else?" }) +
         aquamarine.ui.recordPicker("refs", [], { placeholder: "Link a recipe or other record" }) +
         `<label class="ext-check"><input type="checkbox" name="calendar" value="1"> Add to calendar</label>` +
@@ -610,7 +615,7 @@ function notesTab(record) {
       `<textarea class="ext-notes" name="notes" data-action="notes" rows="10" maxlength="20000" aria-label="Notes" placeholder="Anything to remember about ${escape(p.name)}">${escape(p.notes || "")}</textarea>` +
       `<p class="muted">Saves when you click away.</p>` +
     `</section>` +
-    `<section class="section"><h2>Linked from</h2>${aquamarine.ui.mentions(record.id, { empty: `Nothing links ${p.name} yet. Type @ in a note, or link them from a task, event or recipe.` })}</section>`;
+    `<section class="section"><h2>Linked from</h2>${aquamarine.ui.mentions(record.id, { empty: `Nothing links ${p.name} yet. Type @ in a note, or link them from a task, event or recipe.`, noteAction: { action: "log_note", label: "Log as hangout" } })}</section>`;
 }
 
 // A date picker with a box for an unknown year, so "--MM-DD" never has to
@@ -1048,7 +1053,14 @@ aquamarine.views.register({
         }
       }
       await aquamarine.records.create(INTERACTIONS, entry);
+      logDrafts.delete(id);
       return;
+    }
+    if (name === "log_note") {
+      let note = {};
+      try { note = JSON.parse(String(data.value)); } catch { /* left empty */ }
+      logDrafts.set(id, { kind: "met", date: dayOrToday(note.date), summary: String(note.title || "").slice(0, 5000) });
+      return { go: `${id}/timeline` };
     }
     if (name === "forget") {
       const entry = await aquamarine.records.get(INTERACTIONS, String(data.value));

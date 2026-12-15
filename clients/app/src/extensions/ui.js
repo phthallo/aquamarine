@@ -313,8 +313,11 @@ export function noteLink(id, title) {
 
 // The notes that refer to one of the extension's records. The app fills the
 // list in, so the extension needs no scope and never sees the notes.
-export function mentions(recordId, { empty = "No notes mention this yet." } = {}) {
-  return html`<div class="ext-mentions" data-mentions="${recordId}" data-empty="${empty}"></div>`;
+// `noteAction` adds a button to each note's row, which sends its action with
+// that one note's title and date.
+export function mentions(recordId, { empty = "No notes mention this yet.", noteAction = null } = {}) {
+  const action = noteAction && typeof noteAction.action === "string" ? noteAction : null;
+  return html`<div class="ext-mentions" data-mentions="${recordId}" data-empty="${empty}"${raw(attr("data-note-action", action?.action))}${raw(attr("data-note-action-label", action && String(action.label || "")))}></div>`;
 }
 
 export function image(handle, { alt = "", round = false, size = 0 } = {}) {

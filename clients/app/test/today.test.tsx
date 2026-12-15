@@ -147,8 +147,11 @@ describe("today timeline", () => {
     expect(screen.el.querySelector(".tl-now")?.getAttribute("aria-label")).toMatch(/^Missed, was (10:00|10:00\s?AM) to (11:00|11:00\s?AM)$/i);
     expect([...screen.el.querySelectorAll(".tl > li")].map((li) => li.classList.contains("now") ? "now" : li.classList.contains("tl-earlier") ? "earlier" : "other").slice(0, 2)).toEqual(["now", "earlier"]);
 
+    // One row of actions: "Later today" leads the Reschedule menu instead.
+    expect([...screen.el.querySelectorAll(".tl-now .tl-actions button")].map((b) => b.textContent)).toEqual(["Start focus", "Done", "Reschedule"]);
     button(screen.el, "Reschedule").click();
     await vi.waitFor(() => expect(document.querySelector(".tl-slot-at input")).not.toBeNull());
+    expect(document.querySelector(".tl-slots .tl-slot")?.textContent).toBe("Later today");
     const input = document.querySelector<HTMLInputElement>(".tl-slot-at input")!;
     input.value = "20:00";
     input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -157,6 +160,25 @@ describe("today timeline", () => {
     // Planned for later, it leaves the Now row.
     await vi.waitFor(() => expect(screen.el.querySelector(".tl-row.planned")?.textContent).toContain("Draft the methods section"));
     expect(screen.el.querySelector(".tl-now-title")).toBeNull();
+    screen.dispose!();
+  });
+
+  it("folds only past rows into Earlier, keeping a task for tonight ticked last night at its time tonight", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 10, 3, 9, 45));
+    const { screen } = await mount({
+      tasks: [
+        { id: "t1", title: "Book the dentist", status: "done", scheduled_at: new Date(2026, 10, 3, 23, 5).toISOString(), completed_at: new Date(2026, 10, 2, 23, 5).toISOString(), tags: [] },
+        { id: "t2", title: "Water the plants", status: "done", completed_at: new Date(2026, 10, 3, 8, 30).toISOString(), tags: [] }
+      ]
+    });
+
+    const rows = [...screen.el.querySelectorAll(".tl > li")];
+    const earlier = rows.findIndex((li) => li.classList.contains("tl-earlier"));
+    const ticked = rows.findIndex((li) => li.classList.contains("done") && li.textContent?.includes("Book the dentist"));
+    expect(rows[earlier]?.querySelector("time")?.textContent).toMatch(/^(08:30|8:30\s?AM)$/i);
+    expect(ticked).toBeGreaterThan(earlier);
+    expect(rows[ticked]!.querySelector("time")?.textContent).toMatch(/^(23:05|11:05\s?PM)$/i);
     screen.dispose!();
   });
 

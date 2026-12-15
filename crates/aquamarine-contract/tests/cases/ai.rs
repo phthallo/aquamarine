@@ -2905,8 +2905,9 @@ const REPLY: &[&str] = &[
     r#"{"choices":[{"index":0,"message":{"role":"assistant","content":"OK"},"finish_reason":"stop"}]}"#,
 ];
 
-/// The settings answer the default instructions until the user saves their
-/// own, and a run's system prompt carries them and the "memory" note.
+/// The settings answer the default instructions apart from the user's own,
+/// and a run's system prompt carries the user's, or the default ones while
+/// the field is empty, and the "memory" note.
 fn instructions_and_memory(env: &Env) -> Outcome {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
@@ -2917,14 +2918,15 @@ fn instructions_and_memory(env: &Env) -> Outcome {
     let result = (|| {
         let ws = enabled(env)?;
         let shown = ws.get("/ai/settings")?;
+        shown.same("/ai_instructions", json!(""))?;
         if !shown
-            .at("/ai_instructions")
+            .at("/ai_instructions_default")
             .as_str()
-            .is_some_and(|s| s.starts_with("i have adhd and juggle many projects."))
+            .is_some_and(|s| s.starts_with("Answer first, in plain words."))
         {
             return Err(format!(
                 "default instructions: {}",
-                shown.at("/ai_instructions")
+                shown.at("/ai_instructions_default")
             ));
         }
         ws.patch(
@@ -3035,6 +3037,24 @@ fn instructions_and_memory(env: &Env) -> Outcome {
             return Err(format!(
                 "shared workspace prompt: {}",
                 aquamarine_contract::excerpt(&shared)
+            ));
+        }
+
+        // Clearing the field brings back the default instructions.
+        ws.patch("/ai/settings", json!({ "ai_instructions": "" }))?
+            .same("/ai_instructions", json!(""))?;
+        let before = requests.lock().unwrap().len();
+        let started = ws.post("/ai/runs", json!({ "prompt": "Hi" }))?;
+        let run = aquamarine_contract::id_of(&started.body)?;
+        finished(&ws, &run)?.same("/status", json!("done"))?;
+        let cleared = sent(before)?;
+        let system = cleared["messages"][0]["content"]
+            .as_str()
+            .unwrap_or_default();
+        if !system.contains("The user's instructions for you:\nAnswer first, in plain words.") {
+            return Err(format!(
+                "cleared instructions prompt: {}",
+                aquamarine_contract::excerpt(&cleared)
             ));
         }
         Ok(())

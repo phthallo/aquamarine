@@ -888,3 +888,65 @@ describe("typing Markdown in the rich editor", () => {
     expect(typed(keys).markdown).toBe("Before shipping v0.2 on Friday 19 Dec:\n\n- [ ] merge the onboarding lazy chunk\n- [ ] check the bundle stays under 650 kB\n- [ ] ask Sam to try sign in on his phone\n\nSee [[Daily notes]] and the deploy check.\n");
   });
 });
+
+describe("pasting into the rich editor", () => {
+  // Pastes the clipboard at "|" in `source` and returns the note's Markdown.
+  function pasted(source: string, clipboard: Record<string, string>, shown?: (view: EditorView) => void, keys?: KeyboardEventInit) {
+    const at = source.indexOf("|");
+    const parsed = fromMarkdown(source.replace("|", ""));
+    const view = createView(document.createElement("div"), createState(parsed.doc, { placeholder: "" }), {
+      placeholder: "", renderRaw: (s) => s, onChange: () => {}, onSelection: () => {}, onLinkKey: () => {}, onOpen: () => {}
+    });
+    onTestFinished(() => view.destroy());
+    let pos = 0;
+    view.state.doc.descendants((node, p) => { if (!pos && node.isText) { const i = parsed.source.indexOf(node.text!); if (i >= 0 && at >= i && at <= i + node.text!.length) pos = p + at - i; } });
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, pos || 1)));
+    if (keys) view.dom.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, ...keys }));
+    const event = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "clipboardData", { value: { files: [], types: Object.keys(clipboard), getData: (t: string) => clipboard[t] ?? "" } });
+    view.dom.dispatchEvent(event);
+    shown?.(view);
+    return toMarkdown(view.state.doc, parsed);
+  }
+
+  it("shows the first row of a pasted table without one as its header row, as it is saved", () => {
+    const html = "<table><tr><td>Tent</td><td>120</td></tr><tr><td>Stove</td><td>45</td></tr></table>";
+    const markdown = pasted("", { "text/html": html, "text/plain": "Tent" }, (view) => {
+      expect([...view.dom.querySelectorAll("tr")].map((row) => [...row.children].map((cell) => cell.tagName))).toEqual([["TH", "TH"], ["TD", "TD"]]);
+    });
+    expect(fromMarkdown(markdown).doc.firstChild!.firstChild!.firstChild!.attrs.header).toBe(true);
+  });
+
+  const gdocsTable = `<meta charset="utf-8"><b style="font-weight:normal;" id="docs-internal-guid-1a2b"><ul><li dir="ltr" aria-level="1"><p dir="ltr" role="presentation"><span>First point</span></p></li></ul><br><div dir="ltr"><table><tbody><tr><td><p dir="ltr"><span style="font-weight:700;">Who</span></p></td><td><p dir="ltr"><span style="font-weight:700;">What</span></p></td></tr><tr><td><p dir="ltr"><span>Sam</span></p></td><td><p dir="ltr"><span>Lease</span></p><p dir="ltr"><span>renewal</span></p></td></tr></tbody></table></div></b>`;
+  const wordList = (items: [string, number, string][]) => `<html xmlns:o="urn:schemas-microsoft-com:office:office"><body><!--StartFragment--><p class=MsoNormal>Before<o:p></o:p></p>${items.map(([marker, level, text]) => `<p class=MsoListParagraph style='margin-left:${level * 36}pt;text-indent:-18.0pt;mso-list:l0 level${level} lfo1'><![if !supportLists]><span style='font-family:Symbol'>${marker}<span style='font:7.0pt "Times New Roman"'>&nbsp;&nbsp;&nbsp;&nbsp; </span></span><![endif]>${text}<o:p></o:p></p>`).join("")}<p class=MsoNormal>After<o:p></o:p></p><!--EndFragment--></body></html>`;
+
+  // (what was copied, the clipboard, the note's Markdown after the paste)
+  it.each([
+    ["a web page's nested list", { "text/html": "<ul><li>Clothes<ul><li>Socks</li><li>Jacket</li></ul></li><li>Food</li></ul><ol start=\"3\"><li>Book</li><li>Pack</li></ol>", "text/plain": "Clothes" }, "- Clothes\n  - Socks\n  - Jacket\n- Food\n\n3. Book\n4. Pack\n"],
+    ["a web page's list with two paragraphs in an item", { "text/html": "<ul><li><p>One</p><p>more</p></li><li><p>Two</p></li></ul>", "text/plain": "One" }, "- One\n\n  more\n\n- Two\n"],
+    ["a Google Docs list and table", { "text/html": gdocsTable, "text/plain": "First point" }, "- First point\n\n| **Who** | **What**      |\n| ------- | ------------- |\n| Sam     | Lease renewal |\n"],
+    ["a web table without a header row", { "text/html": "<table><tr><td>Tent</td><td style=\"text-align:right\">120</td></tr><tr><td>Stove</td><td>45</td></tr></table>", "text/plain": "Tent" }, "| Tent  | 120 |\n| ----- | --: |\n| Stove | 45  |\n"],
+    ["a Word bullet list", { "text/html": wordList([["·", 1, "First bullet"], ["o", 2, "Nested bullet"], ["·", 1, "Second bullet"]]), "text/plain": "Before" }, "Before\n\n- First bullet\n  - Nested bullet\n- Second bullet\n\nAfter\n"],
+    ["a Word numbered list", { "text/html": wordList([["1.", 1, "One"], ["2.", 1, "Two"]]), "text/plain": "Before" }, "Before\n\n1. One\n2. Two\n\nAfter\n"],
+    ["plain Markdown", { "text/plain": "## Shopping\n\n- [ ] milk\n- eggs\n  - free range\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\nSome **bold** and a [link](https://example.com).\n" }, "## Shopping\n\n- [ ] milk\n- eggs\n  - free range\n\n| A   | B   |\n| --- | --- |\n| 1   | 2   |\n\nSome **bold** and a [link](https://example.com).\n"],
+    ["Markdown from a code editor, with HTML that only colours it", { "text/html": "<div style=\"color: #d4d4d4;font-family: monospace\"><div><span style=\"color: #569cd6;\"># Title</span></div><div><span>- one</span></div></div>", "text/plain": "# Title\n- one" }, "# Title\n\n- one\n"]
+  ])("keeps %s as Markdown", (_name, clipboard, markdown) => {
+    expect(pasted("", clipboard)).toBe(markdown);
+  });
+
+  it.each([
+    ["Markdown from a code editor", { "text/html": "<div style=\"color: #d4d4d4\"><div><span># Title</span></div><div><span>- one</span></div></div>", "text/plain": "# Title\n- one" }],
+    ["Markdown alone", { "text/plain": "# Title\n- one" }]
+  ])("pastes %s as plain text on Shift+Ctrl+V", (_name, clipboard) => {
+    expect(pasted("", clipboard, undefined, { key: "V", ctrlKey: true, shiftKey: true })).toBe("\\# Title\n\n\\- one\n");
+  });
+
+  // (what was copied, the note with | at the caret, the clipboard text, the note after)
+  it.each([
+    ["inline Markdown into a sentence", "Say | here", "**bold** word", "Say **bold** word here"],
+    ["text that is not Markdown into a sentence", "Say | here", "2 * 3 is six", "Say 2 \\* 3 is six here"],
+    ["Markdown into a code block", "```\nlet x = |;\n```", "**not bold**", "```\nlet x = **not bold**;\n```"]
+  ])("pastes %s", (_name, source, text, markdown) => {
+    expect(pasted(source, { "text/plain": text })).toBe(markdown);
+  });
+});

@@ -171,11 +171,13 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
   flex-direction: column;
   background: var(--surface-2);
   border-right: 1px solid var(--line);
-  overflow: hidden;
+  overflow: clip;
   min-width: 0;
 }
+/* clip, not hidden, here and on the panels inside: scrollIntoView and focus
+   scroll a hidden box, which slid the tab strip and sidebar out of view. */
 .app > .content {
-  overflow: hidden;
+  overflow: clip;
   min-width: 0;
   min-height: 0;
   background: var(--bg);
@@ -201,7 +203,7 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 [data-panels="rounded"] .divider { border-radius: var(--panel-radius); }
 [data-panels="rounded"] .leaf { border: 1px solid var(--line); border-radius: var(--panel-radius); }
 [data-panels="rounded"] :is(.workspace .tabs, .leaf-head) { border-radius: calc(var(--panel-radius) - 1px) calc(var(--panel-radius) - 1px) 0 0; }
-[data-panels="rounded"] .leaf-body { overflow: hidden; border-radius: 0 0 calc(var(--panel-radius) - 1px) calc(var(--panel-radius) - 1px); }
+[data-panels="rounded"] .leaf-body { overflow: clip; border-radius: 0 0 calc(var(--panel-radius) - 1px) calc(var(--panel-radius) - 1px); }
 @media (max-width: 767.98px), (pointer: coarse) and (max-height: 500px) {
   [data-panels="rounded"] .app > .side { margin: 0; border-radius: 0 var(--panel-radius) var(--panel-radius) 0; }
   [data-panels="rounded"] .app > .mobile-bar { border-bottom: 0; background: none; }
@@ -242,7 +244,7 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .side nav a { touch-action: pan-y; -webkit-touch-callout: none; }
 .widget-tile { touch-action: none; }
 .tab-item, .wtab-item { position: relative; display: inline-flex; min-width: 0; }
-.tab { display: inline-flex; align-items: center; gap: 6px; max-width: 200px; padding: 5px 32px 5px 12px; border: 1px solid transparent; border-bottom: 0; border-radius: var(--radius) var(--radius) 0 0; background: none; color: var(--ink-2); font-size: var(--text-sm); cursor: pointer; white-space: nowrap; transition: color var(--t-state) var(--ease-out), background-color var(--t-state) var(--ease-out); }
+.tab { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 200px; padding: 5px 32px 5px 12px; border: 1px solid transparent; border-bottom: 0; border-radius: var(--radius) var(--radius) 0 0; background: none; color: var(--ink-2); font-size: var(--text-sm); cursor: pointer; white-space: nowrap; transition: color var(--t-state) var(--ease-out), background-color var(--t-state) var(--ease-out); }
 .tab .label { overflow: hidden; text-overflow: ellipsis; }
 .tab-item .close, .wtab-item .close { position: absolute; top: 50%; translate: 0 -50%; display: inline-flex; width: 24px; height: 24px; padding: 0; align-items: center; justify-content: center; border: 0; border-radius: var(--radius-sm); background: none; color: var(--ink-3); font: inherit; font-weight: 400; cursor: pointer; visibility: hidden; }
 .tab-item .close { right: 4px; }
@@ -574,7 +576,8 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
   .app > .bottom-nav { grid-row: 6; grid-column: 1; }
   .mobile-bar .icon-btn { flex: none; }
   .mobile-bar .pane-switch-slot { flex: 1; min-width: 0; align-self: stretch; display: flex; align-items: center; }
-  .app > .side { position: fixed; inset: 0 auto 0 0; z-index: var(--z-drawer); width: calc(min(300px, 85vw) + env(safe-area-inset-left)); padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom) env(safe-area-inset-left); overflow-y: auto; overscroll-behavior: contain; transform: translateX(-100%); visibility: hidden; transition: transform 200ms var(--ease-out), visibility 0s linear 200ms; }
+  /* Starts under the note strip (--note-h), which already covers the top inset. */
+  .app > .side { position: fixed; inset: var(--note-h, 0px) auto 0 0; z-index: var(--z-drawer); width: calc(min(300px, 85vw) + env(safe-area-inset-left)); padding: max(0px, env(safe-area-inset-top) - var(--note-h, 0px)) 0 env(safe-area-inset-bottom) env(safe-area-inset-left); overflow-y: auto; overscroll-behavior: contain; transform: translateX(-100%); visibility: hidden; transition: transform 200ms var(--ease-out), visibility 0s linear 200ms; }
   /* The whole drawer scrolls, so a short landscape screen reaches the tree. */
   .app > .side .tree { flex: none; overflow: visible; }
   .app.drawer-open > .side { transform: none; visibility: visible; box-shadow: var(--shadow); transition: transform 200ms var(--ease-out); }
@@ -670,7 +673,7 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
    lose their own, and widget headers sit on the panel background. */
 .workspace.inside :is(.split, .tabs, .leaf-head) { background: var(--bg); }
 .workspace.inside .leaf-head { border-bottom-color: transparent; }
-[data-panels="rounded"] .workspace.inside > * { overflow: hidden; border: 1px solid var(--line); border-radius: var(--panel-radius); }
+[data-panels="rounded"] .workspace.inside > * { overflow: clip; border: 1px solid var(--line); border-radius: var(--panel-radius); }
 [data-panels="rounded"] .workspace.inside :is(.leaf, .leaf-head, .leaf-body, .tabs) { border-radius: 0; }
 [data-panels="rounded"] .workspace.inside .leaf { border: 0; }
 [data-panels="rounded"] .workspace.inside .divider.v { width: 5px; margin: 0 -2px; }
@@ -749,25 +752,34 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
 .side .head .workspace { flex: 1; min-width: 0; padding: 6px 8px; }
 .side .head .icon-btn { position: relative; width: 28px; height: 28px; flex: none; color: var(--ink-3); }
 @media (hover: hover) and (pointer: fine) { .side .head .icon-btn:hover { color: var(--ink); } }
+/* The unread count: a quiet pill off the bell's top-right corner, placed from
+   the button's centre so it clears the 16px glyph at any button size. */
 .side .head .icon-btn .dot {
   position: absolute;
-  top: 2px;
-  right: 2px;
-  min-width: 14px;
-  height: 14px;
+  top: calc(50% - 13px);
+  left: calc(50% + 5px);
+  min-width: 13px;
+  height: 13px;
   padding: 0 3px;
-  border-radius: var(--radius);
-  background: var(--accent);
-  color: var(--accent-ink);
-  font-size: var(--text-2xs);
-  line-height: 14px;
+  border-radius: 7px;
+  background: var(--accent-soft);
+  box-shadow: 0 0 0 2px var(--surface-2);
+  color: var(--accent-text);
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 13px;
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
 .side .workspace .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Desktop: the workspace name has a row of its own, the buttons a row under it. */
-.side .head.stacked { flex-wrap: wrap; }
+.side .head.stacked { flex-wrap: wrap; column-gap: 0; }
 .side .head.stacked .workspace { flex-basis: 100%; }
+/* Each glyph gets the nav rows' inset on both sides, so the first lines up
+   with the logo and the nav glyphs below. */
+.side .head.stacked .icon-btn { width: calc(16px + 2 * var(--space)); }
+/* Touch buttons are 44px wide, so the first one moves back by the extra inset. */
+@media (pointer: coarse) { .side .head.stacked > .workspace + .icon-btn { margin-left: calc(var(--space) - 14px); } }
 .workspace-menu { width: 260px; max-height: 60vh; overflow-y: auto; padding: 6px; }
 .workspace-menu .workspace-list button { margin: 0; padding: 8px; border: 0; background: none; }
 .workspace-menu .workspace-list button[aria-current] { font-weight: 600; }
@@ -931,9 +943,6 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
    stylesheet too, so the cap moves down to the frame's content. */
 .page.ext-view { --page-max: none; }
 :where(.ext-view-body:not(.ext-wide) > :not(.ext-frame-slot, .ext-html, .ext-empty), .ext-view-body:not(.ext-wide) > .ext-html > :not(.ext-empty)) { max-width: var(--reading-max); }
-/* An empty state spans the pane, so its header does too. Under tabs it is
-   one tab's content, so it stays in the column with the header. */
-.ext-html:has(> .ext-empty):not(:has(> .ext-tabs)) > header { max-width: none; }
 .ext-html:has(> .ext-tabs) > .ext-empty { max-width: var(--reading-max); }
 .ext-view-body.ext-wide { container: ext-view / inline-size; }
 /* Board views need the width: five 170px columns fit a 980px content column only with narrow gutters. */
@@ -1076,6 +1085,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tl-slot { display: flex; justify-content: space-between; gap: 12px; padding: 6px 8px; border: 0; border-radius: var(--radius); background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; font-variant-numeric: tabular-nums; }
 @media (hover: hover) and (pointer: fine) { .tl-slot:hover { background: var(--state-hover); } }
 .tl-slot small { color: var(--ink-3); }
+.tl-slot-first { margin-bottom: 4px; padding-bottom: 8px; border-bottom: 1px solid var(--line); border-radius: var(--radius) var(--radius) 0 0; }
 .tl-slots > .tl-meta { padding: 6px 8px; }
 .tl-slot-at { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 4px; padding: 8px 8px 2px; border-top: 1px solid var(--line); color: var(--ink-2); }
 .tl-slot-at input { margin-left: 6px; font: inherit; }
@@ -1242,8 +1252,8 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tray-filed { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .tray-filed-where { min-width: 0; max-width: 32ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The AI's answer sits under the entry it answers, indented past the time
-   and marked with a rule, so it reads apart from the user's own words. */
-.tray-entry > .tray-reply { grid-column: 2 / -1; margin: 4px 0 6px; padding: 2px 0 2px 12px; border-left: 2px solid color-mix(in srgb, var(--accent) 55%, transparent); color: var(--ink-2); cursor: auto; }
+   and in muted ink, so it reads apart from the user's own words. */
+.tray-entry > .tray-reply { grid-column: 2 / -1; margin: 4px 0 6px; padding: 2px 0 2px 12px; color: var(--ink-2); cursor: auto; }
 .tray-entry:has(> .tray-reply):hover { background: none; }
 .tray-preview { margin: -4px 0 0; padding: 0 12px; color: var(--ink-3); font-size: var(--text-sm); overflow-wrap: anywhere; }
 .tray-preview[hidden] { display: none; }
@@ -1275,9 +1285,11 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .week .now { position: absolute; left: 0; right: 0; height: 2px; margin-top: -1px; background: var(--danger); z-index: calc(var(--z-raised) + 1); pointer-events: none; }
 .week .now::before { content: ""; position: absolute; left: -5px; top: -4px; width: 10px; height: 10px; border-radius: 50%; background: var(--danger); }
 .week .allday button.block { width: 100%; }
-/* An event is filled with a bar in its colour (blue when it has none); a
-   task is outlined in its colour and has a tick. */
-:is(.week, .allday-list) .block.event { background: color-mix(in srgb, var(--c, #2f5fd0) 20%, var(--bg)); box-shadow: inset 3px 0 0 var(--c, #2f5fd0); padding-left: 7px; color: var(--ink); }
+/* An event is tinted in its colour (blue when it has none) and its text is
+   that colour mixed toward the ink, which keeps the time over 4.5:1 on the
+   tint in both themes; a task is outlined in its colour and has a tick. */
+:is(.week, .allday-list) .block.event { background: color-mix(in srgb, var(--c, #2f5fd0) 20%, var(--bg)); color: color-mix(in srgb, var(--c-ink, var(--ink)) 60%, var(--ink)); }
+:is(.week, .allday-list) .block.event .t { opacity: 0.85; }
 @media (hover: hover) and (pointer: fine) { :is(.week, .allday-list) .block.event:hover { background: color-mix(in srgb, var(--c, #2f5fd0) 30%, var(--bg)); } }
 :is(.week, .allday-list) .block.task { background: var(--bg); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c, var(--ink-3)) 55%, var(--bg)); color: var(--ink); }
 @media (hover: hover) and (pointer: fine) { :is(.week, .allday-list) .block.task:hover { background: color-mix(in srgb, var(--c, var(--ink-3)) 8%, var(--bg)); } }
@@ -2899,6 +2911,7 @@ form:not(:has(select[data-picker="choices"] option:checked)) .ext-needs-choice {
 .ext-ref.unavailable { background: none; color: var(--ink-3); font-style: italic; }
 .ext-mention-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .ext-mention-list .ext-link-kind { margin-left: 6px; color: var(--ink-3); font-size: var(--text-xs); }
+.ext-mention-list li > [data-action] { margin-left: 12px; }
 .ext-tabs { display: flex; gap: 2px; margin: 4px 0 16px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
 .ext-tabs > button { flex: none; padding: 8px 12px; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; background: none; color: var(--ink-2); font: inherit; font-size: var(--text-base); cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { .ext-tabs > button:hover { color: var(--ink); } }
@@ -3040,8 +3053,7 @@ form:not(:has(select[data-picker="choices"] option:checked)) .ext-needs-choice {
 .recipe-cat-other { --cat: var(--line-strong); }
 .recipe-ingredients h3 { margin: 14px 0 2px; font-size: var(--text-xs); font-weight: 600; color: var(--ink-3); }
 .recipe-ingredients h2 + h3 { margin-top: 0; }
-.recipe-ingredients h3::before, .recipe-steps .ext-chips > li::before, .recipe-legend li::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: var(--cat); }
-.recipe-table .recipe-ingredient { box-shadow: inset 3px 0 0 var(--cat, transparent); }
+.recipe-ingredients h3::before, .recipe-steps .ext-chips > li::before, .recipe-legend li::before, .recipe-table .recipe-ingredient::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: var(--cat); }
 .recipe-legend { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: var(--text-xs); color: var(--ink-3); }
 .recipe-hint { margin: -4px 0 4px; font-size: var(--text-sm); }
 .ext-html > header .btn.on { color: var(--accent-text); border-color: var(--accent); }
@@ -3093,6 +3105,10 @@ form:not(:has(select[data-picker="choices"] option:checked)) .ext-needs-choice {
 .personal-para { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; max-width: 65ch; font-size: var(--text-sm); line-height: 1.5; color: var(--ink-2); }
 .personal-side > .section { margin: 0 0 24px; }
 .personal-side p { margin: 0; font-size: var(--text-sm); line-height: 1.5; color: var(--ink-2); }
+.personal-close { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: var(--text-sm); }
+/* New page is the index's one accent action, so the side column's links stay quiet. */
+.personal-side .ext-link:not(.danger) { color: var(--ink); }
+.personal-side .ext-link:focus-visible { text-decoration: underline; }
 @container ext-view (width < 900px) {
   .personal-grid { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .personal-para { -webkit-line-clamp: 1; }
@@ -3185,6 +3201,8 @@ form:not(:has(select[data-picker="choices"] option:checked)) .ext-needs-choice {
 .focus.run { max-height: none; }
 /* Not a block row: wrapping a column makes each item as tall as it is at its narrowest. */
 [data-tile="medium"] .settings .row:not(.block), [data-tile="compact"] .settings .row:not(.block) { flex-wrap: wrap; row-gap: 6px; }
+/* A control wrapped under a long hint keeps the right edge, as on the rows that fit. */
+:is([data-tile="medium"], [data-tile="compact"]) .settings .row:not(.block) > :nth-child(2):last-child { margin-left: auto; }
 /* A checkbox or switch stays on its label's line, however long the hint. */
 :is([data-tile="medium"], [data-tile="compact"]) .settings .row:has(> input[type="checkbox"], > .switch-cell) { flex-wrap: nowrap; }
 [data-tile="medium"] :is(.page, .page.wide) { padding: 20px 16px 48px; }
@@ -3248,7 +3266,9 @@ form:not(:has(select[data-picker="choices"] option:checked)) .ext-needs-choice {
 /* The same for extensions (ui.overflowMenu, ui.adaptiveButton). Their HTML
    carries every state; these rules pick what shows for the pane. */
 .ext-overflow { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; min-width: 0; }
-.ext-adaptive { display: inline-flex; align-items: center; gap: 6px; }
+.ext-adaptive { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; }
+/* Too narrow for the label, it stays on one line and ends in an ellipsis; the title has all of it. */
+.ext-adaptive > .ext-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ext-icon { display: inline-flex; }
 .ext-icon:empty { display: none; }
 .ext-more { position: relative; display: none; }
