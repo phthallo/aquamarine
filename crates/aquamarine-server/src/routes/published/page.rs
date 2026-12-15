@@ -25,13 +25,8 @@ pub(super) const STYLESHEET: &str = "/assets/published.css";
 
 /// The stylesheet's address with a hash of its text, so a new build is
 /// fetched again although the file is cached for a year.
-static STYLESHEET_HREF: LazyLock<String> = LazyLock::new(|| {
-    let hash: String = Sha256::digest(CSS.as_bytes())[..8]
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    format!("{STYLESHEET}?v={hash}")
-});
+static STYLESHEET_HREF: LazyLock<String> =
+    LazyLock::new(|| format!("{STYLESHEET}?v={}", short_hash(CSS)));
 
 /// `GET /assets/published.css`, on this server's host and on domains.
 pub(super) async fn stylesheet() -> Response {
@@ -46,14 +41,44 @@ pub(super) async fn stylesheet() -> Response {
         .into_response()
 }
 
+/// The script that pans and zooms a published canvas, served at
+/// [`SCRIPT`].
+const JS: &str = include_str!("../../../assets/site/canvas.js");
+
+pub(super) const SCRIPT: &str = "/assets/published-canvas.js";
+
+static SCRIPT_SRC: LazyLock<String> = LazyLock::new(|| format!("{SCRIPT}?v={}", short_hash(JS)));
+
+fn short_hash(text: &str) -> String {
+    Sha256::digest(text.as_bytes())[..8]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// `GET /assets/published-canvas.js`, on this server's host and on domains.
+pub(super) async fn script() -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, "text/javascript; charset=utf-8"),
+            (header::CACHE_CONTROL, "public, max-age=31556952, immutable"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        JS,
+    )
+        .into_response()
+}
+
 /// A page with `meta` at the top of its head, in the look `snapshot` (the
-/// publication's `look`), answered with the published pages' policy.
+/// publication's `look`), answered with the published pages' policy. A
+/// canvas page also loads the canvas script.
 pub(super) fn respond(
     status: StatusCode,
     meta: &str,
     snapshot: &Value,
     nonce: &str,
     main: &str,
+    canvas: bool,
 ) -> Response {
     let look = Look::of(snapshot);
     let attrs: String = look
@@ -70,19 +95,27 @@ pub(super) fn respond(
             ));
         }
     }
+    let (script, script_src) = if canvas {
+        (
+            format!("<script src=\"{}\" defer></script>\n", *SCRIPT_SRC),
+            "'self'",
+        )
+    } else {
+        (String::new(), "'none'")
+    };
     let body = format!(
         "<!DOCTYPE html>\n<html lang=\"en\"{attrs}>\n<head>{meta}\n\
          <meta charset=\"utf-8\">\n\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
          <meta name=\"color-scheme\" content=\"light dark\">\n\
-         {icons}<link rel=\"stylesheet\" href=\"{href}\">\n{styles}</head>\n\
+         {icons}<link rel=\"stylesheet\" href=\"{href}\">\n{styles}{script}</head>\n\
          <body>\n{main}\n</body>\n</html>\n",
         icons = favicons(&look),
         href = *STYLESHEET_HREF,
     );
     let mut response = (status, html(body)).into_response();
     let csp = format!(
-        "default-src 'none'; script-src 'none'; style-src 'self' 'nonce-{nonce}'; \
+        "default-src 'none'; script-src {script_src}; style-src 'self' 'nonce-{nonce}'; \
          img-src 'self' data: https:; font-src 'self' data:; form-action 'self'; \
          base-uri 'none'; frame-ancestors 'none'"
     );
@@ -97,29 +130,16 @@ pub(super) fn respond(
 /// The page's `main` from `Publication#view`: the title and dates, the
 /// contents, the properties, the rendered body, the counts and the badge.
 pub(super) fn article(view: &Value) -> String {
+    if view["canvas"].is_object() {
+        return canvas_article(view);
+    }
     let shows = |key: &str| !matches!(view["display"][key], Value::Null | Value::Bool(false));
     let (body, headings) = anchored(&render_html(
         view["body"].as_str().unwrap_or(""),
         &RenderOptions::default(),
     ));
 
-    let mut meta = String::new();
-    if let Some(author) = view["author"].as_str() {
-        meta.push_str(&format!("<span>By {}</span>", esc(author)));
-    }
-    for (key, label) in [("edited_at", "Edited"), ("published_at", "Published")] {
-        if let Some(at) = view[key].as_str() {
-            meta.push_str(&format!("<span>{label} {}</span>", time(at)));
-        }
-    }
-    let mut out = format!(
-        "<header class=\"published-header\"><h1 class=\"published-title\">{}</h1>",
-        esc(view["title"].as_str().unwrap_or(""))
-    );
-    if !meta.is_empty() {
-        out.push_str(&format!("<p class=\"published-meta\">{meta}</p>"));
-    }
-    out.push_str("</header>");
+    let mut out = header(view);
 
     let toc = shows("outline") && !headings.is_empty();
     if toc {
@@ -161,20 +181,64 @@ pub(super) fn article(view: &Value) -> String {
         ));
     }
     out.push_str("</article>");
-    if shows("badge") {
-        out.push_str(&format!(
-            "<input type=\"checkbox\" id=\"badge_hide\" class=\"published-badge-hide\" aria-label=\"Hide badge\">\
-             <div class=\"published-badge\"><a href=\"/\">{}Written with Aquamarine</a>\
-             <label for=\"badge_hide\" class=\"published-badge-close\" aria-hidden=\"true\">×</label></div>",
-            logo(14)
-        ));
-    }
+    out.push_str(&badge(view));
     let class = if toc {
         "published has-toc"
     } else {
         "published"
     };
     format!("<main class=\"{class}\">{out}</main>")
+}
+
+/// A canvas's `main`: the title and dates over the canvas, which fills the
+/// rest of the screen.
+fn canvas_article(view: &Value) -> String {
+    format!(
+        "<main class=\"published published-canvas\">{}<div class=\"published-canvas-view\">{}</div>{}</main>",
+        header(view),
+        super::canvas::svg(&view["canvas"], "published-title"),
+        badge(view)
+    )
+}
+
+/// The title, and the author and dates the page shows.
+fn header(view: &Value) -> String {
+    let mut meta = String::new();
+    if let Some(author) = view["author"].as_str() {
+        meta.push_str(&format!("<span>By {}</span>", esc(author)));
+    }
+    for (key, label) in [("edited_at", "Edited"), ("published_at", "Published")] {
+        if let Some(at) = view[key].as_str() {
+            meta.push_str(&format!("<span>{label} {}</span>", time(at)));
+        }
+    }
+    // A canvas's SVG is labelled by its title.
+    let id = if view["canvas"].is_object() {
+        " id=\"published-title\""
+    } else {
+        ""
+    };
+    let mut out = format!(
+        "<header class=\"published-header\"><h1 class=\"published-title\"{id}>{}</h1>",
+        esc(view["title"].as_str().unwrap_or(""))
+    );
+    if !meta.is_empty() {
+        out.push_str(&format!("<p class=\"published-meta\">{meta}</p>"));
+    }
+    out.push_str("</header>");
+    out
+}
+
+fn badge(view: &Value) -> String {
+    if matches!(view["display"]["badge"], Value::Null | Value::Bool(false)) {
+        return String::new();
+    }
+    format!(
+        "<input type=\"checkbox\" id=\"badge_hide\" class=\"published-badge-hide\" aria-label=\"Hide badge\">\
+         <div class=\"published-badge\"><a href=\"/\">{}Written with Aquamarine</a>\
+         <label for=\"badge_hide\" class=\"published-badge-close\" aria-hidden=\"true\">×</label></div>",
+        logo(14)
+    )
 }
 
 fn plain(value: &Value) -> String {
@@ -395,15 +459,90 @@ fn clean_tokens(raw: &Value) -> Vec<(&'static str, String)> {
         .collect()
 }
 
-/// `declarations`: one scheme's overrides with the variables the design
-/// system derives from them.
+/// A `#rgb` or `#rrggbb` colour's channels.
+fn rgb(color: &str) -> Option<[f64; 3]> {
+    let h = color.strip_prefix('#')?;
+    if !h.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let full: String = match h.len() {
+        3 => h.chars().flat_map(|c| [c, c]).collect(),
+        6 => h.to_string(),
+        _ => return None,
+    };
+    let channel = |i: usize| u8::from_str_radix(&full[i..i + 2], 16).ok().map(f64::from);
+    Some([channel(0)?, channel(2)?, channel(4)?])
+}
+
+/// `mixHex`: CSS `color-mix(in srgb, a p, b)` as hex. Both are hex colours.
+fn mix_hex(a: [f64; 3], b: [f64; 3], p: f64) -> String {
+    let mut out = String::from("#");
+    for i in 0..3 {
+        out.push_str(&format!(
+            "{:02x}",
+            (a[i] * p + b[i] * (1.0 - p)).round() as u8
+        ));
+    }
+    out
+}
+
+/// The WCAG 2 contrast ratio between two colours.
+fn contrast(a: [f64; 3], b: [f64; 3]) -> f64 {
+    let lum = |c: [f64; 3]| {
+        let [r, g, b] = c.map(|v| {
+            let v = v / 255.0;
+            if v <= 0.03928 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        });
+        0.2126 * r + 0.7152 * g + 0.0722 * b
+    };
+    let (x, y) = (lum(a), lum(b));
+    (x.max(y) + 0.05) / (x.min(y) + 0.05)
+}
+
+/// `readable`: `fg` moved toward `toward` until it reaches `min` against
+/// every colour in `on`. The steps match theme.ts, float sums included.
+fn readable(fg: [f64; 3], toward: &str, on: &[[f64; 3]], min: f64) -> String {
+    let Some(to) = rgb(toward) else {
+        return toward.to_string();
+    };
+    let mut p = 1.0_f64;
+    while p > 0.0 {
+        let c = mix_hex(fg, to, p);
+        if let Some(c3) = rgb(&c)
+            && on.iter().all(|bg| contrast(c3, *bg) >= min)
+        {
+            return c;
+        }
+        p -= 0.05;
+    }
+    toward.to_string()
+}
+
+/// `declarations` in theme.ts: one scheme's overrides with the variables
+/// the design system derives from them. When the colours they depend on
+/// are hex, the derived text colours keep 4.5:1 on `bg` and `surface`, and
+/// the strong border 3:1 on `bg`.
 fn declarations(tokens: &[(&str, String)]) -> String {
     let get = |key: &str| tokens.iter().find(|(k, _)| *k == key).map(|(_, v)| v);
+    let hex = |key: &str| get(key).and_then(|v| rgb(v));
     let mut lines: Vec<String> = tokens.iter().map(|(k, v)| format!("--{k}: {v};")).collect();
+    let grounds: Option<[[f64; 3]; 2]> = hex("bg").zip(hex("surface")).map(|(b, s)| [b, s]);
     if let Some(accent) = get("accent") {
-        lines.push(format!("--focus: {accent};"));
-        lines.push(format!("--link: {accent};"));
-        lines.push(format!("--accent-text: {accent};"));
+        let link = match (
+            hex("accent"),
+            get("ink").filter(|_| hex("ink").is_some()),
+            grounds,
+        ) {
+            (Some(a), Some(ink), Some(on)) => readable(a, ink, &on, 4.5),
+            _ => accent.clone(),
+        };
+        lines.push(format!("--focus: {link};"));
+        lines.push(format!("--link: {link};"));
+        lines.push(format!("--accent-text: {link};"));
         lines.push(format!(
             "--accent-soft: color-mix(in srgb, {accent} 18%, var(--bg));"
         ));
@@ -411,14 +550,25 @@ fn declarations(tokens: &[(&str, String)]) -> String {
         lines.push("--logo-ink: var(--accent-ink);".to_string());
     }
     if let Some(line) = get("line") {
-        lines.push(format!(
-            "--line-strong: color-mix(in srgb, {line} 60%, var(--ink));"
-        ));
+        let strong = match (hex("line"), get("ink").zip(hex("ink")), hex("bg")) {
+            (Some(l), Some((ink, ink_rgb)), Some(bg)) => {
+                let mixed = rgb(&mix_hex(l, ink_rgb, 0.6)).unwrap_or(l);
+                readable(mixed, ink, &[bg], 3.0)
+            }
+            _ => format!("color-mix(in srgb, {line} 60%, var(--ink))"),
+        };
+        lines.push(format!("--line-strong: {strong};"));
     }
     if let Some(ink2) = get("ink-2") {
-        lines.push(format!(
-            "--ink-3: color-mix(in srgb, {ink2} 90%, var(--bg));"
-        ));
+        let ink3 = match (hex("ink-2"), hex("bg"), grounds) {
+            (Some(i2), Some(bg), Some(on)) => {
+                let faded = mix_hex(i2, bg, 0.9);
+                let shown = rgb(&faded).is_some_and(|f| on.iter().all(|g| contrast(f, *g) >= 4.5));
+                if shown { faded } else { ink2.clone() }
+            }
+            _ => format!("color-mix(in srgb, {ink2} 90%, var(--bg))"),
+        };
+        lines.push(format!("--ink-3: {ink3};"));
     }
     if let Some(radius) = get("radius") {
         lines.push(format!("--radius-lg: calc({radius} + 4px);"));
@@ -530,6 +680,28 @@ mod tests {
             !css.contains("</") && !in_style(&look.css).contains("</"),
             "{css}"
         );
+    }
+
+    // Expected values are theme.ts `declarations` output for the same
+    // presets, so a published page reads in the colours the app shows.
+    #[test]
+    fn preset_text_colours_are_derived_as_the_app_derives_them() {
+        for (tokens, expected) in [
+            (
+                json!({ "bg": "#eff1f5", "surface": "#e6e9ef", "surface-2": "#dce0e8", "line": "#ccd0da", "ink": "#4c4f69", "ink-2": "#5f627a", "accent": "#8839ef", "accent-ink": "#eff1f5" }),
+                "--bg: #eff1f5; --surface: #e6e9ef; --surface-2: #dce0e8; --line: #ccd0da; --ink: #4c4f69; --ink-2: #5f627a; --accent: #8839ef; --accent-ink: #eff1f5; --focus: #853ae8; --link: #853ae8; --accent-text: #853ae8; --accent-soft: color-mix(in srgb, #8839ef 18%, var(--bg)); --logo-bg: var(--accent); --logo-ink: var(--accent-ink); --line-strong: #86899c; --ink-3: #5f627a;",
+            ),
+            (
+                json!({ "bg": "#ffffff", "surface": "#f6f8fa", "surface-2": "#eff2f5", "line": "#d1d9e0", "ink": "#1f2328", "ink-2": "#59636e", "accent": "#1f883d", "accent-ink": "#ffffff", "radius": "6px" }),
+                "--bg: #ffffff; --surface: #f6f8fa; --surface-2: #eff2f5; --line: #d1d9e0; --ink: #1f2328; --ink-2: #59636e; --accent: #1f883d; --accent-ink: #ffffff; --radius: 6px; --focus: #1f833c; --link: #1f833c; --accent-text: #1f833c; --accent-soft: color-mix(in srgb, #1f883d 18%, var(--bg)); --logo-bg: var(--accent); --logo-ink: var(--accent-ink); --line-strong: #8a9096; --ink-3: #6a737d; --radius-lg: calc(6px + 4px);",
+            ),
+            (
+                json!({ "bg": "#0f1420", "surface": "#171d2c", "surface-2": "#1f2638", "line": "#2a3348", "ink": "#e6ebf5", "ink-2": "#9aa6c0", "accent": "#7aa2ff", "accent-ink": "#0f1420", "radius": "8px" }),
+                "--bg: #0f1420; --surface: #171d2c; --surface-2: #1f2638; --line: #2a3348; --ink: #e6ebf5; --ink-2: #9aa6c0; --accent: #7aa2ff; --accent-ink: #0f1420; --radius: 8px; --focus: #7aa2ff; --link: #7aa2ff; --accent-text: #7aa2ff; --accent-soft: color-mix(in srgb, #7aa2ff 18%, var(--bg)); --logo-bg: var(--accent); --logo-ink: var(--accent-ink); --line-strong: #757d8d; --ink-3: #8c97b0; --radius-lg: calc(8px + 4px);",
+            ),
+        ] {
+            assert_eq!(declarations(&clean_tokens(&tokens)), expected);
+        }
     }
 
     #[test]

@@ -23,7 +23,7 @@ use sqlx::postgres::PgRow;
 use uuid::Uuid;
 
 use super::yaml::Yaml;
-use super::{PageRow, json_response, locked, text};
+use super::{PageRow, canvas, json_response, locked, text};
 use crate::auth::{Controller, Ctx, Rule, Storage};
 use crate::changes::Maker;
 use crate::params::{self, Params, boolean};
@@ -85,7 +85,7 @@ const COLUMNS: &str = "p.id, p.account_id, p.page_id, p.slug, p.author_user_id, 
                        p.title, p.body, p.link_targets, p.linked_page_ids, p.look, p.display, \
                        p.edited_at, p.published_at, p.password_digest, p.password_version, \
                        p.expires_at, p.taken_down_at, p.takedown_reason, p.created_at, \
-                       p.updated_at, p.domain_id, p.use_custom_css, p.files, d.host";
+                       p.updated_at, p.domain_id, p.use_custom_css, p.files, p.kind, d.host";
 const FROM: &str = "FROM publications p LEFT JOIN publishing_domains d ON d.id = p.domain_id";
 
 fn display_defaults() -> Map<String, Value> {
@@ -106,6 +106,9 @@ pub(crate) struct Stored {
     author_name: String,
     pub(crate) title: String,
     body: String,
+    /// The kind of page the snapshot was taken from (`canvas::KIND` or
+    /// "page").
+    kind: String,
     link_targets: Value,
     linked_page_ids: Vec<Uuid>,
     pub(crate) look: Value,
@@ -150,6 +153,7 @@ impl Publication {
                 author_name: name.to_string(),
                 title: String::new(),
                 body: String::new(),
+                kind: "page".into(),
                 link_targets: json!({}),
                 linked_page_ids: Vec::new(),
                 look: json!({}),
@@ -339,16 +343,17 @@ impl Publication {
             "INSERT INTO publications (account_id, page_id, slug, author_user_id, author_name, \
              title, body, link_targets, linked_page_ids, look, display, edited_at, published_at, \
              password_digest, password_version, expires_at, taken_down_at, takedown_reason, \
-             created_at, updated_at, domain_id, use_custom_css, id, files) \
+             created_at, updated_at, domain_id, use_custom_css, id, files, kind) \
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, \
-             $18, $19, $20, $21, $22, $23, $24)"
+             $18, $19, $20, $21, $22, $23, $24, $25)"
         } else {
             "UPDATE publications SET account_id = $1, page_id = $2, slug = $3, \
              author_user_id = $4, author_name = $5, title = $6, body = $7, link_targets = $8, \
              linked_page_ids = $9, look = $10, display = $11, edited_at = $12, \
              published_at = $13, password_digest = $14, password_version = $15, \
              expires_at = $16, taken_down_at = $17, takedown_reason = $18, created_at = $19, \
-             updated_at = $20, domain_id = $21, use_custom_css = $22, files = $24 WHERE id = $23"
+             updated_at = $20, domain_id = $21, use_custom_css = $22, files = $24, kind = $25 \
+             WHERE id = $23"
         };
         let row = &self.row;
         sqlx::query(sql)
@@ -376,6 +381,7 @@ impl Publication {
             .bind(row.use_custom_css)
             .bind(row.id)
             .bind(&row.files)
+            .bind(&row.kind)
             .execute(&mut *conn)
             .await?;
         self.saved = Some(self.row.clone());
@@ -541,7 +547,7 @@ impl Publication {
 
     fn check_publishable(page: &PageRow) -> Result<(), ApiError> {
         let mut errors = Vec::new();
-        if page.kind != "page" {
+        if page.kind != "page" && page.kind != canvas::KIND {
             errors.push("Only pages can be published.".to_string());
         }
         if page.archived_at.is_some() {
@@ -566,6 +572,7 @@ impl Publication {
         } = snapshot;
         self.row.title = page.display_title().to_string();
         self.row.body = body;
+        self.row.kind = page.kind.clone();
         self.row.files = Value::Object(
             files
                 .into_iter()
@@ -661,10 +668,24 @@ fn word_count(read_body: &str) -> usize {
 }
 
 impl Publication {
+    fn canvas(&self) -> bool {
+        self.row.kind == canvas::KIND
+    }
+
+    /// The Markdown the snapshot's links are read from: a note's body, or
+    /// the links of a canvas's cards.
+    fn source(&self) -> String {
+        if self.canvas() {
+            canvas::publish_source(&self.row.body)
+        } else {
+            self.row.body.clone()
+        }
+    }
+
     /// The files the snapshot embeds outside kept code, by name without
     /// folder, leaving out links that resolved to a note.
     fn embedded_files(&self) -> Vec<String> {
-        publish::checked_links(&self.row.body)
+        publish::checked_links(&self.source())
             .into_iter()
             .filter(|link| link.embed && publish::names_file(&link.title))
             .filter(|link| {
@@ -770,13 +791,40 @@ impl Publication {
             }
             _ => publish::Target::Missing,
         };
-        let body = publish::view_dated(&row.body, resolve, Some(date_format));
+        let canvas = self.canvas().then(|| {
+            canvas::viewed(
+                &row.body,
+                |text| publish::view_dated(text, resolve, Some(date_format)),
+                |key| {
+                    let id = row.link_targets.get(key)?.as_str()?;
+                    hrefs.get(&Uuid::parse_str(id).ok()?).cloned()
+                },
+                |file| {
+                    images
+                        .contains(&file.to_lowercase())
+                        .then(|| files.clone() + &attachments::path_segment(file))
+                },
+            )
+        });
+        // A canvas's summary is read from its text cards.
+        let body = match &canvas {
+            Some(canvas) => canvas["nodes"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|node| node["text"].as_str())
+                .collect::<Vec<_>>()
+                .join("\n\n"),
+            None => publish::view_dated(&row.body, resolve, Some(date_format)),
+        };
         let title = aquamarine_core::markdown::day_label(&row.title, date_format)
             .unwrap_or_else(|| row.title.clone());
+        // A canvas has no properties, and its text is not counted.
         let shows = |key: &str| {
             row.display
                 .get(key)
                 .is_some_and(|v| !matches!(v, Value::Null | Value::Bool(false)))
+                && !(self.canvas() && matches!(key, "properties" | "counts"))
         };
         let at = |key: &str, at: NaiveDateTime| shows(key).then(|| time::json(at, Tz::UTC));
         let properties = if shows("properties") {
@@ -835,6 +883,7 @@ impl Publication {
             "published_at": at("published", row.published_at),
             "properties": properties,
             "counts": counts,
+            "canvas": canvas,
         }))
     }
 }
@@ -1044,6 +1093,11 @@ async fn set_page(
             "this page is end-to-end encrypted; publish it from the app",
         ));
     }
+    if page.kind == canvas::KIND
+        && let Some(problem) = canvas::problem(body)
+    {
+        return Err(params::invalid(&[format!("Body {problem}")]));
+    }
     page.title = title.clone();
     page.body = body.clone();
     let sent_targets = match params.get("link_targets") {
@@ -1060,10 +1114,43 @@ async fn set_page(
     })
 }
 
+/// [`resolve_written`], with a canvas's note cards going to the note or
+/// canvas each card carries the id of, when it is in this workspace.
+async fn resolve_links(
+    conn: &mut PgConnection,
+    account: Uuid,
+    body: &str,
+    draft: &Draft,
+    cards: &[(String, Uuid)],
+) -> Result<Vec<(String, Option<Uuid>)>, ApiError> {
+    let mut resolved = resolve_written(conn, account, body, draft).await?;
+    if cards.is_empty() {
+        return Ok(resolved);
+    }
+    let ids: Vec<Uuid> = cards.iter().map(|(_, id)| *id).collect();
+    let found: HashSet<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM pages WHERE account_id = $1 AND kind IN ('page', 'canvas') \
+         AND id = ANY($2)",
+    )
+    .bind(account)
+    .bind(&ids)
+    .fetch_all(&mut *conn)
+    .await?
+    .into_iter()
+    .collect();
+    for (key, id) in cards.iter().filter(|(_, id)| found.contains(id)) {
+        match resolved.iter_mut().find(|(k, _)| k == key) {
+            Some((_, target)) => *target = Some(*id),
+            None => resolved.push((key.clone(), Some(*id))),
+        }
+    }
+    Ok(resolved)
+}
+
 /// `resolve_links`: each lowercased link title in `body` and the note it
 /// goes to. A sealed page's targets come from its app; only the ids of the
 /// workspace's notes are kept.
-async fn resolve_links(
+async fn resolve_written(
     conn: &mut PgConnection,
     account: Uuid,
     body: &str,
@@ -1146,8 +1233,16 @@ async fn check_items(
     let shows_properties = display
         .get("properties")
         .is_some_and(|v| !matches!(v, Value::Null | Value::Bool(false)));
-    let body = publish::snapshot(&page.body);
-    let resolved = resolve_links(conn, account, &body, draft).await?;
+    let is_canvas = page.kind == canvas::KIND;
+    let (body, source, cards) = if is_canvas {
+        let published = canvas::published(&page.body);
+        let source = canvas::publish_source(&published.body);
+        (published.body, source, published.notes)
+    } else {
+        let body = publish::snapshot(&page.body);
+        (body.clone(), body, Vec::new())
+    };
+    let resolved = resolve_links(conn, account, &source, draft, &cards).await?;
     let targets: HashMap<&str, Option<Uuid>> = resolved
         .iter()
         .map(|(key, id)| (key.as_str(), *id))
@@ -1188,10 +1283,10 @@ async fn check_items(
     })
     .collect();
     let own_expiry = existing.and_then(|p| p.row.expires_at);
-    let shown = if shows_properties {
-        body.as_str()
+    let shown = if is_canvas || shows_properties {
+        source.as_str()
     } else {
-        text::without_frontmatter(&body)
+        text::without_frontmatter(&source)
     };
     let mut seen: Vec<(bool, &str, Option<&str>)> = Vec::new();
     let links = publish::checked_links(shown);
@@ -1254,6 +1349,7 @@ async fn check_items(
         }
     }
     if shows_properties
+        && !is_canvas
         && let Some(Yaml::Map(pairs)) = text::properties(&page.body)
         && !pairs.is_empty()
     {

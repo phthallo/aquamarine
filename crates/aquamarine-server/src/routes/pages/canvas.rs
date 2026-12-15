@@ -4,6 +4,7 @@
 //! its cards for the AI. A sealed canvas is read only on the devices.
 use std::collections::{HashMap, HashSet};
 
+use aquamarine_core::markdown::publish;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
@@ -407,6 +408,250 @@ pub fn cards(body: &str) -> Value {
         })
         .collect();
     json!({ "cards": cards, "connections": connections })
+}
+
+/// The canvas file's pen strokes, and the field a text card keeps its
+/// shape in.
+const INK: &str = "x_aquamarine_ink";
+const SHAPE_FIELD: &str = "x_aquamarine_shape";
+const SHAPES: &[&str] = &["rectangle", "ellipse", "diamond", "sticky"];
+
+/// A canvas as publishing keeps it: only what the public page draws. Text
+/// cards lose their comments, a note card keeps only its note's name and a
+/// file card its file name, so no folder or note id is published.
+pub struct Published {
+    pub body: String,
+    /// Each note card's link key, as [`publish_source`] writes the link, and
+    /// the note id the card carries.
+    pub notes: Vec<(String, Uuid)>,
+}
+
+pub fn published(body: &str) -> Published {
+    let canvas = match serde_json::from_str::<Value>(body) {
+        Ok(Value::Object(canvas)) => canvas,
+        _ => Map::new(),
+    };
+    let items = |key: &str| {
+        canvas
+            .get(key)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+    };
+    let mut notes = Vec::new();
+    let mut ids = HashSet::new();
+    let mut out_nodes = Vec::new();
+    for node in items("nodes") {
+        let id = field(node, "id");
+        let geometry: Option<Vec<f64>> = ["x", "y", "width", "height"]
+            .iter()
+            .map(|key| {
+                node.get(*key)
+                    .and_then(Value::as_f64)
+                    .filter(|v| v.is_finite())
+            })
+            .collect();
+        let Some(&[x, y, width, height]) = geometry.as_deref() else {
+            continue;
+        };
+        if id.is_empty() || width <= 0.0 || height <= 0.0 || !ids.insert(id) {
+            continue;
+        }
+        let mut card = Map::new();
+        card.insert("id".into(), json!(id));
+        for (key, value) in [("x", x), ("y", y), ("width", width), ("height", height)] {
+            card.insert(key.into(), json!(value));
+        }
+        if let Some(color) = node
+            .get("color")
+            .and_then(Value::as_str)
+            .filter(|c| colour(c))
+        {
+            card.insert("color".into(), json!(color));
+        }
+        let kind = match field(node, "type") {
+            "text" => {
+                card.insert("text".into(), json!(publish::snapshot(field(node, "text"))));
+                let shape = field(node, SHAPE_FIELD);
+                if SHAPES.contains(&shape) {
+                    card.insert("shape".into(), json!(shape));
+                }
+                "text"
+            }
+            "file" => {
+                let path = field(node, "file");
+                let name = &path[path.rfind('/').map_or(0, |i| i + 1)..];
+                match note_title(path).or_else(|| canvas_file(path)) {
+                    Some(note) => {
+                        if let Some(page) = node
+                            .get(PAGE_FIELD)
+                            .and_then(Value::as_str)
+                            .and_then(|id| Uuid::parse_str(id).ok())
+                        {
+                            notes.push((note.to_lowercase(), page));
+                        }
+                        card.insert("note".into(), json!(note));
+                    }
+                    None => {
+                        card.insert("file".into(), json!(name));
+                    }
+                }
+                "file"
+            }
+            "link" => {
+                let url = field(node, "url");
+                let lower = url.to_ascii_lowercase();
+                if lower.starts_with("https://") || lower.starts_with("http://") {
+                    card.insert("url".into(), json!(url));
+                }
+                "link"
+            }
+            "group" => {
+                let label = field(node, "label");
+                if !label.is_empty() {
+                    card.insert("label".into(), json!(label));
+                }
+                "group"
+            }
+            _ => "other",
+        };
+        card.insert("type".into(), json!(kind));
+        out_nodes.push(Value::Object(card));
+    }
+    let mut out_edges = Vec::new();
+    for edge in items("edges") {
+        let (id, from, to) = (
+            field(edge, "id"),
+            field(edge, "fromNode"),
+            field(edge, "toNode"),
+        );
+        if id.is_empty() || !ids.contains(from) || !ids.contains(to) {
+            continue;
+        }
+        let mut out = json!({ "id": id, "fromNode": from, "toNode": to });
+        for (key, allowed) in [
+            ("fromSide", SIDES),
+            ("toSide", SIDES),
+            ("fromEnd", ENDS),
+            ("toEnd", ENDS),
+        ] {
+            if allowed.contains(&field(edge, key)) {
+                out[key] = json!(field(edge, key));
+            }
+        }
+        if colour(field(edge, "color")) {
+            out["color"] = json!(field(edge, "color"));
+        }
+        if !field(edge, "label").is_empty() {
+            out["label"] = json!(field(edge, "label"));
+        }
+        out_edges.push(out);
+    }
+    let mut ink = Vec::new();
+    for stroke in items(INK) {
+        let points: Vec<Value> = stroke
+            .get("points")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|p| {
+                let x = p.get(0)?.as_f64().filter(|v| v.is_finite())?;
+                let y = p.get(1)?.as_f64().filter(|v| v.is_finite())?;
+                Some(json!([x, y]))
+            })
+            .collect();
+        let size = stroke
+            .get("size")
+            .and_then(Value::as_f64)
+            .filter(|s| s.is_finite() && *s > 0.0);
+        let (Some(size), false) = (size, points.is_empty()) else {
+            continue;
+        };
+        let mut out = json!({ "points": points, "size": size });
+        if colour(field(stroke, "color")) {
+            out["color"] = json!(field(stroke, "color"));
+        }
+        ink.push(out);
+    }
+    Published {
+        body: json!({ "nodes": out_nodes, "edges": out_edges, "x_aquamarine_ink": ink })
+            .to_string(),
+        notes,
+    }
+}
+
+/// A preset colour, "1" to "6", or a hex colour.
+pub fn colour(color: &str) -> bool {
+    matches!(color, "1" | "2" | "3" | "4" | "5" | "6")
+        || (color.starts_with('#')
+            && matches!(color.len(), 4 | 7)
+            && color[1..].chars().all(|c| c.is_ascii_hexdigit()))
+}
+
+/// A [`published`] canvas as visitors get it: each text card's Markdown
+/// through `text`, each note card with the `href` of its note's public page
+/// when it has one, and each file card with the `src` of its image when it
+/// is shown.
+pub fn viewed(
+    published: &str,
+    text: impl Fn(&str) -> String,
+    href: impl Fn(&str) -> Option<String>,
+    src: impl Fn(&str) -> Option<String>,
+) -> Value {
+    let mut canvas = serde_json::from_str::<Value>(published).unwrap_or_else(|_| json!({}));
+    for node in canvas
+        .get_mut("nodes")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+    {
+        let Some(node) = node.as_object_mut() else {
+            continue;
+        };
+        let shown = match node.get("type").and_then(Value::as_str) {
+            Some("text") => node
+                .get("text")
+                .and_then(Value::as_str)
+                .map(|t| ("text", Some(text(t)))),
+            Some("file") => match (node.get("note"), node.get("file")) {
+                (Some(Value::String(note)), _) => Some(("href", href(&note.to_lowercase()))),
+                (_, Some(Value::String(file))) => Some(("src", src(file))),
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some((key, Some(value))) = shown {
+            node.insert(key.into(), json!(value));
+        }
+    }
+    canvas
+}
+
+/// The Markdown a published canvas's links are checked and resolved from,
+/// read from its [`published`] body: the text cards, then a link for each
+/// note card and an embed for each file card.
+pub fn publish_source(published: &str) -> String {
+    let (nodes, _) = nodes(published);
+    let mut parts: Vec<String> = Vec::new();
+    for node in &nodes {
+        match field(node, "type") {
+            "text" => parts.push(field(node, "text").to_string()),
+            "file" if !field(node, "note").is_empty() => {
+                let note = field(node, "note");
+                if !note.contains(['[', ']', '|', '#']) {
+                    parts.push(format!("[[{note}]]"));
+                }
+            }
+            "file" if !field(node, "file").is_empty() => {
+                let file = field(node, "file");
+                if !file.contains(['[', ']', '|', '#']) {
+                    parts.push(format!("![[{file}]]"));
+                }
+            }
+            _ => {}
+        }
+    }
+    parts.join("\n\n")
 }
 
 #[cfg(test)]

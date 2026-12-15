@@ -2,6 +2,7 @@
 //! on this server's own host, and at the root of a workspace's verified
 //! domains. Also the TLS proxy's check for a domain
 //! (`PublishingDomainsController`).
+mod canvas;
 mod page;
 
 use std::sync::LazyLock;
@@ -40,6 +41,7 @@ pub fn router() -> Router<AppState> {
             get(tls_allowed).fallback(super::not_found),
         )
         .route(page::STYLESHEET, get(page::stylesheet))
+        .route(page::SCRIPT, get(page::script))
 }
 
 /// The routes a verified domain answers with in place of this server's own.
@@ -47,6 +49,7 @@ static DOMAIN: LazyLock<Router<AppState>> = LazyLock::new(|| {
     Router::new()
         .route("/", get(index))
         .route(page::STYLESHEET, get(page::stylesheet))
+        .route(page::SCRIPT, get(page::script))
         .route(
             "/{slug}",
             get(show_there).post(unlock_there).fallback(missing),
@@ -253,6 +256,7 @@ async fn show(
             &view["look"],
             &nonce,
             &page::article(&view),
+            view["canvas"].is_object(),
         );
         if p.protected() || p.row().expires_at.is_some() {
             noindex(&mut response);
@@ -531,6 +535,7 @@ fn password_form(
         &p.row().look,
         nonce,
         &form,
+        false,
     );
     noindex(&mut response);
     response
