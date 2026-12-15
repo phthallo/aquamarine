@@ -1,0 +1,79 @@
+// @vitest-environment jsdom
+import { describe, it, expect, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { Store } from "../src/store";
+import { fakeServer, memoryStorage } from "./fake_server.js";
+import { settingsScreen } from "../src/screens/settings";
+import { SETTINGS_TABS } from "../src/screens/settings_tabs";
+import { cssFiles, declarations, repoRoot } from "./css_rules";
+
+vi.mock("../src/platform.js", async (original) => ({ ...(await original<object>()), openExternal: vi.fn(), localFs: () => null, inTauri: () => false }));
+
+const tick = () => new Promise((r) => setTimeout(r, 0));
+
+// Splits a selector list at its top-level commas, leaving :is(a, b) whole.
+function selectors(list: string): string[] {
+  const out: string[] = [];
+  let depth = 0, part = "";
+  for (const c of list) {
+    if (c === "(") depth++;
+    if (c === ")") depth--;
+    if (c === "," && depth === 0) { out.push(part.trim()); part = ""; } else part += c;
+  }
+  return [...out, part.trim()].filter(Boolean);
+}
+
+// The last compound selector, the element the rule styles.
+const subject = (selector: string) => {
+  let depth = 0, at = 0;
+  for (let i = 0; i < selector.length; i++) {
+    const c = selector[i];
+    if (c === "(") depth++;
+    else if (c === ")") depth--;
+    else if (depth === 0 && /[\s>+~]/.test(c)) at = i + 1;
+  }
+  return selector.slice(at);
+};
+
+const ROW = /\.row(?![\w-])/;
+const drawsLine = (declaration: string) => {
+  const m = /^border(?:-(top|bottom|block|block-start|block-end))?\s*:(.*)$/is.exec(declaration);
+  return !!m && !/^\s*(0|none)(px)?\s*$/i.test(m[2]) && /\b(solid|dashed|dotted|double)\b/.test(m[2]);
+};
+
+describe("settings rows", () => {
+  // The separator rule: a line only between two rows of a group, drawn on
+  // the second, so no group ends or starts with one and an empty state or
+  // an add button gets none.
+  it("draw a line only between two rows", () => {
+    const files = cssFiles(join(repoRoot, "clients/app/src/styles"));
+    const offending = files.flatMap((file) => declarations(readFileSync(file, "utf8"))
+      .filter(({ declaration }) => drawsLine(declaration))
+      .flatMap(({ selector, declaration }) => selectors(selector)
+        .filter((s) => /\.settings\b/.test(s) && ROW.test(subject(s)))
+        .filter((s) => !(/\.row[^+~]*\+\s*[^+~\s]*\.row/.test(s) && /^border-top\s*:/.test(declaration)))
+        .map((s) => `${file.slice(repoRoot.length)}: ${s} { ${declaration} }`)));
+    expect(offending).toEqual([]);
+  });
+
+  it("never repeat the section's title as its first group's heading", async () => {
+    const server = fakeServer();
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const el = settingsScreen(store).el;
+    document.body.append(el);
+    await tick();
+    const repeated: string[] = [];
+    for (const tab of SETTINGS_TABS) {
+      [...el.querySelectorAll<HTMLElement>("[role=tab]")].find((t) => t.textContent === tab)!.click();
+      await tick();
+      await tick();
+      const first = el.querySelector(".settings-panel > .settings-title ~ .group, .settings-panel > .settings-title ~ * .group");
+      const heading = first?.querySelector(":scope > h2")?.textContent;
+      if (heading === tab) repeated.push(tab);
+    }
+    el.remove();
+    expect(repeated).toEqual([]);
+  });
+});

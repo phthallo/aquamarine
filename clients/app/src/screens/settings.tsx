@@ -10,7 +10,7 @@ import { fmtRelative } from "../format";
 import { confirm, withUnopenedKeys } from "./confirm";
 import { deleteWorkspace } from "./takedown";
 import { hostFor } from "../extensions/host";
-import { Row, SwitchRow } from "./settings/row";
+import { DangerRow, Row, SwitchRow } from "./settings/row";
 import { inTauri } from "../platform";
 import { TOKENS } from "../theme";
 import { ManagersOnly, Pref, PrefRow } from "./settings/prefs";
@@ -229,7 +229,6 @@ function Workspace(props: { store: Store }) {
   return (
     <>
       <div class="group">
-        <h2>Workspace</h2>
         <Row label="Name" for="workspace-name" hint={store().manager ? undefined : "Only the owner and admins can rename it."}>
           <input type="text" id="workspace-name" maxLength={100} value={store().workspaceName} disabled={!store().manager || store().offline}
             onChange={(e) => {
@@ -281,17 +280,11 @@ function Workspace(props: { store: Store }) {
       <Members store={props.store} />
       <Domains store={props.store} />
       <Show when={owner()}>
-        <div class="group">
-          <Row label="Delete this workspace" hint="Its tasks and notes are deleted and every member loses access.">
-            <Button size="sm" variant="outline" class="text-[color:var(--danger)] hover:text-[color:var(--danger)]" onClick={() => deleteWorkspace(props.store)}>Delete workspace</Button>
-          </Row>
-        </div>
+        <DangerRow label="Delete workspace" onClick={() => deleteWorkspace(props.store)} />
       </Show>
       {/* Only once the list says the person is a member other than the owner. */}
       <Show when={members()?.members.some((m) => m.you && m.role !== "owner")}>
-        <div class="group">
-          <Button size="sm" variant="danger-quiet" class="-ml-(--btn-pad-sm)" onClick={leave}>Leave {store().workspaceName || "this workspace"}</Button>
-        </div>
+        <DangerRow label={`Leave ${store().workspaceName || "this workspace"}`} onClick={leave} />
       </Show>
     </>
   );
@@ -348,6 +341,9 @@ function SectionList(props: { pick: (e: MouseEvent, name: SettingsTab) => void }
 export function Settings(props: { store: Store; extension?: string | undefined; workflow?: string | undefined; section?: boolean }) {
   let head!: HTMLElement;
   let backLink: HTMLAnchorElement | undefined;
+  let panel: HTMLDivElement | undefined;
+  // Only the section scrolls beside the list, so a new section starts at its top.
+  createEffect(on([tab, sub], () => { if (panel) panel.scrollTop = 0; }, { defer: true }));
   const tile = useTileSize(() => head);
   const narrowQuery = window.matchMedia?.(NARROW);
   const [narrow, setNarrow] = createSignal(!!narrowQuery?.matches);
@@ -445,7 +441,7 @@ export function Settings(props: { store: Store; extension?: string | undefined; 
             )}</For>
           </div>
           <div class="settings-panel" id="settings-panel" role="tabpanel" aria-labelledby={`settings-tab-${settingsTabSlug(tab())}`}
-            ref={(el) => el.addEventListener("keydown", panelKey)}>
+            ref={(el) => { panel = el; el.addEventListener("keydown", panelKey); }}>
             <h2 class="settings-title">
               <Show when={subLabel()} fallback={tab()}>{(label) => (
                 <>

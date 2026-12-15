@@ -89,6 +89,18 @@ export function Row(props: { label: JSX.Element; hint?: string | null | undefine
   );
 }
 
+// A section's last group: one destructive action whose confirmation says
+// what it does.
+export function DangerRow(props: { label: string; onClick: () => void }) {
+  return (
+    <div class="group">
+      <div class="row">
+        <Button size="sm" variant="danger-quiet" class="edge" onClick={() => props.onClick()}>{props.label}</Button>
+      </div>
+    </div>
+  );
+}
+
 // A section's list, read on mount: null until it arrives, with the error
 // message when it failed. `load` reads it again; a failure then keeps the
 // list shown and reports in a note.

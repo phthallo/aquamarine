@@ -1,32 +1,11 @@
 import { describe, it, expect } from "vitest";
-import { readdirSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { cssFiles, declarations, repoRoot as root } from "./css_rules";
 
 // The owner ruled out decorative left accent bars. Quotes in Markdown and the
 // tab drop marker are the only rules that may draw one.
 const ALLOWED = [/\.prose\s+blockquote/, /\.drop-before/];
-const root = resolve(__dirname, "../../..") + "/";
-
-function cssFiles(dir: string): string[] {
-  return readdirSync(dir, { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".css")).map((f) => join(dir, f));
-}
-
-// Each declaration with the selectors of the rules it sits in.
-function declarations(css: string): { selector: string; declaration: string }[] {
-  const text = css.replace(/\/\*[\s\S]*?\*\//g, "").replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g, '""');
-  const stack: string[] = [];
-  const found: { selector: string; declaration: string }[] = [];
-  let chunk = "";
-  for (const c of text) {
-    if (c === "{") { stack.push(chunk.trim()); chunk = ""; }
-    else if (c === ";" || c === "}") {
-      if (chunk.trim()) found.push({ selector: stack.join(" "), declaration: chunk.trim() });
-      chunk = "";
-      if (c === "}") stack.pop();
-    } else chunk += c;
-  }
-  return found;
-}
 
 function isLeftBar(declaration: string): boolean {
   const side = /^border-(?:left|inline-start)(?:-width)?\s*:(.*)$/is.exec(declaration);
