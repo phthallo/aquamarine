@@ -19,6 +19,7 @@ The whole line must read as one, after a list marker, a checkbox or a quote mark
 - Ounces: `oz` is weight or fluid by the other side, so `8 oz in g` is 226.8 g and `8 oz in ml` 236.59 ml. `fl oz` is always fluid. `8 oz * 2`, with nothing to say which, shows nothing.
 - Currencies, by ISO code (`120 EUR in AUD`, `120 eur to aud`) or symbol (`€`, `£`, `¥`, `₹` and others). `$` is the dollar of the device's region (AUD in Australia), else USD. Amounts in different currencies are added in the first one's currency.
 - Dates: `today + 10 days`, `fri + 3 weeks`, `tomorrow - 2 days`, `today + 1 month`, `today + 2 years`, and `dec 25 - today` (52 days). The day is read like the date underlines read it (see [note suggestions](../ai/note-suggestions.md)). A month or year without the day ends on its last day, as repeats do: `jan 31 + 1 month` is 28 February.
+- Countdowns: `days until dec 25` and `until dec 25` (52 days), `till fri`, `days until today` (0 days), `weeks until nov 12` (1 week 2 days) and `days since nov 1`. A day without its year counts to the next such day, or since the last one, and a weekday since last week's (`days since fri`). A countdown to a day already gone, a count since a day still to come (`days since tomorrow`, `since next week`), a past word the date underlines don't read (`since yesterday`), a day with a time (`until fri 3pm`) and a sentence (`wait until friday to call`) show nothing.
 
 An answer with a unit shows two decimals at most (`3.11 mi`); a plain number up to six (`0.333333`). A number of 15 digits or more is shown with an exponent (`1.219326e+17`). A currency is shown the device's way for that currency (`A$198.00` on an American device).
 
@@ -57,7 +58,7 @@ After the line's text in the editor's quiet small style, in both the rich and th
 
 ## Totals
 
-Values in a note are added up by the device, never by a model. A value is a calculation's answer, a line that only states an amount (`- $4.50`, `2 h`, `350 kcal`), or an AI value once it is confirmed (see "Values" in [note suggestions](../ai/note-suggestions.md)). Days (`today + 10 days`) are not added up.
+Values in a note are added up by the device, never by a model. A value is a calculation's answer, a line that only states an amount (`- $4.50`, `2 h`, `350 kcal`), or an AI value once it is confirmed (see "Values" in [note suggestions](../ai/note-suggestions.md)). Days (`today + 10 days`) and countdowns (`days until dec 25`) are not added up.
 
 - Sections follow the lines a value sits under, as note suggestions read them: the nearest heading, line ending in ":" or bullet ending in ":" above it. A blank line ends the section of a ":" line, even where its list goes on after the blank line. A heading's section runs to the next heading of its level or higher.
 - A section with two values or more gets its total at the end of its heading or ":" line, for example `Expenses:  $22.00`. Values with the same unit are added; others are listed side by side (`3.5 h · 1,025 kcal`, `€25.00 · $13.00`). Units are not converted for a total, so `2 h` and `30 min` stay apart. Minus amounts subtract.

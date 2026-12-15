@@ -437,9 +437,42 @@ function dayText(ymd: string, today: string) {
   return `${weekday} ${fmtDayMonth(date)}${year}`;
 }
 
+const WEEKDAY = /^(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*\.?$/i;
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+// "days until dec 25", "until fri", "weeks until 1 march", "days since
+// jan 1": undefined when the line is not one, null when it counts to a
+// day on the wrong side of today.
+function countdown(expr: string, opts: CalcOptions): LineValue | null | undefined {
+  const m = expr.match(/^(?:(days|weeks)\s+)?(until|till|since)\s+(\S.*)$/i);
+  if (!m) return undefined;
+  const at = expr.length - m[3].length;
+  const phrase = datePhrases(expr, opts.today, opts.order ?? null).find((p) => p.from <= at && p.to === expr.length && p.date && !p.time);
+  if (!phrase?.date) return undefined;
+  const since = m[2].toLowerCase() === "since";
+  let day = phrase.date;
+  // The day phrase reads as the next such day; counted since, a date
+  // without its year is last year's and a weekday last week's. Other words
+  // for a day still to come ("tomorrow", "next week") show nothing.
+  if (since && day > opts.today) {
+    const words = m[3].trim();
+    if (/\d/.test(words) && !/\b\d{4}\b/.test(words)) day = addCycle(day, { every: -1, unit: "year" });
+    else if (WEEKDAY.test(words)) day = addCycle(day, { every: -7, unit: "day" });
+    else return null;
+  }
+  const days = (since ? -1 : 1) * Math.round((Date.parse(`${day}T00:00:00Z`) - Date.parse(`${opts.today}T00:00:00Z`)) / 86400000);
+  if (days < 0) return null;
+  const weeks = m[1]?.toLowerCase() === "weeks" ? Math.floor(days / 7) : 0;
+  const text = weeks ? [plural(weeks, "week"), ...(days % 7 ? [plural(days % 7, "day")] : [])].join(" ") : plural(days, "day");
+  return { number: days, unit: "days", text, kind: "date", shown: true };
+}
+
 // "today + 10 days", "fri + 3 weeks", "jan 31 + 1 month", "dec 25 - today".
 // A month or year without the day ends on its last day, as repeats do.
 function dateMath(expr: string, opts: CalcOptions): LineValue | null {
+  const count = countdown(expr, opts);
+  if (count !== undefined) return count;
   const step = expr.match(/^(.+?)\s*([+-])\s*(\d{1,4})\s*(d|days?|w|wks?|weeks?|mos?|months?|y|yrs?|years?)$/i);
   if (step) {
     const day = wholeDay(step[1].trim(), opts);

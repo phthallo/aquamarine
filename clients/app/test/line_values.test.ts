@@ -108,7 +108,19 @@ describe("calculator lines", () => {
     ["jan 31 - 1 month", "Thu 31 Dec"],
     ["today + 2 years", "Fri 3 Nov 2028"],
     ["Today + 1 Yr", "Wed 3 Nov 2027"],
-    ["dec 25 - today", "52 days"]
+    ["dec 25 - today", "52 days"],
+    ["days until dec 25", "52 days"],
+    ["Days until 25th December", "52 days"],
+    ["until tomorrow", "1 day"],
+    ["till fri", "3 days"],
+    ["days until today", "0 days"],
+    ["weeks until dec 1", "4 weeks"],
+    ["weeks until nov 12", "1 week 2 days"],
+    ["days since nov 1", "2 days"],
+    ["days since dec 25", "313 days"],
+    ["since oct 3", "31 days"],
+    ["days since fri", "4 days"],
+    ["days since tuesday", "0 days"]
   ])("%s gives %s", (line, answer) => {
     expect(shown(line)).toBe(answer);
   });
@@ -143,6 +155,14 @@ describe("calculator lines", () => {
     ["a sum already answered", "2 + 2 = 4"],
     ["a date past year 9999", "today + 9999 years"],
     ["a date before year 1000", "today - 2100 years"],
+    ["a countdown to a day gone", "days until 2026-11-01"],
+    ["a count since a day to come", "days since 2026-12-25"],
+    ["a countdown to no day", "until further notice"],
+    ["a count since a word for a day to come", "days since tomorrow"],
+    ["a count since next week", "since next week"],
+    ["a count since a past word", "since yesterday"],
+    ["a sentence with until", "wait until friday to call"],
+    ["a countdown to a time", "until fri 3pm"],
     ["a range of cups", "2-3 cups"],
     ["a range in a list", "- 2-3 tbsp"],
     ["a range of minutes", "5-10 min"],
