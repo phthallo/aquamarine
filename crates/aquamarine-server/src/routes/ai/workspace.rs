@@ -3,7 +3,7 @@
 //! asked; writes run only from `Ai::Executor`, and the publication tools
 //! run at once through `publication`. Extension tools run in
 //! `extension_tools.rs`.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use aquamarine_core::api::tasks::Status;
 #[cfg(test)]
@@ -1026,7 +1026,9 @@ pub(super) fn canvas_as_cards(page: &mut Value) -> bool {
     let Value::Object(fields) = page else {
         return false;
     };
-    if fields.get("kind").and_then(Value::as_str) != Some(canvas::KIND) {
+    if fields.get("kind").and_then(Value::as_str) != Some(canvas::KIND)
+        || fields.get("ciphertext").is_some_and(|c| !c.is_null())
+    {
         return false;
     }
     let Some(Value::String(body)) = fields.remove("body") else {
@@ -1034,6 +1036,46 @@ pub(super) fn canvas_as_cards(page: &mut Value) -> bool {
     };
     fields.insert("canvas".into(), canvas::cards(&body));
     true
+}
+
+/// Keeps the first of a canvas's cards, then the connections between kept
+/// cards, that fit in `limit` characters, and counts the cards left out.
+pub(super) fn fit_canvas(canvas: &mut Value, limit: usize) {
+    if compact(canvas).chars().count() <= limit {
+        return;
+    }
+    let Value::Object(fields) = canvas else {
+        return;
+    };
+    let mut left = limit;
+    let mut fits = |item: &Value| {
+        let size = compact(item).chars().count() + 1;
+        let fit = size <= left;
+        if fit {
+            left -= size;
+        }
+        fit
+    };
+    let all = array(fields.get("cards"));
+    let cards: Vec<Value> = all.iter().take_while(|card| fits(card)).cloned().collect();
+    let kept: HashSet<&str> = cards
+        .iter()
+        .filter_map(|card| card.get("id").and_then(Value::as_str))
+        .collect();
+    let connections: Vec<Value> = array(fields.get("connections"))
+        .into_iter()
+        .filter(|c| {
+            ["from", "to"].iter().all(|end| {
+                c.get(end)
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| kept.contains(id))
+            }) && fits(c)
+        })
+        .collect();
+    let left_out = all.len() - cards.len();
+    fields.insert("cards".into(), json!(cards));
+    fields.insert("connections".into(), json!(connections));
+    fields.insert("cards_left_out".into(), json!(left_out));
 }
 
 /// What `notes_get` answers for `page`. With `heading`, the section under
@@ -2102,5 +2144,41 @@ mod tests {
         let reply = failure("published", details);
         assert_eq!(reply.text, "published\n{\"publications\":[\"a\"]}");
         assert!(reply.error);
+    }
+
+    #[test]
+    fn an_end_to_end_encrypted_canvas_is_not_read_as_an_empty_board() {
+        let mut page =
+            json!({ "kind": "canvas", "body": "", "ciphertext": "sealed", "key_version": 1 });
+        assert!(!canvas_as_cards(&mut page));
+        assert_eq!(page["body"], json!(""));
+        assert!(page.get("canvas").is_none());
+    }
+
+    #[test]
+    fn a_canvas_too_big_for_the_context_keeps_its_first_cards_and_their_connections() {
+        let card = |id: &str| json!({ "id": id, "kind": "text", "text": "x".repeat(40) });
+        let mut canvas = json!({
+            "cards": [card("a"), card("b"), card("c")],
+            "connections": [
+                { "from": "a", "to": "b" },
+                { "from": "b", "to": "c" },
+            ],
+        });
+        let limit = 2 * (compact(&card("a")).chars().count() + 1) + 30;
+        fit_canvas(&mut canvas, limit);
+        assert_eq!(
+            canvas,
+            json!({
+                "cards": [card("a"), card("b")],
+                "connections": [{ "from": "a", "to": "b" }],
+                "cards_left_out": 1,
+            })
+        );
+
+        let whole = json!({ "cards": [card("a")], "connections": [] });
+        let mut same = whole.clone();
+        fit_canvas(&mut same, 1_000);
+        assert_eq!(same, whole);
     }
 }
