@@ -1,11 +1,14 @@
 package app.aquamarine.mobile
 
+import android.os.Build
 import android.os.Bundle
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.WindowCompat
+import androidx.webkit.WebViewCompat
 import java.lang.ref.WeakReference
+import org.json.JSONObject
 
 class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
@@ -38,6 +41,31 @@ class MainActivity : TauriActivity() {
     @JavascriptInterface
     fun leave() {
       runOnUiThread { moveTaskToBack(true) }
+    }
+
+    // For the device probe in Settings > About > Diagnostics. "eink" is the
+    // hidden service of Rockchip e-ink firmware that KOReader calls; it is
+    // only looked up here, never called.
+    @JavascriptInterface
+    fun deviceInfo(): String {
+      val info = JSONObject()
+      try {
+        info.put("manufacturer", Build.MANUFACTURER)
+        info.put("brand", Build.BRAND)
+        info.put("model", Build.MODEL)
+        info.put("device", Build.DEVICE)
+        info.put("hardware", Build.HARDWARE)
+        info.put("sdk", Build.VERSION.SDK_INT)
+        val webView = WebViewCompat.getCurrentWebViewPackage(this@MainActivity)
+        info.put("webViewPackage", webView?.packageName ?: JSONObject.NULL)
+        info.put("webViewVersion", webView?.versionName ?: JSONObject.NULL)
+        val eink = getSystemService("eink")
+        info.put("einkService", eink?.javaClass?.name ?: JSONObject.NULL)
+        info.put("einkFullFrame", eink != null && eink.javaClass.methods.any { it.name == "sendOneFullFrame" })
+      } catch (e: Throwable) {
+        info.put("error", e.toString())
+      }
+      return info.toString()
     }
   }
 }
