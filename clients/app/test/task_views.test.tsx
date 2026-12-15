@@ -193,18 +193,23 @@ describe("ticking a task in the List", () => {
     expect(groupOf("b")).toBe("Today");
   });
 
-  it("keeps the other rows' elements when a task is ticked, and redraws the ticked row", () => {
+  it("keeps every row's element when a task is ticked, the ticked one too as it moves to Done with focus", async () => {
     vi.useFakeTimers();
     const { node, tick } = liveList();
     const row = (id: string) => node.querySelector(`.vcard[data-id="${id}"]`)!;
     const [a, b] = [row("a"), row("b")];
+    const check = q(a as HTMLElement, ".check-btn");
+    check.focus();
     tick("a");
     expect(row("b")).toBe(b);
-    expect(row("a")).not.toBe(a);
-    expect(row("a").classList.contains("done")).toBe(true);
+    expect(row("a")).toBe(a);
+    expect(a.classList.contains("done")).toBe(true);
     vi.advanceTimersByTime(1500);
+    await Promise.resolve();
     expect(row("b")).toBe(b);
-    expect(row("a").closest(".vgroup")!.querySelector("h2")!.firstChild!.textContent).toBe("Done");
+    expect(row("a")).toBe(a);
+    expect(a.closest(".vgroup")!.querySelector("h2")!.firstChild!.textContent).toBe("Done");
+    expect(document.activeElement).toBe(check);
   });
 
   it("moves a row ticked from the keyboard to Done at once, so the cursor goes on to the next open row", () => {

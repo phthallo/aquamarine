@@ -1,4 +1,4 @@
-import { Index, Show, batch, createEffect, createMemo, createRoot, createSignal, on, onCleanup, onMount, type Accessor, type JSX } from "solid-js";
+import { Index, Show, batch, createEffect, createMemo, createRenderEffect, createRoot, createSignal, on, onCleanup, onMount, untrack, type Accessor, type JSX } from "solid-js";
 import type { Task, Project } from "../types";
 import { dayLabel, fmtMinutes as minutes, isoDate, localDay } from "../format";
 import { taskMeta } from "./task_meta";
@@ -104,7 +104,7 @@ interface Ctx {
 // `pass` counts the view's renders; a row or part not used in the latest is dropped.
 interface RowCache {
   pass: number;
-  rows: Map<string, { deps: unknown[]; node: JSX.Element; dispose: () => void; pass: number }>;
+  rows: Map<string, { deps: unknown[]; node: JSX.Element; set: (input: CardInput) => void; dispose: () => void; pass: number }>;
   parts: Map<string, { node: JSX.Element; set: (input: unknown) => void; dispose: () => void; pass: number }>;
 }
 
@@ -374,7 +374,7 @@ function calendar(tasks: Task[], ctx: Ctx) {
         {...liveZone(() => dropZone(c().ctx, (t) => moveToDay(t, c().day, c().ctx.tz)))}
       >
         <div class="n">{localDay(c().day).getDate()}</div>
-        {c().cards}
+        <Rows nodes={c().cards} />
       </div>
     ));
   });
@@ -423,7 +423,8 @@ function column(head: JSX.Element, cards: Task[], ctx: Ctx, patch: PatchFor | nu
         </h2>
         <Show when={!c().fold || c().fold!.open}>
           <div class={addable() ? "vcards addable" : "vcards"} onClick={(e) => { if (addable()) addOnEmptySpace(c().ctx, c().add!)(e); }}>
-            <Show when={c().nodes.length} fallback={<div class="vnone" />}>{c().nodes}</Show>
+            <Rows nodes={c().nodes} />
+            <Show when={!c().nodes.length}><div class="vnone" /></Show>
             <Show when={c().cards.length > c().shown}>
               <MoreRows count={Math.min(COLUMN_PAGE, c().cards.length - c().shown)} shown={c().shown} onMore={() => c().ctx.showMoreRows(page, COLUMN_PAGE)} />
             </Show>
@@ -432,6 +433,28 @@ function column(head: JSX.Element, cards: Task[], ctx: Ctx, patch: PatchFor | nu
       </section>
     );
   });
+}
+
+// The rows of a group, column or day, put in order before a marker on each
+// change. Parts update one after another in no set order, so a row another
+// part has taken since is left where it is rather than removed.
+function Rows(props: { nodes: JSX.Element[] }) {
+  const end = document.createTextNode("");
+  let placed = untrack(() => props.nodes) as Node[];
+  createRenderEffect(on(() => props.nodes as Node[], (next) => {
+    const parent = end.parentNode;
+    if (!parent) return;
+    const keep = new Set(next);
+    for (const n of placed) if (!keep.has(n) && n.parentNode === parent) parent.removeChild(n);
+    let at: Node = end;
+    for (let i = next.length - 1; i >= 0; i--) {
+      const n = next[i];
+      if (n.parentNode !== parent || n.nextSibling !== at) parent.insertBefore(n, at);
+      at = n;
+    }
+    placed = next;
+  }, { defer: true }));
+  return [...placed, end];
 }
 
 // The button under a group's rendered rows. It also loads the next page by
@@ -459,7 +482,8 @@ function group(name: string, cards: Task[], ctx: Ctx, add: (() => Patch) | null,
     return (
       <section class={addable() ? "vgroup addable" : "vgroup"} onClick={(e) => { if (addable()) addOnEmptySpace(g().ctx, g().add!)(e); }} {...liveZone(() => (g().ordered ? dropZone(g().ctx, null, g().cards) : {}))}>
         <h2>{name}<span class="count">{g().cards.length}</span>{addButton(g)}</h2>
-        <Show when={g().nodes.length} fallback={<div class="vnone">{g().empty || undefined}</div>}>{g().nodes}</Show>
+        <Rows nodes={g().nodes} />
+        <Show when={!g().nodes.length}><div class="vnone">{g().empty || undefined}</div></Show>
         <Show when={g().cards.length > g().shown}>
           <MoreRows count={Math.min(ROW_PAGE, g().cards.length - g().shown)} shown={g().shown} onMore={() => g().ctx.showMoreRows(name)} />
         </Show>
@@ -529,32 +553,86 @@ function nav(ctx: Ctx, unit: string, label: string, back: string, forward: strin
   });
 }
 
-// A row is drawn again only when something it shows has changed; drawing
-// every row again took hundreds of milliseconds a tick with hundreds of rows.
+// A row is drawn once per task and card options and kept: what it shows
+// reaches it through a signal, set only when something it shows has
+// changed. A ticked task keeps its element, and focus, as it moves to Done.
 function card(task: Task, ctx: Ctx, options: CardOptions = {}): JSX.Element {
   const cache = ctx.rows;
-  if (!cache) return drawCard(task, ctx, options);
+  const compact = options.compact ?? false;
+  if (!cache) return drawCard(() => ({ task, ctx, options }), compact);
   const project = ctx.projects.find((p) => p.id === task.project_id);
-  const deps = [task, !!ctx.settling?.has(task.id), ctx.today, ctx.tz, ctx.timeFormat, project, (task.tags ?? []).map((t) => ctx.tagColors[t] ?? "").join(" "), journalLabel(task, ctx), ctx.onOpen, ctx.onToggle, ctx.onMove, ctx.onReorder, ctx.onSource, ctx.cardExtra, ctx.cardNotice];
-  const key = `${task.id} ${options.showDay ?? true} ${options.compact ?? false} ${options.groupDay ?? ""}`;
+  const deps = [task, !!ctx.settling?.has(task.id), options.showDay ?? true, options.groupDay, ctx.today, ctx.tz, ctx.timeFormat, project, (task.tags ?? []).map((t) => ctx.tagColors[t] ?? "").join(" "), journalLabel(task, ctx), ctx.onOpen, ctx.onToggle, ctx.onMove, ctx.onReorder, ctx.onSource, ctx.cardExtra, ctx.cardNotice];
+  const key = `${task.id} ${compact}`;
   const kept = cache.rows.get(key);
   // A task shown twice in one view gets a second row of its own.
-  if (kept?.pass === cache.pass) return drawCard(task, ctx, options);
-  if (kept && kept.deps.every((d, i) => d === deps[i])) {
+  if (kept?.pass === cache.pass) return drawCard(() => ({ task, ctx, options }), compact);
+  if (kept) {
+    if (kept.deps.some((d, i) => d !== deps[i])) {
+      kept.deps = deps;
+      kept.set({ task, ctx, options });
+    }
     kept.pass = cache.pass;
     return kept.node;
   }
-  kept?.dispose();
   return createRoot((dispose) => {
-    const node = drawCard(task, ctx, options);
-    cache.rows.set(key, { deps, node, dispose, pass: cache.pass });
+    const [row, set] = createSignal<CardInput>({ task, ctx, options }, { equals: false });
+    const node = drawCard(row, compact);
+    cache.rows.set(key, { deps, node, set, dispose, pass: cache.pass });
     return node;
   });
 }
 
-function drawCard(task: Task, ctx: Ctx, { showDay = true, compact = false, groupDay }: CardOptions = {}) {
-  const settling = !!ctx.settling?.has(task.id);
-  const done = isDone(task) || settling;
+interface CardInput { task: Task; ctx: Ctx; options: CardOptions }
+
+function drawCard(row: Accessor<CardInput>, compact: boolean) {
+  const task = () => row().task;
+  const ctx = () => row().ctx;
+  const settling = () => !!ctx().settling?.has(task().id);
+  const done = () => isDone(task()) || settling();
+  const priority = () => task().priority || 0;
+  const movable = () => Boolean(ctx().onMove || ctx().onReorder);
+  const meta = createMemo(() => metaOf(task(), ctx(), { showDay: row().options.showDay ?? true, compact, groupDay: row().options.groupDay }));
+  const id = task().id;
+
+  return (
+    <div
+      class={["vcard", done() ? "done" : "", compact ? "compact" : ""].join(" ").trim()}
+      draggable={movable() ? true : undefined}
+      tabIndex={-1}
+      data-id={id}
+      data-row=""
+      data-task-id={id}
+      data-settling={settling() ? "" : undefined}
+      data-ref={`task:${id}`}
+      onClick={() => ctx().onOpen?.(task())}
+      onDragStart={(e) => {
+        if (!movable()) return;
+        dragged = task();
+        e.currentTarget.classList.add("dragging");
+        e.dataTransfer!.effectAllowed = "move";
+        e.dataTransfer!.setData("text/plain", id);
+        // Lets the app's panes take the card as a task widget.
+        e.dataTransfer!.setData("application/x-aquamarine-task", id);
+      }}
+      onDragEnd={(e) => { if (!movable()) return; dragged = null; e.currentTarget.classList.remove("dragging"); }}
+    >
+      <CheckButton done={done()} label={task().title} onCheck={(e) => { e.stopPropagation(); ctx().onToggle?.(task(), e.detail > 0); }} />
+      <div class="vbody">
+        <button type="button" class="vtitle open-task">
+          {task().title}
+          <Show when={priority() >= 2}><span class={priority() === 3 ? "prio p3" : "prio"}>{"!".repeat(priority() - 1)}</span></Show>
+        </button>
+        <Show when={meta().length}><div class="vmeta">{meta()}</div></Show>
+        <Show when={!compact && ctx().cardExtra}><div class="vextra" onClick={(e) => e.stopPropagation()}>{ctx().cardExtra!(task())}</div></Show>
+        {ctx().cardNotice?.(task())}
+      </div>
+    </div>
+  );
+}
+
+// The line under a card's title: its days, minutes, subtasks, project, tags,
+// the journal entry it came from and who made it.
+function metaOf(task: Task, ctx: Ctx, { showDay, compact, groupDay }: { showDay: boolean; compact: boolean; groupDay: string | undefined }) {
   const project = ctx.projects.find((p) => p.id === task.project_id);
   const parts = taskMeta(task, { today: ctx.today, tz: ctx.tz, timeFormat: ctx.timeFormat, project: compact ? undefined : project, planned: showDay, due: showDay, groupDay });
   const meta: JSX.Element[] = [];
@@ -575,42 +653,7 @@ function drawCard(task: Task, ctx: Ctx, { showDay = true, compact = false, group
     const workflow = task.created_by_kind === "workflow";
     meta.push(<span class={workflow ? "chip agent workflow" : "chip agent"} title={`Made by ${workflow ? "a workflow, " : ""}${task.created_by}`}>{task.created_by}</span>);
   }
-  const priority = task.priority || 0;
-  const movable = Boolean(ctx.onMove || ctx.onReorder);
-
-  return (
-    <div
-      class={["vcard", done ? "done" : "", compact ? "compact" : ""].join(" ").trim()}
-      draggable={movable ? true : undefined}
-      tabIndex={-1}
-      data-id={task.id}
-      data-row=""
-      data-task-id={task.id}
-      data-settling={settling ? "" : undefined}
-      data-ref={`task:${task.id}`}
-      onClick={() => ctx.onOpen?.(task)}
-      onDragStart={movable ? (e) => {
-        dragged = task;
-        e.currentTarget.classList.add("dragging");
-        e.dataTransfer!.effectAllowed = "move";
-        e.dataTransfer!.setData("text/plain", task.id);
-        // Lets the app's panes take the card as a task widget.
-        e.dataTransfer!.setData("application/x-aquamarine-task", task.id);
-      } : undefined}
-      onDragEnd={movable ? (e) => { dragged = null; e.currentTarget.classList.remove("dragging"); } : undefined}
-    >
-      <CheckButton done={done} label={task.title} onCheck={(e) => { e.stopPropagation(); ctx.onToggle?.(task, e.detail > 0); }} />
-      <div class="vbody">
-        <button type="button" class="vtitle open-task">
-          {task.title}
-          <Show when={priority >= 2}><span class={priority === 3 ? "prio p3" : "prio"}>{"!".repeat(priority - 1)}</span></Show>
-        </button>
-        <Show when={meta.length}><div class="vmeta">{meta}</div></Show>
-        <Show when={!compact && ctx.cardExtra}><div class="vextra" onClick={(e) => e.stopPropagation()}>{ctx.cardExtra!(task)}</div></Show>
-        {ctx.cardNotice?.(task)}
-      </div>
-    </div>
-  );
+  return meta;
 }
 
 let dragged: Task | null = null;
