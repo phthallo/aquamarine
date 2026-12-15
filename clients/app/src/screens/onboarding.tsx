@@ -182,6 +182,9 @@ export function Onboarding(props: { store: Store }) {
   const [modelDown, setModelDown] = createSignal("");
   const [drafts, setDrafts] = createSignal<DraftTask[]>([]);
   const [added, setAdded] = createSignal<number[]>([]);
+  // Each draft's project as an index into projects(), so renaming a project
+  // keeps its drafts on it.
+  const [draftLinks, setDraftLinks] = createSignal<(number | null)[]>([]);
   const [drafting, setDrafting] = createSignal(false);
   let drafted = false;
   // What the picture has drawn, so going back does not draw it again.
@@ -220,6 +223,8 @@ export function Onboarding(props: { store: Store }) {
         setAnswers({ ...NO_ANSWERS, ...state.member.answers });
         setFollowUps(state.member.follow_ups);
         setFacts(uniqueFacts(state.member.facts));
+        setDrafts(state.member.drafts ?? []);
+        setAdded(state.member.added ?? []);
         setQAt(Math.min(Math.max(state.member.at, 0), QUESTIONS.length - 1));
       }
       if (resumed) {
@@ -307,7 +312,8 @@ export function Onboarding(props: { store: Store }) {
     at: qAt(),
     answers: answers(),
     follow_ups: Object.fromEntries(QUESTIONS.map((q) => [q.id, followUps()[q.id] ?? null])),
-    facts: facts()
+    facts: facts(),
+    ...(drafts().length && { drafts: draftsNow(), added: added() })
   });
   // In the background, like the step reached; the finish sends them again.
   const saveMember = () => api().updateOnboarding(null, { member: member() }).catch(() => {});
@@ -466,21 +472,50 @@ export function Onboarding(props: { store: Store }) {
     setProjects(next);
   }
 
+  function removeProjectAt(i: number) {
+    editProjects(projects().filter((_, j) => j !== i));
+    setDraftLinks(draftLinks().map((l) => (l === i ? null : l != null && l > i ? l - 1 : l)));
+  }
+
+  const linkDrafts = (tasks: DraftTask[]) => tasks.map((t) => {
+    const i = projects().findIndex((p) => p.trim() === t.project);
+    return i < 0 ? null : i;
+  });
+  // Restored drafts keep their saved names until linked.
+  const draftProject = (i: number) => {
+    if (draftLinks().length !== drafts().length) return drafts()[i]?.project ?? null;
+    const link = draftLinks()[i];
+    return link == null ? null : projects()[link]?.trim() || null;
+  };
+  const draftsNow = () => drafts().map((t, i) => ({ ...t, project: draftProject(i) }));
+
   // The projects follow the answers until edited. With a model, it drafts
   // first tasks once, from the answers and these projects.
   // A joining member makes no projects in a workspace someone else set up.
   function openProjects() {
     if (!projectsEdited && !joining) setProjects(suggested());
+    // Drafts saved before a reload are linked to these projects by name.
+    if (drafts().length) {
+      drafted = true;
+      if (draftLinks().length !== drafts().length) setDraftLinks(linkDrafts(drafts()));
+    }
     if (drafted || !withModel()) return;
     drafted = true;
     setDrafting(true);
     api().onboardingDraftTasks({ answers: answers(), follow_ups: followUps(), facts: facts(), projects: joining ? [] : projectNames() })
-      .then((reply) => setDrafts(reply.tasks))
+      .then((reply) => {
+        setDrafts(reply.tasks);
+        setDraftLinks(linkDrafts(reply.tasks));
+        void saveMember();
+      })
       .catch(() => setModelDown(`${model()!.name} could not be reached. Setup continues with your answers.`))
       .finally(() => setDrafting(false));
   }
 
-  const toggleDraft = (i: number) => setAdded(added().includes(i) ? added().filter((j) => j !== i) : [...added(), i]);
+  function toggleDraft(i: number) {
+    setAdded(added().includes(i) ? added().filter((j) => j !== i) : [...added(), i]);
+    void saveMember();
+  }
 
   let projectList: HTMLDivElement | undefined;
   function addProject() {
@@ -512,7 +547,7 @@ export function Onboarding(props: { store: Store }) {
 
   function openToday() {
     const names = joining ? [] : projectNames();
-    const tasks = [...added()].sort((a, b) => a - b).map((i) => drafts()[i])
+    const tasks = [...added()].sort((a, b) => a - b).map((i) => draftsNow()[i])
       .map((t) => ({ ...t, project: t.project && names.includes(t.project) ? t.project : null }));
     if (joining) return void finish({ ...(tasks.length ? { tasks } : {}), member: member() }, false);
     finish({ projects: names, starter: starter(), ...(tasks.length ? { tasks } : {}), member: member() }, true);
@@ -660,7 +695,12 @@ export function Onboarding(props: { store: Store }) {
                   <div><Button variant="link" size="sm" class="h-auto p-0" aria-expanded="false" onClick={open(setMoreHours)}>Change days, time zone or week start</Button></div>
                 }>
                   <div class="stack onb-workday" ref={focusInto}>
-                    <For each={WORKDAY_FIELDS}>{(f) => field(f, () => workday()[f.key], (value) => { answered = true; setWorkday({ ...workday(), [f.key]: value }); })}</For>
+                    <For each={WORKDAY_FIELDS}>{(f) => field(f, () => workday()[f.key], (value) => {
+                      answered = true;
+                      const next = { ...workday(), [f.key]: value };
+                      setWorkday(next);
+                      setHours(matchingHours(next));
+                    })}</For>
                   </div>
                 </Show>
               </fieldset>
@@ -770,7 +810,7 @@ export function Onboarding(props: { store: Store }) {
                         <TextField class="field" value={name()} onChange={(value) => editProjects(projects().map((p, j) => (j === i ? value : p)))}>
                           <TextFieldInput type="text" maxlength={80} aria-label={`Project ${i + 1}`} />
                         </TextField>
-                        <IconButton label={`Remove ${name().trim() || `project ${i + 1}`}`} onClick={() => editProjects(projects().filter((_, j) => j !== i))}>
+                        <IconButton label={`Remove ${name().trim() || `project ${i + 1}`}`} onClick={() => removeProjectAt(i)}>
                           <X size={16} aria-hidden="true" />
                         </IconButton>
                       </div>
@@ -789,7 +829,7 @@ export function Onboarding(props: { store: Store }) {
                   <Show when={joining}><p class="muted">Tasks you add go in the workspace's task list, where its other members see them too.</p></Show>
                   <For each={drafts()}>{(t, i) => (
                     <div class="onb-draft" classList={{ added: added().includes(i()) }}>
-                      <span>{t.title}<small>{[t.project, `${t.minutes} min`].filter(Boolean).join(", ")}</small></span>
+                      <span>{t.title}<small>{[draftProject(i()), `${t.minutes} min`].filter(Boolean).join(", ")}</small></span>
                       <Button variant="outline" size="sm" aria-pressed={added().includes(i())} onClick={() => toggleDraft(i())}>{added().includes(i()) ? "Added" : "Add"}</Button>
                     </div>
                   )}</For>

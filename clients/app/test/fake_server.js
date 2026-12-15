@@ -324,7 +324,9 @@ export function fakeServer(options = {}) {
           ...(m.at != null ? { at: m.at } : {}),
           answers: { ...state.member.answers, ...m.answers },
           follow_ups: Object.fromEntries(Object.entries({ ...state.member.follow_ups, ...m.follow_ups }).filter(([, f]) => f)),
-          ...(m.facts ? { facts: m.facts } : {})
+          ...(m.facts ? { facts: m.facts } : {}),
+          ...(m.drafts ? { drafts: m.drafts } : {}),
+          ...(m.added ? { added: m.added } : {})
         };
       }
       if (body.step === "first") {

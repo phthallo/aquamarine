@@ -102,6 +102,13 @@ pub struct MemberSetup {
     /// Keyed by question: "working_on", "days", "dropping" or "people".
     pub follow_ups: BTreeMap<String, FollowUp>,
     pub facts: Vec<Fact>,
+    /// The first tasks the model drafted, kept so a reload does not draft
+    /// again; `project` is any project name, checked only when finishing.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub drafts: Vec<DraftTask>,
+    /// Indexes into `drafts` of the ones the member added.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub added: Vec<u8>,
     pub done: bool,
 }
 

@@ -444,11 +444,60 @@ fn write_member(setup: &mut MemberSetup, given: &Value) -> Result<(), ApiError> 
     if let Some(facts) = given.get("facts") {
         next.facts = read_facts(facts, &mut errors);
     }
+    if let Some(drafts) = given.get("drafts") {
+        next.drafts = read_drafts(drafts, &mut errors);
+    }
+    if let Some(added) = given.get("added") {
+        next.added = read_added(added, next.drafts.len(), &mut errors);
+    }
     if !errors.is_empty() {
         return Err(params::invalid(&errors));
     }
     *setup = next;
     Ok(())
+}
+
+/// A member's saved drafts: tasks as `task` checks them, with any project
+/// name up to the fact text limit.
+fn read_drafts(given: &Value, errors: &mut Vec<String>) -> Vec<DraftTask> {
+    let items = match given {
+        Value::Array(items) if items.len() <= TASKS_MAX => items,
+        _ => {
+            note_error(errors, "Member drafts is invalid");
+            return Vec::new();
+        }
+    };
+    let mut drafts = Vec::new();
+    for item in items {
+        let named: Vec<String> = item
+            .get("project")
+            .and_then(Value::as_str)
+            .map(params::strip)
+            .filter(|p| !too_long(p, FACT_TEXT_MAX))
+            .map(|p| vec![p.to_string()])
+            .unwrap_or_default();
+        match task(item, &named) {
+            Ok(draft) => drafts.push(draft),
+            Err(error) => note_error(errors, &error),
+        }
+    }
+    drafts
+}
+
+/// Distinct indexes into the `count` drafts.
+fn read_added(given: &Value, count: usize, errors: &mut Vec<String>) -> Vec<u8> {
+    let mut added = Vec::new();
+    for item in given.as_array().into_iter().flatten() {
+        match item.as_u64().filter(|i| (*i as usize) < count) {
+            Some(i) if !added.contains(&(i as u8)) => added.push(i as u8),
+            Some(_) => {}
+            None => note_error(errors, "Member added is not one of the drafts"),
+        }
+    }
+    if !given.is_array() {
+        note_error(errors, "Member added is invalid");
+    }
+    added
 }
 
 /// The finish request's `tasks`, each naming one of `projects` or none.
