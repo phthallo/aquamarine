@@ -181,7 +181,7 @@ export interface Project {
   updated_at?: string;
 }
 
-export type PageKind = "page" | "folder" | "section";
+export type PageKind = "page" | "folder" | "section" | "canvas";
 
 export interface PagePublication {
   path: string;

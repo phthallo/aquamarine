@@ -20,6 +20,8 @@ import type { PublishedText, SealedNote } from "./api";
 import { AiSession } from "./ai_session";
 import { CaptureChat } from "./capture";
 import { Attachments, renameLinks, type Placed } from "./attachments";
+import { mergeCanvas } from "./canvas/merge";
+import { canvasMarkdown, fileNotes, parseCanvas } from "./canvas/model";
 import { outboxDb, storageOutbox, type OutboxDb } from "./outbox_db";
 import { clearNote, clearUndo, errorText, note, undoWindow, undoWindowOver } from "./notify";
 import { withSection } from "./note_section";
@@ -2360,7 +2362,7 @@ export class Store extends EventTarget {
         // turn (one too large for the server, say) stays as a draft.
         if (entry.kind === "page.update" && entry.attrs.body != null && !refusal.data?.locked) {
           const title = entry.attrs.title ?? this.pages.get(entry.id)?.title ?? "";
-          this.createPage(`${title}${CONFLICT_COPY}`, entry.attrs.body);
+          this.createPage(`${title}${CONFLICT_COPY}`, entry.attrs.body, null, this.pages.get(entry.id)?.kind === "canvas" ? "canvas" : "page");
         }
         await this.revert(entry, generation);
         continue;
@@ -2771,13 +2773,17 @@ export class Store extends EventTarget {
   // lines once and makes no second copy.
   private async settleConflict(api: Api, entry: Extract<Entry, { kind: "page.update" }>, current: Page) {
     if (current.body != null && current.body !== entry.base_body && current.body !== entry.attrs.body) {
-      const merged = entry.copy_uid ? null : withAddedLines(entry.base_body ?? "", current.body, entry.attrs.body ?? "");
+      // A canvas merges card by card; a copy of one would be no use to anyone.
+      const canvas = (current.kind ?? this.pages.get(entry.id)?.kind) === "canvas";
+      const merged = entry.copy_uid ? null
+        : canvas ? mergeCanvas(entry.base_body ?? "", entry.attrs.body ?? "", current.body)
+          : withAddedLines(entry.base_body ?? "", current.body, entry.attrs.body ?? "");
       if (merged != null) entry.attrs = { ...entry.attrs, body: merged };
       else {
         entry.copy_uid ??= crypto.randomUUID();
         this.snapshot();
         // 410: the copy was made by an attempt whose answer was lost, then deleted.
-        const copy = await api.createPage(`${current.title}${CONFLICT_COPY}`, current.body, undefined, "page", entry.copy_uid)
+        const copy = await api.createPage(`${current.title}${CONFLICT_COPY}`, current.body, undefined, canvas ? "canvas" : "page", entry.copy_uid)
           .catch((e) => { if (e instanceof ApiError && e.status === 410) return null; throw e; });
         if (copy) this.pages.set(copy.id, copy);
         delete entry.copy_uid;
@@ -4073,9 +4079,10 @@ export class Store extends EventTarget {
     const edges = (id: string) => { let e = graph.get(id); if (!e) graph.set(id, (e = { out: new Set(), in: new Set() })); return e; };
     const referrers = new Map<string, Set<string>>();
     for (const p of pages) {
-      const { links, refs } = namesOf(p);
-      for (const name of links) {
-        const target = resolve(name);
+      const { links, refs, ids } = namesOf(p);
+      // A canvas's note cards name their notes by id.
+      const byId = (ids ?? []).filter((id) => this.pages.has(id));
+      for (const target of [...links].map(resolve).concat(byId)) {
         if (!target || target === p.id) continue;
         edges(p.id).out.add(target);
         edges(target).in.add(p.id);
@@ -4764,9 +4771,17 @@ export function isNote(page: Page) {
 // The lowercased names a page links to and its aliases: from the body once
 // it is on this device, else from the server's columns, which an encrypted
 // note leaves empty. Page objects are replaced, never changed, on update.
-const NAMES = new WeakMap<Page, { links: Set<string>; aliases: string[]; refs: string[] }>();
+const NAMES = new WeakMap<Page, { links: Set<string>; aliases: string[]; refs: string[]; ids?: string[] }>();
 function namesOf(page: Page) {
   let names = NAMES.get(page);
+  if (!names && page.kind === "canvas" && page.body != null) {
+    // A canvas links the notes on its file cards and those its text cards link.
+    const canvas = parseCanvas(page.body);
+    const text = canvas ? canvasMarkdown(canvas) : "";
+    const files = canvas ? fileNotes(canvas) : { ids: [], titles: [] };
+    names = { links: new Set([...files.titles.map((t) => t.toLowerCase()), ...linkTargets(text)]), aliases: [], refs: referencesIn(text), ids: files.ids };
+    NAMES.set(page, names);
+  }
   if (!names) {
     const loaded = page.body != null;
     const aliases = loaded ? derivedFields(page.body!).aliases : page.aliases ?? [];
@@ -4780,7 +4795,7 @@ function namesOf(page: Page) {
   return names;
 }
 
-const KIND_ORDER: Record<string, number> = { section: 0, folder: 1, page: 2 };
+const KIND_ORDER: Record<string, number> = { section: 0, folder: 1, page: 2, canvas: 2 };
 
 function byTreeOrder(a: Page, b: Page) {
   return KIND_ORDER[a.kind || "page"] - KIND_ORDER[b.kind || "page"]

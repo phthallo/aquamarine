@@ -32,6 +32,7 @@ import { note, undoNote } from "./notify";
 import type { Page, Task } from "./types";
 import { fileName } from "./note_links";
 import { restoredFields } from "./task_restore";
+import { parseCanvas } from "./canvas/model";
 
 const META = ".aquamarine";
 const TASK_FILES: Record<string, string> = { inbox: "Tasks/Unscheduled.md", planned: "Tasks/Planned.md", done: "Tasks/Done.md" };
@@ -113,17 +114,24 @@ export function pagePath(page: Page, pages: Map<string, Page>, used = new Map<st
     if (parts.length > 50) break;
     if (p.kind !== "section") parts.unshift(fileName(p.title));
   }
-  let path = parts.join("/") + ".md";
+  const ext = page.kind === "canvas" ? CANVAS : ".md";
+  let path = parts.join("/") + ext;
   const key = path.toLowerCase();
   const count = (used.get(key) || 0) + 1;
   used.set(key, count);
-  if (count > 1) path = path.replace(/\.md$/, ` (${count}).md`);
+  if (count > 1) path = `${path.slice(0, -ext.length)} (${count})${ext}`;
   return path;
 }
 
-// The title a file stands for: its name without ".md" and a trailing " (N)".
+// Pages with a file in the folder: notes as ".md", canvases as ".canvas".
+const CANVAS = ".canvas";
+const mirrored = (page: Page) => isNote(page) || page.kind === "canvas";
+const isCanvasFile = (path: string) => path.endsWith(CANVAS);
+const readable = (text: string) => parseCanvas(text) != null;
+
+// The title a file stands for: its name without ".md" or ".canvas" and a trailing " (N)".
 function titleFromPath(path: string) {
-  return path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/, "").replace(/ \(\d+\)$/, "");
+  return path.slice(path.lastIndexOf("/") + 1).replace(/\.(md|canvas)$/, "").replace(/ \(\d+\)$/, "");
 }
 
 function dirOf(path: string) {
@@ -791,7 +799,7 @@ export class Vault extends EventTarget {
     const store = this.store;
     // The page list leaves bodies out; fetch the ones not seen yet. One that
     // can't be fetched (offline) keeps its file until a later run.
-    const missing = [...store.pages.values()].filter((p) => !p.archived_at && p.body == null && isNote(p));
+    const missing = [...store.pages.values()].filter((p) => !p.archived_at && p.body == null && mirrored(p));
     const fetchNext = async () => {
       for (let page = missing.shift(); page; page = missing.shift()) {
         await this.withBody(page);
@@ -821,11 +829,11 @@ export class Vault extends EventTarget {
     // made from the folder and lost before it was sent: pull reads it back.
     // One dropped on purpose goes, unless it was edited since: pull then
     // reads it back as a new note.
-    const keptPaths = new Set([...kept].filter(([id]) => isNote(pages.get(id)!)).map(([, path]) => path));
+    const keptPaths = new Set([...kept].filter(([id]) => mirrored(pages.get(id)!)).map(([, path]) => path));
     const gone: [string, IndexEntry][] = [];
     for (const [id, old] of Object.entries(index.pages)) {
       const page = pages.get(id);
-      if ((page && isNote(page)) || keptPaths.has(old.path)) continue;
+      if ((page && mirrored(page)) || keptPaths.has(old.path)) continue;
       const dropped = isLocal(id) && store.droppedNote(id);
       if (dropped ? !(await this.editedOnDisk([old])) : store.syncedAt && !isLocal(id)) gone.push([id, old]);
       else next[id] = old;
@@ -849,7 +857,7 @@ export class Vault extends EventTarget {
     const taken = new Set([...kept.values(), ...Object.values(next).map((e) => e.path), ...TASK_PATHS].map((p) => p.toLowerCase()));
     const used = new Map<string, number>();
     const writes: { id: string; page: Page; text: string; old: IndexEntry | null }[] = [];
-    for (const page of [...pages.values()].filter(isNote).sort((a, b) => a.title.localeCompare(b.title))) {
+    for (const page of [...pages.values()].filter(mirrored).sort((a, b) => a.title.localeCompare(b.title))) {
       // A file matched by its id alone is not written over before pull has
       // compared it with the note's body, which is here now: pull next.
       const unread = index.pages[page.id]?.hash === "";
@@ -869,7 +877,8 @@ export class Vault extends EventTarget {
       // A file read back as the page's body, as an adopted note is, gets
       // only the id, not the rest of the frontmatter pageMarkdown adds.
       const plain = old?.path === path && !!old.plain && old.base === hash(page.body);
-      const text = withId(plain ? page.body : pageMarkdown(page), page.id);
+      // A canvas file is its body: front matter would make it no JSON.
+      const text = page.kind === "canvas" ? page.body : withId(plain ? page.body : pageMarkdown(page), page.id);
       if (old?.path !== path || old.hash !== hash(text)) writes.push({ id: page.id, page, text, old: old?.path === path ? old : null });
       next[page.id] = { path, hash: hash(text), updated_at: page.updated_at, title: page.title, parent: page.parent_id ?? null, base: hash(page.body), ...(plain ? { plain } : {}) };
       nextBases.set(page.id, page.body);
@@ -908,6 +917,16 @@ export class Vault extends EventTarget {
         taken.add(path.toLowerCase());
         next[id] = { ...next[id], path };
         this.dirty = true;
+      }
+      // A canvas file edited into one the server would refuse is the
+      // person's text: it is kept until it is fixed and read back.
+      if (old && page.kind === "canvas") {
+        const now = await this.readFile(path);
+        if (now != null && !unchanged(now, old) && !readable(now)) {
+          next[id] = old;
+          nextBases.delete(id);
+          continue;
+        }
       }
       await this.put(path, text, old);
       index.pages[id] = next[id];
@@ -1330,13 +1349,23 @@ export class Vault extends EventTarget {
       // the mirror leaves it alone until then (an empty hash). The file of
       // an archived note is left as it is.
       const owner = at < 0 && named ? store.pages.get(store.serverId(named)) : undefined;
-      if (owner?.archived_at && isNote(owner)) { archived.push(rel); continue; }
-      if (owner && isNote(owner) && !index.pages[owner.id]) {
+      if (owner?.archived_at && mirrored(owner)) { archived.push(rel); continue; }
+      if (owner && mirrored(owner) && !index.pages[owner.id]) {
         index.pages[owner.id] = { path: rel, hash: "", title: owner.title, parent: owner.parent_id ?? null };
         continue;
       }
       // Before the first sync, the note a file names may only not be loaded yet.
       if (at < 0 && (named || legacyId(text)) && !owner && !store.syncedAt) { this.dirty = true; continue; }
+      // A canvas file names no page, so with no index entry it is matched to
+      // the canvas this folder would write at its path, like a file named by id.
+      if (at < 0 && isCanvasFile(rel)) {
+        if (!store.syncedAt) { this.dirty = true; continue; }
+        const canvas = this.canvasAt(rel, index);
+        if (canvas) {
+          index.pages[canvas.id] = { path: rel, hash: "", title: canvas.title, parent: canvas.parent_id ?? null };
+          continue;
+        }
+      }
       if (at < 0) { added.push([rel, text]); continue; }
       const [id] = missing.splice(at, 1);
       relocated.push([id, rel]);
@@ -1428,10 +1457,12 @@ export class Vault extends EventTarget {
     else this.untell(index, "new");
     for (const [rel, text] of added.filter(([rel]) => !holdNew || toAdd.has(rel))) {
       this.stopIfSwitched();
+      const canvas = isCanvasFile(rel);
+      if (canvas && !readable(text)) continue;
       const parent = this.parentFor(dirOf(rel), dirs);
       // An `id` line an earlier version wrote names a note that is gone.
-      const body = stripId(text, legacyId(text));
-      const page = store.createPage(titleFromPath(rel), body, parent);
+      const body = canvas ? text : stripId(text, legacyId(text));
+      const page = store.createPage(titleFromPath(rel), body, parent, canvas ? "canvas" : "page");
       index.pages[page.id] = { path: rel, hash: hash(text), updated_at: page.updated_at, title: page.title, parent, plain: true };
       this.setBase(page.id, index.pages[page.id], body);
     }
@@ -1470,11 +1501,13 @@ export class Vault extends EventTarget {
     }
     for (const [e, page, text] of differing.filter(([e]) => !e.held || toImport.has(e.path))) {
       this.stopIfSwitched();
+      const canvas = page.kind === "canvas";
+      if (canvas && !readable(text)) continue;
       const title = `${page.title || "Untitled"}${FROM_FOLDER}`;
-      const body = fileBody(text, page.id);
+      const body = canvas ? text : fileBody(text, page.id);
       // A run that stopped before writing the index may have queued it already.
       if (![...store.pages.values()].some((p) => p.title === title && normal(p.body ?? "") === normal(body))) {
-        store.createPage(title, body, page.parent_id ?? null);
+        store.createPage(title, body, page.parent_id ?? null, canvas ? "canvas" : "page");
       }
       Object.assign(e, { hash: hash(text), plain: false });
       this.setBase(page.id, e, page.body!);
@@ -1487,7 +1520,10 @@ export class Vault extends EventTarget {
       const text = texts.get(e.path)!;
       if (unchanged(text, e)) continue;
       this.stopIfSwitched();
-      const body = stripId(text, id);
+      const canvas = page.kind === "canvas";
+      // A canvas file the server would refuse is left as it is until it is fixed.
+      if (canvas && !readable(text)) continue;
+      const body = canvas ? text : stripId(text, id);
       let base = this.baseOf(id, e, page);
       // The note's text, as after a restart, may stand in for the base. A
       // note whose text can't be fetched or opened here (keys locked) gets
@@ -1510,8 +1546,8 @@ export class Vault extends EventTarget {
       // note's text replaces the file.
       if (base == null && e.base) {
         const title = `${page.title || "Untitled"}${FROM_FOLDER}`;
-        const kept = fileBody(text, id);
-        if (![...store.pages.values()].some((p) => p.title === title && normal(p.body ?? "") === normal(kept))) store.createPage(title, kept, page.parent_id ?? null);
+        const kept = canvas ? text : fileBody(text, id);
+        if (![...store.pages.values()].some((p) => p.title === title && normal(p.body ?? "") === normal(kept))) store.createPage(title, kept, page.parent_id ?? null, canvas ? "canvas" : "page");
         e.hash = hash(text);
         fromFolder++;
         continue;
@@ -1519,7 +1555,7 @@ export class Vault extends EventTarget {
       // The edit still goes on the note; what it held is kept as a note of
       // its own.
       const before = page.body ?? base;
-      if (before != null && cutOff(before, body)) {
+      if (!canvas && before != null && cutOff(before, body)) {
         const copy = `${page.title || "Untitled"}${EARLIER_VERSION}`;
         store.createPage(copy, before);
         note(`${e.path} in the workspace folder looks cut off. The note's earlier text was kept as "${copy}".`, "warning");
@@ -1540,7 +1576,7 @@ export class Vault extends EventTarget {
   // there is none; undefined when a candidate's text can't be fetched yet.
   async sentAs(entry: IndexEntry, text: string, index: Index): Promise<Page | null | undefined> {
     const title = entry.title ?? titleFromPath(entry.path);
-    const candidates = [...this.store.pages.values()].filter((p) => p.title === title && !p.archived_at && isNote(p) && !isLocal(p.id) && !index.pages[p.id]);
+    const candidates = [...this.store.pages.values()].filter((p) => p.title === title && !p.archived_at && mirrored(p) && !isLocal(p.id) && !index.pages[p.id]);
     for (const candidate of candidates) {
       const page = await this.withBody(candidate);
       if (!page) return undefined;
@@ -1554,6 +1590,12 @@ export class Vault extends EventTarget {
   // lines shared with what was last written. -1 when none is. Files in one
   // folder are not compared: daily notes made from one template share most
   // of their lines.
+  // The canvas outside the trash with no file in the index whose path is `rel`.
+  canvasAt(rel: string, index: Index): Page | undefined {
+    const pages = this.store.pages;
+    return [...pages.values()].find((p) => p.kind === "canvas" && !p.archived_at && !index.pages[p.id] && pagePath(p, pages).toLowerCase() === rel.toLowerCase());
+  }
+
   renamedFrom(rel: string, text: string, missing: string[], index: Index) {
     let best = -1;
     let bestShare = 0.6;
@@ -1627,7 +1669,7 @@ export class Vault extends EventTarget {
     const byPath = new Map<string, string>();
     for (const wantFolder of [true, false]) {
       for (const page of pages.values()) {
-        if (page.archived_at || page.kind === "section" || (page.kind === "folder") !== wantFolder) continue;
+        if (page.archived_at || page.kind === "section" || page.kind === "canvas" || (page.kind === "folder") !== wantFolder) continue;
         const key = pagePath(page, pages).slice(0, -3).toLowerCase();
         if (!byPath.has(key)) byPath.set(key, page.id);
       }
@@ -1656,8 +1698,8 @@ export class Vault extends EventTarget {
       if (entry.name.startsWith(".")) continue;
       const rel = dir ? `${dir}/${entry.name}` : entry.name;
       if (entry.isDirectory) out.push(...await this.notes(rel));
-      else if (entry.name.endsWith(".md") && !TASK_PATHS.has(rel)) out.push(rel);
-      else if (entry.name.endsWith(`.md${TEMP_SUFFIX}`)) {
+      else if ((entry.name.endsWith(".md") || isCanvasFile(entry.name)) && !TASK_PATHS.has(rel)) out.push(rel);
+      else if (entry.name.endsWith(`.md${TEMP_SUFFIX}`) || entry.name.endsWith(`${CANVAS}${TEMP_SUFFIX}`)) {
         // Left by a write cut short before its rename. Where the file it was
         // for is gone (Android deletes it before the rename), the copy holds
         // the newest text and takes its place; otherwise that file is whole.

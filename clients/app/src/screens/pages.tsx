@@ -64,11 +64,10 @@ import { PublishButton, confirmUnpublish, copyPublicLink, unpublishWithUndo } fr
 import { keyLabel, type Command } from "./palette";
 import { hostFor } from "../extensions/host";
 import type { Upload } from "../attachments";
-import { parseReference } from "../references";
 import { openRecord } from "./open_reference";
 import { noteOpened } from "../recent";
 import type { ReferenceSource } from "./reference_picker";
-import { CORE, CORE_CLAIMS, coreMatches, coreRef, referencePill, savedName, savedPill, type CoreKind } from "../links";
+import { CORE, CORE_CLAIMS, coreMatches, coreRef, parseAnyRef, referencePill, savedName, savedPill, type CoreKind } from "../links";
 import { LinkedFrom, refParts } from "./record_links_field";
 import { fillPill } from "~/ui/record_card";
 import { glideTo } from "~/lib/glide";
@@ -81,7 +80,7 @@ import { ConvertItems } from "./convert_menu";
 
 // Opens the record a reference link names in its extension's tab.
 function openReference(store: Store, nav: Pick<Nav, "go">, href: string, label: string) {
-  const ref = parseReference(href);
+  const ref = parseAnyRef(href);
   if (ref) openRecord(store, nav, ref.extensionId, ref.recordId, label);
 }
 
@@ -420,7 +419,7 @@ function PageEditor(props: PageViewProps) {
       changed();
     }
     const others = own != null ? from.linking.filter((id) => id !== self) : from.linking;
-    const skipped = await rewriteLinks(props.store, others, from.old, next);
+    const skipped = await rewriteLinks(props.store, others, from.old, next, self ?? undefined);
     if (skipped) note(skippedLinksNote(skipped, from.old, next));
   }
 
@@ -463,7 +462,7 @@ function PageEditor(props: PageViewProps) {
 
   function openLink(link: { wiki?: string; href?: string; text?: string }) {
     if (link.wiki != null) openWiki(link.wiki);
-    else if (link.href && parseReference(link.href)) openReference(props.store, props.nav, link.href, link.text || "");
+    else if (link.href && parseAnyRef(link.href)) openReference(props.store, props.nav, link.href, link.text || "");
     else if (link.href) void attempt(() => openExternal(link.href!));
   }
 
@@ -1012,7 +1011,7 @@ function Reader(props: { store: Store; body: string; backlinks: Page[]; onEdit: 
   // shows its record's current name, or that the record cannot be read.
   createEffect(on(html, () => {
     for (const link of prose?.querySelectorAll<HTMLAnchorElement>("a.ref") || []) {
-      const ref = parseReference(`aquamarine:${link.dataset.ref}`);
+      const ref = parseAnyRef(`aquamarine:${link.dataset.ref}`);
       const saved = link.textContent || "";
       link.dataset.label = saved;
       if (ref) fillPill(link, savedPill(props.store, ref.extensionId, ref.recordId, saved), saved);
