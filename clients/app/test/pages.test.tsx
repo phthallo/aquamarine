@@ -285,6 +285,37 @@ describe("page", () => {
     expect(nav.newPage).toHaveBeenCalledWith("Node.js");
   });
 
+  it("lists a canvas's open tasks and the notes linking to it behind Linked, counting them, and a task done there drops the count", async () => {
+    const board = { id: "c1", title: "Board", kind: "canvas", body: JSON.stringify({ nodes: [], edges: [] }), updated_at: "2026-11-01T00:00:00Z" };
+    const server = fakeServer({
+      pages: [board, { id: "p2", title: "Week", body: "See [[Board]]", links: ["Board"], updated_at: "2026-11-01T00:00:00Z" }],
+      tasks: [
+        { id: "t1", title: "Book the venue", status: "inbox", page_id: "c1", position: 1, tags: [] },
+        { id: "t2", title: "Old one", status: "done", page_id: "c1", position: 2, tags: [] }
+      ]
+    });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const screen = pageScreen(store, nav, "c1");
+    document.body.append(screen.el);
+    onTestFinished(() => { screen.dispose!(); screen.el.remove(); });
+    const button = await vi.waitFor(() => q<HTMLButtonElement>(screen.el, ".canvas-linked-button") ?? Promise.reject(new Error("no Linked button")));
+    expect(button.getAttribute("aria-label")).toBe("Linked, 2");
+    button.click();
+    const list = await vi.waitFor(() => q<HTMLElement>(document.body, ".canvas-linked") ?? Promise.reject(new Error("not open")));
+    expect([...list.querySelectorAll(".backlinks a")].map((a) => a.textContent)).toEqual(["Week"]);
+    q<HTMLButtonElement>(list, ".check-btn[aria-label='Mark ‘Book the venue’ done']").click();
+    await vi.waitFor(() => expect(button.getAttribute("aria-label")).toBe("Linked, 1"));
+  });
+
+  it("shows no count on Linked for a canvas nothing links to", async () => {
+    const { screen } = await open([{ id: "c1", title: "Board", kind: "canvas", body: JSON.stringify({ nodes: [], edges: [] }), updated_at: "2026-11-01T00:00:00Z" }], "c1");
+    onTestFinished(() => { screen.dispose!(); screen.el.remove(); });
+    const button = await vi.waitFor(() => q<HTMLButtonElement>(screen.el, ".canvas-linked-button") ?? Promise.reject(new Error("no Linked button")));
+    expect(button.getAttribute("aria-label")).toBe("Linked");
+    expect(button.querySelector(".canvas-count")).toBeNull();
+  });
+
   it("makes a canvas, not a note, from a link to a missing .canvas file", async () => {
     const pages = [{ id: "p1", title: "Trip", body: "Plan on [[Board.canvas]]", links: ["Board.canvas"], updated_at: "2026-11-01T00:00:00Z" }];
     const { el, screen, store } = await open(pages, "p1");
