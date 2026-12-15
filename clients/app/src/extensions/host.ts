@@ -1342,7 +1342,7 @@ export class ExtensionHost extends EventTarget {
 
   // Views ----------------------------------------------------------------------
 
-  // In install order, so an update, which starts the extension again, keeps its place.
+  // In the order of ordered(), so an update, which starts the extension again, keeps its place.
   views(): ViewEntry[] {
     return this.ordered().flatMap((id) => [...(this.running.get(id)?.views.values() ?? [])]);
   }

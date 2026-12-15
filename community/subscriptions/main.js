@@ -500,7 +500,12 @@ function row(r, size) {
   // One template: joining html values with + makes a plain string, which the
   // list's own template would then escape.
   const aside = active && DAY.test(d.next_renewal || "") ? html`<span class="ext-aside">${size === "compact" ? "" : "Renews "}${aquamarine.ui.date(d.next_renewal)}</span>` : "";
-  return html`<li><button type="button" class="ext-item" data-go="${r.id}"><span class="ext-item-text"><strong>${d.name}</strong><span class="muted">${price}${unknownCurrency(d)}</span></span>${aside}</button></li>`;
+  const menu = aquamarine.ui.rowMenu([
+    { label: "Edit", go: `${r.id}/edit` },
+    { label: active ? "Pause" : "Resume", action: "active", value: r.id },
+    { label: "Delete subscription", action: "delete", value: r.id, danger: true }
+  ]);
+  return html`<li data-record="${SUBS}/${r.id}"><button type="button" class="ext-item" data-go="${r.id}"><span class="ext-item-text"><strong>${d.name}</strong><span class="muted">${price}${unknownCurrency(d)}</span></span>${aside}</button>${menu}</li>`;
 }
 
 function unknownCurrency(d) {

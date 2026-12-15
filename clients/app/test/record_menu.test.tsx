@@ -5,6 +5,7 @@ import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { Shell } from "../src/screens/shell";
 import { runFrame } from "../src/extensions/frame.js";
+import { rowMenu } from "../src/extensions/ui.js";
 // Loaded with the file, while the window exists: the Focus route imports it
 // lazily, and a load that finished after teardown would throw.
 import "../src/screens/focus";
@@ -206,9 +207,34 @@ describe("right-clicking in an extension view", () => {
     const menus = () => sent.filter((m) => m.t === "menu");
 
     expect(rightClick(root.querySelector("strong")!).defaultPrevented).toBe(true);
-    expect(menus()).toEqual([{ t: "menu", ref: "books/b1", label: "Dune", x: 5, y: 5 }]);
+    expect(menus()).toEqual([{ t: "menu", ref: "books/b1", label: "Dune", x: 5, y: 5, items: [] }]);
     rightClick(root.querySelector("p")!);
     expect(menus()).toHaveLength(1);
+    root.remove();
+  });
+
+  it("offers a list row's Open and ⋯ items, danger last, and runs the one picked in the frame", () => {
+    const root = document.createElement("div");
+    root.innerHTML = `<ul><li data-record="books/b1"><button type="button" data-go="b1"><strong>Dune</strong></button>${rowMenu([
+      { label: "Delete book", action: "delete", value: "b1", danger: true },
+      { label: "Edit", go: "b1/edit" },
+      { label: "Ask about this", ask: true }
+    ])}</li></ul>`;
+    document.body.append(root);
+    const sent: Record<string, unknown>[] = [];
+    let toFrame: (m: unknown) => void = () => {};
+    runFrame(root, { post: (m: Record<string, unknown>) => sent.push(m), onMessage: (fn: (m: unknown) => void) => { toFrame = fn; } }, document.createElement("div"), true);
+
+    rightClick(root.querySelector("strong")!);
+    expect(sent.find((m) => m.t === "menu")!.items).toEqual([
+      { label: "Open", icon: "file", danger: false },
+      { label: "Edit", icon: "pencil", danger: false },
+      { label: "Delete book", icon: "trash", danger: true }
+    ]);
+    toFrame({ t: "pick", index: 2 });
+    expect(sent.filter((m) => m.t === "act")).toEqual([{ t: "act", action: "delete", data: { value: "b1" }, confirm: null }]);
+    toFrame({ t: "pick", index: 0 });
+    expect(sent.filter((m) => m.t === "go").map((m) => m.path)).toEqual(["b1"]);
     root.remove();
   });
 });

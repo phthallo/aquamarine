@@ -10,7 +10,7 @@ import { useStore, mountScreen } from "../solid";
 import type { Store } from "../store";
 import type { Nav, Screen } from "../screens/shell";
 import { hostFor, type ViewToast } from "./host";
-import { extensionSettingsRoute } from "./menu";
+import { extensionSettingsRoute, frameRecordMenus } from "./menu";
 import { openExtensionUrl } from "./open_url";
 import { confirm } from "../screens/confirm";
 import { inAi } from "../keys";
@@ -192,9 +192,10 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
         },
         ask: (ref, label) => props.store.ai.askAbout(`record:${props.extensionId}/${ref}`, label, entry()?.name),
         // The app's right-click menu, opened on the frame as the record it now stands for.
-        menu: (ref, label, x, y) => {
+        menu: (ref, label, x, y, items, pick) => {
           if (!frame) return;
           const el = frame.el;
+          frameRecordMenus.set(el, { items, pick });
           el.dataset.ref = `record:${props.extensionId}/${ref}`;
           el.dataset.refLabel = label;
           el.dataset.refKind = entry()?.name || "Record";

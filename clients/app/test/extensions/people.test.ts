@@ -40,7 +40,7 @@ async function running(list: Record<string, unknown>[], ai = false) {
   await host.install((await host.index()).find((e) => e.id === "people")!);
   await host.enable("people");
   await settle();
-  return { store, host, ids: server.state.records.map((r: { id: string }) => r.id) as string[] };
+  return { server, store, host, ids: server.state.records.map((r: { id: string }) => r.id) as string[] };
 }
 
 async function people(list: Record<string, unknown>[]) {
@@ -230,6 +230,23 @@ describe("A person's overview", () => {
     const after = await page(host, ana);
     expect(after.querySelector('[role="status"] [data-action="archive"]')?.textContent).toBe("Unarchive");
     expect(after.querySelector('.ext-more [data-action="archive"]')?.textContent).toBe("Unarchive");
+  });
+
+  it("archives and deletes the person whose list row menu was used, not the page's", async () => {
+    const { host, server, ids: [ana, sam] } = await running([{ name: "Ana" }, { name: "Sam" }]);
+    const el = document.createElement("div");
+    el.innerHTML = await host.renderView("people", "people", "");
+    const samRow = el.querySelector(`li[data-record="people/${sam}"]`)!;
+    const items = (row: Element) => [...row.querySelectorAll(".ext-row-menu .ext-more-items > button")].map((b) => [b.textContent, b.getAttribute("data-value")]);
+    expect(items(samRow)).toEqual([["Edit", null], ["Archive", sam], ["Delete person", sam]]);
+
+    await host.viewAction("people", "people", "archive", { value: sam }, "");
+    const result = await host.viewAction("people", "people", "delete", { value: ana }, "");
+    const left = (server.state.records as { id: string; collection: string; data: { archived?: boolean } }[]).filter((r) => r.collection === "people");
+    expect([left.map((r) => [r.id, r.data.archived ?? null]), result]).toEqual([
+      [[sam, true]],
+      { path: "", toast: { text: "Deleted Ana", undo: { action: "restore", label: "Undo", value: ana } } }
+    ]);
   });
 });
 

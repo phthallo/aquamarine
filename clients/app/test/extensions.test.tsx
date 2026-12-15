@@ -2852,7 +2852,7 @@ describe("extension tabs", () => {
     expect(book(id)).toEqual({ name: "Piranesi", read: true, shelf: "home", tags: ["fantasy"] });
   });
 
-  it("keeps a form page's Save off until a change, asks before leaving a changed one, and saves on Ctrl+Enter", async () => {
+  it("keeps a form page's Save on, puts a missing field's error under it, asks before leaving a changed form, and saves on Ctrl+Enter", async () => {
     const books = { schema: { type: "object", additionalProperties: false, required: ["name"], properties: { name: { type: "string", maxLength: 300 } } } };
     const { host } = await running(`aquamarine.ui.crud({ id: "books", name: "Books", icon: "book", collection: "books", singular: "book" })`, [], { collections: { books } });
     const b1 = (await host.viewAction("probe", "books", "crud:books:save", { "f.name": "Piranesi" }, "new")).path;
@@ -2866,14 +2866,21 @@ describe("extension tabs", () => {
     const save = () => frame.el.querySelector<HTMLButtonElement>("[data-save]")!;
     const name = frame.el.querySelector<HTMLTextAreaElement>("[name='f.name']")!;
 
-    expect(save().disabled).toBe(true);
+    expect(save().disabled).toBe(false);
     frame.el.querySelector<HTMLElement>(".ext-back")!.click();
     await settle();
     expect(went).toEqual([[b1, null]]);
 
+    // An empty required field: the reason goes under it, it takes focus, nothing is sent.
+    name.value = "";
+    name.dispatchEvent(new Event("input", { bubbles: true }));
+    save().click();
+    await settle();
+    expect([acted, name.closest(".ext-field")!.querySelector(".ext-field-error")?.textContent, document.activeElement === name]).toEqual([[], "Required", true]);
+
     name.value = "Piranesi (2020)";
     name.dispatchEvent(new Event("input", { bubbles: true }));
-    expect(save().disabled).toBe(false);
+    expect(name.closest(".ext-field")!.querySelector(".ext-field-error")).toBeNull();
     frame.el.querySelector<HTMLElement>(".ext-form-head [data-go]")!.click();
     await settle();
     expect(went[1]).toEqual([b1, "Discard changes?"]);
@@ -2882,10 +2889,15 @@ describe("extension tabs", () => {
     await settle();
     expect(acted.map(([action, data]) => [action, data["f.name"]])).toEqual([["crud:books:save", "Piranesi (2020)"]]);
 
-    // A form drawn again with its errors is one the person changed.
+    // A form the view sends back with its errors counts as changed, and its
+    // first field with an error takes focus.
     await host.viewAction("probe", "books", "crud:books:save", { "f.name": "" }, `${b1}/edit`);
+    frame.el.querySelector<HTMLFormElement>("form")!.requestSubmit();
     await draw(await host.renderView("probe", "books", `${b1}/edit`));
-    expect(save().disabled).toBe(false);
+    expect(document.activeElement).toBe(frame.el.querySelector("[name='f.name']"));
+    frame.el.querySelector<HTMLElement>(".ext-form-head [data-go]")!.click();
+    await settle();
+    expect(went.at(-1)).toEqual([b1, "Discard changes?"]);
     frame.destroy();
   });
 

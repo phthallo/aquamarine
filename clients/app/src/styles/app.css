@@ -3049,6 +3049,8 @@ form:not(:has(select[data-picker="choices"] option:checked)) .ext-needs-choice {
 .ext-field.ext-inline-field { flex-direction: row; align-items: center; gap: 8px; font-size: var(--text-base); color: var(--ink); }
 .ext-inline-field input[type="number"] { width: 80px; }
 .ext-field abbr { text-decoration: none; color: var(--danger); }
+/* Chrome draws a date field 1px taller than a text field. */
+.ext-field input:is([type="date"], [type="time"], [type="datetime-local"]) { box-sizing: border-box; height: 36px; }
 .ext-field.invalid input, .ext-field.invalid select, .ext-field.invalid textarea { border-color: var(--danger); }
 .ext-field-error { color: var(--danger); }
 
@@ -3070,6 +3072,8 @@ details.ext-more > summary.ext-more-button { width: var(--btn-h-sm); padding: 0;
 .section > .ext-section-head > h2 { margin: 0; font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); display: flex; align-items: center; gap: 8px; }
 .section > .ext-section-head .count { font-weight: 400; color: var(--ink-3); }
 .ext-inline-form > .actions { display: flex; justify-content: flex-end; gap: 6px; }
+/* Save sits at the right end in every extension form, as in a form page's header. */
+.ext-form > .form-actions { justify-content: flex-end; }
 .ext-autosave { display: flex; flex-direction: column; gap: 4px; }
 .ext-save-state { font-size: var(--text-xs); color: var(--ink-3); }
 .ext-save-state:empty { display: none; }
@@ -3159,11 +3163,24 @@ button.ext-more { display: flex; margin: 12px auto 0; }
 .ext-combo-list li { padding: 5px 8px; border-radius: var(--radius); font-size: var(--text-sm); color: var(--ink); cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (hover: hover) and (pointer: fine) { .ext-combo-list li:hover { background: var(--state-hover); } }
 .ext-combo-list li[aria-selected="true"] { background: var(--option-active); }
-.ext-tag-input { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 4px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--bg); }
+.ext-tag-input { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; box-sizing: border-box; min-height: 36px; padding: 2px 4px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--bg); }
+/* A select drawn by frame.js: one field height with the other fields, the
+   chosen option in full where the row has room, and a list like the app's menus. */
+.ext-select { position: relative; display: flex; min-width: 100%; }
+.ext-select-button { display: flex; align-items: center; gap: 8px; width: 100%; box-sizing: border-box; height: 36px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--bg); color: var(--ink); font: inherit; font-size: var(--text-base); text-align: left; cursor: pointer; }
+.ext-select-button:focus-visible { outline: none; border-color: var(--accent); }
+.ext-select-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ext-select-button::after { content: ""; flex: none; width: 6px; height: 6px; margin: -3px 2px 0; border-right: 1.5px solid var(--ink-3); border-bottom: 1.5px solid var(--ink-3); transform: rotate(45deg); }
+.ext-field.invalid .ext-select-button { border-color: var(--danger); }
+.ext-select-list { right: auto; min-width: 100%; width: max-content; max-width: min(360px, 90vw); }
+.ext-select-list li[data-chosen] { font-weight: 600; }
+.ext-row > .ext-field:has(.ext-select) { flex: 1 0 auto; }
+.ext-toolbar .ext-select { flex: 0 0 auto; width: auto; min-width: 0; }
+[data-tile="compact"] .ext-toolbar .ext-select { flex: 1 1 0; }
 .ext-tag-input:focus-within { border-color: var(--accent); }
 .ext-tag-input .ext-chips { margin: 0; }
 .ext-tag-input .ext-chips > li { display: inline-flex; align-items: center; gap: 2px; padding-right: 2px; color: var(--ink); }
-.ext-tag-input > input { flex: 1 1 120px; min-width: 0; border: 0; outline: 0; min-height: 26px; padding: 0 4px; background: none; }
+.ext-tag-input > input { flex: 1 1 120px; min-width: 0; border: 0; outline: 0; height: 30px; min-height: 0; padding: 0 4px; background: none; }
 .ext-chip-remove { border: 0; background: none; padding: 0 4px; font: inherit; line-height: 1; color: var(--ink-3); cursor: pointer; border-radius: 999px; }
 @media (hover: hover) and (pointer: fine) { .ext-chip-remove:hover { color: var(--ink); background: var(--state-hover); } }
 
@@ -3464,7 +3481,7 @@ details.ext-more > summary { list-style: none; display: inline-flex; align-items
 details.ext-more > summary::-webkit-details-marker { display: none; }
 details.ext-more > summary::before, details.ext-more[open] > summary::before { content: none; }
 .ext-more-items { position: absolute; right: 0; top: calc(100% + 4px); z-index: calc(var(--z-sticky) + 1); display: flex; flex-direction: column; min-width: 160px; padding: 4px; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
-.ext-more-items > button { display: none; align-items: center; gap: 8px; padding: 6px 8px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--ink); font: inherit; font-size: var(--text-sm); text-align: left; cursor: pointer; }
+.ext-more-items > button { display: none; align-items: center; gap: 8px; padding: 6px 8px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--ink); font: inherit; font-size: var(--text-sm); text-align: left; white-space: nowrap; cursor: pointer; }
 .ext-more-items > button:focus-visible { background: var(--state-hover); }
 @media (hover: hover) and (pointer: fine) { .ext-more-items > button:hover { background: var(--state-hover); } }
 [data-tile="compact"] .ext-overflow > [data-collapse],
@@ -3476,6 +3493,20 @@ details.ext-more > summary::before, details.ext-more[open] > summary::before { c
 .ext-overflow > [data-collapse="always"] { display: none; }
 .ext-more-items > [data-collapse="always"] { display: flex; }
 .ext-overflow:has(> [data-collapse="always"]) > .ext-more { display: inline-block; }
+/* An extension's item with no icon in the app's own menu. */
+.menu-icon-slot { display: inline-block; flex: none; width: 14px; height: 14px; }
+/* Every item keeps a 14px icon slot so labels line up, as in the app's menus. */
+.ext-more-items > button > .ext-icon { display: inline-flex; flex: none; width: 14px; color: var(--ink-2); }
+.ext-more-items > button.ext-danger, .ext-more-items > button.ext-danger > .ext-icon { color: var(--danger); }
+/* ui.rowMenu: the ⋯ at the end of a list row, shown on hover or focus where there is a pointer. */
+li:has(> .ext-row-menu) { position: relative; }
+li:has(> .ext-row-menu > details[open]) { z-index: 1; }
+.ext-row-menu { position: absolute; top: 50%; right: 8px; transform: translateY(-50%); }
+.ext-row-menu > details.ext-more { display: inline-block; }
+li:has(> .ext-row-menu) > :first-child { padding-right: calc(var(--btn-h-sm) + 16px); }
+@media (hover: hover) and (pointer: fine) {
+  li:not(:hover, :focus-within) > .ext-row-menu > details.ext-more:not([open]) { opacity: 0; }
+}
 [data-tile="compact"] .ext-adaptive[data-icon-only] .ext-label,
 [data-tile="medium"] .ext-adaptive[data-icon-only="medium"] .ext-label { display: none; }
 

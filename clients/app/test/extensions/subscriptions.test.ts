@@ -303,6 +303,22 @@ describe("subscriptions extension", () => {
     expect(s.openTasks()).toEqual([expect.objectContaining({ title: "Cancel or keep Netflix?", due_on: "2026-03-17" })]);
   });
 
+  it("gives each list row a menu whose Pause and Delete act on that row's subscription", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    today("2026-03-10");
+    const s = await subscriptions();
+    s.add({ name: "Netflix", amount: 15.99, currency: "USD", cycle: "monthly", next_renewal: "2026-03-20" });
+    const spotify = s.add({ name: "Spotify", amount: 12.99, currency: "USD", cycle: "monthly", next_renewal: "2026-03-25" });
+    const el = document.createElement("div");
+    el.innerHTML = await s.list();
+    const row = el.querySelector(`li[data-record="subscriptions/${spotify}"]`)!;
+    const items = [...row.querySelectorAll(".ext-row-menu .ext-more-items > button")].map((b) => [b.textContent, b.getAttribute("data-action"), b.getAttribute("data-value")]);
+    expect(items).toEqual([["Edit", null, null], ["Pause", "active", spotify], ["Delete subscription", "delete", spotify]]);
+
+    await s.outcome("delete", { value: spotify });
+    expect(s.records().map((r: any) => r.data.name)).toEqual(["Netflix"]);
+  });
+
   it("deletes a subscription with its renewals, and Undo brings all of it back", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     today("2026-03-10");

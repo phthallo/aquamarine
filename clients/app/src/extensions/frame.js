@@ -448,6 +448,96 @@ function choicesPicker(select) {
   });
 }
 
+// A single select becomes a button and a list drawn like the app's own
+// menus. The select stays, hidden, so the form sends its value, its checks
+// still run, and a `data-action` on it still fires on change.
+var selectSeq = 0;
+function selectButton(select) {
+  var doc = select.ownerDocument;
+  var wrap = doc.createElement("span");
+  wrap.className = "ext-combo ext-select";
+  var button = doc.createElement("button");
+  button.type = "button";
+  button.className = "ext-select-button";
+  button.setAttribute("aria-haspopup", "listbox");
+  button.setAttribute("aria-expanded", "false");
+  var name = select.getAttribute("aria-label");
+  if (name) button.setAttribute("aria-label", name);
+  var text = doc.createElement("span");
+  text.className = "ext-select-text";
+  button.append(text);
+  var list = doc.createElement("ul");
+  list.className = "ext-combo-list ext-select-list";
+  list.setAttribute("role", "listbox");
+  list.id = `ext-select-${++selectSeq}`;
+  list.hidden = true;
+  button.setAttribute("aria-controls", list.id);
+  var options = [...select.options];
+  var active = -1;
+
+  var paint = () => {
+    var chosen = select.options[select.selectedIndex];
+    text.textContent = chosen ? chosen.textContent : "";
+    button.title = text.textContent;
+    list.replaceChildren(...options.map((o, i) => {
+      var li = doc.createElement("li");
+      li.setAttribute("role", "option");
+      li.id = `${list.id}-${i}`;
+      li.textContent = o.textContent;
+      li.setAttribute("aria-selected", String(i === active));
+      if (o.selected) li.dataset.chosen = "";
+      li.addEventListener("pointerdown", (e) => { e.preventDefault(); pick(i); });
+      return li;
+    }));
+    button.setAttribute("aria-expanded", String(!list.hidden));
+    if (!list.hidden && active >= 0) {
+      button.setAttribute("aria-activedescendant", `${list.id}-${active}`);
+      list.children[active]?.scrollIntoView?.({ block: "nearest" });
+    } else button.removeAttribute("aria-activedescendant");
+  };
+  var open = () => { active = Math.max(0, select.selectedIndex); list.hidden = false; paint(); };
+  var close = () => { list.hidden = true; active = -1; paint(); };
+  var pick = (i) => {
+    var changed = select.selectedIndex !== i;
+    select.selectedIndex = i;
+    close();
+    button.focus();
+    if (!changed) return;
+    select.dispatchEvent(new Event("input", { bubbles: true }));
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  };
+  button.addEventListener("click", () => { if (list.hidden) open(); else close(); });
+  button.addEventListener("blur", () => { if (!list.hidden) close(); });
+  button.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      if (list.hidden) { open(); return; }
+      active = (active + (e.key === "ArrowDown" ? 1 : -1) + options.length) % options.length;
+      paint();
+    } else if ((e.key === "Enter" || e.key === " ") && !list.hidden) {
+      e.preventDefault();
+      if (active >= 0) pick(active);
+    } else if (e.key === "Escape" && !list.hidden) {
+      e.preventDefault();
+      e.stopPropagation();
+      close();
+    } else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey && e.key !== " ") {
+      // A letter moves to the next option that starts with it.
+      var from = list.hidden ? select.selectedIndex : active;
+      var at = options.findIndex((o, i) => i > from && o.textContent.trim().toLowerCase().startsWith(e.key.toLowerCase()));
+      if (at < 0) at = options.findIndex((o) => o.textContent.trim().toLowerCase().startsWith(e.key.toLowerCase()));
+      if (at < 0) return;
+      if (list.hidden) pick(at); else { active = at; paint(); }
+    }
+  });
+  select.hidden = true;
+  select.tabIndex = -1;
+  select.addEventListener("change", paint);
+  select.before(wrap);
+  wrap.append(button, list, select);
+  paint();
+}
+
 // Links to records of any extension: the app suggests them and names the
 // chosen ones in `data-chosen`; the form sends "<extension>/<id>" values.
 function recordPicker(input, suggest) {
@@ -465,6 +555,7 @@ function enhancePickers(root, suggest) {
     else if (input.dataset.picker === "records") recordPicker(input, suggest);
   });
   root.querySelectorAll("select[multiple][data-picker=choices]").forEach((select) => { if (select.name) choicesPicker(select); });
+  root.querySelectorAll("select:not([multiple])").forEach(selectButton);
 }
 
 // Photos -----------------------------------------------------------------------
@@ -578,6 +669,82 @@ function enhanceReorder(root, done) {
 
 // Shortcuts --------------------------------------------------------------------
 
+// What the app's menu offers for a record: Open when the row opens with a
+// data-go button of its own, then its buttons and ⋯ items once each (a
+// header's button and its menu copy share a label). "Ask about this" is
+// left out: the app's menu has its own.
+var MENU_ITEMS = 12;
+function recordMenuItems(about) {
+  var found = [];
+  var open = about.matches("li") ? about.querySelector(":scope > [data-go]") : null;
+  if (open) found.push({ el: open, label: "Open", icon: "file", danger: false });
+  var seen = new Set();
+  about.querySelectorAll(".ext-overflow > button, .ext-more-items > button").forEach((b) => {
+    var label = (b.getAttribute("aria-label") || b.textContent || "").replace(/\s+/g, " ").trim().slice(0, 80);
+    if (!label || seen.has(label) || b.disabled || b.hasAttribute("data-ask") || !(b.dataset.action || b.dataset.go != null || b.dataset.command)) return;
+    seen.add(label);
+    found.push({ el: b, label, icon: b.querySelector(".ext-icon")?.dataset.icon || "", danger: b.classList.contains("ext-danger") || b.classList.contains("btn-danger") });
+  });
+  // Danger items last, as in the app's own menus.
+  return [...found.filter((i) => !i.danger), ...found.filter((i) => i.danger)].slice(0, MENU_ITEMS);
+}
+
+// Why a field fails the checks its markup asks for, in the words the
+// toolkit's own form checks use.
+function problemOf(el) {
+  var v = el.validity;
+  if (v.valueMissing) return el.tagName === "SELECT" ? "Choose one" : "Required";
+  if (v.typeMismatch) return el.type === "email" ? "Enter an email address, such as name@example.com" : el.type === "url" ? "Enter a web address, such as https://example.com" : "Check this";
+  if (v.badInput) return el.type === "number" ? "Enter a number" : el.type === "date" ? "Enter a date" : "Check this";
+  if (v.rangeUnderflow) return `At least ${el.min}`;
+  if (v.rangeOverflow) return `At most ${el.max}`;
+  if (v.stepMismatch) return el.step === "1" ? "Enter a whole number" : "Check this";
+  if (v.tooShort) return `At least ${el.minLength} characters`;
+  if (v.tooLong) return `At most ${el.maxLength} characters`;
+  if (v.patternMismatch) return el.title || "Check the format";
+  return el.validationMessage || "Check this";
+}
+
+// A field fixed after Save marked it loses the mark the frame added.
+function clearProblem(el) {
+  el.removeAttribute("aria-invalid");
+  var holder = el.closest(".ext-field, fieldset") || el.parentElement;
+  var message = holder?.querySelector(":scope > .ext-field-error[data-frame]");
+  if (!message) return;
+  message.remove();
+  holder.classList.remove("invalid");
+}
+
+// Marks each field of `form` that fails its checks, with the reason under
+// it, and focuses the first. Answers whether the form is fine to send.
+function showProblems(form) {
+  var doc = form.ownerDocument;
+  form.querySelectorAll(".ext-field-error[data-frame]").forEach((m) => {
+    m.closest(".ext-field")?.classList.remove("invalid");
+    m.remove();
+  });
+  var first = null;
+  for (var el of form.elements) {
+    if (!el.willValidate || el.checkValidity()) continue;
+    var holder = el.closest(".ext-field, fieldset") || el.parentElement;
+    if (!holder || holder.querySelector(":scope > .ext-field-error")) { first = first || el; continue; }
+    var message = doc.createElement("small");
+    message.className = "ext-field-error";
+    message.dataset.frame = "";
+    message.setAttribute("role", "alert");
+    message.textContent = problemOf(el);
+    holder.classList.add("invalid");
+    holder.append(message);
+    el.setAttribute("aria-invalid", "true");
+    first = first || el;
+  }
+  if (!first) return true;
+  var target = first.hidden || first.type === "hidden" ? first.parentElement?.querySelector("button, input:not([type=hidden])") : first;
+  (target || first).focus();
+  (target || first).scrollIntoView?.({ block: "center" });
+  return false;
+}
+
 function typing(el) {
   return !!el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
 }
@@ -674,18 +841,13 @@ export function runFrame(root, port, keys, own) {
     try { if (was.start != null) el.setSelectionRange(was.start, was.end); } catch { /* number inputs have no selection */ }
   };
 
-  // Forms marked data-guard (ui.formPage, ui.inlineForm): their Save waits
-  // for a change, Ctrl+Enter saves, and leaving a changed one asks first. A
-  // form drawn with errors is one the person already changed.
+  // Forms marked data-guard (ui.formPage, ui.inlineForm): Ctrl+Enter saves,
+  // and leaving a changed one asks first. Save is always enabled: a press
+  // that finds a problem says so under the field.
   var changed = new WeakSet();
-  var syncSave = (form) => {
-    var on = changed.has(form) || form.dataset.guard === "ready" || !!form.querySelector(".ext-field-error, .ext-error");
-    for (var b of form.querySelectorAll("[data-save]")) if (saving?.button !== b) b.disabled = !on;
-  };
   var markChanged = (form) => {
     if (!form || !form.hasAttribute("data-guard") || changed.has(form)) return;
     changed.add(form);
-    syncSave(form);
     report();
   };
   var changedForm = () => [...root.querySelectorAll("form[data-guard]")].find((f) => changed.has(f)) || null;
@@ -702,7 +864,7 @@ export function runFrame(root, port, keys, own) {
   };
   var closeLayer = () => {
     var list = root.querySelector(".ext-combo-list:not([hidden])");
-    if (list) { list.parentElement?.querySelector("input:not([type=hidden])")?.blur(); return; }
+    if (list) { list.parentElement?.querySelector("input:not([type=hidden]), .ext-select-button")?.blur(); return; }
     var menu = root.querySelector("details.ext-more[open]");
     if (menu) { menu.open = false; menu.querySelector("summary")?.focus(); }
   };
@@ -756,7 +918,20 @@ export function runFrame(root, port, keys, own) {
     root.innerHTML = html;
     restore(was);
     if (was?.edited) markChanged(doc.activeElement?.form);
-    for (var form of root.querySelectorAll("form[data-guard]")) syncSave(form);
+    // A form the frame checks itself, so the browser's bubbles never show.
+    for (var form of root.querySelectorAll("form[data-action]")) form.noValidate = true;
+    // Filled in for the person, or back with errors: leaving it asks first.
+    for (var guarded of root.querySelectorAll("form[data-guard]")) {
+      if (guarded.dataset.guard === "ready" || guarded.querySelector(".ext-field-error, .ext-error")) changed.add(guarded);
+    }
+    // A save the view sent back with errors: the first field with one takes focus.
+    if (submitted) {
+      submitted = false;
+      var bad = root.querySelector(".ext-field.invalid, .ext-field-error");
+      var control = bad && (bad.matches(".ext-field") ? bad : bad.closest(".ext-field, fieldset") || bad.parentElement)?.querySelector("input:not([type=hidden]), textarea, select, button");
+      control?.focus();
+      if (control) control.scrollIntoView?.({ block: "center" });
+    }
     autosaveDone(false);
     drawCharts(root);
     enhanceMenus(root);
@@ -773,6 +948,8 @@ export function runFrame(root, port, keys, own) {
   // The submit button of a form the app is still acting on. A render
   // replaces it; "idle" gives it back when the action ends without one.
   var saving = null;
+  // A form was sent, so the render that answers it may carry its errors.
+  var submitted = false;
   function idle() {
     if (!saving) return;
     saving.button.disabled = false;
@@ -799,6 +976,7 @@ export function runFrame(root, port, keys, own) {
     else if (m.t === "suggested") { var done = waiting.get(m.id); waiting.delete(m.id); done?.(Array.isArray(m.options) ? m.options : []); }
     else if (m.t === "key") shortcutTarget(root, String(m.key), !!m.shift)?.click();
     else if (m.t === "escape") closeLayer();
+    else if (m.t === "pick") { var item = menuItems[m.index]; if (item && root.contains(item.el)) item.el.click(); }
     else if (m.t === "reveal") {
       // Where the field being typed in is, so the app can keep it above the keyboard.
       var field = doc.activeElement;
@@ -812,6 +990,8 @@ export function runFrame(root, port, keys, own) {
   // The record under the pointer or with focus, so the app's AI key can ask
   // about it: the app sees only this frame, not what is in it.
   var pointed = "";
+  // The buttons behind the app's menu last opened on a record.
+  var menuItems = [];
   var record = (el) => (el && el.closest && root.contains(el) ? el.closest("[data-record]") : null);
   var recordLabel = (el) => (el.querySelector("strong, h1, h2, h3")?.textContent || el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 200);
   var point = (el) => {
@@ -869,6 +1049,7 @@ export function runFrame(root, port, keys, own) {
   root.addEventListener("input", (e) => {
     var input = e.target;
     markChanged(input.form);
+    if (input.getAttribute?.("aria-invalid") === "true" && input.checkValidity?.()) clearProblem(input);
     if (input.matches?.("[data-autosave]")) {
       var s = saveState(input);
       if (s && !(inFlight && inFlight.name === input.name)) s.textContent = "";
@@ -898,6 +1079,11 @@ export function runFrame(root, port, keys, own) {
     e.preventDefault();
     var form = e.target;
     if (!form.dataset.action) return;
+    // Fields the browser finds wrong get their reason under them, and the
+    // first takes focus; nothing is sent. Pressing an add or remove button
+    // (a submitter with a value) sends the form as it is.
+    if (!e.submitter?.value && !showProblems(form)) return;
+    submitted = true;
     port.post({ t: "act", action: form.dataset.action, data: fields(form, e.submitter), confirm: confirmOf(form) });
     var button = e.submitter || form.querySelector("button[type=submit]");
     if (!button) return;
@@ -943,12 +1129,16 @@ export function runFrame(root, port, keys, own) {
 
   if (own) {
     // The webview's menu offers reload and back, which would navigate the frame.
-    // A right-click on a record opens the app's menu for it instead.
+    // A right-click on a record opens the app's menu for it instead, with
+    // the record's own Open and ⋯ items; "pick" names the one chosen.
     doc.addEventListener("contextmenu", (e) => {
       if (typing(e.target)) return;
       e.preventDefault();
       var about = record(e.target);
-      if (about) port.post({ t: "menu", ref: about.dataset.record, label: recordLabel(about), x: e.clientX, y: e.clientY });
+      if (!about) return;
+      menuItems = recordMenuItems(about);
+      port.post({ t: "menu", ref: about.dataset.record, label: recordLabel(about), x: e.clientX, y: e.clientY,
+        items: menuItems.map((i) => ({ label: i.label, icon: i.icon, danger: i.danger })) });
     });
     doc.addEventListener("toggle", measure, true);
     if (typeof ResizeObserver === "function") new ResizeObserver(measure).observe(doc.body);

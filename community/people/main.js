@@ -40,6 +40,8 @@ let notice = "";
 let problem = "";
 // Errors shown under their field on the edit form, by field name.
 let fieldErrors = {};
+// Actions a list row's ⋯ menu runs on the person named in its value.
+const ROW_ACTIONS = new Set(["archive", "delete"]);
 // The edit form while rows are added or removed, by path. Dropped when the
 // person leaves the form.
 const drafts = new Map();
@@ -289,9 +291,14 @@ const nameOf = (data) => String(data.name || "").trim() || "No name";
 const shown = (data) => ({ ...data, name: nameOf(data) });
 
 function row(p, detail, aside = "") {
+  const menu = aquamarine.ui.rowMenu([
+    { label: "Edit", go: `${p.id}/edit` },
+    { label: p.data.archived ? "Unarchive" : "Archive", action: "archive", value: p.id },
+    { label: "Delete person", action: "delete", value: p.id, danger: true }
+  ]);
   return `<li data-record="people/${escape(p.id)}"><button type="button" class="ext-person" data-go="${escape(p.id)}">${avatar(p.data)}` +
     `<span class="ext-person-text"><strong>${escape(nameOf(p.data))}</strong>${detail ? `<span class="muted">${detail}</span>` : ""}</span>` +
-    `${aside ? `<span class="ext-aside">${aside}</span>` : ""}</button></li>`;
+    `${aside ? `<span class="ext-aside">${aside}</span>` : ""}</button>${menu}</li>`;
 }
 
 function tagsOf(p) {
@@ -974,7 +981,9 @@ aquamarine.views.register({
     }
   },
   async action(name, data, { path }) {
-    const [id] = path.split("/");
+    // A list row's menu names its person in the value; a person's page is the path.
+    const [pathId] = path.split("/");
+    const id = ROW_ACTIONS.has(name) && typeof data.value === "string" && data.value ? data.value : pathId;
     if (name === "save") {
       const draft = formToDraft(data);
       const [op, arg] = String(data.op || "save").split(":");

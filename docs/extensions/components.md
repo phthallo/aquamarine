@@ -236,13 +236,23 @@ aquamarine.ui.formPage({
 });
 ```
 
-Cancel and Save sit beside the title. Save stays off until something in
-the form changes (or the form comes back with errors), Ctrl+Enter saves,
+Cancel and Save sit beside the title, Save at the right end, as in every
+extension form. Save is always enabled; never disable it. Ctrl+Enter saves,
 and leaving a changed form, by the back link, Cancel, Escape or Android's
-Back, asks "Discard changes?" first. `ready: true` turns Save on from the start, for
-a form the extension filled in for the person. `cancel` is the path Cancel goes to (the back
-link's by default). Put a field's own error under it with `ui.field`;
-`error` is for the form as a whole. New records are titled
+Back, asks
+"Discard changes?" first. `ready: true` marks a form the extension filled
+in for the person as changed from the start, so leaving it asks too.
+`cancel` is the path Cancel goes to (the back link's by default).
+
+Errors go under the field they are about, never in a line under the
+heading. Pressing Save first checks what the markup asks for (`required`,
+`type="email"`, `min`, `maxlength` and the rest): each field that fails
+gets its reason under it ("Required", "Enter an email address, such as
+name@example.com", "At least 1"), the first takes focus, and nothing is
+sent. Checks only the action can make go in the field's `error` with
+`ui.field`; when a form comes back with one, the first field with an
+error takes focus. `error` is for a problem with the form as a whole, such
+as a photo that could not be saved. New records are titled
 "New <singular>" and edits "Edit <name>".
 
 `ui.field(label, input, { error, required, hint })` is one labelled
@@ -250,14 +260,25 @@ field, `ui.fieldRow(...fields)` sets fields side by side, and
 `ui.repeatRow(html, { remove: { label, action, value } })` is one of
 several rows of the same kind with a remove button at its end.
 
+### Selects and dates
+
+Write a plain `<select>` and the app draws it as its own menu button, the
+same height as a text field, with the list the app's menus use. The chosen
+option shows in full where the row has room. The `<select>` stays in the
+form, hidden: its value is what the form sends, `required` still applies,
+and a `data-action` on it still runs when the choice changes. Arrow keys,
+Enter, Escape and a first letter work as in the app's menus.
+`<input type="date">` stays the browser's date field, as in the app's own
+task and event forms, at the same height as the other fields.
+
 ### ui.inlineForm
 
 ```js
 aquamarine.ui.inlineForm(html`<input name="idea" aria-label="Gift idea">`, { action: "gift", submit: "Add", cancel: { action: "close-gift" } });
 ```
 
-A short form that opens in place, with Cancel and Save under it. It has
-the same Save and leaving rules as `ui.formPage`.
+A short form that opens in place, with Cancel and Save under it at the
+right end. It has the same Save, error and leaving rules as `ui.formPage`.
 
 ### ui.section
 
@@ -413,6 +434,36 @@ app draws a divider between them and the actions.
 
 `key` shortcuts keep working when the button is in the menu. `label` names
 the More button (default "More actions").
+
+Every item in the menu has an icon. An item with no `icon` gets one from the
+first word of its label (Edit, Rename, Delete, Remove, Archive, Favorite,
+Share, Download, Open, Add, New, Ask, Settings), or an empty slot so the
+labels stay in line. `danger` items are red; put them last.
+
+## ui.rowMenu
+
+The ⋯ menu at the end of one row of a list, with the same items a record's
+page puts in its More menu:
+
+```js
+`<li data-record="books/${b.id}"><button type="button" data-go="${b.id}">${title}</button>` +
+  aquamarine.ui.rowMenu([
+    { label: "Edit", go: `${b.id}/edit` },
+    { label: "Archive", action: "archive", value: b.id },
+    { label: "Delete book", action: "delete", value: b.id, danger: true }
+  ]) + `</li>`
+```
+
+Put it last in an `<li data-record="<collection>/<id>">` whose first child is
+the row's `data-go` button. The ⋯ shows while the pointer is over the row
+or the row has focus, and always on touch screens.
+
+Right-clicking the row opens the app's own menu with Open (the row's
+`data-go`), then these items, then Extension settings. A row without a
+`rowMenu` gets Open and Extension settings. Row actions run on the list's
+path, not the record's, so give each one the record's id as `value` and
+read it in the action. Items take the fields of an
+[overflowMenu](#uioverflowmenu) action except `collapse`, `primary` and `key`.
 
 ## ui.adaptiveButton
 
