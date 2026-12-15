@@ -1,4 +1,5 @@
-import { For, Show } from "solid-js";
+import { For, Show, type JSX } from "solid-js";
+import { ArrowRightLeft, Copy } from "lucide-solid";
 import { DropdownMenuItem, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger } from "~/ui/dropdown-menu";
 import type { ConvertMode, RecordKind } from "../convert";
 
@@ -10,9 +11,9 @@ const KINDS: [RecordKind, string][] = [["task", "Task"], ["event", "Event"], ["n
 // to get one that can be edited.
 export function ConvertItems(props: { from: RecordKind; convert: boolean; onPick: (to: RecordKind, mode: ConvertMode) => void }) {
   const kinds = (mode: ConvertMode) => KINDS.filter(([kind]) => kind !== props.from || (mode === "copy" && !props.convert));
-  const sub = (mode: ConvertMode, label: string) => (
+  const sub = (mode: ConvertMode, icon: JSX.Element, label: string) => (
     <DropdownMenuSub gutter={4}>
-      <DropdownMenuSubTrigger>{label}</DropdownMenuSubTrigger>
+      <DropdownMenuSubTrigger>{icon}{label}</DropdownMenuSubTrigger>
       <DropdownMenuSubContent>
         <For each={kinds(mode)}>{([kind, name]) => <DropdownMenuItem onSelect={() => props.onPick(kind, mode)}>{name}</DropdownMenuItem>}</For>
       </DropdownMenuSubContent>
@@ -20,8 +21,8 @@ export function ConvertItems(props: { from: RecordKind; convert: boolean; onPick
   );
   return (
     <>
-      <Show when={props.convert}>{sub("convert", "Convert to")}</Show>
-      {sub("copy", "Copy as")}
+      <Show when={props.convert}>{sub("convert", <ArrowRightLeft size={14} />, "Convert to")}</Show>
+      {sub("copy", <Copy size={14} />, "Copy as")}
     </>
   );
 }

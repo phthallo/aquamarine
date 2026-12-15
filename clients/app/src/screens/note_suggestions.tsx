@@ -11,7 +11,7 @@ import { isLocal, type Store } from "../store";
 import { hostFor } from "../extensions/host";
 import { CORE, coreRef, savedName } from "../links";
 import { localSameAs, MAX_CANDIDATES, pickCandidates, sentenceBounds, sentenceTitle, titleBounds } from "../suggest_card";
-import { aiSuggestionsOn, mistakeChecksOn, autonomyIn, countSuggestion, notesSealed, suggestAnyway, suggestionCounts, suggestionSaves, suggestionsOn, syncSuggestionCounts } from "../suggest_setting";
+import { aiSuggestionsOn, mistakeChecksOn, autonomyIn, countSuggestion, noteSuggestMode, notesSealed, suggestionCounts, suggestionSaves, suggestionsOn, syncSuggestionCounts } from "../suggest_setting";
 import { decidedValues, dismissedKeys, noteDecisions, recordDecision, type DecidedValue } from "../suggest_decisions";
 import { askAbout, COMMENT_LIMIT, dismissComment, noteComments } from "../note_comments";
 import { note as notify, undoNote } from "../notify";
@@ -112,7 +112,7 @@ export interface SuggestSource {
   dismissCheck: (key: string, text: string) => void;
   related: (term: string) => { label: string; open: () => void }[];
   // Whether the note's tasks and events are the writer's own, and whether
-  // the person chose "Suggest anyway" for it.
+  // the person chose Suggestions › Always for it.
   context: Accessor<NoteContext>;
   anyway: Accessor<boolean>;
   // What the AI is told about the note.
@@ -285,7 +285,7 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
     const note = page.note?.();
     return note ? noteContext({ ...note, people: records().filter((r) => r.person).map((r) => r.name), today: isoDate(new Date()) }) : { kind: null, score: 1, lines: new Map<string, number>() };
   });
-  const anyway = createMemo(() => (suggestionSaves(), suggestAnyway(store, page.pageId())));
+  const anyway = createMemo(() => (suggestionSaves(), noteSuggestMode(store, page.pageId()) === "always"));
   syncSuggestionCounts(store);
   const noteRef = (title: string) => {
     const lower = title.trim().toLowerCase();
@@ -925,7 +925,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     const today = isoDate(new Date());
     // The model's word on whether a proposal is the writer's own outranks
     // the device's reading of the note. Questions and cancellations stay
-    // quiet even with Suggest anyway.
+    // quiet even with Always.
     const contextOf = (block: Block | undefined, owner?: number) => {
       const c = owner != null ? (owner >= OWNER_AT ? 1 : owner) : block ? contextAt(ctx, block.text) : ctx.score;
       return s.anyway() && c > 0 && c < 1 ? Math.max(c, OVERRIDDEN) : c;

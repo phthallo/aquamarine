@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, onTestFinished } from "vitest";
+import { afterEach, describe, it, expect, vi, onTestFinished } from "vitest";
 import { Store } from "../src/store";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import { askAbout } from "../src/note_comments";
@@ -39,6 +39,22 @@ const showMode = async (screen: { el: Element }, mode: "Read" | "Edit" | "Source
   const host = mode === "Edit" ? ".rich-host > *" : ".source-host .cm-editor";
   await vi.waitFor(() => expect(screen.el.querySelector(host)).not.toBeNull(), { timeout: 10000 });
 };
+// Opens the note's ⋯ menu and then each submenu on `path`, by the start of
+// its label; returns the menu opened last.
+const menus = () => [...document.querySelectorAll<HTMLElement>("[role=menu]")];
+async function openNoteMenu(root: Element, ...path: string[]) {
+  q(root, "[aria-label='Note options']").dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, cancelable: true, button: 0 }));
+  let depth = 1;
+  await vi.waitFor(() => expect(menus()).toHaveLength(depth));
+  for (const label of path) {
+    const item = await vi.waitFor(() => [...menus().at(-1)!.querySelectorAll<HTMLElement>("[role=menuitem]")].find((m) => m.textContent?.startsWith(label)) ?? Promise.reject(new Error(`no ${label}`)));
+    item.focus();
+    item.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    depth++;
+    await vi.waitFor(() => expect(menus()).toHaveLength(depth));
+  }
+  return menus().at(-1)!;
+}
 // The source editor's text, and typing that replaces it.
 const source = (el: Element) => EditorView.findFromDOM(q(el, ".source-host .cm-editor"))!;
 const typeSource = (el: Element, text: string) => {
@@ -718,10 +734,7 @@ describe("page", () => {
     await wait(50);
     expect(marks(first.el)).toEqual([]);
     // Show again, from the note's suggestion history.
-    const press = (el: Element) => el.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, cancelable: true, button: 0 }));
-    press(q(first.el, "[aria-label='Note options']"));
-    const history = await vi.waitFor(() => [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((m) => m.textContent === "Suggestion history")!);
-    history.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    await openNoteMenu(first.el, "Suggestions", "History");
     const again = await vi.waitFor(() => [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((m) => m.textContent?.includes("Show again"))!);
     expect(again.textContent).toContain("Ada Lovelace");
     again.focus();
@@ -735,6 +748,46 @@ describe("page", () => {
     await wait(100);
     expect(marks(second.el)).toEqual([]);
     second.dispose!();
+  });
+
+  describe("the note's Suggestions choice", () => {
+    // A checklist reads as a template, so Automatic keeps its plans quiet.
+    const checklist = [{ id: "p1", title: "Release checklist", body: "Book the venue on friday 3pm\n", updated_at: "2026-11-01T10:00:00Z" }];
+    const marks = (el: Element) => [...el.querySelectorAll(".rich-host .suggest")].map((s) => s.textContent);
+    afterEach(() => localStorage.clear());
+
+    it("sits in a short menu with no heading, explanation or checkbox, and shows Paused where the note reads as a template", async () => {
+      const { screen, el } = await open(checklist, "p1");
+      await showMode(screen, "Edit");
+      const top = await openNoteMenu(el);
+      expect([...top.querySelectorAll("[role=menuitem]")].map((m) => m.textContent)).toEqual(["Graph", "History", "Use as template", "Convert to", "Copy as", "SuggestionsPaused"]);
+      expect(top.querySelectorAll("[role=group] > span, p, [role=menuitemcheckbox], [role=menuitemradio]")).toHaveLength(0);
+      screen.dispose!();
+    });
+
+    it("suggests plans in a template note once Always is picked", async () => {
+      const { screen, el } = await open(checklist, "p1");
+      await showMode(screen, "Edit");
+      await wait(100);
+      expect(marks(el)).toEqual([]);
+      const sub = await openNoteMenu(el, "Suggestions");
+      const always = [...sub.querySelectorAll<HTMLElement>("[role=menuitemradio]")].find((m) => m.textContent === "Always")!;
+      always.focus();
+      always.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      await vi.waitFor(() => expect(marks(el)).toContain("on friday 3pm"));
+      screen.dispose!();
+    });
+
+    it("reads a note's Suggest anyway from before the menu changed as Always", async () => {
+      localStorage.setItem("aquamarine.suggest-anyway.a1", JSON.stringify({ p1: true }));
+      const { screen, el } = await open(checklist, "p1");
+      await showMode(screen, "Edit");
+      await vi.waitFor(() => expect(marks(el)).toContain("on friday 3pm"));
+      const sub = await openNoteMenu(el, "Suggestions");
+      expect(menus()[0].querySelector("[role=menuitem][aria-expanded=true]")?.textContent).toBe("SuggestionsAlways");
+      expect(sub.querySelector("[role=menuitemradio][aria-checked=true]")?.textContent).toBe("Always");
+      screen.dispose!();
+    });
   });
 
   it("keeps an answer about words in the note on the server, beside those words, until it is dismissed", async () => {
