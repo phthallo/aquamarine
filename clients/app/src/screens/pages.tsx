@@ -1257,7 +1257,7 @@ function Reader(props: { store: Store; body: string; backlinks: Page[]; onEdit: 
 }
 
 // The tasks, projects and routine steps that link to this page, with a
-// button to add a task linked to it.
+// button to add a task linked to it. With no tasks only the button shows.
 function LinkedRecords(props: { store: Store; nav: PageNav; pageId: string }) {
   const store = useStore(props.store);
   const tasks = createMemo(() => [...store().tasks.values()].filter((t) => t.page_id === props.pageId && !t.parent_id)
@@ -1269,7 +1269,7 @@ function LinkedRecords(props: { store: Store; nav: PageNav; pageId: string }) {
   return (
     <section class="linked-records">
       <header>
-        <h2>Tasks<Show when={tasks().length}><span class="count">{tasks().length}</span></Show></h2>
+        <Show when={tasks().length}>{(n) => <h2>Tasks<span class="count">{n()}</span></h2>}</Show>
         <Button size="sm" variant="ghost" onClick={() => props.nav.newTask({ page_id: props.pageId })}><Plus size={14} />Add task</Button>
       </header>
       <PendingTasks store={props.store} bulkKey={`page:${props.pageId}`} where={(t) => t.page_id === props.pageId && !t.parent_id} />
