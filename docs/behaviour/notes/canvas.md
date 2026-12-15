@@ -16,7 +16,7 @@ The user opens the New note menu on the Notes screen and picks "New canvas". A n
 
 ### Opening
 
-On open the view fits all cards. Zoom never goes in past 100% for this fit.
+On open the view fits all cards. Zoom never goes in past 100% for this fit. On a phone (a touch screen in the narrow layout), a fit below 20% would show only rectangles, so the canvas opens at 20% instead, with the first card in reading order at the top left. The 0 key still fits every card.
 
 ### Pan and zoom
 
@@ -37,7 +37,7 @@ On open the view fits all cards. Zoom never goes in past 100% for this fit.
 - Click a card to select it. Shift+click adds it to the selection or removes it.
 - Shift+drag on empty space draws a selection box. Cards wholly inside it are selected.
 - Click empty space or press Escape to clear the selection.
-- Tab and Shift+Tab move through the cards in reading order (rows top to bottom, left to right). Each card is selected and panned into view.
+- Tab and Shift+Tab move through the cards in reading order (rows top to bottom, left to right). Each card is selected and panned into view. Tab after the last card moves focus on to the pen tools and out of the canvas, and Shift+Tab before the first card moves focus out of the canvas.
 
 ### Move and resize
 
