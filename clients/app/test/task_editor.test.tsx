@@ -339,7 +339,9 @@ describe("task editor", () => {
     submit(first.dialog);
     await first.closed;
 
-    // A second launch from the stored copy, with the server down.
+    // A second launch from the stored copy, with the server down. The first
+    // page closes before it, as a relaunch does.
+    await first.store.saveNow(true);
     first.server.state.down = true;
     const store = new Store(first.store.storage, { fetch: first.server.fetch });
     store.restore();
