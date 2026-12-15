@@ -92,6 +92,11 @@ describe("subscriptions extension", () => {
     const id = s.add({ name: "Netflix", amount: 16.99, currency: "AUD", cycle: "monthly", next_renewal: "2030-01-20" });
     expect(await linkPill(s.store, `subscriptions/${id}`)).toEqual({ text: "Netflix", icon: "star" });
     expect(s.host.references().map((r) => r.extensionId)).not.toContain("subscriptions");
+
+    // The saved copy loads again when the app starts.
+    const relaunched = new ExtensionHost(s.store, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox });
+    await relaunched.load();
+    expect([relaunched.states().map((e) => [e.id, e.error]), relaunched.folderErrors()]).toEqual([[["subscriptions", null]], []]);
   });
 
   it("keeps one event each past the 200 events a calendar list returns", async () => {
