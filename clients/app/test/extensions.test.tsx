@@ -1368,7 +1368,7 @@ describe("the aquamarine object", () => {
     const task = (await call("tasks.create", { title: "From probe", tags: ["x"], evil: "dropped" })) as any;
     const request = [...server.state.requests].reverse().find((r: any) => r.path === "/tasks" && r.method === "POST")!;
     expect(request.headers.Authorization).toBe("Bearer tok-d2");
-    expect(request.body).toEqual({ title: "From probe", tags: ["x"] });
+    expect(request.body).toEqual({ title: "From probe", tags: ["x"], id: task.id });
     expect(store.tasks.get(task.id)?.title).toBe("From probe");
   });
 
@@ -3716,6 +3716,30 @@ describe("note references", () => {
     await call("tasks.delete", made.id);
     expect(server.state.tasks.map((t: { title: string }) => t.title)).toEqual(["Buy milk", "Buy stakes"]);
     expect(store.tasks.has(made.id)).toBe(false);
+  });
+
+  // People's "Add a task" and Subscriptions' renewal reminders make tasks.
+  it("keeps an extension's task changes made offline, shows them at once, and sends them with its own session", async () => {
+    const { server, store, call } = await running("", ["read:tasks", "write:tasks"]);
+    server.state.tasks.push({ id: uuid(90), title: "Buy stakes", status: "inbox", position: 2, tags: [] });
+    await store.refresh();
+    server.state.down = true;
+    const made = await call("tasks.create", { title: "Call Anna", due_on: "2026-12-20" }) as { id: string };
+    expect(store.tasks.get(made.id)).toMatchObject({ title: "Call Anna", due_on: "2026-12-20" });
+    await call("tasks.update", made.id, { due_on: "2026-12-21" });
+    expect(await call("tasks.get", made.id)).toMatchObject({ title: "Call Anna", due_on: "2026-12-21" });
+    // Offline, the device can't tell that the extension made the person's own task.
+    await expect(call("tasks.delete", uuid(90))).rejects.toThrow(/reach the server/);
+    await expect(call("tasks.update", uuid(91), { due_on: "2026-12-22" })).rejects.toThrow(/reach the server/);
+    await store.flush();
+
+    server.state.down = false;
+    await store.refresh();
+    await vi.waitFor(() => expect(store.pending).toBe(0));
+    expect(server.state.tasks.map((t: { title: string }) => t.title)).toEqual(["Buy milk", "Buy stakes", "Call Anna"]);
+    expect(store.tasks.has(uuid(90))).toBe(true);
+    expect(server.state.tasks.filter((t: { title: string }) => t.title === "Call Anna")).toMatchObject([{ id: made.id, due_on: "2026-12-21", extension_id: "probe" }]);
+    expect(store.tasks.get(made.id)).toMatchObject({ due_on: "2026-12-21" });
   });
 
   // The server's rule parser decides what a calendar can repeat by; the host

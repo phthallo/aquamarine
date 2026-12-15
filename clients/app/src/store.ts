@@ -272,9 +272,10 @@ type Entry = { sealed?: SavedSeal; tried?: boolean; refused?: string; at?: numbe
   | { kind: "ext_approvals"; approvals: Record<string, unknown> }
   | ({ kind: "ext_record" } & ExtensionRecordWrite));
 
-// A write to one of an extension's records, sent with that extension's own
-// session. `body`: the request body as it goes to the server, already sealed
-// for an end-to-end encrypted collection.
+// A write to one of an extension's records, or to a task (collection
+// "#tasks"), sent with that extension's own session. `body`: the request
+// body as it goes to the server, already sealed for an end-to-end encrypted
+// collection.
 export interface ExtensionRecordWrite {
   ext: string;
   collection: string;

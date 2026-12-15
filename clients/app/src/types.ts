@@ -16,6 +16,8 @@ export interface Task {
   // What made it, as the server knows it: a token's name can't make a
   // workflow of a client. Missing from an older server: not a workflow.
   created_by_kind?: "client" | "workflow" | null;
+  // The extension whose own token made the task.
+  extension_id?: string | null;
   subtasks_done?: number;
   subtasks_total?: number;
   tags: string[];
