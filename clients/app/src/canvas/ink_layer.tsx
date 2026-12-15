@@ -9,7 +9,7 @@
 
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, untrack } from "solid-js";
 import { Portal } from "solid-js/web";
-import { Circle, Diamond, Eraser, Frame, MousePointer2, PenLine, Plus, Shapes, Square, StickyNote, Type } from "lucide-solid";
+import { Circle, Diamond, Eraser, Frame, Hand, MousePointer2, PenLine, Plus, Shapes, Square, StickyNote, Type } from "lucide-solid";
 import type { JSX } from "solid-js";
 import { SHAPE_NAMES, type NewKind } from "./edit";
 import { ColorSwatches } from "~/ui/color-swatches";
@@ -216,10 +216,10 @@ export function InkLayer(props: { slot: InkSlot }) {
     if (slot.readOnly || inChrome(e) || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
     if (e.target instanceof Element && e.target.closest("input, textarea, select, [contenteditable=true], [contenteditable=''], [data-canvas-live]")) return;
     const k = e.key.toLowerCase();
-    if (k === "p" || k === "e") {
+    if (k === "p" || k === "e" || (k === "h" && !narrow())) {
       e.preventDefault();
       e.stopPropagation();
-      const next: Tool = k === "p" ? "pen" : "eraser";
+      const next: Tool = k === "p" ? "pen" : k === "e" ? "eraser" : "hand";
       setTool(tool() === next ? "select" : next);
     } else if (k === "escape" && tool() !== "select") {
       // Only the tool goes; the selection and any editing stay.
@@ -263,6 +263,7 @@ export function InkLayer(props: { slot: InkSlot }) {
     });
   });
   createEffect(() => { if (mounted()) slot.root.dataset.inkTool = tool(); });
+  createEffect(() => { if (narrow() && untrack(tool) === "hand") setTool("select"); });
 
   return (
     <>
@@ -295,6 +296,8 @@ export function InkLayer(props: { slot: InkSlot }) {
               onChange={setTool}
               options={[
                 ["select", <MousePointer2 size={14} />, "Select"],
+                // A phone's finger pans already, and its bar has no room.
+                ...(narrow() ? [] : [["hand", <Hand size={14} />, "Hand", "Hand (H)"] as const]),
                 ["pen", <PenLine size={14} />, "Pen", "Pen (P)"],
                 ["eraser", <Eraser size={14} />, "Eraser", "Eraser (E)"]
               ]}

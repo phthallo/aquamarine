@@ -79,7 +79,8 @@ afterEach(() => { for (const c of cleanups.splice(0)) c(); });
 describe("the canvas ink layer", () => {
   it("saves a pen stroke as one change, beside the cards, without the surface seeing the pen", () => {
     const card = { id: "a", type: "text" as const, text: "Hi", x: 0, y: 0, width: 10, height: 10 };
-    const { commits, drawing, surface, send } = mount({ nodes: [card], edges: [] });
+    const { commits, drawing, surface, send, press } = mount({ nodes: [card], edges: [] });
+    press("p");
     send("pointerdown", { pointerType: "pen", pointerId: 7, clientX: 10, clientY: 10, pressure: 0.4, button: 0, buttons: 1 });
     send("pointermove", { pointerType: "pen", pointerId: 7, clientX: 30, clientY: 10, pressure: 0.6, buttons: 1 });
     send("pointermove", { pointerType: "pen", pointerId: 7, clientX: 50, clientY: 20, pressure: 0.6, buttons: 1 });
@@ -124,22 +125,31 @@ describe("the canvas ink layer", () => {
     expect(readInk(commits[0]).map((s) => s.id)).toEqual(["bottom"]);
   });
 
-  it("leaves a pen on a card to the surface with the select tool, and inks over it with the pen tool", () => {
+  it("leaves a pen to the surface with the select tool, on a card or not, and inks over a card with the pen tool", () => {
     const { card, commits, surface, send, press } = mount({ nodes: [], edges: [] });
     const tap = (on?: Element) => {
       send("pointerdown", { pointerType: "pen", pointerId: 4, clientX: 10, clientY: 10, pressure: 0.5, button: 0, buttons: 1 }, on);
       send("pointerup", { pointerType: "pen", pointerId: 4, clientX: 10, clientY: 10 }, on);
     };
     tap(card);
-    expect(surface).toEqual(["pen"]);
-    expect(commits).toHaveLength(0);
     tap();
-    expect(commits).toHaveLength(1);
+    expect(surface).toEqual(["pen", "pen"]);
+    expect(commits).toHaveLength(0);
 
     press("p");
     tap(card);
-    expect(surface).toEqual(["pen"]);
-    expect(commits).toHaveLength(2);
+    expect(surface).toEqual(["pen", "pen"]);
+    expect(commits).toHaveLength(1);
+  });
+
+  it("leaves a mouse to the surface with the Hand tool from H, after the pen tool", () => {
+    const { commits, surface, send, press } = mount({ nodes: [], edges: [] });
+    press("p");
+    press("h");
+    send("pointerdown", { pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 10, button: 0, buttons: 1 });
+    send("pointerup", { pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 10 });
+    expect(surface).toEqual(["mouse"]);
+    expect(commits).toHaveLength(0);
   });
 
   it("keeps a double-click that drew from the surface, so it starts no text card", () => {
@@ -153,10 +163,10 @@ describe("the canvas ink layer", () => {
     dblclick();
     expect(dblclicks).toHaveLength(1);
 
+    press("p");
     click("pen");
     click("pen");
     dblclick();
-    press("p");
     click("mouse");
     click("mouse");
     dblclick();
