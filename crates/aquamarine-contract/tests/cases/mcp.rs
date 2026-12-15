@@ -28,6 +28,7 @@ pub const CASES: &[Case] = &[
     case("mcp/notifications", notifications),
     case("mcp/notes-list-query-is-literal-text", notes_list_query),
     case("mcp/canvas-notes", canvas_notes),
+    case("mcp/canvas-add-card", canvas_add_card),
     case("mcp/writes-are-recorded", writes_are_recorded),
     case(
         "mcp/saved-tasks-and-events-name-their-day",
@@ -76,6 +77,7 @@ const ALL_TOOLS: &[&str] = &[
     "members_list",
     "notifications_list",
     "notifications_read",
+    "notes_add_card",
 ];
 
 fn post(env: &Env, token: Option<&str>, account: Option<&str>, body: &str) -> Result<Resp, String> {
@@ -859,7 +861,7 @@ fn canvas_notes(env: &Env) -> Outcome {
     if got["canvas"] != expected || !got["body"].is_null() {
         return Err(format!("notes_get answered {}", excerpt(&got)));
     }
-    let message = "this note is a canvas; its cards are changed in the app, not by the AI";
+    let message = "this note is a canvas; add a card with notes_add_card, and change its other cards in the app";
     tool_error(
         &call_tool(&ws, "notes_update", json!({ "id": id, "body": "# Plan" }))?,
         message,
@@ -880,6 +882,112 @@ fn canvas_notes(env: &Env) -> Outcome {
         ));
     }
     ws.get(&format!("/pages/{id}"))?.same("/body", json!(body))
+}
+
+/// `notes_add_card` puts a text or note card on a canvas where it covers no
+/// other card, keeps the rest of the canvas as it was, and can be undone.
+fn canvas_add_card(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let budget = ws.create("/pages", json!({ "title": "Budget" }))?;
+    let body = json!({
+        "nodes": [
+            { "id": "a", "type": "text", "text": "Ask about the deposit", "x": 0, "y": 0, "width": 240, "height": 120 },
+            { "id": "g", "type": "group", "label": "Later", "x": -600, "y": -600, "width": 200, "height": 200 }
+        ],
+        "edges": [],
+        "x_aquamarine_ink": [{ "id": "s", "points": [[0, 0], [5, 5]] }]
+    });
+    let id = ws.create(
+        "/pages",
+        json!({ "title": "Board", "kind": "canvas", "body": body.to_string() }),
+    )?;
+    let added = |arguments: Value| -> Result<Value, String> {
+        let got = structured(&call_tool(&ws, "notes_add_card", arguments)?)?;
+        got["canvas"]["cards"]
+            .as_array()
+            .and_then(|cards| cards.last().cloned())
+            .ok_or_else(|| format!("notes_add_card answered {}", excerpt(&got)))
+    };
+    let text = added(json!({ "id": id, "text": "Call the bank" }))?;
+    let note = added(json!({ "id": id, "note_id": budget }))?;
+    if text["kind"] != json!("text") || text["text"] != json!("Call the bank") {
+        return Err(format!("text card: {text}"));
+    }
+    if note["kind"] != json!("note")
+        || note["title"] != json!("Budget")
+        || (note["width"].clone(), note["height"].clone()) != (json!(400), json!(400))
+    {
+        return Err(format!("note card: {note}"));
+    }
+    let stored: Value = serde_json::from_str(
+        ws.get(&format!("/pages/{id}"))?
+            .at("/body")
+            .as_str()
+            .unwrap_or_default(),
+    )
+    .map_err(|e| format!("stored canvas: {e}"))?;
+    if stored["x_aquamarine_ink"] != body["x_aquamarine_ink"] {
+        return Err(format!("ink changed: {}", stored["x_aquamarine_ink"]));
+    }
+    let nodes = stored["nodes"].as_array().cloned().unwrap_or_default();
+    let linked = nodes
+        .iter()
+        .find(|n| n["id"] == note["id"])
+        .map(|n| n["x_aquamarine_page"].clone());
+    if linked != Some(json!(budget)) {
+        return Err(format!("the note card names {linked:?}"));
+    }
+    let boxes: Vec<(i64, i64, i64, i64)> = nodes
+        .iter()
+        .filter(|n| n["type"] != "group")
+        .map(|n| {
+            let at = |k: &str| n[k].as_i64().unwrap_or_default();
+            (at("x"), at("y"), at("width"), at("height"))
+        })
+        .collect();
+    for (i, a) in boxes.iter().enumerate() {
+        for b in &boxes[i + 1..] {
+            if a.0 < b.0 + b.2 && b.0 < a.0 + a.2 && a.1 < b.1 + b.3 && b.1 < a.1 + a.3 {
+                return Err(format!("cards overlap: {a:?} and {b:?}"));
+            }
+        }
+    }
+
+    for (arguments, message) in [
+        (
+            json!({ "id": id, "text": "x", "note_id": budget }),
+            "give text or note_id, not both",
+        ),
+        (json!({ "id": id }), "give text or note_id"),
+        (
+            json!({ "id": budget, "text": "x" }),
+            "this note is not a canvas",
+        ),
+    ] {
+        tool_error(&call_tool(&ws, "notes_add_card", arguments)?, message)?;
+    }
+
+    let action: Uuid = env.insert(
+        sqlx::query(
+            "SELECT id FROM ai_actions WHERE account_id = $1 AND tool = 'notes_add_card' \
+             AND arguments->>'note_id' = $2 AND status = 'applied'",
+        )
+        .bind(ws.account_id)
+        .bind(&budget),
+    )?;
+    ws.post(&format!("/ai/actions/{action}/undo"), json!({}))?
+        .ok()?;
+    let after: Value = serde_json::from_str(
+        ws.get(&format!("/pages/{id}"))?
+            .at("/body")
+            .as_str()
+            .unwrap_or_default(),
+    )
+    .map_err(|e| format!("canvas after undo: {e}"))?;
+    if after["nodes"].as_array().map(Vec::len) != Some(3) {
+        return Err(format!("undo left {}", after["nodes"]));
+    }
+    Ok(())
 }
 
 fn tool_calls(env: &Env) -> Outcome {
