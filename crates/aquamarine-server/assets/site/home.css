@@ -75,9 +75,7 @@ body.site:has(> .home) svg.logo { display: inline-block; }
 .home-app { margin: 0; display: grid; grid-template-columns: 180px minmax(0, 1fr); background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: var(--home-r); box-shadow: 0 24px 48px -28px rgb(0 0 0 / 0.35); overflow: hidden; font: 14px/1.5 var(--app-font); text-align: left; }
 .home-app p, .home-app ul, .home-app dl { margin: 0; }
 .home-app ul { list-style: none; padding: 0; }
-.home-app-side { background: var(--surface); border-right: 1px solid var(--line); padding: 14px 10px; display: flex; flex-direction: column; gap: 2px; }
-.home-app-side li { display: flex; justify-content: space-between; padding: 4px 8px; border-radius: 6px; color: var(--ink-2); }
-.home-app-side li.is-on { background: var(--surface-2); color: var(--ink); }
+.home-app-side { background: var(--surface-2); border-right: 1px solid var(--line); display: flex; flex-direction: column; }
 .home-app-label { font-size: 12.5px; font-weight: 600; color: var(--ink-2); padding: 10px 0 2px; }
 .home-app-label span { color: var(--ink-3); font-weight: 400; margin-left: 4px; }
 .home-app-page { padding: clamp(18px, 3vw, 28px); display: grid; gap: 10px; align-content: start; min-width: 0; }
@@ -90,35 +88,43 @@ body.site:has(> .home) svg.logo { display: inline-block; }
 .home-app th { background: var(--surface); color: var(--ink-2); font-weight: 600; }
 .home-app i { flex: none; width: 14px; height: 14px; border: 1.5px solid var(--line-strong); border-radius: 3px; }
 
-/* The hero's app window. */
-/* The hero's app window: the sidebar of clients/app/src/screens/shell.tsx
-   (workspace head, nav, notes tree) beside the content and status bar. */
-.home-win { height: 620px; grid-template-columns: 220px minmax(0, 1fr); border-right: 0; border-bottom: 0; border-radius: 12px 0 0 0; box-shadow: 0 30px 70px -20px rgb(2 6 18 / 0.45); font-size: 15px; }
+/* The hero's app window: the desktop sidebar of clients/app/src/screens/shell.tsx
+   (the column of screen icons and the Notes panel) beside the content and
+   status bar. Sizes and colours follow
+   app.css; the sidebar is its default 284px. */
+.home-win { height: 620px; grid-template-columns: 284px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; border-right: 0; border-bottom: 0; border-radius: 12px 0 0 0; box-shadow: 0 30px 70px -20px rgb(2 6 18 / 0.45); font-size: 15px; }
 .home-win svg { flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.home-win .home-app-side { padding: 10px 8px; gap: 1px; overflow: hidden; }
-.home-side-head { display: flex; align-items: center; gap: 10px; padding: 2px 6px 10px; color: var(--ink-2); }
-.home-side-head svg { width: 15px; height: 15px; }
-.home-side-ws { display: flex; align-items: center; gap: 7px; margin-right: auto; min-width: 0; font-size: 14px; font-weight: 600; color: var(--ink); }
-.home-side-ws span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.home-side-ws small { color: var(--ink-3); font-size: 10px; }
-.home-side-ws svg { width: 16px; height: 16px; }
-.home-side-nav { display: flex; flex-direction: column; gap: 1px; }
-.home-win .home-app-side button { display: flex; align-items: center; gap: 9px; padding: 5px 8px; border: 0; border-radius: var(--radius); background: none; color: var(--ink-2); text-align: left; font-size: 14px; white-space: nowrap; }
+.home-win .home-app-side { flex-direction: row; padding: 0; gap: 0; overflow: hidden; background: var(--surface-2); }
+.home-col { display: flex; flex: none; flex-direction: column; width: 56px; border-right: 1px solid var(--line); }
+.home-col-end { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 0; }
+.home-col-end:first-child { margin: 0 10px; border-bottom: 1px solid var(--line); }
+.home-col-end:last-child { margin-top: auto; }
+.home-col-btn { display: grid; place-items: center; width: 40px; height: 36px; color: var(--ink-3); }
+.home-col-btn.is-nav { height: 32px; }
+.home-col-btn svg, .home-side-nav svg { width: 16px; height: 16px; }
+.home-side-nav { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 4px 8px; }
+.home-win .home-side-nav button { display: grid; place-items: center; width: 40px; height: 32px; padding: 0; border: 0; border-radius: var(--radius); background: none; color: var(--ink-3); }
+.home-win .home-side-nav [aria-selected="true"] { background: var(--accent-soft); color: var(--accent-text, var(--link)); }
+@media (hover: hover) { .home-win .home-side-nav button:hover { background: var(--state-hover, var(--surface)); color: var(--ink); } }
+.home-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.home-col-sep { align-self: stretch; height: 1px; margin: 4px 2px; background: var(--line); }
 /* The note tree opens notes at full width; the narrow layout has no tree. */
-.home-win .home-app-side .home-narrow { display: none; }
-.home-side-nav svg { width: 15px; height: 15px; }
-.home-win .home-app-side [aria-selected="true"], .home-tree [aria-current="true"] { background: var(--surface-2); color: var(--ink); }
-.home-side-nav [aria-selected="true"] { font-weight: 600; }
-@media (hover: hover) { .home-win .home-app-side button:hover { color: var(--ink); background: var(--surface-2); } }
-.home-tree-head { display: flex; align-items: center; padding: 14px 8px 4px; font-size: 12.5px; font-weight: 600; color: var(--ink-3); }
+.home-win .home-side-nav .home-narrow { display: none; }
+.home-panel { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+.home-tree-head { display: flex; align-items: center; gap: 2px; padding: 12px 16px 2px; font-size: 12px; font-weight: 600; color: var(--ink-3); }
 .home-icons { display: inline-flex; align-items: center; gap: 12px; color: var(--ink-2); }
 .home-icons svg { width: 14px; height: 14px; }
-.home-tree-head .home-icons { margin-left: auto; }
-.home-tree { display: flex; flex-direction: column; gap: 1px; }
-.home-tree button { padding-left: 24px !important; }
+.home-tree-head .home-icons { margin-left: auto; gap: 2px; }
+.home-tree-head .home-icons > span { display: grid; place-items: center; width: 20px; height: 20px; }
+.home-tree-head .home-icons svg { width: 13px; height: 13px; }
+.home-tree { display: flex; flex-direction: column; padding: 0 8px 8px; }
+.home-tree button { display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 4px 6px 4px 24px; border: 0; border-radius: var(--radius); background: none; color: var(--ink-2); text-align: left; font-size: 13px; white-space: nowrap; }
+.home-tree [aria-current="true"] { background: var(--accent-soft); color: var(--ink); font-weight: 500; }
+@media (hover: hover) { .home-tree button:hover { background: var(--state-hover, var(--surface)); color: var(--ink); } }
 .home-tree button::before, .home-index button::before { content: attr(data-icon); width: 16px; flex: none; font-size: 12px; text-align: center; }
 .home-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-.home-tabs { display: flex; align-items: center; gap: 10px; padding: 6px 8px 0; background: var(--surface); border-bottom: 1px solid var(--line); font-size: 13px; color: var(--ink-2); }
+.home-tabs { display: flex; align-items: center; gap: 10px; padding: 6px 8px 0; background: var(--surface-2); border-bottom: 1px solid var(--line); font-size: 13px; color: var(--ink-2); }
+.home-tabs > [data-label] { display: inline-flex; }
 .home-tabs > span:first-child { display: inline-flex; align-items: center; gap: 12px; padding: 5px 10px 5px 12px; background: var(--bg); border: 1px solid var(--line); border-bottom: 0; border-radius: 6px 6px 0 0; margin-bottom: -1px; color: var(--ink); }
 .home-tabs b { font-weight: 400; }
 .home-tabs svg { width: 13px; height: 13px; }
@@ -144,7 +150,7 @@ body.site:has(> .home) svg.logo { display: inline-block; }
 .home-index small { margin-left: auto; display: inline-flex; gap: 8px; font-size: 12.5px; color: var(--ink-3); }
 .home-index em { font-style: normal; padding: 0 7px; border-radius: 999px; background: var(--surface-2); color: var(--ink-2); }
 @media (hover: hover) { .home-index button:hover { background: var(--surface-2); } }
-.home-status { display: flex; align-items: center; justify-content: space-between; padding: 5px 12px; border-top: 1px solid var(--line); background: var(--surface); font-size: 12px; color: var(--ink-3); }
+.home-status { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; padding: 5px 12px; border-top: 1px solid var(--line); background: var(--surface-2); font-size: 12px; color: var(--ink-3); }
 .home-status svg { width: 13px; height: 13px; }
 .home-view { display: flex; flex: 1; min-height: 0; min-width: 0; }
 .home-view[hidden] { display: none; }
@@ -210,19 +216,43 @@ body.site:has(> .home) svg.logo { display: inline-block; }
 .home-doc-checks li { display: flex; align-items: center; gap: 10px; }
 .home-doc-checks .is-done { color: var(--ink-3); text-decoration: line-through; }
 .home-doc-checks .is-done i { background: var(--accent); border-color: var(--accent); }
-.home-doc-meta { margin-top: -6px !important; font-size: 12.5px; color: var(--ink-3); }
+/* The note's toolbar row above the title (app.css .doc .toolbar), with the
+   edit time on its left. */
+.home-doc-meta { display: flex; align-items: center; min-height: 28px; margin-bottom: -2px !important; font-size: 12px; color: var(--ink-3); }
 .home-backlinks { margin-top: 8px; padding-top: 4px; border-top: 1px solid var(--line); color: var(--ink-2); font-size: 14px; }
-.home-plist { width: 210px; flex: none; border-right: 1px solid var(--line); padding: 16px 10px; display: flex; flex-direction: column; gap: 2px; font-size: 14px; }
-.home-plist button { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border: 0; border-radius: var(--radius); background: none; text-align: left; }
-.home-plist button[aria-pressed="true"] { background: var(--surface-2); font-weight: 600; }
-.home-av { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; flex: none; font-size: 12px; font-weight: 600; background: var(--surface-2); color: var(--ink-2); }
-.home-av.is-big { width: 48px; height: 48px; font-size: 16px; }
-.home-person { flex: 1; min-width: 0; padding: 24px 28px; display: flex; flex-direction: column; gap: 16px; }
-.home-person[hidden] { display: none; }
-.home-person-h { display: flex; align-items: center; gap: 14px; font-size: 24px; font-weight: 600; }
-.home-person dl { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 8px 12px; font-size: 14px; }
-.home-person dt { color: var(--ink-3); }
-.home-person dd { margin: 0; overflow-wrap: anywhere; }
+/* An extension page (app.css .ext-html): one column, centred at the
+   reading width, with the shared record header on a record's page. */
+.home-ext { flex: 1; min-width: 0; padding: 24px 22px; overflow-y: auto; scrollbar-width: thin; }
+.home-ext[hidden] { display: none; }
+.home-app .home-ext > * { max-width: 712px; margin-inline: auto; }
+.home-ext-h { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px !important; }
+.home-ext-h b { font-size: 22px; font-weight: 600; letter-spacing: -0.01em; }
+.home-ext .home-app-label { padding-top: 18px; }
+.home-rows { display: grid; }
+.home-rows button { display: flex; align-items: center; gap: 12px; min-width: 0; min-height: 40px; padding: 6px 8px; margin: 0 -8px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none; text-align: left; font-size: 14px; color: var(--ink); }
+.home-rows b { flex: none; font-weight: 500; }
+.home-rows small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--ink-3); }
+.home-row-end { margin-left: auto; flex: none; font-size: 13px; color: var(--ink-3); }
+@media (hover: hover) { .home-rows button:hover { background: var(--state-hover, var(--surface)); } }
+.home-av { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; flex: none; font-size: 11px; font-weight: 600; background: var(--accent-soft); color: var(--ink); }
+.home-av.is-big { width: 56px; height: 56px; font-size: 20px; }
+.home-ext-back { display: flex; align-items: center; gap: 4px; width: 100%; padding: 0; margin-bottom: 12px; border: 0; background: none; font-size: 13px; color: var(--ink-3); }
+.home-ext-back::before { content: "‹"; font-size: 16px; line-height: 1; }
+.home-rec-h { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
+.home-rec-h p { flex: 1; min-width: 0; display: grid; }
+.home-rec-h b { font-size: 24px; font-weight: 600; letter-spacing: -0.01em; line-height: 1.2; }
+.home-rec-h small { font-size: 14px; color: var(--ink-3); }
+.home-rec-actions { display: flex; align-items: center; gap: 6px; flex: none; }
+.home-rec-actions .home-abtn { height: 30px; padding: 0 10px; font-size: 13px; }
+.home-sq { display: grid; place-items: center; width: 30px; height: 30px; color: var(--ink-3); }
+.home-sq:last-child { border: 1px solid var(--line-strong); border-radius: var(--radius); color: var(--ink); }
+.home-sq svg { width: 15px; height: 15px; }
+.home-ext-tabs { display: flex; gap: 2px; margin-bottom: 12px !important; border-bottom: 1px solid var(--line); font-size: 14px; color: var(--ink-2); }
+.home-ext-tabs span { padding: 8px 12px; margin-bottom: -1px; border-bottom: 2px solid transparent; }
+.home-ext-tabs .is-on { color: var(--ink); font-weight: 600; border-bottom-color: var(--link); }
+.home-ext dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 20px; font-size: 14px; }
+.home-ext dt { color: var(--ink-3); }
+.home-ext dd { margin: 0; overflow-wrap: anywhere; }
 
 /* Chapters */
 .home-ch { padding: clamp(72px, 9vw, 112px) 0; border-top: 1px solid var(--line); }
@@ -235,6 +265,22 @@ body.site:has(> .home) {
   --t-ink: var(--ink); --t-ink-2: var(--ink-2); --t-ink-3: var(--ink-3); --t-link: var(--link);
   --t-accent: var(--accent); --t-accent-ink: var(--accent-ink); --t-accent-soft: var(--accent-soft);
   background: #f3eee6;
+}
+/* In the Default light theme site.css puts the page's paper colours on
+   :root, so the copies of the app take the app's own light theme from here.
+   The values are application.css :root's; script/home-sync-check.mjs
+   compares them. */
+:root[data-theme="light"]:is(:not([data-site-theme]), [data-site-theme="light"]) body.site:has(> .home) {
+  --t-bg: #faf7f2; --t-surface: #f3efe8; --t-surface-2: #ebe6de; --t-line: #ddd5c9; --t-line-strong: #737d8f;
+  --t-ink: #0a1633; --t-ink-2: #45536b; --t-ink-3: #5a6578; --t-link: #a8470f;
+  --t-accent: #c4520f; --t-accent-ink: #ffffff; --t-accent-soft: #dfe5ef;
+}
+@media (prefers-color-scheme: light) {
+  :root[data-theme="system"]:is(:not([data-site-theme]), [data-site-theme="system"]) body.site:has(> .home) {
+    --t-bg: #faf7f2; --t-surface: #f3efe8; --t-surface-2: #ebe6de; --t-line: #ddd5c9; --t-line-strong: #737d8f;
+    --t-ink: #0a1633; --t-ink-2: #45536b; --t-ink-3: #5a6578; --t-link: #a8470f;
+    --t-accent: #c4520f; --t-accent-ink: #ffffff; --t-accent-soft: #dfe5ef;
+  }
 }
 .home, body.site:has(> .home) :is(.site-header, .site-foot) {
   --bg: #f3eee6; --surface: #fffdf9; --surface-2: #ede6da;
@@ -333,10 +379,12 @@ body.site:has(> .home) {
 .home-build-text { display: grid; gap: 10px; }
 .home-build-text p { color: var(--ink-2); }
 /* Rules copied from clients/app/src/styles/app.css (.ext-*, .recipe-*), scoped to the copy. */
-.home-app-ext { grid-template-columns: 150px minmax(0, 1fr); }
+.home-app-ext { grid-template-columns: 56px minmax(0, 1fr); }
+.home-app-ext svg { flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.home-col-btn.is-on { border-radius: var(--radius); background: var(--accent-soft); color: var(--accent-text, var(--link)); }
 .home-app-ext .home-app-page { display: block; }
 .home-app-ext header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
-.home-app-ext h1 { margin: 0; font-size: 24px; font-weight: 700; }
+.home-app-ext h1 { margin: 0; font-size: 24px; font-weight: 600; letter-spacing: -0.01em; }
 .home-app-ext .ext-back { display: inline-flex; gap: 4px; margin-bottom: 12px; font-size: 13px; color: var(--ink-3); }
 .home-app-ext .ext-back::before { content: "‹"; font-size: 16px; line-height: 1; }
 .home-app-ext .ext-chips { list-style: none; margin: 0 0 0 21px; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
@@ -344,14 +392,14 @@ body.site:has(> .home) {
 .home-app-ext .ext-toggle { display: inline-flex; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
 .home-app-ext .ext-toggle span { font-size: 13px; padding: 4px 10px; color: var(--ink-2); }
 .home-app-ext .ext-toggle span + span { border-left: 1px solid var(--line); }
-.home-app-ext .ext-toggle [aria-pressed="true"] { background: var(--surface-2); color: var(--ink); font-weight: 500; }
-.home-app-ext .recipe-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px 24px; margin: 4px 0 16px; padding: 12px 0; border-block: 1px solid var(--line); }
-.home-app-ext .recipe-facts { display: flex; flex-wrap: wrap; gap: 12px 28px; margin: 0; }
-.home-app-ext .recipe-facts dt { font-size: 12px; color: var(--ink-3); }
-.home-app-ext .recipe-facts dd { margin: 2px 0 0; font-size: 15px; font-variant-numeric: tabular-nums; }
-.home-app-ext .recipe-scaler dd { display: flex; align-items: center; gap: 4px; }
-.home-app-ext .recipe-scaler .btn.small { min-width: 28px; padding: 0; justify-content: center; }
-.home-app-ext .recipe-scaler b { width: 44px; min-height: 28px; display: grid; place-items: center; font-weight: 400; border: 1px solid var(--line-strong); border-radius: var(--radius); }
+.home-app-ext .ext-toggle [aria-pressed="true"] { background: var(--accent-soft); color: var(--ink); font-weight: 500; }
+.home-app-ext .recipe-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 20px; margin: 4px 0 20px; font-size: 14px; font-variant-numeric: tabular-nums; }
+.home-app-ext .recipe-bar > .ext-toggle { margin-left: auto; }
+.home-app-ext .recipe-fact { white-space: nowrap; }
+.home-app-ext .recipe-fact > span { color: var(--ink-3); }
+.home-app-ext .recipe-scaler { display: inline-flex; align-items: center; gap: 4px; }
+.home-app-ext .home-sq.is-box { border: 1px solid var(--line-strong); border-radius: var(--radius); color: var(--ink); }
+.home-app-ext .recipe-scaler b { width: calc(4ch + 14px); min-height: 30px; display: grid; place-items: center; font-weight: 400; border: 1px solid var(--line-strong); border-radius: var(--radius); }
 .home-app-ext .recipe-scaler span:last-child { margin: 0 4px; }
 .home-app-ext .recipe-body { display: grid; grid-template-columns: minmax(130px, 1fr) 2fr; gap: 28px; align-items: start; }
 .home-app-ext .recipe-body h2 { margin: 0 0 8px; font-size: 13px; font-weight: 600; color: var(--ink-2); letter-spacing: 0; line-height: 1.4; }
@@ -394,13 +442,15 @@ body.site:has(> .home) {
 .site .is-close .copy-btn { background: transparent; border-color: rgb(255 255 255 / 0.4); color: var(--ink); }
 
 @media (max-width: 1100px) {
-  .home-win { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; height: 600px; }
+  /* Narrow, the screens are a row of labelled tabs over the content. */
+  .home-win { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; height: 600px; }
   .home-win .home-app-side { border-right: 0; border-bottom: 1px solid var(--line); padding: 8px; }
-  .home-side-nav { flex-direction: row; overflow-x: auto; scrollbar-width: none; }
-  .home-win .home-app-side button { flex: none; }
-  .home-win .home-app-side .home-narrow { display: flex; }
-  .home-side-head, .home-tree-head, .home-tree, .home-tabs { display: none; }
-  .home-plist { width: 170px; }
+  .home-col { width: auto; border-right: 0; }
+  .home-col-end, .home-col-sep, .home-col-btn.is-nav, .home-panel, .home-tabs { display: none; }
+  .home-side-nav { flex-direction: row; padding: 0; overflow-x: auto; scrollbar-width: none; }
+  .home-win .home-side-nav button { display: flex; align-items: center; gap: 8px; width: auto; flex: none; padding: 0 10px; color: var(--ink-2); font-size: 14px; }
+  .home-win .home-side-nav .home-narrow { display: flex; }
+  .home-label { position: static; width: auto; height: auto; overflow: visible; clip-path: none; }
 }
 @media (max-width: 900px) {
   .home-hero-top, .home-spread, .home-build-row { grid-template-columns: minmax(0, 1fr); gap: 32px; }
@@ -412,7 +462,6 @@ body.site:has(> .home) {
 }
 @media (max-width: 560px) {
   .home-sheet-body, .home-app-ext .recipe-body { grid-template-columns: minmax(0, 1fr); }
-  .home-plist { display: none; }
   .home-bar { font-size: 19px; }
   .home-cta { justify-items: stretch; }
   .home-facts div { grid-template-columns: minmax(0, 1fr); gap: 2px; }
