@@ -80,19 +80,52 @@ function FileCard(props: Ctx & { node: () => FileNode }) {
   );
 }
 
+// Markdown as HTML, rendered again only when the text changes or a link or
+// attachment that the last render asked about changes. Every visible card
+// renders, and the store signals any change, so rendering on each change
+// cost hundreds of milliseconds while notes loaded or a card was dragged.
+function useMarkdown(store: Store, text: () => string) {
+  const changes = useStore(store);
+  // What the last render asked, as "e:<title>" and "a:<file name>".
+  let asked: string[] = [];
+  const state = () => {
+    const resolve = store.linkResolver();
+    return asked.map((q) => {
+      if (q.startsWith("e:")) return resolve(q.slice(2)) ? "1" : "0";
+      const a = store.attachments.lookup(q.slice(2));
+      return a ? `${a.name}>${a.url ?? ""}` : "";
+    }).join("\n");
+  };
+  let rendered = "";
+  // Equal to the state the last render saw: nothing it used has changed.
+  const links = createMemo(() => (changes(), state()), undefined, { equals: (_, next) => next === rendered });
+  return createMemo(() => {
+    links();
+    const seen = new Set<string>();
+    const html = render(text(), {
+      exists: (t) => { seen.add(`e:${t}`); return store.linkResolver()(t) != null; },
+      attachment: (name) => { seen.add(`a:${name}`); return store.attachments.lookup(name); }
+    });
+    asked = [...seen];
+    rendered = state();
+    return html;
+  });
+}
+
 export function NoteBody(props: { store: Store; page: Page }) {
   const store = useStore(props.store);
-  const resolve = createMemo(() => store().linkResolver());
   // Re-read through the store so a loaded body or a rename redraws the card.
   const page = () => (store(), props.page);
   createEffect(() => ensureBody(props.store, page()));
+  const body = createMemo(() => (page().kind !== "canvas" ? page().body?.trim() ?? "" : ""));
+  const html = useMarkdown(props.store, body);
   return (
     <div class="card-note" data-ref={`page:${page().id}`}>
       <Show when={!page().locked} fallback={<div class="card-title card-locked">Encrypted note</div>}>
         <div class="card-title">{noteTitle(page())}</div>
-        <Show when={page().kind !== "canvas" && page().body?.trim()}>{(body) => (
-          <div class="prose card-prose" innerHTML={render(body(), { exists: (t) => resolve()(t) != null, attachment: store().attachments.lookup })} />
-        )}</Show>
+        <Show when={body()}>
+          <div class="prose card-prose" innerHTML={html()} />
+        </Show>
       </Show>
     </div>
   );
@@ -103,10 +136,12 @@ function Missing(props: { label: string }) {
 }
 
 function TextCard(props: Ctx & { node: () => TextNode }) {
-  const record = createMemo(() => soleRecord(props.node().text));
+  // A moved card is a new node with the same text.
+  const text = createMemo(() => props.node().text);
+  const record = createMemo(() => soleRecord(text()));
   return (
     <Show when={!props.slot.editing} fallback={<TextEditor {...props} />}>
-      <Show when={record()} fallback={<Prose store={props.store} text={props.node().text} />}>
+      <Show when={record()} fallback={<Prose store={props.store} text={text()} />}>
         {(r) => <RecordBody store={props.store} nav={props.nav} record={r().record} label={r().label} />}
       </Show>
     </Show>
@@ -114,12 +149,11 @@ function TextCard(props: Ctx & { node: () => TextNode }) {
 }
 
 export function Prose(props: { store: Store; text: string }) {
-  const store = useStore(props.store);
-  const resolve = createMemo(() => store().linkResolver());
   const coarse = useMedia(COARSE);
+  const html = useMarkdown(props.store, () => props.text);
   return (
     <Show when={props.text.trim()} fallback={<div class="card-placeholder">{coarse() ? "Tap to write" : "Double-click to write"}</div>}>
-      <div class="prose card-prose" innerHTML={render(props.text, { exists: (t) => resolve()(t) != null, attachment: store().attachments.lookup })} />
+      <div class="prose card-prose" innerHTML={html()} />
     </Show>
   );
 }
