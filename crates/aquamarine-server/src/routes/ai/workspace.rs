@@ -85,8 +85,15 @@ pub(super) const ANY_READ: &str = "any read";
 /// itself only reads.
 pub(super) const ANY_WRITE: &str = "any write";
 /// Served to MCP clients only, by `endpoint::call`; the app's own AI never
-/// sees them, so no run can start a workflow.
-pub(super) const MCP_TOOLS: &[&str] = &["workflows_list", "workflows_run", "workflows_propose"];
+/// sees them, so no run can start a workflow, and no run marks the person's
+/// notifications read before they have seen them.
+pub(super) const MCP_TOOLS: &[&str] = &[
+    "workflows_list",
+    "workflows_run",
+    "workflows_propose",
+    "notifications_list",
+    "notifications_read",
+];
 /// Tools only the app's own AI is given; MCP clients never see them.
 pub(super) const AI_TOOLS: &[&str] = &[
     "projects_create",
@@ -506,6 +513,20 @@ pub(super) fn tools() -> Vec<Tool> {
             "read:settings",
             "List the workspace's members, oldest first: each one's name, user id (a task's `assignee_id`), role and whether it is you, and the invitations not yet accepted.",
             json!({}),
+            &[],
+        ),
+        tool(
+            "notifications_list",
+            "read:notifications",
+            "List your notifications, unread first, then newest, at most 50. `read_at` is null while one is unread; `path` is the app screen it opens. `unread: true` lists only unread ones.",
+            json!({ "unread": { "type": "boolean" } }),
+            &[],
+        ),
+        tool(
+            "notifications_read",
+            "write:notifications",
+            "Mark one of your notifications read by `id`, or all of them with `all: true`. Answers your notifications as notifications_list does.",
+            json!({ "id": id, "all": { "type": "boolean" } }),
             &[],
         ),
         tool(
