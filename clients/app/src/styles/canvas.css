@@ -100,6 +100,10 @@
 .canvas-card[data-color="4"] { --canvas-tint: var(--canvas-c4); --canvas-line: var(--canvas-c4-line); }
 .canvas-card[data-color="5"] { --canvas-tint: var(--canvas-c5); --canvas-line: var(--canvas-c5-line); }
 .canvas-card[data-color="6"] { --canvas-tint: var(--canvas-c6); --canvas-line: var(--canvas-c6-line); }
+/* A hex colour sets --canvas-tint inline; its line gets the presets' mix. */
+.canvas-card[data-color^="#"] { --canvas-line: color-mix(in srgb, var(--canvas-tint) 70%, var(--ink)); }
+[data-theme="dark"] .canvas-card[data-color^="#"] { --canvas-line: var(--canvas-tint); }
+@media (prefers-color-scheme: dark) { [data-theme="system"] .canvas-card[data-color^="#"] { --canvas-line: var(--canvas-tint); } }
 /* --ink-3 drops under 4.5:1 on the light tints, so muted text uses --ink-2 there. */
 .canvas-card[data-color]:not(.group) { --canvas-card: color-mix(in srgb, var(--canvas-tint) 14%, var(--surface)); --ink-3: var(--ink-2); border-color: var(--canvas-line); }
 .canvas-card.group[data-color] { border-color: var(--canvas-line); }

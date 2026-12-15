@@ -84,6 +84,10 @@ export interface SurfaceProps {
 // selects the card but leaves the press to the control.
 const LIVE = "[data-canvas-live]";
 const NEW_TEXT = { width: 240, height: 120 };
+// The same step as a duplicate.
+const ADD_STEP = 24;
+// A JSON Canvas colour that is not a preset.
+const HEX = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
 const FOCUSABLE = "a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])";
 const editable = (n: CanvasNode) => n.type === "text" || n.type === "group";
 
@@ -147,6 +151,10 @@ export default function Surface(props: SurfaceProps) {
     redos.length = 0;
     const ids = new Set([...next.nodes.map((n) => n.id), ...next.edges.map((e) => e.id)]);
     setSelected(new Set([...selected()].filter((id) => ids.has(id))));
+    const edited = editing(), label = labelling(), link = linking();
+    if (edited && !ids.has(edited)) setEditing(null);
+    if (label && !ids.has(label)) setLabelling(null);
+    if (link && !(ids.has(link.from) && ids.has(link.to))) setLinking(null);
   }, { defer: true }));
 
   function commit(next: Canvas, before = canvas()) {
@@ -188,7 +196,23 @@ export default function Surface(props: SurfaceProps) {
   const level = createMemo<Level>(() => levelFor(view().zoom, drawn().length, phone() ? DOM_CAP.phone : DOM_CAP.desktop));
   const domNodes = createMemo(() => (level() === "rects" ? [] : drawn()));
   const domIds = createMemo(() => new Set(domNodes().map((n) => n.id)));
-  const domEdges = createMemo(() => (level() === "rects" ? [] : canvas().edges.filter((e) => domIds().has(e.fromNode) || domIds().has(e.toNode))));
+  // Edge positions by the cards they touch. Moving cards keeps the edges
+  // list, so this is rebuilt only when edges change, and a pan, zoom or drag
+  // looks up the cards in the page instead of filtering every edge.
+  const edgeList = createMemo(() => canvas().edges);
+  const edgesOf = createMemo(() => {
+    const by = new Map<string, number[]>();
+    const put = (id: string, i: number) => { const list = by.get(id); if (list) list.push(i); else by.set(id, [i]); };
+    edgeList().forEach((e, i) => { put(e.fromNode, i); if (e.toNode !== e.fromNode) put(e.toNode, i); });
+    return by;
+  });
+  const domEdges = createMemo(() => {
+    if (level() === "rects") return [];
+    const at = new Set<number>();
+    for (const id of domIds()) for (const i of edgesOf().get(id) ?? []) at.add(i);
+    const edges = edgeList();
+    return [...at].sort((a, b) => a - b).map((i) => edges[i]);
+  });
 
   const measure = () => {
     const r = root.getBoundingClientRect();
@@ -720,9 +744,13 @@ export default function Surface(props: SurfaceProps) {
   onMount(() => props.onReady?.({ root, toCanvas: at, add, edit: (id) => { if (!props.readOnly) setEditing(id); }, selected }));
 
   // A new empty text card centred on a client point, being edited.
-  function write(clientX: number, clientY: number) {
+  function write(clientX: number, clientY: number, clear = false) {
     const p = at(clientX, clientY);
-    const made: CanvasNode = { id: nodeId(), type: "text", text: "", x: Math.round(p.x - NEW_TEXT.width / 2), y: Math.round(p.y - NEW_TEXT.height / 2), ...NEW_TEXT };
+    let x = Math.round(p.x - NEW_TEXT.width / 2), y = Math.round(p.y - NEW_TEXT.height / 2);
+    // Steps down and right past cards already sitting on that spot, so
+    // repeated Add presses don't stack.
+    while (clear && canvas().nodes.some((n) => n.x === x && n.y === y)) { x += ADD_STEP; y += ADD_STEP; }
+    const made: CanvasNode = { id: nodeId(), type: "text", text: "", x, y, ...NEW_TEXT };
     add([made]);
     // Before editing starts, so a card editor that takes focus keeps it; the
     // empty-state button that called this is about to unmount with focus.
@@ -746,7 +774,7 @@ export default function Surface(props: SurfaceProps) {
   function addText() {
     if (props.readOnly) return;
     const r = root.getBoundingClientRect();
-    write(r.left + r.width / 2, r.top + r.height / 2);
+    write(r.left + r.width / 2, r.top + r.height / 2, true);
   }
 
   return (
@@ -835,7 +863,7 @@ function Card(props: { node: CanvasNode; label: string; level: Level; selected: 
       aria-roledescription={n().type === "group" ? "group" : "card"}
       aria-label={props.label}
       aria-description={props.described || undefined}
-      style={{ left: `${n().x}px`, top: `${n().y}px`, width: `${n().width}px`, height: `${n().height}px` }}
+      style={{ left: `${n().x}px`, top: `${n().y}px`, width: `${n().width}px`, height: `${n().height}px`, "--canvas-tint": HEX.test(n().color ?? "") ? n().color : undefined }}
     >
       <Show when={n().type === "group"} fallback={
         <Show when={props.level === "full"} fallback={<div class="canvas-card-title">{cardTitle(n())}</div>}>
