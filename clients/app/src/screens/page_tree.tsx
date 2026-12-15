@@ -1,4 +1,4 @@
-import { createSignal, onCleanup, For, Show } from "solid-js";
+import { createMemo, createSignal, onCleanup, For, Show } from "solid-js";
 import { ChevronRight, Copy, Ellipsis, FilePlus, FileText, Folder, FolderInput, FolderOpen, FolderPlus, LayoutDashboard, LayoutTemplate, PanelTop, Pencil, Smile, Star, Trash2 } from "lucide-solid";
 import { setTemplate } from "./templates";
 import { useStore } from "../solid";
@@ -86,10 +86,13 @@ export function PageTree(props: TreeProps) {
     setRenamingId(page?.id ?? null);
   };
 
-  const top = () => store().pageTree.get("") || [];
+  // Store.pageTree builds the whole tree on each read; read it once per change,
+  // not once per row.
+  const tree = createMemo(() => store().pageTree);
+  const top = () => tree().get("") || [];
   const loose = () => top().filter((p) => p.kind !== "section");
   const sections = () => top().filter((p) => p.kind === "section");
-  const children = (id: string) => store().pageTree.get(id) || [];
+  const children = (id: string) => tree().get(id) || [];
 
   function isOpen(p: Page) { return open()[p.id] ?? p.kind === "section"; }
   function toggle(p: Page, value = !isOpen(p)) {

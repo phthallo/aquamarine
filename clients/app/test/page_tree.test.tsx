@@ -85,6 +85,23 @@ describe("page tree", () => {
     store.stop();
   });
 
+  it("shows every note as a link in tree order, and a note created later as well", async () => {
+    const note = (id: string, title: string, parent_id: string | null = null) => ({ id, title, kind: "page", parent_id, body: "", tags: [], updated_at: "2026-11-01T00:00:00Z" });
+    const server = fakeServer({ pages: [...pages, note("n2", "Beta"), note("n1", "Alpha"), note("n3", "Inside", "f1")] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const root = document.createElement("div");
+    document.body.append(root);
+    render(() => <PageTree store={store} nav={nav} />, root);
+    [...root.querySelectorAll<HTMLElement>(".tree-row.folder")].find((r) => r.textContent?.includes("Work"))!.click();
+    const links = () => [...root.querySelectorAll<HTMLAnchorElement>("a.tree-row.note")].map((a) => a.getAttribute("href"));
+    expect(links()).toEqual(["#/page/n3", "#/page/n1", "#/page/n2"]);
+
+    const made = store.createPage("Gamma", "", null);
+    await vi.waitFor(() => expect(links()).toContain(`#/page/${store.serverId(made.id)}`));
+    store.stop();
+  });
+
   it("stops a rename at the server's 200-character title limit", async () => {
     const { mount } = await setup();
     const tree = mount();
