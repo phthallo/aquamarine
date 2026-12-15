@@ -35,6 +35,8 @@ export interface InkSlot {
   // The ink layer says when a pen stroke starts and ends: fingers are palms
   // meanwhile.
   setDrawing(on: boolean): void;
+  // An empty text card at the centre of the view, being edited.
+  addText(): void;
 }
 
 // What a card body (canvas/cards) gets from the surface. Its fields are
@@ -650,8 +652,14 @@ export default function Surface(props: SurfaceProps) {
     setDrawing(on) {
       drawing = on;
       if (on) gesture(fingers.penDown());
-    }
+    },
+    addText
   };
+  function addText() {
+    if (props.readOnly) return;
+    const r = root.getBoundingClientRect();
+    write(r.left + r.width / 2, r.top + r.height / 2);
+  }
 
   return (
     <div
@@ -684,7 +692,7 @@ export default function Surface(props: SurfaceProps) {
       <Show when={level() === "rects"}>
         <canvas ref={setRectsEl} class="canvas-rects" style={{ width: `${size().width}px`, height: `${size().height}px` }} />
       </Show>
-      <div class="canvas-world" data-level={level()} style={{ transform: transformCss(view()) }}>
+      <div class="canvas-world" data-level={level()} style={{ transform: transformCss(view()), "--canvas-zoom": String(view().zoom) }}>
         {/* By id, so a moved or edited card keeps its element and what is in it. */}
         <For each={domNodes().map((n) => n.id)}>
           {(id) => (
@@ -712,7 +720,7 @@ export default function Surface(props: SurfaceProps) {
           size="line"
           class="canvas-empty"
           title="Drag notes or records here."
-          action={props.readOnly ? undefined : <Button size="sm" variant="outline" onPointerDown={(e: PointerEvent) => e.stopPropagation()} onClick={() => { const r = root.getBoundingClientRect(); write(r.left + r.width / 2, r.top + r.height / 2); }}>Add text card</Button>}
+          action={props.readOnly ? undefined : <Button size="sm" variant="outline" onPointerDown={(e: PointerEvent) => e.stopPropagation()} onClick={addText}>Add text card</Button>}
         />
       </Show>
     </div>
