@@ -176,23 +176,24 @@
   }
 }
 
-/* The other accents are dark enough for white button text and for links on
-   light backgrounds, and tint selection with their own hue. On dark
+/* The other accents are dark enough for white button text, and tint
+   selection with their own hue. Accent text on light backgrounds is the
+   accent darkened toward --ink until it keeps 4.5:1 on --surface-2. On dark
    backgrounds links use a lighter mix to keep 4.5:1. Theme tokens that set
    their own accent also set --link to it (theme.ts).
    The logo tile is the brand gradient for orange and the plain accent
    otherwise, so presets and the other accents tint it. */
-[data-accent="blue"] { --accent: #2f5fd0; --accent-soft: #e6ecfb; }
-[data-accent="teal"] { --accent: #0f7f82; --accent-soft: #dff2f2; }
-[data-accent="green"] { --accent: #2b7a45; --accent-soft: #e2f1e6; }
-[data-accent="amber"] { --accent: #a35f07; --accent-soft: #f9ecd7; }
-[data-accent="rose"] { --accent: #bf3a5a; --accent-soft: #fae4ea; }
-[data-accent="violet"] { --accent: #6243c9; --accent-soft: #ebe5fa; }
-[data-accent="gray"] { --accent: #4e4e49; --accent-soft: #e7e7e4; }
+[data-accent="blue"] { --accent: #2f5fd0; --accent-soft: #e6ecfb; --accent-text: var(--accent); }
+[data-accent="teal"] { --accent: #0f7f82; --accent-soft: #dff2f2; --accent-text: #0e6f76; }
+[data-accent="green"] { --accent: #2b7a45; --accent-soft: #e2f1e6; --accent-text: #297544; }
+[data-accent="amber"] { --accent: #a35f07; --accent-soft: #f9ecd7; --accent-text: #94580b; }
+[data-accent="rose"] { --accent: #bf3a5a; --accent-soft: #fae4ea; --accent-text: #b63858; }
+[data-accent="violet"] { --accent: #6243c9; --accent-soft: #ebe5fa; --accent-text: var(--accent); }
+[data-accent="gray"] { --accent: #4e4e49; --accent-soft: #e7e7e4; --accent-text: var(--accent); }
 /* One attribute each, so the dark --link mix below still wins. */
 [data-accent="blue"], [data-accent="teal"], [data-accent="green"], [data-accent="amber"],
 [data-accent="rose"], [data-accent="violet"], [data-accent="gray"] {
-  --accent-ink: #ffffff; --accent-text: var(--accent); --select-tint: var(--accent); --logo-bg: var(--accent); --logo-ink: var(--accent-ink);
+  --accent-ink: #ffffff; --select-tint: var(--accent); --logo-bg: var(--accent); --logo-ink: var(--accent-ink);
 }
 
 [data-theme="dark"] { --accent-soft: color-mix(in srgb, var(--select-tint) 22%, var(--bg)); --accent-text: color-mix(in srgb, var(--accent) 50%, #fff); --link: var(--accent-text); --focus: var(--link); }

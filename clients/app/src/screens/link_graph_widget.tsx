@@ -291,7 +291,7 @@ export function LinkGraphWidget(props: { store: Store; nav: Nav; page: () => Pag
           <Show when={p().body != null} fallback={<WidgetEmpty text="Loading" />}>
             <Show when={counts() && counts()!.nodes.length > 1} fallback={<WidgetEmpty text={NO_LINKS} />}>
               <div class="link-graph-bar">
-                <span class="link-graph-count">{linkCounts(counts()!.out, counts()!.in)}</span>
+                <span class="link-graph-count" title={linkCounts(counts()!.out, counts()!.in)}>{linkCounts(counts()!.out, counts()!.in)}</span>
                 <Show when={roomy()}>
                   <Segmented label="Steps out" value={String(depth()) as "1" | "2"} onChange={pick}
                     options={[["1", "1 step"], ["2", "2 steps"]]} />
