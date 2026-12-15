@@ -252,8 +252,10 @@ export default function Surface(props: SurfaceProps) {
     for (const id of seen.keys()) if (!ids.has(id)) seen.delete(id);
     return new Set(seen.keys());
   }, new Set<string>(), { equals: sameIds });
-  const domNodes = createMemo(() => (level() === "rects" ? [] : canvas().nodes.filter((n) => mounted().has(n.id))));
-  const domIds = createMemo(() => new Set(domNodes().map((n) => n.id)));
+  // Ids, not nodes, and equal while the same cards stay mounted in the same
+  // order, so a drag or an edit does not walk the cards' elements again.
+  const domIdList = createMemo(() => (level() === "rects" ? [] : canvas().nodes.filter((n) => mounted().has(n.id)).map((n) => n.id)), [], { equals: (a, b) => a.length === b.length && a.every((id, i) => id === b[i]) });
+  const domIds = createMemo<ReadonlySet<string>>(() => new Set(domIdList()));
   createEffect(() => {
     const show = shown();
     domIds();
@@ -797,7 +799,8 @@ export default function Surface(props: SurfaceProps) {
       add(b.id, `Arrow from ${cardTitle(a)}${label}.`);
     }
     return by;
-  });
+  // Equal after a move, so a drag does not redraw every card's attributes.
+  }, new Map<string, string[]>(), { equals: (a, b) => a.size === b.size && [...a].every(([id, l]) => { const m = b.get(id); return !!m && m.length === l.length && l.every((s, i) => s === m[i]); }) });
   const described = (n: CanvasNode) => [isSelected(n.id) ? "Selected." : "", ...(arrows().get(n.id) ?? [])].filter(Boolean).join(" ");
 
   // Cards an arrow from `from` may go to, in reading order starting after
@@ -1069,6 +1072,21 @@ export default function Surface(props: SurfaceProps) {
     if (y < 0 || y > size().height || bottom.x > size().width + b.width * view().zoom) return null;
     return { x, y, below, nodes, edges };
   });
+  // The bar's buttons change only with what kind of selection it is, not as
+  // the bar follows a pan, zoom or drag.
+  const barKind = createMemo(() => {
+    const b = bar();
+    if (!b) return null;
+    return b.nodes.length === 1 && b.nodes[0].type !== "group" && !b.edges.length ? "card" : b.nodes.length ? "cards" : "arrows";
+  });
+  const barActions = createMemo(() => {
+    const kind = barKind();
+    return [
+      ...(kind === "card" ? [{ label: "Connect", icon: <Spline size={14} />, run: () => { const one = bar()?.nodes[0]; if (one) startLinking(one); }, keys: "C" }] : []),
+      ...(kind !== "arrows" ? [{ label: "Duplicate", icon: <Copy size={14} />, run: duplicate, keys: "Mod+D" }] : []),
+      { label: "Delete", icon: <Trash2 size={14} />, run: removeSelected, keys: "Delete" }
+    ];
+  });
 
   const slotFor = (n: () => CanvasNode, level: () => Level): CardSlot => ({
     get node() { return n(); },
@@ -1163,7 +1181,7 @@ export default function Surface(props: SurfaceProps) {
       </Show>
       <div class="canvas-world" data-level={level()} style={{ transform: transformCss(view()), "--canvas-zoom": String(settledZoom()) }}>
         {/* By id, so a moved or edited card keeps its element and what is in it. */}
-        <For each={domNodes().map((n) => n.id)}>
+        <For each={domIdList()}>
           {(id) => (
             <Show when={byId().get(id)}>
               {(n) => <Card node={n()} label={props.cardLabel?.(n()) ?? cardTitle(n())} level={level()} selected={isSelected(id)} target={linking()?.to === id} described={described(n())} editing={editing() === id} handles={!props.readOnly && editing() !== id && selected().size === 1 && isSelected(id)} body={props.card && ((node) => props.card!(node, slotFor(n, level)))} />}
@@ -1203,11 +1221,7 @@ export default function Surface(props: SurfaceProps) {
       <Show when={bar()}>{(b) => (
         <SelectionBar x={b().x} y={b().y} below={b().below}
           colour={{ value: colourOf([...b().nodes, ...b().edges].map((x) => x.id)) || "none", choose: (v) => setColour([...b().nodes, ...b().edges].map((x) => x.id), v) }}
-          actions={[
-            ...(b().nodes.length === 1 && b().nodes[0].type !== "group" && !b().edges.length ? [{ label: "Connect", icon: <Spline size={14} />, run: () => startLinking(b().nodes[0]), keys: "C" }] : []),
-            ...(b().nodes.length ? [{ label: "Duplicate", icon: <Copy size={14} />, run: duplicate, keys: "Mod+D" }] : []),
-            { label: "Delete", icon: <Trash2 size={14} />, run: removeSelected, keys: "Delete" }
-          ]}
+          actions={barActions()}
           onMore={(p) => openMenu(p.x, p.y, true)} />
       )}</Show>
       <Show when={menu()} keyed>{(m) => <PointMenu at={m.at} label={m.label} entries={m.entries} onClose={() => { setMenu(null); root.focus({ preventScroll: true }); }} />}</Show>
