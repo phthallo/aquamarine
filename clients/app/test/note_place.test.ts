@@ -1,8 +1,7 @@
 import { afterEach, describe, it, expect, vi } from "vitest";
 import { clearNote, note } from "../src/notify";
 
-// jsdom lays nothing out, so the note, the bar and what is under a point are
-// given here: a 1024x768 window, the note 40px tall ending 24px above its
+// jsdom lays nothing out, so the note's and the bars' boxes are given here: a 1024x768 window, the note 40px tall ending 24px above its
 // bottom edge.
 const rect = (left: number, top: number, width: number, height: number) =>
   ({ left, top, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON() {} }) as DOMRect;
@@ -20,50 +19,52 @@ afterEach(() => {
 });
 
 describe("note placement", () => {
-  it("lifts a note that stays off a bar that appears, without measuring the page on every frame of a pan", async () => {
+  it("lifts a note that stays off a bar that appears, and measures nothing while the page changes elsewhere, such as a list or a pan", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "requestAnimationFrame", "cancelAnimationFrame", "Date"] });
-    let under: Element[] = [];
-    const probe = vi.fn((_x: number, _y: number) => under);
-    document.elementsFromPoint = probe;
     note("Send crash reports?", "", { label: "Open settings", run() {} }, { stay: true });
     const el = document.getElementById("note")!;
     el.style.bottom = "24px";
     el.getBoundingClientRect = () => rect(312, 704 - (Number.parseFloat(el.style.getPropertyValue("--note-lift")) || 0), 400, 40);
     await frames(2);
-    expect(probe).toHaveBeenCalled();
 
     const tray = document.createElement("div");
-    tray.style.position = "fixed";
-    tray.getBoundingClientRect = () => rect(0, 700, 1024, 68);
+    tray.className = "today-tray";
+    tray.setAttribute("data-bottom-chrome", "");
+    const measured = vi.fn(() => rect(0, 700, 1024, 68));
+    tray.getBoundingClientRect = measured;
     document.body.append(tray);
-    under = [tray];
     await frames(20);
     expect(el.style.getPropertyValue("--note-lift")).toBe("52px");
 
-    // A canvas pan: a transform written every frame for two seconds.
+    // A ticked task redrawn in a list, then a canvas pan: a transform
+    // written every frame for two seconds.
+    const list = document.createElement("ul");
+    document.body.append(list);
+    measured.mockClear();
+    list.append(document.createElement("li"));
+    list.firstElementChild!.className = "done";
     const world = document.createElement("div");
     document.body.append(world);
-    probe.mockClear();
     await frames(125, (i) => { world.style.transform = `translate(${i}px, 0)`; });
-    expect(probe).not.toHaveBeenCalled();
     await frames(20);
-    expect(probe).toHaveBeenCalled();
+    expect(measured).not.toHaveBeenCalled();
     expect(el.style.getPropertyValue("--note-lift")).toBe("52px");
     tray.remove();
+    list.remove();
     world.remove();
   });
 
   it.each([
-    ["marked as bottom chrome, such as the canvas toolbar or the bottom nav", true, "52px"],
-    ["not marked, such as a card on the page", false, "0px"]
-  ])("lifts off a bar along the bottom that is neither fixed nor sticky only when %s", async (_, marked, lift) => {
+    ["marked as bottom chrome, such as the canvas toolbar or the bottom nav", (bar: HTMLElement) => bar.setAttribute("data-bottom-chrome", ""), "52px"],
+    ["a document's status line", (bar: HTMLElement) => { bar.className = "doc-status"; }, "52px"],
+    ["not marked, such as a card on the page", () => {}, "0px"]
+  ])("lifts off a bar along the bottom only when it is %s", async (_, mark, lift) => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "requestAnimationFrame", "cancelAnimationFrame", "Date"] });
     const bar = document.createElement("div");
     bar.style.position = "absolute";
-    if (marked) bar.setAttribute("data-bottom-chrome", "");
+    mark(bar);
     bar.getBoundingClientRect = () => rect(312, 700, 400, 44);
     document.body.append(bar);
-    document.elementsFromPoint = () => [bar];
     note("Task done", "", { label: "Undo", run() {} }, { stay: true });
     const el = document.getElementById("note")!;
     el.style.bottom = "24px";
@@ -73,7 +74,7 @@ describe("note placement", () => {
     bar.remove();
   });
 
-  it("lifts off a marked toolbar narrower than the note that lies between the points it checks", async () => {
+  it("lifts off a marked toolbar narrower than the note and off its centre", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "requestAnimationFrame", "cancelAnimationFrame", "Date"] });
     // The note spans 312-712; the toolbar is centred on its pane, not on the window.
     const bar = document.createElement("div");
@@ -82,7 +83,6 @@ describe("note placement", () => {
     const box = rect(530, 700, 170, 44);
     bar.getBoundingClientRect = () => box;
     document.body.append(bar);
-    document.elementsFromPoint = (x, y) => (x >= box.left && x <= box.right && y >= box.top && y <= box.bottom ? [bar] : []);
     note("Send crash reports?", "", { label: "Open settings", run() {} }, { stay: true });
     const el = document.getElementById("note")!;
     el.style.bottom = "24px";

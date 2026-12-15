@@ -32,6 +32,7 @@ import { withSection } from "./note_section";
 import { isNote, isNoteOrCanvas } from "./page_kind";
 import { prefOf, preferencesOf } from "./preferences";
 import { CRASH_SCOPE } from "./crash_queue";
+import { nextTask } from "./next_task";
 
 const SYNC_EVERY = 30000;
 // While the window is visible and focused, so another member's or device's
@@ -199,9 +200,11 @@ type Sealable = "pages" | "calendar_events";
 // How long leaving a workspace waits for a sealed save of the outbox, a
 // capture message being kept, or the kept outbox being read.
 const HOLD_WAIT = 3000;
-// How long a plain save's records copy waits, from the first change, so a
+// How long a plain save's records copy waits after the last change, so a
 // run of changes writes it once and after the interaction (see snapshot).
+// It then waits for an idle moment, at most RECORDS_IDLE_WAIT.
 const RECORDS_DELAY = 500;
+const RECORDS_IDLE_WAIT = 1000;
 // How many newer saves `savesDone` waits for after the one in flight.
 const SAVE_PASSES = 4;
 // How long a switch or sign-out waits for the answer to the write being
@@ -527,7 +530,7 @@ export class Store extends EventTarget {
   private _saving: Promise<void> = Promise.resolve();
   // A plain save's records copy, waiting for writeRecords (see snapshot).
   private _recordsDue: (() => void) | null = null;
-  private _recordsTimer: ReturnType<typeof setTimeout> | null = null;
+  private _recordsWait: (() => void) | null = null;
   // Records restored sealed, standing in for their text until it opens.
   private _unopened = new Map<object, SavedSeal>();
   private _opening: Promise<void> | null = null;
@@ -4413,10 +4416,10 @@ export class Store extends EventTarget {
       this.keepOutbox(key, outbox, new Map());
       // The records copy costs the most and is only a cache: the outbox
       // just kept holds the change. It is written once for a run of
-      // changes, RECORDS_DELAY after the first, or at once by
-      // writeRecords (saveNow, leaving the workspace, stop).
+      // changes, after the last, or at once by writeRecords (saveNow,
+      // leaving the workspace, stop).
       this._recordsDue = () => store(this.savedText(data, new Map()));
-      this._recordsTimer ??= setTimeout(() => this.writeRecords(), RECORDS_DELAY);
+      this.recordsLater();
       this._savedSeq = seq;
       return this._outboxWrites;
     }
@@ -4684,10 +4687,26 @@ export class Store extends EventTarget {
       .then(() => (this.captureChat.keepsPending ? within(this.captureChat.keeping, HOLD_WAIT) : undefined));
   }
 
+  // Waits RECORDS_DELAY from this change, then for an idle moment, to write
+  // the records copy; a newer change starts the wait again. A crash before
+  // then loses nothing: the kept outbox is replayed at start.
+  private recordsLater() {
+    this._recordsWait?.();
+    let idle: number | null = null;
+    const timer = setTimeout(() => {
+      if (typeof requestIdleCallback === "function") idle = requestIdleCallback(() => this.writeRecords(), { timeout: RECORDS_IDLE_WAIT });
+      else nextTask(() => this.writeRecords());
+    }, RECORDS_DELAY);
+    this._recordsWait = () => {
+      clearTimeout(timer);
+      if (idle != null) cancelIdleCallback(idle);
+    };
+  }
+
   // Writes the records copy a plain save left waiting, if any.
   private writeRecords() {
-    if (this._recordsTimer) clearTimeout(this._recordsTimer);
-    this._recordsTimer = null;
+    this._recordsWait?.();
+    this._recordsWait = null;
     const due = this._recordsDue;
     this._recordsDue = null;
     due?.();
