@@ -29,7 +29,7 @@ import { EditorView } from "@codemirror/view";
 import { fillHostParts, prepareHtml, suggestions } from "../src/extensions/enhance";
 import { installAndEnable } from "../src/screens/settings/extensions";
 import { connectFrame, inlineFrame } from "../src/extensions/frame_host";
-import { autosave } from "../src/extensions/ui.js";
+import { autosave, chart, tagPicker } from "../src/extensions/ui.js";
 import { back } from "../src/android";
 import { drawIcons } from "../src/extensions/icons";
 import { linkPill, linkedFrom } from "../src/links";
@@ -2867,6 +2867,25 @@ describe("extension tabs", () => {
     [...document.querySelectorAll<HTMLButtonElement>("[role=dialog] button, [role=alertdialog] button")].find((b) => b.textContent === "Discard")!.click();
     await vi.waitFor(() => expect(historyBack).toHaveBeenCalledTimes(1));
     historyBack.mockRestore();
+    frame.destroy();
+  });
+
+  it("shows a chart's value on a tap and keeps it as the finger lifts, and focuses a tag box tapped beside its text box", async () => {
+    const frame = inlineFrame("view");
+    document.body.append(frame.el);
+    connectFrame(frame, { note: () => {}, url: () => {}, command: () => {}, suggest: () => [] });
+    frame.post({ t: "render", html: sanitizeView(`${chart({ type: "bar", data: [{ label: "Sep", value: 3 }, { label: "Oct", value: 5 }], format: String })}<form data-action="save">${tagPicker("tags", ["climbing"])}</form>`) });
+    await settle(); await settle();
+    const touch = (type: string) => { const e = new MouseEvent(type, { bubbles: true, clientX: 300, clientY: 50 }); Object.defineProperty(e, "pointerType", { value: "touch" }); return e; };
+    const svg = frame.el.querySelector(".ext-chart svg")!;
+    const tip = frame.el.querySelector<HTMLElement>(".ext-chart-tip")!;
+    svg.dispatchEvent(touch("pointerdown"));
+    expect([tip.hidden, tip.textContent]).toEqual([false, "Oct: 5"]);
+    svg.dispatchEvent(touch("pointerleave"));
+    expect(tip.hidden).toBe(false);
+
+    frame.el.querySelector<HTMLElement>(".ext-tag-input")!.click();
+    expect(document.activeElement).toBe(frame.el.querySelector(".ext-tag-input > input"));
     frame.destroy();
   });
 

@@ -251,6 +251,40 @@ function closeFrameLayer(e: KeyboardEvent) {
 }
 if (typeof window !== "undefined") window.addEventListener("keydown", closeFrameLayer, true);
 
+// The on-screen keyboard opening shrinks the viewport but leaves the page
+// where it was, which can put the field being typed in under the keyboard.
+// The frame with focus says where that field is, and the page scrolls by
+// only as much as brings it into view.
+const REVEAL_MARGIN = 16;
+function scrollParent(el: HTMLElement) {
+  for (let p = el.parentElement; p; p = p.parentElement) {
+    const y = getComputedStyle(p).overflowY;
+    if ((y === "auto" || y === "scroll") && p.scrollHeight > p.clientHeight) return p;
+  }
+  return null;
+}
+function reveal(el: HTMLElement, top: number, bottom: number) {
+  const view = window.visualViewport;
+  const box = el.getBoundingClientRect();
+  const parent = scrollParent(el);
+  const area = parent?.getBoundingClientRect();
+  const visibleTop = Math.max(view ? view.offsetTop : 0, area ? area.top : 0);
+  const visibleBottom = Math.min(view ? view.offsetTop + view.height : window.innerHeight, area ? area.bottom : Infinity);
+  const fieldTop = box.top + top;
+  const fieldBottom = box.top + bottom;
+  let by = 0;
+  if (fieldBottom > visibleBottom - REVEAL_MARGIN) by = fieldBottom - visibleBottom + REVEAL_MARGIN;
+  if (fieldTop - by < visibleTop + REVEAL_MARGIN) by = fieldTop - visibleTop - REVEAL_MARGIN;
+  if (Math.abs(by) < 1) return;
+  if (parent) parent.scrollTop += by;
+  else window.scrollBy(0, by);
+}
+if (typeof window !== "undefined") {
+  window.visualViewport?.addEventListener("resize", () => {
+    for (const frame of live) if (frame.el === document.activeElement) frame.post({ t: "reveal" });
+  });
+}
+
 // Answers the frame's messages, after checking each one's shape.
 export function connectFrame(frame: Frame, handlers: FrameHandlers) {
   let keys: string[] = [];
@@ -299,6 +333,9 @@ export function connectFrame(frame: Frame, handlers: FrameHandlers) {
         break;
       }
       case "keys": keys = strings(m.keys, 200, 20); break;
+      case "typing":
+        if (Number.isFinite(m.top) && Number.isFinite(m.bottom)) reveal(frame.el, m.top, m.bottom);
+        break;
       // Read by Android's Back (android.ts): an open menu closes first, and
       // a changed form asks before it is left.
       case "state":

@@ -857,6 +857,26 @@ dialog { border: 1px solid var(--line); border-radius: var(--radius-lg); backgro
   :root .wf-card :is(select, input:not([type="checkbox"], [type="radio"])) { min-height: 44px; }
   :root .wf-card .checks label { min-height: 44px; min-width: 44px; }
   :root :is(.settings label.check, .settings form label.row:has(> input:is([type="checkbox"], [type="radio"]))) { min-height: 44px; }
+  /* Extension views. Text buttons, links and tag chips keep their drawn
+     size and take an invisible area grown to 44px each way. */
+  :root :is(.ext-link, .ext-note, .ext-ref, .ext-html a, .ext-html button.chip.tag) { position: relative; }
+  :root :is(.ext-link, .ext-note, .ext-ref, .ext-html a, .ext-html button.chip.tag)::after { content: ""; position: absolute; inset-block: min(0px, calc(50% - 22px)); inset-inline: min(-4px, calc(50% - 22px)); }
+  /* Rows of them sit closer than 44px, so each row takes the height. */
+  :root :is(.ext-section li, .ext-mention-list > li, .ext-facts-list > dd):has(> :is(.ext-link, .ext-note, .ext-ref, a, button)) { display: flex; flex-wrap: wrap; align-items: center; column-gap: 0.3em; min-height: 44px; }
+  :root .ext-chip-remove { position: relative; }
+  :root .ext-chip-remove::after { content: ""; position: absolute; inset: -15px -6px; }
+  :root .ext-back { min-height: 44px; margin-bottom: 0; }
+  :root .ext-html :is(.btn, .btn-quiet, .btn-primary, .btn-danger) { min-width: 44px; }
+  :root :is(.ext-more-items > button, .ext-tabs > button, .ext-rows > li > button[data-go], .ext-table th button, .ext-html textarea) { min-height: 44px; }
+  :root .ext-combo-list li { display: flex; align-items: center; min-height: 44px; }
+  :root .ext-tag-input > input { min-height: 34px; }
+  /* The box sits at the label's start: the label reaches 16px before it. */
+  :root .ext-html label:has(> input:is([type="checkbox"], [type="radio"])) { min-height: 44px; margin-inline-start: -16px; padding-inline-start: 16px; }
+  :root .ext-checklist label { align-items: center; min-height: 44px; padding-block: 0; }
+  /* A finger scrolls over a sortable row and drags it by its grip. */
+  :root .ext-sortable > li { min-height: 44px; padding-block: 0; touch-action: pan-y; }
+  :root .ext-grip { position: relative; touch-action: none; }
+  :root .ext-grip::after { content: ""; position: absolute; inset: -15px -18px; }
 }
 
 .badge { display: inline-block; min-width: 18px; height: 18px; line-height: 18px; text-align: center; border-radius: var(--radius-lg); background: var(--accent); color: var(--accent-ink); font-size: var(--text-2xs); padding: 0 5px; }

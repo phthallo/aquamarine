@@ -110,16 +110,18 @@ function drawChart(fig) {
     });
   }
 
-  // Hover: the nearest point, with a crosshair on line charts.
+  // Hover, or a tap on a touch screen: the nearest point, with a crosshair
+  // on line charts. A finger leaves as it lifts, so a tap's tip stays.
   var cross = type === "bar" ? null : svg(doc, "line", { y1: pad.t, y2: pad.t + plotH, class: "cross", visibility: "hidden" }, root);
   var dot = type === "bar" ? null : svg(doc, "circle", { r: 4, class: "hover-dot", visibility: "hidden" }, root);
-  root.addEventListener("pointerleave", () => {
+  root.addEventListener("pointerleave", (e) => {
+    if (e.pointerType === "touch") return;
     tip.hidden = true;
     cross?.setAttribute("visibility", "hidden");
     dot?.setAttribute("visibility", "hidden");
     marks.forEach((m) => m.classList.remove("active"));
   });
-  root.addEventListener("pointermove", (e) => {
+  var point = (e) => {
     var box = root.getBoundingClientRect();
     var px = ((e.clientX - box.left) / (box.width || width)) * width;
     var i = type === "bar" ? Math.floor((px - pad.l) / step) : Math.round(((px - pad.l) / (plotW || 1)) * (points.length - 1));
@@ -137,7 +139,9 @@ function drawChart(fig) {
     var left = (xAt(i) / width) * (box.width || width);
     tip.style.left = `${Math.min(Math.max(left, 40), (box.width || width) - 40)}px`;
     tip.style.top = `${(y(v) / height) * (box.height || height)}px`;
-  });
+  };
+  root.addEventListener("pointermove", point);
+  root.addEventListener("pointerdown", point);
 
   fig.prepend(root);
   fig.append(tip);
@@ -305,6 +309,12 @@ function notePicker(input, suggest, kind) {
   input.replaceWith(wrap);
 }
 
+// The whole box around the chips is the text box's target, not only the
+// text box, which is shorter than a finger.
+function focusOnTap(wrap, chips, visible) {
+  wrap.addEventListener("click", (e) => { if (e.target === wrap || e.target === chips) visible.focus(); });
+}
+
 function tagPicker(input, suggest) {
   var doc = input.ownerDocument;
   var name = `${input.name}[]`;
@@ -368,6 +378,7 @@ function tagPicker(input, suggest) {
   visible.form?.addEventListener("submit", () => { if (visible.value.trim()) add(visible.value); }, { capture: true });
   paint();
   wrap.append(chips, visible, list, hiddens);
+  focusOnTap(wrap, chips, visible);
   input.replaceWith(wrap);
 }
 
@@ -422,6 +433,7 @@ function chipChooser(field, name, label, chosen, find) {
   });
   paint();
   wrap.append(chips, visible, list, hiddens);
+  focusOnTap(wrap, chips, visible);
   field.replaceWith(wrap);
 }
 
@@ -536,6 +548,8 @@ function enhanceReorder(root, done) {
     list.addEventListener("pointerdown", (e) => {
       var li = e.target.closest("li");
       if (e.button !== 0 || !li || li.parentElement !== list || e.target.closest("button, input, select, textarea, a")) return;
+      // A finger on the row scrolls the page; on the grip it moves the item.
+      if (e.pointerType === "touch" && !e.target.closest(".ext-grip")) return;
       var before = order(list).join("\n");
       var startY = e.clientY;
       var moving = false;
@@ -780,6 +794,14 @@ export function runFrame(root, port, keys, own) {
     else if (m.t === "suggested") { var done = waiting.get(m.id); waiting.delete(m.id); done?.(Array.isArray(m.options) ? m.options : []); }
     else if (m.t === "key") shortcutTarget(root, String(m.key), !!m.shift)?.click();
     else if (m.t === "escape") closeLayer();
+    else if (m.t === "reveal") {
+      // Where the field being typed in is, so the app can keep it above the keyboard.
+      var field = doc.activeElement;
+      if (field && root.contains(field) && typing(field)) {
+        var box = field.getBoundingClientRect();
+        port.post({ t: "typing", top: box.top, bottom: box.bottom });
+      }
+    }
   });
 
   // The record under the pointer or with focus, so the app's AI key can ask
