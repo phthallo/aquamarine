@@ -226,7 +226,7 @@ Files: `clients/app/src/screens/ai_bar.tsx`, `clients/app/src/dnd.ts` (`answer` 
 
 ### Phase 7: phone and Android polish (3 h, after phases 4 and 5)
 
-1. Phone layout: toolbar at the bottom, cards add from a sheet, long-press to select, two-finger pan, no hover handles.
+1. Phone layout: toolbar at the bottom, cards add from a sheet, long-press to select, no hover handles. One finger pans and two fingers pinch, as in the surface and most canvas apps; fingers never draw, so one-finger pan conflicts with nothing. A list button shows the cards as a list for reading and editing text.
 2. Android stylus test on device by the owner (agents cannot use the device).
 3. Screenshots at 390×844 of the fixture canvas, light and dark.
 

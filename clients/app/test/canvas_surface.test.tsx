@@ -1,20 +1,21 @@
-import { afterEach, describe, expect, it, onTestFinished } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { render } from "solid-js/web";
-import Surface from "../src/canvas/surface";
+import Surface, { type InkSlot } from "../src/canvas/surface";
+import { PRESS_MS } from "../src/canvas/touch";
 import { parseCanvas, serializeCanvas, type Canvas, type CanvasNode } from "../src/canvas/model";
 
 const card = (id: string, x: number, y = 0, extra: Partial<CanvasNode> = {}): CanvasNode =>
   ({ id, type: "text", text: `Card ${id}`, x, y, width: 100, height: 100, ...extra }) as CanvasNode;
 
 // jsdom lays nothing out: the surface is 800×600 at the top left of the window.
-function mount(canvas: Canvas) {
+function mount(canvas: Canvas, ink?: (slot: InkSlot) => void) {
   const proto = HTMLElement.prototype as unknown as { getBoundingClientRect?: () => DOMRect };
   proto.getBoundingClientRect = () => new DOMRect(0, 0, 800, 600);
   onTestFinished(() => { delete proto.getBoundingClientRect; });
   const bodies: string[] = [];
   const host = document.createElement("div");
   document.body.append(host);
-  const dispose = render(() => <Surface body={serializeCanvas(canvas)} onBody={(b) => bodies.push(b)} />, host);
+  const dispose = render(() => <Surface body={serializeCanvas(canvas)} onBody={(b) => bodies.push(b)} ink={ink && ((slot) => { ink(slot); return null; })} />, host);
   onTestFinished(() => { dispose(); host.remove(); });
   const surface = host.querySelector<HTMLElement>(".canvas-surface")!;
   const key = (key: string, opts: KeyboardEventInit = {}) => surface.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...opts }));
@@ -24,6 +25,31 @@ function mount(canvas: Canvas) {
 }
 
 afterEach(() => document.getElementById("note")?.remove());
+
+// One finger on the surface: jsdom has no PointerEvent or layout, so the
+// finger is a MouseEvent with touch fields, the clock is set by hand and the
+// point under the finger is `under`.
+function finger(surface: HTMLElement) {
+  let now = 0;
+  let under: Element = surface;
+  vi.spyOn(performance, "now").mockImplementation(() => now);
+  const doc = document as unknown as { elementFromPoint?: (x: number, y: number) => Element | null };
+  doc.elementFromPoint = () => under;
+  onTestFinished(() => { vi.restoreAllMocks(); delete doc.elementFromPoint; });
+  const send = (type: string, x: number, y: number) => {
+    const e = new MouseEvent(type, { bubbles: true, clientX: x, clientY: y, button: 0 });
+    Object.defineProperties(e, { pointerType: { value: "touch" }, pointerId: { value: 7 } });
+    // Later events go to the surface, which captures the pointer.
+    (type === "pointerdown" ? under : surface).dispatchEvent(e);
+  };
+  return {
+    on(id: string) { under = surface.querySelector(`[data-node="${id}"]`)!; },
+    at(ms: number) { now = ms; },
+    down: (x: number, y: number) => send("pointerdown", x, y),
+    move: (x: number, y: number) => send("pointermove", x, y),
+    up: (x: number, y: number) => send("pointerup", x, y)
+  };
+}
 
 describe("canvas surface", () => {
   it("puts only the cards in view and a quarter screen around it in the page, in full once zoomed in", () => {
@@ -141,6 +167,72 @@ describe("canvas surface", () => {
     expect(el.classList.contains("editing")).toBe(true);
     el.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     expect(el.classList.contains("editing")).toBe(false);
+  });
+
+  it("selects a card with a tap and starts editing it with a second tap", () => {
+    const { surface } = mount({ nodes: [card("A", 0)], edges: [] });
+    const f = finger(surface);
+    f.on("A");
+    f.down(400, 300);
+    f.up(400, 300);
+    const el = () => surface.querySelector<HTMLElement>('[data-node="A"]')!;
+    expect([el().classList.contains("selected"), el().classList.contains("editing")]).toEqual([true, false]);
+    f.at(1000);
+    f.down(400, 300);
+    f.up(400, 300);
+    expect(el().classList.contains("editing")).toBe(true);
+  });
+
+  it("pans when a finger drags a card at once, and moves a long-pressed card in canvas units as one undo step", () => {
+    const { surface, key, saved, bodies } = mount({ nodes: [card("A", 0), card("B", 0, 200)], edges: [] });
+    for (let i = 0; i < 3; i++) key("+");
+    const zoom = Number(/scale\(([\d.]+)\)/.exec(surface.querySelector<HTMLElement>(".canvas-world")!.style.transform)![1]);
+    expect(zoom).not.toBe(1);
+    const f = finger(surface);
+    f.on("B");
+    f.down(400, 300);
+    f.move(400, 340);
+    f.up(400, 340);
+    expect(bodies).toEqual([]);
+    f.on("A");
+    f.at(1000);
+    f.down(400, 300);
+    f.at(1000 + PRESS_MS + 10);
+    f.move(400 + 40 * zoom, 300 + 20 * zoom);
+    f.move(400 + 60 * zoom, 300 + 30 * zoom);
+    f.up(400 + 60 * zoom, 300 + 30 * zoom);
+    expect(saved().nodes.map((n) => [n.id, Math.round(n.x), Math.round(n.y)])).toEqual([["A", 60, 30], ["B", 0, 200]]);
+    const count = bodies.length;
+    key("z", { ctrlKey: true });
+    expect(bodies.length).toBe(count + 1);
+    expect(saved().nodes.map((n) => [n.id, n.x, n.y])).toEqual([["A", 0, 0], ["B", 0, 200]]);
+  });
+
+  it("puts a held card back when a pen comes down, and ignores fingers while the pen draws", () => {
+    let slot!: InkSlot;
+    const { surface, bodies } = mount({ nodes: [card("A", 0)], edges: [] }, (s) => (slot = s));
+    const f = finger(surface);
+    f.on("A");
+    f.down(400, 300);
+    f.at(PRESS_MS + 10);
+    f.move(450, 320);
+    slot.setDrawing(true);
+    f.move(500, 340);
+    f.up(500, 340);
+    const left = () => surface.querySelector<HTMLElement>('[data-node="A"]')!.style.left;
+    expect([left(), bodies.length]).toEqual(["0px", 0]);
+    // A palm that lands mid-stroke and moves pans nothing.
+    const world = surface.querySelector<HTMLElement>(".canvas-world")!.style.transform;
+    f.at(5000);
+    f.down(100, 100);
+    f.move(200, 200);
+    f.up(200, 200);
+    expect(surface.querySelector<HTMLElement>(".canvas-world")!.style.transform).toBe(world);
+    slot.setDrawing(false);
+    f.at(9000);
+    f.down(100, 100);
+    f.move(200, 200);
+    expect(surface.querySelector<HTMLElement>(".canvas-world")!.style.transform).not.toBe(world);
   });
 
   it("draws a group around the selection with Ctrl+G, and moving the group moves the cards inside it", () => {

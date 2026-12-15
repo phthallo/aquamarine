@@ -3,10 +3,12 @@
 // in the DOM; past a cap, or zoomed far out, cards are drawn simpler, down to
 // rectangles in one 2D canvas (levels in ./viewport.ts).
 //
-// Pointer: drag empty space, Space+drag, the middle button or two fingers
-// to pan; Shift+drag on empty space to select with a box; the wheel pans,
-// Ctrl+wheel and pinch zoom. Keys: + - 0, arrows, Tab, Enter, Escape,
-// Delete, Ctrl+D, Ctrl+G, Ctrl+] and Ctrl+[, Ctrl+Z.
+// Pointer: drag empty space, Space+drag or the middle button to pan;
+// Shift+drag on empty space to select with a box; the wheel pans, Ctrl+wheel
+// zooms. Touch (./touch.ts): one finger pans, a tap selects and a second tap
+// opens, a long press adds a card to the selection and drags it, two fingers
+// pinch. Fingers do nothing while a pen draws.
+// Keys: + - 0, arrows, Tab, Enter, Escape, Delete, Ctrl+D, Ctrl+G, Ctrl+] and Ctrl+[, Ctrl+Z.
 
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack, type Accessor, type JSX } from "solid-js";
 import { deleteNote } from "../notify";
@@ -15,6 +17,7 @@ import { COARSE, NARROW, useMedia } from "../ui/responsive";
 import { addEdge, nodeId, deleteEdges, deleteNodes, duplicateNodes, groupAround, labelEdge, moveNodes, resizeNode, restack } from "./edit";
 import { anchor, edgePoints, Edges, labelAt, type Point } from "./edges";
 import { fileNoteTitle, parseCanvas, serializeCanvas, type Canvas, type CanvasEdge, type CanvasNode, type Side } from "./model";
+import { TouchGestures, type Gesture } from "./touch";
 import { cull, DOM_CAP, drawnRect, fit, levelFor, openingView, panBy, readingOrder, toCanvas, transformCss, wheelFactor, zoomAt, type Box, type Level, type View } from "./viewport";
 import "../styles/canvas.css";
 
@@ -28,6 +31,9 @@ export interface InkSlot {
   // One undo step; does nothing while read only.
   commit(next: Canvas): void;
   readonly readOnly: boolean;
+  // The ink layer says when a pen stroke starts and ends: fingers are palms
+  // meanwhile.
+  setDrawing(on: boolean): void;
 }
 
 // What a card body (canvas/cards) gets from the surface. Its fields are
@@ -96,8 +102,7 @@ type Drag =
   | { kind: "move"; id: number; x: number; y: number; before: Canvas; ids: string[]; moved: boolean }
   | { kind: "resize"; id: number; x: number; y: number; before: Canvas; node: CanvasNode }
   | { kind: "marquee"; id: number; from: Point; to: Point; add: Set<string> }
-  | { kind: "edge"; id: number; from: string; side: Side; to: Point }
-  | { kind: "pinch"; ids: [number, number]; start: View; mid: Point; dist: number };
+  | { kind: "edge"; id: number; from: string; side: Side; to: Point };
 
 export default function Surface(props: SurfaceProps) {
   let root!: HTMLDivElement;
@@ -117,7 +122,6 @@ export default function Surface(props: SurfaceProps) {
   const [space, setSpace] = createSignal(false);
   const undos: Canvas[] = [];
   const redos: Canvas[] = [];
-  const touches = new Map<number, Point>();
   let fitted = false;
   let closed!: () => void;
   const gone = new Promise<void>((r) => (closed = r));
@@ -260,14 +264,13 @@ export default function Surface(props: SurfaceProps) {
       if (!isSelected(live.dataset.node!)) setSelected(new Set([live.dataset.node!]));
       return;
     }
-    if (e.pointerType === "touch") {
-      touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (touches.size === 2) {
-        const [a, b] = [...touches.entries()];
-        const mid = local((a[1].x + b[1].x) / 2, (a[1].y + b[1].y) / 2);
-        setDrag({ kind: "pinch", ids: [a[0], b[0]], start: view(), mid, dist: Math.hypot(a[1].x - b[1].x, a[1].y - b[1].y) || 1 });
-        return;
-      }
+    // A finger on a selected card's handle resizes or connects like a mouse;
+    // every other finger goes to the gesture model.
+    if (e.pointerType === "touch" && !onSelectedHandle(target)) {
+      if (drawing) return;
+      root.setPointerCapture?.(e.pointerId);
+      gesture(fingers.down(e, performance.now()));
+      return;
     }
     if (e.pointerType === "mouse" && e.button !== 0 && e.button !== 1) return;
     root.setPointerCapture?.(e.pointerId);
@@ -302,18 +305,9 @@ export default function Surface(props: SurfaceProps) {
   }
 
   function onPointerMove(e: PointerEvent) {
-    if (touches.has(e.pointerId)) touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (e.pointerType === "touch") gesture(fingers.move(e, performance.now()));
     const d = drag();
-    if (!d) return;
-    if (d.kind === "pinch") {
-      const a = touches.get(d.ids[0]), b = touches.get(d.ids[1]);
-      if (!a || !b) return;
-      const mid = local((a.x + b.x) / 2, (a.y + b.y) / 2);
-      const zoomed = zoomAt(d.start, d.mid.x, d.mid.y, Math.hypot(a.x - b.x, a.y - b.y) / d.dist);
-      setView(panBy(zoomed, mid.x - d.mid.x, mid.y - d.mid.y));
-      return;
-    }
-    if (e.pointerId !== d.id) return;
+    if (!d || e.pointerId !== d.id) return;
     const far = "x" in d && Math.hypot(e.clientX - d.x, e.clientY - d.y) >= CLICK_SLOP;
     switch (d.kind) {
       case "pan":
@@ -344,14 +338,9 @@ export default function Surface(props: SurfaceProps) {
   }
 
   function onPointerUp(e: PointerEvent) {
-    touches.delete(e.pointerId);
+    if (e.pointerType === "touch") gesture(fingers.up(e, performance.now()));
     const d = drag();
-    if (!d) return;
-    if (d.kind === "pinch") {
-      if (touches.size < 2) setDrag(null);
-      return;
-    }
-    if (e.pointerId !== d.id) return;
+    if (!d || e.pointerId !== d.id) return;
     setDrag(null);
     switch (d.kind) {
       case "pan":
@@ -384,11 +373,80 @@ export default function Surface(props: SurfaceProps) {
   }
 
   function onPointerCancel(e: PointerEvent) {
-    touches.delete(e.pointerId);
+    if (e.pointerType === "touch") gesture(fingers.cancel(e));
     const d = drag();
-    if (!d) return;
-    if ((d.kind === "move" || d.kind === "resize") && d.id === e.pointerId) setCanvas(d.before);
-    if (d.kind === "pinch" || ("id" in d && d.id === e.pointerId)) setDrag(null);
+    if (!d || d.id !== e.pointerId) return;
+    if (d.kind === "move" || d.kind === "resize") setCanvas(d.before);
+    setDrag(null);
+  }
+
+  // Touch: ./touch.ts decides the gesture, this applies it. A press adds the
+  // card under the finger to the selection, and the drag after it moves the
+  // selection as one undo step.
+  const fingers = new TouchGestures();
+  let drawing = false;
+  let pressTimer: ReturnType<typeof setTimeout> | undefined;
+  let held: { before: Canvas; ids: string[]; dx: number; dy: number } | null = null;
+  onCleanup(() => clearTimeout(pressTimer));
+
+  function onSelectedHandle(target: Element) {
+    const id = target.closest("[data-handle]") && target.closest<HTMLElement>("[data-node]")?.dataset.node;
+    return !!id && isSelected(id);
+  }
+
+  function cardAt(clientX: number, clientY: number) {
+    const el = document.elementFromPoint(clientX, clientY)?.closest<HTMLElement>("[data-node]");
+    return el && root.contains(el) ? el.dataset.node! : null;
+  }
+
+  function gesture(out: Gesture[]) {
+    for (const g of out) {
+      switch (g.type) {
+        case "tap": {
+          const id = cardAt(g.x, g.y);
+          const n = id ? node(id) : undefined;
+          if (!n) setSelected(new Set<string>());
+          else if (isSelected(n.id) && selected().size === 1) open(n);
+          else setSelected(new Set([n.id]));
+          break;
+        }
+        case "pan":
+          setView(panBy(view(), g.dx, g.dy));
+          break;
+        case "pinch": {
+          const c = local(g.cx, g.cy);
+          setView(panBy(zoomAt(view(), c.x, c.y, g.scale), g.dx, g.dy));
+          break;
+        }
+        case "press": {
+          const id = cardAt(g.x, g.y);
+          if (!id || !byId().has(id)) break;
+          if (!isSelected(id)) setSelected(new Set([...selected(), id]));
+          navigator.vibrate?.(10);
+          if (!props.readOnly) held = { before: canvas(), ids: [...selected()].filter((s) => byId().has(s)), dx: 0, dy: 0 };
+          break;
+        }
+        case "drag":
+          if (held) {
+            const z = view().zoom;
+            held.dx += g.dx / z;
+            held.dy += g.dy / z;
+            setCanvas(moveNodes(held.before, held.ids, held.dx, held.dy));
+          }
+          break;
+        case "release":
+          if (held && (held.dx || held.dy)) commit(canvas(), held.before);
+          held = null;
+          break;
+        case "cancel":
+          if (held) setCanvas(held.before);
+          held = null;
+          break;
+      }
+    }
+    clearTimeout(pressTimer);
+    const at = fingers.deadline();
+    if (at !== null) pressTimer = setTimeout(() => gesture(fingers.tick(performance.now())), Math.max(0, at - performance.now()));
   }
 
   const marqueeBox = (d: { from: Point; to: Point }): Box => ({
@@ -556,14 +614,18 @@ export default function Surface(props: SurfaceProps) {
     get root() { return root; },
     get canvas() { return canvas(); },
     commit: (next) => commit(next),
-    get readOnly() { return !!props.readOnly; }
+    get readOnly() { return !!props.readOnly; },
+    setDrawing(on) {
+      drawing = on;
+      if (on) gesture(fingers.penDown());
+    }
   };
 
   return (
     <div
       ref={root}
       class="canvas-surface"
-      classList={{ panning: drag()?.kind === "pan" || drag()?.kind === "pinch" || space() }}
+      classList={{ panning: drag()?.kind === "pan" || space() }}
       tabindex="0"
       role="application"
       aria-roledescription="canvas"
