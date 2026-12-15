@@ -2,7 +2,8 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
-import { InkLayer, type InkHost } from "../src/canvas/ink_layer";
+import { InkLayer } from "../src/canvas/ink_layer";
+import type { InkSlot } from "../src/canvas/surface";
 import { readInk, type Stroke } from "../src/canvas/ink";
 import { INK } from "../src/canvas/merge";
 import type { Canvas } from "../src/canvas/model";
@@ -45,7 +46,8 @@ function mount(start: Canvas, size?: { width: number; height: number }) {
   document.addEventListener("pointerdown", onDown);
   document.addEventListener("keydown", onKey);
   document.addEventListener("dblclick", onDbl);
-  const host: InkHost = {
+  let added = 0;
+  const host: InkSlot = {
     view,
     toCanvas: (x, y) => ({ x: x / 2, y: y / 2 }),
     root,
@@ -53,7 +55,7 @@ function mount(start: Canvas, size?: { width: number; height: number }) {
     commit(next) { commits.push(next); setCanvas(next); },
     readOnly: false,
     setDrawing: (on) => drawing.push(on),
-    addText() {}
+    addText() { added++; }
   };
   const dispose = render(() => <InkLayer slot={host} />, root);
   const send = (type: string, init: PointerEventInit, on: Element = empty) => on.dispatchEvent(new FakePointer(type, { bubbles: true, cancelable: true, ...init }));
@@ -66,7 +68,7 @@ function mount(start: Canvas, size?: { width: number; height: number }) {
     document.removeEventListener("keydown", onKey);
     document.removeEventListener("dblclick", onDbl);
   });
-  return { root, card, commits, drawing, surface, keys, dblclicks, send, press, dblclick, setView };
+  return { root, card, commits, drawing, surface, keys, dblclicks, send, press, dblclick, setView, added: () => added };
 }
 
 const cleanups: (() => void)[] = [];
@@ -189,5 +191,23 @@ describe("the canvas ink layer", () => {
     await vi.waitFor(() => expect(drawn()).toBe(2));
     setView({ x: 0, y: -9980, zoom: 2 });
     expect(drawn()).toBe(1);
+  });
+
+  it("saves the next stroke in the colour picked from the toolbar's colour button", async () => {
+    const { root, commits, send, press } = mount({ nodes: [], edges: [] });
+    press("p");
+    root.querySelector<HTMLElement>('[aria-label="Colour: Ink"]')?.click();
+    await vi.waitFor(() => expect(document.querySelector('[role="radio"][aria-label="Red"]')).not.toBeNull());
+    document.querySelector<HTMLElement>('[role="radio"][aria-label="Red"]')?.click();
+    send("pointerdown", { pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 10, button: 0, buttons: 1 });
+    send("pointerup", { pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 10 });
+    expect(readInk(commits.at(-1) ?? { nodes: [], edges: [] })).toEqual([{ id: expect.any(String), points: [[5, 5]], size: 4, color: "1" }]);
+    expect(root.querySelector('[aria-label="Colour: Red"]')?.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("asks the surface for a text card from the toolbar's Add text card button", () => {
+    const { root, added } = mount({ nodes: [], edges: [] });
+    root.querySelector<HTMLElement>('[aria-label="Add text card"]')?.click();
+    expect(added()).toBe(1);
   });
 });

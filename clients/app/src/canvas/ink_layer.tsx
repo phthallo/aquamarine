@@ -9,8 +9,12 @@
 
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, untrack } from "solid-js";
 import { Portal } from "solid-js/web";
-import { Eraser, MousePointer2, PenLine } from "lucide-solid";
+import { Circle, Eraser, MousePointer2, PenLine, Plus } from "lucide-solid";
+import { ColorSwatches } from "~/ui/color-swatches";
 import { IconButton } from "~/ui/icon-button";
+import { Popover, PopoverContent, PopoverTrigger } from "~/ui/popover";
+import { NARROW, useMedia } from "~/ui/responsive";
+import { Segmented } from "~/ui/segmented";
 import { erasedBy, INK_COLORS, INK_SIZES, makeStroke, readInk, strokeBounds, writeInk, type InkPoint, type Sample, type Stroke } from "./ink";
 import { drawnRect, MARGIN, overlaps, type Box } from "./viewport";
 import { loadFreehand, strokePath } from "./ink_path";
@@ -18,9 +22,6 @@ import { PenInput, type Tool } from "./pen_input";
 import type { InkSlot } from "./surface";
 import "../styles/canvas_ink.css";
 
-// The surface's slot. setDrawing, when the surface has it, tells its touch
-// gestures that a stroke is being drawn.
-export type InkHost = InkSlot & { setDrawing?: ((on: boolean) => void) | undefined };
 
 // The eraser's reach, in screen pixels.
 const ERASER_RADIUS = 8;
@@ -30,17 +31,34 @@ const SURFACE_TARGETS = "[data-node], [data-handle], .canvas-edge, .canvas-edge-
 // The drawn region is narrowed again once it is this many screens wide.
 const REGION_SHRINK = 4;
 const contains = (outer: Box, inner: Box) => inner.x >= outer.x && inner.y >= outer.y && inner.x + inner.width <= outer.x + outer.width && inner.y + inner.height <= outer.y + outer.height;
-const COLOR_NAMES: Record<string, string> = { "1": "Red", "2": "Orange", "3": "Yellow", "4": "Green", "5": "Cyan", "6": "Purple" };
+// The colour picker's names for the stroke colours it sets: the ink colour,
+// then the JSON Canvas presets.
+const SWATCH: Record<string, string | undefined> = { ink: undefined, red: "1", orange: "2", yellow: "3", green: "4", cyan: "5", purple: "6" };
+const SWATCHES = Object.keys(SWATCH);
+const swatchOf = (color: string | undefined) => SWATCHES.find((k) => SWATCH[k] === color) ?? "ink";
+const SIZE_NAMES = ["Thin", "Medium", "Thick"];
+const capital = (s: string) => s[0].toUpperCase() + s.slice(1);
 
-export const inkFill = (color: string | undefined) => (color === undefined ? "var(--ink)" : color in COLOR_NAMES ? `var(--canvas-ink-${color})` : color);
+export const inkFill = (color: string | undefined) => (color === undefined ? "var(--ink)" : (INK_COLORS as readonly string[]).includes(color) ? `var(--canvas-c${color})` : color);
 
 type Freehand = Awaited<ReturnType<typeof loadFreehand>>;
 
-export function InkLayer(props: { slot: InkHost }) {
+export function InkLayer(props: { slot: InkSlot }) {
   const slot = props.slot;
   const [tool, setTool] = createSignal<Tool>("select");
   const [size, setSize] = createSignal<number>(INK_SIZES[1]);
   const [color, setColor] = createSignal<string | undefined>(undefined);
+  const [colorsOpen, setColorsOpen] = createSignal(false);
+  const narrow = useMedia(NARROW);
+  const sizes = () => (
+    <Segmented
+      class="icon-segment"
+      label="Size"
+      value={String(size())}
+      onChange={(v) => setSize(Number(v))}
+      options={INK_SIZES.map((s, i) => [String(s), <Circle size={(s + 2) * 1.2} fill="currentColor" stroke="none" />, SIZE_NAMES[i]] as const)}
+    />
+  );
   const [freehand, setFreehand] = createSignal<Freehand | null>(null);
   // The stroke being drawn, as points so far; null when none.
   const [live, setLive] = createSignal<{ points: InkPoint[]; pen: boolean } | null>(null);
@@ -103,7 +121,7 @@ export function InkLayer(props: { slot: InkHost }) {
 
   function finish(pointerId: number) {
     slot.root.releasePointerCapture?.(pointerId);
-    slot.setDrawing?.(false);
+    slot.setDrawing(false);
     setLive(null);
     setErasing(new Set<string>());
     last = null;
@@ -131,7 +149,7 @@ export function InkLayer(props: { slot: InkHost }) {
     e.stopPropagation();
     e.preventDefault();
     slot.root.setPointerCapture?.(e.pointerId);
-    slot.setDrawing?.(true);
+    slot.setDrawing(true);
     if (what === "erase") {
       last = null;
       for (const s of input.samplesSoFar) erase(s);
@@ -222,7 +240,7 @@ export function InkLayer(props: { slot: InkHost }) {
       root.removeEventListener("pointercancel", cancel, true);
       root.removeEventListener("keydown", key, true);
       root.removeEventListener("dblclick", dblclick, true);
-      if (input.cancel()) slot.setDrawing?.(false);
+      if (input.cancel()) slot.setDrawing(false);
       delete root.dataset.inkTool;
     });
   });
@@ -252,26 +270,34 @@ export function InkLayer(props: { slot: InkHost }) {
       <Show when={mounted() && !slot.readOnly}>
         <Portal mount={slot.root}>
           <div class="canvas-ink-tools" role="toolbar" aria-label="Pen">
-            <IconButton size="sm" label="Select" pressed={tool() === "select"} onClick={() => setTool("select")}><MousePointer2 size={14} /></IconButton>
-            <IconButton size="sm" label="Pen (P)" pressed={tool() === "pen"} onClick={() => setTool("pen")}><PenLine size={14} /></IconButton>
-            <IconButton size="sm" label="Eraser (E)" pressed={tool() === "eraser"} onClick={() => setTool("eraser")}><Eraser size={14} /></IconButton>
+            <Segmented<Tool>
+              class="icon-segment"
+              label="Tool"
+              value={tool()}
+              onChange={setTool}
+              options={[
+                ["select", <MousePointer2 size={14} />, "Select"],
+                ["pen", <PenLine size={14} />, "Pen", "Pen (P)"],
+                ["eraser", <Eraser size={14} />, "Eraser", "Eraser (E)"]
+              ]}
+            />
+            <IconButton size="sm" label="Add text card" onClick={() => slot.addText()}><Plus size={14} /></IconButton>
             <Show when={tool() === "pen"}>
-              <span class="canvas-ink-sep" />
-              <For each={INK_SIZES}>
-                {(s, i) => (
-                  <IconButton size="sm" label={["Thin", "Medium", "Thick"][i()] ?? `${s}`} pressed={size() === s} onClick={() => setSize(s)}>
-                    <span class="canvas-ink-dot" style={{ width: `${s + 2}px`, height: `${s + 2}px` }} />
-                  </IconButton>
-                )}
-              </For>
-              <span class="canvas-ink-sep" />
-              <For each={[undefined, ...INK_COLORS]}>
-                {(c) => (
-                  <IconButton size="sm" label={c ? COLOR_NAMES[c] ?? c : "Ink"} pressed={color() === c} onClick={() => setColor(c)}>
-                    <span class="canvas-ink-swatch" style={{ background: inkFill(c) }} />
-                  </IconButton>
-                )}
-              </For>
+              <Show when={!narrow()}>{sizes()}</Show>
+              <Popover open={colorsOpen()} onOpenChange={setColorsOpen} placement="top">
+                <PopoverTrigger as={IconButton} size="sm" label={narrow() ? "Size and colour" : `Colour: ${capital(swatchOf(color()))}`}>
+                  <Circle size={14} fill={inkFill(color())} stroke="none" />
+                </PopoverTrigger>
+                {/* Solid hands a portal's events on to the surface, which would take the press. */}
+                <PopoverContent class="flex w-auto flex-col items-start gap-2 p-2" onPointerDown={(e: PointerEvent) => e.stopPropagation()}>
+                  {/* A phone's bar has no room for the sizes. */}
+                  <Show when={narrow()}>{sizes()}</Show>
+                  {/* A click or tap picks and closes; arrow keys move the choice and leave it open. */}
+                  <div onClick={() => setColorsOpen(false)}>
+                    <ColorSwatches label="Colour" colors={SWATCHES} value={swatchOf(color())} onChange={(n) => setColor(SWATCH[n])} fill={(n) => inkFill(SWATCH[n])} />
+                  </div>
+                </PopoverContent>
+              </Popover>
             </Show>
           </div>
         </Portal>
