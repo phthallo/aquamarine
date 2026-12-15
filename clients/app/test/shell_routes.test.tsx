@@ -64,6 +64,28 @@ describe("the sidebar in the shell", () => {
     expect(stops.at(-1)!.getAttribute("aria-label")).toBe("Resize sidebar");
     dispose();
   });
+
+  // The served page has <base href="/client/">, so a followed "#/…" link
+  // would leave the app for /client/.
+  it.each([
+    ["off", false],
+    ["on", true]
+  ])("opens a link's route in the app with double-click new tab %s", async (_name, on) => {
+    const server = fakeServer({ preferences: { double_click_new_tab: on } });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    location.hash = "#/today";
+    const root = document.createElement("div");
+    document.body.append(root);
+    const dispose = render(() => <Shell store={store} />, root);
+    await wait(30);
+    const click = new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1, button: 0 });
+    root.querySelector<HTMLElement>('.side nav a[href="#/calendar"]')!.dispatchEvent(click);
+    await wait(300);
+    expect(click.defaultPrevented).toBe(true);
+    expect(location.hash).toBe("#/calendar");
+    dispose();
+  });
 });
 
 describe("a tag chip in the shell", () => {

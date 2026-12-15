@@ -258,7 +258,7 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
     const window = workWindow(s, today(), tz());
     const { scheduled, doneToday, unscheduled } = sorted();
     return buildTimeline({
-      now: now(), workStart: window.start, workEnd: window.end, dayEnd: dayEnd(),
+      now: now(), workStart: window.start, workEnd: window.end, dayStart: instant(today(), 0, 0, tz()).getTime(), dayEnd: dayEnd(),
       events: day().events || [], scheduled, doneToday,
       unscheduled: unscheduled.filter((t) => !asking().includes(t.id)),
       skipped: props.later.ids(), picked: picked(),
@@ -271,11 +271,13 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
     const left = scheduled.filter((t) => t.status !== "done").length + unscheduled.filter((t) => t.due_on === today()).length;
     return { done, total: done + left };
   });
-  // Done rows and rows already over fold into one line. A task finished
-  // early can sort after Now, so done rows fold wherever they are; a task or
-  // event still running stays in view.
+  // Rows whose time has passed fold into one line: tasks and events once they
+  // end, done rows at once. A done row not finished today sits at its
+  // scheduled time, which can still be ahead, so it waits for that time.
+  // `now` ticks once a minute, so a task just finished is not compared to it.
   const split = createMemo(() => {
-    const over = (r: Row) => r.kind === "done" || ((r.kind === "task" || r.kind === "event") && rowEnd(r) <= now());
+    const finishedAt = (r: Extract<Row, { kind: "done" }>) => r.at === Date.parse(r.task.completed_at || "");
+    const over = (r: Row) => (r.kind === "done" && (finishedAt(r) || r.at <= now())) || ((r.kind === "task" || r.kind === "event") && rowEnd(r) <= now());
     const rows = timeline().rows;
     return { earlier: rows.filter(over), rest: rows.filter((r) => !over(r)) };
   });
@@ -356,11 +358,14 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
                   <div class="tl-actions">
                     <Button size="sm" onClick={() => focus(r())}>Start focus</Button>
                     <Button variant="outline" size="sm" data-check disabled={settling()} onClick={(e) => finishNow(r().task.id, e.detail > 0)}>Done</Button>
-                    <Show when={missed()}>
+                    {/* Missed, "Later today" leads the Reschedule menu so the actions keep one row. */}
+                    <Show when={missed()} fallback={
+                      <Show when={!tooLateForLater(now(), dayEnd())}><Button variant="ghost" size="sm" onClick={() => skip(r().task.id)}>Later today</Button></Show>
+                    }>
                       <ScheduleMenu store={props.store} task={r().task} date={today()} gaps={gaps()} open={moving()} setOpen={setMoving} done="Rescheduled"
+                        first={tooLateForLater(now(), dayEnd()) ? undefined : { label: "Later today", run: () => skip(r().task.id) }}
                         trigger={<PopoverTrigger as={Button} variant="ghost" size="sm">Reschedule</PopoverTrigger>} />
                     </Show>
-                    <Show when={!tooLateForLater(now(), dayEnd())}><Button variant="ghost" size="sm" onClick={() => skip(r().task.id)}>Later today</Button></Show>
                   </div>
                 </div></li>
               );
@@ -497,7 +502,7 @@ function LeftTask(props: { store: Store; nav: Nav; task: Task; date: string; gap
 
 // The free slots `task` fits and an "At" field; choosing one sets its time,
 // with Undo back to the time it had.
-function ScheduleMenu(props: { store: Store; task: Task; date: string; gaps: { at: number; minutes: number }[]; open: boolean; setOpen: (open: boolean) => void; done: string; trigger: JSX.Element }) {
+function ScheduleMenu(props: { store: Store; task: Task; date: string; gaps: { at: number; minutes: number }[]; open: boolean; setOpen: (open: boolean) => void; done: string; trigger: JSX.Element; first?: { label: string; run: () => void } | undefined }) {
   const store = useStore(props.store);
   const [time, setTime] = createSignal("");
   const tz = () => store().pref("timezone") || undefined;
@@ -515,6 +520,9 @@ function ScheduleMenu(props: { store: Store; task: Task; date: string; gaps: { a
     <Popover open={props.open} onOpenChange={props.setOpen} placement="bottom-end">
       {props.trigger}
       <PopoverContent class="tl-slots w-60 p-1.5">
+        <Show when={props.first}>{(item) => (
+          <button type="button" class="tl-slot tl-slot-first" onClick={() => { props.setOpen(false); item().run(); }}>{item().label}</button>
+        )}</Show>
         <For each={fits()} fallback={<Show when={props.gaps.length}><span class="tl-meta">No free time is long enough</span></Show>}>{(g) => (
           <button type="button" class="tl-slot" onClick={() => void schedule(new Date(g.at))}>
             <span>{clock(g.at, store().timeFormat, tz())}</span><small>{fmtMinutes(g.minutes)} free</small>

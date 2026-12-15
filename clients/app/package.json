@@ -11,6 +11,7 @@
     "test": "vitest run",
     "check": "tsc --noEmit",
     "lint": "oxlint --quiet src test",
+    "click-walk": "node script/click-walk.mjs",
     "tauri": "tauri"
   },
   "dependencies": {

@@ -18,7 +18,7 @@ aquamarine.widgets.register({
   async render({ note }) {
     const { lastTotal } = await aquamarine.settings.get();
     const total = typeof lastTotal === "number" ? `<p>Every note: <strong>${lastTotal}</strong> words</p>` : "";
-    const button = '<button data-command="total">Count every note</button>';
+    const button = aquamarine.ui.adaptiveButton({ label: "Count every note", icon: "file", command: "total", iconOnly: "never" });
     if (!note) return `<p class="empty">Open a note to count it.</p>${total}${button}`;
     if (note.body == null) return '<p class="empty">Loading</p>';
     const c = count(note.body);
