@@ -3,7 +3,7 @@ use aquamarine_contract::{Env, Outcome, Workspace};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::{Case, case, run_job, today};
+use super::{Case, case, meanwhile, run_job, today};
 
 pub const CASES: &[Case] = &[
     case("focus/create-update-finish", focus),
@@ -16,6 +16,7 @@ pub const CASES: &[Case] = &[
     case("focus/notifications", notifications),
     case("focus/notifications-per-member", notifications_per_member),
     case("focus/finished-webhook", finished_webhook),
+    case("focus/finished-meanwhile", finished_meanwhile),
 ];
 
 /// Ending a session sends one signed focus_session.finished carrying the
@@ -112,6 +113,31 @@ fn between(from: &serde_json::Value, to: &serde_json::Value) -> Result<chrono::T
             .ok_or_else(|| format!("not a time: {v}"))
     };
     Ok(at(to)? - at(from)?)
+}
+
+/// A session finished with "done" while another member renames its task:
+/// the task is done and keeps the new title.
+fn finished_meanwhile(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let task = ws.create("/tasks", json!({ "title": "Write" }))?;
+    let started = ws.post("/focus_sessions", json!({ "task_id": task }))?;
+    let id = aquamarine_contract::id_of(&started.body)?;
+    meanwhile(
+        env,
+        "tasks",
+        &task,
+        "UPDATE tasks SET title = 'Write the intro' WHERE id = $1",
+        || {
+            ws.post(
+                &format!("/focus_sessions/{id}/finish"),
+                json!({ "outcome": "finished", "then": "done" }),
+            )
+        },
+    )?
+    .ok()?;
+    let now = ws.get(&format!("/tasks/{task}"))?;
+    now.same("/title", json!("Write the intro"))?;
+    now.same("/status", json!("done"))
 }
 
 fn focus_running(env: &Env) -> Outcome {

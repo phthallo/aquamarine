@@ -3,13 +3,17 @@
 use aquamarine_contract::{Body, Env, Outcome, Resp, Workspace};
 use serde_json::{Value, json};
 
-use super::{Case, case};
+use super::{Case, case, meanwhile};
 
 pub const CASES: &[Case] = &[
     case("extensions/update-and-index", update_and_index),
     case("extensions/destroy", destroy),
     case("extensions/records-create", records_create),
     case("extensions/records-update-and-show", records_update),
+    case(
+        "extensions/records-changed-meanwhile",
+        records_changed_meanwhile,
+    ),
     case("extensions/records-index", records_index),
     case("extensions/records-destroy", records_destroy),
     case("extensions/refused", refused),
@@ -212,6 +216,36 @@ fn records_update(env: &Env) -> Outcome {
     let shown = ws.get(&path)?;
     env.expect_free(&shown, "extension_records_show", FREE)?;
     shown.same("/data/nickname", json!("L"))
+}
+
+/// Two members change different fields of one record at the same time:
+/// both changes stay.
+fn records_changed_meanwhile(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let reference = person(&ws)?;
+    let id = reference.trim_start_matches("people/").to_string();
+    // The other member's save, as the data it leaves (stored encrypted, so
+    // copied from a record holding it).
+    let saved = ws.create(
+        PEOPLE,
+        json!({ "data": { "name": "Lee", "birthday": "--05-01" } }),
+    )?;
+    let path = format!("{PEOPLE}/{id}");
+    meanwhile(
+        env,
+        "extension_records",
+        &id,
+        &format!(
+            "UPDATE extension_records SET data = (SELECT data FROM extension_records \
+             WHERE id = '{saved}'), updated_at = now() WHERE id = $1"
+        ),
+        || ws.patch(&path, json!({ "data": { "nickname": "L" } })),
+    )?
+    .ok()?;
+    ws.get(&path)?.same(
+        "/data",
+        json!({ "name": "Lee", "birthday": "--05-01", "nickname": "L" }),
+    )
 }
 
 fn records_index(env: &Env) -> Outcome {
@@ -630,11 +664,33 @@ fn records_sealed(env: &Env) -> Outcome {
         return Err(format!("listed {ids:?}"));
     }
     let other = "v1.BBBBBBBBBBBBBBBB.BBBBBBBBBBBBBBBBBBBBBBBB";
+    // A minute back, so the save below cannot land in the same millisecond.
+    env.exec(
+        sqlx::query(
+            "UPDATE extension_records SET updated_at = updated_at - interval '1 minute' \
+             WHERE id = $1::uuid",
+        )
+        .bind(&id),
+    )?;
+    let read = ws.get(&format!("{PEOPLE}/{id}"))?.at("/updated_at").clone();
+    let saved = ws.patch(
+        &format!("{PEOPLE}/{id}"),
+        json!({ "ciphertext": other, "key_version": 2, "base_updated_at": read }),
+    )?;
+    saved.same("/ciphertext", json!(other))?;
+    // A device that merged on the record as it was before that save would
+    // replace the fields the save changed.
+    let third = "v1.CCCCCCCCCCCCCCCC.CCCCCCCCCCCCCCCCCCCCCCCC";
     ws.patch(
         &format!("{PEOPLE}/{id}"),
-        json!({ "ciphertext": other, "key_version": 2 }),
+        json!({ "ciphertext": third, "key_version": 2, "base_updated_at": read }),
     )?
-    .same("/ciphertext", json!(other))?;
+    .refused(
+        409,
+        "This record changed since your device read it. Read it again and retry.",
+    )?;
+    ws.get(&format!("{PEOPLE}/{id}"))?
+        .same("/ciphertext", json!(other))?;
     ws.get(&format!("{PEOPLE}/{plain}"))?
         .same("/data", json!({ "name": "Lee" }))
 }

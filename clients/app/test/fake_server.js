@@ -1374,6 +1374,8 @@ export function fakeServer(options = {}) {
         }
         if (method === "PATCH") {
           const record = mine.find((r) => r.id === recordId);
+          if (!record) return json({ error: "Not found" }, 404);
+          if (body.base_updated_at && record.updated_at && body.base_updated_at !== record.updated_at) return json({ error: "This record changed since your device read it. Read it again and retry." }, 409);
           Object.assign(tagged(record), { ciphertext: body.ciphertext, key_version: body.key_version, updated_at: stamp() });
           return json(record);
         }

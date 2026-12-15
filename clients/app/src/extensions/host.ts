@@ -1755,12 +1755,44 @@ export class ExtensionHost extends EventTarget {
     return row;
   }
 
-  private async sendRecordWrite(ext: Running, write: ExtensionRecordWrite) {
+  // `queued`: the write waited in the outbox, so an update to an encrypted
+  // record was merged on a copy the server may have changed since.
+  private async sendRecordWrite(ext: Running, write: ExtensionRecordWrite, queued = false) {
     const path = `/extensions/${write.ext}/records/${write.collection}`;
     if (write.op === "create") return ext.api.post<StoredRecord>(path, write.body);
-    if (write.op === "update") return ext.api.patch<StoredRecord>(`${path}/${write.record}`, write.body);
+    if (write.op === "update") return write.changes ? this.sendSealedUpdate(ext, write, queued) : ext.api.patch<StoredRecord>(`${path}/${write.record}`, write.body);
     await ext.api.delete(`${path}/${write.record}`);
     return null;
+  }
+
+  // An encrypted record is replaced whole, and the server refuses the
+  // replacement once the record changed after the copy it was merged on.
+  // The write's own fields are then merged into the server's copy and sent
+  // again, so another device's change to other fields stays.
+  private async sendSealedUpdate(ext: Running, write: ExtensionRecordWrite, merge: boolean) {
+    const path = `/extensions/${write.ext}/records/${write.collection}/${write.record}`;
+    let body = write.body;
+    for (let attempt = 0; ; attempt++) {
+      if (merge) body = await this.mergeSealedUpdate(ext, write, path);
+      try {
+        return await ext.api.patch<StoredRecord>(path, body);
+      } catch (e) {
+        if (!(e instanceof ApiError && e.status === 409) || attempt >= 2) throw e;
+        merge = true;
+      }
+    }
+  }
+
+  private async mergeSealedUpdate(ext: Running, write: ExtensionRecordWrite, path: string) {
+    const keys = keysFor(this.store);
+    const at = { extension_id: write.ext, collection: write.collection };
+    const row = await ext.api.get<StoredRecord>(path);
+    const current = await keys.open({ ...row, ...at });
+    const own = await keys.open({ ...row, ...at, ...write.changes });
+    const merged = Object.fromEntries(Object.entries({ ...current.data, ...own.data }).filter(([, v]) => v != null));
+    const { ciphertext, key_version } = await keys.seal(write.ext, write.collection, write.record, merged);
+    const tags = (write.body as { tags?: string[] } | undefined)?.tags;
+    return { ciphertext, key_version, ...(tags && { tags }), base_updated_at: row.updated_at };
   }
 
   // Extensions whose session the server stopped taking: their queued writes
@@ -1776,7 +1808,7 @@ export class ExtensionHost extends EventTarget {
         if (!ext) throw new ExtensionNotReady();
         let row: StoredRecord | null;
         try {
-          row = await this.sendRecordWrite(ext, write);
+          row = await this.sendRecordWrite(ext, write, true);
         } catch (e) {
           if (e instanceof ApiError && e.unauthenticated) {
             this.sendBlocked.add(write.ext);
@@ -2221,9 +2253,14 @@ const HANDLERS: Record<string, Handler> = {
     if (!current) throw new Error("not found");
     const merged = Object.fromEntries(Object.entries({ ...(await keys.open(current)).data, ...changes }).filter(([, v]) => v != null));
     const { ciphertext, key_version } = await keys.seal(extId, collection, wanted, merged);
-    write.body = { ciphertext, key_version, ...tags };
+    // Sent at once, `current` is the server's copy read just now.
+    write.body = { ciphertext, key_version, ...tags, base_updated_at: current.updated_at };
+    const own = await keys.seal(extId, collection, wanted, changes);
+    write.changes = { ciphertext: own.ciphertext, key_version: own.key_version };
     const sealed: StoredRecord = { ...current, updated_at: now(), ciphertext, key_version, ...(tags.tags && { tags: tags.tags }) };
-    return withData(await this.writeRecord(ext, write, () => sealed), merged);
+    const row = await this.writeRecord(ext, write, () => sealed);
+    // Merged again with another device's change on the way.
+    return row && row.ciphertext !== ciphertext ? keys.open({ ...row, extension_id: extId, collection }) : withData(row, merged);
   },
   async "records.delete"(ext, [name, recordId]) {
     recordsPath(ext, name);

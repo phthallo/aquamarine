@@ -2,7 +2,7 @@
 use aquamarine_contract::{Body, Env, Outcome, Workspace};
 use serde_json::{Value, json};
 
-use super::{Case, case, today};
+use super::{Case, case, meanwhile, today};
 
 pub const CASES: &[Case] = &[
     case("tasks/create", create),
@@ -28,6 +28,8 @@ pub const CASES: &[Case] = &[
     case("tasks/index-by-reference", index_reference),
     case("tasks/refuse-other-workspaces", other_workspace),
     case("tasks/change-feed", change_feed),
+    case("tasks/renamed-meanwhile", renamed_meanwhile),
+    case("tasks/ticked-meanwhile", ticked_meanwhile),
     case("tasks/captures-create", capture),
     case("tasks/captures-bullets", capture_bullets),
     case("tasks/parse", parse),
@@ -945,6 +947,45 @@ fn capture_bullets(env: &Env) -> Outcome {
     resp.same("/tasks/0/project_id", json!(garden))?;
     resp.same("/tasks/0/tags", json!([]))?;
     ws.post("/captures", json!({ "text": "  " }))?.status(400)
+}
+
+/// One member renames a task while another ticks it: the tick stays.
+fn renamed_meanwhile(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let id = ws.create("/tasks", json!({ "title": "Sow" }))?;
+    let path = format!("/tasks/{id}");
+    meanwhile(
+        env,
+        "tasks",
+        &id,
+        "UPDATE tasks SET status = 'done', completed_at = now() WHERE id = $1",
+        || ws.patch(&path, json!({ "title": "Sow beans" })),
+    )?
+    .ok()?;
+    let task = ws.get(&path)?;
+    task.same("/title", json!("Sow beans"))?;
+    task.same("/status", json!("done"))
+}
+
+/// One member ticks a task while another renames it and moves its date:
+/// the tick keeps the new title and date.
+fn ticked_meanwhile(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let id = ws.create("/tasks", json!({ "title": "Water" }))?;
+    let path = format!("/tasks/{id}");
+    let due = today().to_string();
+    meanwhile(
+        env,
+        "tasks",
+        &id,
+        &format!("UPDATE tasks SET title = 'Water the beans', due_on = '{due}' WHERE id = $1"),
+        || ws.post(&format!("{path}/complete"), json!({})),
+    )?
+    .ok()?;
+    let task = ws.get(&path)?;
+    task.same("/title", json!("Water the beans"))?;
+    task.same("/due_on", json!(due))?;
+    task.same("/status", json!("done"))
 }
 
 fn parse(env: &Env) -> Outcome {

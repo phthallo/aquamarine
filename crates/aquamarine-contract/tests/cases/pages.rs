@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::extensions::person;
-use super::{Case, case, keys, today};
+use super::{Case, case, keys, meanwhile, today};
 
 pub const CASES: &[Case] = &[
     case("pages/create", create),
@@ -14,6 +14,7 @@ pub const CASES: &[Case] = &[
     case("pages/create-invalid", create_invalid),
     case("pages/show", show),
     case("pages/update", update),
+    case("pages/changed-meanwhile", changed_meanwhile),
     case("pages/edited-by", edited_by),
     case("pages/versions", versions),
     case("pages/update-frontmatter", update_frontmatter),
@@ -628,6 +629,41 @@ fn update(env: &Env) -> Outcome {
     resp.same("/body", json!("Grow beans and peas"))?;
     resp.same("/icon", json!("🌱"))?;
     resp.same("/title", json!("Ideas"))
+}
+
+/// A rename sent with no base, or an archive, while another member's body
+/// save lands keeps that body.
+fn changed_meanwhile(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let id = ideas(&ws)?;
+    let page = format!("/pages/{id}");
+    meanwhile(
+        env,
+        "pages",
+        &id,
+        "UPDATE pages SET body = 'Grow beans and peas', updated_at = now() WHERE id = $1",
+        || ws.patch(&page, json!({ "title": "Garden ideas" })),
+    )?
+    .ok()?;
+    let now = ws.get(&page)?;
+    now.same("/title", json!("Garden ideas"))?;
+    now.same("/body", json!("Grow beans and peas"))?;
+
+    // Archived while another member's save lands: the trash keeps that save.
+    meanwhile(
+        env,
+        "pages",
+        &id,
+        "UPDATE pages SET body = 'Grow beans, peas and kale', updated_at = now() WHERE id = $1",
+        || ws.post(&format!("{page}/archive"), json!({})),
+    )?
+    .ok()?;
+    let now = ws.get(&page)?;
+    now.same("/body", json!("Grow beans, peas and kale"))?;
+    if now.at("/archived_at").is_null() {
+        return Err("the page was not archived".into());
+    }
+    Ok(())
 }
 
 /// Saves in quick succession keep one version, the text before the first;

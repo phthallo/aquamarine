@@ -162,11 +162,11 @@ async fn update_once(
         )
         .await?;
     }
-    // After the notes and tasks: the app's note save locks its note before
-    // it makes the note's tags (`base_updated_at`), and taking the new name
-    // first would wait for that note while holding what its save waits for.
-    // A save without `base_updated_at` makes the tag first, so a deadlock
-    // with one is still possible; `update` tries again.
+    // After the notes and tasks: a note or task update locks its row before
+    // it makes the row's tags, and taking the new name first would wait for
+    // that row while holding what its save waits for. Other saves make the
+    // tag first, so a deadlock with one is still possible; `update` tries
+    // again.
     if name != before.name || color != before.color {
         let renamed = sqlx::query(
             "UPDATE tags SET name = $2, color = $3, updated_at = $4 WHERE id = $1 AND name = $5 \

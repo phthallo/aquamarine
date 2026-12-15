@@ -96,6 +96,36 @@ pub fn run_job(env: &Env, kind: &str, args: serde_json::Value) -> Outcome {
     }
 }
 
+/// Sends `request` while another connection holds row `id` of `table`, and
+/// runs `change` (with `$1` the id) on that connection once the request
+/// waits for the row: another member's save landing between the route's
+/// read and its write.
+pub fn meanwhile<T: Send>(
+    env: &Env,
+    table: &str,
+    id: &str,
+    change: &str,
+    request: impl FnOnce() -> Result<T, String> + Send,
+) -> Result<T, String> {
+    let id = uuid::Uuid::parse_str(id).map_err(|e| e.to_string())?;
+    let mut tx = env.begin()?;
+    let lock = format!("SELECT 1 FROM {table} WHERE id = $1 FOR UPDATE");
+    env.exec_in(&mut tx, sqlx::query(&lock).bind(id))?;
+    std::thread::scope(|scope| {
+        let sent = scope.spawn(request);
+        // Dropping the transaction on a failure lets the request go on.
+        let changed = (move || {
+            env.wait_for_lock("")?;
+            env.exec_in(&mut tx, sqlx::query(change).bind(id))?;
+            env.commit(tx)
+        })();
+        let answer = sent
+            .join()
+            .map_err(|_| "the request panicked".to_string())?;
+        changed.and(answer)
+    })
+}
+
 /// Today in UTC, the seeded workspaces' time zone.
 pub fn today() -> chrono::NaiveDate {
     chrono::Utc::now().date_naive()
