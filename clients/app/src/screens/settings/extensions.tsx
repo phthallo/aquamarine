@@ -330,7 +330,7 @@ export function ExtensionSources(props: { store: Store }) {
           <Show when={indexUrl() != null} fallback={<Button size="sm" variant="outline" onClick={() => setIndexUrl(props.store.read("ext_index_url") || "")}>Change</Button>}>
             <form class="field" onSubmit={saveIndex} noValidate>
               <div class="row">
-                <input type="url" aria-label="Index URL" placeholder="https://…/index.json" value={indexUrl()!} onInput={(e) => setIndexUrl(e.currentTarget.value)} />
+                <input type="url" aria-label="Index URL" placeholder="https://…/index.json" value={indexUrl()!} onInput={(e) => setIndexUrl(e.currentTarget.value)} ref={(el) => queueMicrotask(() => { el.focus(); el.select(); })} />
                 <Button size="sm" type="submit">Save</Button>
                 <Button size="sm" variant="outline" type="button" onClick={() => setIndexUrl(null)}>Cancel</Button>
               </div>

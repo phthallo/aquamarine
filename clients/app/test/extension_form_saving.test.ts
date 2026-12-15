@@ -45,4 +45,28 @@ describe("extension form submit", () => {
     expect([button().textContent, acts]).toEqual(["Name A to Z", [["sort", { value: "az" }]]]);
     frame.destroy();
   });
+
+  it("leaves an untouched form without asking after the view sends it back with errors, and asks once it differs", async () => {
+    const frame = inlineFrame("view");
+    document.body.append(frame.el);
+    const went: (string | null)[] = [];
+    connectFrame(frame, { note: () => {}, url: () => {}, command: () => {}, suggest: () => [], act: () => {}, go: (_path, ask) => went.push(ask?.title ?? null) });
+    const form = (guard: string, name: string, error: string) =>
+      `<button type="button" data-go="">People</button><form class="ext-form" data-action="save" data-guard="${guard}">` +
+      `<label class="ext-field${error ? " invalid" : ""}"><span>Name</span><input type="text" name="full_name" value="${name}"${error ? ` aria-invalid="true"` : ""}>${error}</label>` +
+      `<input type="date" name="birthday" value=""><label><input type="checkbox" name="birthday_no_year" value="1"> Year unknown</label>` +
+      `<button type="submit">Save</button></form>`;
+    const draw = async (html: string) => { frame.post({ t: "render", path: "new", html }); await settle(); };
+    const leave = async () => { frame.el.querySelector<HTMLElement>("[data-go]")!.click(); await settle(); return went.at(-1); };
+    const error = `<small class="ext-field-error">Give them a name.</small>`;
+
+    await draw(form("", "", ""));
+    frame.el.querySelector("form")!.requestSubmit();
+    await draw(form("ready", "", error));
+    expect(await leave()).toBeNull();
+
+    await draw(form("ready", "Ada", error));
+    expect(await leave()).toBe("Discard changes?");
+    frame.destroy();
+  });
 });

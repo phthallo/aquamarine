@@ -837,6 +837,13 @@ export function runFrame(root, port, keys, own) {
     report();
   };
   var changedForm = () => [...root.querySelectorAll("form[data-guard]")].find((f) => changed.has(f)) || null;
+  // The fields each guarded form first showed on this page. A form sent
+  // back filled in or with errors counts as changed only if they differ,
+  // so pressing Save on an untouched form does not make leaving it ask.
+  var firstFields = new Map();
+  var guardKey = (form) => `${shownPath}\n${form.dataset.action ?? ""}`;
+  var fieldsKey = (form) => JSON.stringify(fields(form, null));
+  var sameAsFirst = (form) => firstFields.get(guardKey(form)) === fieldsKey(form);
 
   // What a phone's Back has to see before it leaves the view: an open menu
   // or list of suggestions, which it closes first, and a changed form.
@@ -922,7 +929,7 @@ export function runFrame(root, port, keys, own) {
     if (head) head.after(box);
     else if (actions) actions.before(box);
     else form.prepend(box);
-    if (form.hasAttribute("data-guard")) changed.add(form);
+    if (form.hasAttribute("data-guard") && !sameAsFirst(form)) changed.add(form);
     if (reveal) showBox(box);
   }
 
@@ -936,10 +943,6 @@ export function runFrame(root, port, keys, own) {
     if (was?.edited) markChanged(doc.activeElement?.form);
     // A form the frame checks itself, so the browser's bubbles never show.
     for (var form of root.querySelectorAll("form[data-action]")) form.noValidate = true;
-    // Filled in for the person, or back with errors: leaving it asks first.
-    for (var guarded of root.querySelectorAll("form[data-guard]")) {
-      if (guarded.dataset.guard === "ready" || guarded.querySelector(".ext-field-error, .ext-error")) changed.add(guarded);
-    }
     // A save the view sent back with errors: the first field with one takes focus.
     if (submitted) {
       submitted = false;
@@ -950,14 +953,24 @@ export function runFrame(root, port, keys, own) {
       // Only the form's own message: it sits by Save, which may be off screen.
       else showBox(root.querySelector("form .ext-error"));
     }
-    var again = failed && formFor(failed.action);
-    if (again && !again.querySelector(":scope > .ext-error")) formError(again, failed.text, false);
     autosaveDone(false);
     drawCharts(root);
     enhanceMenus(root);
     enhancePickers(root, suggest);
     enhancePhotoInputs(root);
     enhanceReorder(root, (action, order) => port.post({ t: "act", action, data: { order } }));
+    // After the pickers, which move field names onto hidden inputs.
+    var guards = [...root.querySelectorAll("form[data-guard]")];
+    var shownKeys = new Set(guards.map(guardKey));
+    for (var key of [...firstFields.keys()]) if (!shownKeys.has(key)) firstFields.delete(key);
+    for (var guarded of guards) {
+      var back = guarded.dataset.guard === "ready" || !!guarded.querySelector(".ext-field-error, .ext-error");
+      if (!back && !was?.edited && !firstFields.has(guardKey(guarded))) firstFields.set(guardKey(guarded), fieldsKey(guarded));
+      // Filled in for the person, or back with errors: leaving it asks first.
+      if (back && !sameAsFirst(guarded)) changed.add(guarded);
+    }
+    var again = failed && formFor(failed.action);
+    if (again && !again.querySelector(":scope > .ext-error")) formError(again, failed.text, false);
     observer = watchCharts(root);
     // The app clicks these when the key is pressed while it has the keyboard.
     port.post({ t: "keys", keys: [...root.querySelectorAll("[data-key]")].map((el) => el.dataset.key) });

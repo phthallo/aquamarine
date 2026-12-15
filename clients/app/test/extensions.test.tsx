@@ -259,6 +259,22 @@ describe("install, enable, disable, uninstall", () => {
     }
   });
 
+  it("focuses the index field with its address selected when Change opens it", async () => {
+    const { store } = await workspace();
+    store.write("ext_index_url", "https://mirror.test/index.json");
+    const el = document.createElement("div");
+    document.body.append(el);
+    const dispose = render(() => <ExtensionSources store={store} />, el);
+    try {
+      [...el.querySelectorAll("button")].find((b) => b.textContent === "Change")!.click();
+      const field = await vi.waitFor(() => { const f = el.querySelector<HTMLInputElement>('[aria-label="Index URL"]')!; expect(document.activeElement).toBe(f); return f; });
+      expect([field.selectionStart, field.selectionEnd]).toEqual([0, "https://mirror.test/index.json".length]);
+    } finally {
+      dispose();
+      el.remove();
+    }
+  });
+
   it("says under the index field why its address is refused, with no browser bubble, until it is fixed", async () => {
     const { store } = await workspace();
     const el = document.createElement("div");
