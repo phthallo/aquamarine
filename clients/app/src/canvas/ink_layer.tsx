@@ -60,7 +60,9 @@ type Freehand = Awaited<ReturnType<typeof loadFreehand>>;
 
 export function InkLayer(props: { slot: InkSlot }) {
   const slot = props.slot;
-  const [tool, setTool] = createSignal<Tool>("select");
+  const [chosenTool, setTool] = createSignal<Tool>("select");
+  // The Hand tool is desktop only, so a narrow canvas falls back to Select.
+  const tool = (): Tool => (narrow() && chosenTool() === "hand" ? "select" : chosenTool());
   const [size, setSize] = createSignal<number>(INK_SIZES[1]);
   const [color, setColor] = createSignal<string | undefined>(undefined);
   const [colorsOpen, setColorsOpen] = createSignal(false);
@@ -263,7 +265,6 @@ export function InkLayer(props: { slot: InkSlot }) {
     });
   });
   createEffect(() => { if (mounted()) slot.root.dataset.inkTool = tool(); });
-  createEffect(() => { if (narrow() && untrack(tool) === "hand") setTool("select"); });
 
   return (
     <>
