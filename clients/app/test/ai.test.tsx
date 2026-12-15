@@ -321,15 +321,19 @@ describe("AI", () => {
     // The memory note is made once, titled "Memory", then opened. A note an
     // older version titled "memory" is opened instead of making another.
     try {
+      // Opening waits for every note to load, so let that one step settle.
       button(el, "Make the Memory note").click();
+      await store.allNotes();
       const memory = store.pageList.find((p) => p.title === "Memory")!;
       expect(memory.body).toBe("");
       expect(location.hash).toBe(`#/page/${memory.id}`);
       button(el, "Open the Memory note").click();
+      await store.allNotes();
       expect(store.pageList.filter((p) => p.title.toLowerCase() === "memory")).toHaveLength(1);
       await store.updatePage(memory.id, { title: "memory" });
       location.hash = "";
       button(el, "Open the Memory note").click();
+      await store.allNotes();
       expect(location.hash).toBe(`#/page/${memory.id}`);
       expect(store.pageList.filter((p) => p.title.toLowerCase() === "memory")).toHaveLength(1);
     } finally {
