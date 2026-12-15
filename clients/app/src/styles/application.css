@@ -247,6 +247,10 @@
   [data-theme="system"] :is(.c-gray, .c-blue, .c-teal, .c-green, .c-amber, .c-rose, .c-violet) { --c: var(--c-dark); --c-ink: var(--c-dark); }
 }
 
+/* End of the tokens. The server's own pages (sign-in, accounts, the home
+   page and published pages) use everything above this line
+   (crates/aquamarine-server/src/routes/site_assets.rs). */
+
 /* Reset */
 *, *::before, *::after { box-sizing: border-box; }
 [hidden] { display: none !important; }

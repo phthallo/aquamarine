@@ -72,6 +72,7 @@ COPY crates crates
 COPY docs/extensions docs/extensions
 COPY community community
 COPY clients/app/src/extensions/relay.js clients/app/src/extensions/relay.js
+COPY clients/app/src/styles/application.css clients/app/src/styles/application.css
 ARG AQUAMARINE_GIT_SHA= AQUAMARINE_BUILT_AT=
 RUN cargo build --release --locked -p aquamarine-server --bin aquamarine-server && \
     install -D target/release/aquamarine-server /out/aquamarine-server && \
