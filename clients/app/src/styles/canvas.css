@@ -112,6 +112,11 @@
 @media (max-width: 767.98px) {
   .canvas-zoom > .icon-btn { display: none; }
 }
+/* The AI pill's round button sits in the window's bottom right corner on
+   wider screens (app.css .ai-pill-ask: 36px, 16px from the edge). */
+@media (min-width: 768px) {
+  body:has(.ai-pill-ask) .canvas-zoom { right: max(calc(var(--space) + 52px), env(safe-area-inset-right)); }
+}
 .canvas-selection-bar { position: absolute; translate: -50% -100%; z-index: 1; white-space: nowrap; }
 .canvas-selection-bar.below { translate: -50% 0; }
 .canvas-menu-anchor { position: fixed; width: 0; height: 0; overflow: hidden; }
