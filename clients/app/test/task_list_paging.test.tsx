@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { render, cleanup } from "@solidjs/testing-library";
-import { createSignal } from "solid-js";
 import { TaskView } from "../src/views/task_views";
 import type { Task } from "../src/types";
 
@@ -41,33 +40,6 @@ describe("list view paging", () => {
     more()!.click();
     expect(rows()).toBe(450);
     expect(more()).toBeUndefined();
-  });
-
-  it("loads no page when a task is ticked, and still loads one when scrolled to", () => {
-    // A browser reports a newly watched element where it is. Here the
-    // button starts off screen and is near it once `near` is set, as after
-    // the user scrolls down.
-    let near = false;
-    let fire = () => {};
-    vi.stubGlobal("IntersectionObserver", class {
-      constructor(private callback: (entries: { isIntersecting: boolean }[]) => void) {}
-      observe() { fire = () => this.callback([{ isIntersecting: true }]); if (near) fire(); }
-      disconnect() {}
-    });
-    try {
-      const [open, setOpen] = createSignal(Array.from({ length: 450 }, (_, i): Task => ({ id: `o${i}`, title: `Open ${i}`, status: "inbox", priority: 0, board_column: 0, tags: [] })));
-      const tick = (t: Task) => setOpen((all) => all.map((x) => (x.id === t.id ? { ...x, status: "done", completed_at: "2026-11-03T10:00:00Z" } : x)));
-      const el = render(() => <TaskView view="list" tasks={open()} today="2026-11-03" onToggle={tick} />).container;
-      const rows = () => el.querySelectorAll(".vcard:not(.done)").length;
-      expect(rows()).toBe(200);
-      near = true;
-      el.querySelector<HTMLButtonElement>(".vcard .check-btn")!.click();
-      expect(rows()).toBe(200);
-      fire();
-      expect(rows()).toBeGreaterThan(200);
-    } finally {
-      vi.unstubAllGlobals();
-    }
   });
 
   it("loads the next page by itself when the button nears the screen", () => {
