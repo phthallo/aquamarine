@@ -10,7 +10,7 @@ import { ChevronDown, LayoutGrid, Maximize2, Minimize2, MoreHorizontal, Plus, X 
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { keyLabel } from "./palette";
 import { NARROW } from "~/ui/responsive";
-import { normalizeLayout, leaves, dockWidget, addWidget, removeWidget, moveWidget, resizeSplit, moveTab, openTab as openTabIn, tabShowing, closeTab as closeTabIn, type Layout, type LayoutNode, type LeafNode, type SplitNode, type Widget, type Tab, type Target, type Side } from "../layout";
+import { normalizeLayout, leaves, dockWidget, addWidget, removeWidget, moveWidget, resizeSplit, moveTab, openTab as openTabIn, tabShowing, closeTab as closeTabIn, type Layout, type LayoutNode, type LeafNode, type MainNode, type SplitNode, type Widget, type Tab, type Target, type Side } from "../layout";
 import { WIDGETS, widgetByKind as builtinByKind, WidgetIcon, widgetTitle as builtinTitle, pickRecord, type View, type WidgetDef } from "./widgets";
 import { draggable, dropTarget, bridgeTaskDrag, type Payload } from "../dnd";
 import { hostFor } from "../extensions/host";
@@ -109,9 +109,10 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
   // saved active tab wins over the shell's default route.
   let restore = restoreTab;
   const [route, setRouteSignal] = createSignal("");
-  // Bumped when the tree changes shape (the panes are rebuilt) and when
-  // only tabs, titles or the active tab changed.
+  // Bumped when the tree changes shape, when a divider moves, and when only
+  // tabs, titles or the active tab changed.
   const [structure, setStructure] = createSignal(1);
+  const [resized, setResized] = createSignal(0);
   const [tick, setTick] = createSignal(0);
   const [trayOpen, setTrayOpen] = createSignal(false);
   // The tab button of each widget, to refocus after a keyboard move.
@@ -150,17 +151,10 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
   }
   onCleanup(() => clearTimeout(saveTimer));
 
-  // Each rendered leaf's active-widget setter, so switching widgets re-renders
-  // that leaf alone instead of rebuilding the tree and every pane in it.
-  const leafActive = new WeakMap<LeafNode, (i: number) => void>();
   function selectWidget(leaf: LeafNode, i: number) {
     if (leaf.active === i) return;
     leaf.active = i;
-    const set = leafActive.get(leaf);
-    if (!set) return changed({ structure: true });
-    set(i);
-    setTick((n) => n + 1);
-    save();
+    changed();
   }
 
   function changed({ structure: shape = false } = {}) {
@@ -530,64 +524,115 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     }));
   }
 
-  // The grid template for a split. Shares are scaled to sum to 1: fr
-  // tracks below 1 in total leave the rest of the row empty. A plain `fr`
-  // track cannot shrink below its content, so each is a minmax and the leaf
-  // scrolls instead.
-  function tracks(split: SplitNode) {
-    const total = split.sizes.reduce((a, b) => a + b, 0) || 1;
-    return split.sizes.map((s) => `minmax(0, ${Number((s / total).toFixed(4))}fr)`).join(" auto ");
+  // Every pane and divider is drawn as a child of one box and placed by a
+  // rectangle computed from the tree, so a drop that gives a pane a new
+  // parent split moves no element: a moved element would lose its scroll
+  // position and editor state, and an extension frame would load again.
+  // A length is a share of the box plus a number of `--split-gap`s.
+  type Length = [share: number, gaps: number];
+  interface Rect { x: Length; y: Length; w: Length; h: Length }
+  interface Divider { split: SplitNode; a: number }
+  const calc = ([share, gaps]: Length) => `calc(${Number((share * 100).toFixed(4))}% + ${Number(gaps.toFixed(4))} * var(--split-gap))`;
+  const rectStyle = (r: Rect | undefined) => (r ? { "--x": calc(r.x), "--y": calc(r.y), "--w": calc(r.w), "--h": calc(r.h) } : {});
+
+  // Each node's rectangle, and where each divider of a split starts along
+  // it. Plain functions, not memos: the workspace is built outside a
+  // reactive root, and a tree of a few panes is cheap to walk.
+  const geometry = () => {
+    structure(); resized();
+    const rects = new Map<LayoutNode, Rect>();
+    const gaps = new Map<SplitNode, Length[]>();
+    const lay = (node: LayoutNode, r: Rect) => {
+      rects.set(node, r);
+      if (node.type !== "split") return;
+      const row = node.dir === "row";
+      const total = node.sizes.reduce((a, b) => a + b, 0) || 1;
+      const n = node.children.length;
+      const [share, gaps0] = row ? r.w : r.h;
+      let at = row ? r.x : r.y;
+      const starts: Length[] = [];
+      node.children.forEach((child, i) => {
+        const part = node.sizes[i] / total;
+        const len: Length = [share * part, (gaps0 - (n - 1)) * part];
+        lay(child, row ? { ...r, x: at, w: len } : { ...r, y: at, h: len });
+        at = [at[0] + len[0], at[1] + len[1]];
+        if (i < n - 1) { starts.push(at); at = [at[0], at[1] + 1]; }
+      });
+      gaps.set(node, starts);
+    };
+    lay(layout.root, { x: [0, 0], y: [0, 0], w: [1, 0], h: [1, 0] });
+    return { rects, gaps };
+  };
+  const dividers = () => {
+    structure();
+    const out: Divider[] = [];
+    const walk = (node: LayoutNode) => {
+      if (node.type !== "split") return;
+      node.children.forEach((child, i) => { if (i) out.push({ split: node, a: i - 1 }); walk(child); });
+    };
+    walk(layout.root);
+    return out;
+  };
+  // The panes in the order they first appeared: a new pane is appended and a
+  // gone one removed, so a drop never moves an element that stays.
+  let drawn: (LeafNode | MainNode)[] = [];
+  const drawOrder = () => {
+    const live = panes();
+    drawn = [...drawn.filter((n) => live.includes(n)), ...live.filter((n) => !drawn.includes(n))];
+    return drawn;
+  };
+
+  function DividerView(props: { divider: Divider }) {
+    const { split, a } = props.divider;
+    const row = split.dir === "row";
+    const style = () => {
+      const g = geometry();
+      const r = g.rects.get(split);
+      const at = g.gaps.get(split)?.[a];
+      if (!r || !at) return {};
+      return rectStyle(row ? { ...r, x: at, w: [0, 1] } : { ...r, y: at, h: [0, 1] });
+    };
+    return (
+      <div
+        class={`divider ${row ? "v" : "h"}`}
+        style={style()}
+        role="separator"
+        tabIndex={0}
+        aria-label="Resize panes"
+        aria-orientation={row ? "vertical" : "horizontal"}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={(resized(), share(split, a))}
+        onPointerDown={(e) => startResize(e, split, a, a + 1)}
+        onKeyDown={(e) => resizeByKey(e, split, a)}
+      />
+    );
   }
 
-  function Node(props: { node: LayoutNode }): JSX.Element {
+  function MainPane(props: { node: MainNode }) {
     const node = props.node;
-    if (node.type === "main") {
-      return (
-        <div class="leaf main-leaf" classList={{ "pane-on": shown(node), full: full() === node }}>
-          <Tabs node={node} />
-          <div class="leaf-body" ref={(body) => { dropBody(node, body); onCleanup(observeTile(body)); }}><div class="drop-overlay" hidden />{main}</div>
-        </div>
-      );
-    }
-    if (node.type === "leaf") return <Leaf leaf={node} />;
-    const parts: JSX.Element[] = [];
-    node.children.forEach((child, i) => {
-      if (i) {
-        parts.push(
-          <div
-            class={`divider ${node.dir === "row" ? "v" : "h"}`}
-            role="separator"
-            tabIndex={0}
-            aria-label="Resize panes"
-            aria-orientation={node.dir === "row" ? "vertical" : "horizontal"}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={share(node, i - 1)}
-            onPointerDown={(e) => startResize(e, node, i - 1, i)}
-            onKeyDown={(e) => resizeByKey(e, node, i - 1)}
-          />
-        );
-      }
-      parts.push(<Node node={child} />);
-    });
     return (
-      <div class="split" data-dir={node.dir} style={{ [node.dir === "row" ? "grid-template-columns" : "grid-template-rows"]: tracks(node) }}>{parts}</div>
+      <div class="leaf main-leaf" classList={{ "pane-on": shown(node), full: full() === node }} style={rectStyle(geometry().rects.get(node))}>
+        <Tabs node={node} />
+        <div class="leaf-body" ref={(body) => { dropBody(node, body); onCleanup(observeTile(body)); }}><div class="drop-overlay" hidden />{main}</div>
+      </div>
     );
   }
 
   function Leaf(props: { leaf: LeafNode }) {
     const leaf = props.leaf;
     const s = useStore(store);
-    const [active, setActive] = createSignal(leaf.active);
-    leafActive.set(leaf, setActive);
-    const widget = () => leaf.widgets[active()];
+    // The leaf object stays across drops while its widgets change in place.
+    const widgets = createMemo(() => (structure(), tick(), [...leaf.widgets]));
+    const active = createMemo(() => (structure(), tick(), leaf.active));
+    const widget = () => widgets()[active()];
     const [size, setSize] = createSignal<TileSize>("full");
     const [head, setHead] = createSignal<HTMLElement>();
     return (
-      <section class={`leaf${leaf.widgets.length > 1 ? " many" : ""}`} classList={{ "pane-on": shown(leaf), full: full() === leaf }} data-kind={widget().kind} data-route={widget().kind === SCREEN_WIDGET.kind ? widget().route || undefined : undefined}>
+      <section class="leaf" classList={{ many: widgets().length > 1, "pane-on": shown(leaf), full: full() === leaf }} style={rectStyle(geometry().rects.get(leaf))} data-kind={widget()?.kind} data-route={widget()?.kind === SCREEN_WIDGET.kind ? widget().route || undefined : undefined}>
         <header class="leaf-head" ref={(head) => listTarget(head, ".wtab", (p) => accepts(leaf, "center", p, true), (p, at) => drop(leaf, "center", p, at))}>
           <div class="wtabs" role="tablist">
-            <For each={leaf.widgets}>{(w, index) => {
+            <For each={widgets()}>{(w, index) => {
               const remove = () => { removeWidget(layout, leaf, index()); changed({ structure: true }); };
               return (
                 <ExtensionMenu extensionId={extensionOf(w.kind === SCREEN_WIDGET.kind ? w.route : w.kind)} go={nav.go}>
@@ -600,7 +645,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
                     ref={(b) => tabEls.set(w, b)}
                     onClick={() => selectWidget(leaf, index())}
                     onKeyDown={(e) => { if (e.key === "Delete") { e.preventDefault(); remove(); } else widgetKeys(e, leaf, index()); }}
-                    {...draggable({ type: "widget", leaf, index: index() }, () => widgetTitle(store, w))}
+                    {...draggable(() => ({ type: "widget", leaf, index: index() }), () => widgetTitle(store, w))}
                   >
                     <span class="title">{(tick(), s(), widgetTitle(store, w))}</span>
                   </button>
@@ -653,9 +698,8 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
   function startResize(e: PointerEvent, split: SplitNode, a: number, b: number) {
     e.preventDefault();
     const divider = e.currentTarget as HTMLElement;
-    const splitEl = divider.parentElement!;
     const row = split.dir === "row";
-    const total = row ? splitEl.clientWidth : splitEl.clientHeight;
+    const total = splitPixels(divider.parentElement!, split);
     const start = { x: e.clientX, y: e.clientY, a: split.sizes[a], b: split.sizes[b] };
     resizing = true;
     divider.setPointerCapture(e.pointerId);
@@ -666,7 +710,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
       split.sizes[a] = start.a;
       split.sizes[b] = start.b;
       resizeSplit(layout, split, a, delta);
-      splitEl.style[row ? "gridTemplateColumns" : "gridTemplateRows"] = tracks(split);
+      setResized((n) => n + 1);
     };
     // On the window, so the drag still ends if the divider leaves the DOM
     // and takes its pointer capture with it.
@@ -685,6 +729,16 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     win.addEventListener("pointercancel", up);
   }
 
+  // The split's length along its direction in pixels, in the `tiles` box.
+  function splitPixels(tiles: HTMLElement, split: SplitNode) {
+    const r = geometry().rects.get(split);
+    if (!r) return 0;
+    const row = split.dir === "row";
+    const gap = parseFloat(getComputedStyle(tiles).getPropertyValue("--split-gap")) || 0;
+    const [share, gaps] = row ? r.w : r.h;
+    return share * (row ? tiles.clientWidth : tiles.clientHeight) + gaps * gap;
+  }
+
   function share(split: SplitNode, a: number) {
     const total = split.sizes.reduce((x, y) => x + y, 0) || 1;
     return Math.round((split.sizes[a] / total) * 100);
@@ -697,20 +751,20 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     e.preventDefault();
     const total = split.sizes.reduce((x, y) => x + y, 0) || 1;
     resizeSplit(layout, split, a, step * total);
-    const divider = e.currentTarget as HTMLElement;
-    divider.parentElement!.style[row ? "gridTemplateColumns" : "gridTemplateRows"] = tracks(split);
-    divider.setAttribute("aria-valuenow", String(share(split, a)));
+    setResized((n) => n + 1);
     save();
   }
 
   const dispose = mount(() => {
-    // The whole tree is rebuilt when its shape changes, as the saved
-    // layout is plain data without signals of its own.
-    const tree = createMemo(() => { structure(); return <Node node={layout.root} />; });
     createEffect(() => { structure(); el.classList.toggle("has-toc", leaves(layout).some((n) => n.type === "leaf" && n.widgets.some((w) => w.kind === "toc"))); });
     createEffect(() => el.classList.toggle("narrow", narrow()));
     createEffect(() => el.classList.toggle("inside", inside()));
-    return <>{tree()}</>;
+    return (
+      <div class="tiles">
+        <For each={drawOrder()}>{(node) => (node.type === "main" ? <MainPane node={node} /> : <Leaf leaf={node} />)}</For>
+        <For each={dividers()}>{(divider) => <DividerView divider={divider} />}</For>
+      </div>
+    );
   }, el);
   const switcher = document.createElement("div");
   switcher.className = "pane-switch-slot";
