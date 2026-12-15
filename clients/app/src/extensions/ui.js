@@ -243,7 +243,8 @@ export function buildForm(schema, values = {}, opts = {}) {
   if (opts.title) return formPage({ back: opts.back, title: opts.title, action: opts.action || "save", fields, submit: opts.submit || "Save", cancel: opts.cancel, error: opts.error, confirm: opts.confirm });
   const error = opts.error ? html`<div class="ext-error" role="alert">${opts.error}</div>` : "";
   const cancel = opts.cancel != null ? html`<button type="button" class="btn" data-go="${opts.cancel}">Cancel</button>` : "";
-  return html`<form class="ext-form" data-action="${opts.action || "save"}"${raw(attr("data-confirm", opts.confirm))}>${error}${fields}<div class="form-actions">${cancel}<button type="submit" class="btn-primary">${opts.submit || "Save"}</button></div></form>`;
+  // The form's own message sits by Save, under the fields.
+  return html`<form class="ext-form" data-action="${opts.action || "save"}"${raw(attr("data-confirm", opts.confirm))}>${fields}${error}<div class="form-actions">${cancel}<button type="submit" class="btn-primary">${opts.submit || "Save"}</button></div></form>`;
 }
 
 const listOf = (value) => (Array.isArray(value) ? value : value == null || value === "" ? [] : String(value).split(","));
@@ -505,9 +506,11 @@ export function formPage({ back, title, action = "save", fields, submit = "Save"
 }
 
 // A short form that opens in place, such as one that adds a gift.
-export function inlineForm(fields, { action = "save", submit = "Save", cancel, ready = false } = {}) {
+// `error`: why the last save failed, shown above its buttons.
+export function inlineForm(fields, { action = "save", submit = "Save", cancel, ready = false, error } = {}) {
   const close = cancel ? html`<button type="button" class="btn-quiet small"${raw(doing({ label: "Cancel", ...cancel }))}>Cancel</button>` : "";
-  return html`<form class="ext-form ext-inline-form" data-action="${action}"${guard(ready)}>${formFields(fields)}<div class="actions">${close}<button type="submit" class="btn-primary small" data-save>${submit}</button></div></form>`;
+  const problem = error ? html`<div class="ext-error" role="alert">${error}</div>` : "";
+  return html`<form class="ext-form ext-inline-form" data-action="${action}"${guard(ready)}>${formFields(fields)}${problem}<div class="actions">${close}<button type="submit" class="btn-primary small" data-save>${submit}</button></div></form>`;
 }
 
 // A field that saves itself a second after typing stops, and on leaving it.

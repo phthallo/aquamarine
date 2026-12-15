@@ -3131,6 +3131,51 @@ describe("extension tabs", () => {
     main.remove();
   });
 
+  it("shows why a form's save failed by its Save, not above the view, and keeps it through a render of the same page", async () => {
+    const { host, store } = await running(`
+      let renders = 0;
+      aquamarine.views.register({ id: "books", name: "Books", render: () => aquamarine.ui.formPage({ title: "New book", action: "save", fields: [{ html: aquamarine.ui.raw('<label class="ext-field"><span>Title</span><input name="book"></label>') }] }) + '<button data-action="refresh">Refresh ' + ++renders + '</button><button data-action="other">Other</button>', action: (name) => { if (name !== "refresh") throw new Error(name === "save" ? "The server is busy. Try again." : "Other failed"); } });
+    `);
+    host.makeFrame = inlineFrame;
+    const nav = { go: () => {} } as unknown as Nav;
+    const screen = extensionViewScreen(store, nav, viewRoute("probe", "books"));
+    document.body.append(screen.el);
+    await vi.waitFor(() => expect(screen.el.querySelector("input[name=book]")).not.toBeNull());
+    const form = screen.el.querySelector<HTMLFormElement>("form.ext-form")!;
+    form.querySelector<HTMLInputElement>("input[name=book]")!.value = "Dune";
+    form.requestSubmit(form.querySelector<HTMLButtonElement>("[data-save]")!);
+
+    await vi.waitFor(() => expect(form.querySelector(".ext-error")?.textContent).toBe("The server is busy. Try again."));
+    const placed = form.querySelector(".ext-error")!;
+    expect([placed.previousElementSibling?.className, placed.getAttribute("role"), screen.el.querySelectorAll(".ext-view-body > .ext-error").length, form.querySelector<HTMLInputElement>("input[name=book]")!.value, form.querySelector("[data-save]")!.textContent])
+      .toEqual(["ext-form-head", "alert", 0, "Dune", "Save"]);
+
+    // A render of the same page, such as a refresh field asks for, keeps it.
+    screen.el.querySelector<HTMLButtonElement>("[data-action=refresh]")!.click();
+    await vi.waitFor(() => expect(screen.el.querySelector("form.ext-form")).not.toBe(form));
+    expect(screen.el.querySelector("form.ext-form .ext-error")?.textContent).toBe("The server is busy. Try again.");
+
+    // An action that is not a form's save still says so above the view.
+    screen.el.querySelector<HTMLButtonElement>("[data-action=other]")!.click();
+    await vi.waitFor(() => expect(screen.el.querySelector(".ext-view-body > .ext-error")?.textContent).toBe("Other failed"));
+    screen.dispose?.();
+    screen.el.remove();
+  });
+
+  it.each([
+    ["recipes", { ...BANANA_BREAD, op: "save" }, "recipe_name"],
+    ["people", { full_name: "Ada" }, "full_name"],
+    ["subscriptions", { sub_name: "Netflix", amount: "15.99", currency: "USD", cycle: "monthly", next_renewal: "2030-01-20", remind_days: "0", active: "1" }, "sub_name"]
+  ] as const)("keeps what was typed in %s's edit form when its save fails", async (ext, form, field) => {
+    const { host, server } = await community(ext);
+    const id = (await host.viewAction(ext, ext, "save", form, "new")).path;
+    server.state.refuse = 503;
+    await expect(host.viewAction(ext, ext, "save", { ...form, [field]: "Typed before the refusal" }, `${id}/edit`)).rejects.toThrow();
+    const el = document.createElement("div");
+    el.innerHTML = sanitizeView(await host.renderView(ext, ext, `${id}/edit`));
+    expect(el.querySelector<HTMLInputElement>(`input[name=${field}]`)!.value).toBe("Typed before the refusal");
+  });
+
   it("steps back in history when an extension's back link or Save leads to the page before", async () => {
     const books = { schema: { type: "object", additionalProperties: false, required: ["name"], properties: { name: { type: "string", maxLength: 300 } } } };
     const { host, store } = await running(`aquamarine.ui.crud({ id: "books", name: "Books", icon: "book", collection: "books", singular: "book" })`, [], { collections: { books } });

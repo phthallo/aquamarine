@@ -695,6 +695,8 @@ aquamarine.views.register({
       const { photo_pending, remove_photo, tags, ...fields } = draft;
       // Tags live on the record, not in data; null removes keywords saved before 1.7.
       const recipe = { ...fields, keywords: null, steps: compactUses(moveEmpty(draft.steps)) };
+      // Kept until saved, so a failed save still shows what was typed.
+      drafts.set(path, draft);
       const before = id === "new" ? null : (await aquamarine.records.get(COLLECTION, id)).data;
       try {
         if (photo_pending) recipe.photo = await aquamarine.files.put(photo_pending);
@@ -704,9 +706,13 @@ aquamarine.views.register({
         problem = "That photo could not be saved. Try a smaller one, or save without it.";
         return;
       }
-      drafts.delete(path);
-      if (id === "new") return { go: (await aquamarine.records.create(COLLECTION, withoutNulls(recipe), { tags })).id };
+      if (id === "new") {
+        const created = await aquamarine.records.create(COLLECTION, withoutNulls(recipe), { tags });
+        drafts.delete(path);
+        return { go: created.id };
+      }
       await aquamarine.records.update(COLLECTION, id, recipe, { tags });
+      drafts.delete(path);
       // Only once the recipe no longer points at it.
       if (before?.photo && recipe.photo !== undefined) await aquamarine.files.delete(before.photo).catch(() => {});
       servingsFor.delete(id);

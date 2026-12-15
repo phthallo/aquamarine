@@ -912,6 +912,36 @@ export function runFrame(root, port, keys, own) {
     if (next) autosave(next, false);
   }
 
+  // Scrolls the page around the frame, and the frame, so `el` is on screen.
+  // A form page's message comes into view with the title row and Save above it.
+  function showBox(el) {
+    if (!el) return;
+    var head = el.previousElementSibling?.matches(".ext-form-head") ? el.previousElementSibling : el;
+    head.scrollIntoView?.({ block: "nearest" });
+    el.scrollIntoView?.({ block: "nearest" });
+    port.post({ t: "show", top: head.getBoundingClientRect().top, bottom: el.getBoundingClientRect().bottom });
+  }
+
+  // A form-level message where the toolkit puts one: under a form page's
+  // title row, which holds Save, or just above a short form's buttons.
+  function formError(form, text, reveal) {
+    if (!form || !root.contains(form)) return;
+    form.querySelector(":scope > .ext-error")?.remove();
+    var box = doc.createElement("div");
+    box.className = "ext-error";
+    box.setAttribute("role", "alert");
+    box.textContent = text;
+    var head = form.querySelector(":scope > .ext-form-head");
+    var actions = form.querySelector(":scope > .actions, :scope > .form-actions");
+    if (head) head.after(box);
+    else if (actions) actions.before(box);
+    else form.prepend(box);
+    if (form.hasAttribute("data-guard")) changed.add(form);
+    if (reveal) showBox(box);
+  }
+
+  var formFor = (action) => [...root.querySelectorAll("form[data-action]")].find((f) => f.dataset.action === action) || null;
+
   var render = (html) => {
     observer?.disconnect();
     var was = fieldInUse();
@@ -931,7 +961,11 @@ export function runFrame(root, port, keys, own) {
       var control = bad && (bad.matches(".ext-field") ? bad : bad.closest(".ext-field, fieldset") || bad.parentElement)?.querySelector("input:not([type=hidden]), textarea, select, button");
       control?.focus();
       if (control) control.scrollIntoView?.({ block: "center" });
+      // Only the form's own message: it sits by Save, which may be off screen.
+      else showBox(root.querySelector("form .ext-error"));
     }
+    var again = failed && formFor(failed.action);
+    if (again && !again.querySelector(":scope > .ext-error")) formError(again, failed.text, false);
     autosaveDone(false);
     drawCharts(root);
     enhanceMenus(root);
@@ -952,7 +986,18 @@ export function runFrame(root, port, keys, own) {
   var saving = null;
   // A form was sent, so the render that answers it may carry its errors.
   var submitted = false;
-  function idle() {
+  // The page shown, and a save on it the app could not make. A render of
+  // the same page, such as one a refresh field asked for, keeps the message
+  // until the form is sent again.
+  var shownPath = null;
+  var failed = null;
+  var sent = null;
+  // `error`: why the app could not save the form, shown by its Save.
+  function idle(error) {
+    if (error && sent) {
+      failed = { path: shownPath, action: sent.dataset.action, text: String(error) };
+      formError(root.contains(sent) ? sent : formFor(failed.action), failed.text, true);
+    }
     if (!saving) return;
     saving.button.disabled = false;
     saving.button.removeAttribute("aria-busy");
@@ -964,10 +1009,12 @@ export function runFrame(root, port, keys, own) {
     if (!m || typeof m !== "object") return;
     if (m.t === "render") {
       saving = null;
+      shownPath = typeof m.path === "string" ? m.path : null;
+      if (failed && failed.path !== shownPath) failed = null;
       root.parentElement?.classList.toggle("ext-wide", m.wide === true);
       render(String(m.html));
     }
-    else if (m.t === "idle") { idle(); autosaveDone(true); }
+    else if (m.t === "idle") { idle(m.error); autosaveDone(true); }
     else if (m.t === "style") { style(m); measure(); }
     else if (m.t === "tile" && own) {
       var data = doc.documentElement.dataset;
@@ -1086,7 +1133,9 @@ export function runFrame(root, port, keys, own) {
     // (a submitter with a value) sends the form as it is.
     if (!e.submitter?.value && !showProblems(form)) return;
     submitted = true;
-    port.post({ t: "act", action: form.dataset.action, data: fields(form, e.submitter), confirm: confirmOf(form) });
+    failed = null;
+    sent = form;
+    port.post({ t: "act", action: form.dataset.action, data: fields(form, e.submitter), confirm: confirmOf(form), form: true });
     var button = e.submitter || form.querySelector("button[type=submit]");
     if (!button) return;
     idle();
