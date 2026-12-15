@@ -456,6 +456,71 @@ describe("workspace", () => {
     expect(kinds(ws)).toEqual(["main", "recent"]);
   });
 
+  it("opens the server's layout over a stale kept copy, saving nothing over it before the refresh", async () => {
+    const kept = { tabs: [{ route: "tasks" }, { route: "page/p1" }], active: 1, root: { type: "split", dir: "row", sizes: [1, 1], children: [{ type: "main" }, leaf({ kind: "calendar" })] } };
+    const server = fakeServer({ tasks, pages, preferences: { layout: kept } });
+    const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
+    const earlier = new Store(storage, { fetch: server.fetch });
+    await earlier.refresh();
+    await earlier.saveNow();
+    earlier.stop();
+    const newer = { tabs: [{ route: "today" }, { route: "routines" }], active: 1 };
+    const other = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await other.refresh();
+    await other.updatePreferences({ layout: newer });
+    other.stop();
+    const patches = () => server.state.requests.filter((r) => r.path === "/me" && r.method === "PATCH").length;
+    const before = patches();
+
+    const store = new Store(storage, { fetch: server.fetch });
+    store.restore();
+    expect(store.preferences.layout.tabs).toEqual(kept.tabs);
+    const went = [];
+    const ws = workspace(store, { ...nav, go: (p) => went.push(p) }, { onTabChange() {}, restoreTab: true });
+    ws.update();
+    ws.setRoute("today");
+    expect(went).toEqual(["page/p1"]);
+    ws.setRoute("page/p1");
+    ws.setRoute("page/p2");
+    ws.setTabRoute("page/p2");
+    await wait(450);
+    expect(patches()).toBe(before);
+
+    await store.refresh();
+    ws.update();
+    expect(went).toEqual(["page/p1", "routines"]);
+    expect(ws.layout.tabs).toEqual(newer.tabs);
+    expect(ws.layout.root).toEqual({ type: "main" });
+    ws.setRoute("routines");
+    await wait(450);
+    expect(server.state.requests.filter((r) => r.path === "/me" && r.method === "PATCH").slice(before).map((r) => r.body.preferences.layout?.tabs)).not.toContainEqual(kept.tabs);
+    expect(store.preferences.layout.tabs).toEqual(newer.tabs);
+    store.stop();
+  });
+
+  it("keeps a layout edit made on this device before the refresh", async () => {
+    const kept = { tabs: [{ route: "tasks" }], active: 0 };
+    const server = fakeServer({ tasks, pages, preferences: { layout: kept } });
+    const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
+    const earlier = new Store(storage, { fetch: server.fetch });
+    await earlier.refresh();
+    await earlier.saveNow();
+    earlier.stop();
+    const store = new Store(storage, { fetch: server.fetch });
+    store.restore();
+    expect(store.preferences.layout.tabs).toEqual(kept.tabs);
+    const ws = workspace(store, nav, { onTabChange() {} });
+    ws.update();
+    ws.setRoute("tasks");
+    ws.openTab("routines");
+    await wait(450);
+    await store.refresh();
+    ws.update();
+    expect(ws.layout.tabs.map((t) => t.route)).toEqual(["tasks", "routines"]);
+    expect(store.preferences.layout.tabs.map((t) => t.route)).toEqual(["tasks", "routines"]);
+    store.stop();
+  });
+
   it("opens the saved active tab when the layout is already synced", async () => {
     const server = fakeServer({ tasks, pages, preferences: { layout: { tabs: [{ route: "page/p1" }], active: 0 } } });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });

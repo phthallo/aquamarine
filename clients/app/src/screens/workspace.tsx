@@ -139,8 +139,21 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
   // A narrow screen already shows one pane at a time.
   const full = () => (narrow() ? null : fullChoice());
 
+  // Until the server's `me` arrives, the layout is the copy kept on this
+  // device, which another device may have replaced. Following a route does
+  // not save over the server's layout then; an edit to the layout here does.
+  let fresh = store.meFromServer;
+  let edited = false;
+  // A route followed before then, to save once the server's layout is known.
+  let held = false;
+  // The kept layout as first shown, to tell whether the server's differs.
+  let kept = "";
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
-  function save() {
+  function save({ route = false } = {}) {
+    if (!fresh) {
+      if (route) { held = true; return; }
+      edited = true;
+    }
     dirty = true;
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
@@ -857,24 +870,24 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
       const other = tab.route === path ? -1 : tabShowing(layout, path);
       if (other >= 0) {
         layout.active = other;
-        save();
+        save({ route: true });
       } else if (tab.route !== path) {
         tab.route = path;
         delete tab.filter;
-        save();
+        save({ route: true });
       }
       setTick((n) => n + 1);
     },
     // A tab with a local filter reports its edits here instead of through the hash.
     setTabFilter(filter) {
       layout.tabs[layout.active].filter = filter as Record<string, unknown>;
-      save();
+      save({ route: true });
       setTick((n) => n + 1);
     },
     setTabRoute(path) {
       setRouteSignal(path);
       layout.tabs[layout.active].route = path;
-      save();
+      save({ route: true });
       setTick((n) => n + 1);
     },
     openTab: tools.openTab,
@@ -894,13 +907,27 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
         synced = false;
         dirty = false;
         restore = true;
+        fresh = store.meFromServer;
+        edited = false;
+        held = false;
         clearTimeout(saveTimer);
       }
       const fromServer = normalizeLayout(store.preferences.layout);
+      if (!fresh && store.meFromServer) {
+        fresh = true;
+        if (synced && !edited && stable(fromServer) !== kept) {
+          // Another device changed the layout since this copy was kept: open
+          // the server's as on a first sync.
+          synced = false;
+          restore = restoreTab;
+        } else if (synced && held) save();
+      }
       if (!synced && loaded()) {
         // First sync: take the saved layout and put the open route in its active tab.
         synced = true;
         dirty = false;
+        held = false;
+        if (!fresh) kept = stable(fromServer);
         const open = layout.tabs[layout.active];
         layout = fromServer;
         const tab = layout.tabs[layout.active];
@@ -914,20 +941,20 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
             nav.go(tab.route);
           } else if (other >= 0) {
             layout.active = other;
-            save();
+            save({ route: true });
           } else {
             tab.route = current;
             delete tab.filter;
-            save();
+            save({ route: true });
           }
         }
         if (filter) {
           layout.tabs[layout.active].filter = filter;
-          save();
+          save({ route: true });
         }
         restore = false;
         setStructure((n) => n + 1);
-      } else if (!dirty && !resizing && stable(fromServer) !== stable(normalizeLayout(layout))) {
+      } else if (fresh && !dirty && !resizing && stable(fromServer) !== stable(normalizeLayout(layout))) {
         // Both sides normalized: the saved copy has its split sizes rescaled,
         // and that float difference alone must not rebuild every pane.
         layout = fromServer;

@@ -1904,9 +1904,15 @@ export class Store extends EventTarget {
     }
   }
 
+  // The workspace whose `me` this session has had from the server; until
+  // then `me` is the copy kept on this device.
+  private serverMeFor: string | null = null;
+  get meFromServer() { return this.serverMeFor != null && this.serverMeFor === this.accountId; }
+
   // The server's `me` with the preference writes still queued laid over
   // it, so a change not yet sent does not flicker back to the old value.
   private takeMe(me: Me) {
+    this.serverMeFor = me.account.id;
     let preferences = me.account.preferences;
     for (const entry of this.outbox) {
       if (entry.kind === "prefs") preferences = { ...preferences, ...entry.prefs };
