@@ -825,7 +825,8 @@ async fn snapshot(
         | "notes_append"
         | "notes_replace_section"
         | "notes_move"
-        | "notes_add_card" => {
+        | "notes_add_card"
+        | "notes_edit_canvas" => {
             let page = workspace::find_id(conn, "pages", account, id).await?;
             json!({ "kind": "page", "id": page.to_string(), "attrs": page_attrs(conn, page).await? })
         }

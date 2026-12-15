@@ -542,6 +542,46 @@ pub(super) fn tools() -> Vec<Tool> {
             &["id"],
         ),
         tool(
+            "notes_edit_canvas",
+            "write:notes",
+            "Change the cards of a canvas (a note that notes_get answers with `canvas`), naming cards and connections by the ids notes_get gives. `place` moves or resizes cards; a group takes the cards inside it. `remove` removes cards with their connections, `connect` connects two cards, and `disconnect` removes connections. A call that names a missing card or connection changes nothing. Answers the canvas as notes_get does.",
+            json!({
+                "id": id,
+                "place": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "card": { "type": "string" },
+                            "x": { "type": "integer" },
+                            "y": { "type": "integer" },
+                            "width": { "type": "integer" },
+                            "height": { "type": "integer" },
+                        },
+                        "required": ["card"],
+                    },
+                    "description": "Cards to move or resize, each `{card, x, y, width, height}`; a field left out keeps its value",
+                },
+                "connect": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "from": { "type": "string" },
+                            "to": { "type": "string" },
+                            "label": { "type": "string" },
+                        },
+                        "required": ["from", "to"],
+                    },
+                    "description": "Connections to add, each `{from, to, label}` with card ids",
+                },
+                "remove": { "type": "array", "items": { "type": "string" }, "description": "Ids of the cards to remove" },
+                "disconnect": { "type": "array", "items": { "type": "string" }, "description": "Ids of the connections to remove" },
+                "confirm": confirm.clone(),
+            }),
+            &["id"],
+        ),
+        tool(
             "tasks_pause",
             "write:tasks",
             "Pause a task until it is resumed.",
@@ -1063,7 +1103,7 @@ fn outline(body: &str) -> String {
 }
 
 const CANVAS_BODY: &str =
-    "this note is a canvas; add a card with notes_add_card, and change its other cards in the app";
+    "this note is a canvas; change its cards with notes_add_card and notes_edit_canvas";
 const SEALED_CHANGE: &str =
     "this note is end-to-end encrypted; change it on a device that holds the key";
 /// The gap the app keeps between a placed card and the cards around it.
@@ -1153,6 +1193,202 @@ fn text_card(text: &str) -> Map<String, Value> {
     card.insert("width".into(), json!(360));
     card.insert("height".into(), json!(height));
     card
+}
+
+/// The card a `notes_add_card` call adds: a text card for `text`, or a
+/// card showing the note `note_id`.
+async fn new_card(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    keys: Option<&Keys>,
+    args: &Map<String, Value>,
+) -> Result<Map<String, Value>, ApiError> {
+    match (present(args, "text"), present(args, "note_id")) {
+        (true, true) => Err(refused("give text or note_id, not both")),
+        (false, false) => Err(refused("give text or note_id")),
+        (true, false) => Ok(text_card(&text(args, "text"))),
+        (false, true) => {
+            let note = find_id(conn, "pages", ws.account_id, &text(args, "note_id")).await?;
+            let shown = opened_page(conn, ws, keys, note).await?;
+            let kind = shown.get("kind").and_then(Value::as_str).unwrap_or("page");
+            if kind != "page" && kind != canvas::KIND {
+                return Err(refused("note_id names a folder or section, not a note"));
+            }
+            if shown.get("ciphertext").is_some() {
+                return Err(refused(SEALED_CHANGE));
+            }
+            let title = shown.get("title").and_then(Value::as_str).unwrap_or("");
+            let ext = if kind == canvas::KIND {
+                ".canvas"
+            } else {
+                ".md"
+            };
+            let mut card = Map::new();
+            card.insert("type".into(), json!("file"));
+            card.insert("file".into(), json!(format!("{}{ext}", file_name(title))));
+            card.insert(canvas::PAGE_FIELD.into(), json!(note.to_string()));
+            card.insert("width".into(), json!(400));
+            card.insert("height".into(), json!(400));
+            Ok(card)
+        }
+    }
+}
+
+/// The smallest card the app's `resizeNode` leaves.
+const MIN_CARD: (i64, i64) = (60, 40);
+
+/// `canvas_body` with the changes of a `notes_edit_canvas` call, made as
+/// the app's `canvas/edit.ts` makes them: connections removed, then cards
+/// with their connections, then cards placed, then connections added.
+/// Every other field is kept, and a change that names a missing card or
+/// connection refuses the whole call.
+fn edited_canvas(canvas_body: &str, args: &Map<String, Value>) -> Result<String, ApiError> {
+    let list = |key: &str| match arg(args, key) {
+        None => Ok(Vec::new()),
+        Some(Value::Array(items)) => Ok(items.clone()),
+        Some(_) => Err(refused(&format!("{key} is a list"))),
+    };
+    let (place, connect, remove, disconnect) = (
+        list("place")?,
+        list("connect")?,
+        list("remove")?,
+        list("disconnect")?,
+    );
+    if place.is_empty() && connect.is_empty() && remove.is_empty() && disconnect.is_empty() {
+        return Err(refused("give place, connect, remove or disconnect"));
+    }
+    let unreadable = || refused("this canvas cannot be read");
+    let mut canvas: Value = if canvas_body.trim().is_empty() {
+        json!({ "nodes": [], "edges": [] })
+    } else {
+        serde_json::from_str(canvas_body).map_err(|_| unreadable())?
+    };
+    let fields = canvas.as_object_mut().ok_or_else(unreadable)?;
+    let mut nodes = match fields.remove("nodes") {
+        None => Vec::new(),
+        Some(Value::Array(nodes)) => nodes,
+        Some(_) => return Err(unreadable()),
+    };
+    let mut edges = match fields.remove("edges") {
+        None => Vec::new(),
+        Some(Value::Array(edges)) => edges,
+        Some(_) => return Err(unreadable()),
+    };
+    let id_of = |item: &Value| item.get("id").and_then(Value::as_str).map(str::to_string);
+    let no_card = |id: &str| refused(&format!("this canvas has no card \"{id}\""));
+    let named = |value: &Value| value.as_str().unwrap_or_default().to_string();
+
+    for gone in &disconnect {
+        let gone = named(gone);
+        let before = edges.len();
+        edges.retain(|e| id_of(e).as_deref() != Some(&gone));
+        if edges.len() == before {
+            return Err(refused(&format!(
+                "this canvas has no connection \"{gone}\""
+            )));
+        }
+    }
+    for gone in &remove {
+        let gone = named(gone);
+        let before = nodes.len();
+        nodes.retain(|n| id_of(n).as_deref() != Some(&gone));
+        if nodes.len() == before {
+            return Err(no_card(&gone));
+        }
+        edges.retain(|e| {
+            e.get("fromNode").and_then(Value::as_str) != Some(&gone)
+                && e.get("toNode").and_then(Value::as_str) != Some(&gone)
+        });
+    }
+    let at = |n: &Value, key: &str| n.get(key).and_then(Value::as_f64).unwrap_or(0.0) as i64;
+    for change in &place {
+        let card = named(&change["card"]);
+        let index = nodes
+            .iter()
+            .position(|n| id_of(n).as_deref() == Some(&card))
+            .ok_or_else(|| no_card(&card))?;
+        let whole = |key: &str| match change.get(key).filter(|v| !v.is_null()) {
+            None => Ok(None),
+            Some(v) => v
+                .as_f64()
+                .filter(|f| f.fract() == 0.0)
+                .map(|f| Some(f as i64))
+                .ok_or_else(|| refused("x, y, width and height are whole numbers")),
+        };
+        let (x, y, width, height) = (whole("x")?, whole("y")?, whole("width")?, whole("height")?);
+        let node = &nodes[index];
+        let (bx, by, bw, bh) = (
+            at(node, "x"),
+            at(node, "y"),
+            at(node, "width"),
+            at(node, "height"),
+        );
+        let (dx, dy) = (
+            x.map_or(0, |x| x.saturating_sub(bx)),
+            y.map_or(0, |y| y.saturating_sub(by)),
+        );
+        if dx != 0 || dy != 0 {
+            let group = node.get("type").and_then(Value::as_str) == Some("group");
+            for (i, n) in nodes.iter_mut().enumerate() {
+                let (nx, ny) = (at(n, "x"), at(n, "y"));
+                let inside = group
+                    && nx >= bx
+                    && ny >= by
+                    && nx.saturating_add(at(n, "width")) <= bx.saturating_add(bw)
+                    && ny.saturating_add(at(n, "height")) <= by.saturating_add(bh);
+                if (i == index || inside)
+                    && let Some(n) = n.as_object_mut()
+                {
+                    n.insert("x".into(), json!(nx.saturating_add(dx)));
+                    n.insert("y".into(), json!(ny.saturating_add(dy)));
+                }
+            }
+        }
+        if let Some(n) = nodes[index].as_object_mut() {
+            if let Some(width) = width {
+                n.insert("width".into(), json!(width.max(MIN_CARD.0)));
+            }
+            if let Some(height) = height {
+                n.insert("height".into(), json!(height.max(MIN_CARD.1)));
+            }
+        }
+    }
+    let mut taken: HashSet<String> = nodes.iter().chain(&edges).filter_map(id_of).collect();
+    for link in &connect {
+        let (from, to) = (named(&link["from"]), named(&link["to"]));
+        for end in [&from, &to] {
+            if !nodes.iter().any(|n| id_of(n).as_deref() == Some(end)) {
+                return Err(no_card(end));
+            }
+        }
+        if from == to {
+            return Err(refused("a card cannot connect to itself"));
+        }
+        let id = loop {
+            let id = Uuid::new_v4().simple().to_string()[..16].to_string();
+            if taken.insert(id.clone()) {
+                break id;
+            }
+        };
+        let mut edge = Map::new();
+        edge.insert("id".into(), json!(id));
+        edge.insert("fromNode".into(), json!(from));
+        edge.insert("toNode".into(), json!(to));
+        let label = link.get("label").map(params::to_s).unwrap_or_default();
+        if !label.trim().is_empty() {
+            edge.insert("label".into(), json!(label.trim()));
+        }
+        edges.push(Value::Object(edge));
+    }
+    fields.insert("nodes".into(), Value::Array(nodes));
+    fields.insert("edges".into(), Value::Array(edges));
+    let body = canvas.to_string();
+    if let Some(problem) = canvas::problem(&body) {
+        return Err(refused(&format!(
+            "the canvas would not be a JSON Canvas: it {problem}"
+        )));
+    }
+    Ok(body)
 }
 
 async fn is_canvas(conn: &mut PgConnection, page: Uuid) -> Result<bool, ApiError> {
@@ -1507,7 +1743,7 @@ async fn result(
             .await?;
             opened_page(conn, ws, keys, page).await?
         }
-        "notes_add_card" => {
+        "notes_add_card" | "notes_edit_canvas" => {
             let page = find_id(conn, "pages", account, &id).await?;
             if !is_canvas(conn, page).await? {
                 return Err(refused("this note is not a canvas"));
@@ -1518,37 +1754,13 @@ async fn result(
                 _ if current.get("ciphertext").is_some() => return Err(refused(SEALED_CHANGE)),
                 _ => String::new(),
             };
-            let card = match (present(args, "text"), present(args, "note_id")) {
-                (true, true) => return Err(refused("give text or note_id, not both")),
-                (false, false) => return Err(refused("give text or note_id")),
-                (true, false) => text_card(&text(args, "text")),
-                (false, true) => {
-                    let note = find_id(conn, "pages", account, &text(args, "note_id")).await?;
-                    let shown = opened_page(conn, ws, keys, note).await?;
-                    let kind = shown.get("kind").and_then(Value::as_str).unwrap_or("page");
-                    if kind != "page" && kind != canvas::KIND {
-                        return Err(refused("note_id names a folder or section, not a note"));
-                    }
-                    if shown.get("ciphertext").is_some() {
-                        return Err(refused(SEALED_CHANGE));
-                    }
-                    let title = shown.get("title").and_then(Value::as_str).unwrap_or("");
-                    let ext = if kind == canvas::KIND {
-                        ".canvas"
-                    } else {
-                        ".md"
-                    };
-                    let mut card = Map::new();
-                    card.insert("type".into(), json!("file"));
-                    card.insert("file".into(), json!(format!("{}{ext}", file_name(title))));
-                    card.insert(canvas::PAGE_FIELD.into(), json!(note.to_string()));
-                    card.insert("width".into(), json!(400));
-                    card.insert("height".into(), json!(400));
-                    card
-                }
+            let edited = if name == "notes_edit_canvas" {
+                edited_canvas(&body, args)?
+            } else {
+                with_card(&body, new_card(conn, ws, keys, args).await?)?
             };
             let mut attrs = Map::new();
-            attrs.insert("body".into(), json!(with_card(&body, card)?));
+            attrs.insert("body".into(), json!(edited));
             let page = save_page(
                 conn,
                 account,

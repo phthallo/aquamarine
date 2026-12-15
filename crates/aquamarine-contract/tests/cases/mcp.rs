@@ -29,6 +29,7 @@ pub const CASES: &[Case] = &[
     case("mcp/notes-list-query-is-literal-text", notes_list_query),
     case("mcp/canvas-notes", canvas_notes),
     case("mcp/canvas-add-card", canvas_add_card),
+    case("mcp/canvas-edit-cards", canvas_edit_cards),
     case("mcp/writes-are-recorded", writes_are_recorded),
     case(
         "mcp/saved-tasks-and-events-name-their-day",
@@ -78,6 +79,7 @@ const ALL_TOOLS: &[&str] = &[
     "notifications_list",
     "notifications_read",
     "notes_add_card",
+    "notes_edit_canvas",
 ];
 
 fn post(env: &Env, token: Option<&str>, account: Option<&str>, body: &str) -> Result<Resp, String> {
@@ -856,12 +858,13 @@ fn canvas_notes(env: &Env) -> Outcome {
             { "id": "a", "kind": "note", "title": "Budget", "x": 0, "y": 0, "width": 240, "height": 160 },
             { "id": "b", "kind": "text", "text": "Ask about the deposit", "x": 300, "y": 0, "width": 240, "height": 120 }
         ],
-        "connections": [{ "from": "a", "to": "b", "label": "then" }]
+        "connections": [{ "id": "e", "from": "a", "to": "b", "label": "then" }]
     });
     if got["canvas"] != expected || !got["body"].is_null() {
         return Err(format!("notes_get answered {}", excerpt(&got)));
     }
-    let message = "this note is a canvas; add a card with notes_add_card, and change its other cards in the app";
+    let message =
+        "this note is a canvas; change its cards with notes_add_card and notes_edit_canvas";
     tool_error(
         &call_tool(&ws, "notes_update", json!({ "id": id, "body": "# Plan" }))?,
         message,
@@ -986,6 +989,171 @@ fn canvas_add_card(env: &Env) -> Outcome {
     .map_err(|e| format!("canvas after undo: {e}"))?;
     if after["nodes"].as_array().map(Vec::len) != Some(3) {
         return Err(format!("undo left {}", after["nodes"]));
+    }
+    Ok(())
+}
+
+/// `notes_edit_canvas` moves, resizes, removes and connects cards as the
+/// app does, keeps every field it does not change, refuses a whole call
+/// that names a missing card, and an edit can be undone.
+fn canvas_edit_cards(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let plain = ws.create("/pages", json!({ "title": "Budget" }))?;
+    let body = json!({
+        "nodes": [
+            { "id": "g", "type": "group", "label": "Week", "x": -50, "y": -50, "width": 700, "height": 300 },
+            { "id": "a", "type": "text", "text": "Ask about the deposit", "x": 0, "y": 0, "width": 240, "height": 120, "x_plugin": "kept" },
+            { "id": "b", "type": "text", "text": "Call the bank", "x": 300, "y": 0, "width": 240, "height": 120 },
+            { "id": "c", "type": "text", "text": "Sign", "x": 0, "y": 400, "width": 240, "height": 120 }
+        ],
+        "edges": [
+            { "id": "e1", "fromNode": "a", "toNode": "b", "label": "then", "color": "2" },
+            { "id": "e2", "fromNode": "b", "toNode": "c" },
+            { "id": "e3", "fromNode": "a", "toNode": "c", "toEnd": "none" }
+        ],
+        "x_aquamarine_ink": [{ "id": "s", "points": [[0, 0], [5, 5]] }],
+        "x_aquamarine_background": "grid"
+    });
+    let id = ws.create(
+        "/pages",
+        json!({ "title": "Board", "kind": "canvas", "body": body.to_string() }),
+    )?;
+    let stored = || -> Result<Value, String> {
+        serde_json::from_str(
+            ws.get(&format!("/pages/{id}"))?
+                .at("/body")
+                .as_str()
+                .unwrap_or_default(),
+        )
+        .map_err(|e| format!("stored canvas: {e}"))
+    };
+
+    for (arguments, message) in [
+        (
+            json!({ "id": id }),
+            "give place, connect, remove or disconnect",
+        ),
+        (
+            json!({ "id": plain, "remove": ["a"] }),
+            "this note is not a canvas",
+        ),
+        (
+            json!({ "id": id, "remove": ["a"], "place": [{ "card": "zz", "x": 0, "y": 0 }] }),
+            "this canvas has no card \"zz\"",
+        ),
+        (
+            json!({ "id": id, "connect": [{ "from": "a", "to": "a" }] }),
+            "a card cannot connect to itself",
+        ),
+        (
+            json!({ "id": id, "disconnect": ["a"] }),
+            "this canvas has no connection \"a\"",
+        ),
+        (
+            json!({ "id": id, "place": [{ "card": "a", "x": 1.5 }] }),
+            "Invalid arguments: value at `/place/0/x` is not an integer",
+        ),
+    ] {
+        tool_error(&call_tool(&ws, "notes_edit_canvas", arguments)?, message)?;
+    }
+    if stored()? != body {
+        return Err(format!("a refused edit changed the canvas: {}", stored()?));
+    }
+
+    let got = structured(&call_tool(
+        &ws,
+        "notes_edit_canvas",
+        json!({
+            "id": id,
+            "remove": ["b"],
+            "place": [
+                { "card": "g", "x": 0, "y": 1000 },
+                { "card": "c", "width": 10, "height": 500 }
+            ],
+            "connect": [{ "from": "c", "to": "a", "label": "  next  " }]
+        }),
+    )?)?;
+    let at = |card: &Value| {
+        (
+            card["id"].clone(),
+            card["x"].clone(),
+            card["y"].clone(),
+            card["width"].clone(),
+            card["height"].clone(),
+        )
+    };
+    let cards: Vec<_> = got["canvas"]["cards"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(at)
+        .collect();
+    let expected = [
+        json!({ "id": "g", "x": 0, "y": 1000, "width": 700, "height": 300 }),
+        json!({ "id": "a", "x": 50, "y": 1050, "width": 240, "height": 120 }),
+        json!({ "id": "c", "x": 0, "y": 400, "width": 60, "height": 500 }),
+    ]
+    .iter()
+    .map(at)
+    .collect::<Vec<_>>();
+    if cards != expected {
+        return Err(format!("cards after the edit: {}", excerpt(&got)));
+    }
+    let connections = got["canvas"]["connections"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let new_id = connections
+        .iter()
+        .find(|c| c["from"] == json!("c"))
+        .map(|c| c["id"].clone())
+        .unwrap_or_default();
+    if connections
+        != [
+            json!({ "id": "e3", "from": "a", "to": "c" }),
+            json!({ "id": new_id, "from": "c", "to": "a", "label": "next" }),
+        ]
+    {
+        return Err(format!("connections after the edit: {}", excerpt(&got)));
+    }
+    let after = stored()?;
+    for key in ["x_aquamarine_ink", "x_aquamarine_background"] {
+        if after[key] != body[key] {
+            return Err(format!("{key} changed: {}", after[key]));
+        }
+    }
+    if after["nodes"][1]["x_plugin"] != json!("kept") || after["edges"][0] != body["edges"][2] {
+        return Err(format!("fields the edit did not touch changed: {after}"));
+    }
+    let new_edge = &after["edges"][1];
+    let hex = new_edge["id"]
+        .as_str()
+        .is_some_and(|id| id.len() == 16 && id.chars().all(|c| c.is_ascii_hexdigit()));
+    if !hex || new_edge.get("fromSide").is_some() {
+        return Err(format!("the new connection is stored as {new_edge}"));
+    }
+
+    let action: Uuid = env.insert(
+        sqlx::query(
+            "SELECT id FROM ai_actions WHERE account_id = $1 AND tool = 'notes_edit_canvas' \
+             AND status = 'applied'",
+        )
+        .bind(ws.account_id),
+    )?;
+    ws.post(&format!("/ai/actions/{action}/undo"), json!({}))?
+        .ok()?;
+    let undone = stored()?;
+    if undone != body {
+        return Err(format!("undo left {undone}"));
+    }
+
+    let got = structured(&call_tool(
+        &ws,
+        "notes_edit_canvas",
+        json!({ "id": id, "disconnect": ["e1", "e2"] }),
+    )?)?;
+    if got["canvas"]["connections"] != json!([{ "id": "e3", "from": "a", "to": "c" }]) {
+        return Err(format!("disconnect answered {}", excerpt(&got)));
     }
     Ok(())
 }
