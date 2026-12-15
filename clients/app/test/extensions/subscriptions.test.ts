@@ -204,6 +204,13 @@ describe("subscriptions extension", () => {
     expect([s.data(dol).currency, s.data(yen).currency, s.data(kro).currency]).toEqual(["AUD", "JPY", "KRO"]);
     const flagged = [...list.querySelectorAll(".ext-rows li")].filter((li) => li.textContent!.includes("Unknown currency")).map((li) => li.querySelector("strong")!.textContent);
     expect(flagged).toEqual(["Svenska Dagbladet"]);
+    // KRO stays out of the totals, which say how many they leave out and link to them.
+    const totals = [...list.querySelectorAll(".sub-totals p")].map((p) => p.textContent);
+    expect(totals.some((t) => t!.includes("KRO"))).toBe(false);
+    const uncounted = list.querySelector<HTMLElement>(".sub-totals [data-go]")!;
+    expect([uncounted.textContent, uncounted.dataset.go]).toEqual(["1 not counted: unknown currency", "unknown"]);
+    const only = new DOMParser().parseFromString(await s.view("unknown"), "text/html");
+    expect([...only.querySelectorAll(".ext-rows strong")].map((b) => b.textContent)).toEqual(["Svenska Dagbladet"]);
 
     const edit = new DOMParser().parseFromString(await s.view(`${kro}/edit`), "text/html");
     const select = edit.querySelector<HTMLSelectElement>("select[name=currency]")!;
@@ -214,6 +221,7 @@ describe("subscriptions extension", () => {
     expect(refused.querySelector("select[name=currency]")!.closest("label")!.querySelector(".ext-field-error")!.textContent).toBe("Choose a currency from the list.");
     await s.act("save", { ...form, currency: "SEK" }, `${kro}/edit`);
     expect(s.data(kro).currency).toBe("SEK");
+    expect(new DOMParser().parseFromString(await s.list(), "text/html").querySelector(".sub-totals [data-go]")).toBeNull();
   });
 
   it("groups active subscriptions by when they renew, or by category once switched, with paused ones last", async () => {
