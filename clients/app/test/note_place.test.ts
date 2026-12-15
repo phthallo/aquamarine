@@ -72,4 +72,23 @@ describe("note placement", () => {
     expect(el.style.getPropertyValue("--note-lift") || "0px").toBe(lift);
     bar.remove();
   });
+
+  it("lifts off a marked toolbar narrower than the note that lies between the points it checks", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "requestAnimationFrame", "cancelAnimationFrame", "Date"] });
+    // The note spans 312-712; the toolbar is centred on its pane, not on the window.
+    const bar = document.createElement("div");
+    bar.style.position = "absolute";
+    bar.setAttribute("data-bottom-chrome", "");
+    const box = rect(530, 700, 170, 44);
+    bar.getBoundingClientRect = () => box;
+    document.body.append(bar);
+    document.elementsFromPoint = (x, y) => (x >= box.left && x <= box.right && y >= box.top && y <= box.bottom ? [bar] : []);
+    note("Send crash reports?", "", { label: "Open settings", run() {} }, { stay: true });
+    const el = document.getElementById("note")!;
+    el.style.bottom = "24px";
+    el.getBoundingClientRect = () => rect(312, 704 - (Number.parseFloat(el.style.getPropertyValue("--note-lift")) || 0), 400, 40);
+    await frames(20);
+    expect(el.style.getPropertyValue("--note-lift")).toBe("52px");
+    bar.remove();
+  });
 });
