@@ -107,6 +107,7 @@ Theme preset CSS in `theme_styles.ts` is left out: it is each preset's own look.
 | link and accent text [11] | `--accent-text` / `--link` |
 | text [12] / [11] / faint | `--ink` / `--ink-2` / `--ink-3` |
 | status | `--danger`, `--ok`, `--warn` and their `-bg` |
+| hues for accents, tag and project swatches, events | `--hue-gray` … `--hue-violet`, `--hue-*-dark`, `--hue-event` |
 | focus | `--focus` |
 | radius | `--radius-sm` < `--radius` < `--radius-lg` < `--radius-xl` |
 | elevation | `--shadow` |
@@ -155,9 +156,10 @@ Decisions, with reasons:
    - Presets get readable `--danger`/`--ok`/`--warn`.
    - Verified with `contrast.mjs`: 0 failing pairs.
 3. **Hues.**
-   - One hue list as `--hue-*` tokens: light values, plus dark values under the dark theme.
-   - `[data-accent]` and `.c-*` read them.
-   - The default event uses `--hue-blue`, so it follows dark like a blue event does.
+   - One hue list in `:root`: `--hue-gray`, `--hue-blue`, `--hue-teal`, `--hue-green`, `--hue-amber`, `--hue-rose`, `--hue-violet`, each with a lighter `--hue-*-dark` for text on dark surfaces.
+   - `.c-*` swatches read `--hue-*`, and `--hue-*-dark` in dark themes.
+   - `[data-accent]` fills read the light `--hue-*` in both themes, so white text stays readable on them. Gray's accent stays darker than the gray swatch for the same reason.
+   - The default event uses `--hue-event`, which is `--hue-blue` in light and `--hue-blue-dark` in dark, so it follows dark like a blue event does.
 4. **Elevation and dividers.**
    - Drop the nine dead shadow fallbacks.
    - Map Tailwind `--shadow-sm` to `--shadow`, so the switch thumb follows the theme.

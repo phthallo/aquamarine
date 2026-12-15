@@ -28,6 +28,17 @@
   --ok-bg: #e3f0e6;
   --warn: #8a5a00;
   --warn-bg: #f8ecd6;
+  /* The hue list for accents, tag and project swatches and calendar
+     events. Each -dark value keeps 4.5:1 as text on dark surfaces. */
+  --hue-gray: #6b6b66; --hue-gray-dark: #a8a8a2;
+  --hue-blue: #2f5fd0; --hue-blue-dark: #8fb0ff;
+  --hue-teal: #0f7f82; --hue-teal-dark: #6fd0d3;
+  --hue-green: #2b7a45; --hue-green-dark: #7ccf9c;
+  --hue-amber: #a35f07; --hue-amber-dark: #f0b85a;
+  --hue-rose: #bf3a5a; --hue-rose-dark: #f29ab0;
+  --hue-violet: #6243c9; --hue-violet-dark: #b4a3f5;
+  /* A calendar event with no colour of its own: blue, light or dark like a blue one. */
+  --hue-event: var(--hue-blue);
   /* Fills that carry text. The brand orange (--dusk-4) is too light for
      4.5:1 with white or navy text, so fills use a deeper orange. */
   --accent: #c4520f;
@@ -149,6 +160,7 @@
   /* Neutral, so the default orange accent's selection wash is not blue. */
   --select-tint: #8a93a6;
   --scrim: rgb(0 0 0 / 0.6);
+  --hue-event: var(--hue-blue-dark);
   color-scheme: dark;
 }
 
@@ -172,6 +184,7 @@
     --shadow: 0 1px 2px rgba(4, 6, 10, 0.45), 0 6px 20px rgba(4, 6, 10, 0.4);
     --select-tint: #8a93a6;
     --scrim: rgb(0 0 0 / 0.6);
+    --hue-event: var(--hue-blue-dark);
     color-scheme: dark;
   }
 }
@@ -182,13 +195,15 @@
    backgrounds links use a lighter mix to keep 4.5:1. Theme tokens that set
    their own accent also set --link to it (theme.ts).
    The logo tile is the brand gradient for orange and the plain accent
-   otherwise, so presets and the other accents tint it. */
-[data-accent="blue"] { --accent: #2f5fd0; --accent-soft: #e6ecfb; --accent-text: var(--accent); }
-[data-accent="teal"] { --accent: #0f7f82; --accent-soft: #dff2f2; --accent-text: #0e6f76; }
-[data-accent="green"] { --accent: #2b7a45; --accent-soft: #e2f1e6; --accent-text: #297544; }
-[data-accent="amber"] { --accent: #a35f07; --accent-soft: #f9ecd7; --accent-text: #94580b; }
-[data-accent="rose"] { --accent: #bf3a5a; --accent-soft: #fae4ea; --accent-text: #b63858; }
-[data-accent="violet"] { --accent: #6243c9; --accent-soft: #ebe5fa; --accent-text: var(--accent); }
+   otherwise, so presets and the other accents tint it.
+   Accent fills keep the light hue in dark themes, so white text stays on
+   them; gray is darker than the gray swatch for the same reason. */
+[data-accent="blue"] { --accent: var(--hue-blue); --accent-soft: #e6ecfb; --accent-text: var(--accent); }
+[data-accent="teal"] { --accent: var(--hue-teal); --accent-soft: #dff2f2; --accent-text: #0e6f76; }
+[data-accent="green"] { --accent: var(--hue-green); --accent-soft: #e2f1e6; --accent-text: #297544; }
+[data-accent="amber"] { --accent: var(--hue-amber); --accent-soft: #f9ecd7; --accent-text: #94580b; }
+[data-accent="rose"] { --accent: var(--hue-rose); --accent-soft: #fae4ea; --accent-text: #b63858; }
+[data-accent="violet"] { --accent: var(--hue-violet); --accent-soft: #ebe5fa; --accent-text: var(--accent); }
 [data-accent="gray"] { --accent: #4e4e49; --accent-soft: #e7e7e4; --accent-text: var(--accent); }
 /* One attribute each, so the dark --link mix below still wins. */
 [data-accent="blue"], [data-accent="teal"], [data-accent="green"], [data-accent="amber"],
@@ -213,22 +228,15 @@
 [data-font="mono"] { --font: var(--font-mono); }
 [data-density="compact"] { --space: 6px; --row: 32px; }
 
-/* Colour swatches for tags and projects */
-.c-gray { --c: #6b6b66; }
-.c-blue { --c: #2f5fd0; }
-.c-teal { --c: #0f7f82; }
-.c-green { --c: #2b7a45; }
-.c-amber { --c: #a35f07; }
-.c-rose { --c: #bf3a5a; }
-.c-violet { --c: #6243c9; }
-/* Lighter swatches on dark surfaces so chip text keeps 4.5:1 contrast. */
-.c-gray { --c-dark: #a8a8a2; }
-.c-blue { --c-dark: #8fb0ff; }
-.c-teal { --c-dark: #6fd0d3; }
-.c-green { --c-dark: #7ccf9c; }
-.c-amber { --c-dark: #f0b85a; }
-.c-rose { --c-dark: #f29ab0; }
-.c-violet { --c-dark: #b4a3f5; }
+/* Colour swatches for tags and projects, with the lighter dark-theme hue so
+   chip text keeps 4.5:1 contrast on dark surfaces. */
+.c-gray { --c: var(--hue-gray); --c-dark: var(--hue-gray-dark); }
+.c-blue { --c: var(--hue-blue); --c-dark: var(--hue-blue-dark); }
+.c-teal { --c: var(--hue-teal); --c-dark: var(--hue-teal-dark); }
+.c-green { --c: var(--hue-green); --c-dark: var(--hue-green-dark); }
+.c-amber { --c: var(--hue-amber); --c-dark: var(--hue-amber-dark); }
+.c-rose { --c: var(--hue-rose); --c-dark: var(--hue-rose-dark); }
+.c-violet { --c: var(--hue-violet); --c-dark: var(--hue-violet-dark); }
 /* Text on a 14% tint of the swatch: darkened on light surfaces, where the
    plain swatch falls under 4.5:1 for all but violet. */
 :is(.c-gray, .c-blue, .c-teal, .c-green, .c-amber, .c-rose, .c-violet) { --c-ink: color-mix(in srgb, var(--c) 85%, #000); }
