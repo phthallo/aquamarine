@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { afterEach, describe, it, expect, vi } from "vitest";
-import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { describe, it, expect, vi } from "vitest";
+import { mockIPC } from "@tauri-apps/api/mocks";
 import { Store } from "../src/store";
 import { eventEditor } from "../src/screens/calendar";
 import { CORE, keysFor } from "../src/collection_keys";
@@ -285,9 +285,6 @@ describe("encryption keys after a restart with no network", () => {
   });
 
   describe("on a start with no network and a session still stored", () => {
-    // clearMocks leaves the marker that says the app runs in Tauri.
-    afterEach(() => { clearMocks(); delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__; });
-
     it.each([
       ["in a browser", null],
       ["in the desktop app", "tok"],

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { mockIPC, clearMocks } from "@tauri-apps/api/mocks";
+import { mockIPC } from "@tauri-apps/api/mocks";
 import { Store } from "../src/store";
 import { keysFor } from "../src/collection_keys";
 import { fakeServer, memoryStorage } from "./fake_server.js";
@@ -16,9 +16,6 @@ const ownOutbox = (store) => {
 
 afterEach(() => {
   delete globalThis.indexedDB;
-  clearMocks();
-  // clearMocks leaves the object behind, which would still read as the desktop app.
-  delete window.__TAURI_INTERNALS__;
 });
 
 describe("kept outbox", () => {

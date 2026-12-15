@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { clearMocks } from "@tauri-apps/api/mocks";
 import { afterEach, vi } from "vitest";
 
 // The date parser loads its WebAssembly with fetch, which Node has no URL
@@ -31,6 +32,12 @@ globalThis.ResizeObserver ??= class {
 // sheet that asks before closing.
 afterEach(async () => {
   activation.isActive = true;
+  // clearMocks leaves the object behind, which still reads as the desktop
+  // app (platform.ts inTauri) in the next test, or the next file.
+  if (typeof window !== "undefined") {
+    clearMocks();
+    delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+  }
   if (typeof document === "undefined") return;
   for (let i = 0; i < 6 && document.querySelector("[role=dialog], [role=alertdialog], [role=menu]"); i++) {
     const discard = [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Discard");

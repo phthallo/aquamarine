@@ -40,9 +40,6 @@ let stop: (() => void) | undefined;
 afterEach(() => {
   stop?.();
   stop = undefined;
-  clearMocks();
-  // clearMocks leaves the object behind, which would still read as the desktop app.
-  delete window.__TAURI_INTERNALS__;
   vi.useRealTimers();
 });
 
