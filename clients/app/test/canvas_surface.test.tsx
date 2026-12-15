@@ -78,6 +78,29 @@ describe("canvas surface", () => {
     expect([field.style.left, field.style.top]).toEqual(["350px", "50px"]);
   });
 
+  it("lets Tab leave the canvas after the last card and Shift+Tab before the first", () => {
+    const { surface } = mount({ nodes: [card("A", 0), card("B", 300)], edges: [] });
+    const tab = (shiftKey = false) => {
+      const e = new KeyboardEvent("keydown", { key: "Tab", shiftKey, bubbles: true, cancelable: true });
+      surface.dispatchEvent(e);
+      return e.defaultPrevented;
+    };
+    expect([tab(), tab(), tab()]).toEqual([true, true, false]);
+    expect(document.activeElement).toBe(surface);
+    expect([tab(true), tab(true)]).toEqual([true, false]);
+  });
+
+  it("paints the rectangles of a canvas that opens fitted below the title zoom", () => {
+    const filled: number[][] = [];
+    const ctx = { setTransform() {}, clearRect() {}, strokeRect() {}, fillRect: (...r: number[]) => filled.push(r), fillStyle: "", strokeStyle: "", lineWidth: 1, globalAlpha: 1 };
+    const proto = HTMLCanvasElement.prototype as unknown as { getContext: () => unknown };
+    const own = proto.getContext;
+    proto.getContext = () => ctx;
+    onTestFinished(() => { proto.getContext = own; });
+    mount({ nodes: [card("A", 0), card("B", 10000)], edges: [] });
+    expect(filled).toEqual([[0, 0, 100, 100], [10000, 0, 100, 100]]);
+  });
+
   it("draws every card as a rectangle in one 2D canvas when zoomed far out, with none in the page", () => {
     const { key, shown, surface } = mount({ nodes: [card("A", 0), card("B", 300)], edges: [] });
     for (let i = 0; i < 12; i++) key("-");
@@ -91,7 +114,8 @@ describe("canvas surface", () => {
     key("ArrowRight");
     key("ArrowDown", { shiftKey: true });
     expect(saved().nodes.map((n) => [n.id, n.x, n.y])).toEqual([["B", 300, 0], ["A", 8, 64]]);
-    key("Tab");
+    // A now reads after B.
+    key("Tab", { shiftKey: true });
     key("ArrowLeft");
     expect(saved().nodes.map((n) => [n.id, n.x])).toEqual([["B", 292], ["A", 8]]);
   });
