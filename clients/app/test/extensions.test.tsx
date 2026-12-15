@@ -424,7 +424,7 @@ describe("install, enable, disable, uninstall", () => {
     document.body.append(el);
     const dispose = render(() => <CollectionEncryption store={store} states={host.states()} copies={[]} onCopiesChange={() => {}} />, el);
     try {
-      await vi.waitFor(() => expect(el.querySelector("p.muted")!.textContent).toBe("Extension records are encrypted on the server, not end to end."));
+      await vi.waitFor(() => expect(el.querySelector("p.group-hint")!.textContent).toBe("Extension records are encrypted on the server, not end to end."));
       const details = el.querySelector("details")!;
       expect(details.open).toBe(false);
       expect(details.querySelector("summary")!.textContent).toBe("Each collection (4)");

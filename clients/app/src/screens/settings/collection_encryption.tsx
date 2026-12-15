@@ -73,7 +73,7 @@ export function CollectionEncryption(props: { store: Store; states: ExtensionSta
   return (
     <Show when={collections().length}>
       <h2 class="spaced">Extension data encryption</h2>
-      <p class="muted">{status()}</p>
+      <p class="group-hint">{status()}</p>
       <details class="token-group">
       <summary>Each collection ({collections().length})</summary>
       <For each={collections()}>{({ state, collection }) => (<>
