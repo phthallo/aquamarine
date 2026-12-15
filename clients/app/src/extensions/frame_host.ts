@@ -233,6 +233,24 @@ function confirmOf(v: unknown): FrameConfirm | null {
   return { title, body: str(c.body, 1000), label: str(c.label, 60), danger: c.danger === true };
 }
 
+// Frames with a menu or list of suggestions open. Escape pressed outside
+// them, or sent by Android's Back, closes that first; the frame cannot see
+// key presses in the app's window.
+const layered = new Set<Frame>();
+function closeFrameLayer(e: KeyboardEvent) {
+  if (e.key !== "Escape" || e.defaultPrevented) return;
+  for (const frame of layered) {
+    if (!frame.el.isConnected) { layered.delete(frame); continue; }
+    layered.delete(frame);
+    frame.el.removeAttribute("data-open-layer");
+    frame.post({ t: "escape" });
+    e.preventDefault();
+    e.stopPropagation();
+    return;
+  }
+}
+if (typeof window !== "undefined") window.addEventListener("keydown", closeFrameLayer, true);
+
 // Answers the frame's messages, after checking each one's shape.
 export function connectFrame(frame: Frame, handlers: FrameHandlers) {
   let keys: string[] = [];
@@ -281,6 +299,14 @@ export function connectFrame(frame: Frame, handlers: FrameHandlers) {
         break;
       }
       case "keys": keys = strings(m.keys, 200, 20); break;
+      // Read by Android's Back (android.ts): an open menu closes first, and
+      // a changed form asks before it is left.
+      case "state":
+        frame.el.toggleAttribute("data-open-layer", m.open === true);
+        frame.el.toggleAttribute("data-unsaved", m.dirty === true);
+        if (m.open === true) layered.add(frame);
+        else layered.delete(frame);
+        break;
       // Never 0: browsers skip rendering for a cross-origin frame with no
       // visible area, which holds back the resize observer that grows it.
       case "height": if (Number.isFinite(m.px)) handlers.height?.(Math.max(1, Math.min(m.px, 100_000))); break;

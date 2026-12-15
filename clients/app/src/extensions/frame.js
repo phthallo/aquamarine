@@ -672,8 +672,27 @@ export function runFrame(root, port, keys, own) {
     if (!form || !form.hasAttribute("data-guard") || changed.has(form)) return;
     changed.add(form);
     syncSave(form);
+    report();
   };
   var changedForm = () => [...root.querySelectorAll("form[data-guard]")].find((f) => changed.has(f)) || null;
+
+  // What a phone's Back has to see before it leaves the view: an open menu
+  // or list of suggestions, which it closes first, and a changed form.
+  var lastState = "";
+  var report = () => {
+    var open = !!root.querySelector("details.ext-more[open], .ext-combo-list:not([hidden])");
+    var dirty = !!changedForm();
+    if (`${open}:${dirty}` === lastState) return;
+    lastState = `${open}:${dirty}`;
+    port.post({ t: "state", open, dirty });
+  };
+  var closeLayer = () => {
+    var list = root.querySelector(".ext-combo-list:not([hidden])");
+    if (list) { list.parentElement?.querySelector("input:not([type=hidden])")?.blur(); return; }
+    var menu = root.querySelector("details.ext-more[open]");
+    if (menu) { menu.open = false; menu.querySelector("summary")?.focus(); }
+  };
+  new doc.defaultView.MutationObserver(report).observe(root, { subtree: true, attributes: true, attributeFilter: ["open", "hidden"] });
 
   // ui.autosave fields save a second after typing stops and when they lose
   // focus, one at a time. A render ends a save; "idle" means it failed.
@@ -728,6 +747,7 @@ export function runFrame(root, port, keys, own) {
     observer = watchCharts(root);
     // The app clicks these when the key is pressed while it has the keyboard.
     port.post({ t: "keys", keys: [...root.querySelectorAll("[data-key]")].map((el) => el.dataset.key) });
+    report();
     measure();
   };
 
@@ -759,6 +779,7 @@ export function runFrame(root, port, keys, own) {
     }
     else if (m.t === "suggested") { var done = waiting.get(m.id); waiting.delete(m.id); done?.(Array.isArray(m.options) ? m.options : []); }
     else if (m.t === "key") shortcutTarget(root, String(m.key), !!m.shift)?.click();
+    else if (m.t === "escape") closeLayer();
   });
 
   // The record under the pointer or with focus, so the app's AI key can ask

@@ -2,6 +2,7 @@
 // and the shade of the system bars' icons.
 import { onBackButtonPress } from "@tauri-apps/api/app";
 import { activeScheme } from "./theme";
+import { confirm } from "./screens/confirm";
 
 declare global {
   interface Window {
@@ -10,8 +11,9 @@ declare global {
 }
 
 // Dialogs, sheets, menus and the drawer all close on Escape. Kobalte marks
-// a layer that is animating closed with data-closed.
-const OPEN_LAYER = "dialog[open], [role=dialog], [role=alertdialog], [role=menu], [aria-expanded=true][aria-label='Open sidebar']";
+// a layer that is animating closed with data-closed. An extension frame
+// with a menu open carries data-open-layer (frame_host.ts).
+const OPEN_LAYER = "dialog[open], [role=dialog], [role=alertdialog], [role=menu], [aria-expanded=true][aria-label='Open sidebar'], [data-open-layer]";
 const openLayers = () => [...document.querySelectorAll(OPEN_LAYER)].filter((el) => !el.hasAttribute("data-closed")).length;
 
 function pressEscape() {
@@ -27,6 +29,17 @@ export function back(startRoute: string, canGoBack: boolean): boolean {
   if (open > 0) {
     pressEscape();
     if (openLayers() < open) return true;
+  }
+  // An extension form with changes asks before Back drops them, as its own
+  // Cancel does.
+  const unsaved = [...document.querySelectorAll<HTMLElement>("[data-unsaved]")].find((el) => typeof el.checkVisibility !== "function" || el.checkVisibility());
+  if (unsaved) {
+    void confirm("Discard changes?", { action: "Discard", danger: true }).then((ok) => {
+      if (!ok) return;
+      unsaved.removeAttribute("data-unsaved");
+      if (!back(startRoute, canGoBack)) window.aquamarineAndroid?.leave();
+    });
+    return true;
   }
   if (canGoBack) {
     history.back();
