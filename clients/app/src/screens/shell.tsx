@@ -30,7 +30,7 @@ import { weekStart } from "../calendar";
 import { newFromTemplate } from "./templates";
 import { confirmLeave } from "./confirm";
 import { desktopKeys, inTauri, openExternal, reloadApp } from "../platform";
-import { calendarScreen, pageScreen, screenFor, tagRoute, viewRoute, viewsScreen } from "./routes";
+import { calendarScreen, pageScreen, preloadRoutes, screenFor, tagRoute, viewRoute, viewsScreen } from "./routes";
 import { currentRoute } from "../merged_routes";
 import { projectEditor } from "./projects";
 import { TagMenu } from "./tag_menu";
@@ -52,6 +52,7 @@ import { nextTask } from "../next_task";
 // The web page has <base href="/client/">, which a bare "#/route" would
 // resolve against, leaving an address the server does not serve.
 const hashUrl = (route: string) => `${location.pathname}${location.search}#/${route}`;
+const prefetchSettings = () => preloadRoutes(["settings"]);
 
 // What the shell builds into the active tab. Solid screens mount under this
 // contract too.
@@ -941,7 +942,7 @@ export function Shell(props: { store: Store }) {
         <Show when={store().runningFocus}>{(f) => (
           <a href="#/focus" aria-current={current("focus")} class="running" {...draggable({ type: "route", route: "focus" }, "Focus")}><Timer size={12} />{f().task_title || "Focus"}</a>
         )}</Show>
-        <a href="#/settings" aria-current={current("settings")} title="Settings" aria-label="Settings" {...draggable({ type: "route", route: "settings" }, "Settings")}><Settings size={13} /></a>
+        <a href="#/settings" aria-current={current("settings")} title="Settings" aria-label="Settings" onPointerEnter={prefetchSettings} onFocus={prefetchSettings} {...draggable({ type: "route", route: "settings" }, "Settings")}><Settings size={13} /></a>
       </footer>
       </Show>
       <Show when={narrow()}>
