@@ -8,6 +8,8 @@
 // covered and --kb-inset stays 0px, so the keyboard shows as the window
 // growing much shorter than it has been at this width while a field has
 // focus. A rotation changes the width, so it never counts.
+import { nextTask } from "../next_task"
+
 const SHRINK_PX = 150
 
 function editable(el: Element | null) {
@@ -31,8 +33,13 @@ export function watchKeyboardInset(): () => void {
     root.toggleAttribute("data-keyboard", covered > 0 || resized)
   }
   // Focus moving from one field to the next leaves one before entering the other.
-  let pending = 0
-  const later = () => { clearTimeout(pending); pending = window.setTimeout(update, 0) }
+  let queued = false
+  let stopped = false
+  const later = () => {
+    if (queued) return
+    queued = true
+    nextTask(() => { queued = false; if (!stopped) update() })
+  }
   update()
   view?.addEventListener("resize", update)
   view?.addEventListener("scroll", update)
@@ -40,7 +47,7 @@ export function watchKeyboardInset(): () => void {
   document.addEventListener("focusin", update)
   document.addEventListener("focusout", later)
   return () => {
-    clearTimeout(pending)
+    stopped = true
     view?.removeEventListener("resize", update)
     view?.removeEventListener("scroll", update)
     window.removeEventListener("resize", update)
