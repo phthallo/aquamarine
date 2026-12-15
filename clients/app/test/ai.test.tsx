@@ -109,7 +109,11 @@ describe("AI", () => {
 
     server.me.user.ai_enabled = true;
     store.setAiEnabled(true);
-    const row = document.querySelector<HTMLElement>('[data-ref="task:t1"]')!;
+    const row = await vi.waitFor(() => {
+      const el = document.querySelector<HTMLElement>('[data-ref="task:t1"]');
+      if (!el) throw new Error("no row for task t1 yet");
+      return el;
+    });
     const range = document.createRange();
     range.selectNodeContents(row);
     getSelection()!.removeAllRanges();
