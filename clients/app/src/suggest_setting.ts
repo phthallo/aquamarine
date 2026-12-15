@@ -218,47 +218,39 @@ export function saveAutonomy(store: Store, kind: PolicyKind, value: Autonomy) {
   setSaves((n) => n + 1);
 }
 
-// One note's override from its menu: "suggest" never applies anything
-// without asking, "off" shows nothing in it.
-export type NoteOverride = "suggest" | "off";
+// One note's suggestions, from its menu. "auto" follows Settings and keeps
+// tasks and events quiet in a note that reads as study notes, a template or
+// the like; "always" suggests them there too, never applied without asking.
+export type NoteSuggestMode = "auto" | "always" | "off";
 const NOTES_KEY = "aquamarine.suggest-notes";
+// Older builds kept "Suggest anyway" here, apart from NOTES_KEY.
+const ANYWAY_KEY = "aquamarine.suggest-anyway";
 
-export function noteOverride(store: Store, pageId: string | null): NoteOverride | null {
-  if (!pageId) return null;
+export function noteSuggestMode(store: Store, pageId: string | null): NoteSuggestMode {
+  if (!pageId) return "auto";
   const value = readJson<Record<string, string>>(NOTES_KEY, store, {})[pageId];
-  return value === "suggest" || value === "off" ? value : null;
+  if (value === "off" || value === "always") return value;
+  return readJson<Record<string, boolean>>(ANYWAY_KEY, store, {})[pageId] === true ? "always" : "auto";
 }
 
-export function saveNoteOverride(store: Store, pageId: string, value: NoteOverride | null) {
+export function saveNoteSuggestMode(store: Store, pageId: string, mode: NoteSuggestMode) {
   const all = readJson<Record<string, string>>(NOTES_KEY, store, {});
-  if (value) all[pageId] = value;
-  else delete all[pageId];
+  if (mode === "auto") delete all[pageId];
+  else all[pageId] = mode;
   writeJson(NOTES_KEY, store, all);
-  setSaves((n) => n + 1);
-}
-
-// Notes where tasks and events are suggested although the note reads as
-// study notes, code or a recipe ("Suggest anyway").
-const CONTEXT_KEY = "aquamarine.suggest-anyway";
-
-export function suggestAnyway(store: Store, pageId: string | null): boolean {
-  return !!pageId && readJson<Record<string, boolean>>(CONTEXT_KEY, store, {})[pageId] === true;
-}
-
-export function saveSuggestAnyway(store: Store, pageId: string, on: boolean) {
-  const all = readJson<Record<string, boolean>>(CONTEXT_KEY, store, {});
-  if (on) all[pageId] = true;
-  else delete all[pageId];
-  writeJson(CONTEXT_KEY, store, all);
+  const anyway = readJson<Record<string, boolean>>(ANYWAY_KEY, store, {});
+  if (pageId in anyway) {
+    delete anyway[pageId];
+    writeJson(ANYWAY_KEY, store, anyway);
+  }
   setSaves((n) => n + 1);
 }
 
 // The person's choice for `kind` in one note.
 export function autonomyIn(store: Store, pageId: string | null): Record<PolicyKind, Autonomy> {
   const all = savedAutonomy(store);
-  const override = noteOverride(store, pageId);
-  if (!override) return all;
-  return Object.fromEntries(POLICY_KINDS.map((k) => [k, override === "off" ? "off" : all[k] === "off" ? "off" : "suggest"])) as Record<PolicyKind, Autonomy>;
+  if (noteSuggestMode(store, pageId) !== "off") return all;
+  return Object.fromEntries(POLICY_KINDS.map((k) => [k, "off"])) as Record<PolicyKind, Autonomy>;
 }
 
 const COUNTS_KEY = "aquamarine.suggest-counts";

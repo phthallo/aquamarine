@@ -1,7 +1,7 @@
 import { createSignal, createEffect, createMemo, ErrorBoundary, lazy, on, onCleanup, onMount, For, Show, Suspense, type JSX } from "solid-js";
 import type { AttachmentSource } from "./page_editor_common";
 import { canvasLinkTitle } from "../note_links";
-import { Copy, Archive, ArchiveRestore, BookOpen, CalendarDays, ChevronRight, Ellipsis, Network, NotebookPen, FileCode, FilePlus, FileText, Focus, Folder, FolderPlus, Globe, History, LayoutDashboard, LayoutTemplate, Link, MessageSquare, Minimize2, Pencil, Plus, Rows3, Star, Tag, Trash2, Underline } from "lucide-solid";
+import { Copy, Archive, ArchiveRestore, BookOpen, Calculator, CalendarDays, ChevronRight, Ellipsis, Network, NotebookPen, FileCode, FilePlus, FileText, Focus, Folder, FolderPlus, Globe, History, ImageDown, LayoutDashboard, LayoutTemplate, Link, MessageSquare, Minimize2, Pencil, Plus, Rows3, Star, Tag, Trash2, Underline } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { mountScreen, useStore } from "../solid";
 import { isLocal, type Store } from "../store";
@@ -29,7 +29,7 @@ import { PageTree } from "./page_tree";
 import { render, properties, setProperties, outline, wordCount, withoutFrontmatter, propertyFields } from "../markdown";
 import { aiNoteKind, suggestSource } from "./note_suggestions";
 import { noteDay } from "../suggestions";
-import { aiSuggestionsOn, noteOverride, saveNoteOverride, saveSuggestAnyway, suggestAnyway, suggestionSaves } from "../suggest_setting";
+import { aiSuggestionsOn, noteSuggestMode, saveNoteSuggestMode, suggestionSaves, suggestionsOn } from "../suggest_setting";
 import { PRESETS, readValuesSpec, writeValuesSpec, type ValuesSpec } from "../line_values/ai_values";
 import { askValuesSpec } from "../line_values/values_dialog";
 import { calculate, deviceLocale } from "../line_values/calc";
@@ -54,7 +54,7 @@ function withSums(body: string) {
 }
 import { KINDS, noteContext, type Kind } from "../note_context";
 import { QUIET_BELOW } from "../suggest_policy";
-import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuGroup, DropdownMenuGroupLabel, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "~/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { forgetDecision, noteDecisions } from "../suggest_decisions";
 import { waitingForKeys as waitingFor } from "../sealing";
 import type { SuggestionVerdict } from "../types";
@@ -471,39 +471,19 @@ function PageEditor(props: PageViewProps) {
     titleField.style.height = "auto";
     titleField.style.height = `${titleField.scrollHeight}px`;
   }
-  // The title and the toolbar share a row while the title fits on one line
-  // beside it; a longer title takes the row and the toolbar goes under it.
-  // Add property's label shows only under the title, so the room is
-  // measured without it.
   let head: HTMLDivElement | undefined;
-  let toolbar: HTMLDivElement | undefined;
-  const [stacked, setStacked] = createSignal(false);
-  function placeTitle() {
-    if (!titleField || !head || !toolbar) return;
-    const style = titleField.style;
-    style.width = "0";
-    style.flexGrow = "0";
-    style.whiteSpace = "pre";
-    const needed = titleField.scrollWidth;
-    style.width = style.flexGrow = style.whiteSpace = "";
-    const gap = parseFloat(getComputedStyle(head).columnGap) || 0;
-    const label = toolbar.querySelector<HTMLElement>(".add-property-label")?.offsetWidth ?? 0;
-    setStacked(needed > head.clientWidth - (toolbar.offsetWidth - label) - gap);
+  createEffect(on(title, () => queueMicrotask(fitTitle)));
+  let headWidth = -1;
+  const headResize = new ResizeObserver(([entry]) => {
+    if (entry.contentRect.width === headWidth) return;
+    headWidth = entry.contentRect.width;
     fitTitle();
-  }
-  createEffect(on(title, () => queueMicrotask(placeTitle)));
-  const widths = new WeakMap<Element, number>();
-  const headResize = new ResizeObserver((entries) => {
-    if (entries.every((e) => widths.get(e.target) === e.contentRect.width)) return;
-    for (const e of entries) widths.set(e.target, e.contentRect.width);
-    placeTitle();
   });
   createEffect(on(loading, (busy) => {
-    if (busy || !head || !toolbar) return;
+    if (busy || !head) return;
     headResize.disconnect();
     headResize.observe(head);
-    headResize.observe(toolbar);
-    placeTitle();
+    fitTitle();
   }));
   onCleanup(() => headResize.disconnect());
 
@@ -610,6 +590,7 @@ function PageEditor(props: PageViewProps) {
       ] : []),
       { label: p.favorite ? "Remove from favorites" : "Add to favorites", glyph: Star, aliases: ["star", "favourite"], run: () => attempt(() => props.store.favoritePage(p.id)) },
       { label: "Duplicate note", glyph: Copy, aliases: ["copy note", "duplicate page"], run: duplicate },
+      ...(props.store.aiEnabled ? [{ label: "Ask about this note", glyph: MessageSquare, aliases: ["ask ai"], run: () => props.store.ai.askAbout(`page:${p.id}`, noteTitle(p)) }] : []),
       { label: "Show graph for this note", glyph: Network, aliases: ["links", "backlinks"], run: () => openGraph(props.store, props.nav, p.id) },
       { label: "Note history", glyph: History, aliases: ["versions", "revisions", "restore version"], run: () => history(p.id) },
       p.template
@@ -791,7 +772,7 @@ function PageEditor(props: PageViewProps) {
                 <IconButton size="sm" label="Restore" onClick={() => attempt(() => props.store.restorePage(p().id))}><ArchiveRestore size={14} /></IconButton>
                 <IconButton size="sm" label="Delete" title="Delete for good" onClick={async () => { if (await deleteForever(props.store, p())) props.nav.go("pages"); }}><Trash2 size={14} /></IconButton>
               </Show>
-              <Show when={!p().archived_at}><NoteMenu store={props.store} nav={props.nav} pageId={p().id} hideTrigger={phone()} open={optionsAt() !== null} anchor={optionsAt()} onOpenChange={(open) => { if (!open) setOptionsAt(null); }} title={title()} body={body()} onGraph={() => openGraph(props.store, props.nav, p().id)} onHistory={() => history(p().id)} onProperties={(patch) => { setBody(setProperties(body(), patch)); changed(); }} onConvert={p().locked ? undefined : convertTo} onExport={p().kind === "canvas" ? exportCanvas : undefined} /></Show>
+              <Show when={!p().archived_at}><NoteMenu store={props.store} pageId={p().id} hideTrigger={phone()} open={optionsAt() !== null} anchor={optionsAt()} onOpenChange={(open) => { if (!open) setOptionsAt(null); }} title={title()} body={body()} onGraph={() => openGraph(props.store, props.nav, p().id)} onHistory={() => history(p().id)} onProperties={(patch) => { setBody(setProperties(body(), patch)); changed(); }} onConvert={p().locked ? undefined : convertTo} onExport={p().kind === "canvas" ? exportCanvas : undefined} /></Show>
             </span>
           )}
         </Show>
@@ -889,9 +870,12 @@ function PageEditor(props: PageViewProps) {
       <Show when={writing()}>
         <button type="button" class="writing-exit" aria-label="Leave writing mode" title="Leave writing mode (Esc)" onClick={() => setWriting(false)}><Minimize2 size={14} /></button>
       </Show>
-      <div class="note-head" classList={{ stacked: phone() || stacked() }} ref={head}>
-      {titleInput()}
-      <div class="toolbar" ref={toolbar}>
+      <div class="note-head" ref={head}>
+      <div class="toolbar">
+        <span class="toolbar-start">
+          <NoteStatus edited={page() && editedAt(page()!)} by={editedByOther(store(), page())} state={shownState()} />
+          <Show when={page()?.template}><span title="New notes can start from this one">Template</span></Show>
+        </span>
         <Show when={canAddProperty() && unsetProperties().length}>
           <DropdownMenu>
             <DropdownMenuTrigger as="button" type="button" class={`${buttonVariants({ variant: "ghost", size: "sm" })} add-property`} aria-label="Add property" title="Add property"><Plus size={14} /><span class="add-property-label">Add property</span></DropdownMenuTrigger>
@@ -902,12 +886,11 @@ function PageEditor(props: PageViewProps) {
             </DropdownMenuContent>
           </DropdownMenu>
         </Show>
-        <Show when={page()?.template}><span title="New notes can start from this one">Template</span></Show>
-        <NoteStatus edited={page() && editedAt(page()!)} by={editedByOther(store(), page())} state={shownState()} />
         <Show when={!phone()}>{modeSwitch()}</Show>
         <IconButton size="sm" class="writing-toggle" label="Writing mode" title={`Writing mode (${keyLabel("Mod+Shift+Enter")})`} onClick={toggleWriting}><Focus size={14} /></IconButton>
         {pageActions()}
       </div>
+      {titleInput()}
       </div>
       {notices()}
       <Show when={!proposed()}><Show
@@ -965,36 +948,40 @@ function UploadSummary(props: { store: Store; uploads: Upload[] }) {
   );
 }
 
-// The note's … menu: how suggestions while writing behave in this note,
-// over the per-kind choices in Settings.
-// On a phone it has no button of its own: More opens it, under `anchor`.
-function NoteMenu(props: { store: Store; nav: Pick<Nav, "go">; pageId: string; title: string; body: string; onGraph: () => void; onHistory: () => void; onProperties: (patch: Record<string, string | null>) => void; onConvert?: ((to: RecordKind, mode: ConvertMode) => void) | undefined; onExport?: ((format: "svg" | "png") => void) | undefined; hideTrigger: boolean; open: boolean; anchor: DOMRect | null; onOpenChange: (open: boolean) => void }) {
+// The note's … menu. On a phone it has no button of its own: More opens it,
+// under `anchor`.
+function NoteMenu(props: { store: Store; pageId: string; title: string; body: string; onGraph: () => void; onHistory: () => void; onProperties: (patch: Record<string, string | null>) => void; onConvert?: ((to: RecordKind, mode: ConvertMode) => void) | undefined; onExport?: ((format: "svg" | "png") => void) | undefined; hideTrigger: boolean; open: boolean; anchor: DOMRect | null; onOpenChange: (open: boolean) => void }) {
   const [triggered, setTriggered] = createSignal(false);
   // Values per line live in the frontmatter, so they reach the workspace
   // folder and Obsidian keeps them.
   const spec = () => readValuesSpec(properties(props.body).values);
   const saveSpec = (next: ValuesSpec | null) => props.onProperties({ values: writeValuesSpec(next) });
   const [aiOn, setAiOn] = createSignal(false);
-  void aiSuggestionsOn(props.store).then((r) => setAiOn(r.on), () => {});
+  const [suggesting, setSuggesting] = createSignal(false);
+  void Promise.all([aiSuggestionsOn(props.store), suggestionsOn(props.store)]).then(([ai, local]) => {
+    setAiOn(ai.on);
+    setSuggesting(ai.on || local);
+  }, () => {});
   const pickValues = async (id: string) => {
     if (id === "off") return saveSpec(null);
     if (id !== "custom") return saveSpec({ preset: id, prompt: null, goal: spec()?.goal ?? null });
     const next = await askValuesSpec(spec(), false);
     if (next) saveSpec(next);
   };
-  const value = () => (suggestionSaves(), noteOverride(props.store, props.pageId) ?? "default");
-  const anyway = () => (suggestionSaves(), suggestAnyway(props.store, props.pageId));
-  // Read when the menu opens, not on every keystroke. The model's reading,
-  // when it has answered for this note, comes first.
-  const reason = () => {
+  const mode = () => (suggestionSaves(), noteSuggestMode(props.store, props.pageId));
+  // What Automatic holds tasks and events back for: the model's reading of
+  // the note when it has answered, else the device's. A kind that still
+  // suggests them, without applying any, is not a pause. Read when the menu
+  // opens, not on every keystroke.
+  const pausedFor = () => {
     const model = aiNoteKind(props.pageId);
-    if (model) return `Looks like ${model}, so only your own tasks and events are suggested here.`;
+    if (model) return model;
     const kind = noteContext({ title: props.title, body: props.body, today: isoDate(new Date()) }).kind;
     if (!kind) return null;
     const k: Kind = KINDS[kind];
-    const so = (k.score ?? 0) >= QUIET_BELOW ? "tasks and events are only suggested here, never added on their own" : k.dated ? "only dated plans are suggested here" : "tasks and events aren't suggested here";
-    return `Looks like ${k.label}, so ${so}.`;
+    return (k.score ?? 0) < QUIET_BELOW ? k.label : null;
   };
+  const modeLabel = () => mode() === "auto" ? (pausedFor() ? "Paused" : "Automatic") : mode() === "always" ? "Always" : "Off";
   // The newest decisions this device can read.
   const decisions = noteDecisions(props.store, props.pageId);
   // A line's value shows on the line; only one turned down is listed.
@@ -1006,73 +993,76 @@ function NoteMenu(props: { store: Store; nav: Pick<Nav, "go">; pageId: string; t
       getAnchorRect={(trigger) => (props.hideTrigger && props.anchor) || trigger?.getBoundingClientRect()}
     >
       <DropdownMenuTrigger as={IconButton} size="sm" label="Note options" hidden={props.hideTrigger}><Ellipsis size={14} /></DropdownMenuTrigger>
-      <DropdownMenuContent>
+      <DropdownMenuContent class="min-w-56">
         <Show when={props.store.aiEnabled}>
-          <DropdownMenuItem onSelect={() => props.store.ai.askAbout(`page:${props.pageId}`, noteTitle({ title: props.title }))}>Ask about this</DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => props.store.ai.askAbout(`page:${props.pageId}`, noteTitle({ title: props.title }))}><MessageSquare size={14} />Ask about this</DropdownMenuItem>
+          <DropdownMenuSeparator />
         </Show>
-        <DropdownMenuItem onSelect={props.onGraph}>Graph</DropdownMenuItem>
-        <DropdownMenuItem onSelect={props.onHistory}>History</DropdownMenuItem>
-        <Show when={props.store.pages.get(props.pageId)?.template} fallback={<DropdownMenuItem onSelect={() => setTemplate(props.store, props.pageId, true)}>Use as template</DropdownMenuItem>}>
-          <DropdownMenuItem onSelect={() => setTemplate(props.store, props.pageId, false)}>Stop using as template</DropdownMenuItem>
-        </Show>
+        <DropdownMenuItem onSelect={props.onGraph}><Network size={14} />Graph</DropdownMenuItem>
+        <DropdownMenuItem onSelect={props.onHistory}><History size={14} />History</DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={() => setTemplate(props.store, props.pageId, !props.store.pages.get(props.pageId)?.template)}>
+          <LayoutTemplate size={14} />{props.store.pages.get(props.pageId)?.template ? "Stop using as template" : "Use as template"}
+        </DropdownMenuItem>
         <Show when={props.onConvert}>{(onConvert) => <ConvertItems from="note" convert onPick={onConvert()} />}</Show>
         <Show when={props.onExport}>{(onExport) => (
           <>
-            <DropdownMenuItem onSelect={() => onExport()("svg")}>Export as SVG</DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => onExport()("png")}>Export as PNG</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => onExport()("svg")}><ImageDown size={14} />Export as SVG</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => onExport()("png")}><ImageDown size={14} />Export as PNG</DropdownMenuItem>
           </>
         )}</Show>
-        <DropdownMenuSeparator />
-        <DropdownMenuGroup>
-          <DropdownMenuGroupLabel>Suggestions in this note</DropdownMenuGroupLabel>
-          <DropdownMenuRadioGroup value={value()} onChange={(v: string) => saveNoteOverride(props.store, props.pageId, v === "suggest" || v === "off" ? v : null)}>
-            <DropdownMenuRadioItem value="default">As in Settings</DropdownMenuRadioItem>
-            <DropdownMenuRadioItem value="suggest">Suggest only, never automatic</DropdownMenuRadioItem>
-            <DropdownMenuRadioItem value="off">Off</DropdownMenuRadioItem>
-          </DropdownMenuRadioGroup>
-          <Show when={value() !== "off" && reason()}>{(text) => (
-            <>
-              <p class="max-w-64 px-2 py-1.5 text-xs text-muted-foreground">{text()}</p>
-              <DropdownMenuCheckboxItem checked={anyway()} onChange={(on: boolean) => saveSuggestAnyway(props.store, props.pageId, on)}>Suggest anyway</DropdownMenuCheckboxItem>
-            </>
-          )}</Show>
-          <Show when={aiOn()} fallback={<DropdownMenuItem onSelect={() => props.nav.go("settings/behaviour")}>Values on each line need AI</DropdownMenuItem>}>
-            <DropdownMenuSub>
-              <DropdownMenuSubTrigger>Values on each line</DropdownMenuSubTrigger>
-              <DropdownMenuSubContent>
-                <DropdownMenuRadioGroup value={spec()?.preset ?? "off"} onChange={(v: string) => void pickValues(v)}>
-                  <DropdownMenuRadioItem value="off">Off</DropdownMenuRadioItem>
-                  <For each={PRESETS}>{(p) => <DropdownMenuRadioItem value={p.id}>{p.label}</DropdownMenuRadioItem>}</For>
-                  <DropdownMenuRadioItem value="custom">Custom…</DropdownMenuRadioItem>
-                </DropdownMenuRadioGroup>
-                <Show when={spec()}>{(s) => (
-                  <>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem onSelect={() => void askValuesSpec(s(), true).then((next) => next && saveSpec(next))}>
-                      {s().goal ? `Goal: ${s().goal}` : "Set a goal…"}
-                    </DropdownMenuItem>
-                  </>
-                )}</Show>
-              </DropdownMenuSubContent>
-            </DropdownMenuSub>
-          </Show>
-        </DropdownMenuGroup>
-        <Show when={history().length}>
-          <DropdownMenuSeparator />
+        <Show when={suggesting()}>
           <DropdownMenuSub>
-            <DropdownMenuSubTrigger>Suggestion history</DropdownMenuSubTrigger>
-            <DropdownMenuSubContent class="max-w-72">
-              <For each={history()}>{(d) => (
-                <Show
-                  when={d.decision === "dismissed"}
-                  fallback={<p class="truncate px-2 py-1.5 text-sm"><span class="text-muted-foreground">{VERDICT[d.decision]}</span> {d.data?.text}</p>}
-                >
-                  <DropdownMenuItem onSelect={() => forgetDecision(props.store, props.pageId, d.id)} title="Show this suggestion again">
-                    <span class="truncate"><span class="text-muted-foreground">Dismissed</span> {d.data?.text}</span>
-                    <DropdownMenuShortcut>Show again</DropdownMenuShortcut>
+            <DropdownMenuSubTrigger><Underline size={14} /><span class="flex-1">Suggestions</span><span class="pl-4 text-xs text-muted-foreground">{modeLabel()}</span></DropdownMenuSubTrigger>
+            <DropdownMenuSubContent class="min-w-48 max-w-72">
+              <DropdownMenuRadioGroup value={mode()} onChange={(v: string) => saveNoteSuggestMode(props.store, props.pageId, v === "always" || v === "off" ? v : "auto")}>
+                <DropdownMenuRadioItem value="auto">
+                  <Show when={mode() === "auto" && pausedFor()} fallback="Automatic">{(kind) => (
+                    <span class="flex flex-col">Automatic<span class="text-xs text-muted-foreground">Looks like {kind()}</span></span>
+                  )}</Show>
+                </DropdownMenuRadioItem>
+                <DropdownMenuRadioItem value="always">Always</DropdownMenuRadioItem>
+                <DropdownMenuRadioItem value="off">Off</DropdownMenuRadioItem>
+              </DropdownMenuRadioGroup>
+              <Show when={history().length}>
+                <DropdownMenuSeparator />
+                <DropdownMenuSub>
+                  <DropdownMenuSubTrigger>History</DropdownMenuSubTrigger>
+                  <DropdownMenuSubContent class="max-w-72">
+                    <For each={history()}>{(d) => (
+                      <Show
+                        when={d.decision === "dismissed"}
+                        fallback={<p class="truncate px-2 py-1.5 text-sm"><span class="text-muted-foreground">{VERDICT[d.decision]}</span> {d.data?.text}</p>}
+                      >
+                        <DropdownMenuItem onSelect={() => forgetDecision(props.store, props.pageId, d.id)} title="Show this suggestion again">
+                          <span class="truncate"><span class="text-muted-foreground">Dismissed</span> {d.data?.text}</span>
+                          <DropdownMenuShortcut>Show again</DropdownMenuShortcut>
+                        </DropdownMenuItem>
+                      </Show>
+                    )}</For>
+                  </DropdownMenuSubContent>
+                </DropdownMenuSub>
+              </Show>
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+        </Show>
+        <Show when={aiOn()}>
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger><Calculator size={14} />Values on each line</DropdownMenuSubTrigger>
+            <DropdownMenuSubContent>
+              <DropdownMenuRadioGroup value={spec()?.preset ?? "off"} onChange={(v: string) => void pickValues(v)}>
+                <DropdownMenuRadioItem value="off">Off</DropdownMenuRadioItem>
+                <For each={PRESETS}>{(p) => <DropdownMenuRadioItem value={p.id}>{p.label}</DropdownMenuRadioItem>}</For>
+                <DropdownMenuRadioItem value="custom">Custom…</DropdownMenuRadioItem>
+              </DropdownMenuRadioGroup>
+              <Show when={spec()}>{(s) => (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onSelect={() => void askValuesSpec(s(), true).then((next) => next && saveSpec(next))}>
+                    {s().goal ? `Goal: ${s().goal}` : "Set a goal…"}
                   </DropdownMenuItem>
-                </Show>
-              )}</For>
+                </>
+              )}</Show>
             </DropdownMenuSubContent>
           </DropdownMenuSub>
         </Show>
