@@ -6,8 +6,8 @@ import { Store } from "../src/store";
 import type { Nav } from "../src/screens/shell";
 import type { Page } from "../src/types";
 import { fakeServer, memoryStorage } from "./fake_server.js";
-import { CanvasCard } from "../src/canvas/cards";
-import type { CardSlot } from "../src/canvas/surface";
+import { CanvasCard, cardSlot, tapEdits } from "../src/canvas/cards";
+import { screen } from "./screen_media";
 import { cardFor } from "../src/canvas/cards/drop";
 import { cardPage, soleRecord } from "../src/canvas/cards/resolve";
 import { PAGE_FIELD, type CanvasNode, type FileNode } from "../src/canvas/model";
@@ -59,14 +59,7 @@ async function mount(node: CanvasNode, options: Record<string, unknown> = {}, ed
   const [current, setCurrent] = createSignal(node);
   const [isEditing, setEditing] = createSignal(editing);
   const change = vi.fn((next: CanvasNode) => setCurrent(() => next));
-  const slot: CardSlot = {
-    get node() { return current(); },
-    get level() { return "full" as const; },
-    get selected() { return false; },
-    get editing() { return isEditing(); },
-    change,
-    stopEditing: () => setEditing(false)
-  };
+  const slot = cardSlot({ node: current, editing: isEditing, change, stopEditing: () => setEditing(false) });
   const { container, unmount } = render(() => <div class="canvas-card"><CanvasCard store={store} nav={nav} slot={slot} /></div>);
   await wait();
   return { store, server, container, change, current, done: () => { unmount(); store.stop(); } };
@@ -86,6 +79,29 @@ describe("canvas cards", () => {
   it("shows a card whose note is gone in the missing style, under the name it had", async () => {
     const { container, done } = await mount(file("Notes/Gone.md", { [PAGE_FIELD]: "nope" }));
     expect(container.querySelector(".card-missing")?.textContent).toBe("Gone");
+    done();
+  });
+
+  it.each([
+    ["fine", "Double-click to write"],
+    ["coarse", "Tap to write"]
+  ] as const)("asks an empty text card on a %s pointer to be written in the way that pointer opens it", async (pointer, want) => {
+    screen(pointer === "coarse" ? 390 : 1440, 844, pointer);
+    const { container, done } = await mount({ id: "t", type: "text", text: "", x: 0, y: 0, width: 240, height: 120 });
+    expect(container.querySelector(".card-placeholder")?.textContent).toBe(want);
+    done();
+    vi.unstubAllGlobals();
+  });
+
+  it("starts editing a text card from a tap outside the surface, except on its checkbox or record", async () => {
+    const { container, done } = await mount({ id: "t", type: "text", text: "[Buy milk](aquamarine:aquamarine/task-t1)", x: 0, y: 0, width: 260, height: 60 });
+    const text: CanvasNode = { id: "t", type: "text", text: "Pack", x: 0, y: 0, width: 260, height: 60 };
+    expect([
+      tapEdits(text, container.querySelector(".card-record")),
+      tapEdits(text, container.querySelector(".card-check")),
+      tapEdits(text, container.querySelector("a.record-card")),
+      tapEdits(file("Plan.md"), container.querySelector(".card-record"))
+    ]).toEqual([true, false, false, false]);
     done();
   });
 
