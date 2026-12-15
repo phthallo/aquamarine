@@ -102,7 +102,7 @@ async function bootApp(store: Store) {
     note((e as CustomEvent<string>).detail, "error", { label: "Open settings", run: () => { window.location.hash = "#/settings/encryption"; } }));
   store.addEventListener("outbox-at-risk", () => note("Couldn't save unsent changes on this device. Keep the app open until they sync.", "error"));
   // Extensions start once the store is signed in to a workspace.
-  const extensions = new ExtensionHost(store, { fs: localFs() });
+  const extensions = new ExtensionHost(store, { fs: localFs(), autoUpdate: true });
   watchAutoEnable(extensions);
   watchDeviceWorkflows(store);
   watchReminders(store);

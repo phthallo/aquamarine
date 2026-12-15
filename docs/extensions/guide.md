@@ -93,7 +93,8 @@ title with a `<` in it shows as text.
 
 After every change to `main.js` or the manifest, press Rescan again. If the code throws while loading, or a registration is invalid, the
 error shows under the extension's name in Settings → Extensions. A folder
-whose manifest is invalid is listed as "Folder skipped" with the reason. A
+whose manifest is invalid is listed as "<folder> folder" with "Not loaded:"
+and the reason. A
 folder whose `id` is already installed is not loaded. Its error says the
 extension is already installed and to remove that copy to load this one.
 

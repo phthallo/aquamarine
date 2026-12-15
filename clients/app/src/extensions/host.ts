@@ -39,6 +39,8 @@ import { wasmLoaded, wasmReady } from "../wasm";
 import { workspaceCurrency } from "../currency";
 
 const CODE_LIMIT = 512 * 1024;
+// How often a running app looks for new versions of official extensions.
+const UPDATE_CHECK_MS = 30 * 60_000;
 const RENDER_LIMIT = 200 * 1024;
 const KEPT_RENDERS = 30;
 const renderKey = (extensionId: string, viewId: string, path: string) => `${extensionId}\n${viewId}\n${path}`;
@@ -170,6 +172,8 @@ export interface HostOptions {
   fetch?: typeof globalThis.fetch;
   sandbox?: SandboxFactory;
   frame?: FrameFactory;
+  // Whether official extensions update by themselves (see autoUpdate).
+  autoUpdate?: boolean;
 }
 
 // Handlers reach the host's private helpers, so `this` is typed loosely.
@@ -217,9 +221,12 @@ export class ExtensionHost extends EventTarget {
   fetchFn: typeof globalThis.fetch;
   makeSandbox: SandboxFactory;
   makeFrame: FrameFactory;
+  private autoUpdates: boolean;
   installed = new Map<string, Installed>();
   running = new Map<string, Running>();
   errors = new Map<string, string>();
+  // Keys of `errors` that name a folder in the workspace folder, not an extension id.
+  private folderKeys = new Set<string>();
   loaded = false;
   private account: string | null = null;
   // The shell sets these: what the active tab shows, and a way to open a route.
@@ -241,8 +248,9 @@ export class ExtensionHost extends EventTarget {
   // their token.
   private ended = new Set<string>();
 
-  constructor(store: Store, { fs = null, fetch: fetchFn, sandbox = workerSandbox, frame = sandboxedFrame }: HostOptions = {}) {
+  constructor(store: Store, { fs = null, fetch: fetchFn, sandbox = workerSandbox, frame = sandboxedFrame, autoUpdate = false }: HostOptions = {}) {
     super();
+    this.autoUpdates = autoUpdate;
     this.store = store;
     this.fs = fs;
     this.fetchFn = fetchFn || store.fetchFn || globalThis.fetch.bind(globalThis);
@@ -267,10 +275,12 @@ export class ExtensionHost extends EventTarget {
       for (const id of this.installed.keys()) this.errors.delete(id);
       this.readInstalled();
       this.rescan();
+      void this.autoUpdate(true);
     } else if (this.loaded && this.folder !== this.scanned) {
       this.rescan();
     } else if (this.loaded) {
       this.followApprovals();
+      void this.autoUpdate();
     }
     if (this.syncWaiters.length && this.syncedState()) {
       for (const resolve of this.syncWaiters.splice(0)) resolve();
@@ -292,6 +302,7 @@ export class ExtensionHost extends EventTarget {
     await this.scanFolder();
     this.startEnabled();
     this.changed();
+    void this.autoUpdate(true);
   }
 
   // The open workspace's installs. Copies saved before installs were kept
@@ -597,6 +608,43 @@ export class ExtensionHost extends EventTarget {
     this.dispatchEvent(new CustomEvent<AutoEnable>("auto-enable", { detail }));
   }
 
+  // Ids whose new version is being installed now, which Settings shows as
+  // "Updating…".
+  updating = new Set<string>();
+  private updatesCheckedAt = 0;
+
+  // Official extensions from the server's own index move to a new version
+  // by themselves, at start and at most every UPDATE_CHECK_MS after, unless
+  // that version asks for more access: those keep their Update button. The
+  // server adds "Updated <name> to <version>" to the notifications list.
+  async autoUpdate(force = false) {
+    if (!this.autoUpdates || (!force && Date.now() - this.updatesCheckedAt < UPDATE_CHECK_MS)) return;
+    // Before the account has loaded, the next sync checks again.
+    if (!this.indexIsOfficial || !this.store.manager) return;
+    this.updatesCheckedAt = Date.now();
+    let entries: IndexEntry[];
+    try { entries = await this.index(); } catch { return; }
+    const due = this.updates(entries).filter((entry) => this.installed.get(entry.id)?.official && !this.updating.has(entry.id));
+    await this.updateEach(due, async (entry) => {
+      const next = await this.preview(entry);
+      const current = this.installed.get(entry.id);
+      if (!current || manifestChanges(current.manifest, next, this.choiceOf(entry.id)).scopesAdded.length) return;
+      await this.install(entry, next);
+    });
+  }
+
+  // Runs `update` for each entry one after another, with every one of them
+  // marked as updating from the start. A failed one keeps its Update button.
+  async updateEach(entries: IndexEntry[], update: (entry: IndexEntry) => Promise<unknown>) {
+    for (const entry of entries) this.updating.add(entry.id);
+    this.changed();
+    for (const entry of entries) {
+      try { await update(entry); } catch { /* left for its Update button */ }
+      this.updating.delete(entry.id);
+      this.changed();
+    }
+  }
+
   // The extensions folder last scanned, so a workspace switch or a newly
   // chosen workspace folder brings in that folder's extensions.
   private scanned: string | null = null;
@@ -619,7 +667,8 @@ export class ExtensionHost extends EventTarget {
         if (this.installed.has(manifest.id)) throw new Error(`${manifest.name} is already installed. Remove that copy to load this one.`);
         this.installed.set(manifest.id, { manifest, code, source: "folder", official: false });
       } catch (e) {
-        this.errors.set(entry.name, `${entry.name}: ${(e as Error).message}`);
+        this.errors.set(entry.name, (e as Error).message);
+        this.folderKeys.add(entry.name);
       }
     }
   }
@@ -643,9 +692,10 @@ export class ExtensionHost extends EventTarget {
       .sort((a, b) => a.manifest.name.localeCompare(b.manifest.name));
   }
 
-  // Problems with folders that did not load as extensions.
-  folderErrors() {
-    return [...this.errors.entries()].filter(([id]) => !this.installed.has(id)).map(([, message]) => message);
+  // Folders in the workspace folder, and saved installs, that did not load
+  // as extensions.
+  folderErrors(): { name: string; folder: boolean; message: string }[] {
+    return [...this.errors.entries()].filter(([key]) => !this.installed.has(key)).map(([name, message]) => ({ name, folder: this.folderKeys.has(name), message }));
   }
 
   // Index and install --------------------------------------------------------

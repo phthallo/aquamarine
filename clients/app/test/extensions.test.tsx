@@ -488,10 +488,27 @@ describe("install, enable, disable, uninstall", () => {
     }
   });
 
-  it("updates every out-of-date extension with Update all, asking only about updates that change access", async () => {
+  it("updates official extensions by itself at start, except one whose new version asks for more access", async () => {
     const { store, host } = await workspace();
     const index = await host.index();
-    for (const id of ["people", "recipes"]) {
+    for (const id of ["word-count", "people"]) await host.install(index.find((e) => e.id === id)!);
+    const older = (id: string, changes: Record<string, unknown>) => {
+      const saved = JSON.parse(store.read(`ext:a1:${id}`)!);
+      store.write(`ext:a1:${id}`, JSON.stringify({ ...saved, manifest: { ...saved.manifest, version: "0.0.1", ...changes } }));
+    };
+    older("word-count", {});
+    older("people", { scopes: ["write:tasks"] });
+    const again = new ExtensionHost(store, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox, autoUpdate: true });
+    await again.load();
+    const version = (id: string) => again.states().find((s) => s.id === id)!.manifest.version;
+    await vi.waitFor(() => expect(version("word-count")).toBe(index.find((e) => e.id === "word-count")!.version));
+    expect([version("people"), again.updates(index).map((e) => e.id)]).toEqual(["0.0.1", ["people"]]);
+  });
+
+  it("updates every out-of-date extension with Update all, showing Updating on each row at once, asking only about updates that change access", async () => {
+    const { store, host } = await workspace();
+    const index = await host.index();
+    for (const id of ["people", "recipes", "personal"]) {
       await host.install(index.find((e) => e.id === id)!);
       const saved = JSON.parse(store.read(`ext:a1:${id}`)!);
       store.write(`ext:a1:${id}`, JSON.stringify({ ...saved, manifest: { ...saved.manifest, version: "0.0.1" } }));
@@ -503,9 +520,18 @@ describe("install, enable, disable, uninstall", () => {
     const dispose = render(() => <Extensions store={store} />, el);
     try {
       const all = await vi.waitFor(() => [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Update all") ?? Promise.reject(new Error("not shown yet")));
+      // Downloads wait until every row has been checked, so the rows show
+      // Updating before the first update finishes.
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => { release = resolve; });
+      again.fetchFn = ((url: string) => held.then(() => communityFetch(url))) as typeof fetch;
       all.click();
+      await vi.waitFor(() => expect([...el.querySelectorAll("[role=status]")].map((s) => s.textContent)).toEqual(["Updating…", "Updating…", "Updating…"]));
+      expect(el.textContent).not.toContain("Update to");
+      release();
       await vi.waitFor(() => expect(again.states().map((s) => [s.id, s.manifest.version]).sort())
-        .toEqual(["people", "recipes"].map((id) => [id, index.find((e) => e.id === id)!.version])));
+        .toEqual(["people", "personal", "recipes"].map((id) => [id, index.find((e) => e.id === id)!.version])));
+      await vi.waitFor(() => expect(el.querySelectorAll("[role=status]").length).toBe(0));
       expect(document.querySelector(".update-changes")).toBeNull();
     } finally {
       dispose();
@@ -1142,7 +1168,7 @@ describe("the aquamarine object", () => {
     expect(host.states()[0]).toMatchObject({ enabled: true, running: false, error: "Its access ended." });
     expect(host.canReconnect("probe")).toBe(true);
 
-    // In Settings the reason has its own line under the name, and the description goes.
+    // In Settings the reason sits after the name.
     // With an update offered too, Reconnect stays the row's filled button and Update is outlined.
     const fetchBefore = host.fetchFn;
     const newer = { ...MANIFEST, scopes: ["write:tasks"], description: "Counts words", version: "1.1.0" };
@@ -1154,8 +1180,8 @@ describe("the aquamarine object", () => {
       const warning = await vi.waitFor(() => el.querySelector<HTMLElement>(".row label .row-warning") ?? Promise.reject(new Error("not shown yet")));
       expect(warning.textContent).toBe("Its access ended.");
       const row = warning.closest(".row")!;
-      expect(row.querySelector(".hint")!.textContent).not.toContain("Counts words");
-      expect(row.querySelector(".hint")!.textContent).not.toContain("Its access ended.");
+      // One line: the description and access open from the row's menu.
+      expect([row.querySelector(".hint"), row.textContent!.includes("Counts words")]).toEqual([null, false]);
       const buttons = await vi.waitFor(() => {
         const list = [...row.querySelectorAll<HTMLButtonElement>("button")].filter((b) => b.textContent);
         if (!list.some((b) => b.textContent?.startsWith("Update to"))) throw new Error("no update yet");

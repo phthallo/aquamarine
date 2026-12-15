@@ -39,8 +39,12 @@ pub(crate) const TASK_REMINDER: &str = "task_reminder";
 /// An invited person joined; sent to the owner and admins (`accounts`).
 pub(crate) const MEMBER_JOINED: &str = "member_joined";
 
+/// An installed extension's new version (`extensions::update`).
+pub(crate) const EXTENSION_UPDATED: &str = "extension_updated";
+
 const KINDS: &[&str] = &[
     MEMBER_JOINED,
+    EXTENSION_UPDATED,
     "routine_due",
     "sync_error",
     TASK_REMINDER,

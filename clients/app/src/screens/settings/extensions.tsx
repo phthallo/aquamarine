@@ -206,8 +206,10 @@ export function Extensions(props: { store: Store; focus?: string | undefined }) 
   }
 
   const updates = () => states().flatMap((state) => { const entry = updateFor(state.id); return entry ? [[state, entry] as const] : []; });
+  // Every row says "Updating…" at once, then moves to its new version.
   async function updateAll() {
-    for (const [state, entry] of updates()) await update(state, entry, true);
+    const pending = new Map(updates().map(([state, entry]) => [entry.id, state]));
+    await host()!.updateEach([...pending.keys()].map((id) => updateFor(id)!), (entry) => update(pending.get(entry.id)!, entry, true));
   }
 
   async function replace(state: ExtensionState, entry: IndexEntry) {
@@ -227,8 +229,16 @@ export function Extensions(props: { store: Store; focus?: string | undefined }) 
     const body = state.enabled ? "It stays on for your other devices. To turn it off everywhere, use its switch." : "Its settings on this device are removed.";
     if (await confirm(`Uninstall ${state.manifest.name} from this device?`, { body, action: "Uninstall here", danger: true })) await attempt(() => host()!.uninstall(state.id));
   }
-  // A stopped extension's error has its own line, and its description goes.
-  const hint = (state: ExtensionState) => (state.error ? null : state.manifest.description);
+  // The row is one line; what it is and what it may reach open from its menu.
+  const details = (state: ExtensionState) => openDialog<void>((close) => (
+    <Dialog open onOpenChange={(open) => { if (!open) close(); }}>
+      <DialogContent class="confirm">
+        <DialogTitle>{state.manifest.name} {state.manifest.version}<Show when={state.official}> <Verified /></Show></DialogTitle>
+        <Show when={state.manifest.description}><DialogDescription>{state.manifest.description}</DialogDescription></Show>
+        <p class="muted">{access(state)}</p>
+      </DialogContent>
+    </Dialog>
+  ));
   // What it may read and change, as two short lists, then where a copy
   // that is not the official one came from.
   const access = (state: ExtensionState) => {
@@ -258,13 +268,14 @@ export function Extensions(props: { store: Store; focus?: string | undefined }) 
         <For each={states()} fallback={<div class="row empty">No extensions installed</div>}>{(state) => (
           <Row
             ref={(el) => { if (!revealed && state.id === props.focus) { revealed = true; reveal(el); } }}
-            label={<>{state.manifest.name} <span class="muted">{state.manifest.version}</span><Show when={state.official}> <Verified /></Show><Show when={state.error}><span class="row-warning">{state.error}</span></Show></>}
-            hint={hint(state)}
-            clamp
-            detail={access(state)}
+            label={<>{state.manifest.name} <span class="muted">{state.manifest.version}</span><Show when={state.error}><span class="row-warning">{state.error}</span></Show></>}
           >
             <div class="row">
-              <Show when={updateFor(state.id)}>{(entry) => <Button size="sm" variant="outline" onClick={() => update(state, entry())}>Update to {entry().version}</Button>}</Show>
+              <Show when={updateFor(state.id)}>{(entry) => (
+                <Show when={!host()!.updating.has(state.id)} fallback={<span class="muted" role="status">Updating…</span>}>
+                  <Button size="sm" variant="outline" onClick={() => host()!.updateEach([entry()], (e) => update(state, e))}>Update to {entry().version}</Button>
+                </Show>
+              )}</Show>
               <Show when={replacementFor(state.id)}>{(entry) => <Button size="sm" variant="outline" disabled={!store().manager} onClick={() => replace(state, entry())}>Install from {indexHost(host()!.indexUrl)}</Button>}</Show>
               <Show when={state.enabled && host()!.canReconnect(state.id)}><Button size="sm" onClick={() => attempt(() => host()!.reconnect(state.id))}>Reconnect</Button></Show>
               <Show when={state.enabled && host()!.missingScopes(state.id).length}><Button size="sm" disabled={!store().manager} onClick={() => allowNewScopes(state.id, state.manifest.name)}>Allow access</Button></Show>
@@ -277,19 +288,20 @@ export function Extensions(props: { store: Store; focus?: string | undefined }) 
                 onChange={() => { if (state.enabled) void turnOff(state); else void confirmEnable(host()!, state.manifest); }}>
                 <SwitchControl size="sm" label={`${state.manifest.name} on for all your devices`}><SwitchThumb /></SwitchControl>
               </Switch>
-              <Show when={state.source === "index"}>
-                <MoreMenu label={`${state.manifest.name} actions`} actions={[{ label: "Uninstall here", run: () => uninstall(state), disabled: !store().manager, title: store().manager ? undefined : MANAGERS_ONLY }]} />
-              </Show>
+              <MoreMenu label={`${state.manifest.name} actions`} actions={[
+                { label: "Details", run: () => void details(state) },
+                state.source === "index" && { label: "Uninstall here", run: () => uninstall(state), disabled: !store().manager, title: store().manager ? undefined : MANAGERS_ONLY }
+              ]} />
             </div>
           </Row>
         )}</For>
-        <For each={host()?.folderErrors() || []}>{(message) => <Row label="Folder skipped" hint={message} />}</For>
+        <For each={host()?.folderErrors() || []}>{(skipped) => <Row label={skipped.folder ? `${skipped.name} folder` : skipped.name} hint={`Not loaded: ${skipped.message}`} />}</For>
       </div>
       <div class="group">
         <h2>Available</h2>
         <Show when={!index.loading} fallback={<div class="row loading" role="status">Loading</div>}>
           <For each={available()} fallback={<div class="row empty">Nothing else to install</div>}>{(entry) => (
-            <Row label={<>{entry.name}<Show when={host()?.indexIsOfficial}> <Verified /></Show></>} hint={[entry.description, entry.author && `by ${entry.author}`].filter(Boolean).join(" · ")}>
+            <Row label={entry.name} hint={[entry.description, entry.author && `by ${entry.author}`].filter(Boolean).join(" · ")}>
               <Button size="sm" variant="outline" disabled={!store().manager} onClick={() => installAndEnable(host()!, entry)}>Install</Button>
             </Row>
           )}</For>
