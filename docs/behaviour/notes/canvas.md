@@ -160,7 +160,7 @@ While a canvas is open, each finished text answer shows a drag handle and "Place
 - Undo of a delete restores the cards where they were, even if the canvas has changed since.
 - A read-only canvas keeps its selection and view; only changes are refused.
 - When a change arrives from another tab or device, the cards are replaced and the view stays where it is. Selected cards that are still there stay selected. Ctrl+Z then has nothing to undo from before the change. If the change deletes the card being edited, the arrow whose label is being typed, or a card in a keyboard arrow being made, that editing or arrow-making ends.
-- A card with a custom hex colour is tinted and bordered like a preset card, its border darkened the same way in the light theme.
+- A card with a custom hex colour is tinted and bordered like a preset card, on the canvas, in the phone list, in the far-zoom rectangles and in the export. Its border is the colour itself, moved toward the text colour in 10% steps only as far as it takes to stand at 3:1 on the card surface, in either theme.
 
 ## Open questions and verification
 

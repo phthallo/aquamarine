@@ -10,6 +10,7 @@ import { readInk, strokeBounds } from "./ink";
 import { inkFill } from "./ink_layer";
 import { loadFreehand, strokePath } from "./ink_path";
 import { soleRecord } from "./cards/resolve";
+import { customLine } from "./colour";
 import { PRESET_COLORS, type Canvas, type CanvasNode, type FileNode } from "./model";
 import { bounds, type Box } from "./viewport";
 
@@ -233,7 +234,8 @@ function cardSvg(node: CanvasNode, look: Look, clipId: string, opts: ExportOptio
   const custom = node.color && !preset ? node.color : null;
   // A hex colour of its own is drawn as a light tint, as presets are.
   const paint = custom ? `fill="${esc(custom)}" fill-opacity="0.14"` : `fill="${esc(fill)}"`;
-  let out = `<rect ${box} ${paint} stroke="${esc(custom ?? border)}"${isGroup || gone ? ` stroke-dasharray="6 4"` : ""}/>`;
+  const stroke = custom ? customLine(custom, card.color, card.fill) : border;
+  let out = `<rect ${box} ${paint} stroke="${esc(stroke)}"${isGroup || gone ? ` stroke-dasharray="6 4"` : ""}/>`;
   if (node.type === "group") {
     if (node.label) out += `<text x="${n(node.x + 2)}" y="${n(node.y - 6)}" fill="${look.group.label}" style="font: ${esc(look.group.labelFont)}">${esc(node.label)}</text>`;
     return out;
