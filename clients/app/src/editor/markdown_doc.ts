@@ -689,7 +689,14 @@ function build(level: Level, parsed: Parsed, references: References, parent: Gro
       // Link definitions sit outside any block; they are kept with the
       // block before them and put back if that block is rewritten.
       group.refs = lines.slice(start, end).filter((l, j) => (start + j < item.start || start + j >= item.end) && REF.test(l));
+      const repairs = markerRepairs;
       group.nodes = quoteNodes(item, lines, parsed, references, group) ?? blockNodes(item.token!, lines[item.start], source, references);
+      // A repaired block is written afresh on the next save.
+      if (markerRepairs !== repairs) {
+        parsed.all.push(group);
+        order.push(group);
+        return;
+      }
       if (group.nodes.length === 1 && isList(group.nodes[0])) rememberItems(parsed, item.token!, lines, item.end, group.nodes[0]);
     }
     parsed.groups.set(group.nodes[0], group);
@@ -935,6 +942,14 @@ export function toMarkdown(doc: Node, parsed: Parsed): string {
   }
 }
 
+// Counts tasks parsed with their marker written twice, so the source of a
+// block that had one is not written back.
+let markerRepairs = 0;
+
+// A task whose text starts with another marker, `- [ ] - [ ] x` as some
+// notes were saved, is the one task "x".
+const SECOND_MARKER = /^(?:(?:[-*+][ \t]+)?\[[ xX]\][ \t]+)+/;
+
 // `[ ]` and `[x]` at the start of a list item make it a task.
 function tasks(node: Node): Node {
   if (node.isLeaf) return node;
@@ -945,7 +960,9 @@ function tasks(node: Node): Node {
     const text = first?.type === schema.nodes.paragraph ? first.firstChild : null;
     const m = text?.isText ? text.text!.match(/^\[([ xX])\](?: |$)/) : null;
     if (m) {
-      const rest = first.content.cut(m[0].length);
+      const second = text!.text!.slice(m[0].length).match(SECOND_MARKER);
+      if (second) markerRepairs++;
+      const rest = first.content.cut(m[0].length + (second?.[0].length ?? 0));
       children[0] = first.type.create(first.attrs, rest, first.marks);
       return node.type.create({ ...node.attrs, checked: m[1] !== " " }, children, node.marks);
     }
