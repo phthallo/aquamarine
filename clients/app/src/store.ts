@@ -32,6 +32,10 @@ import { isNote, isNoteOrCanvas } from "./page_kind";
 import { prefOf, preferencesOf } from "./preferences";
 
 const SYNC_EVERY = 30000;
+// While the window is visible and focused, so another member's or device's
+// change shows within seconds. Only one tab of a browser has focus, so
+// several open tabs add one fast poller at most.
+const FOCUSED_SYNC_EVERY = 5000;
 // A snapshot older than this is refetched in full on start; the server
 // prunes the change feed after 90 days, and the page list is capped.
 const REFRESH_EVERY = 24 * 60 * 60 * 1000;
@@ -1583,7 +1587,13 @@ export class Store extends EventTarget {
     const refreshedAt = Number(this.read(this.copyKey("refreshed_at")) || 0);
     if (this.me && this.cursor > 0 && Date.now() - refreshedAt < REFRESH_EVERY) this.sync({ resume: true });
     else this.refresh();
-    this._timer = setInterval(() => this.sync(), SYNC_EVERY);
+    let last = Date.now();
+    this._timer = setInterval(() => {
+      const focused = typeof document !== "undefined" && document.visibilityState === "visible" && document.hasFocus();
+      if (!focused && Date.now() - last < SYNC_EVERY) return;
+      last = Date.now();
+      this.sync();
+    }, FOCUSED_SYNC_EVERY);
     globalThis.addEventListener?.("online", this._onOnline);
     globalThis.addEventListener?.("offline", this._onOffline);
   }
