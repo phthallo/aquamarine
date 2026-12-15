@@ -8,14 +8,14 @@ const card = (id: string, x: number, y = 0, extra: Partial<CanvasNode> = {}): Ca
   ({ id, type: "text", text: `Card ${id}`, x, y, width: 100, height: 100, ...extra }) as CanvasNode;
 
 // jsdom lays nothing out: the surface is 800×600 at the top left of the window.
-function mount(canvas: Canvas, ink?: (slot: InkSlot) => void) {
+function mount(canvas: Canvas, ink?: (slot: InkSlot) => void, viewKey?: string) {
   const proto = HTMLElement.prototype as unknown as { getBoundingClientRect?: () => DOMRect };
   proto.getBoundingClientRect = () => new DOMRect(0, 0, 800, 600);
   onTestFinished(() => { delete proto.getBoundingClientRect; });
   const bodies: string[] = [];
   const host = document.createElement("div");
   document.body.append(host);
-  const dispose = render(() => <Surface body={serializeCanvas(canvas)} onBody={(b) => bodies.push(b)} ink={ink && ((slot) => { ink(slot); return null; })} />, host);
+  const dispose = render(() => <Surface body={serializeCanvas(canvas)} onBody={(b) => bodies.push(b)} ink={ink && ((slot) => { ink(slot); return null; })} viewKey={viewKey} />, host);
   onTestFinished(() => { dispose(); host.remove(); });
   const surface = host.querySelector<HTMLElement>(".canvas-surface")!;
   const key = (key: string, opts: KeyboardEventInit = {}) => surface.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...opts }));
@@ -60,6 +60,19 @@ describe("canvas surface", () => {
     for (let i = 0; i < 4; i++) key("+");
     expect(shown()).toEqual(["M"]);
     expect(surface.querySelector(".canvas-card-text")?.textContent).toBe("Card M");
+  });
+
+  it("opens a canvas again at its last view, as after the list view, and fits one opened for the first time", () => {
+    const board: Canvas = { nodes: [card("L", 0), card("R", 2000)], edges: [] };
+    const world = (surface: HTMLElement) => surface.querySelector<HTMLElement>(".canvas-world")?.style.transform;
+    const first = mount(board, undefined, "board");
+    const fitted = world(first.surface);
+    first.key("+");
+    first.key("+");
+    const zoomed = world(first.surface);
+    expect(zoomed).not.toBe(fitted);
+    expect(world(mount(board, undefined, "board").surface)).toBe(zoomed);
+    expect(world(mount(board, undefined, "another board").surface)).toBe(fitted);
   });
 
   it("adds an empty text card in the middle of an empty canvas from its Add button, being edited, and Escape stops editing", () => {

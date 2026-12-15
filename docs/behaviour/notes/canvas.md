@@ -18,6 +18,8 @@ The user opens the New note menu on the Notes screen and picks "New canvas". A n
 
 On open the view fits all cards. Zoom never goes in past 100% for this fit. In the narrow layout, a fit below 20% would show only rectangles, so the canvas opens at 20% instead, with the first card in reading order at the top left. The 0 key still fits every card.
 
+The fit is only for the first time a canvas opens after the app starts. After that it opens where it was left, pan and zoom included, whether it comes back from the phone's list view or from another note.
+
 ### Pan and zoom
 
 - **Pan.** Drag empty space, hold Space and drag, drag with the middle mouse button, or use the mouse wheel. Shift+wheel pans sideways. On touch, one finger pans, even when it starts on a card.
