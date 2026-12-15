@@ -1856,6 +1856,44 @@ describe("end-to-end encrypted collections", () => {
     expect((await call("records.list", "notes", { tag: "orchard" })) as unknown[]).toEqual([]);
   });
 
+  it("keeps the fields another device changed in an encrypted record when an edit made offline is sent", async () => {
+    const { call, server, store } = await running("", [], NOTES);
+    const [plum] = await encryptedNotes(server, store, [{ text: "Plum", done: false }]);
+    await call("records.list", "notes");
+    const keys = keysFor(store);
+    const onServer = async () => (await keys.open(server.state.records.find((r: any) => r.id === plum) as any)).data;
+
+    server.state.down = true;
+    await call("records.update", "notes", plum, { done: true });
+    const record = server.state.records.find((r: any) => r.id === plum)!;
+    Object.assign(record, await keys.seal("probe", "notes", plum, { text: "Plum crumble", done: false }), { updated_at: new Date().toISOString() });
+
+    server.state.down = false;
+    await store.refresh();
+    await vi.waitFor(() => expect(store.pending).toBe(0));
+    expect(await onServer()).toEqual({ text: "Plum crumble", done: true });
+  });
+
+  it("keeps the fields another device saved to an encrypted record between this device's read and its save", async () => {
+    const { call, server, store } = await running("", [], NOTES);
+    const [plum] = await encryptedNotes(server, store, [{ text: "Plum", done: false }]);
+    const keys = keysFor(store);
+    const record = server.state.records.find((r: any) => r.id === plum) as any;
+    record.updated_at = "2026-11-01T00:00:00.000Z";
+    const seal = keys.seal.bind(keys);
+    let saved = false;
+    vi.spyOn(keys, "seal").mockImplementation(async (...args) => {
+      if (!saved) {
+        saved = true;
+        Object.assign(record, await seal("probe", "notes", plum, { text: "Plum crumble", done: false }), { updated_at: "2026-11-01T00:00:01.000Z" });
+      }
+      return seal(...args);
+    });
+
+    expect(await call("records.update", "notes", plum, { done: true })).toMatchObject({ data: { text: "Plum crumble", done: true } });
+    expect((await keys.open(record)).data).toEqual({ text: "Plum crumble", done: true });
+  });
+
   it("encrypts a record the assistant proposed for an encrypted collection when it is accepted", async () => {
     const applied: { path: string; body: any }[] = [];
     const { server, store } = await community("people", (path, body: any) => {

@@ -1058,14 +1058,33 @@ async fn create_record(
 
 /// `PATCH .../records/:collection/:id`: merges the given fields into the
 /// data, a field sent as null being removed. Ciphertext replaces the whole
-/// record.
+/// record; with `base_updated_at`, the `updated_at` the device merged on,
+/// a record saved since then is refused with 409.
 async fn update(
     access: Access,
     State(state): State<AppState>,
     params: Params,
 ) -> Result<Json<Value>, ApiError> {
     let records = &access.records;
+    let base = match params.get("base_updated_at").filter(|v| params::present(v)) {
+        Some(value) => Some(
+            value
+                .as_str()
+                .and_then(|text| time::parse_time(text, records.zone))
+                .ok_or_else(params::bad_request)?,
+        ),
+        None => None,
+    };
     let mut tx = state.pool.begin().await?;
+    // The merge below reads the data and writes it back whole, so a PATCH
+    // from another device waits for this one rather than losing its fields.
+    if let Some(id) = access.id.as_deref().and_then(|id| Uuid::parse_str(id).ok()) {
+        records
+            .scoped(&format!("SELECT 1 {SCOPE} AND id = $4 FOR UPDATE"))
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+    }
     let record = find(&mut tx, records, access.id.as_deref()).await?;
     let mut changes = Changes::new(records.account_id);
     let names = tags::requested(&params);
@@ -1080,7 +1099,7 @@ async fn update(
             record,
             &ciphertext,
             key_version,
-            None,
+            base,
         )
         .await?
     } else {

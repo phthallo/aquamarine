@@ -281,6 +281,9 @@ export interface ExtensionRecordWrite {
   record: string;
   op: "create" | "update" | "delete";
   body?: Record<string, unknown>;
+  // For an update to an end-to-end encrypted record: the fields it changes,
+  // sealed, which are merged into the record as the server has it when sent.
+  changes?: { ciphertext: string; key_version: number };
 }
 
 // Sends queued extension record writes: the extension host, once it runs.
