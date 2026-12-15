@@ -213,10 +213,11 @@ pub(super) fn tools() -> Vec<Tool> {
         tool(
             "notes_list",
             "read:notes",
-            "List active notes, newest first, without bodies. `query` searches titles and bodies; `archived: true` lists archived notes instead.",
+            "List active notes, newest first, without bodies. `query` searches titles and bodies; `archived: true` lists archived notes instead; `starred: true` lists only starred notes (`favorite` on a note).",
             json!({
                 "query": text,
                 "archived": { "type": "boolean" },
+                "starred": { "type": "boolean" },
                 "limit": { "type": "integer", "minimum": 1, "maximum": 200 },
             }),
             &[],
@@ -247,11 +248,15 @@ pub(super) fn tools() -> Vec<Tool> {
         tool(
             "notes_update",
             "write:notes",
-            "Change a note's title, body, parent or tags. A new body replaces the whole note. A canvas's body cannot be changed.",
+            "Change a note's title, body, parent, tags or star. A new body replaces the whole note. A canvas's body cannot be changed.",
             {
                 let mut fields = with_id(&page_fields);
                 if let Some(fields) = fields.as_object_mut() {
                     fields.insert("confirm".into(), confirm.clone());
+                    fields.insert(
+                        "starred".into(),
+                        json!({ "type": "boolean", "description": "Star or unstar the note, as the star in the app does; starred notes are listed at the top of the sidebar for everyone in the workspace" }),
+                    );
                 }
                 fields
             },
@@ -816,7 +821,7 @@ fn cast(mut attrs: Map<String, Value>) -> Params {
             "priority" | "duration_minutes" | "position" | "reminder_minutes" => {
                 json!(params::integer(value))
             }
-            "all_day" => json!(params::boolean(value)),
+            "all_day" | "favorite" => json!(params::boolean(value)),
             _ => json!(params::string(value)),
         };
     }
@@ -1311,20 +1316,22 @@ async fn result(
         "notes_list" => {
             let limit = arg(args, "limit").map_or(50, to_i).clamp(1, 200);
             let archived = args.get("archived") == Some(&Value::Bool(true));
-            if present(args, "query") && !archived {
+            let starred = args.get("starred") == Some(&Value::Bool(true));
+            if present(args, "query") && !archived && !starred {
                 Value::Array(matching(conn, ws, keys, &text(args, "query"), limit).await?)
             } else {
                 let pattern = present(args, "query").then(|| holding(&text(args, "query")));
                 let ids: Vec<Uuid> = sqlx::query_scalar(&format!(
                     "SELECT id FROM pages WHERE account_id = $1 AND (archived_at IS NOT NULL) = $3 \
                      AND ($4::text IS NULL OR title ILIKE $4 OR {} ILIKE $4) \
-                     ORDER BY updated_at DESC LIMIT $2",
+                     AND (NOT $5 OR favorite) ORDER BY updated_at DESC LIMIT $2",
                     canvas::SEARCHED_BODY
                 ))
                 .bind(account)
                 .bind(limit)
                 .bind(archived)
                 .bind(pattern)
+                .bind(starred)
                 .fetch_all(&mut *conn)
                 .await?;
                 Value::Array(listed(conn, ws, keys, &ids).await?)
@@ -1350,6 +1357,11 @@ async fn result(
             }
             if args.contains_key("tags") {
                 attrs.insert("tag_names".into(), tag_names(args));
+            }
+            if name == "notes_update"
+                && let Some(starred) = args.get("starred").and_then(Value::as_bool)
+            {
+                attrs.insert("favorite".into(), json!(starred));
             }
             let target = if name == "notes_update" {
                 let page = find_id(conn, "pages", account, &id).await?;

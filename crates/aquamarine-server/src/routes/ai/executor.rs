@@ -933,15 +933,17 @@ async fn tag_names(
 
 /// `PAGE_ATTRS` and `tag_names`.
 async fn page_attrs(conn: &mut PgConnection, id: Uuid) -> Result<Value, sqlx::Error> {
-    let row = sqlx::query("SELECT title, body, parent_id, position FROM pages WHERE id = $1")
-        .bind(id)
-        .fetch_one(&mut *conn)
-        .await?;
+    let row =
+        sqlx::query("SELECT title, body, parent_id, position, favorite FROM pages WHERE id = $1")
+            .bind(id)
+            .fetch_one(&mut *conn)
+            .await?;
     Ok(json!({
         "title": row.try_get::<Option<String>, _>("title")?,
         "body": row.try_get::<Option<String>, _>("body")?,
         "parent_id": row.try_get::<Option<Uuid>, _>("parent_id")?.map(|p| p.to_string()),
         "position": row.try_get::<Option<i32>, _>("position")?,
+        "favorite": row.try_get::<bool, _>("favorite")?,
         "tag_names": tag_names(conn, "Page", id).await?,
     }))
 }
