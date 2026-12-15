@@ -1732,7 +1732,7 @@ button.notif { position: relative; padding-right: 32px; }
 a.record-card .ref-icon { color: var(--ink-3); }
 a.record-card.missing { color: var(--ink-3); font-style: italic; }
 .ref-picker .ref-title .ref-icon { color: var(--ink-3); }
-.ref-picker { position: fixed; z-index: var(--z-popover); width: 280px; max-height: 280px; overflow-y: auto; padding: 4px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); color: var(--ink); font-family: var(--font); font-size: var(--text-sm); }
+.ref-picker { position: fixed; z-index: var(--z-popover); width: 280px; max-height: 280px; overflow-y: auto; padding: 4px; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); color: var(--ink); font-family: var(--font); font-size: var(--text-sm); }
 .ref-picker .ref-option { display: flex; align-items: baseline; gap: 8px; padding: 6px 8px; border-radius: var(--radius-sm); cursor: pointer; }
 .ref-picker .ref-option[aria-selected="true"] { background: var(--option-active); }
 .ref-picker .ref-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1887,12 +1887,12 @@ button.sg-chip { cursor: pointer; }
 .sg-row[data-compact] .sg-dot { margin: 0; }
 .sg-connector { position: absolute; z-index: calc(var(--z-raised) + 3); height: 0; border-top: 1px dashed var(--accent); pointer-events: none; }
 .doc .prose mark { background: var(--warn-bg); color: inherit; padding: 0 2px; border-radius: var(--radius-sm); }
-.prose .embed-off { display: block; margin: 0 0 12px; padding: 10px 12px; font-size: 13px; color: var(--ink-3); border: 1px dashed var(--line-strong); border-radius: var(--radius); }
+.prose .embed-off { display: block; margin: 0 0 12px; padding: 10px 12px; font-size: var(--text-sm); color: var(--ink-3); border: 1px dashed var(--line-strong); border-radius: var(--radius); }
 /* Rich editor: a callout's title line holds a type picker over the icon
    and the title as a text field. */
 .doc .rich .callout-title { margin-bottom: 6px; white-space: normal; }
 .doc .rich .callout-kind { position: absolute; left: -2px; top: 0; width: 20px; height: 100%; opacity: 0; cursor: pointer; }
-.doc .rich .callout-title:has(.callout-kind:focus-visible)::before { outline: 2px solid var(--focus, var(--accent)); outline-offset: 2px; }
+.doc .rich .callout-title:has(.callout-kind:focus-visible)::before { outline: 2px solid var(--focus); outline-offset: 2px; }
 .doc .rich .callout-name { display: block; width: 100%; min-height: 0; border: 0; border-radius: 0; padding: 0; background: none; color: inherit; font: inherit; font-weight: 600; outline: none; }
 .doc .rich .callout-name::placeholder { color: inherit; opacity: 1; }
 /* Rich editor: the handle that drags a block, the line that shows where it
@@ -2433,7 +2433,7 @@ body:has(.today-tray .composer, .canvas-page) .ai-pill-ask:not(:focus-within, :h
 .ai-card-head .ctx { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--ink-2); }
 .ai-card-head .ctx:has(+ .ai-others) { flex: 0 1 auto; }
 .ai-others { position: relative; flex: none; margin-right: auto; border-radius: var(--radius-sm); color: var(--ink-3); white-space: nowrap; cursor: default; }
-.ai-others:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.ai-others:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .ai-others::after { content: attr(data-tip); position: absolute; left: 0; top: calc(100% + 6px); z-index: var(--z-raised); display: none; width: max-content; max-width: 240px; padding: 4px 8px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); box-shadow: var(--shadow); color: var(--ink-2); font-weight: 400; white-space: pre-line; pointer-events: none; }
 .ai-others:is(:hover, :focus-visible)::after { display: block; }
 .ai-sealed { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 6px; margin: 0; padding: 4px 10px; font-size: var(--text-xs); color: var(--ink-3); }
@@ -2725,7 +2725,7 @@ body:has(.today-tray .composer, .canvas-page) .ai-pill-ask:not(:focus-within, :h
 .linked-from ul { list-style: none; margin: 2px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 12px; }
 .linked-from .kind { margin-left: 4px; }
 .pick ul { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: calc(var(--z-sticky) + 1); margin: 0; padding: 4px; list-style: none; max-height: 220px; overflow-y: auto; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); transform-origin: top; animation: tray-in var(--t-state) var(--ease-out); }
-.pick li { padding: 6px 8px; border-radius: var(--radius); font-size: var(--text-sm); cursor: pointer; transition: background-color var(--t-state) var(--ease-out); }
+.pick li { padding: 6px 8px; border-radius: var(--radius-sm); font-size: var(--text-sm); cursor: pointer; transition: background-color var(--t-state) var(--ease-out); }
 .pick li[aria-selected="true"] { background: var(--option-active); }
 .pick li.add { color: var(--accent-text); }
 
@@ -3235,8 +3235,8 @@ button.ext-more { display: flex; margin: 12px auto 0; }
 .ext-sortable-text { flex: 1; min-width: 0; }
 
 .ext-combo { position: relative; }
-.ext-combo-list { position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: calc(var(--z-sticky) + 1); margin: 0; padding: 4px; list-style: none; max-height: 240px; overflow-y: auto; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow); }
-.ext-combo-list li { padding: 5px 8px; border-radius: var(--radius); font-size: var(--text-sm); color: var(--ink); cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ext-combo-list { position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: calc(var(--z-sticky) + 1); margin: 0; padding: 4px; list-style: none; max-height: 240px; overflow-y: auto; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
+.ext-combo-list li { padding: 5px 8px; border-radius: var(--radius-sm); font-size: var(--text-sm); color: var(--ink); cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (hover: hover) and (pointer: fine) { .ext-combo-list li:hover { background: var(--state-hover); } }
 .ext-combo-list li[aria-selected="true"] { background: var(--option-active); }
 .ext-tag-input { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; box-sizing: border-box; min-height: 36px; padding: 2px 4px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--bg); }
