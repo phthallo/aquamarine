@@ -48,10 +48,9 @@ Theme preset CSS in `theme_styles.ts` is left out: it is each preset's own look.
 4. **Focus rings.** 28 rules use `2px solid var(--focus)`. Two focus rings use `--accent` instead: `.ai-others:focus-visible` and `.onb-answer:focus-visible`. One has a dead fallback: `.callout-title`'s `var(--focus, var(--accent))`. The other accent outlines mark selection or a pick, which is a different role.
 
 ### Contrast (WCAG AA)
-- **Defaults pass.** Default light and dark with orange, blue and violet pass every pair.
+- **Defaults pass.** Default light and dark with orange, blue, violet and gray pass every pair. (An earlier run reported gray at 4.31 on bg: the tool read the shared accent block as gray's, without its `--accent`.)
 - **Light accents fail.** In light, `--accent-text`/`--link` fall below 4.5:1 for:
   - teal: 4.49 on bg, 3.86 on surface-2;
-  - gray: 4.31 on bg;
   - amber: 4.37 on surface;
   - green and rose: about 4.26 on surface-2.
   - Cause: `[data-accent]` sets `--accent-text: var(--accent)` unchanged.

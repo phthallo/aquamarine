@@ -202,16 +202,25 @@ function readable(fg: string, toward: string, on: string[], min: number): string
   return toward;
 }
 
+// The stock status colours and their tints in application.css, which a
+// preset keeps unless its grounds make them unreadable.
+const STATUS = {
+  light: { danger: ["#b4232c", "#fbe6e4"], ok: ["#1b6e45", "#e3f0e6"], warn: ["#8a5a00", "#f8ecd6"] },
+  dark: { danger: ["#f08a90", "#382427"], ok: ["#7ccf9c", "#1b2f28"], warn: ["#e8b85a", "#322a1d"] }
+};
+
 // The declarations for one scheme's overrides, with the derived variables
 // the design system would otherwise compute from the stock values. When the
-// colours they depend on are hex, the derived text colours are adjusted to
-// keep 4.5:1 on `bg` and `surface`, and the strong border 3:1 on `bg`.
+// colours they depend on are hex, the derived text and status colours are
+// adjusted to keep 4.5:1 on `bg`, `surface` and `surface-2`, and the strong
+// border 3:1 on `bg` and `surface`.
 export function declarations(tokens: Tokens): string {
   const lines = Object.entries(tokens).map(([key, value]) => `--${key}: ${value};`);
   const hex = (...keys: string[]) => keys.every((k) => HEX.test(tokens[k] || ""));
-  const grounds = [tokens.bg, tokens.surface];
+  const grounds = ["bg", "surface", "surface-2"].filter((k) => hex(k)).map((k) => tokens[k]);
+  const readableOnGrounds = hex("ink", "bg", "surface");
   if (tokens.accent) {
-    const link = hex("accent", "ink", "bg", "surface") ? readable(tokens.accent, tokens.ink, grounds, 4.5) : tokens.accent;
+    const link = readableOnGrounds && hex("accent") ? readable(tokens.accent, tokens.ink, grounds, 4.5) : tokens.accent;
     lines.push(`--focus: ${link};`);
     lines.push(`--link: ${link};`);
     lines.push(`--accent-text: ${link};`);
@@ -220,16 +229,20 @@ export function declarations(tokens: Tokens): string {
     lines.push(`--logo-ink: var(--accent-ink);`);
   }
   if (tokens.line) {
-    const strong = hex("line", "ink", "bg") ? readable(mixHex(tokens.line, tokens.ink, 0.6), tokens.ink, [tokens.bg], 3) : `color-mix(in srgb, ${tokens.line} 60%, var(--ink))`;
+    const strong = readableOnGrounds && hex("line") ? readable(mixHex(tokens.line, tokens.ink, 0.6), tokens.ink, [tokens.bg, tokens.surface], 3) : `color-mix(in srgb, ${tokens.line} 60%, var(--ink))`;
     lines.push(`--line-strong: ${strong};`);
   }
   if (tokens["ink-2"]) {
     let ink3 = `color-mix(in srgb, ${tokens["ink-2"]} 90%, var(--bg))`;
-    if (hex("ink-2", "bg", "surface")) {
+    if (readableOnGrounds && hex("ink-2")) {
       const faded = mixHex(tokens["ink-2"], tokens.bg, 0.9);
-      ink3 = grounds.every((g) => contrast(faded, g) >= 4.5) ? faded : tokens["ink-2"];
+      ink3 = readable(faded, tokens["ink-2"], grounds, 4.5);
     }
     lines.push(`--ink-3: ${ink3};`);
+  }
+  if (readableOnGrounds) {
+    const stock = contrast(tokens.bg, "#000000") > contrast(tokens.bg, "#ffffff") ? STATUS.light : STATUS.dark;
+    for (const [name, [fg, tint]] of Object.entries(stock)) lines.push(`--${name}: ${readable(fg, tokens.ink, [...grounds, tint], 4.5)};`);
   }
   if (tokens.radius) lines.push(`--radius-lg: calc(${tokens.radius} + 4px);`);
   return lines.join(" ");

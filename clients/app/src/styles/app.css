@@ -339,7 +339,10 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .project-list .count { flex: none; color: var(--ink-3); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
 .widget-body:not(.screen) a.missing { color: var(--ink-3); }
 .link-graph-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 28px; margin-bottom: 4px; }
-.link-graph-count { color: var(--ink-3); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
+/* The bar keeps one line (BAR in link_graph_widget.tsx): the count gives way
+   to the step picker in a narrow tile or a wide font. */
+.link-graph-bar > :not(.link-graph-count) { flex: none; }
+.link-graph-count { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
 .link-graph-canvas { position: relative; }
 .link-graph-canvas svg { position: absolute; inset: 0; overflow: visible; }
 .link-graph-canvas line { stroke: var(--line-strong); stroke-width: 1; }

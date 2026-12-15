@@ -98,15 +98,11 @@ describe("presets and theme files", () => {
       if (contrast(fg, bg) < min) fails.push(`${label} ${contrast(fg, bg).toFixed(2)}`);
     };
     for (const ground of ["bg", "surface", "surface-2"]) {
-      check(`ink on ${ground}`, t.ink, t[ground], 4.5);
-      check(`ink-2 on ${ground}`, t["ink-2"], t[ground], 4.5);
-    }
-    for (const ground of ["bg", "surface"]) {
-      check(`ink-3 on ${ground}`, derived["ink-3"], t[ground], 4.5);
-      check(`link on ${ground}`, derived.link, t[ground], 4.5);
+      for (const text of ["ink", "ink-2"]) check(`${text} on ${ground}`, t[text], t[ground], 4.5);
+      for (const text of ["ink-3", "link", "danger", "ok", "warn"]) check(`${text} on ${ground}`, derived[text], t[ground], 4.5);
     }
     check("accent-ink on accent", t["accent-ink"], t.accent, 4.5);
-    check("line-strong on bg", derived["line-strong"], t.bg, 3);
+    for (const ground of ["bg", "surface"]) check(`line-strong on ${ground}`, derived["line-strong"], t[ground], 3);
     if (contrast(t.ink, t.bg) < contrast(t["ink-2"], t.bg) * 1.25) fails.push("ink-2 too close to ink");
     expect(fails).toEqual([]);
   });
