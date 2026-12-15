@@ -1,0 +1,125 @@
+// Checks that the home page's copy of the app (crates/aquamarine-server/src/
+// routes/home/app_hero.html and assets/site/home.css) still matches the app.
+//
+//   node script/home-sync-check.mjs tokens   colours only, no server or browser
+//   node script/home-sync-check.mjs          colours, then the app's controls
+//
+// The full check runs against script/drive-server with a session from
+// `node script/drive.mjs seed`, like drive.mjs. It opens the home page that
+// server answers and the app at the same content width, and compares, group
+// by group, the accessible names of the app's controls with the copy's
+// data-label attributes, in order: the sidebar, the tab strip, and the
+// Calendar, Lists and Notes headers. Extension tabs are left out, since the
+// seeded workspace has none. It exits 1 on any difference.
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const app = fileURLToPath(new URL("..", import.meta.url));
+const site = join(app, "../../crates/aquamarine-server/assets/site");
+const state = join(process.env.XDG_STATE_HOME || join(homedir(), ".local/state"), "aquamarine-drive");
+const sessionFile = join(state, "session.json");
+const failures = [];
+
+// The app's light theme, as application.css's first :root block sets it,
+// against the values home.css gives the copies of the app in the Default
+// light theme (where site.css puts the page's paper colours on :root).
+function checkTokens() {
+  const base = readFileSync(join(app, "src/styles/application.css"), "utf8");
+  const root = base.slice(base.indexOf(":root {"), base.indexOf("}", base.indexOf(":root {")));
+  const token = (name) => new RegExp(`--${name}:\\s*([^;]+);`).exec(root)?.[1].trim();
+  const home = readFileSync(join(site, "home.css"), "utf8");
+  const blocks = [...home.matchAll(/body\.site:has\(> \.home\) \{([^}]*--t-bg: #[^}]*)\}/g)].map((m) => m[1]);
+  if (!blocks.length) return failures.push("home.css: no block sets the app's light tokens (--t-bg: #…)");
+  const pairs = { bg: "bg", surface: "surface", "surface-2": "surface-2", line: "line", "line-strong": "line-strong", ink: "ink", "ink-2": "ink-2", "ink-3": "ink-3", accent: "accent", "accent-ink": "accent-ink", "accent-soft": "accent-soft", link: "accent-text" };
+  for (const [i, block] of blocks.entries()) {
+    for (const [copy, original] of Object.entries(pairs)) {
+      const want = token(original)?.toLowerCase();
+      const got = new RegExp(`--t-${copy}:\\s*([^;]+);`).exec(block)?.[1].trim().toLowerCase();
+      if (want !== got) failures.push(`home.css light block ${i + 1}: --t-${copy} is ${got ?? "missing"}, application.css --${original} is ${want}`);
+    }
+  }
+}
+
+// The labels of the copy's controls in one data-sync group, and of the app's
+// controls in the matching place, in document order.
+const COPY = (group) => [...document.querySelectorAll(`[data-sync="${group}"] [data-label]`)]
+  .filter((el) => !el.closest("[data-ext]"))
+  .map((el) => el.dataset.label.split(":")[0].trim());
+
+function appLabels(selector, skip) {
+  const name = (el) => (el.getAttribute("aria-label") || el.textContent || "").replace(/\s+/g, " ").trim().split(":")[0];
+  const scope = [...document.querySelectorAll(selector)].find((el) => el.checkVisibility?.() !== false);
+  if (!scope) return null;
+  return [...scope.querySelectorAll('button, a[href], summary, [role="radio"], [role="tab"]')]
+    .filter((el) => el.checkVisibility?.() !== false && !el.closest(skip || "x-none") && !el.parentElement.closest('button, a[href], summary, [role="radio"]'))
+    .map(name)
+    .filter(Boolean);
+}
+
+// A screen's own header: its h1 and the controls beside it.
+const SCREEN_HEADER = ".workspace header:has(h1)";
+
+async function checkControls() {
+  if (!existsSync(sessionFile)) return failures.push("no drive session: run script/drive-server and `node script/drive.mjs seed`, or run `home-sync-check.mjs tokens`");
+  if (!existsSync(join(app, "src/wasm/aquamarine_wasm.js"))) return failures.push("src/wasm is missing: run `pnpm build:wasm`");
+  const session = JSON.parse(readFileSync(sessionFile, "utf8"));
+  const { createServer } = await import("vite");
+  const vite = await createServer({ root: app, logLevel: "error", server: { port: Number(process.env.AQUAMARINE_DRIVE_VITE_PORT) || 0, host: "127.0.0.1" } });
+  await vite.listen();
+  const { chromium } = await import("playwright-core");
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const home = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await home.goto(`${session.server}/`);
+    const copy = await home.evaluate(([fn]) => {
+      const labels = new Function(`return (${fn})`)();
+      return {
+        width: Math.round(document.querySelector("[data-app] .home-main").getBoundingClientRect().width),
+        sidebarWidth: Math.round(document.querySelector('[data-sync="sidebar"]').getBoundingClientRect().width),
+        groups: Object.fromEntries(["sidebar", "tabs", "calendar", "lists", "notes"].map((g) => [g, labels(g)]))
+      };
+    }, [COPY.toString()]);
+    await home.close();
+
+    const page = await browser.newPage({ viewport: { width: copy.sidebarWidth + copy.width, height: 800 } });
+    await page.addInitScript((s) => {
+      localStorage.clear();
+      localStorage.setItem("server", s.server);
+      localStorage.setItem("token", s.token);
+      localStorage.setItem("account", s.account);
+    }, session);
+    const read = async (route, selector, skip) => {
+      await page.goto(`${vite.resolvedUrls.local[0]}#/${route}`);
+      const found = await page.locator(selector).locator("visible=true").first().waitFor({ timeout: 20000 }).then(() => true, () => false);
+      if (!found) return [`(nothing matches ${selector} on #/${route})`];
+      await page.waitForTimeout(300);
+      return page.evaluate(([fn, sel, sk]) => new Function(`return (${fn})`)()(sel, sk), [appLabels.toString(), selector, skip]);
+    };
+    const actual = {
+      sidebar: await read("today", "aside.side", '.tree, nav[aria-labelledby="side-extensions"] a:not(.nav-add), .side-resizer'),
+      tabs: await read("today", ".workspace .tabs", ".tab-list"),
+      calendar: await read("calendar", SCREEN_HEADER, ".title-group"),
+      lists: await read("tasks", SCREEN_HEADER),
+      notes: await read("pages", SCREEN_HEADER)
+    };
+    for (const [group, want] of Object.entries(actual)) {
+      const got = copy.groups[group];
+      if (JSON.stringify(want) !== JSON.stringify(got)) {
+        failures.push(`${group}:\n    app:  ${JSON.stringify(want)}\n    copy: ${JSON.stringify(got)}`);
+      }
+    }
+  } finally {
+    await browser.close();
+    await vite.close();
+  }
+}
+
+checkTokens();
+if (process.argv[2] !== "tokens") await checkControls();
+if (failures.length) {
+  console.error(`The home page's copy of the app differs from the app:\n  ${failures.join("\n  ")}`);
+  process.exit(1);
+}
+console.log("The home page's copy of the app matches the app.");
