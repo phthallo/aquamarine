@@ -191,6 +191,8 @@ const PLAIN_WRITES = new Set(spec.methods.filter((m) => ["write:tasks", "write:c
 const RECORD_WRITES = new Set(["records.create", "records.update", "records.delete"]);
 // The most records the server lists at once (extension_records.rs).
 const LIST_LIMIT = 500;
+// The most of an extension's calendar events the server lists at once.
+const EVENT_LIST_LIMIT = 200;
 
 const str = (value: unknown, what: string) => {
   if (typeof value !== "string" || !value) throw new Error(`${what} must be a non-empty string`);
@@ -1799,6 +1801,70 @@ export class ExtensionHost extends EventTarget {
     };
   }
 
+  // Calendar events --------------------------------------------------------------
+
+  // Each extension's events as this device last read or wrote them. Kept in
+  // memory only: an encrypted calendar's text must not be stored plain.
+  private eventCopies = new Map<string, { full: boolean; listed: Set<string>; rows: Map<string, CalendarEvent> }>();
+
+  private eventCopy(ext: string) {
+    const key = `${this.store.server}|${this.store.accountId}|${ext}`;
+    let copy = this.eventCopies.get(key);
+    if (!copy) this.eventCopies.set(key, (copy = { full: false, listed: new Set(), rows: new Map() }));
+    return copy;
+  }
+
+  // Ids of events with a write still in the store's outbox.
+  private eventsWaiting() {
+    return new Set(this.store.outbox.flatMap((e) => (e.kind.startsWith("event.") && "id" in e ? [String(e.id)] : [])));
+  }
+
+  // A list the server answered, of one record's events or of all of them.
+  // Events with a queued write keep this device's version.
+  private tookEvents(ext: string, rows: CalendarEvent[], record: string | null) {
+    const copy = this.eventCopy(ext);
+    const waiting = this.eventsWaiting();
+    const full = record == null && rows.length < EVENT_LIST_LIMIT;
+    if (record != null || full) {
+      for (const [eventId, e] of copy.rows) if (!waiting.has(eventId) && (record == null || e.record_id === record)) copy.rows.delete(eventId);
+    }
+    for (const e of rows) if (!waiting.has(e.id)) copy.rows.set(e.id, e);
+    if (record != null) copy.listed.add(record);
+    copy.full ||= full;
+  }
+
+  // Sends an event write at once when no event write is queued before it.
+  // Otherwise, or when there is no connection to the server, `queue` puts
+  // it in the store's outbox and answers with the event as this device has it.
+  private async writeEvent<T>(send: () => Promise<T>, queue: () => T): Promise<T> {
+    if (!this.store.offline && !this.eventsWaiting().size) {
+      try {
+        return await send();
+      } catch (e) {
+        if (!(e instanceof ApiError && e.status === 0)) throw e;
+      }
+    }
+    return queue();
+  }
+
+  // One of the extension's own events, from this device's copy when the
+  // server cannot say.
+  private async ownEvent(ext: Running, eventId: unknown) {
+    const wanted = str(eventId, "id");
+    const known = this.eventCopy(ext.manifest.id).rows.get(wanted);
+    if (known && this.eventsWaiting().has(wanted)) return known;
+    let event: CalendarEvent | undefined;
+    try {
+      // By id, since the list of all of an extension's events stops at 200.
+      event = (await this.store.api.extensionEvents(ext.manifest.id, { id: wanted })).find((e) => e.id === wanted);
+    } catch (e) {
+      if (known && e instanceof ApiError && e.unreachable) return known;
+      throw e;
+    }
+    if (!event) throw new Error(`${ext.manifest.name} has no event ${JSON.stringify(eventId)}`);
+    return event;
+  }
+
   // The device's keys when collection `name` is end-to-end encrypted. When
   // the list cannot load, the plain path runs; the server refuses plain
   // data for an encrypted collection, so nothing leaks that way.
@@ -1966,26 +2032,58 @@ const HANDLERS: Record<string, Handler> = {
   },
   // Calendar events go through the app's own session, which seals their
   // text when the workspace encrypts its calendar; the host keeps each
-  // extension to its own events.
+  // extension to its own events. While the server cannot be reached, writes
+  // queue in the outbox, and a list is answered only for what this device
+  // has read, so an extension never takes "none" for an event it can't see.
   async "calendar.list"(ext, [options]) {
     const o = options == null ? {} : obj(options, "options");
-    return this.store.api.extensionEvents(ext.manifest.id, o.record_id == null ? {} : { record_id: id(o.record_id) });
+    const record = o.record_id == null ? null : id(o.record_id);
+    const extId = ext.manifest.id;
+    const copy = this.eventCopy(extId);
+    const fromCopy = () => [...copy.rows.values()].filter((e) => record == null || e.record_id === record);
+    let rows: CalendarEvent[];
+    try {
+      rows = await this.store.api.extensionEvents(extId, record == null ? {} : { record_id: record });
+    } catch (e) {
+      if (!(e instanceof ApiError && e.unreachable) || !(copy.full || (record != null && copy.listed.has(record)))) throw e;
+      return fromCopy();
+    }
+    this.tookEvents(extId, rows, record);
+    const waiting = this.eventsWaiting();
+    return [...copy.rows.keys()].some((eventId) => waiting.has(eventId)) ? fromCopy() : rows;
   },
   async "calendar.create"(ext, [attrs]) {
     const a = await eventAttrs(attrs);
     str(a.title, "title");
-    return this.store.api.createEvent({ location: "", meeting_url: "", description: "", ...a, extension_id: ext.manifest.id });
+    const body = { location: "", meeting_url: "", description: "", ...a, extension_id: ext.manifest.id };
+    const rows = this.eventCopy(ext.manifest.id).rows;
+    // Picked here, so a create sent twice makes one event.
+    const eventId = crypto.randomUUID();
+    const made = await this.writeEvent(() => this.store.api.createEvent(body, eventId), () => {
+      this.store.createEvent(body, eventId);
+      return { source: "aquamarine", ...body, id: eventId } as CalendarEvent;
+    });
+    rows.set(made.id, made);
+    return made;
   },
   async "calendar.update"(ext, [eventId, attrs]) {
-    const current = await ownEvent(this.store, ext, eventId);
+    const current = await this.ownEvent(ext, eventId);
     const a = await eventAttrs(attrs);
     const text = ["title", "location", "meeting_url", "description"].some((f) => f in a)
       ? { title: current.title, location: current.location ?? "", meeting_url: current.meeting_url ?? "", description: current.description ?? "", record_refs: current.record_refs ?? [] }
       : {};
-    return this.store.api.updateEvent(current.id, { ...text, ...a });
+    const changes = { ...text, ...a };
+    const event = await this.writeEvent(() => this.store.api.updateEvent(current.id, changes), () => {
+      this.store.updateEvent(current.id, changes);
+      return { ...current, ...changes } as CalendarEvent;
+    });
+    this.eventCopy(ext.manifest.id).rows.set(event.id, event);
+    return event;
   },
   async "calendar.delete"(ext, [eventId]) {
-    await this.store.api.deleteEvent((await ownEvent(this.store, ext, eventId)).id);
+    const current = await this.ownEvent(ext, eventId);
+    await this.writeEvent(() => this.store.api.deleteEvent(current.id), () => this.store.deleteEvent(current.id));
+    this.eventCopy(ext.manifest.id).rows.delete(current.id);
   },
   "routines.list"() { return this.store.routineList; },
   "routines.get"(_ext, [routineId]) {
@@ -2327,14 +2425,6 @@ async function eventAttrs(attrs: unknown) {
   }
   if (a.record_id != null) id(a.record_id);
   return a;
-}
-
-async function ownEvent(store: Store, ext: Running, eventId: unknown) {
-  const wanted = str(eventId, "id");
-  // By id, since the list of all of an extension's events stops at 200.
-  const event = (await store.api.extensionEvents(ext.manifest.id, { id: wanted })).find((e) => e.id === wanted);
-  if (!event) throw new Error(`${ext.manifest.name} has no event ${JSON.stringify(eventId)}`);
-  return event;
 }
 
 // Files: images only, each encrypted under a key of its own that lives in

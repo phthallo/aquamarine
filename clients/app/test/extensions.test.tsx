@@ -3684,6 +3684,29 @@ describe("note references", () => {
     expect(server.state.events.map((e: CalendarEvent) => e.id)).toEqual(["mine"]);
   });
 
+  // People puts a birthday on the calendar by listing the person's events
+  // first, then making, moving or deleting one.
+  it("keeps an extension's calendar changes made offline and sends them once, under the id it was given", async () => {
+    const { server, store, call } = await running("", ["read:calendar", "write:calendar"]);
+    const [anna, ben] = [crypto.randomUUID(), crypto.randomUUID()];
+    server.state.events.push({ id: "old", title: "Ben's birthday", starts_at: "2000-05-01T00:00:00Z", ends_at: "2000-05-02T00:00:00Z", all_day: true, recurrence: "yearly", extension_id: "probe", record_id: ben });
+    expect(await call("calendar.list", { record_id: anna })).toEqual([]);
+
+    server.state.down = true;
+    // Never listed on this device: an empty answer would make a second birthday.
+    await expect(call("calendar.list", { record_id: ben })).rejects.toThrow();
+    expect(await call("calendar.list", { record_id: anna })).toEqual([]);
+    const made = await call("calendar.create", { title: "Anna's birthday", starts_at: "2000-03-14T00:00:00Z", ends_at: "2000-03-15T00:00:00Z", all_day: true, recurrence: "yearly", record_id: anna }) as CalendarEvent;
+    expect((await call("calendar.list", { record_id: anna }) as CalendarEvent[]).map((e) => e.id)).toEqual([made.id]);
+    await call("calendar.update", made.id, { location: "Park" });
+    expect(await call("calendar.list", { record_id: anna })).toMatchObject([{ id: made.id, location: "Park" }]);
+
+    server.state.down = false;
+    await store.refresh();
+    await vi.waitFor(() => expect(store.pending).toBe(0));
+    expect(server.state.events.filter((e: CalendarEvent) => e.record_id === anna)).toMatchObject([{ id: made.id, title: "Anna's birthday", location: "Park", extension_id: "probe" }]);
+  });
+
   it("deletes a task the extension made, and says so when the server refuses another", async () => {
     const { server, store, call } = await running("", ["read:tasks", "write:tasks"]);
     server.state.tasks.push({ id: uuid(90), title: "Buy stakes", status: "inbox", position: 2, tags: [] });

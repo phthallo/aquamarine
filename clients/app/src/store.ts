@@ -2058,10 +2058,10 @@ export class Store extends EventTarget {
     }
   }
 
-  createEvent(attrs: Partial<CalendarEvent>) {
-    const id = localId();
+  // `id`: a uuid the caller already handed out, which the server then keeps.
+  createEvent(attrs: Partial<CalendarEvent>, id = localId()) {
     this.placeOnToday(id, { source: "aquamarine", ...attrs, id } as CalendarEvent);
-    this.enqueue({ kind: "event.create", id, uid: crypto.randomUUID(), attrs });
+    this.enqueue({ kind: "event.create", id, uid: isLocal(id) ? crypto.randomUUID() : id, attrs });
     return id;
   }
 
