@@ -4,6 +4,8 @@
 // storage elsewhere (tests, webviews without it), and for the rest of a
 // session in which IndexedDB could not be read.
 
+import { request } from "./idb";
+
 interface Storage {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
@@ -24,13 +26,6 @@ export interface OutboxDb {
 const DB = "aquamarine_outbox";
 const STORE = "outboxes";
 const PREFIX = "outbox:";
-
-function request<T>(req: IDBRequest<T>) {
-  return new Promise<T>((resolve, reject) => {
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
-}
 
 // The browser closes the connection when the database is deleted or
 // upgraded elsewhere; the next transaction opens a new one.

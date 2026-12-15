@@ -1,7 +1,6 @@
 import { createSignal, For, Show, onCleanup, type JSX } from "solid-js";
-import { Dynamic } from "solid-js/web";
-import { ArrowDown, ArrowUp, Eye, EyeOff, GripVertical, PanelTop, Plus, Puzzle, type LucideProps } from "lucide-solid";
-import type { Component } from "solid-js";
+import { ArrowDown, ArrowUp, Eye, EyeOff, GripVertical, PanelTop, Plus, Puzzle } from "lucide-solid";
+import { Glyph, type Icon } from "./palette";
 import type { Store } from "../store";
 import { useStore } from "../solid";
 import { draggable, dropTarget, type Payload } from "../dnd";
@@ -14,8 +13,6 @@ import {
 } from "~/ui/context-menu";
 import { Switch, SwitchControl, SwitchLabel, SwitchThumb } from "~/ui/switch";
 import { IconButton } from "~/ui/icon-button";
-
-type Icon = Component<LucideProps>;
 
 export interface NavItem {
   route: string;
@@ -56,14 +53,6 @@ function list(value: unknown): string[] {
 
 function save(store: Store, change: Saved) {
   attempt(() => store.updatePreferences({ sidebar: { ...saved(store), ...change } }));
-}
-
-function Glyph(props: { of: string | Icon }) {
-  return (
-    <span class="glyph">
-      <Show when={typeof props.of === "string"} fallback={<Dynamic component={props.of as Icon} size={15} />}>{props.of as string}</Show>
-    </span>
-  );
 }
 
 // The sidebar's links, in the order the person set, without the ones they

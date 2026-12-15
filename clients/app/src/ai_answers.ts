@@ -2,6 +2,7 @@
 // again shows what was found without asking the model again. Never used for
 // an encrypted workspace: the answers quote the note's text.
 import type { AiCheck, AiSuggestion } from "./types";
+import { request } from "./idb";
 
 // A paragraph's answer; `checks` is absent until it was checked for mistakes.
 export interface Kept { items: AiSuggestion[]; checks?: AiCheck[] }
@@ -16,13 +17,6 @@ const STORE = "answers";
 const MAX_AGE_MS = 30 * 86400000;
 
 interface Row extends Kept { at: number }
-
-function request<T>(req: IDBRequest<T>) {
-  return new Promise<T>((resolve, reject) => {
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
-}
 
 let opened: Promise<IDBDatabase> | null = null;
 function database() {
