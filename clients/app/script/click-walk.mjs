@@ -13,7 +13,9 @@
 // Chromium installs People from the server's copy of community/ (no
 // network). Then, once with double_click_new_tab off and once on, it clicks
 // every sidebar link (People's included), the note in the page tree,
-// Settings, a tag chip, Today's "Open calendar" and a tab.
+// Settings, a tag chip, Today's "Open calendar" and a tab. A single click
+// must not add or close a tab with either setting; only a double click,
+// with the setting on, adds exactly one.
 // The database is dropped and the browser and server stopped at the end.
 // Exits 1 on any failure, with a screenshot next to the server log.
 import { execFileSync, spawn } from "node:child_process";
@@ -152,16 +154,28 @@ async function walk(context, url, seeded, doubleClick) {
   // A mark the page keeps until it loads again. A link that leaves the app
   // can come back to it through /client/ and /accounts with its "#/..."
   // kept, so the address alone does not show the page was left.
+  const TABS = ".tab-list [role=tab]";
   let clicks = 0;
-  const mark = () => page.evaluate((n) => { window.clickWalk = n; }, ++clicks);
-  // After a click: the same page, still at the app's address, at `expect`
-  // or a route under it.
+  let tabsBefore = 0;
+  const mark = async () => {
+    tabsBefore = await page.locator(TABS).count();
+    await page.evaluate((n) => { window.clickWalk = n; }, ++clicks);
+  };
+  // After a single click: the same page, still at the app's address, at
+  // `expect` or a route under it, with no tab added or closed.
   const landed = async (name, expect) => {
     const ok = await page.waitForFunction(([path, want, n]) => {
       const hash = location.hash.split("?")[0];
       return window.clickWalk === n && location.pathname === path && (hash === want || hash.startsWith(`${want}/`));
     }, [appPath, expect, clicks], { timeout: 3000 }).then(() => true, () => false);
-    if (ok) return console.log(`ok   ${mode}: ${name} -> ${expect}`);
+    if (ok) {
+      // Longer than the double-click wait, so a late open shows up.
+      await page.waitForTimeout(500);
+      const tabsAfter = await page.locator(TABS).count();
+      if (tabsAfter === tabsBefore) return console.log(`ok   ${mode}: ${name} -> ${expect}`);
+      fail(`${mode}: ${name} opened ${expect} but a single click went from ${tabsBefore} tabs to ${tabsAfter}`);
+      return page.screenshot({ path: join(out, `failed-${failures.length}.png`) }).catch(() => {});
+    }
     const at = where();
     const reloaded = await page.evaluate((n) => window.clickWalk !== n, clicks).catch(() => true);
     fail(`${mode}: ${name} should open ${expect} in the page at ${appPath}; ${reloaded ? "the page loaded again and " : ""}is at ${at.path}${at.hash}`);
@@ -223,7 +237,6 @@ async function walk(context, url, seeded, doubleClick) {
   await clickControl("Today's \"Open calendar\"", "#/today", openCalendar, "#/calendar");
 
   // A new tab, then a click back on the tab that was open at #/search.
-  const TABS = ".tab-list [role=tab]";
   await awayFrom("#/today");
   const tabs = await page.locator(TABS).count();
   const searchTab = await page.locator(TABS).evaluateAll((all) => all.findIndex((t) => t.getAttribute("aria-selected") === "true"));
