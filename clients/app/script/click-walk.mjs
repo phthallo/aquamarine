@@ -18,6 +18,9 @@
 // with the setting on, adds exactly one.
 // The database is dropped and the browser and server stopped at the end.
 // Exits 1 on any failure, with a screenshot next to the server log.
+//
+// CI sets CLICK_WALK_PSQL=local (see below) and CLICK_WALK_OUT, the folder
+// it uploads when the walk fails.
 import { execFileSync, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, openSync, rmSync } from "node:fs";
@@ -28,7 +31,11 @@ import { fileURLToPath } from "node:url";
 
 const app = fileURLToPath(new URL("..", import.meta.url));
 const root = join(app, "../..");
-const out = join(tmpdir(), `aquamarine-click-walk-${process.pid}`);
+const out = process.env.CLICK_WALK_OUT || join(tmpdir(), `aquamarine-click-walk-${process.pid}`);
+// The aquamarine-pg container (127.0.0.1:54329), or with CLICK_WALK_PSQL=local
+// the psql on PATH and CLICK_WALK_PG_PORT, as in CI's Postgres service.
+const localPsql = process.env.CLICK_WALK_PSQL === "local";
+const pgPort = process.env.CLICK_WALK_PG_PORT || (localPsql ? "5432" : "54329");
 mkdirSync(out, { recursive: true });
 const database = `aquamarine_click_walk_${process.pid}`;
 
@@ -36,7 +43,11 @@ const failures = [];
 const fail = (message) => { failures.push(message); console.log(`FAIL ${message}`); };
 
 function psql(db, sql) {
-  return execFileSync("podman", ["exec", "-i", "aquamarine-pg", "psql", "-U", "aquamarine", "-d", db, "-v", "ON_ERROR_STOP=1", "-tA"], { input: sql, encoding: "utf8" }).trim();
+  const args = ["-U", "aquamarine", "-d", db, "-v", "ON_ERROR_STOP=1", "-tA"];
+  const [command, all] = localPsql
+    ? ["psql", ["-h", "127.0.0.1", "-p", pgPort, ...args]]
+    : ["podman", ["exec", "-i", "aquamarine-pg", "psql", ...args]];
+  return execFileSync(command, all, { input: sql, encoding: "utf8", env: { ...process.env, PGPASSWORD: "aquamarine" } }).trim();
 }
 
 function freePort() {
@@ -70,7 +81,7 @@ async function startServer(port) {
       AQUAMARINE_MAIL_DIR: join(out, "mail"),
       AQUAMARINE_WEB_DIST: join(app, "dist"),
       AQUAMARINE_DATABASE_HOST: "127.0.0.1",
-      AQUAMARINE_DATABASE_PORT: "54329",
+      AQUAMARINE_DATABASE_PORT: pgPort,
       AQUAMARINE_DATABASE_USER: "aquamarine",
       AQUAMARINE_DATABASE_PASSWORD: "aquamarine",
       AQUAMARINE_DATABASE_NAME: database,
