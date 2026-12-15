@@ -276,3 +276,56 @@ Merge order into `feat/canvas`: 1 and 2 (any order), 3, 4 and 5 (any order), 6, 
 3. **Ink storage**: A) a top-level `x_aquamarine_ink` array in the canvas file, mirrored to an `.ink.svg` file card for Obsidian (recommended: one record syncs and merges per stroke); B) every drawing is an SVG attachment shown as a file card (more portable, but each edit re-uploads a file).
 4. **Links**: A) cards count as links, so the canvas shows in backlinks; edges stay canvas-only (recommended); B) edges also write `[[links]]` into the notes they join; C) canvases never count as links.
 5. **Concurrent edits**: A) three-way merge by card on the device (recommended); B) conflict copy as for notes.
+
+## Performance pass 2 (fix/canvas-perf-2, measured after A's culling)
+
+Shipped: the zoom settle only (`surface.tsx`, about 18 lines). While a zoom moves, the detail level and `--canvas-zoom` keep their last settled values. Detail is added once the zoom has been still for 150 ms, and is removed at once when zooming out. This follows Excalidraw, which keeps its cached render during a wheel zoom and redraws on a debounce.
+
+### What was tried
+
+- `contain: layout paint style` on cards and `contain: layout style` on `.canvas-world`. The world cannot take paint containment because its box is 0 by 0.
+- `will-change: transform` on the world, only while the view moves.
+- The zoom settle described above.
+- A cached root rect, so that pointer moves and wheel turns read no layout.
+- Batching the edge and ink SVG updates was not built. Both layers already write only the attributes that changed, and they sit inside the transformed world.
+
+### Sources read
+
+- tldraw: keeps every shape mounted, hides culled shapes with `display: none` from one reactor, and sets the camera transform directly. A's culling already does this.
+- Excalidraw: separate static and interactive canvases, and `shouldCacheIgnoreZoom` during a wheel zoom. This is the source of the settle.
+- xyflow: `onlyRenderVisibleElements` unmounts nodes. It is off by default, and A's culling covers it.
+- Logseq 0.10.9 (`LogseqPortalShape.tsx`, its tldraw fork): it has no zoom-based detail levels. It sets `textRendering: optimizeSpeed` below 50% zoom and `pointer-events: none` on card contents while panning. The first is already covered by the title and rect levels. The second would break wheel pans that start over a card. Current Logseq master has removed the fork.
+
+### Method
+
+The probe was D's `pan.mjs` on a seeded canvas at 1440 by 900. The canvas has 200 cards, 3 groups, 150 edges and 300 ink strokes. Five builds ran round-robin for 3 rounds (base, full, nosettle, nowc, norect, then again), with at most one other headless browser running, so that machine load hit every variant equally. Base is main at 1ec0b35d. full has all four changes, and each of the other three drops one change from full. Each cell lists the 3 runs in ms, with the median in bold.
+
+An earlier round showed a false 2× pan win. The probe's zoom-in step waited 50 ms, so with the settle the view ended at a different zoom and fewer cards were on screen. The step now waits 250 ms, and every run below ends at the same transform with the same number of visible cards.
+
+### Back-and-forth pan
+
+| Build | Style recalc | Long tasks | Total task time |
+|---|---|---|---|
+| base | 207, 147, 153 (**153**) | 160, 52, 112 (**112**) | 885, 727, 684 (**727**) |
+| full | 143, 164, 161 (**161**) | 54, 70, 67 (**67**) | 717, 858, 809 (**809**) |
+| nosettle | 160, 164, 149 (**160**) | 53, 63, 53 (**53**) | 850, 793, 776 (**793**) |
+| nowc | 193, 144, 162 (**162**) | 86, 50, 64 (**64**) | 756, 601, 661 (**661**) |
+| norect | 152, 304, 152 (**152**) | 53, 500, 103 (**103**) | 723, 1311, 777 (**777**) |
+
+The differences are within noise. Total task time and style recalc show no consistent order, and the gap in long tasks is no larger than base's own spread from run to run.
+
+### Zoom out and in (203 card mounts in every build)
+
+| Build | Style recalc | Long tasks | Total task time |
+|---|---|---|---|
+| base | 708, 537, 517 (**537**) | 1951, 1454, 1229 (**1454**) | 2399, 1932, 1794 (**1932**) |
+| full | 297, 389, 310 (**310**) | 1131, 695, 1235 (**1131**) | 1610, 1512, 1827 (**1610**) |
+| nosettle | 705, 753, 513 (**705**) | 1304, 2318, 1546 (**1546**) | 1664, 2772, 1936 (**1936**) |
+| nowc | 321, 299, 727 (**321**) | 1164, 987, 2207 (**1164**) | 1656, 1576, 2676 (**1656**) |
+| norect | 287, 544, 310 (**310**) | 1110, 1132, 1228 (**1132**) | 1632, 1646, 1727 (**1646**) |
+
+Every build with the settle beats base on all three medians: about 42% less style recalc, 22% fewer long-task ms and 17% less total task time. Removing the settle (nosettle) puts the numbers back at base or worse. Removing `will-change` (nowc) or the rect cache (norect) makes no clear difference, and `contain` was neutral in an earlier pan-only round at equal zoom. A build with the settle alone was not run, so the shipped change is credited with the gap between full and nosettle.
+
+### Why only the settle shipped
+
+A's keep-mounted culling took most of the gain: a back-and-forth pan went from 1491 to 196 ms with no mounts. Of the four changes, only the settle pays across 3 runs. The other three add rules that future card styles would have to respect: paint containment clips anything outside a card's 12 px margin. They were dropped because they don't pay. One part of the settled `--canvas-zoom` is visible: during a zoom, group borders keep the thickness of the last settled zoom until the zoom stops.
