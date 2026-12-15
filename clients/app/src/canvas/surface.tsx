@@ -167,7 +167,10 @@ export default function Surface(props: SurfaceProps) {
   let sent = props.body;
   const [canvas, setCanvas] = createSignal<Canvas>(parseCanvas(props.body) ?? empty);
   const [size, setSize] = createSignal({ width: 0, height: 0 });
-  const [view, setView] = createSignal<View>({ x: 0, y: 0, zoom: 1 });
+  const [view, setFittedView] = createSignal<View>({ x: 0, y: 0, zoom: 1 });
+  // A zoom or pan before the surface has a size skips the opening fit, which
+  // would otherwise replace it once the size arrives.
+  const setView = (v: View) => { fitted = true; setFittedView(v); };
   const [selected, setSelected] = createSignal<ReadonlySet<string>>(new Set());
   const [drag, setDrag] = createSignal<Drag | null>(null);
   const [labelling, setLabelling] = createSignal<string | null>(null);
@@ -308,7 +311,7 @@ export default function Surface(props: SurfaceProps) {
       fitted = true;
       const nodes = canvas().nodes;
       const kept = props.viewKey ? keptViews.get(props.viewKey) : undefined;
-      setView(kept ?? openingView(nodes, nodes.filter((n) => n.type !== "group"), r.width, r.height, narrow(), 16, FIT_PAD));
+      setFittedView(kept ?? openingView(nodes, nodes.filter((n) => n.type !== "group"), r.width, r.height, narrow(), 16, FIT_PAD));
     }
   };
   createEffect(() => {

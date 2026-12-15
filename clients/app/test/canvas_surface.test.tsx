@@ -9,9 +9,9 @@ const card = (id: string, x: number, y = 0, extra: Partial<CanvasNode> = {}): Ca
   ({ id, type: "text", text: `Card ${id}`, x, y, width: 100, height: 100, ...extra }) as CanvasNode;
 
 // jsdom lays nothing out: the surface is 800×600 at the top left of the window.
-function mount(canvas: Canvas, ink?: (slot: InkSlot) => void, viewKey?: string, cardBody?: (node: CanvasNode) => JSX.Element) {
+function mount(canvas: Canvas, ink?: (slot: InkSlot) => void, viewKey?: string, cardBody?: (node: CanvasNode) => JSX.Element, rect = new DOMRect(0, 0, 800, 600)) {
   const proto = HTMLElement.prototype as unknown as { getBoundingClientRect?: () => DOMRect };
-  proto.getBoundingClientRect = () => new DOMRect(0, 0, 800, 600);
+  proto.getBoundingClientRect = () => rect;
   onTestFinished(() => { delete proto.getBoundingClientRect; });
   const bodies: string[] = [];
   const host = document.createElement("div");
@@ -129,6 +129,26 @@ describe("canvas surface", () => {
     expect(zoomed).not.toBe(fitted);
     expect(world(mount(board, undefined, "board").surface)).toBe(zoomed);
     expect(world(mount(board, undefined, "another board").surface)).toBe(fitted);
+  });
+
+  it("keeps a zoom made before the surface had a size instead of fitting the canvas once the size arrives", () => {
+    let resized = () => {};
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(cb: () => void) { resized = cb; }
+      observe() {}
+      disconnect() {}
+    });
+    onTestFinished(() => { vi.unstubAllGlobals(); });
+    const board: Canvas = { nodes: [card("L", 0), card("R", 2000)], edges: [] };
+    const rect = new DOMRect(0, 0, 0, 0);
+    const { surface, key } = mount(board, undefined, undefined, undefined, rect);
+    const world = () => surface.querySelector<HTMLElement>(".canvas-world")?.style.transform;
+    key("+");
+    const zoomed = world();
+    rect.width = 800;
+    rect.height = 600;
+    resized();
+    expect(world()).toBe(zoomed);
   });
 
   it("adds an empty text card in the middle of an empty canvas from its Add button, being edited, and Escape stops editing", () => {
