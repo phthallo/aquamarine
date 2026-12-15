@@ -8,7 +8,6 @@ import { useStore } from "../../solid";
 import type { Store } from "../../store";
 import { MoreMenu, Row } from "./row";
 import { attempt, note } from "../../notify";
-import { scroller } from "../../lib/glide";
 import { confirm } from "../confirm";
 import { confirmPause } from "./workflows";
 import { hostFor, manifestChanges, type ExtensionHost, type ExtensionState } from "../../extensions/host";
@@ -180,20 +179,8 @@ export function Extensions(props: { store: Store; focus?: string | undefined }) 
     try { return await h.index(); } catch (e) { note((e as Error).message, "error"); return [] as IndexEntry[]; }
   });
   const installed = (id: string) => states().some((s) => s.id === id);
-  // An entry installed while the section is open keeps its row, marked
-  // Installed, so the list under the pointer does not move.
-  const [kept, setKept] = createSignal<string[]>([]);
-  const available = () => (index() || []).filter((entry) => !installed(entry.id) || kept().includes(entry.id));
-  async function installFrom(entry: IndexEntry, button: HTMLElement) {
-    const row = button.closest(".row") ?? button;
-    const before = row.getBoundingClientRect().top;
-    setKept((ids) => [...ids, entry.id]);
-    await installAndEnable(host()!, entry);
-    // The new row in Installed pushes this one down; scroll it back under
-    // the pointer, since WebKitGTK has no scroll anchoring.
-    const moved = row.getBoundingClientRect().top - before;
-    if (moved) scroller(row).scrollTop += moved;
-  }
+  // Installed is the one place to manage an extension, so it leaves this list.
+  const available = () => (index() || []).filter((entry) => !installed(entry.id));
   const updateFor = (id: string) => host()?.updates(index() || []).find((entry) => entry.id === id);
   let revealed = false;
 
@@ -303,9 +290,7 @@ export function Extensions(props: { store: Store; focus?: string | undefined }) 
         <Show when={!index.loading} fallback={<div class="row loading" role="status">Loading</div>}>
           <For each={available()} fallback={<div class="row empty">Nothing else to install</div>}>{(entry) => (
             <Row label={<>{entry.name}<Show when={host()?.indexIsOfficial}> <Verified /></Show></>} hint={[entry.description, entry.author && `by ${entry.author}`].filter(Boolean).join(" · ")}>
-              <Show when={!installed(entry.id)} fallback={<span class="muted text-sm">Installed</span>}>
-                <Button size="sm" variant="outline" disabled={!store().manager} onClick={(e) => installFrom(entry, e.currentTarget)}>Install</Button>
-              </Show>
+              <Button size="sm" variant="outline" disabled={!store().manager} onClick={() => installAndEnable(host()!, entry)}>Install</Button>
             </Row>
           )}</For>
         </Show>

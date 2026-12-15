@@ -261,7 +261,7 @@ describe("install, enable, disable, uninstall", () => {
     }
   });
 
-  it("keeps an extension installed from Available in its place, marked Installed, until the section closes", async () => {
+  it("moves an extension installed from Available into Installed, so it is listed once", async () => {
     const { host, store } = await workspace();
     const mount = () => {
       const el = document.createElement("div");
@@ -271,24 +271,17 @@ describe("install, enable, disable, uninstall", () => {
     };
     const group = (el: HTMLElement) => [...el.querySelectorAll(".group")].find((g) => g.querySelector("h2")?.textContent === "Available")!;
     const available = (el: HTMLElement) => [...group(el).querySelectorAll(".row label")].map((l) => l.firstChild?.textContent);
-    const first = mount();
+    const installedNames = (el: HTMLElement) => [...el.querySelector("#extensions")!.querySelectorAll(".row label")].map((l) => l.firstChild?.textContent?.trim());
+    const page = mount();
     try {
-      const names = await vi.waitFor(() => { const n = available(first.el); if (!n.includes("Recipes")) throw new Error("not shown yet"); return n; });
-      const row = [...group(first.el).querySelectorAll(".row")].find((r) => r.querySelector("label")?.firstChild?.textContent === "Recipes")!;
+      await vi.waitFor(() => { if (!available(page.el).includes("Recipes")) throw new Error("not shown yet"); });
+      const row = [...group(page.el).querySelectorAll(".row")].find((r) => r.querySelector("label")?.firstChild?.textContent === "Recipes")!;
       [...row.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Install")!.click();
       await vi.waitFor(() => expect(host.states().map((s) => s.id)).toContain("recipes"));
-      await vi.waitFor(() => expect(row.textContent).toContain("Installed"));
-      expect(available(first.el)).toEqual(names);
-      expect(row.querySelector("button")).toBeNull();
+      await vi.waitFor(() => expect(available(page.el)).not.toContain("Recipes"));
+      expect(installedNames(page.el)).toContain("Recipes");
     } finally {
-      first.close();
-    }
-    const second = mount();
-    try {
-      await vi.waitFor(() => expect(available(second.el).length).toBeGreaterThan(0));
-      expect(available(second.el)).not.toContain("Recipes");
-    } finally {
-      second.close();
+      page.close();
     }
   });
 
