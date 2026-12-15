@@ -4,8 +4,9 @@
 import { describe, it, expect } from "vitest";
 import { render } from "solid-js/web";
 import { NoteStatus, editedByOther } from "../src/screens/pages";
-import type { Store } from "../src/store";
+import { Store } from "../src/store";
 import type { Page } from "../src/types";
+import { fakeServer, memoryStorage } from "./fake_server.js";
 
 const me = (others: { user_id: string; name: string }[] | undefined) =>
   ({ me: { user: { id: "u-kim", name: "Kim" }, account: { id: "a1", name: "Home", others } } }) as unknown as Store;
@@ -28,5 +29,16 @@ describe("who edited a note", () => {
     expect(el.querySelector("[aria-hidden=true]")!.textContent).toMatch(/ · Ben$/);
     expect(el.querySelector(".sr-only")!.textContent).toMatch(/^Edited .* by Ben$/);
     dispose();
+  });
+
+  it("stops naming the member once the server no longer does, as after a workflow's edit", async () => {
+    const server = fakeServer({ pages: [{ id: "p1", title: "Plan", tags: [], links: [], edited_by: ben, updated_at: "2026-11-01T10:00:00Z" }] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    expect(store.pages.get("p1")!.edited_by).toEqual(ben);
+    delete (server.state.pages[0] as { edited_by?: unknown }).edited_by;
+    server.state.pages[0].updated_at = "2026-11-02T10:00:00Z";
+    await store.refresh();
+    expect(store.pages.get("p1")!.edited_by).toBeUndefined();
   });
 });
