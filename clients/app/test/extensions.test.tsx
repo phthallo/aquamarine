@@ -2614,14 +2614,15 @@ describe("extension tabs", () => {
       vi.useRealTimers();
     }
     // Amounts carry the workspace's currency; with nobody else picked, how to split stays hidden (app.css).
+    await act("open_add", { value: "debt" }, `${ada}/money`);
     const moneyView = await host.renderView("people", "people", `${ada}/money`);
     expect(moneyView).toMatch(/They owe you [^\d<\s]+17\.50/);
-    expect(moneyView).toMatch(/<span>Amount \([A-Z]{3}\)<\/span>/);
+    expect(moneyView).toMatch(/name="debt_amount"[^>]*><span class="muted">[A-Z]{3}<\/span>/);
     expect(moneyView).toContain('class="ext-field ext-needs-choice"');
     await act("gift_given", { value: idea }, ada);
     await act("settle", { value: server.state.records.find((r: any) => r.data.direction === "they_owe")!.id }, ada);
     expect(await host.renderView("people", "people", `${ada}/money`)).toMatch(/You owe them [^\d<\s]+12\.50/);
-    expect(await host.renderView("people", "people", `${ada}/gifts`)).not.toContain("Mark given");
+    expect(await host.renderView("people", "people", `${ada}/gifts`)).not.toContain('data-action="gift_given"');
 
     // Other people on a log entry, a gift and a bill; a bill is split equally unless asked otherwise.
     await act("log", { kind: "meal", date: "2099-03-01", calendar: "1", with: [grace, "nobody", ada] }, `${ada}/timeline`);
@@ -2726,7 +2727,7 @@ describe("extension tabs", () => {
     expect(list.querySelector(`[data-go="${id}"] strong`)!.textContent).toBe("No name");
     const page = document.createElement("div");
     page.innerHTML = sanitizeView(await host.renderView("people", "people", id));
-    expect(page.querySelector(".ext-profile h1")!.textContent).toBe("No name");
+    expect(page.querySelector(".ext-record-head h1")!.textContent).toBe("No name");
   });
 
   it("runs a collection's whole tab from ui.crud: schema form, errors, edits, every page of records, and delete with undo", async () => {

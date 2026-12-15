@@ -120,13 +120,13 @@ describe("A person's overview", () => {
   it("holds the notes, which save from their box, and an older notes link lands on it", async () => {
     const { store, host, ids: [ana] } = await running([{ name: "Ana", notes: "Likes jazz" }]);
     const overview = await page(host, ana);
-    expect(overview.querySelector<HTMLTextAreaElement>('textarea[data-action="notes"]')!.value).toBe("Likes jazz");
+    expect(overview.querySelector<HTMLTextAreaElement>('textarea[name="notes"]')!.value).toBe("Likes jazz");
     expect([...overview.querySelectorAll(".ext-tabs button")].map((b) => b.textContent?.replace(/\d+$/, ""))).toEqual(["Overview", "Timeline", "Gifts", "Money"]);
 
-    await host.viewAction("people", "people", "notes", { value: "Likes jazz and rain" }, ana);
+    await host.viewAction("people", "people", "notes", { notes: "Likes jazz and rain" }, ana);
     await store.refresh();
     const old = await page(host, `${ana}/notes`);
-    expect(old.querySelector<HTMLTextAreaElement>('textarea[data-action="notes"]')!.value).toBe("Likes jazz and rain");
+    expect(old.querySelector<HTMLTextAreaElement>('textarea[name="notes"]')!.value).toBe("Likes jazz and rain");
     expect(old.querySelector('.ext-tabs [aria-current="page"], .ext-tabs [aria-selected="true"]')?.textContent).toBe("Overview");
   });
 
@@ -138,14 +138,14 @@ describe("A person's overview", () => {
 
     await host.viewAction("people", "people", "log", { kind: "meal", date: "2026-03-01", summary: "Dumplings" }, ana);
     await host.viewAction("people", "people", "log", { kind: "life_event", date: "2026-02-01", summary: "Moved to Lisbon" }, ana);
-    await host.viewAction("people", "people", "next_time", { value: "Ask about the flat" }, ana);
+    await host.viewAction("people", "people", "next_time", { next_time: "Ask about the flat" }, ana);
     await store.refresh();
 
     const timeline = await page(host, `${ana}/timeline`);
     const entries = [...timeline.querySelectorAll(".ext-log-list > li")].map((li) => li.textContent);
     expect(entries.some((t) => t?.includes("Meal") && t.includes("Dumplings"))).toBe(true);
     expect(entries.some((t) => t?.includes("Moved to Lisbon") && t.includes("Life event"))).toBe(true);
-    expect((await page(host, ana)).querySelector<HTMLTextAreaElement>('textarea[data-action="next_time"]')!.value).toBe("Ask about the flat");
+    expect((await page(host, ana)).querySelector<HTMLTextAreaElement>('textarea[name="next_time"]')!.value).toBe("Ask about the flat");
   });
 
   it("lists dates first, each yearly one with a task button, and names contacts by their label", async () => {
@@ -166,6 +166,40 @@ describe("A person's overview", () => {
       ["Food", "Vegetarian"]
     ]);
     expect(rows(reach).map(([label]) => label)).toEqual(["Mobile", "Email"]);
+  });
+
+  it("has no filled button, shows Favorite as a pressed star, and keeps Edit in the header row", async () => {
+    const { host, ids: [ana] } = await running([{ name: "Ana", favorite: true, job: "Nurse" }]);
+    for (const path of [ana, `${ana}/timeline`, `${ana}/gifts`, `${ana}/money`]) expect((await page(host, path)).querySelector(".btn-primary")).toBeNull();
+    const head = (await page(host, ana)).querySelector(".ext-record-head")!;
+    expect(head.querySelector("h1")!.textContent).toBe("Ana");
+    expect(head.querySelector('[data-action="favorite"]')!.getAttribute("aria-pressed")).toBe("true");
+    const edits = [...head.querySelectorAll(`[data-go="${ana}/edit"]`)];
+    expect(edits.some((b) => !b.closest("details"))).toBe(true);
+  });
+
+  it("takes a deleted gift, debt or log entry back with Undo", async () => {
+    const { store, host, ids: [ana] } = await running([{ name: "Ana" }]);
+    await host.viewAction("people", "people", "gift", { gift_status: "idea", gift_title: "Book" }, ana);
+    await host.viewAction("people", "people", "debt", { debt_direction: "they_owe", debt_amount: "20" }, ana);
+    await host.viewAction("people", "people", "log", { kind: "call", date: "2026-03-01", summary: "Rang about the flat" }, ana);
+    await store.refresh();
+    const shown = async () => [
+      (await page(host, `${ana}/gifts`)).textContent!.includes("Book"),
+      (await page(host, `${ana}/money`)).textContent!.includes("They owe you"),
+      (await page(host, `${ana}/timeline`)).textContent!.includes("Rang about the flat")
+    ];
+    const value = async (tab: string, action: string) => (await page(host, `${ana}/${tab}`)).querySelector<HTMLElement>(`[data-action="${action}"]`)!.dataset.value;
+    const undos = [];
+    for (const [tab, action] of [["gifts", "gift_remove"], ["money", "debt_remove"], ["timeline", "forget"]]) {
+      const done = await host.viewAction("people", "people", action, { value: await value(tab, action) }, `${ana}/${tab}`);
+      undos.push(done.toast!.undo!);
+    }
+    await store.refresh();
+    expect(await shown()).toEqual([false, false, false]);
+    for (const undo of undos) await host.viewAction("people", "people", undo.action, { value: undo.value }, ana);
+    await store.refresh();
+    expect(await shown()).toEqual([true, true, true]);
   });
 
   it("archives from the More menu and offers Unarchive on the archived page", async () => {
