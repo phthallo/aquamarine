@@ -10,7 +10,7 @@ import { isoDate, noteTitle } from "../format";
 import { Button } from "../ui/button";
 import { PaletteSearch, dayWords, type Icon, type PaletteItem } from "./palette";
 import { DayTray } from "./today_tray";
-import { NAV } from "./shell";
+import { NAV } from "./nav";
 import { confirm } from "./confirm";
 import { TASKS_PLAIN } from "../convert";
 import type { LauncherNav, LauncherTarget } from "./launcher_target";

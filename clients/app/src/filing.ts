@@ -1,7 +1,8 @@
 // Filing a capture entry besides the daily note: a new note in a folder, a
 // block at the end of a note, a task's project or a recipe. The device does
 // every write, so in an encrypted workspace they are sealed as any other.
-import { isLocal, isNote, type Store } from "./store";
+import { isLocal, type Store } from "./store";
+import { isNote } from "./page_kind";
 import type { AiBlock, Page } from "./types";
 import { withoutJournalEntry } from "./journal";
 import { calibrate } from "./suggest_policy";

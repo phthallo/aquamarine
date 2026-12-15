@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, Index, type JSX, on, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Index, type JSX, lazy, on, onCleanup, onMount, Show } from "solid-js";
 import { Camera, Check, ImagePlus, Paperclip, Plus, X } from "lucide-solid";
 import { useStore } from "../solid";
 import type { Store } from "../store";
@@ -11,7 +11,6 @@ import { fmtDate, fmtDay, noteTitle } from "../format";
 import { movePage, moveDestinations } from "./page_tree";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { attempt } from "../notify";
-import { Answer } from "./ai_bar";
 import { CaptureConsent } from "./capture_consent";
 import { Button } from "../ui/button";
 import { Chip } from "../ui/chip";
@@ -22,6 +21,10 @@ import { journalEntries, journalEntry, entryAnchor, withJournalEntry, linesOutsi
 import { describeParsed, taskAtCaret } from "../quick_parse";
 import { notesSealed } from "../suggest_setting";
 import { clock } from "../onboarding_plan";
+
+// Imported when an answer shows: the home page draws this tray, and must not
+// load the AI bar with it.
+const Answer = lazy(() => import("./ai_bar").then((m) => ({ default: m.Answer })));
 
 const noon = (date: string) => new Date(`${date}T12:00:00`);
 

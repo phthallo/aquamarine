@@ -6,11 +6,16 @@ import { CheckButton } from "~/ui/check-button";
 import { Button } from "~/ui/button";
 import { isoDate } from "../format";
 import { taskMeta } from "../views/task_meta";
-import { attempt, finishTask } from "../notify";
+import { attempt, deleteNote, finishTask } from "../notify";
 import { draggable } from "../dnd";
-import { discardDraft, taskEditor } from "./task_editor";
 import { TaskChanges } from "./ai_inline";
 import { noteOpened } from "../recent";
+
+// Drops a task the server refused to make, held like a delete so the note
+// can bring it back.
+export function discardDraft(store: Store, id: string) {
+  deleteNote(`Discarded ${store.tasks.get(id)?.title || "task"}`, store.holdDelete("task", id));
+}
 
 // A task the server refused to make: why, with Try again and Discard. Its
 // clicks stay off the row, which opens the task. Not a live region: the
@@ -76,9 +81,11 @@ export function TaskRow(props: { store: Store; task: Task; showTime?: boolean; s
   );
 }
 
+// The editor is imported on open: the home page draws task rows, and must
+// not load the editor with them.
 export function taskSheet(store: Store, id: string) {
   noteOpened(store, "task", id);
-  return taskEditor(store, { id });
+  return import("./task_editor").then((m) => m.taskEditor(store, { id }));
 }
 
 export const todayDate = (store: Store) => store.today?.date || isoDate(new Date());

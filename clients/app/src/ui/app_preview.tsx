@@ -1,14 +1,13 @@
 import { createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
-import { Bell, CalendarClock, ChevronDown, MessageCircle, NotebookPen, Plus, RefreshCw, Rows3, Search, FolderPlus, X } from "lucide-solid";
+import { Bell, ChevronDown, MessageCircle, NotebookPen, Plus, RefreshCw, Rows3, Search, FolderPlus, X } from "lucide-solid";
 import { Store } from "../store";
-import type { CalendarEvent, Page, Task } from "../types";
 import { isoDate } from "../format";
-import { instant } from "../zone";
-import { NAV, type Nav } from "../screens/shell";
-import { NARROW } from "../screens/workspace";
+import { NAV } from "../screens/nav";
+import { NARROW } from "./responsive";
 import { SidebarNav } from "../screens/sidebar";
 import { PageTree } from "../screens/page_tree";
 import { TimelineScreen } from "../screens/today_timeline";
+import { NOOP_NAV, previewRecords, timelineActions, type PreviewDay } from "./today_preview";
 import { IconButton } from "./icon-button";
 import { Logo } from "./logo";
 
@@ -17,47 +16,6 @@ import { Logo } from "./logo";
 // sample tasks and events, at a fixed time an hour and a half into the
 // work hours. It is scaled to its box and inert, so nothing in it can be
 // clicked or focused, and it never talks to a server.
-
-export interface PreviewDay {
-  workspace: string;
-  // Note titles for the sidebar tree.
-  notes: string[];
-  // Tasks with no time, which fill the free time. `at` (minutes after the
-  // work start) gives one a time instead.
-  tasks: { title: string; minutes: number; at?: number }[];
-  // At a clock time, "12:00", whatever the work hours.
-  events?: { title: string; at: string; minutes: number }[];
-  // Tasks already finished today.
-  done?: string[];
-  routines?: { name: string; icon: string; seconds: number }[];
-  work_start: string;
-  work_end: string;
-  time_format?: string;
-}
-
-// A day in a workspace that has been in use for a while, for the screens
-// before there is one.
-export const SAMPLE_DAY: PreviewDay = {
-  workspace: "Personal",
-  notes: ["Home", "Reading list", "Trip to Montreal"],
-  tasks: [
-    { title: "Book train to Montreal", minutes: 45, at: 80 },
-    { title: "Write 500 words", minutes: 60, at: 240 },
-    { title: "Pay electricity bill", minutes: 15 },
-    { title: "Edit the garden post", minutes: 30 }
-  ],
-  events: [{ title: "Call with Priya", at: "12:00", minutes: 30 }, { title: "Climbing", at: "18:30", minutes: 90 }],
-  done: ["Reply to Sam"],
-  work_start: "09:00",
-  work_end: "17:00"
-};
-
-// The preview is a work day whatever today is.
-const DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
-
-const NOOP_NAV: Nav = {
-  go() {}, replace() {}, task() {}, newTask() {}, routine() {}, page() {}, newPage() {}, daily() {}, capture() {}, openTab() {}, open() {}
-};
 
 // The size the app is drawn at before scaling: a laptop window, or a phone
 // on a narrow screen, where the app's narrow layout takes over.
@@ -76,45 +34,14 @@ function memoryStorage(): Storage {
   };
 }
 
-const minutesOf = (hm: string) => {
-  const [h, m] = hm.split(":").map(Number);
-  return (h || 0) * 60 + (m || 0);
-};
-
-// The store's records for one set of answers. `at` is the preview's time.
-export function previewRecords(day: PreviewDay, date: string, timezone: string) {
-  const at = (minutes: number) => instant(date, Math.floor(minutes / 60), minutes % 60, timezone).getTime();
-  const start = minutesOf(day.work_start);
-  const end = Math.max(minutesOf(day.work_end), start + 120);
-  const now = start + 90;
-  const iso = (minutes: number) => new Date(at(minutes)).toISOString();
-  const tasks: Task[] = (day.done || []).map((title, i) => (
-    { id: `preview-done-${i}`, title, status: "done", tags: [], completed_at: iso(start + 20 + i * 10), duration_minutes: 15 }
-  ));
-  day.tasks.forEach((t, i) => tasks.push({
-    id: `preview-${i}`, title: t.title, status: "planned", tags: [], due_on: date, duration_minutes: t.minutes,
-    ...(t.at != null ? { scheduled_at: iso(Math.min(start + t.at, end - t.minutes)) } : {})
-  }));
-  const events: CalendarEvent[] = (day.events || []).map((e, i) => (
-    { id: `preview-event-${i}`, title: e.title, starts_at: iso(minutesOf(e.at)), ends_at: iso(minutesOf(e.at) + e.minutes) }
-  ));
-  const pages: Page[] = day.notes.map((title, i) => ({ id: `preview-page-${i}`, title, kind: "page", parent_id: null, tags: [], links: [], position: i, updated_at: iso(start) }));
-  return { tasks, events, pages, now: at(now) };
-}
-
 function previewStore(day: PreviewDay) {
   const store = new Store(memoryStorage());
   const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
   const date = isoDate(new Date());
   const fill = (next: PreviewDay) => {
-    const { tasks, events, pages, now } = previewRecords(next, date, timezone);
-    const account = {
-      id: "preview", name: next.workspace, onboarded: true, role: "owner" as const,
-      preferences: { work_start: next.work_start, work_end: next.work_end, work_days: DAYS, timezone, time_format: next.time_format || "24h" }
-    };
-    store.me = { user: { id: "preview", name: "" }, account, accounts: [account], cursor: 0 };
-    const routines = (next.routines || []).map((r, i) => ({ id: `preview-routine-${i}`, name: r.name, icon: r.icon, predicted_seconds: r.seconds }));
-    store.today = { date, scheduled: [], due: [], overdue: [], events, routines, inbox_count: 0, next_task: null };
+    const { me, today, tasks, pages, now } = previewRecords(next, date, timezone);
+    store.me = me;
+    store.today = today;
     store.tasks = new Map(tasks.map((t) => [t.id, t]));
     store.pages = new Map(pages.map((p) => [p.id, p]));
     store.syncedAt = new Date();
@@ -124,27 +51,11 @@ function previewStore(day: PreviewDay) {
   return { store, fill };
 }
 
-const timelineActions = () => [
-  { label: "Autoplan", icon: CalendarClock, collapse: "medium" as const, run: () => {} }
-];
-
-// `highlight` rings the part of the app the current answer changes. `bare`
-// draws only the Today page, unscaled, for a frame that has its own sidebar
-// (the home page's app window).
-export function AppPreview(props: { day: PreviewDay; highlight?: "workspace" | "notes"; class?: string; bare?: boolean }) {
+// `highlight` rings the part of the app the current answer changes.
+export function AppPreview(props: { day: PreviewDay; highlight?: "workspace" | "notes"; class?: string }) {
   const { store, fill } = previewStore(props.day);
   // The deep copy reads every answer, so the memo reruns when any changes.
   const now = createMemo(() => fill(JSON.parse(JSON.stringify(props.day)) as PreviewDay));
-
-  if (props.bare) {
-    return (
-      <div class={`app-preview is-bare ${props.class ?? ""}`} aria-hidden="true" inert>
-        <div class="workspace"><div class="leaf main-leaf"><div class="leaf-body"><div class="main"><div class="page">
-          <TimelineScreen store={store} nav={NOOP_NAV} at={now()} actions={timelineActions} />
-        </div></div></div></div></div>
-      </div>
-    );
-  }
 
   const narrowQuery = window.matchMedia?.(NARROW);
   const [narrow, setNarrow] = createSignal(!!narrowQuery?.matches);

@@ -26,7 +26,8 @@
 // Each workspace has its own folder. A folder that already has notes keeps
 // them: they become pages and stay at their paths.
 
-import { isLocal, isNote, type Store } from "./store";
+import { isLocal, type Store } from "./store";
+import { isNote } from "./page_kind";
 import type { DirEntry, LocalFs } from "./platform";
 import { note, undoNote } from "./notify";
 import type { Page, Task } from "./types";

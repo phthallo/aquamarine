@@ -17,7 +17,7 @@ import { batches, copyTitle, ImportStopped, readAttachments, readVault, rewriteN
 import { inTauri } from "./platform";
 import { anyFilter, passes, typedFilters, type SearchFilters } from "./search_filters";
 import type { PublishedText, SealedNote } from "./api";
-import { AiSession } from "./ai_session";
+import { AiSession, SEALED_NOTE_WRITES } from "./ai_session";
 import { CaptureChat } from "./capture";
 import { Attachments, renameLinks, type Placed } from "./attachments";
 import { mergeCanvas } from "./canvas/merge";
@@ -25,8 +25,9 @@ import { canvasTexts, fileNotes, parseCanvas } from "./canvas/model";
 import { outboxDb, storageOutbox, type OutboxDb } from "./outbox_db";
 import { clearNote, clearUndo, errorText, note, undoWindow, undoWindowOver } from "./notify";
 import { withSection } from "./note_section";
+import { isNote, isNoteOrCanvas } from "./page_kind";
+import { prefOf, preferencesOf } from "./preferences";
 
-const PREFS: Record<string, string> = { theme: "system", accent: "orange", font: "sans", density: "comfortable", panels: "flush", widget_placement: "panes", time_format: "24h", date_format: "day_month", link_style: "wikilink", start_page: "today", task_view: "list", week_start: "monday", timezone: "", journal_sweep: "18:00", journal_swept_on: "" };
 const SYNC_EVERY = 30000;
 // A snapshot older than this is refetched in full on start; the server
 // prunes the change feed after 90 days, and the page list is capped.
@@ -300,10 +301,6 @@ const withApprovals = (current: unknown, changes: Record<string, unknown>) => {
 };
 // Page#rendered_body on the server.
 const renderTemplate = (body: string, title: string, date = isoDate(new Date())) => body.replaceAll("{{date}}", date).replaceAll("{{title}}", title);
-
-// The agent's note writes this device builds and encrypts where notes are
-// end-to-end encrypted, as `SEALED_NOTE_WRITES` in the server's toolbox.rs.
-export const SEALED_NOTE_WRITES: ReadonlySet<string> = new Set(["notes_create", "notes_append", "notes_replace_section", "notes_update"]);
 
 // Accepting a device run's change after its note or record changed, as the
 // server's actions.rs refuses it.
@@ -765,8 +762,8 @@ export class Store extends EventTarget {
   get githubSignIn() { return this.read("signin_github") === "true"; }
   get emailSignIn() { return this.read("signin_email") === "true"; }
 
-  get preferences(): Record<string, unknown> { return { ...PREFS, ...(this.me?.account?.preferences || {}) }; }
-  pref(key: string) { return String(this.preferences[key] ?? PREFS[key] ?? ""); }
+  get preferences(): Record<string, unknown> { return preferencesOf(this.me?.account?.preferences); }
+  pref(key: string) { return prefOf(this.preferences, key); }
   get timeFormat() { return this.pref("time_format"); }
   get timezone() { return validTimezone(this.pref("timezone")); }
   get focusMinutes() { return Number(this.pref("focus_minutes")) || FOCUS_MINUTES; }
@@ -4807,16 +4804,6 @@ function byMatch(q: string, days: Set<string> = new Set()) {
   const rank = (x: { id?: string; title?: string }) => Math.min(titleRank(x.title, q), x.id && days.has(x.id) ? 1 : 3);
   return (a: { id?: string; title?: string; status?: string; updated_at?: string }, b: typeof a) =>
     rank(a) - rank(b) || Number(a.status === "done") - Number(b.status === "done") || byRecent(a, b);
-}
-
-// Records from before kinds existed have none and are notes.
-export function isNote(page: Page) {
-  return !page.kind || page.kind === "page";
-}
-
-// A page that is opened rather than expanded: archived with undo, never a move destination.
-export function isNoteOrCanvas(page: Page) {
-  return isNote(page) || page.kind === "canvas";
 }
 
 // The lowercased names a page links to and its aliases: from the body once

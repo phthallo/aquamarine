@@ -25,9 +25,9 @@ import { fromInput, toInput } from "../zone";
 import { DateButton, TimeInput } from "./when_field";
 import { askToNotify } from "../platform";
 import { nextTask } from "../next_task";
+import { PRIORITIES, REPEATS } from "../task_choices";
+import { discardDraft } from "./tasks";
 
-export const PRIORITIES = [["0", "No priority"], ["1", "Low priority"], ["2", "Medium priority"], ["3", "High priority"]];
-export const REPEATS = [["", "Does not repeat"], ["daily", "Every day"], ["weekdays", "Every weekday"], ["weekly", "Every week"], ["monthly", "Every month"], ["yearly", "Every year"]];
 const DURATIONS = [15, 30, 45, 60, 90, 120, 180, 240];
 
 // The preset lengths, plus the task's own when it is none of them.
@@ -52,12 +52,6 @@ export interface TaskEditorOptions {
 export function withCompletion(task: Task, next: Task): Task {
   const { completed_at: _completedAt, ...rest } = task;
   return { ...rest, status: next.status, ...(next.completed_at !== undefined && { completed_at: next.completed_at }) };
-}
-
-// Drops a task the server refused to make, held like a delete so the note
-// can bring it back.
-export function discardDraft(store: Store, id: string) {
-  deleteNote(`Discarded ${store.tasks.get(id)?.title || "task"}`, store.holdDelete("task", id));
 }
 
 // Edits one task, or makes one from `patch` (the fields a view gave it from

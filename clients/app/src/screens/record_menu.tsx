@@ -1,7 +1,7 @@
 import { Match, Show, Switch } from "solid-js";
 import { Check, Copy, FileText, ListChecks, MessageCircle, Palette, PanelTop, Play, Plus, Puzzle, RotateCcw, Star, Timer, Trash2 } from "lucide-solid";
 import type { Store } from "../store";
-import { isNoteOrCanvas } from "../store";
+import { isNoteOrCanvas } from "../page_kind";
 import type { CalendarEvent, Task } from "../types";
 import { useStore } from "../solid";
 import { attempt, deleteNote } from "../notify";

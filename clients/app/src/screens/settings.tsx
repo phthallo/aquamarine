@@ -1,8 +1,7 @@
 import { createEffect, createResource, createSignal, For, Show, Switch, Match, on, onCleanup, onMount } from "solid-js";
 import { ChevronLeft, ChevronRight } from "lucide-solid";
 import { mountScreen, useStore } from "../solid";
-import { TOUCH_PHONE, useMedia, useTileSize } from "~/ui/responsive";
-import { NARROW } from "./workspace";
+import { NARROW, TOUCH_PHONE, useMedia, useTileSize } from "~/ui/responsive";
 import type { Store } from "../store";
 import type { Screen } from "./shell";
 import { Button } from "~/ui/button";

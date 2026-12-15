@@ -1,5 +1,6 @@
 import { createSignal, untrack } from "solid-js";
-import { isNoteOrCanvas, type Store } from "./store";
+import type { Store } from "./store";
+import { isNoteOrCanvas } from "./page_kind";
 import type { Page, Task } from "./types";
 
 // The notes and tasks opened on this device and the searches made on it,

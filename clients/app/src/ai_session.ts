@@ -1,11 +1,15 @@
 import { ApiError, Superseded, type SealedNote, type SealedRecord } from "./api";
 import { hostFor } from "./extensions/hosts";
 import type { ProposedRecord } from "./extensions/host";
-import { SEALED_NOTE_WRITES, type Store } from "./store";
+import type { Store } from "./store";
 import type { AiAction, AiContext, AiRun, CalendarEvent, Task } from "./types";
 import type { CanvasSpot } from "./point_context";
 import { note } from "./notify";
 import { allowedLabels, noteTextAllowed } from "./suggest_setting";
+
+// The agent's note writes this device builds and encrypts where notes are
+// end-to-end encrypted, as `SEALED_NOTE_WRITES` in the server's toolbox.rs.
+export const SEALED_NOTE_WRITES: ReadonlySet<string> = new Set(["notes_create", "notes_append", "notes_replace_section", "notes_update"]);
 
 export type Verb = "apply" | "reject" | "undo";
 export interface Bulk {

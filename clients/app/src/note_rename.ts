@@ -1,4 +1,5 @@
-import { isNote, type Store } from "./store";
+import type { Store } from "./store";
+import { isNote } from "./page_kind";
 import type { Page } from "./types";
 import { canLink, renameCanvasLinks, renameLinks } from "./wikilink_rename";
 import { noteWikilinks } from "./markdown";
