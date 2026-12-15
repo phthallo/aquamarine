@@ -10,7 +10,7 @@ import { readInk, strokeBounds } from "./ink";
 import { inkFill } from "./ink_layer";
 import { loadFreehand, strokePath } from "./ink_path";
 import { soleRecord } from "./cards/resolve";
-import type { Canvas, CanvasNode, FileNode } from "./model";
+import { PRESET_COLORS, type Canvas, type CanvasNode, type FileNode } from "./model";
 import { bounds, type Box } from "./viewport";
 
 const PAD = 32;
@@ -37,7 +37,7 @@ export interface Look {
 
 // The look of a canvas in the current theme, from sample elements placed off
 // screen inside a `.canvas-surface`, so the canvas's CSS applies to them.
-export function readLook(): Look {
+function readLook(): Look {
   const host = document.createElement("div");
   host.className = "canvas-surface";
   host.setAttribute("aria-hidden", "true");
@@ -59,7 +59,7 @@ export function readLook(): Look {
   const goneTitle = document.createElement("div");
   goneTitle.className = "card-title card-missing";
   gone.append(goneTitle);
-  const presets = ["1", "2", "3", "4", "5", "6"].map((c) => [c, card(c)] as const);
+  const presets = PRESET_COLORS.map((c) => [c, card(c)] as const);
   const group = card(undefined, "canvas-card group");
   const label = document.createElement("div");
   label.className = "canvas-group-label";
@@ -80,7 +80,7 @@ export function readLook(): Look {
     const fontOf = (s: CSSStyleDeclaration) => `${s.fontStyle} ${s.fontWeight} ${s.fontSize} ${s.fontFamily}`;
     const size = parseFloat(c.fontSize) || 14;
     // Resolved now: the probe is gone once this returns.
-    const inks = new Map([undefined, "1", "2", "3", "4", "5", "6"].map((k) => {
+    const inks = new Map<string, string>([undefined, ...PRESET_COLORS].map((k) => {
       inkProbe.style.color = inkFill(k);
       return [k ?? "", css(inkProbe).color] as const;
     }));
@@ -150,7 +150,7 @@ export interface Run { text: string; bold: boolean }
 // Markdown as the lines a text card shows, simply: headings and **bold** as
 // bold runs, list items with a bullet, tick box or number, and links, code
 // and emphasis as their plain text.
-export function markdownLines(text: string): Run[][] {
+function markdownLines(text: string): Run[][] {
   return text.split("\n").map((raw) => {
     let line = raw.replace(/^\s*>\s?/, "");
     let prefix = "";
@@ -175,7 +175,7 @@ export function markdownLines(text: string): Run[][] {
 
 // Lines of runs broken to fit `width`, at most `max` of them; the last one
 // kept ends with an ellipsis when text was left over.
-export function wrapRuns(lines: Run[][], width: number, max: number, measure: (s: string, bold: boolean) => number): Run[][] {
+function wrapRuns(lines: Run[][], width: number, max: number, measure: (s: string, bold: boolean) => number): Run[][] {
   const out: Run[][] = [];
   let over = false;
   for (const line of lines) {

@@ -6,7 +6,7 @@
 import { createSignal } from "solid-js";
 import type { CanvasSpot } from "../point_context";
 
-export interface OpenCanvas {
+interface OpenCanvas {
   // Adds a text card holding `text` at `spot`, or in the middle of the view
   // without one, as one undo step. False when the canvas is read only.
   place(text: string, spot?: CanvasSpot): boolean;

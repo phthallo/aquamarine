@@ -139,7 +139,7 @@ While a canvas is open, each finished text answer shows a drag handle and "Place
 | Variant | Behaviour |
 |---|---|
 | Touch device | One-finger pan, two-finger pinch, tap to select, hold to drag. Handles are larger. The detail limit is 150 cards. |
-| Phone width | The page toolbar has a list button. It shows the cards as a list in reading order, with groups as headings. Text cards can be edited there. Note cards open their note, and only web addresses become links. Positions and arrows are unchanged. The canvas comes back on the next visit. |
+| Phone width | The page toolbar has a list button. It shows the cards as a list in reading order, drawn as on the canvas (Markdown rendered, a task with its checkbox), with groups as headings. A tap on a text card edits it with the canvas's editor, and the change saves when it loses focus; a tap on its checkbox, a link or a record does not. A tap on a note card opens its note, and only web addresses become links. Positions and arrows are unchanged. The canvas comes back on the next visit. |
 | Mouse | Wheel pans; Ctrl+wheel zooms. |
 | Locked note, or keys not yet available in an encrypted workspace | The canvas is read-only. Pan, zoom and select work. Nothing changes. |
 

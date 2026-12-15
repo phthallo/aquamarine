@@ -9,7 +9,7 @@ import { nodeId } from "./edit";
 import type { Canvas, CanvasNode, TextNode } from "./model";
 
 // A text card points as its first 200 characters, as the plan for Ctrl+J says.
-export const CARD_TEXT_LIMIT = 200;
+const CARD_TEXT_LIMIT = 200;
 const SELECTION_LIMIT = 8000;
 const LABEL_LIMIT = 48;
 
@@ -37,7 +37,7 @@ function words(node: CanvasNode, label: string) {
   return "";
 }
 
-export interface CardLookups {
+interface CardLookups {
   // A note card's page, by its path, for a card without `x_aquamarine_page`.
   pageIdFor?: (path: string) => string | null;
   // The collection of an extension's record, by its link label, as its

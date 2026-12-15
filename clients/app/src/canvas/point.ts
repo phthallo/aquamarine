@@ -16,7 +16,7 @@ import { collectContext, parseRef } from "../screens/ai_bar";
 import { cardsContext } from "./ai";
 import type { Canvas } from "./model";
 
-export interface CanvasPointing {
+interface CanvasPointing {
   root: HTMLElement;
   canvas: Canvas;
   selected: ReadonlySet<string>;

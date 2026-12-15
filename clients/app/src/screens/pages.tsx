@@ -759,7 +759,7 @@ function PageEditor(props: PageViewProps) {
           <Show when={phone() && canvasList()} fallback={
             <CanvasPage store={props.store} nav={props.nav} pageId={page()?.id ?? null} title={title()} body={body()} onBody={(next) => { setBody(next); changed(); }} readOnly={!!page()?.locked || waitingForKeys()} ink={(slot) => <CanvasInk slot={slot} />} />
           }>
-            <CanvasList body={body()} onBody={(next) => { setBody(next); changed(); }} readOnly={!!page()?.locked || waitingForKeys()} onOpen={(n) => { if (n.type === "file" && n.x_aquamarine_page) props.nav.page(n.x_aquamarine_page); }} />
+            <CanvasList store={props.store} nav={props.nav} body={body()} onBody={(next) => { setBody(next); changed(); }} readOnly={!!page()?.locked || waitingForKeys()} />
           </Show>
         </Suspense>
       </Show>
