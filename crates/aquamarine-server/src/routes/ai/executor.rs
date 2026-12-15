@@ -161,6 +161,7 @@ pub(super) async fn apply_for_client(
 pub(super) async fn run_unlogged(
     conn: &mut PgConnection,
     ws: &Ws,
+    user: Uuid,
     session: &Session,
     tool: &Tool,
     args: &Map<String, Value>,
@@ -168,7 +169,7 @@ pub(super) async fn run_unlogged(
     sqlx::query("SAVEPOINT executor")
         .execute(&mut *conn)
         .await?;
-    let mut writes = writes_by(ws.account_id, Some(session), None);
+    let mut writes = writes_by(ws.account_id, user, Some(session), None);
     let reply = match daily_note(conn, ws, Some(session), &mut writes, tool, args).await? {
         Ok(dated) => {
             let args = dated.as_ref().map_or(args, |(args, _)| args);
@@ -197,8 +198,13 @@ pub(super) async fn run_unlogged(
 /// pass their session; without one the change is the app's own AI's, and
 /// `workflow` names the workflow whose run made it. The task a change makes
 /// is marked with the client's or the workflow's name.
-fn writes_by(account: Uuid, session: Option<&Session>, workflow: Option<&str>) -> Writes {
-    let mut writes = Writes::new(account);
+fn writes_by(
+    account: Uuid,
+    user: Uuid,
+    session: Option<&Session>,
+    workflow: Option<&str>,
+) -> Writes {
+    let mut writes = Writes::of(account, user);
     match session {
         Some(session) => {
             writes.changes.by_mcp_client(session.client_name());
@@ -555,7 +561,12 @@ async fn apply_logged(
     sqlx::query("SAVEPOINT executor")
         .execute(&mut *conn)
         .await?;
-    let mut writes = writes_by(account, session, action.workflow_name.as_deref());
+    let mut writes = writes_by(
+        account,
+        action.user_id,
+        session,
+        action.workflow_name.as_deref(),
+    );
     let ran = run_workspace(conn, ws, session, &mut writes, tool, args, sealed).await;
     let (reply, undo) = match ran {
         Ok(Some(done)) => done,
@@ -946,6 +957,7 @@ async fn task_attrs(conn: &mut PgConnection, task: &tasks::Stored) -> Result<Val
         "scheduled_at": f.scheduled_at.map(at_text),
         "duration_minutes": f.duration_minutes,
         "reminder_minutes": f.reminder_minutes,
+        "assignee_id": f.assignee_id.map(|a| a.to_string()),
         "project_id": f.project_id.map(|p| p.to_string()),
         "page_id": f.page_id.map(|p| p.to_string()),
         "source_anchor": f.source_anchor,
@@ -1566,6 +1578,10 @@ fn put_task_attrs(f: &mut tasks::Fields, attrs: &Map<String, Value>) {
     // An undo saved before reminders existed leaves the reminder as it is.
     if attrs.contains_key("reminder_minutes") {
         f.reminder_minutes = int("reminder_minutes");
+    }
+    // Likewise for an undo saved before assignees.
+    if attrs.contains_key("assignee_id") {
+        f.assignee_id = id("assignee_id");
     }
     f.project_id = id("project_id");
     f.page_id = id("page_id");

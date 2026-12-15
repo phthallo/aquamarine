@@ -75,6 +75,27 @@ describe("today timeline", () => {
     screen.dispose!();
   });
 
+  it("shows the member's own tasks and unassigned ones, never another member's", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 10, 3, 10, 0));
+    const { screen } = await mount({
+      preferences: { work_start: "09:00", work_end: "17:00" },
+      members: [
+        { id: "m1", role: "owner", user_id: "u1", name: "Ada", email_address: "ada@example.com", you: true, created_at: "2026-11-01T10:00:00Z" },
+        { id: "m2", role: "member", user_id: "u2", name: "Ben", email_address: "ben@example.com", you: false, created_at: "2026-11-02T10:00:00Z" }
+      ],
+      tasks: [
+        { id: "t1", title: "Send invoice", status: "inbox", due_on: "2026-11-03", tags: [], assignee_id: "u1" },
+        { id: "t2", title: "Fix the gate", status: "planned", scheduled_at: new Date(2026, 10, 3, 11).toISOString(), tags: [], assignee_id: "u2" },
+        { id: "t3", title: "Tidy desk", status: "inbox", due_on: "2026-11-03", tags: [], assignee_id: null }
+      ]
+    });
+    expect(screen.el.textContent).toContain("Send invoice");
+    expect(screen.el.textContent).toContain("Tidy desk");
+    expect(screen.el.textContent).not.toContain("Fix the gate");
+    screen.dispose!();
+  });
+
   it("opens a free-time task on tap, starts it with Do now, and keeps Later today and its undo across a reload", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date(2026, 10, 3, 10, 0));

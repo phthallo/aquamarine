@@ -925,7 +925,8 @@ async fn call_extension(
             // Without a key ring the tool is refused before it writes.
             let tool = toolbox::Tool::of_extension(declared.clone());
             let (events, reply) =
-                executor::run_unlogged(&mut tx, &ws, &caller.session, &tool, &args).await?;
+                executor::run_unlogged(&mut tx, &ws, caller.user.id, &caller.session, &tool, &args)
+                    .await?;
             if !reply.error && declared.encrypted() {
                 let summary = format!(
                     "{}: {} (end-to-end encrypted record)",
@@ -1038,7 +1039,7 @@ async fn call(
         _ if !tool.write => {
             let mut conn = pool.acquire().await?;
             // Reads only: whatever a read logs is dropped.
-            let mut writes = Writes::new(ws.account_id);
+            let mut writes = Writes::of(ws.account_id, caller.user.id);
             let keys_from = Some(KeySource::Token(&caller.session));
             return workspace::run(&mut conn, &ws, keys_from, &mut writes, name, &args)
                 .await
@@ -1065,7 +1066,8 @@ async fn call(
     }
     let (events, reply) = if sealed {
         let (events, reply) =
-            executor::run_unlogged(&mut tx, &ws, &caller.session, &tool, &args).await?;
+            executor::run_unlogged(&mut tx, &ws, caller.user.id, &caller.session, &tool, &args)
+                .await?;
         if !reply.error {
             let id = args
                 .get("id")

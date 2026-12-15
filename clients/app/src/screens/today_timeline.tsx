@@ -203,7 +203,12 @@ const DUE_AHEAD_DAYS = 3;
 // `ahead` days after it, or undated. With `undated` false, only dated ones.
 function unscheduledTasks(s: Store, date: string, undated = true, ahead = 0) {
   const last = ahead ? addDays(date, ahead) : date;
-  return ([...s.tasks.values()] as Task[]).filter((t) => !t.parent_id && t.status !== "done" && !t.scheduled_at && !t.paused_at && (t.due_on ? t.due_on >= date && t.due_on <= last : undated));
+  return dayTasks(s).filter((t) => t.status !== "done" && !t.scheduled_at && !t.paused_at && (t.due_on ? t.due_on >= date && t.due_on <= last : undated));
+}
+
+// The top-level tasks a day shows: the member's own and those assigned to nobody.
+function dayTasks(s: Store) {
+  return ([...s.tasks.values()] as Task[]).filter((t) => !t.parent_id && s.mine(t));
 }
 
 function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<string>; later: Later; at?: number | undefined }) {
@@ -242,8 +247,7 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
     const s = store();
     const onToday = (iso: string | null | undefined) => !!iso && dayOf(new Date(iso), tz()) === today();
     const scheduled: Task[] = [], doneToday: Task[] = [];
-    for (const t of s.tasks.values() as Iterable<Task>) {
-      if (t.parent_id) continue;
+    for (const t of dayTasks(s)) {
       if (onToday(t.scheduled_at)) scheduled.push(t);
       else if (t.status === "done" && onToday(t.completed_at)) doneToday.push(t);
     }
@@ -551,8 +555,7 @@ function OtherDay(props: { store: Store; nav: Nav; date: string; past: boolean }
   const tasks = createMemo(() => {
     const onDay = (iso: string | null | undefined) => !!iso && dayOf(new Date(iso), tz()) === props.date;
     const scheduled: Task[] = [], doneThatDay: Task[] = [];
-    for (const t of store().tasks.values() as Iterable<Task>) {
-      if (t.parent_id) continue;
+    for (const t of dayTasks(store())) {
       if (onDay(t.scheduled_at)) scheduled.push(t);
       else if (t.status === "done" && onDay(t.completed_at)) doneThatDay.push(t);
     }

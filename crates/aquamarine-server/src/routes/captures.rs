@@ -2,6 +2,8 @@
 //! `Api::V1::ParsesController`, `Capture` and `CaptureParser`). The tasks a
 //! capture makes log changes; the webhooks and provider push Rails enqueues
 //! for them are not ported yet (see docs/server-routes.md).
+use std::sync::LazyLock;
+
 use aquamarine_core::api::tasks::Task;
 use aquamarine_core::dates::{self, Candidate, Context, DateOrder, candidates, time_range};
 use axum::extract::State;
@@ -10,6 +12,7 @@ use axum::routing::post;
 use axum::{Json, Router};
 use chrono::{NaiveDate, NaiveDateTime};
 use chrono_tz::Tz;
+use regex::Regex;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, PgPool, Row};
@@ -173,6 +176,46 @@ pub(crate) fn named_day(text: &str, today: NaiveDate, zone: Tz) -> Option<NaiveD
     parse_line(text, at, &[]).due_on
 }
 
+/// "@word", "@word word" after a space or at the start of a line.
+static MENTION: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?:^|\s)@([\p{L}\p{N}][\p{L}\p{N}_'’-]*)(?:[ \t]+([\p{L}\p{N}][\p{L}\p{N}_'’-]*))?",
+    )
+    .expect("a valid pattern")
+});
+
+/// The first "@name" in `line` that names a member of a shared workspace
+/// (see `tasks::member_named`): the line without it, and the member's user
+/// id. Any other "@" is left for the parser, which reads it as a project or
+/// a place, so People mentions and "@ home" keep working.
+fn take_member(line: &str, members: &[tasks::Member]) -> (String, Option<Uuid>) {
+    if members.len() < 2 {
+        return (line.to_string(), None);
+    }
+    for caps in MENTION.captures_iter(line) {
+        let first = caps.get(1).expect("group 1");
+        // With the space before it, so no double space is left.
+        let at = caps.get(0).expect("group 0").start();
+        let found = caps
+            .get(2)
+            .and_then(|second| {
+                let both = &line[first.start()..second.end()];
+                tasks::member_named(members, both).map(|m| (m, second.end()))
+            })
+            .or_else(|| tasks::member_named(members, first.as_str()).map(|m| (m, first.end())));
+        // A line of only the name is a task called that name.
+        if let Some((member, end)) = found
+            && !(line[..at].trim().is_empty() && line[end..].trim().is_empty())
+        {
+            return (
+                format!("{}{}", &line[..at], &line[end..]),
+                Some(member.user_id),
+            );
+        }
+    }
+    (line.to_string(), None)
+}
+
 /// A line parsed, then given its heading's project when it names none of
 /// its own, or its heading's tag.
 fn parse_candidate(line: &Candidate, at: Reading, projects: &[Project]) -> Parsed {
@@ -221,7 +264,16 @@ async fn create(
         }
         None => None,
     };
-    let (made, repeat) = capture(&state.pool, &ws, &text, source, entry, id, None).await?;
+    let (made, repeat) = capture(
+        &state.pool,
+        &ws,
+        &text,
+        source,
+        entry,
+        id,
+        Maker::Member(ctx.user.id),
+    )
+    .await?;
     let mut conn = state.pool.acquire().await?;
     let body: Vec<Task> = tasks::serialize(&mut conn, &ws, &made).await?;
     let status = if repeat {
@@ -241,8 +293,25 @@ pub(crate) async fn run(
     source: &str,
     provider: &str,
 ) -> Result<Vec<Stored>, ApiError> {
-    let made = capture(pool, ws, text, source, None, None, Some(provider)).await?;
+    let made = capture(
+        pool,
+        ws,
+        text,
+        source,
+        None,
+        None,
+        Maker::Provider(provider),
+    )
+    .await?;
     Ok(made.0)
+}
+
+/// Who a capture is from: a member, whose tasks default to them in a shared
+/// workspace, or a provider, whose tasks are nobody's until assigned.
+#[derive(Clone, Copy)]
+enum Maker<'a> {
+    Member(Uuid),
+    Provider(&'a str),
 }
 
 /// `run` under the capture id a device picked, answering whether the
@@ -255,7 +324,7 @@ async fn capture(
     source: &str,
     entry: Option<(Uuid, Option<String>)>,
     id: Option<Uuid>,
-    provider: Option<&str>,
+    maker: Maker<'_>,
 ) -> Result<(Vec<Stored>, bool), ApiError> {
     if text.chars().count() > MAX_TEXT {
         return Err(params::invalid(&[format!(
@@ -278,19 +347,34 @@ async fn capture(
     } else {
         Vec::new()
     };
+    let members = if lines.iter().any(|l| l.text.contains('@')) {
+        tasks::members(&mut tx, ws.account_id).await?
+    } else {
+        Vec::new()
+    };
+    let assignee = match maker {
+        Maker::Member(user) => tasks::default_assignee(&mut tx, ws.account_id, user).await?,
+        Maker::Provider(_) => None,
+    };
     let at = Reading::of(ws);
     // One transaction: a line that is refused saves none of the lines, so a
     // retry does not make the earlier ones twice.
     let mut made = Vec::with_capacity(lines.len());
     let mut changes = Changes::new(ws.account_id);
-    if let Some(provider) = provider {
+    if let Maker::Provider(provider) = maker {
         changes.by_provider(provider);
     }
     for (index, line) in lines.iter().enumerate() {
-        let parsed = parse_candidate(line, at, &projects);
+        let (text, named) = take_member(&line.text, &members);
+        let line = Candidate {
+            text,
+            heading: line.heading.clone(),
+        };
+        let parsed = parse_candidate(&line, at, &projects);
         let mut task = Stored::new();
         task.id = task_id(capture, index);
         task.f = Fields {
+            assignee_id: named.or(assignee),
             title: Some(parsed.title),
             project_id: parsed.project_id,
             due_on: parsed.due_on,
@@ -368,16 +452,25 @@ async fn parse(
     params: Params,
 ) -> Result<Json<Value>, ApiError> {
     let line = params.text("text");
-    let projects = if line.contains(['#', '@']) {
+    let (projects, members) = if line.contains(['#', '@']) {
         let mut conn = state.pool.acquire().await?;
-        active_projects(&mut conn, ctx.account.id).await?
+        (
+            active_projects(&mut conn, ctx.account.id).await?,
+            tasks::members(&mut conn, ctx.account.id).await?,
+        )
     } else {
-        Vec::new()
+        (Vec::new(), Vec::new())
+    };
+    // An event has no assignee, so its "@" stays a place.
+    let event = params.text("kind") == "event";
+    let (line, assignee) = if event {
+        (line, None)
+    } else {
+        take_member(&line, &members)
     };
     let at = Reading::of(&Ws::of(&ctx));
     // `kind=event`: the line is an event's title, which can also name a
     // repeat and a time range.
-    let event = params.text("kind") == "event";
     let (r, repeat) = if event {
         parse_event_line(&line, at, &projects)
     } else {
@@ -396,6 +489,8 @@ async fn parse(
     });
     if event {
         body["repeat"] = json!(repeat);
+    } else {
+        body["assignee_id"] = json!(assignee.map(|id| id.to_string()));
     }
     Ok(Json(body))
 }
@@ -574,5 +669,59 @@ mod tests {
         let task = parse_line("CS101 every monday 10-11:30am", UTC_TUESDAY, &[]);
         assert_eq!(task.recurrence, Some("weekly"));
         assert_eq!(task.duration_minutes, None);
+    }
+
+    /// "@name" assigns a member of a shared workspace; any other "@" is
+    /// left for the project and place rules. Ann Lee, José Ruiz, and two
+    /// Sams, so "@sam" names nobody.
+    #[test]
+    fn an_at_name_assigns_the_member_it_names_and_leaves_other_ats() {
+        let member = |id: u128, name: &str| tasks::Member {
+            user_id: Uuid::from_u128(id),
+            name: name.into(),
+        };
+        let members = [
+            member(1, "Ann Lee"),
+            member(2, "José Ruiz"),
+            member(3, "Sam Ng"),
+            member(4, "Sam Ito"),
+        ];
+        let cases: &[(&str, &str, Option<u128>)] = &[
+            ("call bob @ann", "call bob", Some(1)),
+            ("call bob @Ann tomorrow", "call bob tomorrow", Some(1)),
+            ("@ANN call bob", " call bob", Some(1)),
+            ("call bob @ann lee", "call bob", Some(1)),
+            ("pay rent @jose", "pay rent", Some(2)),
+            ("pay rent @José", "pay rent", Some(2)),
+            ("pay rent @JOSÉ ruiz", "pay rent", Some(2)),
+            ("lunch @sam", "lunch @sam", None),
+            ("lunch @sam ito", "lunch", Some(4)),
+            ("call @greg about it", "call @greg about it", None),
+            ("call @greg @ann", "call @greg", Some(1)),
+            ("email ann@example.com", "email ann@example.com", None),
+            ("meet @ Room 204", "meet @ Room 204", None),
+            ("email Bob @work", "email Bob @work", None),
+            ("@ann", "@ann", None),
+        ];
+        for (line, rest, assignee) in cases {
+            let (text, found) = take_member(line, &members);
+            assert_eq!(
+                (text.as_str(), found.map(|id| id.as_u128())),
+                (*rest, *assignee),
+                "{line}"
+            );
+        }
+        // A workspace of one has no assignees: "@ann" stays a place.
+        assert_eq!(
+            take_member("call bob @ann", &members[..1]),
+            ("call bob @ann".to_string(), None)
+        );
+        let parsed = parse_line(
+            &take_member("call bob @ann, at the office", &members).0,
+            UTC_TUESDAY,
+            &[],
+        );
+        assert_eq!(parsed.title, "call bob, at the office");
+        assert_eq!(parsed.location, None);
     }
 }

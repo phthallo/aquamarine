@@ -15,7 +15,8 @@ import { taskRepeatToRule } from "../repeat";
 import { RepeatField } from "./repeat_field";
 import { unsavedGuard } from "./confirm";
 import { EditorRow, Field, TagsField, CategoryField, LocationField, PageLinkField, linkedPage, splitTags } from "./shared_fields";
-import { Bell, CalendarDays, CalendarX2, Clock, Ellipsis, Flag, Folder, Link2, ListChecks, MapPin, MessageSquare, Pause, Play, Plus, Repeat, Shapes, Tag, Timer, Trash2, X } from "lucide-solid";
+import { Bell, CalendarDays, CalendarX2, Clock, Ellipsis, Flag, Folder, Link2, ListChecks, MapPin, MessageSquare, Pause, Play, Plus, Repeat, Shapes, Tag, Timer, Trash2, UserRound, X } from "lucide-solid";
+import { MemberPicker } from "~/ui/member-picker";
 import { CheckButton } from "~/ui/check-button";
 import { IconButton } from "~/ui/icon-button";
 import { LinkedFrom, RecordLinksField, hashNav, refParts } from "./record_links_field";
@@ -102,6 +103,12 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
   const [recurrence, setRecurrence] = createSignal(task.recurrence || "");
   const [fromCompletion, setFromCompletion] = createSignal(!!task.repeat_from_completion);
   const [reminder, setReminder] = createSignal(task.reminder_minutes != null ? String(task.reminder_minutes) : "");
+  // Only a shared workspace has assignees; the members may load after the
+  // editor opens. Until one is picked or read from the title, the server
+  // decides: a new task there is the member's own.
+  const shared = () => store().shared;
+  const [picked, setAssignee] = createSignal<string | undefined>();
+  const assignee = () => picked() ?? (existing ? task.assignee_id ?? "" : shared() ? store().me?.user.id ?? "" : "");
   const [tags, setTags] = createSignal((task.tags || []).join(", "));
   const [category, setCategory] = createSignal(task.category || "");
   const [location, setLocation] = createSignal(task.location || "");
@@ -171,7 +178,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
   const [keptWords, setKeptWords] = createSignal(false);
   const setters: Record<string, (value: string) => void> = {
     due_on: setDueOn, scheduled_at: setScheduled, duration_minutes: setDuration, priority: setPriority,
-    project_id: setProjectId, recurrence: setRecurrence, location: setLocation, tags: setTags
+    project_id: setProjectId, recurrence: setRecurrence, location: setLocation, tags: setTags, assignee_id: setAssignee
   };
   const holdsValue = (key: string, value: string) => value !== "" && !(key === "priority" && value === "0");
   function applyParsed(p: Parsed) {
@@ -183,6 +190,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
       ["project_id", projectId, setProjectId, p.project_id || null],
       ["recurrence", recurrence, setRecurrence, p.recurrence || null],
       ["location", location, setLocation, p.location || null],
+      ["assignee_id", assignee, setAssignee, p.assignee_id || null],
       ["tags", tags, setTags, p.tags.length ? [...new Set([...(task.tags || []), ...p.tags])].join(", ") : null]
     ];
     const offered: { key: string; value: string; was: string }[] = [];
@@ -250,6 +258,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
       case "project_id": return props.store.projects.get(value)?.name || "Project";
       case "recurrence": return REPEATS.find(([v]) => v === value)?.[1] || "Repeats";
       case "location": return `@ ${value}`;
+      case "assignee_id": return `For ${props.store.memberName(value) || "a former member"}`;
       default: return splitTags(value).filter((t) => !(task.tags || []).includes(t)).map((t) => `#${t}`).join(" ");
     }
   }
@@ -272,7 +281,8 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
       tags: splitTags(tags()),
       category: category().trim(),
       location: location().trim(),
-      record_refs: refs()
+      record_refs: refs(),
+      ...(picked() !== undefined && { assignee_id: picked() || null })
     };
   }
   // Read through values() so a field's untouched form value equals its baseline.
@@ -626,6 +636,13 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
               </select>
             </Field>
           </EditorRow>
+          <Show when={shared()}>
+            <EditorRow icon={<UserRound />}>
+              <Field id="task-assignee" label="Assignee">
+                <MemberPicker id="task-assignee" label="Assignee" none="Anyone" members={store().members} value={assignee()} onChange={typed("assignee_id", setAssignee)} />
+              </Field>
+            </EditorRow>
+          </Show>
           <Show when={shows("reminder")}>
             <EditorRow icon={<Bell />}>
               <Field id="task-reminder" label="Reminder">

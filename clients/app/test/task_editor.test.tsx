@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi } from "vitest";
+import { fireEvent } from "@solidjs/testing-library";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { taskEditor, type TaskEditorOptions } from "../src/screens/task_editor";
@@ -449,6 +450,50 @@ describe("task editor", () => {
     const writes = server.state.requests.filter((r: Request) => ["PATCH", "DELETE"].includes(r.method)).map((r: Request) => `${r.method} ${r.path}`);
     expect(writes).toEqual([expect.stringMatching(/^DELETE \/calendar_events\//)]);
     store.stop();
+  });
+});
+
+describe("task editor assignee", () => {
+  const members = [
+    { id: "m1", role: "owner", user_id: "u1", name: "Ada", email_address: "ada@example.com", you: true, created_at: "2026-11-01T10:00:00Z" },
+    { id: "m2", role: "member", user_id: "u2", name: "Ben", email_address: "ben@example.com", you: false, created_at: "2026-11-02T10:00:00Z" }
+  ];
+  const pick = async (name: string) => {
+    const trigger = q<HTMLButtonElement>(document.body, "#task-assignee");
+    trigger.focus();
+    fireEvent.keyDown(trigger, { key: "Enter" });
+    await wait(0);
+    const item = [...document.querySelectorAll<HTMLElement>("[role=menuitemradio]")].find((el) => el.textContent === name)!;
+    item.focus();
+    fireEvent.keyDown(item, { key: "Enter" });
+    await wait(0);
+  };
+
+  it("in a shared workspace starts a new task as the member's own and saves the member picked, or Anyone as null", async () => {
+    const { server, dialog, closed } = await open({}, { members });
+    expect(q(dialog, "#task-assignee").textContent).toBe("Ada (you)");
+    type(q(dialog, "#task-title"), "Fix the gate");
+    await pick("Ben");
+    submit(dialog);
+    await closed;
+    expect(request(server, "POST", "/tasks").body).toMatchObject({ title: "Fix the gate", assignee_id: "u2" });
+
+    const again = await open({ id: "t9" }, { members, tasks: [{ id: "t9", title: "Fix the gate", status: "inbox", tags: [], assignee_id: "u2" }] });
+    await wait(10);
+    expect(q(again.dialog, "#task-assignee").textContent).toBe("Ben");
+    await pick("Anyone");
+    submit(again.dialog);
+    await again.closed;
+    expect(again.server.state.requests.find((r: Request) => r.method === "PATCH")!.body).toMatchObject({ assignee_id: null });
+  });
+
+  it("in a workspace of one has no Assignee field and sends none", async () => {
+    const { server, dialog, closed } = await open({});
+    expect(dialog.querySelector("#task-assignee")).toBeNull();
+    type(q(dialog, "#task-title"), "Fix the gate");
+    submit(dialog);
+    await closed;
+    expect(request(server, "POST", "/tasks").body).not.toHaveProperty("assignee_id");
   });
 });
 

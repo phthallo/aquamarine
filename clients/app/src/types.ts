@@ -37,6 +37,8 @@ export interface Task {
   // Minutes before the scheduled time, or before "Work starts" on the due date,
   // that the server sends a reminder.
   reminder_minutes?: number | null;
+  // The user id of the member the task is for; null is anyone's.
+  assignee_id?: string | null;
   completed_at?: string | null;
   paused_at?: string | null;
   created_at?: string;
@@ -83,6 +85,8 @@ export interface Parsed {
   // Only for an event's title: the repeat it names, as a rule.
   repeat?: string | null;
   location: string | null;
+  // Only for a task's line: the member an "@name" in it names, by user id.
+  assignee_id?: string | null;
 }
 
 export interface CalendarEvent {
