@@ -51,9 +51,10 @@ Vite's dev page has no `<base href="/client/">`, so a `#/` link that no
 handler takes still works there and breaks only on the served page. Before
 sending a Ready for a clients/app change that touches links, clicks or
 routing, run the click walk. It builds the client and server, serves the
-build through the Rust server, seeds a workspace and clicks the sidebar, the
-Extensions link, a tree note, a tab and Settings with double-click-new-tab
-off and on. It needs no drive-server and uses its own port and database:
+build through the Rust server, seeds a workspace, installs People from the
+server's copy of `community/` (no network) and clicks every sidebar link
+(People's included), a tree note, Settings, a tag chip, Today's "Open
+calendar" and a tab, with double-click-new-tab off and on. It needs no drive-server and uses its own port and database:
 
 ```
 flock /home/phthallo/.cache/aquamarine-cargo.lock env PATH=/home/phthallo/.rustup/toolchains/1.95.0-x86_64-unknown-linux-gnu/bin:/home/phthallo/.cargo/bin:/home/phthallo/.local/share/pnpm/bin:/usr/bin:/bin CARGO_TARGET_DIR=<your target dir> CARGO_BUILD_JOBS=2 systemd-run --user --scope -q --slice=aquamarine-agents.slice -p MemoryMax=4G -p MemorySwapMax=0 nice -n 19 pnpm click-walk

@@ -9,9 +9,11 @@
 // Builds the client (pnpm build) and the server (cargo build, in
 // CARGO_TARGET_DIR or target), unless --no-build. Then it starts the server
 // on a free port with a database of its own in the aquamarine-pg container,
-// seeds a workspace with a note, and in one headless Chromium, once with
-// double_click_new_tab off and once on, clicks every sidebar link, the
-// Extensions section's link, the note in the page tree, a tab and Settings.
+// seeds a workspace with a note and a tagged task, and in one headless
+// Chromium installs People from the server's copy of community/ (no
+// network). Then, once with double_click_new_tab off and once on, it clicks
+// every sidebar link (People's included), the note in the page tree,
+// Settings, a tag chip, Today's "Open calendar" and a tab.
 // The database is dropped and the browser and server stopped at the end.
 // Exits 1 on any failure, with a screenshot next to the server log.
 import { execFileSync, spawn } from "node:child_process";
@@ -110,26 +112,39 @@ async function seed(url) {
     return res.json();
   };
   const note = await api("POST", "/pages", { title: "Walk note", body: "A note the walk opens from the tree." });
+  await api("POST", "/tasks", { title: "Walk task", tag_names: "errand" });
   return { token, account, note: note.id, api };
 }
 
-async function walk(browser, url, seeded, doubleClick) {
+// Installs People from the server's own index, which serves the repository's
+// community/ folder, through Settings as a person would.
+async function installPeople(context, url, appPath) {
+  const page = await context.newPage();
+  await page.goto(`${url}${appPath}#/settings/extensions`);
+  try {
+    const row = page.locator(".row").filter({ hasText: "A People tab" });
+    await row.getByRole("button", { name: "Install", exact: true }).click({ timeout: 30000 });
+    await page.getByRole("dialog").getByRole("button", { name: "Install", exact: true }).click();
+    await page.locator("nav[aria-labelledby='side-extensions'] a", { hasText: "People" }).waitFor({ timeout: 30000 });
+  } catch (e) {
+    await page.screenshot({ path: join(out, "install-people.png") }).catch(() => {});
+    throw new Error(`installing People: ${e.message.split("\n")[0]}`);
+  }
+  console.log("installed People from the local community index");
+  await page.close();
+}
+
+async function walk(context, url, seeded, doubleClick) {
   const mode = `double_click_new_tab ${doubleClick ? "on" : "off"}`;
   await seeded.api("PATCH", "/me", { preferences: { double_click_new_tab: doubleClick } });
   const appPath = `/${seeded.account}/app`;
-  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
-  // The page signs in with the seeded session's token, as a bearer token
-  // can; the app then uses the device token the page hands it.
-  await context.route(`${url}/**`, (route) => {
-    const request = route.request();
-    if (!request.isNavigationRequest()) return route.continue();
-    return route.continue({ headers: { ...request.headers(), authorization: `Bearer ${seeded.token}` } });
-  });
-  context.on("page", (p) => p.on("pageerror", (e) => console.log(`page error (${mode}): ${e.message}`)));
   let page = await context.newPage();
+  page.on("pageerror", (e) => console.log(`page error (${mode}): ${e.message}`));
   const open = async () => {
     await page.goto(`${url}${appPath}#/today`);
     await page.locator("aside.side nav a[href^='#/']").first().waitFor({ timeout: 30000 });
+    // People's row appears once the extension has started.
+    await page.locator("nav[aria-labelledby='side-extensions'] a", { hasText: "People" }).first().waitFor({ timeout: 30000 }).catch(() => {});
   };
   await open();
 
@@ -178,7 +193,7 @@ async function walk(browser, url, seeded, doubleClick) {
   const names = (await page.locator(SIDEBAR).allInnerTexts()).map((t) => t.trim());
   if (names.length < 3) fail(`${mode}: the sidebar has ${names.length} links`);
   for (const [i, name] of names.entries()) await clickLink(`sidebar "${name}"`, `${SIDEBAR} >> nth=${i}`);
-  if (!(await shown("nav[aria-labelledby='side-extensions'] a[href^='#/']"))) fail(`${mode}: the Extensions section has no link`);
+  if (!names.includes("People")) fail(`${mode}: the sidebar has no People link (links: ${names.join(", ")})`);
 
   const NOTE = `aside.side a[href='#/page/${seeded.note}']`;
   if (await shown(NOTE)) await clickLink("tree note \"Walk note\"", NOTE);
@@ -186,16 +201,39 @@ async function walk(browser, url, seeded, doubleClick) {
 
   await clickLink("footer Settings", "footer.status a[aria-label='Settings']");
 
-  // A second tab, then a click back on the first.
+  // Controls that are not links: a task's tag chip on Lists, and Today's
+  // "Open calendar" button.
+  const clickControl = async (name, from, locate, expect) => {
+    await page.evaluate((h) => { location.hash = h; }, from);
+    const control = locate().first();
+    if (!(await control.waitFor({ timeout: 5000 }).then(() => true, () => false))) return fail(`${mode}: ${name} is not on ${from}`);
+    await mark();
+    await control.click();
+    await landed(name, expect);
+  };
+  await clickControl("tag chip \"errand\"", "#/tasks", () => page.locator("[data-tag='errand']"), "#/tag/errand");
+  // The "This week" widget beside Today, added from the widget tray once
+  // (the layout is kept for the second walk).
+  const openCalendar = () => page.getByRole("button", { name: "Open calendar", exact: true });
+  await page.evaluate(() => { location.hash = "#/today"; });
+  if (!(await openCalendar().first().waitFor({ timeout: 3000 }).then(() => true, () => false))) {
+    await page.getByRole("button", { name: "Widgets", exact: true }).click();
+    await page.locator(".tray .widget-tile", { hasText: "This week" }).click();
+  }
+  await clickControl("Today's \"Open calendar\"", "#/today", openCalendar, "#/calendar");
+
+  // A new tab, then a click back on the tab that was open at #/search.
   const TABS = ".tab-list [role=tab]";
   await awayFrom("#/today");
+  const tabs = await page.locator(TABS).count();
+  const searchTab = await page.locator(TABS).evaluateAll((all) => all.findIndex((t) => t.getAttribute("aria-selected") === "true"));
   await page.getByRole("button", { name: "New tab", exact: true }).click();
-  await page.waitForFunction((s) => document.querySelectorAll(s).length >= 2, TABS, { timeout: 3000 }).catch(() => {});
-  if ((await page.locator(TABS).count()) < 2) fail(`${mode}: New tab did not add a tab`);
+  await page.waitForFunction(([s, n]) => document.querySelectorAll(s).length === n + 1, [TABS, tabs], { timeout: 3000 }).catch(() => {});
+  if ((await page.locator(TABS).count()) !== tabs + 1 || searchTab < 0) fail(`${mode}: New tab did not add a tab`);
   else {
     await mark();
-    await page.locator(TABS).first().click();
-    await landed("first tab", "#/search");
+    await page.locator(TABS).nth(searchTab).click();
+    await landed("the earlier tab", "#/search");
   }
 
   if (doubleClick) {
@@ -207,7 +245,7 @@ async function walk(browser, url, seeded, doubleClick) {
     if (!opened || where().path !== appPath) fail(`${mode}: a double click on a sidebar link did not open one new tab in the page (at ${where().path})`);
     else console.log(`ok   ${mode}: double click opens a new tab`);
   }
-  await context.close();
+  await page.close();
 }
 
 let server = null;
@@ -219,7 +257,17 @@ try {
   const seeded = await seed(started.url);
   const { chromium } = await import("playwright-core");
   browser = await chromium.launch({ headless: true });
-  for (const doubleClick of [false, true]) await walk(browser, started.url, seeded, doubleClick);
+  // One context for both walks: People stays installed on this device.
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  // The page signs in with the seeded session's token, as a bearer token
+  // can; the app then uses the device token the page hands it.
+  await context.route(`${started.url}/**`, (route) => {
+    const request = route.request();
+    if (!request.isNavigationRequest()) return route.continue();
+    return route.continue({ headers: { ...request.headers(), authorization: `Bearer ${seeded.token}` } });
+  });
+  await installPeople(context, started.url, `/${seeded.account}/app`);
+  for (const doubleClick of [false, true]) await walk(context, started.url, seeded, doubleClick);
   console.log(failures.length ? `${failures.length} failed; screenshots and the server log are in ${out}` : "click walk passed");
 } catch (e) {
   failures.push(e.message);
