@@ -1,4 +1,4 @@
-import { createEffect, createResource, createSignal, For, on as whenChanged, Show, type JSX } from "solid-js";
+import { createEffect, createResource, createSignal, For, lazy, on as whenChanged, Show, type JSX } from "solid-js";
 import type { Store } from "../../store";
 import { useStore } from "../../solid";
 import type { AiProvider, AiServer, AiSettings, AiWebSearch } from "../../types";
@@ -12,13 +12,14 @@ import { confirm } from "../confirm";
 import { keyLabel } from "../palette";
 import { Segmented, type SegmentOption } from "~/ui/segmented";
 import { AddForm, Field, FormActions, LoadState, MoreMenu, NEEDS_AI, Row, SwitchRow, undoAdd, useLoad } from "./row";
-import { Workflows } from "./workflows";
 import { ManagersOnly, PrefRow } from "./prefs";
 import { aiEndpoints, aiEndpointsChanged, endpointsSentence, notesSealed, saveAiSuggestions, saveAutonomy, savedAiHosts, savedAiSuggestions, savedAutonomy, saveSuggestions, suggestionsOn, mistakeChecksOn, saveMistakeChecks, suggestionSaves, aiSuggestionsOn } from "../../suggest_setting";
 import { POLICY_KINDS, type Autonomy, type PolicyKind } from "../../suggest_policy";
 import { AI_LAYOUTS, saveAiLayout, savedAiLayout, type AiLayout } from "../../ai_layout";
 import { saveSums, sumsOn } from "../../line_values/setting";
 import { fitText } from "~/lib/fit_text";
+
+export const Workflows = lazy(() => import("./workflows").then((m) => ({ default: m.Workflows })));
 
 // The server refuses a longer About me.
 const ABOUT_ME_LIMIT = 2000;

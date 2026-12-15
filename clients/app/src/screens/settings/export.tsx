@@ -3,7 +3,6 @@ import type { Store } from "../../store";
 import { Button } from "~/ui/button";
 import { attempt, note } from "../../notify";
 import { saveFile } from "../../platform";
-import { markdownExport } from "../../markdown_export";
 import { Row } from "./row";
 
 export function Export(props: { store: Store }) {
@@ -11,7 +10,7 @@ export function Export(props: { store: Store }) {
   async function download(format: "json" | "zip") {
     setBusy(format);
     await attempt(async () => {
-      const file = format === "zip" ? await markdownExport(props.store) : { ...(await props.store.api.exportWorkspace(format)), skipped: 0, missing: 0 };
+      const file = format === "zip" ? await (await import("../../markdown_export")).markdownExport(props.store) : { ...(await props.store.api.exportWorkspace(format)), skipped: 0, missing: 0 };
       if (!(await saveFile(file.filename, file.bytes, file.type))) return;
       const n = file.skipped;
       const m = file.missing;

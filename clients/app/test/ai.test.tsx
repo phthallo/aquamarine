@@ -10,7 +10,7 @@ import { keysFor } from "../src/collection_keys";
 import { aiSuggestionsOn } from "../src/suggest_setting";
 import { preload } from "./preload";
 
-beforeAll(() => preload("screens/today", "screens/views", "screens/pages", "extensions/view"));
+beforeAll(() => preload("screens/today", "screens/views", "screens/pages", "extensions/view", "screens/settings/workflows"));
 
 vi.mock("../src/platform.js", async (original) => ({ ...(await original<object>()), openExternal: vi.fn(), localFs: () => null }));
 

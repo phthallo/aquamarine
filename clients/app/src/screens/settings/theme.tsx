@@ -8,7 +8,6 @@ import { IconButton } from "~/ui/icon-button";
 import { attempt, note } from "../../notify";
 import { saveFile } from "../../platform";
 import { confirm } from "../confirm";
-import { previewFrameLook } from "../../extensions/frame_host";
 import { MoreMenu, Row } from "./row";
 import {
   TOKENS, activeScheme, applyTheme, cleanSaved, cleanSchemeTokens, exportTheme, familyVariant, importTheme, isStyle,
@@ -94,7 +93,7 @@ export function ThemeEditor(props: { store: Store; part: "presets" | "colours" |
   const previewToken = (key: string, value: string) => {
     const preview = { ...prefs(), theme_tokens: withToken(key, value) };
     applyTheme(document, preview);
-    previewFrameLook(preview);
+    void import("../../extensions/frame_host").then((m) => m.previewFrameLook(preview));
   };
 
   // The computed value stands in for a blank field, and seeds the colour
