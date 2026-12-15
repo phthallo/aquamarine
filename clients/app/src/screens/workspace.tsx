@@ -10,7 +10,7 @@ import { ChevronDown, LayoutGrid, Maximize2, Minimize2, MoreHorizontal, Plus, X 
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { keyLabel } from "./palette";
 import { NARROW } from "~/ui/responsive";
-import { normalizeLayout, leaves, dockWidget, addWidget, removeWidget, moveWidget, resizeSplit, moveTab, openTab as openTabIn, tabShowing, closeTab as closeTabIn, type Layout, type LayoutNode, type LeafNode, type MainNode, type SplitNode, type Widget, type Tab, type Target, type Side } from "../layout";
+import { normalizeLayout, leaves, findWidget, sameWidget, dockWidget, addWidget, removeWidget, moveWidget, resizeSplit, moveTab, openTab as openTabIn, tabShowing, closeTab as closeTabIn, type Layout, type LayoutNode, type LeafNode, type MainNode, type SplitNode, type Widget, type Tab, type Target, type Side } from "../layout";
 import { WIDGETS, widgetByKind as builtinByKind, WidgetIcon, widgetTitle as builtinTitle, pickRecord, type View, type WidgetDef } from "./widgets";
 import { draggable, dropTarget, bridgeTaskDrag, type Payload } from "../dnd";
 import { hostFor } from "../extensions/hosts";
@@ -303,7 +303,11 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     if (p.type === "widget" && zone === "center" && p.leaf === node && !reorder) return false;
     // Splitting a leaf with its only widget on its own edge changes nothing.
     if (p.type === "widget" && zone !== "center" && p.leaf === node && node.type === "leaf" && node.widgets.length === 1) return false;
-    return !!widgetFor(p);
+    const widget = widgetFor(p);
+    if (!widget) return false;
+    // The main view refills an emptied tab row with Today, so the only tab
+    // stays when it is Today.
+    return !(layout.tabs.length === 1 && layout.tabs[0].route === "today" && tabOpenAs(p, widget) === 0);
   }
   async function drop(node: LayoutNode, zone: Zone, p: Payload, at?: number) {
     if (!accepts(node, zone, p, at != null)) return;
@@ -325,12 +329,21 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
           Object.assign(widget, picked);
         }
       }
-      if (p.type === "tab") closeTabIn(layout, p.index);
-      if (target.leaf) addWidget(layout, target.leaf, widget, target.at);
+      const tab = tabOpenAs(p, widget);
+      if (tab >= 0) closeTabIn(layout, tab);
+      const open = findWidget(layout, widget);
+      if (open) moveWidget(layout, open.leaf, open.index, target);
+      else if (target.leaf) addWidget(layout, target.leaf, widget, target.at);
       else dockWidget(layout, widget, target.node, target.side);
+      if (tab >= 0) onTabChange();
     }
     changed({ structure: true });
-    if (p.type === "tab") onTabChange();
+  }
+  // The main view's tab that a dropped screen is open in, which it leaves.
+  function tabOpenAs(p: Payload, widget: Widget) {
+    if (p.type === "tab") return p.index;
+    if (p.type === "widget") return -1;
+    return layout.tabs.findIndex((t) => { const w = widgetFromRoute(t); return !!w && sameWidget(w, widget); });
   }
 
   function tabName(given: Tab) {
