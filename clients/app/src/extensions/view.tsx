@@ -102,7 +102,7 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
     const h = host();
     const n = ++generation;
     const path = props.path;
-    if (!h || !entry()) return;
+    if (!h || !entry() || !h.viewCopy(props.extensionId, props.viewId)) return;
     const current = () => n > shown && (n === generation || path === props.path);
     if (path !== shownPath) {
       const kept = h.keptRender(props.extensionId, props.viewId, path);
@@ -122,10 +122,11 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
       (e) => { if (n === generation) setError((e as Error).message); }
     );
   }
-  // Renders when the extension starts, when its records change and when its
-  // pane changes size class, not on every sync.
+  // Renders once the running extension has registered this view, again when
+  // an update swaps in its new version, when its records change and when its pane changes
+  // size class, not on every sync. Until then the tab keeps what it drew.
   // Memos, as `on` reruns whenever an accessor's sources change, and these read store().
-  const started = createMemo(() => !!entry());
+  const started = createMemo(() => (entry() ? host()?.viewCopy(props.extensionId, props.viewId) ?? null : null));
   const recordsVersion = createMemo(() => store().extensionRecordsVersion);
   createEffect(on([started, recordsVersion, size, () => props.path], load));
   // A render that failed offline is tried again once the server answers.

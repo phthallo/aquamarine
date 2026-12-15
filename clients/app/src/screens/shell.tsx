@@ -1,6 +1,7 @@
 import { createSignal, createEffect, createMemo, on, onCleanup, For, Index, Match, Show, Switch } from "solid-js";
 import { Sun, Repeat, FileText, Search, Bell, Plus, Settings, Timer, RefreshCw, CloudOff, NotebookPen, Puzzle, Rows3, FolderPlus, RotateCw, Moon, SunMoon, FolderOpen, MessageSquare, SquarePlus, LogOut, ArrowLeftRight, CircleStop, SquareCheck, Menu, Folder, Inbox, MessageCircle, X, LayoutGrid, Circle, ChevronDown } from "lucide-solid";
 import { hostFor, whenHost } from "../extensions/hosts";
+import { keptViews } from "../extensions/kept_views";
 import { useStore } from "../solid";
 import { QUIET_CHANGE, type Store } from "../store";
 import type { Page, Project, Routine, Task } from "../types";
@@ -686,7 +687,7 @@ export function Shell(props: { store: Store }) {
   ];
   // The same objects come back while nothing changed, so the list keeps its rows.
   const navItems = createMemo<NavItem[]>((prev) => {
-    const views = (store(), hostFor(s)?.views() || []).map((v) => ({ route: viewRoute(v.extensionId, v.id), label: v.name, icon: VIEW_ICONS[v.icon] || Puzzle, extensionId: v.extensionId }));
+    const views = (store(), hostFor(s)?.views() ?? keptViews(s)).map((v) => ({ route: viewRoute(v.extensionId, v.id), label: v.name, icon: VIEW_ICONS[v.icon] || Puzzle, extensionId: v.extensionId }));
     const reuse = views.map((v) => prev.find((p) => p.route === v.route && p.label === v.label && p.icon === v.icon) || v);
     const next = [...builtinItems, ...reuse];
     return next.length === prev.length && next.every((item, i) => item === prev[i]) ? prev : next;
@@ -773,7 +774,7 @@ export function Shell(props: { store: Store }) {
       })),
       { label: "New workspace", kind: "Workspace", glyph: Plus, run: () => setNewWorkspaceOpen(true) },
       { label: "Sign out", kind: "Do", glyph: LogOut, aliases: ["log out"], run: () => confirmSignOut(s) },
-      ...(hostFor(s)?.views() || []).map((v) => go(v.name, VIEW_ICONS[v.icon] || Puzzle, viewRoute(v.extensionId, v.id))),
+      ...(hostFor(s)?.views() ?? keptViews(s)).map((v) => go(v.name, VIEW_ICONS[v.icon] || Puzzle, viewRoute(v.extensionId, v.id))),
       ...(hostFor(s)?.commands() || []).map((c) => ({ label: `${c.extensionName}: ${c.name}`, kind: "Extension", glyph: Puzzle, run: () => attempt(() => hostFor(s)!.runCommand(c.extensionId, c.id)) })),
       ...(s.pageList as Page[]).map((p) => ({ label: noteTitle(p), aliases: [p.title, ...dayWords(p.title)], kind: "Note", glyph: p.icon || FileText, run: () => nav.page(p.id) })),
       ...st.projectList.map((p: Project) => ({ label: p.name, kind: "Project", glyph: Folder, run: () => nav.open("tasks/list", { filter: { project_id: p.id } }) })),

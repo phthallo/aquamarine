@@ -427,6 +427,37 @@ describe("install, enable, disable, uninstall", () => {
     expect(again.states()[0]).toMatchObject({ id: "word-count", enabled: true, running: true, manifest: { version } });
   });
 
+  it("keeps listing an extension's tab while it starts and while an update swaps in its new version", async () => {
+    const { store, host } = await workspace();
+    await host.install((await host.index()).find((e) => e.id === "recipes")!);
+    await host.enable("recipes");
+    await vi.waitFor(() => expect(host.views().map((v) => v.name)).toEqual(["Recipes"]));
+    const saved = JSON.parse(store.read("ext:a1:recipes")!);
+    store.write("ext:a1:recipes", JSON.stringify({ ...saved, manifest: { ...saved.manifest, version: "0.9.0" } }));
+
+    // Every list the sidebar could draw, from the next start through the update.
+    const again = new ExtensionHost(store, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox });
+    const drawn: string[][] = [];
+    again.addEventListener("change", () => drawn.push(again.views().map((v) => v.name)));
+    await again.load();
+    await again.install(again.updates(await again.index())[0]);
+    await settle();
+    expect(again.states()[0]).toMatchObject({ running: true, manifest: { version: saved.manifest.version } });
+    expect(drawn.filter((names) => names.join() !== "Recipes")).toEqual([]);
+  });
+
+  it("lists no kept tab for an extension that does not start here, as in a desktop workspace with no folder yet", async () => {
+    const { store, host } = await workspace();
+    await host.install((await host.index()).find((e) => e.id === "recipes")!);
+    await host.enable("recipes");
+    await vi.waitFor(() => expect(host.views().map((v) => v.name)).toEqual(["Recipes"]));
+    store.vault = { available: true, enabled: false, path: null } as unknown as typeof store.vault;
+    const fs = { readText: async () => "", readDir: async () => [], writeText: async () => {}, mkdir: async () => {}, remove: async () => {} };
+    const again = new ExtensionHost(store, { fs, fetch: communityFetch as typeof fetch, sandbox: inlineSandbox });
+    await again.load();
+    expect([again.views(), again.viewEntry("recipes", "recipes")]).toEqual([[], null]);
+  });
+
   it("holds an update that asks for more scopes until they are allowed", async () => {
     const { store, host } = await workspace();
     const entries = await host.index();
@@ -3515,6 +3546,42 @@ describe("extension tabs", () => {
     expect([[...main.children], frameText(films), films.el.classList.contains("screen-staged"), took < SWAP_WAIT_MS]).toEqual([[films.el], "Films list", false, true]);
     films.dispose?.();
     main.remove();
+  });
+
+  it("keeps a view drawn while an update swaps in the extension's new version, then draws the new version", async () => {
+    const { host, store } = await running(`aquamarine.views.register({ id: "books", name: "Books", render: () => "<h1>Books v1</h1>" });`);
+    host.makeFrame = inlineFrame;
+    const screen = extensionViewScreen(store, { go: () => {} } as unknown as Nav, viewRoute("probe", "books"));
+    document.body.append(screen.el);
+    const frameText = () => screen.el.querySelector(".ext-frame-slot")?.textContent ?? "";
+    await vi.waitFor(() => expect(frameText()).toBe("Books v1"));
+
+    // What the tab showed at each change while the update ran.
+    const shown = new Set<string>();
+    const watch = new MutationObserver(() => shown.add(screen.el.querySelector(".ext-loading") ? "Loading" : frameText()));
+    watch.observe(screen.el, { childList: true, subtree: true, characterData: true });
+    const manifest = { ...MANIFEST, version: "2.0.0" };
+    host.fetchFn = ((url: string) => {
+      const path = new URL(url).pathname;
+      return Promise.resolve(new Response(path.endsWith("manifest.json") ? JSON.stringify(manifest) : path.endsWith("index.json") ? JSON.stringify([{ id: "probe", name: "Probe", url: "probe/", version: "2.0.0" }])
+        : `aquamarine.views.register({ id: "books", name: "Books", render: () => "<h1>Books v2</h1>" });`));
+    }) as typeof fetch;
+    await host.install((await host.index())[0]);
+    await vi.waitFor(() => expect(frameText()).toBe("Books v2"));
+    watch.disconnect();
+    expect([...shown].filter((text) => text !== "Books v1" && text !== "Books v2")).toEqual([]);
+    screen.dispose?.();
+    screen.el.remove();
+  });
+
+  it("draws a view its extension registered before its code threw", async () => {
+    const { host, store } = await running(`aquamarine.views.register({ id: "books", name: "Books", render: () => "<h1>Books</h1>" }); throw new Error("late");`);
+    host.makeFrame = inlineFrame;
+    const screen = extensionViewScreen(store, { go: () => {} } as unknown as Nav, viewRoute("probe", "books"));
+    document.body.append(screen.el);
+    await vi.waitFor(() => expect(screen.el.querySelector(".ext-frame-slot")?.textContent).toBe("Books"));
+    screen.dispose?.();
+    screen.el.remove();
   });
 
   it("shows why a form's save failed by its Save, not above the view, and keeps it through a render of the same page", async () => {

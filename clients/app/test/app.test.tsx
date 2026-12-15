@@ -1134,6 +1134,45 @@ describe("app", () => {
     again.stop();
   });
 
+  it("draws an extension's sidebar entry and tab title from its last run before the extension host starts", async () => {
+    const server = fakeServer();
+    const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
+    const store = new Store(storage, { fetch: server.fetch });
+    await store.refresh();
+    const host = new ExtensionHost(store, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox });
+    await host.load();
+    await host.install((await host.index()).find((e) => e.id === "people")!);
+    await host.enable("people");
+    await vi.waitFor(() => expect(host.views().map((v) => v.name)).toEqual(["People"]));
+    store.stop();
+
+    // The next start, before the app has made its extension host.
+    location.hash = "#/ext/people/people";
+    const again = new Store(storage, { fetch: server.fetch });
+    const { container } = render(() => <App store={again} />);
+    await again.refresh();
+    await wait();
+    const entry = () => container.querySelector('nav[aria-labelledby="side-extensions"] a[href="#/ext/people/people"]')?.textContent ?? "";
+    const title = () => container.querySelector('[role="tab"][aria-selected="true"] .label')?.textContent;
+    expect([entry(), title()]).toEqual([expect.stringContaining("People"), "People"]);
+
+    // They stay while the host is made and starts People.
+    const missing: string[] = [];
+    const watch = new MutationObserver((records) => {
+      const gone = records.some((r) => [...r.removedNodes].some((n) => n.nodeType === 1 && ((n as Element).matches('a[href="#/ext/people/people"]') || !!(n as Element).querySelector('a[href="#/ext/people/people"]'))));
+      const untitled = records.some((r) => r.target.textContent === "Extension" || [...r.addedNodes].some((n) => n.textContent === "Extension"));
+      if (gone || untitled || !entry().includes("People") || title() !== "People") missing.push(`${entry()} | ${title()}`);
+    });
+    watch.observe(container, { childList: true, subtree: true, characterData: true });
+    const later = new ExtensionHost(again, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox });
+    await later.load();
+    await vi.waitFor(() => expect(later.states()[0]).toMatchObject({ id: "people", running: true }));
+    await wait();
+    watch.disconnect();
+    expect(missing).toEqual([]);
+    again.stop();
+  });
+
   it("puts extension tabs under their own heading and keeps each section's order apart", async () => {
     const server = fakeServer({ preferences: { sidebar: { order: ["ext/people/people", "today", "ext/recipes/recipes", "tasks"] } } });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
