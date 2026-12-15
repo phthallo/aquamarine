@@ -3224,9 +3224,6 @@ button.ext-more { display: flex; margin: 12px auto 0; }
   .personal-grid { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .personal-para { -webkit-line-clamp: 1; }
   .personal-side > .section:first-child { margin-top: 28px; }
-  .personal-side > .personal-update { margin: 32px 0 0; padding-top: 12px; border-top: 1px solid var(--line); }
-  .personal-update > h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  .personal-update p { color: var(--ink-3); }
 }
 /* The view is wide for the index; its other paths keep the reading width. */
 .personal-page { max-width: var(--reading-max); }

@@ -2094,7 +2094,8 @@ describe("extension tabs", () => {
       ["Years 2", [["2025", "Stayed."], ["2024", "Moved on 21 November and unpacked, typed [[2024-11-21]]."]]],
       ["Projects 1", [["Aquamarine", "Notes app."]]]
     ]);
-    expect([...first.querySelectorAll(".personal-people [data-action]")].map((b) => b.getAttribute("data-action"))).toEqual(["close_people"]);
+    const people = [...first.querySelectorAll(".personal-side .ext-section")].find((s) => s.querySelector("h2")!.textContent === "People close to you")!;
+    expect([...people.querySelectorAll("[data-action]")].map((b) => [b.getAttribute("data-action"), b.className])).toEqual([["close_people", "btn-quiet small ext-section-action"]]);
 
     const version = store.extensionRecordsVersion;
     release();
@@ -2287,11 +2288,17 @@ describe("extension tabs", () => {
       el.innerHTML = sanitizeView(await host.renderView("personal", "personal", ""));
       const line = el.querySelector(".personal-status");
       const menu = [...el.querySelectorAll(".ext-more-items [data-action]")].map((b) => b.getAttribute("data-action"));
-      return line ? [line.textContent!.trim(), [...line.querySelectorAll("[data-action]")].map((b) => b.getAttribute("data-action")), menu.includes("update_now")] : null;
+      // The section's one action sits in its heading row, any link in the line.
+      return line ? [line.textContent!.trim(), [...line.closest("section")!.querySelectorAll("[data-action]")].map((b) => b.getAttribute("data-action")), menu.includes("update_now")] : null;
     };
     const ensures = () => server.state.requests.filter((r: any) => r.method === "PUT" && r.path === "/workflows/extensions/personal/daily").length;
 
-    expect(await status()).toEqual(["Keep these pages updated from your notes. Turn on", ["turn_on"], false]);
+    expect(await status()).toEqual(["Keep these pages updated from your notes.", ["turn_on"], false]);
+    // What the update sends is said in the Turn on confirm, the consent point.
+    const offer = document.createElement("div");
+    offer.innerHTML = sanitizeView(await host.renderView("personal", "personal", ""));
+    const turnOn = offer.querySelector<HTMLElement>("[data-action=turn_on]")!;
+    expect([turnOn.dataset.confirm, turnOn.dataset.confirmBody]).toEqual(["Turn on the daily update?", "Once a day, sends the notes you changed to your AI model and updates these pages. You can undo each update."]);
     await host.viewAction("personal", "personal", "turn_on", {}, "");
     expect(ensures()).toBe(1);
     const workflow = server.state.workflows[0];
@@ -2306,7 +2313,7 @@ describe("extension tabs", () => {
       [{ last_run: { id: "r1", status: "failed", at: ranAt, error: "The provider answered 401.", waiting: 0 } }, "Last update failed: The provider answered 401.", [], true],
       [{ due: true }, "Runs the next time the app is open.", [], false],
       [{ last_run: { id: "r1", status: "running", at: ranAt, error: null, waiting: 0 } }, "Updating now.", [], false],
-      [{ enabled: false }, "Paused. Resume", ["turn_on"], false]
+      [{ enabled: false }, "Paused.", ["turn_on"], false]
     ];
     for (const [fields, text, actions, update] of states) {
       Object.assign(workflow, { enabled: true, due: false, last_run: null }, fields);
@@ -2329,7 +2336,7 @@ describe("extension tabs", () => {
     // With Use AI off nothing runs, so the line says so before Update now can fail.
     server.me.user.ai_enabled = false;
     await store.refresh();
-    expect(await status()).toEqual(["Needs AI, which is off. Open Settings", ["ai_settings"], false]);
+    expect(await status()).toEqual(["Needs AI, which is off.", ["ai_settings"], false]);
     await host.viewAction("personal", "personal", "ai_settings", {}, "");
     expect(opened.at(-1)).toBe("settings/behaviour");
     server.me.user.ai_enabled = true;
@@ -2372,7 +2379,7 @@ describe("extension tabs", () => {
 
     let view = await render();
     // "yesterday" when the test runs in the first five minutes of the day.
-    expect(line(view)).toMatch(/^Changed 3 pages (5 minutes ago|yesterday)\. Undo · Show changes$/);
+    expect(line(view)).toMatch(/^Changed 3 pages (5 minutes ago|yesterday)\. Show changes$/);
     expect(dotted(view)).toEqual(["Health", "Sleep", "Work"]);
     expect(view.querySelector(".personal-dot")!.getAttribute("title")).toBe("Changed by the daily update");
 
@@ -2384,7 +2391,7 @@ describe("extension tabs", () => {
     expect(undone.toast?.text).toBe("Undid 2 of 3. Work was edited since.");
     expect(server.state.workflowRuns[workflow.id][0].actions.map((a: any) => a.status)).toEqual(["undone", "undone", "applied"]);
     view = await render();
-    expect(line(view)).toMatch(/^Changed 1 page (5 minutes ago|yesterday)\. Undo · Show changes$/);
+    expect(line(view)).toMatch(/^Changed 1 page (5 minutes ago|yesterday)\. Show changes$/);
     expect(dotted(view)).toEqual(["Work"]);
 
     delete server.state.workflowRuns[workflow.id][0].actions[2].undo_refused;
