@@ -22,6 +22,7 @@ pub const CASES: &[Case] = &[
     case("pages/daily", daily),
     case("pages/index", index),
     case("pages/index-offset", index_offset),
+    case("pages/index-publication-stale", index_publication_stale),
     case("pages/index-by-reference", index_reference),
     case("pages/favorite-archive-restore", favorite_archive_restore),
     case("pages/archive-folder-moves-children", archive_folder),
@@ -765,6 +766,52 @@ fn index(env: &Env) -> Outcome {
     Ok(())
 }
 
+/// The list leaves bodies out but still tells whether a published note
+/// changed since it went out.
+fn index_publication_stale(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let id = ws.create(
+        "/pages",
+        json!({ "title": "Garden", "body": "Beans and peas" }),
+    )?;
+    ws.put(
+        &format!("/pages/{id}/publication"),
+        json!({ "confirm": true }),
+    )?
+    .ok()?;
+    let listed = |ws: &Workspace| -> Result<Value, String> {
+        let all = ws.get("/pages")?;
+        all.at("")
+            .as_array()
+            .and_then(|pages| pages.iter().find(|p| p["id"] == json!(id)))
+            .cloned()
+            .ok_or_else(|| "the published note is not listed".to_string())
+    };
+    for (change, body, stale) in [
+        ("a favourite", None, false),
+        ("the same body sent again", Some("Beans and peas"), false),
+        ("a new body", Some("Beans, peas and leeks"), true),
+    ] {
+        match body {
+            Some(body) => ws
+                .patch(&format!("/pages/{id}"), json!({ "body": body }))?
+                .ok()?,
+            None => ws.post(&format!("/pages/{id}/favorite"), json!({}))?.ok()?,
+        }
+        let page = listed(&ws)?;
+        if page.get("body").is_some() {
+            return Err("the list carries a body".into());
+        }
+        if page["publication"]["stale"] != json!(stale) {
+            return Err(format!(
+                "after {change}, the listed publication is {}",
+                page["publication"]
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn index_offset(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     ws.create("/pages", json!({ "title": "Projects", "kind": "folder" }))?;
@@ -772,7 +819,7 @@ fn index_offset(env: &Env) -> Outcome {
         sqlx::query(
             "INSERT INTO pages (account_id, title, created_at, updated_at) \
              SELECT $1, 'Note ' || n, now(), now() - n * interval '1 second' \
-             FROM generate_series(1, 203) n",
+             FROM generate_series(1, 1003) n",
         )
         .bind(ws.account_id),
     )?;
@@ -780,16 +827,16 @@ fn index_offset(env: &Env) -> Outcome {
     first.status(200)?;
     let kinds = first.pluck("", "kind");
     let notes = kinds.iter().filter(|k| *k == &json!("page")).count();
-    if notes != 200 || kinds.len() != 201 {
+    if notes != 1000 || kinds.len() != 1001 {
         return Err(format!(
             "the first page listed {notes} of {} notes",
             kinds.len()
         ));
     }
-    let rest = ws.get("/pages?offset=200")?;
+    let rest = ws.get("/pages?offset=1000")?;
     let titles = rest.pluck("", "title");
-    if titles != vec![json!("Note 201"), json!("Note 202"), json!("Note 203")] {
-        return Err(format!("offset=200 listed {titles:?}"));
+    if titles != vec![json!("Note 1001"), json!("Note 1002"), json!("Note 1003")] {
+        return Err(format!("offset=1000 listed {titles:?}"));
     }
     for offset in ["-5", "soon"] {
         let again = ws.get(&format!("/pages?offset={offset}"))?;

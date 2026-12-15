@@ -82,14 +82,30 @@ pub fn router() -> Router<AppState> {
 }
 
 const KINDS: &[&str] = &["page", "folder", "section", canvas::KIND];
-const NOTE_LIMIT: i64 = 200;
+/// Each list request costs the client a round trip, and the app loads every
+/// note before its first screen.
+const NOTE_LIMIT: i64 = 1000;
 const MAX_OFFSET: i64 = 1_000_000;
 const DAILY_FOLDER: &str = "Daily notes";
 const DAILY_TEMPLATE: &str = "Daily note";
 
-const COLUMNS: &str = "id, account_id, parent_id, title, body, icon, template, favorite, position, \
-                       archived_at, updated_at, edited_at, aliases, kind, link_titles, category, \
-                       note_date, ciphertext, key_version, record_refs";
+macro_rules! page_columns {
+    ($body:literal) => {
+        concat!(
+            "id, account_id, parent_id, title, ",
+            $body,
+            ", icon, template, favorite, position, archived_at, updated_at, edited_at, aliases, \
+             kind, link_titles, category, note_date, ciphertext, key_version, record_refs"
+        )
+    };
+}
+const COLUMNS: &str = page_columns!("body");
+/// The list leaves bodies out; a published note's body tells whether its
+/// publication is stale.
+const LISTED_COLUMNS: &str = page_columns!(
+    "CASE WHEN EXISTS (SELECT 1 FROM publications pu WHERE pu.page_id = pages.id) \
+     THEN body ELSE '' END AS body"
+);
 
 #[derive(Clone, PartialEq)]
 struct PageRow {
@@ -1014,7 +1030,7 @@ pub(crate) fn json_response(status: StatusCode, value: Value) -> Response {
 
 /// `GET /pages`: active pages, or all with `archived`. Without `reference`
 /// or `q`, every folder and section comes first on the first page (offset
-/// 0), unordered as Rails loads them; notes come 200 at a time, newest
+/// 0), unordered as Rails loads them; notes come `NOTE_LIMIT` at a time, newest
 /// first, from `offset`.
 async fn index(
     ctx: Ctx<PageReadsController>,
@@ -1035,7 +1051,7 @@ async fn index(
     let mut conn = state.pool.acquire().await?;
     let notes = |filter: &str| {
         format!(
-            "SELECT {COLUMNS} FROM pages WHERE account_id = $1 {scope} AND kind IN ('page', 'canvas') \
+            "SELECT {LISTED_COLUMNS} FROM pages WHERE account_id = $1 {scope} AND kind IN ('page', 'canvas') \
              {filter} ORDER BY updated_at DESC, id LIMIT {NOTE_LIMIT} OFFSET {offset}"
         )
     };
@@ -1058,7 +1074,7 @@ async fn index(
     } else {
         let mut rows = if offset == 0 {
             sqlx::query(&format!(
-                "SELECT {COLUMNS} FROM pages WHERE account_id = $1 {scope} \
+                "SELECT {LISTED_COLUMNS} FROM pages WHERE account_id = $1 {scope} \
                  AND kind IN ('folder', 'section')"
             ))
             .bind(ctx.account.id)
