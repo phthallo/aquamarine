@@ -84,7 +84,6 @@
 
 .canvas-marquee { position: absolute; border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); pointer-events: none; }
 .canvas-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; color: var(--ink-3); pointer-events: none; }
-.canvas-empty p { margin: 0; }
 .canvas-empty button { pointer-events: auto; }
 
 /* The list view (canvas/card_list.tsx). */

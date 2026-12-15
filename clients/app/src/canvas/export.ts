@@ -1,0 +1,225 @@
+// A canvas as one SVG or PNG file: cards, arrows and ink, in the colours of
+// the theme on screen. Colours, fonts and sizes are read from the canvas's
+// own CSS through hidden sample elements, then written into the file as
+// plain values, so it looks the same in any viewer.
+
+import { saveFile } from "../platform";
+import { cardTitle } from "./surface";
+import { edgePoints, labelAt, type Point } from "./edges";
+import { readInk, strokeBounds } from "./ink";
+import { inkFill } from "./ink_layer";
+import { loadFreehand, strokePath } from "./ink_path";
+import type { Canvas, CanvasNode } from "./model";
+import { bounds, type Box } from "./viewport";
+
+const PAD = 32;
+const ARROW = { length: 12, half: 5 };
+// Bigger PNGs fail to allocate in some browsers.
+const PNG_MAX_SIDE = 8192;
+const PNG_SCALE = 2;
+
+export interface Look {
+  bg: string;
+  card: { fill: string; border: string; color: string; font: string; size: number; lineHeight: number; padX: number; padY: number; radius: number };
+  title: { font: string };
+  // Fill and border of a card with a preset colour, "1" to "6".
+  presets: Partial<Record<string, { fill: string; border: string }>>;
+  group: { fill: string; border: string; label: string; labelFont: string };
+  edge: { stroke: string; width: number; label: string; labelFont: string };
+  ink: (color: string | undefined) => string;
+  measure: (text: string, font: string) => number;
+}
+
+// The look of a canvas in the current theme, from sample elements placed off
+// screen inside a `.canvas-surface`, so the canvas's CSS applies to them.
+export function readLook(): Look {
+  const host = document.createElement("div");
+  host.className = "canvas-surface";
+  host.setAttribute("aria-hidden", "true");
+  Object.assign(host.style, { position: "fixed", left: "-10000px", top: "0", width: "400px", height: "400px", visibility: "hidden" });
+  const card = (color?: string, cls = "canvas-card") => {
+    const el = document.createElement("div");
+    el.className = cls;
+    if (color) el.dataset.color = color;
+    host.append(el);
+    return el;
+  };
+  const plain = card();
+  const title = document.createElement("div");
+  title.className = "canvas-card-title";
+  plain.append(title);
+  const presets = ["1", "2", "3", "4", "5", "6"].map((c) => [c, card(c)] as const);
+  const group = card(undefined, "canvas-card group");
+  const label = document.createElement("div");
+  label.className = "canvas-group-label";
+  group.append(label);
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  const edge = document.createElementNS("http://www.w3.org/2000/svg", "g");
+  edge.setAttribute("class", "canvas-edge");
+  const line = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
+  const text = document.createElementNS("http://www.w3.org/2000/svg", "text");
+  edge.append(line, text);
+  svg.append(edge);
+  const inkProbe = document.createElement("span");
+  host.append(svg, inkProbe);
+  document.body.append(host);
+  try {
+    const css = (el: Element) => getComputedStyle(el);
+    const c = css(plain);
+    const fontOf = (s: CSSStyleDeclaration) => `${s.fontStyle} ${s.fontWeight} ${s.fontSize} ${s.fontFamily}`;
+    const size = parseFloat(c.fontSize) || 14;
+    // Resolved now: the probe is gone once this returns.
+    const inks = new Map([undefined, "1", "2", "3", "4", "5", "6"].map((k) => {
+      inkProbe.style.color = inkFill(k);
+      return [k ?? "", css(inkProbe).color] as const;
+    }));
+    const ctx = document.createElement("canvas").getContext("2d");
+    return {
+      bg: css(host).backgroundColor,
+      card: {
+        fill: c.backgroundColor, border: c.borderTopColor, color: c.color, font: fontOf(c), size,
+        lineHeight: parseFloat(c.lineHeight) || size * 1.4,
+        padX: parseFloat(c.paddingLeft) || 12, padY: parseFloat(c.paddingTop) || 10,
+        radius: parseFloat(c.borderTopLeftRadius) || 0
+      },
+      title: { font: fontOf(css(title)) },
+      presets: Object.fromEntries(presets.map(([k, el]) => { const s = css(el); return [k, { fill: s.backgroundColor, border: s.borderTopColor }]; })),
+      group: { fill: css(group).backgroundColor, border: css(group).borderTopColor, label: css(label).color, labelFont: fontOf(css(label)) },
+      edge: { stroke: css(line).stroke, width: parseFloat(css(line).strokeWidth) || 2, label: css(text).fill, labelFont: fontOf(css(text)) },
+      ink: (color) => inks.get(color ?? "") ?? inkFill(color),
+      measure: (t, font) => {
+        if (!ctx) return t.length * size * 0.55;
+        ctx.font = font;
+        return ctx.measureText(t).width;
+      }
+    };
+  } finally {
+    host.remove();
+  }
+}
+
+const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+const n = (v: number) => String(Math.round(v * 100) / 100);
+
+// `text` broken into lines that fit `width`, at most `max` of them; the last
+// one kept ends with an ellipsis when text was left over.
+export function wrap(text: string, width: number, max: number, measure: (s: string) => number): string[] {
+  const lines: string[] = [];
+  for (const para of text.split("\n")) {
+    let line = "";
+    for (const word of para.split(/(\s+)/)) {
+      const next = line + word;
+      if (!line || measure(next) <= width) { line = next; continue; }
+      lines.push(line.trimEnd());
+      line = word.trimStart();
+    }
+    lines.push(line);
+    if (lines.length > max) break;
+  }
+  if (lines.length <= max) return lines;
+  const kept = lines.slice(0, max);
+  let last = kept[max - 1];
+  while (last && measure(`${last}…`) > width) last = last.slice(0, -1);
+  kept[max - 1] = `${last}…`;
+  return kept;
+}
+
+function arrowHead(at: Point, from: Point, fill: string) {
+  const dx = at.x - from.x, dy = at.y - from.y;
+  const len = Math.hypot(dx, dy) || 1;
+  const ux = dx / len, uy = dy / len;
+  const bx = at.x - ux * ARROW.length, by = at.y - uy * ARROW.length;
+  return `<path d="M${n(at.x)},${n(at.y)}L${n(bx - uy * ARROW.half)},${n(by + ux * ARROW.half)}L${n(bx + uy * ARROW.half)},${n(by - ux * ARROW.half)}Z" fill="${fill}"/>`;
+}
+
+function cardSvg(node: CanvasNode, look: Look, clipId: string): string {
+  const { card } = look;
+  const preset = node.color ? look.presets[node.color] : undefined;
+  const isGroup = node.type === "group";
+  const fill = isGroup ? look.group.fill : preset?.fill ?? card.fill;
+  const border = preset?.border ?? (isGroup ? look.group.border : card.border);
+  const box = `x="${n(node.x)}" y="${n(node.y)}" width="${n(node.width)}" height="${n(node.height)}" rx="${n(card.radius)}"`;
+  const custom = node.color && !preset ? node.color : null;
+  // A hex colour of its own is drawn as a light tint, as presets are.
+  const paint = custom ? `fill="${esc(custom)}" fill-opacity="0.14"` : `fill="${esc(fill)}"`;
+  let out = `<rect ${box} ${paint} stroke="${esc(custom ?? border)}"${isGroup ? ` stroke-dasharray="6 4"` : ""}/>`;
+  if (node.type === "group") {
+    if (node.label) out += `<text x="${n(node.x + 2)}" y="${n(node.y - 6)}" fill="${look.group.label}" style="font: ${esc(look.group.labelFont)}">${esc(node.label)}</text>`;
+    return out;
+  }
+  const width = node.width - card.padX * 2;
+  const maxLines = Math.max(1, Math.floor((node.height - card.padY * 2) / card.lineHeight));
+  const isText = node.type === "text";
+  const font = isText ? card.font : look.title.font;
+  const content = isText ? node.text : cardTitle(node);
+  const lines = wrap(content, width, isText ? maxLines : 1, (s) => look.measure(s, font));
+  const x = node.x + card.padX;
+  const top = node.y + card.padY + (card.lineHeight - card.size) / 2 + card.size * 0.8;
+  out += `<clipPath id="${clipId}"><rect ${box}/></clipPath><text clip-path="url(#${clipId})" fill="${card.color}" style="font: ${esc(font)}; white-space: pre">`;
+  lines.forEach((line, i) => { out += `<tspan x="${n(x)}" y="${n(top + i * card.lineHeight)}">${esc(line)}</tspan>`; });
+  return `${out}</text>`;
+}
+
+// The canvas as an SVG document, `look` giving its colours and fonts.
+export async function canvasSvg(canvas: Canvas, look: Look): Promise<{ svg: string; box: Box }> {
+  const strokes = readInk(canvas);
+  const freehand = strokes.length ? await loadFreehand() : null;
+  const boxes: Box[] = [...canvas.nodes];
+  for (const s of strokes) {
+    const b = strokeBounds(s);
+    boxes.push({ x: b.minX, y: b.minY, width: b.maxX - b.minX, height: b.maxY - b.minY });
+  }
+  const b = bounds(boxes) ?? { x: 0, y: 0, width: 0, height: 0 };
+  // Group labels sit above their group.
+  const box = { x: b.x - PAD, y: b.y - PAD - look.card.lineHeight, width: b.width + PAD * 2, height: b.height + PAD * 2 + look.card.lineHeight };
+  const parts: string[] = [];
+  parts.push(`<rect x="${n(box.x)}" y="${n(box.y)}" width="${n(box.width)}" height="${n(box.height)}" fill="${look.bg}"/>`);
+  canvas.nodes.forEach((node, i) => parts.push(cardSvg(node, look, `card-${i}`)));
+  const byId = new Map(canvas.nodes.map((nd) => [nd.id, nd]));
+  for (const edge of canvas.edges) {
+    const from = byId.get(edge.fromNode), to = byId.get(edge.toNode);
+    if (!from || !to) continue;
+    const p = edgePoints(edge, from, to);
+    const stroke = (edge.color && look.presets[edge.color]?.border) ?? edge.color ?? look.edge.stroke;
+    parts.push(`<polyline points="${p.map((q) => `${n(q.x)},${n(q.y)}`).join(" ")}" fill="none" stroke="${esc(stroke)}" stroke-width="${n(look.edge.width)}" stroke-linejoin="round"/>`);
+    if (edge.toEnd !== "none") parts.push(arrowHead(p[p.length - 1], p[p.length - 2], esc(stroke)));
+    if (edge.fromEnd === "arrow") parts.push(arrowHead(p[0], p[1], esc(stroke)));
+    if (edge.label) {
+      const at = labelAt(p);
+      parts.push(`<text x="${n(at.x)}" y="${n(at.y)}" text-anchor="middle" dominant-baseline="central" fill="${look.edge.label}" stroke="${look.bg}" stroke-width="4" paint-order="stroke" style="font: ${esc(look.edge.labelFont)}">${esc(edge.label)}</text>`);
+    }
+  }
+  if (freehand) for (const s of strokes) parts.push(`<path d="${strokePath(freehand, s)}" fill="${esc(look.ink(s.color))}"/>`);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${n(box.width)}" height="${n(box.height)}" viewBox="${n(box.x)} ${n(box.y)} ${n(box.width)} ${n(box.height)}">${parts.join("")}</svg>`;
+  return { svg, box };
+}
+
+async function pngOf(svg: string, box: Box): Promise<Uint8Array> {
+  const scale = Math.min(PNG_SCALE, PNG_MAX_SIDE / Math.max(box.width, box.height, 1));
+  const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(box.width * scale));
+    canvas.height = Math.max(1, Math.round(box.height * scale));
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("This browser cannot draw a PNG");
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+    if (!blob) throw new Error("This browser cannot draw a PNG");
+    return new Uint8Array(await blob.arrayBuffer());
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+// Saves the canvas as `<title>.svg` or `<title>.png`. Resolves false when
+// the save dialog was dismissed.
+export async function exportCanvas(canvas: Canvas, title: string, format: "svg" | "png"): Promise<boolean> {
+  const { svg, box } = await canvasSvg(canvas, readLook());
+  const name = `${(title.trim() || "Canvas").replace(/[\\/:*?"<>|]/g, "-")}.${format}`;
+  if (format === "svg") return saveFile(name, new TextEncoder().encode(svg), "image/svg+xml");
+  return saveFile(name, await pngOf(svg, box), "image/png");
+}

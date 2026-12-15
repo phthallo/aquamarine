@@ -13,12 +13,13 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack, type Accessor, type JSX } from "solid-js";
 import { deleteNote } from "../notify";
 import { Button } from "../ui/button";
-import { COARSE, useMedia } from "../ui/responsive";
+import { EmptyState } from "../ui/empty-state";
+import { COARSE, NARROW, useMedia } from "../ui/responsive";
 import { addEdge, nodeId, deleteEdges, deleteNodes, duplicateNodes, groupAround, labelEdge, moveNodes, resizeNode, restack } from "./edit";
 import { anchor, edgePoints, Edges, labelAt, type Point } from "./edges";
 import { fileNoteTitle, parseCanvas, serializeCanvas, type Canvas, type CanvasEdge, type CanvasNode, type Side } from "./model";
 import { TouchGestures, type Gesture } from "./touch";
-import { cull, DOM_CAP, drawnRect, fit, levelFor, panBy, readingOrder, toCanvas, transformCss, wheelFactor, zoomAt, type Box, type Level, type View } from "./viewport";
+import { cull, DOM_CAP, drawnRect, fit, levelFor, openingView, panBy, readingOrder, toCanvas, transformCss, wheelFactor, zoomAt, type Box, type Level, type View } from "./viewport";
 import "../styles/canvas.css";
 
 // What an ink layer (canvas/ink*) gets to draw in canvas coordinates.
@@ -106,8 +107,10 @@ type Drag =
 
 export default function Surface(props: SurfaceProps) {
   let root!: HTMLDivElement;
-  let rects: HTMLCanvasElement | undefined;
+  // A signal, so the drawing waits for the element when the canvas opens at this level.
+  const [rectsEl, setRectsEl] = createSignal<HTMLCanvasElement>();
   const phone = useMedia(COARSE);
+  const narrow = useMedia(NARROW);
   const empty: Canvas = { nodes: [], edges: [] };
   let sent = props.body;
   const [canvas, setCanvas] = createSignal<Canvas>(parseCanvas(props.body) ?? empty);
@@ -179,7 +182,8 @@ export default function Surface(props: SurfaceProps) {
     setSize({ width: r.width, height: r.height });
     if (!fitted && r.width && r.height) {
       fitted = true;
-      setView(fit(canvas().nodes, r.width, r.height));
+      const nodes = canvas().nodes;
+      setView(openingView(nodes, nodes.filter((n) => n.type !== "group"), r.width, r.height, phone() && narrow()));
     }
   };
   onMount(() => {
@@ -193,6 +197,7 @@ export default function Surface(props: SurfaceProps) {
 
   // The far zoom level: every card a rectangle in one 2D canvas.
   createEffect(() => {
+    const rects = rectsEl();
     if (level() !== "rects" || !rects) return;
     const { width, height } = size();
     const dpr = window.devicePixelRatio || 1;
@@ -248,6 +253,7 @@ export default function Surface(props: SurfaceProps) {
   }
 
   function onPointerDown(e: PointerEvent) {
+    lastPointer = e.pointerType;
     if (labelling()) return;
     const target = e.target as Element;
     const editingId = editing();
@@ -381,6 +387,7 @@ export default function Surface(props: SurfaceProps) {
   // selection as one undo step.
   const fingers = new TouchGestures();
   let drawing = false;
+  let lastPointer = "mouse";
   let pressTimer: ReturnType<typeof setTimeout> | undefined;
   let held: { before: Canvas; ids: string[]; dx: number; dy: number } | null = null;
   onCleanup(() => clearTimeout(pressTimer));
@@ -518,7 +525,7 @@ export default function Surface(props: SurfaceProps) {
         if (only.length === 1) { done(); open(only[0]); }
         return;
       }
-      case "Tab": done(); tabTo(e.shiftKey ? -1 : 1); return;
+      case "Tab": if (tabTo(e.shiftKey ? -1 : 1)) done(); else root.focus({ preventScroll: true }); return;
     }
     const arrows: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
     const arrow = arrows[e.key];
@@ -537,15 +544,17 @@ export default function Surface(props: SurfaceProps) {
 
   // Tab and Shift+Tab go through the cards in reading order, bringing each
   // into view and selecting it.
+  // False past the last card or before the first, so Tab can leave the canvas.
   function tabTo(dir: 1 | -1) {
     const cards = canvas().nodes.filter((n) => n.type !== "group");
-    if (!cards.length) return;
     const order = readingOrder(cards).map((i) => cards[i]);
     const now = order.findIndex((n) => isSelected(n.id));
-    const next = order[now < 0 ? (dir > 0 ? 0 : order.length - 1) : (now + dir + order.length) % order.length];
+    const next = order[now < 0 ? (dir > 0 ? 0 : order.length - 1) : now + dir];
+    if (!next) return false;
     setSelected(new Set([next.id]));
     reveal(next);
     queueMicrotask(() => root.querySelector<HTMLElement>(`[data-node="${CSS.escape(next.id)}"]`)?.focus({ preventScroll: true }));
+    return true;
   }
 
   // Pans so the card is in view, zooming to where cards are drawn in full
@@ -638,12 +647,13 @@ export default function Surface(props: SurfaceProps) {
         const id = target.closest<HTMLElement>("[data-node]")?.dataset.node;
         const n = id ? node(id) : undefined;
         if (n) { if (editing() !== n.id) open(n); return; }
-        // A double-click on empty space starts a text card there.
-        if (!props.readOnly) write(e.clientX, e.clientY);
+        // A double-click on empty space starts a text card there. Not a
+        // double-tap: two quick taps while panning are common on phones.
+        if (!props.readOnly && lastPointer !== "touch") write(e.clientX, e.clientY);
       }}
     >
       <Show when={level() === "rects"}>
-        <canvas ref={rects} class="canvas-rects" style={{ width: `${size().width}px`, height: `${size().height}px` }} />
+        <canvas ref={setRectsEl} class="canvas-rects" style={{ width: `${size().width}px`, height: `${size().height}px` }} />
       </Show>
       <div class="canvas-world" data-level={level()} style={{ transform: transformCss(view()) }}>
         {/* By id, so a moved or edited card keeps its element and what is in it. */}
@@ -669,12 +679,12 @@ export default function Surface(props: SurfaceProps) {
         {props.ink?.(inkSlot)}
       </div>
       <Show when={!canvas().nodes.length}>
-        <div class="canvas-empty">
-          <p>Drag notes or records here, or double-click to write.</p>
-          <Show when={!props.readOnly}>
-            <Button size="sm" variant="outline" onPointerDown={(e: PointerEvent) => e.stopPropagation()} onClick={() => { const r = root.getBoundingClientRect(); write(r.left + r.width / 2, r.top + r.height / 2); }}>Add text card</Button>
-          </Show>
-        </div>
+        <EmptyState
+          size="line"
+          class="canvas-empty"
+          title={phone() ? "Drag notes or records here." : "Drag notes or records here, or double-click to write."}
+          action={props.readOnly ? undefined : <Button size="sm" variant="outline" onPointerDown={(e: PointerEvent) => e.stopPropagation()} onClick={() => { const r = root.getBoundingClientRect(); write(r.left + r.width / 2, r.top + r.height / 2); }}>Add text card</Button>}
+        />
       </Show>
     </div>
   );

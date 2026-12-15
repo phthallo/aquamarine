@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { edgePoints } from "../src/canvas/edges";
-import { cull, DOM_CAP, drawnRect, fit, levelFor, readingOrder, toCanvas, toScreen, wheelFactor, zoomAt, type Box } from "../src/canvas/viewport";
+import { cull, DOM_CAP, drawnRect, fit, levelFor, openingView, readingOrder, toCanvas, toScreen, wheelFactor, zoomAt, type Box } from "../src/canvas/viewport";
 
 describe("canvas viewport", () => {
   // (zoom before, factor, zoom after)
@@ -74,6 +74,19 @@ describe("canvas viewport", () => {
       { x: 200, y: 0, width: 100, height: 80 }
     ];
     expect(readingOrder(cards)).toEqual([2, 3, 0, 1]);
+  });
+});
+
+describe("canvas opening view", () => {
+  const wide: Box[] = [{ x: 600, y: 0, width: 240, height: 160 }, { x: 0, y: 40, width: 240, height: 160 }, { x: 6000, y: 0, width: 240, height: 160 }];
+  it("fits everything on a desktop, and on a phone when that stays at the title level", () => {
+    expect(openingView(wide, wide, 390, 700, false)).toEqual(fit(wide, 390, 700));
+    expect(openingView(wide.slice(0, 2), wide.slice(0, 2), 390, 700, true)).toEqual(fit(wide.slice(0, 2), 390, 700));
+  });
+
+  it("opens a wide canvas on a phone at the title level with the first card in reading order at the top left", () => {
+    expect(fit(wide, 390, 700).zoom).toBeLessThan(0.2);
+    expect(openingView(wide, wide, 390, 700, true)).toEqual({ zoom: 0.2, x: 16, y: 16 - 40 * 0.2 });
   });
 });
 
