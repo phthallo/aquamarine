@@ -274,7 +274,7 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .tab-item, .wtab-item { position: relative; display: inline-flex; min-width: 0; }
 /* Tabs take their title's width and shrink only once the strip is full, down
    to a readable floor; past that the list scrolls. */
-.tab-list .tab-item { flex: 0 1 auto; min-width: 72px; }
+.tab-list .tab-item { flex: 0 1 auto; min-width: 84px; }
 .tab-list .tab-item > .tab { flex: 1; justify-content: flex-start; }
 /* The right padding is the close button's slot, kept empty while it is
    hidden so the label never moves. */
