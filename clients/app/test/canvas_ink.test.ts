@@ -84,7 +84,10 @@ describe("pen input", () => {
   });
 
   it.each([
-    ["pen with the select tool", ev("pen"), "select", "draw"],
+    ["pen with the select tool", ev("pen"), "select", "pass"],
+    ["pen's eraser end with the select tool", ev("pen", { buttons: 32 }), "select", "erase"],
+    ["pen with the hand tool", ev("pen"), "hand", "pass"],
+    ["mouse with the hand tool", ev("mouse"), "hand", "pass"],
     ["mouse, primary button, pen tool", ev("mouse"), "pen", "draw"],
     ["mouse, primary button, select tool", ev("mouse"), "select", "pass"],
     ["mouse, right button, pen tool", ev("mouse", { button: 2, buttons: 2 }), "pen", "pass"],

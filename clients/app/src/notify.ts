@@ -271,11 +271,17 @@ function placeNote() {
       for (const hit of document.elementsFromPoint(x, y)) hits.add(hit);
     }
   }
+  const across = (r: DOMRect) => r.width > 0 && r.height > 0 && r.left < note.right && r.right > note.left;
+  // A marked bar narrower than the note, such as the canvas toolbar in the
+  // middle of its pane, can sit between the points above.
+  for (const bar of document.querySelectorAll("[data-bottom-chrome]")) {
+    const r = bar.getBoundingClientRect();
+    if (across(r) && r.top < bottom + NOTE_GAP && r.bottom > bottom - note.height) hits.add(bar);
+  }
   const bars = [...hits].filter((hit) => isBar(hit, el));
   // A short bar is cleared whole. A tall one, such as Today's side column or
   // a long dialog, only of its controls, so the note does not end up at the
   // top of it.
-  const across = (r: DOMRect) => r.width > 0 && r.height > 0 && r.left < note.right && r.right > note.left;
   const blocks: DOMRect[] = [];
   for (const bar of bars) {
     const r = bar.getBoundingClientRect();

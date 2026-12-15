@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { createSignal } from "solid-js";
+import { createSignal, type JSX } from "solid-js";
 import { render } from "solid-js/web";
 import Surface, { type InkSlot } from "../src/canvas/surface";
 import { PRESS_MS } from "../src/canvas/touch";
@@ -9,7 +9,7 @@ const card = (id: string, x: number, y = 0, extra: Partial<CanvasNode> = {}): Ca
   ({ id, type: "text", text: `Card ${id}`, x, y, width: 100, height: 100, ...extra }) as CanvasNode;
 
 // jsdom lays nothing out: the surface is 800×600 at the top left of the window.
-function mount(canvas: Canvas, ink?: (slot: InkSlot) => void, viewKey?: string) {
+function mount(canvas: Canvas, ink?: (slot: InkSlot) => void, viewKey?: string, cardBody?: (node: CanvasNode) => JSX.Element) {
   const proto = HTMLElement.prototype as unknown as { getBoundingClientRect?: () => DOMRect };
   proto.getBoundingClientRect = () => new DOMRect(0, 0, 800, 600);
   onTestFinished(() => { delete proto.getBoundingClientRect; });
@@ -17,7 +17,7 @@ function mount(canvas: Canvas, ink?: (slot: InkSlot) => void, viewKey?: string) 
   const host = document.createElement("div");
   document.body.append(host);
   const [body, setBody] = createSignal(serializeCanvas(canvas));
-  const dispose = render(() => <Surface body={body()} onBody={(b) => bodies.push(b)} ink={ink && ((slot) => { ink(slot); return null; })} viewKey={viewKey} />, host);
+  const dispose = render(() => <Surface body={body()} onBody={(b) => bodies.push(b)} ink={ink && ((slot) => { ink(slot); return null; })} viewKey={viewKey} card={cardBody} />, host);
   onTestFinished(() => { dispose(); host.remove(); });
   const surface = host.querySelector<HTMLElement>(".canvas-surface")!;
   const key = (key: string, opts: KeyboardEventInit = {}) => surface.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...opts }));
@@ -62,6 +62,28 @@ function finger(surface: HTMLElement) {
     on(id: string) { under = surface.querySelector(`[data-node="${id}"]`)!; },
     at(ms: number) { now = ms; },
     down: (x: number, y: number) => send("pointerdown", x, y),
+    move: (x: number, y: number) => send("pointermove", x, y),
+    up: (x: number, y: number) => send("pointerup", x, y)
+  };
+}
+
+// The view, from the world's transform.
+function view(surface: HTMLElement) {
+  const m = /translate\(([-\d.e]+)px, ([-\d.e]+)px\) scale\(([\d.e-]+)\)/.exec(surface.querySelector<HTMLElement>(".canvas-world")!.style.transform)!;
+  return { x: Number(m[1]), y: Number(m[2]), zoom: Number(m[3]) };
+}
+const selectedIds = (surface: HTMLElement) => [...surface.querySelectorAll<HTMLElement>(".canvas-card.selected")].map((c) => c.dataset.node);
+
+// A mouse or pen on empty space of the surface, as MouseEvents with pointer fields.
+function pointer(surface: HTMLElement, type: "mouse" | "pen") {
+  let button = 0;
+  const send = (kind: string, x: number, y: number, opts: { button?: number; shiftKey?: boolean } = {}) => {
+    const e = new MouseEvent(kind, { bubbles: true, cancelable: true, clientX: x, clientY: y, button, shiftKey: !!opts.shiftKey });
+    Object.defineProperties(e, { pointerType: { value: type }, pointerId: { value: 3 } });
+    surface.dispatchEvent(e);
+  };
+  return {
+    down: (x: number, y: number, opts: { button?: number; shiftKey?: boolean } = {}) => { button = opts.button ?? 0; send("pointerdown", x, y, opts); },
     move: (x: number, y: number) => send("pointermove", x, y),
     up: (x: number, y: number) => send("pointerup", x, y)
   };
@@ -357,6 +379,96 @@ describe("canvas surface", () => {
     f.down(400, 300);
     f.up(400, 300);
     expect(el().classList.contains("editing")).toBe(true);
+  });
+
+  it("moves a card pressed on its title link once the pointer moves, keeps a still press a click, and stops the browser's own drag", () => {
+    const title = (n: CanvasNode) => <a href={`#/task/${n.id}`} data-canvas-live>{`Task ${n.id}`}</a>;
+    const { surface, key, saved, bodies } = mount({ nodes: [card("A", 0), card("B", 0, 200)], edges: [] }, undefined, undefined, title);
+    for (let i = 0; i < 3; i++) key("+");
+    const zoom = Number(/scale\(([\d.]+)\)/.exec(surface.querySelector<HTMLElement>(".canvas-world")!.style.transform)![1]);
+    const link = surface.querySelector<HTMLElement>('[data-node="A"] a')!;
+    const send = (on: Element, type: string, x: number, y: number) => {
+      const e = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0 });
+      Object.defineProperties(e, { pointerType: { value: "mouse" }, pointerId: { value: 1 } });
+      on.dispatchEvent(e);
+    };
+    send(link, "pointerdown", 400, 300);
+    send(link, "pointerup", 400, 300);
+    expect(bodies).toEqual([]);
+
+    const drag = new Event("dragstart", { bubbles: true, cancelable: true });
+    link.dispatchEvent(drag);
+    expect(drag.defaultPrevented).toBe(true);
+    send(link, "pointerdown", 400, 300);
+    send(surface, "pointermove", 400 + 40 * zoom, 300 + 20 * zoom);
+    send(surface, "pointerup", 400 + 40 * zoom, 300 + 20 * zoom);
+    expect(saved().nodes.map((n) => [n.id, Math.round(n.x), Math.round(n.y)])).toEqual([["A", 40, 20], ["B", 0, 200]]);
+  });
+
+  it("selects the cards a mouse drag on empty space covers, Shift adding to them, and a click there clears them", () => {
+    const { surface } = mount({ nodes: [card("A", 0), card("B", 300), card("C", 0, 300)], edges: [] });
+    const v = view(surface);
+    const screen = (x: number, y: number) => [v.x + x * v.zoom, v.y + y * v.zoom] as const;
+    const m = pointer(surface, "mouse");
+    const box = (from: readonly [number, number], to: readonly [number, number], opts: { shiftKey?: boolean } = {}) => {
+      m.down(...from, opts);
+      m.move(...to);
+      m.up(...to);
+    };
+    // Around A and B, not C.
+    box(screen(-10, -10), screen(420, 110));
+    expect(selectedIds(surface)).toEqual(["A", "B"]);
+    box(screen(-10, 290), screen(110, 410));
+    expect(selectedIds(surface)).toEqual(["C"]);
+    box(screen(-10, -10), screen(110, 110), { shiftKey: true });
+    expect(selectedIds(surface)).toEqual(["A", "C"]);
+    expect(view(surface)).toEqual(v);
+    box(screen(200, 200), screen(200, 200));
+    expect(selectedIds(surface)).toEqual([]);
+  });
+
+  it("pans with a drag while Space is held, with the middle button and with the Hand tool, selecting nothing", () => {
+    const { surface, key } = mount({ nodes: [card("A", 0), card("B", 300)], edges: [] });
+    const m = pointer(surface, "mouse");
+    const drag = (dx: number, opts: { button?: number } = {}) => {
+      const before = view(surface);
+      m.down(700, 500, opts);
+      m.move(700 + dx, 500);
+      m.up(700 + dx, 500);
+      expect(view(surface).x).toBeCloseTo(before.x + dx);
+      expect(selectedIds(surface)).toEqual([]);
+    };
+    key(" ");
+    expect(surface.classList.contains("panning")).toBe(true);
+    drag(-50);
+    surface.dispatchEvent(new KeyboardEvent("keyup", { key: " ", bubbles: true }));
+    drag(-40, { button: 1 });
+    surface.dataset.inkTool = "hand";
+    drag(30);
+  });
+
+  it("pans with one finger on empty space, and draws a box with a finger after a long press there", () => {
+    const { surface } = mount({ nodes: [card("A", 0), card("B", 300)], edges: [] });
+    const v = view(surface);
+    const f = finger(surface);
+    f.down(700, 500);
+    f.move(650, 500);
+    f.up(650, 500);
+    expect(view(surface).x).toBeCloseTo(v.x - 50);
+    expect(selectedIds(surface)).toEqual([]);
+
+    const w = view(surface);
+    const screen = (x: number, y: number) => [w.x + x * w.zoom, w.y + y * w.zoom] as const;
+    const [x0, y0] = screen(-10, -10);
+    const [x1, y1] = screen(110, 110);
+    f.at(1000);
+    f.down(x0, y0);
+    f.at(1000 + PRESS_MS + 10);
+    f.move(x0 + 10, y0 + 10);
+    f.move(x1, y1);
+    f.up(x1, y1);
+    expect(selectedIds(surface)).toEqual(["A"]);
+    expect(view(surface)).toEqual(w);
   });
 
   it("pans when a finger drags a card at once, and moves a long-pressed card in canvas units as one undo step", () => {

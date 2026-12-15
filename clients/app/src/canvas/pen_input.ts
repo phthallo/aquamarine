@@ -2,13 +2,14 @@
 // beyond the fields of a PointerEvent, so the ink layer owns capture and
 // coordinates and this decides.
 //
-// - A pen inks: it draws, or erases with the eraser tool or with its eraser
-//   end (or its barrel button held as eraser). With the select tool, a pen
-//   on a card, a handle, an arrow or a card's control is left to the
-//   surface, so a stylus can select, move, resize and connect.
+// - A pen inks with the pen or eraser tool: it draws, or erases with the
+//   eraser tool or with its eraser end (or its barrel button held as
+//   eraser). With the select tool a pen is left to the surface, so a stylus
+//   selects with a box, moves, resizes and connects like a mouse; only its
+//   eraser end still erases off the cards.
 // - A mouse inks with the primary button while the pen or eraser tool is on;
 //   with the select tool it is left to the surface.
-// - While the surface pans (Space held), nothing inks.
+// - While the surface pans (Space held, or the Hand tool), nothing inks.
 // - Touch never inks. Fingers pan, pinch and select through the surface's
 //   touch gestures (./touch.ts), which ignore them while a stroke is drawn.
 // - Pressure is the pen's own; mouse strokes have none and are drawn with
@@ -27,7 +28,7 @@ export interface PointerLike {
   getCoalescedEvents?: () => PointerLike[];
 }
 
-export type Tool = "select" | "pen" | "eraser";
+export type Tool = "select" | "hand" | "pen" | "eraser";
 // What a pointerdown does: draw a stroke, erase, or nothing here, so the
 // surface pans, selects or pinches with it.
 export type Down = "draw" | "erase" | "pass";
@@ -47,11 +48,12 @@ export class PenInput {
 
   // `onCard`: the press is on a card, handle, arrow or card control.
   down(e: PointerLike, tool: Tool, where: { onCard?: boolean; panning?: boolean } = {}): Down {
-    if (this.active || where.panning) return "pass";
+    if (this.active || where.panning || tool === "hand") return "pass";
     const pen = e.pointerType === "pen";
-    if (pen && tool === "select" && where.onCard) return "pass";
+    const eraserEnd = pen && (e.buttons & ERASER_BUTTON) !== 0;
+    if (pen && tool === "select" && (where.onCard || !eraserEnd)) return "pass";
     if (!pen && !(e.pointerType === "mouse" && e.button === 0 && tool !== "select")) return "pass";
-    const erase = tool === "eraser" || (pen && (e.buttons & ERASER_BUTTON) !== 0);
+    const erase = tool === "eraser" || eraserEnd;
     this.active = { id: e.pointerId, type: e.pointerType, erase };
     this.samples = [this.sample(e)];
     return erase ? "erase" : "draw";

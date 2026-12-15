@@ -11,7 +11,7 @@ import type { Thread } from "../ai_session";
 import { groupLabel, hasContent, mergeContext, pastOfAll, sameRoute } from "../ai_session";
 import { useStore } from "../solid";
 import { signalPer } from "../signal_per";
-import { Answer, AnswerAnnouncer, collectContext, ContextChips, describe, QueuedList, REF_KEYS, RunError, useContextParts } from "./ai_bar";
+import { AI_PLACED, Answer, AnswerAnnouncer, collectContext, ContextChips, describe, QueuedList, REF_KEYS, RunError, useContextParts } from "./ai_bar";
 import { BulkStatus, ProposalBar } from "./ai_inline";
 import { attrIs, contextAt, type Pointed } from "../point_context";
 import { keysFor } from "../collection_keys";
@@ -634,7 +634,8 @@ export function CommandAi(props: Common & { open: boolean; onOpen: () => void; o
       <Show when={props.open}>
         {/* Dims the page, which the box covers the top of. */}
         <div class="ai-command-scrim" aria-hidden="true" />
-        <section class="ai-command ai-convo" data-ai-ui role="dialog" aria-label="Ask AI" onKeyDown={(e) => { if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); e.stopPropagation(); props.onClose(); } }}>
+        {/* An answer placed on the canvas would sit under the box. */}
+        <section class="ai-command ai-convo" data-ai-ui role="dialog" aria-label="Ask AI" ref={(el) => el.addEventListener(AI_PLACED, () => props.onClose())} onKeyDown={(e) => { if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); e.stopPropagation(); props.onClose(); } }}>
           <AskField placeholder={ai().runs.length ? "Reply" : ai().thread.label ? `Ask about ${ai().thread.label}` : "Ask, or describe a change"} busy={ai().busy} send={send} onEscape={props.onClose} ref={(el) => { input = el; queueMicrotask(() => el.focus()); }} />
           <Show when={ai().runs.length || ai().busy || ai().error}>
             <div class="ai-command-body">
