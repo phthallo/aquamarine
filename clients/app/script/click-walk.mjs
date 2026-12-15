@@ -192,17 +192,18 @@ async function tabStrip(context, url, seeded) {
   const tabs = ["today", "tasks", "calendar", "pages", `page/${seeded.note}`, "settings"].map((route) => ({ route }));
   for (const [theme, style] of [["light", ""], ["dark", ""], ["dark", "graphite-dark"]]) {
     await seeded.api("PATCH", "/me", { preferences: { theme, theme_style: style, layout: { tabs, active: 0, root: { type: "main" } } } });
-    const page = await context.newPage();
-    await page.setViewportSize({ width: 1440, height: 800 });
+    // A fresh device: the walk's context has its own split layout cached,
+    // and the app saves that over the patched one on load.
+    const device = await context.browser().newContext({ viewport: { width: 1440, height: 800 } });
+    await authorize(device, url, seeded);
+    const page = await device.newPage();
     await page.goto(`${url}${appPath}#/today`);
-    // The first paint uses the layout cached from the walk (a split with other
-    // tabs); measure once the patched layout has replaced it.
-    const applied = await page.waitForFunction((n) => document.querySelectorAll(".workspace .tabs .tab").length === n && !document.querySelector(".workspace .leaf-body")
+    const applied = await page.waitForFunction((n) => document.querySelectorAll(".workspace .tabs .tab").length === n && !document.querySelector(".workspace .leaf-head")
       && [...document.querySelectorAll(".workspace .tabs .tab .label")].some((l) => l.textContent === "Walk note"), tabs.length, { timeout: 30000 }).then(() => true, () => false);
     if (!applied) {
-      fail(`tab strip (${style || theme}): the six-tab layout never replaced the cached one`);
+      fail(`tab strip (${style || theme}): the app did not open the six-tab layout`);
       await page.screenshot({ path: join(out, `tab-strip-${style || theme}.png`) }).catch(() => {});
-      await page.close();
+      await device.close();
       continue;
     }
     const result = await page.locator(".workspace .tabs").first().evaluate((strip) => {
@@ -221,7 +222,7 @@ async function tabStrip(context, url, seeded) {
     else if (result.off.length) fail(`tab strip (${look}): ${result.off.join(", ")} off the tabs' centre line`);
     else console.log(`ok   tab strip (${look}): whole titles, tabs on the bar's top edge, buttons on the tabs' centre line`);
     if (result.cut.length || result.off.length) await page.screenshot({ path: join(out, `tab-strip-${look}.png`) }).catch(() => {});
-    await page.close();
+    await device.close();
   }
   await seeded.api("PATCH", "/me", { preferences: { theme: "system", theme_style: "", layout: null } });
 }
