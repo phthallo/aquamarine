@@ -32,6 +32,7 @@ const SYNC_EVERY = 30000;
 // prunes the change feed after 90 days, and the page list is capped.
 const REFRESH_EVERY = 24 * 60 * 60 * 1000;
 const CALENDARS_KEPT = 12;
+const RECENT_WORKSPACES = 5;
 export const CONFLICT_COPY = " (conflict copy)";
 // Preferences whose writes do not draw screens again: the pane layout is
 // saved on every change of route, and only the workspace reads it, from
@@ -1443,9 +1444,20 @@ export class Store extends EventTarget {
     else this.changed();
   }
 
+  private get recentKey() { return `recent_workspaces:${this.server}`; }
+
+  // Workspace ids on this server, last opened on this device first.
+  recentWorkspaces(): string[] {
+    try {
+      const ids = JSON.parse(this.read(this.recentKey) || "[]");
+      return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : [];
+    } catch { return []; }
+  }
+
   // Opens `id` in this tab; other tabs stay where they are. The next tab
   // or start opens it too.
   chooseWorkspace(id: string) {
+    this.write(this.recentKey, JSON.stringify([id, ...this.recentWorkspaces().filter((r) => r !== id)].slice(0, RECENT_WORKSPACES)));
     this._account = id;
     this.remember("account", id);
     if (this.sessionCurrent) this.write("account", id);
