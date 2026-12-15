@@ -374,8 +374,24 @@ async fn tell_managers(conn: &mut PgConnection, account: Uuid, user: Uuid) -> Re
     .bind(user)
     .fetch_all(&mut *conn)
     .await?;
+    // In a sealed workspace the newcomer reads nothing until a manager
+    // verifies them, which is done in Settings, Encryption.
+    let sealed: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM extension_installs \
+         WHERE account_id = $1 AND encrypted_collections <> '{}'::jsonb)",
+    )
+    .bind(account)
+    .fetch_one(&mut *conn)
+    .await?;
     let title = format!("{name} joined {workspace}");
-    let path = format!("/{account}/settings/workspace");
+    let (body, path) = if sealed {
+        (
+            Some(format!("Verify {name} so they can read encrypted notes.")),
+            format!("/{account}/settings/encryption"),
+        )
+    } else {
+        (None, format!("/{account}/settings/workspace"))
+    };
     for manager in managers {
         notifications::notify_member(
             conn,
@@ -384,7 +400,7 @@ async fn tell_managers(conn: &mut PgConnection, account: Uuid, user: Uuid) -> Re
                 user: manager,
                 kind: notifications::MEMBER_JOINED,
                 title: &title,
-                body: None,
+                body: body.as_deref(),
                 path: &path,
             },
         )

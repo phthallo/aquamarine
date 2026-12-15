@@ -940,6 +940,53 @@ fn invitee_joining(env: &Env) -> Outcome {
             return Err(format!("{who} was told {got:?}, expected {expected:?}"));
         }
     }
+
+    // In a sealed workspace the notification opens Encryption, where the
+    // newcomer is verified.
+    let sealed = env.workspace()?;
+    super::keys::install(env, sealed.account_id, json!({ "pages": 1 }))?;
+    let (_, bo, bo_email, bo_token) = env.identity("bo", Some("Bo"))?;
+    let bo_account = env.account("Bo's workspace", bo.ok_or("a user")?)?;
+    sealed
+        .post(
+            "/settings/invitations",
+            json!({ "email_address": bo_email }),
+        )?
+        .status(201)?;
+    let invitation = env
+        .call(
+            "GET",
+            "/me",
+            Some(&bo_token),
+            Some(&bo_account.to_string()),
+            Body::None,
+        )?
+        .at("/invitations/0/id")
+        .as_str()
+        .ok_or("no invitation in /me")?
+        .to_string();
+    env.call(
+        "POST",
+        &format!("/invitations/{invitation}/accept"),
+        Some(&bo_token),
+        None,
+        Body::Json(&json!({})),
+    )?
+    .status(200)?;
+    let list = sealed.get("/notifications")?;
+    let told = list
+        .body
+        .as_array()
+        .and_then(|all| all.iter().find(|n| n["kind"] == json!("member_joined")))
+        .ok_or("the sealed workspace's owner was not told")?;
+    let expected = json!([
+        "Bo joined Kim's workspace",
+        "Verify Bo so they can read encrypted notes.",
+        format!("/{}/settings/encryption", sealed.account_id)
+    ]);
+    if json!([told["title"], told["body"], told["path"]]) != expected {
+        return Err(format!("the sealed workspace's owner was told {told}"));
+    }
     Ok(())
 }
 
