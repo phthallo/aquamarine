@@ -171,11 +171,13 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
   flex-direction: column;
   background: var(--surface-2);
   border-right: 1px solid var(--line);
-  overflow: hidden;
+  overflow: clip;
   min-width: 0;
 }
+/* clip, not hidden, here and on the panels inside: scrollIntoView and focus
+   scroll a hidden box, which slid the tab strip and sidebar out of view. */
 .app > .content {
-  overflow: hidden;
+  overflow: clip;
   min-width: 0;
   min-height: 0;
   background: var(--bg);
@@ -201,7 +203,7 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 [data-panels="rounded"] .divider { border-radius: var(--panel-radius); }
 [data-panels="rounded"] .leaf { border: 1px solid var(--line); border-radius: var(--panel-radius); }
 [data-panels="rounded"] :is(.workspace .tabs, .leaf-head) { border-radius: calc(var(--panel-radius) - 1px) calc(var(--panel-radius) - 1px) 0 0; }
-[data-panels="rounded"] .leaf-body { overflow: hidden; border-radius: 0 0 calc(var(--panel-radius) - 1px) calc(var(--panel-radius) - 1px); }
+[data-panels="rounded"] .leaf-body { overflow: clip; border-radius: 0 0 calc(var(--panel-radius) - 1px) calc(var(--panel-radius) - 1px); }
 @media (max-width: 767.98px), (pointer: coarse) and (max-height: 500px) {
   [data-panels="rounded"] .app > .side { margin: 0; border-radius: 0 var(--panel-radius) var(--panel-radius) 0; }
   [data-panels="rounded"] .app > .mobile-bar { border-bottom: 0; background: none; }
@@ -671,7 +673,7 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
    lose their own, and widget headers sit on the panel background. */
 .workspace.inside :is(.split, .tabs, .leaf-head) { background: var(--bg); }
 .workspace.inside .leaf-head { border-bottom-color: transparent; }
-[data-panels="rounded"] .workspace.inside > * { overflow: hidden; border: 1px solid var(--line); border-radius: var(--panel-radius); }
+[data-panels="rounded"] .workspace.inside > * { overflow: clip; border: 1px solid var(--line); border-radius: var(--panel-radius); }
 [data-panels="rounded"] .workspace.inside :is(.leaf, .leaf-head, .leaf-body, .tabs) { border-radius: 0; }
 [data-panels="rounded"] .workspace.inside .leaf { border: 0; }
 [data-panels="rounded"] .workspace.inside .divider.v { width: 5px; margin: 0 -2px; }
