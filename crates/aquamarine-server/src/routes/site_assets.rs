@@ -19,32 +19,45 @@ use sha2::{Digest, Sha256};
 
 use super::web_app::{accepts, compressible, if_none_match};
 use crate::AppState;
-use crate::embed::embedded_bytes;
+use crate::embed::{embedded_bytes, embedded_str};
+
+/// The comment that ends the design tokens in the app's application.css.
+const TOKENS_END: &str = "/* End of the tokens.";
+
+/// The app's design tokens: the start of its application.css, up to
+/// [`TOKENS_END`]. Server pages take their colours, type and spacing from
+/// the same file as the app, so the two cannot drift apart.
+pub(crate) fn app_tokens() -> Cow<'static, str> {
+    let css = embedded_str!("../../clients/app/src/styles/application.css");
+    let end = css.find(TOKENS_END).unwrap_or(0);
+    match css {
+        Cow::Borrowed(text) => Cow::Borrowed(&text[..end]),
+        Cow::Owned(text) => Cow::Owned(text[..end].to_string()),
+    }
+}
 
 /// Rails' `stylesheet_link_tag :app` linked every stylesheet in
-/// app/assets/stylesheets, in name order; one file keeps that cascade.
+/// app/assets/stylesheets, in name order; one file keeps that cascade, after
+/// the app's tokens.
+fn app_css_text() -> String {
+    [
+        app_tokens(),
+        embedded_str!("assets/application.css"),
+        embedded_str!("assets/site/home.css"),
+        embedded_str!("assets/site/site.css"),
+    ]
+    .join("\n")
+}
+
 #[cfg(not(debug_assertions))]
 fn app_css() -> Cow<'static, [u8]> {
-    const APP_CSS: &str = concat!(
-        include_str!("../../assets/application.css"),
-        "\n",
-        include_str!("../../assets/site/home.css"),
-        "\n",
-        include_str!("../../assets/site/site.css"),
-    );
+    static APP_CSS: LazyLock<String> = LazyLock::new(app_css_text);
     Cow::Borrowed(APP_CSS.as_bytes())
 }
 
 #[cfg(debug_assertions)]
 fn app_css() -> Cow<'static, [u8]> {
-    Cow::Owned(
-        [
-            embedded_bytes!("assets/application.css"),
-            embedded_bytes!("assets/site/home.css"),
-            embedded_bytes!("assets/site/site.css"),
-        ]
-        .join(&b'\n'),
-    )
+    Cow::Owned(app_css_text().into_bytes())
 }
 
 const CSS: &str = "text/css; charset=utf-8";
@@ -260,4 +273,23 @@ async fn serve(
         out.insert(header::VARY, HeaderValue::from_static("accept-encoding"));
     }
     response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Without the marker the server pages would get no tokens at all.
+    #[test]
+    fn app_tokens_are_the_token_block_of_the_app_stylesheet() {
+        let tokens = app_tokens();
+        assert!(
+            tokens.contains(":root {"),
+            "application.css has lost {TOKENS_END:?}"
+        );
+        assert!(
+            !tokens.contains("box-sizing"),
+            "the tokens run into the app's rules"
+        );
+    }
 }

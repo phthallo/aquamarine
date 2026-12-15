@@ -13,20 +13,25 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::browser::{BRAND_WAVE, esc, html, icon_svg, logo};
+use crate::routes::site_assets::app_tokens;
 
-/// application.css and published.css, served at [`STYLESHEET`].
-const CSS: &str = concat!(
-    include_str!("../../../assets/application.css"),
-    "\n",
-    include_str!("../../../assets/published.css")
-);
+/// The app's tokens, application.css and published.css, served at
+/// [`STYLESHEET`].
+static CSS: LazyLock<String> = LazyLock::new(|| {
+    [
+        &*app_tokens(),
+        include_str!("../../../assets/application.css"),
+        include_str!("../../../assets/published.css"),
+    ]
+    .join("\n")
+});
 
 pub(super) const STYLESHEET: &str = "/assets/published.css";
 
 /// The stylesheet's address with a hash of its text, so a new build is
 /// fetched again although the file is cached for a year.
 static STYLESHEET_HREF: LazyLock<String> =
-    LazyLock::new(|| format!("{STYLESHEET}?v={}", short_hash(CSS)));
+    LazyLock::new(|| format!("{STYLESHEET}?v={}", short_hash(&CSS)));
 
 /// `GET /assets/published.css`, on this server's host and on domains.
 pub(super) async fn stylesheet() -> Response {
@@ -36,7 +41,7 @@ pub(super) async fn stylesheet() -> Response {
             (header::CACHE_CONTROL, "public, max-age=31556952, immutable"),
             (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
         ],
-        CSS,
+        CSS.as_str(),
     )
         .into_response()
 }
@@ -522,22 +527,39 @@ fn readable(fg: [f64; 3], toward: &str, on: &[[f64; 3]], min: f64) -> String {
     toward.to_string()
 }
 
+/// `STATUS` in theme.ts: the stock status colours and their tints in
+/// application.css, for light and dark grounds.
+const STATUS: [[(&str, &str, &str); 3]; 2] = [
+    [
+        ("danger", "#b4232c", "#fbe6e4"),
+        ("ok", "#1b6e45", "#e3f0e6"),
+        ("warn", "#8a5a00", "#f8ecd6"),
+    ],
+    [
+        ("danger", "#f08a90", "#382427"),
+        ("ok", "#7ccf9c", "#1b2f28"),
+        ("warn", "#e8b85a", "#322a1d"),
+    ],
+];
+
 /// `declarations` in theme.ts: one scheme's overrides with the variables
-/// the design system derives from them. When the colours they depend on
-/// are hex, the derived text colours keep 4.5:1 on `bg` and `surface`, and
-/// the strong border 3:1 on `bg`.
+/// the design system derives from them. When `ink`, `bg` and `surface` are
+/// hex, the derived text colours keep 4.5:1 on `bg`, `surface` and
+/// `surface-2`, and the strong border 3:1 on `bg` and `surface`.
 fn declarations(tokens: &[(&str, String)]) -> String {
     let get = |key: &str| tokens.iter().find(|(k, _)| *k == key).map(|(_, v)| v);
     let hex = |key: &str| get(key).and_then(|v| rgb(v));
     let mut lines: Vec<String> = tokens.iter().map(|(k, v)| format!("--{k}: {v};")).collect();
-    let grounds: Option<[[f64; 3]; 2]> = hex("bg").zip(hex("surface")).map(|(b, s)| [b, s]);
+    let grounds: Vec<[f64; 3]> = ["bg", "surface", "surface-2"]
+        .into_iter()
+        .filter_map(hex)
+        .collect();
+    let ink = get("ink")
+        .zip(hex("ink"))
+        .filter(|_| hex("bg").is_some() && hex("surface").is_some());
     if let Some(accent) = get("accent") {
-        let link = match (
-            hex("accent"),
-            get("ink").filter(|_| hex("ink").is_some()),
-            grounds,
-        ) {
-            (Some(a), Some(ink), Some(on)) => readable(a, ink, &on, 4.5),
+        let link = match (hex("accent"), ink) {
+            (Some(a), Some((ink, _))) => readable(a, ink, &grounds, 4.5),
             _ => accent.clone(),
         };
         lines.push(format!("--focus: {link};"));
@@ -550,25 +572,34 @@ fn declarations(tokens: &[(&str, String)]) -> String {
         lines.push("--logo-ink: var(--accent-ink);".to_string());
     }
     if let Some(line) = get("line") {
-        let strong = match (hex("line"), get("ink").zip(hex("ink")), hex("bg")) {
-            (Some(l), Some((ink, ink_rgb)), Some(bg)) => {
+        let strong = match (hex("line"), ink, hex("bg").zip(hex("surface"))) {
+            (Some(l), Some((ink, ink_rgb)), Some((bg, surface))) => {
                 let mixed = rgb(&mix_hex(l, ink_rgb, 0.6)).unwrap_or(l);
-                readable(mixed, ink, &[bg], 3.0)
+                readable(mixed, ink, &[bg, surface], 3.0)
             }
             _ => format!("color-mix(in srgb, {line} 60%, var(--ink))"),
         };
         lines.push(format!("--line-strong: {strong};"));
     }
     if let Some(ink2) = get("ink-2") {
-        let ink3 = match (hex("ink-2"), hex("bg"), grounds) {
-            (Some(i2), Some(bg), Some(on)) => {
-                let faded = mix_hex(i2, bg, 0.9);
-                let shown = rgb(&faded).is_some_and(|f| on.iter().all(|g| contrast(f, *g) >= 4.5));
-                if shown { faded } else { ink2.clone() }
+        let ink3 = match (hex("ink-2"), hex("bg"), ink) {
+            (Some(i2), Some(bg), Some(_)) => {
+                let faded = rgb(&mix_hex(i2, bg, 0.9)).unwrap_or(i2);
+                readable(faded, ink2, &grounds, 4.5)
             }
             _ => format!("color-mix(in srgb, {ink2} 90%, var(--bg))"),
         };
         lines.push(format!("--ink-3: {ink3};"));
+    }
+    if let (Some((ink, _)), Some(bg)) = (ink, hex("bg")) {
+        let light = contrast(bg, [0.0; 3]) > contrast(bg, [255.0; 3]);
+        for (name, fg, tint) in STATUS[usize::from(!light)] {
+            let (Some(fg), Some(tint)) = (rgb(fg), rgb(tint)) else {
+                continue;
+            };
+            let on: Vec<[f64; 3]> = grounds.iter().copied().chain([tint]).collect();
+            lines.push(format!("--{name}: {};", readable(fg, ink, &on, 4.5)));
+        }
     }
     if let Some(radius) = get("radius") {
         lines.push(format!("--radius-lg: calc({radius} + 4px);"));
@@ -689,15 +720,15 @@ mod tests {
         for (tokens, expected) in [
             (
                 json!({ "bg": "#eff1f5", "surface": "#e6e9ef", "surface-2": "#dce0e8", "line": "#ccd0da", "ink": "#4c4f69", "ink-2": "#5f627a", "accent": "#8839ef", "accent-ink": "#eff1f5" }),
-                "--bg: #eff1f5; --surface: #e6e9ef; --surface-2: #dce0e8; --line: #ccd0da; --ink: #4c4f69; --ink-2: #5f627a; --accent: #8839ef; --accent-ink: #eff1f5; --focus: #853ae8; --link: #853ae8; --accent-text: #853ae8; --accent-soft: color-mix(in srgb, #8839ef 18%, var(--bg)); --logo-bg: var(--accent); --logo-ink: var(--accent-ink); --line-strong: #86899c; --ink-3: #5f627a;",
+                "--bg: #eff1f5; --surface: #e6e9ef; --surface-2: #dce0e8; --line: #ccd0da; --ink: #4c4f69; --ink-2: #5f627a; --accent: #8839ef; --accent-ink: #eff1f5; --focus: #7c3dd4; --link: #7c3dd4; --accent-text: #7c3dd4; --accent-soft: color-mix(in srgb, #8839ef 18%, var(--bg)); --logo-bg: var(--accent); --logo-ink: var(--accent-ink); --line-strong: #7e8195; --ink-3: #5f627a; --danger: #b4232c; --ok: #1b6e45; --warn: #875905;",
             ),
             (
                 json!({ "bg": "#ffffff", "surface": "#f6f8fa", "surface-2": "#eff2f5", "line": "#d1d9e0", "ink": "#1f2328", "ink-2": "#59636e", "accent": "#1f883d", "accent-ink": "#ffffff", "radius": "6px" }),
-                "--bg: #ffffff; --surface: #f6f8fa; --surface-2: #eff2f5; --line: #d1d9e0; --ink: #1f2328; --ink-2: #59636e; --accent: #1f883d; --accent-ink: #ffffff; --radius: 6px; --focus: #1f833c; --link: #1f833c; --accent-text: #1f833c; --accent-soft: color-mix(in srgb, #1f883d 18%, var(--bg)); --logo-bg: var(--accent); --logo-ink: var(--accent-ink); --line-strong: #8a9096; --ink-3: #6a737d; --radius-lg: calc(6px + 4px);",
+                "--bg: #ffffff; --surface: #f6f8fa; --surface-2: #eff2f5; --line: #d1d9e0; --ink: #1f2328; --ink-2: #59636e; --accent: #1f883d; --accent-ink: #ffffff; --radius: 6px; --focus: #1f7e3b; --link: #1f7e3b; --accent-text: #1f7e3b; --accent-soft: color-mix(in srgb, #1f883d 18%, var(--bg)); --logo-bg: var(--accent); --logo-ink: var(--accent-ink); --line-strong: #8a9096; --ink-3: #666f79; --danger: #b4232c; --ok: #1b6e45; --warn: #8a5a00; --radius-lg: calc(6px + 4px);",
             ),
             (
                 json!({ "bg": "#0f1420", "surface": "#171d2c", "surface-2": "#1f2638", "line": "#2a3348", "ink": "#e6ebf5", "ink-2": "#9aa6c0", "accent": "#7aa2ff", "accent-ink": "#0f1420", "radius": "8px" }),
-                "--bg: #0f1420; --surface: #171d2c; --surface-2: #1f2638; --line: #2a3348; --ink: #e6ebf5; --ink-2: #9aa6c0; --accent: #7aa2ff; --accent-ink: #0f1420; --radius: 8px; --focus: #7aa2ff; --link: #7aa2ff; --accent-text: #7aa2ff; --accent-soft: color-mix(in srgb, #7aa2ff 18%, var(--bg)); --logo-bg: var(--accent); --logo-ink: var(--accent-ink); --line-strong: #757d8d; --ink-3: #8c97b0; --radius-lg: calc(8px + 4px);",
+                "--bg: #0f1420; --surface: #171d2c; --surface-2: #1f2638; --line: #2a3348; --ink: #e6ebf5; --ink-2: #9aa6c0; --accent: #7aa2ff; --accent-ink: #0f1420; --radius: 8px; --focus: #7aa2ff; --link: #7aa2ff; --accent-text: #7aa2ff; --accent-soft: color-mix(in srgb, #7aa2ff 18%, var(--bg)); --logo-bg: var(--accent); --logo-ink: var(--accent-ink); --line-strong: #757d8d; --ink-3: #8c97b0; --danger: #f08a90; --ok: #7ccf9c; --warn: #e8b85a; --radius-lg: calc(8px + 4px);",
             ),
         ] {
             assert_eq!(declarations(&clean_tokens(&tokens)), expected);
