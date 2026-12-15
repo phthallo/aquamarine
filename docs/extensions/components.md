@@ -238,8 +238,8 @@ aquamarine.ui.formPage({
 
 Cancel and Save sit beside the title. Save stays off until something in
 the form changes (or the form comes back with errors), Ctrl+Enter saves,
-and leaving a changed form, by the back link, Cancel or Escape, asks
-"Discard changes?" first. `ready: true` turns Save on from the start, for
+and leaving a changed form, by the back link, Cancel, Escape or Android's
+Back, asks "Discard changes?" first. `ready: true` turns Save on from the start, for
 a form the extension filled in for the person. `cancel` is the path Cancel goes to (the back
 link's by default). Put a field's own error under it with `ui.field`;
 `error` is for the form as a whole. New records are titled
@@ -313,6 +313,16 @@ A tab shown in a compact tile beside other panes hides the `h1` of its
 actions stay, at the end. The same tab on a phone, also `compact`, keeps
 its `h1`. In a compact pane the [ui.list](#uilist) search box takes its
 own row and the filter and sort menus share the row under it.
+
+On a touch screen every control the builders draw takes a tap at least
+44px each way, and the app does the same for your own markup that uses
+its classes: buttons (`btn`, `btn-quiet`, `btn-primary`), text buttons
+(`ext-link`), links, tags and checkbox labels. Rows of text buttons in a
+`ui.section` list grow to 44px so neighbours don't share a tap. Nothing
+can depend on hover: put an action in a button or `ui.overflowMenu`, and
+keep `title` for information that is also shown somewhere else. Android's
+Back closes an open menu or suggestion list first, then goes back through
+the tab's pages.
 
 ## ui.overflowMenu
 
@@ -522,6 +532,8 @@ aquamarine.ui.sortable(steps, { action: "reorder", label: (s) => s.text, value: 
 ```
 
 The person drags an item, or focuses it and presses Alt+Up or Alt+Down.
+On a touch screen they drag it by its grip, and a swipe anywhere else on
+the row scrolls the page.
 Each move calls `action("reorder", { order: ["<id>", ...] })` with every
 item's value in the new order.
 
@@ -537,7 +549,7 @@ aquamarine.ui.chart({ type: "spark", data: [3, 5, 2, 6, 4] });
 - `format(value)`: the text the tooltip and table show for a value.
 
 The app draws the chart in the theme's accent color, with a tooltip on
-hover and a table for screen readers. Charts work in widgets as well as
+hover or a tap and a table for screen readers. Charts work in widgets as well as
 tabs.
 
 ## ui.tabs
