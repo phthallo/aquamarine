@@ -61,7 +61,8 @@ COPY --from=wasm /out/wasm src/wasm
 # The commit and build time the app and GET /version report; "dev" without them.
 ARG AQUAMARINE_GIT_SHA= AQUAMARINE_BUILT_AT=
 # `pnpm build` without its wasm step, which the stage above ran.
-RUN pnpm exec vite build && mkdir -p /src/clients/app && mv dist /src/clients/app/dist
+RUN pnpm exec vite build && node script/precompress.mjs dist && \
+    mkdir -p /src/clients/app && mv dist /src/clients/app/dist
 
 FROM deps AS server
 ENV CARGO_BUILD_JOBS=2

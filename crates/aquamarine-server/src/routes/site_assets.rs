@@ -3,12 +3,21 @@
 //! assets/site/ (application.css in assets/) and are compiled into release
 //! builds (see [`crate::embed`]).
 use std::borrow::Cow;
+use std::collections::HashMap;
+use std::io::Write;
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use axum::Router;
-use axum::http::header;
+use axum::body::Bytes;
+use axum::extract::RawQuery;
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
+use flate2::Compression;
+use flate2::write::GzEncoder;
+use sha2::{Digest, Sha256};
 
+use super::web_app::{accepts, compressible};
 use crate::AppState;
 use crate::embed::embedded_bytes;
 
@@ -110,26 +119,157 @@ pub fn router() -> Router<AppState> {
     FILES
         .iter()
         .fold(Router::new(), |router, &(path, content_type, body)| {
-            router.route(path, get(move || async move { serve(content_type, body) }))
+            router.route(
+                path,
+                get(
+                    move |headers: HeaderMap, RawQuery(query): RawQuery| async move {
+                        serve(path, content_type, body, &headers, query.as_deref()).await
+                    },
+                ),
+            )
         })
 }
 
-/// The paths carry no digest, so a deploy's new file must replace the old one
-/// within the hour.
+/// A file's body, the digest its ETag and `?v=` carry, and its brotli and
+/// gzip copies when the type compresses and the copy is smaller.
+struct Prepared {
+    digest: String,
+    body: Bytes,
+    br: Option<Bytes>,
+    gzip: Option<Bytes>,
+}
+
+/// Prepared files by path. Debug builds read a file on each request, so an
+/// entry is made again when its digest changes.
+static PREPARED: LazyLock<Mutex<HashMap<&'static str, Arc<Prepared>>>> =
+    LazyLock::new(Mutex::default);
+
+fn digest(body: &[u8]) -> String {
+    crate::auth::hex(&Sha256::digest(body)[..8])
+}
+
+fn prepared(path: &'static str, content_type: &str, body: Body) -> Arc<Prepared> {
+    let body = match body() {
+        Cow::Borrowed(bytes) => Bytes::from_static(bytes),
+        Cow::Owned(bytes) => Bytes::from(bytes),
+    };
+    let digest = digest(&body);
+    let mut files = PREPARED.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(file) = files.get(path).filter(|file| file.digest == digest) {
+        return file.clone();
+    }
+    let smaller = |copy: Vec<u8>| (copy.len() < body.len()).then(|| Bytes::from(copy));
+    let media = content_type.split(';').next().unwrap_or_default();
+    let (br, gzip) = if compressible(media) {
+        (smaller(brotli_11(&body)), smaller(gzip_9(&body)))
+    } else {
+        (None, None)
+    };
+    let file = Arc::new(Prepared {
+        digest,
+        body,
+        br,
+        gzip,
+    });
+    files.insert(path, file.clone());
+    file
+}
+
+fn brotli_11(body: &[u8]) -> Vec<u8> {
+    let mut out = brotli::CompressorWriter::new(Vec::new(), 4096, 11, 22);
+    // Writing to a Vec cannot fail.
+    let _ = out.write_all(body);
+    out.into_inner()
+}
+
+fn gzip_9(body: &[u8]) -> Vec<u8> {
+    let mut out = GzEncoder::new(Vec::new(), Compression::best());
+    let _ = out.write_all(body);
+    out.finish().unwrap_or_default()
+}
+
+/// `path` with `?v=` and its digest, for a page to link so the file can be
+/// cached for good. A path with no file here comes back as it is.
+pub(crate) fn versioned(path: &'static str) -> String {
+    match FILES.iter().find(|(p, ..)| *p == path) {
+        Some(&(path, _, body)) => format!("{path}?v={}", digest(&body())),
+        None => path.to_string(),
+    }
+}
+
+/// An unversioned path may get a new file with a deploy, so it is cached
+/// for an hour and then revalidated with its ETag.
 const CACHE_CONTROL: &str = if cfg!(debug_assertions) {
     "no-cache"
 } else {
     "public, max-age=3600"
 };
+const VERSIONED_CACHE_CONTROL: &str = if cfg!(debug_assertions) {
+    "no-cache"
+} else {
+    "public, max-age=31536000, immutable"
+};
 
-fn serve(content_type: &'static str, body: Body) -> Response {
-    (
-        [
-            (header::CONTENT_TYPE, content_type),
-            (header::CACHE_CONTROL, CACHE_CONTROL),
-            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-        ],
-        body(),
-    )
-        .into_response()
+/// Whether `If-None-Match` names `etag`, by weak comparison as RFC 9110
+/// asks for GET.
+fn matches(headers: &HeaderMap, etag: &str) -> bool {
+    let bare = |tag: &str| tag.trim().trim_start_matches("W/").to_string();
+    headers
+        .get_all(header::IF_NONE_MATCH)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .any(|tag| tag.trim() == "*" || bare(tag) == bare(etag))
+}
+
+async fn serve(
+    path: &'static str,
+    content_type: &'static str,
+    body: Body,
+    headers: &HeaderMap,
+    query: Option<&str>,
+) -> Response {
+    // Brotli at quality 11 takes a while on a large file, once per file.
+    let Ok(file) = tokio::task::spawn_blocking(move || prepared(path, content_type, body)).await
+    else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    let current = query.is_some_and(|query| {
+        form_urlencoded::parse(query.as_bytes()).any(|(k, v)| k == "v" && v == file.digest)
+    });
+    let (encoding, bytes, suffix) = match (&file.br, &file.gzip) {
+        (Some(br), _) if accepts(headers, "br") => (Some("br"), br.clone(), "-br"),
+        (_, Some(gzip)) if accepts(headers, "gzip") => (Some("gzip"), gzip.clone(), "-gz"),
+        _ => (None, file.body.clone(), ""),
+    };
+    let etag = format!("\"{}{suffix}\"", file.digest);
+    let cache = if current {
+        VERSIONED_CACHE_CONTROL
+    } else {
+        CACHE_CONTROL
+    };
+    let mut response = if matches(headers, &etag) {
+        StatusCode::NOT_MODIFIED.into_response()
+    } else {
+        let mut response = bytes.into_response();
+        let out = response.headers_mut();
+        out.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
+        out.insert(
+            header::X_CONTENT_TYPE_OPTIONS,
+            HeaderValue::from_static("nosniff"),
+        );
+        if let Some(encoding) = encoding {
+            out.insert(header::CONTENT_ENCODING, HeaderValue::from_static(encoding));
+        }
+        response
+    };
+    let out = response.headers_mut();
+    out.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
+    if let Ok(value) = HeaderValue::from_str(&etag) {
+        out.insert(header::ETAG, value);
+    }
+    if file.br.is_some() || file.gzip.is_some() {
+        out.insert(header::VARY, HeaderValue::from_static("accept-encoding"));
+    }
+    response
 }

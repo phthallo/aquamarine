@@ -16,6 +16,7 @@ use base64::engine::general_purpose::STANDARD;
 use serde_json::json;
 
 use super::sessions;
+use super::site_assets::versioned;
 use crate::browser::{self, Browser, esc, html, logo, redirect};
 use crate::embed::embedded_str;
 use crate::version::{self, REPO, VERSION};
@@ -49,6 +50,10 @@ pub(super) enum Section {
     Docs,
     Download,
 }
+
+/// The hero text's font, which the browser would otherwise find only after
+/// app.css. Unversioned, because app.css asks for it at this path.
+pub(super) const FONT_PRELOAD: &str = r#"<link rel="preload" href="/assets/geist-latin.woff2" as="font" type="font/woff2" crossorigin>"#;
 
 /// A fresh script nonce (`SecureRandom.base64(16)`).
 pub(super) fn nonce() -> String {
@@ -136,7 +141,7 @@ pub(super) fn site_response(b: &mut Browser, nonce: &str, page: &SitePage<'_>) -
     <meta name="color-scheme" content="light dark">
     {description}
     <meta name="csp-nonce" content="{nonce}" />
-    <link rel="icon" href="/icon.svg" type="image/svg+xml">
+    <link rel="icon" href="{icon}" type="image/svg+xml">
     <script nonce="{nonce}">
 //<![CDATA[
 document.documentElement.classList.add("js");
@@ -154,9 +159,9 @@ try {{
 
 //]]>
 </script>
-    <link rel="stylesheet" href="/assets/app.css" />
+    <link rel="stylesheet" href="{app_css}" />
     {scripts}
-    <script src="/assets/public.js" defer="defer" nonce="{nonce}"></script>
+    <script src="{public_js}" defer="defer" nonce="{nonce}"></script>
     {head}{live_reload}
   </head>
   <body class="site">
@@ -182,6 +187,9 @@ try {{
 </html>
 "#,
         logo = logo(20),
+        icon = versioned("/icon.svg"),
+        app_css = versioned("/assets/app.css"),
+        public_js = versioned("/assets/public.js"),
         footer = footer(VERSION, version::full_commit(), version::release_tag()),
         scripts = site_script_tags(),
         head = page.head,
@@ -332,9 +340,13 @@ pub(super) fn self_host(base_url: &str) -> String {
 async fn show(mut b: Browser) -> Response {
     let nonce = nonce();
     let head = format!(
-        r#"<script src="/assets/home.js" defer="defer" nonce="{nonce}"></script>
-<script src="/assets/dusk.js" defer="defer" nonce="{nonce}"></script>
-<script src="/assets/download.js" defer="defer" nonce="{nonce}"></script>"#
+        r#"{FONT_PRELOAD}
+<script src="{home}" defer="defer" nonce="{nonce}"></script>
+<script src="{dusk}" defer="defer" nonce="{nonce}"></script>
+<script src="{download}" defer="defer" nonce="{nonce}"></script>"#,
+        home = versioned("/assets/home.js"),
+        dusk = versioned("/assets/dusk.js"),
+        download = versioned("/assets/download.js"),
     );
     let release = super::download::latest_version().await;
     let body = page(&b.base_url(), b.signed_in.is_some(), release.as_deref());

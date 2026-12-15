@@ -23,6 +23,7 @@ use uuid::Uuid;
 
 use crate::auth::{self, Session};
 use crate::params::{self, Params};
+use crate::routes::site_assets::versioned;
 use crate::verifier::{self, Verifier};
 use crate::{ApiError, AppState, site, time, token};
 
@@ -541,10 +542,10 @@ impl Browser {
     <meta name="color-scheme" content="light dark">
     <meta name="csrf-param" content="authenticity_token" />
 <meta name="csrf-token" content="{token}" />{nonce}
-    <link rel="icon" href="/icon.svg" type="image/svg+xml">
-    <link rel="stylesheet" href="/assets/app.css" />
-    <script src="/assets/public.js" defer="defer"></script>
-    <script src="/assets/dusk.js" defer="defer"></script>
+    <link rel="icon" href="{icon}" type="image/svg+xml">
+    <link rel="stylesheet" href="{app_css}" />
+    <script src="{public_js}" defer="defer"></script>
+    <script src="{dusk_js}" defer="defer"></script>
   </head>
   <body>
     <main class="public">
@@ -561,6 +562,10 @@ impl Browser {
             title = esc(title),
             width = width.unwrap_or("400px"),
             logo = logo(22),
+            icon = versioned("/icon.svg"),
+            app_css = versioned("/assets/app.css"),
+            public_js = versioned("/assets/public.js"),
+            dusk_js = versioned("/assets/dusk.js"),
         )
     }
 

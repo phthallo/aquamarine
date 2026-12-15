@@ -13,7 +13,8 @@ use chrono::NaiveDate;
 use serde_json::Value;
 use tokio::sync::Mutex;
 
-use super::home::{Section, SitePage, WEB_LABEL, nonce, site_response};
+use super::home::{FONT_PRELOAD, Section, SitePage, WEB_LABEL, nonce, site_response};
+use super::site_assets::versioned;
 use crate::AppState;
 use crate::browser::{Browser, esc};
 use crate::embed::embedded_str;
@@ -68,8 +69,11 @@ async fn show(mut b: Browser) -> Response {
     let release = latest().await;
     let nonce = nonce();
     let head = format!(
-        r#"<link rel="stylesheet" href="/assets/download.css" />
-<script src="/assets/download.js" defer="defer" nonce="{nonce}"></script>"#
+        r#"{FONT_PRELOAD}
+<link rel="stylesheet" href="{css}" />
+<script src="{js}" defer="defer" nonce="{nonce}"></script>"#,
+        css = versioned("/assets/download.css"),
+        js = versioned("/assets/download.js"),
     );
     let body = render(release.as_ref(), b.signed_in.is_some());
     site_response(
