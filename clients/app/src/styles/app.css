@@ -908,6 +908,11 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
 .tree-row .tree-note { flex: none; font-size: var(--text-xs); color: var(--ink-3); }
 .tree-row .count { font-size: var(--text-2xs); color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .tree-row.note { padding-left: calc(24px + var(--depth, 0) * 14px); }
+/* The sidebar tree renders every note on every route. A skipped row keeps its
+   padding and min-height, so the intrinsic content height is 0 and the row
+   still matches the real height at every density. The detail tree on Notes is
+   left out because skipping its rows made scrolling it slower. */
+.page-tree:not(.detail) .tree-row { content-visibility: auto; contain-intrinsic-size: auto 0px; }
 .page-tree .chevron { flex: none; color: var(--ink-3); transition: transform 150ms var(--ease-out); }
 .page-tree [aria-expanded="true"] > .chevron { transform: rotate(90deg); }
 .page-tree .rename { flex: 1; min-width: 0; font: inherit; padding: 0 4px; border: 1px solid var(--accent); border-radius: var(--radius-sm); background: var(--bg); color: var(--ink); }
