@@ -55,7 +55,10 @@ function bend(start: Point, a: Side, end: Point, b: Side): Point[] | null {
   return leaves && enters ? [start, corner, end] : null;
 }
 
-const svgPoints = (points: Point[]) => points.map((p) => `${p.x},${p.y}`).join(" ");
+// The label sits on the bend, or halfway along a straight arrow.
+export const labelAt = (p: Point[]): Point => (p.length === 3 ? p[1] : { x: (p[0].x + p[1].x) / 2, y: (p[0].y + p[1].y) / 2 });
+
+const svgPoints =(points: Point[]) => points.map((p) => `${p.x},${p.y}`).join(" ");
 
 export function Edges(props: {
   edges: readonly CanvasEdge[];
@@ -78,8 +81,6 @@ export function Edges(props: {
             const from = props.node(edge.fromNode), to = props.node(edge.toNode);
             return from && to ? edgePoints(edge, from, to) : null;
           };
-          // The label sits on the bend, or halfway along a straight arrow.
-          const labelAt = (p: Point[]) => (p.length === 3 ? p[1] : { x: (p[0].x + p[1].x) / 2, y: (p[0].y + p[1].y) / 2 });
           return (
             <Show when={ends()}>
               {(e) => (
