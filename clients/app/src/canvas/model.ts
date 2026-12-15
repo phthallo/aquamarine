@@ -44,16 +44,29 @@ const holdsNul = (v: unknown): boolean =>
     : Array.isArray(v) ? v.some(holdsNul)
       : isObject(v) && Object.entries(v).some(([k, x]) => k.includes("\0") || holdsNul(x));
 
+// JSON text holds a NUL only as an escape, \u0000, that no backslash escapes.
+const NUL_ESCAPE = /(?:^|[^\\])(?:\\\\)*\\u0000/;
+
 // The first thing that keeps `body` from being a canvas the server stores,
 // worded as the server's 422 (crates/aquamarine-server/src/routes/pages/canvas.rs),
 // or null. An empty body is an empty canvas.
 export function canvasProblem(body: string): string | null {
-  if (body === "") return null;
-  if (new TextEncoder().encode(body).length > BODY_LIMIT) return "is too long (maximum is 2 MB)";
+  return check(body).problem;
+}
+
+function check(body: string): { problem: string | null; canvas?: Record<string, unknown> } {
+  if (body === "") return { problem: null, canvas: {} };
+  // UTF-8 takes at most 3 bytes for each UTF-16 unit.
+  if (body.length * 3 > BODY_LIMIT && new TextEncoder().encode(body).length > BODY_LIMIT) return { problem: "is too long (maximum is 2 MB)" };
   let canvas: unknown;
-  try { canvas = JSON.parse(body); } catch { return "is not a JSON object"; }
-  if (!isObject(canvas)) return "is not a JSON object";
-  if (Object.values(canvas).some(holdsNul)) return "holds a NUL character";
+  try { canvas = JSON.parse(body); } catch { return { problem: "is not a JSON object" }; }
+  if (!isObject(canvas)) return { problem: "is not a JSON object" };
+  if (NUL_ESCAPE.test(body) && Object.values(canvas).some(holdsNul)) return { problem: "holds a NUL character" };
+  const problem = shapeProblem(canvas);
+  return problem ? { problem } : { problem: null, canvas };
+}
+
+function shapeProblem(canvas: Record<string, unknown>): string | null {
   for (const key of ["nodes", "edges"]) {
     if (key in canvas && !Array.isArray(canvas[key])) return `has ${key} that is not a list`;
   }
@@ -100,8 +113,8 @@ export function canvasProblem(body: string): string | null {
 
 // The canvas in `body`, or null when it is not one the server would store.
 export function parseCanvas(body: string): Canvas | null {
-  if (canvasProblem(body) != null) return null;
-  const canvas = body === "" ? {} : JSON.parse(body) as Record<string, unknown>;
+  const { canvas } = check(body);
+  if (!canvas) return null;
   return { ...canvas, nodes: (canvas.nodes ?? []) as CanvasNode[], edges: (canvas.edges ?? []) as CanvasEdge[] };
 }
 
@@ -154,9 +167,9 @@ export function fileCanvasName(path: string): string | null {
   return /^.+\.canvas$/i.test(name) ? `${name.slice(0, -7)}.canvas` : null;
 }
 
-// The Markdown of the text cards, for the links and references they hold.
-export function canvasMarkdown(canvas: Canvas): string {
-  return canvas.nodes.filter((n): n is TextNode => n.type === "text").map((n) => n.text).join("\n\n");
+// The Markdown of each text card, for the links and references they hold.
+export function canvasTexts(canvas: Canvas): string[] {
+  return canvas.nodes.flatMap((n) => (n.type === "text" ? [n.text] : []));
 }
 
 // The notes and canvases a canvas's file cards show: by id where a card
