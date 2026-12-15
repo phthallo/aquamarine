@@ -464,10 +464,11 @@ function PageEditor(props: PageViewProps) {
   }
 
   // The title wraps instead of scrolling sideways, so its height follows
-  // the text and the pane width.
+  // the text and the pane width. A canvas title is one line at the pill's
+  // height, and a height measured before the pill is laid out is 0.
   let titleField: HTMLTextAreaElement | undefined;
   function fitTitle() {
-    if (!titleField) return;
+    if (!titleField || page()?.kind === "canvas") return;
     titleField.style.height = "auto";
     titleField.style.height = `${titleField.scrollHeight}px`;
   }
