@@ -579,6 +579,17 @@ impl Save {
             // A canvas has no frontmatter or tags of its own; its links are
             // its note cards and the links in its text cards.
             let canvas = self.page.kind == canvas::KIND;
+            // A note card names its note by path; the note's id is kept
+            // with it when exactly one note is at that path.
+            if canvas && canvas::problem(&self.page.body).is_none() {
+                let paths = canvas::unlinked_note_paths(&self.page.body);
+                if !paths.is_empty() {
+                    let found = vault::only_note_at(conn, account, &paths).await?;
+                    if let Some(body) = canvas::with_pages(&self.page.body, &found) {
+                        self.page.body = body;
+                    }
+                }
+            }
             let parsed = if canvas {
                 text::Parsed {
                     link_titles: canvas::link_titles(&self.page.body),

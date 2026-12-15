@@ -341,7 +341,8 @@ variants are in unit 20: until then a request carrying `ciphertext` answers
   `pages/batch-sealed`)
 
 Canvases (`kind: "canvas"`, cases `pages/canvas-links`,
-`pages/canvas-link-targets`, `pages/canvas-plugin-nodes`,
+`pages/canvas-export-note-ids`, `pages/canvas-link-targets`,
+`pages/canvas-plugin-nodes`,
 `pages/canvas-refused`, `pages/canvas-search-and-export`,
 `mcp/canvas-notes`, `ai/ask-reads-canvas-cards`): the body is a JSON
 Canvas 1.0 file, and an empty body is an empty canvas. A plain body that is
@@ -365,9 +366,13 @@ canvas. Search (`GET /search`, the AI's `notes_list`) and Ask's search
 answers read its text nodes, group labels and edge labels, not the JSON;
 the snippet, and the text Ask sends the model, come from them. The
 workspace folder export writes it as `<path>.canvas` holding the body
-(`{}` when empty), its file node paths as they are: when two notes share a
-path and one is numbered " (2)", the export cannot tell which one a file
-node meant. The AI's `notes_get` answers `canvas` (cards with id,
+(`{}` when empty). A note card keeps its note's id in
+`x_aquamarine_page`: saving a plain canvas adds it to a file node without
+one when exactly one active note is at the node's path (`Work/Budget.md`,
+any case), and the export sets the `file` of each node with an id to the
+path that note was written to, " (2)" included. A node without an id keeps
+its path. A canvas is written again only when a node changed, and then its
+fields are in name order. The AI's `notes_get` answers `canvas` (cards with id,
 kind, title or text, position and size, and connections) in place of
 `body`; `notes_update` with a body, `notes_append` and
 `notes_replace_section` refuse a canvas.
