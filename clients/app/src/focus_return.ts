@@ -1,3 +1,5 @@
+import { nextTask } from "./next_task";
+
 // Lists and the timeline draw their rows again when a record changes, and
 // menus, popovers and dialogs can close with their trigger gone. The browser
 // then drops focus to the page, and a keyboard user starts again from the
@@ -87,7 +89,9 @@ export function forgetFocus() {
 
 function focusHeading(root: Element) {
   if (!lost()) return false;
-  const heading = root.querySelector<HTMLElement>("h1");
+  // A heading in a note's text is the editor's to draw: marking it redraws
+  // it, which drops focus and starts this again.
+  const heading = [...root.querySelectorAll<HTMLElement>("h1")].find((h) => !h.closest("[contenteditable]"));
   if (!heading) return false;
   if (!heading.hasAttribute("tabindex")) heading.tabIndex = -1;
   heading.focus({ preventScroll: true });
@@ -126,10 +130,15 @@ export function watchFocus() {
   const left = () => { last = null; };
   // A control still shown that lost focus with nothing opened from it was
   // blurred on purpose, as Escape on a card does.
+  // One try per task: moving focus can change the page, which calls this
+  // again before the browser draws or takes input.
+  let tried = false;
   const changed = () => {
-    if (!last || !lost()) return;
+    if (!last || !lost() || tried) return;
     const el = last.el;
     if (!last.heading && !away && el.isConnected && !el.matches(":disabled") && (el.checkVisibility?.() ?? true)) { last = null; return; }
+    tried = true;
+    nextTask(() => { tried = false; });
     returnTo(last);
   };
   // A modal menu or dialog hides the rest of the page until it has closed,
