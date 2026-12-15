@@ -293,7 +293,6 @@ fn wait_for<T>(
     }
 }
 
-const PORT: u16 = 3975;
 const TURNS: &[&str] = &[
     r#"{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"c1","type":"function","function":{"name":"notes_append","arguments":"{\"date\":\"today\",\"text\":\"MARK-APPEND on 21 November [[2026-11-21]]\"}"}},{"id":"c2","type":"function","function":{"name":"tasks_create","arguments":"{\"title\":\"MARK-HELD\"}"}}]},"finish_reason":"tool_calls"}]}"#,
     r#"{"choices":[{"message":{"role":"assistant","content":"Done on the runner."},"finish_reason":"stop"}]}"#,
@@ -450,7 +449,8 @@ fn runs_a_device_workflow(env: &Env) -> Outcome {
     }
 
     // A due device workflow that saves at once.
-    let base_url = format!("http://127.0.0.1:{PORT}/v1");
+    let port = super::ai::free_port()?;
+    let base_url = format!("http://127.0.0.1:{port}/v1");
     ws.create(
         "/ai/providers",
         json!({ "name": "Local", "kind": "openai", "base_url": base_url, "model": "llama3" }),
@@ -474,7 +474,7 @@ fn runs_a_device_workflow(env: &Env) -> Outcome {
 
     let requests = Arc::new(Mutex::new(Vec::new()));
     let stop = Arc::new(AtomicBool::new(false));
-    let listener = super::ai::listen_in_turn(PORT, requests.clone(), stop.clone(), TURNS)?;
+    let listener = super::ai::listen_in_turn(port, requests.clone(), stop.clone(), TURNS)?;
     let run = Process(command(&["run"]).spawn().map_err(|e| e.to_string())?);
     let applied = wait_for("the note write to be applied", || {
         let status: Option<String> = env.scalar(

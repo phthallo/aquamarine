@@ -27,13 +27,14 @@ fn finished_webhook(env: &Env) -> Outcome {
 
     let deliveries = Arc::new(Mutex::new(Vec::new()));
     let stop = Arc::new(AtomicBool::new(false));
-    let listener = super::settings::listen(deliveries.clone(), stop.clone())?;
+    let port = super::ai::free_port()?;
+    let listener = super::settings::listen(port, deliveries.clone(), stop.clone())?;
     let result = (|| {
         let ws = env.workspace()?;
         let hook = ws.made(
             "POST",
             "/settings/webhooks",
-            json!({ "url": "http://127.0.0.1:3989/hook", "events": ["focus_session.finished"] }),
+            json!({ "url": format!("http://127.0.0.1:{port}/hook"), "events": ["focus_session.finished"] }),
         )?;
         let secret = hook["secret"].as_str().ok_or("no secret")?.to_string();
         let id = ws.create("/focus_sessions", json!({ "planned_minutes": 25 }))?;

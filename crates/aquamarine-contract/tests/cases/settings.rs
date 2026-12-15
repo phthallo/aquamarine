@@ -223,17 +223,19 @@ impl Delivery {
     }
 }
 
-/// Port 3989 on loopback, taking requests until `stop` is set and
-/// answering each with an empty 200.
+/// `port` on loopback, taking requests until `stop` is set and answering
+/// each with an empty 200.
 pub(super) fn listen(
+    port: u16,
     deliveries: std::sync::Arc<std::sync::Mutex<Vec<Delivery>>>,
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
 ) -> Result<std::thread::JoinHandle<()>, String> {
-    listen_answering(deliveries, stop, "")
+    listen_answering(port, deliveries, stop, "")
 }
 
 /// [`listen`], answering each request with a 200 carrying `json`.
 pub(super) fn listen_answering(
+    port: u16,
     deliveries: std::sync::Arc<std::sync::Mutex<Vec<Delivery>>>,
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     json: &'static str,
@@ -241,8 +243,8 @@ pub(super) fn listen_answering(
     use std::io::{Read, Write};
     use std::sync::atomic::Ordering;
 
-    let listener = std::net::TcpListener::bind("127.0.0.1:3989")
-        .map_err(|e| format!("cannot listen on 127.0.0.1:3989: {e}"))?;
+    let listener = std::net::TcpListener::bind(("127.0.0.1", port))
+        .map_err(|e| format!("cannot listen on 127.0.0.1:{port}: {e}"))?;
     listener.set_nonblocking(true).map_err(|e| e.to_string())?;
     Ok(std::thread::spawn(move || {
         while !stop.load(Ordering::Relaxed) {
@@ -309,13 +311,15 @@ fn webhook_delivery(env: &Env) -> Outcome {
     let deliveries = Arc::new(Mutex::new(Vec::new()));
     let stop = Arc::new(AtomicBool::new(false));
     let mut listener = None;
+    // Fixed for the case: the retried delivery goes to the same address.
+    let port = super::ai::free_port()?;
     let result = (|| {
         let ws = env.workspace()?;
         let hook = ws.made(
             "POST",
             "/settings/webhooks",
             json!({
-                "url": "http://127.0.0.1:3989/hook",
+                "url": format!("http://127.0.0.1:{port}/hook"),
                 "events": ["task.created", "task.completed", "page.updated"],
             }),
         )?;
@@ -341,7 +345,7 @@ fn webhook_delivery(env: &Env) -> Outcome {
             }
             std::thread::sleep(std::time::Duration::from_millis(100));
         };
-        listener = Some(listen(deliveries.clone(), stop.clone())?);
+        listener = Some(listen(port, deliveries.clone(), stop.clone())?);
         ws.post(&format!("/tasks/{task}/complete"), json!({}))?
             .ok()?;
         while deliveries.lock().unwrap().len() < 2 && std::time::Instant::now() < deadline {
