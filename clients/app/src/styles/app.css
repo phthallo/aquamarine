@@ -816,6 +816,11 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
 .workspace-list .label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .workspace-list .workspace-more { color: var(--ink-2); font-size: var(--text-xs); }
 .workspace-list .hint { flex: none; font-size: var(--text-xs); color: var(--ink-3); }
+/* Shown on the row in hand only, so it does not repeat down the list; the
+   other rows keep it in their accessible name. */
+.workspace-list :is(button, [role="option"]):not([aria-selected="true"]) .hint { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.workspace-list :is(button, [role="option"]):focus-visible .hint { position: static; width: auto; height: auto; overflow: visible; clip: auto; }
+.workspace-list :is(button, [role="option"]):hover .hint { position: static; width: auto; height: auto; overflow: visible; clip: auto; }
 .workspace-list svg { flex: none; color: var(--accent-text); }
 .workspace-none { margin: 0; padding: 6px var(--space); font-size: var(--text-sm); color: var(--ink-3); }
 @media (pointer: coarse) { .workspace-list :is(button, [role="option"]) { min-height: 44px; } }
