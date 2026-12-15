@@ -202,17 +202,18 @@ export function clearNote() {
   if (noteBox && !noteBox.hidden) hideNote(noteBox);
 }
 
-// On wide screens the note moves up off anything fixed or sticky under it,
-// such as Today's tray or a document's status line, off the first-run foot,
-// and off an open dialog. Phones show the note as a strip along the top
-// instead (app.css). Screens change under a note that stays, so it is placed
-// again once the page has stopped changing for QUIET_MS: a pan, a drag or a
-// script animation writes styles every frame, and placing the note measures
-// the page. Under a modal dialog the page takes no pointer events, so
-// elementsFromPoint finds only the dialog.
-// A bar along the bottom that is neither fixed nor sticky, such as a grid
-// row or a toolbar floating inside its pane, carries data-bottom-chrome.
-const IN_FLOW_BARS = ".gate-foot, .gate-actions, [role=dialog], [role=alertdialog], [data-bottom-chrome]";
+// On wide screens the note moves up off the bars along the bottom: Today's
+// tray, a document's status line, the first-run foot, an open dialog. Phones
+// show the note as a strip along the top instead (app.css). Only the bars
+// listed here are measured, never the whole page: hit-testing a long list
+// takes about 10 ms a point. A new bar along the bottom carries
+// data-bottom-chrome. Screens change under a note that stays, so it is
+// placed again on resize and when a bar comes, goes or changes, once that
+// has stopped for QUIET_MS.
+const BARS = ".gate-foot, .gate-actions, [role=dialog], [role=alertdialog], [data-bottom-chrome], .doc-status, .ai-pill-ask, .ai-receipt";
+// Under a modal dialog only the dialog counts: the page behind takes no
+// pointer events and the dialog's scrim covers it.
+const DIALOGS = "[role=dialog], [role=alertdialog]";
 const CONTROLS = "a[href], button, input, textarea, select, [contenteditable], [role=button], [tabindex]:not([tabindex='-1'])";
 const TALL_BAR = 200;
 const NOTE_GAP = 8;
@@ -226,18 +227,26 @@ function placeWhenQuiet() {
   quiet = setTimeout(queuePlace, QUIET_MS);
 }
 
-// elementsFromPoint lists every element at the point, ancestors included,
-// so each is checked on its own.
+// The bars on the page when the note was last placed.
+let known: Element[] = [];
+
+// True when a change may have moved, added or removed a bar.
+function touchesBar(record: MutationRecord, note: HTMLElement) {
+  const target = record.target;
+  if (!(target instanceof Element) || note.contains(target)) return false;
+  if (target.closest(BARS)) return true;
+  // A class or style on an ancestor can show, hide or move the bars in it.
+  const holds = (n: Element) => known.some((bar) => n.contains(bar));
+  if (record.type === "attributes") return holds(target);
+  for (const n of record.removedNodes) if (n instanceof Element && holds(n)) return true;
+  for (const n of record.addedNodes) if (n instanceof Element && (n.matches(BARS) || n.querySelector(BARS))) return true;
+  return false;
+}
+
 function isBar(el: Element, note: HTMLElement) {
-  if (note.contains(el) || el === document.body || el === document.documentElement) return false;
+  if (note.contains(el)) return false;
   // A popover draws over the note (app.css), so the note stays where it is.
-  if (el.closest("[data-popper-positioner]")) return false;
-  if (el.matches(IN_FLOW_BARS)) return true;
-  const position = getComputedStyle(el).position;
-  if (position !== "fixed" && position !== "sticky") return false;
-  // A layer over the whole window, such as a dialog's scrim, is not a bar.
-  const r = el.getBoundingClientRect();
-  return r.top > 0 || r.bottom < window.innerHeight;
+  return !el.closest("[data-popper-positioner]");
 }
 
 function queuePlace() {
@@ -252,35 +261,31 @@ function placeNote() {
   if (!el || el.hidden) {
     watching?.disconnect();
     watching = null;
+    known = [];
     clearTimeout(quiet);
     window.removeEventListener("resize", queuePlace);
     return;
   }
   if (!watching && typeof MutationObserver === "function") {
     const note = el;
-    watching = new MutationObserver((records) => { if (records.some((r) => !note.contains(r.target))) placeWhenQuiet(); });
+    watching = new MutationObserver((records) => { if (records.some((r) => touchesBar(r, note))) placeWhenQuiet(); });
     watching.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style", "hidden", "open"] });
     window.addEventListener("resize", queuePlace);
   }
-  if (typeof document.elementsFromPoint !== "function" || getComputedStyle(el).bottom === "auto") return;
+  known = [...document.querySelectorAll(BARS)];
+  if (getComputedStyle(el).bottom === "auto") return;
   const note = el.getBoundingClientRect();
   // Measured where the note would be with no lift; the lift moves it up only.
   const lifted = Number.parseFloat(el.style.getPropertyValue("--note-lift")) || 0;
   const bottom = note.bottom + lifted;
-  const hits = new Set<Element>();
-  for (const x of [note.left + 2, (note.left + note.right) / 2, note.right - 2]) {
-    for (const y of [bottom - note.height, bottom - 1, bottom + NOTE_GAP - 1]) {
-      for (const hit of document.elementsFromPoint(x, y)) hits.add(hit);
-    }
-  }
   const across = (r: DOMRect) => r.width > 0 && r.height > 0 && r.left < note.right && r.right > note.left;
-  // A marked bar narrower than the note, such as the canvas toolbar in the
-  // middle of its pane, can sit between the points above.
-  for (const bar of document.querySelectorAll("[data-bottom-chrome]")) {
+  const modal = document.querySelector("[aria-modal=true]");
+  const bars: Element[] = [];
+  for (const bar of modal ? known.filter((b) => b.matches(DIALOGS)) : known) {
+    if (!isBar(bar, el)) continue;
     const r = bar.getBoundingClientRect();
-    if (across(r) && r.top < bottom + NOTE_GAP && r.bottom > bottom - note.height) hits.add(bar);
+    if (across(r) && r.top < bottom + NOTE_GAP && r.bottom > bottom - note.height) bars.push(bar);
   }
-  const bars = [...hits].filter((hit) => isBar(hit, el));
   // A short bar is cleared whole. A tall one, such as Today's side column or
   // a long dialog, only of its controls, so the note does not end up at the
   // top of it.

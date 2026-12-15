@@ -179,7 +179,7 @@ describe("saving on close", () => {
     store.stop();
   });
 
-  it("writes the queued records copy within 500 ms without a close event, for a start after a crash to restore", async () => {
+  it("writes the queued records copy shortly after the last change without a close event, for a start after a crash to restore", async () => {
     const server = fakeServer();
     const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
     const store = new Store(storage, { fetch: server.fetch });
@@ -225,7 +225,7 @@ describe("saving on close", () => {
     store.stop();
   });
 
-  it("writes the records copy once for a run of changes, with the last one", async () => {
+  it("writes the records copy once for a run of changes, after the last one, so it never lands between two of them", async () => {
     const server = fakeServer();
     const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
     const store = new Store(storage, { fetch: server.fetch });
@@ -236,12 +236,16 @@ describe("saving on close", () => {
     await store.saveNow();
     const writes = vi.spyOn(storage, "setItem");
     vi.useFakeTimers();
-    for (let i = 1; i <= 50; i++) await store.updatePage(page.id, { body: `v${i}` });
     const copies = () => writes.mock.calls.filter(([k]) => k === SNAPSHOT);
+    // Ticks in a list, 400 ms apart.
+    for (let i = 1; i <= 5; i++) {
+      await store.updatePage(page.id, { body: `v${i}` });
+      vi.advanceTimersByTime(400);
+    }
     expect(copies()).toHaveLength(0);
     vi.advanceTimersByTime(1000);
     expect(copies()).toHaveLength(1);
-    expect(JSON.parse(copies()[0][1]).pages.find((p: { title: string }) => p.title === "Draft").body).toBe("v50");
+    expect(JSON.parse(copies()[0][1]).pages.find((p: { title: string }) => p.title === "Draft").body).toBe("v5");
     store.stop();
   });
 
