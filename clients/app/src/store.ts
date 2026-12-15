@@ -500,6 +500,11 @@ export class Store extends EventTarget {
   private notices = new Map<string, Notification>();
   // The server's last answer per "from:to" range, oldest first.
   calendars = new Map<string, Calendar>();
+  // GET /calendar requests in flight, shared by the views asking for the
+  // same range before another write is sent or sync lands.
+  private calendarRequests = new Map<string, Promise<Calendar>>();
+  // Requests other than GET started through `fetchFn`.
+  private writesSent = 0;
   accounts: Account[] = [];
   error: string | null = null;
   syncing = false;
@@ -624,7 +629,11 @@ export class Store extends EventTarget {
     this.storage = storage;
     this._session = session;
     this._outboxDb = outboxDb(storage);
-    this.fetchFn = fetchFn;
+    // Extensions' requests go through it too, so every write is counted.
+    this.fetchFn = ((input, init) => {
+      if (init?.method && init.method !== "GET") this.writesSent++;
+      return (fetchFn ?? globalThis.fetch)(input, init);
+    }) as typeof globalThis.fetch;
     this.deviceName = deviceName;
     this._token = storage.getItem("token");
     this._account = account ?? session.getItem("account") ?? storage.getItem("account");
@@ -2043,15 +2052,27 @@ export class Store extends EventTarget {
     try {
       // A write being sent lands before the range is read back.
       if (this._flushing) await this._flushing;
-      const calendar = await this.api.calendar(from, to, zone);
-      if (this.stale(generation)) return calendar;
-      this.calendars.delete(key);
-      this.calendars.set(key, calendar);
-      for (const old of this.calendars.keys()) {
-        if (this.calendars.size <= CALENDARS_KEPT) break;
-        this.calendars.delete(old);
+      // A request sent before a write or a sync may miss it, so those start another.
+      const asked = `${generation}|${this.writesSent}|${this.syncedAt?.getTime()}|${key}`;
+      let request = this.calendarRequests.get(asked);
+      if (!request) {
+        request = this.api.calendar(from, to, zone).then((calendar) => {
+          if (this.stale(generation)) return calendar;
+          this.calendars.delete(key);
+          this.calendars.set(key, calendar);
+          for (const old of this.calendars.keys()) {
+            if (this.calendars.size <= CALENDARS_KEPT) break;
+            this.calendars.delete(old);
+          }
+          this.snapshot();
+          return calendar;
+        });
+        const sent = request;
+        this.calendarRequests.set(asked, sent);
+        void sent.catch(() => {}).finally(() => this.calendarRequests.delete(asked));
       }
-      this.snapshot();
+      const calendar = await request;
+      if (this.stale(generation)) return calendar;
       return this.withPendingEvents(calendar);
     } catch (e) {
       if (!(e instanceof ApiError) || !e.unreachable || this.stale(generation)) throw e;
