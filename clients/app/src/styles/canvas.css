@@ -1,0 +1,76 @@
+/* A canvas page (canvas/surface.tsx). The surface clips, and never scrolls:
+   panning moves .canvas-world with one transform. */
+.doc:has(> .canvas-surface) { max-width: none; }
+.canvas-surface {
+  --canvas-card: var(--surface);
+  --canvas-group: var(--surface-2);
+  position: relative;
+  flex: 1;
+  min-height: 320px;
+  overflow: clip;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  background-color: var(--bg);
+  background-image: radial-gradient(circle, var(--line) 1px, transparent 1px);
+  background-size: 24px 24px;
+  outline: none;
+  cursor: default;
+}
+.canvas-surface:focus-visible { box-shadow: inset 0 0 0 2px var(--focus); }
+.canvas-surface.panning { cursor: grab; }
+.canvas-rects { position: absolute; inset: 0; pointer-events: none; }
+.canvas-world { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; }
+
+.canvas-card {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--canvas-card);
+  color: var(--ink);
+  font-size: var(--text-md);
+  line-height: 1.4;
+  overflow: clip;
+  overflow-clip-margin: 12px;
+  outline: none;
+}
+.canvas-card.group { overflow: visible; padding: 0; border-style: dashed; background: color-mix(in srgb, var(--canvas-group) 50%, transparent); }
+.canvas-card.unknown { border-style: dashed; color: var(--ink-3); }
+.canvas-card.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.canvas-card:focus-visible { box-shadow: 0 0 0 2px var(--focus); }
+.canvas-card[data-color="1"] { --canvas-card: color-mix(in srgb, #e5484d 14%, var(--surface)); border-color: #e5484d; }
+.canvas-card[data-color="2"] { --canvas-card: color-mix(in srgb, #f76b15 14%, var(--surface)); border-color: #f76b15; }
+.canvas-card[data-color="3"] { --canvas-card: color-mix(in srgb, #ffc53d 18%, var(--surface)); border-color: #d6a500; }
+.canvas-card[data-color="4"] { --canvas-card: color-mix(in srgb, #30a46c 14%, var(--surface)); border-color: #30a46c; }
+.canvas-card[data-color="5"] { --canvas-card: color-mix(in srgb, #00a2c7 14%, var(--surface)); border-color: #00a2c7; }
+.canvas-card[data-color="6"] { --canvas-card: color-mix(in srgb, #8e4ec6 14%, var(--surface)); border-color: #8e4ec6; }
+
+.canvas-card-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.canvas-card-text { white-space: pre-wrap; overflow-wrap: anywhere; overflow: hidden; }
+.canvas-card-link { font-weight: 400; color: var(--ink-2); }
+.canvas-world[data-level="title"] .canvas-card { justify-content: center; }
+.canvas-group-label { position: absolute; bottom: 100%; left: 0; max-width: 100%; padding: 0 2px 4px; font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.canvas-handle { position: absolute; width: 12px; height: 12px; border: 2px solid var(--accent); border-radius: 50%; background: var(--surface); }
+.canvas-handle.edge { cursor: crosshair; }
+.canvas-handle[data-side="top"] { top: -7px; left: calc(50% - 6px); }
+.canvas-handle[data-side="bottom"] { bottom: -7px; left: calc(50% - 6px); }
+.canvas-handle[data-side="left"] { left: -7px; top: calc(50% - 6px); }
+.canvas-handle[data-side="right"] { right: -7px; top: calc(50% - 6px); }
+.canvas-handle.resize { right: -7px; bottom: -7px; border-radius: 2px; cursor: nwse-resize; }
+@media (pointer: coarse) { .canvas-handle { width: 20px; height: 20px; } }
+
+.canvas-edges { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
+.canvas-edge line { stroke: var(--ink-3); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.canvas-edge line.hit { stroke: transparent; stroke-width: 14; pointer-events: stroke; cursor: pointer; }
+.canvas-edge.selected line:not(.hit) { stroke: var(--accent); }
+.canvas-edge text { fill: var(--ink-2); font-size: var(--text-sm); paint-order: stroke; stroke: var(--bg); stroke-width: 4px; pointer-events: all; }
+.canvas-edge-draft { stroke: var(--accent); stroke-width: 2; stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; }
+.canvas-edge-input { position: absolute; transform: translate(-50%, -50%); width: 160px; font: inherit; font-size: var(--text-sm); }
+
+.canvas-marquee { position: absolute; border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); pointer-events: none; }
+.canvas-empty { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; color: var(--ink-3); pointer-events: none; }
