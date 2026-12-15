@@ -4,6 +4,7 @@ import { render, cleanup, fireEvent } from "@solidjs/testing-library";
 import { Columns3, List } from "lucide-solid";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "../src/ui/dropdown-menu";
 import { ViewPicker } from "../src/ui/view-picker";
+import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "../src/ui/context-menu";
 
 afterEach(cleanup);
 
@@ -83,6 +84,61 @@ describe("menus", () => {
       expect(left + 160).toBeLessThanOrEqual(1200);
     } finally {
       restore.forEach((spy) => spy.mockRestore());
+    }
+  });
+
+  // With a menu open the body ignores the pointer, so the browser hands a
+  // second right-click to <html>. jsdom does no hit testing: elementFromPoint
+  // stands in for what is under the pointer.
+  it("moves to the menu under a second right-click and leaves text fields their own menu", async () => {
+    render(() => (
+      <>
+        <ContextMenu>
+          <ContextMenuTrigger>Trip</ContextMenuTrigger>
+          <ContextMenuContent><ContextMenuItem>Rename trip</ContextMenuItem></ContextMenuContent>
+        </ContextMenu>
+        <ContextMenu>
+          <ContextMenuTrigger>Packing</ContextMenuTrigger>
+          <ContextMenuContent><ContextMenuItem>Rename packing</ContextMenuItem></ContextMenuContent>
+        </ContextMenu>
+        <p>Blank</p>
+        <input aria-label="Title" />
+      </>
+    ));
+    const byText = (text: string) => [...document.querySelectorAll("div")].find((el) => el.textContent === text)!;
+    const [trip, packing] = [byText("Trip"), byText("Packing")];
+    const blank = document.querySelector("p")!;
+    const field = document.querySelector("input")!;
+    let under: Element = packing;
+    const hit = vi.fn(() => under);
+    Object.defineProperty(document, "elementFromPoint", { value: hit, configurable: true });
+    // jsdom never ends a closing menu's exit animation, so a closed one stays in the tree.
+    const menus = () => [...document.querySelectorAll("[role=menu]:not([data-closed])")].map((m) => m.textContent);
+    const tick = () => new Promise((r) => setTimeout(r, 0));
+    // What the browser sends for a right-click while a menu is open.
+    const rightClickOver = (target: Element) => {
+      under = target;
+      fireEvent.pointerDown(document.documentElement, { button: 2, pointerType: "mouse" });
+      return fireEvent.contextMenu(document.documentElement, { button: 2, clientX: 40, clientY: 40 });
+    };
+    try {
+      fireEvent.contextMenu(trip, { clientX: 10, clientY: 10 });
+      await tick();
+      expect(menus()).toEqual(["Rename trip"]);
+
+      expect(rightClickOver(packing)).toBe(false);
+      await tick();
+      expect(menus()).toEqual(["Rename packing"]);
+
+      expect(rightClickOver(blank)).toBe(false);
+      await tick();
+      expect(menus()).toEqual([]);
+
+      fireEvent.contextMenu(trip, { clientX: 10, clientY: 10 });
+      await tick();
+      expect(rightClickOver(field)).toBe(true);
+    } finally {
+      delete (document as { elementFromPoint?: unknown }).elementFromPoint;
     }
   });
 
