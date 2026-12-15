@@ -23,6 +23,7 @@ import { Attachments, renameLinks, type Placed } from "./attachments";
 import { mergeCanvas } from "./canvas/merge";
 import { canvasTexts, fileNotes, parseCanvas } from "./canvas/model";
 import { outboxDb, storageOutbox, type OutboxDb } from "./outbox_db";
+import { takeBootMe } from "./boot_me";
 import { clearNote, clearUndo, errorText, note, undoWindow, undoWindowOver } from "./notify";
 import { withSection } from "./note_section";
 import { isNote, isNoteOrCanvas } from "./page_kind";
@@ -1641,7 +1642,9 @@ export class Store extends EventTarget {
       const api = this.api;
       // Before the first sign-in sync, /me names the person whose kept
       // writes to read. Its cursor serves below unless writes go out first.
-      let me: Me | null = this.me || this._outboxKey != null ? null : await api.me();
+      // The first refresh of a web page starts from the /me the page carries.
+      const booted = this.me || this._outboxKey != null ? null : takeBootMe(this.accountId);
+      let me: Me | null = booted ?? (this.me || this._outboxKey != null ? null : await api.me());
       if (this.stale(generation)) return;
       await this.loadOutbox(me?.user?.id);
       if (this.outbox.length) {
@@ -1679,6 +1682,17 @@ export class Store extends EventTarget {
       this.syncedAt = new Date();
       this.writeCopy("refreshed_at", Date.now());
       this.snapshot();
+      // The page made its /me when it loaded; ask again once the lists show.
+      // The cursor stays the one read before the lists.
+      if (booted && me === booted) {
+        void api.me().then((fresh) => {
+          if (this.stale(generation)) return;
+          this.dropLeftWorkspaces(fresh, this.accounts);
+          this.takeMe(fresh);
+          this.accounts = fresh.accounts;
+          this.changed();
+        }, () => {});
+      }
       // Loading the keys stores this workspace's encrypted collections on
       // this device (CollectionKeys.pin) for a later start with no network.
       // A load that fails is tried again on the next sync.

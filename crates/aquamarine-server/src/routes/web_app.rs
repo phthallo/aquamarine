@@ -4,15 +4,16 @@
 //! `public/client` links to it). The build is read from `AQUAMARINE_WEB_DIST`
 //! (default `clients/app/dist`) on each request, so the client can be
 //! rebuilt without restarting the server.
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::LazyLock;
 
-use axum::Router;
 use axum::body::Body;
-use axum::extract::{Path, State};
+use axum::extract::{ConnectInfo, FromRequestParts, Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
+use axum::{Json, Router};
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use chrono::{DateTime, Utc};
@@ -128,15 +129,24 @@ async fn page(mut b: Browser, state: AppState, account_id: String) -> Response {
         let boot = format!(
             r#"{{"server":{},"token":{},"account":{},"person":{}{flash}}}"#,
             serde_json::Value::String(b.base_url()),
-            serde_json::Value::String(token),
+            serde_json::Value::String(token.clone()),
             serde_json::Value::String(account.to_string()),
             serde_json::Value::String(user.id.to_string()),
         );
+        let me = boot_me(&state, &b, &token, account)
+            .await
+            .map(|me| {
+                format!(
+                    r#"<script type="application/json" id="boot-me">{}</script>"#,
+                    json_escape(&me)
+                )
+            })
+            .unwrap_or_default();
         let nonce = nonce();
         // Signing out ends this cookie session with `DELETE /session`,
         // which needs the CSRF token.
         let head = format!(
-            "<head><base href=\"/client/\"><script nonce=\"{nonce}\">\n//<![CDATA[\n{}\n//]]>\n</script><meta name=\"csrf-token\" content=\"{}\">",
+            "<head><base href=\"/client/\"><script nonce=\"{nonce}\">\n//<![CDATA[\n{}\n//]]>\n</script>{me}<meta name=\"csrf-token\" content=\"{}\">",
             bootstrap(&json_escape(&boot)),
             b.csrf_token()
         );
@@ -150,6 +160,30 @@ async fn page(mut b: Browser, state: AppState, account_id: String) -> Response {
     }
     .await;
     b.finish(r)
+}
+
+/// What `GET /me` answers the page's own token in `account`, so the client's
+/// first refresh starts without that round trip. It goes through the same
+/// extractor and handler as the request would, so it holds nothing more.
+/// Nothing when that fails: the client then asks itself.
+async fn boot_me(state: &AppState, b: &Browser, token: &str, account: Uuid) -> Option<String> {
+    let mut request = axum::http::Request::get("/api/v1/me")
+        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+        .header("x-aquamarine-account", account.to_string())
+        .header(crate::activity::CLIENT_HEADER, "web")
+        .body(())
+        .ok()?;
+    if let Some(ip) = b.ip {
+        request
+            .extensions_mut()
+            .insert(ConnectInfo(SocketAddr::new(ip, 0)));
+    }
+    let (mut parts, ()) = request.into_parts();
+    let ctx = auth::Ctx::<super::MeController>::from_request_parts(&mut parts, state)
+        .await
+        .ok()?;
+    let Json(me) = super::me(ctx, State(state.clone())).await.ok()?;
+    serde_json::to_string(&me).ok()
 }
 
 /// `bootstrap`: keeps the cached snapshot when the same person reopens the
