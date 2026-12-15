@@ -374,7 +374,7 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
             }}</Match>
             <Match when={row.kind === "gap" && row}>{(r) => (
               <li class="tl-row gap"><time>{clock(r().at, tf(), tz())}</time><i />
-                <div class="tl-gap" classList={{ "tl-gap-empty": !r().tasks.length }}>
+                <div class="tl-gap">
                   <div class="tl-meta">{!r().minutes ? "Outside work hours" : r().last ? `Free for the rest of the day · ${fmtMinutes(r().minutes)}` : `${fmtMinutes(r().minutes)} free`}</div>
                   <For each={r().tasks}>{(t) => (
                     <div class="tl-gap-task" data-task-id={t.id}>

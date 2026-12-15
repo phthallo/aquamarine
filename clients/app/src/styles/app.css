@@ -1158,7 +1158,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
   .tl-main > .tl > .gap :is(.tl-meta, .tl-gap-task ~ .tl-gap-task) { display: none; }
   .tl-main > .tl > .tl-row.gap { grid-template-columns: minmax(0, 1fr); }
   .tl-main > .tl > .tl-row.gap > time { display: none; }
-  .tl-main > .tl > .gap > .tl-gap { grid-column: 1 / -1; margin-left: 0; }
+  .tl-main > .tl > .gap > .tl-gap { grid-column: 1 / -1; padding-left: 0; }
   .tl-main > .tl > :nth-child(n + 3 of .tl-row:not(.gap, .ai-pending, .tl-earlier, .done, .missed, .now)) { display: none; }
   .tl-main > .tl > .tl-row { grid-template-columns: var(--tl-time) minmax(0, 1fr); }
   .tl-main > .tl > .tl-row > :is(i, small) { display: none; }
@@ -1209,12 +1209,8 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tl-due { display: inline-flex; align-items: center; gap: 4px; }
 .tl-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .tl-row.gap { align-items: start; }
-.tl-row.gap time { padding-top: 9px; }
 .tl-row.gap > i { visibility: hidden; }
-.tl-gap { grid-column: 3 / -1; margin-left: 8px; padding: 8px 12px; border: 1px dashed var(--line); border-radius: var(--radius-lg); display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; }
-/* Free time with nothing to suggest is a line of text, not an empty box. */
-.tl-gap.tl-gap-empty { padding: 0 0 0 8px; border-color: transparent; }
-.tl-row.gap:has(.tl-gap-empty) time { padding-top: 0; }
+.tl-gap { grid-column: 3 / -1; padding-left: 8px; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; }
 .tl-pick { display: flex; align-items: baseline; gap: 8px; width: 100%; background: none; border: 0; border-radius: var(--radius); padding: 4px 6px; margin-left: -6px; font: inherit; color: var(--ink); text-align: left; cursor: pointer; }
 .tl-pick span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tl-pick small { color: var(--ink-3); font-size: var(--text-xs); }
