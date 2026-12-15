@@ -7,7 +7,7 @@ import { Shell } from "../src/screens/shell";
 import { encryptPages } from "./account_key_fixture";
 import { preload } from "./preload";
 
-beforeAll(() => preload("screens/today", "screens/views", "screens/pages", "screens/calendar", "screens/tag"));
+beforeAll(() => preload("screens/today", "screens/views", "screens/pages", "screens/calendar", "screens/tag", "screens/settings"));
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -31,6 +31,33 @@ describe("an old address in the shell", () => {
     await wait(30);
     expect(root.querySelector('.tab[aria-selected="true"]')!.textContent).toContain("Unscheduled");
     expect(root.querySelector('.project-bar .chip[aria-pressed="true"]')?.textContent).toContain("Unscheduled");
+    dispose();
+  });
+});
+
+describe("Settings in the shell", () => {
+  it("switches sections inside the open Settings page without taking it off the screen", async () => {
+    const server = fakeServer({});
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    location.hash = "#/settings/general";
+    const root = document.createElement("div");
+    document.body.append(root);
+    const dispose = render(() => <Shell store={store} />, root);
+    await wait(30);
+    const page = root.querySelector(".page.settings")!;
+    expect(page).not.toBeNull();
+    let removed = false;
+    const watch = new MutationObserver(() => { removed ||= !page.isConnected; });
+    watch.observe(root, { childList: true, subtree: true });
+    const tab = [...page.querySelectorAll<HTMLElement>("[role=tab]")].find((t) => t.textContent === "Appearance")!;
+    tab.click();
+    await wait(30);
+    watch.disconnect();
+    expect(location.hash).toBe("#/settings/appearance");
+    expect(tab.getAttribute("aria-selected")).toBe("true");
+    expect(root.querySelector(".page.settings")).toBe(page);
+    expect(removed).toBe(false);
     dispose();
   });
 });
