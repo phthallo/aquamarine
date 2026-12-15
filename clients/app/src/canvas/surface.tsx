@@ -13,6 +13,7 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack, type Accessor, type JSX } from "solid-js";
 import { Copy, Spline, Trash2 } from "lucide-solid";
 import { deleteNote } from "../notify";
+import { plainText } from "../markdown";
 import { Button } from "../ui/button";
 import { EmptyState } from "../ui/empty-state";
 import { COARSE, NARROW, useMedia } from "../ui/responsive";
@@ -79,8 +80,9 @@ export interface SurfaceProps {
   onOpen?: ((node: CanvasNode) => void) | undefined;
   // A card's accessible name; cardTitle without it.
   cardLabel?: ((node: CanvasNode) => string) | undefined;
-  // A card's body at the full level, and a group's label. Without it, the
-  // plain bodies below.
+  // A card's body, and a group's label. At the title level it draws only a
+  // heading, and never mounts the full body. Without it, the plain bodies
+  // below.
   card?: ((node: CanvasNode, slot: CardSlot) => JSX.Element) | undefined;
   onReady?: ((api: SurfaceApi) => void) | undefined;
   // The pen layer, drawn above the cards.
@@ -120,9 +122,18 @@ const SNAP = 6;
 const DOUBLE_TAP_MS = 300;
 const CHROME = "[data-canvas-chrome]";
 
+// A text card's first line with words, as a reader sees it.
+export function textTitle(text: string) {
+  for (const line of text.split("\n")) {
+    const plain = line.trim() && plainText(line);
+    if (plain) return plain;
+  }
+  return "";
+}
+
 export function cardTitle(node: CanvasNode): string {
   switch (node.type) {
-    case "text": return (node.text.split("\n").find((l) => l.trim()) ?? "").replace(/^#+\s*/, "").trim() || SHAPE_NAMES[shapeOf(node) ?? "text"];
+    case "text": return textTitle(node.text) || SHAPE_NAMES[shapeOf(node) ?? "text"];
     case "file": return fileNoteTitle(node.file) ?? baseName(node.file);
     case "link": return node.url;
     case "group": return node.label || "Group";
@@ -337,7 +348,9 @@ export default function Surface(props: SurfaceProps) {
     const surface = css("--surface"), line = css("--line-strong"), accent = css("--accent");
     for (const n of drawn()) {
       // The same look as the cards up close: a card fill, a tint for a preset
-      // colour, a 1 px border, and only a dashed outline for a group.
+      // colour (stronger on a sticky note), a 1 px border, the card's shape,
+      // and only a dashed outline for a group. Corners stay square: below the
+      // title zoom they would round by under 2 px.
       const preset = presetVar(n.color);
       const tint = preset ? css(preset) : n.color;
       const edge = preset ? css(`${preset}-line`) : n.color && customLine(n.color, css("--ink"), surface);
@@ -359,7 +372,7 @@ export default function Surface(props: SurfaceProps) {
         ctx.fillStyle = surface;
         fill();
         if (tint) {
-          ctx.globalAlpha = 0.14;
+          ctx.globalAlpha = shape === "sticky" ? 0.35 : 0.14;
           ctx.fillStyle = tint;
           fill();
           ctx.globalAlpha = 1;
@@ -1236,9 +1249,10 @@ function Card(props: { node: CanvasNode; label: string; level: Level; selected: 
       <Show when={shapeOf(n()) === "diamond"}>
         <svg class="canvas-diamond" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><polygon points="50,1 99,50 50,99 1,50" /></svg>
       </Show>
-      <Show when={n().type === "group"} fallback={
+      {/* A body switches itself between the full and title levels (slot.level). */}
+      <Show when={n().type === "group"} fallback={props.body ? untrack(() => props.body!(n())) :
         <Show when={props.level === "full"} fallback={<div class="canvas-card-title">{cardTitle(n())}</div>}>
-          {props.body ? untrack(() => props.body!(n())) : <CardBody node={n()} />}
+          <CardBody node={n()} />
         </Show>
       }>
         {props.body ? untrack(() => props.body!(n())) : <div class="canvas-group-label">{cardTitle(n())}</div>}

@@ -31,6 +31,26 @@ export function stripEdges(s: string) {
   return s.replace(EDGE_SPACE, "");
 }
 
+const LINE_MARKS = /^\s*(?:#{1,6}\s+|>\s*|(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?)+/;
+const EMBED = /!\[\[[^\]\n]*\]\]|!\[[^\]\n]*\]\([^)\n]*\)/g;
+const MD_LINK = /\[((?:\\.|[^\]\\\n])*)\]\([^)\n]*\)/g;
+
+// One line of Markdown as a reader sees it: no heading, list, quote or
+// checkbox marks, no emphasis or code marks, links as their labels and no
+// embeds.
+export function plainText(line: string) {
+  return line
+    .replace(LINE_MARKS, "")
+    .replace(EMBED, "")
+    .replace(WIKILINK, (_, _embed: string, title: string, label: string | undefined) => (label ?? title).trim())
+    .replace(MD_LINK, "$1")
+    .replace(/(\*\*|__|~~|==)(.+?)\1/g, "$2")
+    .replace(/(^|[^\w*\\])[*_]([^*_\s\\](?:[^*_\n]*[^*_\s\\])?)[*_](?![\w*])/g, "$1$2")
+    .replace(/`+([^`\n]*)`+/g, "$1")
+    .replace(/\\([\\`*_{}[\]()#+\-.!>~=|])/g, "$1")
+    .trim();
+}
+
 // Code spans and fenced or indented code blocks of `text`, shifted by `offset`.
 export function codeRanges(text: string, offset = 0): Range[] {
   const out: Range[] = [];
