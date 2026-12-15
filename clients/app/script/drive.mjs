@@ -314,7 +314,11 @@ async function perf() {
       w.__keys = [];
       document.addEventListener("keydown", () => {
         const start = performance.now();
-        requestAnimationFrame(() => setTimeout(() => w.__keys.push(performance.now() - start)));
+        // The task after the next frame, once it is painted. A message is not
+        // clamped as a nested timer is.
+        const { port1, port2 } = new MessageChannel();
+        port1.onmessage = () => w.__keys.push(performance.now() - start);
+        requestAnimationFrame(() => port2.postMessage(null));
       }, true);
     });
     await page.keyboard.type("the quick brown fox jumps over", { delay: 60 });

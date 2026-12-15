@@ -783,8 +783,8 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   let opened: Set<string> | null = null;
   // Paragraphs as they read after an Undo: Auto makes nothing more there.
   const declined = new Set<string>();
-  // List items as they were pasted: only a checkbox counts as written, so
-  // Auto leaves the others alone until they are edited.
+  // Lines as they were pasted: only a checkbox counts as written, so Auto
+  // leaves the others alone until they are edited.
   const pasted = new Set<string>();
   let done = 0;
   const timers = new Set<ReturnType<typeof setTimeout>>();
@@ -934,7 +934,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     todoMap = todoLines(frame.blocks);
     opened ??= new Set(frame.blocks.map((b) => b.text));
     for (const r of frame.pasted ?? []) {
-      for (const b of frame.blocks) if (b.level != null && !b.box && b.from >= r.from && b.from + b.text.length <= r.to) pasted.add(b.text);
+      for (const b of frame.blocks) if (!b.box && b.from >= r.from && b.from + b.text.length <= r.to) pasted.add(b.text);
     }
     const localAutos: LocalAuto[] = [];
     let visible = s.on() ? input.visible.filter((v) => {
