@@ -148,6 +148,26 @@ describe("A person's overview", () => {
     expect((await page(host, ana)).querySelector<HTMLTextAreaElement>('textarea[data-action="next_time"]')!.value).toBe("Ask about the flat");
   });
 
+  it("lists dates first, each yearly one with a task button, and names contacts by their label", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-03T09:00:00"));
+    const { host, ids: [ana] } = await running([{
+      name: "Ana", birthday: "1990-11-07", food: "Vegetarian",
+      dates: [{ label: "Anniversary", date: "2020-11-20", yearly: true }, { label: "Started at work", date: "2024-02-12" }],
+      contacts: [{ type: "phone", label: "mobile", value: "+61 412 555 019" }, { type: "email", value: "ana@example.com" }]
+    }]);
+    const overview = await page(host, ana);
+    const rows = (dl: Element) => [...dl.querySelectorAll("dt")].map((dt) => [dt.textContent, dt.nextElementSibling?.textContent]);
+    const [facts, reach] = [...overview.querySelectorAll("dl")];
+    expect(rows(facts)).toEqual([
+      ["Birthday", "7 Nov 1990 turns 36 in 4 daysAdd a task"],
+      ["Anniversary", "20 Nov 2020 in 17 daysAdd a task"],
+      ["Started at work", "12 Feb 2024"],
+      ["Food", "Vegetarian"]
+    ]);
+    expect(rows(reach).map(([label]) => label)).toEqual(["Mobile", "Email"]);
+  });
+
   it("archives from the More menu and offers Unarchive on the archived page", async () => {
     const { host, ids: [ana] } = await running([{ name: "Ana" }]);
     const before = await page(host, ana);

@@ -2699,10 +2699,12 @@ describe("extension tabs", () => {
     await act("save", { ...form, close_kind: "climbing partner", close_since: "2021", close_summary: "Belays me on **Tuesdays**." }, `${ada}/edit`);
     const adaData = () => server.state.records.find((r: any) => r.id === ada)!.data;
     expect(adaData().close).toEqual({ kind: "climbing partner", since: "2021", summary: "Belays me on **Tuesdays**." });
-    const overview = await render(ada);
-    expect(overview.querySelector(".ext-close .muted")!.textContent).toBe("Climbing partner, since 2021");
-    expect(overview.querySelector(".ext-close p:not(.muted)")!.innerHTML).toBe("Belays me on <strong>Tuesdays</strong>.");
-    expect((await render(grace)).querySelector(".ext-close")).toBeNull();
+    const about = async (path: string) => [...(await render(path)).querySelectorAll("section")].find((s) => s.querySelector("h2")?.textContent === "About");
+    const adaAbout = (await about(ada))!;
+    const toYou = [...adaAbout.querySelectorAll("dt")].find((dt) => dt.textContent === "To you")!;
+    expect(toYou.nextElementSibling!.textContent).toBe("Climbing partner since 2021");
+    expect(adaAbout.querySelector("dl + p")!.innerHTML).toBe("Belays me on <strong>Tuesdays</strong>.");
+    expect(await about(grace)).toBeUndefined();
 
     await act("list:people:filter-show", { value: "close" }, "");
     const close = await host.renderView("people", "people", "");

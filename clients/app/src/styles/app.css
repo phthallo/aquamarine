@@ -2895,6 +2895,10 @@ body:has(.today-tray .composer, .canvas-page) .ai-pill-ask:not(:focus-within, :h
 .ext-facts-list { display: grid; grid-template-columns: max-content 1fr; gap: 6px 20px; margin: 0 0 8px; font-size: var(--text-base); }
 .ext-facts-list dt { color: var(--ink-3); }
 .ext-facts-list dd { margin: 0; overflow-wrap: anywhere; }
+.ext-facts-aligned { grid-template-columns: minmax(0, 8.5rem) 1fr; align-items: baseline; }
+.ext-facts-aligned dd:has(> .btn-quiet) { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; }
+.ext-facts-aligned dd > .btn-quiet { margin: -4px 0 -4px auto; }
+.ext-facts-aligned + p { margin-top: 8px; }
 .ext-inline { display: inline-flex; align-items: center; gap: 6px; }
 .ext-inline input[type="number"] { width: 72px; min-height: 28px; }
 .ext-pre { white-space: pre-wrap; margin: 0; max-width: 65ch; }
@@ -2910,7 +2914,7 @@ body:has(.today-tray .composer, .canvas-page) .ai-pill-ask:not(:focus-within, :h
 .ext-fieldset { border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px 12px; margin: 0; display: flex; flex-direction: column; gap: 10px; }
 .ext-fieldset legend { font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); padding: 0 4px; }
 .ext-next { display: grid; grid-template-columns: auto 1fr; align-items: start; gap: 12px; margin: 0 0 10px; }
-.ext-next > span { padding-top: 7px; font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); }
+.ext-next > span { padding-top: 9px; font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); }
 .ext-next > textarea { width: 100%; box-sizing: border-box; min-height: 0; field-sizing: content; resize: none; font: inherit; line-height: 1.5; }
 .ext-quicklog { display: flex; flex-direction: column; gap: 8px; margin: 0 0 24px; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); }
 .ext-quicklog > textarea { width: 100%; box-sizing: border-box; min-height: 0; field-sizing: content; resize: none; font: inherit; line-height: 1.5; }
@@ -2919,6 +2923,9 @@ body:has(.today-tray .composer, .canvas-page) .ai-pill-ask:not(:focus-within, :h
 .ext-quicklog-more { display: contents; }
 .ext-quicklog-more > summary { list-style: none; cursor: pointer; }
 .ext-quicklog-more > summary::-webkit-details-marker { display: none; }
+.ext-quicklog-more > summary::before, .ext-quicklog-more[open] > summary::before { content: none; }
+.ext-quicklog-more::details-content { display: contents; }
+.ext-quicklog-more:not([open]) > .ext-quicklog-extra { display: none; }
 .ext-quicklog-more[open] > summary { color: var(--ink-3); }
 .ext-quicklog-extra { order: 10; flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .ext-quicklog-extra > input[type="time"] { flex: 0 0 auto; width: 120px; }

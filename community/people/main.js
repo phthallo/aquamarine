@@ -417,7 +417,7 @@ function relationsOf(record, everyone) {
 function profileHeader(record, tab, counts, size) {
   const p = shown(record.data);
   const compact = size === "compact";
-  const subtitle = compact ? [] : [p.nickname ? `Goes by ${escape(p.nickname)}` : "", escape(p.pronouns || ""), escape(work(p))].filter(Boolean);
+  const subtitle = compact ? [] : [escape(p.pronouns || ""), escape(work(p))].filter(Boolean);
   const tabs = TABS.map(([path, label]) => ({ label, go: path ? `${record.id}/${path}` : record.id, count: counts[path] || 0 }));
   const actions = aquamarine.ui.overflowMenu([
     { label: p.favorite ? "Unfavorite" : "Favorite", icon: "star", action: "favorite" },
@@ -439,41 +439,41 @@ function overviewTab(record, everyone, interactions) {
   const birthday = p.birthday && nextOccurrence(p.birthday);
   const introducer = p.introduced_by && byId.get(p.introduced_by);
   const lastTalked = lastContact(interactions).get(record.id);
-  const about = [
-    ["Birthday", p.birthday ? `${shownDate(p.birthday)}${birthday?.years ? ` <span class="muted">turns ${birthday.years} ${whenText(birthday.days).toLowerCase()}</span>` : ""}` +
-      (birthday ? ` <button type="button" class="ext-link" data-action="remind" data-value="birthday">Add a task</button>` : "") : ""],
-    ["How you met", p.how_met ? escape(p.how_met) : ""],
-    ["Introduced by", introducer ? `<button type="button" class="ext-link" data-go="${escape(introducer.id)}">${escape(introducer.data.name)}</button>` : ""],
+  const remind = (value) => `<button type="button" class="btn-quiet small" data-action="remind" data-value="${value}">Add a task</button>`;
+  // A countdown and a task button only for dates that repeat.
+  const dateRow = (label, value, next, task) => [label,
+    `<span>${shownDate(value)}</span>${next ? ` <span class="muted">${next.years && task === "birthday" ? `turns ${next.years} ` : ""}${whenText(next.days).toLowerCase()}</span>${remind(task)}` : ""}`];
+  const dates = [
+    ...(p.birthday ? [dateRow("Birthday", p.birthday, birthday, "birthday")] : []),
+    ...(p.dates || []).map((d, i) => dateRow(escape(d.label), d.date, d.yearly ? nextOccurrence(d.date) : null, i))
+  ];
+  const details = [
+    ["Goes by", p.nickname ? escape(p.nickname) : ""],
     ["Get in touch", p.stay_in_touch_days ? `Every ${p.stay_in_touch_days} days` : ""],
     ["Food", p.food ? escape(p.food) : ""],
-    ["Pets", (p.pets || []).map((pet) => `${escape(pet.name)}${pet.kind ? ` <span class="muted">(${escape(pet.kind)})</span>` : ""}`).join(", ")]
+    ["Pets", (p.pets || []).map((pet) => `${escape(pet.name)}${pet.kind ? ` <span class="muted">${escape(pet.kind)}</span>` : ""}`).join(", ")]
   ].filter(([, v]) => v);
-  const facts = (rows) => rows.length ? `<dl class="ext-facts-list">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>` : "";
-  const contacts = contactsOf(p).map((c) => [`${CONTACT_TYPES[c.type] || "Contact"}${c.label ? ` <span class="muted">${escape(c.label)}</span>` : ""}`, linked(c.value, contactUrl(c))]);
+  const about = [
+    ["To you", p.close?.kind ? closeLine(p.close).replace(/, since (.+)$/, ' <span class="muted">since $1</span>') : ""],
+    ["How you met", p.how_met ? escape(p.how_met) : ""],
+    ["Introduced by", introducer ? `<button type="button" class="ext-link" data-go="${escape(introducer.id)}">${escape(introducer.data.name)}</button>` : ""]
+  ].filter(([, v]) => v);
+  const facts = (rows) => rows.length ? `<dl class="ext-facts-list ext-facts-aligned">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>` : "";
+  const section = (title, body) => body ? `<section class="section"><h2>${title}</h2>${body}</section>` : "";
+  const contacts = contactsOf(p).map((c) => [c.label ? escape(c.label.charAt(0).toUpperCase() + c.label.slice(1)) : CONTACT_TYPES[c.type] || "Contact", linked(c.value, contactUrl(c))]);
   const socials = socialsOf(p).map((s) => [escape(s.label || NETWORKS[s.network] || "Other"), linked(s.handle, socialUrl(s.network, s.handle))]);
   const reach = [...contacts, ...socials];
   const rels = relationsOf(record, everyone).map(({ person, kind }) =>
     `<li><button type="button" class="ext-person" data-go="${escape(person.id)}">${avatar(person.data, "small")}<span class="ext-person-text"><strong>${escape(person.data.name)}</strong><span class="muted">${escape(kind)}</span></span></button></li>`).join("");
-  // The birthday shows in the facts; a countdown only for dates that repeat.
-  const dates = p.dates || [];
-  const dateHtml = dates.length
-    ? `<section class="section"><h2>Dates</h2><ul class="ext-rows static">${dates.map((d, i) => {
-      const next = d.yearly ? nextOccurrence(d.date) : null;
-      return `<li><span class="ext-date"><strong>${escape(d.label)}</strong><span>${shownDate(d.date)}</span>${next ? `<span class="muted">${whenText(next.days)}</span>` : ""}</span>` +
-        (next ? `<button type="button" class="btn small" data-action="remind" data-value="${i}">Add a task</button>` : "") + `</li>`;
-    }).join("")}</ul></section>`
-    : "";
   const tags = record.tags || [];
-  const close = p.close?.kind
-    ? `<div class="ext-close"><p class="muted">${closeLine(p.close)}</p>${prose(p.close.summary)}</div>`
-    : "";
-  const empty = !close && !about.length && !reach.length && !rels && !dates.length && !tags.length;
+  const summary = p.close?.kind && p.close.summary ? prose(p.close.summary) : "";
+  const empty = !about.length && !details.length && !reach.length && !rels && !dates.length && !tags.length;
   return quickLog(record, everyone, lastTalked ? timeTag(lastTalked) : "") +
-    close + (tags.length ? `<p class="ext-tag-chips">${tags.map((t) => aquamarine.ui.tag(t)).join("")}</p>` : "") +
-    facts(about) +
-    (reach.length ? `<section class="section"><h2>Reach them</h2>${facts(reach)}</section>` : "") +
-    (rels ? `<section class="section"><h2>People they know</h2><ul class="ext-rows">${rels}</ul></section>` : "") +
-    dateHtml +
+    (tags.length ? `<p class="ext-tag-chips">${tags.map((t) => aquamarine.ui.tag(t)).join("")}</p>` : "") +
+    facts([...dates, ...details]) +
+    section("About", about.length || summary ? facts(about) + summary : "") +
+    section("Reach", facts(reach)) +
+    section("People they know", rels ? `<ul class="ext-rows">${rels}</ul>` : "") +
     (empty ? `<div class="ext-empty"><p>Add how you met, their birthday and how to reach them.</p><button type="button" class="btn" data-go="${escape(record.id)}/edit">Edit ${escape(p.name)}</button></div>` : "") +
     notesSection(record);
 }
