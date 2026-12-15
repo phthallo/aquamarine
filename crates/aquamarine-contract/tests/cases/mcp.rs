@@ -24,6 +24,7 @@ pub const CASES: &[Case] = &[
     case("mcp/tasks-list-days", tasks_list_days),
     case("mcp/tasks-assignee", tasks_assignee),
     case("mcp/members-list", members_list),
+    case("mcp/starred-notes", starred_notes),
     case("mcp/notes-list-query-is-literal-text", notes_list_query),
     case("mcp/canvas-notes", canvas_notes),
     case("mcp/writes-are-recorded", writes_are_recorded),
@@ -527,6 +528,58 @@ fn members_list(env: &Env) -> Outcome {
     )?;
     denied.refused(403, "scope read:settings required")?;
     denied.same("/scopes", json!(["read:settings"]))
+}
+
+/// `notes_list` with `starred: true` lists the starred notes, and
+/// `notes_update` stars and unstars a note as the app's star does.
+fn starred_notes(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let budget = ws.create("/pages", json!({ "title": "Budget" }))?;
+    let trip = ws.create("/pages", json!({ "title": "Trip" }))?;
+    ws.post(&format!("/pages/{budget}/favorite"), json!({}))?
+        .ok()?;
+    let starred = || -> Result<Vec<Value>, String> {
+        let mut ids: Vec<Value> =
+            structured(&call_tool(&ws, "notes_list", json!({ "starred": true }))?)?["items"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|n| n["id"].clone())
+                .collect();
+        ids.sort_by_key(Value::to_string);
+        Ok(ids)
+    };
+    if starred()? != [json!(budget)] {
+        return Err(format!("starred notes: {:?}", starred()?));
+    }
+    structured(&call_tool(
+        &ws,
+        "notes_update",
+        json!({ "id": trip, "starred": true }),
+    )?)?;
+    ws.get(&format!("/pages/{trip}"))?
+        .same("/favorite", json!(true))?;
+    structured(&call_tool(
+        &ws,
+        "notes_update",
+        json!({ "id": budget, "starred": false }),
+    )?)?;
+    if starred()? != [json!(trip)] {
+        return Err(format!("starred after changes: {:?}", starred()?));
+    }
+    // Undo of the unstar puts the star back.
+    let action: Uuid = env.insert(
+        sqlx::query(
+            "SELECT id FROM ai_actions WHERE account_id = $1 AND tool = 'notes_update' \
+             AND arguments->>'id' = $2 AND status = 'applied'",
+        )
+        .bind(ws.account_id)
+        .bind(&budget),
+    )?;
+    ws.post(&format!("/ai/actions/{action}/undo"), json!({}))?
+        .ok()?;
+    ws.get(&format!("/pages/{budget}"))?
+        .same("/favorite", json!(true))
 }
 
 /// `tasks_list` answers at most `limit` tasks.
