@@ -528,12 +528,10 @@ function SectionBody(props: { store: Store; extension?: string | undefined; work
       <Match when={tab() === "Workspace"}><Workspace store={props.store} /></Match>
       <Match when={tab() === "Tags"}><div class="group"><Tags store={props.store} /></div></Match>
       <Match when={tab() === "Integrations"}>
-        <div class="group">
-          <ManagersOnly store={props.store}>
-            <Connections store={props.store} />
-            <CalendarFeeds store={props.store} />
-          </ManagersOnly>
-        </div>
+        <ManagersOnly store={props.store}>
+          <div class="group"><Connections store={props.store} /></div>
+          <div class="group"><CalendarFeeds store={props.store} /></div>
+        </ManagersOnly>
         <SubpageLinks />
       </Match>
       <Match when={tab() === "Extensions"}>

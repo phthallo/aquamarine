@@ -2064,7 +2064,8 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 /* Subpage links reach 8px past the content edge for their hover fill; the
    padding gives them room so the scroller never scrolls sideways. */
 .settings-body > .settings-panel { min-height: 0; overflow-y: auto; scrollbar-gutter: stable; padding: 0 8px 48px; margin-inline: -8px; }
-.settings-body > .settings-panel > * { max-width: 680px; }
+/* A plain fieldset draws no box, so its children take the width. */
+.settings-body > .settings-panel > *, .settings-body > .settings-panel > fieldset.plain > * { max-width: 680px; }
 :is([data-tile="compact"], [data-tile="medium"]) .settings-body { grid-template-columns: 1fr; gap: 16px; }
 :is([data-tile="compact"], [data-tile="medium"]) .page.settings > .settings-body { grid-template-rows: auto minmax(0, 1fr); }
 :is([data-tile="compact"], [data-tile="medium"]) .settings-body > .settings-tabs { padding-bottom: 0; }
@@ -2220,7 +2221,7 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .settings .unit { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-3); font-size: var(--text-sm); }
 .settings .unit input { color: var(--ink); }
 .settings .settings-title { font-size: var(--text-2xl); font-weight: 600; color: var(--ink); margin: 0 0 16px; }
-.settings .settings-title + .group, .settings-subpage > :first-child, .settings-subpage > :first-child > .group:first-child { margin-top: 0; }
+.settings .settings-title + .group, .settings .settings-title + fieldset.plain > .group:first-child, .settings-subpage > :first-child, .settings-subpage > :first-child > .group:first-child { margin-top: 0; }
 .settings .row.add { border: 0; min-height: 0; padding: 8px 0 0; justify-content: flex-start; }
 /* ui/add-row.tsx: the field and Add, the fields that follow from it, and an
    error line that is always there so an error moves nothing. */
