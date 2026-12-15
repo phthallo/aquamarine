@@ -1293,18 +1293,30 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tray-preview { margin: -4px 0 0; padding: 0 12px; color: var(--ink-3); font-size: var(--text-sm); overflow-wrap: anywhere; }
 .tray-preview[hidden] { display: none; }
 /* ui/composer.tsx */
-.composer { display: flex; flex-direction: column; gap: 4px; }
-.composer-box { display: flex; align-items: flex-end; gap: 8px; padding: 4px 4px 4px 14px; border: 1px solid var(--line); border-radius: calc(var(--radius-lg) + 4px); background: var(--surface); }
-.composer-box:focus-within { border-color: var(--accent); }
-.composer textarea { flex: 1; min-height: 44px; max-height: 40vh; resize: none; border: 0; background: none; font: inherit; color: var(--ink); padding: 11px 0; field-sizing: content; }
-.composer textarea:focus { outline: none; }
-/* Outranks the Button's height utility, which ui.css loads later; a shorter
-   button sits low in the box. */
-.composer-box > .composer-action { flex: none; height: 44px; padding: 0 16px 0 14px; border-radius: 999px; }
-/* An empty box's Send is not a second filled button beside the page's primary one. */
-.composer button.composer-action[type="submit"]:disabled { background: none; color: var(--ink-3); opacity: 1; }
-.composer-tools { display: flex; align-items: center; gap: 4px; }
-.composer-tools > * { min-width: 44px; min-height: 44px; color: var(--ink-3); }
+/* One box: tools, text and Send sit inside it on the last line, with the
+   same 6px inset all round. */
+.composer { --send: 32px; --composer-inset: 6px; display: flex; flex-direction: column; }
+.composer-box { display: flex; align-items: flex-end; gap: 4px; padding: var(--composer-inset); border: 1px solid var(--line); border-radius: calc(var(--send) / 2 + var(--composer-inset)); background: var(--surface); cursor: text; }
+.composer-box:focus-within { border-color: var(--line-strong); }
+.composer textarea { flex: 1; min-width: 0; min-height: var(--send); max-height: 40vh; resize: none; border: 0; background: none; font: inherit; line-height: 20px; color: var(--ink); padding: 6px 4px; field-sizing: content; }
+.composer textarea:first-child { padding-left: 10px; }
+.composer textarea:focus, .composer textarea:focus-visible { outline: none; }
+.composer-tools { display: flex; flex: none; align-items: center; }
+.composer-tools > .icon-btn { min-width: var(--send); min-height: var(--send); border-radius: 50%; color: var(--ink-3); }
+.composer-send { flex: none; display: grid; place-items: center; width: var(--send); height: var(--send); padding: 0; border: 0; border-radius: 50%; background: var(--accent); background-clip: content-box; color: var(--accent-ink); cursor: pointer; transition: background-color var(--t-state) var(--ease-out), transform var(--t-state) var(--ease-out); }
+.composer-send:active:not(:disabled) { transform: scale(0.94); }
+/* Nothing to send: muted, so the page's own filled button stays the only one. */
+.composer-send:disabled { background-color: color-mix(in srgb, var(--ink) 8%, transparent); color: var(--ink-3); cursor: default; }
+.composer-talk { background-color: transparent; color: var(--ink-2); }
+@media (hover: hover) and (pointer: fine) { .composer-talk:hover { background-color: var(--state-hover); color: var(--ink); } }
+/* Touch: 44px targets with the same drawn sizes; the box gives up its inset
+   to keep its height. */
+@media (pointer: coarse) {
+  .composer { --composer-inset: 0px; }
+  .composer-box { border-radius: 23px; }
+  .composer-send { width: 44px; height: 44px; padding: 6px; }
+  .composer textarea { min-height: 44px; padding-block: 12px; }
+}
 
 /* The sign-in and onboarding card. */
 .card { border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--bg); padding: 12px 16px 14px; min-width: 0; position: relative; }
@@ -2157,7 +2169,8 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .palette .none { padding: 14px 16px; color: var(--ink-3); font-size: var(--text-base); }
 /* AI bar: docked under the screen, which stays usable above it. */
 .ai-bar { display: flex; flex-direction: column; min-width: 0; max-height: 45vh; border-top: 1px solid var(--line); background: var(--surface-2); font-size: var(--text-sm); }
-.ai-bar > textarea { flex: none; width: 100%; box-sizing: border-box; min-height: 0; border: 0; padding: 8px 12px 4px; font: inherit; font-size: var(--text-base); line-height: 1.4; background: none; outline: none; color: var(--ink); resize: none; box-shadow: none; }
+.ai-bar > .ai-bar-ask { flex: none; box-sizing: border-box; padding: 8px 12px 2px; }
+.ai-bar-ask textarea { font-size: var(--text-base); }
 .ai-bar .ai-context { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 2px 12px 6px; font-size: var(--text-xs); color: var(--ink-3); }
 .ai-context .ai-chips { flex: 1; display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
 .ai-chips .ai-part { display: inline-block; max-width: 24ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -2265,9 +2278,14 @@ span.ai-due { cursor: default; line-height: 22px; }
 .ai-convo .ai-context { display: flex; align-items: center; gap: 12px; min-width: 0; padding-top: 4px; font-size: var(--text-xs); color: var(--ink-3); }
 .ai-convo .ai-context .with { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ai-convo .ai-context .ai-link { padding: 0; text-decoration: none; }
-.ai-ask { display: block; box-sizing: border-box; width: 100%; min-width: 0; min-height: 0; resize: none; field-sizing: content; max-height: 8lh; padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); color: var(--ink); font: inherit; line-height: 1.4; box-shadow: none; }
-.ai-ask:focus { outline: none; border-color: var(--accent); }
-.ai-ask[aria-busy="true"] { color: var(--ink-3); }
+/* The ask field is a kit Composer (ui/composer.tsx). */
+.ai-ask { width: 100%; min-width: 0; }
+.ai-ask .composer-box { background: var(--bg); }
+.ai-ask textarea { max-height: 8lh; }
+.ai-ask textarea[aria-busy="true"] { color: var(--ink-3); }
+.ai-ask .composer-tools > svg { margin: calc((var(--send) - 16px) / 2) 2px calc((var(--send) - 16px) / 2) 6px; color: var(--ink-3); }
+.ai-ask .composer-box > .ai-with { line-height: var(--send); }
+.ai-ask .composer-box > .ai-knob { margin-block: calc((var(--send) - 24px) / 2); }
 .ai-earlier { display: block; margin: 0 0 4px; padding: 0; border: 0; background: none; color: var(--ink-3); font: inherit; font-size: var(--text-xs); cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { .ai-earlier:hover { color: var(--ink); } }
 .ai-history { margin-bottom: 6px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
@@ -2286,26 +2304,30 @@ span.ai-due { cursor: default; line-height: 22px; }
 /* A round button in the bottom-right corner until it has focus or text,
    then the full field. The textarea stays focusable while folded so
    Mod+J and Tab still reach it. */
-.ai-pill-ask { --pill-inset: var(--sidebar, 0px); --pill-right: 16px; position: fixed; right: var(--pill-right); bottom: 36px; z-index: var(--z-fixed); display: flex; align-items: center; gap: 8px; box-sizing: border-box; width: min(440px, calc(100vw - var(--pill-inset) - 32px)); min-height: 36px; padding: 4px 6px 4px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); box-shadow: var(--shadow, 0 6px 20px rgba(0, 0, 0, 0.14)); }
+.ai-pill-ask { --pill-inset: var(--sidebar, 0px); --pill-right: 16px; position: fixed; right: var(--pill-right); bottom: 36px; z-index: var(--z-fixed); box-sizing: border-box; width: min(440px, calc(100vw - var(--pill-inset) - 32px)); }
+.ai-pill-ask .composer-box { box-shadow: var(--shadow, 0 6px 20px rgba(0, 0, 0, 0.14)); }
 @media (max-width: 767.98px), (pointer: coarse) and (max-height: 500px) { .ai-pill-ask { --pill-inset: 0px; --pill-right: 84px; } }
 /* The pill sits bottom right, over where a note's word count would be. */
 body:has(.ai-pill-ask) .doc .doc-status { justify-content: flex-start; }
-/* Today's write box is under the pill at this width (set by the tray): the
-   pill goes above the box's top edge. */
-body.tray-under-ai .ai-pill-ask { bottom: var(--ai-pill-bottom, 104px); }
+/* Open, it goes above any bar under it (set by AnchoredAi). */
+.ai-pill-ask:is(:focus-within, :has(textarea:not(:placeholder-shown))) { bottom: var(--ai-pill-bottom, 36px); right: var(--ai-pill-right, var(--pill-right)); width: var(--ai-pill-width, min(440px, calc(100vw - var(--pill-inset) - 32px))); }
 .ai-knob-hint { position: absolute; right: 8px; bottom: calc(100% + 6px); margin: 0; padding: 4px 10px; border-radius: var(--radius); background: var(--ink); color: var(--bg); font-size: var(--text-xs); white-space: nowrap; pointer-events: none; }
-.ai-pill-ask:not(:focus-within, :has(.ai-ask:not(:placeholder-shown))) { width: 36px; height: 36px; padding: 0; justify-content: center; cursor: pointer; }
-@media (hover: hover) and (pointer: fine) { .ai-pill-ask:not(:focus-within, :has(.ai-ask:not(:placeholder-shown))):hover { border-color: var(--line-strong); } }
-.ai-pill-ask:not(:focus-within, :has(.ai-ask:not(:placeholder-shown))) .ai-ask { position: absolute; width: 1px; height: 1px; padding: 0; opacity: 0; pointer-events: none; }
-.ai-pill-ask:not(:focus-within, :has(.ai-ask:not(:placeholder-shown))) :is(.ai-with, .ai-knob) { display: none; }
+.ai-pill-ask:not(:focus-within, :has(textarea:not(:placeholder-shown))) { width: 36px; height: 36px; cursor: pointer; }
+.ai-pill-ask:not(:focus-within, :has(textarea:not(:placeholder-shown))) .composer-box { width: 36px; height: 36px; padding: 0; justify-content: center; align-items: center; border-radius: 50%; }
+@media (hover: hover) and (pointer: fine) { .ai-pill-ask:not(:focus-within, :has(textarea:not(:placeholder-shown))):hover .composer-box { border-color: var(--line-strong); } }
+.ai-pill-ask:not(:focus-within, :has(textarea:not(:placeholder-shown))) textarea { position: absolute; width: 1px; height: 1px; min-height: 0; padding: 0; opacity: 0; pointer-events: none; }
+.ai-pill-ask:not(:focus-within, :has(textarea:not(:placeholder-shown))) :is(.ai-with, .ai-knob, .composer-send) { display: none; }
+.ai-pill-ask:not(:focus-within, :has(textarea:not(:placeholder-shown))) .composer-tools > svg { margin: 0; }
+/* Today's write box and a canvas's top bar hold the ask entry, so the
+   folded button is not drawn over them. Its field stays focusable for Mod+J
+   and their Ask buttons, and opens above any bar under it. */
+body:has(.today-tray .composer, .canvas-page) .ai-pill-ask:not(:focus-within, :has(textarea:not(:placeholder-shown))) { opacity: 0; pointer-events: none; }
 /* Opening reveals the field from the round button at the right edge. A clip
    repaints; animating width would lay the page out on every frame. */
-.ai-pill-ask:is(:focus-within, :has(.ai-ask:not(:placeholder-shown))) { animation: ai-pill-open 160ms var(--ease-out); }
+.ai-pill-ask:is(:focus-within, :has(textarea:not(:placeholder-shown))) { animation: ai-pill-open 160ms var(--ease-out); }
 @keyframes ai-pill-open { from { clip-path: inset(0 0 0 calc(100% - 36px) round 999px); } to { clip-path: inset(0 round 999px); } }
 @media (prefers-reduced-motion: reduce) { .ai-pill-ask { animation: none; } }
-.ai-pill-ask:focus-within { border-color: var(--accent); }
-.ai-pill-ask .ai-mark { flex: none; color: var(--ink-3); }
-.ai-pill-ask .ai-ask { flex: 1; padding: 4px 0; border: 0; background: none; max-height: 4lh; }
+.ai-pill-ask textarea { max-height: 4lh; }
 .ai-pill-ask .ai-with { flex: 0 1 auto; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-xs); color: var(--ink-3); }
 .ai-card { position: fixed; left: 0; top: 0; z-index: var(--z-fixed); display: flex; flex-direction: column; width: 300px; max-height: min(420px, 60vh); border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--bg); box-shadow: var(--shadow, 0 8px 24px rgba(0, 0, 0, 0.16)); will-change: transform; animation: ai-card-in 160ms var(--ease-out); }
 .ai-card:focus-within { border-color: color-mix(in srgb, var(--accent) 50%, var(--line)); }
@@ -2342,7 +2364,7 @@ body.tray-under-ai .ai-pill-ask { bottom: var(--ai-pill-bottom, 104px); }
 /* Command box and its notice. */
 .ai-command { position: fixed; left: 50%; top: 12vh; z-index: var(--z-ai); transform: translateX(-50%); display: flex; flex-direction: column; width: min(560px, calc(100vw - 32px)); max-height: 70vh; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--bg); box-shadow: var(--shadow, 0 16px 40px rgba(0, 0, 0, 0.22)); }
 .ai-command-scrim { position: fixed; inset: 0; z-index: calc(var(--z-ai) - 1); background: var(--scrim); }
-.ai-command > .ai-ask { font-size: var(--text-md); padding: 8px 10px; }
+.ai-command > .ai-ask textarea { font-size: var(--text-md); }
 .ai-command-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; margin-top: 8px; }
 .ai-receipt { position: fixed; left: 16px; bottom: 36px; z-index: var(--z-ai); display: flex; align-items: center; gap: 8px; max-width: min(480px, calc(100vw - 32px)); padding: 8px 10px 8px 12px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--bg); box-shadow: var(--shadow, 0 8px 24px rgba(0, 0, 0, 0.16)); font-size: var(--text-sm); animation: ai-card-in 160ms var(--ease-out); }
 .ai-receipt .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -2351,8 +2373,11 @@ body.tray-under-ai .ai-pill-ask { bottom: var(--ai-pill-bottom, 104px); }
 /* In place: the ask line in the status bar. */
 .app > .status .ai-status-ask { position: relative; display: flex; align-items: center; gap: 6px; min-width: 0; }
 .ai-status-ask .ai-mark { flex: none; color: var(--ink-3); }
-.ai-status-ask .ai-ask { width: 240px; height: 20px; min-height: 0; max-height: 20px; padding: 1px 6px; font-size: var(--text-xs); line-height: 16px; field-sizing: fixed; background: var(--bg); }
-.ai-status-ask .ai-ask:focus { width: 360px; }
+/* One line of the status bar: the box keeps the bar's height. */
+.ai-status-ask .ai-ask { --send: 18px; --composer-inset: 1px; width: 240px; }
+.ai-status-ask .ai-ask:focus-within { width: 360px; }
+.ai-status-ask .composer-send { display: none; }
+.ai-status-ask .ai-ask textarea { min-height: 0; max-height: 18px; padding: 1px 6px; font-size: var(--text-xs); line-height: 16px; field-sizing: fixed; }
 .ai-status-ask .ai-proposal-bar { margin: 0; padding: 0; border: 0; background: none; }
 .ai-status-ask .ai-proposal-bar .label { max-width: 40ch; }
 .ai-status-ask .ai-proposal-list { position: absolute; right: 0; bottom: calc(100% + 6px); z-index: var(--z-fixed); width: min(420px, 90vw); max-height: 50vh; overflow-y: auto; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); box-shadow: var(--shadow, 0 8px 24px rgba(0, 0, 0, 0.16)); }

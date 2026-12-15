@@ -1,7 +1,7 @@
 import { createSignal, createEffect, createMemo, ErrorBoundary, lazy, on, onCleanup, onMount, For, Show, Suspense, type JSX } from "solid-js";
 import type { AttachmentSource } from "./page_editor_common";
 import { canvasLinkTitle } from "../note_links";
-import { Copy, Archive, ArchiveRestore, BookOpen, CalendarDays, ChevronRight, Ellipsis, Network, NotebookPen, FileCode, FilePlus, FileText, Focus, Folder, FolderPlus, Globe, History, LayoutDashboard, LayoutTemplate, Link, Minimize2, Pencil, Plus, Rows3, Star, Tag, Trash2, Underline } from "lucide-solid";
+import { Copy, Archive, ArchiveRestore, BookOpen, CalendarDays, ChevronRight, Ellipsis, Network, NotebookPen, FileCode, FilePlus, FileText, Focus, Folder, FolderPlus, Globe, History, LayoutDashboard, LayoutTemplate, Link, MessageSquare, Minimize2, Pencil, Plus, Rows3, Star, Tag, Trash2, Underline } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { mountScreen, useStore } from "../solid";
 import { isLocal, type Store } from "../store";
@@ -850,6 +850,10 @@ function PageEditor(props: PageViewProps) {
               <IconButton size="sm" label={canvasList() ? "Show as canvas" : "Show as list"} pressed={canvasList()} onClick={() => setCanvasList(!canvasList())}><Rows3 size={14} /></IconButton>
             </Show>
             <Show when={page()}>{(p) => <CanvasLinked store={props.store} nav={props.nav} pageId={p().id} backlinks={backlinks()} phone={phone()} />}</Show>
+            {/* The ask entry, in place of the round button that floated over the zoom control. */}
+            <Show when={store().aiEnabled && props.nav.ai}>{(ai) => (
+              <IconButton size="sm" label="Ask AI" title={`Ask AI (${keyLabel("Mod+J")})`} onClick={() => ai()()}><MessageSquare size={14} /></IconButton>
+            )}</Show>
             {pageActions()}
           </div>
           <div class="canvas-notices">{notices()}{uploads()}</div>

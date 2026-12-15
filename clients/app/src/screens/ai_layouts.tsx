@@ -1,7 +1,9 @@
-import { createEffect, createResource, createSignal, For, on, onCleanup, Show, type Accessor } from "solid-js";
+import { createEffect, createResource, createSignal, For, on, onCleanup, Show, type Accessor, type JSX } from "solid-js";
 import { ChevronUp, Crosshair, Maximize2, MessageSquare, X } from "lucide-solid";
 import { Button } from "~/ui/button";
+import { Composer } from "~/ui/composer";
 import { IconButton } from "~/ui/icon-button";
+import { cn } from "~/lib/utils";
 import type { Store } from "../store";
 import type { AiContext, AiRun } from "../types";
 import type { Nav } from "./shell";
@@ -9,7 +11,6 @@ import type { Thread } from "../ai_session";
 import { groupLabel, hasContent, mergeContext, pastOfAll, sameRoute } from "../ai_session";
 import { useStore } from "../solid";
 import { signalPer } from "../signal_per";
-import { fitText } from "../lib/fit_text";
 import { Answer, AnswerAnnouncer, collectContext, ContextChips, describe, QueuedList, REF_KEYS, RunError, useContextParts } from "./ai_bar";
 import { BulkStatus, ProposalBar } from "./ai_inline";
 import { attrIs, contextAt, type Pointed } from "../point_context";
@@ -50,42 +51,10 @@ function useScreenContext(route: () => string): Accessor<AiContext> {
 // One line to type in. Enter sends once, clearing the field straight away;
 // a send that fails puts the text back if nothing new was typed. While the
 // thread is busy a send is queued. Escape is the caller's.
-function AskField(props: { placeholder: string; busy: boolean; send: (text: string) => Promise<boolean>; onEscape?: () => void; ref?: (el: HTMLTextAreaElement) => void; label?: string }) {
-  const [text, setText] = createSignal("");
-  let sending = false;
-  let field!: HTMLTextAreaElement;
-  createEffect(() => { text(); fitText(field); });
+function AskField(props: { placeholder: string; busy: boolean; send: (text: string) => Promise<boolean>; onEscape?: () => void; ref?: (el: HTMLTextAreaElement) => void; label?: string; tools?: JSX.Element; end?: JSX.Element; class?: string }) {
   return (
-    <textarea
-      class="ai-ask"
-      rows={1}
-      placeholder={props.placeholder}
-      aria-label={props.label || "Ask AI"}
-      value={text()}
-      aria-busy={props.busy ? "true" : undefined}
-      ref={(el) => { field = el; props.ref?.(el); }}
-      onInput={(e) => setText(e.currentTarget.value)}
-      onKeyDown={async (e) => {
-        if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
-          e.preventDefault();
-          const value = text().trim();
-          if (e.repeat || sending || !value) return;
-          sending = true;
-          setText("");
-          try {
-            if (!(await props.send(value)) && !text()) setText(value);
-          } finally {
-            sending = false;
-          }
-        } else if (e.key === "Escape" && e.isComposing) {
-          e.stopPropagation();
-        } else if (e.key === "Escape" && props.onEscape) {
-          e.preventDefault();
-          e.stopPropagation();
-          props.onEscape();
-        }
-      }}
-    />
+    <Composer class={cn("ai-ask", props.class)} placeholder={props.placeholder} label={props.label || "Ask AI"} busy={props.busy}
+      onSend={(text) => props.send(text.trim())} onEscape={props.onEscape} ref={props.ref} tools={props.tools} end={props.end} />
   );
 }
 
@@ -178,6 +147,36 @@ export function AnchoredAi(props: Common & { onExpand: (thread: string) => void;
   let dropEl: Element | null = null;
 
   props.register?.(() => pill?.focus(), point);
+
+  // The open field sits bottom right. It moves up off any bar under it, such
+  // as Today's write box (whose width it then takes) or a canvas's zoom
+  // control and pen tools; those carry data-bottom-chrome.
+  let box: HTMLDivElement | undefined;
+  const lift = () => {
+    if (!box) return;
+    for (const p of PILL_PLACE) box.style.removeProperty(p);
+    if (!box.matches(":focus-within, :has(textarea:not(:placeholder-shown))")) return;
+    const r = box.getBoundingClientRect();
+    let top = Infinity;
+    let right = -Infinity;
+    let composer: DOMRect | undefined;
+    for (const bar of document.querySelectorAll<HTMLElement>("[data-bottom-chrome], .today-tray")) {
+      // Today's tray is a whole column on wide screens; only its box is low.
+      const own = bar.querySelector(".composer")?.getBoundingClientRect();
+      const b = own ?? bar.getBoundingClientRect();
+      if (!b.width || b.right <= r.left || b.left >= r.right || b.bottom <= r.top || b.top >= innerHeight) continue;
+      top = Math.min(top, b.top);
+      right = Math.max(right, b.right);
+      composer ??= own;
+    }
+    if (top === Infinity) return;
+    // Lined up with the box or bar it sits on.
+    box.style.setProperty("--ai-pill-bottom", `${Math.round(innerHeight - top + 8)}px`);
+    box.style.setProperty("--ai-pill-right", `${Math.round(innerWidth - (composer?.right ?? right))}px`);
+    if (composer) box.style.setProperty("--ai-pill-width", `${Math.round(composer.width)}px`);
+  };
+  addEventListener("resize", lift);
+  onCleanup(() => removeEventListener("resize", lift));
 
   // The knob's job is said once per device, the first time the pill gets focus.
   const [knobHint, setKnobHint] = createSignal(false);
@@ -467,14 +466,16 @@ export function AnchoredAi(props: Common & { onExpand: (thread: string) => void;
         expand={() => { props.store.ai.focus(t.id); props.onExpand(t.id); }} />}</For>
       {/* The chat opened in full has its own field where the pill would sit. */}
       <Show when={!props.chatOpen}>
-        <div class="ai-pill-ask ai-convo" data-ai-ui onClick={(e) => { if (!(e.target as Element).closest(".ai-knob")) pill?.focus(); }}
-          onFocusIn={knobHintOnce} onFocusOut={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setKnobHint(false); }}>
+        <div class="ai-pill-ask ai-convo" data-ai-ui ref={box} onClick={(e) => { if (!(e.target as Element).closest(".ai-knob")) pill?.focus(); }}
+          onFocusIn={() => { knobHintOnce(); lift(); }} onFocusOut={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) { setKnobHint(false); requestAnimationFrame(lift); } }}>
           <Show when={knobHint()}><p class="ai-knob-hint" role="status">Drag ⌖ onto anything to ask about it</p></Show>
-          <MessageSquare size={14} class="ai-mark" aria-hidden="true" />
-          <AskField placeholder="Ask, or describe a change" busy={false} send={ask} onEscape={() => pill?.blur()} ref={(el) => (pill = el)} />
-          <Show when={describe(context())}>{(what) => <span class="ai-with" title={`Sent with ${what()}`}>{what()}</span>}</Show>
-          <button type="button" class="ai-knob" title="Drag onto anything to ask about it. Enter asks about what has focus." aria-label="Ask about something on the screen"
-            onPointerDown={(e) => startBranch(e)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); branchHere(); } }}><Crosshair size={14} /></button>
+          <AskField placeholder="Ask, or describe a change" busy={false} send={ask} onEscape={() => pill?.blur()} ref={(el) => (pill = el)}
+            tools={<MessageSquare size={16} class="ai-mark" aria-hidden="true" />}
+            end={<>
+              <Show when={describe(context())}>{(what) => <span class="ai-with" title={`Sent with ${what()}`}>{what()}</span>}</Show>
+              <button type="button" class="ai-knob" title="Drag onto anything to ask about it. Enter asks about what has focus." aria-label="Ask about something on the screen"
+                onPointerDown={(e) => startBranch(e)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); branchHere(); } }}><Crosshair size={14} /></button>
+            </>} />
         </div>
       </Show>
     </>
@@ -482,6 +483,7 @@ export function AnchoredAi(props: Common & { onExpand: (thread: string) => void;
 }
 
 const STACK_SHOWN = 2;
+const PILL_PLACE = ["--ai-pill-bottom", "--ai-pill-right", "--ai-pill-width"];
 
 function Card(props: { store: Store; nav: Navigate; route: () => string; thread: Thread; ref: (el: HTMLElement) => void; forget: () => void; drag: (x: number, y: number) => void; unpin: () => void; branch: (e: PointerEvent) => void; branchHere: () => void; close: () => void; expand: () => void }) {
   const store = useStore(props.store);

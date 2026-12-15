@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, For, Index, type JSX, lazy, on, onCleanup, onMount, Show } from "solid-js";
-import { Camera, Check, ImagePlus, Paperclip, Plus, X } from "lucide-solid";
+import { Camera, Check, ImagePlus, MessageSquare, Paperclip, Plus, X } from "lucide-solid";
+import { keyLabel } from "./palette";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
@@ -16,7 +17,6 @@ import { Button } from "../ui/button";
 import { Chip } from "../ui/chip";
 import { Composer } from "../ui/composer";
 import { IconButton } from "../ui/icon-button";
-import { NARROW } from "../ui/responsive";
 import { journalEntries, journalEntry, entryAnchor, withJournalEntry, linesOutsideJournal } from "../journal";
 import { describeParsed, taskAtCaret } from "../quick_parse";
 import { notesSealed } from "../suggest_setting";
@@ -45,7 +45,7 @@ const pad = (n: number) => String(n).padStart(2, "0");
 // added to that day's note as written. Docked, it is today's tray opened
 // over the bottom of any page, with a close button.
 export function DayTray(props: {
-  store: Store; nav: Pick<Nav, "go" | "task" | "page">; date: string; offset: number;
+  store: Store; nav: Pick<Nav, "go" | "task" | "page" | "ai">; date: string; offset: number;
   route?: () => string; docked?: boolean; onClose?: () => void; children?: JSX.Element;
   // After the box's words are handed to the note, with what settles once
   // they are written and any AI reply to them has ended (the launcher
@@ -118,30 +118,6 @@ export function DayTray(props: {
     if (props.docked) { before = document.activeElement; input?.focus(); }
     if (isToday()) void props.store.captureChat.sweep();
   });
-  // The AI button sits at the bottom right of the window. It moves up above
-  // this box's send button only while the box is under it at this width.
-  onMount(() => {
-    if (props.docked) return;
-    const place = () => {
-      const box = input?.isConnected ? input.closest<HTMLElement>(".composer") : null;
-      let under = false;
-      if (box) {
-        const r = box.getBoundingClientRect();
-        // The folded button: 36px square, `--pill-right` and 36px from the corner (app.css).
-        const right = innerWidth - (window.matchMedia?.(NARROW).matches ? 84 : 16);
-        const bottom = innerHeight - 36;
-        under = r.right > right - 36 && r.left < right && r.bottom > bottom - 36 && r.top < bottom;
-        if (under) document.body.style.setProperty("--ai-pill-bottom", `${Math.round(innerHeight - r.top + 8)}px`);
-      }
-      document.body.classList.toggle("tray-under-ai", under);
-      if (!under) document.body.style.removeProperty("--ai-pill-bottom");
-    };
-    const watch = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(place);
-    watch?.observe(tray);
-    addEventListener("resize", place);
-    place();
-    onCleanup(() => { watch?.disconnect(); removeEventListener("resize", place); document.body.classList.remove("tray-under-ai"); document.body.style.removeProperty("--ai-pill-bottom"); });
-  });
   // Messages a reload left unwritten, and entries held for filing; read once
   // the workspace's person is known.
   const known = createMemo(() => !!store().me && isToday());
@@ -211,27 +187,41 @@ export function DayTray(props: {
       <Show when={!archived()} fallback={<p class="tray-archived muted">This note is archived.</p>}>
         <Composer placeholder={placeholder()} label={isToday() ? "Write to today's note" : `Write to ${heading().toLowerCase()}`} ref={(el) => (input = el)} onSend={send} onChange={preview.change}
           onFiles={isToday() ? sendFiles : undefined} attach={(send) => (attach = send)}
-          tools={<Show when={isToday()}><FileTools attach={(files) => attach?.(files)} /></Show>} />
+          tools={<>
+            <Show when={isToday()}><FileTools attach={(files) => attach?.(files)} /></Show>
+            {/* The ask entry, in place of the round button that floated over the box. */}
+            <Show when={store().aiEnabled && props.nav.ai}>{(ai) => (
+              <IconButton label="Ask AI" title={`Ask AI (${keyLabel("Mod+J")})`} class="composer-tool" onClick={() => ai()()}><MessageSquare size={18} aria-hidden="true" /></IconButton>
+            )}</Show>
+          </>} />
       </Show>
       <p class="tray-preview" aria-live="polite" hidden={!preview.parts()}>{preview.parts()?.join(" · ")}</p>
     </aside>
   );
 }
 
-// Take photo, Choose photo and Add file under the box.
+// Take photo, Choose photo and Add file, in one menu at the start of the box.
+// The file pickers stay outside the menu, which unmounts when it closes.
 function FileTools(props: { attach: (files: File[]) => void }) {
-  const tool = (label: string, icon: JSX.Element, input: { accept?: string; capture?: "environment" }) => {
-    let picker!: HTMLInputElement;
-    return (<>
-      <IconButton label={label} onClick={() => picker.click()}>{icon}</IconButton>
-      <input ref={picker} type="file" hidden accept={input.accept} capture={input.capture} multiple={!input.capture} aria-label={label}
-        onChange={(e) => { const files = [...(e.currentTarget.files ?? [])]; e.currentTarget.value = ""; props.attach(files); }} />
-    </>);
-  };
+  const tools = [
+    { label: "Take photo", icon: Camera, accept: "image/*", capture: "environment" as const },
+    { label: "Choose photo", icon: ImagePlus, accept: "image/*" },
+    { label: "Add file", icon: Paperclip }
+  ];
+  const pickers = new Map<string, HTMLInputElement>();
   return (<>
-    {tool("Take photo", <Camera size={20} />, { accept: "image/*", capture: "environment" })}
-    {tool("Choose photo", <ImagePlus size={20} />, { accept: "image/*" })}
-    {tool("Add file", <Paperclip size={20} />, {})}
+    <DropdownMenu>
+      <DropdownMenuTrigger as={IconButton} label="Attach" class="composer-tool"><Plus size={18} aria-hidden="true" /></DropdownMenuTrigger>
+      <DropdownMenuContent>
+        <For each={tools}>{(t) => (
+          <DropdownMenuItem onSelect={() => pickers.get(t.label)?.click()}><t.icon size={14} aria-hidden="true" />{t.label}</DropdownMenuItem>
+        )}</For>
+      </DropdownMenuContent>
+    </DropdownMenu>
+    <For each={tools}>{(t) => (
+      <input ref={(el) => pickers.set(t.label, el)} type="file" hidden accept={t.accept} capture={t.capture} multiple={!t.capture} aria-label={t.label}
+        onChange={(e) => { const files = [...(e.currentTarget.files ?? [])]; e.currentTarget.value = ""; props.attach(files); }} />
+    )}</For>
   </>);
 }
 
