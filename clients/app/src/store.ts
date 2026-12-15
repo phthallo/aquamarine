@@ -4,6 +4,7 @@ import type { AutoplanPlacement, ImportResult, OnboardingStep, OnboardingUpdate,
 import { fmtTime, isoDate, setDateFormat } from "./format";
 import { canvasLinkTitle, fileName, setLinkStyle, withoutCopyNumber } from "./note_links";
 import { dailyNotesOn, dateOrder } from "./date_phrases";
+import { wasmLoaded, wasmReady } from "./wasm";
 import { addDays, weekTitle } from "./calendar";
 import { dayOf, instant, validTimezone } from "./zone";
 import { focusMinutes } from "./today_timeline";
@@ -562,6 +563,9 @@ export class Store extends EventTarget {
     this._account = account ?? session.getItem("account") ?? storage.getItem("account");
     if (account) this.remember("account", account);
     this._tab = this.tabStorage.getItem("tab") ?? this.newTab();
+    // Repeating events waiting to be sent, and daily notes a search names
+    // by date, show once the WebAssembly has loaded.
+    if (!wasmLoaded()) void wasmReady.then(() => this.changed());
   }
 
   // The desktop app has one window, whose sessionStorage is new on every
@@ -2609,6 +2613,8 @@ export class Store extends EventTarget {
 
   private async send(entry: Entry, generation: number) {
     const api = this.liveApi(generation);
+    // The server's answer to an event write is placed by its rule.
+    if (entry.kind.startsWith("event.") && !wasmLoaded()) await wasmReady;
     switch (entry.kind) {
       case "task.create": {
         const task = await api.createTask(entry.attrs, entry.uid);

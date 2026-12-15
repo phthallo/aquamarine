@@ -35,6 +35,7 @@ import { linkIndexFor, refsIn } from "../link_index";
 import * as cc from "../collection_crypto";
 import { hostFor, registerHost } from "./hosts";
 import { parseRule } from "../recurrence";
+import { wasmLoaded, wasmReady } from "../wasm";
 import { workspaceCurrency } from "../currency";
 
 const CODE_LIMIT = 512 * 1024;
@@ -1726,13 +1727,13 @@ const HANDLERS: Record<string, Handler> = {
     return this.store.api.extensionEvents(ext.manifest.id, o.record_id == null ? {} : { record_id: id(o.record_id) });
   },
   async "calendar.create"(ext, [attrs]) {
-    const a = eventAttrs(attrs);
+    const a = await eventAttrs(attrs);
     str(a.title, "title");
     return this.store.api.createEvent({ location: "", meeting_url: "", description: "", ...a, extension_id: ext.manifest.id });
   },
   async "calendar.update"(ext, [eventId, attrs]) {
     const current = await ownEvent(this.store, ext, eventId);
-    const a = eventAttrs(attrs);
+    const a = await eventAttrs(attrs);
     const text = ["title", "location", "meeting_url", "description"].some((f) => f in a)
       ? { title: current.title, location: current.location ?? "", meeting_url: current.meeting_url ?? "", description: current.description ?? "", record_refs: current.record_refs ?? [] }
       : {};
@@ -1999,8 +2000,9 @@ function taskAttrs(ext: Running, a: Record<string, unknown>) {
 }
 
 const EVENT_FIELDS = ["title", "starts_at", "ends_at", "all_day", "location", "meeting_url", "description", "recurrence", "record_id", "tags"];
-function eventAttrs(attrs: unknown) {
+async function eventAttrs(attrs: unknown) {
   const a = pick(attrs, EVENT_FIELDS, "event") as Partial<CalendarEvent>;
+  if (a.recurrence != null && !wasmLoaded()) await wasmReady;
   if (a.recurrence != null && (typeof a.recurrence !== "string" || !parseRule(a.recurrence))) {
     throw new Error("recurrence must be \"daily\", \"weekly\", \"monthly\", \"yearly\", an RRULE the calendar reads, or null");
   }

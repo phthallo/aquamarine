@@ -42,6 +42,7 @@ import { WhenRange } from "./when_field";
 import { convertRecord, convertible, eventCopy, type ConvertMode, type RecordKind } from "../convert";
 import { ConvertItems } from "./convert_menu";
 import { ALL, FOLLOWING, ONE, changedOccurrences, deleteEvent } from "./event_series";
+import { wasmLoaded, wasmReady } from "../wasm";
 
 type Mode = "day" | "three" | "week";
 const DAYS: Record<Mode, number> = { day: 1, three: 3, week: 7 };
@@ -477,6 +478,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
     // A missing key doesn't stop a move: an event's times are not sealed.
     const problem = await props.store.writeBlocked("calendar_events");
     if (problem === SWITCHED) throw new Error(`${refused}. ${problem}`);
+    if (!wasmLoaded()) await wasmReady;
     if (event && parseRule(event.recurrence)) {
       const scope = event.locked ? "all" : await choose("Change repeating event", [["one", "This event"], ["all", "All events"]] as const, { action: "Change" });
       if (!scope) return;
@@ -884,6 +886,8 @@ const EVENT_EXTRAS: { key: EventExtra; label: string; icon: typeof Tag; focus: s
 // Edits one event, or makes one at `start`..`end`. Resolves true once the
 // event was saved or deleted, false when the dialog was dismissed.
 export async function eventEditor(store: Store, options: EventEditorOptions): Promise<boolean> {
+  // Its repeat rule is read and written by the WebAssembly.
+  if (!wasmLoaded()) await wasmReady;
   const result = await openDialog<boolean | { patch: Partial<Task>; parseTitle: boolean }>((close) => {
     options.signal?.addEventListener("abort", () => close(false), { once: true });
     const guard = unsavedGuard(() => close(false));

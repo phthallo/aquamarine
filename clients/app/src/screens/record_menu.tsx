@@ -11,6 +11,7 @@ import { deletable, deleteEvent } from "./event_series";
 import { openRecord } from "./open_reference";
 import { attrIs } from "../point_context";
 import { parseRule } from "../recurrence";
+import { wasmLoaded } from "../wasm";
 import { extensionSettingsRoute } from "../extensions/menu";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 
@@ -108,7 +109,7 @@ export function RecordMenu(props: { store: Store; nav: Nav; at: MenuAt; onClose:
     if (t.kind !== "event") return undefined;
     const starts = t.el.dataset.starts;
     const found = findEvent(store(), id, starts);
-    return found && (starts || !parseRule(found.recurrence)) ? found : undefined;
+    return found && (starts || !found.recurrence || (wasmLoaded() && !parseRule(found.recurrence))) ? found : undefined;
   };
   const tag = t.el.dataset.tagMenu;
   const listOf = { filter: { project_id: id } };

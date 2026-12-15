@@ -27,6 +27,7 @@ import { askToNotify } from "../platform";
 import { nextTask } from "../next_task";
 import { PRIORITIES, REPEATS } from "../task_choices";
 import { discardDraft } from "./tasks";
+import { wasmLoaded, wasmReady } from "../wasm";
 
 const DURATIONS = [15, 30, 45, 60, 90, 120, 180, 240];
 
@@ -57,7 +58,9 @@ export function withCompletion(task: Task, next: Task): Task {
 // Edits one task, or makes one from `patch` (the fields a view gave it from
 // where the click was). Resolves true once the task was saved, completed or
 // deleted, null when the sheet was dismissed.
-export function taskEditor(store: Store, { id = null, patch = {}, parseTitle = true, onCreated, signal }: TaskEditorOptions = {}): Promise<true | null> {
+export async function taskEditor(store: Store, { id = null, patch = {}, parseTitle = true, onCreated, signal }: TaskEditorOptions = {}): Promise<true | null> {
+  // Its repeat rule is read and written by the WebAssembly.
+  if (!wasmLoaded()) await wasmReady;
   return openDialog<true | null>((close) => {
     signal?.addEventListener("abort", () => close(null), { once: true });
     // Subtasks save as they are made, so only the sheet's own fields count.
