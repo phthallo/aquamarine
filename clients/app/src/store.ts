@@ -22,6 +22,7 @@ import { AiSession, SEALED_NOTE_WRITES } from "./ai_session";
 import { CaptureChat } from "./capture";
 import { Attachments, renameLinks, type Placed } from "./attachments";
 import { mergeCanvas } from "./canvas/merge";
+import { mergeLines } from "./text_merge";
 import { canvasTexts, fileNotes, parseCanvas } from "./canvas/model";
 import { outboxDb, storageOutbox, type OutboxDb } from "./outbox_db";
 import { takeBootMe } from "./boot_me";
@@ -2864,8 +2865,9 @@ export class Store extends EventTarget {
 
   // `current`: the page as the server has it now. Lines added to the end
   // of it elsewhere since the edit began (a workflow's append) are added to
-  // the end of this device's version. Any other change to the body is kept
-  // as a copy, and this device's version goes on the page. The edit is then
+  // the end of this device's version, and lines changed elsewhere that this
+  // device left alone are merged in. Lines both sides changed are kept as a
+  // copy of the server's body, and this device's version goes on the page. The edit is then
   // based on the server's copy, so a retry after a failed send adds the
   // lines once and makes no second copy.
   private async settleConflict(api: Api, entry: Extract<Entry, { kind: "page.update" }>, current: Page) {
@@ -2874,7 +2876,7 @@ export class Store extends EventTarget {
       const canvas = (current.kind ?? this.pages.get(entry.id)?.kind) === "canvas";
       const merged = entry.copy_uid ? null
         : canvas ? mergeCanvas(entry.base_body ?? "", entry.attrs.body ?? "", current.body)
-          : withAddedLines(entry.base_body ?? "", current.body, entry.attrs.body ?? "");
+          : withAddedLines(entry.base_body ?? "", current.body, entry.attrs.body ?? "") ?? mergeLines(entry.base_body ?? "", entry.attrs.body ?? "", current.body);
       if (merged != null) entry.attrs = { ...entry.attrs, body: merged };
       else {
         entry.copy_uid ??= crypto.randomUUID();
