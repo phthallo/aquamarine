@@ -72,6 +72,25 @@ async function open(pages: Record<string, unknown>[], id: string | null, title?:
   return { server, store, screen, el: screen.el };
 }
 
+describe("tasks under a note", () => {
+  it("shows only Add task while no task links to the note, and a Tasks heading with the count once one does", async () => {
+    const pages = [{ id: "p1", title: "Trip", body: "Pack bags\n", updated_at: "2026-11-01T10:00:00Z" }];
+    const section = async (tasks: Record<string, unknown>[]) => {
+      const server = fakeServer({ pages, tasks });
+      const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+      await store.refresh();
+      const screen = pageScreen(store, nav, "p1");
+      document.body.append(screen.el);
+      const el = await vi.waitFor(() => q<HTMLElement>(screen.el, ".linked-records") ?? Promise.reject(new Error("no section")));
+      const shown = { heading: el.querySelector("h2")?.textContent ?? null, buttons: [...el.querySelectorAll("header button")].map((b) => b.textContent) };
+      screen.dispose!();
+      return shown;
+    };
+    expect(await section([])).toEqual({ heading: null, buttons: ["Add task"] });
+    expect(await section([{ id: "t1", title: "Book ferry", status: "inbox", position: 1, tags: [], page_id: "p1" }])).toEqual({ heading: "Tasks1", buttons: ["Add task"] });
+  });
+});
+
 describe("page uploads", () => {
   it("shows a refused upload only on the note it was added to", async () => {
     const pages = [{ id: "p1", title: "Trip", body: "", updated_at: "2026-11-01T10:00:00Z" }, { id: "p2", title: "Kit", body: "", updated_at: "2026-11-01T10:00:00Z" }];
