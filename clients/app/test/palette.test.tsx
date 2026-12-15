@@ -5,6 +5,7 @@ import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { App } from "../src/app";
 import { finishTask } from "../src/notify";
+import { screen } from "./screen_media";
 
 const wait = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 const palette = () => document.querySelector<HTMLElement>(".palette");
@@ -43,6 +44,7 @@ afterEach(() => {
   document.getElementById("note")?.remove();
   location.hash = "";
   setPlatform("");
+  vi.unstubAllGlobals();
 });
 
 describe("command palette", () => {
@@ -178,6 +180,21 @@ describe("command palette", () => {
     await run("split right");
     await waitFor(() => expect(document.querySelector(".workspace .leaf:not(.main-leaf)")?.textContent).toContain("Home"));
     expect(tabs()).toEqual(["Today"]);
+  });
+
+  it("keeps the tab rows on a phone but leaves out Split right, since a phone shows one pane", async () => {
+    screen(390, 844, "coarse");
+    await boot();
+    fireEvent.keyDown(document, { key: "k", altKey: true });
+    const input = await waitFor(() => palette()!.querySelector("input")!, { timeout: SLOW });
+    const labels = async (query: string) => {
+      fireEvent.input(input, { target: { value: query } });
+      await wait(50);
+      return [...palette()!.querySelectorAll('[role="option"]')].map((li) => li.textContent!);
+    };
+    const tabs = await labels("tab");
+    for (const label of ["New tab", "Close tab", "Reopen closed tab"]) expect(tabs.some((l) => l.startsWith(label)), `${label} in ${tabs.join(" | ")}`).toBe(true);
+    expect((await labels("split")).some((l) => l.startsWith("Split right"))).toBe(false);
   });
 
   it("undoes and redoes the last change", async () => {
