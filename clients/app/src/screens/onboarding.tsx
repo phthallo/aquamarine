@@ -1,4 +1,4 @@
-import { createEffect, createSignal, For, Index, Show, Switch, Match, on, type JSX } from "solid-js";
+import { createEffect, createSignal, For, Index, Show, Switch, Match, on, onCleanup, type JSX } from "solid-js";
 import { Check, X } from "lucide-solid";
 import { useStore } from "../solid";
 import type { Store } from "../store";
@@ -224,6 +224,10 @@ export function Onboarding(props: { store: Store }) {
         setFollowUps(state.member.follow_ups);
         setFacts(uniqueFacts(state.member.facts));
         setDrafts(state.member.drafts ?? []);
+        if (state.member.projects && !joining) {
+          projectsEdited = true;
+          setProjects(state.member.projects);
+        }
         setAdded(state.member.added ?? []);
         setQAt(Math.min(Math.max(state.member.at, 0), QUESTIONS.length - 1));
       }
@@ -316,7 +320,10 @@ export function Onboarding(props: { store: Store }) {
     ...(drafts().length && { drafts: draftsNow(), added: added() })
   });
   // In the background, like the step reached; the finish sends them again.
-  const saveMember = () => api().updateOnboarding(null, { member: member() }).catch(() => {});
+  // Edited project names too, which the finish sends as `projects` instead.
+  const saveMember = () => api().updateOnboarding(null, {
+    member: { ...member(), ...(projectsEdited && !joining && { projects: projectNames() }) }
+  }).catch(() => {});
 
   function applyUses(next: Use[]) {
     setUses(USES.map((u) => u.id).filter((u) => next.includes(u)));
@@ -467,9 +474,14 @@ export function Onboarding(props: { store: Store }) {
 
   const projectNames = () => [...new Set(projects().map((p) => p.trim()).filter(Boolean))];
 
+  // Saved once typing pauses, so a reload keeps the names.
+  let projectsSave: ReturnType<typeof setTimeout> | undefined;
+  onCleanup(() => clearTimeout(projectsSave));
   function editProjects(next: string[]) {
     projectsEdited = true;
     setProjects(next);
+    clearTimeout(projectsSave);
+    projectsSave = setTimeout(() => void saveMember(), 500);
   }
 
   function removeProjectAt(i: number) {

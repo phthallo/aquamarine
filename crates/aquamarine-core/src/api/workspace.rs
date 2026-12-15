@@ -109,6 +109,10 @@ pub struct MemberSetup {
     /// Indexes into `drafts` of the ones the member added.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub added: Vec<u8>,
+    /// The project names as the member edited them on the last step; none
+    /// while they follow the answers.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub projects: Option<Vec<String>>,
     pub done: bool,
 }
 

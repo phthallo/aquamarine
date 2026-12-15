@@ -450,6 +450,9 @@ fn write_member(setup: &mut MemberSetup, given: &Value) -> Result<(), ApiError> 
     if let Some(added) = given.get("added") {
         next.added = read_added(added, next.drafts.len(), &mut errors);
     }
+    if let Some(projects) = given.get("projects") {
+        next.projects = read_member_projects(projects, &mut errors);
+    }
     if !errors.is_empty() {
         return Err(params::invalid(&errors));
     }
@@ -482,6 +485,29 @@ fn read_drafts(given: &Value, errors: &mut Vec<String>) -> Vec<DraftTask> {
         }
     }
     drafts
+}
+
+/// A member's edited project names: at most five, each non-blank and at
+/// most the fact text limit; null is none.
+fn read_member_projects(given: &Value, errors: &mut Vec<String>) -> Option<Vec<String>> {
+    let names = match given {
+        Value::Null => return None,
+        Value::Array(items) if items.len() <= 5 => items
+            .iter()
+            .map(|item| item.as_str().map(params::strip))
+            .collect::<Option<Vec<_>>>()
+            .filter(|names| {
+                names
+                    .iter()
+                    .all(|n| !n.is_empty() && !too_long(n, FACT_TEXT_MAX))
+            }),
+        _ => None,
+    };
+    let Some(names) = names else {
+        note_error(errors, "Member projects is invalid");
+        return None;
+    };
+    Some(names.into_iter().map(str::to_string).collect())
 }
 
 /// Distinct indexes into the `count` drafts.

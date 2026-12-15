@@ -326,7 +326,8 @@ export function fakeServer(options = {}) {
           follow_ups: Object.fromEntries(Object.entries({ ...state.member.follow_ups, ...m.follow_ups }).filter(([, f]) => f)),
           ...(m.facts ? { facts: m.facts } : {}),
           ...(m.drafts ? { drafts: m.drafts } : {}),
-          ...(m.added ? { added: m.added } : {})
+          ...(m.added ? { added: m.added } : {}),
+          ...(m.projects ? { projects: m.projects } : {})
         };
       }
       if (body.step === "first") {
