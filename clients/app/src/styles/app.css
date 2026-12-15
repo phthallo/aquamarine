@@ -3456,9 +3456,12 @@ li:has(> .ext-row-menu) { position: relative; }
 li:has(> .ext-row-menu > details[open]) { z-index: 1; }
 .ext-row-menu { position: absolute; top: 50%; right: 8px; transform: translateY(-50%); }
 .ext-row-menu > details.ext-more { display: inline-block; }
-li:has(> .ext-row-menu) > :first-child { padding-right: calc(var(--btn-h-sm) + 16px); }
+/* The :has() sits on the button, not on the li: an li:has() with the button
+   after it slowed typing in a long note by about 40%, as every list item
+   in the editor was checked again on each keystroke. */
+li[data-record] > button[data-go]:first-child:has(~ .ext-row-menu) { padding-right: calc(var(--btn-h-sm) + 16px); }
 /* A list row's button reaches 8px past the row on each side and sets its own padding. */
-.ext-rows > li:has(> .ext-row-menu) > button[data-go]:first-child { padding-right: calc(var(--btn-h-sm) + 24px); }
+.ext-rows > li[data-record] > button[data-go]:first-child:has(~ .ext-row-menu) { padding-right: calc(var(--btn-h-sm) + 24px); }
 /* An icon-only action is a plain icon, as in the app's own headers; a filled one stays filled. */
 details.ext-more > summary.ext-more-button,
 [data-tile="compact"] .btn.ext-adaptive[data-icon-only],
