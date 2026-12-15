@@ -109,6 +109,7 @@ const EVENTS: Core = Core {
     scope: " AND source = 'aquamarine'",
     tools: &[
         "events_list",
+        "today",
         "events_create",
         "events_update",
         "events_delete",

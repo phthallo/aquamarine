@@ -20,6 +20,8 @@ pub const CASES: &[Case] = &[
         "mcp/projects-tags-and-note-moves",
         projects_tags_and_note_moves,
     ),
+    case("mcp/project-writes", project_writes),
+    case("mcp/today", today),
     case("mcp/tasks-list-limit", tasks_list_limit),
     case("mcp/tasks-list-days", tasks_list_days),
     case("mcp/tasks-assignee", tasks_assignee),
@@ -67,6 +69,7 @@ const ALL_TOOLS: &[&str] = &[
     "events_create",
     "events_update",
     "events_delete",
+    "today",
     "search",
     "workflows_list",
     "workflows_run",
@@ -74,6 +77,8 @@ const ALL_TOOLS: &[&str] = &[
     "notes_move",
     "notes_restore",
     "projects_list",
+    "projects_create",
+    "projects_update",
     "tags_list",
     "members_list",
     "notifications_list",
@@ -491,6 +496,221 @@ fn projects_tags_and_note_moves(env: &Env) -> Outcome {
     structured(&call_tool(&ws, "notes_restore", json!({ "id": note }))?)?;
     ws.get(&format!("/pages/{note}"))?
         .same("/archived_at", Value::Null)
+}
+
+/// `projects_create` and `projects_update` make and change a project as
+/// `POST` and `PATCH /projects` do, with their validation and scope, and
+/// each change is recorded so the app can undo it. Archiving stays in the
+/// app.
+fn project_writes(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let made = structured(&call_tool(
+        &ws,
+        "projects_create",
+        json!({ "name": "Garden", "color": "green", "keyword": "Garden" }),
+    )?)?;
+    let id = made["id"].as_str().unwrap_or_default().to_string();
+    let rest = ws.get(&format!("/projects/{id}"))?;
+    rest.ok()?;
+    if made != rest.body || rest.body["keyword"] != json!("garden") {
+        return Err(format!(
+            "projects_create answered {}, the API {}",
+            excerpt(&made),
+            excerpt(&rest.body)
+        ));
+    }
+    for (arguments, message) in [
+        (json!({ "name": " " }), "Name can't be blank"),
+        (
+            json!({ "name": "Allotment", "keyword": "garden" }),
+            "Keyword has already been taken",
+        ),
+    ] {
+        let resp = call_tool(&ws, "projects_create", arguments.clone())?;
+        let text = resp
+            .at("/result/content/0/text")
+            .as_str()
+            .unwrap_or_default();
+        if resp.at("/result/isError") != &json!(true) || !text.contains(message) {
+            return Err(format!("projects_create {arguments} answered {text:?}"));
+        }
+    }
+
+    let renamed = structured(&call_tool(
+        &ws,
+        "projects_update",
+        json!({ "id": id, "name": "Allotment" }),
+    )?)?;
+    if renamed["name"] != json!("Allotment") || renamed["color"] != json!("green") {
+        return Err(format!("projects_update answered {}", excerpt(&renamed)));
+    }
+    let undo = |tool: &str, project: &str| -> Outcome {
+        let action: Uuid = env.insert(
+            sqlx::query(
+                "SELECT id FROM ai_actions WHERE account_id = $1 AND tool = $2 \
+                 AND status = 'applied' AND client = 'Contract' AND result->>'id' = $3",
+            )
+            .bind(ws.account_id)
+            .bind(tool)
+            .bind(project),
+        )?;
+        let resp = ws.post(&format!("/ai/actions/{action}/undo"), json!({}))?;
+        if resp.status != 200 {
+            return Err(format!("undo {tool}: {}", resp.body["error"]));
+        }
+        Ok(())
+    };
+    undo("projects_update", &id)?;
+    ws.get(&format!("/projects/{id}"))?
+        .same("/name", json!("Garden"))?;
+    let shed = structured(&call_tool(
+        &ws,
+        "projects_create",
+        json!({ "name": "Shed" }),
+    )?)?;
+    let shed = shed["id"].as_str().unwrap_or_default().to_string();
+    undo("projects_create", &shed)?;
+    ws.get(&format!("/projects/{shed}"))?.status(404)?;
+
+    let resp = call_tool(&ws, "projects_archive", json!({ "id": id }))?;
+    error(
+        &resp,
+        -32602,
+        "Invalid params",
+        json!("Tool not found: projects_archive"),
+    )?;
+    let reads = ws.scoped(&["read:projects"])?;
+    let denied = post(
+        env,
+        Some(&reads),
+        Some(&ws.account()),
+        &json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                 "params": { "name": "projects_create", "arguments": { "name": "x" } } })
+        .to_string(),
+    )?;
+    denied.refused(403, "scope write:projects required")?;
+    denied.same("/scopes", json!(["write:projects"]))
+}
+
+/// `today` lists what `GET /today` does for a day, briefly: the day's
+/// tasks, the oldest 20 overdue ones with their count, its events and the
+/// routines set for its weekday. It needs every read scope `/today` needs
+/// but the workspace's. The workspace is in UTC; 2026-12-16 is a Wednesday.
+fn today(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    ws.create(
+        "/tasks",
+        json!({ "title": "Standup", "scheduled_at": "2026-12-16T09:30:00Z" }),
+    )?;
+    ws.create(
+        "/tasks",
+        json!({ "title": "Pay rent", "due_on": "2026-12-16" }),
+    )?;
+    ws.create(
+        "/tasks",
+        json!({ "title": "Book flights", "due_on": "2026-12-17" }),
+    )?;
+    ws.create("/tasks", json!({ "title": "Someday" }))?;
+    let done = ws.create("/tasks", json!({ "title": "Old", "due_on": "2026-12-01" }))?;
+    ws.post(&format!("/tasks/{done}/complete"), json!({}))?
+        .ok()?;
+    for day in 1..=21 {
+        ws.create(
+            "/tasks",
+            json!({ "title": format!("Late {day}"), "due_on": format!("2026-11-{day:02}") }),
+        )?;
+    }
+    ws.create(
+        "/calendar_events",
+        json!({ "title": "Dentist", "starts_at": "2026-12-16T14:00:00Z", "ends_at": "2026-12-16T15:00:00Z" }),
+    )?;
+    ws.create(
+        "/calendar_events",
+        json!({ "title": "Party", "starts_at": "2026-12-17T19:00:00Z", "ends_at": "2026-12-17T22:00:00Z" }),
+    )?;
+    for (name, day) in [("Morning", "wednesday"), ("Long run", "saturday")] {
+        ws.made(
+            "POST",
+            "/routines",
+            json!({ "name": name, "color": "blue", "days": [day],
+                    "steps_attributes": [{ "name": "Start", "estimated_seconds": 60 }] }),
+        )?;
+    }
+
+    let got = structured(&call_tool(&ws, "today", json!({ "date": "2026-12-16" }))?)?;
+    let rest = ws.get("/today?date=2026-12-16")?;
+    rest.ok()?;
+    let ids = |list: &Value| -> Vec<Value> {
+        list.as_array()
+            .into_iter()
+            .flatten()
+            .map(|r| r["id"].clone())
+            .collect()
+    };
+    let rest_tasks: Vec<Value> = ids(&rest.body["scheduled"])
+        .into_iter()
+        .chain(ids(&rest.body["due"]))
+        .collect();
+    let rest_overdue: Vec<Value> = ids(&rest.body["overdue"]).into_iter().take(20).collect();
+    if got["date"] != json!("2026-12-16")
+        || ids(&got["tasks"]) != rest_tasks
+        || ids(&got["overdue"]) != rest_overdue
+        || got["overdue_count"] != json!(21)
+        || ids(&got["events"]) != ids(&rest.body["events"])
+        || ids(&got["routines"]) != ids(&rest.body["routines"])
+    {
+        return Err(format!(
+            "today answered {}, GET /today {}",
+            excerpt(&got),
+            excerpt(&rest.body)
+        ));
+    }
+    let titles = |list: &Value, key: &str| -> Vec<Value> {
+        list.as_array()
+            .into_iter()
+            .flatten()
+            .map(|r| r[key].clone())
+            .collect()
+    };
+    if titles(&got["tasks"], "title") != [json!("Standup"), json!("Pay rent")]
+        || got["overdue"][0]["title"] != json!("Late 1")
+        || titles(&got["events"], "title") != [json!("Dentist")]
+        || titles(&got["routines"], "name") != [json!("Morning")]
+    {
+        return Err(format!("today listed {}", excerpt(&got)));
+    }
+    // Brief: no notes, tags or steps, and each task names its day in words.
+    let standup = &got["tasks"][0];
+    if standup.get("notes").is_some()
+        || standup.get("tags").is_some()
+        || !standup["when"]
+            .as_str()
+            .is_some_and(|w| w.ends_with("at 09:30"))
+        || got["routines"][0]["steps"] != json!(1)
+    {
+        return Err(format!("today's entries: {}", excerpt(&got)));
+    }
+    let resp = call_tool(&ws, "today", json!({ "date": "16/12/2026" }))?;
+    resp.same("/result/isError", json!(true))?;
+
+    let names = |token: &str| -> Result<Vec<Value>, String> {
+        Ok(rpc(&ws, token, "tools/list", json!({}))?.pluck("/result/tools", "name"))
+    };
+    let reads = ws.scoped(&["read:tasks", "read:calendar", "read:routines"])?;
+    if !names(&reads)?.contains(&json!("today")) {
+        return Err(format!("a token with the reads lists {:?}", names(&reads)?));
+    }
+    let partial = ws.scoped(&["read:tasks", "read:calendar"])?;
+    let denied = post(
+        env,
+        Some(&partial),
+        Some(&ws.account()),
+        &json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                 "params": { "name": "today", "arguments": {} } })
+        .to_string(),
+    )?;
+    denied.refused(403, "scope read:routines required")?;
+    denied.same("/scopes", json!(["read:routines"]))
 }
 
 /// `members_list` names the members a task's `assignee_id` points at, and

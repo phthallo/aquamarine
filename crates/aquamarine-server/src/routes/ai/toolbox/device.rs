@@ -432,7 +432,7 @@ pub(crate) async fn reach(
             None if tool.name.starts_with("notes_") => {
                 (sealed::CORE.to_string(), "pages".to_string())
             }
-            None if tool.name.starts_with("events_") => {
+            None if workspace::reads_events(&tool.name) => {
                 (sealed::CORE.to_string(), "calendar_events".to_string())
             }
             None => continue,

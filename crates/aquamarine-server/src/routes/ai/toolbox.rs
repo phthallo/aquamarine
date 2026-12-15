@@ -518,7 +518,7 @@ fn scopes_allow(tool: &Tool, scope: Option<&str>, scopes: &[String]) -> bool {
     match scope {
         Some(workspace::ANY_READ) => SEARCHED.iter().all(|s| has(s)),
         Some(workspace::ANY_WRITE) | None => false,
-        Some(scope) => has(scope),
+        Some(scope) => workspace::each_scope(scope).all(has),
     }
 }
 
@@ -734,7 +734,7 @@ impl Toolbox {
         for tool in &mut self.tools {
             let collection = if tool.name.starts_with("notes_") {
                 "pages"
-            } else if tool.name.starts_with("events_") {
+            } else if workspace::reads_events(&tool.name) {
                 "calendar_events"
             } else {
                 continue;
@@ -1270,7 +1270,7 @@ impl Toolbox {
     fn note_read(&self, tool: &Tool) {
         let kind = if tool.name.starts_with("notes_") {
             kind_label(sealed::CORE, "pages")
-        } else if tool.name.starts_with("events_") {
+        } else if workspace::reads_events(&tool.name) {
             kind_label(sealed::CORE, "calendar_events")
         } else if let Some(declared) = &tool.extension {
             kind_label(&declared.install.extension_id, &declared.collection())
@@ -1791,6 +1791,11 @@ mod tests {
         assert_eq!(notes(&tasks_only), 0, "{tasks_only:?}");
         assert!(tasks_only.contains(&"tasks_list".to_string()));
         assert!(!tasks_only.contains(&"search".to_string()));
+        // `today` lists events and routines too.
+        assert!(!tasks_only.contains(&"today".to_string()));
+        assert!(
+            allowed(&["read:tasks", "read:calendar", "read:routines"]).contains(&"today".into())
+        );
 
         let reads_notes = allowed(&["read:notes"]);
         assert!(reads_notes.contains(&"notes_list".to_string()));

@@ -55,11 +55,15 @@ Not applicable: no state is held between requests. A client that wants a step-by
 - Tasks: `tasks_list`, `tasks_get` (`read:tasks`); `tasks_create`, `tasks_update`, `tasks_complete`, `tasks_reopen` (`write:tasks`). The create and update tools take `source_anchor`, the time stamp of the journal entry in `page_id` that the task came from.
 - Routines: `routines_list`, `routines_get` (`read:routines`); `routines_start` (`write:routines`).
 - Calendar: `events_list` (`read:calendar`); `events_create`, `events_update`, `events_delete` (`write:calendar`).
+- Today: `today` (`read:tasks`, `read:calendar` and `read:routines`, all three) answers what the app's Today shows for a day, today in the workspace's time zone unless `date` names another: `tasks` scheduled or due that day, `overdue` tasks (the oldest 20, with `overdue_count`), the day's `events` and the `routines` set for its weekday. It lists the same records as `GET /today`, with fewer fields: a task's id, title, status, priority, dates, duration, project and assignee; an event's id, title, times, location and whether it is read-only; a routine's id, name, finish-by time and number of steps. Each task and event has `when`. In a shared workspace it lists the member's own tasks and unassigned ones. A sealed event says it is encrypted, with no title: a token that carries keys can't hold the task and routine scopes `today` needs.
 - A saved task or event (`tasks_create`, `tasks_update`, `events_create`, `events_update`) answers with `when`, its day and time in words relative to today in the workspace's time zone: "tomorrow at 09:30", "Friday at 14:00", "Thu 24 Dec at 09:30", "due tomorrow".
 - Search: `search`, which needs any read scope and returns only the families the token can read.
 - Extension tools: each installed extension can declare tools; they appear behind `read:extensions` or `write:extensions`.
 
-There is no tool to delete or move a note, restore an archived one, or work with projects and tags. Those exist only for the app's own AI (`AI_TOOLS` in `crates/aquamarine-server/src/routes/ai/workspace.rs`).
+- Projects and tags: `projects_list` (`read:projects`) and `tags_list` (`read:tags`), so a client can find the `project_id` and tag names a task takes; `projects_create` and `projects_update` (`write:projects`) make a project and rename it, recolour it or change its keyword, with the same validation as the app ("Name can't be blank", "Keyword has already been taken"). Each project change is recorded and can be undone in the app.
+- Notes: `notes_move` and `notes_restore` (`write:notes`) move a page or folder and bring back an archived one.
+
+There is no tool to delete a note or archive a project, and none to pause, resume or unschedule a task or to step through a routine's run. Those exist only for the app's own AI (`AI_TOOLS` in `crates/aquamarine-server/src/routes/ai/workspace.rs`), and archiving a project stays with a person in the app.
 
 **Long notes.** When a note read as JSON runs past 20,000 characters, the length the app's own AI reads, `notes_get` adds `all_headings` ahead of the body: one line per heading, indented by level, up to 200 headings and then "+N more". Lines inside code fences are not headings. With `heading`, `notes_get` returns that section as `section` in place of `body`: the first heading with that text, ignoring case, up to the next heading of the same or a higher level. A heading the note doesn't have fails with "the note has no heading with that text; its headings:" and the list. In an end-to-end encrypted note a section read fails, as the server can't read the body.
 
@@ -112,7 +116,7 @@ There is no tool to delete or move a note, restore an archived one, or work with
 
 **History and undo.** Each write is recorded and undoable from Settings, Sign-in and devices, "MCP clients", under "Changes they made"; an undo of a change that was since edited in the app is not confirmed.
 
-**Containers.** `notes_create` places a note, folder or section by parent; there is no move.
+**Containers.** `notes_create` places a note, folder or section by parent, and `notes_move` moves it.
 
 **Archived and locked state.** `notes_list` lists archived notes, not active ones, when `archived` is true, and `notes_archive` archives. Whether `notes_update` refuses an archived note is Not confirmed.
 
@@ -139,7 +143,7 @@ There is no tool to delete or move a note, restore an archived one, or work with
 ## Open questions and verification
 
 - **Not confirmed:** whether undo of a client change that was since edited in the app overwrites the newer edit.
-- Kept tests, contract cases in `crates/aquamarine-contract/tests/cases/mcp.rs`: "mcp/refusals", "mcp/initialize", "mcp/json-rpc-errors", "mcp/scopes", "mcp/tool-calls", "mcp/tasks-list-limit", "mcp/writes-are-recorded", "mcp/saved-tasks-and-events-name-their-day", "mcp/resources", "mcp/publication-tools", "mcp/extension-tools", "mcp/oauth-sign-in". The served tool list matches the docs reference in `the_docs_reference_matches_the_served_tools` (`crates/aquamarine-server/src/routes/ai/endpoint.rs`).
+- Kept tests, contract cases in `crates/aquamarine-contract/tests/cases/mcp.rs`: "mcp/refusals", "mcp/initialize", "mcp/json-rpc-errors", "mcp/scopes", "mcp/tool-calls", "mcp/project-writes", "mcp/today", "mcp/tasks-list-limit", "mcp/writes-are-recorded", "mcp/saved-tasks-and-events-name-their-day", "mcp/resources", "mcp/publication-tools", "mcp/extension-tools", "mcp/oauth-sign-in". The docs page lists the served tools, built from the same definitions (`reference` in `crates/aquamarine-server/src/routes/ai/endpoint.rs`). "sealed/today-marks-encrypted-events" in `sealed.rs` covers `today` in an end-to-end encrypted calendar.
 - No kept test covers a lost answer on a write, or the 200-note limit.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.
