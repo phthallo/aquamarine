@@ -1927,6 +1927,17 @@ describe("end-to-end encrypted collections", () => {
     expect((await call("records.list", "notes", { tag: "orchard" })) as unknown[]).toEqual([]);
   });
 
+  it.each([["a plain", false], ["an encrypted", true]])("says an edit sent at once to %s record another member deleted wasn't saved, and drops the record", async (_, sealed) => {
+    const { call, server, store } = await running("", [], NOTES);
+    const plum = sealed ? (await encryptedNotes(server, store, [{ text: "Plum" }]))[0] : ((await call("records.create", "notes", { text: "Plum" })) as { id: string }).id;
+    await call("records.list", "notes");
+    server.state.records = server.state.records.filter((r: { id: string }) => r.id !== plum);
+
+    await expect(call("records.update", "notes", plum, { done: true })).rejects.toThrow("This note was deleted, so your change wasn't saved.");
+    server.state.down = true;
+    expect(await call("records.list", "notes")).toEqual([]);
+  });
+
   it("keeps the fields another device changed in an encrypted record when an edit made offline is sent", async () => {
     const { call, server, store } = await running("", [], NOTES);
     const [plum] = await encryptedNotes(server, store, [{ text: "Plum", done: false }]);
