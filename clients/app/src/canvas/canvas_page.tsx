@@ -3,11 +3,12 @@
 
 import { onCleanup } from "solid-js";
 import type { Store } from "../store";
-import { CanvasCard, type CardNav } from "./cards";
+import { useStore } from "../solid";
+import { CanvasCard, cardLabel, type CardNav } from "./cards";
 import { acceptDrops } from "./cards/drop";
 import { cardPage } from "./cards/resolve";
 import { parseCanvas, type CanvasNode } from "./model";
-import Surface, { type SurfaceApi, type SurfaceProps } from "./surface";
+import Surface, { cardTitle, type SurfaceApi, type SurfaceProps } from "./surface";
 import { pointSource } from "../point_context";
 import { canvasPointed } from "./point";
 import { canvasOpened } from "./hub";
@@ -15,6 +16,7 @@ import { answerCard } from "./ai";
 import { hostFor } from "../extensions/host";
 
 export default function CanvasPage(props: Omit<SurfaceProps, "card" | "onReady" | "onOpen"> & { store: Store; nav: CardNav; pageId: string | null; title: string }) {
+  const store = useStore(props.store);
   // A file card opens its note or canvas; a link card its address.
   const open = (node: CanvasNode) => {
     if (node.type === "file") {
@@ -30,6 +32,7 @@ export default function CanvasPage(props: Omit<SurfaceProps, "card" | "onReady" 
       ink={props.ink}
       viewKey={props.pageId}
       onOpen={open}
+      cardLabel={(node) => (store(), cardLabel(props.store, node) ?? cardTitle(node))}
       card={(_node, slot) => <CanvasCard store={props.store} nav={props.nav} slot={slot} />}
       onReady={(api) => {
         onCleanup(acceptDrops(props.store, api, props.pageId, () => !!props.readOnly));

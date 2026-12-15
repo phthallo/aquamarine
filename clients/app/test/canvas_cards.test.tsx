@@ -10,7 +10,8 @@ import { CanvasCard, cardSlot, tapEdits } from "../src/canvas/cards";
 import { screen } from "./screen_media";
 import { cardFor } from "../src/canvas/cards/drop";
 import { cardPage, soleRecord } from "../src/canvas/cards/resolve";
-import { PAGE_FIELD, type CanvasNode, type FileNode } from "../src/canvas/model";
+import { PAGE_FIELD, serializeCanvas, type CanvasNode, type FileNode } from "../src/canvas/model";
+import CanvasPage from "../src/canvas/canvas_page";
 
 // Counts Markdown renders, the costly part of drawing a card.
 const renders = vi.hoisted(() => ({ count: 0 }));
@@ -231,5 +232,52 @@ describe("dropping on a canvas", () => {
     expect(cardFor(store, { type: "record", kind: "note", id: "p1", title: "Plan" }, { x: 0, y: 0 }, "c1")).toMatchObject({ type: "file", [PAGE_FIELD]: "p1" });
     expect(cardFor(store, { type: "record", kind: "note", id: "p1", title: "Plan" }, { x: 0, y: 0 }, "p1")).toBeNull();
     done();
+  });
+});
+
+describe("cards for screen readers", () => {
+  async function board(nodes: CanvasNode[], pageList: Page[] = []) {
+    const proto = HTMLElement.prototype as unknown as { getBoundingClientRect?: () => DOMRect };
+    proto.getBoundingClientRect = () => new DOMRect(0, 0, 1600, 1200);
+    onTestFinished(() => { delete proto.getBoundingClientRect; });
+    const server = fakeServer({ pages: pageList });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const nav = { go: vi.fn(), page: vi.fn(), task: vi.fn(), open: vi.fn(), openTab: vi.fn() } as unknown as Nav;
+    const { container, unmount } = render(() => <CanvasPage store={store} nav={nav} pageId="c1" title="Board" body={serializeCanvas({ nodes, edges: [] })} onBody={() => {}} />);
+    onTestFinished(() => { unmount(); store.stop(); });
+    await wait();
+    const label = (id: string) => container.querySelector(`[data-node="${id}"]`)?.getAttribute("aria-label");
+    return { store, container, label };
+  }
+
+  it("names a card whose note, canvas or file is gone as missing", async () => {
+    const { label } = await board([
+      file("Notes/Gone.md", { id: "a" }),
+      file("Old board.canvas", { id: "b", x: 500 }),
+      file("photo.png", { id: "c", x: 1000 }),
+      file("Plan.md", { id: "d", y: 500 })
+    ], [page("p1", "Plan")]);
+    expect([label("a"), label("b"), label("c"), label("d")]).toEqual(["Missing note: Gone", "Missing canvas: Old board", "Missing file: photo.png", "Plan"]);
+  });
+
+  it("drops the missing name once the note arrives", async () => {
+    const { store, label } = await board([file("Plan.md", { id: "a" })]);
+    expect(label("a")).toBe("Missing note: Plan");
+    store.createPage("Plan", "");
+    await wait();
+    expect(label("a")).toBe("Plan");
+  });
+
+  it("opens a link card from the keyboard: Tab to it, then Enter", async () => {
+    const opened = vi.spyOn(window, "open").mockReturnValue(null);
+    onTestFinished(() => opened.mockRestore());
+    const { container, label } = await board([{ id: "l", type: "link", url: "https://example.com/a", x: 0, y: 0, width: 400, height: 200 }]);
+    expect(label("l")).toBe("Link: https://example.com/a");
+    const surface = container.querySelector<HTMLElement>(".canvas-surface")!;
+    const key = (k: string) => surface.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
+    key("Tab");
+    key("Enter");
+    expect(opened).toHaveBeenCalledWith("https://example.com/a", "_blank", "noopener,noreferrer");
   });
 });
