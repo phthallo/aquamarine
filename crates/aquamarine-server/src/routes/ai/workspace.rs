@@ -1019,21 +1019,36 @@ async fn is_canvas(conn: &mut PgConnection, page: Uuid) -> Result<bool, ApiError
     )
 }
 
+/// Swaps a plain canvas's JSON `body` in `page` for `canvas`, its cards and
+/// connections, and answers whether it did. The model reads cards, not the
+/// JSON Canvas text.
+pub(super) fn canvas_as_cards(page: &mut Value) -> bool {
+    let Value::Object(fields) = page else {
+        return false;
+    };
+    if fields.get("kind").and_then(Value::as_str) != Some(canvas::KIND) {
+        return false;
+    }
+    let Some(Value::String(body)) = fields.remove("body") else {
+        return false;
+    };
+    fields.insert("canvas".into(), canvas::cards(&body));
+    true
+}
+
 /// What `notes_get` answers for `page`. With `heading`, the section under
 /// it replaces the body, named apart from it so a new body is not taken
 /// for the whole note. A note too long for one read gets `all_headings`,
 /// which sorts ahead of `body`, so the read's cut leaves it whole.
 fn note_answer(page: Value, heading: &str) -> Result<Value, ApiError> {
     let heading = heading.trim();
+    let mut page = page;
+    if canvas_as_cards(&mut page) {
+        return Ok(page);
+    }
     let Value::Object(mut fields) = page else {
         return Ok(page);
     };
-    if fields.get("kind").and_then(Value::as_str) == Some(canvas::KIND)
-        && let Some(Value::String(body)) = fields.remove("body")
-    {
-        fields.insert("canvas".into(), canvas::cards(&body));
-        return Ok(Value::Object(fields));
-    }
     let body = match fields.get("body") {
         Some(Value::String(body)) => body.clone(),
         _ if !heading.is_empty() && fields.get("ciphertext").is_some() => {
