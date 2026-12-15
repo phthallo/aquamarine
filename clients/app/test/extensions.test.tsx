@@ -1699,6 +1699,100 @@ describe("extension records while the server cannot be reached", () => {
     await vi.waitFor(async () => expect(await call("records.list", "books")).toEqual([]));
     await expect(call("records.update", "books", book.id, { shelf: "unread" })).rejects.toThrow("This book was deleted, so your change wasn't saved.");
   });
+
+  it.each([
+    ["renders again with what another device changed", "changed"],
+    ["does not render again when the server has nothing new", "same"],
+    ["keeps a record read while the server's list was out, and takes the rest of that list", "read"]
+  ])("draws a tab after a reload from the device's copy and %s", async (_, kind) => {
+    const { call, server, store, session } = await running(`
+      aquamarine.views.register({ id: "v", name: "V", render: async () => (await aquamarine.records.list("books")).map((r) => r.data.title).join(", ") });
+    `, [], BOOKS);
+    // The server stamps each record; the fake does so only for sealed ones.
+    const stamped = async (title: string, at: string) => {
+      const { id } = (await call("records.create", "books", { title })) as { id: string };
+      return Object.assign(server.state.records.find((r: { id: string }) => r.id === id)!, { updated_at: at });
+    };
+    const dune = await stamped("Dune", "2026-11-01T00:00:00.000Z");
+    const emma = await stamped("Emma", "2026-10-01T00:00:00.000Z");
+    await call("records.list", "books");
+    if (kind !== "same") Object.assign(dune, { data: { title: "Dune Messiah" }, updated_at: "2026-12-01T00:00:00.000Z" });
+    await store.snapshot();
+    store.stop();
+
+    const again = new Store(store.storage, { fetch: store.fetchFn, session });
+    await again.refresh();
+    const host = new ExtensionHost(again, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox });
+    await host.load();
+    await settle();
+    await settle();
+    const render = () => host.renderView("probe", "v", "");
+    let release!: () => void;
+    server.state.hold = new Promise<void>((r) => { release = r; });
+    const version = again.extensionRecordsVersion;
+    const first = await Promise.race([render(), new Promise((_, no) => setTimeout(() => no(new Error("the tab waited for the server")), 200))]);
+    expect(first).toBe("Dune, Emma");
+
+    server.state.hold = null;
+    if (kind === "read") await host.call("probe", "records.get", ["books", emma.id]);
+    release();
+    if (kind === "same") {
+      for (let i = 0; i < 5; i++) await settle();
+      expect(again.extensionRecordsVersion).toBe(version);
+      expect(await render()).toBe("Dune, Emma");
+    } else {
+      await vi.waitFor(() => expect(again.extensionRecordsVersion).toBe(version + 1));
+      expect(await render()).toBe("Dune Messiah, Emma");
+    }
+  });
+
+  it("fills the copy of a collection a tab lists only with a filter, so the next start draws the tab from it", async () => {
+    const { call, store, server, session } = await running(`
+      aquamarine.views.register({ id: "v", name: "V", render: async () => (await aquamarine.records.list("books", { filter: { shelf: "read" } })).map((r) => r.data.title).join(", ") });
+    `, [], BOOKS);
+    await call("records.create", "books", { title: "Dune", shelf: "read" });
+    await call("records.create", "books", { title: "Emma", shelf: "next" });
+    const reload = async (from: Store) => {
+      await from.snapshot();
+      from.stop();
+      const again = new Store(from.storage, { fetch: from.fetchFn, session });
+      await again.refresh();
+      const host = new ExtensionHost(again, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox });
+      await host.load();
+      await settle();
+      await settle();
+      return { again, host };
+    };
+    const first = await reload(store);
+    const whole = () => server.state.requests.filter((r: { method: string; path: string; query: string }) => r.method === "GET" && r.path === "/extensions/probe/records/books" && !r.query).length;
+    expect(await first.host.renderView("probe", "v", "")).toBe("Dune");
+    await vi.waitFor(() => expect(whole()).toBe(1));
+    await vi.waitFor(() => expect(first.again.storage.getItem("ext_records:https://s|a1")).toContain('"full":true'));
+
+    const { host } = await reload(first.again);
+    let release!: () => void;
+    server.state.hold = new Promise<void>((r) => { release = r; });
+    const drawn = await Promise.race([host.renderView("probe", "v", ""), new Promise((_, no) => setTimeout(() => no(new Error("the tab waited for the server")), 200))]);
+    server.state.hold = null;
+    release();
+    expect(drawn).toBe("Dune");
+  });
+
+  it("asks the server first for a list made outside a tab's render, though the device's copy holds the records", async () => {
+    const { call, server, store, session } = await running("", [], BOOKS);
+    const { id } = (await call("records.create", "books", { title: "Dune" })) as { id: string };
+    await call("records.list", "books");
+    Object.assign(server.state.records.find((r: { id: string }) => r.id === id)!, { data: { title: "Dune Messiah" } });
+    await store.snapshot();
+    store.stop();
+    const again = new Store(store.storage, { fetch: store.fetchFn, session });
+    await again.refresh();
+    const host = new ExtensionHost(again, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox });
+    await host.load();
+    await settle();
+    await settle();
+    expect(await host.call("probe", "records.list", ["books"])).toMatchObject([{ id, data: { title: "Dune Messiah" } }]);
+  });
 });
 
 describe("end-to-end encrypted collections", () => {
@@ -1902,6 +1996,29 @@ describe("end-to-end encrypted collections", () => {
     from = server.state.requests.length;
     expect(await found()).toEqual([["Gym", "event"]]);
     expect(opened(from)).toEqual([[gym.id]]);
+  });
+
+  it("draws a tab from the device's sealed copy before the server answers", async () => {
+    const { call, server, store } = await running(`
+      aquamarine.views.register({ id: "v", name: "V", render: async () => (await aquamarine.records.list("notes")).map((r) => r.data.text).join(", ") });
+    `, [], NOTES);
+    await encryptedNotes(server, store, [{ text: "Plum crumble" }]);
+    await call("records.list", "notes");
+    const kept = () => Array.from({ length: store.storage.length ?? 0 }, (_, i) => store.storage.key?.(i) ?? "").filter((k) => k.startsWith("ext_records:")).map((k) => store.storage.getItem(k)).join("");
+    await vi.waitFor(() => expect(kept()).toContain("ciphertext"));
+    expect(kept()).not.toContain("Plum");
+
+    // A new host on this device, which has read no list from the server yet.
+    const host = new ExtensionHost(store, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox });
+    await host.load();
+    await settle();
+    await settle();
+    let release!: () => void;
+    server.state.hold = new Promise<void>((r) => { release = r; });
+    const drawn = await Promise.race([host.renderView("probe", "v", ""), new Promise((_, no) => setTimeout(() => no(new Error("the tab waited for the server")), 200))]);
+    server.state.hold = null;
+    release();
+    expect(drawn).toBe("Plum crumble");
   });
 
   it("sends an encrypted collection's records only as ciphertext and searches them on the device", async () => {

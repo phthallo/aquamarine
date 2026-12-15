@@ -1164,6 +1164,40 @@ describe("outbox", () => {
     expect(restored.days.find((d) => d.date === "2026-11-05").events.map((e) => e.title)).toEqual(["Standup"]);
   });
 
+  it("shares one calendar request per range and zone, and asks again after a write is sent", async () => {
+    const { store, server } = make({ events: [] }, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    const gets = () => server.state.requests.filter((r) => r.method === "GET" && r.path === "/calendar");
+    const before = gets().length;
+    let release;
+    server.state.hold = new Promise((r) => { release = r; });
+    const asked = [store.calendar("2026-11-02", "2026-11-08"), store.calendar("2026-11-02", "2026-11-08"), store.calendar("2026-11-02", "2026-11-08", "Europe/Paris")];
+    await vi.waitFor(() => expect(gets().length - before).toBe(2));
+    // A write sent while that request is out: the next ask waits for it and reads the range again.
+    store.createEvent({ title: "Lunch", starts_at: "2026-11-04T12:00:00", ends_at: "2026-11-04T13:00:00" });
+    const after = store.calendar("2026-11-02", "2026-11-08");
+    server.state.hold = null;
+    release();
+    const [first, second] = await Promise.all(asked);
+    expect(first).toEqual(second);
+    const lunch = (await after).days.find((d) => d.date === "2026-11-04").events.map((e) => e.title);
+    expect(lunch).toEqual(["Lunch"]);
+    const sent = server.state.requests.slice(before).map((r) => `${r.method} ${r.path}`).filter((r) => r.endsWith("/calendar") || r.endsWith("/calendar_events"));
+    expect(sent).toEqual(["GET /calendar", "GET /calendar", "POST /calendar_events", "GET /calendar"]);
+
+    // A write sent outside the outbox, as calendar feed settings send theirs.
+    const now = gets().length;
+    server.state.hold = new Promise((r) => { release = r; });
+    const held = store.calendar("2026-11-02", "2026-11-08");
+    await vi.waitFor(() => expect(gets().length - now).toBe(1));
+    const feed = store.api.addCalendarFeed("https://example.com/feed.ics").catch(() => {});
+    const later = store.calendar("2026-11-02", "2026-11-08");
+    await vi.waitFor(() => expect(gets().length - now).toBe(2));
+    server.state.hold = null;
+    release();
+    await Promise.all([held, later, feed]);
+  });
+
   it("keeps calendar event writes made while the server is down and sends them once it is back", async () => {
     const standup = { id: "e1", title: "Standup", starts_at: "2026-11-05T10:00:00", ends_at: "2026-11-05T10:30:00", all_day: false };
     const review = { id: "e2", title: "Review", starts_at: "2026-11-06T15:00:00", ends_at: "2026-11-06T16:00:00", all_day: false };

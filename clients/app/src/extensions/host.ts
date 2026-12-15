@@ -159,6 +159,8 @@ interface Running {
   // Commands the person started that have not finished; workspace.open
   // only works while one runs.
   commandsRunning: number;
+  // Tab renders that have not finished.
+  viewsRendering: number;
 }
 
 export interface TrayOffer { extensionId: string; extensionName: string; id: string; text: string; placeholder: string }
@@ -1122,7 +1124,7 @@ export class ExtensionHost extends EventTarget {
       manifest: { id: manifest.id, name: manifest.name, version: manifest.version, collections: Object.fromEntries(Object.entries(manifest.collections).map(([name, c]) => [name, c.schema])) },
       methods: Object.keys(METHOD_SCOPES), appVersion: APP_VERSION, apiVersion: API_VERSION
     });
-    const running: Running = { manifest, sandbox, api, widgets: new Map(), commands: new Map(), views: new Map(), tray: null, style: "", seq: 0, pending: new Map(), commandsRunning: 0 };
+    const running: Running = { manifest, sandbox, api, widgets: new Map(), commands: new Map(), views: new Map(), tray: null, style: "", seq: 0, pending: new Map(), commandsRunning: 0, viewsRendering: 0 };
     this.running.set(id, running);
     sandbox.onMessage((m) => this.receive(running, m));
     // Its writes kept while it was not running here go now.
@@ -1483,8 +1485,13 @@ export class ExtensionHost extends EventTarget {
     if (!ext) throw new Error(NOT_RUNNING);
     if (!ext.views.has(viewId)) throw new Error(NO_VIEW_LEFT);
     if (!VIEW_PATH.test(path)) throw new Error("That address is not one this tab knows");
-    const html = await this.ask(ext, { t: "view", view: viewId, ctx: { path, size } }, VIEW_TIMEOUT);
-    return typeof html === "string" ? html.slice(0, RENDER_LIMIT) : "";
+    ext.viewsRendering++;
+    try {
+      const html = await this.ask(ext, { t: "view", view: viewId, ctx: { path, size } }, VIEW_TIMEOUT);
+      return typeof html === "string" ? html.slice(0, RENDER_LIMIT) : "";
+    } finally {
+      ext.viewsRendering--;
+    }
   }
 
   // Runs a view's action for something the person did, and answers the
@@ -1799,6 +1806,57 @@ export class ExtensionHost extends EventTarget {
   // Ids in an extension's collection with a write still queued.
   private recordsWaiting(ext: string, collection: string) {
     return new Set(this.store.extensionWrites(ext, collection).map((w) => w.record));
+  }
+
+  // Collections a list was read from the server for in this session, and
+  // the whole-collection lists running behind the device's copy.
+  private listsRead = new Set<string>();
+  private copyRefreshes = new Map<string, { version: number }>();
+  private copyListKey(extId: string, collection: string) { return `${this.store.server}|${this.store.accountId}|${extId}/${collection}`; }
+  private listRead(extId: string, collection: string) { this.listsRead.add(this.copyListKey(extId, collection)); }
+
+  // True when the copy answers this list. Until a list from the server has
+  // been read in this session, a copy holding the whole collection answers
+  // a tab's render at once, and one list of the whole collection runs
+  // behind it; tabs render again only when that list changed the copy.
+  // Behind a copy that holds only part, such as one only ever listed with a
+  // filter, that list fills it for the next start. Later lists, and those
+  // from commands and actions, which may write from what they read, go to
+  // the server first.
+  private async listsBehindCopy(ext: Running, collection: string, keys: CollectionKeys | null) {
+    if (!ext.viewsRendering || ext.commandsRunning) return false;
+    const extId = ext.manifest.id;
+    const key = this.copyListKey(extId, collection);
+    if (this.listsRead.has(key)) return false;
+    const whole = await this.records.whole(extId, collection);
+    // Another list may have finished while the copy loaded.
+    if (this.listsRead.has(key)) return false;
+    // Records synced since that list was sent need another.
+    const running = this.copyRefreshes.get(key);
+    if (running && running.version === this.store.extensionRecordsVersion) return whole;
+    const mine = { version: this.store.extensionRecordsVersion };
+    this.copyRefreshes.set(key, mine);
+    const sent = this.records.now();
+    const generation = this.store.generation;
+    const ours = () => this.copyRefreshes.get(key) === mine && !this.store.stale(generation);
+    const done = (read: boolean, reread: boolean) => {
+      this.copyRefreshes.delete(key);
+      if (read) this.listsRead.add(key);
+      if (reread && whole) { this.store.extensionRecordsVersion++; this.changed(); }
+    };
+    void (async () => {
+      const rows = keys ? await keys.readAll(ext.api, extId, collection) : await ext.api.get<StoredRecord[]>(recordsPath(ext, collection), {});
+      if (!ours()) return;
+      if (!Array.isArray(rows)) return done(false, false);
+      // Rows this device wrote or read since the list was sent keep that version.
+      const kept = new Set([...this.recordsWaiting(extId, collection), ...this.records.touchedSince(extId, collection, sent)]);
+      const changed = await this.records.took(extId, collection, rows, !!keys || rows.length < LIST_LIMIT, kept);
+      if (ours()) done(true, changed);
+    })().catch((e) => {
+      // Any failure but no connection reaches the extension from its next list.
+      if (ours()) done(!(e instanceof ApiError && e.unreachable), !(e instanceof ApiError && e.unreachable));
+    });
+    return whole;
   }
 
   // Sends a record write at once when none of the extension's is queued
@@ -2344,10 +2402,12 @@ const HANDLERS: Record<string, Handler> = {
       const sealed = rows.some((r: StoredRecord) => r.ciphertext != null);
       return search(sealed ? await (keys ?? await this.sealedKeys(ext, name)).openAll(rows) : rows, narrow);
     };
+    if (await this.listsBehindCopy(ext, collection, keys)) return fromCopy();
     try {
       if (keys) {
         const rows = await keys.readAll(ext.api, extId, collection);
         await this.records.took(extId, collection, rows, true, waiting);
+        this.listRead(extId, collection);
         return waiting.size ? fromCopy() : search(await keys.openAll(rows), narrow);
       }
       const query: Record<string, string> = {};
@@ -2360,6 +2420,7 @@ const HANDLERS: Record<string, Handler> = {
       if (!Array.isArray(rows)) return rows;
       const narrowed = query.query || query.filter || query.tag || Number(query.offset) > 0;
       await this.records.took(extId, collection, rows, !narrowed && rows.length < Math.min(Number(query.limit ?? LIST_LIMIT), LIST_LIMIT), waiting);
+      this.listRead(extId, collection);
       if (rows.some((r) => r?.ciphertext != null)) return onDevice(await this.sealedKeys(ext, name));
       return waiting.size ? fromCopy() : rows;
     } catch (e) {
