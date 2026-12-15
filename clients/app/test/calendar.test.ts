@@ -56,6 +56,24 @@ describe("calendar placement", () => {
     expect(fitLanes(five, 5).more).toEqual([]);
   });
 
+  it.each([
+    // [column width, overlapping blocks, shown, behind "+N"]
+    [1000, 3, 3, 0], [1000, 4, 3, 1], [1000, 5, 3, 2], [1000, 6, 3, 3], [1000, 7, 3, 4],
+    [60, 1, 1, 0], [60, 2, 1, 1], [60, 3, 1, 2], [60, 4, 1, 3], [60, 5, 1, 4]
+  ])("in a %i px column, %i overlapping blocks show %i and count only the other %i behind +N", (width, count, shown, hidden) => {
+    const blocks = Array.from({ length: count }, (_, i) => timed(`b${i}`, at(10, i * 5), at(12)));
+    const { placed, more } = fitLanes(blocks, lanesThatFit(width));
+    expect(placed).toHaveLength(shown);
+    expect(more.reduce((n, m) => n + m.hidden.length, 0)).toBe(hidden);
+    expect(more).toHaveLength(hidden ? 1 : 0);
+  });
+
+  it("counts a scheduled task in an overlap of three events as the one hidden block", () => {
+    const blocks = [timed("A", at(10), at(11)), timed("B", at(10, 30), at(11, 30)), timed("C", at(10, 30), at(12)), timed("task", at(10, 30), at(11))];
+    expect(fitLanes(blocks, lanesThatFit(1000)).more.map((m) => m.hidden.map((b) => b.item))).toEqual([["task"]]);
+    expect(fitLanes(blocks, lanesThatFit(60)).more.map((m) => m.hidden.map((b) => b.item))).toEqual([["B", "C", "task"]]);
+  });
+
   it("places the current time only inside the rows shown", () => {
     const hours = [8, 9, 10];
     expect(offsetOf(at(9, 30), hours)).toBe(72);
