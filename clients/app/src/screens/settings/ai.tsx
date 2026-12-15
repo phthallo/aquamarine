@@ -669,7 +669,7 @@ function Servers(props: { store: Store; servers: AiServer[]; enabled: boolean; o
   return (
     <div class="group">
       <h2>MCP servers</h2>
-      <p class="group-hint">Apps reaching this workspace are under<a href="#/settings/sign-in-and-devices/mcp-clients">MCP clients</a>.</p>
+      <p class="group-hint">Apps reaching this workspace are under <a href="#/settings/sign-in-and-devices/mcp-clients">MCP clients</a>.</p>
       <For each={props.servers} fallback={<div class="row empty">No MCP servers</div>}>{(s) => (
         <>
           <Row label={s.name} hint={hint(s)}>

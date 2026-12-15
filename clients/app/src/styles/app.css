@@ -9,6 +9,9 @@
 html, body { height: 100%; overflow: clip !important; }
 body { user-select: none; -webkit-user-select: none; }
 input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-user-select: text; }
+/* A link inside a sentence needs more than its colour (WCAG 1.4.1): on muted
+   text in dark themes the two are only 1.25:1 apart. */
+:where(p, .hint, .group-hint, .muted, .empty, #note):not(.prose *) a:not([class]) { text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); text-underline-offset: 2px; }
 /* Text people write takes its direction from its first letter, so an Arabic
    or Hebrew title keeps its punctuation at its end, and a long one is cut at
    its end rather than its start. Names and titles stay on the row's side;
