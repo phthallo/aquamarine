@@ -195,7 +195,16 @@ async function tabStrip(context, url, seeded) {
     const page = await context.newPage();
     await page.setViewportSize({ width: 1440, height: 800 });
     await page.goto(`${url}${appPath}#/today`);
-    await page.locator(".workspace .tabs .tab").nth(tabs.length - 1).waitFor({ timeout: 30000 });
+    // The first paint uses the layout cached from the walk (a split with other
+    // tabs); measure once the patched layout has replaced it.
+    const applied = await page.waitForFunction((n) => document.querySelectorAll(".workspace .tabs .tab").length === n && !document.querySelector(".workspace .leaf-body")
+      && [...document.querySelectorAll(".workspace .tabs .tab .label")].some((l) => l.textContent === "Walk note"), tabs.length, { timeout: 30000 }).then(() => true, () => false);
+    if (!applied) {
+      fail(`tab strip (${style || theme}): the six-tab layout never replaced the cached one`);
+      await page.screenshot({ path: join(out, `tab-strip-${style || theme}.png`) }).catch(() => {});
+      await page.close();
+      continue;
+    }
     const result = await page.locator(".workspace .tabs").first().evaluate((strip) => {
       const middle = (el) => { const r = el.getBoundingClientRect(); return (r.top + r.bottom) / 2; };
       const cut = [...strip.querySelectorAll(".tab .label")].filter((l) => l.scrollWidth > l.clientWidth).map((l) => l.textContent);
