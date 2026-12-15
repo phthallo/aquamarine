@@ -170,7 +170,7 @@ export function ThemeEditor(props: { store: Store; part: "presets" | "colours" |
   return (
     <>
       <Show when={props.part === "presets"}>
-        <Row label="Preset" hint="Styles also change the layout. Font, density, panels and custom CSS are kept." block>
+        <Row label="Preset" hint="Styles also change borders and shadows. Font, density, panels and custom CSS are kept." block>
           <For each={GROUPS}>{(g) => (
             <div class="preset-group">
               <span class="preset-group-label" id={`preset-group-${g.label}`}>{g.label}</span>
