@@ -10,7 +10,7 @@ import { ChevronDown, LayoutGrid, Maximize2, Minimize2, MoreHorizontal, Plus, X 
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { keyLabel } from "./palette";
 import { NARROW } from "~/ui/responsive";
-import { normalizeLayout, leaves, dockWidget, addWidget, removeWidget, moveWidget, resizeSplit, moveTab, openTab as openTabIn, closeTab as closeTabIn, type Layout, type LayoutNode, type LeafNode, type SplitNode, type Widget, type Tab, type Target, type Side } from "../layout";
+import { normalizeLayout, leaves, dockWidget, addWidget, removeWidget, moveWidget, resizeSplit, moveTab, openTab as openTabIn, tabShowing, closeTab as closeTabIn, type Layout, type LayoutNode, type LeafNode, type SplitNode, type Widget, type Tab, type Target, type Side } from "../layout";
 import { WIDGETS, widgetByKind as builtinByKind, WidgetIcon, widgetTitle as builtinTitle, pickRecord, type View, type WidgetDef } from "./widgets";
 import { draggable, dropTarget, bridgeTaskDrag, type Payload } from "../dnd";
 import { hostFor } from "../extensions/host";
@@ -752,7 +752,11 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
           return;
         }
       }
-      if (tab.route !== path) {
+      const other = tab.route === path ? -1 : tabShowing(layout, path);
+      if (other >= 0) {
+        layout.active = other;
+        save();
+      } else if (tab.route !== path) {
         tab.route = path;
         delete tab.filter;
         save();
@@ -773,6 +777,8 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     },
     openTab: tools.openTab,
     showInTab(path, extra = {}) {
+      const other = extra.filter ? -1 : tabShowing(layout, path);
+      if (other >= 0) return activate(other);
       layout.tabs[layout.active] = { route: path, ...extra };
       changed();
       onTabChange();

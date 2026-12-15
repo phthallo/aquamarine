@@ -294,6 +294,29 @@ async function walk(context, url, seeded, doubleClick) {
     await landed("the earlier tab", "#/search");
   }
 
+  // Tabs on the note, Calendar and Search, Search active. A click on
+  // Calendar and then on the note switches to their tabs and copies neither.
+  const tabNames = () => page.locator(TABS).evaluateAll((all) => all.map((t) => ({ name: t.textContent.trim(), active: t.getAttribute("aria-selected") === "true" })));
+  for (const hash of [`#/page/${seeded.note}`, "#/calendar", "#/search"]) {
+    await page.getByRole("button", { name: "New tab", exact: true }).click();
+    await page.evaluate((h) => { location.hash = h; }, hash);
+    await page.waitForFunction((h) => location.hash === h, hash);
+  }
+  for (const [name, selector, want] of [["Calendar", `${SIDEBAR}[href='#/calendar']`, "#/calendar"], ["Walk note", NOTE, `#/page/${seeded.note}`]]) {
+    await page.waitForTimeout(500);
+    const before = await tabNames();
+    await mark();
+    await page.locator(selector).first().click();
+    await page.waitForFunction((h) => location.hash === h, want, { timeout: 3000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    const after = await tabNames();
+    const same = after.filter((t) => t.name === name);
+    if (after.length !== before.length || same.length !== 1 || !same[0].active) {
+      fail(`${mode}: clicking ${name} while another tab showed it gave tabs [${after.map((t) => t.name + (t.active ? "*" : "")).join(", ")}], from [${before.map((t) => t.name + (t.active ? "*" : "")).join(", ")}]`);
+      await page.screenshot({ path: join(out, `failed-${failures.length}.png`) }).catch(() => {});
+    } else console.log(`ok   ${mode}: clicking ${name} switches to its open tab`);
+  }
+
   if (doubleClick) {
     // A double click opens the link in a new tab and stays in the page.
     const before = await page.locator(TABS).count();
@@ -415,12 +438,13 @@ async function walkPhone(browser, url, seeded, state, doubleClick) {
   await openMore();
   const rows = () => page.locator(".more-tabs li").count();
   const before = await rows();
+  // The desktop walks leave other tabs open, so the row is found by place.
+  const earlier = await page.locator(".more-tabs li button.more-row").evaluateAll((all) => all.findIndex((b) => b.getAttribute("aria-current") === "true"));
   await page.locator(".more-tabs button.more-row", { hasText: "New tab" }).tap();
   await page.waitForFunction(() => !document.querySelector("nav.more-list"), null, { timeout: 3000 }).catch(() => {});
   await openMore();
-  if ((await rows()) !== before + 1) fail(`${mode}: New tab in the More sheet went from ${before} tabs to ${await rows()}`);
+  if ((await rows()) !== before + 1 || earlier < 0) fail(`${mode}: New tab in the More sheet went from ${before} tabs to ${await rows()}`);
   else {
-    const earlier = await page.locator(".more-tabs li button.more-row").evaluateAll((all) => all.findIndex((b) => b.getAttribute("aria-current") !== "true"));
     await mark();
     await page.locator(".more-tabs li button.more-row").nth(earlier).tap();
     await landed("More \"Open tabs\" row", "#/search");

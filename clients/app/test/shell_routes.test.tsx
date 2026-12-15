@@ -88,6 +88,43 @@ describe("the sidebar in the shell", () => {
   });
 });
 
+describe("opening what another tab already shows", () => {
+  it.each([
+    ["off", false],
+    ["on", true]
+  ])("switches to that tab instead of copying it into the current one, with double-click new tab %s", async (_name, on) => {
+    const personal = "ext/personal/home";
+    const server = fakeServer({
+      preferences: {
+        double_click_new_tab: on,
+        layout: { tabs: [{ route: "page/p1" }, { route: "calendar" }, { route: personal }], active: 2 }
+      },
+      pages: [{ id: "p1", title: "memory", icon: null, updated_at: "2026-11-01T10:00:00Z" }]
+    });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    location.hash = `#/${personal}`;
+    const root = document.createElement("div");
+    document.body.append(root);
+    const dispose = render(() => <Shell store={store} />, root);
+    await wait(30);
+    const tabs = () => [...root.querySelectorAll(".tab")].map((t) => `${t.textContent}${t.getAttribute("aria-selected") === "true" ? "*" : ""}`);
+    const click = (selector: string) => root.querySelector<HTMLElement>(selector)!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1, button: 0 }));
+    const third = tabs()[2];
+    expect(tabs().slice(0, 2)).toEqual(["memory", "Calendar"]);
+    expect(third.endsWith("*")).toBe(true);
+
+    click('.side nav a[href="#/calendar"]');
+    await wait(300);
+    expect(tabs()).toEqual(["memory", "Calendar*", third.replace("*", "")]);
+    click('.side a.tree-row.note[href="#/page/p1"]');
+    await wait(300);
+    expect(location.hash).toBe("#/page/p1");
+    expect(tabs()).toEqual(["memory*", "Calendar", third.replace("*", "")]);
+    dispose();
+  });
+});
+
 describe("a tag chip in the shell", () => {
   it("opens the tag's page, but not while the tag's delete is held", async () => {
     const server = fakeServer({ tasks: [{ id: "a", title: "Water the plants", status: "inbox", position: 1, tags: ["home"] }] });
