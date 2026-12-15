@@ -72,13 +72,15 @@
 .canvas-card.unknown { border-style: dashed; color: var(--ink-3); }
 .canvas-card.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .canvas-card:focus-visible { box-shadow: 0 0 0 2px var(--focus); }
+.canvas-card.target { box-shadow: 0 0 0 2px var(--accent); }
 .canvas-card[data-color="1"] { --canvas-tint: var(--canvas-c1); }
 .canvas-card[data-color="2"] { --canvas-tint: var(--canvas-c2); }
 .canvas-card[data-color="3"] { --canvas-tint: var(--canvas-c3); }
 .canvas-card[data-color="4"] { --canvas-tint: var(--canvas-c4); }
 .canvas-card[data-color="5"] { --canvas-tint: var(--canvas-c5); }
 .canvas-card[data-color="6"] { --canvas-tint: var(--canvas-c6); }
-.canvas-card[data-color]:not(.group) { --canvas-card: color-mix(in srgb, var(--canvas-tint) 14%, var(--surface)); border-color: var(--canvas-tint); }
+/* --ink-3 drops under 4.5:1 on the light tints, so muted text uses --ink-2 there. */
+.canvas-card[data-color]:not(.group) { --canvas-card: color-mix(in srgb, var(--canvas-tint) 14%, var(--surface)); --ink-3: var(--ink-2); border-color: var(--canvas-tint); }
 .canvas-card.group[data-color] { border-color: var(--canvas-tint); }
 
 .canvas-card-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

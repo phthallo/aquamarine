@@ -116,6 +116,29 @@ describe("canvas surface", () => {
     expect(order).toEqual(["G", "A", "B"]);
   });
 
+  it("connects two cards from the keyboard with C, picking the target with Tab, and names the arrow on both cards", () => {
+    const { key, saved, surface } = mount({ nodes: [card("A", 0), card("B", 300), card("C", 600)], edges: [] });
+    const describedBy = (id: string) => surface.querySelector(`[data-node="${id}"]`)!.getAttribute("aria-description");
+    key("Tab");
+    key("c");
+    key("Escape");
+    expect(surface.querySelector(".canvas-card.target")).toBeNull();
+    key("c");
+    key("Tab");
+    expect(surface.querySelector<HTMLElement>(".canvas-card.target")!.dataset.node).toBe("C");
+    key("Enter");
+    expect(saved().edges.map((e) => [e.fromNode, e.toNode])).toEqual([["A", "C"]]);
+    expect(describedBy("A")).toBe("Arrow to Card C.");
+    expect(describedBy("C")).toBe("Arrow from Card A.");
+    // The new arrow is selected, and Enter starts its label.
+    key("Enter");
+    const field = surface.querySelector<HTMLInputElement>(".canvas-edge-input")!;
+    field.value = "next";
+    field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(saved().edges.map((e) => e.label)).toEqual(["next"]);
+    expect(document.activeElement).toBe(surface);
+  });
+
   it("paints the rectangles of a canvas that opens fitted below the title zoom", () => {
     const filled: number[][] = [];
     const ctx = { setTransform() {}, clearRect() {}, strokeRect() {}, setLineDash() {}, fillRect: (...r: number[]) => filled.push(r), fillStyle: "", strokeStyle: "", lineWidth: 1, globalAlpha: 1 };
@@ -293,5 +316,12 @@ describe("canvas surface", () => {
     expect(grouped.nodes.map((n) => [n.id === "A" || n.id === "B" ? n.id : n.type, n.x, n.y, n.width])).toEqual([["group", -24, -24, 148], ["A", 0, 0, 100], ["B", 400, 0, 100]]);
     key("ArrowDown", { shiftKey: true });
     expect(saved().nodes.map((n) => n.y)).toEqual([40, 64, 0]);
+  });
+
+  it("selects every card with Ctrl+A, so the keyboard can group several", () => {
+    const { key, saved } = mount({ nodes: [card("A", 0), card("B", 400)], edges: [] });
+    key("a", { ctrlKey: true });
+    key("g", { ctrlKey: true });
+    expect(saved().nodes.map((n) => [n.type, n.x, n.width])).toEqual([["group", -24, 548], ["text", 0, 100], ["text", 400, 100]]);
   });
 });
