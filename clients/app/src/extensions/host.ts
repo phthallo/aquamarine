@@ -249,6 +249,10 @@ export class ExtensionHost extends EventTarget {
     this.makeSandbox = sandbox;
     this.makeFrame = frame;
     registerHost(store, this);
+    // The app makes the host after the first screen, so screens already
+    // drawn read it again. Before subscribing, as this change is not one
+    // the host itself acts on.
+    store.changed();
     store.subscribe(() => this.storeChanged());
   }
 

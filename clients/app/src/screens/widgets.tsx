@@ -1,4 +1,4 @@
-import { createSignal, createEffect, createMemo, For, Show, on, onCleanup, type Component } from "solid-js";
+import { createSignal, createEffect, createMemo, For, Show, lazy, on, onCleanup, type Component } from "solid-js";
 import { Portal, render as mount } from "solid-js/web";
 import { useNow, useStore } from "../solid";
 import type { Store } from "../store";
@@ -16,10 +16,8 @@ import { filterTasks, ownedTasks } from "../views/task_filters";
 import { ArrowUpRight, CalendarCheck, List as ListIcon, SlidersHorizontal } from "lucide-solid";
 import { projectEditor, projectTasks } from "./projects";
 import { WeekCard } from "./week_card";
-import { eventEditor } from "./calendar";
 import { openRecord } from "./open_reference";
-import { TaskViews } from "./views";
-import { tagRoute } from "./tag";
+import { tagRoute } from "./routes";
 import { tagChipClass, taskDay, type ViewId } from "../views/task_views";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
@@ -30,6 +28,9 @@ import { Stepper } from "~/ui/stepper";
 import { CheckButton } from "~/ui/check-button";
 import { LinkGraphWidget } from "./link_graph_widget";
 import { atLeast, rowsThatFit, useBox, type TileSize } from "~/ui/responsive";
+
+// The Lists screen's views, loaded with that screen.
+const TaskViews = lazy(() => import("./views").then((m) => ({ default: m.TaskViews })));
 
 // What the active tab shows, for widgets that follow the open note.
 export interface View {
@@ -424,7 +425,7 @@ function WeekWidget(props: WidgetProps) {
   // As the calendar does: an extension's event opens its record.
   function openEvent(e: CalendarEvent) {
     if (e.extension_id && e.record_id) openRecord(props.store, props.nav, e.extension_id, e.record_id);
-    else eventEditor(props.store, { event: e }).then((changed) => { if (changed) reload(); });
+    else void import("./calendar").then((m) => m.eventEditor(props.store, { event: e })).then((changed) => { if (changed) reload(); });
   }
   const tasks = createMemo(() => {
     const byDay = new Map<string, Task[]>();

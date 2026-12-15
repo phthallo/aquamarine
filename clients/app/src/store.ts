@@ -14,7 +14,7 @@ import { EVENT_FIELDS, NO_PAGE_KEY, PAGE_FIELDS, Sealing } from "./sealing";
 import { occurrencesIn, writtenEvent } from "./recurrence";
 import { derivedFields, linkTargets } from "./markdown";
 import { referencesIn } from "./references";
-import { batches, copyTitle, ImportStopped, readAttachments, readVault, rewriteNotes, type ImportPlanItem } from "./vault_import";
+import type { ImportPlanItem } from "./vault_import";
 import { inTauri } from "./platform";
 import { anyFilter, passes, typedFilters, type SearchFilters } from "./search_filters";
 import type { PublishedText, SealedNote } from "./api";
@@ -3527,7 +3527,7 @@ export class Store extends EventTarget {
   // The vault's other files go up first, so the notes can point at the
   // names a clash gave them.
   private async importAttachments(files: File[]) {
-    const found = await readAttachments(files);
+    const found = await (await import("./vault_import")).readAttachments(files);
     if (!found.length) return { placed: new Map() as Placed, renamed: false, counts: {} };
     await this.attachments.load();
     const { placed, added, failed } = await this.attachments.importFiles(found);
@@ -3538,7 +3538,7 @@ export class Store extends EventTarget {
   async importNotes(files: File[]): Promise<ImportResult> {
     if (!(await this.encryptsPages())) {
       const { placed, renamed, counts } = await this.importAttachments(files);
-      const sent = renamed ? await rewriteNotes(files, (body, path) => renameLinks(body, path, placed)) : files;
+      const sent = renamed ? await (await import("./vault_import")).rewriteNotes(files, (body, path) => renameLinks(body, path, placed)) : files;
       const result = await this.api.importNotes(sent);
       if (result.created || result.updated) await this.refresh();
       return { ...result, ...counts };
@@ -3584,6 +3584,7 @@ export class Store extends EventTarget {
     // Sealed with the keys of the workspace the import started in, so a
     // switch stops it, with no Retry: that would import into the new one.
     const switched = () => new ApiError(409, `${result.created + result.updated} of ${total} notes imported. The workspace changed during the import.`);
+    const { batches, ImportStopped } = await import("./vault_import");
     try {
       for (const run of batches(writes)) {
         if (this.stale(generation)) throw switched();
@@ -3646,11 +3647,12 @@ export class Store extends EventTarget {
       const text = page.body ?? (await this.loadPage(page.id).catch(() => undefined))?.body;
       if (text === body) return { page, title: name, copy: base !== null };
       base ??= page.title;
-      name = copyTitle(base, n);
+      name = (await import("./vault_import")).copyTitle(base, n);
     }
   }
 
   private async readImport(files: File[], encrypted: boolean) {
+    const { readVault } = await import("./vault_import");
     if (!encrypted) return readVault(files);
     if (!keysFor(this).holds(CORE, "pages")) throw new ApiError(403, "Notes are end-to-end encrypted and this device has no key for them.");
     const read = await readVault(files);

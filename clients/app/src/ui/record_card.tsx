@@ -7,7 +7,7 @@ import type { LucideProps } from "lucide-solid";
 import type { Store } from "../store";
 import type { Nav } from "../screens/shell";
 import { parseCoreRef, referencePill, savedPill, type Pill } from "../links";
-import { hostFor } from "../extensions/host";
+import { hostFor } from "../extensions/hosts";
 import { EXTENSION_ICONS, iconElement } from "../extensions/icons";
 import { openRecord } from "../screens/open_reference";
 

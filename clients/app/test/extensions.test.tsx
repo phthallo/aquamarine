@@ -19,7 +19,8 @@ import { person, identityKey, identityIndex, grant, encryptPages } from "./accou
 import { inlineSandbox, workerSource, DENIED_GLOBALS, RELAY } from "../src/extensions/sandbox";
 import { validateManifest, validateIndex } from "../src/extensions/manifest";
 import { sanitizeWidget } from "../src/extensions/widget";
-import { extensionViewScreen, sanitizeView, viewRoute } from "../src/extensions/view";
+import { extensionViewScreen, sanitizeView } from "../src/extensions/view";
+import { viewRoute } from "../src/screens/routes";
 import { pageScreen } from "../src/screens/pages";
 import { eventEditor } from "../src/screens/calendar";
 import type { Nav } from "../src/screens/shell";
@@ -232,6 +233,22 @@ describe("install, enable, disable, uninstall", () => {
       install("Recipes").click();
       await vi.waitFor(() => expect(host.states().find((s) => s.id === "recipes")).toMatchObject({ enabled: true }));
       expect(document.querySelector(".confirm")).toBeNull();
+    } finally {
+      dispose();
+      el.remove();
+    }
+  });
+
+  it("lists the index in Settings opened before the app has made its extension host", async () => {
+    const server = fakeServer();
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const el = document.createElement("div");
+    document.body.append(el);
+    const dispose = render(() => <Extensions store={store} />, el);
+    try {
+      new ExtensionHost(store, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox });
+      await vi.waitFor(() => expect([...el.querySelectorAll(".row")].some((r) => r.textContent?.startsWith("Word count"))).toBe(true));
     } finally {
       dispose();
       el.remove();

@@ -587,10 +587,10 @@ export function Onboarding(props: { store: Store }) {
 
   // The Personal tab reads the answers, so it is offered to a manager who
   // gave one. Turning it on installs it if needed and asks as Settings does.
-  const host = hostFor(props.store);
-  const personal = () => (store(), host?.states().find((s) => s.id === PERSONAL));
-  const offerPersonal = () => !!host && store().manager && Object.values(answers()).some(Boolean);
+  const personal = () => (store(), hostFor(props.store)?.states().find((s) => s.id === PERSONAL));
+  const offerPersonal = () => (store(), !!hostFor(props.store)) && store().manager && Object.values(answers()).some(Boolean);
   async function togglePersonal(on: boolean) {
+    const host = hostFor(props.store);
     if (!host) return;
     if (!on) return void attempt(() => host.disable(PERSONAL));
     await attempt(async () => {

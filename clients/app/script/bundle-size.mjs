@@ -7,8 +7,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 
-// 623 kB on 2026-12-15.
-const BUDGET_KB = 628;
+// 467 kB on 2026-12-16.
+const BUDGET_KB = 475;
 
 const dist = process.argv[2] ?? "dist";
 const html = readFileSync(join(dist, "index.html"), "utf8");

@@ -4,8 +4,6 @@
 // cleaning.
 import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show } from "solid-js";
 import DOMPurify from "dompurify";
-import { ChefHat, Users, BookOpen, Heart, Star, Box, type LucideProps } from "lucide-solid";
-import type { Component } from "solid-js";
 import { useStore, mountScreen } from "../solid";
 import type { Store } from "../store";
 import type { Nav, Screen } from "../screens/shell";
@@ -20,7 +18,7 @@ import { connectFrame, type Frame } from "./frame_host";
 import { useTileSize } from "../ui/responsive";
 import { openRecord } from "../screens/open_reference";
 import { ExtensionProposals } from "../screens/ai_inline";
-import { tagRoute } from "../screens/tag";
+import { tagRoute, viewRoute } from "../screens/routes";
 import { tagName } from "../collection_keys";
 
 // Attributes the frame reads as names, paths or text, never as a URL.
@@ -40,16 +38,10 @@ const PURIFY = {
   ALLOW_DATA_ATTR: false
 };
 
-export const VIEW_ICONS: Record<string, Component<LucideProps>> = { "chef-hat": ChefHat, users: Users, book: BookOpen, heart: Heart, star: Star, box: Box };
-
 // Links leave only through `data-url`, opened in the system browser, so a
 // view can never navigate the app's own window.
 export function sanitizeView(html: string) {
   return DOMPurify.sanitize(html, PURIFY) as string;
-}
-
-export function viewRoute(extensionId: string, viewId: string, path = "") {
-  return `ext/${extensionId}/${viewId}${path ? `/${path}` : ""}`;
 }
 
 // Builds the screen for ext/<extension>/<view>/<path>.

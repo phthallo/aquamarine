@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, afterEach } from "vitest";
+import { describe, it, expect, vi, afterEach, beforeAll } from "vitest";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { screenFor } from "../src/screens/routes";
@@ -7,6 +7,7 @@ import { tagScreen } from "../src/screens/tag";
 import { projectEditor } from "../src/screens/projects";
 import type { Nav, Screen } from "../src/screens/shell";
 import { knownTags } from "../src/screens/shared_fields";
+import { preload } from "./preload";
 
 const wait = (ms = 10) => new Promise((r) => setTimeout(r, ms));
 const button = (root: ParentNode, label: string) => [...root.querySelectorAll("button")].find((b) => b.textContent?.trim() === label)!;
@@ -27,11 +28,15 @@ async function storeWith(options: Record<string, unknown>, fetch?: (server: Retu
   return { store, server };
 }
 
+// A screen loads after it is made, and its element then takes the place of
+// a placeholder, so tests read the page around it.
 function show(made: Screen) {
   screen = made;
   document.body.append(made.el);
-  return made.el;
+  return document.body;
 }
+
+beforeAll(() => preload("screens/views", "screens/tag"));
 
 describe("the unscheduled and project addresses", () => {
   const nav = { task() {}, newTask() {}, capture() {}, replace() {}, page() {} } as unknown as Nav;

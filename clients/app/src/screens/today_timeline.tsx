@@ -19,7 +19,7 @@ import { TrayQuestions } from "./tray_questions";
 import { Button } from "../ui/button";
 import { Chip } from "../ui/chip";
 import { EmptyState } from "../ui/empty-state";
-import { RoutineIcon } from "./routines";
+import { RoutineIcon } from "./routine_icon";
 import { DraftNotice } from "./tasks";
 import { IconButton } from "../ui/icon-button";
 import { OverflowMenu, type Action } from "../ui/overflow-menu";

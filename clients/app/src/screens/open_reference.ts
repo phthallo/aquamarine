@@ -1,8 +1,8 @@
 import type { Store } from "../store";
 import type { CalendarEvent, SearchRecord } from "../types";
 import type { Nav } from "./shell";
-import { hostFor } from "../extensions/host";
-import { viewRoute } from "../extensions/view";
+import { hostFor } from "../extensions/hosts";
+import { viewRoute } from "./routes";
 import { attempt, note } from "../notify";
 import { parseCoreRef, type CoreKind } from "../links";
 

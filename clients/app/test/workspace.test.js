@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { beforeAll, describe, it, expect } from "vitest";
+import { beforeAll, describe, it, expect, vi } from "vitest";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { workspace } from "../src/screens/workspace";
@@ -7,6 +7,7 @@ import { leaves } from "../src/layout";
 import { begin } from "../src/dnd";
 import { ExtensionHost } from "../src/extensions/host";
 import { inlineSandbox } from "../src/extensions/sandbox";
+import { preload } from "./preload";
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 // jsdom has no layout, so the pointer is "over" whatever element the move
@@ -55,9 +56,9 @@ async function setup(layout) {
 }
 
 describe("workspace", () => {
-  // Routine tabs import their screen lazily. A cold import can finish after
+  // Screens and extension widgets load with a dynamic import. A cold import can finish after
   // the file's jsdom is torn down, where Solid's module setup needs `window`.
-  beforeAll(() => import("../src/screens/routines"));
+  beforeAll(() => preload("screens/routines", "screens/today", "screens/views", "screens/calendar", "screens/pages", "extensions/widget"));
 
   it("lays leaves out as nested splits and follows the open note", async () => {
     const { ws } = await setup({
@@ -388,7 +389,7 @@ describe("workspace", () => {
     expect(kinds(ws)).toEqual(["counts+screen", "main"]);
     expect(ws.layout.root.children[0].widgets[1]).toEqual({ kind: "screen", route: "pages" });
     expect(ws.el.querySelector('[data-kind="screen"] .wtab[aria-selected="true"] .title').textContent).toBe("Notes");
-    expect(ws.el.querySelector('[data-kind="screen"] .widget-body.screen h1').textContent).toBe("Notes");
+    await vi.waitFor(() => expect(ws.el.querySelector('[data-kind="screen"] .widget-body.screen h1').textContent).toBe("Notes"));
     // Routines, dropped on the main view's right edge, tiles beside it.
     drag({ type: "route", route: "routines" }, ws.el.querySelector(".main-leaf .leaf-body"), 95, 50);
     expect(kinds(ws)).toEqual(["counts+screen", "main", "screen"]);

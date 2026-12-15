@@ -1,4 +1,4 @@
-import { createSignal, createMemo, createEffect, onCleanup, For, Index, Show, type JSX } from "solid-js";
+import { createSignal, createMemo, createEffect, lazy, onCleanup, For, Index, Show, type JSX } from "solid-js";
 import { render as mount, Dynamic } from "solid-js/web";
 import { useStore } from "../solid";
 import type { Store } from "../store";
@@ -13,8 +13,7 @@ import { NARROW } from "~/ui/responsive";
 import { normalizeLayout, leaves, dockWidget, addWidget, removeWidget, moveWidget, resizeSplit, moveTab, openTab as openTabIn, tabShowing, closeTab as closeTabIn, type Layout, type LayoutNode, type LeafNode, type MainNode, type SplitNode, type Widget, type Tab, type Target, type Side } from "../layout";
 import { WIDGETS, widgetByKind as builtinByKind, WidgetIcon, widgetTitle as builtinTitle, pickRecord, type View, type WidgetDef } from "./widgets";
 import { draggable, dropTarget, bridgeTaskDrag, type Payload } from "../dnd";
-import { hostFor } from "../extensions/host";
-import { ExtensionWidget } from "../extensions/widget";
+import { hostFor } from "../extensions/hosts";
 import { ExtensionMenu, extensionOf } from "../extensions/menu";
 import { SCREEN_WIDGET } from "./screen_widget";
 import { ROUTE_NAMES } from "./routes";
@@ -22,6 +21,9 @@ import { currentRoute } from "../merged_routes";
 import { observeTile, type TileSize } from "~/ui/responsive";
 import { IconButton } from "~/ui/icon-button";
 import { WidgetBody, WidgetEmpty } from "~/ui/widget";
+
+// Loaded with the extensions, which start after the first screen is drawn.
+const ExtensionWidget = lazy(() => import("../extensions/widget").then((m) => ({ default: m.ExtensionWidget })));
 
 // Lucide "puzzle", for every extension widget in the tray.
 const PUZZLE = "M15.39 4.39a1 1 0 0 0 1.68-.474 2.5 2.5 0 1 1 3.014 3.015 1 1 0 0 0-.474 1.68l1.683 1.682a2.414 2.414 0 0 1 0 3.414L19.61 15.39a1 1 0 0 1-1.68-.474 2.5 2.5 0 1 0-3.014 3.015 1 1 0 0 1 .474 1.68l-1.683 1.682a2.414 2.414 0 0 1-3.414 0L8.61 19.61a1 1 0 0 0-1.68.474 2.5 2.5 0 1 1-3.014-3.015 1 1 0 0 0 .474-1.68l-1.683-1.682a2.414 2.414 0 0 1 0-3.414L4.39 8.61a1 1 0 0 1 1.68.474 2.5 2.5 0 1 0 3.014-3.015 1 1 0 0 1-.474-1.68l1.683-1.682a2.414 2.414 0 0 1 3.414 0z";

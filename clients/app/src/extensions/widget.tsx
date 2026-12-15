@@ -5,7 +5,7 @@ import { createEffect, createSignal, on, onCleanup, Show } from "solid-js";
 import DOMPurify from "dompurify";
 import { useStore } from "../solid";
 import type { WidgetProps } from "../screens/widgets";
-import { hostFor } from "./host";
+import { hostFor } from "./hosts";
 import { openExtensionUrl } from "./open_url";
 import { PAGE_ID, prepareHtml, suggestions } from "./enhance";
 import { connectFrame, type Frame } from "./frame_host";

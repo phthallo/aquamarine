@@ -3,7 +3,7 @@
 // the suggestions its pickers ask for. The frame never reads the store.
 import type { Store } from "../store";
 import { drawIcons, iconElement } from "./icons";
-import { hostFor } from "./host";
+import { hostFor } from "./hosts";
 import { isoDate, noteTitle } from "../format";
 import { coreSuggestions, linkPill, linkedFrom, parseCoreRef, type Backlink, type Pill } from "../links";
 import { tagName } from "../collection_keys";
