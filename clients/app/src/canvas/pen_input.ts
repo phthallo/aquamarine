@@ -2,10 +2,13 @@
 // beyond the fields of a PointerEvent, so the ink layer owns capture and
 // coordinates and this decides.
 //
-// - A pen always inks: it draws, or erases with the eraser tool or with its
-//   eraser end (or its barrel button held as eraser).
+// - A pen inks: it draws, or erases with the eraser tool or with its eraser
+//   end (or its barrel button held as eraser). With the select tool, a pen
+//   on a card, a handle, an arrow or a card's control is left to the
+//   surface, so a stylus can select, move, resize and connect.
 // - A mouse inks with the primary button while the pen or eraser tool is on;
 //   with the select tool it is left to the surface.
+// - While the surface pans (Space held), nothing inks.
 // - Touch never inks. Fingers pan, pinch and select through the surface's
 //   touch gestures (./touch.ts), which ignore them while a stroke is drawn.
 // - Pressure is the pen's own; mouse strokes have none and are drawn with
@@ -42,9 +45,11 @@ export class PenInput {
   // The samples of the stroke so far.
   get samplesSoFar(): readonly Sample[] { return this.samples; }
 
-  down(e: PointerLike, tool: Tool): Down {
-    if (this.active) return "pass";
+  // `onCard`: the press is on a card, handle, arrow or card control.
+  down(e: PointerLike, tool: Tool, where: { onCard?: boolean; panning?: boolean } = {}): Down {
+    if (this.active || where.panning) return "pass";
     const pen = e.pointerType === "pen";
+    if (pen && tool === "select" && where.onCard) return "pass";
     if (!pen && !(e.pointerType === "mouse" && e.button === 0 && tool !== "select")) return "pass";
     const erase = tool === "eraser" || (pen && (e.buttons & ERASER_BUTTON) !== 0);
     this.active = { id: e.pointerId, type: e.pointerType, erase };
