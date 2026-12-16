@@ -28,7 +28,6 @@ export const HOME_CSS = `
 .mcp-me { justify-self: end; max-width: 90%; padding: 6px 10px; border-radius: var(--radius-lg); background: var(--surface-2); }
 .mcp-tool { justify-self: start; display: flex; gap: 8px; padding: 2px 8px; border: 1px solid var(--line); border-radius: 999px; font: var(--text-xs) var(--font-mono); color: var(--ink-2); }
 .mcp-tool span { color: var(--link); }
-.app-preview.is-side { background: var(--surface-2); }
 /* The copies are drawn whole: the app skips off-screen tree rows, which an
    inert copy never brings back. */
 .page-tree:not(.detail) .tree-row { content-visibility: visible; }
@@ -44,6 +43,10 @@ export const HOME_CSS = `
 .is-compact .search-copy { padding: 14px 16px; gap: 8px; }
 .is-compact .search-copy header h1 { font-size: 18px; }
 .side-tree-copy { padding: 12px 8px; }
+/* The [[ list opens under the caret, not fixed to the window. */
+.link-typing { position: relative; }
+.link-typing .ref-picker { position: absolute; top: calc(100% + 2px); left: 52px; display: block; width: 200px; line-height: 1.4; }
+.caret-copy { display: inline-block; width: 1.5px; height: 1.1em; margin-left: 1px; vertical-align: -0.15em; background: var(--ink); }
 .devices-copy { position: relative; width: 760px; height: 500px; }
 .devices-desktop { position: absolute; inset: 0 160px 80px 0; display: grid; grid-template-columns: 200px minmax(0, 1fr); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 30px 50px -24px rgb(2 6 18 / 0.35); }
 .devices-side { background: var(--surface-2); border-right: 1px solid var(--line); overflow: hidden; }

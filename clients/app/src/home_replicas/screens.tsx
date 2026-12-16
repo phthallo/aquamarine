@@ -247,6 +247,26 @@ function Devices() {
   );
 }
 
+// A note being edited with `[[Rest` typed, and the list of matching titles
+// the editor opens under it (screens/reference_picker.tsx).
+function LinkTyping() {
+  return (
+    <div class="doc">
+      <h1 class="title-heading"><div class="title-input">Lisbon trip</div></h1>
+      <div class="prose">
+        <p>Two nights in <a href="#" class="wikilink">Alfama</a>.</p>
+        <p class="link-typing">Dinner: [[Rest<span class="caret-copy" />
+          <span class="ref-picker">
+            <For each={["Restaurants to try", "Rest days"]}>{(title, i) => (
+              <span class="ref-option" aria-selected={i() === 0}><span class="ref-title"><span class="ref-icon"><FileText size={14} /></span>{title}</span></span>
+            )}</For>
+          </span>
+        </p>
+      </div>
+    </div>
+  );
+}
+
 // The slot's size, for the copies that lay out to it.
 let box = { width: 0, height: 0 };
 
@@ -272,7 +292,7 @@ const VIEWS: Record<string, () => JSX.Element> = {
       </Note>
     </Screen>
   ),
-  folders: () => <Screen class="is-side"><Tree /></Screen>,
+  links: () => <Screen class="is-compact"><LinkTyping /></Screen>,
   devices: () => <div aria-hidden="true" inert><Devices /></div>
 };
 
