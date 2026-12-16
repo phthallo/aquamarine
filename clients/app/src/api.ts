@@ -5,7 +5,7 @@ import type {
 import type { PageVersion, PageVersionText } from "./types";
 import type { AdminStats, CrashGroup } from "./types";
 import type { DraftTask, Fact, FollowUp, MemberAnswers, Question, SetupState, SetupStep, SetupUpdate } from "./onboarding_plan";
-import type { GithubWebStart, Publication, PublicationCheckItem, PublicationSettings, PublishingDomain } from "./types";
+import type { WebSignInProvider, WebSignInStart, Publication, PublicationCheckItem, PublicationSettings, PublishingDomain } from "./types";
 import type { AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiSettings, AiSuggestionAnswer, AiSuggestionRequest, AiWebSearch, JournalSource, NoteComment, NoteCommentData, SuggestionDecision, Workflow, WorkflowAttrs, WorkflowKeyEntry, WorkflowKeyHolder, WorkflowTool, DeviceContextIds, DeviceContextReach, DeviceLoopOffer, DeviceToolCall, DeviceToolResult, DueWorkflow, ProviderKey, Runner } from "./types";
 import type { WorkflowKeyGrant } from "./account_keys";
 import type { Sealing } from "./sealing";
@@ -234,11 +234,11 @@ export class Api {
   async githubToken(deviceCode: string, deviceName: string): Promise<SignInResult> {
     return (await this.post<SignInResult | null>("/session/github/token", { device_code: deviceCode, device_name: deviceName })) || { status: "pending" };
   }
-  // GitHub in the system browser: the server page to open and the code to poll with.
-  githubWebStart(deviceName: string) { return this.post<GithubWebStart>("/session/github/web", { device_name: deviceName }); }
+  // GitHub or Google in the system browser: the server page to open and the code to poll with.
+  webSignInStart(provider: WebSignInProvider, deviceName: string) { return this.post<WebSignInStart>(`/session/${provider}/web`, { device_name: deviceName }); }
   // `{status: pending}` until the browser finished, then the session.
-  async githubWebToken(code: string): Promise<SignInResult> {
-    return (await this.post<SignInResult | null>("/session/github/web/token", { code })) || { status: "pending" };
+  async webSignInToken(provider: WebSignInProvider, code: string): Promise<SignInResult> {
+    return (await this.post<SignInResult | null>(`/session/${provider}/web/token`, { code })) || { status: "pending" };
   }
   signOut() { return this.delete("/session"); }
   createProfile(name: string, timezone: string, workspace = "") { return this.post<SignInResult>("/profile", { name, timezone, workspace }); }

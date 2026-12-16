@@ -20,6 +20,7 @@ import { Runners } from "./settings/runners";
 import { AccountKey } from "./settings/account_key";
 import { CollectionEncryption } from "./settings/collection_encryption";
 import { Passkeys } from "./settings/passkeys";
+import { SignInMethods } from "./settings/sign_in_methods";
 import { Webhooks } from "./settings/webhooks";
 import { Export } from "./settings/export";
 import { AskModel } from "./settings/ask_model";
@@ -555,6 +556,7 @@ function SectionBody(props: { store: Store; extension?: string | undefined; work
             <Button size="sm" variant="outline" onClick={() => confirmSignOut(props.store)}>Sign out</Button>
           </Row>
         </div>
+        <SignInMethods store={props.store} />
         <Passkeys store={props.store} />
         <Devices store={props.store} />
         <Runners store={props.store} />

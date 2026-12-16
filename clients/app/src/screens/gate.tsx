@@ -2,7 +2,8 @@ import { createSignal, onCleanup, Show, Switch, Match, For, type JSX } from "sol
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import { ApiError, serverAddress, unencrypted, UNENCRYPTED } from "../api";
-import type { GithubWebStart } from "../types";
+import type { WebSignInProvider, WebSignInStart } from "../types";
+import { GithubMark, GoogleButton } from "~/ui/brand-marks";
 import { Button } from "~/ui/button";
 import { TextField, TextFieldInput, TextFieldLabel, TextFieldErrorMessage } from "~/ui/text-field";
 import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
@@ -98,13 +99,6 @@ export function SetupSteps(props: { at: number; returning?: boolean; part?: { st
   );
 }
 
-const GithubMark = () => (
-  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-    <path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.4 5.4 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65S8.93 17.38 9 18v4" />
-    <path d="M9 18c-4.51 2-5-2-7-2" />
-  </svg>
-);
-
 const held = (n: number, workspace: string) => {
   const count = n === 1 ? "1 change" : `${n} changes`;
   const them = n === 1 ? "it" : "them";
@@ -197,7 +191,7 @@ export function Setup(props: { store: Store }) {
   );
 }
 
-type SignInStep = "probe" | "start" | "github" | "email" | "code";
+type SignInStep = "probe" | "start" | "browser" | "email" | "code";
 
 // The link in a sign-in email, `<server>/session/magic_link/<code>?email=…&proof=…`:
 // the server takes its proof in place of the token of the request that asked
@@ -223,21 +217,26 @@ export const originOf = (server: string | null) => {
   }
 };
 
-// A GitHub sign-in under way: in the system browser, polled with the code the
-// server gave, or GitHub's device flow with a code the person types in.
-type GithubPending = { kind: "web"; start: GithubWebStart } | { kind: "device"; device: DeviceCode };
+// A sign-in under way: Google or GitHub in the system browser, polled with
+// the code the server gave, or GitHub's device flow with a code the person
+// types in.
+type BrowserPending = { kind: "web"; start: WebSignInStart } | { kind: "device"; device: DeviceCode };
+
+const PROVIDER_NAME: Record<WebSignInProvider, string> = { google: "Google", github: "GitHub" };
 
 // The server's poll limit is 30 a minute.
 const WEB_POLL = 3000;
 
-// Sign-in: GitHub in the system browser when the server offers it (GitHub's
-// device flow as the fallback), a one-time email code otherwise. The server
-// is probed first when its methods are not known.
+// Sign-in with whatever the server offers: Google or GitHub in the system
+// browser (GitHub's device flow as its fallback), or a one-time email code.
+// One method goes straight to it; several are offered as a choice. The
+// server is probed first when its methods are not known.
 export function SignIn(props: { store: Store }) {
   const store = useStore(props.store);
   const [step, setStep] = createSignal<SignInStep>("probe");
-  const [mode, setMode] = createSignal<GithubPending["kind"]>("web");
-  const [pending, setPending] = createSignal<GithubPending | null>(null);
+  const [provider, setProvider] = createSignal<WebSignInProvider>("github");
+  const [mode, setMode] = createSignal<BrowserPending["kind"]>("web");
+  const [pending, setPending] = createSignal<BrowserPending | null>(null);
   const [error, setError] = createSignal("");
   const [email, setEmail] = createSignal("");
   const [code, setCode] = createSignal("");
@@ -261,30 +260,36 @@ export function SignIn(props: { store: Store }) {
     }
   }
 
-  // The first step after the server's methods are known. GitHub alone goes
-  // straight to the browser. With neither, the probe step shows the error
+  const methods = () => [store().googleSignIn, store().githubSignIn, store().emailSignIn].filter(Boolean).length;
+
+  // The first step after the server's methods are known. One browser method
+  // goes straight to the browser. With none, the probe step shows the error
   // with "Try again" and "Change server".
   function begin() {
-    if (store().githubSignIn && store().emailSignIn) set("start");
-    else if (store().githubSignIn) startGithub();
+    if (methods() > 1) set("start");
+    else if (store().googleSignIn) startBrowser("google", "web");
+    else if (store().githubSignIn) startBrowser("github", "web");
     else if (store().emailSignIn) set("email");
     else {
       set("probe");
-      setError("This server has no sign-in method set up. Ask its administrator to set up email or GitHub sign-in.");
+      setError("This server has no sign-in method set up. Ask its administrator to set up Google, GitHub or email sign-in.");
     }
   }
 
-  function startGithub(kind: GithubPending["kind"] = mode()) {
+  function startBrowser(next: WebSignInProvider, kind: BrowserPending["kind"] = mode()) {
     clearTimeout(pollTimer);
     setPending(null);
+    setProvider(next);
     setMode(kind);
-    set("github");
-    return kind === "web" ? startWeb() : startDevice();
+    set("browser");
+    return kind === "web" ? startWeb(next) : startDevice();
   }
 
-  async function startWeb() {
+  async function startWeb(next: WebSignInProvider) {
     try {
-      const start = await props.store.githubWebStart();
+      const start = await props.store.webSignInStart(next);
+      // Back or another start while the request was out.
+      if (step() !== "browser" || provider() !== next || mode() !== "web") return;
       setPending({ kind: "web", start });
       attempt(() => openExternal(start.url));
       schedulePoll(WEB_POLL);
@@ -315,7 +320,7 @@ export function SignIn(props: { store: Store }) {
     if (!polled) return;
     try {
       const result = polled.kind === "web"
-        ? await props.store.githubWebPoll(polled.start.code)
+        ? await props.store.webSignInPoll(provider(), polled.start.code)
         : await props.store.githubPoll(polled.device.device_code);
       // Back or a fresh start while the request was out: this poll is over.
       if (result === "done" || pending() !== polled) return;
@@ -429,24 +434,35 @@ export function SignIn(props: { store: Store }) {
             </Show>
           </Match>
           <Match when={step() === "start"}>
+            {/* Google's button keeps Google's colours, so when it is offered
+                no button here is filled and it leads by coming first. */}
             <div class="stack tight">
-              <Button size="lg" onClick={() => startGithub()}><GithubMark />Sign in with GitHub</Button>
-              <Button size="lg" variant="outline" onClick={() => set("email")}><Mail size={16} aria-hidden="true" />Sign in with email</Button>
+              <Show when={store().googleSignIn}>
+                <GoogleButton onClick={() => startBrowser("google", "web")} />
+              </Show>
+              <Show when={store().githubSignIn}>
+                <Button size="lg" variant={store().googleSignIn ? "outline" : "default"} onClick={() => startBrowser("github", "web")}>
+                  <GithubMark white={!store().googleSignIn} />Sign in with GitHub
+                </Button>
+              </Show>
+              <Show when={store().emailSignIn}>
+                <Button size="lg" variant="outline" onClick={() => set("email")}><Mail size={16} aria-hidden="true" />Sign in with email</Button>
+              </Show>
             </div>
-            <p class="muted">New here? Either one creates your account.</p>
+            <p class="muted">New here? {methods() > 2 ? "Any of these" : "Either one"} creates your account.</p>
             {err()}
           </Match>
-          <Match when={step() === "github"}>
+          <Match when={step() === "browser"}>
             <Switch
               fallback={
                 <>
                   <Show when={error()} fallback={spinner(mode() === "web" ? "Opening your browser" : "Contacting GitHub")}>{err()}</Show>
                   <div class="row">
                     <Show when={error()}>
-                      <Button onClick={() => startGithub()}>Try again</Button>
-                      <Show when={mode() === "web"}><Button variant="outline" onClick={() => startGithub("device")}>Use a code instead</Button></Show>
+                      <Button onClick={() => startBrowser(provider())}>Try again</Button>
+                      <Show when={mode() === "web" && provider() === "github"}><Button variant="outline" onClick={() => startBrowser("github", "device")}>Use a code instead</Button></Show>
                     </Show>
-                    {store().emailSignIn ? backButton() : changeServer()}
+                    {methods() > 1 ? backButton() : changeServer()}
                   </div>
                 </>
               }
@@ -454,12 +470,15 @@ export function SignIn(props: { store: Store }) {
               <Match when={webPending()}>
                 {(start) => (
                   <>
-                    <p>Finish signing in with GitHub in your browser.</p>
+                    <p>Finish signing in with {PROVIDER_NAME[provider()]} in your browser.</p>
                     {spinner("Waiting for the browser")}
                     <div class="row">
                       <Button variant="outline" onClick={() => attempt(() => openExternal(start().url))}>Open the browser again</Button>
-                      <Button variant="ghost" size="sm" onClick={() => startGithub("device")}>Use a code instead</Button>
-                      {store().emailSignIn ? backButton() : changeServer()}
+                      {/* The server has no device-code route for Google. */}
+                      <Show when={provider() === "github"}>
+                        <Button variant="ghost" size="sm" onClick={() => startBrowser("github", "device")}>Use a code instead</Button>
+                      </Show>
+                      {methods() > 1 ? backButton() : changeServer()}
                     </div>
                   </>
                 )}
@@ -472,7 +491,7 @@ export function SignIn(props: { store: Store }) {
                     {spinner("Waiting for GitHub")}
                     <div class="row">
                       <Button variant="outline" onClick={() => attempt(() => openExternal(device().verification_uri))}>Open GitHub</Button>
-                      {store().emailSignIn ? backButton() : changeServer()}
+                      {methods() > 1 ? backButton() : changeServer()}
                     </div>
                   </>
                 )}
@@ -487,7 +506,7 @@ export function SignIn(props: { store: Store }) {
             <Button onClick={sendCode} disabled={busy()}>{busy() ? "Sending" : "Send code"}</Button>
             {err()}
             <div class="row">
-              <Show when={store().githubSignIn}>{backButton()}</Show>
+              <Show when={methods() > 1}>{backButton()}</Show>
               {changeServer()}
             </div>
           </Match>

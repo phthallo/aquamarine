@@ -139,55 +139,111 @@ async fn new(mut b: Browser, RawQuery(raw): RawQuery) -> Response {
     let r = async {
         // A restricted session gets the form: the web app turns it away, so
         // sending it back would loop between the two.
-        if b.signed_in.as_ref().is_some_and(auth::Session::unrestricted) {
+        if b.signed_in
+            .as_ref()
+            .is_some_and(auth::Session::unrestricted)
+        {
             return Ok(redirect(&b.after_sign_in_path()));
         }
-        let github = github::credentials().is_some();
-        let email = sessions::mail_configured();
-        // Email comes first because it is the only way a new visitor has:
-        // the same form makes an account. One filled button: the first way
-        // the server offers.
-        let mut body = String::from(
-            "<h1>Sign in or create an account</h1>\n<div class=\"stack\" style=\"margin-top:16px\">\n",
-        );
-        if email {
-            body.push_str(&format!(
-                r#"<form class="stack tight" action="/session" accept-charset="UTF-8" method="post">{}
+        let ways = Offered {
+            google: google::credentials().is_some(),
+            github: github::credentials().is_some(),
+            email: sessions::mail_configured(),
+        };
+        let body = sign_in_body(ways, &b.csrf_field(), &invited);
+        Ok(html(b.page("Sign in", None, &body)))
+    }
+    .await;
+    b.finish(r)
+}
+
+/// The ways in this server offers on its sign-in page.
+#[derive(Clone, Copy)]
+struct Offered {
+    google: bool,
+    github: bool,
+    email: bool,
+}
+
+/// Google's standard colour G, unchanged as its branding guidelines require.
+/// The same paths are in `GoogleG` (clients/app/src/ui/brand-marks.tsx).
+const GOOGLE_G: &str = r##"<svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>"##;
+
+/// GitHub's mark in black or white only, as GitHub's logo guidelines allow;
+/// `.gh-mark` in clients/app/src/styles/brand-buttons.css picks which. The same path is in
+/// `GithubMark` (clients/app/src/ui/brand-marks.tsx).
+const GITHUB_MARK: &str = r#"<svg class="gh-mark" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"{style}><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>"#;
+
+/// The sign-in page's body: only the ways this server offers. Google's
+/// button keeps Google's own colours, so when Google is offered it leads by
+/// coming first and no other button is filled. Otherwise the first way
+/// offered has the one filled button: email, because the same form makes an
+/// account, then GitHub, then a passkey.
+fn sign_in_body(ways: Offered, csrf: &str, invited: &str) -> String {
+    let filled = |first: bool| {
+        if first && !ways.google {
+            "btn-primary"
+        } else {
+            "btn"
+        }
+    };
+    let mut body = String::from(
+        "<h1>Sign in or create an account</h1>\n<div class=\"stack\" style=\"margin-top:16px\">\n",
+    );
+    if ways.google {
+        body.push_str(&format!(
+            r#"<form class="stack tight" method="post" action="/session/google"><button class="gsi-btn" type="submit"><span class="gsi-logo">{GOOGLE_G}</span><span>Continue with Google</span></button>{csrf}</form>
+"#
+        ));
+    }
+    if ways.email {
+        if ways.google {
+            body.push_str("<p class=\"hint\" style=\"text-align:center\">or</p>\n");
+        }
+        body.push_str(&format!(
+            r#"<form class="stack tight" action="/session" accept-charset="UTF-8" method="post">{csrf}
       <div class="field">
         <label for="email_address">Email</label>
         <input required="required" autocomplete="username webauthn" autofocus="autofocus" type="email" name="email_address" id="email_address" aria-describedby="email_hint"{invited} />
         <p class="hint" id="email_hint">A new address gets a new account.</p>
       </div>
-      <button name="button" type="submit" class="btn-primary">Email me a code</button>
+      <button name="button" type="submit" class="{}">Email me a code</button>
 </form>
-<p class="hint" style="text-align:center">or</p>
 "#,
-                b.csrf_field()
-            ));
+            filled(true)
+        ));
+        if !ways.google {
+            body.push_str("<p class=\"hint\" style=\"text-align:center\">or</p>\n");
         }
-        if github {
-            body.push_str(&format!(
-                r#"<form class="stack tight" method="post" action="/session/github"><button class="{}" type="submit">Sign in with GitHub</button>{}</form>"#,
-                if email { "btn" } else { "btn-primary" },
-                b.csrf_field()
-            ));
-        }
+    }
+    if ways.github {
+        let class = filled(!ways.email);
+        let mark = GITHUB_MARK.replace(
+            "{style}",
+            if class == "btn-primary" {
+                r#" style="fill:#ffffff""#
+            } else {
+                ""
+            },
+        );
         body.push_str(&format!(
-            r#"<div class="stack tight" data-passkey data-passkey-options-url="/session/passkey/options" data-passkey-submit-url="/session/passkey">
+            r#"<form class="stack tight" method="post" action="/session/github"><button class="{class}" type="submit">{mark}Sign in with GitHub</button>{csrf}</form>
+"#
+        ));
+    }
+    body.push_str(&format!(
+        r#"<div class="stack tight" data-passkey data-passkey-options-url="/session/passkey/options" data-passkey-submit-url="/session/passkey">
     <button class="{}">Use a passkey</button>
     <p class="hint" data-passkey-status aria-live="polite"></p>
   </div>
 "#,
-            if email || github { "btn" } else { "btn-primary" }
-        ));
-        if !email && !github {
-            body.push_str(r#"<p class="muted">New accounts need GitHub or outgoing email set up on this server. See <code>.env.example</code>.</p>"#);
-        }
-        body.push_str("\n</div>");
-        Ok(html(b.page("Sign in", None, &body)))
+        filled(!ways.email && !ways.github)
+    ));
+    if !ways.email && !ways.github && !ways.google {
+        body.push_str(r#"<p class="muted">New accounts need Google, GitHub or outgoing email set up on this server. See <code>.env.example</code>.</p>"#);
     }
-    .await;
-    b.finish(r)
+    body.push_str("\n</div>");
+    body
 }
 
 /// `POST /session`: emails a code to any address; a new address becomes a
@@ -1379,4 +1435,73 @@ async fn accounts_create(
     }
     .await;
     b.finish(r)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The page's ways in, in order, as "label:class", and whether an "or"
+    /// line is on it.
+    fn layout(ways: Offered) -> (Vec<String>, bool) {
+        let body = sign_in_body(ways, "", "");
+        let pattern = regex::Regex::new(
+            r#"<button[^>]*class="([^"]+)"[^>]*>(?:<span class="gsi-logo">.*?</span><span>|<svg.*?</svg>)?([^<]+)<"#,
+        )
+        .expect("a valid pattern");
+        let buttons = pattern
+            .captures_iter(&body)
+            .map(|c| format!("{}:{}", &c[2], &c[1]))
+            .collect();
+        (buttons, body.contains(">or</p>"))
+    }
+
+    #[test]
+    fn sign_in_page_shows_only_the_ways_offered_with_google_first_and_none_filled_beside_it() {
+        let ways = |google, github, email| Offered {
+            google,
+            github,
+            email,
+        };
+        let cases = [
+            // Production: no emailed codes, so no "or" line.
+            (
+                ways(true, true, false),
+                vec![
+                    "Continue with Google:gsi-btn",
+                    "Sign in with GitHub:btn",
+                    "Use a passkey:btn",
+                ],
+                false,
+            ),
+            (
+                ways(true, true, true),
+                vec![
+                    "Continue with Google:gsi-btn",
+                    "Email me a code:btn",
+                    "Sign in with GitHub:btn",
+                    "Use a passkey:btn",
+                ],
+                true,
+            ),
+            (
+                ways(false, true, true),
+                vec![
+                    "Email me a code:btn-primary",
+                    "Sign in with GitHub:btn",
+                    "Use a passkey:btn",
+                ],
+                true,
+            ),
+            (
+                ways(false, true, false),
+                vec!["Sign in with GitHub:btn-primary", "Use a passkey:btn"],
+                false,
+            ),
+        ];
+        for (offered, buttons, or) in cases {
+            let expected: Vec<String> = buttons.iter().map(|b| b.to_string()).collect();
+            assert_eq!(layout(offered), (expected, or));
+        }
+    }
 }

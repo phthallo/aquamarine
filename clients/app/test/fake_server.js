@@ -128,6 +128,8 @@ export function fakeServer(options = {}) {
   const today = options.today || "2026-11-03";
   const state = {
     signIn: { github: true, email: true, ...(options.signIn || {}) },
+    // GET /settings/sign_in_methods.
+    signInMethods: options.signInMethods || null,
     githubPolls: 0,
     githubReady: options.githubReady ?? 1,
     githubSlowDown: options.githubSlowDown ?? false,
@@ -268,7 +270,7 @@ export function fakeServer(options = {}) {
     const path = u.pathname.replace(/^\/api\/v1/, "");
     const method = init.method || "GET";
     if (path.startsWith("/attachments")) return attachments(u, path, method, init);
-    const body = init.body instanceof FormData ? init.body : init.body ? JSON.parse(init.body) : {};
+    const body = init.body instanceof FormData ? init.body : init.body instanceof URLSearchParams ? Object.fromEntries(init.body) : init.body ? JSON.parse(init.body) : {};
     state.requests.push({ method, path, query: u.search, body, headers: init.headers });
     if (state.hold) await state.hold;
     if (state.down) throw new TypeError("fetch failed");
@@ -305,8 +307,9 @@ export function fakeServer(options = {}) {
       if (state.githubPolls <= state.githubReady) return json({ status: "pending" }, 202);
       return json({ token: "tok", user: options.newUser ? null : me.user, accounts: options.newUser ? [] : me.accounts }, 201);
     }
-    if (path === "/session/github/web") return json({ code: "web-code", url: "https://s/session/github/start?code=web-code" }, 201);
-    if (path === "/session/github/web/token") {
+    const webStart = path.match(/^\/session\/(github|google)\/web$/);
+    if (webStart) return json({ code: "web-code", url: `https://s/session/${webStart[1]}/start?code=web-code` }, 201);
+    if (/^\/session\/(github|google)\/web\/token$/.test(path)) {
       state.githubPolls += 1;
       if (body.code !== "web-code") return json({ error: "That sign-in has expired. Try again." }, 401);
       if (state.githubPolls <= state.githubReady) return json({ status: "pending" }, 202);
@@ -507,6 +510,12 @@ export function fakeServer(options = {}) {
       return json(passkey, 201);
     }
     if (path === "/settings/passkeys") return json(state.passkeys);
+    if (path === "/settings/sign_in_methods") return json(state.signInMethods);
+    const unlink = method === "DELETE" && path.match(/^\/session\/(github|google)$/);
+    if (unlink && state.signInMethods) {
+      state.signInMethods[unlink[1]] = { ...state.signInMethods[unlink[1]], linked: false, account: null, can_disconnect: false };
+      return new Response(null, { status: 303, headers: { location: "/a1/app/settings/sign-in-and-devices" } });
+    }
     if (path === "/report" && options.report) return json(options.report);
     if (path === "/today") return json({ date: today, scheduled: [], due: [], overdue: [], events: state.events.filter((e) => (e.starts_at || "").startsWith(today)), routines: [], inbox_count: state.tasks.filter((t) => t.status === "inbox").length, next_task: null });
     if (path === "/calendar") {

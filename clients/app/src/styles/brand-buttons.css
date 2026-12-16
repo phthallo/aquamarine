@@ -1,0 +1,51 @@
+/* Third-party sign-in marks, in the app (ui/brand-marks.tsx, loaded by
+   main.tsx) and on the server's sign-in page (sign_in.rs, joined into
+   /assets/app.css by routes/site_assets.rs). Each follows its owner's
+   guidelines, so neither takes the app's theme, accent or e-ink colours
+   (eink.ts pins them to the light versions). */
+
+/* "Continue with Google", as Google's Sign in with Google branding
+   guidelines (developers.google.com/identity/branding-guidelines) set it:
+   - Colours: the guidelines' light theme (fill #FFFFFF, 1px inside stroke
+     #747775, text #1F1F1F) and dark theme (fill #131314, stroke #8E918F,
+     text #E3E3E3).
+   - Text: Google Sans Medium 14/20. Google Sans is not licensed for other
+     sites to serve, so the stack falls back as Google's own rendered button
+     does.
+   - Padding: 12px before the logo, 10px between logo and text, 12px after
+     the text (the Android and Web figure). Rectangular shape.
+   - Logo: the standard colour G, never recoloured or resized, on a white
+     background, so the dark theme puts it on a white circle.
+   - Height 40px and the 18px G in a 20px box are the sizes of Google's
+     rendered button (Identity Services, size "large"). The guidelines allow
+     scaling to width with the logo and text centred. */
+:root { --gsi-fill: #ffffff; --gsi-line: #747775; --gsi-ink: #1f1f1f; --gsi-logo-bg: transparent; }
+[data-theme="dark"] { --gsi-fill: #131314; --gsi-line: #8e918f; --gsi-ink: #e3e3e3; --gsi-logo-bg: #ffffff; }
+@media (prefers-color-scheme: dark) {
+  [data-theme="system"] { --gsi-fill: #131314; --gsi-line: #8e918f; --gsi-ink: #e3e3e3; --gsi-logo-bg: #ffffff; }
+}
+.gsi-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 10px;
+  height: 40px; padding: 0 12px;
+  border: 1px solid var(--gsi-line); border-radius: 4px;
+  background: var(--gsi-fill); color: var(--gsi-ink);
+  font-family: "Google Sans", Roboto, Arial, sans-serif; font-weight: 500; font-size: 14px; line-height: 20px; letter-spacing: 0.25px;
+  white-space: nowrap; cursor: pointer;
+  transition: background-color 120ms var(--ease-out), transform 120ms var(--ease-out);
+}
+/* Google's rendered button lays an 8% layer of its text colour over the fill on hover. */
+.gsi-btn:hover { background: color-mix(in srgb, var(--gsi-ink) 8%, var(--gsi-fill)); }
+.gsi-btn:active { transform: scale(0.97); }
+.gsi-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.gsi-btn:disabled { opacity: 0.38; cursor: default; }
+.gsi-btn .gsi-logo { display: inline-grid; place-items: center; flex: none; width: 20px; height: 20px; border-radius: 50%; background: var(--gsi-logo-bg); }
+.gsi-btn .gsi-logo svg { width: 18px; height: 18px; }
+
+/* GitHub's logo guidelines (brand.github.com/foundations/logo) allow the
+   mark in black or white only, unchanged. */
+:root { --gh-mark: #000000; }
+[data-theme="dark"] { --gh-mark: #ffffff; }
+@media (prefers-color-scheme: dark) {
+  [data-theme="system"] { --gh-mark: #ffffff; }
+}
+.gh-mark { flex: none; fill: var(--gh-mark); }

@@ -68,7 +68,8 @@ const EINK_TOKENS: Record<string, string> = {
   danger: "#000000", "danger-ink": "#ffffff", "danger-bg": "#ffffff",
   ok: "#000000", "ok-bg": "#ffffff", warn: "#000000", "warn-bg": "#ffffff",
   "scroll-thumb": "#888888", "scroll-thumb-hover": "#000000",
-  "logo-bg": "#000000", "logo-ink": "#ffffff", "dusk-gradient": "#000000", "hue-event": "#000000"
+  "logo-bg": "#000000", "logo-ink": "#ffffff", "dusk-gradient": "#000000", "hue-event": "#000000",
+  "gh-mark": "#000000"
 };
 
 const HUES = ["gray", "blue", "teal", "green", "amber", "rose", "violet", "orange"];
@@ -105,6 +106,12 @@ ${E}[data-theme] {
   color-scheme: light;
 }
 ${E} :is(.c-gray, .c-blue, .c-teal, .c-green, .c-amber, .c-rose, .c-violet) { --c: #000000; --c-dark: #000000; --c-ink: #000000; }
+/* Google's branding guidelines allow only Google's own button themes and the
+   colour G, so the Google button keeps its light theme, off the grey levels.
+   They also ask that it be no smaller than other sign-in buttons, so it
+   takes their touch height. */
+${E}[data-theme] { --gsi-fill: #ffffff; --gsi-line: #747775; --gsi-ink: #1f1f1f; --gsi-logo-bg: transparent; }
+${E} .gsi-btn { height: var(--btn-h-lg); }
 
 ${E} .icon-btn, ${E} .icon-btn[data-size="sm"], ${E} .icon-btn[data-size="touch"], ${E} .workspace .tabs .icon-btn { min-width: 48px; min-height: 48px; }
 ${E} .tab { padding-right: 56px; }

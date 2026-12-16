@@ -513,9 +513,11 @@ export interface OnboardingUpdate {
   answers?: OnboardingAnswers;
 }
 
-// Where a GitHub sign-in through the system browser starts: the page to open
-// and the code the client polls with.
-export interface GithubWebStart {
+// Where a GitHub or Google sign-in through the system browser starts: the
+// page to open and the code the client polls with.
+export type WebSignInProvider = "github" | "google";
+
+export interface WebSignInStart {
   code: string;
   url: string;
 }

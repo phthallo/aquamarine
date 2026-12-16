@@ -42,6 +42,7 @@ pub(crate) fn app_tokens() -> Cow<'static, str> {
 fn app_css_text() -> String {
     [
         app_tokens(),
+        embedded_str!("../../clients/app/src/styles/brand-buttons.css"),
         embedded_str!("assets/application.css"),
         embedded_str!("assets/site/home.css"),
         embedded_str!("assets/site/site.css"),

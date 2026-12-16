@@ -1,6 +1,6 @@
 import { Api, ApiError, Superseded, serverAddress, type SignInResult } from "./api";
 import type { Account, AiAction, AiContext, Calendar, CalendarDay, CalendarEvent, Change, FocusSession, FocusThen, JournalSource, Me, Member, NoticeAction, Notification, Page, PageKind, Project, Routine, RoutineAttrs, RoutineStep, SearchResults, Task, Today } from "./types";
-import type { AutoplanPlacement, ImportResult, OnboardingStep, OnboardingUpdate, PagePublication, Publication, PublicationSettings } from "./types";
+import type { AutoplanPlacement, ImportResult, OnboardingStep, OnboardingUpdate, PagePublication, Publication, PublicationSettings, WebSignInProvider } from "./types";
 import { fmtTime, isoDate, setDateFormat } from "./format";
 import { canvasLinkTitle, fileName, setLinkStyle, withoutCopyNumber } from "./note_links";
 import { dailyNotesOn, dateOrder } from "./date_phrases";
@@ -863,8 +863,10 @@ export class Store extends EventTarget {
   get workspacePending() { return this.me?.account?.onboarded === undefined && !this.offline && !this.error; }
 
   // Sign-in methods the server offers, learned when the server was set.
-  get signInKnown() { return this.read("signin_github") != null; }
+  // A server set before Google sign-in has no `signin_google`, so it is probed again.
+  get signInKnown() { return this.read("signin_google") != null; }
   get githubSignIn() { return this.read("signin_github") === "true"; }
+  get googleSignIn() { return this.read("signin_google") === "true"; }
   get emailSignIn() { return this.read("signin_email") === "true"; }
 
   get preferences(): Record<string, unknown> { return preferencesOf(this.me?.account?.preferences); }
@@ -1400,6 +1402,7 @@ export class Store extends EventTarget {
     const methods = info.sign_in || {};
     this.write("signin_github", methods.github === true);
     this.write("signin_email", methods.email === true);
+    this.write("signin_google", methods.google === true);
     this.write("server", clean);
     this._api = null;
     this.changed();
@@ -1408,7 +1411,7 @@ export class Store extends EventTarget {
   // The server screen opens on the address left here.
   clearServer() {
     if (this.server) this.write("last_server", this.server);
-    for (const key of ["server", "signin_github", "signin_email"]) this.write(key, null);
+    for (const key of ["server", "signin_github", "signin_email", "signin_google"]) this.write(key, null);
     this._api = null;
     this.changed();
   }
@@ -1427,12 +1430,12 @@ export class Store extends EventTarget {
     return this.takeSignIn(await this.api.githubToken(deviceCode, this.deviceName));
   }
 
-  // GitHub in the system browser. Returns the page to open and the code to poll with.
-  githubWebStart() { return this.api.githubWebStart(this.deviceName); }
+  // GitHub or Google in the system browser. Returns the page to open and the code to poll with.
+  webSignInStart(provider: WebSignInProvider) { return this.api.webSignInStart(provider, this.deviceName); }
 
   // One poll of the browser sign-in. Signed in when the result is `done`.
-  async githubWebPoll(code: string) {
-    return this.takeSignIn(await this.api.githubWebToken(code));
+  async webSignInPoll(provider: WebSignInProvider, code: string) {
+    return this.takeSignIn(await this.api.webSignInToken(provider, code));
   }
 
   private async takeSignIn(result: SignInResult) {
