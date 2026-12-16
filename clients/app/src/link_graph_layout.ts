@@ -55,7 +55,11 @@ export interface PlacedNode {
   label: PlacedLabel | null;
 }
 
-export interface PlacedEdge { from: PlacedNode; to: PlacedNode; both: boolean }
+export interface Point { x: number; y: number }
+
+// `points` is the line as drawn, from `from` to `to`: it starts and ends
+// clear of both nodes, and goes around labels rather than through them.
+export interface PlacedEdge { from: PlacedNode; to: PlacedNode; both: boolean; points: Point[] }
 
 export interface LocalLayout { width: number; height: number; nodes: PlacedNode[]; edges: PlacedEdge[] }
 
@@ -70,6 +74,11 @@ export const LABEL_CHAR = 6.6;
 const LABEL_HEIGHT = 14;
 const RADIUS = { centre: 8, 1: 6, 2: 4.5 } as const;
 const PAD = 4;
+// Kept clear between a first-step column's labels and the second-step nodes,
+// for the lines that run from those labels to them.
+const FAN = 10;
+// The most a line from the centre bends to pass the corner of its label.
+const BEND = (50 * Math.PI) / 180;
 const MAX_SPACING = 36;
 // Nodes, rings and spacing grow with a box larger than this, up to MAX_SCALE
 // times, so a big tile draws a bigger graph instead of a small one in its middle.
@@ -111,6 +120,22 @@ function pack(targets: number[], gap: number, span: number) {
   return out;
 }
 
+// `total` split between `needs`: one that needs less than an equal part gets
+// all it needs, the rest split what is left evenly, and any room spare after
+// every need is met is split evenly too.
+function share(needs: number[], total: number) {
+  const out = needs.map(() => 0);
+  let open = needs.map((_, i) => i), left = total;
+  while (open.length) {
+    const part = left / open.length;
+    const met = open.filter((i) => needs[i] <= part);
+    if (!met.length) { for (const i of open) out[i] = part; return out; }
+    for (const i of met) { out[i] = needs[i]; left -= needs[i]; }
+    open = open.filter((i) => needs[i] > part);
+  }
+  return out.map((n) => n + left / needs.length);
+}
+
 function evenly(n: number, span: number, most: number) {
   if (n === 1) return [span / 2];
   const step = Math.min(span / (n - 1), most);
@@ -129,10 +154,88 @@ export function layoutLocal(graph: LocalGraph, width: number, height: number, or
   for (const stretch of oneSided ? [2, 1.6, 1.3] : []) {
     const layout = place(graph, across ? width * stretch : width, across ? height : height * stretch, orientation);
     const box = drawnBox(layout.nodes);
-    if (box.right - box.left <= width && box.bottom - box.top <= height) return centred(layout, box, width, height);
+    if (box.right - box.left <= width && box.bottom - box.top <= height) return routed(centred(layout, box, width, height), orientation);
   }
   const layout = place(graph, width, height, orientation);
-  return centred(layout, drawnBox(layout.nodes), width, height);
+  return routed(centred(layout, drawnBox(layout.nodes), width, height), orientation);
+}
+
+// An edge's points as an SVG polyline's `points` attribute.
+export const polyPoints = (points: Point[]) => points.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
+
+type Box = ReturnType<typeof labelBox>;
+
+// The part of the segment a→b inside `box`, as fractions of its length, or
+// null when it misses the box.
+function clip(a: Point, b: Point, box: Box): [number, number] | null {
+  let t0 = 0, t1 = 1;
+  const dx = b.x - a.x, dy = b.y - a.y;
+  for (const [p, q] of [[-dx, a.x - box.left], [dx, box.right - a.x], [-dy, a.y - box.top], [dy, box.bottom - a.y]]) {
+    if (p === 0) { if (q < 0) return null; continue; }
+    const t = q / p;
+    if (p < 0) { if (t > t1) return null; t0 = Math.max(t0, t); } else { if (t < t0) return null; t1 = Math.min(t1, t); }
+  }
+  return t0 < t1 ? [t0, t1] : null;
+}
+
+const along = (a: Point, b: Point, by: number): Point => {
+  const d = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+  return { x: a.x + ((b.x - a.x) / d) * by, y: a.y + ((b.y - a.y) / d) * by };
+};
+
+// Where each edge is drawn. A line from the centre that would cross the
+// centre's label bends round the label's near corner when that turns it by
+// less than BEND and crosses nothing; otherwise it starts where it leaves the
+// label. A second-step line starts past its first-step node's label, and goes
+// straight out past all that column's labels first when a direct line would
+// cross a label or node.
+function routed(layout: LocalLayout, orientation: Orientation): LocalLayout {
+  const across = orientation === "across";
+  const boxes = layout.nodes.flatMap((p) => (p.label ? [labelBox(p.label)] : []));
+  // Away from the centre on a side, as [dx, dy].
+  const out = (p: PlacedNode) => (across ? [p.node.side === "in" ? -1 : 1, 0] : [0, p.node.side === "in" ? 1 : -1]);
+  const reach = (p: PlacedNode) => {
+    const [dx, dy] = out(p);
+    const box = p.label ? labelBox(p.label) : { left: p.x - p.r, right: p.x + p.r, top: p.y - p.r, bottom: p.y + p.r };
+    return dx > 0 ? box.right : dx < 0 ? -box.left : dy > 0 ? box.bottom : -box.top;
+  };
+  // Whether a line through `points` crosses a label, or a node other than its ends.
+  const crosses = (points: Point[], ends: PlacedNode[]) => points.slice(1).some((b, i) =>
+    boxes.some((box) => clip(points[i], b, { left: box.left + 0.5, right: box.right - 0.5, top: box.top + 0.5, bottom: box.bottom - 0.5 }))
+    || layout.nodes.some((p) => !ends.includes(p) && clip(points[i], b, { left: p.x - p.r, right: p.x + p.r, top: p.y - p.r, bottom: p.y + p.r })));
+
+  for (const e of layout.edges) {
+    const [inner, outer] = e.from.node.step < e.to.node.step ? [e.from, e.to] : [e.to, e.from];
+    let points: Point[];
+    // An end with an arrowhead stops a pixel further from its node.
+    const gap = (p: PlacedNode) => p.r + (p === e.to || e.both ? 2 : 1);
+    if (inner.node.step === 0) {
+      const box = inner.label && labelBox(inner.label);
+      const hit = box && clip(inner, outer, box);
+      points = [along(inner, outer, gap(inner)), outer];
+      if (box && hit) {
+        // The label's corner nearest the centre on the node's side.
+        const corner = across
+          ? { x: outer.x > inner.x ? box.right + 2 : box.left - 2, y: box.top - 2 }
+          : { x: box.left - 2, y: outer.y < inner.y ? box.top - 2 : box.bottom + 2 };
+        const around = [along(inner, corner, gap(inner)), corner, outer];
+        const turn = Math.abs(Math.atan2(outer.y - corner.y, outer.x - corner.x) - Math.atan2(corner.y - inner.y, corner.x - inner.x));
+        if (Math.min(turn, 2 * Math.PI - turn) < BEND && !crosses(around, [inner, outer])) points = around;
+        else points[0] = along(inner, outer, hit[1] * Math.hypot(outer.x - inner.x, outer.y - inner.y) + 2);
+      }
+    } else {
+      const [dx, dy] = out(inner);
+      const port = (by: number): Point => (dx ? { x: dx * by, y: inner.y } : { x: inner.x, y: dy * by });
+      const start = port(reach(inner) + 2);
+      const bus = Math.max(...layout.nodes.filter((p) => p.node.side === inner.node.side && p.node.step === 1).map(reach)) + 3;
+      const direct = [start, outer];
+      const around = [start, port(bus), outer];
+      points = crosses(direct, [inner, outer]) && !crosses(around, [inner, outer]) ? around : direct;
+    }
+    points[points.length - 1] = along(outer, points[points.length - 2], gap(outer));
+    e.points = e.from === inner ? points : points.reverse();
+  }
+  return layout;
 }
 
 function drawnBox(nodes: PlacedNode[]) {
@@ -186,8 +289,11 @@ function place(graph: LocalGraph, width: number, height: number, orientation: Or
     // fit the arc. Only the outermost column of a group has labels.
     const cols = groups.map((g) => {
       const r = radius(g.step);
-      const gap = 2 * r + 3;
       const margin = r + 2;
+      // Second-step nodes sit a label's height apart when a column of them
+      // fits, so each can have one.
+      const labelled = LABEL_HEIGHT + 1;
+      const gap = g.step === 2 && (g.nodes.length - 1) * labelled <= vSpan - 2 * margin ? labelled : 2 * r + 3;
       const capacity = Math.max(1, Math.floor((vSpan - 2 * margin) / gap) + 1);
       return { ...g, r, gap, margin, count: Math.ceil(g.nodes.length / capacity), capacity };
     });
@@ -195,9 +301,15 @@ function place(graph: LocalGraph, width: number, height: number, orientation: Or
     const fixed = cols.reduce((sum, c) => sum + (c.count - 1) * sub(c.r) + 2 * c.r, 0);
     const rooms = Math.max(0, uMax - inner - fixed - PAD * cols.length);
     const bend = across ? Math.min(12, inner * 0.4) : 0;
+    const fan = cols.length > 1 ? FAN : 0;
+    // Each group's room for its labels, from what its longest title needs;
+    // the first step's also holds the lines out to the second.
+    const needs = cols.map((c, i) => (across ? Math.max(...c.nodes.map((n) => [...n.label].length)) * LABEL_CHAR + PAD : LABEL_HEIGHT + PAD) + (i < cols.length - 1 ? fan : 0));
+    const shares = share(needs, rooms);
     let u = inner;
-    for (const col of cols) {
-      const room = rooms / cols.length;
+    for (const [ci, col] of cols.entries()) {
+      const room = shares[ci];
+      const labelRoom = room - (ci < cols.length - 1 ? fan : 0);
       const columns = Array.from({ length: col.count }, (_, k) => col.nodes.slice(k * col.capacity, (k + 1) * col.capacity));
       columns.forEach((nodes, k) => {
         const uk = u + col.r + k * sub(col.r);
@@ -212,7 +324,7 @@ function place(graph: LocalGraph, width: number, height: number, orientation: Or
           const v = vs[i] + col.margin;
           const t = (v - vSpan / 2) / (vSpan / 2);
           const ui = uk - bend * t * t;
-          const label = outermost ? placeLabel(node.label, sign,ui + col.r + PAD / 2, v, room, spacing) : null;
+          const label = outermost ? placeLabel(node.label, sign, ui + col.r + PAD / 2, v, labelRoom, spacing) : null;
           placed.set(node.id, { node, ...point(sign, ui, v), r: col.r, label });
         });
       });
@@ -258,7 +370,7 @@ function place(graph: LocalGraph, width: number, height: number, orientation: Or
     const both = graph.edges.some((o) => o.from === e.to && o.to === e.from);
     // A pair linked both ways is one line with two arrows.
     if (both && e.from > e.to) return [];
-    return [{ from, to, both }];
+    return [{ from, to, both, points: [] }];
   });
   return { width, height, nodes: [...placed.values()], edges };
 }

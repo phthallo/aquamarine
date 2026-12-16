@@ -11,7 +11,7 @@ import type { Page } from "../types";
 import type { Nav } from "./shell";
 import type { Widget } from "../layout";
 import { draggable } from "../dnd";
-import { graphAround, layoutLocal, LABEL_SIZE, type GraphNode, type Orientation, type PlacedNode } from "../link_graph";
+import { graphAround, layoutLocal, LABEL_SIZE, polyPoints, type GraphNode, type Orientation, type PlacedNode } from "../link_graph";
 import { openRecord } from "./open_reference";
 import { RecordCard, recordIcon } from "~/ui/record_card";
 import { Segmented } from "~/ui/segmented";
@@ -123,12 +123,6 @@ export function LinkGraph(props: LinkGraphProps) {
     refs.get(to.node.id)?.focus();
   }
 
-  const line = (from: PlacedNode, to: PlacedNode) => {
-    const d = Math.hypot(to.x - from.x, to.y - from.y) || 1;
-    const ux = (to.x - from.x) / d, uy = (to.y - from.y) / d;
-    return { x1: from.x + ux * (from.r + 1), y1: from.y + uy * (from.r + 1), x2: to.x - ux * (to.r + 2), y2: to.y - uy * (to.r + 2) };
-  };
-
   return (
     <Show when={!folded()} fallback={<FoldedList store={props.store} nav={props.nav} node={folded()!} onBack={() => setFoldedId(null)} onOpen={props.onOpen} />}>
       <Show when={layout()}>{(l) => (
@@ -140,7 +134,7 @@ export function LinkGraph(props: LinkGraphProps) {
               </marker>
             </defs>
             <For each={l().edges}>{(e) => (
-              <line {...line(e.from, e.to)} class={e.from.node.kind === "missing" || e.to.node.kind === "missing" ? "missing" : undefined}
+              <polyline points={polyPoints(e.points)} class={e.from.node.kind === "missing" || e.to.node.kind === "missing" ? "missing" : undefined}
                 marker-end={`url(#${arrow})`} marker-start={e.both ? `url(#${arrow})` : undefined} />
             )}</For>
           </svg>

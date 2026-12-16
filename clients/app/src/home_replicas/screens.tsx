@@ -1,7 +1,7 @@
 import { For, Show, type JSX } from "solid-js";
 import { CalendarDays, ChevronRight, FileText, Folder, FolderOpen, Square, Star, User } from "lucide-solid";
 import { render } from "../markdown";
-import { LABEL_SIZE, layoutLocal, type GraphNode, type LocalGraph } from "../link_graph_layout";
+import { LABEL_SIZE, layoutLocal, polyPoints, type GraphNode, type LocalGraph } from "../link_graph_layout";
 import { TodayPreview, type PreviewDay } from "../ui/today_preview";
 import { BottomNav } from "../screens/bottom_nav";
 import { Button } from "../ui/button";
@@ -116,8 +116,6 @@ function neighbourhood(centreLabel: string, near: [string, string, "out" | "in",
   return { nodes, edges, out: near.filter((n) => n[2] === "out" && (n[3] ?? 1) === 1).length, in: near.filter((n) => n[2] === "in" && (n[3] ?? 1) === 1).length };
 }
 
-// One step out: the layout draws second-step edges through the label of
-// the first-step note they leave from.
 const PAYMENTS = neighbourhood("Payments API sync", [
   ["priya", "Priya", "out"], ["alex", "Alex", "out"], ["runbook", "Payments runbook", "out"], ["queue", "Queue worker", "out"],
   ["review", "Weekly review", "in"], ["incident", "Incident 12", "in"], ["oncall", "On-call rota", "in"]
@@ -126,11 +124,6 @@ const PAYMENTS = neighbourhood("Payments API sync", [
 function Graph(props: { graph: LocalGraph; width: number; height: number }) {
   // The bar above the graph takes 32px, as in the widget.
   const l = layoutLocal(props.graph, Math.max(props.width, 200), Math.max(props.height - 32, 120));
-  const line = (from: { x: number; y: number; r: number }, to: { x: number; y: number; r: number }) => {
-    const d = Math.hypot(to.x - from.x, to.y - from.y) || 1;
-    const ux = (to.x - from.x) / d, uy = (to.y - from.y) / d;
-    return { x1: from.x + ux * (from.r + 1), y1: from.y + uy * (from.r + 1), x2: to.x - ux * (to.r + 2), y2: to.y - uy * (to.r + 2) };
-  };
   return (
     // ui/widget.tsx's WidgetBody markup. Importing it would split the
     // module out of the app's startup chunks.
@@ -142,7 +135,7 @@ function Graph(props: { graph: LocalGraph; width: number; height: number }) {
       <div class="link-graph-canvas" style={{ width: `${l.width}px`, height: `${l.height}px` }}>
         <svg width={l.width} height={l.height} aria-hidden="true">
           <defs><marker id="home-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 1L9 5L0 9z" /></marker></defs>
-          <For each={l.edges}>{(e) => <line {...line(e.from, e.to)} marker-end="url(#home-arrow)" />}</For>
+          <For each={l.edges}>{(e) => <polyline points={polyPoints(e.points)} marker-end="url(#home-arrow)" />}</For>
         </svg>
         <For each={l.nodes}>{(p) => (
           <a href="#" class={`gnode ${p.node.kind} ${p.node.side}`} style={{ left: `${p.x - p.r}px`, top: `${p.y - p.r}px`, width: `${2 * p.r}px`, height: `${2 * p.r}px` }}>
