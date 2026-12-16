@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<title>Mockup kit demo</title>
+<style>
+  :root, [data-theme="light"] { --bg: #faf7f2; --surface: #f3efe8; --surface-2: #ebe6de; --line: #ddd5c9; --ink: #0a1633; --ink-2: #45536b; --ink-3: #5a6578;
+    --accent: #c4520f; --accent-ink: #fff; --focus: #1e3d6e; --radius: 6px; --radius-lg: 10px; --font: system-ui, sans-serif;
+    --shadow: 0 1px 2px rgba(10, 22, 51, .08), 0 4px 16px rgba(10, 22, 51, .07); }
+  [data-theme="dark"] { --bg: #15181f; --surface: #1b1f27; --surface-2: #232833; --line: #323846; --ink: #f4ede4; --ink-2: #b8bdc7; --ink-3: #9ba1ad;
+    --shadow: 0 1px 2px rgba(4, 6, 10, .45), 0 6px 20px rgba(4, 6, 10, .4); color-scheme: dark; }
+  body { margin: 0; font: 14px/1.5 var(--font); background: var(--bg); color: var(--ink); display: flex; height: 100vh; }
+  .side-panel { width: 240px; background: var(--surface); border-right: 1px solid var(--line); display: flex; flex-direction: column; }
+  .panel-head { padding: 12px; font-weight: 600; }
+  .note-actions { display: flex; justify-content: space-between; padding: 0 8px 6px; }
+  .icon-btn { border: 0; background: none; color: var(--ink-3); width: 28px; height: 28px; border-radius: var(--radius); cursor: pointer; }
+  .icon-btn:hover { background: var(--surface-2); color: var(--ink); }
+  .tree { list-style: none; margin: 0; padding: 4px 8px; overflow: auto; flex: 1; }
+  .tree li { padding: 4px 8px; border-radius: var(--radius); }
+  main { flex: 1; padding: 24px 32px; overflow: auto; }
+  h1 { margin: 0 0 8px; font-size: 22px; }
+  .count { color: var(--ink-2); }
+</style>
+</head>
+<body>
+<aside class="side-panel">
+  <div class="panel-head">Demo workspace</div>
+  <div class="note-actions" role="toolbar" aria-label="Note actions">
+    <button class="icon-btn" aria-label="New note" data-act="new">+</button>
+    <button class="icon-btn" aria-label="New folder" data-act="folder">&#9633;</button>
+    <button class="icon-btn" aria-label="Sort" data-act="sort">&#8645;</button>
+    <button class="icon-btn" aria-label="Collapse all" data-act="collapse">&#8722;</button>
+  </div>
+  <ul class="tree">
+    <li>Garden plan</li>
+    <li>Release checklist</li>
+    <li>Reading list</li>
+  </ul>
+</aside>
+<main>
+  <h1>Garden plan</h1>
+  <p>Beds and paths. A page for trying the mockup kit without the app.</p>
+  <p class="count">Toolbar clicks: <span id="clicks">0</span></p>
+</main>
+<script>
+  // Counts clicks on the real toolbar, so a check can tell whether the kit
+  // let a click through and whether the original buttons still work after.
+  for (const b of document.querySelectorAll(".note-actions button")) {
+    b.addEventListener("click", () => { const c = document.getElementById("clicks"); c.textContent = String(Number(c.textContent) + 1); });
+  }
+</script>
+</body>
+</html>
