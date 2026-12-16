@@ -735,9 +735,10 @@ export function linkTargets(source: string) {
 }
 
 // Words as a reader sees them: a link counts by its label, an embedded file
-// or image not at all.
+// or image and the lines around an aligned block not at all.
 export function wordCount(source: string) {
   return withoutFrontmatter(source)
+    .replace(/^<div align="(?:left|center|right|justify)">[ \t]*$|^<\/div>[ \t]*$/gm, " ")
     .replace(WIKILINK, (_, embed: string, title: string, label: string | undefined) => (embed ? " " : (label ?? title).trim()))
     .replace(/!\[[^\]\n]*\]\([^)\n]*\)/g, " ")
     .split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
