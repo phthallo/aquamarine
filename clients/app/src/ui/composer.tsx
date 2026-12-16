@@ -22,6 +22,8 @@ export function Composer(props: {
   tools?: JSX.Element
   // Quiet extras just before Send, such as what a question is sent with.
   end?: JSX.Element
+  // A line above the box, such as the question being answered.
+  context?: JSX.Element
   // Files pasted or dropped into the box, or handed to `attach`, sent with
   // the words typed so far, which leave the box.
   onFiles?: ((files: File[], text: string) => void) | undefined
@@ -59,6 +61,7 @@ export function Composer(props: {
   const dragsFiles = (e: DragEvent) => !!props.onFiles && !!e.dataTransfer?.types.includes("Files")
   return (
     <form class={cn("composer", props.class)} onSubmit={(e) => { e.preventDefault(); void send() }}>
+      <Show when={props.context}>{(context) => <div class="composer-context">{context()}</div>}</Show>
       {/* A press on the box's padding puts the caret in the text. */}
       <div class="composer-box"
         onPointerDown={(e) => { if (e.target === e.currentTarget) { e.preventDefault(); input.focus() } }}
