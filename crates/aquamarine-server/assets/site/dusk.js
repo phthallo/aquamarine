@@ -3,19 +3,7 @@
 // keeps these names out of the global scope that the page's other classic
 // scripts share.
 {
-const FULL = [[0, "#0a1633"], [0.45, "#1e3d6e"], [0.68, "#8294a8"], [0.84, "#ebae7e"], [1, "#e66c27"]]
-// Home page grounds and frames, by data-dusk value. `grain` is the grain
-// strength out of 26; the paper grounds take less because the page already
-// lays its own paper grain over them.
-const MODES = {
-  paper: { stops: [[0, "#f3eee6"], [1, "#f3eee6"]], grain: 12 },
-  "paper-2": { stops: [[0, "#ede6da"], [1, "#ede6da"]], grain: 12 },
-  window: { stops: [[0, "#8294a8"], [1, "#ebae7e"]], grain: 26 },
-  "window-2": { stops: [[0, "#5b6f93"], [1, "#c9a58f"]], grain: 26 },
-  // Navy until most of the way down so text on it keeps its contrast.
-  close: { stops: [[0, "#0a1633"], [0.55, "#1e3d6e"], [0.82, "#5b6f93"], [1, "#e98a4f"]], grain: 26 },
-}
-let STOPS = FULL
+const STOPS = [[0, "#0a1633"], [0.45, "#1e3d6e"], [0.68, "#8294a8"], [0.84, "#ebae7e"], [1, "#e66c27"]]
 const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16))
 const colorAt = (t) => {
   const i = Math.max(1, STOPS.findIndex(([at]) => at >= t))
@@ -48,8 +36,6 @@ const grainTile = () => {
   return tile
 }
 const draw = (canvas) => {
-  const mode = MODES[canvas.dataset.dusk]
-  STOPS = mode ? mode.stops : FULL
   const { width, height } = canvas.getBoundingClientRect()
   if (!width || !height) return
   const scale = window.devicePixelRatio || 1
@@ -62,10 +48,8 @@ const draw = (canvas) => {
   ctx.fillStyle = fill
   ctx.fillRect(0, 0, canvas.width, canvas.height)
 
-  ctx.globalAlpha = (mode ? mode.grain : 26) / 26
   ctx.fillStyle = ctx.createPattern(grainTile(), "repeat")
   ctx.fillRect(0, 0, canvas.width, canvas.height)
-  ctx.globalAlpha = 1
 
   ctx.scale(scale, scale)
   const stars = Math.round((width * height) / 90)
