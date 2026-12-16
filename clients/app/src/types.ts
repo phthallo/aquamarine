@@ -475,6 +475,21 @@ export interface AdminStats {
   consent: { granted: number; declined: number; unasked: number };
 }
 
+// GET /admin/signups: requests waiting come first.
+export interface AccessRequest {
+  id: string;
+  email: string;
+  note: string | null;
+  // The address was proven by signing in.
+  verified: boolean;
+  approved_at: string | null;
+  created_at: string;
+}
+export interface AdminSignups { open: boolean; requests: AccessRequest[] }
+
+// GET /access_request: whether the signed-in person may make an account.
+export interface Access { status: "admitted" | "pending" | "closed"; email: string }
+
 // An entry of GET /admin/crashes.
 export interface CrashGroup {
   fingerprint: string;

@@ -281,7 +281,8 @@ export function fakeServer(options = {}) {
     const bearer = init.headers?.Authorization?.replace(/^Bearer /, "");
     const tokenExtension = state.devices.find((d) => d.kind === "extension" && `tok-${d.id}` === bearer)?.extension_id ?? null;
 
-    if (path === "/server") return json({ name: "Aquamarine", sign_in: state.signIn });
+    if (path === "/server") return json({ name: "Aquamarine", sign_in: state.signIn, sign_up: options.signUp ?? "open" });
+    if (path === "/access_requests" && method === "POST") return new Response(null, { status: 202 });
     if (path === "/session/code" && method === "POST") {
       if (state.codeRefusal) return json({ error: CODE_REFUSALS[state.codeRefusal] }, 429);
       const sent = { email: String(body.email_address || "").trim().toLowerCase(), pending: `pending-${state.codes.length + 1}`, proof: `proof-${state.codes.length + 1}`, wrong: 0, used: false };

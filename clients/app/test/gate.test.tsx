@@ -100,6 +100,25 @@ describe("sign-in gate", () => {
     store.stop();
   });
 
+  it("on a server with sign-ups closed, offers a request for access instead of going straight to GitHub, and promises no email", async () => {
+    const server = fakeServer({ signIn: { github: true, email: false }, signUp: "closed" });
+    const store = new Store(memoryStorage({}), { fetch: server.fetch });
+    const { container } = render(() => <App store={store} />);
+    fireEvent.input(field(container, "Server"), { target: { value: "https://s" } });
+    fireEvent.keyDown(field(container, "Server"), { key: "Enter" });
+    await wait();
+    expect(buttons(container)).toEqual(expect.arrayContaining(["Sign in with GitHub", "Request access"]));
+    expect(field(container, "Email")).toBeUndefined();
+    fireEvent.click([...container.querySelectorAll("button")].find((b) => b.textContent === "Request access")!);
+    fireEvent.input(field(container, "Email"), { target: { value: " sam@example.com " } });
+    fireEvent.click([...container.querySelectorAll("button")].find((b) => b.textContent === "Request access")!);
+    await wait();
+    expect(server.state.requests.find((r) => r.path === "/access_requests")?.body).toMatchObject({ email_address: "sam@example.com" });
+    expect(container.textContent).toContain("sign in with GitHub as sam@example.com");
+    expect(container.textContent).not.toMatch(/email you|we'll email|check your inbox/i);
+    store.stop();
+  });
+
   it("puts the form and its heading in the page's main landmark, so a screen reader can jump to it", () => {
     const store = new Store(memoryStorage({}), { fetch: fakeServer().fetch });
     const { container } = render(() => <App store={store} />);

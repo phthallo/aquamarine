@@ -2466,6 +2466,12 @@ with `operator`. See `docs/privacy-model.md`, section 5.
 - [x] GET /api/v1/admin/stats?days= (operators only, 404 otherwise; scoped tokens get 403; `no-store`)
 - [x] GET /api/v1/admin/crashes (crash groups of the last 30 days, by fingerprint)
 - [x] GET /api/v1/admin/crashes/:fingerprint (the newest report of a group)
+- [x] GET /api/v1/admin/signups (whether sign-ups are open, and the requests for an account; operators only)
+- [x] PUT /api/v1/admin/signups (`open`; an unrestricted operator session with a user)
+- [x] PATCH /api/v1/admin/access_requests/:id (`approved`; nothing is mailed) and DELETE (dismiss, or take an approval back)
+- [x] GET and POST /api/v1/access_request (the signed-in identity's own access, and a request from it; `status` is `admitted`, `pending` or `closed`)
+- [x] POST /api/v1/access_requests (`email_address`, `note`; no token; 10 per 3 minutes per IP; 202 for every valid address)
+- [x] Web: `GET`/`POST /session/request`, `POST /profile/request`, `POST /session/sign_out`; `GET /profile/new` shows "No account yet" while sign-ups are closed and the address is not admitted
 - [x] POST /api/v1/diagnostics/crash_reports (app session with consent `granted`; at most 16 KB and 20 an hour per session; 204)
 
 ## Not yet covered by contract cases

@@ -2,7 +2,7 @@ import { createSignal, onCleanup, Show, Switch, Match, For, type JSX } from "sol
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import { ApiError, serverAddress, unencrypted, UNENCRYPTED } from "../api";
-import type { WebSignInProvider, WebSignInStart } from "../types";
+import type { Access, WebSignInProvider, WebSignInStart } from "../types";
 import { GithubMark, GoogleButton } from "~/ui/brand-marks";
 import { Button } from "~/ui/button";
 import { TextField, TextFieldInput, TextFieldLabel, TextFieldErrorMessage } from "~/ui/text-field";
@@ -191,7 +191,38 @@ export function Setup(props: { store: Store }) {
   );
 }
 
-type SignInStep = "probe" | "start" | "browser" | "email" | "code";
+type SignInStep = "probe" | "start" | "browser" | "email" | "code" | "request" | "requested";
+
+const NOTE_MAX = 500;
+
+// The line under "Request access". Only the hosted server points at
+// hosting one's own.
+function RequestLead(props: { store: Store; hosted?: boolean | undefined }) {
+  const docs = () => `${originOf(props.store.server) ?? ""}/docs/self-hosting`;
+  return (
+    <Show when={props.hosted ?? props.store.hostedServer} fallback={<p class="muted">Sign-ups on this server are closed.</p>}>
+      <p class="muted">
+        Request access to the hosted version of Aquamarine. (Hey, did you know this is open source and you can{" "}
+        <a href={docs()} onClick={(e) => { e.preventDefault(); attempt(() => openExternal(docs())); }}>host the server yourself</a>?)
+      </p>
+    </Show>
+  );
+}
+
+function NoteField(props: { value: string; onChange: (v: string) => void }) {
+  return (
+    <div class="field">
+      <label for="access-note">Note (optional)</label>
+      <textarea id="access-note" rows={3} maxlength={NOTE_MAX} value={props.value} onInput={(e) => props.onChange(e.currentTarget.value)} />
+    </div>
+  );
+}
+
+// "GitHub or an email code": how an approved address signs in here.
+function signInWays(store: Store) {
+  const ways = [store.googleSignIn && "Google", store.githubSignIn && "GitHub", store.emailSignIn && "an email code"].filter(Boolean) as string[];
+  return ways.length > 1 ? `${ways.slice(0, -1).join(", ")} or ${ways.at(-1)}` : ways[0] ?? "";
+}
 
 // The link in a sign-in email, `<server>/session/magic_link/<code>?email=…&proof=…`:
 // the server takes its proof in place of the token of the request that asked
@@ -261,12 +292,15 @@ export function SignIn(props: { store: Store }) {
   }
 
   const methods = () => [store().googleSignIn, store().githubSignIn, store().emailSignIn].filter(Boolean).length;
+  // With sign-ups closed the start step stays even for one method, for its
+  // Request access link.
+  const hasStart = () => methods() > 1 || (store().signUpsClosed && methods() > 0);
 
   // The first step after the server's methods are known. One browser method
   // goes straight to the browser. With none, the probe step shows the error
   // with "Try again" and "Change server".
   function begin() {
-    if (methods() > 1) set("start");
+    if (hasStart()) set("start");
     else if (store().googleSignIn) startBrowser("google", "web");
     else if (store().githubSignIn) startBrowser("github", "web");
     else if (store().emailSignIn) set("email");
@@ -396,6 +430,14 @@ export function SignIn(props: { store: Store }) {
     // A code typed with spaces or dashes, as people group what they read.
     return request(() => props.store.redeemCode(email(), value.replace(/[\s-]/g, ""), token()));
   }
+  const [note, setNote] = createSignal("");
+  async function sendRequest() {
+    const address = email().trim();
+    if (!address) return setError("Enter your email address.");
+    setEmail(address);
+    if (await request(() => props.store.api.requestAccess(address, note().trim()))) set("requested");
+  }
+
   const token = () => (codeToken?.email === email() ? codeToken.pending : "");
   const codeLabel = () => !refused() ? "Code" : token() ? "Code or link from the email" : "Link from the email";
 
@@ -417,7 +459,7 @@ export function SignIn(props: { store: Store }) {
   return (
     <Gate>
       <SetupSteps at={0} returning={store().setUpBefore} />
-      <h1><Logo size={24} />Sign in</h1>
+      <h1><Logo size={24} />{step() === "request" || step() === "requested" ? "Request access" : "Sign in"}</h1>
       <div class="brand">{host(store().server)}</div>
       <Show when={store().heldWrites}>{(n) => (
         <p role="status">{held(n(), store().heldWorkspace)}</p>
@@ -449,8 +491,27 @@ export function SignIn(props: { store: Store }) {
                 <Button size="lg" variant="outline" onClick={() => set("email")}><Mail size={16} aria-hidden="true" />Sign in with email</Button>
               </Show>
             </div>
-            <p class="muted">New here? {methods() > 2 ? "Any of these" : "Either one"} creates your account.</p>
+            <Show when={store().signUpsClosed} fallback={<p class="muted">New here? {methods() > 2 ? "Any of these" : "Either one"} creates your account.</p>}>
+              <p class="muted">New here? <Button variant="link" class="h-auto p-0" onClick={() => set("request")}>Request access</Button></p>
+            </Show>
             {err()}
+          </Match>
+          <Match when={step() === "request"}>
+            <RequestLead store={props.store} />
+            <TextField class="field" value={email()} onChange={setEmail}>
+              <TextFieldLabel>Email</TextFieldLabel>
+              <TextFieldInput type="email" autocomplete="email" maxlength={254} ref={focusOnMount} />
+            </TextField>
+            <NoteField value={note()} onChange={setNote} />
+            {err()}
+            <div class="row gate-actions">
+              <Button onClick={sendRequest} disabled={busy()}>Request access</Button>
+              <Button variant="ghost" size="sm" onClick={() => set("start")}>Back</Button>
+            </div>
+          </Match>
+          <Match when={step() === "requested"}>
+            <p role="status">Request sent. Once it's approved, sign in{signInWays(store()) ? ` with ${signInWays(store())}` : ""} as {email()}.</p>
+            <div class="row"><Button variant="ghost" size="sm" onClick={() => set("start")}>Back to sign in</Button></div>
           </Match>
           <Match when={step() === "browser"}>
             <Switch
@@ -462,7 +523,7 @@ export function SignIn(props: { store: Store }) {
                       <Button onClick={() => startBrowser(provider())}>Try again</Button>
                       <Show when={mode() === "web" && provider() === "github"}><Button variant="outline" onClick={() => startBrowser("github", "device")}>Use a code instead</Button></Show>
                     </Show>
-                    {methods() > 1 ? backButton() : changeServer()}
+                    {hasStart() ? backButton() : changeServer()}
                   </div>
                 </>
               }
@@ -478,7 +539,7 @@ export function SignIn(props: { store: Store }) {
                       <Show when={provider() === "github"}>
                         <Button variant="ghost" size="sm" onClick={() => startBrowser("github", "device")}>Use a code instead</Button>
                       </Show>
-                      {methods() > 1 ? backButton() : changeServer()}
+                      {hasStart() ? backButton() : changeServer()}
                     </div>
                   </>
                 )}
@@ -491,7 +552,7 @@ export function SignIn(props: { store: Store }) {
                     {spinner("Waiting for GitHub")}
                     <div class="row">
                       <Button variant="outline" onClick={() => attempt(() => openExternal(device().verification_uri))}>Open GitHub</Button>
-                      {methods() > 1 ? backButton() : changeServer()}
+                      {hasStart() ? backButton() : changeServer()}
                     </div>
                   </>
                 )}
@@ -506,7 +567,7 @@ export function SignIn(props: { store: Store }) {
             <Button onClick={sendCode} disabled={busy()}>{busy() ? "Sending" : "Send code"}</Button>
             {err()}
             <div class="row">
-              <Show when={methods() > 1}>{backButton()}</Show>
+              <Show when={hasStart()}>{backButton()}</Show>
               {changeServer()}
             </div>
           </Match>
@@ -532,9 +593,53 @@ export function SignIn(props: { store: Store }) {
 
 const WORKSPACE_NAMES = ["Personal", "Work", "School"];
 
+// First sign-in while sign-ups are closed and this address may not make an
+// account: a request from the signed-in address, or that it is waiting.
+function NoAccount(props: { store: Store; access: Access; onChange: (a: Access) => void }) {
+  const [note, setNote] = createSignal("");
+  const [busy, setBusy] = createSignal(false);
+  // Read again: a server chosen before this release has no stored answer.
+  const [hosted, setHosted] = createSignal<boolean | undefined>(undefined);
+  props.store.api.serverInfo().then((info) => setHosted(info?.hosted === true), () => {});
+  async function send() {
+    setBusy(true);
+    await attempt(async () => props.onChange(await props.store.api.requestOwnAccess(note().trim())));
+    setBusy(false);
+  }
+  return (
+    <Gate foot={() => <GateFoot store={props.store} />}>
+      <SetupSteps at={0} />
+      <h1>No account yet</h1>
+      <div class="stack">
+        <Show when={props.access.status === "closed"} fallback={<p class="muted">Your request is waiting for approval.</p>}>
+          <RequestLead store={props.store} hosted={hosted()} />
+          <p>Send a request as <strong>{props.access.email}</strong>.</p>
+          <NoteField value={note()} onChange={setNote} />
+          <div class="row gate-actions"><Button size="lg" onClick={send} disabled={busy()}>Request access</Button></div>
+        </Show>
+      </div>
+    </Gate>
+  );
+}
+
+// The profile step, or NoAccount when the server will not make the account.
+export function Profile(props: { store: Store }) {
+  const [access, setAccess] = createSignal<Access | null>(null);
+  const [checked, setChecked] = createSignal(false);
+  // A server older than closed sign-ups has no such route: the form shows.
+  props.store.api.access().then(setAccess, () => setAccess(null)).finally(() => setChecked(true));
+  return (
+    <Show when={checked()}>
+      <Show when={access() && access()!.status !== "admitted"} fallback={<ProfileForm store={props.store} />}>
+        <NoAccount store={props.store} access={access()!} onChange={setAccess} />
+      </Show>
+    </Show>
+  );
+}
+
 // First sign-in: the person's name and their first workspace's name, which
 // the preview shows in the workspace switcher as it is typed.
-export function Profile(props: { store: Store }) {
+function ProfileForm(props: { store: Store }) {
   const [name, setName] = createSignal("");
   const [workspace, setWorkspace] = createSignal("Personal");
   const [error, setError] = createSignal("");

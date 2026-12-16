@@ -1,20 +1,24 @@
 //! `/admin`: the server stats page's data, for the people listed in
 //! `AQUAMARINE_OPERATOR_EMAILS` signed in through the app itself. Everyone
-//! else gets 404, so the routes do not show they exist. Answers hold counts
-//! and scrubbed crash reports only; nothing here reads notes, tags, tasks,
-//! captures or extension records.
+//! else gets 404, so the routes do not show they exist. Stats hold counts
+//! and scrubbed crash reports only. The one part that names people is the
+//! list of requests for an account (`/admin/signups`): each holds the
+//! address and the note the requester sent. Nothing here reads notes, tags,
+//! tasks, captures or extension records.
 use axum::extract::{Path, Query, State};
-use axum::http::header;
+use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, patch};
 use axum::{Json, Router};
 use chrono::{NaiveDate, TimeDelta, Utc};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sqlx::Row;
+use uuid::Uuid;
 
 use crate::auth::{Controller, Rule, Signed};
-use crate::{ApiError, AppState, instance_stats};
+use crate::params::{self, Params};
+use crate::{ApiError, AppState, instance_stats, signups};
 
 pub struct AdminController;
 
@@ -34,6 +38,11 @@ pub fn router() -> Router<AppState> {
         .route("/admin/stats", get(stats))
         .route("/admin/crashes", get(crashes))
         .route("/admin/crashes/{fingerprint}", get(crash))
+        .route("/admin/signups", get(show_signups).put(update_signups))
+        .route(
+            "/admin/access_requests/{id}",
+            patch(update_request).delete(destroy_request),
+        )
 }
 
 fn require_operator(ctx: &Signed<AdminController>) -> Result<(), ApiError> {
@@ -236,6 +245,123 @@ async fn crash(
     Ok(private(crate::routes::diagnostics::report_json(&row)?))
 }
 
+/// An operator's write: an unrestricted app session with a user, who is
+/// recorded as the one who changed it.
+fn writer(ctx: &Signed<AdminController>) -> Result<Uuid, ApiError> {
+    require_operator(ctx)?;
+    ctx.session.require_unrestricted()?;
+    ctx.user
+        .as_ref()
+        .map(|u| u.id)
+        .ok_or_else(|| ApiError::forbidden("profile incomplete"))
+}
+
+/// `GET /admin/signups`: whether sign-ups are open, and the requests for an
+/// account, those waiting first, newest first.
+async fn show_signups(
+    ctx: Signed<AdminController>,
+    State(state): State<AppState>,
+) -> Result<Response, ApiError> {
+    require_operator(&ctx)?;
+    let mut conn = state.pool.acquire().await?;
+    let open = signups::open(&mut conn).await?;
+    let rows = sqlx::query(
+        "SELECT id, email_address, note, verified, approved_at, created_at FROM access_requests \
+         ORDER BY approved_at IS NOT NULL, created_at DESC",
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    let requests = rows
+        .iter()
+        .map(|row| {
+            let at = |key: &str| -> Result<Option<String>, sqlx::Error> {
+                Ok(row
+                    .try_get::<Option<chrono::NaiveDateTime>, _>(key)?
+                    .map(|t| t.and_utc().to_rfc3339()))
+            };
+            Ok(json!({
+                "id": row.try_get::<Uuid, _>("id")?,
+                "email": row.try_get::<String, _>("email_address")?,
+                "note": row.try_get::<Option<String>, _>("note")?,
+                "verified": row.try_get::<bool, _>("verified")?,
+                "approved_at": at("approved_at")?,
+                "created_at": at("created_at")?,
+            }))
+        })
+        .collect::<Result<Vec<_>, sqlx::Error>>()?;
+    Ok(private(json!({ "open": open, "requests": requests })))
+}
+
+/// `PUT /admin/signups` with `open`.
+async fn update_signups(
+    ctx: Signed<AdminController>,
+    State(state): State<AppState>,
+    params: Params,
+) -> Result<Response, ApiError> {
+    let by = writer(&ctx)?;
+    let open = params
+        .get("open")
+        .and_then(params::boolean)
+        .ok_or_else(|| params::invalid(&["Open must be true or false".to_string()]))?;
+    let mut conn = state.pool.acquire().await?;
+    signups::set_open(&mut conn, open, by).await?;
+    Ok(private(json!({ "open": open })))
+}
+
+fn request_id(id: &str) -> Result<Uuid, ApiError> {
+    Uuid::parse_str(id).map_err(|_| ApiError::not_found())
+}
+
+/// `PATCH /admin/access_requests/:id` with `approved`. Approving lets the
+/// address make an account once it signs in; nothing is sent to it.
+async fn update_request(
+    ctx: Signed<AdminController>,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    params: Params,
+) -> Result<Response, ApiError> {
+    let by = writer(&ctx)?;
+    let id = request_id(&id)?;
+    let approved = params
+        .get("approved")
+        .and_then(params::boolean)
+        .ok_or_else(|| params::invalid(&["Approved must be true or false".to_string()]))?;
+    let now = crate::time::now();
+    let updated = sqlx::query(
+        "UPDATE access_requests SET approved_at = CASE WHEN $2 THEN coalesce(approved_at, $3) END, \
+         approved_by = CASE WHEN $2 THEN coalesce(approved_by, $4) END, updated_at = $3 WHERE id = $1",
+    )
+    .bind(id)
+    .bind(approved)
+    .bind(now)
+    .bind(by)
+    .execute(&state.pool)
+    .await?;
+    if updated.rows_affected() == 0 {
+        return Err(ApiError::not_found());
+    }
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+/// `DELETE /admin/access_requests/:id`: dismisses a request, or takes an
+/// approval back.
+async fn destroy_request(
+    ctx: Signed<AdminController>,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Response, ApiError> {
+    writer(&ctx)?;
+    let id = request_id(&id)?;
+    let deleted = sqlx::query("DELETE FROM access_requests WHERE id = $1")
+        .bind(id)
+        .execute(&state.pool)
+        .await?;
+    if deleted.rows_affected() == 0 {
+        return Err(ApiError::not_found());
+    }
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -273,9 +399,11 @@ mod tests {
 
     // The stats page and the nightly job behind it read counts from these
     // tables only, never notes, tags, tasks, captures or extension records.
+    // `access_requests` holds what requesters typed, not workspace content.
     #[test]
     fn the_stats_read_no_content_tables() {
         let allowed = [
+            "access_requests",
             "accounts",
             "activity_days",
             "crash_reports",

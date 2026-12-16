@@ -132,5 +132,6 @@ async fn session_cleanup(pool: &PgPool) -> Result<(), Failure> {
         sqlx::query(sql).bind(before).execute(pool).await?;
     }
     crate::routes::pages::publications::clear_expired(pool).await?;
+    crate::signups::clean_up(pool).await?;
     Ok(())
 }

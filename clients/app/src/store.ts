@@ -868,6 +868,10 @@ export class Store extends EventTarget {
   get githubSignIn() { return this.read("signin_github") === "true"; }
   get googleSignIn() { return this.read("signin_google") === "true"; }
   get emailSignIn() { return this.read("signin_email") === "true"; }
+  // New people request access instead of signing up.
+  get signUpsClosed() { return this.read("signups_closed") === "true"; }
+  // The public hosted server, not one someone runs themselves.
+  get hostedServer() { return this.read("hosted_server") === "true"; }
 
   get preferences(): Record<string, unknown> { return preferencesOf(this.me?.account?.preferences); }
   pref(key: string) { return prefOf(this.preferences, key); }
@@ -1403,6 +1407,8 @@ export class Store extends EventTarget {
     this.write("signin_github", methods.github === true);
     this.write("signin_email", methods.email === true);
     this.write("signin_google", methods.google === true);
+    this.write("signups_closed", info.sign_up === "closed");
+    this.write("hosted_server", info.hosted === true);
     this.write("server", clean);
     this._api = null;
     this.changed();
@@ -1411,7 +1417,7 @@ export class Store extends EventTarget {
   // The server screen opens on the address left here.
   clearServer() {
     if (this.server) this.write("last_server", this.server);
-    for (const key of ["server", "signin_github", "signin_email", "signin_google"]) this.write(key, null);
+    for (const key of ["server", "signin_github", "signin_email", "signin_google", "signups_closed", "hosted_server"]) this.write(key, null);
     this._api = null;
     this.changed();
   }

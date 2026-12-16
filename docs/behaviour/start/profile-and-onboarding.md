@@ -87,6 +87,7 @@ On profile a blank name (only spaces) shows "Enter your name." and sends nothing
 | Variant | Set at the start | Changed while extended |
 |---|---|---|
 | Invited address | Invitations are accepted when the profile is created; no prompt. With more than one workspace the workspace screen shows instead of opening the new one. | No effect. |
+| Sign-ups closed | The profile step shows only for an address that is an operator's, has a request an operator approved, or has a workspace invitation waiting; addresses match ignoring case and surrounding spaces. Anyone else sees "No account yet" with Sign out: with no request yet, the request line (see [sign in](sign-in.md)), "Send a request as <address>.", "Note (optional)" and "Request access", which records the request as confirmed; with a request waiting, "Your request is waiting for approval." `POST /profile` answers 403 "Sign-ups on this server are closed." for such an address. A request typed on the sign-in page lets its address in only once an operator approves it and that address signs in. | An approval takes effect the next time the screen loads. |
 | Resumed on another device | Opens at the step the other device recorded, with its answers. | Each step change is recorded; a device already showing onboarding does not follow another device's steps until onboarding is opened again. |
 | Switch on (the default) | Starter content is added. | No effect. |
 | Uses ticked | The suggested projects and the sample content follow them. | Changing uses changes the suggested projects until the project list is edited. |

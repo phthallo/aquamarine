@@ -40,6 +40,7 @@ mod recurrence;
 mod reminders;
 mod reports;
 mod routes;
+mod signups;
 mod site;
 mod tags;
 mod time;
@@ -138,6 +139,7 @@ pub fn app(pool: PgPool, at_rest: at_rest::Key, files: Arc<files::Files>) -> Rou
         .merge(routes::extension_files::router())
         .merge(routes::extension_encryptions::router())
         .merge(routes::admin::router())
+        .merge(routes::access_requests::router())
         .merge(routes::diagnostics::router())
         // Rails routes by method and path together, so a known path with
         // another method is a 404 too.
