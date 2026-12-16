@@ -120,12 +120,12 @@ pub(super) fn site_response(b: &mut Browser, nonce: &str, page: &SitePage<'_>) -
         }
     };
     let (docs_current, download_current) = (mark(Section::Docs), mark(Section::Download));
-    // On /download the header button marks the page instead of being a
-    // second filled button next to the page's own.
-    let download_class = if page.section == Section::Download {
-        "btn"
-    } else {
+    // The home and download pages have their own filled button, so the
+    // header's stays outlined there.
+    let download_class = if page.section == Section::Docs {
         "btn-primary"
+    } else {
+        "btn"
     };
     let action = if b.signed_in.is_some() {
         r#"<a class="btn small" href="/accounts">Open app</a>"#
@@ -277,14 +277,6 @@ const MENU_ICON: &str = r#"<svg viewBox="0 0 20 20" width="20" height="20" aria-
 
 const ARROW: &str = r#"<svg class="home-arrow" viewBox="0 0 12 12" aria-hidden="true"><path d="M1 6h8M4.5 2.5 8 6l-3.5 3.5"/></svg>"#;
 
-/// The AppImage's fixed name in every release; download.rs links the same
-/// file.
-const APPIMAGE: &str = "Aquamarine_x86_64.AppImage";
-
-fn icon(name: &str, width: u32) -> String {
-    format!(r#"<img alt="" width="{width}" height="16" src="/assets/home/icons/{name}.svg" />"#)
-}
-
 /// `encodeURIComponent`.
 fn uri_component(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -341,15 +333,11 @@ async fn show(mut b: Browser) -> Response {
     let nonce = nonce();
     let head = format!(
         r#"{FONT_PRELOAD}
-<script src="{home}" defer="defer" nonce="{nonce}"></script>
-<script src="{dusk}" defer="defer" nonce="{nonce}"></script>
-<script src="{download}" defer="defer" nonce="{nonce}"></script>"#,
+<script src="{home}" defer="defer" nonce="{nonce}"></script>"#,
         home = versioned("/assets/home.js"),
-        dusk = versioned("/assets/dusk.js"),
-        download = versioned("/assets/download.js"),
     );
     let release = super::download::latest_version().await;
-    let body = page(&b.base_url(), b.signed_in.is_some(), release.as_deref());
+    let body = page(b.signed_in.is_some(), release.as_deref());
     site_response(
         &mut b,
         &nonce,
@@ -365,70 +353,83 @@ async fn show(mut b: Browser) -> Response {
     )
 }
 
-/// The download button and the line under it, in the hero and the closing
-/// band. It names Linux, the only system with a build; download.js offers
-/// the web app on other systems. With no release it offers the web app to
-/// everyone, and download.js leaves it alone.
-fn download_cta(release: Option<&str>, signed_in: bool) -> String {
-    let web_path = if signed_in {
+fn web_path(signed_in: bool) -> &'static str {
+    if signed_in {
         "/accounts"
     } else {
         "/session/new"
-    };
-    match release {
-        Some(tag) => format!(
-            r#"<div class="home-cta" data-download-cta data-appimage="{REPO}/releases/latest/download/{APPIMAGE}" data-web-label="{WEB_LABEL}" data-web-href="{web_path}">
-          <a class="home-bar home-bar-primary" href="/download" data-download-bar><span data-download-label>Download for Linux</span>{ARROW}</a>
-          <p class="home-cta-meta"><span data-download-meta>Version {version} · 64-bit</span><span data-download-other> · <a href="/download">Other platforms</a></span></p>
-        </div>"#,
-            version = esc(tag.trim_start_matches('v'))
-        ),
-        None => format!(
-            r#"<div class="home-cta">
-          <a class="home-bar home-bar-primary" href="{web_path}">{WEB_LABEL}{ARROW}</a>
-          <p class="home-cta-meta">No desktop release yet</p>
-        </div>"#
-        ),
     }
 }
 
+/// The hero's buttons and the line under them. The web app is the filled
+/// button whether or not there is a desktop release; the line names the
+/// latest release, if any, and links /download.
+fn cta(release: Option<&str>, signed_in: bool) -> String {
+    let meta = match release {
+        Some(tag) => format!(
+            r#"<a href="/download">Desktop app for Linux</a> · Version {}"#,
+            esc(tag.trim_start_matches('v'))
+        ),
+        None => "No desktop release yet".to_string(),
+    };
+    format!(
+        r#"<div class="home-cta">
+        <p class="home-cta-row"><a class="home-btn is-primary" href="{web}">{WEB_LABEL}{ARROW}</a><a class="home-btn" href="/docs/self-hosting">Host your own</a></p>
+        <p class="home-cta-meta">{meta}</p>
+      </div>"#,
+        web = web_path(signed_in),
+    )
+}
+
+/// The closing band's buttons: the web app, and self-hosting as a link.
+fn close_cta(signed_in: bool) -> String {
+    format!(
+        r#"<p class="home-cta-row"><a class="home-btn is-primary" href="{web}">{WEB_LABEL}{ARROW}</a><a href="/docs/self-hosting">Host your own</a></p>"#,
+        web = web_path(signed_in),
+    )
+}
+
+/// Points of light at the top of a dusk band: left and top in percent, and
+/// opacity.
+const STARS: [(u8, u8, f32); 12] = [
+    (6, 6, 0.85),
+    (14, 15, 0.6),
+    (22, 4, 0.9),
+    (31, 12, 0.5),
+    (39, 3, 0.75),
+    (58, 5, 0.6),
+    (67, 14, 0.8),
+    (74, 3, 0.55),
+    (83, 10, 0.85),
+    (91, 6, 0.6),
+    (96, 18, 0.5),
+    (3, 21, 0.4),
+];
+
+fn stars() -> String {
+    let dots: String = STARS
+        .iter()
+        .map(|(left, top, opacity)| {
+            format!(r#"<i style="left:{left}%;top:{top}%;opacity:{opacity}"></i>"#)
+        })
+        .collect();
+    format!(r#"<div class="home-stars" aria-hidden="true">{dots}</div>"#)
+}
+
 /// The home page's `<main>`. `release` is the latest release's tag.
-fn page(base_url: &str, signed_in: bool, release: Option<&str>) -> String {
-    let cta = download_cta(release, signed_in);
+fn page(signed_in: bool, release: Option<&str>) -> String {
     let mut body = embedded_str!("src/routes/home/page.html")
         .trim_end()
         .to_string();
     // Fragments go in last, so the plain placeholders never match their text.
     for (placeholder, value) in [
-        ("{cta}", cta),
-        ("{small_logo}", logo(14)),
-        ("{docker}", icon("docker", 22)),
-        ("{postgres}", icon("postgres", 16)),
-        ("{slack}", icon("slack", 16)),
-        ("{google}", icon("google-calendar", 15)),
-        ("{todoist}", icon("todoist", 16)),
+        ("{stars}", stars()),
+        ("{cta}", cta(release, signed_in)),
+        ("{close_cta}", close_cta(signed_in)),
         (
             "{app_hero}",
             embedded_str!("src/routes/home/app_hero.html").replace("<!--logo-->", &logo(16)),
         ),
-        (
-            "{answers}",
-            embedded_str!("src/routes/home/ask_answers.html").into(),
-        ),
-        (
-            "{build_ext}",
-            embedded_str!("src/routes/home/build_ext.html").replace("<!--logo-->", &logo(16)),
-        ),
-        (
-            "{build_mcp}",
-            embedded_str!("src/routes/home/build_mcp.html").into(),
-        ),
-        (
-            "{build_api}",
-            embedded_str!("src/routes/home/build_api.html").into(),
-        ),
-        ("{connect_agent}", connect_agent(base_url, "")),
-        ("{self_host}", self_host(base_url)),
     ] {
         body = body.replace(placeholder, &value);
     }
@@ -484,7 +485,7 @@ async fn start(
 
 #[cfg(test)]
 mod tests {
-    use super::{footer, page, script_tags};
+    use super::{connect_agent, footer, page, script_tags};
 
     /// The decoded value of the link in `html` that starts with `prefix`.
     fn link(html: &str, prefix: &str) -> String {
@@ -494,8 +495,8 @@ mod tests {
     }
 
     #[test]
-    fn home_connects_agents_to_the_requests_own_server() {
-        let body = page("http://notes.example.com:8080", false, None);
+    fn agents_connect_to_the_requests_own_server() {
+        let body = connect_agent("http://notes.example.com:8080", "");
         let url = "http://notes.example.com:8080/mcp";
         assert!(body.contains(&format!("<pre><code>{url}</code></pre>")));
         assert!(body.contains(&format!(
@@ -526,26 +527,29 @@ mod tests {
             serde_json::json!({ "name": "aquamarine", "type": "http", "url": url })
         );
 
-        let hostile = page(r#"http://a"><b>"#, false, None);
+        let hostile = connect_agent(r#"http://a"><b>"#, "");
         assert!(!hostile.contains(r#"a"><b>"#));
         assert!(hostile.contains("<pre><code>http://a&quot;&gt;&lt;b&gt;/mcp</code></pre>"));
     }
 
     #[test]
-    fn with_no_release_the_download_button_opens_the_web_app() {
-        let base = "http://notes.example.com";
-        let none = page(base, false, None);
-        assert!(!none.contains("releases/latest/download"));
-        assert_eq!(none.matches("No desktop release yet").count(), 2);
-        assert!(none.contains(r#"href="/session/new">Open in browser"#));
-        assert!(page(base, true, None).contains(r#"href="/accounts">Open in browser"#));
+    fn home_claims_a_desktop_app_only_when_there_is_a_release() {
+        let none = page(false, None);
+        assert!(none.contains("No desktop release yet"));
+        assert!(!none.contains(r#"href="/download""#));
+        assert_eq!(
+            none.matches(r#"class="home-btn is-primary" href="/session/new">Open in browser"#)
+                .count(),
+            2
+        );
+        assert!(page(true, None).contains(r#"href="/accounts">Open in browser"#));
 
-        let released = page(base, false, Some("v0.2.0"));
-        assert_eq!(released.matches("Version 0.2.0 · 64-bit").count(), 2);
-        assert!(released.contains(
-            r#"data-appimage="https://github.com/phthallo/aquamarine/releases/latest/download/Aquamarine_x86_64.AppImage""#
-        ));
+        let released = page(false, Some("v0.2.0"));
+        assert!(
+            released.contains(r#"<a href="/download">Desktop app for Linux</a> · Version 0.2.0"#)
+        );
         assert!(!released.contains("No desktop release yet"));
+        assert!(!page(false, Some(r#"v1"><b>"#)).contains(r#"1"><b>"#));
     }
 
     #[test]

@@ -91,30 +91,18 @@ const FILES: &[(&str, &str, Body)] = &[
         WOFF2,
         site_file!("geist-mono-latin.woff2"),
     ),
+    // Noise tiles for the public pages' grounds: grain-12 on paper, grain-26
+    // on the dusk bands, at dusk.js's grain strengths. Images, so no page
+    // draws its grain with a filter.
     (
-        "/assets/home/icons/docker.svg",
-        SVG,
-        site_file!("home/icons/docker.svg"),
+        "/assets/grain-12.png",
+        "image/png",
+        site_file!("grain-12.png"),
     ),
     (
-        "/assets/home/icons/google-calendar.svg",
-        SVG,
-        site_file!("home/icons/google-calendar.svg"),
-    ),
-    (
-        "/assets/home/icons/postgres.svg",
-        SVG,
-        site_file!("home/icons/postgres.svg"),
-    ),
-    (
-        "/assets/home/icons/slack.svg",
-        SVG,
-        site_file!("home/icons/slack.svg"),
-    ),
-    (
-        "/assets/home/icons/todoist.svg",
-        SVG,
-        site_file!("home/icons/todoist.svg"),
+        "/assets/grain-26.png",
+        "image/png",
+        site_file!("grain-26.png"),
     ),
     ("/icon.svg", SVG, site_file!("icon.svg")),
     ("/icon.png", "image/png", site_file!("icon.png")),
