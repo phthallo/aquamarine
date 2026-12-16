@@ -51,7 +51,9 @@ The e-ink look, motion and bold text are settings of one device, kept in `localS
 Set them in the browser's console and reload, or let a script do it:
 
 - `node script/drive.mjs --size 702x936 --dpr 2 --touch eink go today screenshot /tmp/eink-today.png`: the `eink` step sets the first two keys and reloads; from then on each screenshot is drawn in 16 greys, and each `go` and `screenshot` fails if an animation is still running a second later. Use 960x1280 for the Manta.
-- `node script/widget-sweep.mjs screens --eink`: every screen in the e-ink look at both sizes, failing on text that overflows or a box that scrolls sideways.
+- `node script/widget-sweep.mjs screens --eink`: every screen in the e-ink look at both Supernote sizes and in a 1396 × 468 desktop window, failing on text that overflows or a box that scrolls sideways. `node script/widget-sweep.mjs --eink --kinds calendar-screen,today --shots <dir>` puts screens and widgets in tiles in the same look.
+
+Inside a systemd scope with `MemoryMax`, set `TMPDIR` to a folder on disk (for example `TMPDIR=$HOME/.cache/eink-tmp`) for drive.mjs and widget-sweep.mjs. Chromium keeps its profile in `TMPDIR`, which is `/tmp` and so tmpfs by default; tmpfs pages count against the scope as shared memory, and a reload (as the `eink` step does) grew it past 4 GB, which got the whole scope killed.
 
 - `node script/eink/old-chromium.mjs 111 --session --eink --url 'http://127.0.0.1:47813/#/today'`: the same look in Chromium 111, as in Option 1.
 

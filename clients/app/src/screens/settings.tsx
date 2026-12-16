@@ -29,6 +29,7 @@ import { Tags } from "./settings/tags";
 import { Connections } from "./settings/connections";
 import { CalendarFeeds } from "./settings/calendar_feeds";
 import { ThemeEditor } from "./settings/theme";
+import { EinkDisplay, EinkThemeNote } from "./settings/eink";
 import { Domains } from "./settings/domains";
 import { About, Diagnostics } from "./settings/about";
 import { LauncherKey } from "./settings/shortcuts";
@@ -44,7 +45,10 @@ import { SETTINGS_GROUPS, SETTINGS_TABS, confirmSignOut, settingsTabSlug, type S
 const CSS_VARIABLES = [...TOKENS.map((t) => `--${t.key}`), "--font"].join(", ");
 
 export const SUBPAGES: Partial<Record<SettingsTab, readonly { id: string; label: string }[]>> = {
-  Appearance: [{ id: "colours", label: "Colours and shape" }, { id: "saved-themes", label: "Saved themes" }, { id: "custom-css", label: "Custom CSS" }],
+  Appearance: [
+    { id: "colours", label: "Colours and shape" }, { id: "saved-themes", label: "Saved themes" },
+    { id: "custom-css", label: "Custom CSS" }, { id: "eink", label: "E-ink display" }
+  ],
   "Models and tools": [
     { id: "models", label: "Models" }, { id: "decision-model", label: "Decision model" },
     { id: "web-search", label: "Web search" }, { id: "mcp-servers", label: "MCP servers" }, { id: "search-answers", label: "Search answers" }
@@ -476,6 +480,7 @@ function SubpageBody(props: { store: Store }) {
             <PrefRow store={props.store} name="custom_css_in_extensions" label="Apply it to extension views and widgets" hint={null} />
           </div>
         </Match>
+        <Match when={sub() === "eink"}><EinkDisplay /></Match>
         <Match when={sub() === "models" || sub() === "web-search" || sub() === "mcp-servers"}>
           <ModelsPanel store={props.store} part={sub() as ModelsPart} />
         </Match>
@@ -512,7 +517,7 @@ function SectionBody(props: { store: Store; extension?: string | undefined; work
             <PrefRow store={props.store} name="widget_placement" />
           </Show>
         </div>
-        <div class="group"><h2>Theme</h2><ThemeEditor store={props.store} part="presets" /></div>
+        <div class="group"><h2>Theme</h2><EinkThemeNote /><ThemeEditor store={props.store} part="presets" /></div>
         <SubpageLinks title="Customise" />
       </Match>
       <Match when={tab() === "Workday"}>
