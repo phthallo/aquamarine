@@ -1002,6 +1002,13 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
 .page-tree [data-menu-trigger][data-expanded] .tree-menu { opacity: 1; }
 /* iOS sends no contextmenu on a long press, so this button is the only way in. */
 @media (hover: none) { .page-tree .tree-menu { opacity: 1; } }
+/* With a mouse the hidden row buttons leave the layout, so titles use the
+   row's full width until it is hovered or focused. */
+@media (hover: hover) and (pointer: fine) {
+  .page-tree :is(.tree-row, .tree-section-head):not(:hover, :focus-within, [data-expanded]) .tree-menu:not([aria-expanded="true"]) { display: none; }
+  .page-tree:not(.detail) .tree-row:not(:hover, :focus-within) .tree-star,
+  .page-tree.detail .tree-row:not(:hover, :focus-within) .tree-star:not([aria-pressed="true"]) { display: none; }
+}
 .icon-picker { max-width: 420px; }
 .icon-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(40px, 1fr)); gap: 2px; }
 .icon-grid button { aspect-ratio: 1; border: 0; border-radius: var(--radius); background: none; font-size: var(--text-xl); cursor: pointer; }
