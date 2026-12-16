@@ -4,7 +4,7 @@
 //
 //   node script/widget-sweep.mjs seed
 //   node script/widget-sweep.mjs fill [--worst]
-//   node script/widget-sweep.mjs screens
+//   node script/widget-sweep.mjs screens [--only <route regex>]
 //   node script/widget-sweep.mjs [--themes a,b] [--kinds a,b] [--sizes a,b] [--shots dir]
 //
 // seed makes a workspace of its own through `drive.mjs seed`, kept apart
@@ -18,6 +18,11 @@
 // ("gap"), "scrolls", and "CLIPPED" with what overflows sideways. A widget
 // whose rows sit at the top of a tall tile shows a large "below"; one whose
 // rows drift apart shows a large "gap".
+//
+// Both modes also fail on any box that scrolls sideways (overflow-x auto or
+// scroll, scrollWidth past clientWidth), outside SIDE_SCROLL_ALLOWED.
+// screens visits every screen, Settings section and subpage and extension
+// tab, at 1440 wide and at 390 wide with touch.
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -134,7 +139,8 @@ function screenFaults() {
   for (const el of document.querySelectorAll("body *")) {
     const r = el.getBoundingClientRect();
     const s = getComputedStyle(el);
-    if (!r.width || !r.height || s.visibility === "hidden" || el.closest("[aria-hidden='true'], .sr-only")) continue;
+    // A heading kept only for screen readers sits in a 1px box.
+    if (!r.width || !r.height || s.visibility === "hidden" || el.closest("[aria-hidden='true'], .sr-only") || (el.parentElement?.getBoundingClientRect().width ?? 2) <= 1) continue;
     const text = [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join("").trim();
     const box = clipper(el);
     const scrolls = box && /(auto|scroll)/.test(getComputedStyle(box).overflowX);
@@ -165,6 +171,37 @@ function screenFaults() {
   return [...out];
 }
 
+// Kept in step with SETTINGS_GROUPS and SUBPAGES in src/screens, like
+// divider-check.mjs's list.
+const SETTINGS_SECTIONS = {
+  general: [], appearance: ["colours", "saved-themes", "custom-css"], workday: [],
+  behaviour: [], "models-and-tools": ["models", "decision-model", "web-search", "mcp-servers", "search-answers"], workflows: [], history: [],
+  workspace: [], tags: [], integrations: ["webhooks"], extensions: [], data: [],
+  "sign-in-and-devices": ["mcp-clients"], encryption: [], about: ["diagnostics"]
+};
+
+// Runs in the page: boxes that scroll sideways. Content should wrap or
+// shrink to its box; only these may scroll:
+const SIDE_SCROLL_ALLOWED = [
+  // Code keeps its lines as written.
+  ".prose pre", ".cm-scroller",
+  // A table wider than the note or record, in its own scroll box.
+  ".prose table", ".table-scroll", ".ext-table",
+  // Tab strips: open tabs past the width scroll, like a browser's.
+  ".workspace .tabs .tab-list", ".leaf-head .wtabs", ".ext-tabs"
+];
+function sideScrolls(allowed) {
+  const out = new Set();
+  const where = (el) => { const p = []; for (let e = el; e && e !== document.body && p.length < 3; e = e.parentElement) p.unshift(e.tagName.toLowerCase() + (typeof e.className === "string" && e.className ? "." + e.className.trim().split(/\s+/)[0] : "")); return p.join(" > "); };
+  for (const el of document.querySelectorAll("body *")) {
+    if (el.scrollWidth <= el.clientWidth + 1 || !el.clientWidth) continue;
+    if (!/(auto|scroll)/.test(getComputedStyle(el).overflowX)) continue;
+    if (allowed.some((a) => el.matches(a))) continue;
+    out.add(`scrolls sideways by ${el.scrollWidth - el.clientWidth}px: ${where(el)}`);
+  }
+  return [...out];
+}
+
 // Each screen at a desktop and a phone size, after `fill --worst`. Prints
 // every fault, and exits 1 when there is one.
 async function screens() {
@@ -176,21 +213,48 @@ async function screens() {
   const browser = await chromium.launch({ headless: true });
   const pages = await get("/pages");
   const note = (title) => pages.find((p) => p.title === title)?.id;
-  const routes = ["today", "tasks", "calendar", `search/${encodeURIComponent("e")}`, `page/${note(RTL_NOTE)}`, `page/${note("Three thousand words")}`, `page/${note(LONG)}`];
+  const only = args.includes("--only") ? new RegExp(args[args.indexOf("--only") + 1]) : null;
+  // Extension tabs, as the sidebar links them.
+  const probe = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  await probe.addInitScript((s) => { localStorage.setItem("server", s.server); localStorage.setItem("token", s.token); localStorage.setItem("account", s.account); }, session);
+  await probe.goto(`${url}#/today`, { timeout: 120000 });
+  await probe.locator("div.side").first().waitFor({ timeout: 60000 }).catch(() => {});
+  await probe.waitForTimeout(3000);
+  const extensionTabs = await probe.locator("nav[aria-labelledby='side-extensions'] a[href*='#/ext/']").evaluateAll((as) => as.map((a) => a.getAttribute("href").replace(/^.*#\//, "")));
+  await probe.close();
+  const routes = [
+    "today", "tasks", "calendar", "pages", "routines", `search/${encodeURIComponent("e")}`,
+    `page/${note(RTL_NOTE)}`, `page/${note("Three thousand words")}`, `page/${note(LONG)}`,
+    ...Object.entries(SETTINGS_SECTIONS).flatMap(([section, subs]) => [`settings/${section}`, ...subs.map((sub) => `settings/${section}/${sub}`)]),
+    ...extensionTabs
+  ];
   let faults = 0;
   try {
+    // The phone has touch, so the 44px touch sizes are measured too.
     for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
-      for (const route of routes) {
-        const page = await browser.newPage({ viewport });
+      const phone = viewport.width < 768;
+      const context = await browser.newContext({ viewport, ...(phone && { hasTouch: true, isMobile: true }) });
+      for (const route of routes.filter((r) => !only || only.test(r))) {
+        const page = await context.newPage();
         await page.addInitScript((s) => { localStorage.setItem("server", s.server); localStorage.setItem("token", s.token); localStorage.setItem("account", s.account); }, session);
-        await page.goto(`${url}#/${route}`, { timeout: 120000 });
-        await page.waitForLoadState("networkidle");
+        const loaded = await page.goto(`${url}#/${route}`, { timeout: 120000 }).then(() => true, () => false);
+        if (!loaded) {
+          faults++;
+          console.log(`${viewport.width}x${viewport.height} ${route.slice(0, 40)}: did not load`);
+          await page.close();
+          continue;
+        }
+        // Some screens keep a request open, so the wait gives up quietly.
+        await page.waitForLoadState("networkidle", { timeout: 15000 }).catch(() => {});
         await page.waitForTimeout(1500);
         const found = await page.evaluate(screenFaults);
+        // Extension views draw in frames of their own.
+        for (const frame of page.frames()) found.push(...await frame.evaluate(sideScrolls, SIDE_SCROLL_ALLOWED).catch(() => []));
         faults += found.length;
-        console.log(`${viewport.width}x${viewport.height} ${route.slice(0, 24)}: ${found.length ? found.join("\n  ") : "ok"}`);
+        console.log(`${viewport.width}x${viewport.height} ${route.slice(0, 40)}: ${found.length ? found.join("\n  ") : "ok"}`);
         await page.close();
       }
+      await context.close();
     }
   } finally {
     await browser.close();
@@ -279,6 +343,7 @@ async function sweep(args) {
   const { chromium } = await import("playwright-core");
   const browser = await chromium.launch({ headless: true });
   const picked = await records();
+  let faults = 0;
   try {
     for (const theme of themes) {
       setPrefs({ theme: "dark", theme_style: theme === "default" ? "" : theme });
@@ -308,6 +373,9 @@ async function sweep(args) {
               ? [theme, sizeName, kind.padEnd(11), r.tile.padEnd(13), r.size.padEnd(8), `below ${r.below}%`.padEnd(10), `gap ${r.gap}`.padEnd(8), r.scrolls ? "scrolls" : "", r.clipped.length ? `CLIPPED ${r.clipped.join(", ")}` : ""].join(" | ")
               : `${theme} | ${sizeName} | ${kind} | not shown`);
           });
+          const sideways = await page.evaluate(sideScrolls, SIDE_SCROLL_ALLOWED);
+          for (const s of sideways) console.log(`${theme} | ${sizeName} | ${group.join("+")} | ${s}`);
+          faults += sideways.length;
           await page.close();
         }
       }
@@ -317,6 +385,7 @@ async function sweep(args) {
     await browser.close();
     await vite.close();
   }
+  if (faults) process.exit(1);
 }
 
 if (args[0] === "fill") await (args[1] === "--worst" ? fillWorst() : fill());
