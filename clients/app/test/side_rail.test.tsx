@@ -39,7 +39,7 @@ describe("the desktop sidebar", () => {
 
     const panel = side.querySelector(".side-panel")!;
     expect(labels(panel.querySelector(".panel-head"))).toEqual(["Switch workspace: Personal", "Search and commands"]);
-    expect(labels(panel.querySelector(".note-actions"))).toEqual(["Daily note", "New section", "New folder", "New canvas", "New note"]);
+    expect(labels(panel.querySelector(".note-actions"))).toEqual(["Daily note", "New note", "More new items"]);
     expect(panel.querySelector("nav")).toBeNull();
     expect(bottom.compareDocumentPosition(panel.querySelector("button[aria-label='New note']")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     dispose();

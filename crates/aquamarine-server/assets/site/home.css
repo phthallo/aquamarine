@@ -122,8 +122,11 @@ body.site:has(> .home) svg.logo { display: inline-block; }
 .home-panel-head .home-col-btn { width: 34px; height: 34px; }
 .home-note-actions { padding: 0 8px 6px; }
 .home-note-actions .home-icons { display: flex; justify-content: space-between; color: var(--ink-3); }
-.home-note-actions .home-icons > span { display: grid; place-items: center; width: 34px; height: 34px; }
+.home-note-actions .home-icons span[data-label] { display: grid; place-items: center; width: 34px; height: 34px; }
 .home-note-actions .home-icons svg { width: 15px; height: 15px; }
+.home-note-actions .home-split { display: flex; }
+.home-note-actions .home-icons .home-split > span + span { width: 24px; }
+.home-note-actions .home-split > span + span svg { width: 12px; height: 12px; }
 .home-starred { display: flex; flex-direction: column; margin-bottom: 4px; padding-bottom: 4px; border-bottom: 1px solid var(--line); }
 .home-tree { display: flex; flex-direction: column; padding: 0 8px 8px; }
 .home-tree button { display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 4px 6px 4px 24px; border: 0; border-radius: var(--radius); background: none; color: var(--ink-2); text-align: left; font-size: 13px; white-space: nowrap; }
