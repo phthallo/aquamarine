@@ -57,7 +57,7 @@ The saved address survives closing the app and [signing out](sign-out.md). A dif
 | Desktop app | Screen shown when no address is saved. | No effect. |
 | Web app | Screen never shown; the server's address is pre-filled by the page that starts the app. | Cannot happen. |
 | Address typed with a trailing slash | Slashes removed before saving. | No effect. |
-| Address starting with `http://` | Accepted for any host. Unless the host is this computer (`localhost`, `127.0.0.1`, `::1`) or a `.local` name, "Not encrypted: anyone on the network can read what's sent." shows under the field and beside the server in Settings, About. | No effect. |
+| Address starting with `http://` | Accepted for any host. Unless the host is this computer (`localhost`, `127.0.0.1`, `::1`), a `.local` name or a Tailscale address (`100.64.x` to `100.127.x`, names ending in `.ts.net`, which Tailscale encrypts), "Not encrypted: anyone on the network can read what's sent." shows under the field and beside the server in Settings, About. | No effect. |
 | Server with GitHub configured | Saved: GitHub offered, emailed code not offered. | No effect. |
 | Server without GitHub but with mail | Saved: emailed code offered. | No effect. |
 | Server with neither | Saved: nothing offered; sign-in says the server has no sign-in method set up, with "Try again" and "Change server". | No effect. |

@@ -39,28 +39,37 @@ export function serverAddress(address: string) {
 
 export const UNENCRYPTED ="Not encrypted: anyone on the network can read what's sent.";
 
-// Plain http to a host other than this machine or a `.local` name, so that
-// others on the network can read what is sent.
+// Plain http to a host other than this machine, a `.local` name or a
+// Tailscale address, so that others on the network can read what is sent.
+// Tailscale encrypts the traffic itself.
 export function unencrypted(address: string | null | undefined) {
   try {
     const url = new URL(address || "");
     const host = url.hostname;
-    return url.protocol === "http:" && !(host === "localhost" || host.endsWith(".localhost") || host === "127.0.0.1" || host === "[::1]" || host.endsWith(".local"));
+    return url.protocol === "http:" && !(host === "localhost" || host.endsWith(".localhost") || host === "127.0.0.1" || host === "[::1]" || host.endsWith(".local") || tailscaleHost(host));
   } catch {
     return false;
   }
 }
 
-// Loopback, private IPv4 ranges, Tailscale's 100.64.0.0/10, IPv6
-// unique-local and link-local, and home network names.
-const LOCAL_SUFFIXES = [".localhost", ".local", ".lan", ".home.arpa", ".ts.net"];
+const IPV4 = /^(\d+)\.(\d+)\.\d+\.\d+$/;
+
+// Tailscale's 100.64.0.0/10 addresses and MagicDNS names.
+function tailscaleHost(host: string) {
+  if (host.endsWith(".ts.net")) return true;
+  const v4 = host.match(IPV4);
+  return !!v4 && Number(v4[1]) === 100 && Number(v4[2]) >= 64 && Number(v4[2]) <= 127;
+}
+
+// Loopback, private IPv4 ranges, Tailscale, IPv6 unique-local and
+// link-local, and home network names.
+const LOCAL_SUFFIXES = [".localhost", ".local", ".lan", ".home.arpa"];
 function localHost(host: string) {
-  if (host === "localhost" || LOCAL_SUFFIXES.some((suffix) => host.endsWith(suffix))) return true;
-  const v4 = host.match(/^(\d+)\.(\d+)\.\d+\.\d+$/);
+  if (host === "localhost" || LOCAL_SUFFIXES.some((suffix) => host.endsWith(suffix)) || tailscaleHost(host)) return true;
+  const v4 = host.match(IPV4);
   if (v4) {
     const [a, b] = [Number(v4[1]), Number(v4[2])];
-    return a === 127 || a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254)
-      || (a === 100 && b >= 64 && b <= 127);
+    return a === 127 || a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254);
   }
   // URL writes IPv6 groups without leading zeros, so fc00::/7 and fe80::/10
   // start with a full four-digit group.
