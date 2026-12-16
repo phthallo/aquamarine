@@ -463,31 +463,6 @@ function PageEditor(props: PageViewProps) {
     if (skipped) note(skippedLinksNote(skipped, from.old, next));
   }
 
-  // The title wraps instead of scrolling sideways, so its height follows
-  // the text and the pane width. A canvas title is one line at the pill's
-  // height, and a height measured before the pill is laid out is 0.
-  let titleField: HTMLTextAreaElement | undefined;
-  function fitTitle() {
-    if (!titleField || page()?.kind === "canvas") return;
-    titleField.style.height = "auto";
-    titleField.style.height = `${titleField.scrollHeight}px`;
-  }
-  let head: HTMLDivElement | undefined;
-  createEffect(on(title, () => queueMicrotask(fitTitle)));
-  let headWidth = -1;
-  const headResize = new ResizeObserver(([entry]) => {
-    if (entry.contentRect.width === headWidth) return;
-    headWidth = entry.contentRect.width;
-    fitTitle();
-  });
-  createEffect(on(loading, (busy) => {
-    if (busy || !head) return;
-    headResize.disconnect();
-    headResize.observe(head);
-    fitTitle();
-  }));
-  onCleanup(() => headResize.disconnect());
-
   // Writing mode: this note's pane fills the window and everything else,
   // the toolbar included, is hidden until it is turned off.
   const [writing, setWriting] = createSignal(false);
@@ -728,9 +703,10 @@ function PageEditor(props: PageViewProps) {
   );
 
   function titleInput() {
-    // The page's h1 for assistive tech; it draws no box of its own.
+    // The page's h1 for assistive tech. In a note, data-value is the hidden
+    // copy of the title that sets the field's height (app.css).
     return (
-      <h1 class="title-heading">
+      <h1 class="title-heading" data-value={title()}>
       <textarea
         class="title-input"
         dir="auto"
@@ -742,7 +718,6 @@ function PageEditor(props: PageViewProps) {
         spellcheck={true}
         readOnly={mode() === "read" || !!page()?.locked || waitingForKeys()}
         ref={(el) => {
-          titleField = el;
           if (!props.id) queueMicrotask(() => el.focus());
         }}
         onInput={(e) => {
@@ -874,7 +849,7 @@ function PageEditor(props: PageViewProps) {
       <Show when={writing()}>
         <button type="button" class="writing-exit" aria-label="Leave writing mode" title="Leave writing mode (Esc)" onClick={() => setWriting(false)}><Minimize2 size={14} /></button>
       </Show>
-      <div class="note-head" ref={head}>
+      <div class="note-head">
       <div class="toolbar">
         <span class="toolbar-start">
           <NoteStatus edited={page() && editedAt(page()!)} by={editedByOther(store(), page())} state={shownState()} />

@@ -69,7 +69,7 @@ export const SPOTIFY_CSS = `
 .leaf-head { background: var(--surface); border-bottom: 0; font-size: 16px; font-weight: 800; color: var(--ink); }
 .leaf-body { background: var(--surface); }
 .workspace .main { background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 45%, var(--bg)) 0, color-mix(in srgb, var(--accent) 18%, var(--bg)) 190px, var(--bg) 380px); }
-.doc .title-input { font-size: 56px; font-weight: 900; line-height: 1.05; letter-spacing: -0.04em; }
+.doc .title-heading { font-size: 56px; font-weight: 900; line-height: 1.05; letter-spacing: -0.04em; }
 .page > header h1 { font-size: 32px; font-weight: 800; letter-spacing: -0.03em; }
 ${HEADINGS} h2 { font-weight: 800; }
 .doc :is(.properties, .props-editor) .chip { background: rgba(0, 0, 0, 0.35); color: var(--ink); }
@@ -118,7 +118,7 @@ export const DISCORD_CSS = `
 .tab[aria-selected="true"] { background: var(--bg); font-weight: 600; }
 .leaf-head { background: var(--surface); border-bottom: 1px solid rgba(0, 0, 0, 0.2); font-size: 14px; font-weight: 700; color: var(--ink); }
 .leaf-body { --pane-bg: var(--surface); background: var(--pane-bg); }
-.doc .title-input { font-size: 32px; font-weight: 800; letter-spacing: 0; }
+.doc .title-heading { font-size: 32px; font-weight: 800; letter-spacing: 0; }
 ${HEADINGS} h2 { font-weight: 700; }
 ${HEADINGS} code { background: var(--surface); border: 1px solid var(--surface-2); border-radius: 4px; }
 ${SECTION_HEADS} { font-weight: 700; }
@@ -168,7 +168,7 @@ export const slackCss = (side: string) => `
 .tab { border: 0; border-radius: 0; }
 .tab[aria-selected="true"] { background: none; color: var(--ink); font-weight: 700; box-shadow: inset 0 -2px 0 var(--ink); }
 .leaf-head { background: var(--bg); font-size: 15px; font-weight: 900; color: var(--ink); }
-.doc .title-input, .page > header h1 { font-weight: 900; letter-spacing: 0; }
+.doc .title-heading, .page > header h1 { font-weight: 900; letter-spacing: 0; }
 ${HEADINGS} h2 { font-weight: 900; }
 .doc :is(.properties, .props-editor) .chip { border-radius: 4px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font-weight: 700; }
 ${SECTION_HEADS} { font-weight: 900; }
@@ -206,7 +206,7 @@ export const githubCss = (tab: string, link: string) => `
 .tab { border: 0; border-radius: var(--radius) var(--radius) 0 0; }
 .tab[aria-selected="true"] { background: none; color: var(--ink); font-weight: 600; box-shadow: inset 0 -2px 0 ${tab}; }
 .leaf-head { background: var(--surface); font-size: 14px; font-weight: 600; color: var(--ink); }
-.doc .title-input { font-size: 32px; font-weight: 600; letter-spacing: 0; }
+.doc .title-heading { font-size: 32px; font-weight: 600; letter-spacing: 0; }
 :root { --heading-rule-gap: 8px; }
 .page > header { border-bottom: 1px solid var(--line); }
 .page > header h1 { font-weight: 600; }
@@ -280,7 +280,7 @@ ${SEGMENT_ON} { background: var(--accent); color: var(--accent-ink); box-shadow:
 ${SECTION_HEADS} { font-size: 1.1em; }
 .section > h2::before, .card > header h2::before { content: "## "; color: var(--accent); }
 .card > header h2 { color: var(--accent); }
-.doc .title-input { font-size: 22px; font-weight: 700; letter-spacing: 0; }
+.doc .title-heading { font-size: 22px; font-weight: 700; letter-spacing: 0; }
 .page > header h1::before { content: "# "; color: var(--accent); }
 ${HEADINGS} h2 { font-size: 1em; }
 ${HEADINGS} h2::before { content: "## "; color: var(--accent); }
@@ -317,7 +317,7 @@ export const MACOS_CSS = `
 .tab { border: 0; border-radius: 6px 6px 0 0; font-size: 12px; }
 .tab[aria-selected="true"] { background: var(--bg); color: var(--ink); box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.12), 0 1px 2px rgba(0, 0, 0, 0.08); }
 .leaf-head { background: var(--bg); border-bottom: 0; font-size: 15px; font-weight: 700; color: var(--ink); }
-.doc .title-input, .page > header h1 { font-size: 26px; font-weight: 700; letter-spacing: -0.01em; }
+.doc .title-heading, .page > header h1 { font-size: 26px; font-weight: 700; letter-spacing: -0.01em; }
 ${HEADINGS} h2 { font-size: 17px; font-weight: 600; }
 .doc :is(.properties, .props-editor) .chip { background: var(--surface); box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.14); color: var(--ink); }
 .section > h2 { font-size: 17px; font-weight: 600; }
@@ -376,7 +376,7 @@ export const RETRO_CSS = `
 .side nav a[aria-current="page"] { background: #000080; color: #ffffff; }
 .side nav a[aria-current="page"] .glyph { color: #ffffff; }
 .app > .status { box-shadow: ${SUNKEN}; border-top: 0; }
-.doc .title-input { font-size: 22px; font-weight: 700; letter-spacing: 0; }
+.doc .title-heading { font-size: 22px; font-weight: 700; letter-spacing: 0; }
 .doc .doc-status { border-top: 0; background: #c0c0c0; }
 .doc .toolbar .mode, .doc .toolbar .page-actions button { border: 0; background: #c0c0c0; box-shadow: ${RAISED}; }
 ${BUTTONS}, .icon-btn { background: #c0c0c0; color: #000000; border: 0; font-weight: 400; box-shadow: ${RAISED}; }
@@ -434,8 +434,8 @@ export const CLAUDE_CSS = `
 .tab[aria-selected="true"] { background: var(--surface-2); }
 .leaf-head { background: var(--surface); border-bottom: 0.5px solid var(--line); font-family: var(--font-serif); font-size: 17px; font-weight: 400; color: var(--ink); }
 .leaf-body { --pane-bg: var(--surface); background: var(--pane-bg); }
-.doc .title-input, .page > header h1, ${HEADINGS} :is(h1, h2, h3), .card > header h2 { font-family: var(--font-serif); font-weight: 400; letter-spacing: -0.01em; }
-.doc .title-input { font-size: 32px; }
+.doc .title-heading, .page > header h1, ${HEADINGS} :is(h1, h2, h3), .card > header h2 { font-family: var(--font-serif); font-weight: 400; letter-spacing: -0.01em; }
+.doc .title-heading { font-size: 32px; }
 .page > header h1 { font-size: 30px; }
 .prose, .doc .rich-host { font-family: var(--font-serif); font-size: 16.5px; line-height: 1.7; }
 .doc .doc-status { border-top-width: 0.5px; }
