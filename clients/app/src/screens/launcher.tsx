@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, onMount, Show, Switch } from "solid-js";
 import { applyTheme, LOOK_KEYS } from "../theme";
+import { onDisplayChange } from "../eink";
 import { Circle, FileText, Folder, Link, NotebookPen, Repeat, Search, Settings, Timer } from "lucide-solid";
 import "../styles/launcher.css";
 import type { Store } from "../store";
@@ -103,7 +104,9 @@ export function Launcher(props: { store: Store; bridge: LauncherBridge; tab?: La
   const store = useStore(props.store);
   const nav = forwardingNav(props.bridge);
   // As in App: the theme sheets are rewritten only when the look changes.
-  const look = createMemo(() => JSON.stringify([...LOOK_KEYS.map((k) => store().preferences[k]), store().preferences.theme_tokens, store().preferences.theme_style, store().preferences.custom_css]));
+  const [display, setDisplay] = createSignal(0);
+  onCleanup(onDisplayChange(() => setDisplay((n) => n + 1)));
+  const look = createMemo(() => JSON.stringify([...LOOK_KEYS.map((k) => store().preferences[k]), store().preferences.theme_tokens, store().preferences.theme_style, store().preferences.custom_css, display()]));
   createEffect(on(look, () => applyTheme(document, props.store.preferences)));
   const [tab, setTab] = createSignal<LauncherTab>(props.tab ?? "search");
   // Bumped on each show, so the search field starts empty again.

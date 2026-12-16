@@ -6,6 +6,7 @@
 // are snapshots of those preferences, and a theme file is one such snapshot
 // with a format marker.
 
+import { einkLook, motionOff } from "./eink";
 import { applyFavicon } from "./logo";
 import { CLAUDE_CSS, DISCORD_CSS, MACOS_CSS, RETRO_CSS, SPOTIFY_CSS, TUI_CSS, githubCss, slackCss } from "./theme_styles";
 
@@ -293,12 +294,18 @@ function setSheets(doc: Document, css: [id: string, text: string][]) {
 
 // The preferences' look: the root element's data attributes and the theme
 // sheets, with the custom CSS after the token overrides. Extension frames
-// get the custom CSS only when the person turned that on.
+// get the custom CSS only when the person turned that on. This device's
+// e-ink look (eink.ts) replaces the synced theme's scheme, tokens and preset
+// CSS, which would otherwise recolour regions it can't reach; custom CSS
+// still wins.
 export function themeLook(prefs: Record<string, unknown>, custom = true) {
-  const dataset = Object.fromEntries(LOOK_KEYS.map((key) => [key, String(prefs[key] || LOOK_DEFAULTS[key])]));
+  const device = einkLook();
+  const eink = device.dataset.eink === "on";
+  const dataset: Record<string, string> = { ...Object.fromEntries(LOOK_KEYS.map((key) => [key, String(prefs[key] || LOOK_DEFAULTS[key])])), ...(eink && { theme: "light" }), ...device.dataset };
   const sheets: [id: string, text: string][] = [
-    ["theme-tokens", tokenCss(cleanSchemeTokens(prefs.theme_tokens))],
-    ["preset-css", presetCss(prefs.theme_style)],
+    ["theme-tokens", eink ? "" : tokenCss(cleanSchemeTokens(prefs.theme_tokens))],
+    ["preset-css", eink ? "" : presetCss(prefs.theme_style)],
+    ["eink-css", device.css],
     ["custom-css", custom ? String(prefs.custom_css || "") : ""]
   ];
   return { dataset, sheets };
@@ -320,8 +327,7 @@ export function applyTheme(doc: Document, prefs: Record<string, unknown>) {
   const before = applied.get(doc);
   applied.set(doc, look);
   const changed = before != null && before !== look;
-  const still = doc.defaultView?.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-  if (changed && !still && typeof doc.startViewTransition === "function") doc.startViewTransition(apply);
+  if (changed && !motionOff() && typeof doc.startViewTransition === "function") doc.startViewTransition(apply);
   else apply();
 }
 
