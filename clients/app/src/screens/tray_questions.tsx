@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, type JSX, Show } from "solid-js";
+import { createMemo, createSignal, For, type JSX, Show } from "solid-js";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import { hostFor } from "../extensions/hosts";
@@ -17,12 +17,12 @@ export function TodayTray(props: { store: Store; nav: Pick<Nav, "go" | "task" | 
   const today = () => store().today?.date ?? "";
   const rows = () => host()?.trayRows(today()) ?? [];
   const [picked, setPicked] = createSignal<{ extensionId: string; id: string } | null>(null);
+  // A question withdrawn or replaced while it is being answered ends the
+  // answer, because the box follows this memo and not `picked`.
   const offer = createMemo(() => {
     const p = picked();
     return (p && rows().find((r) => r.extensionId === p.extensionId && r.id === p.id)) || null;
   });
-  // A question withdrawn or replaced while it is being answered ends the answer.
-  createEffect(() => { if (picked() && !offer()) setPicked(null); });
   let sending = false;
   const answer = createMemo((): TrayAnswer | null => {
     const o = offer();
