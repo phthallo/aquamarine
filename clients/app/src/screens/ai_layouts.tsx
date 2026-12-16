@@ -8,6 +8,7 @@ import type { Store } from "../store";
 import type { AiContext, AiRun } from "../types";
 import type { Nav } from "./shell";
 import type { Thread } from "../ai_session";
+import { motionOff } from "../eink";
 import { groupLabel, hasContent, mergeContext, pastOfAll, sameRoute } from "../ai_session";
 import { useStore } from "../solid";
 import { signalPer } from "../signal_per";
@@ -353,7 +354,7 @@ export function AnchoredAi(props: Common & { onExpand: (thread: string) => void;
     return contextAt(el || null, props.route());
   };
   function flash(els: Element[]) {
-    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    if (motionOff()) return;
     for (const el of els) el.classList.add("ai-drop");
     setTimeout(() => { for (const el of els) if (el !== dropEl) el.classList.remove("ai-drop"); }, FLASH_MS);
   }

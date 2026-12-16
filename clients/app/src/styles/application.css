@@ -897,7 +897,9 @@ dialog { border: 1px solid var(--line); border-radius: var(--radius-lg); backgro
 
 
 /* Near-zero rather than none, so animationend still fires for components
-   that wait for their exit animation before unmounting. */
+   that wait for their exit animation before unmounting. data-motion="off"
+   is this device's own Motion setting (eink.ts). */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: 1ms !important; animation-duration: 1ms !important; animation-iteration-count: 1 !important; }
 }
+[data-motion="off"] *, [data-motion="off"] *::before, [data-motion="off"] *::after { transition-duration: 1ms !important; animation-duration: 1ms !important; animation-iteration-count: 1 !important; }

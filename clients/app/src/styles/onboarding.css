@@ -112,3 +112,4 @@
 @media (prefers-reduced-motion: reduce) {
   .pp-fresh, .pp-bar.pp-fresh, .pp-col > i.pp-fresh { animation: none; }
 }
+[data-motion="off"] :is(.pp-fresh, .pp-bar.pp-fresh, .pp-col > i.pp-fresh) { animation: none; }
