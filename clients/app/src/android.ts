@@ -3,6 +3,7 @@
 import { onBackButtonPress } from "@tauri-apps/api/app";
 import { activeScheme } from "./theme";
 import { confirm } from "./screens/confirm";
+import { startEink } from "./eink_auto";
 
 declare global {
   interface Window {
@@ -54,10 +55,27 @@ export function back(startRoute: string, canGoBack: boolean): boolean {
   return false;
 }
 
+// Matched, ignoring case, against Build.MANUFACTURER and Build.BRAND. Still
+// a guess: the Phase 0 probe on the owner's Nomad gives the exact strings.
+export const EINK_READERS = ["ratta", "supernote"];
+
+// Whether `deviceInfo` (Host.deviceInfo's JSON) names a known e-ink reader.
+export function einkReader(deviceInfo: string | undefined): boolean {
+  if (!deviceInfo) return false;
+  try {
+    const { manufacturer, brand } = JSON.parse(deviceInfo) as Record<string, unknown>;
+    const names = [manufacturer, brand].map((n) => String(n ?? "").toLowerCase());
+    return EINK_READERS.some((r) => names.some((n) => n.includes(r)));
+  } catch {
+    return false;
+  }
+}
+
 // Registering the listener replaces Tauri's own Back handling, which goes
 // back in the webview's history or closes the app. Without the activity's
 // interface the listener steps aside, so the next Back closes the app.
 export function watchAndroid(startRoute: () => string) {
+  startEink(einkReader(window.aquamarineAndroid?.deviceInfo?.()));
   const listener = onBackButtonPress(({ canGoBack }) => {
     if (back(startRoute(), canGoBack)) return;
     if (window.aquamarineAndroid) window.aquamarineAndroid.leave();

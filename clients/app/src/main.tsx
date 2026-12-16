@@ -10,6 +10,7 @@ import { App } from "./app";
 import { watchDeviceWorkflows } from "./device_workflows";
 import { watchReminders } from "./reminder_alerts";
 import { note } from "./notify";
+import { startEink } from "./eink_auto";
 import { saveOnClose } from "./save_on_close";
 import { confirm } from "./screens/confirm";
 import { onError, watchErrors } from "./diagnostics";
@@ -120,6 +121,7 @@ async function bootApp(store: Store) {
     action: "Quit anyway", cancel: "Keep open", danger: true
   }));
   if (inTauriMobile()) void import("./android").then((m) => m.watchAndroid(() => store.pref("start_page") || "today"));
+  else startEink(false);
   // The local Markdown mirror follows the store; the settings screen reaches
   // it through the store.
   // A second copy of the desktop app (a dev build beside the installed one)
