@@ -3387,6 +3387,8 @@ button.ext-more { display: flex; margin: 12px auto 0; }
 [data-tile="compact"] :is(.page, .page.wide) { padding: 16px 12px 40px; }
 [data-tile="compact"] .page > header { margin-bottom: 14px; }
 [data-tile="compact"] .page > header h1 { font-size: var(--text-2xl); }
+/* Sized to its labels there, so each button is as wide as its own label. */
+[data-tile="compact"] .settings .row:not(.block) > .segment > button { flex: 1 0 auto; }
 /* A compact pane keeps the title and its actions on one row: the actions
    fold into an overflow menu (src/ui/overflow-menu.tsx) rather than wrap. */
 [data-tile="compact"] .page > header:has(.overflow-menu) { flex-wrap: nowrap; align-items: center; gap: 8px; }
