@@ -27,7 +27,7 @@ import { Popover, PopoverTrigger, PopoverContent } from "~/ui/popover";
 import { Palette, dayWords, isMac, isPaletteKey, keyLabel, paletteKeys, type Command, type Icon, type PaletteItem } from "./palette";
 import { SETTINGS_TABS, confirmSignOut, settingsTabSlug } from "./settings_tabs";
 import { checkServerVersion, copyDiagnostics, updateAvailable, versionsTitle } from "./settings/about";
-import { Bug, CalendarDays, CalendarRange, ChartColumn, Columns2, Ellipsis, Keyboard, LayoutDashboard, LayoutTemplate, Pencil, Redo2, SquareX, Trash2, Undo2, History } from "lucide-solid";
+import { Bug, CalendarDays, CalendarRange, ChartColumn, Columns2, Ellipsis, Keyboard, LayoutDashboard, LayoutTemplate, PanelLeftClose, PanelLeftOpen, Pencil, Redo2, SquareX, Trash2, Undo2, History } from "lucide-solid";
 import { weekStart } from "../calendar";
 import { newFromTemplate } from "./templates";
 import { confirmLeave } from "./confirm";
@@ -356,7 +356,17 @@ export function Shell(props: { store: Store }) {
   };
   followLauncher(nav);
   // Launched without a route: the saved active tab decides what opens.
-  const ws = workspace(s, nav, { onTabChange, restoreTab: !location.hash });
+  const sidebar = sidebarWidth(s);
+  // First in the tab strip, or in the icon column when no strip starts at the left edge.
+  const sidebarToggle = () => {
+    const label = () => (sidebar.collapsed() ? "Expand sidebar" : "Collapse sidebar");
+    return (
+      <IconButton class="sidebar-toggle" label={label()} title={`${label()} (${keyLabel("Mod+\\")})`} aria-expanded={sidebar.collapsed() ? "false" : "true"} onClick={sidebar.toggle}>
+        <Show when={sidebar.collapsed()} fallback={<PanelLeftClose size={16} aria-hidden="true" />}><PanelLeftOpen size={16} aria-hidden="true" /></Show>
+      </IconButton>
+    );
+  };
+  const ws = workspace(s, nav, { onTabChange, restoreTab: !location.hash, lead: sidebarToggle });
 
   // The active tab moved: show its route, rebuilding when the hash already
   // matches (two tabs can share a route with different filters).
@@ -476,6 +486,13 @@ export function Shell(props: { store: Store }) {
     if (captureKey && chatOpen()) {
       e.preventDefault();
       setChatOpen(false);
+      return;
+    }
+    // By code, so layouts that type \ with AltGr match too. Shift+Mod+\ is
+    // left to the source editor's matching bracket.
+    if (mod && e.code === "Backslash" && !e.altKey && !e.shiftKey && !narrow()) {
+      e.preventDefault();
+      sidebar.toggle();
       return;
     }
     // Outside text fields, Undo and Redo walk the list of library changes.
@@ -675,7 +692,6 @@ export function Shell(props: { store: Store }) {
   const head = () => route().split("/")[0];
   const activePage = () => (head() === "page" ? route().split("/")[1] : null);
   let tree: { create(kind: "folder" | "section"): void } | undefined;
-  const sidebar = sidebarWidth(s);
   // Dragged narrow, the desktop sidebar is the rail alone; the drawer keeps everything.
   const panelClosed = () => sidebar.collapsed() && !narrow();
   const openLink = (path: string) => {
@@ -757,6 +773,7 @@ export function Shell(props: { store: Store }) {
       { label: "Close tab", kind: "Do", glyph: SquareX, keys: desktop("Mod+W"), run: () => ws.closeActive() },
       { label: "Reopen closed tab", kind: "Do", glyph: History, keys: desktop("Mod+Shift+T"), aliases: ["restore tab", "undo close tab"], run: () => { if (!ws.reopenTab()) note("No closed tab to reopen"); } },
       ...(narrow() ? [] : [{ label: "Split right", kind: "Do", glyph: Columns2, aliases: ["side by side", "new pane"], run: () => void ws.splitRight() }]),
+      ...(narrow() ? [] : [{ label: sidebar.collapsed() ? "Expand sidebar" : "Collapse sidebar", kind: "Do", glyph: sidebar.collapsed() ? PanelLeftOpen : PanelLeftClose, keys: "Mod+\\", aliases: ["toggle sidebar", "hide sidebar", "show sidebar"], run: sidebar.toggle }]),
       { label: "Undo", kind: "Do", glyph: Undo2, keys: "Mod+Z", run: () => void undoLast() },
       { label: "Redo", kind: "Do", glyph: Redo2, keys: "Mod+Shift+Z", run: () => void redoLast() },
       ...(s.aiEnabled ? [{ label: "Ask AI", kind: "Do", glyph: MessageSquare, keys: "Mod+J", aliases: ["assistant"], run: openAi }] : []),
@@ -950,6 +967,7 @@ export function Shell(props: { store: Store }) {
               </div>
               <div class="rail-nav">{sideNav()}</div>
               <div class="rail-end">
+                <Show when={!ws.stripAtLeft()}>{sidebarToggle()}</Show>
                 <Popover open={notifOpen()} onOpenChange={setNotifOpen} placement="right-end">
                   <PopoverTrigger as={IconButton} label="Notifications" aria-description={store().attentionCount ? `${store().attentionCount} new` : undefined}>
                     <Bell size={16} />

@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, onCleanup, onMount, Show } from "solid-js";
-import { Bell, ChevronDown, Ellipsis, FolderPlus, LayoutGrid, Maximize2, Menu, Plus, RefreshCw, Search, Settings, X } from "lucide-solid";
+import { Bell, ChevronDown, Ellipsis, FolderPlus, LayoutGrid, Maximize2, Menu, PanelLeftClose, Plus, RefreshCw, Search, Settings, X } from "lucide-solid";
 import { Store } from "../store";
 import { isoDate } from "../format";
 import { NAV } from "../screens/nav";
@@ -126,6 +126,7 @@ export function AppPreview(props: { day: PreviewDay; highlight?: "workspace" | "
           <div class="workspace">
             <div class="leaf main-leaf">
               <div class="tabs">
+                <IconButton class="sidebar-toggle" label="Collapse sidebar"><PanelLeftClose size={16} /></IconButton>
                 <div class="tab-list"><div class="tab-item"><span class="tab" aria-selected="true"><span class="label">Today</span></span><span class="close"><X size={14} /></span></div></div>
                 <IconButton label="New tab"><Plus size={14} /></IconButton>
                 <span class="spacer" />

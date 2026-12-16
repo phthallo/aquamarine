@@ -98,14 +98,14 @@ describe("sidebar links", () => {
 });
 
 describe("sidebar width", () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => { vi.unstubAllGlobals(); localStorage.removeItem("aquamarine.sidebar-collapsed"); });
 
   async function widthFor(sidebar: object, pointer: "fine" | "coarse") {
     screen(1180, 820, pointer);
     const server = fakeServer({ preferences: { sidebar } });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
     await store.refresh();
-    return createRoot((dispose) => { const w = sidebarWidth(store); return { w, dispose }; });
+    return createRoot((dispose) => { const w = sidebarWidth(store); return { w, dispose, server }; });
   }
 
   it("is wide enough on a touch screen for the Notes heading's 44px buttons, whatever width another device saved", async () => {
@@ -130,5 +130,25 @@ describe("sidebar width", () => {
     a.w.set(160, true);
     await vi.waitFor(() => expect([a.w.width(), a.w.collapsed()]).toEqual([236, false]));
     a.dispose();
+  });
+
+  it("keeps collapsed on this device for the drag and the toggle alike, and opens again at the width the member saved", async () => {
+    const a = await widthFor({ width: 300 }, "fine");
+    a.w.set(150, true);
+    a.dispose();
+    // Another device's copy of the preference says nothing about collapsing.
+    const b = await widthFor({ width: 300 }, "fine");
+    expect([b.w.width(), b.w.collapsed()]).toEqual([56, true]);
+    b.w.toggle();
+    expect([b.w.width(), b.w.collapsed()]).toEqual([300, false]);
+    b.w.toggle();
+    b.dispose();
+    const c = await widthFor({ width: 300 }, "fine");
+    expect(c.w.collapsed()).toBe(true);
+    c.dispose();
+    for (const { server } of [a, b, c]) {
+      const sent = server.state.requests.filter((r: { path: string; method: string }) => r.path === "/me" && r.method === "PATCH");
+      expect(sent.filter((r: { body: { preferences?: { sidebar?: object } } }) => r.body.preferences?.sidebar && "collapsed" in r.body.preferences.sidebar)).toEqual([]);
+    }
   });
 });
