@@ -3,6 +3,11 @@
 //! (`withSection` in `clients/app/src/note_section.ts`, `appended` and
 //! `renderTemplate` in `store.ts`, `derivedFields` in `markdown.ts`). The
 //! fixtures in `tests/note_write/` pin these against the client.
+//! [`log`] adds entries to sections without repeating them; the client runs
+//! it through `aquamarine-wasm`.
+
+#[cfg(any(feature = "agent", feature = "dates"))]
+pub mod log;
 
 /// `body` with `text` after it, a blank line between them.
 pub fn appended(body: &str, text: &str) -> String {

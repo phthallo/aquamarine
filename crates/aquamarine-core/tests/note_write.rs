@@ -67,3 +67,74 @@ fn templates_match_the_client() {
         assert_eq!(json!(got), client["out"], "{}", case["name"]);
     }
 }
+
+/// `note_write/log_cases.json`, which the client's wasm build is checked
+/// against too.
+#[cfg(any(feature = "agent", feature = "dates"))]
+mod log {
+    use aquamarine_core::note_write::log::{Context, append, tidy, upsert};
+    use chrono::NaiveDate;
+    use serde_json::{Value, json};
+
+    fn cases(group: &str) -> Vec<Value> {
+        let all: Value = serde_json::from_str(include_str!("note_write/log_cases.json")).unwrap();
+        all[group].as_array().unwrap().clone()
+    }
+
+    fn s<'a>(case: &'a Value, key: &str) -> &'a str {
+        case[key].as_str().unwrap_or_default()
+    }
+
+    fn context(case: &Value) -> Context<'_> {
+        Context {
+            today: NaiveDate::from_ymd_opt(2026, 12, 17).unwrap(),
+            month_first: Some(case["month_first"].as_bool().unwrap_or(false)),
+            title: s(case, "title"),
+        }
+    }
+
+    #[test]
+    fn entries_are_added_once() {
+        for case in cases("upsert") {
+            let entries: Vec<String> = case["entries"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|e| e.as_str().unwrap().to_string())
+                .collect();
+            let got = upsert(
+                s(&case, "body"),
+                s(&case, "section"),
+                &entries,
+                &context(&case),
+            );
+            assert_eq!(got.body, s(&case, "out"), "{}", case["name"]);
+            assert_eq!(json!(got.results), case["results"], "{}", case["name"]);
+            assert_eq!(
+                got.repeated_section,
+                case["repeated_section"].as_bool().unwrap_or(false),
+                "{}",
+                case["name"]
+            );
+        }
+    }
+
+    #[test]
+    fn an_append_under_a_known_heading_adds_only_what_is_missing() {
+        for case in cases("append") {
+            let got = append(s(&case, "body"), s(&case, "text"), &context(&case));
+            assert_eq!(got.body, s(&case, "out"), "{}", case["name"]);
+            assert_eq!(json!(got.results), case["results"], "{}", case["name"]);
+        }
+    }
+
+    #[test]
+    fn repeated_sections_are_merged_without_rewording_lines() {
+        for case in cases("tidy") {
+            let got = tidy(s(&case, "body"), &context(&case));
+            assert_eq!(got.body, s(&case, "out"), "{}", case["name"]);
+            assert_eq!(json!(got.merged), case["merged"], "{}", case["name"]);
+            assert_eq!(json!(got.check), case["check"], "{}", case["name"]);
+        }
+    }
+}

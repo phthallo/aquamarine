@@ -1,11 +1,13 @@
 //! The date phrase parser for clients/app/src/date_phrases.ts, the dates
 //! a search names for clients/app/src/store.ts, the
-//! repeat rules for clients/app/src/recurrence.ts and the crash report
-//! scrub for clients/app/src/crash_report.ts. Notes are parsed on the
+//! repeat rules for clients/app/src/recurrence.ts, the crash report
+//! scrub for clients/app/src/crash_report.ts and the section writes for
+//! clients/app/src/note_log.ts. Notes are parsed on the
 //! device, so their text never goes to the server for this. Offsets in and
 //! out are UTF-16 code units, as JavaScript strings count.
 use aquamarine_core::api::crash;
 use aquamarine_core::dates::{DateOrder, DatePhrase, daily_title_matches, day_patterns, phrases};
+use aquamarine_core::note_write::log;
 use aquamarine_core::recurrence::{Freq, Rule};
 use chrono::{NaiveDate, Weekday};
 use serde_json::{Value, json};
@@ -24,6 +26,56 @@ pub fn date_phrases(text: &str, today: &str, order: &str) -> String {
         .map(|p| to_json(p, &units))
         .collect();
     Value::Array(found).to_string()
+}
+
+/// The reading context of `note_write::log` for the note titled `title`:
+/// `today` is YYYY-MM-DD and `order` is "mdy", "dmy" or empty.
+fn log_context<'a>(today: &str, order: &str, title: &'a str) -> Option<log::Context<'a>> {
+    Some(log::Context {
+        today: day(today)?,
+        month_first: DateOrder::of_format(order).map(|o| o == DateOrder::MonthDay),
+        title,
+    })
+}
+
+fn bad_day() -> String {
+    json!({ "error": "today must be YYYY-MM-DD" }).to_string()
+}
+
+/// `notes_upsert` applied on the device (note_log.ts): `entries` is a
+/// JSON array of strings. Answers `Upserted` as JSON.
+#[wasm_bindgen]
+pub fn note_upsert(
+    body: &str,
+    section: &str,
+    entries: &str,
+    today: &str,
+    order: &str,
+    title: &str,
+) -> String {
+    let Some(cx) = log_context(today, order, title) else {
+        return bad_day();
+    };
+    let entries: Vec<String> = serde_json::from_str(entries).unwrap_or_default();
+    json!(log::upsert(body, section, &entries, &cx)).to_string()
+}
+
+/// `notes_append` applied on the device (note_log.ts), as `Upserted`.
+#[wasm_bindgen]
+pub fn note_append(body: &str, text: &str, today: &str, order: &str, title: &str) -> String {
+    let Some(cx) = log_context(today, order, title) else {
+        return bad_day();
+    };
+    json!(log::append(body, text, &cx)).to_string()
+}
+
+/// The note with its repeated sections merged, as `Tidied`.
+#[wasm_bindgen]
+pub fn note_tidy(body: &str, today: &str, order: &str, title: &str) -> String {
+    let Some(cx) = log_context(today, order, title) else {
+        return bad_day();
+    };
+    json!(log::tidy(body, &cx)).to_string()
 }
 
 fn to_json(p: &DatePhrase, units: &Utf16Offsets) -> Value {
