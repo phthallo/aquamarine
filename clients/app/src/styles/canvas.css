@@ -13,6 +13,8 @@
 .canvas-pill { display: flex; align-items: center; gap: 2px; min-width: 0; min-height: 36px; box-sizing: border-box; padding: 2px 4px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow-md); }
 .canvas-title { max-width: min(520px, calc(100% - 120px)); }
 .canvas-head .canvas-title .title-input { flex: 0 1 auto; width: auto; min-width: 4ch; max-width: 100%; field-sizing: content; height: 30px; margin: 0; padding: 0 6px; font-size: var(--text-base); font-weight: 600; line-height: 30px; letter-spacing: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-radius: calc(var(--radius) - 2px); }
+.canvas-head .canvas-title .title-heading { display: contents; }
+.canvas-head .canvas-title .title-heading::after { content: none; }
 .canvas-head .canvas-title .title-input:hover:not(:read-only) { background: var(--surface-2); }
 .canvas-head .canvas-title .note-status { flex: none; padding: 0 6px; }
 .canvas-head .canvas-title .note-status:empty { display: none; }

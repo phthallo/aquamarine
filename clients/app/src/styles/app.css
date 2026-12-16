@@ -1679,16 +1679,24 @@ button.notif { position: relative; padding-right: 32px; }
 .doc { max-width: 720px; margin: 0 auto; padding: 48px 48px 0; display: flex; flex-direction: column; min-height: 100%; box-sizing: border-box; }
 .doc .doc-status { position: sticky; bottom: 0; margin-top: auto; display: flex; justify-content: flex-end; gap: 12px; padding: 8px 0 10px; margin-bottom: 0; font-size: var(--text-xs); color: var(--ink-3); background: var(--pane-bg, var(--bg)); }
 .doc > :nth-last-child(2) { margin-bottom: 48px; }
-.doc .title-input { display: block; font-size: var(--text-display); font-weight: 700; line-height: 1.2; border: 0; background: none; width: 100%; min-height: 0; padding: 0; margin: 0 0 8px; color: var(--ink); letter-spacing: -0.02em; outline: none; box-shadow: none; resize: none; overflow: hidden; overflow-wrap: anywhere; }
-.doc .title-input::placeholder { color: var(--ink-3); }
+/* A hidden copy of the title in the h1's grid cell sets the field's height.
+   Set the title's type on .title-heading, never on .title-input, or the
+   copy wraps differently from the field. The field's bottom padding keeps
+   descenders that hang below a tight line-height from being clipped; its
+   negative margin keeps that padding out of the layout. */
 .title-heading { display: contents; }
+.doc .title-heading { display: grid; grid-template-columns: minmax(0, 1fr); margin: 0 0 8px; font-size: var(--text-display); font-weight: 700; line-height: 1.2; letter-spacing: -0.02em; color: var(--ink); }
+.doc .title-heading > *, .doc .title-heading::after { grid-area: 1 / 1; }
+.doc .title-heading::after { content: attr(data-value) " "; visibility: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
+.doc .title-input { display: block; font: inherit; letter-spacing: inherit; word-spacing: inherit; text-transform: inherit; color: inherit; border: 0; background: none; width: 100%; height: auto; min-height: 0; field-sizing: content; padding: 0 0 0.25em; margin: 0 0 -0.25em; outline: none; box-shadow: none; resize: none; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
+.doc .title-input::placeholder { color: var(--ink-3); }
 .doc .conflict-notice { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin: 0 0 16px; padding: 10px 12px; border: 1px solid var(--warn); border-radius: var(--radius); background: var(--warn-bg); font-size: var(--text-base); }
 .doc .conflict-notice p { margin: 0; color: var(--ink); }
 .doc .conflict-notice b { color: var(--warn); font-weight: 600; margin-right: 4px; }
 /* The toolbar is a row of its own above the title, the edit time on its
    left, so where the title sits never depends on how long it is. */
 .doc .note-head { display: flex; flex-direction: column; margin-bottom: 20px; }
-.doc .note-head .title-input { margin: 0; }
+.doc .note-head .title-heading { margin: 0; }
 .doc .toolbar { display: flex; align-items: center; gap: 6px; min-height: 28px; margin: 0 0 8px; font-size: var(--text-sm); color: var(--ink-3); }
 .doc .toolbar .toolbar-start { display: inline-flex; align-items: center; gap: 6px; min-width: 0; margin-right: auto; }
 .doc .note-status { display: inline-flex; gap: 6px; font-size: var(--text-xs); color: var(--ink-3); white-space: nowrap; }
@@ -3413,7 +3421,7 @@ button.ext-more { display: flex; margin: 12px auto 0; }
 }
 [data-tile-short] .page > header { margin-bottom: 10px; }
 [data-tile-short] .doc .doc-status { display: none; }
-[data-tile-short] .doc .title-input { font-size: var(--text-3xl); margin-bottom: 4px; }
+[data-tile-short] .doc .title-heading { font-size: var(--text-3xl); margin-bottom: 4px; }
 
 /* The responsive toolkit: src/ui/responsive.ts sets data-tile and
    data-tile-short on every pane and dashboard card. */

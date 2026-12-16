@@ -25,7 +25,7 @@ export const HOME_CSS = `
 .is-compact .page { padding: 0; }
 .is-compact .doc { padding: 16px 20px 0; }
 .is-compact .note-head { display: none; }
-.is-compact .title-input { font-size: 22px; }
+.is-compact .title-heading { font-size: 22px; }
 .is-compact .doc .prose { font-size: var(--text-base); }
 .is-compact .doc .prose { margin-bottom: 0; }
 .is-compact .doc .backlinks { margin-top: 4px; }
@@ -41,7 +41,7 @@ export const HOME_CSS = `
 .devices-phone { position: absolute; right: 0; top: 30px; width: 236px; height: 470px; display: flex; flex-direction: column; border: 8px solid #0a1633; border-radius: 38px; box-shadow: 0 30px 50px -20px rgb(2 6 18 / 0.45); }
 .devices-phone-body { flex: 1; overflow: hidden; font-size: 13px; }
 .devices-phone-body .doc { padding: 24px 16px 0; }
-.devices-phone-body .title-input { font-size: 22px; }
+.devices-phone-body .title-heading { font-size: 22px; }
 .devices-phone-body .doc .prose { font-size: 14px; }
 /* A phone-width copy takes the app's own narrow note padding. */
 @container (max-width: 520px) {
