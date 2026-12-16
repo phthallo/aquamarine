@@ -426,8 +426,9 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .widget-body .cal-grid .dow { font-size: var(--text-2xs); color: var(--ink-3); }
 .widget-body .cal-grid button { display: grid; place-items: center; border: 0; background: none; border-radius: var(--radius); padding: 2px 0 6px; font-size: var(--text-xs); color: var(--ink-2); cursor: pointer; position: relative; }
 @media (hover: hover) and (pointer: fine) { .widget-body .cal-grid button:hover { background: var(--state-hover); } }
-.widget-body .cal-grid .n { display: grid; place-items: center; width: min(22px, 100%); aspect-ratio: 1; border-radius: 50%; font-variant-numeric: tabular-nums; }
-.widget-body .cal-grid button.busy::after { content: ""; position: absolute; left: 50%; bottom: 1px; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: currentColor; opacity: 0.6; }
+.widget-body .cal-grid .n { display: grid; place-items: center; width: min(22px, 100%); aspect-ratio: 1; border-radius: 50%; font-variant-numeric: tabular-nums; position: relative; }
+/* On the number, so it stays under it however tall the week rows grow. */
+.widget-body .cal-grid button.busy .n::after { content: ""; position: absolute; left: 50%; bottom: -5px; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: var(--ink-2); opacity: 0.6; }
 .simple-tasks { padding: 6px 12px; }
 .simple-tasks .task { margin: 0; padding: 4px 8px; min-height: var(--row-widget); }
 .simple-tasks .task .title { font-size: var(--text-sm); }
@@ -567,8 +568,8 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
    items in each day in a full one. */
 .cal-widget { display: flex; gap: 16px; }
 .cal-widget .cal-month { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-/* The weeks grow to 56px each to use a tall tile. */
-.cal-widget .cal-grid { flex: 1 0 0; min-height: 0; align-content: start; grid-template-rows: auto; grid-auto-rows: minmax(min-content, 56px); }
+/* The weeks share the tile's height, so a tall tile has no band under the month. */
+.cal-widget .cal-grid { flex: 1 0 0; min-height: 0; grid-template-rows: auto; grid-auto-rows: minmax(min-content, 1fr); }
 .widget-body .cal-head .cal-title { font-weight: 600; white-space: nowrap; }
 .widget-body .cal-head .stepper { display: flex; align-items: center; gap: 2px; }
 /* Under 180 px "Today" folds to its icon, so both arrows stay in the tile. */
@@ -581,7 +582,7 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
    shows one week as a column of days (.cal-strip). */
 .cal-widget .cal-small .cal-grid { gap: 0; }
 .cal-widget .cal-small .cal-grid .n { font-size: var(--text-2xs); }
-.cal-widget .cal-strip { display: grid; gap: 2px; }
+.cal-widget .cal-strip { display: grid; flex: 1 0 0; min-height: 0; grid-auto-rows: minmax(min-content, 1fr); gap: 2px; }
 .cal-widget .cal-strip button { display: flex; align-items: center; justify-content: space-between; gap: 4px; min-height: 26px; padding: 2px 2px 2px 4px; border: 0; border-radius: var(--radius); background: none; font-size: var(--text-xs); color: var(--ink-2); cursor: pointer; position: relative; }
 @media (hover: hover) and (pointer: fine) { .cal-widget .cal-strip button:hover { background: var(--state-hover); } }
 .cal-widget .cal-strip .dow { font-size: var(--text-2xs); color: var(--ink-3); }
@@ -603,7 +604,7 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 [data-tile="full"] > .cal-widget .cal-grid .dow { padding: 4px 0; }
 [data-tile="full"] > .cal-widget .cal-grid button { display: flex; flex-direction: column; align-items: stretch; gap: 2px; padding: 4px; border-radius: 0; min-width: 0; }
 @media (hover: hover) and (pointer: fine) { [data-tile="full"] > .cal-widget .cal-grid button:hover { background: color-mix(in srgb, var(--ink) 4%, var(--bg)); } }
-[data-tile="full"] > .cal-widget .cal-grid button.busy::after { display: none; }
+[data-tile="full"] > .cal-widget .cal-grid button.busy .n::after { display: none; }
 .cal-items { display: grid; gap: 1px; min-width: 0; }
 .cal-items .cal-item { padding: 0 4px; border-radius: var(--radius-sm); background: var(--surface-2); color: var(--ink-2); font-size: var(--text-2xs); line-height: 16px; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cal-items .cal-more { color: var(--ink-3); font-size: var(--text-2xs); text-align: left; padding-left: 4px; }
@@ -3468,6 +3469,11 @@ button.ext-more { display: flex; margin: 12px auto 0; }
   .page > header:has(.overflow-menu) > h1 { display: none; }
   .page > header:has(.overflow-menu) > .actions { gap: 2px; margin-left: auto; }
   .page > header .actions > :not(:first-child):is(.overflow-menu) { gap: 2px; padding-left: 4px; }
+  /* The calendar shows one day here, dated in the grid's head, so its title
+     goes too, and its actions wrap onto more rows rather than run past the tile. */
+  .page.calendar-page > header > .title-group { display: none; }
+  [data-tile] .page.calendar-page > header:has(.overflow-menu) > .actions { flex: 1 1 auto; flex-wrap: wrap; justify-content: flex-end; min-width: 0; row-gap: 4px; }
+  .page.calendar-page > header .actions > .overflow-menu { padding-left: 0; border-left: 0; }
   /* Three 44px buttons fill a 170px tile, so the divider goes. */
   @media (pointer: coarse) {
     .page > header:has(.overflow-menu) > .actions { gap: 0; }
