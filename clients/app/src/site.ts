@@ -226,15 +226,20 @@ for (const host of document.querySelectorAll<HTMLElement>("[data-theme-picker]")
   render();
 }
 
-// The home page's app window shows the app's own Today screen. The docs
-// pages share this script, so they never load it. It loads once the window
-// is near the viewport, so a phone that never scrolls to it never fetches it.
+// The home page's copies of the app: the hero window's Today screen and
+// each [data-replica] slot. The docs pages share this script, so they never
+// load them. Each loads once it is near the viewport and shown, so a copy
+// in a tab nobody opens, or below where a phone scrolls, is never fetched.
 const todaySlot = document.querySelector<HTMLElement>("[data-app-preview]");
-if (todaySlot) {
+const slots = [...document.querySelectorAll<HTMLElement>("[data-replica]")];
+if (todaySlot || slots.length) {
   const near = new IntersectionObserver((entries) => {
-    if (!entries.some((e) => e.isIntersecting)) return;
-    near.disconnect();
-    void import("./home_preview").then((m) => m.mountHomePreview(todaySlot));
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      const slot = entry.target as HTMLElement;
+      near.unobserve(slot);
+      void import("./home_preview").then((m) => (slot === todaySlot ? m.mountHomePreview(slot) : m.mountReplica(slot)));
+    }
   }, { rootMargin: "200px" });
-  near.observe(todaySlot);
+  for (const slot of [todaySlot, ...slots]) if (slot) near.observe(slot);
 }
