@@ -919,7 +919,7 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
   font-weight: 600;
   color: var(--ink-3);
 }
-.side .tree-head > .icon-btn:first-child { margin-left: auto; }
+.side .tree-head > .split-icon-btn { margin-left: auto; }
 .side .tree-head .icon-btn { width: 20px; height: 20px; display: inline-flex; align-items: center; justify-content: center; color: var(--ink-3); }
 @media (hover: hover) and (pointer: fine) { .side .tree-head .icon-btn:hover { color: var(--ink); } }
 @media (pointer: coarse) { .side .tree-head { gap: 0; padding-inline: 12px 8px; } }
@@ -929,10 +929,20 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
 /* Desktop: a column of screen icons, and the Notes panel beside it unless
    the sidebar was dragged narrow. Only the rail's middle scrolls. */
 .app .side.rail { flex-direction: row; }
-.side-rail { display: flex; flex: none; flex-direction: column; width: 56px; min-height: 0; box-sizing: border-box; border-right: 1px solid var(--line); }
-.side.panel-closed .side-rail { border-right: 0; }
+/* The logo and the Notes panel's first row form one header as tall as the
+   logo's cell, with one line under both columns. The line between the
+   columns starts below it. Closed, the logo's cell also holds search and
+   grows, and its line keeps the inset on both sides. */
+.side.rail { --side-head: 52px; }
+/* Touch makes the logo button 44px tall. */
+@media (pointer: coarse) { .side.rail { --side-head: 60px; } }
+.side-rail { position: relative; display: flex; flex: none; flex-direction: column; width: 56px; min-height: 0; box-sizing: border-box; }
+.side-rail::after { content: ""; position: absolute; top: var(--side-head); right: 0; bottom: 0; width: 1px; background: var(--line); pointer-events: none; }
+.side.panel-closed .side-rail::after { display: none; }
 .rail-end { display: flex; flex: none; flex-direction: column; align-items: center; gap: 2px; padding: 8px 0; }
-.rail-end:first-child { margin: 0 10px; padding-inline: 0; border-bottom: 1px solid var(--line); }
+.rail-end:first-child { position: relative; box-sizing: border-box; min-height: var(--side-head); }
+.rail-end:first-child::after { content: ""; position: absolute; left: 10px; right: 0; bottom: 0; height: 1px; background: var(--line); }
+.side.panel-closed .rail-end:first-child::after { right: 10px; }
 .rail-nav { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
 .side-panel { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
 .side.rail .workspace { position: relative; flex: none; width: auto; padding: 9px 11px; border-radius: var(--radius); }
@@ -944,16 +954,21 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
 .side.rail nav a .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .side.rail nav[aria-labelledby="side-extensions"] { margin: 4px 10px 0; padding: 4px 0 0; border-top: 1px solid var(--line); }
 .side-rail .tree-head { display: none; }
-/* The Notes panel's head: the workspace name with search beside it, then the
-   note actions spread across the panel under it. */
-.side-panel .panel-head { display: flex; flex: none; align-items: center; gap: 2px; padding: 10px 8px 4px; }
-.side.rail .side-panel .workspace { flex: 1; min-width: 0; height: 32px; padding: 0 8px; font-size: var(--text-base); font-weight: 600; }
+/* The Notes panel's head: the workspace name with its caret right after it,
+   search at the right; then New note, its menu and New folder between two
+   lines. */
+.side-panel .panel-head { position: relative; display: flex; flex: none; align-items: center; gap: 2px; box-sizing: border-box; height: var(--side-head); padding: 0 8px; }
+.side-panel .panel-head::after { content: ""; position: absolute; left: 0; right: 10px; bottom: 0; height: 1px; background: var(--line); }
+.side.rail .side-panel .workspace { flex: 0 1 auto; min-width: 0; height: 32px; padding: 0 8px; font-size: var(--text-base); font-weight: 600; }
 .side.rail .side-panel .workspace :is(.name, .caret) { display: block; }
+.side.rail .side-panel .workspace .name { flex: 0 1 auto; min-width: 0; }
 .side.rail .side-panel .workspace .caret { flex: none; color: var(--ink-3); }
-.side-panel .panel-head .icon-btn { flex: none; color: var(--ink-3); }
-.side-panel .note-actions { display: flex; flex: none; justify-content: space-between; padding: 0 8px 6px; }
+.side-panel .panel-head .icon-btn { flex: none; margin-left: auto; color: var(--ink-3); }
+.side-panel .note-actions { display: flex; flex: none; align-items: center; gap: 2px; margin: 0 8px 4px; padding: 6px 0; border-bottom: 1px solid var(--line); }
 .side-panel .note-actions .icon-btn { color: var(--ink-3); }
+.side-panel .note-actions .split-icon-text { color: var(--ink-2); }
 @media (hover: hover) and (pointer: fine) { .side-panel :is(.panel-head, .note-actions) .icon-btn:hover { color: var(--ink); } }
+.side-panel .favorites { border-bottom: 0; }
 
 /* Page tree: sections, folders and pages, in the sidebar and on Pages */
 .page-tree { min-height: 48px; border-radius: var(--radius); }
@@ -3488,6 +3503,12 @@ button.ext-more { display: flex; margin: 12px auto 0; }
 .split-btn > .split-more { width: 1.75rem; padding-inline: 0; border-start-start-radius: 0; border-end-start-radius: 0; box-shadow: inset 1px 0 0 color-mix(in srgb, var(--primary-foreground) 35%, transparent); }
 .split-icon-btn { display: inline-flex; flex: none; align-items: center; }
 .split-icon-btn > .split-icon-more { min-width: 24px; padding-inline: 0; }
+/* Labelled: the text button and its chevron fill the row as one control. */
+.split-icon-btn.labelled { flex: 1 1 auto; min-width: 0; }
+.split-icon-text { flex: 1 1 auto; min-width: 0; justify-content: flex-start; gap: 6px; padding-inline: 8px; font: inherit; font-size: var(--text-sm); }
+.split-icon-text > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.split-icon-btn.labelled > .split-icon-text { border-start-end-radius: 0; border-end-end-radius: 0; }
+.split-icon-btn.labelled > .split-icon-more { border-start-start-radius: 0; border-end-start-radius: 0; }
 .segment.icon-segment button { display: inline-flex; align-items: center; padding: 4px 8px; }
 .doc .toolbar .page-actions { padding-left: 6px; margin-left: 2px; border-left: 1px solid var(--line); }
 /* The same for extensions (ui.overflowMenu, ui.adaptiveButton). Their HTML

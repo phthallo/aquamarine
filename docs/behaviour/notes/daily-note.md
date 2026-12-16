@@ -4,13 +4,13 @@
 
 The daily note is the note for today's date. One action opens it, and makes it first if it does not exist. It is titled with the ISO date (for example "2026-11-11"), kept in a folder named "Daily notes", and started from the note titled "Daily note" if the workspace has one ([templates](templates.md)). There is no calendar of daily notes and no way to open another day's note from this action.
 
-The action is reached three ways: the "Daily note" button beside the "Notes" heading in the sidebar, "Daily note" in the palette (aliases "journal" and "today's note"), and the "Today's note" button in the header of the Notes screen. There is no keyboard shortcut. Nothing shows that it is "active"; the user lands on the note, in edit mode.
+The action is reached three ways: "Daily note" in the sidebar's "More new items" menu, beside "New note", "Daily note" in the palette (aliases "journal" and "today's note"), and the "Today's note" button in the header of the Notes screen. There is no keyboard shortcut. Nothing shows that it is "active"; the user lands on the note, in edit mode.
 
 It works offline and in an encrypted workspace, with differences described below.
 
 ## The simple case
 
-The user clicks the "Daily note" button in the sidebar. The current tab shows a note titled "2026-11-11" in edit mode. If the workspace has a note called "Daily note", the new note starts with its text, with `{{date}}` and `{{title}}` both replaced by "2026-11-11". The note is in a new folder, "Daily notes", at the top level of the page tree. The next time the user clicks the button that day, the same note opens.
+The user opens "More new items" beside "New note" in the sidebar and picks "Daily note". The current tab shows a note titled "2026-11-11" in edit mode. If the workspace has a note called "Daily note", the new note starts with its text, with `{{date}}` and `{{title}}` both replaced by "2026-11-11". The note is in a new folder, "Daily notes", at the top level of the page tree. The next time the user picks it that day, the same note opens.
 
 ## The interaction, event by event
 
@@ -28,7 +28,7 @@ stateDiagram-v2
 
 ### Starting
 
-The user clicks the sidebar button, picks "Daily note" in the palette, or presses "Today's note" in the Notes screen's header. A plain click opens at once. There is no double-click wait because the control is a button, not a link ([actions and input](../foundations/actions-and-input.md#starting)).
+The user picks "Daily note" in the sidebar's "More new items" menu or in the palette, or presses "Today's note" in the Notes screen's header. A plain click opens at once. There is no double-click wait because the controls are a menu item and a button, not links ([actions and input](../foundations/actions-and-input.md#starting)).
 
 ### Ending at once
 

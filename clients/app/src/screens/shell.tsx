@@ -27,7 +27,7 @@ import { Popover, PopoverTrigger, PopoverContent } from "~/ui/popover";
 import { Palette, dayWords, isMac, isPaletteKey, keyLabel, paletteKeys, type Command, type Icon, type PaletteItem } from "./palette";
 import { SETTINGS_TABS, confirmSignOut, settingsTabSlug } from "./settings_tabs";
 import { checkServerVersion, copyDiagnostics, updateAvailable, versionsTitle } from "./settings/about";
-import { Bug, CalendarRange, ChartColumn, Columns2, Ellipsis, Keyboard, LayoutDashboard, LayoutTemplate, Pencil, Redo2, SquareX, Trash2, Undo2, History } from "lucide-solid";
+import { Bug, CalendarDays, CalendarRange, ChartColumn, Columns2, Ellipsis, Keyboard, LayoutDashboard, LayoutTemplate, Pencil, Redo2, SquareX, Trash2, Undo2, History } from "lucide-solid";
 import { weekStart } from "../calendar";
 import { newFromTemplate } from "./templates";
 import { confirmLeave } from "./confirm";
@@ -844,14 +844,15 @@ export function Shell(props: { store: Store }) {
   );
   const searchButton = () => <IconButton label="Search and commands" onClick={() => setPaletteOpen(true)} title={`Search and commands (${keyLabel(paletteKeys())})`} {...draggable({ type: "route", route: "search" }, "Search")}><Search size={16} /></IconButton>;
   const sideNav = () => <SidebarNav store={s} items={navItems()} route={route()} go={nav.go} openTab={openLink} editing={editing()} collapsed={!narrow()} />;
-  const noteActions = () => <>
-    <IconButton label="Daily note" onClick={() => nav.daily()}><NotebookPen size={narrow() ? 13 : 15} /></IconButton>
-    <SplitIconButton label="New note" menuLabel="More new items" onClick={() => nav.newPage()} items={[
+  // The desktop panel labels New note; the drawer's Notes heading keeps icons.
+  const noteActions = (o: { labelled?: boolean } = {}) => <>
+    <SplitIconButton label="New note" menuLabel="More new items" labelled={!!o.labelled} onClick={() => nav.newPage()} items={[
       { label: "Note", icon: Plus, run: () => nav.newPage() },
+      { label: "Daily note", icon: CalendarDays, run: () => nav.daily() },
       { label: "Canvas", icon: LayoutDashboard, run: () => nav.page(s.createPage("Canvas", "", null, "canvas").id) },
-      { label: "Folder", icon: FolderPlus, run: () => tree?.create("folder") },
       { label: "Section", icon: Rows3, run: () => tree?.create("section") },
-    ]}><Plus size={narrow() ? 14 : 16} /></SplitIconButton>
+    ]}><Plus size={o.labelled || narrow() ? 14 : 16} aria-hidden="true" /></SplitIconButton>
+    <IconButton label="New folder" onClick={() => tree?.create("folder")}><FolderPlus size={narrow() ? 14 : 16} /></IconButton>
   </>;
   const notesTree = () => <div class="tree"><PageTree store={s} nav={nav} active={activePage()} favorites register={(h) => (tree = h)} /></div>;
   // The phone's drawer, under the screens' labelled links.
@@ -861,12 +862,12 @@ export function Shell(props: { store: Store }) {
       {notesTree()}
     </>
   );
-  // The desktop panel: the workspace name with search beside it, then a row
-  // of note actions over the tree.
+  // The desktop panel: the workspace name and search in the header shared
+  // with the logo, then a row of note actions over the tree.
   const notesPanel = () => (
     <>
       <div class="panel-head">{workspaceSwitcher({ logo: false })}{searchButton()}</div>
-      <div class="note-actions" role="toolbar" aria-label="Note actions">{noteActions()}</div>
+      <div class="note-actions" role="toolbar" aria-label="Note actions">{noteActions({ labelled: true })}</div>
       {notesTree()}
     </>
   );

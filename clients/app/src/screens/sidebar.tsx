@@ -7,6 +7,7 @@ import { draggable, dropTarget, type Payload } from "../dnd";
 import { nextTask } from "../next_task";
 import { extensionSettingsRoute } from "../extensions/menu";
 import { attempt } from "../notify";
+import { einkOn } from "../eink";
 import { moveTask, routeDestination } from "../task_drop";
 import {
   ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuSub, ContextMenuSubContent, ContextMenuSubTrigger, ContextMenuTrigger
@@ -27,12 +28,13 @@ export interface NavItem {
 // Widths are of the whole sidebar: the rail plus the Notes panel beside it.
 export const RAIL_WIDTH = 56;
 const WIDTH_DEFAULT = RAIL_WIDTH + 228;
-// The Notes heading and its five buttons need a 180px panel.
+// The panel's note actions (New note with its label, its menu and New folder)
+// need a 180px panel.
 const WIDTH_MIN = RAIL_WIDTH + 180;
-// On a touch screen the five buttons are 38px or wider, whatever width
-// another device saved.
+// On a touch screen or in the e-ink look those buttons are 44px or wider,
+// whatever width another device saved.
 const TOUCH_WIDTH = RAIL_WIDTH + 256;
-const touch = () => typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
+const touch = () => einkOn() || (typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches);
 const widthMin = () => (touch() ? TOUCH_WIDTH : WIDTH_MIN);
 const widthDefault = () => (touch() ? TOUCH_WIDTH : WIDTH_DEFAULT);
 const WIDTH_MAX = 520;
