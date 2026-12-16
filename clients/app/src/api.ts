@@ -3,7 +3,7 @@ import type {
   SearchResults, SignInMethodList, StoredAttachment, TagUse, Task, Today, Webhook
 } from "./types";
 import type { PageVersion, PageVersionText } from "./types";
-import type { Access, AdminSignups, AdminStats, CrashGroup } from "./types";
+import type { Access, AdminSignups, AdminStats, CrashGroup, LaunchList } from "./types";
 import type { DraftTask, Fact, FollowUp, MemberAnswers, Question, SetupState, SetupStep, SetupUpdate } from "./onboarding_plan";
 import type { WebSignInProvider, WebSignInStart, Publication, PublicationCheckItem, PublicationSettings, PublishingDomain } from "./types";
 import type { AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiSettings, AiSuggestionAnswer, AiSuggestionRequest, AiWebSearch, JournalSource, NoteComment, NoteCommentData, SuggestionDecision, Workflow, WorkflowAttrs, WorkflowKeyEntry, WorkflowKeyHolder, WorkflowTool, DeviceContextIds, DeviceContextReach, DeviceLoopOffer, DeviceToolCall, DeviceToolResult, DueWorkflow, ProviderKey, Runner } from "./types";
@@ -292,6 +292,16 @@ export class Api {
   setSignupsOpen(open: boolean) { return this.put<{ open: boolean }>("/admin/signups", { open }); }
   approveAccessRequest(id: string, approved: boolean) { return this.patch<void>(`/admin/access_requests/${encodeURIComponent(id)}`, { approved }); }
   dismissAccessRequest(id: string) { return this.delete<void>(`/admin/access_requests/${encodeURIComponent(id)}`); }
+  launchList() { return this.get<LaunchList>("/admin/launch_signups"); }
+  setLaunchListEnabled(enabled: boolean) { return this.put<{ enabled: boolean }>("/admin/launch_signups", { enabled }); }
+  async launchListCsv(): Promise<{ bytes: Uint8Array; filename: string; type: string }> {
+    const response = await this.request("GET", "/admin/launch_signups.csv");
+    return { bytes: new Uint8Array(await response.arrayBuffer()), filename: "launch-list.csv", type: "text/csv" };
+  }
+  // With no address, the whole list.
+  deleteLaunchSignups(email?: string) {
+    return this.delete<void>(email === undefined ? "/admin/launch_signups" : `/admin/launch_signups?email=${encodeURIComponent(email)}`);
+  }
   // The signed-in person's own access while sign-ups are closed.
   access() { return this.get<Access>("/access_request"); }
   requestOwnAccess(note: string) { return this.post<Access>("/access_request", { note }); }

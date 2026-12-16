@@ -6,6 +6,7 @@ import { Button } from "~/ui/button";
 import { fmtRelative } from "../format";
 import { attempt, deleteNote, undoNote, undoWindow } from "../notify";
 import { SwitchRow } from "./settings/row";
+import { LaunchListGroup } from "./server_stats_launch";
 import type { AccessRequest, AdminSignups, AdminStats, CrashGroup } from "../types";
 
 // Whether sign-ups are open, and the requests for an account sent while
@@ -200,6 +201,7 @@ function ServerStats(props: { store: Store }) {
           {(s) => (
             <div class="server-stats">
               <SignUpRequests store={props.store} />
+              <LaunchListGroup store={props.store} />
               <Signups stats={s()} />
               <Active stats={s()} />
               <Platforms stats={s()} />

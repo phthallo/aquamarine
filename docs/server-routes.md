@@ -1120,7 +1120,8 @@ status, the security headers and content security policy, the title, the
 markup. The web app cases need a client build in `clients/app/dist` (or
 `AQUAMARINE_WEB_DIST`).
 
-- [x] GET /
+- [x] GET /. While the `launch_signups` server setting is on (Server stats, off by default, read on each request), the hero and the closing band each have a "Notify me" form in place of the filled "Open in browser" button; `?launch=thanks|invalid&at=hero|close` shows the answer to a post without scripts in that form.
+- [x] POST /launch_signups (`email_address`, `at`; 404 while the `launch_signups` server setting is off; 10 per 3 minutes per IP; a filled-in `website` honeypot field stores nothing; at most 10,000 addresses, past which new ones are answered the same and not stored. With `Accept: application/json`, 202 for a valid address whether or not it is already on the list, 422 otherwise; without, a redirect to `/?launch=thanks|invalid&at=`)
 - [x] GET /docs
 - [x] GET /docs/:page (pages: api, mcp, publishing, self-hosting, extensions, extension-components, extension-api, sharing-extensions)
 - [x] GET /:account_id
@@ -2470,7 +2471,11 @@ with `operator`. See `docs/privacy-model.md`, section 5.
 - [x] PUT /api/v1/admin/signups (`open`; an unrestricted operator session with a user)
 - [x] PATCH /api/v1/admin/access_requests/:id (`approved`; nothing is mailed) and DELETE (dismiss, or take an approval back)
 - [x] GET and POST /api/v1/access_request (the signed-in identity's own access, and a request from it; `status` is `admitted`, `pending` or `closed`)
-- [x] POST /api/v1/access_requests (`email_address`, `note`; no token; 10 per 3 minutes per IP; 202 for every valid address)
+- [x] POST /api/v1/access_requests (`email_address`, `note`; no token; 10 per 3 minutes per IP; 202 for every valid address, and for a filled-in `website` honeypot field, which stores nothing)
+- [x] GET /api/v1/admin/launch_signups (`count` and `enabled`, the homepage launch list; operators only)
+- [x] PUT /api/v1/admin/launch_signups (`enabled`: shows or hides the homepage's "Notify me" form; an unrestricted operator session with a user)
+- [x] GET /api/v1/admin/launch_signups.csv (`email_address,created_at`, oldest first; a value starting with `=`, `+`, `-`, `@`, tab or carriage return gets a leading `'`; operators only)
+- [x] DELETE /api/v1/admin/launch_signups?email= (removes one address, 404 when it is not on the list; with no `email`, the whole list; an unrestricted operator session with a user)
 - [x] Web: `GET`/`POST /session/request`, `POST /profile/request`, `POST /session/sign_out`; `GET /profile/new` shows "No account yet" while sign-ups are closed and the address is not admitted
 - [x] POST /api/v1/diagnostics/crash_reports (app session with consent `granted`; at most 16 KB and 20 an hour per session; 204)
 

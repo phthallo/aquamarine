@@ -3,8 +3,10 @@
 //! else gets 404, so the routes do not show they exist. Stats hold counts
 //! and scrubbed crash reports only. The one part that names people is the
 //! list of requests for an account (`/admin/signups`): each holds the
-//! address and the note the requester sent. Nothing here reads notes, tags,
-//! tasks, captures or extension records.
+//! address and the note the requester sent. The launch list's export
+//! (`/admin/launch_signups.csv`) names people too: it holds the addresses
+//! left on the homepage. Nothing here reads notes, tags, tasks, captures or
+//! extension records.
 use axum::extract::{Path, Query, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
@@ -18,7 +20,7 @@ use uuid::Uuid;
 
 use crate::auth::{Controller, Rule, Signed};
 use crate::params::{self, Params};
-use crate::{ApiError, AppState, instance_stats, signups};
+use crate::{ApiError, AppState, instance_stats, launch_signups, signups};
 
 pub struct AdminController;
 
@@ -43,6 +45,13 @@ pub fn router() -> Router<AppState> {
             "/admin/access_requests/{id}",
             patch(update_request).delete(destroy_request),
         )
+        .route(
+            "/admin/launch_signups",
+            get(show_launch_list)
+                .put(update_launch_list)
+                .delete(destroy_launch_signups),
+        )
+        .route("/admin/launch_signups.csv", get(launch_list_csv))
 }
 
 fn require_operator(ctx: &Signed<AdminController>) -> Result<(), ApiError> {
@@ -358,6 +367,84 @@ async fn destroy_request(
         .await?;
     if deleted.rows_affected() == 0 {
         return Err(ApiError::not_found());
+    }
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+/// `GET /admin/launch_signups`: how many addresses the launch list holds,
+/// and whether the homepage takes more.
+async fn show_launch_list(
+    ctx: Signed<AdminController>,
+    State(state): State<AppState>,
+) -> Result<Response, ApiError> {
+    require_operator(&ctx)?;
+    let mut conn = state.pool.acquire().await?;
+    let count = launch_signups::count(&mut conn).await?;
+    let enabled = launch_signups::enabled(&mut conn).await?;
+    Ok(private(json!({ "count": count, "enabled": enabled })))
+}
+
+/// `PUT /admin/launch_signups` with `enabled`: shows or hides the homepage
+/// form.
+async fn update_launch_list(
+    ctx: Signed<AdminController>,
+    State(state): State<AppState>,
+    params: Params,
+) -> Result<Response, ApiError> {
+    let by = writer(&ctx)?;
+    let enabled = params
+        .get("enabled")
+        .and_then(params::boolean)
+        .ok_or_else(|| params::invalid(&["Enabled must be true or false".to_string()]))?;
+    let mut conn = state.pool.acquire().await?;
+    launch_signups::set_enabled(&mut conn, enabled, by).await?;
+    Ok(private(json!({ "enabled": enabled })))
+}
+
+/// `GET /admin/launch_signups.csv`: every address and when it was left.
+async fn launch_list_csv(
+    ctx: Signed<AdminController>,
+    State(state): State<AppState>,
+) -> Result<Response, ApiError> {
+    require_operator(&ctx)?;
+    let csv = launch_signups::csv(&mut *state.pool.acquire().await?).await?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, "text/csv; charset=utf-8"),
+            (
+                header::CONTENT_DISPOSITION,
+                r#"attachment; filename="launch-list.csv""#,
+            ),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        csv,
+    )
+        .into_response())
+}
+
+#[derive(Deserialize)]
+struct LaunchSignup {
+    email: Option<String>,
+}
+
+/// `DELETE /admin/launch_signups?email=`: removes one address, or with no
+/// `email` the whole list.
+async fn destroy_launch_signups(
+    ctx: Signed<AdminController>,
+    State(state): State<AppState>,
+    Query(which): Query<LaunchSignup>,
+) -> Result<Response, ApiError> {
+    writer(&ctx)?;
+    let mut conn = state.pool.acquire().await?;
+    match which.email {
+        Some(email) => {
+            if !launch_signups::remove(&mut conn, &email).await? {
+                return Err(ApiError::not_found());
+            }
+        }
+        None => {
+            launch_signups::clear(&mut conn).await?;
+        }
     }
     Ok(StatusCode::NO_CONTENT.into_response())
 }

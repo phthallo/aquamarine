@@ -7,12 +7,13 @@
 use std::fmt::Write as _;
 
 use axum::Router;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderValue, header};
 use axum::response::Response;
 use axum::routing::get;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
+use serde::Deserialize;
 use serde_json::json;
 
 use super::sessions;
@@ -20,7 +21,7 @@ use super::site_assets::versioned;
 use crate::browser::{self, Browser, esc, html, logo, redirect};
 use crate::embed::embedded_str;
 use crate::version::{self, REPO, VERSION};
-use crate::{ApiError, AppState, auth};
+use crate::{ApiError, AppState, auth, launch_signups, public_form};
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -30,7 +31,7 @@ pub fn router() -> Router<AppState> {
         .method_not_allowed_fallback(super::not_found)
 }
 
-/// The label of the filled button that opens the web app, signed in or not.
+/// The label of the button or link that opens the web app, signed in or not.
 pub(super) const WEB_LABEL: &str = "Open in browser";
 
 /// What one page puts into the site layout.
@@ -328,8 +329,16 @@ pub(super) fn self_host(base_url: &str) -> String {
     embedded_str!("src/routes/home/self_host.html").replace("{prompt}", &esc(&prompt))
 }
 
+/// Where a launch list post without scripts came back to:
+/// `/?launch=thanks|invalid&at=hero|close`.
+#[derive(Deserialize)]
+struct Back {
+    launch: Option<String>,
+    at: Option<String>,
+}
+
 /// `GET /`: home/show.html.erb.
-async fn show(mut b: Browser) -> Response {
+async fn show(mut b: Browser, State(state): State<AppState>, Query(back): Query<Back>) -> Response {
     let nonce = nonce();
     let head = format!(
         r#"{FONT_PRELOAD}
@@ -337,7 +346,21 @@ async fn show(mut b: Browser) -> Response {
         home = versioned("/assets/home.js"),
     );
     let release = super::download::latest_version().await;
-    let body = page(b.signed_in.is_some(), release.as_deref());
+    // The homepage still renders without the form when the setting can't be read.
+    let enabled = match state.pool.acquire().await {
+        Ok(mut conn) => launch_signups::enabled(&mut conn).await,
+        Err(e) => Err(e),
+    }
+    .unwrap_or_else(|e| {
+        tracing::warn!("launch list setting read failed: {e}");
+        false
+    });
+    let launch = enabled.then(|| Launch {
+        at: back.at.clone().unwrap_or_default(),
+        invalid: back.launch.as_deref() == Some("invalid"),
+        thanks: back.launch.as_deref() == Some("thanks"),
+    });
+    let body = page(b.signed_in.is_some(), release.as_deref(), launch.as_ref());
     site_response(
         &mut b,
         &nonce,
@@ -361,10 +384,65 @@ fn web_path(signed_in: bool) -> &'static str {
     }
 }
 
+/// The launch list's forms, shown while an operator has them on: the
+/// form a post without scripts came back to (`at`), and how it went.
+pub(super) struct Launch {
+    pub at: String,
+    pub invalid: bool,
+    pub thanks: bool,
+}
+
+const LAUNCH_THANKS: &str = "Thanks. We'll email you when it launches.";
+const LAUNCH_INVALID: &str = "Enter an email address.";
+/// After a 429, a server error or no connection.
+const LAUNCH_BUSY: &str = "That didn't go through. Try again in a few minutes.";
+
+/// One "Notify me" form. home.js posts it with `fetch`; without scripts it
+/// posts as usual and the server redirects back to it. The thanks line
+/// replaces the form inside a live region that is on the page from the
+/// start, so screen readers announce it.
+fn notify(place: &str, launch: &Launch) -> String {
+    let here = launch.at == place;
+    let (thanks, invalid) = (here && launch.thanks, here && launch.invalid);
+    let id = format!("notify-{place}");
+    format!(
+        r#"<div class="notify" id="launch-{place}">
+          <form class="notify-form" action="/launch_signups" method="post"{form_hidden}>
+            <input type="hidden" name="at" value="{place}">{honeypot}
+            <label for="{id}">Email</label>
+            <div class="notify-row">
+              <input type="email" id="{id}" name="email_address" required="required" autocomplete="email" maxlength="254" aria-describedby="{id}-error"{aria_invalid}>
+              <button type="submit" class="btn-primary big">Notify me</button>
+            </div>
+            <p class="notify-error" id="{id}-error" data-invalid="{LAUNCH_INVALID}" data-busy="{LAUNCH_BUSY}"{error_hidden}>{LAUNCH_INVALID}</p>
+          </form>
+          <p class="notify-done" role="status" data-thanks="{LAUNCH_THANKS}">{done}</p>
+        </div>"#,
+        form_hidden = if thanks { " hidden" } else { "" },
+        honeypot = public_form::HONEYPOT_FIELD,
+        aria_invalid = if invalid {
+            r#" aria-invalid="true""#
+        } else {
+            ""
+        },
+        error_hidden = if invalid { "" } else { " hidden" },
+        done = if thanks { LAUNCH_THANKS } else { "" },
+    )
+}
+
+/// The web app and self-hosting as links, under a "Notify me" form.
+fn links(signed_in: bool) -> String {
+    format!(
+        r#"<p class="home-cta-links"><a href="{web}">{WEB_LABEL}{ARROW}</a><a href="/docs/self-hosting">Host your own</a></p>"#,
+        web = web_path(signed_in),
+    )
+}
+
 /// The hero's buttons and the line under them. The web app is the filled
-/// button whether or not there is a desktop release; the line names the
-/// latest release, if any, and links /download.
-fn cta(release: Option<&str>, signed_in: bool) -> String {
+/// button whether or not there is a desktop release, unless the launch list
+/// is on, when "Notify me" is the filled button and the web app a link. The
+/// line names the latest release, if any, and links /download.
+fn cta(release: Option<&str>, signed_in: bool, launch: Option<&Launch>) -> String {
     let meta = match release {
         Some(tag) => format!(
             r#"<a href="/download">Desktop app for Linux</a> · Version {}"#,
@@ -372,21 +450,35 @@ fn cta(release: Option<&str>, signed_in: bool) -> String {
         ),
         None => "No desktop release yet".to_string(),
     };
+    let actions = match launch {
+        Some(launch) => format!("{}\n        {}", notify("hero", launch), links(signed_in)),
+        None => format!(
+            r#"<p class="home-cta-row"><a class="btn-primary big" href="{web}">{WEB_LABEL}{ARROW}</a><a class="btn big" href="/docs/self-hosting">Host your own</a></p>"#,
+            web = web_path(signed_in),
+        ),
+    };
     format!(
         r#"<div class="home-cta">
-        <p class="home-cta-row"><a class="btn-primary big" href="{web}">{WEB_LABEL}{ARROW}</a><a class="btn big" href="/docs/self-hosting">Host your own</a></p>
+        {actions}
         <p class="home-cta-meta">{meta}</p>
-      </div>"#,
-        web = web_path(signed_in),
+      </div>"#
     )
 }
 
-/// The closing band's buttons: the web app, and self-hosting as a link.
-fn close_cta(signed_in: bool) -> String {
-    format!(
-        r#"<p class="home-cta-row"><a class="btn-primary big" href="{web}">{WEB_LABEL}{ARROW}</a><a href="/docs/self-hosting">Host your own</a></p>"#,
-        web = web_path(signed_in),
-    )
+/// The closing band's buttons: the web app, and self-hosting as a link; or
+/// with the launch list on, "Notify me" and both as links.
+fn close_cta(signed_in: bool, launch: Option<&Launch>) -> String {
+    match launch {
+        Some(launch) => format!(
+            r#"<div class="home-cta">{}{}</div>"#,
+            notify("close", launch),
+            links(signed_in)
+        ),
+        None => format!(
+            r#"<p class="home-cta-row"><a class="btn-primary big" href="{web}">{WEB_LABEL}{ARROW}</a><a href="/docs/self-hosting">Host your own</a></p>"#,
+            web = web_path(signed_in),
+        ),
+    }
 }
 
 /// Points of light at the top of a dusk band: left and top in percent, and
@@ -417,15 +509,15 @@ fn stars() -> String {
 }
 
 /// The home page's `<main>`. `release` is the latest release's tag.
-fn page(signed_in: bool, release: Option<&str>) -> String {
+fn page(signed_in: bool, release: Option<&str>, launch: Option<&Launch>) -> String {
     let mut body = embedded_str!("src/routes/home/page.html")
         .trim_end()
         .to_string();
     // Fragments go in last, so the plain placeholders never match their text.
     for (placeholder, value) in [
         ("{stars}", stars()),
-        ("{cta}", cta(release, signed_in)),
-        ("{close_cta}", close_cta(signed_in)),
+        ("{cta}", cta(release, signed_in, launch)),
+        ("{close_cta}", close_cta(signed_in, launch)),
         (
             "{app_hero}",
             embedded_str!("src/routes/home/app_hero.html").replace("<!--logo-->", &logo(16)),
@@ -485,7 +577,7 @@ async fn start(
 
 #[cfg(test)]
 mod tests {
-    use super::{connect_agent, footer, page, script_tags};
+    use super::{Launch, connect_agent, footer, page, script_tags};
 
     /// The decoded value of the link in `html` that starts with `prefix`.
     fn link(html: &str, prefix: &str) -> String {
@@ -534,7 +626,7 @@ mod tests {
 
     #[test]
     fn home_claims_a_desktop_app_only_when_there_is_a_release() {
-        let none = page(false, None);
+        let none = page(false, None, None);
         assert!(none.contains("No desktop release yet"));
         assert!(!none.contains(r#"href="/download""#));
         assert_eq!(
@@ -542,14 +634,61 @@ mod tests {
                 .count(),
             2
         );
-        assert!(page(true, None).contains(r#"href="/accounts">Open in browser"#));
+        assert!(page(true, None, None).contains(r#"href="/accounts">Open in browser"#));
 
-        let released = page(false, Some("v0.2.0"));
+        let released = page(false, Some("v0.2.0"), None);
         assert!(
             released.contains(r#"<a href="/download">Desktop app for Linux</a> · Version 0.2.0"#)
         );
         assert!(!released.contains("No desktop release yet"));
-        assert!(!page(false, Some(r#"v1"><b>"#)).contains(r#"1"><b>"#));
+        assert!(!page(false, Some(r#"v1"><b>"#), None).contains(r#"1"><b>"#));
+    }
+
+    #[test]
+    fn the_launch_list_takes_the_filled_buttons_and_answers_the_form_it_came_from() {
+        let off = page(false, None, None);
+        assert!(!off.contains("/launch_signups"));
+
+        let launch = |at: &str, invalid: bool, thanks: bool| Launch {
+            at: at.to_string(),
+            invalid,
+            thanks,
+        };
+        let on = page(false, None, Some(&launch("", false, false)));
+        assert_eq!(on.matches(r#"action="/launch_signups""#).count(), 2);
+        assert_eq!(on.matches(r#"class="btn-primary big""#).count(), 2);
+        assert_eq!(
+            on.matches(r#"class="btn-primary big">Notify me"#).count(),
+            2
+        );
+        assert_eq!(
+            on.matches(r#"<a href="/session/new">Open in browser"#)
+                .count(),
+            2
+        );
+        assert!(on.contains("No desktop release yet"));
+
+        // The opening tag that contains `marker`.
+        let tag = |html: &str, marker: &str| -> String {
+            let at = html.find(marker).unwrap();
+            let start = html[..=at].rfind('<').unwrap();
+            html[start..at + html[at..].find('>').unwrap()].to_string()
+        };
+
+        // A post without scripts comes back to its own form only.
+        let invalid = page(false, None, Some(&launch("close", true, false)));
+        assert!(tag(&invalid, r#"id="notify-close""#).contains(r#"aria-invalid="true""#));
+        assert!(!tag(&invalid, r#"id="notify-close-error""#).contains(" hidden"));
+        assert!(!tag(&invalid, r#"id="notify-hero""#).contains("aria-invalid"));
+        assert!(tag(&invalid, r#"id="notify-hero-error""#).contains(" hidden"));
+
+        let thanks = page(false, None, Some(&launch("hero", false, true)));
+        let hero_form =
+            |html: &str| tag(&html[html.find(r#"id="launch-hero""#).unwrap()..], "<form");
+        assert!(hero_form(&thanks).ends_with(" hidden"));
+        assert!(thanks.contains(r#"role="status" data-thanks="Thanks. We'll email you when it launches.">Thanks. We'll email you when it launches.</p>"#));
+        assert!(!hero_form(&on).ends_with(" hidden"));
+        assert_eq!(thanks.matches(r#"method="post" hidden"#).count(), 1);
     }
 
     #[test]

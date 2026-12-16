@@ -2,8 +2,6 @@
 //! signed-in identity's own (`/access_request`), and a typed address from
 //! someone not signed in (`/access_requests`). The web pages for the same
 //! are in `sign_in.rs`.
-use std::time::Duration;
-
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -14,7 +12,7 @@ use serde_json::json;
 use crate::auth::{Controller, Rule, Signed, Visitor};
 use crate::params::{self, Params};
 use crate::signups::{self, Access, Refused};
-use crate::{ApiError, AppState};
+use crate::{ApiError, AppState, public_form};
 
 pub struct AccessRequestsController;
 
@@ -99,14 +97,14 @@ async fn create(
     State(state): State<AppState>,
     params: Result<Params, ApiError>,
 ) -> Result<Response, ApiError> {
-    if state
-        .rate_limits
-        .exceeded("access_requests", visitor.ip, 10, Duration::from_secs(180))
-    {
-        return Ok(StatusCode::TOO_MANY_REQUESTS.into_response());
+    if let Some(refused) = public_form::limited(&state, "access_requests", visitor.ip) {
+        return Ok(refused);
     }
     let params = params?;
     let email = params::to_s(params.require("email_address")?);
+    if public_form::caught(&params) {
+        return Ok(StatusCode::ACCEPTED.into_response());
+    }
     let mut tx = state.pool.begin().await?;
     signups::request(&mut tx, &email, &note(&params), false)
         .await?

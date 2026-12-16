@@ -44,18 +44,37 @@ pub(crate) fn hosted() -> bool {
 /// Whether anyone can make an account: the operators' setting, or the
 /// environment's default when they have not set one.
 pub(crate) async fn open(conn: &mut PgConnection) -> Result<bool, sqlx::Error> {
-    let stored: Option<bool> =
-        sqlx::query_scalar("SELECT (value->>'open')::boolean FROM server_settings WHERE key = $1")
-            .bind(SETTING)
-            .fetch_optional(&mut *conn)
-            .await?
-            .flatten();
-    Ok(stored
+    Ok(switch(conn, SETTING)
+        .await?
         .unwrap_or_else(|| open_by_default(std::env::var("AQUAMARINE_SIGNUPS").ok().as_deref())))
 }
 
 pub(crate) async fn set_open(
     conn: &mut PgConnection,
+    open: bool,
+    by: Uuid,
+) -> Result<(), sqlx::Error> {
+    set_switch(conn, SETTING, open, by).await
+}
+
+/// An operator's on/off setting from `server_settings`, or `None` when no
+/// operator has set it.
+pub(crate) async fn switch(
+    conn: &mut PgConnection,
+    key: &str,
+) -> Result<Option<bool>, sqlx::Error> {
+    Ok(
+        sqlx::query_scalar("SELECT (value->>'open')::boolean FROM server_settings WHERE key = $1")
+            .bind(key)
+            .fetch_optional(&mut *conn)
+            .await?
+            .flatten(),
+    )
+}
+
+pub(crate) async fn set_switch(
+    conn: &mut PgConnection,
+    key: &str,
     open: bool,
     by: Uuid,
 ) -> Result<(), sqlx::Error> {
@@ -65,7 +84,7 @@ pub(crate) async fn set_open(
          ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, \
          updated_at = EXCLUDED.updated_at, updated_by = EXCLUDED.updated_by",
     )
-    .bind(SETTING)
+    .bind(key)
     .bind(open)
     .bind(time::now())
     .bind(by)

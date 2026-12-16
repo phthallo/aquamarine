@@ -4,8 +4,6 @@
 //! Google sign-in, which follows GitHub's): the HTML pages and redirects
 //! that end in the signed `session_token` cookie.
 //! The emailed code is made but not sent: `MagicLinkMailer` is not ported.
-use std::time::Duration;
-
 use axum::Json;
 use axum::Router;
 use axum::extract::{Path, RawQuery, State};
@@ -21,7 +19,9 @@ use super::sessions::{self, Provider, github};
 use crate::browser::{self, Browser, esc, html, redirect};
 use crate::params::{self, Params};
 use crate::webauthn::{self, Refusal, RelyingParty};
-use crate::{ApiError, AppState, auth, google_sign_in as google, signups, time, zones};
+use crate::{
+    ApiError, AppState, auth, google_sign_in as google, public_form, signups, time, zones,
+};
 
 type Answer = Result<Response, ApiError>;
 
@@ -68,10 +68,7 @@ const DID_NOT_VERIFY: &str = "That passkey did not verify.";
 
 /// `rate_limit to: 10, within: 3.minutes`, counted per controller.
 fn limited(state: &AppState, browser: &Browser, controller: &'static str) -> Option<Response> {
-    state
-        .rate_limits
-        .exceeded(controller, browser.ip, 10, Duration::from_secs(180))
-        .then(|| StatusCode::TOO_MANY_REQUESTS.into_response())
+    public_form::limited(state, controller, browser.ip)
 }
 
 /// `require_authentication`: the signed-in identity, or the answer that
@@ -322,7 +319,7 @@ fn request_page(b: &mut Browser, email: &str, note: &str, error: Option<&str>) -
     let body = format!(
         r#"<h1>Request access</h1>
 <p class="muted">{lead}</p>
-<form class="stack" style="margin-top:16px" action="/session/request" accept-charset="UTF-8" method="post">{csrf}
+<form class="stack" style="margin-top:16px" action="/session/request" accept-charset="UTF-8" method="post">{csrf}{honeypot}
   {error}
   <div class="field">
     <label for="email_address">Email</label>
@@ -334,6 +331,7 @@ fn request_page(b: &mut Browser, email: &str, note: &str, error: Option<&str>) -
 </form>"#,
         lead = request_lead(),
         csrf = b.csrf_field(),
+        honeypot = public_form::HONEYPOT_FIELD,
         error = error_line(error),
         email = esc(email),
         note = note_field(note),
@@ -382,6 +380,9 @@ async fn request_create(
             return Ok(refused);
         }
         let (email, note) = (params.text("email_address"), params.text("note"));
+        if public_form::caught(&params) {
+            return Ok(html(request_sent_page(&mut b, &signups::normalize(&email))));
+        }
         let mut tx = state.pool.begin().await?;
         match signups::request(&mut tx, &email, &note, false).await? {
             Ok(()) => {

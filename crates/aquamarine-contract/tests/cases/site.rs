@@ -27,6 +27,7 @@ pub const CASES: &[Case] = &[
     case("site/file-encodings", file_encodings),
     case("site/client-root-revalidates", client_root_revalidates),
     case("site/service-worker-scope", service_worker_scope),
+    case("site/launch-signups", launch_signups),
 ];
 
 /// Each docs page: its path, `<title>` text and `h1`.
@@ -126,6 +127,54 @@ fn home(env: &Env) -> Outcome {
     let resp = kim.get("/")?;
     page(&resp)?;
     contains(&resp, r#"href="/accounts">Open app"#)
+}
+
+/// The operators' launch list switch is read on each request: while it is
+/// off the homepage has no form and a post is a 404; once on, both take
+/// addresses, with no restart in between.
+fn launch_signups(env: &Env) -> Outcome {
+    let email = format!("launch-{}@example.com", Uuid::new_v4().simple());
+    let set = |on: bool| {
+        env.exec(
+            sqlx::query(
+                "INSERT INTO server_settings (key, value, updated_at) \
+                 VALUES ('launch_signups', jsonb_build_object('open', $1::boolean), now()) \
+                 ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+            )
+            .bind(on),
+        )
+    };
+    let run = || -> Outcome {
+        let mut visitor = Browser::new(env);
+        let post = |visitor: &mut Browser| {
+            let form = format!("email_address={email}&at=hero");
+            let body = ("application/x-www-form-urlencoded", form.into_bytes());
+            visitor.send("POST", "/launch_signups", "application/json", Some(body))
+        };
+        set(false)?;
+        if body(&visitor.get("/")?).contains(r#"action="/launch_signups""#) {
+            return Err("GET / shows the launch form while it is off".into());
+        }
+        status(&post(&mut visitor)?, 404)?;
+
+        set(true)?;
+        contains(&visitor.get("/")?, r#"action="/launch_signups""#)?;
+        status(&post(&mut visitor)?, 202)?;
+        let kept: i64 = env.scalar(
+            sqlx::query_scalar("SELECT count(*) FROM launch_signups WHERE email_address = $1")
+                .bind(&email),
+        )?;
+        if kept != 1 {
+            return Err(format!("expected the address stored once, found {kept}"));
+        }
+        Ok(())
+    };
+    let outcome = run();
+    env.exec(sqlx::query("DELETE FROM launch_signups WHERE email_address = $1").bind(&email))?;
+    env.exec(sqlx::query(
+        "DELETE FROM server_settings WHERE key = 'launch_signups'",
+    ))?;
+    outcome
 }
 
 /// Every stylesheet, script, image and icon the page links on this server
