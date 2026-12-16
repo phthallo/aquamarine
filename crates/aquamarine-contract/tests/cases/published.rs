@@ -272,6 +272,13 @@ fn attached_images(env: &Env) -> Outcome {
     has(&resp, "File not available")?;
     has(&resp, "Image not available")?;
     lacks(&resp, "Trips/")?;
+    // The link preview is the page's own card, never an image it shows.
+    let og_image = between(text(&resp), "<meta property=\"og:image\" content=\"", "\"");
+    if !og_image.is_some_and(|url| url.contains(&format!("/p/{slug}/preview.png?v=")))
+        || text(&resp).matches("og:image\"").count() != 1
+    {
+        return Err(format!("og:image is {og_image:?}"));
+    }
 
     let image = format!("/p/{slug}/files/Beach%20Day.png");
     let file = visitor.get(&image)?;
@@ -367,6 +374,21 @@ fn shown(env: &Env) -> Outcome {
              <meta property=\"og:type\" content=\"article\">\n"
         ),
     )?;
+    has(&resp, &format!("/p/{slug}/preview.png?v="))?;
+    has(
+        &resp,
+        &format!(
+            "<meta property=\"og:image:width\" content=\"1200\">\n\
+             <meta property=\"og:image:height\" content=\"630\">\n\
+             <meta property=\"og:image:alt\" content=\"{title}\">\n\
+             <meta name=\"twitter:card\" content=\"summary_large_image\">\n"
+        ),
+    )?;
+    let card = visitor.get(&format!("/p/{slug}/preview.png"))?;
+    status(&card, 200)?;
+    if card.header("content-type") != Some("image/png") || !card.bytes.starts_with(b"\x89PNG") {
+        return Err(format!("/p/{slug}/preview.png is not a PNG"));
+    }
     for piece in [
         r#"<html lang="en" data-theme="dark" data-accent="rose" data-font="sans""#.to_string(),
         r#":root[data-theme="dark"] { --accent: #123456; --focus: #123456;"#.to_string(),
@@ -674,6 +696,8 @@ fn password(env: &Env) -> Outcome {
         r#"aria-invalid="false" type="password" name="password" id="password" />"#,
     )?;
     lacks(&locked, "secret body")?;
+    lacks(&locked, "og:image")?;
+    status(&visitor.get(&format!("{path}/preview.png"))?, 404)?;
     has(
         &locked,
         r#"<html lang="en" data-theme="system" data-accent="orange""#,
@@ -718,6 +742,9 @@ fn password(env: &Env) -> Outcome {
     robots(&resp, Some("noindex"))?;
     has(&resp, "<head><title>Locked</title>\n")?;
     lacks(&resp, r#"<meta name="description""#)?;
+    lacks(&resp, "og:image")?;
+    // Unlocked or not, a locked page has no card.
+    status(&visitor.get(&format!("{path}/preview.png"))?, 404)?;
     page_policy(&resp)?;
     has(&resp, "<div class=\"prose\"><p>secret body</p>")?;
 
@@ -862,6 +889,15 @@ fn custom_domain(env: &Env) -> Outcome {
     page(&resp)?;
     page_policy(&resp)?;
     has(&resp, "<head><title>Beans</title>")?;
+    has(
+        &resp,
+        &format!("<meta property=\"og:image\" content=\"https://{host}/{slug}/preview.png?v="),
+    )?;
+    let card = visitor.get(&format!("/{slug}/preview.png"))?;
+    status(&card, 200)?;
+    if card.header("content-type") != Some("image/png") {
+        return Err(format!("/{slug}/preview.png is not a PNG"));
+    }
     // The stylesheet is on the domain too, ahead of its pages' addresses.
     stylesheet(&mut visitor, &resp)?;
     let moved = visitor.get(&format!("/{}", slug.to_uppercase()))?;

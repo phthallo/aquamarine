@@ -141,7 +141,7 @@ pub(super) fn site_response(b: &mut Browser, nonce: &str, page: &SitePage<'_>) -
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark">
     {description}
-    <meta name="csp-nonce" content="{nonce}" />
+    {preview}<meta name="csp-nonce" content="{nonce}" />
     <link rel="icon" href="{icon}" type="image/svg+xml">
     <script nonce="{nonce}">
 //<![CDATA[
@@ -188,6 +188,10 @@ try {{
 </html>
 "#,
         logo = logo(20),
+        preview = super::published::image_tags(
+            &format!("{}{}", crate::site::origin(), super::site_assets::PREVIEW),
+            crate::link_preview::SITE_ALT,
+        ),
         icon = versioned("/icon.svg"),
         app_css = versioned("/assets/app.css"),
         public_js = versioned("/assets/public.js"),

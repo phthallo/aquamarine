@@ -74,6 +74,9 @@ macro_rules! site_file {
 
 type Body = fn() -> Cow<'static, [u8]>;
 
+/// The site pages' link preview card.
+pub(crate) const PREVIEW: &str = "/assets/preview.png";
+
 /// Path, content type and body of every file.
 const FILES: &[(&str, &str, Body)] = &[
     ("/assets/app.css", CSS, app_css),
@@ -105,6 +108,7 @@ const FILES: &[(&str, &str, Body)] = &[
         "image/png",
         site_file!("grain-26.png"),
     ),
+    (PREVIEW, "image/png", crate::link_preview::site_card),
     ("/icon.svg", SVG, site_file!("icon.svg")),
     ("/icon.png", "image/png", site_file!("icon.png")),
     // Some browsers ask for it whatever the page links; unanswered, the

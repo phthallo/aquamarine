@@ -30,9 +30,13 @@ lettre = { version = "0.11.26", default-features = false, features = ["builder",
 # deny.toml does not allow.
 object_store = { version = "0.14.2", default-features = false, features = ["aws-base", "fs", "reqwest", "ring"] }
 regex = "1.13.1"
+# Draws link preview images with the fonts in assets/link-preview/.
+resvg = { version = "0.51", default-features = false, features = ["fontdb"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
 # RS256 checks on Google's ID tokens; already in the build through rustls.
 ring = "0.17.14"
+# Font character maps and advances for link previews; the version resvg uses.
+skrifa = { version = "0.50", default-features = false, features = ["std"] }
 rmcp ={ version = "3.10.0", default-features = false, features = ["server", "transport-streamable-http-server"] }
 # Expands the repeat rules of calendar feeds (RRULE, EXDATE, COUNT, BYSETPOS).
 rrule = "0.14.0"

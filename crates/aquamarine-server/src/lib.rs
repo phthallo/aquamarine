@@ -31,6 +31,7 @@ mod jobs;
 mod json_schema;
 mod key_ring;
 mod launch_signups;
+mod link_preview;
 mod mailer;
 pub mod migrate;
 mod outbound;
