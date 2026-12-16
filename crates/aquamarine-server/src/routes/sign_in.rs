@@ -209,7 +209,7 @@ fn sign_in_body(ways: Offered, csrf: &str, invited: &str) -> String {
     };
     if ways.google {
         body.push_str(&format!(
-            r#"<form class="stack tight" method="post" action="/session/google"><button class="gsi-btn" type="submit"><span class="gsi-logo">{GOOGLE_G}</span><span>Continue with Google</span></button>{csrf}</form>
+            r#"<form class="stack tight" method="post" action="/session/google"><button class="btn gsi-btn" type="submit"><span class="gsi-logo">{GOOGLE_G}</span><span>Continue with Google</span></button>{csrf}</form>
 "#
         ));
     }
@@ -1712,7 +1712,7 @@ mod tests {
             (
                 ways(true, true, false),
                 vec![
-                    "Continue with Google:gsi-btn",
+                    "Continue with Google:btn gsi-btn",
                     "Sign in with GitHub:btn",
                     "Use a passkey:btn",
                 ],
@@ -1721,7 +1721,7 @@ mod tests {
             (
                 ways(true, true, true),
                 vec![
-                    "Continue with Google:gsi-btn",
+                    "Continue with Google:btn gsi-btn",
                     "Email me a code:btn",
                     "Sign in with GitHub:btn",
                     "Use a passkey:btn",

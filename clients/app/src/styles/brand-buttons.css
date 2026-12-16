@@ -12,32 +12,36 @@
    - Text: Google Sans Medium 14/20. Google Sans is not licensed for other
      sites to serve, so the stack falls back as Google's own rendered button
      does.
-   - Padding: 12px before the logo, 10px between logo and text, 12px after
-     the text (the Android and Web figure). Rectangular shape.
+   - Padding: at least 12px before the logo and after the text, 10px
+     between them (the Android and Web figure).
+   - Shape and size: rectangular or pill, scaled as needed. Height, width,
+     corner radius and side padding come from the button it sits on (.btn on
+     the server page, the UI kit's Button in the app), so it matches the
+     other sign-in buttons. Their side padding is 12px or more.
    - Logo: the standard colour G, never recoloured or resized, on a white
-     background, so the dark theme puts it on a white circle.
-   - Height 40px and the 18px G in a 20px box are the sizes of Google's
-     rendered button (Identity Services, size "large"). The guidelines allow
-     scaling to width with the logo and text centred. */
+     background, so the dark theme puts it on a white circle. The 18px G in
+     a 20px box is the size in Google's rendered button.
+   Light theme in light mode and dark theme in dark mode: each is an outline
+   button close to the page's own (fill near --bg, a 1px grey stroke), where
+   the neutral theme has no stroke and reads as a filled button.
+   The server joins this file after its own application.css, so
+   `button.gsi-btn` wins over `button.btn` there; in the app it is
+   unlayered, so it wins over the UI kit's Tailwind classes. */
 :root { --gsi-fill: #ffffff; --gsi-line: #747775; --gsi-ink: #1f1f1f; --gsi-logo-bg: transparent; }
 [data-theme="dark"] { --gsi-fill: #131314; --gsi-line: #8e918f; --gsi-ink: #e3e3e3; --gsi-logo-bg: #ffffff; }
 @media (prefers-color-scheme: dark) {
   [data-theme="system"] { --gsi-fill: #131314; --gsi-line: #8e918f; --gsi-ink: #e3e3e3; --gsi-logo-bg: #ffffff; }
 }
-.gsi-btn {
-  display: inline-flex; align-items: center; justify-content: center; gap: 10px;
-  height: 40px; padding: 0 12px;
-  border: 1px solid var(--gsi-line); border-radius: 4px;
+button.gsi-btn {
+  gap: 10px;
+  border: 1px solid var(--gsi-line);
   background: var(--gsi-fill); color: var(--gsi-ink);
-  font-family: "Google Sans", Roboto, Arial, sans-serif; font-weight: 500; font-size: 14px; line-height: 20px; letter-spacing: 0.25px;
-  white-space: nowrap; cursor: pointer;
-  transition: background-color 120ms var(--ease-out), transform 120ms var(--ease-out);
+  font-family: "Google Sans", Roboto, Arial, sans-serif; font-weight: 500; font-size: 14px; line-height: 20px;
 }
 /* Google's rendered button lays an 8% layer of its text colour over the fill on hover. */
-.gsi-btn:hover { background: color-mix(in srgb, var(--gsi-ink) 8%, var(--gsi-fill)); }
-.gsi-btn:active { transform: scale(0.97); }
-.gsi-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.gsi-btn:disabled { opacity: 0.38; cursor: default; }
+button.gsi-btn:hover { background: color-mix(in srgb, var(--gsi-ink) 8%, var(--gsi-fill)); color: var(--gsi-ink); }
+button.gsi-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+button.gsi-btn:disabled { opacity: 0.38; cursor: default; }
 .gsi-btn .gsi-logo { display: inline-grid; place-items: center; flex: none; width: 20px; height: 20px; border-radius: 50%; background: var(--gsi-logo-bg); }
 .gsi-btn .gsi-logo svg { width: 18px; height: 18px; }
 

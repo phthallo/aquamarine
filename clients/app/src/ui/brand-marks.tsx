@@ -1,4 +1,5 @@
 import type { JSX } from "solid-js";
+import { Button } from "~/ui/button";
 
 // Google's standard colour G, as Google's branding guidelines require it:
 // never recoloured or resized. The same paths are in the server's
@@ -12,15 +13,15 @@ export const GoogleG = () => (
   </svg>
 );
 
-// "Continue with Google" in Google's own button style (.gsi-btn in
-// application.css), not the app's Button: the branding guidelines allow
-// only Google's themes.
-export function GoogleButton(props: { onClick: () => void; disabled?: boolean; class?: string; children?: JSX.Element }) {
+// "Continue with Google": the app's Button for size and shape, with the
+// colours and type of Google's own theme (.gsi-btn in brand-buttons.css),
+// as the branding guidelines require.
+export function GoogleButton(props: { onClick: () => void; disabled?: boolean; size?: "default" | "lg"; class?: string; children?: JSX.Element }) {
   return (
-    <button type="button" class={props.class ? `gsi-btn ${props.class}` : "gsi-btn"} disabled={props.disabled} onClick={() => props.onClick()}>
+    <Button variant="outline" size={props.size} class={props.class ? `gsi-btn ${props.class}` : "gsi-btn"} disabled={props.disabled} onClick={() => props.onClick()}>
       <span class="gsi-logo"><GoogleG /></span>
       <span>{props.children ?? "Continue with Google"}</span>
-    </button>
+    </Button>
   );
 }
 
