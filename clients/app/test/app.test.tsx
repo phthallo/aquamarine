@@ -182,6 +182,29 @@ describe("app", () => {
     store.stop();
   }, 10000);
 
+  it("asks a server set before Google sign-in again, offers Google first and signs in through it in the browser", async () => {
+    const server = fakeServer({ signIn: { google: true }, githubReady: 0 });
+    // Stored by an earlier version, which knew only GitHub and email.
+    const store = new Store(memoryStorage({ server: "https://s", signin_github: "true", signin_email: "true" }), { fetch: server.fetch });
+    const { container } = render(() => <App store={store} />);
+    await wait();
+    const choices = [...container.querySelectorAll<HTMLButtonElement>(".gate-main .stack.tight button")];
+    expect(choices.map((b) => b.textContent)).toEqual(["Continue with Google", "Sign in with GitHub", "Sign in with email"]);
+    // Google's button keeps Google's own style, and nothing beside it is filled.
+    expect(choices[0]!.classList.contains("gsi-btn")).toBe(true);
+    expect(choices.some((b) => b.classList.contains("bg-primary"))).toBe(false);
+    expect(container.textContent).toContain("Any of these creates your account.");
+
+    fireEvent.click(choices[0]!);
+    await wait();
+    expect(container.textContent).toContain("Finish signing in with Google in your browser.");
+    expect(container.textContent).not.toContain("Use a code instead");
+    await wait(3100);
+    expect(server.state.requests.filter((r) => r.path === "/session/google/web/token").map((r) => r.body)).toEqual([{ code: "web-code" }]);
+    expect(store.signedIn).toBe(true);
+    store.stop();
+  }, 10000);
+
   it("falls back to GitHub's device code on request", async () => {
     const server = fakeServer({ newUser: true, signIn: { email: false }, githubReady: 0 });
     const store = new Store(memoryStorage({ server: "https://s" }), { fetch: server.fetch });

@@ -390,6 +390,43 @@ describe("settings", () => {
     }
   });
 
+  it("lists the ways to sign in, disconnects Google in the web app and keeps the last way in", async () => {
+    const provider = (linked: boolean, account: string | null, can_disconnect: boolean) => ({ offered: true, linked, account, can_disconnect });
+    const signInMethods = { email_address: "sam@example.com", email_codes: false, passkeys: 0, google: provider(true, "sam@gmail.com", true), github: provider(true, "sam", true) };
+    // The web app's page carries the browser session's CSRF token.
+    const meta = Object.assign(document.createElement("meta"), { name: "csrf-token", content: "csrf-1" });
+    document.head.append(meta);
+    try {
+      const { server, el, rowOf } = await open({}, "sign-in-and-devices", { signInMethods });
+      await tick(); await tick();
+      const group = [...el.querySelectorAll<HTMLElement>(".group")].find((g) => g.querySelector("h2")?.textContent === "Sign-in methods")!;
+      // No emailed codes on this server, so no Email code row.
+      expect([...group.querySelectorAll(".row label")].map((l) => l.textContent)).toEqual(["Google", "GitHub"]);
+      expect(rowOf("Google").textContent).toContain("sam@gmail.com");
+
+      rowOf("Google").querySelector("button")!.click();
+      await tick();
+      [...document.querySelectorAll<HTMLButtonElement>("[role=dialog] button")].find((b) => b.textContent === "Disconnect")!.click();
+      await tick(); await tick(); await tick();
+      const sent = server.state.requests.find((r: { method: string; path: string }) => r.method === "DELETE" && r.path === "/session/google");
+      expect(sent?.headers).toMatchObject({ "X-CSRF-Token": "csrf-1" });
+      expect(sent?.body).toEqual({ return_to: "/a1/app/settings/sign-in-and-devices" });
+      expect(rowOf("Google").textContent).toContain("Not connected");
+
+      // GitHub is now the only way in: its Disconnect stays off, with the reason.
+      server.state.signInMethods.github = provider(true, "sam", false);
+      el.remove();
+      const again = await open({}, "sign-in-and-devices", { signInMethods: server.state.signInMethods });
+      await tick(); await tick();
+      const github = again.rowOf("GitHub");
+      expect(github.querySelector("button")!.disabled).toBe(true);
+      expect(github.textContent).toContain("Add a passkey or connect Google before you disconnect GitHub.");
+      again.el.remove();
+    } finally {
+      meta.remove();
+    }
+  });
+
   it("adds a runner only from a desktop that holds the whole key, showing its token and setup commands once", async () => {
     const runners = [{ id: "r0", name: "Old box", registered: true, approved: false, created_at: "2026-12-01T10:00:00Z", last_used_at: null, runs_workflows: false }];
     const screen = async (whole: boolean) => {
