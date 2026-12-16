@@ -42,7 +42,8 @@ const WIDTH_MAX = 520;
 const COLLAPSE_BELOW = RAIL_WIDTH + 100;
 
 // The member's `sidebar` preference, so the layout follows them to every device.
-interface Saved { order?: string[]; hidden?: string[]; shown?: string[]; width?: number | undefined; collapsed?: boolean | undefined }
+interface Saved { order?: string[]; hidden?: string[]; shown?: string[]; width?: number | undefined }
+const COLLAPSED = "aquamarine.sidebar-collapsed";
 
 function saved(store: Store): Saved {
   const value = store.preferences.sidebar;
@@ -246,16 +247,23 @@ export function SidebarNav(props: {
 // The sidebar's width, as the `--sidebar` the app grid reads. A drag is
 // saved once, on release. Past COLLAPSE_BELOW it snaps to the icon rail, and
 // the last full width is kept for when it is dragged open again.
+// Collapsed is kept per device, and the drag and the toggle share it; the
+// width follows the member.
 export function sidebarWidth(store: Store) {
   const live = useStore(store);
   const [dragged, setDragged] = createSignal<number | null>(null);
+  const [closed, setClosed] = createSignal((() => { try { return localStorage.getItem(COLLAPSED) === "1"; } catch { return false; } })());
+  const keep = (value: boolean) => {
+    setClosed(value);
+    try { localStorage.setItem(COLLAPSED, value ? "1" : "0"); } catch { /* storage unavailable */ }
+  };
   const full = () => {
     const px = Number(saved(live()).width);
     return px >= WIDTH_MIN && px <= WIDTH_MAX ? Math.max(px, widthMin()) : widthDefault();
   };
   const collapsed = () => {
     const px = dragged();
-    return px === null ? saved(live()).collapsed === true : px === RAIL_WIDTH;
+    return px === null ? closed() : px === RAIL_WIDTH;
   };
   const width = () => (collapsed() ? RAIL_WIDTH : dragged() ?? full());
   const set = (px: number, done: boolean) => {
@@ -263,10 +271,10 @@ export function sidebarWidth(store: Store) {
     const next = rail ? RAIL_WIDTH : Math.round(Math.min(WIDTH_MAX, Math.max(widthMin(), px)));
     if (!done) return setDragged(next);
     setDragged(null);
-    if (rail) return save(store, { collapsed: true });
-    save(store, { width: next === widthDefault() ? undefined : next, collapsed: undefined });
+    keep(rail);
+    if (!rail) save(store, { width: next === widthDefault() ? undefined : next });
   };
-  return { width, collapsed, set };
+  return { width, collapsed, set, toggle: () => keep(!collapsed()) };
 }
 
 // A handle on the sidebar's right edge. Double-click goes back to the default.

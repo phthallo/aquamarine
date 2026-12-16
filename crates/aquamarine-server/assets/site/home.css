@@ -217,7 +217,8 @@ body.site:has(> .home) svg.logo { display: inline-block; }
 .home-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .home-tabs { display: flex; align-items: center; gap: 10px; padding: 6px 8px 0; background: var(--surface-2); border-bottom: 1px solid var(--line); font-size: 13px; color: var(--ink-2); }
 .home-tabs > [data-label] { display: inline-flex; }
-.home-tabs > span:first-child { display: inline-flex; align-items: center; gap: 12px; padding: 5px 10px 5px 12px; background: var(--bg); border: 1px solid var(--line); border-bottom: 0; border-radius: 6px 6px 0 0; margin-bottom: -1px; color: var(--ink); }
+.home-tabs > .home-sidebar-toggle { margin-bottom: 4px; color: var(--ink-3); }
+.home-tabs > .home-tab { display: inline-flex; align-items: center; gap: 12px; padding: 5px 10px 5px 12px; background: var(--bg); border: 1px solid var(--line); border-bottom: 0; border-radius: 6px 6px 0 0; margin-bottom: -1px; color: var(--ink); }
 .home-tabs b { font-weight: 400; }
 .home-tabs svg { width: 13px; height: 13px; }
 .home-tabs .home-icons { margin: 0 4px 4px auto; }

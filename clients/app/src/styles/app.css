@@ -272,6 +272,8 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .workspace .tabs .tab-list { display: flex; align-self: stretch; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .workspace .tabs .spacer { flex: 1; }
 .workspace .tabs .icon-btn { min-width: 24px; min-height: 24px; }
+.workspace .tabs .sidebar-toggle { flex: none; color: var(--ink-3); }
+@media (hover: hover) and (pointer: fine) { .workspace .tabs .sidebar-toggle:hover { color: var(--ink); } }
 /* A touch drag starts after a long press (dnd.ts), so a swipe scrolls. */
 .tab, .wtab { touch-action: pan-x; -webkit-touch-callout: none; }
 .side nav a { touch-action: pan-y; -webkit-touch-callout: none; }

@@ -61,6 +61,8 @@ export interface Workspace {
   switcher: HTMLElement;
   // The main view's tabs by name, for screens where the tab strip is hidden.
   tabs(): { label: string; active: boolean }[];
+  // Whether the main view's tab strip starts at the left edge, so `lead` shows.
+  stripAtLeft(): boolean;
   activateTab(i: number): void;
   closeTab(i: number): void;
   // Opens the tab closed last again; false when none was closed.
@@ -91,7 +93,9 @@ export interface Workspace {
 // `layout` preference. The shell builds screens; this module decides where
 // they go and which tab they belong to. Dropping on a leaf's edge splits
 // it; dropping on its middle adds a tab.
-export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = false }: { onTabChange: () => void; restoreTab?: boolean }): Workspace {
+// `lead` is drawn first in the main view's tab strip while that strip
+// starts at the workspace's left edge.
+export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = false, lead }: { onTabChange: () => void; restoreTab?: boolean; lead?: () => JSX.Element }): Workspace {
   const main = document.createElement("div");
   main.className = "main";
   const el = document.createElement("div");
@@ -478,6 +482,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     });
     return (
       <div class="tabs" ref={(head) => listTarget(head, ".tab", acceptsTab, dropOnTabs)}>
+        <Show when={lead && stripAtLeft()}>{lead!()}</Show>
         <div class="tab-list" role="tablist" ref={list}
           onWheel={(e) => {
             // A mouse wheel only scrolls up and down: turn it sideways over a full strip.
@@ -710,6 +715,14 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     );
   }
 
+  // A pane shown full screen covers the sidebar, so no strip counts then.
+  const stripAtLeft = () => {
+    if (full()) return false;
+    const node = leaves(layout).find((n) => n.type === "main");
+    const r = node && geometry().rects.get(node);
+    return !!r && r.x[0] === 0 && r.x[1] === 0;
+  };
+
   function MainPane(props: { node: MainNode }) {
     const node = props.node;
     const s = useStore(store);
@@ -891,6 +904,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     main,
     switcher,
     tabs: () => (tick(), layout.tabs.map((tab, i) => ({ label: tabName(tab), active: i === layout.active }))),
+    stripAtLeft,
     activateTab: activate,
     closeTab,
     reopenTab,

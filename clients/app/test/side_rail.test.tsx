@@ -7,14 +7,16 @@ import { fakeServer, memoryStorage } from "./fake_server.js";
 import { Shell } from "../src/screens/shell";
 import { screen } from "./screen_media";
 import { preload } from "./preload";
+import { createSource } from "../src/editor/source";
 
 beforeAll(() => preload("screens/today"));
 
-afterEach(() => { vi.unstubAllGlobals(); document.body.replaceChildren(); });
+afterEach(() => { vi.unstubAllGlobals(); document.body.replaceChildren(); localStorage.removeItem("aquamarine.sidebar-collapsed"); });
 
-async function mount(sidebar: object = {}) {
+async function mount(sidebar: object = {}, { collapsed = false, layout }: { collapsed?: boolean; layout?: object } = {}) {
   screen(1440, 900, "fine");
-  const server = fakeServer({ preferences: { sidebar } });
+  if (collapsed) localStorage.setItem("aquamarine.sidebar-collapsed", "1");
+  const server = fakeServer({ preferences: { sidebar, ...(layout && { layout }) } });
   const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
   await store.refresh();
   location.hash = "#/today";
@@ -63,12 +65,56 @@ describe("the desktop sidebar", () => {
     dispose();
   });
 
-  it("keeps the column, with search moved into it, and drops the Notes panel when the sidebar was dragged narrow", async () => {
-    const { root, side, dispose } = await mount({ collapsed: true });
+  it("keeps the column, with search moved into it, and drops the Notes panel when the sidebar was collapsed on this device", async () => {
+    const { root, side, dispose } = await mount({}, { collapsed: true });
     expect(side.querySelector(".side-panel")).toBeNull();
     expect(labels(side.querySelector(".side-rail > .rail-end"))).toEqual(["Switch workspace: Personal", "Search and commands"]);
     expect(side.querySelectorAll(".rail-nav nav a").length).toBeGreaterThan(0);
     expect(root.querySelector<HTMLElement>(".app")!.style.getPropertyValue("--sidebar")).toBe("56px");
+    dispose();
+  });
+
+  it("collapses and expands from the button at the start of the tab strip, which keeps focus and says whether the panel is open", async () => {
+    const { side, root, dispose } = await mount();
+    const button = root.querySelector<HTMLButtonElement>(".workspace .tabs .sidebar-toggle")!;
+    expect(button.nextElementSibling?.getAttribute("role")).toBe("tablist");
+    expect(root.querySelectorAll(".sidebar-toggle")).toHaveLength(1);
+    expect([button.getAttribute("aria-label"), button.getAttribute("aria-expanded")]).toEqual(["Collapse sidebar", "true"]);
+    button.focus();
+    fireEvent.click(button);
+    await vi.waitFor(() => expect(side.querySelector(".side-panel")).toBeNull());
+    expect([button.getAttribute("aria-label"), button.getAttribute("aria-expanded")]).toEqual(["Expand sidebar", "false"]);
+    expect(document.activeElement).toBe(button);
+    fireEvent.click(button);
+    await vi.waitFor(() => expect(side.querySelector(".side-panel")).not.toBeNull());
+    expect(button.getAttribute("aria-expanded")).toBe("true");
+    dispose();
+  });
+
+  it("puts the button above the bell when a widget pane, not the tab strip, is at the left edge", async () => {
+    const layout = { tabs: [{ route: "today" }], active: 0, root: { type: "split", dir: "row", children: [{ type: "leaf", widgets: [{ kind: "recent" }] }, { type: "main" }], sizes: [1, 2] } };
+    const { side, root, dispose } = await mount({}, { layout });
+    const bottom = side.querySelectorAll(".side-rail > .rail-end")[1];
+    expect(labels(bottom)).toEqual(["Collapse sidebar", "Notifications"]);
+    expect(root.querySelector(".workspace .tabs .sidebar-toggle")).toBeNull();
+    dispose();
+  });
+
+  it("toggles on Ctrl+\\ with focus in the source editor, and leaves Shift+Ctrl+\\ to the editor's matching bracket", async () => {
+    const { side, root, dispose } = await mount();
+    const host = document.createElement("div");
+    root.querySelector(".main")!.append(host);
+    const view = createSource(host, "(a)", { placeholder: "", onChange: () => {} });
+    view.focus();
+    const press = (shiftKey: boolean) => view.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key: shiftKey ? "|" : "\\", code: "Backslash", keyCode: 220, ctrlKey: true, shiftKey, bubbles: true, cancelable: true }));
+    press(false);
+    await vi.waitFor(() => expect(side.querySelector(".side-panel")).toBeNull());
+    press(true);
+    expect(view.state.selection.main.head).toBe(3);
+    expect(side.querySelector(".side-panel")).toBeNull();
+    press(false);
+    await vi.waitFor(() => expect(side.querySelector(".side-panel")).not.toBeNull());
+    view.destroy();
     dispose();
   });
 });
