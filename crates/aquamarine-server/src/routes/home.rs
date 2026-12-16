@@ -374,7 +374,7 @@ fn cta(release: Option<&str>, signed_in: bool) -> String {
     };
     format!(
         r#"<div class="home-cta">
-        <p class="home-cta-row"><a class="home-btn is-primary" href="{web}">{WEB_LABEL}{ARROW}</a><a class="home-btn" href="/docs/self-hosting">Host your own</a></p>
+        <p class="home-cta-row"><a class="btn-primary big" href="{web}">{WEB_LABEL}{ARROW}</a><a class="btn big" href="/docs/self-hosting">Host your own</a></p>
         <p class="home-cta-meta">{meta}</p>
       </div>"#,
         web = web_path(signed_in),
@@ -384,7 +384,7 @@ fn cta(release: Option<&str>, signed_in: bool) -> String {
 /// The closing band's buttons: the web app, and self-hosting as a link.
 fn close_cta(signed_in: bool) -> String {
     format!(
-        r#"<p class="home-cta-row"><a class="home-btn is-primary" href="{web}">{WEB_LABEL}{ARROW}</a><a href="/docs/self-hosting">Host your own</a></p>"#,
+        r#"<p class="home-cta-row"><a class="btn-primary big" href="{web}">{WEB_LABEL}{ARROW}</a><a href="/docs/self-hosting">Host your own</a></p>"#,
         web = web_path(signed_in),
     )
 }
@@ -538,7 +538,7 @@ mod tests {
         assert!(none.contains("No desktop release yet"));
         assert!(!none.contains(r#"href="/download""#));
         assert_eq!(
-            none.matches(r#"class="home-btn is-primary" href="/session/new">Open in browser"#)
+            none.matches(r#"class="btn-primary big" href="/session/new">Open in browser"#)
                 .count(),
             2
         );

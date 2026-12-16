@@ -17,6 +17,19 @@ export const HOME_CSS = `
 .search-copy { padding: 24px 28px; display: grid; gap: 12px; align-content: start; }
 .search-copy header h1 { margin: 0; font-size: var(--text-xl, 22px); }
 .app-preview.is-widget .page { padding: 12px; }
+/* A Today copy too short for the timeline and the daily note tray, as the
+   app drops the tray in a narrow pane. */
+.is-short .today-timeline > .today-tray { display: none; }
+/* Edges to nodes below the centre run under its label. */
+.app-preview.is-widget .link-graph-canvas a.gnode.centre .glabel { background: var(--bg); }
+.calendar-copy, .calendar-copy .workspace, .calendar-copy .leaf, .calendar-copy .leaf-body, .calendar-copy .main, .calendar-copy .page { height: 100%; box-sizing: border-box; }
+.calendar-copy .page { padding: 16px 20px; }
+.mcp-copy { display: grid; gap: 8px; align-content: start; height: 100%; padding: 14px 16px; box-sizing: border-box; background: var(--bg); color: var(--ink); font-size: var(--text-sm); line-height: 1.5; }
+.mcp-copy p { margin: 0; }
+.mcp-copy header { display: flex; align-items: center; justify-content: space-between; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.mcp-me { justify-self: end; max-width: 90%; padding: 6px 10px; border-radius: var(--radius-lg); background: var(--surface-2); }
+.mcp-tool { justify-self: start; display: flex; gap: 8px; padding: 2px 8px; border: 1px solid var(--line); border-radius: 999px; font: var(--text-xs) var(--font-mono); color: var(--ink-2); }
+.mcp-tool span { color: var(--link); }
 .app-preview.is-side { background: var(--surface-2); }
 /* The copies are drawn whole: the app skips off-screen tree rows, which an
    inert copy never brings back. */
@@ -43,9 +56,9 @@ export const HOME_CSS = `
 .devices-phone-body .doc { padding: 24px 16px 0; }
 .devices-phone-body .title-heading { font-size: 22px; }
 .devices-phone-body .doc .prose { font-size: 14px; }
-/* A phone-width copy takes the app's own narrow note padding. */
+/* A phone-width note copy takes the app's own narrow note padding. */
 @container (max-width: 520px) {
-  .app-preview .page { padding: 0; }
+  .app-preview .page:has(.doc) { padding: 0; }
   .doc { padding: 20px 20px 0; }
   .doc .prose { font-size: var(--text-base); }
 }

@@ -75,9 +75,16 @@ export function mountHomePreview(slot: HTMLElement) {
 // modules with it, and the build would split those out of the app's
 // startup chunks. The canvas and the extension pages are larger and load
 // when shown.
+export function prefetchReplicas() {
+  void import("./home_replicas/canvas");
+  void import("./home_replicas/calendar");
+  void import("./home_replicas/extensions");
+}
+
 export async function mountReplica(slot: HTMLElement) {
   const name = slot.dataset.replica || "";
   if (name === "artists") return (await import("./home_replicas/canvas")).mountCanvas(slot, mount);
+  if (name === "students-week") return (await import("./home_replicas/calendar")).mountCalendar(slot, mount);
   if (name === "recipe" || name === "person") return (await import("./home_replicas/extensions")).mountExtension(slot, name, mount);
   mountScreen(slot, name, mount);
 }

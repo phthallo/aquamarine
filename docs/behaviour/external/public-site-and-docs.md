@@ -40,13 +40,20 @@ The home page shows copies of the app on sample data. Nothing is sent to the ser
 
 - **Hero.** The heading and lead line, then "Open in browser" (filled; it goes to the sign-in screen, or to the accounts list when signed in) and an outlined "Host your own". Under them a line reads "No desktop release yet", or "Desktop app for Linux" linking `/download` followed by "Version x" when there is a release. The sample app window follows.
 - **App window.** A sample window with Today, Calendar, Lists and People tabs, a sidebar tree of sample notes (one starred) and a toolbar. A note in the tree opens the Notes screen. At 1100px wide or less the tree is hidden and a Notes tab takes its place. People lists four people; choosing one opens their page, and a back button returns to the list. Arrow keys, Home and End move between the tabs. Today is drawn by the web app's own Today screen code.
-- **"The second brain for developers / artists / students / everyone".** The heading's last word changes with four tabs ("Developers", "Artists", "Students", "Everyone"), each showing a sample: a meeting note with code and tasks, a canvas used as a mood board, lecture notes with wikilinks and due dates, and the Today screen. Every 4 seconds the next tab is selected, only while the section is on screen and the browser tab is visible. Hovering or focusing inside the section pauses it. Once the visitor picks a tab it stops for good. With reduced motion it never starts. The tabs take arrow keys, Home and End.
-- **"With Aquamarine, you can…".** Five tabs, with no cycling: "turn notes into tasks", "plan the day", "ask your notes", "cook for six" and "remember people". Each shows a copy of the app (suggestions in a note, the Today timeline, search answering from notes, a scaled recipe, a person's page) with caption tags.
-- **"Build a knowledge base that works for you".** Five tiles: Wikilinks (a note with "Linked from"), Links widget (a graph up to two steps out), Folders (notes nested under notes, sidebar sections), Search and ask (with an AI model, Ctrl+J answers from the notes) and Plain Markdown (the desktop app keeps a folder of .md files that Obsidian can open).
+- **"The second brain for developers / artists / students / everyone".** The heading's last word changes with four tabs ("Developers", "Artists", "Students", "Everyone") in the app's segmented control. Each tab shows three panes of the app, a large one and two beside it (stacked on phones), with a one-line caption:
+  - Developers: a meeting note with code and tasks, the Links widget's graph of that note one step out, and Claude Code reading and editing notes over MCP.
+  - Artists: a canvas used as a mood board, a references note with "Linked from", and a note where the AI proposes a task from a line.
+  - Students: the Calendar week with lectures and coursework due dates, lecture notes with wikilinks, and Today fitting coursework into free time.
+  - Everyone: the Today screen, a recipe scaled by servings, and a person's page.
+
+  The panes load when the section comes near the screen, so a tab shows its panes as soon as it is picked. Every 4 seconds the next tab is selected, only while the section is on screen and the browser tab is visible. Hovering or focusing inside the section pauses it. Once the visitor picks a tab it stops for good. With reduced motion it never starts. The tabs take arrow keys, Home and End.
+- **"Build a knowledge base that works for you".** Three tiles: Folders (notes nested under notes, sidebar sections), Search and ask (with an AI model, Ctrl+J answers from the notes) and Plain Markdown (the desktop app keeps a folder of .md files that Obsidian can open).
 - **"Same note, every screen".** One note on a computer and on a phone.
 - **"Yours to keep".** Three tiles: Encrypted (note titles and bodies are encrypted on the device; key setup needs the desktop app), Works offline (changes wait on the device and sync when the server is back) and Your server (Docker and Postgres, GPL-3.0-or-later, with a link to the self-hosting docs).
-- **"Bring your own AI".** Anthropic with the visitor's own key, a local model through Ollama, or none, with a link to connect an MCP client and a sample chat of a client saving a recipe and adding a task.
-- **"Start your second brain".** A navy band with "Open in browser" and a "Host your own" link, then the shared footer.
+- **"Bring your own AI".** One line (Anthropic with the visitor's own key, a local model through Ollama, or none), chips for Anthropic, Ollama, OpenAI-compatible and MCP, and a link to connect an MCP client.
+- **"Start your second brain".** A dusk band with a filled "Open in browser" button and a "Host your own" link, then the shared footer.
+
+Below the hero the page uses the app's colours, buttons and chips, and follows the light or dark theme. Only the hero and the closing band keep the dusk colours in every theme.
 
 A **theme picker** changes the page's look. The choice is remembered in the browser. Opening `/?theme=<id>` previews a theme without remembering it.
 
