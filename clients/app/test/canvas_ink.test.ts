@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { moveNodes } from "../src/canvas/edit";
 import { MAX_POINTS, erasedBy, makeStroke, readInk, writeInk, type InkPoint, type Stroke } from "../src/canvas/ink";
 import { INK } from "../src/canvas/merge";
-import { PenInput, type PointerLike } from "../src/canvas/pen_input";
+import { PenInput, pressTool, type PointerLike } from "../src/canvas/pen_input";
 
 const stroke = (id: string, points: InkPoint[], size = 4): Stroke => ({ id, points, size });
 
@@ -95,9 +95,16 @@ describe("pen input", () => {
     ["pen's eraser end", ev("pen", { buttons: 32 }), "pen", "erase"],
     ["mouse with the eraser tool", ev("mouse"), "eraser", "erase"],
     ["finger with the pen tool", ev("touch"), "pen", "pass"],
-    ["finger with the eraser tool", ev("touch"), "eraser", "pass"]
+    ["finger with the eraser tool", ev("touch"), "eraser", "pass"],
+    ["mouse with Shift, pen tool", ev("mouse", { shiftKey: true }), "pen", "pass"],
+    ["pen with Ctrl, eraser tool", ev("pen", { ctrlKey: true }), "eraser", "pass"]
   ] as const)("%s", (_name, e, tool, wanted) => {
     expect(input().down(e, tool)).toBe(wanted);
+  });
+
+  it.each(["select", "hand", "pen", "eraser"] as const)("presses with Shift, Ctrl or Cmd act as Select with the %s tool", (tool) => {
+    expect([{}, { shiftKey: true }, { ctrlKey: true }, { metaKey: true }, { ctrlKey: true, shiftKey: true }].map((mods) => pressTool(tool, mods)))
+      .toEqual([tool, "select", "select", "select", "select"]);
   });
 
   it("takes every coalesced move, only from the drawing pointer, and gives a pressureless pen a middle pressure", () => {
