@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach, beforeAll } from "vitest";
 import { render } from "solid-js/web";
+import { fireEvent } from "@solidjs/testing-library";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { Shell } from "../src/screens/shell";
@@ -39,9 +40,26 @@ describe("the desktop sidebar", () => {
 
     const panel = side.querySelector(".side-panel")!;
     expect(labels(panel.querySelector(".panel-head"))).toEqual(["Switch workspace: Personal", "Search and commands"]);
-    expect(labels(panel.querySelector(".note-actions"))).toEqual(["Daily note", "New note", "More new items"]);
+    expect(labels(panel.querySelector(".note-actions"))).toEqual(["New note", "More new items", "New folder"]);
     expect(panel.querySelector("nav")).toBeNull();
-    expect(bottom.compareDocumentPosition(panel.querySelector("button[aria-label='New note']")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(bottom.compareDocumentPosition(panel.querySelector(".note-actions button")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    dispose();
+  });
+
+  it("opens today's note from the New note menu by keyboard", async () => {
+    const { side, dispose } = await mount();
+    const trigger = side.querySelector<HTMLElement>(".note-actions button[aria-label='More new items']")!;
+    trigger.focus();
+    fireEvent.keyDown(trigger, { key: "Enter" });
+    const items = await vi.waitFor(() => {
+      const found = [...document.querySelectorAll<HTMLElement>("[role=menuitem]")];
+      return found.length ? found : Promise.reject(new Error("no menu"));
+    });
+    expect(items.map((m) => m.textContent?.trim())).toEqual(["Note", "Daily note", "Canvas", "Section"]);
+    const daily = items[1];
+    daily.focus();
+    fireEvent.keyDown(daily, { key: "Enter" });
+    await vi.waitFor(() => expect(location.hash).toMatch(/^#\/page\//));
     dispose();
   });
 
