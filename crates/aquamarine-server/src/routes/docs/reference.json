@@ -1935,6 +1935,14 @@
         },
         {
           "verbs": [
+            "GET"
+          ],
+          "path": "/settings/sign_in_methods",
+          "scope": "full",
+          "description": "The signed-in identity's ways to sign in: its address and whether this server sends emailed codes, how many passkeys it has, and for GitHub and Google whether the server offers them, whether one is linked (with the GitHub login or Google address), and `can_disconnect`, false when disconnecting would leave no way to sign in."
+        },
+        {
+          "verbs": [
             "POST"
           ],
           "path": "/settings/passkeys",

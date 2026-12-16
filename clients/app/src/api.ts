@@ -1,6 +1,6 @@
 import type {
   Answer, AskSettings, Autoplan, Calendar, CalendarEvent, CalendarFeed, Change, Device, FocusSession, FocusThen,ImportResult, Me, Members, Notification, Page, PageKind, Parsed, Passkey, PasskeyOptions, Project, Provider, Report, Routine, RoutineAttrs,
-  SearchResults, StoredAttachment, TagUse, Task, Today, Webhook
+  SearchResults, SignInMethodList, StoredAttachment, TagUse, Task, Today, Webhook
 } from "./types";
 import type { PageVersion, PageVersionText } from "./types";
 import type { AdminStats, CrashGroup } from "./types";
@@ -574,6 +574,7 @@ export class Api {
   }
   renamePasskey(id: string, name: string) { return this.patch<Passkey>(`/settings/passkeys/${id}`, { name }); }
   deletePasskey(id: string) { return this.delete(`/settings/passkeys/${id}`); }
+  signInMethods() { return this.get<SignInMethodList>("/settings/sign_in_methods"); }
 
   // Settings data
   // The workspace as one JSON file, or the pages as an Obsidian vault zip.

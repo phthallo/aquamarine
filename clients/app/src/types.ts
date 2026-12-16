@@ -593,6 +593,24 @@ export interface Passkey {
   created_at: string;
 }
 
+// GET /settings/sign_in_methods.
+export interface LinkedProvider {
+  offered: boolean;
+  linked: boolean;
+  // The GitHub login or the Google address, when linked.
+  account: string | null;
+  // False when not linked, or when it is the last way to sign in.
+  can_disconnect: boolean;
+}
+
+export interface SignInMethodList {
+  email_address: string;
+  email_codes: boolean;
+  passkeys: number;
+  github: LinkedProvider;
+  google: LinkedProvider;
+}
+
 // WebAuthn creation options as the server answers them, with the signed
 // challenge the attestation is sent back with.
 export interface PasskeyOptions {

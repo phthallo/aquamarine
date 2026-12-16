@@ -43,6 +43,7 @@ pub const CASES: &[Case] = &[
         invitations_limited_after_delete,
     ),
     case("settings/passkeys", passkeys),
+    case("settings/sign-in-methods", sign_in_methods),
     case("settings/passkeys-registration", passkey_registration),
     case("settings/passkeys-refusals", passkey_refusals),
     case("settings/passkeys-other-identity", passkey_other_identity),
@@ -1302,6 +1303,43 @@ fn passkeys(env: &Env) -> Outcome {
     ws.delete(&format!("/settings/passkeys/{id}"))?
         .status(204)?;
     ws.get("/settings/passkeys")?.same("", json!([]))
+}
+
+/// The server runs with emailed codes and without GitHub or Google
+/// credentials, so a linked provider can always be disconnected and is
+/// reported as not offered.
+fn sign_in_methods(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    env.exec(
+        sqlx::query("UPDATE identities SET github_id = $2, github_login = 'kim' WHERE id = $1")
+            .bind(ws.identity_id)
+            .bind(Uuid::new_v4().simple().to_string()),
+    )?;
+    let shown = ws.get("/settings/sign_in_methods")?;
+    env.expect(&shown, "settings_sign_in_methods_show")?;
+    shown.same("/email_codes", json!(true))?;
+    shown.same("/passkeys", json!(0))?;
+    shown.same(
+        "/github",
+        json!({ "offered": false, "linked": true, "account": "kim", "can_disconnect": true }),
+    )?;
+    shown.same(
+        "/google",
+        json!({ "offered": false, "linked": false, "account": null, "can_disconnect": false }),
+    )?;
+
+    passkey(&ws, "YubiKey")?;
+    env.exec(
+        sqlx::query(
+            "UPDATE identities SET google_sub = $2, google_email = 'kim@gmail.com' WHERE id = $1",
+        )
+        .bind(ws.identity_id)
+        .bind(Uuid::new_v4().simple().to_string()),
+    )?;
+    let shown = ws.get("/settings/sign_in_methods")?;
+    shown.same("/passkeys", json!(1))?;
+    shown.same("/google/account", json!("kim@gmail.com"))?;
+    shown.same("/google/can_disconnect", json!(true))
 }
 
 /// The stored row is what webauthn-ruby stores: the credential id, the
