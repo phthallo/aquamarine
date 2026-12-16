@@ -726,20 +726,52 @@ impl Publication {
         Ok(attachments::public_image(conn, self.row.account_id, id).await?)
     }
 
+    /// The owner's `date_format`: daily notes and links to them read as the
+    /// owner writes dates.
+    async fn date_format(&self, conn: &mut PgConnection) -> Result<String, ApiError> {
+        let preferences: Option<Value> =
+            sqlx::query_scalar("SELECT preferences FROM accounts WHERE id = $1")
+                .bind(self.row.account_id)
+                .fetch_optional(&mut *conn)
+                .await?;
+        let date_format =
+            crate::preferences::get(&preferences.unwrap_or(Value::Null), "date_format");
+        Ok(date_format.as_str().unwrap_or("day_month").to_string())
+    }
+
+    fn shown_title(&self, date_format: &str) -> String {
+        aquamarine_core::markdown::day_label(&self.row.title, date_format)
+            .unwrap_or_else(|| self.row.title.clone())
+    }
+
+    /// Whether the page shows `key` of [`DISPLAY`]. A canvas has no
+    /// properties, and its text is not counted.
+    fn shows(&self, key: &str) -> bool {
+        self.row
+            .display
+            .get(key)
+            .is_some_and(|v| !matches!(v, Value::Null | Value::Bool(false)))
+            && !(self.canvas() && matches!(key, "properties" | "counts"))
+    }
+
+    /// The title and author the link preview card shows, as [`Self::view`]
+    /// shows them.
+    pub(crate) async fn card_text(
+        &self,
+        conn: &mut PgConnection,
+    ) -> Result<(String, Option<String>), ApiError> {
+        let title = self.shown_title(&self.date_format(conn).await?);
+        let author = self.shows("author").then(|| self.row.author_name.clone());
+        Ok((title, author))
+    }
+
     /// `Publication#view`: what the public page renders, the snapshot with
     /// each link resolved against the publications live now, so a private
     /// page's title never leaves the server.
     pub(crate) async fn view(&self, conn: &mut PgConnection) -> Result<Value, ApiError> {
         let row = &self.row;
-        // Daily notes and links to them read as the owner writes dates.
-        let preferences: Option<Value> =
-            sqlx::query_scalar("SELECT preferences FROM accounts WHERE id = $1")
-                .bind(row.account_id)
-                .fetch_optional(&mut *conn)
-                .await?;
-        let date_format =
-            crate::preferences::get(&preferences.unwrap_or(Value::Null), "date_format");
-        let date_format = date_format.as_str().unwrap_or("day_month");
+        let date_format = self.date_format(conn).await?;
+        let date_format = date_format.as_str();
         // Links to pages on another host need the whole URL.
         let mut hrefs: HashMap<Uuid, String> = HashMap::new();
         for (page, domain, slug, host) in
@@ -817,15 +849,8 @@ impl Publication {
                 .join("\n\n"),
             None => publish::view_dated(&row.body, resolve, Some(date_format)),
         };
-        let title = aquamarine_core::markdown::day_label(&row.title, date_format)
-            .unwrap_or_else(|| row.title.clone());
-        // A canvas has no properties, and its text is not counted.
-        let shows = |key: &str| {
-            row.display
-                .get(key)
-                .is_some_and(|v| !matches!(v, Value::Null | Value::Bool(false)))
-                && !(self.canvas() && matches!(key, "properties" | "counts"))
-        };
+        let title = self.shown_title(date_format);
+        let shows = |key: &str| self.shows(key);
         let at = |key: &str, at: NaiveDateTime| shows(key).then(|| time::json(at, Tz::UTC));
         let properties = if shows("properties") {
             let mut out = Map::new();

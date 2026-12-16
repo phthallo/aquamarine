@@ -116,6 +116,20 @@ fn home(env: &Env) -> Outcome {
     contains(&resp, "<title>Aquamarine</title>")?;
     contains(&resp, "A second brain on your own server</h1>")?;
     contains(&resp, r#"href="/session/new">Sign in"#)?;
+    contains(
+        &resp,
+        "/assets/preview.png\">\n<meta property=\"og:image:width\" content=\"1200\">\n<meta property=\"og:image:height\" content=\"630\">",
+    )?;
+    contains(
+        &resp,
+        r#"<meta name="twitter:card" content="summary_large_image">"#,
+    )?;
+    let preview = visitor.get("/assets/preview.png")?;
+    status(&preview, 200)?;
+    if preview.header("content-type") != Some("image/png") || !preview.bytes.starts_with(b"\x89PNG")
+    {
+        return Err("/assets/preview.png is not a PNG".into());
+    }
     linked_files(&mut visitor, &resp)?;
     let sign_in = visitor.get("/session/new")?;
     linked_files(&mut visitor, &sign_in)?;

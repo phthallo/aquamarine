@@ -24,7 +24,7 @@ use super::home::nonce;
 use super::pages::publications::{self, Publication};
 use crate::browser::{Browser, Visitor, esc, html, redirect};
 use crate::params::{self, Params};
-use crate::{ApiError, AppState, site};
+use crate::{ApiError, AppState, link_preview, site};
 
 const UNLOCKED_FOR: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 const NO_PAGE: &str = "There’s no page at this address.";
@@ -36,6 +36,7 @@ pub fn router() -> Router<AppState> {
             get(show_here).post(unlock_here).fallback(super::not_found),
         )
         .route("/p/{slug}/files/{name}", get(file_here))
+        .route("/p/{slug}/preview.png", get(preview_here))
         .route(
             "/domains/tls_allowed",
             get(tls_allowed).fallback(super::not_found),
@@ -55,6 +56,7 @@ static DOMAIN: LazyLock<Router<AppState>> = LazyLock::new(|| {
             get(show_there).post(unlock_there).fallback(missing),
         )
         .route("/{slug}/files/{name}", get(file_there))
+        .route("/{slug}/preview.png", get(preview_there))
         .fallback(missing)
 });
 
@@ -198,13 +200,7 @@ async fn file(
 ) -> Response {
     let r = async {
         let mut conn = state.pool.acquire().await?;
-        let p = publications::held_by(&mut conn, &host, &slug.to_lowercase())
-            .await?
-            .flatten()
-            .filter(|p| p.row().takedown_reason.as_deref() != Some("archived"))
-            .filter(|p| p.live() && p.host() == host && p.row().slug == slug)
-            .filter(|p| !p.protected() || unlocked(&b, p))
-            .ok_or_else(ApiError::not_found)?;
+        let p = open_to(&b, &mut conn, &host, &slug).await?;
         let row = p
             .shown_image(&mut conn, &name)
             .await?
@@ -224,6 +220,82 @@ async fn file(
     }
     .await;
     b.finish(r)
+}
+
+/// The publication at exactly `slug` on `host` while it is published and
+/// open to this visitor; anything else is 404.
+async fn open_to(
+    b: &Browser,
+    conn: &mut PgConnection,
+    host: &str,
+    slug: &str,
+) -> Result<Publication, ApiError> {
+    publications::held_by(conn, host, &slug.to_lowercase())
+        .await?
+        .flatten()
+        .filter(|p| p.row().takedown_reason.as_deref() != Some("archived"))
+        .filter(|p| p.live() && p.host() == host && p.row().slug == slug)
+        .filter(|p| !p.protected() || unlocked(b, p))
+        .ok_or_else(ApiError::not_found)
+}
+
+/// `GET /p/:slug/preview.png`.
+async fn preview_here(
+    visitor: Visitor,
+    state: State<AppState>,
+    Path(slug): Path<String>,
+) -> Response {
+    preview(visitor, state, String::new(), slug).await
+}
+
+/// `GET /:slug/preview.png` on a domain.
+async fn preview_there(
+    visitor: Visitor,
+    state: State<AppState>,
+    headers: HeaderMap,
+    Path(slug): Path<String>,
+) -> Response {
+    preview(visitor, state, request_host(&headers), slug).await
+}
+
+/// The link preview card of a page whose meta tags link one: see
+/// [`meta_tags`].
+async fn preview(
+    Visitor(mut b): Visitor,
+    State(state): State<AppState>,
+    host: String,
+    slug: String,
+) -> Response {
+    let r = async {
+        let mut conn = state.pool.acquire().await?;
+        let p = open_to(&b, &mut conn, &host, &slug).await?;
+        if !has_card(&p) {
+            return Err(ApiError::not_found());
+        }
+        let (title, author) = p.card_text(&mut conn).await?;
+        drop(conn);
+        // The site card stands in for one that cannot be drawn.
+        let card = match link_preview::post_card(title, author).await {
+            Some(card) => card,
+            None => axum::body::Bytes::from(link_preview::site_card().into_owned()),
+        };
+        let mut response = card.into_response();
+        let out = response.headers_mut();
+        out.insert(header::CONTENT_TYPE, HeaderValue::from_static("image/png"));
+        // Unpublishing has to reach visitors soon.
+        out.insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("public, max-age=300"),
+        );
+        Ok(response)
+    }
+    .await;
+    b.finish(r)
+}
+
+/// Locked and expiring pages show their title only, so they get no card.
+fn has_card(p: &Publication) -> bool {
+    !p.protected() && p.row().expires_at.is_none()
 }
 
 /// `show`: the page, or its password form while it is locked.
@@ -250,6 +322,12 @@ async fn show(
             ));
         }
         let view = p.view(&mut conn).await?;
+        if has_card(&p) {
+            link_preview::prepare(
+                view["title"].as_str().unwrap_or(""),
+                view["author"].as_str(),
+            );
+        }
         let mut response = page::respond(
             StatusCode::OK,
             &meta_tags(&p, &view),
@@ -469,16 +547,39 @@ fn unlocked(b: &Browser, p: &Publication) -> bool {
 
 /// `meta_tags`: a locked or expiring page shows its title only.
 fn meta_tags(p: &Publication, view: &Value) -> String {
-    let title = esc(view["title"].as_str().unwrap_or(""));
-    if p.protected() || p.row().expires_at.is_some() {
+    let plain_title = view["title"].as_str().unwrap_or("");
+    let title = esc(plain_title);
+    if !has_card(p) {
         return format!("<title>{title}</title>");
     }
     let summary = esc(&description(view["body"].as_str().unwrap_or("")));
+    let author = view["author"].as_str();
+    let image = format!(
+        "{}/preview.png?v={}",
+        p.url(),
+        link_preview::version(plain_title, author)
+    );
     format!(
         "<title>{title}</title>\n<meta name=\"description\" content=\"{summary}\">\n\
          <meta property=\"og:title\" content=\"{title}\">\n\
          <meta property=\"og:description\" content=\"{summary}\">\n\
-         <meta property=\"og:type\" content=\"article\">\n"
+         <meta property=\"og:type\" content=\"article\">\n{}",
+        image_tags(&image, plain_title)
+    )
+}
+
+/// The Open Graph and Twitter tags of a link preview card at `url`.
+pub(crate) fn image_tags(url: &str, alt: &str) -> String {
+    format!(
+        "<meta property=\"og:image\" content=\"{url}\">\n\
+         <meta property=\"og:image:width\" content=\"{width}\">\n\
+         <meta property=\"og:image:height\" content=\"{height}\">\n\
+         <meta property=\"og:image:alt\" content=\"{alt}\">\n\
+         <meta name=\"twitter:card\" content=\"summary_large_image\">\n",
+        url = esc(url),
+        width = link_preview::WIDTH,
+        height = link_preview::HEIGHT,
+        alt = esc(alt),
     )
 }
 
