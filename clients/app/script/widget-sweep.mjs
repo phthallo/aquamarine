@@ -55,8 +55,8 @@ if (!existsSync(sessionFile)) {
 const session = JSON.parse(readFileSync(sessionFile, "utf8"));
 
 const THEMES = ["default", "spotify", "discord", "tui", "macos", "retro", "claude", "github", "slack"];
-// "today" is the Today screen in a tile, as a screen widget.
-const KINDS = ["week", "calendar", "counts", "week-report", "tasks", "recent", "projects", "tags", "toc", "links", "note", "task", "routine", "today"];
+// "today" and "calendar-screen" are those screens in a tile, as screen widgets.
+const KINDS = ["week", "calendar", "counts", "week-report", "tasks", "recent", "projects", "tags", "toc", "links", "note", "task", "routine", "today", "calendar-screen"];
 // Tiles side by side beside a main view: `per` of them take what `main` leaves.
 const SIZES = {
   tall: { viewport: { width: 1500, height: 900 }, per: 3, main: 0.25 },
@@ -293,7 +293,8 @@ async function records() {
     note: { page_id: longest(pages)?.id },
     task: { task_id: longest(tasks)?.id },
     routine: { routine_id: longest(routines)?.id },
-    today: { kind: "screen", route: "today" }
+    today: { kind: "screen", route: "today" },
+    "calendar-screen": { kind: "screen", route: "calendar" }
   };
 }
 
