@@ -31,7 +31,9 @@ lettre = { version = "0.11.26", default-features = false, features = ["builder",
 object_store = { version = "0.14.2", default-features = false, features = ["aws-base", "fs", "reqwest", "ring"] }
 regex = "1.13.1"
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
-rmcp = { version = "3.10.0", default-features = false, features = ["server", "transport-streamable-http-server"] }
+# RS256 checks on Google's ID tokens; already in the build through rustls.
+ring = "0.17.14"
+rmcp ={ version = "3.10.0", default-features = false, features = ["server", "transport-streamable-http-server"] }
 # Expands the repeat rules of calendar feeds (RRULE, EXDATE, COUNT, BYSETPOS).
 rrule = "0.14.0"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }

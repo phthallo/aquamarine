@@ -35,7 +35,7 @@ fn redirect_uri(provider: &str) -> String {
 }
 
 /// `OAuthBase#pkce_challenge`.
-fn pkce_challenge(verifier: &str) -> String {
+pub(crate) fn pkce_challenge(verifier: &str) -> String {
     URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))
 }
 

@@ -204,6 +204,7 @@ dependencies = [
  "p256",
  "regex",
  "reqwest",
+ "ring",
  "rmcp",
  "rrule",
  "rustls",

@@ -15,10 +15,13 @@ pub struct Server {
 pub struct SignInMethods {
     pub github: bool,
     pub email: bool,
+    /// Missing from servers older than Google sign-in.
+    #[serde(default)]
+    pub google: bool,
 }
 
-/// `POST /session/github/web` (201): the browser opens `url`, and the
-/// client polls with `code`.
+/// `POST /session/github/web` and `/session/google/web` (201): the browser
+/// opens `url`, and the client polls with `code`.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct GithubWebStarted {
     pub code: String,

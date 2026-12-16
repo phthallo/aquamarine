@@ -15,15 +15,15 @@ Run Aquamarine on your own server with Docker Compose: the server image and a Po
 - 1 GB of RAM for the server and the database. Check: `free -m` shows a total of 900 or more.
 - A domain whose DNS `A` or `AAAA` record points at this server. Check: `getent hosts notes.example.com` prints the server's public address.
 - A reverse proxy on the same machine that serves the domain over HTTPS, such as Caddy 2.6 or later, with ports 80 and 443 open. Passkeys and GitHub sign-in need HTTPS.
-- A way to sign in: a GitHub OAuth app, or an SMTP server for emailed codes. See [Sign-in](#sign-in).
+- A way to sign in: a GitHub OAuth app, a Google OAuth client, or an SMTP server for emailed codes. See [Sign-in](#sign-in).
 
 ## What to ask the person
 
 Ask for these before you start. Don't guess them or make up placeholder values.
 
 1. The domain, such as `notes.example.com`.
-2. The sign-in method: GitHub, emailed codes, or both.
-3. For GitHub, the client ID and client secret of an OAuth app they created with the settings under [Sign-in](#sign-in). The app belongs to their GitHub account, so they have to create it.
+2. The sign-in methods: GitHub, Google, emailed codes, or more than one.
+3. For GitHub or Google, the client ID and client secret of an OAuth app or client they created with the settings under [Sign-in](#sign-in). It belongs to their GitHub or Google account, so they have to create it.
 4. For emailed codes, the SMTP server's address and port, its user name and password if it needs them, and the address to send from if it isn't `no-reply@` the domain.
 5. Whether you may install Docker and Caddy, and run commands with `sudo`, if they aren't there yet.
 6. Whether another reverse proxy, such as nginx, already serves sites on this server, and whether you may add a site to its config.
@@ -43,6 +43,7 @@ You can check the rest yourself with the checks under [Requirements](#requiremen
 Set up at least one way to create an account before step 2:
 
 - **GitHub**: create an OAuth app at https://github.com/settings/developers with homepage URL `https://notes.example.com`, callback URL `https://notes.example.com/session/github` and Device Flow on. Pass its client ID and secret to `init` with `--github-client-id` and `--github-client-secret`.
+- **Google**: in a Google Cloud project used only for sign-in, set up the OAuth consent screen (External, with only the `openid`, `userinfo.email` and `userinfo.profile` scopes, published to "In production"), then create an OAuth client of type "Web application" with the redirect URI `https://notes.example.com/session/google`. Pass its client ID and secret to `init` with `--google-client-id` and `--google-client-secret`, or add them to `aquamarine.env` as `AQUAMARINE_GOOGLE_CLIENT_ID` and `AQUAMARINE_GOOGLE_CLIENT_SECRET`. Google sends people back only to that exact address, so it must use the domain in `AQUAMARINE_HOST`. A Google sign-in joins an existing account with the same address only for a Gmail or Google Workspace address; anyone else signs in with an emailed code first and connects Google in Settings. The sign-in page and the apps don't show a Google button yet, so set up GitHub or emailed codes as well.
 - **Emailed codes**: pass your SMTP server to `init` with `--smtp-address`, and `--smtp-port` (default 587, STARTTLS), `--smtp-user` and `--smtp-password` if it needs them. Mail is sent from `no-reply@` your domain. To send from another address, add a line such as `AQUAMARINE_MAIL_FROM="Aquamarine <mail@example.org>"` to `aquamarine.env` after step 2.
 
 Passkeys can be added after the first sign-in.
@@ -61,12 +62,18 @@ Check: `grep -c image: compose.yml` prints `2`.
 
 ### 2. Write the settings file
 
-Skip this step if `aquamarine.env` already exists. Run one of these commands, with the sign-in method the person chose. To offer both methods, pass both sets of flags to one command.
+Skip this step if `aquamarine.env` already exists. Run one of these commands, with the sign-in method the person chose. To offer more than one method, pass each set of flags to one command.
 
 GitHub:
 
 ```sh
 docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/out" ghcr.io/phthallo/aquamarine:latest aquamarine-server init --host https://notes.example.com --github-client-id '<client id>' --github-client-secret '<client secret>'
+```
+
+Google:
+
+```sh
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/out" ghcr.io/phthallo/aquamarine:latest aquamarine-server init --host https://notes.example.com --google-client-id '<client id>' --google-client-secret '<client secret>'
 ```
 
 Emailed codes:
