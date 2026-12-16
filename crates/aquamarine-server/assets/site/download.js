@@ -1,9 +1,9 @@
 // Guesses the visitor's system. On /download it shows that system's block
 // in place of the Linux one; the table of every build stays as it is. On
-// the home page the download button is rendered for Linux, the only system
-// with a build so far: on Linux it links the AppImage, and on macOS,
-// Windows and phones it opens the web app. Unknown systems keep the Linux
-// form.
+// the home page the download button is rendered for Linux: on Linux it
+// links the AppImage, on Android the APK when the release has one, and on
+// macOS, Windows and other phones it opens the web app. Unknown systems
+// keep the Linux form.
 (() => {
   const data = navigator.userAgentData;
   const platform = (data && data.platform) || navigator.platform || "";
@@ -19,11 +19,15 @@
     return null;
   })();
 
+  const android = os === "mobile" && /Android/i.test(both);
   const missing = { macos: "No Mac app yet", windows: "No Windows app yet", mobile: "No phone app yet" };
   for (const cta of document.querySelectorAll("[data-download-cta]")) {
     const bar = cta.querySelector("[data-download-bar]");
     if (os === "linux") {
       bar.href = cta.dataset.appimage;
+    } else if (android && cta.dataset.apk) {
+      bar.href = cta.dataset.apk;
+      cta.querySelector("[data-download-label]").textContent = "Download for Android";
     } else if (missing[os]) {
       bar.href = cta.dataset.webHref;
       cta.querySelector("[data-download-label]").textContent = cta.dataset.webLabel;
@@ -33,7 +37,7 @@
   }
 
   if (os === "linux") return;
-  const block = os && document.querySelector(`[data-os="${os}"]`);
+  const block = (android && document.querySelector('[data-os="android"]')) || (os && document.querySelector(`[data-os="${os}"]`));
   if (!block) return;
   for (const other of document.querySelectorAll("[data-os]")) other.hidden = other !== block;
 })();

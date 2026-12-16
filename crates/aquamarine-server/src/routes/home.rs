@@ -349,7 +349,11 @@ async fn show(mut b: Browser) -> Response {
         download = versioned("/assets/download.js"),
     );
     let release = super::download::latest_version().await;
-    let body = page(&b.base_url(), b.signed_in.is_some(), release.as_deref());
+    let body = page(
+        &b.base_url(),
+        b.signed_in.is_some(),
+        release.as_ref().map(|(tag, apk)| (tag.as_str(), *apk)),
+    );
     site_response(
         &mut b,
         &nonce,
@@ -366,22 +370,28 @@ async fn show(mut b: Browser) -> Response {
 }
 
 /// The download button and the line under it, in the hero and the closing
-/// band. It names Linux, the only system with a build; download.js offers
-/// the web app on other systems. With no release it offers the web app to
-/// everyone, and download.js leaves it alone.
-fn download_cta(release: Option<&str>, signed_in: bool) -> String {
+/// band. It names Linux; download.js links the APK on Android when the
+/// release has one (`apk`), and offers the web app on other systems. With
+/// no release it offers the web app to everyone, and download.js leaves it
+/// alone.
+fn download_cta(release: Option<(&str, bool)>, signed_in: bool) -> String {
     let web_path = if signed_in {
         "/accounts"
     } else {
         "/session/new"
     };
     match release {
-        Some(tag) => format!(
-            r#"<div class="home-cta" data-download-cta data-appimage="{REPO}/releases/latest/download/{APPIMAGE}" data-web-label="{WEB_LABEL}" data-web-href="{web_path}">
+        Some((tag, apk)) => format!(
+            r#"<div class="home-cta" data-download-cta data-appimage="{REPO}/releases/latest/download/{APPIMAGE}"{apk} data-web-label="{WEB_LABEL}" data-web-href="{web_path}">
           <a class="home-bar home-bar-primary" href="/download" data-download-bar><span data-download-label>Download for Linux</span>{ARROW}</a>
           <p class="home-cta-meta"><span data-download-meta>Version {version} · 64-bit</span><span data-download-other> · <a href="/download">Other platforms</a></span></p>
         </div>"#,
-            version = esc(tag.trim_start_matches('v'))
+            version = esc(tag.trim_start_matches('v')),
+            apk = if apk {
+                format!(r#" data-apk="{}""#, super::download::apk_link())
+            } else {
+                String::new()
+            }
         ),
         None => format!(
             r#"<div class="home-cta">
@@ -392,8 +402,9 @@ fn download_cta(release: Option<&str>, signed_in: bool) -> String {
     }
 }
 
-/// The home page's `<main>`. `release` is the latest release's tag.
-fn page(base_url: &str, signed_in: bool, release: Option<&str>) -> String {
+/// The home page's `<main>`. `release` is the latest release's tag and
+/// whether it has the APK.
+fn page(base_url: &str, signed_in: bool, release: Option<(&str, bool)>) -> String {
     let cta = download_cta(release, signed_in);
     let mut body = embedded_str!("src/routes/home/page.html")
         .trim_end()
@@ -540,12 +551,21 @@ mod tests {
         assert!(none.contains(r#"href="/session/new">Open in browser"#));
         assert!(page(base, true, None).contains(r#"href="/accounts">Open in browser"#));
 
-        let released = page(base, false, Some("v0.2.0"));
+        let released = page(base, false, Some(("v0.2.0", false)));
         assert_eq!(released.matches("Version 0.2.0 · 64-bit").count(), 2);
         assert!(released.contains(
             r#"data-appimage="https://github.com/phthallo/aquamarine/releases/latest/download/Aquamarine_x86_64.AppImage""#
         ));
         assert!(!released.contains("No desktop release yet"));
+        assert!(!released.contains("data-apk"));
+
+        let with_apk = page(base, false, Some(("v0.3.0", true)));
+        assert_eq!(
+            with_apk
+                .matches(r#"data-apk="https://github.com/phthallo/aquamarine/releases/latest/download/Aquamarine_arm64.apk""#)
+                .count(),
+            2
+        );
     }
 
     #[test]

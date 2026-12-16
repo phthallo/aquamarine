@@ -2,8 +2,8 @@ name: Release
 
 # script/release commits a version bump and tags it, from a terminal or from
 # the Cut a release workflow. Pushing a v* tag, or running this workflow on
-# one, builds the Linux desktop app, the browser extension zip, the
-# standalone server and runner, and the web app and community extensions the
+# one, builds the Linux desktop app, the signed Android APK, the browser
+# extension zip, the standalone server and runner, and the web app and community extensions the
 # standalone server serves, and publishes them as a GitHub release.
 # Each file is uploaded under a versioned name and a fixed one, so
 # releases/latest/download/<fixed name> keeps working (the /download page
@@ -131,6 +131,107 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # One arm64 APK, signed with the release key from the repository secrets.
+  # arm64 covers current phones and the Supernote Manta and Nomad's CPU; one
+  # target keeps the build within the runner's memory. Android refuses an
+  # update signed by another key, so the key is never replaced.
+  android:
+    name: Build the Android app
+    needs: [ check ]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Rust
+        uses: ./.github/actions/rust
+        with:
+          cache-key: release-android
+
+      - name: Add the Android Rust target
+        run: rustup target add aarch64-linux-android
+
+      - name: Set up wasm-bindgen
+        uses: ./.github/actions/wasm-bindgen
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: clients/app/pnpm-lock.yaml
+
+      - name: Install the client's packages
+        working-directory: clients/app
+        run: pnpm install --frozen-lockfile
+
+      # The runner image has the Android SDK, an NDK and JDK 17 and 21.
+      - name: Write the signing key
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            [ -n "${!name}" ] || { echo "::error::the $name secret is not set"; exit 1; }
+          done
+          keystore="$RUNNER_TEMP/release.p12"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d >"$keystore"
+          echo "ANDROID_KEYSTORE_PATH=$keystore" >>"$GITHUB_ENV"
+
+      - name: Build the APK
+        working-directory: clients/app
+        env:
+          AQUAMARINE_GIT_SHA: ${{ github.sha }}
+          VITE_DEFAULT_SERVER: https://is.underwhelm.ing
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          AQUAMARINE_BUILT_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ) pnpm tauri android build --ci --apk --target aarch64
+
+      # A release build without the key would be *-release-unsigned.apk, so
+      # this finds nothing and fails rather than publish it.
+      - name: Check the signature and name the APK
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          mapfile -t apks < <(find clients/app/src-tauri/gen/android/app/build/outputs/apk -name '*-release.apk')
+          if [ "${#apks[@]}" -ne 1 ]; then
+            echo "::error::expected one signed release APK, found: ${apks[*]}"
+            exit 1
+          fi
+          apksigner=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          "$apksigner" verify --print-certs "${apks[0]}" | tee certs.txt
+          if grep -q 'CN=Android Debug' certs.txt; then
+            echo "::error::the APK is signed with the debug key"
+            exit 1
+          fi
+          mkdir -p out
+          cp "${apks[0]}" "out/Aquamarine_${TAG#v}_arm64.apk"
+          ls -l out
+
+      - name: Remove the signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.p12"
+
+      - name: Upload the APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android
+          path: out
+          if-no-files-found: error
+          retention-days: 1
+
   # The same build as the Image workflow's server job, on ubuntu-22.04 for
   # the older glibc.
   server:
@@ -227,7 +328,7 @@ jobs:
 
   release:
     name: Publish the release
-    needs: [ app, server, web ]
+    needs: [ app, android, server, web ]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -274,6 +375,7 @@ jobs:
           cp -p "aquamarine-runner-${version}-linux-x86_64" aquamarine-runner-linux-x86_64
           cp -p "aquamarine-web-${version}.tar.gz" aquamarine-web.tar.gz
           cp -p "aquamarine-community-${version}.tar.gz" aquamarine-community.tar.gz
+          cp -p "Aquamarine_${version}_arm64.apk" Aquamarine_arm64.apk
           sha256sum -- * >SHA256SUMS
           cat SHA256SUMS
 

@@ -30,6 +30,17 @@
 <!-- /release -->
 {no_release}
       </section>
+<!-- apk -->
+      <section data-os="android" aria-labelledby="dl-android-h" hidden>
+        <h1 id="dl-android-h">Aquamarine for Android</h1>
+        <p class="dl-meta">{meta}</p>
+        <div class="dl-btns">
+          <a class="btn-primary big" href="{apk}">Download APK</a>
+          <a class="btn big" href="{web_path}">{web_label}</a>
+        </div>
+        <p class="dl-note">For 64-bit ARM phones and tablets with Android 7 or newer. Not in Google Play, and it doesn't update itself. <a href="/docs/install#android">How to install</a></p>
+      </section>
+<!-- /apk -->
       <section data-os="mobile" aria-labelledby="dl-mobile-h" hidden>
         <h1 id="dl-mobile-h">Aquamarine on your phone</h1>
         <p class="dl-meta">No phone app yet. Aquamarine runs in your phone's browser.</p>
@@ -49,11 +60,11 @@
 <!-- release -->
 
   <section id="all" aria-labelledby="dl-all-h">
-    <h2 class="dl-h" id="dl-all-h"><span class="dl-desktop-only">All builds</span><span class="dl-phone-only">Builds for computers</span></h2>
+    <h2 class="dl-h" id="dl-all-h">All builds</h2>
     <div class="dl-table">
       <table>
         <thead><tr><th scope="col">System</th><th scope="col">File</th><th scope="col" class="dl-size">Size</th></tr></thead>
-        <tbody>{desktop_rows}
+        <tbody>{build_rows}
         </tbody>
       </table>
     </div>

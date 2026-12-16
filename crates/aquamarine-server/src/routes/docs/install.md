@@ -1,6 +1,6 @@
 # Install
 
-Aquamarine runs in a browser, as a Linux desktop app and as a browser extension. All of them connect to an Aquamarine server: the hosted one at https://is.underwhelm.ing, or your own (see [Self-hosting](/docs/self-hosting)).
+Aquamarine runs in a browser, as a Linux desktop app, as an Android app and as a browser extension. All of them connect to an Aquamarine server: the hosted one at https://is.underwhelm.ing, or your own (see [Self-hosting](/docs/self-hosting)).
 
 {{md}}
 > **Agents:** each step below is one command followed by a check. Run only the steps for the build the person asked for. If a check fails, stop and tell the person what it printed.
@@ -15,10 +15,11 @@ Every build is on [GitHub Releases](https://github.com/phthallo/aquamarine/relea
 | Any Linux, 64-bit Intel or AMD | `Aquamarine_x86_64.AppImage` |
 | Fedora and other RPM systems | `aquamarine.x86_64.rpm` |
 | Debian, Ubuntu and other deb systems | `aquamarine_amd64.deb` |
+| Android 7 or newer, 64-bit ARM | `Aquamarine_arm64.apk` |
 | Chrome and Firefox | `aquamarine-extension.zip` |
 | All of the above | `SHA256SUMS` lists their checksums |
 
-There are no macOS, Windows or Android builds yet. On those systems, use the web app.
+There are no macOS, Windows or iPhone builds yet. On those systems, use the web app.
 
 ## Web app
 
@@ -75,6 +76,50 @@ sudo apt install ./aquamarine_amd64.deb
 Check: `dpkg -s aquamarine-desktop` prints `Status: install ok installed`. Start the app from the application menu, or run `aquamarine`.
 
 The `./` in front of the file name makes `dnf` and `apt` install the local file instead of searching their repositories.
+
+On first launch the app asks for the server address. Enter https://is.underwhelm.ing, or your own server's address, then sign in.
+
+## Android
+
+The Android app is an APK. It isn't in Google Play, it is signed with the project's release key, and it doesn't update itself.
+
+It is built for 64-bit ARM (arm64-v8a) and Android 7.0 or newer. That covers current phones. It installs on the Supernote Manta and Nomad e-ink tablets, but whether their built-in WebView is new enough to run the app hasn't been checked yet.
+
+### On a phone
+
+In the phone's browser, download https://github.com/phthallo/aquamarine/releases/latest/download/Aquamarine_arm64.apk and open the file. When Android asks, allow the browser to install unknown apps.
+
+Check: Aquamarine appears in the app list.
+
+### From a computer with adb
+
+This works for any device, including a Supernote. It needs adb from the Android platform tools. On a Supernote, first turn on Settings > Security & Privacy > Sideloading (firmware 3.18.29 or newer) and connect it to the computer by USB.
+
+```sh
+curl -fsSLO https://github.com/phthallo/aquamarine/releases/latest/download/Aquamarine_arm64.apk
+```
+
+Check: `ls -l Aquamarine_arm64.apk` shows the file.
+
+```sh
+adb devices
+```
+
+Check: the device is in the list.
+
+```sh
+adb install Aquamarine_arm64.apk
+```
+
+Check: the command prints `Success`.
+
+### Update
+
+Download the new file, then run `adb install -r Aquamarine_arm64.apk`, or open the new file on the phone. Android keeps the app's data.
+
+An update fails with a signature error only if the installed copy came from another build, for example a debug build. Uninstall it first, then install the release file. Uninstalling deletes the app's local data, including the device key, so sign in again afterwards.
+
+Obtainium, installed through F-Droid, can follow the GitHub releases of `phthallo/aquamarine` and offer updates. This has not been tested on a Supernote.
 
 On first launch the app asks for the server address. Enter https://is.underwhelm.ing, or your own server's address, then sign in.
 

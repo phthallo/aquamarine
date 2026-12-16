@@ -28,6 +28,8 @@ stateDiagram-v2
 
 Opening `/`, `/docs` or `/download`. Nothing is asked of the visitor. Every public page has the same header, footer, page width and type sizes. The header has "Docs", "GitHub", "Sign in" or "Open app", and a filled "Download" button. On `/download` that button is outlined and marked as the current page. On phones the links, Download and the theme picker sit in the menu button. The home page's last section, "Host it yourself", lists the license (GPL-3.0-or-later), what it runs on (Docker and Postgres), the sign-in methods (GitHub, email code or passkey), the apps and the providers it connects to. The footer's Docs column links Using Aquamarine, Overview, REST API, MCP server and Extensions.
 
+`/download` shows the block for the visitor's system first. When the latest release has the Android APK, an Android visitor sees "Aquamarine for Android" with a filled "Download APK" button, an outlined "Open in browser" button and a "How to install" link, the home page's download button reads "Download for Android" and links the APK, and the "All builds" table has an "Android, 64-bit ARM" row. A release without the APK shows that row as "Not built yet", and Android visitors get "No phone app yet." with "Open in browser", as iPhone and iPad visitors always do.
+
 ### Ending at once
 
 Leaving the page. Nothing is stored on the server. The visitor's theme choice and the badge state are kept in the browser only.

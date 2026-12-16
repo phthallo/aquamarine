@@ -1,8 +1,9 @@
-//! `GET /download`: the desktop app, the browser extension and the server
-//! files of the latest GitHub release. Every link uses the release's fixed
-//! file names under `releases/latest/download/`; the API adds only the
-//! version, the date and the sizes. With no release known, the page offers
-//! the web app and no files, since those links would all be 404s.
+//! `GET /download`: the desktop app, the Android app, the browser extension
+//! and the server files of the latest GitHub release. Every link uses the
+//! release's fixed file names under `releases/latest/download/`; the API
+//! adds only the version, the date and the sizes. With no release known,
+//! the page offers the web app and no files, since those links would all
+//! be 404s.
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -34,12 +35,14 @@ const APPIMAGE: &str = "Aquamarine_x86_64.AppImage";
 const DEB: &str = "aquamarine_amd64.deb";
 const RPM: &str = "aquamarine.x86_64.rpm";
 const EXTENSION: &str = "aquamarine-extension.zip";
+const APK: &str = "Aquamarine_arm64.apk";
 
-/// The desktop table: system and fixed file name. `None` is not built.
-const DESKTOP: &[(&str, Option<&str>)] = &[
+/// The table of app builds: system and fixed file name. `None` is not built.
+const BUILDS: &[(&str, Option<&str>)] = &[
     ("Linux, any distribution", Some(APPIMAGE)),
     ("Debian, Ubuntu", Some(DEB)),
     ("Fedora, openSUSE", Some(RPM)),
+    ("Android, 64-bit ARM", Some(APK)),
     ("macOS", None),
     ("Windows", None),
     ("Browser extension", Some(EXTENSION)),
@@ -82,7 +85,7 @@ async fn show(mut b: Browser) -> Response {
         &SitePage {
             title: Some("Download"),
             description: Some(
-                "Download the Aquamarine desktop app for Linux, the browser extension and the server.",
+                "Download Aquamarine for Linux and Android, the browser extension and the server.",
             ),
             head: &head,
             section: Section::Download,
@@ -110,9 +113,18 @@ async fn latest() -> Option<Release> {
     release
 }
 
-/// The tag of the latest release, for the home page.
-pub async fn latest_version() -> Option<String> {
-    latest().await.map(|r| r.tag)
+/// The tag of the latest release and whether it has the Android APK, for
+/// the home page.
+pub async fn latest_version() -> Option<(String, bool)> {
+    latest().await.map(|r| {
+        let apk = r.sizes.contains_key(APK);
+        (r.tag, apk)
+    })
+}
+
+/// The APK's download link, for the home page.
+pub fn apk_link() -> String {
+    link(APK)
 }
 
 /// `AQUAMARINE_GITHUB_API_URL` replaces `https://api.github.com`, for
@@ -181,7 +193,7 @@ fn parse(text: &str) -> Option<Release> {
         .and_then(Value::as_str)
         .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
         .map(|at| at.date_naive());
-    let known = DESKTOP
+    let known = BUILDS
         .iter()
         .filter_map(|(_, file)| *file)
         .chain(SERVER.iter().map(|(_, file)| *file));
@@ -232,23 +244,23 @@ const NO_RELEASE: &str = r#"        <p class="dl-meta">No desktop release yet.</
         <div class="dl-btns"><a class="btn-primary big" href="{web_path}">{web_label}</a></div>
         <p class="dl-note"><a href="{repo}/releases">Watch releases on GitHub</a> · <a href="/docs/self-hosting">Host your own</a></p>"#;
 
-/// Keeps the text between each `<!-- release -->` and `<!-- /release -->`
-/// pair when `keep` is set, and drops it otherwise.
-fn release_parts(html: &str, keep: bool) -> String {
-    const OPEN: &str = "<!-- release -->\n";
-    const CLOSE: &str = "<!-- /release -->\n";
+/// Keeps the text between each `<!-- name -->` and `<!-- /name -->` pair
+/// when `keep` is set, and drops it otherwise.
+fn parts(html: &str, name: &str, keep: bool) -> String {
+    let open = format!("<!-- {name} -->\n");
+    let close = format!("<!-- /{name} -->\n");
     let mut out = String::with_capacity(html.len());
     let mut rest = html;
-    while let Some(start) = rest.find(OPEN) {
-        let inner = &rest[start + OPEN.len()..];
+    while let Some(start) = rest.find(&open) {
+        let inner = &rest[start + open.len()..];
         let end = inner
-            .find(CLOSE)
-            .expect("unclosed release part in download.html");
+            .find(&close)
+            .unwrap_or_else(|| panic!("unclosed {name} part in download.html"));
         out.push_str(&rest[..start]);
         if keep {
             out.push_str(&inner[..end]);
         }
-        rest = &inner[end + CLOSE.len()..];
+        rest = &inner[end + close.len()..];
     }
     out.push_str(rest);
     out
@@ -261,7 +273,10 @@ fn render(release: Option<&Release>, signed_in: bool) -> String {
         "/session/new"
     };
     let template = embedded_str!("src/routes/download.html");
-    let mut body = release_parts(template.trim_end(), release.is_some())
+    // Releases made before the Android build have no APK.
+    let apk = release.is_some_and(|r| r.sizes.contains_key(APK));
+    let template = parts(template.trim_end(), "apk", apk);
+    let mut body = parts(&template, "release", release.is_some())
         .replace(
             "{no_release}",
             if release.is_some() { "" } else { NO_RELEASE },
@@ -291,7 +306,10 @@ fn render(release: Option<&Release>, signed_in: bool) -> String {
           <tr class="dl-off"><td>{system}</td><td>Not built yet</td><td class="dl-size"></td></tr>"#
             ),
         };
-        let desktop_rows: String = DESKTOP.iter().map(|&(s, f)| row(s, f)).collect();
+        let build_rows: String = BUILDS
+            .iter()
+            .map(|&(s, f)| row(s, f.filter(|&f| f != APK || apk)))
+            .collect();
         let server_rows: String = SERVER.iter().map(|&(s, f)| row(s, Some(f))).collect();
         // The release's text goes in last, so no placeholder can match it.
         for (placeholder, value) in [
@@ -299,7 +317,8 @@ fn render(release: Option<&Release>, signed_in: bool) -> String {
             ("{deb}", link(DEB)),
             ("{rpm}", link(RPM)),
             ("{extension}", link(EXTENSION)),
-            ("{desktop_rows}", desktop_rows),
+            ("{apk}", link(APK)),
+            ("{build_rows}", build_rows),
             ("{server_rows}", server_rows),
             ("{meta}", meta),
         ] {
@@ -331,6 +350,7 @@ mod tests {
                   "browser_download_url": "https://evil.example/x" },
                 { "name": "aquamarine_amd64.deb", "size": 14_200_000 },
                 { "name": "aquamarine-extension.zip", "size": 880_100 },
+                { "name": "Aquamarine_arm64.apk", "size": 31_500_000 },
                 { "name": "Aquamarine_0.2.0_x86_64.AppImage", "size": 92_400_000 },
                 { "name": "SHA256SUMS", "size": "lots" }
             ]
@@ -345,6 +365,7 @@ mod tests {
                 (APPIMAGE, 92_400_000),
                 (DEB, 14_200_000),
                 (EXTENSION, 880_100),
+                (APK, 31_500_000),
             ])
         );
 
@@ -353,6 +374,13 @@ mod tests {
         assert!(page.contains(&format!(r#"href="{REPO}/releases/tag/v0.2.0""#)));
         assert!(page.contains(r#"<td class="dl-size">92 MB</td>"#));
         assert!(page.contains(r#"<td class="dl-size">881 KB</td>"#));
+        let apk = format!(r#"href="{REPO}/releases/latest/download/Aquamarine_arm64.apk""#);
+        assert!(page.contains(&format!(
+            r#"<a class="btn-primary big" {apk}>Download APK</a>"#
+        )));
+        assert!(page.contains(&format!(
+            r#"<tr><td>Android, 64-bit ARM</td><td><a class="dl-file" {apk}>Aquamarine_arm64.apk</a></td><td class="dl-size">32 MB</td></tr>"#
+        )));
         assert!(!page.contains("No desktop release yet"));
         assert!(!page.contains("<!--") && !page.contains("{"));
         assert!(!page.contains("evil.example"));
@@ -370,6 +398,15 @@ mod tests {
         assert!(page.contains(&format!(
             r#"href="{REPO}/releases/latest/download/aquamarine.x86_64.rpm""#
         )));
+        // A release without the APK links none and keeps the phone block.
+        assert!(!page.contains("Aquamarine_arm64.apk"));
+        assert!(!page.contains(r#"data-os="android""#));
+        assert!(
+            page.contains(
+                "<tr class=\"dl-off\"><td>Android, 64-bit ARM</td><td>Not built yet</td>"
+            )
+        );
+        assert!(page.contains("No phone app yet."));
     }
 
     #[test]
