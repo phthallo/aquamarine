@@ -61,7 +61,8 @@ describe("settings rows", () => {
   // chevron, so a select drops it and draws the picker's.
   it("draw selects without the browser's arrow, like the time zone picker", () => {
     const rules = cssFiles(join(repoRoot, "clients/app/src/styles")).flatMap((file) => declarations(readFileSync(file, "utf8")));
-    const selectRule = rules.filter(({ selector }) => selectors(selector).some((s) => /^\.settings select\b/.test(s.trim())));
+    // One app-wide rule draws every single-line select, Settings included.
+    const selectRule = rules.filter(({ selector }) => selectors(selector).some((s) => /^(?:\.settings )?select\b/.test(s.trim())));
     expect(selectRule.some(({ declaration }) => /^appearance\s*:\s*none$/.test(declaration))).toBe(true);
     expect(selectRule.some(({ declaration }) => /^background-image\s*:/.test(declaration))).toBe(true);
   });
