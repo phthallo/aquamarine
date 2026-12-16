@@ -12,89 +12,62 @@
     <svg class="home-waves" aria-hidden="true" width="100%" height="56"><defs><pattern id="home-waves" width="160" height="56" patternUnits="userSpaceOnUse"><path d="M0 34c20 0 20-12 40-12s20 12 40 12 20-12 40-12 20 12 40 12" stroke-opacity=".5"/><path d="M0 18c20 0 20-12 40-12s20 12 40 12 20-12 40-12 20 12 40 12" stroke-opacity=".25"/></pattern></defs><rect width="100%" height="56" fill="url(#home-waves)"/></svg>
   </section>
 
-  <section class="home-ch is-glass" id="for" aria-labelledby="for-h">
+  <section class="home-ch" id="for" aria-labelledby="for-h">
     <div class="home-wrap home-center" data-tabs data-cycle>
       <h2 id="for-h"><span class="home-sr">The second brain for developers, artists, students and everyone</span><span aria-hidden="true">The second brain for <span class="home-words"><span class="is-on">developers</span><span>artists</span><span>students</span><span>everyone</span></span></span></h2>
-      <div class="home-tabs-row" role="tablist" aria-label="Who it is for">
-        <button type="button" role="tab" class="home-tab" id="for-t-0" aria-controls="for-p-0" aria-selected="true">Developers</button>
-        <button type="button" role="tab" class="home-tab" id="for-t-1" aria-controls="for-p-1" aria-selected="false" tabindex="-1">Artists</button>
-        <button type="button" role="tab" class="home-tab" id="for-t-2" aria-controls="for-p-2" aria-selected="false" tabindex="-1">Students</button>
-        <button type="button" role="tab" class="home-tab" id="for-t-3" aria-controls="for-p-3" aria-selected="false" tabindex="-1">Everyone</button>
+      <div class="segment" role="tablist" aria-label="Who it is for">
+        <button type="button" role="tab" id="for-t-0" aria-controls="for-p-0" aria-selected="true">Developers</button>
+        <button type="button" role="tab" id="for-t-1" aria-controls="for-p-1" aria-selected="false" tabindex="-1">Artists</button>
+        <button type="button" role="tab" id="for-t-2" aria-controls="for-p-2" aria-selected="false" tabindex="-1">Students</button>
+        <button type="button" role="tab" id="for-t-3" aria-controls="for-p-3" aria-selected="false" tabindex="-1">Everyone</button>
       </div>
       <div class="home-stage">
         <figure class="home-fig" role="tabpanel" id="for-p-0" aria-labelledby="for-t-0">
-          <div class="home-replica is-note" data-replica="developers" role="img" aria-label="A meeting note with a code block and a list of follow-up tasks"></div>
-          <figcaption>Meeting notes with code blocks and follow-up checklists.</figcaption>
+          <div class="home-panes">
+            <div class="home-replica is-main" data-replica="developers" role="img" aria-label="A meeting note titled Payments API sync with a TypeScript code block and a checklist"></div>
+            <div class="home-replica" data-replica="developers-graph" role="img" aria-label="The Links widget: a graph of the notes this note links to and the notes that link to it"></div>
+            <div class="home-replica" data-replica="developers-mcp" role="img" aria-label="Claude Code reading the payments runbook, adding a section to it and creating a task through the MCP server"></div>
+          </div>
+          <figcaption>Claude Code reads and edits these notes over MCP.</figcaption>
         </figure>
         <figure class="home-fig" role="tabpanel" id="for-p-1" aria-labelledby="for-t-1" hidden>
-          <div class="home-replica is-note" data-replica="artists" role="img" aria-label="A canvas used as a mood board, with cards, sticky notes and arrows"></div>
-          <figcaption>A canvas of cards and arrows as a mood board.</figcaption>
+          <div class="home-panes">
+            <div class="home-replica is-main" data-replica="artists" role="img" aria-label="A canvas used as a mood board, with cards, sticky notes, a link card and arrows"></div>
+            <div class="home-replica" data-replica="artists-refs" role="img" aria-label="A note titled Lighthouse references with wikilinks, and the notes that link to it"></div>
+            <div class="home-replica" data-replica="artists-suggest" role="img" aria-label="A note where the AI underlines Roughs to Mira by Friday and proposes a task with a due date and a person"></div>
+          </div>
+          <figcaption>The AI turns a line you wrote into a task.</figcaption>
         </figure>
         <figure class="home-fig" role="tabpanel" id="for-p-2" aria-labelledby="for-t-2" hidden>
-          <div class="home-replica is-note" data-replica="students" role="img" aria-label="Lecture notes with links to other notes and tasks with due dates"></div>
-          <figcaption>Lecture notes joined up with [[wikilinks]], and homework with due dates.</figcaption>
+          <div class="home-panes">
+            <div class="home-replica is-main" data-replica="students-week" role="img" aria-label="The Calendar with lectures as events and coursework on the days it is due"></div>
+            <div class="home-replica" data-replica="students" role="img" aria-label="A note titled Lecture 7: Entropy, with wikilinks to other notes and a To do list"></div>
+            <div class="home-replica" data-replica="students-today" role="img" aria-label="The Today timeline fitting coursework into free time, with Do now on tasks that have no time"></div>
+          </div>
+          <figcaption>Coursework goes on the calendar by due date and into free time on Today.</figcaption>
         </figure>
         <figure class="home-fig" role="tabpanel" id="for-p-3" aria-labelledby="for-t-3" hidden>
-          <div class="home-replica is-note" data-replica="everyone" role="img" aria-label="The Today screen with errands, dinner from a recipe and a birthday"></div>
-          <figcaption>Today with your errands, tonight’s recipe and a birthday.</figcaption>
+          <div class="home-panes">
+            <div class="home-replica is-main" data-replica="everyone" role="img" aria-label="The Today timeline with errands and appointments through the day"></div>
+            <div class="home-replica" data-replica="recipe" role="img" aria-label="A recipe in the Recipes tab, its ingredients scaled by the number of servings"></div>
+            <div class="home-replica" data-replica="person" role="img" aria-label="A person in the People tab with a birthday, gift ideas and money owed"></div>
+          </div>
+          <figcaption>Errands on Today, dinner from Recipes, a birthday from People.</figcaption>
         </figure>
       </div>
     </div>
   </section>
 
-  <section class="home-ch" id="can" aria-labelledby="can-h">
-    <div class="home-wrap home-center" data-tabs>
-      <h2 id="can-h">With Aquamarine, you can…</h2>
-      <div class="home-tabs-row" role="tablist" aria-label="What you can do">
-        <button type="button" role="tab" class="home-tab" id="can-t-0" aria-controls="can-p-0" aria-selected="true">turn notes into tasks</button>
-        <button type="button" role="tab" class="home-tab" id="can-t-1" aria-controls="can-p-1" aria-selected="false" tabindex="-1">plan the day</button>
-        <button type="button" role="tab" class="home-tab" id="can-t-2" aria-controls="can-p-2" aria-selected="false" tabindex="-1">ask your notes</button>
-        <button type="button" role="tab" class="home-tab" id="can-t-3" aria-controls="can-p-3" aria-selected="false" tabindex="-1">cook for six</button>
-        <button type="button" role="tab" class="home-tab" id="can-t-4" aria-controls="can-p-4" aria-selected="false" tabindex="-1">remember people</button>
-      </div>
-      <div class="home-stage">
-        <figure class="home-fig" role="tabpanel" id="can-p-0" aria-labelledby="can-t-0">
-          <div class="home-replica is-note" data-replica="suggest" role="img" aria-label="A note with a date and a name underlined, and a card proposing an event from them"></div>
-          <figcaption class="home-tags"><span>Dates</span><span>People</span><span>To-dos</span></figcaption>
-        </figure>
-        <figure class="home-fig" role="tabpanel" id="can-p-1" aria-labelledby="can-t-1" hidden>
-          <div class="home-replica is-note" data-replica="today" role="img" aria-label="The Today timeline with tasks fitted into free time"></div>
-          <figcaption class="home-tags"><span>Quick add</span><span>Autoplan</span><span>Do now</span></figcaption>
-        </figure>
-        <figure class="home-fig" role="tabpanel" id="can-p-2" aria-labelledby="can-t-2" hidden>
-          <div class="home-replica is-note" data-replica="ask" role="img" aria-label="Search answering a question from two notes, with the notes it used"></div>
-          <figcaption class="home-tags"><span>Search</span><span>Sources</span><span>Your own model</span></figcaption>
-        </figure>
-        <figure class="home-fig" role="tabpanel" id="can-p-3" aria-labelledby="can-t-3" hidden>
-          <div class="home-replica is-note" data-replica="recipe" role="img" aria-label="A recipe in the Recipes tab, its ingredients scaled from four servings to six"></div>
-          <figcaption class="home-tags"><span>Saved through an MCP client</span><span>Scale servings</span><span>Steps with ingredients</span></figcaption>
-        </figure>
-        <figure class="home-fig" role="tabpanel" id="can-p-4" aria-labelledby="can-t-4" hidden>
-          <div class="home-replica is-card" data-replica="person" role="img" aria-label="A person in the People tab with a birthday, when you last talked, a gift idea and money owed"></div>
-          <figcaption class="home-tags"><span>Birthdays</span><span>Gift ideas</span><span>Money owed</span></figcaption>
-        </figure>
-      </div>
-    </div>
-  </section>
-
-  <section class="home-ch is-glass" id="links" aria-labelledby="links-h">
+  <section class="home-ch" id="links" aria-labelledby="links-h">
     <div class="home-wrap">
       <h2 id="links-h">Build a knowledge base that works for you</h2>
       <div class="home-kb">
-        <div class="home-tile is-wide">
-          <div class="home-replica is-kb" data-replica="backlinks" role="img" aria-label="A note with wikilinks, and the notes that link to it under Linked from"></div>
-          <h3>Wikilinks</h3><p>Link notes with [[double brackets]]. Each note lists the notes that link to it.</p>
-        </div>
-        <div class="home-tile">
-          <div class="home-replica is-kb" data-replica="graph" role="img" aria-label="The Links widget drawing a note's links as a graph"></div>
-          <h3>Links widget</h3><p>A graph of the open note’s links, up to two steps out.</p>
-        </div>
         <div class="home-tile">
           <div class="home-replica is-kb" data-replica="folders" role="img" aria-label="The sidebar with notes nested in folders and grouped in sections"></div>
           <h3>Folders</h3><p>Notes nest under other notes. Sidebar sections group them.</p>
         </div>
         <div class="home-tile">
-          <div class="home-replica is-kb" data-replica="search" role="img" aria-label="Search finding two notes and a task"></div>
+          <div class="home-replica is-kb" data-replica="ask" role="img" aria-label="Search answering a question from two notes, with the notes it used"></div>
           <h3>Search and ask</h3><p>Search notes and tasks. With an AI model, Ctrl+J answers from your notes.</p>
         </div>
         <div class="home-tile">
@@ -108,7 +81,7 @@ Stay near [[Alfama]], two nights.
     </div>
   </section>
 
-  <section class="home-ch is-evening" id="devices" aria-labelledby="devices-h">
+  <section class="home-ch" id="devices" aria-labelledby="devices-h">
     <div class="home-wrap home-center">
       <h2 id="devices-h">Same note, every screen</h2>
       <div class="home-replica is-devices" data-replica="devices" role="img" aria-label="The same note open on a computer and on a phone"></div>
@@ -136,21 +109,12 @@ aquamarine  Started</pre>
     </div>
   </section>
 
-  <section class="home-ch is-glass" id="ai" aria-labelledby="ai-h">
-    <div class="home-wrap home-spread">
-      <div class="home-spread-text">
-        <h2 id="ai-h">Bring your own AI</h2>
-        <p>Anthropic with your own key, a local model through Ollama, or none at all.</p>
-        <p class="home-tags"><span>Anthropic</span><span>Ollama</span><span>OpenAI-compatible</span><span>MCP</span></p>
-        <p><a href="/docs/mcp#connecting">Connect an MCP client</a></p>
-      </div>
-      <figure class="home-chat" aria-label="An MCP client saving a recipe to Aquamarine and adding a task">
-        <p class="home-chat-me">save this recipe and put the shopping on saturday: recipes.sam.dev/shakshuka</p>
-        <p class="home-chat-tool"><span>aquamarine</span>recipes_import</p>
-        <p class="home-chat-tool"><span>aquamarine</span>tasks_create</p>
-        <p>Saved <b>Shakshuka</b> to Recipes with 4 servings and 3 steps. Added <b>Buy eggs and tomatoes</b> for Saturday.</p>
-        <p class="home-chat-reply" aria-hidden="true">Reply</p>
-      </figure>
+  <section class="home-ch" id="ai" aria-labelledby="ai-h">
+    <div class="home-wrap home-center">
+      <h2 id="ai-h">Bring your own AI</h2>
+      <p class="home-sub">Anthropic with your own key, a local model through Ollama, or none at all.</p>
+      <p class="home-tags"><span class="chip">Anthropic</span><span class="chip">Ollama</span><span class="chip">OpenAI-compatible</span><span class="chip">MCP</span></p>
+      <p><a href="/docs/mcp#connecting">Connect an MCP client</a></p>
     </div>
   </section>
 

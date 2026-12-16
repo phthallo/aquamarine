@@ -242,4 +242,13 @@ if (todaySlot || slots.length) {
     }
   }, { rootMargin: "200px" });
   for (const slot of [todaySlot, ...slots]) if (slot) near.observe(slot);
+  // A tab's copies mount when the tab is shown, which waits on their
+  // chunks. Fetching them once the tabs are near keeps a newly shown tab
+  // from sitting empty while they load.
+  const groups = new IntersectionObserver((entries) => {
+    if (!entries.some((e) => e.isIntersecting)) return;
+    groups.disconnect();
+    void import("./home_preview").then((m) => m.prefetchReplicas());
+  }, { rootMargin: "400px" });
+  document.querySelectorAll("[data-tabs]").forEach((group) => groups.observe(group));
 }

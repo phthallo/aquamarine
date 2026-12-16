@@ -1,5 +1,5 @@
 import { For, Show, type JSX } from "solid-js";
-import { CalendarDays, ChevronRight, Circle, FileText, Folder, FolderOpen, Star, User } from "lucide-solid";
+import { CalendarDays, ChevronRight, FileText, Folder, FolderOpen, Square, Star, User } from "lucide-solid";
 import { render } from "../markdown";
 import { LABEL_SIZE, layoutLocal, type GraphNode, type LocalGraph } from "../link_graph_layout";
 import { TodayPreview, type PreviewDay } from "../ui/today_preview";
@@ -25,7 +25,7 @@ function Screen(props: { children: JSX.Element; class?: string }) {
   );
 }
 
-const NOTES = new Set(["Priya", "Alex", "Payments runbook", "Thermodynamics", "Lecture 6: The second law", "Carnot cycle", "Lisbon trip", "Lisbon", "Restaurants to try", "Packing list", "Launch deck", "Alfama"]);
+const NOTES = new Set(["Priya", "Alex", "Payments runbook", "Thermodynamics", "Lecture 6: The second law", "Carnot cycle", "Lisbon trip", "Lisbon", "Restaurants to try", "Packing list", "Launch deck", "Alfama", "Harbour picture book", "Palette"]);
 
 // A note in the reading view (screens/pages.tsx Reader): its status line,
 // title, body and the notes that link to it. `marks` wraps words of the body
@@ -75,13 +75,6 @@ const STUDENTS = `Course: [[Thermodynamics]]. Follows [[Lecture 6: The second la
 - [ ] Read chapter 4.2 before Monday
 - [ ] Bring question 3 to the tutorial`;
 
-const SUGGEST = `Alex has the demo slide. Pricing moves to the end of the [[Launch deck]].
-
-- [ ] Send Priya the draft before Friday
-- [ ] Lunch with Priya on Thursday at 1`;
-
-const ALFAMA = "Old quarter of [[Lisbon]], up the hill from the river. Fado at [[Restaurants to try]].";
-
 // An errands day for "everyone": the task the People tab adds for a
 // birthday ("Add a task" beside it), and the cooking for a saved recipe.
 const EVERYONE: PreviewDay = {
@@ -99,44 +92,40 @@ const EVERYONE: PreviewDay = {
   work_end: "17:00"
 };
 
-const PLAN: PreviewDay = {
-  workspace: "Work",
-  notes: ["Launch deck", "Call with Priya", "Weekly review"],
+// A study day: coursework with due dates, fitted into free time with Do now.
+const STUDY: PreviewDay = {
+  workspace: "Study",
+  notes: ["Thermodynamics", "Lecture 7: Entropy", "Reading list"],
   tasks: [
-    { title: "Write the report", minutes: 45, at: 60 },
-    { title: "Send Priya the draft", minutes: 30, at: 210 },
-    { title: "Renew library books", minutes: 20 },
-    { title: "Call the dentist", minutes: 10 }
+    { title: "Problem set 7", minutes: 60, at: 60 },
+    { title: "Read chapter 4.2", minutes: 40 },
+    { title: "Email the tutor about question 3", minutes: 10 }
   ],
-  events: [{ title: "Standup", at: "09:15", minutes: 15 }, { title: "Lunch with Priya", at: "13:00", minutes: 60 }],
-  done: ["Reply to Sam"],
+  events: [{ title: "Lecture 8", at: "09:00", minutes: 50 }, { title: "Tutorial", at: "14:00", minutes: 50 }],
+  done: ["Lab report"],
   work_start: "09:00",
-  work_end: "17:30"
+  work_end: "17:00"
 };
 
-// The Links widget's graph (screens/link_graph_widget.tsx LinkGraph), laid
-// out by the app's own layout from a fixed neighbourhood.
-const GRAPH: LocalGraph = (() => {
-  const centre: GraphNode = { id: "alfama", kind: "note", label: "Alfama", side: "centre", step: 0, parent: null };
-  const node = (id: string, label: string, side: "out" | "in", step: 1 | 2 = 1, parent: string | null = null, kind: GraphNode["kind"] = "note"): GraphNode => ({ id, kind, label, side, step, parent });
-  const nodes = [
-    centre,
-    node("lisbon", "Lisbon", "out"),
-    node("restaurants", "Restaurants to try", "out"),
-    node("trip", "Lisbon trip", "in"),
-    node("packing", "Packing list", "in"),
-    node("walk", "Day plan", "in"),
-    node("porto", "Porto", "out", 2, "lisbon"),
-    node("sintra", "Sintra day trip", "out", 2, "lisbon"),
-    node("flights", "Flights", "in", 2, "trip")
-  ];
-  const edges = nodes.slice(1).map((n) => (n.side === "out" ? { from: n.parent ?? "alfama", to: n.id } : { from: n.id, to: n.parent ?? "alfama" }));
-  return { nodes, edges, out: 2, in: 3 };
-})();
+// A note's neighbourhood for the Links widget's graph
+// (screens/link_graph_widget.tsx LinkGraph), laid out by the app's layout.
+function neighbourhood(centreLabel: string, near: [string, string, "out" | "in", (1 | 2)?, string?][]): LocalGraph {
+  const centre: GraphNode = { id: "centre", kind: "note", label: centreLabel, side: "centre", step: 0, parent: null };
+  const nodes = [centre, ...near.map(([id, label, side, step = 1, parent]): GraphNode => ({ id, kind: "note", label, side, step, parent: parent ?? null }))];
+  const edges = nodes.slice(1).map((n) => (n.side === "out" ? { from: n.parent ?? "centre", to: n.id } : { from: n.id, to: n.parent ?? "centre" }));
+  return { nodes, edges, out: near.filter((n) => n[2] === "out" && (n[3] ?? 1) === 1).length, in: near.filter((n) => n[2] === "in" && (n[3] ?? 1) === 1).length };
+}
 
-function Graph(props: { width: number; height: number }) {
+// One step out: the layout draws second-step edges through the label of
+// the first-step note they leave from.
+const PAYMENTS = neighbourhood("Payments API sync", [
+  ["priya", "Priya", "out"], ["alex", "Alex", "out"], ["runbook", "Payments runbook", "out"], ["queue", "Queue worker", "out"],
+  ["review", "Weekly review", "in"], ["incident", "Incident 12", "in"], ["oncall", "On-call rota", "in"]
+]);
+
+function Graph(props: { graph: LocalGraph; width: number; height: number }) {
   // The bar above the graph takes 32px, as in the widget.
-  const l = layoutLocal(GRAPH, Math.max(props.width, 200), Math.max(props.height - 32, 120));
+  const l = layoutLocal(props.graph, Math.max(props.width, 200), Math.max(props.height - 32, 120));
   const line = (from: { x: number; y: number; r: number }, to: { x: number; y: number; r: number }) => {
     const d = Math.hypot(to.x - from.x, to.y - from.y) || 1;
     const ux = (to.x - from.x) / d, uy = (to.y - from.y) / d;
@@ -147,8 +136,8 @@ function Graph(props: { width: number; height: number }) {
     // module out of the app's startup chunks.
     <div class="widget-body link-graph">
       <div class="link-graph-bar">
-        <span class="link-graph-count">Links out 2 · Linked from 3</span>
-        <Segmented label="Steps out" value="2" onChange={() => {}} options={[["1", "1 step"], ["2", "2 steps"]]} />
+        <span class="link-graph-count">Links out {props.graph.out} · Linked from {props.graph.in}</span>
+        <Segmented label="Steps out" value="1" onChange={() => {}} options={[["1", "1 step"], ["2", "2 steps"]]} />
       </div>
       <div class="link-graph-canvas" style={{ width: `${l.width}px`, height: `${l.height}px` }}>
         <svg width={l.width} height={l.height} aria-hidden="true">
@@ -205,37 +194,48 @@ function Tree() {
   );
 }
 
-// The Search screen (screens/search.tsx): the query, then notes and tasks.
-function Search(props: { answer?: boolean }) {
+// The Search screen (screens/search.tsx) with an answer and its sources.
+function Ask() {
   return (
     <div class="search-copy">
       <header><h1>Search</h1></header>
       <form class="ask-form">
-        <input type="search" class="search-box" aria-label="Search" value={props.answer ? "What did Priya say about the deck?" : "lisbon"} />
+        <input type="search" class="search-box" aria-label="Search" value="What did Priya say about the deck?" />
         <Button type="button" variant="outline">Ask</Button>
       </form>
-      <Show when={props.answer} fallback={<>
-        <section class="section">
-          <h2>Notes <span class="count">3</span></h2>
-          <RecordRow href="#" icon={FileText} title="Lisbon trip" when="2d" />
-          <RecordRow href="#" icon={FileText} title="Alfama" when="5d" />
-          <RecordRow href="#" icon={FileText} title="Restaurants to try" when="3w" />
-        </section>
-        <section class="section">
-          <h2>Tasks <span class="count">1</span></h2>
-          <RecordRow onClick={() => {}} icon={Circle} title="Book the Lisbon tram tour" />
-        </section>
-      </>}>
-        <article class="prose ask-answer" innerHTML={render("She wants the pricing slide moved to the end, and the draft by Friday.", { dates: true })} />
-        <section class="section">
-          <h2>Sources</h2>
-          <RecordRow href="#" icon={FileText} title="Call with Priya" />
-          <RecordRow href="#" icon={FileText} title="Launch deck" />
-        </section>
-      </Show>
+      <article class="prose ask-answer" innerHTML={render("She wants the pricing slide moved to the end, and the draft by Friday.", { dates: true })} />
+      <section class="section">
+        <h2>Sources</h2>
+        <RecordRow href="#" icon={FileText} title="Call with Priya" />
+        <RecordRow href="#" icon={FileText} title="Launch deck" />
+      </section>
     </div>
   );
 }
+
+// An MCP client working on the workspace through the server's MCP tools.
+// The client is not Aquamarine, so this is plain markup in the app's tokens.
+function McpClient() {
+  const tool = (name: string) => <p class="mcp-tool"><span>aquamarine</span>{name}</p>;
+  return (
+    <div class="mcp-copy">
+      <header><b>Claude Code</b><span class="chip">aquamarine MCP</span></header>
+      <p class="mcp-me">add the retry limit to the payments runbook, and a task to load test on Friday</p>
+      {tool("notes_get")}
+      {tool("notes_replace_section")}
+      {tool("tasks_create")}
+      <p>Added <b>Retries stop after 5 attempts</b> to Payments runbook. Added <b>Load test the worker</b> for Friday.</p>
+    </div>
+  );
+}
+
+const REFS = `Mood for [[Harbour picture book]]. Fog, wet stone, one lit window.
+
+- North Head lighthouse, keeper's cottage
+- Whistler's nocturnes for the blues
+- [[Palette]] notes from the first roughs`;
+
+const SPREAD = "Spread 3: the keeper on the stairs, the window on the left. Roughs to Mira by Friday.";
 
 // The same note on a computer and on a phone.
 function Devices() {
@@ -259,27 +259,26 @@ let box = { width: 0, height: 0 };
 
 const VIEWS: Record<string, () => JSX.Element> = {
   developers: () => <Screen><Note title="Payments API sync" edited="5m" body={DEVELOPERS} /></Screen>,
-  students: () => <Screen><Note title="Lecture 7: Entropy" edited="1h" body={STUDENTS} /></Screen>,
+  students: () => <Screen class="is-compact"><Note title="Lecture 7: Entropy" edited="1h" body={STUDENTS} /></Screen>,
   everyone: () => <TodayPreview day={EVERYONE} />,
-  today: () => <TodayPreview day={PLAN} />,
-  suggest: () => (
-    <Screen>
-      <Note title="Planning call" edited="now" body={SUGGEST} marks={["Send Priya the draft", "Friday", "Priya on Thursday at 1"]}>
+  ask: () => <Screen class="is-compact"><Ask /></Screen>,
+  "developers-graph": () => <Screen class="is-widget"><Graph graph={PAYMENTS} width={box.width - 24} height={box.height - 24} /></Screen>,
+  "developers-mcp": () => <div class="app-preview is-bare" aria-hidden="true" inert><McpClient /></div>,
+  "students-today": () => <TodayPreview day={STUDY} class="is-short" />,
+  "artists-refs": () => <Screen class="is-compact"><Note title="Lighthouse references" edited="1d" body={REFS} backlinks={["Harbour picture book", "Spread 3"]} /></Screen>,
+  "artists-suggest": () => (
+    <Screen class="is-compact">
+      <Note title="Spread 3" edited="now" body={SPREAD} marks={["Roughs to Mira by Friday"]}>
         <div class="suggest-copy">
-          <SuggestCard label="Suggestion" icon={CalendarDays} head={<b class="sg-text">Lunch with Priya</b>}
-            primary={{ label: "Add event", run: () => {} }} dismiss={{ label: "Dismiss", run: () => {} }} more={[{ label: "Make it a task", run: () => {} }]}>
-            <SuggestChip icon={CalendarDays}>Thu 17 Dec</SuggestChip>
-            <SuggestChip>13:00 to 14:00</SuggestChip>
-            <SuggestChip icon={User}>Priya Shah</SuggestChip>
+          <SuggestCard label="New task" icon={Square} head={<b class="sg-text">Send the roughs to Mira</b>}
+            primary={{ label: "Add task", run: () => {} }} dismiss={{ label: "Dismiss", run: () => {} }}>
+            <SuggestChip icon={CalendarDays}>Fri 18 Dec</SuggestChip>
+            <SuggestChip icon={User}>Mira</SuggestChip>
           </SuggestCard>
         </div>
       </Note>
     </Screen>
   ),
-  ask: () => <Screen><Search answer /></Screen>,
-  search: () => <Screen class="is-compact"><Search /></Screen>,
-  backlinks: () => <Screen class="is-compact"><Note title="Alfama" edited="5d" body={ALFAMA} backlinks={["Lisbon trip", "Packing list", "Restaurants to try"]} /></Screen>,
-  graph: () => <Screen class="is-widget"><Graph width={box.width - 24} height={box.height - 24} /></Screen>,
   folders: () => <Screen class="is-side"><Tree /></Screen>,
   devices: () => <div aria-hidden="true" inert><Devices /></div>
 };
