@@ -45,10 +45,11 @@ describe("theme tokens", () => {
     const root = document.documentElement;
     expect([root.dataset.theme, root.dataset.accent, root.dataset.font, root.dataset.density, root.dataset.panels]).toEqual(["dark", "rose", "mono", "compact", "rounded"]);
     const sheets = [...document.head.querySelectorAll("style")];
-    expect(sheets.map((s) => s.id)).toEqual(["theme-tokens", "preset-css", "custom-css"]);
+    expect(sheets.map((s) => s.id)).toEqual(["theme-tokens", "preset-css", "eink-css", "custom-css"]);
     expect(sheets[0].textContent).toContain("--bg: #101010");
     expect(sheets[1].textContent).toContain(".app .side {");
-    expect(sheets[2].textContent).toBe("body { color: blue }");
+    expect(sheets[2].textContent).toBe("");
+    expect(sheets[3].textContent).toBe("body { color: blue }");
 
     applyTheme(document, { theme_style: "paper" });
     expect(root.dataset.theme).toBe("system");

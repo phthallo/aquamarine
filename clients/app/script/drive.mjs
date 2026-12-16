@@ -3,7 +3,7 @@
 //
 //   node script/drive.mjs seed [--ai] [--long]
 //   node script/drive.mjs perf    timings for docs/performance-history.md
-//   node script/drive.mjs [--size 1280x800] [--video <dir>] <step>...
+//   node script/drive.mjs [--size 1280x800] [--dpr 1] [--touch] [--video <dir>] <step>...
 //
 // AQUAMARINE_DRIVE_VITE_PORT runs Vite on that port instead of 5173, so
 // agents driving at once don't collide. AQUAMARINE_DRIVE_AI_PORT moves the
@@ -13,6 +13,8 @@
 // session. --ai turns AI on and adds a provider that answers from a stand-in
 // model this script serves on 127.0.0.1:3972 while it drives. --long adds a
 // long note and 300 tasks. --video records the run as a WebM in <dir>.
+// --dpr sets the device pixel ratio, and --touch makes the page a touch
+// screen (hover: none, pointer: coarse), as on a phone or a Supernote.
 // Steps run in order in one browser:
 //
 //   go <route>              open #/<route>, e.g. go today, go settings/account
@@ -23,6 +25,11 @@
 //   wait <ms>
 //   snapshot                print the accessibility tree of the page
 //   screenshot <path>       save a PNG
+//   eink                    turn on the e-ink look and motion off (eink.ts) and
+//                           reload; from then on the page is drawn in 16 greys
+//                           like the Supernote's panel, and each go and
+//                           screenshot fails if an animation is still running
+//                           after one second
 //   explore <steps> <seed>  click random controls, sometimes typing or pressing
 //                           Escape; stops on a page error or a 5xx answer. The
 //                           same seed replays the same run on a fresh `seed`.
@@ -133,10 +140,19 @@ async function standInModel() {
 async function drive(args) {
   let size = { width: 1280, height: 800 };
   let video = null;
+  let dpr = 1;
+  let touch = false;
   for (;;) {
     if (args[0] === "--size") {
       const [width, height] = args[1].split("x").map(Number);
       size = { width, height };
+    } else if (args[0] === "--dpr") {
+      dpr = Number(args[1]);
+      if (!(dpr > 0)) fail("--dpr needs a number");
+    } else if (args[0] === "--touch") {
+      touch = true;
+      args = args.slice(1);
+      continue;
     } else if (args[0] === "--video") {
       video = args[1];
       if (!video) fail("--video needs a folder");
@@ -156,7 +172,7 @@ async function drive(args) {
 
   const { chromium } = await import("playwright-core");
   const browser = await chromium.launch({ headless: true });
-  const context = await browser.newContext({ viewport: size, ...(video && { recordVideo: { dir: video, size } }) });
+  const context = await browser.newContext({ viewport: size, deviceScaleFactor: dpr, ...(touch && { hasTouch: true, isMobile: true }), ...(video && { recordVideo: { dir: video, size } }) });
   const page = await context.newPage();
   // What explore stops on: a page error or a server error.
   const faults = [];
@@ -197,15 +213,61 @@ async function drive(args) {
       .or(page.getByRole("option", { name, exact: true }))
       .first();
 
+  // The Supernote's panel: grey, then 16 flat levels.
+  let eink = false;
+  const einkFrame = async () => {
+    await page.evaluate(() => {
+      if (document.getElementById("drive-eink-16")) return;
+      const levels = Array.from({ length: 16 }, (_, i) => (i / 15).toFixed(4)).join(" ");
+      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      svg.id = "drive-eink-16";
+      svg.setAttribute("width", "0");
+      svg.setAttribute("height", "0");
+      svg.style.position = "absolute";
+      svg.innerHTML = `<filter id="eink-16" color-interpolation-filters="sRGB"><feColorMatrix type="saturate" values="0"/><feComponentTransfer>${["R", "G", "B"].map((c) => `<feFunc${c} type="discrete" tableValues="${levels}"/>`).join("")}</feComponentTransfer></filter>`;
+      document.body.append(svg);
+      document.documentElement.style.filter = "grayscale(1) url(#eink-16)";
+    });
+    await page.waitForTimeout(1000);
+    const running = await page.evaluate(() => document.getAnimations().filter((a) => a.playState === "running").map((a) => {
+      const el = /** @type {KeyframeEffect} */ (a.effect)?.target;
+      const name = /** @type {any} */ (a).animationName || /** @type {any} */ (a).transitionProperty || a.constructor.name;
+      const timing = a.effect?.getComputedTiming();
+      const at = `${Math.round(Number(a.currentTime))}/${timing?.delay}+${timing?.duration}ms`;
+      return `${name} (${at}) on ${el ? `${el.tagName.toLowerCase()}${el.className && typeof el.className === "string" ? "." + el.className.trim().split(/\s+/).join(".") : ""}` : "?"}`;
+    }));
+    if (running.length) throw new Error(`eink: ${running.length} animation(s) still running after 1s: ${running.join("; ")}`);
+  };
+
   const steps = {
-    go: async (route) => { await page.goto(`${url}#/${route}`); await page.waitForLoadState("networkidle"); },
+    go: async (route) => {
+      await page.goto(`${url}#/${route}`);
+      await page.waitForLoadState("networkidle");
+      if (eink) await einkFrame();
+    },
+    eink: async () => {
+      await page.addInitScript(() => {
+        try {
+          localStorage.setItem("aquamarine.eink-look", "eink");
+          localStorage.setItem("aquamarine.motion", "off");
+        } catch { /* a sandboxed frame */ }
+      });
+      eink = true;
+      await page.reload();
+      await page.waitForLoadState("networkidle");
+      await einkFrame();
+    },
     click: async (name) => target(name).click({ timeout: 5000 }),
     fill: async (label, text) => page.getByLabel(label, { exact: true }).or(page.getByPlaceholder(label, { exact: true })).first().fill(text, { timeout: 5000 }),
     press: async (key) => page.keyboard.press(key),
     type: async (text) => page.keyboard.type(text.replaceAll("\\n", "\n"), { delay: 5 }),
     wait: async (ms) => page.waitForTimeout(Number(ms)),
     snapshot: async () => console.log(await page.locator("body").ariaSnapshot()),
-    screenshot: async (path) => { await page.screenshot({ path }); console.log(`saved ${path}`); },
+    screenshot: async (path) => {
+      if (eink) await einkFrame();
+      await page.screenshot({ path });
+      console.log(`saved ${path}`);
+    },
     explore: async (count, seed) => {
       let s = Number(seed) || 1;
       const random = () => ((s = (s * 1103515245 + 12345) % 2147483648) / 2147483648);

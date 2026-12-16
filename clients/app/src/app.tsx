@@ -1,4 +1,4 @@
-import { createEffect, createMemo, lazy, on, Suspense, Switch, Match } from "solid-js";
+import { createEffect, createMemo, createSignal, lazy, on, onCleanup, Suspense, Switch, Match } from "solid-js";
 import { useStore } from "./solid";
 import type { Store } from "./store";
 import { Setup, SignIn, Profile, Workspaces } from "./screens/gate";
@@ -10,6 +10,7 @@ const Onboarding = lazy(() => import("./screens/onboarding").then((m) => ({ defa
 const WorkspaceFolder = lazy(() => import("./screens/onboarding").then((m) => ({ default: m.WorkspaceFolder })));
 const Loading = () => <main class="app-loading" aria-busy="true" aria-label="Loading" />;
 import { applyTheme, LOOK_KEYS } from "./theme";
+import { onDisplayChange } from "./eink";
 import { whenHost } from "./extensions/hosts";
 import { inTauri, navigateTo } from "./platform";
 
@@ -57,9 +58,12 @@ export function App(props: { store: Store }) {
 
   // Rewriting the theme sheets restyles the whole page, so it only happens
   // when the look changes, not on every store change.
+  // This device's display settings (eink.ts) change the look too.
+  const [display, setDisplay] = createSignal(0);
+  onCleanup(onDisplayChange(() => setDisplay((n) => n + 1)));
   const look = createMemo(() => {
     const prefs = store().preferences;
-    return JSON.stringify([...LOOK_KEYS.map((k) => prefs[k]), prefs.theme_tokens, prefs.theme_style, prefs.custom_css, prefs.custom_css_in_extensions]);
+    return JSON.stringify([...LOOK_KEYS.map((k) => prefs[k]), prefs.theme_tokens, prefs.theme_style, prefs.custom_css, prefs.custom_css_in_extensions, display()]);
   });
   createEffect(on(look, () => {
     applyTheme(document, props.store.preferences);

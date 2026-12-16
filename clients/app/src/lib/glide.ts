@@ -3,6 +3,8 @@
 // the speed the page already has, so the page never lurches. The person
 // scrolling takes over at once.
 
+import { motionOff } from "../eink";
+
 const OMEGA = 11;
 
 interface Flight { pos: number; vel: number; to: number; last: number; frame: number; stop: () => void }
@@ -22,7 +24,7 @@ export function glideTo(el: Element, block: "start" | "center" = "start") {
   const top = el.getBoundingClientRect().top - (box === document.scrollingElement ? 0 : box.getBoundingClientRect().top);
   const offset = block === "center" ? (box.clientHeight - el.getBoundingClientRect().height) / 2 : 0;
   const to = Math.max(0, Math.min(box.scrollHeight - box.clientHeight, box.scrollTop + top - offset));
-  if (matchMedia("(prefers-reduced-motion: reduce)").matches) { box.scrollTop = to; return; }
+  if (motionOff()) { box.scrollTop = to; return; }
 
   const flight = flights.get(box);
   if (flight) { flight.to = to; return; }

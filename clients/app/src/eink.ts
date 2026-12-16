@@ -1,0 +1,149 @@
+// Display settings that belong to this device, not the synced theme: the
+// e-ink look, motion and bold text. Each is one localStorage key, like
+// line_values/setting.ts, so an e-ink reader can be black and white and
+// still while the same account's desktop keeps its colours. No Solid
+// signals: theme.ts imports this, and the home and docs pages load theme.ts
+// without Solid. Screens that react to a change use onDisplayChange.
+const LOOK = "aquamarine.eink-look";
+const MOTION = "aquamarine.motion";
+const BOLD = "aquamarine.bold-text";
+
+function stored(key: string, on: string) {
+  try { return localStorage.getItem(key) === on; } catch { return false; }
+}
+
+function store(key: string, value: string) {
+  try { localStorage.setItem(key, value); } catch { /* storage unavailable */ }
+}
+
+const state = { eink: stored(LOOK, "eink"), still: stored(MOTION, "off"), bold: stored(BOLD, "on") };
+const listeners = new Set<() => void>();
+
+function save(key: keyof typeof state, storageKey: string, on: boolean, value: string) {
+  store(storageKey, value);
+  if (state[key] === on) return;
+  state[key] = on;
+  for (const listener of listeners) listener();
+}
+
+export const einkOn = () => state.eink;
+export const motionSettingOff = () => state.still;
+export const boldText = () => state.bold;
+
+export function saveEink(on: boolean) { save("eink", LOOK, on, on ? "eink" : "off"); }
+export function saveMotionOff(off: boolean) { save("still", MOTION, off, off ? "off" : "on"); }
+export function saveBoldText(on: boolean) { save("bold", BOLD, on, on ? "on" : "off"); }
+
+// Calls `listener` after any of the three settings changes; returns the unsubscribe.
+export function onDisplayChange(listener: () => void) {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
+// Motion is off when this device turned it off or the system asks for less.
+export function motionOff() {
+  return state.still || (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches);
+}
+
+// The root element's attributes and the sheet for these settings. Values
+// are always set, never left out, because applying a dataset only adds keys.
+export function einkLook(): { dataset: Record<string, string>; css: string } {
+  return {
+    dataset: { eink: state.eink ? "on" : "off", motion: state.still ? "off" : "on", bold: state.bold ? "on" : "off" },
+    css: (state.eink ? EINK_CSS : "") + (state.bold ? BOLD_CSS : "")
+  };
+}
+
+const E = `:root[data-eink="on"]`;
+
+// Every colour is one of the panel's 16 grey levels (#000, #111 … #fff), so
+// nothing dithers. Hierarchy comes from size and weight; fills become 1 px
+// outlines, and the one filled button per area stays black.
+const EINK_TOKENS: Record<string, string> = {
+  bg: "#ffffff", surface: "#ffffff", "surface-2": "#ffffff",
+  line: "#888888", "line-strong": "#000000",
+  ink: "#000000", "ink-2": "#000000", "ink-3": "#333333",
+  accent: "#000000", "accent-ink": "#ffffff", "accent-text": "#000000", "accent-soft": "#ffffff",
+  link: "#000000", focus: "#000000", "select-tint": "#000000",
+  danger: "#000000", "danger-ink": "#ffffff", "danger-bg": "#ffffff",
+  ok: "#000000", "ok-bg": "#ffffff", warn: "#000000", "warn-bg": "#ffffff",
+  "scroll-thumb": "#888888", "scroll-thumb-hover": "#000000",
+  "logo-bg": "#000000", "logo-ink": "#ffffff", "dusk-gradient": "#000000", "hue-event": "#000000"
+};
+
+const HUES = ["gray", "blue", "teal", "green", "amber", "rose", "violet", "orange"];
+
+// A shape for each swatch colour, so tags and projects stay apart in grey.
+const SHAPES: Record<string, string> = {
+  gray: "border: 1.5px solid #000; background: none;",
+  blue: "border-radius: 50%;",
+  teal: "border-radius: 1px;",
+  green: "border-radius: 0; clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);",
+  amber: "border-radius: 0; clip-path: polygon(50% 0, 100% 100%, 0 100%);",
+  rose: "border-radius: 1px; border: 1.5px solid #000; background: none;",
+  violet: "border-radius: 0; clip-path: polygon(0 0, 100% 0, 50% 100%);"
+};
+
+const DOTS = `:is(.dot, .tag-dot)`;
+const SELECTED = [
+  ".side nav a[aria-current=\"page\"]", ".tree-row[aria-current=\"page\"]", ".chip[aria-pressed=\"true\"]",
+  ":is(.segment, .ext-toggle) button[aria-pressed=\"true\"]", ".segment button[aria-checked=\"true\"]",
+  ".choices label:has(input:checked)", ".checks.letters label:has(input:checked)", ".publish-pills button[aria-pressed=\"true\"]",
+  ".steps .step.current", ".timeline .item.now", ".vfilter.active",
+  "[role=\"tab\"][aria-selected=\"true\"]:not(.tab, .wtab)", "[data-selected]:is([role=\"option\"], [role=\"tab\"], [role=\"radio\"])"
+].map((s) => `${E} ${s}`).join(",\n");
+const FLOATING = `${E} :is([role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="tooltip"], [data-popover-content], .tray, .pick ul, .ai-card, .ai-receipt, .ai-pop, .format-menu)`;
+const BUTTONS = `${E} :is(.btn, .btn-primary, .btn-danger, .btn-quiet, .icon-btn, [data-variant])`;
+
+const EINK_CSS = `
+${E}[data-theme] {
+  ${Object.entries(EINK_TOKENS).map(([k, v]) => `--${k}: ${v};`).join(" ")}
+  ${HUES.map((h) => `--hue-${h}: #000000; --hue-${h}-dark: #000000;`).join(" ")}
+  --shadow: none; --state-hover: transparent; --option-active: transparent; --scrim: transparent;
+  --sg-shadow: none; --sg-line: #000000; --sg-surface: #ffffff;
+  --btn-h: 48px; --btn-h-sm: 40px; --btn-h-lg: 52px; --row: 48px; --check-size: 24px;
+  color-scheme: light;
+}
+${E} :is(.c-gray, .c-blue, .c-teal, .c-green, .c-amber, .c-rose, .c-violet) { --c: #000000; --c-dark: #000000; --c-ink: #000000; }
+
+${E} .icon-btn, ${E} .icon-btn[data-size="sm"], ${E} .icon-btn[data-size="touch"], ${E} .workspace .tabs .icon-btn { min-width: 48px; min-height: 48px; }
+${E} a:not(.btn, .btn-primary, .btn-quiet, [role], [aria-current], .tree-row, .bottom-nav > a, nav a, .tab) { text-decoration: underline; text-underline-offset: 2px; }
+${E} :is(.link, .ext-link) { text-decoration: underline; text-underline-offset: 2px; }
+
+${FLOATING} { border: 1px solid #000; box-shadow: none; }
+${E} :is([role^="menuitem"], [role="option"]):is([data-highlighted], :focus-visible) { background: none; box-shadow: inset 0 0 0 1px #000; }
+${SELECTED} { background: none; box-shadow: inset 0 0 0 1.5px #000; color: #000; font-weight: 600; }
+${E} :is(.tab, .wtab)[aria-selected="true"] { border-color: var(--line); color: #000; font-weight: 600; }
+${E} input[role="switch"] + * { background: #fff; border-color: #000; }
+${E} input[role="switch"] + * > * { background: #000; box-shadow: none; }
+${E} input[role="switch"] + [data-checked] { background: #000; }
+${E} input[role="switch"] + [data-checked] > * { background: #fff; }
+${E} .bottom-nav > [aria-current="page"] { color: #000; font-weight: 700; }
+${E} .bottom-nav > :is(a, button) { color: #000; }
+
+${E} .chip { background: none; border: 1px solid var(--line); color: #000; }
+${E} .chip.tag::before { opacity: 1; }
+${E} :is(.chip.proj, .chip[data-tone="accent"]) { background: none; color: #000; }
+${E} .badge { background: #000; color: #fff; }
+${E} .notif.unread.routine > .mark { background: none; box-shadow: inset 0 0 0 1.5px #000; }
+
+${BUTTONS}:is(:disabled, [aria-disabled="true"], [data-disabled]) { opacity: 1; color: #888888; border-color: #888888; }
+${E} .btn-primary:is(:disabled, [aria-disabled="true"]) { background: #fff; color: #888888; }
+
+${E} .week .block, ${E} .week .block.event, ${E} .allday-list .block, ${E} .allday-list .block.event, ${E} .allday-list .block.tagged { background: #fff; border: 1px solid #000; color: #000; }
+${E} :is(.week .block, .week .block.done, .week .block .t) { opacity: 1; }
+${E} .week .block.done .n { text-decoration: line-through; }
+${E} :is(.week, .allday-list) .block.task { border: 0; box-shadow: inset 0 0 0 1px #888888; }
+${E} :is(.week, .allday-list) .block.task .check-btn:not(.on) { border-color: #000; }
+${E} .composer-send:disabled { background-color: transparent; box-shadow: inset 0 0 0 1px #888888; color: #888888; }
+${E} .tl-now { background: #fff; border-color: #000; }
+${E} .tl-row.now > i { box-shadow: none; }
+
+${E} ${DOTS} { background: #000; }
+${HUES.filter((h) => SHAPES[h]).map((h) => `${E} ${DOTS}.c-${h}, ${E} .c-${h} > .dot, ${E} .c-${h} .dot { ${SHAPES[h]} }`).join("\n")}
+`;
+
+const BOLD_CSS = `
+:root[data-bold="on"] body { font-weight: 500; }
+:root[data-bold="on"] :is(h1, h2, h3, h4, strong, b, th, .page-title) { font-weight: 700; }
+`;
