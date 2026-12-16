@@ -480,7 +480,7 @@ export function SignIn(props: { store: Store }) {
                 no button here is filled and it leads by coming first. */}
             <div class="stack tight">
               <Show when={store().googleSignIn}>
-                <GoogleButton onClick={() => startBrowser("google", "web")} />
+                <GoogleButton size="lg" onClick={() => startBrowser("google", "web")} />
               </Show>
               <Show when={store().githubSignIn}>
                 <Button size="lg" variant={store().googleSignIn ? "outline" : "default"} onClick={() => startBrowser("github", "web")}>

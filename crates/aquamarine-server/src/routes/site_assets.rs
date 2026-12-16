@@ -38,12 +38,13 @@ pub(crate) fn app_tokens() -> Cow<'static, str> {
 
 /// Rails' `stylesheet_link_tag :app` linked every stylesheet in
 /// app/assets/stylesheets, in name order; one file keeps that cascade, after
-/// the app's tokens.
+/// the app's tokens. The brand buttons come after application.css so their
+/// required colours and type win over `.btn`, whose size they take.
 fn app_css_text() -> String {
     [
         app_tokens(),
-        embedded_str!("../../clients/app/src/styles/brand-buttons.css"),
         embedded_str!("assets/application.css"),
+        embedded_str!("../../clients/app/src/styles/brand-buttons.css"),
         embedded_str!("assets/site/home.css"),
         embedded_str!("assets/site/site.css"),
     ]
