@@ -307,7 +307,8 @@ input, select, textarea { font: inherit; }
 ::placeholder { color: var(--ink-3); }
 small { color: var(--ink-2); }
 .hint { color: var(--ink-3); font-size: var(--text-sm); }
-.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+/* Important, so a hidden input stays 1px under the field rules (width: 100%, min-height). */
+.sr-only { position: absolute !important; width: 1px !important; height: 1px !important; min-width: 0 !important; min-height: 0 !important; margin: -1px !important; padding: 0 !important; border: 0 !important; overflow: hidden !important; clip: rect(0 0 0 0) !important; white-space: nowrap !important; }
 kbd {
   font-family: var(--font-mono);
   font-size: var(--text-xs);
