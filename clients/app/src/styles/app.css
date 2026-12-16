@@ -2036,7 +2036,7 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 /* Writing mode: the note's pane covers the window; chrome, toolbar,
    properties and the ask pill are hidden. */
 :root[data-writing] .leaf:has(.writing-exit) { position: fixed; inset: 0; width: auto; height: auto; z-index: calc(var(--z-fixed) + 5); }
-:root[data-writing] .leaf:has(.writing-exit) > .leaf-head,
+:root[data-writing] .leaf:has(.writing-exit) > :is(.leaf-head, .tabs),
 :root[data-writing] .doc:has(.writing-exit) :is(.toolbar, .props-editor, .doc-status, .linked-records),
 :root[data-writing] :is(.ai-pill-ask, .ai-wires) { display: none; }
 :root[data-writing] .doc:has(.writing-exit) { padding-top: 12vh; }
