@@ -129,6 +129,7 @@ pub fn app(pool: PgPool, at_rest: at_rest::Key, files: Arc<files::Files>) -> Rou
         .merge(routes::workflow_keys::router())
         .merge(routes::workflows::router())
         .merge(routes::settings_passkeys::router())
+        .merge(routes::settings_sign_in::router())
         .merge(routes::settings_devices::router())
         .merge(routes::settings_runners::router())
         .merge(routes::extensions::router())

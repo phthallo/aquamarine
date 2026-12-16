@@ -1,0 +1,23 @@
+{
+  "method": "GET",
+  "path": "/settings/sign_in_methods",
+  "status": 200,
+  "request": null,
+  "response": {
+    "email_address": "kim@example.com",
+    "email_codes": true,
+    "passkeys": 0,
+    "github": {
+      "offered": false,
+      "linked": true,
+      "account": "kim",
+      "can_disconnect": true
+    },
+    "google": {
+      "offered": false,
+      "linked": false,
+      "account": null,
+      "can_disconnect": false
+    }
+  }
+}

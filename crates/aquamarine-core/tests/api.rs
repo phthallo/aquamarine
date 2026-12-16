@@ -68,6 +68,7 @@ fn response_type(fixture: &str) -> Option<Check> {
         }
         "settings_passkeys_index" => round_trip::<Vec<settings::Passkey>>,
         "settings_passkeys_update" => round_trip::<settings::Passkey>,
+        "settings_sign_in_methods_show" => round_trip::<settings::SignInMethodList>,
         "settings_tags_index" => round_trip::<Vec<settings::TagUse>>,
         "settings_tags_update" => round_trip::<settings::TagUse>,
         "settings_webhooks_index" => round_trip::<Vec<settings::Webhook>>,

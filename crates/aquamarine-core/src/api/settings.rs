@@ -45,6 +45,31 @@ pub struct NewSession {
     pub token: Option<String>,
 }
 
+/// `GET /settings/sign_in_methods`: the ways the signed-in person can sign
+/// in on this server.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct SignInMethodList {
+    /// The account's address, which emailed codes go to.
+    pub email_address: String,
+    /// Whether this server sends emailed codes.
+    pub email_codes: bool,
+    pub passkeys: i64,
+    pub github: LinkedProvider,
+    pub google: LinkedProvider,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct LinkedProvider {
+    /// Whether this server has the provider's credentials.
+    pub offered: bool,
+    pub linked: bool,
+    /// The GitHub login or the Google address, when linked.
+    pub account: Option<String>,
+    /// False when it is not linked, or disconnecting would leave no way to
+    /// sign in.
+    pub can_disconnect: bool,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Passkey {
     pub id: String,

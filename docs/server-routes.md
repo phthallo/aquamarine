@@ -233,6 +233,8 @@ uncovered list: Rust answers its two 403 refusals, then 501.
 - [x] PATCH /api/v1/settings/passkeys/:id
 - [x] DELETE /api/v1/settings/passkeys/:id
 - [x] POST /api/v1/settings/passkeys/options
+- [x] GET /api/v1/settings/sign_in_methods (new in Rust:
+  `src/routes/settings_sign_in.rs`; case `settings/sign-in-methods`)
 - [x] GET /api/v1/settings/devices
 - [x] POST /api/v1/settings/devices (without `key_token`)
 - [x] DELETE /api/v1/settings/devices/:id
