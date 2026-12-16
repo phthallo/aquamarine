@@ -20,8 +20,6 @@ export const HOME_CSS = `
 /* A Today copy too short for the timeline and the daily note tray, as the
    app drops the tray in a narrow pane. */
 .is-short .today-timeline > .today-tray { display: none; }
-/* Edges to nodes below the centre run under its label. */
-.app-preview.is-widget .link-graph-canvas a.gnode.centre .glabel { background: var(--bg); }
 .calendar-copy, .calendar-copy .workspace, .calendar-copy .leaf, .calendar-copy .leaf-body, .calendar-copy .main, .calendar-copy .page { height: 100%; box-sizing: border-box; }
 .calendar-copy .page { padding: 16px 20px; }
 .mcp-copy { display: grid; gap: 8px; align-content: start; height: 100%; padding: 14px 16px; box-sizing: border-box; background: var(--bg); color: var(--ink); font-size: var(--text-sm); line-height: 1.5; }

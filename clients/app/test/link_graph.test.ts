@@ -125,11 +125,23 @@ function fixedGraph(n: number, twoSteps: boolean): LocalGraph {
 const overlaps = (a: { left: number; right: number; top: number; bottom: number }, b: typeof a) =>
   a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
 
+// Whether the segment a→b passes through the inside of `box`, sampled every
+// half pixel.
+function crosses(a: { x: number; y: number }, b: typeof a, box: Parameters<typeof overlaps>[0]) {
+  const steps = Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) * 2);
+  for (let i = 0; i <= steps; i++) {
+    const x = a.x + ((b.x - a.x) * i) / steps, y = a.y + ((b.y - a.y) * i) / steps;
+    if (x > box.left + 0.5 && x < box.right - 0.5 && y > box.top + 0.5 && y < box.bottom - 0.5) return true;
+  }
+  return false;
+}
+
 describe("layoutLocal", () => {
   const sizes: [number, number, Orientation][] = [[280, 300, "across"], [600, 500, "across"], [390, 420, "stacked"]];
-  it.each(sizes)("places 1 to 40 nodes at %i×%i (%s) with no node or label overlapping another", (width, height, orientation) => {
+  it.each(sizes)("places 1 to 40 nodes at %i×%i (%s) with no node, label or line overlapping another", (width, height, orientation) => {
     for (const twoSteps of [false, true]) for (let n = 1; n <= MAX_NODES; n++) {
-      const placed = layoutLocal(fixedGraph(n, twoSteps), width, height, orientation).nodes;
+      const layout = layoutLocal(fixedGraph(n, twoSteps), width, height, orientation);
+      const placed = layout.nodes;
       const where = `${n} nodes${twoSteps ? ", two steps" : ""}`;
       expect(placed, where).toHaveLength(n);
       const circles = placed.map((p) => ({ left: p.x - p.r, right: p.x + p.r, top: p.y - p.r, bottom: p.y + p.r }));
@@ -140,6 +152,10 @@ describe("layoutLocal", () => {
       labels.forEach((a, i) => {
         labels.slice(i + 1).forEach((b) => expect(overlaps(a, b), where).toBe(false));
         circles.forEach((c) => expect(overlaps(a, c), where).toBe(false));
+      });
+      for (const e of layout.edges) e.points.slice(1).forEach((b, i) => {
+        const a = e.points[i];
+        for (const l of labels) expect(crosses(a, b, l), `${where}: ${e.from.node.id}→${e.to.node.id}`).toBe(false);
       });
     }
   });
@@ -168,6 +184,18 @@ describe("layoutLocal", () => {
     expect((left + right) / 2).toBeCloseTo(width / 2, 0);
     expect((top + bottom) / 2).toBeCloseTo(height / 2, 0);
     if (orientation === "across" && width >= 600) expect(placed.slice(1).map((p) => p.label?.text)).toEqual(graph.nodes.slice(1).map((n) => n.label));
+  });
+
+  it("labels every note of a small two-step graph in a small tile, and in full in a large one", () => {
+    const note = (id: string, side: "out" | "in", step: 1 | 2, parent: string | null): GraphNode => ({ id, kind: "note", label: id, side, step, parent });
+    const nodes = [
+      note("Payments API sync", "out", 1, null), note("Payments runbook", "out", 1, null), note("Queue worker", "out", 1, null), note("Weekly review", "in", 1, null),
+      note("Retry policy", "out", 2, "Payments runbook"), note("Pager setup", "out", 2, "Payments runbook"), note("Worker deploys", "out", 2, "Queue worker"), note("Q4 planning", "in", 2, "Weekly review")
+    ];
+    nodes[0] = { ...nodes[0], side: "centre", step: 0 };
+    const graph: LocalGraph = { nodes, edges: nodes.slice(1).map((n) => ({ from: n.parent ?? "Payments API sync", to: n.id })), out: 2, in: 1 };
+    for (const [w, h] of [[400, 260], [500, 330]]) expect(layoutLocal(graph, w, h).nodes.every((p) => p.label), `${w}×${h}`).toBe(true);
+    expect(layoutLocal(graph, 760, 488).nodes.slice(1).filter((p) => p.label?.text !== p.node.label)).toEqual([]);
   });
 
   it("keeps short titles whole at the ends of a row on a phone sheet", () => {
