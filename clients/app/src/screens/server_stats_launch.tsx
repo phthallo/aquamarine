@@ -82,7 +82,7 @@ export function LaunchListGroup(props: { store: Store }) {
           <h2>Launch list</h2>
           <SwitchRow label="Notify me form on the homepage" checked={!!list()?.enabled}
             onChange={(on) => void setEnabled(on)} />
-          <Row label={`${count()} address${count() === 1 ? "" : "es"}`} hint="From the homepage's Notify me form. Nothing is mailed to them.">
+          <Row label={`${count().toLocaleString()} address${count() === 1 ? "" : "es"}`} hint="From the homepage's Notify me form. Nothing is mailed to them.">
             <div class="row">
               <Button size="sm" variant="outline" disabled={!count()} onClick={() => void exportCsv()}>Export CSV</Button>
               <Button size="sm" variant="ghost" disabled={!count()} onClick={clear}>Delete list</Button>
