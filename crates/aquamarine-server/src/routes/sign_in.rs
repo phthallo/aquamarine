@@ -1,7 +1,8 @@
 //! Browser sign-in (`SessionsController`, `Sessions::MagicLinksController`,
 //! `Sessions::GithubsController`, `Sessions::PasskeysController`,
-//! `ProfilesController` and the public `AccountsController` pages): the
-//! HTML pages and redirects that end in the signed `session_token` cookie.
+//! `ProfilesController` and the public `AccountsController` pages, and
+//! Google sign-in, which follows GitHub's): the HTML pages and redirects
+//! that end in the signed `session_token` cookie.
 //! The emailed code is made but not sent: `MagicLinkMailer` is not ported.
 use std::time::Duration;
 
@@ -16,11 +17,11 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::accounts;
-use super::sessions::{self, github};
+use super::sessions::{self, Provider, github};
 use crate::browser::{self, Browser, esc, html, redirect};
 use crate::params::{self, Params};
 use crate::webauthn::{self, Refusal, RelyingParty};
-use crate::{ApiError, AppState, auth, time, zones};
+use crate::{ApiError, AppState, auth, google_sign_in as google, time, zones};
 
 type Answer = Result<Response, ApiError>;
 
@@ -37,6 +38,12 @@ pub fn router() -> Router<AppState> {
         )
         .route("/session/github/start", get(github_start))
         .route("/session/github/confirm", post(github_confirm))
+        .route(
+            "/session/google",
+            post(google_create).get(google_show).delete(google_destroy),
+        )
+        .route("/session/google/start", get(google_start))
+        .route("/session/google/confirm", post(google_confirm))
         .route("/session/passkey/options", post(passkey_options))
         .route("/session/passkey", post(passkey_create))
         .route("/profile/new", get(profile_new))
@@ -51,6 +58,7 @@ pub fn router() -> Router<AppState> {
 const SESSIONS: &str = "web/sessions";
 const MAGIC_LINKS: &str = "web/sessions/magic_links";
 const GITHUBS: &str = "web/sessions/githubs";
+const GOOGLES: &str = "web/sessions/googles";
 const PASSKEYS: &str = "web/sessions/passkeys";
 const DID_NOT_VERIFY: &str = "That passkey did not verify.";
 
@@ -460,6 +468,174 @@ fn callback_url(b: &Browser) -> String {
     format!("{}/session/github", b.base_url())
 }
 
+/// `POST /session/google`: off to Google. Google sends the browser back
+/// only to the configured origin, where the cookie with the request's
+/// state must be, so another host first sends the browser there.
+async fn google_create(
+    mut b: Browser,
+    State(state): State<AppState>,
+    params: Result<Params, ApiError>,
+) -> Response {
+    let r = async {
+        let params = params?;
+        if let Some(refused) = b.csrf_refusal(Some(&params)) {
+            return Ok(refused);
+        }
+        if let Some(refused) = limited(&state, &b, GOOGLES) {
+            return Ok(refused);
+        }
+        let Some(credentials) = google::credentials() else {
+            b.flash("alert", google::NOT_SET_UP);
+            return Ok(redirect("/session/new"));
+        };
+        let origin = crate::site::origin();
+        if host_of(&b.base_url()) != host_of(&origin) {
+            return Ok(redirect(&format!("{origin}/session/new")));
+        }
+        let return_to = params.scalar("return_to").map(params::to_s);
+        if let Some(path) = return_to.filter(|p| local_path(p)) {
+            b.set("return_to", path);
+        }
+        Ok(send_to_google(&mut b, &credentials))
+    }
+    .await;
+    b.finish(r)
+}
+
+/// The host and port of an origin, without its scheme, which a proxy in
+/// front of the server may report differently.
+fn host_of(origin: &str) -> &str {
+    origin.split_once("://").map_or(origin, |(_, host)| host)
+}
+
+/// `GET /session/google/start?code=`: what a native client opens in the
+/// browser, as [`github_start`].
+async fn google_start(
+    mut b: Browser,
+    State(state): State<AppState>,
+    params: Result<Params, ApiError>,
+) -> Response {
+    let r = async {
+        let params = params?;
+        if let Some(refused) = limited(&state, &b, GOOGLES) {
+            return Ok(refused);
+        }
+        let code = params.text("code");
+        if find_pending(&state, &code).await?.is_none() {
+            b.flash("alert", PENDING_EXPIRED);
+            return Ok(redirect("/session/new"));
+        }
+        let Some(credentials) = google::credentials() else {
+            b.flash("alert", google::NOT_SET_UP);
+            return Ok(redirect("/session/new"));
+        };
+        b.set("google_pending", code);
+        Ok(send_to_google(&mut b, &credentials))
+    }
+    .await;
+    b.finish(r)
+}
+
+fn send_to_google(b: &mut Browser, credentials: &google::Credentials) -> Response {
+    let request = google::Request::new();
+    let url = google::authorize_url(credentials, &request);
+    b.set("google_state", request.state);
+    b.set("google_nonce", request.nonce);
+    b.set("google_verifier", request.verifier);
+    redirect(&url)
+}
+
+/// `GET /session/google`, the callback Google sends the browser back to.
+async fn google_show(
+    mut b: Browser,
+    State(state): State<AppState>,
+    params: Result<Params, ApiError>,
+) -> Response {
+    let r = async {
+        let params = params?;
+        if let Some(refused) = limited(&state, &b, GOOGLES) {
+            return Ok(refused);
+        }
+        let sent = google::Request {
+            state: b.take("google_state").unwrap_or_default(),
+            nonce: b.take("google_nonce").unwrap_or_default(),
+            verifier: b.take("google_verifier").unwrap_or_default(),
+        };
+        let pending = match b.take("google_pending") {
+            Some(code) => find_pending(&state, &code).await?,
+            None => None,
+        };
+        match google_callback(&mut b, &state, &params, sent, pending.as_ref()).await? {
+            Ok(response) => Ok(response),
+            Err(message) => callback_failed(&mut b, &state, pending, &message).await,
+        }
+    }
+    .await;
+    b.finish(r)
+}
+
+/// The callback, as [`github_callback`]: a pending device sign-in, then
+/// linking to a signed-in identity, then signing in. The inner error is
+/// the message the person sees.
+async fn google_callback(
+    b: &mut Browser,
+    state: &AppState,
+    params: &Params,
+    sent: google::Request,
+    pending: Option<&(Uuid, Option<String>)>,
+) -> Result<Result<Response, String>, ApiError> {
+    let matched = params.present("code")
+        && !params::blank(&sent.state)
+        && auth::constant_time_eq(sent.state.as_bytes(), params.text("state").as_bytes());
+    if !matched {
+        return Ok(Err("Google sign-in did not complete. Try again.".into()));
+    }
+    let account = match google::account(params.text("code"), &sent.nonce, sent.verifier).await {
+        Ok(account) => account,
+        Err(message) => return Ok(Err(message)),
+    };
+    let mut tx = state.pool.begin().await?;
+    if let Some((pending, _)) = pending {
+        let identity = match sessions::google_identity_for(&mut tx, &account).await? {
+            Ok(identity) => identity,
+            Err(message) => return Ok(Err(message)),
+        };
+        tx.commit().await?;
+        return confirm_device(b, state, *pending, identity, Provider::Google).await;
+    }
+    // A restricted session signs in afresh, as /session/new offers it.
+    if let Some(session) = b.signed_in.as_ref().filter(|s| s.unrestricted()) {
+        let identity = session.identity_id;
+        if let Err(message) = sessions::link_google(&mut tx, identity, &account).await? {
+            return Ok(Err(message));
+        }
+        tx.commit().await?;
+        let back = b.after_sign_in_path();
+        b.flash("notice", "Google connected.");
+        return Ok(Ok(redirect(&back)));
+    }
+    let identity = match sessions::google_identity_for(&mut tx, &account).await? {
+        Ok(identity) => identity,
+        Err(message) => return Ok(Err(message)),
+    };
+    b.start_session(&mut tx, identity).await?;
+    tx.commit().await?;
+    // The profile step's name field starts with it.
+    if let Some(name) = account.name
+        && auth::identity_user(&state.pool, identity)
+            .await?
+            .1
+            .is_none()
+    {
+        b.set(PROFILE_NAME, name);
+    }
+    Ok(Ok(redirect(&b.after_sign_in_path())))
+}
+
+/// The browser session key for the name a provider gave, which the profile
+/// step offers.
+const PROFILE_NAME: &str = "profile_name";
+
 /// `PendingSignIn.find_active`: the id and device name.
 async fn find_pending(
     state: &AppState,
@@ -495,35 +671,42 @@ async fn github_show(
         };
         match github_callback(&mut b, &state, &params, &sent_state, pending.as_ref()).await? {
             Ok(response) => Ok(response),
-            Err(message) => {
-                if let Some((pending, _)) = pending {
-                    sqlx::query(
-                        "UPDATE pending_sign_ins SET error = $2, updated_at = $3 WHERE id = $1",
-                    )
-                    .bind(pending)
-                    .bind(&message)
-                    .bind(time::now())
-                    .execute(&state.pool)
-                    .await?;
-                    let page = handoff(&mut b, Some(&message));
-                    return Ok((StatusCode::UNPROCESSABLE_ENTITY, html(page)).into_response());
-                }
-                let back = if b
-                    .signed_in
-                    .as_ref()
-                    .is_some_and(auth::Session::unrestricted)
-                {
-                    b.after_sign_in_path()
-                } else {
-                    "/session/new".into()
-                };
-                b.flash("alert", &message);
-                Ok(redirect(&back))
-            }
+            Err(message) => callback_failed(&mut b, &state, pending, &message).await,
         }
     }
     .await;
     b.finish(r)
+}
+
+/// A callback that failed: a pending device sign-in hands the message to
+/// the polling app; otherwise it is flashed.
+async fn callback_failed(
+    b: &mut Browser,
+    state: &AppState,
+    pending: Option<(Uuid, Option<String>)>,
+    message: &str,
+) -> Answer {
+    if let Some((pending, _)) = pending {
+        sqlx::query("UPDATE pending_sign_ins SET error = $2, updated_at = $3 WHERE id = $1")
+            .bind(pending)
+            .bind(message)
+            .bind(time::now())
+            .execute(&state.pool)
+            .await?;
+        let page = handoff(b, Some(message));
+        return Ok((StatusCode::UNPROCESSABLE_ENTITY, html(page)).into_response());
+    }
+    let back = if b
+        .signed_in
+        .as_ref()
+        .is_some_and(auth::Session::unrestricted)
+    {
+        b.after_sign_in_path()
+    } else {
+        "/session/new".into()
+    };
+    b.flash("alert", message);
+    Ok(redirect(&back))
 }
 
 /// The callback up to its `rescue GithubSignIn::Error`, whose message is
@@ -556,15 +739,7 @@ async fn github_callback(
             Err(message) => return Ok(Err(message)),
         };
         tx.commit().await?;
-        // Anyone can start a pending sign-in and send its link to someone
-        // else, so the person approves the named device before it gets a
-        // token.
-        let Some(page) = confirm_page(b, state, *pending).await? else {
-            return Ok(Err(PENDING_EXPIRED.into()));
-        };
-        b.set("github_confirm_pending", pending.to_string());
-        b.set("github_confirm_identity", identity.to_string());
-        return Ok(Ok(html(page)));
+        return confirm_device(b, state, *pending, identity, Provider::Github).await;
     }
     // A restricted session signs in afresh, as /session/new offers it.
     if let Some(session) = b.signed_in.as_ref().filter(|s| s.unrestricted()) {
@@ -586,12 +761,35 @@ async fn github_callback(
     Ok(Ok(redirect(&b.after_sign_in_path())))
 }
 
+/// The browser session keys that hold the device sign-in the confirm page
+/// asks about, for `POST /session/<provider>/confirm`.
+const CONFIRM_PENDING: &str = "sign_in_confirm_pending";
+const CONFIRM_IDENTITY: &str = "sign_in_confirm_identity";
+
+/// Anyone can start a pending sign-in and send its link to someone else, so
+/// the person approves the named device before it gets a token.
+async fn confirm_device(
+    b: &mut Browser,
+    state: &AppState,
+    pending: Uuid,
+    identity: Uuid,
+    provider: Provider,
+) -> Result<Result<Response, String>, ApiError> {
+    let Some(page) = confirm_page(b, state, pending, provider).await? else {
+        return Ok(Err(PENDING_EXPIRED.into()));
+    };
+    b.set(CONFIRM_PENDING, pending.to_string());
+    b.set(CONFIRM_IDENTITY, identity.to_string());
+    Ok(Ok(html(page)))
+}
+
 /// sessions/githubs/confirm.html.erb, for a pending sign-in nobody has
 /// approved yet.
 async fn confirm_page(
     b: &mut Browser,
     state: &AppState,
     pending: Uuid,
+    provider: Provider,
 ) -> Result<Option<String>, ApiError> {
     let row: Option<(Option<String>, Option<String>)> = sqlx::query_as(
         "SELECT device_name, ip_address FROM pending_sign_ins \
@@ -611,7 +809,8 @@ async fn confirm_page(
         .unwrap_or_default();
     let button = |label: &str, class: &str, approve: bool, csrf: &str| {
         format!(
-            r#"<form method="post" action="/session/github/confirm">{}<button class="{class}" type="submit">{label}</button>{csrf}</form>"#,
+            r#"<form method="post" action="/session/{}/confirm">{}<button class="{class}" type="submit">{label}</button>{csrf}</form>"#,
+            provider.path(),
             if approve {
                 r#"<input type="hidden" name="approve" value="1">"#
             } else {
@@ -639,21 +838,39 @@ const PENDING_EXPIRED: &str = "That sign-in has expired. Start again from the ap
 /// `POST /session/github/confirm`: approves or cancels the device sign-in
 /// the callback showed.
 async fn github_confirm(
+    b: Browser,
+    state: State<AppState>,
+    params: Result<Params, ApiError>,
+) -> Response {
+    confirm(b, state, params, GITHUBS).await
+}
+
+/// `POST /session/google/confirm`, as [`github_confirm`].
+async fn google_confirm(
+    b: Browser,
+    state: State<AppState>,
+    params: Result<Params, ApiError>,
+) -> Response {
+    confirm(b, state, params, GOOGLES).await
+}
+
+async fn confirm(
     mut b: Browser,
     State(state): State<AppState>,
     params: Result<Params, ApiError>,
+    controller: &'static str,
 ) -> Response {
     let r = async {
         let params = params?;
         if let Some(refused) = b.csrf_refusal(Some(&params)) {
             return Ok(refused);
         }
-        if let Some(refused) = limited(&state, &b, GITHUBS) {
+        if let Some(refused) = limited(&state, &b, controller) {
             return Ok(refused);
         }
         let parse = |value: Option<String>| value.and_then(|v| Uuid::parse_str(&v).ok());
-        let pending = parse(b.take("github_confirm_pending"));
-        let identity = parse(b.take("github_confirm_identity"));
+        let pending = parse(b.take(CONFIRM_PENDING));
+        let identity = parse(b.take(CONFIRM_IDENTITY));
         let mut tx = state.pool.begin().await?;
         let found: Option<Uuid> = match (pending, identity) {
             (Some(pending), Some(identity)) => {
@@ -722,12 +939,31 @@ fn handoff(b: &mut Browser, error: Option<&str>) -> String {
     b.page("Sign in", None, &body)
 }
 
-/// `DELETE /session/github`: disconnects GitHub. Email codes are always
-/// set up here, so another way in always remains.
+/// `DELETE /session/github`: disconnects GitHub.
 async fn github_destroy(
+    b: Browser,
+    state: State<AppState>,
+    params: Result<Params, ApiError>,
+) -> Response {
+    unlink(b, state, params, Provider::Github).await
+}
+
+/// `DELETE /session/google`: disconnects Google.
+async fn google_destroy(
+    b: Browser,
+    state: State<AppState>,
+    params: Result<Params, ApiError>,
+) -> Response {
+    unlink(b, state, params, Provider::Google).await
+}
+
+/// Disconnects a provider unless it is the identity's last way in: no
+/// passkey, no email codes on this server, and no other provider.
+async fn unlink(
     mut b: Browser,
     State(state): State<AppState>,
     params: Result<Params, ApiError>,
+    provider: Provider,
 ) -> Response {
     let r = async {
         let params = params?;
@@ -738,7 +974,11 @@ async fn github_destroy(
             Ok(identity) => identity,
             Err(asked) => return Ok(*asked),
         };
-        if let Some(refused) = limited(&state, &b, GITHUBS) {
+        let controller = match provider {
+            Provider::Github => GITHUBS,
+            Provider::Google => GOOGLES,
+        };
+        if let Some(refused) = limited(&state, &b, controller) {
             return Ok(refused);
         }
         let back = params
@@ -746,9 +986,31 @@ async fn github_destroy(
             .map(params::to_s)
             .filter(|p| local_path(p))
             .unwrap_or_else(|| "/accounts".into());
-        let mut conn = state.pool.acquire().await?;
-        sessions::set_github(&mut conn, identity, None, None).await?;
-        b.flash("notice", "GitHub disconnected.");
+        let mut tx = state.pool.begin().await?;
+        // Two unlinks at once each see the other's provider still linked.
+        sqlx::query("SELECT 1 FROM identities WHERE id = $1 FOR UPDATE")
+            .bind(identity)
+            .execute(&mut *tx)
+            .await?;
+        if !sessions::WaysIn::of(&mut tx, identity)
+            .await?
+            .without(provider)
+        {
+            b.flash(
+                "alert",
+                &format!(
+                    "{} is your only way to sign in here. Add a passkey before disconnecting it.",
+                    provider.name()
+                ),
+            );
+            return Ok(redirect(&back));
+        }
+        match provider {
+            Provider::Github => sessions::set_github(&mut tx, identity, None, None).await?,
+            Provider::Google => sessions::set_google(&mut tx, identity, None, None).await?,
+        }
+        tx.commit().await?;
+        b.flash("notice", &format!("{} disconnected.", provider.name()));
         Ok(redirect(&back))
     }
     .await;
@@ -918,7 +1180,8 @@ async fn profile_new(
             // option's value or the select falls back to its first option.
             "Etc/UTC"
         };
-        Ok(html(profile_page(&mut b, "", timezone, &[])))
+        let name = b.take(PROFILE_NAME).unwrap_or_default();
+        Ok(html(profile_page(&mut b, &name, timezone, &[])))
     }
     .await;
     b.finish(r)

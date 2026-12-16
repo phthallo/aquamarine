@@ -15,6 +15,7 @@ const DATABASE_NAME: &str = "aquamarine_production";
 
 const USAGE: &str = "usage: aquamarine-server init --host <https://your.domain> [--out <dir>]
        [--github-client-id <id> --github-client-secret <secret>]
+       [--google-client-id <id> --google-client-secret <secret>]
        [--smtp-address <host> [--smtp-port <port>] [--smtp-user <user>] [--smtp-password <password>]]
 
 Writes <dir>/aquamarine.env (default /out) with new keys. Refuses to replace
@@ -22,9 +23,12 @@ an existing file, because new keys would make the stored data unreadable.";
 
 const SIGN_IN_PLACEHOLDER: &str = "# Nobody can sign in until one of these is set.
 # GitHub: an OAuth app with callback URL <origin>/session/github
-# and Device Flow on. Email: an SMTP server.
+# and Device Flow on. Google: a Web application OAuth client with
+# redirect URI <origin>/session/google. Email: an SMTP server.
 # AQUAMARINE_GITHUB_CLIENT_ID=
 # AQUAMARINE_GITHUB_CLIENT_SECRET=
+# AQUAMARINE_GOOGLE_CLIENT_ID=
+# AQUAMARINE_GOOGLE_CLIENT_SECRET=
 # AQUAMARINE_SMTP_ADDRESS=
 # AQUAMARINE_SMTP_PORT=587
 # AQUAMARINE_SMTP_USER=
@@ -37,6 +41,8 @@ struct Options {
     out: PathBuf,
     github_client_id: Option<String>,
     github_client_secret: Option<String>,
+    google_client_id: Option<String>,
+    google_client_secret: Option<String>,
     smtp_address: Option<String>,
     smtp_port: Option<String>,
     smtp_user: Option<String>,
@@ -60,7 +66,7 @@ pub fn main(args: impl Iterator<Item = String>) -> ExitCode {
             if !options.signs_in() {
                 println!(
                     "No sign-in method was given, so nobody can sign in yet. Before starting \
-                     the server, uncomment and fill in the GitHub or SMTP lines at the end of \
+                     the server, uncomment and fill in the GitHub, Google or SMTP lines at the end of \
                      that file."
                 );
             }
@@ -87,7 +93,9 @@ pub fn main(args: impl Iterator<Item = String>) -> ExitCode {
 
 impl Options {
     fn signs_in(&self) -> bool {
-        self.github_client_id.is_some() || self.smtp_address.is_some()
+        self.github_client_id.is_some()
+            || self.google_client_id.is_some()
+            || self.smtp_address.is_some()
     }
 }
 
@@ -122,6 +130,8 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, Error> {
             }
             "--github-client-id" => &mut options.github_client_id,
             "--github-client-secret" => &mut options.github_client_secret,
+            "--google-client-id" => &mut options.google_client_id,
+            "--google-client-secret" => &mut options.google_client_secret,
             "--smtp-address" => &mut options.smtp_address,
             "--smtp-port" => &mut options.smtp_port,
             "--smtp-user" => &mut options.smtp_user,
@@ -137,6 +147,11 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, Error> {
     if options.github_client_id.is_some() != options.github_client_secret.is_some() {
         return Err(Error::Usage(
             "--github-client-id and --github-client-secret go together".into(),
+        ));
+    }
+    if options.google_client_id.is_some() != options.google_client_secret.is_some() {
+        return Err(Error::Usage(
+            "--google-client-id and --google-client-secret go together".into(),
         ));
     }
     let smtp_details = options.smtp_port.is_some()
@@ -241,6 +256,11 @@ fn contents(options: &Options) -> Result<String, Error> {
         (
             "AQUAMARINE_GITHUB_CLIENT_SECRET",
             &options.github_client_secret,
+        ),
+        ("AQUAMARINE_GOOGLE_CLIENT_ID", &options.google_client_id),
+        (
+            "AQUAMARINE_GOOGLE_CLIENT_SECRET",
+            &options.google_client_secret,
         ),
         ("AQUAMARINE_SMTP_ADDRESS", &options.smtp_address),
         ("AQUAMARINE_SMTP_PORT", &options.smtp_port),

@@ -20,6 +20,7 @@ pub const CASES: &[Case] = &[
     case("signin/magic-link-profile-and-workspaces", magic_link),
     case("signin/magic-link-other-browser", magic_link_other_browser),
     case("signin/github-without-credentials", github),
+    case("signin/google-without-credentials", google),
     case("signin/passkey", passkey),
     case("signin/return-to-the-web-app", return_to_web_app),
     case(
@@ -615,6 +616,52 @@ fn github(env: &Env) -> Outcome {
     )?;
     if linked != 1 {
         return Err("DELETE /session/github should clear github_id and github_login".into());
+    }
+    Ok(())
+}
+
+/// Without Google credentials every Google route turns the browser back,
+/// and a callback with no request of this browser's links nothing.
+fn google(env: &Env) -> Outcome {
+    let mut browser = Browser::new(env);
+    page(&browser.get("/session/new")?)?;
+    redirect_to(
+        &browser.form("POST", "/session/google", "")?,
+        "/session/new",
+    )?;
+    redirect_to(
+        &browser.get("/session/google/start?code=not-pending")?,
+        "/session/new",
+    )?;
+    redirect_to(
+        &browser.get("/session/google?code=x&state=y")?,
+        "/session/new",
+    )?;
+    redirect_to(
+        &browser.form("POST", "/session/google/confirm", "approve=1")?,
+        "/session/new",
+    )?;
+    let ws = env.workspace()?;
+    env.exec(
+        sqlx::query(
+            "UPDATE identities SET google_sub = $2, google_email = 'kim@gmail.com' WHERE id = $1",
+        )
+        .bind(ws.identity_id)
+        .bind(Uuid::new_v4().simple().to_string()),
+    )?;
+    let mut kim = Browser::new(env);
+    kim.bearer = Some(ws.token.clone());
+    page(&kim.get("/accounts/new")?)?;
+    let back = kim.form("DELETE", "/session/google", "return_to=%2Fsettings")?;
+    redirect_to(&back, "/settings")?;
+    let unlinked = env.exec(
+        sqlx::query(
+            "SELECT 1 FROM identities WHERE id = $1 AND google_sub IS NULL AND google_email IS NULL",
+        )
+        .bind(ws.identity_id),
+    )?;
+    if unlinked != 1 {
+        return Err("DELETE /session/google should clear google_sub and google_email".into());
     }
     Ok(())
 }

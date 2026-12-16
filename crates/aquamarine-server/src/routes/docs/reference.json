@@ -69,7 +69,7 @@
           ],
           "path": "/server",
           "scope": "full",
-          "description": "Which sign-in methods this server offers (`github`, `email`) and its origin. No sign-in needed."
+          "description": "Which sign-in methods this server offers (`github`, `email`, `google`) and its origin. No sign-in needed."
         }
       ]
     },
@@ -115,6 +115,22 @@
           "path": "/session/github/web/token",
           "scope": "none",
           "description": "Polls a browser sign-in with `code`. Answers 202 until the browser finishes, then the device token, once. No sign-in needed."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/session/google/web",
+          "scope": "none",
+          "description": "Starts Google sign-in in the system browser. Answers a `code` and the `url` to open. No sign-in needed."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/session/google/web/token",
+          "scope": "none",
+          "description": "Polls a Google browser sign-in with `code`, as `POST /session/github/web/token` does. No sign-in needed."
         },
         {
           "verbs": [

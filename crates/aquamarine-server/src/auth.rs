@@ -219,8 +219,10 @@ const MARK_USED_EVERY: TimeDelta = TimeDelta::minutes(10);
 
 /// Whether `email` runs this server: listed, comma-separated, in
 /// `AQUAMARINE_OPERATOR_EMAILS`. Every stored identity email was proven
-/// by a sign-in code or GitHub's verified primary address, and none is
-/// ever changed afterwards, so the address can stand for the person.
+/// by a sign-in code, GitHub's verified primary address, or a Google
+/// account (for an operator address, only one Google is authoritative for:
+/// `sessions::google_match`), and none is ever changed afterwards, so the
+/// address can stand for the person.
 pub(crate) fn operator(email: &str) -> bool {
     operator_in(
         std::env::var("AQUAMARINE_OPERATOR_EMAILS").ok().as_deref(),

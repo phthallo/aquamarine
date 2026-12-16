@@ -24,6 +24,7 @@ mod embed;
 mod encryption;
 mod error;
 pub mod files;
+mod google_sign_in;
 mod instance_stats;
 mod integrations;
 mod jobs;

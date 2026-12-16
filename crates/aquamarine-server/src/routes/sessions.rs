@@ -1,6 +1,6 @@
 //! `/session` (`Api::V1::SessionsController`): native clients sign in with
-//! an emailed code, GitHub's device flow or GitHub in the system browser,
-//! and get a device token.
+//! an emailed code, GitHub's device flow, or GitHub or Google in the system
+//! browser, and get a device token.
 use std::sync::LazyLock;
 use std::time::Duration;
 
@@ -51,7 +51,48 @@ pub fn router() -> Router<AppState> {
         .route("/session/github/device", post(github_device))
         .route("/session/github/token", post(github_token))
         .route("/session/github/web", post(github_web))
-        .route("/session/github/web/token", post(github_web_token))
+        .route("/session/github/web/token", post(web_token))
+        .route("/session/google/web", post(google_web))
+        .route("/session/google/web/token", post(web_token))
+}
+
+/// A sign-in provider the browser goes to.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Provider {
+    Github,
+    Google,
+}
+
+impl Provider {
+    /// Its part of the route paths.
+    pub(crate) fn path(self) -> &'static str {
+        match self {
+            Provider::Github => "github",
+            Provider::Google => "google",
+        }
+    }
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Provider::Github => "GitHub",
+            Provider::Google => "Google",
+        }
+    }
+
+    /// Whether this server has the provider's credentials.
+    pub(crate) fn offered(self) -> bool {
+        match self {
+            Provider::Github => github::credentials().is_some(),
+            Provider::Google => crate::google_sign_in::credentials().is_some(),
+        }
+    }
+
+    pub(crate) fn not_set_up(self) -> &'static str {
+        match self {
+            Provider::Github => github::NOT_SET_UP,
+            Provider::Google => crate::google_sign_in::NOT_SET_UP,
+        }
+    }
 }
 
 const MAGIC_LINK_LIFETIME: TimeDelta = TimeDelta::minutes(15);
@@ -71,14 +112,15 @@ pub(crate) const CODE_TOO_MANY: &str = "Too many codes were sent to this address
 /// The controller's two `rate_limit`s, each with its own counter.
 enum Limit {
     SignIn,
-    GithubPoll,
+    /// Polls for GitHub's device flow and for a browser sign-in.
+    Poll,
 }
 
 /// `head :too_many_requests` when the request is over its limit.
 fn limited(state: &AppState, visitor: &Visitor, limit: Limit) -> Option<Response> {
     let (name, to, within) = match limit {
         Limit::SignIn => ("sign_in", 10, Duration::from_secs(180)),
-        Limit::GithubPoll => ("github_poll", 30, Duration::from_secs(60)),
+        Limit::Poll => ("sign_in_poll", 30, Duration::from_secs(60)),
     };
     state
         .rate_limits
@@ -114,13 +156,13 @@ pub(crate) const EMAIL_INVALID: &str = "That email address does not look right."
 /// `GET /server` (`Api::V1::ServersController`), which needs no token: the
 /// sign-in methods this deployment offers.
 async fn server() -> Json<Server> {
-    let github = github::credentials().is_some();
     Json(Server {
         name: "Aquamarine".into(),
         origin: crate::site::origin(),
         sign_in: SignInMethods {
-            github,
+            github: Provider::Github.offered(),
             email: mail_configured(),
+            google: Provider::Google.offered(),
         },
     })
 }
@@ -200,15 +242,7 @@ pub(crate) async fn send_magic_link(
             if taken || !valid_email(&email) {
                 return Ok(Sent::Invalid);
             }
-            let now = time::now();
-            sqlx::query_scalar(
-                "INSERT INTO identities (email_address, created_at, updated_at) \
-                 VALUES ($1, $2, $2) RETURNING id",
-            )
-            .bind(&email)
-            .bind(now)
-            .fetch_one(&mut *conn)
-            .await?
+            create_identity(conn, &email, Linked::default()).await?
         }
     };
     let now = time::now();
@@ -775,17 +809,36 @@ async fn capabilities(
 /// `code`.
 async fn github_web(
     visitor: Visitor,
+    state: State<AppState>,
+    params: Result<Params, ApiError>,
+) -> Result<Response, ApiError> {
+    web_start(visitor, state, params, Provider::Github).await
+}
+
+/// `POST /session/google/web`, as [`github_web`] with Google.
+async fn google_web(
+    visitor: Visitor,
+    state: State<AppState>,
+    params: Result<Params, ApiError>,
+) -> Result<Response, ApiError> {
+    web_start(visitor, state, params, Provider::Google).await
+}
+
+/// A pending sign-in the browser finishes at the provider's start route.
+async fn web_start(
+    visitor: Visitor,
     State(state): State<AppState>,
     params: Result<Params, ApiError>,
+    provider: Provider,
 ) -> Result<Response, ApiError> {
     if let Some(refused) = limited(&state, &visitor, Limit::SignIn) {
         return Ok(refused);
     }
     let params = params?;
-    if github::credentials().is_none() {
+    if !provider.offered() {
         return Err(ApiError::new(
             StatusCode::UNPROCESSABLE_ENTITY,
-            github::NOT_SET_UP,
+            provider.not_set_up(),
         ));
     }
     let code = auth::random_urlsafe(32);
@@ -801,18 +854,23 @@ async fn github_web(
     .bind(now)
     .execute(&state.pool)
     .await?;
-    let url = format!("{}/session/github/start?code={code}", crate::site::origin());
+    let url = format!(
+        "{}/session/{}/start?code={code}",
+        crate::site::origin(),
+        provider.path()
+    );
     Ok((StatusCode::CREATED, Json(GithubWebStarted { code, url })).into_response())
 }
 
-/// `POST /session/github/web/token`: 202 until the browser has finished;
-/// the token, or what went wrong, is handed over once.
-async fn github_web_token(
+/// `POST /session/github/web/token` and `/session/google/web/token`: 202
+/// until the browser has finished; the token, or what went wrong, is handed
+/// over once.
+async fn web_token(
     visitor: Visitor,
     State(state): State<AppState>,
     params: Result<Params, ApiError>,
 ) -> Result<Response, ApiError> {
-    if let Some(refused) = limited(&state, &visitor, Limit::GithubPoll) {
+    if let Some(refused) = limited(&state, &visitor, Limit::Poll) {
         return Ok(refused);
     }
     let params = params?;
@@ -887,7 +945,7 @@ async fn github_token(
     State(state): State<AppState>,
     params: Result<Params, ApiError>,
 ) -> Result<Response, ApiError> {
-    if let Some(refused) = limited(&state, &visitor, Limit::GithubPoll) {
+    if let Some(refused) = limited(&state, &visitor, Limit::Poll) {
         return Ok(refused);
     }
     let params = params?;
@@ -957,16 +1015,12 @@ pub(crate) async fn identity_for(
         if !errors.is_empty() {
             return Err(params::invalid(&errors));
         }
-        return Ok(Ok(sqlx::query_scalar(
-            "INSERT INTO identities (email_address, github_id, github_login, created_at, updated_at) \
-             VALUES ($1, $2, $3, $4, $4) RETURNING id",
-        )
-        .bind(&email)
-        .bind(&account.id)
-        .bind(&account.login)
-        .bind(now)
-        .fetch_one(&mut *conn)
-        .await?));
+        let linked = Linked {
+            github_id: Some(&account.id),
+            github_login: account.login.as_deref(),
+            google_sub: None,
+        };
+        return Ok(Ok(create_identity(conn, &email, linked).await?));
     };
     if let Some(linked) = github_id.as_deref().filter(|g| !params::blank(g))
         && linked != account.id
@@ -1035,6 +1089,208 @@ pub(crate) async fn set_github(
     .execute(&mut *conn)
     .await?;
     Ok(())
+}
+
+pub(crate) const EMAIL_CODE_FIRST: &str =
+    "Sign in with an email code first, then connect Google in Settings.";
+
+/// What a Google sign-in does, from the identity already linked to its
+/// `sub` and the identity with its address (and the `sub` that one has
+/// linked, if any).
+#[derive(Debug, PartialEq)]
+pub(crate) enum GoogleMatch {
+    SignIn(Uuid),
+    /// Links Google to the identity with the same address, then signs in.
+    Link(Uuid),
+    Create,
+    Refused(&'static str),
+}
+
+/// Only an address Google is authoritative for may stand for an existing
+/// identity, or make a new one the address grants something to (`claims`:
+/// it runs the server or has a waiting invitation): for any other, someone
+/// else may own the address now.
+pub(crate) fn google_match(
+    by_sub: Option<Uuid>,
+    by_email: Option<(Uuid, Option<&str>)>,
+    authoritative: bool,
+    claims: bool,
+) -> GoogleMatch {
+    if let Some(identity) = by_sub {
+        return GoogleMatch::SignIn(identity);
+    }
+    match by_email {
+        Some(_) if !authoritative => GoogleMatch::Refused(EMAIL_CODE_FIRST),
+        Some((_, Some(_))) => GoogleMatch::Refused(
+            "That address is already linked to another Google account. Disconnect it in Settings first.",
+        ),
+        Some((identity, None)) => GoogleMatch::Link(identity),
+        None if claims && !authoritative => GoogleMatch::Refused(EMAIL_CODE_FIRST),
+        None => GoogleMatch::Create,
+    }
+}
+
+/// The identity a Google account signs in to, per [`google_match`]. The
+/// inner error is the message the person sees.
+pub(crate) async fn google_identity_for(
+    conn: &mut PgConnection,
+    account: &crate::google_sign_in::Account,
+) -> Result<Result<Uuid, String>, ApiError> {
+    let by_sub: Option<Uuid> =
+        sqlx::query_scalar("SELECT id FROM identities WHERE google_sub = $1")
+            .bind(&account.sub)
+            .fetch_optional(&mut *conn)
+            .await?;
+    let email = normalize_email(&account.email);
+    let by_email: Option<(Uuid, Option<String>)> = sqlx::query_as(
+        "SELECT id, google_sub FROM identities WHERE lower(email_address) = lower($1) \
+         ORDER BY email_address = $1 DESC LIMIT 1",
+    )
+    .bind(&email)
+    .fetch_optional(&mut *conn)
+    .await?;
+    // `accounts::set_up` joins the invitations waiting for the address.
+    let invited: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM invitations WHERE accepted_at IS NULL AND email_address = $1)",
+    )
+    .bind(&email)
+    .fetch_one(&mut *conn)
+    .await?;
+    let found = google_match(
+        by_sub,
+        by_email.as_ref().map(|(id, sub)| (*id, sub.as_deref())),
+        account.authoritative,
+        auth::operator(&email) || invited,
+    );
+    match found {
+        GoogleMatch::SignIn(identity) | GoogleMatch::Link(identity) => {
+            set_google(conn, identity, Some(&account.sub), Some(&email)).await?;
+            Ok(Ok(identity))
+        }
+        GoogleMatch::Refused(message) => Ok(Err(message.into())),
+        GoogleMatch::Create if !valid_email(&email) => Ok(Err(
+            "Your Google account's email address does not look right.".into(),
+        )),
+        GoogleMatch::Create => {
+            let linked = Linked {
+                google_sub: Some(&account.sub),
+                ..Linked::default()
+            };
+            Ok(Ok(create_identity(conn, &email, linked).await?))
+        }
+    }
+}
+
+/// The providers a new identity starts linked to.
+#[derive(Default)]
+pub(crate) struct Linked<'a> {
+    pub(crate) github_id: Option<&'a str>,
+    pub(crate) github_login: Option<&'a str>,
+    /// Its `google_email` is the identity's address.
+    pub(crate) google_sub: Option<&'a str>,
+}
+
+/// Every new identity, whatever the sign-in method, is made here. The
+/// caller has checked the address.
+pub(crate) async fn create_identity(
+    conn: &mut PgConnection,
+    email: &str,
+    linked: Linked<'_>,
+) -> Result<Uuid, ApiError> {
+    Ok(sqlx::query_scalar(
+        "INSERT INTO identities (email_address, github_id, github_login, google_sub, \
+         google_email, created_at, updated_at) \
+         VALUES ($1, $2, $3, $4, CASE WHEN $4::varchar IS NULL THEN NULL ELSE $1 END, $5, $5) \
+         RETURNING id",
+    )
+    .bind(email)
+    .bind(linked.github_id)
+    .bind(linked.github_login)
+    .bind(linked.google_sub)
+    .bind(time::now())
+    .fetch_one(&mut *conn)
+    .await?)
+}
+
+/// Connects the Google account to a signed-in identity unless it signs in
+/// to another one.
+pub(crate) async fn link_google(
+    conn: &mut PgConnection,
+    identity: Uuid,
+    account: &crate::google_sign_in::Account,
+) -> Result<Result<(), String>, ApiError> {
+    let taken: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM identities WHERE google_sub = $1 AND id <> $2)",
+    )
+    .bind(&account.sub)
+    .bind(identity)
+    .fetch_one(&mut *conn)
+    .await?;
+    if taken {
+        return Ok(Err(
+            "That Google account already signs in to a different Aquamarine account.".into(),
+        ));
+    }
+    let email = normalize_email(&account.email);
+    set_google(conn, identity, Some(&account.sub), Some(&email)).await?;
+    Ok(Ok(()))
+}
+
+/// Links Google, or with `None` unlinks it. `email_address` stays as it is.
+pub(crate) async fn set_google(
+    conn: &mut PgConnection,
+    identity: Uuid,
+    sub: Option<&str>,
+    email: Option<&str>,
+) -> Result<(), ApiError> {
+    sqlx::query(
+        "UPDATE identities SET google_sub = $2, google_email = $3, updated_at = $4 \
+         WHERE id = $1 AND (google_sub IS DISTINCT FROM $2 OR google_email IS DISTINCT FROM $3)",
+    )
+    .bind(identity)
+    .bind(sub)
+    .bind(email)
+    .bind(time::now())
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+/// The ways an identity can sign in on this server. A linked provider
+/// counts only while the server has its credentials.
+pub(crate) struct WaysIn {
+    pub(crate) passkey: bool,
+    pub(crate) email_codes: bool,
+    pub(crate) github: bool,
+    pub(crate) google: bool,
+}
+
+impl WaysIn {
+    pub(crate) async fn of(conn: &mut PgConnection, identity: Uuid) -> Result<Self, ApiError> {
+        let (passkey, github, google): (bool, bool, bool) = sqlx::query_as(
+            "SELECT EXISTS (SELECT 1 FROM passkeys WHERE identity_id = $1), \
+             github_id IS NOT NULL, google_sub IS NOT NULL FROM identities WHERE id = $1",
+        )
+        .bind(identity)
+        .fetch_one(&mut *conn)
+        .await?;
+        Ok(WaysIn {
+            passkey,
+            email_codes: mail_configured(),
+            github: github && Provider::Github.offered(),
+            google: google && Provider::Google.offered(),
+        })
+    }
+
+    /// Whether a way in remains once `provider` is disconnected.
+    pub(crate) fn without(&self, provider: Provider) -> bool {
+        self.passkey
+            || self.email_codes
+            || match provider {
+                Provider::Github => self.google,
+                Provider::Google => self.github,
+            }
+    }
 }
 
 /// The GitHub calls `GithubSignIn` makes, with the credentials from
@@ -1273,5 +1529,66 @@ mod tests {
         assert_eq!(name(json!("  ")), None);
         assert_eq!(name(json!(7)), Some("7".into()));
         assert!(device_name(&params(json!("Workflow: Tidy"))).is_err());
+    }
+
+    #[test]
+    fn google_links_by_address_only_where_google_is_authoritative() {
+        let (kim, lee) = (Uuid::new_v4(), Uuid::new_v4());
+        let linked_elsewhere = GoogleMatch::Refused(
+            "That address is already linked to another Google account. Disconnect it in Settings first.",
+        );
+        // (by sub, by email, authoritative, operator or invited) => what happens
+        let cases = [
+            (
+                (Some(kim), Some((lee, None)), false, false),
+                GoogleMatch::SignIn(kim),
+            ),
+            (
+                (None, Some((lee, None)), true, false),
+                GoogleMatch::Link(lee),
+            ),
+            (
+                (None, Some((lee, None)), false, false),
+                GoogleMatch::Refused(EMAIL_CODE_FIRST),
+            ),
+            (
+                (None, Some((lee, Some("2"))), true, false),
+                linked_elsewhere,
+            ),
+            (
+                (None, Some((lee, Some("2"))), false, false),
+                GoogleMatch::Refused(EMAIL_CODE_FIRST),
+            ),
+            ((None, None, false, false), GoogleMatch::Create),
+            ((None, None, true, true), GoogleMatch::Create),
+            (
+                (None, None, false, true),
+                GoogleMatch::Refused(EMAIL_CODE_FIRST),
+            ),
+        ];
+        for ((sub, email, authoritative, claims), expected) in cases {
+            assert_eq!(
+                google_match(sub, email, authoritative, claims),
+                expected,
+                "{sub:?} {email:?} {authoritative} {claims}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_provider_disconnects_only_while_another_way_in_remains() {
+        let ways = |passkey, email_codes, github, google| WaysIn {
+            passkey,
+            email_codes,
+            github,
+            google,
+        };
+        let only_providers = ways(false, false, true, true);
+        assert!(only_providers.without(Provider::Github));
+        assert!(only_providers.without(Provider::Google));
+        assert!(!ways(false, false, true, false).without(Provider::Github));
+        assert!(!ways(false, false, false, true).without(Provider::Google));
+        assert!(ways(true, false, false, true).without(Provider::Google));
+        assert!(ways(false, true, true, false).without(Provider::Github));
     }
 }

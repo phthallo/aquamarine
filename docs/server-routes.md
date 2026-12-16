@@ -165,6 +165,9 @@ Cases: `auth/session-create`, `auth/session-destroy`, `auth/session-code`,
 - [x] POST /api/v1/session/github/token (calls GitHub)
 - [x] POST /api/v1/session/github/web
 - [x] POST /api/v1/session/github/web/token
+- [x] POST /api/v1/session/google/web (new in Rust)
+- [x] POST /api/v1/session/google/web/token (new in Rust; the same handler
+  as GitHub's)
 - [x] PUT /api/v1/session/capabilities (Rust only: `runs_workflows`, `background`, `platform`; 403 "only the app's own sessions and runners report capabilities" for a token made in Settings > Devices, a scoped token or an extension token; cases `ai/workflows-device-first`, `ai/workflows-device-loop`)
 - [x] POST /api/v1/profile
 - [x] DELETE /api/v1/profile (new in Rust: deletes one's own account,
@@ -1058,6 +1061,10 @@ markup.
 - [x] GET /session/github (GitHub callback; outbound token exchange)
 - [x] DELETE /session/github
 - [x] GET /session/github/start
+- [x] POST, GET and DELETE /session/google, GET /session/google/start,
+  POST /session/google/confirm (new in Rust: Google sign-in by OpenID
+  Connect, `src/google_sign_in.rs`; case
+  `signin/google-without-credentials`)
 - [x] POST /session/passkey/options
 - [x] POST /session/passkey
 - [x] GET /profile/new
