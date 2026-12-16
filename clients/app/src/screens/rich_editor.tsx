@@ -93,7 +93,8 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
   let view: RichView | undefined;
   let parsed: Parsed;
   let [front, rest] = splitFrontmatter(props.body);
-  const [menu, setMenu] = createSignal<{ top: number; left: number } | null>(null);
+  // `room` is the most width the toolbar may take.
+  const [menu, setMenu] = createSignal<{ top: number; left: number; room: number } | null>(null);
   const [linking, setLinking] = createSignal<string | null>(null);
   // The selected words while the toolbar asks about them.
   const [asking, setAsking] = createSignal<string | null>(null);
@@ -225,15 +226,42 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
     }
     const start = v.coordsAtPos(sel.from);
     const end = v.coordsAtPos(sel.to);
-    const width = menuEl?.offsetWidth || 360;
-    const left = Math.max(8, Math.min(window.innerWidth - width - 8, (start.left + end.left) / 2 - width / 2));
+    // Inside the note's pane and the window; narrower than the toolbar,
+    // it wraps onto more rows.
+    const leaf = v.dom.closest(".leaf")?.getBoundingClientRect();
+    const minLeft = Math.max(0, leaf?.left ?? 0) + 8;
+    const maxRight = Math.min(window.innerWidth, leaf?.right ?? window.innerWidth) - 8;
+    const room = Math.max(0, maxRight - minLeft);
+    // Shown at once with its room set, so it can be measured.
+    setMenu((m) => ({ top: m?.top ?? start.top - 44, left: m?.left ?? minLeft, room }));
+    const shown = !!menuEl?.isConnected;
+    let width = shown ? Math.ceil(menuEl!.getBoundingClientRect().width) : Math.min(360, room);
+    // A wrapped toolbar keeps the full room; narrowed to its longest row,
+    // it wraps the same.
+    const rows = shown ? menuEl!.querySelector(".format-groups") : null;
+    if (rows) {
+      const groups = [...rows.children] as HTMLElement[];
+      const edge = Math.max(...groups.map((c) => c.getBoundingClientRect().right));
+      width = Math.ceil(width - (rows.getBoundingClientRect().right - edge));
+      // A group that starts a row drops its divider; groups above the last
+      // row show their shortcut hints above, clear of the row under them.
+      const last = groups.at(-1)!.offsetTop;
+      groups.forEach((g, i) => {
+        g.toggleAttribute("data-row-start", i === 0 || g.offsetTop > groups[i - 1]!.offsetTop);
+        g.toggleAttribute("data-above", g.offsetTop < last);
+      });
+    }
+    const height = shown ? menuEl!.offsetHeight : 36;
+    const left = Math.max(minLeft, Math.min(maxRight - width, (start.left + end.left) / 2 - width / 2));
     // Above the selection when it fits under the note's header (its title
     // and toolbar) and the top of what scrolls, else below it.
     const header = v.dom.closest(".doc")?.querySelector(":scope > .toolbar")?.getBoundingClientRect().bottom ?? 0;
     const pane = scrollParent(v.dom)?.getBoundingClientRect().top ?? 0;
-    const top = start.top - 44 >= Math.max(header, pane, 8) ? start.top - 44 : end.bottom + 8;
-    setMenu({ top, left });
+    const above = start.top - height - 8;
+    const top = above >= Math.max(header, pane, 8) ? above : end.bottom + 8;
+    setMenu({ top, left, room: rows ? width : room });
     setTick((n) => n + 1);
+    if (!shown) requestAnimationFrame(() => { if (view && menu() && menuEl?.isConnected) place(view); });
   }
 
   // Scrolls the caret above the docked toolbar when it would sit under it.
@@ -606,7 +634,7 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
   };
 
   // `at` is where the bubble sits over the selection; null when docked.
-  const toolbar = (at: () => { top: number; left: number } | null) => (
+  const toolbar = (at: () => { top: number; left: number; room: number } | null) => (
           <Portal>
             <div
               class="format-menu"
@@ -615,7 +643,7 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
               role="toolbar"
               aria-label="Formatting"
               ref={menuEl}
-              style={at() ? { top: `${at()!.top}px`, left: `${at()!.left}px` } : undefined}
+              style={at() ? { top: `${at()!.top}px`, left: `${at()!.left}px`, "max-width": `${at()!.room}px` } : undefined}
               onMouseDown={(e) => { if (!(e.target as HTMLElement).closest("input")) e.preventDefault(); }}
             >
               <Show when={asking() == null} fallback={
@@ -656,23 +684,26 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
                   </form>
                 }
               >
-                <For each={at() ? BUTTONS : DOCKED}>{(group, i) => (
-                  <>
-                    <Show when={i() > 0}><span class="sep" /></Show>
-                    <For each={group}>{(b) => formatButton(b, !!at())}</For>
-                  </>
-                )}</For>
-                <Show when={!at()}>
-                  <button type="button" aria-label="Link to a note" title="Link to a note" onClick={() => { if (view) startWikilink(view); }}>[[</button>
-                </Show>
-                <span class="sep" />
-                <button type="button" class="insert" aria-label="Insert" title="Insert (type / then Tab)" onClick={(e) => insertFromToolbar(e.currentTarget)}><Plus size={15} /> Insert</button>
-                <Show when={props.suggest?.ask}>
-                  <span class="sep" />
-                  <IconButton label="Ask about this" aria-disabled={(tick(), !view || view.state.selection.empty)} onClick={() => { if (view) openAsk(view); }}>
-                    <MessageCircle size={15} />
-                  </IconButton>
-                </Show>
+                <div class="format-groups">
+                  <For each={at() ? BUTTONS : DOCKED}>{(group, i) => (
+                    <span class="format-group">
+                      <For each={group}>{(b) => formatButton(b, !!at())}</For>
+                      <Show when={!at() && i() === DOCKED.length - 1}>
+                        <button type="button" aria-label="Link to a note" title="Link to a note" onClick={() => { if (view) startWikilink(view); }}>[[</button>
+                      </Show>
+                    </span>
+                  )}</For>
+                  <span class="format-group">
+                    <button type="button" class="insert" aria-label="Insert" title="Insert (type / then Tab)" onClick={(e) => insertFromToolbar(e.currentTarget)}><Plus size={15} /> Insert</button>
+                  </span>
+                  <Show when={props.suggest?.ask}>
+                    <span class="format-group">
+                      <IconButton label="Ask about this" aria-disabled={(tick(), !view || view.state.selection.empty)} onClick={() => { if (view) openAsk(view); }}>
+                        <MessageCircle size={15} />
+                      </IconButton>
+                    </span>
+                  </Show>
+                </div>
               </Show>
               </Show>
             </div>

@@ -1762,7 +1762,15 @@ button.notif { position: relative; padding-right: 32px; }
 @media (hover: hover) and (pointer: fine) { .format-menu button:hover { background: var(--state-hover); color: var(--ink); } }
 .format-menu button[aria-pressed="true"] { background: var(--surface-2); color: var(--accent-text); }
 .format-menu [aria-disabled="true"] { opacity: 0.45; }
-.format-menu .sep { width: 1px; height: 18px; background: var(--line); margin: 0 2px; }
+/* Each group draws the divider before it in its padding; the negative margin
+   lines every row up on its first button. */
+.format-menu .format-groups { display: flex; align-items: center; row-gap: 2px; margin-left: -9px; }
+.format-menu .format-group { position: relative; display: flex; align-items: center; gap: 2px; padding-left: 9px; }
+.format-menu .format-group::before { content: ""; position: absolute; left: 4px; top: calc(50% - 9px); width: 1px; height: 18px; background: var(--line); }
+.format-menu .format-group:first-child::before, .format-menu .format-group[data-row-start]::before { display: none; }
+.format-menu .format-group[data-above] kbd { top: auto; bottom: calc(100% + 6px); }
+.format-menu:not(.docked) { width: max-content; }
+.format-menu:not(.docked) .format-groups { flex-wrap: wrap; }
 .format-menu kbd { position: absolute; top: calc(100% + 6px); left: 50%; translate: -50% 0; padding: 1px 4px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--bg); color: var(--ink-2); font: var(--text-2xs)/1.3 var(--font-mono); white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity var(--t-state) var(--ease-out); }
 .format-menu.show-keys kbd { opacity: 1; transition-duration: 70ms; }
 .format-menu .link-form { display: flex; align-items: center; gap: 4px; }
@@ -2036,9 +2044,11 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 /* Writing mode: the note's pane covers the window; chrome, toolbar,
    properties and the ask pill are hidden. */
 :root[data-writing] .leaf:has(.writing-exit) { position: fixed; inset: 0; width: auto; height: auto; z-index: calc(var(--z-fixed) + 5); }
-:root[data-writing] .leaf:has(.writing-exit) > .leaf-head,
+:root[data-writing] .leaf:has(.writing-exit) > :is(.leaf-head, .tabs),
 :root[data-writing] .doc:has(.writing-exit) :is(.toolbar, .props-editor, .doc-status, .linked-records),
 :root[data-writing] :is(.ai-pill-ask, .ai-wires) { display: none; }
+/* Hidden rather than covered, so --bnav-h is 0 and the docked toolbar sits at the bottom. */
+:root[data-writing] .bottom-nav { display: none; }
 :root[data-writing] .doc:has(.writing-exit) { padding-top: 12vh; }
 /* Rounded panels frame it as they do a full screen pane. */
 [data-panels="rounded"][data-writing] .leaf:has(.writing-exit) { inset: var(--gap); border: 1px solid var(--line); border-radius: var(--panel-radius); box-shadow: 0 0 0 100vmax var(--frame); }
@@ -3379,6 +3389,8 @@ button.ext-more { display: flex; margin: 12px auto 0; }
 :is([data-tile="medium"], [data-tile="compact"]) .settings .row:not(.block) > :nth-child(2):last-child { margin-left: auto; }
 /* In a compact pane the control column is the pane's whole width. */
 [data-tile="compact"] .settings .row:not(.block) > :is(select, .segment, .tz-trigger) { flex: none; width: auto; }
+/* Sized to its labels there, so each button is as wide as its own label. */
+[data-tile="compact"] .settings .row:not(.block) > .segment > button { flex: 1 0 auto; }
 [data-tile="compact"] .settings .row:not(.block) > :is(input:is([type="text"], [type="email"], [type="url"], [type="password"], [type="search"]), form.row) { flex-basis: 100%; width: 100%; margin-left: 0; }
 /* A checkbox or switch stays on its label's line, however long the hint. */
 :is([data-tile="medium"], [data-tile="compact"]) .settings .row:has(> input[type="checkbox"], > .switch-cell) { flex-wrap: nowrap; }
