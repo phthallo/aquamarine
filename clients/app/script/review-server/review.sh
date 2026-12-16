@@ -86,13 +86,30 @@ start_server() {
 # The client's commit is "dev": Vite would read it once at start, and the
 # server compares it with the worktree's old dist/version.json, so every page
 # would ask to reload.
+# lucide-solid resolves to its JSX source, which vite-plugin-solid keeps out
+# of pre-bundling, so each page load fetched about 1,700 icon modules one by
+# one and froze a normal Chrome tab. It is bundled into one file here, with
+# solid-js left to Vite so the app keeps one copy of it.
 vite_script='
+const { createRequire } = await import("node:module");
 const { createServer } = await import("vite");
+const app = createRequire(process.cwd() + "/package.json");
+const esbuild = createRequire(app.resolve("vite"))("esbuild");
+const lucide = process.env.REVIEW_STATE + "/lucide-solid.js";
+await esbuild.build({
+  entryPoints: [app.resolve("lucide-solid").replace(/cjs\/lucide-solid\.js$/, "esm/lucide-solid.mjs")],
+  bundle: true, format: "esm", external: ["solid-js", "solid-js/*"], outfile: lucide, logLevel: "warning"
+});
 const target = "http://" + process.env.REVIEW_SERVER;
 const paths = "api|version|up|session|accounts|profile|extensions|docs|download|mcp|oauth|integrations|client|p|__dev|llms\\.txt|\\.well-known";
 const server = await createServer({
-  cacheDir: process.env.REVIEW_VITE_CACHE,
-  server: { port: 4400, strictPort: true, host: "localhost", proxy: { [`^/(${paths})(/|\\?|$)`]: { target } } }
+  cacheDir: process.env.REVIEW_STATE + "/vite-cache",
+  resolve: { alias: [{ find: /^lucide-solid$/, replacement: lucide }] },
+  server: {
+    port: 4400, strictPort: true, host: "localhost",
+    fs: { allow: [process.env.REVIEW_STATE] },
+    proxy: { [`^/(${paths})(/|\\?|$)`]: { target } }
+  }
 });
 await server.listen();
 server.printUrls();
@@ -110,7 +127,7 @@ start_vite() {
     --setenv=VITE_DEFAULT_SERVER="$url" \
     --setenv=AQUAMARINE_GIT_SHA=dev \
     --setenv=REVIEW_SERVER="$server_bind" \
-    --setenv=REVIEW_VITE_CACHE="$state_home/vite-cache" \
+    --setenv=REVIEW_STATE="$state_home" \
     node --input-type=module -e "${vite_script//\$/\$\$}"
   for _ in $(seq 60); do
     curl -fs "$url/" >/dev/null && return
