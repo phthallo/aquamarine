@@ -2045,6 +2045,8 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 [data-panels="rounded"][data-writing] .leaf:has(> .leaf-head):has(.writing-exit) > .leaf-body { border-radius: calc(var(--panel-radius) - 1px); }
 [data-panels="rounded"][data-writing] .doc .writing-exit { top: calc(12px + var(--gap)); right: calc(12px + var(--gap)); }
 .doc .writing-exit { position: fixed; top: 12px; right: 12px; z-index: calc(var(--z-fixed) + 6); display: inline-flex; align-items: center; padding: 6px; border: 0; border-radius: var(--radius); background: none; color: var(--ink-3); cursor: pointer; opacity: 0.4; transition: opacity 150ms var(--ease-out); }
+/* Hidden rather than covered, so --bnav-h is 0 and the docked toolbar sits at the bottom. */
+:root[data-writing] .bottom-nav { display: none; }
 .doc .writing-exit:focus-visible { opacity: 1; background: var(--state-hover); color: var(--ink); }
 @media (hover: hover) and (pointer: fine) { .doc .writing-exit:hover { opacity: 1; background: var(--state-hover); color: var(--ink); } }
 
