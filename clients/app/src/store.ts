@@ -1,4 +1,4 @@
-import { Api, ApiError, Superseded, serverAddress, type SignInResult } from "./api";
+import { Api, ApiError, SERVER_ADDRESS_FORMAT, Superseded, serverAddress, type SignInResult } from "./api";
 import type { Account, AiAction, AiContext, Calendar, CalendarDay, CalendarEvent, Change, FocusSession, FocusThen, JournalSource, Me, Member, NoticeAction, Notification, Page, PageKind, Project, Routine, RoutineAttrs, RoutineStep, SearchResults, Task, Today } from "./types";
 import type { AutoplanPlacement, ImportResult, OnboardingStep, OnboardingUpdate, PagePublication, Publication, PublicationSettings, WebSignInProvider } from "./types";
 import { fmtTime, isoDate, setDateFormat } from "./format";
@@ -1400,7 +1400,7 @@ export class Store extends EventTarget {
   // methods it offers. Throws ApiError when it is not reachable.
   async setServer(url: string) {
     const clean = url.trim().replace(/\/+$/, "");
-    if (!serverAddress(clean)) throw new ApiError(0, "Enter the address of your Aquamarine server, starting with https://");
+    if (!serverAddress(clean)) throw new ApiError(0, SERVER_ADDRESS_FORMAT);
     const info = await new Api({ server: clean, fetch: this.fetchFn }).serverInfo();
     if (info?.name !== "Aquamarine") throw new ApiError(0, "That address is not an Aquamarine server.");
     const methods = info.sign_in || {};

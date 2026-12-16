@@ -24,6 +24,8 @@ export function secureAddress(address: string) {
   }
 }
 
+export const SERVER_ADDRESS_FORMAT = "Enter your server's address, starting with https:// or http://";
+
 // A server may be reached over plain http anywhere; `unencrypted` flags it.
 // Extension code still needs `secureAddress`, since a swapped download runs.
 export function serverAddress(address: string) {
@@ -49,17 +51,21 @@ export function unencrypted(address: string | null | undefined) {
   }
 }
 
-// Loopback, private IPv4 ranges, IPv6 unique-local and link-local, and
-// `.local` (mDNS) names.
+// Loopback, private IPv4 ranges, Tailscale's 100.64.0.0/10, IPv6
+// unique-local and link-local, and home network names.
+const LOCAL_SUFFIXES = [".localhost", ".local", ".lan", ".home.arpa", ".ts.net"];
 function localHost(host: string) {
-  if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local")) return true;
+  if (host === "localhost" || LOCAL_SUFFIXES.some((suffix) => host.endsWith(suffix))) return true;
   const v4 = host.match(/^(\d+)\.(\d+)\.\d+\.\d+$/);
   if (v4) {
     const [a, b] = [Number(v4[1]), Number(v4[2])];
-    return a === 127 || a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254);
+    return a === 127 || a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254)
+      || (a === 100 && b >= 64 && b <= 127);
   }
+  // URL writes IPv6 groups without leading zeros, so fc00::/7 and fe80::/10
+  // start with a full four-digit group.
   const v6 = host.startsWith("[") ? host.slice(1, -1).toLowerCase() : null;
-  return v6 != null && (v6 === "::1" || /^f[cd][0-9a-f]{0,2}:/.test(v6) || /^fe[89ab][0-9a-f]?:/.test(v6));
+  return v6 != null && (v6 === "::1" || /^f[cd][0-9a-f]{2}:/.test(v6) || /^fe[89ab][0-9a-f]:/.test(v6));
 }
 
 // What a failed request says to the person. The status, path and request

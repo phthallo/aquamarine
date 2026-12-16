@@ -812,7 +812,7 @@ export class ExtensionHost extends EventTarget {
 
   setIndexUrl(url: string) {
     const trimmed = url.trim();
-    if (trimmed && !secureAddress(trimmed)) throw new Error("The index address must start with https:// (http:// only on this computer or the local network)");
+    if (trimmed && !secureAddress(trimmed)) throw new Error("The index address must start with https:// (http:// only on this computer, the local network or Tailscale)");
     this.store.write("ext_index_url", trimmed || null);
     this.changed();
   }
@@ -854,7 +854,7 @@ export class ExtensionHost extends EventTarget {
 
   private entryBase(entry: IndexEntry) {
     const base = new URL(entry.url.endsWith("/") ? entry.url : `${entry.url}/`, this.indexUrl);
-    if (!secureAddress(base.href)) throw new Error("Extensions install over https only (http only from this computer or the local network)");
+    if (!secureAddress(base.href)) throw new Error("Extensions install over https only (http only from this computer, the local network or Tailscale)");
     return base;
   }
 
