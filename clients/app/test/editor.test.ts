@@ -12,6 +12,7 @@ import { growSelection, shrinkSelection } from "../src/editor/scopes";
 import { apply, toggleInline, setHeading, toggleBlock, insertLink } from "../src/editor/format";
 import { DOMParser as PMDOMParser, DOMSerializer, type Node } from "prosemirror-model";
 import { calloutType } from "../src/callout";
+import { afterFrontmatter, splitFrontmatter } from "../src/markdown";
 import { embedWithWidth } from "../src/image_size";
 import parity from "../../../crates/aquamarine-core/tests/markdown/parity_corpus.json";
 
@@ -456,6 +457,45 @@ describe("rich editor feedback", () => {
     type(view, "[!My Type] ");
     expect(view.dom.querySelector(".callout")!.getAttribute("data-callout")).toBe("my-type");
     expect(toMarkdown(view.state.doc, parsed)).toBe("> [!My Type]\n> quote\n");
+    view.destroy();
+  });
+
+  const blocks = (doc: Node) => doc.children.map((b) => b.type.name);
+
+  // Typed into an empty note, so the note's first and last lines are dividers.
+  it.each(["---", "***", "___"])("turns %s on a line of its own into a divider that reads back as one", (marker) => {
+    const parsed = fromMarkdown("");
+    const view = new EditorView(document.createElement("div"), { state: createState(parsed.doc, { placeholder: "" }) });
+    type(view, `${marker}words`);
+    view.dispatch(view.state.tr.split(view.state.selection.from));
+    type(view, marker);
+    expect(blocks(view.state.doc)).toEqual(["horizontal_rule", "paragraph", "horizontal_rule", "paragraph"]);
+    expect(view.state.selection.$from.index(0)).toBe(3);
+    const body = afterFrontmatter("", toMarkdown(view.state.doc, parsed));
+    expect(splitFrontmatter(body)[0]).toBe("");
+    expect(blocks(fromMarkdown(body).doc)).toEqual(["horizontal_rule", "paragraph", "horizontal_rule"]);
+    view.destroy();
+  });
+
+  it("maps a typed divider back to its text on Backspace", () => {
+    const { view } = viewAt("text\n\nafter\n", "text");
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, view.state.selection.from + 4)));
+    view.dispatch(view.state.tr.split(view.state.selection.from));
+    type(view, "---");
+    expect(blocks(view.state.doc)).toEqual(["paragraph", "horizontal_rule", "paragraph", "paragraph"]);
+    view.someProp("handleKeyDown", (f) => f(view, new KeyboardEvent("keydown", { key: "Backspace" })));
+    expect(view.state.doc.childCount).toBe(3);
+    expect(view.state.doc.child(1).textContent).toBe("---");
+    type(view, "x");
+    expect(view.state.doc.child(1).textContent).toBe("---x");
+    view.destroy();
+  });
+
+  it.each([["a list item", "- item\n\n  --\n"], ["a quote", "> --\n"], ["a code block", "```\n--\n```\n"], ["words", "a --\n"]])("leaves --- in %s as text", (_, source) => {
+    const { view } = viewAt(source, "--");
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, view.state.selection.to)));
+    type(view, "-");
+    expect(view.state.doc.textContent).toContain("---");
     view.destroy();
   });
 });
