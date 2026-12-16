@@ -3,7 +3,7 @@
 // and in grey with 16 levels like the e-ink panel.
 //
 //   node script/eink/old-chromium.mjs <major> [--url <url>] [--size 702x936]
-//        [--dpr 2] [--wait 4000] [--out <dir>] [--session]
+//        [--dpr 2] [--wait 4000] [--out <dir>] [--session] [--eink]
 //
 // <major> is the Chromium version the device's WebView is assumed to have,
 // e.g. 111. The build comes from the Chromium snapshot bucket (the commit
@@ -14,6 +14,7 @@
 // the Nomad's 1404 x 1872 panel at Android's xhdpi density. --session puts
 // the session saved by `node script/drive.mjs seed` into localStorage before
 // the page loads, for a local build served next to script/drive-server.
+// --eink turns on the e-ink look and motion off (src/eink.ts) the same way.
 // Run it under a memory cap, see README.md.
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -170,6 +171,11 @@ try {
     userAgent: `Mozilla/5.0 (Linux; Android 11; Nomad; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/${version} Mobile Safari/537.36`,
     platform: "Linux armv8l"
   });
+  if (args.includes("--eink")) {
+    await cdp.send("Page.addScriptToEvaluateOnNewDocument", {
+      source: `try { localStorage.setItem("aquamarine.eink-look", "eink"); localStorage.setItem("aquamarine.motion", "off"); } catch (e) {}`
+    });
+  }
   if (useSession) {
     const session = JSON.parse(readFileSync(join(process.env.XDG_STATE_HOME || join(homedir(), ".local/state"), "aquamarine-drive/session.json"), "utf8"));
     await cdp.send("Page.addScriptToEvaluateOnNewDocument", {

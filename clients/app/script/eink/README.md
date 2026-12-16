@@ -38,6 +38,23 @@ Measured on 2026-12-16 against a build of main at e68e9d32 (with `public/browser
 
 The peaks are the unit's, so they include page cache and are upper bounds. A cached run against the public home page peaked at 271 MB. The first run of a version also counts its download and unzip.
 
+## The e-ink look in a check
+
+The e-ink look, motion and bold text are settings of one device, kept in `localStorage` (`src/eink.ts`):
+
+| Key | Value that turns it on |
+|---|---|
+| `aquamarine.eink-look` | `eink` |
+| `aquamarine.motion` | `off` |
+| `aquamarine.bold-text` | `on` |
+
+Set them in the browser's console and reload, or let a script do it:
+
+- `node script/drive.mjs --size 702x936 --dpr 2 --touch eink go today screenshot /tmp/eink-today.png`: the `eink` step sets the first two keys and reloads; from then on each screenshot is drawn in 16 greys, and each `go` and `screenshot` fails if an animation is still running a second later. Use 960x1280 for the Manta.
+- `node script/widget-sweep.mjs screens --eink`: every screen in the e-ink look at both sizes, failing on text that overflows or a box that scrolls sideways.
+
+- `node script/eink/old-chromium.mjs 111 --session --eink --url 'http://127.0.0.1:47813/#/today'`: the same look in Chromium 111, as in Option 1.
+
 ## Option 2: the Android emulator shaped like a Nomad
 
 Use Option 1 for e-ink checks. The emulator needs four to ten times the memory and adds only Android's own WebView and, with an x86_64 build of the app, the Kotlin bridge.

@@ -4,7 +4,7 @@
 //
 //   node script/widget-sweep.mjs seed
 //   node script/widget-sweep.mjs fill [--worst]
-//   node script/widget-sweep.mjs screens [--only <route regex>]
+//   node script/widget-sweep.mjs screens [--only <route regex>] [--eink]
 //   node script/widget-sweep.mjs [--themes a,b] [--kinds a,b] [--sizes a,b] [--shots dir]
 //
 // seed makes a workspace of its own through `drive.mjs seed`, kept apart
@@ -22,7 +22,8 @@
 // Both modes also fail on any box that scrolls sideways (overflow-x auto or
 // scroll, scrollWidth past clientWidth), outside SIDE_SCROLL_ALLOWED.
 // screens visits every screen, Settings section and subpage and extension
-// tab, at 1440 wide and at 390 wide with touch.
+// tab, at 1440 wide and at 390 wide with touch; with --eink, in the e-ink
+// look (eink.ts) at 702 × 936 and 960 × 1280 with touch.
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -231,9 +232,13 @@ async function screens() {
   let faults = 0;
   try {
     // The phone has touch, so the 44px touch sizes are measured too.
-    for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
-      const phone = viewport.width < 768;
+    // --eink: the e-ink look at the Supernote Nomad's and Manta's sizes, both touch.
+    const eink = args.includes("--eink");
+    const viewports = eink ? [{ width: 702, height: 936 }, { width: 960, height: 1280 }] : [{ width: 1440, height: 900 }, { width: 390, height: 844 }];
+    for (const viewport of viewports) {
+      const phone = eink || viewport.width < 768;
       const context = await browser.newContext({ viewport, ...(phone && { hasTouch: true, isMobile: true }) });
+      if (eink) await context.addInitScript(() => { try { localStorage.setItem("aquamarine.eink-look", "eink"); localStorage.setItem("aquamarine.motion", "off"); } catch { /* a sandboxed frame */ } });
       for (const route of routes.filter((r) => !only || only.test(r))) {
         const page = await context.newPage();
         await page.addInitScript((s) => { localStorage.setItem("server", s.server); localStorage.setItem("token", s.token); localStorage.setItem("account", s.account); }, session);
