@@ -97,7 +97,7 @@ json_top_level='
   { print }'
 
 bump Cargo.toml 1 "$toml_section" -v section='[workspace.package]'
-bump Cargo.lock 4 "$lock_entries" -v names='^name = "aquamarine-(contract|core|runner|server)"$'
+bump Cargo.lock 5 "$lock_entries" -v names='^name = "aquamarine-(contract|core|runner|server|wasm)"$'
 bump clients/app/src-tauri/Cargo.toml 1 "$toml_section" -v section='[package]'
 bump clients/app/src-tauri/Cargo.lock 1 "$lock_entries" -v names='^name = "aquamarine"$'
 bump clients/app/package.json 1 "$json_top_level"
