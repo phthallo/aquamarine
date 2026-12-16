@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { moveNodes } from "../src/canvas/edit";
-import { MAX_POINTS, erasedBy, makeStroke, readInk, writeInk, type InkPoint, type Stroke } from "../src/canvas/ink";
+import { MAX_POINTS, erasedBy, makeStroke, readInk, strokeAt, writeInk, type InkPoint, type Stroke } from "../src/canvas/ink";
 import { INK } from "../src/canvas/merge";
 import { PenInput, pressTool, type PointerLike } from "../src/canvas/pen_input";
 
@@ -54,7 +54,7 @@ describe("canvas ink storage", () => {
   });
 });
 
-describe("the eraser", () => {
+describe("the eraser and a click reaching strokes", () => {
   const strokes = [stroke("across", [[0, 50], [100, 50]]), stroke("far", [[0, 200], [100, 200]], 8), stroke("dot", [[300, 300]])];
 
   it.each([
@@ -66,6 +66,13 @@ describe("the eraser", () => {
     ["sweeps across two strokes", { x: 20, y: 0 }, { x: 20, y: 260 }, 1, ["across", "far"]]
   ] as const)("%s", (_name, from, to, radius, ids) => {
     expect(erasedBy(strokes, from, to, radius)).toEqual(ids);
+  });
+
+  it("picks the topmost stroke within reach of a click, and none past it", () => {
+    const over = [...strokes, stroke("top", [[50, 0], [50, 100]])];
+    expect(strokeAt(over, { x: 50, y: 50 }, 3)).toBe("top");
+    expect(strokeAt(over, { x: 10, y: 54 }, 3)).toBe("across");
+    expect(strokeAt(over, { x: 10, y: 56 }, 3)).toBeNull();
   });
 });
 

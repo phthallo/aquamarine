@@ -131,6 +131,11 @@ function shapeProblem(canvas: Record<string, unknown>): string | null {
   return null;
 }
 
+// A node id as Obsidian makes them: 16 hex digits.
+export function nodeId() {
+  return [...crypto.getRandomValues(new Uint8Array(8))].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 // The canvas in `body`, or null when it is not one the server would store.
 export function parseCanvas(body: string): Canvas | null {
   const { canvas } = check(body);

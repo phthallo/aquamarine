@@ -5,8 +5,7 @@ import type { Page } from "../../types";
 import { pagePath } from "../../vault";
 import { coreRef, type CoreKind } from "../../links";
 import { parseAnyRef, referenceMarkdown } from "../../references";
-import { nodeId } from "../edit";
-import { fileCanvasName, fileNoteTitle, PAGE_FIELD, type FileNode, type TextNode } from "../model";
+import { fileCanvasName, fileNoteTitle, nodeId, PAGE_FIELD, type FileNode, type TextNode } from "../model";
 
 // The page a file card shows: the one its x_aquamarine_page names, else the
 // note or canvas at its path, else one with the title the path names. Null

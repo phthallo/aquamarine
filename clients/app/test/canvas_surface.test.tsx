@@ -3,6 +3,7 @@ import { createSignal, type JSX } from "solid-js";
 import { render } from "solid-js/web";
 import Surface, { type InkSlot } from "../src/canvas/surface";
 import { PRESS_MS } from "../src/canvas/touch";
+import { readInk, writeInk } from "../src/canvas/ink";
 import { parseCanvas, serializeCanvas, type Canvas, type CanvasNode } from "../src/canvas/model";
 
 const card = (id: string, x: number, y = 0, extra: Partial<CanvasNode> = {}): CanvasNode =>
@@ -445,6 +446,55 @@ describe("canvas surface", () => {
     expect(view(surface)).toEqual(v);
     box(screen(200, 200), screen(200, 200));
     expect(selectedIds(surface)).toEqual([]);
+  });
+
+  it("selects pen strokes like cards: click, Shift, a box, Ctrl+A and Tab, and moves, nudges and deletes them as undoable changes", async () => {
+    const start = writeInk({ nodes: [card("A", 0)], edges: [] }, [{ id: "s", points: [[300, 50], [400, 50]], size: 4 }, { id: "t", points: [[300, 300], [400, 300]], size: 4 }]);
+    const { surface, key, saved } = mount(start);
+    const v = view(surface);
+    const screen = (x: number, y: number) => [v.x + x * v.zoom, v.y + y * v.zoom] as const;
+    const m = pointer(surface, "mouse");
+    const click = (x: number, y: number, opts: { shiftKey?: boolean } = {}) => { m.down(...screen(x, y), opts); m.up(...screen(x, y)); };
+    const strokesSelected = () => [...surface.querySelectorAll<HTMLElement>(".canvas-stroke-box")].map((b) => b.dataset.stroke);
+    const lines = () => readInk(saved()).map((s) => [s.id, s.points[0][0], s.points[0][1]]);
+
+    // Within a few pixels of the line, not only on it.
+    click(350, 52);
+    expect(strokesSelected()).toEqual(["s"]);
+    expect(surface.querySelector(".canvas-stroke-box")?.getAttribute("aria-label")).toBe("Pen stroke");
+    click(350, 300, { shiftKey: true });
+    expect(strokesSelected()).toEqual(["s", "t"]);
+
+    m.down(...screen(350, 50));
+    m.move(...screen(390, 60));
+    m.up(...screen(390, 60));
+    expect(lines()).toEqual([["s", 340, 60], ["t", 340, 310]]);
+    key("z", { ctrlKey: true });
+    expect(lines()).toEqual([["s", 300, 50], ["t", 300, 300]]);
+    expect(strokesSelected()).toEqual(["s", "t"]);
+    key("ArrowRight");
+    expect(lines()).toEqual([["s", 308, 50], ["t", 308, 300]]);
+
+    key("Escape");
+    m.down(...screen(250, 250));
+    m.move(...screen(450, 350));
+    m.up(...screen(450, 350));
+    expect(strokesSelected()).toEqual(["t"]);
+    key("Delete");
+    expect(lines()).toEqual([["s", 308, 50]]);
+    key("z", { ctrlKey: true });
+    expect(lines()).toEqual([["s", 308, 50], ["t", 308, 300]]);
+
+    key("a", { ctrlKey: true });
+    expect([selectedIds(surface), strokesSelected()]).toEqual([["A"], ["s", "t"]]);
+
+    // Tab goes through the cards, then the strokes, focusing each.
+    key("Escape");
+    key("Tab");
+    key("Tab");
+    await Promise.resolve();
+    expect(strokesSelected()).toEqual(["s"]);
+    expect(document.activeElement?.getAttribute("data-stroke")).toBe("s");
   });
 
   it("selects with Shift or Ctrl held under the Hand tool, and a click without a drag narrows a selection to the card clicked", () => {

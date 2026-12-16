@@ -39,19 +39,20 @@ The fit is only for the first time a canvas opens after the app starts. After th
 - Click a card to select it. Shift+click adds it to the selection or removes it. A click on a card that is part of a larger selection, without dragging, selects only that card.
 - Shift+drag on empty space draws a selection box. Cards wholly inside it are selected.
 - Shift and Ctrl (Cmd on macOS) work the same with every tool. With Hand, Pen or Eraser on, Shift+click on a card or an arrow adds it to the selection or removes it, and Shift+drag on empty space adds a selection box, without panning, drawing or erasing.
-- While Ctrl (Cmd) is held, the canvas acts as if Select were on, and the toolbar shows Select. Ctrl+click selects only that card or arrow, Ctrl+drag on a card moves the selection, Ctrl+drag on empty space draws a selection box, and Ctrl+Shift+click adds to the selection. Releasing Ctrl goes back to the tool that was on. Ctrl+wheel still zooms and the Ctrl shortcuts still work. Ink strokes cannot be selected.
+- While Ctrl (Cmd) is held, the canvas acts as if Select were on, and the toolbar shows Select. Ctrl+click selects only that card or arrow, Ctrl+drag on a card moves the selection, Ctrl+drag on empty space draws a selection box, and Ctrl+Shift+click adds to the selection. Releasing Ctrl goes back to the tool that was on. Ctrl+wheel still zooms and the Ctrl shortcuts still work.
+- Pen strokes are selected the same way as cards: a click within 6 screen pixels of a stroke's edge, Shift+click, a selection box that wholly holds it, Ctrl+A and Tab. Strokes are drawn over the cards, so a click near a stroke that crosses a card selects the stroke. A selected stroke shows the selected card's outline round its box. The selection bar shows Duplicate, Delete and More for strokes, and its colour only when cards or arrows are selected too, so it never changes a stroke's colour. A double-click on a stroke does nothing.
 - Click empty space or press Escape to clear the selection.
-- Ctrl+A selects every card and group.
-- Tab and Shift+Tab move through the cards and groups in reading order (rows top to bottom, left to right). Each card is selected and panned into view. Tab after the last card moves focus on to the pen tools and out of the canvas, and Shift+Tab before the first card moves focus out of the canvas. Either way it skips the links and buttons inside cards.
+- Ctrl+A selects every card, group and pen stroke.
+- Tab and Shift+Tab move through the cards and groups in reading order (rows top to bottom, left to right), then through the pen strokes in reading order. Each one is selected and panned into view; a screen reader reads a stroke as "Pen stroke". Tab after the last one moves focus on to the pen tools and out of the canvas, and Shift+Tab before the first card moves focus out of the canvas. Either way it skips the links and buttons inside cards.
 - A screen reader reads the canvas as "Canvas, N cards", and each card or group by its title, followed by "Selected." when it is and then its arrows ("Arrow to B: label.", "Arrow from C."). Ctrl+A and keyboard arrow-making are announced.
-- On touch, a tap selects a card, and a tap on empty space clears the selection. A tap on the only selected card does what Enter does.
+- On touch, a tap selects a card or a pen stroke, and a tap on empty space clears the selection. A tap on the only selected card does what Enter does.
 - On touch, holding a finger still on a card for half a second adds it to the selection. The phone gives a short buzz where it can.
 
 ### Move and resize
 
-- Drag a selected card to move it. All selected cards move together. On touch, the finger that held a card still drags the selection without lifting. The move is one change, and a second finger landing during it puts the cards back.
+- Drag a selected card or pen stroke to move it. All selected cards and strokes move together, by the same whole-pixel step. On touch, the finger that held a card still drags the selection without lifting. The move is one change, and a second finger landing during it puts the cards back.
 - Arrow keys move the selection 8 px. Shift+arrows move it 64 px.
-- Moving a group moves the cards wholly inside it.
+- Moving a group moves the cards and pen strokes wholly inside it.
 - The square handle at a selected card's bottom right corner resizes it. The smallest size is 60 by 40.
 
 ### Arrows
@@ -112,13 +113,13 @@ While a canvas is open, each finished text answer shows a drag handle and "Place
 
 ### Delete and undo
 
-- Delete or Backspace deletes the selection, with the arrows to and from deleted cards. A note reads "Deleted a card", "Deleted N cards" or "Deleted an arrow", with an Undo button. Undo puts back what was deleted in its old place and does not undo later changes.
+- Delete or Backspace deletes the selection, with the arrows to and from deleted cards. A note reads "Deleted a card", "Deleted N cards", "Deleted a pen stroke", "Deleted N pen strokes" or "Deleted an arrow", naming cards first when there are any, with an Undo button. Undo puts back what was deleted in its old place and does not undo later changes.
 - Ctrl+Z undoes a canvas change. Ctrl+Shift+Z and Ctrl+Y redo it.
 
 ### Duplicate, group and order
 
-- Ctrl+D duplicates the selection 24 px down and to the right. Arrows between duplicated cards are copied too.
-- Ctrl+G draws a group around the selection, 24 px out on every side, behind the cards. Deleting a group deletes only its box, so the cards inside stay where they are.
+- Ctrl+D duplicates the selection, pen strokes included, 24 px down and to the right. Arrows between duplicated cards are copied too. Copy and paste carry selected strokes in the same JSON Canvas text as the cards, under `x_aquamarine_ink`.
+- Ctrl+G draws a group around the selection, strokes included, 24 px out on every side, behind the cards. Deleting a group deletes only its box, so the cards inside stay where they are.
 - Ctrl+] brings the selection to the front. Ctrl+[ sends it to the back.
 
 ### Pen
@@ -129,7 +130,7 @@ While a canvas is open, each finished text answer shows a drag handle and "Place
 - Only strokes on screen and in a margin around it are drawn. The margin is a quarter screen each way, and the drawn region moves when the view leaves it or zooms in to a quarter of its width.
 - The stroke shows as it is drawn and is saved when the pointer lifts, as one change that Ctrl+Z undoes. Points are kept to half a pixel and at most 2,000 per stroke.
 - The eraser removes whole strokes it passes within 8 screen pixels of. They fade while the button is held and go when it lifts, as one change, however many there were.
-- Strokes are stored in the canvas file's top-level `x_aquamarine_ink` list, which Obsidian keeps but does not draw. A read-only canvas shows its strokes and no toolbar.
+- Strokes are stored in the canvas file's top-level `x_aquamarine_ink` list, which Obsidian keeps but does not draw. Each is a list of points (vector, not an image), so a moved stroke is saved as the same stroke with its points shifted and syncs and merges by its id like a card. A read-only canvas shows its strokes and no toolbar.
 
 ### Export
 

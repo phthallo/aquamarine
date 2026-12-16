@@ -6,6 +6,7 @@ import { InkLayer } from "../src/canvas/ink_layer";
 import type { InkSlot } from "../src/canvas/surface";
 import { readInk, type Stroke } from "../src/canvas/ink";
 import { INK } from "../src/canvas/merge";
+import { moveNodes } from "../src/canvas/edit";
 import type { Canvas } from "../src/canvas/model";
 
 // jsdom has no PointerEvent; without it the events lose their pointer fields.
@@ -70,7 +71,7 @@ function mount(start: Canvas, size?: { width: number; height: number }) {
     document.removeEventListener("keydown", onKey);
     document.removeEventListener("dblclick", onDbl);
   });
-  return { root, card, commits, drawing, surface, keys, dblclicks, send, press, dblclick, setView, added: () => added };
+  return { root, card, commits, drawing, surface, keys, dblclicks, send, press, dblclick, setView, setCanvas, added: () => added };
 }
 
 const cleanups: (() => void)[] = [];
@@ -203,6 +204,19 @@ describe("the canvas ink layer", () => {
     await vi.waitFor(() => expect(drawn()).toBe(2));
     setView({ x: 0, y: -9980, zoom: 2 });
     expect(drawn()).toBe(1);
+  });
+
+  it("draws a moved stroke where it now is, and redraws a stroke whose shape changed", async () => {
+    const start: Canvas = { nodes: [], edges: [], [INK]: [line("a", 10)] };
+    const { root, setCanvas } = mount(start);
+    const path = () => root.querySelector(".canvas-ink path")!;
+    await vi.waitFor(() => expect(root.querySelector(".canvas-ink path")).not.toBeNull());
+    const d = path().getAttribute("d");
+    setCanvas(moveNodes(start, ["a"], 30, 5));
+    expect([path().getAttribute("d"), path().getAttribute("transform")]).toEqual([d, "translate(30 5)"]);
+    setCanvas({ ...start, [INK]: [{ ...line("a", 10), points: [[0, 10], [50, 60]] }] });
+    expect(path().getAttribute("d")).not.toBe(d);
+    expect(path().getAttribute("transform")).toBeNull();
   });
 
   it("saves the next stroke in the colour picked from the toolbar's colour button", async () => {

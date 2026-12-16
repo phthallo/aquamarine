@@ -44,17 +44,46 @@ export function readInk(doc: Record<string, unknown>): Stroke[] {
   return read.strokes;
 }
 
+// Each entry read once: a move rewrites only the strokes it moved, so the
+// rest come back as the same objects.
+const READ_ONE = new WeakMap<object, Stroke>();
 function readStrokes(raw: unknown[]): Stroke[] {
   const strokes: Stroke[] = [];
   for (const s of raw as unknown[]) {
     if (!s || typeof s !== "object") continue;
+    const known = READ_ONE.get(s);
+    if (known) { strokes.push(known); continue; }
     const [id, points, size, color, pen] = ["id", "points", "size", "color", "pen"].map((k): unknown => Reflect.get(s, k));
     if (typeof id !== "string" || !id || !Array.isArray(points) || !finite(size) || size <= 0) continue;
     const kept = points.filter((p): p is InkPoint => Array.isArray(p) && (p.length === 2 || p.length === 3) && p.every(finite));
     if (!kept.length) continue;
-    strokes.push({ id, points: kept, size, ...(typeof color === "string" && { color }), ...(pen === true && { pen: true }) });
+    const stroke: Stroke = { id, points: kept, size, ...(typeof color === "string" && { color }), ...(pen === true && { pen: true }) };
+    READ_ONE.set(s, stroke);
+    READ_ONE.set(stroke, stroke);
+    strokes.push(stroke);
   }
   return strokes;
+}
+
+// The strokes in `ids` moved by (dx, dy), rounded to the half pixel the
+// points are kept to. The others stay the same objects.
+export function moveStrokes(doc: Canvas, ids: ReadonlySet<string>, dx: number, dy: number): Canvas {
+  const all = readInk(doc);
+  const x = half(dx), y = half(dy);
+  if ((!x && !y) || !all.some((s) => ids.has(s.id))) return doc;
+  return writeInk(doc, all.map((s) => (ids.has(s.id) ? { ...s, points: s.points.map(([px, py, ...p]) => [half(px + x), half(py + y), ...p] as InkPoint) } : s)));
+}
+
+// A stroke's box with its width, as cards have.
+export function strokeBox(stroke: Stroke) {
+  const b = strokeBounds(stroke);
+  return { x: b.minX, y: b.minY, width: b.maxX - b.minX, height: b.maxY - b.minY };
+}
+
+// The topmost stroke within `reach` canvas pixels of `at`, or null.
+export function strokeAt(strokes: readonly Stroke[], at: Sample, reach: number): string | null {
+  for (let i = strokes.length - 1; i >= 0; i--) if (erasedBy([strokes[i]], at, at, reach).length) return strokes[i].id;
+  return null;
 }
 
 // The canvas file with `strokes` as its ink. Other keys are kept as they were;
