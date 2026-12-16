@@ -23,6 +23,9 @@ importers:
       '@codemirror/view':
         specifier: ^6.43.15
         version: 6.43.15
+      '@floating-ui/dom':
+        specifier: ^1.8.0
+        version: 1.8.0
       '@kobalte/core':
         specifier: ^0.13.14
         version: 0.13.14(solid-js@1.9.18)

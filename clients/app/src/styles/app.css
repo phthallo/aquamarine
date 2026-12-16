@@ -1770,7 +1770,7 @@ button.notif { position: relative; padding-right: 32px; }
 a.record-card .ref-icon { color: var(--ink-3); }
 a.record-card.missing { color: var(--ink-3); font-style: italic; }
 .ref-picker .ref-title .ref-icon { color: var(--ink-3); }
-.ref-picker { position: fixed; z-index: var(--z-popover); width: 280px; max-height: 280px; overflow-y: auto; padding: 4px; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); color: var(--ink); font-family: var(--font); font-size: var(--text-sm); }
+.ref-picker { position: fixed; z-index: var(--z-popover); width: 280px; max-height: min(280px, var(--available-height, 280px)); overflow-y: auto; padding: 4px; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); color: var(--ink); font-family: var(--font); font-size: var(--text-sm); }
 .ref-picker .ref-option { display: flex; align-items: baseline; gap: 8px; padding: 6px 8px; border-radius: var(--radius-sm); cursor: pointer; }
 .ref-picker .ref-option[aria-selected="true"] { background: var(--option-active); }
 .ref-picker .ref-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

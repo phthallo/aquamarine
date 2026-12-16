@@ -1,4 +1,4 @@
-import { createEffect, createSignal, on, onCleanup, onMount, For, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, on, onCleanup, onMount, For, Show } from "solid-js";
 import { Portal } from "solid-js/web";
 import { Bold, Code, Heading1, Heading2, Heading3, Info, Italic, Link, List, ListOrdered, ListTodo, MessageCircle, Plus, Quote, Strikethrough } from "lucide-solid";
 import type { EditorView as RichView } from "prosemirror-view";
@@ -19,6 +19,8 @@ import { CaretMenu, stepIndex } from "./caret_menu";
 import { noteLinkMarkdown } from "../note_links";
 import { IconButton } from "~/ui/icon-button";
 import { COARSE, useMedia } from "~/ui/responsive";
+import { rectAnchor } from "~/ui/anchored";
+import type { ReferenceElement } from "@floating-ui/dom";
 import { noteTitle } from "~/format";
 import "prosemirror-view/style/prosemirror.css";
 
@@ -194,7 +196,8 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
       before: $from.parent.textBetween(0, $from.parentOffset, undefined, "￼"),
       from: (length: number) => selection.from - length,
       to: selection.from,
-      coords: (pos: number) => v.coordsAtPos(pos)
+      coords: (pos: number) => v.coordsAtPos(pos),
+      context: v.dom
     };
   }
 
@@ -210,7 +213,11 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
     // A selected image has no text to format.
     const embed = sel instanceof NodeSelection && node?.type === schema.nodes.wikilink && String(node.attrs.raw).startsWith("!");
     const idle = sel.empty || !v.hasFocus() || node?.type === schema.nodes.raw || embed;
-    if (linking() == null && asking() == null && idle) { setMenu(null); return; }
+    if (linking() == null && asking() == null && idle) {
+      setMenu(null);
+      if (inserting()?.kept) setInserting(null);
+      return;
+    }
     const start = v.coordsAtPos(sel.from);
     const end = v.coordsAtPos(sel.to);
     const width = menuEl?.offsetWidth || 360;
@@ -368,9 +375,13 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
 
   // The insert menu, opened by Tab after a slash (editor/slash.ts) and
   // filtered by what follows it, which a pick replaces, or by "+ Insert"
-  // at the caret with no slash (`from` null).
-  const [inserting, setInserting] = createSignal<{ from: number | null; query: string; at: { top: number; left: number } | null; index: number } | null>(null);
-  const insertItems = (): InsertItem[] => {
+  // in the toolbar (`from` null), which stays open over the selection it
+  // `kept` until a pick lands after it.
+  const [inserting, setInserting] = createSignal<{ from: number | null; query: string; anchor: ReferenceElement | null; index: number; kept?: { from: number; to: number } } | null>(null);
+  const insertQuery = createMemo(() => inserting()?.query ?? null);
+  // Built again only when the menu opens or its filter changes: new rows
+  // under a still pointer would fire mouseenter, and so a hover, again.
+  const insertItems = createMemo((): InsertItem[] => {
     // Blocks can't go in a table cell, so they leave the list there.
     const blocks = !view || insertBlock("table")(view.state);
     const all: InsertItem[] = [
@@ -386,9 +397,9 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
       ...(["callout", "task"] as const).filter((f) => !view || !active(view.state, f)).map((f) => ({ label: f === "callout" ? "Callout" : "Task list", run: (v: RichView) => runFormat(v, f) })),
       ...(props.references ? linkTriggers(props.references) : [])
     ];
-    const q = inserting()?.query.trim().toLowerCase() ?? "";
+    const q = insertQuery()?.trim().toLowerCase() ?? "";
     return q ? all.filter((item) => item.label.toLowerCase().split(" ").some((w) => w.startsWith(q)) || item.label.toLowerCase().startsWith(q)) : all;
-  };
+  });
   function pickImage(camera: boolean) {
     const input = document.createElement("input");
     input.type = "file";
@@ -401,23 +412,15 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
     });
     input.click();
   }
-  function openInsert(v: RichView, from: number | null) {
-    let at: { top: number; left: number } | null = null;
-    if (!coarse()) {
-      try {
-        const c = v.coordsAtPos(v.state.selection.head);
-        at = { top: c.bottom + 4, left: Math.max(8, Math.min(window.innerWidth - 288, c.left)) };
-      } catch { /* no layout: the menu docks */ }
-    }
-    setInserting({ from, query: "", at, index: 0 });
+  function openInsert(v: RichView, from: number) {
+    const anchor = coarse() ? null : rectAnchor(() => { try { return v.coordsAtPos(from); } catch { return null; } }, v.dom);
+    setInserting({ from, query: "", anchor, index: 0 });
   }
-  // From the toolbar: a selection collapses to its end first.
-  function insertFromToolbar() {
+  function insertFromToolbar(button: HTMLElement) {
     if (!view) return;
-    if (!view.state.selection.empty) view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, view.state.selection.to)));
-    setMenu(null);
+    const { from, to } = view.state.selection;
     view.focus();
-    openInsert(view, null);
+    setInserting({ from: null, query: "", anchor: coarse() ? null : button, index: 0, kept: { from, to } });
   }
   function runInsert(i: number) {
     const item = insertItems()[i];
@@ -425,14 +428,23 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
     setInserting(null);
     if (!view || !item || !open) return;
     if (open.from != null) view.dispatch(view.state.tr.delete(open.from, view.state.selection.from));
+    // The pick lands after the selection rather than over it.
+    else if (!view.state.selection.empty) view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, view.state.selection.to)));
     item.run(view);
     view.focus();
   }
   // Keeps an open menu's filter on what follows its slash, and closes it
-  // when the caret leaves the slash or the slash is deleted.
+  // when the caret leaves the slash or the slash is deleted, or, opened
+  // from the toolbar, when the selection changes.
   function followSlash(v: RichView) {
     const open = inserting();
-    if (!open || open.from == null) return;
+    if (!open) return;
+    if (open.kept) {
+      const { from, to } = v.state.selection;
+      if (from !== open.kept.from || to !== open.kept.to) setInserting(null);
+      return;
+    }
+    if (open.from == null) return;
     const slash = slashAt(v.state);
     if (slash?.from === open.from) { if (slash.query !== open.query) setInserting({ ...open, query: slash.query, index: 0 }); }
     else setInserting(null);
@@ -449,9 +461,16 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
     e.preventDefault();
     return true;
   }
+  // Escape, once no list is open, closes the toolbar by collapsing the selection.
+  function toolbarKey(e: KeyboardEvent) {
+    if (e.key !== "Escape" || !view || !menu() || view.state.selection.empty) return false;
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, view.state.selection.head)));
+    e.preventDefault();
+    return true;
+  }
 
   // The right-click menu of a table cell.
-  const [tableMenu, setTableMenu] = createSignal<{ at: { top: number; left: number }; actions: TableAction[]; index: number } | null>(null);
+  const [tableMenu, setTableMenu] = createSignal<{ anchor: ReferenceElement; actions: TableAction[]; index: number } | null>(null);
   function runTableAction(i: number) {
     const action = tableMenu()?.actions[i];
     setTableMenu(null);
@@ -494,8 +513,8 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
       onSelection: (v) => { setTableMenu(null); followSlash(v); place(v); },
       onLinkKey: openLink,
       onOpen: props.onOpen,
-      onKey: (e) => tableMenuKey(e) || insertKey(e) || picker.key(e) || suggestions.key(e),
-      onTableMenu: (at, actions) => { if (actions.length) setTableMenu({ at: { top: at.top + 4, left: Math.max(8, Math.min(window.innerWidth - 288, at.left)) }, actions, index: 0 }); },
+      onKey: (e) => tableMenuKey(e) || insertKey(e) || picker.key(e) || suggestions.key(e) || toolbarKey(e),
+      onTableMenu: (at, actions) => { if (actions.length) setTableMenu({ anchor: rectAnchor(() => ({ left: at.left, top: at.top, bottom: at.top }), view!.dom), actions, index: 0 }); },
       referenceLabel: (href, saved) => {
         const ref = parseAnyRef(href);
         return ref && props.references ? props.references.label(ref.extensionId, ref.recordId, saved) : Promise.resolve({ text: saved, icon: null });
@@ -642,7 +661,7 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
                   <button type="button" aria-label="Link to a note" title="Link to a note" onClick={() => { if (view) startWikilink(view); }}>[[</button>
                 </Show>
                 <span class="sep" />
-                <button type="button" class="insert" aria-label="Insert" title="Insert (type / then Tab)" onClick={insertFromToolbar}><Plus size={15} /> Insert</button>
+                <button type="button" class="insert" aria-label="Insert" title="Insert (type / then Tab)" onClick={(e) => insertFromToolbar(e.currentTarget)}><Plus size={15} /> Insert</button>
                 <Show when={props.suggest?.ask}>
                   <span class="sep" />
                   <IconButton label="Ask about this" aria-disabled={(tick(), !view || view.state.selection.empty)} onClick={() => { if (view) openAsk(view); }}>
@@ -659,7 +678,7 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
                 index={linkIndex()}
                 onHover={setLinkIndex}
                 onPick={pickLink}
-                at={at() ? { top: at()!.top + 40, left: at()!.left } : null}
+                anchor={at() ? menuEl! : null}
                 row={(text) => <span class="ref-title">{text}</span>}
               />
             </Show>
@@ -678,7 +697,7 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
             index={open().index}
             onHover={(i) => setInserting({ ...open(), index: i })}
             onPick={runInsert}
-            at={open().at}
+            anchor={open().anchor}
             group={(item, i) => (item.trigger && !insertItems()[i - 1]?.trigger ? "Link to" : undefined)}
             row={(item) => (
               <>
@@ -693,7 +712,7 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
       <Show when={tableMenu()}>{(m) => (
         <Portal>
           <div class="table-menu">
-            <CaretMenu label="Table" items={m().actions} index={m().index} onHover={(i) => setTableMenu({ ...m(), index: i })} onPick={runTableAction} at={m().at} row={(a) => <span class="ref-title">{a.label}</span>} />
+            <CaretMenu label="Table" items={m().actions} index={m().index} onHover={(i) => setTableMenu({ ...m(), index: i })} onPick={runTableAction} anchor={m().anchor} row={(a) => <span class="ref-title">{a.label}</span>} />
           </div>
         </Portal>
       )}</Show>
