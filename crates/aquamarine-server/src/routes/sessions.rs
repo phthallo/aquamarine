@@ -1093,6 +1093,8 @@ pub(crate) async fn set_github(
 
 pub(crate) const EMAIL_CODE_FIRST: &str =
     "Sign in with an email code first, then connect Google in Settings.";
+/// [`EMAIL_CODE_FIRST`] on a server that sends no emailed codes.
+const NO_EMAIL_CODES: &str = "Google can't confirm that this address is yours. Sign in another way, such as with a passkey or GitHub, then connect Google in Settings. If you have no other way in, ask whoever runs this server.";
 
 /// What a Google sign-in does, from the identity already linked to its
 /// `sub` and the identity with its address (and the `sub` that one has
@@ -1166,6 +1168,9 @@ pub(crate) async fn google_identity_for(
         GoogleMatch::SignIn(identity) | GoogleMatch::Link(identity) => {
             set_google(conn, identity, Some(&account.sub), Some(&email)).await?;
             Ok(Ok(identity))
+        }
+        GoogleMatch::Refused(EMAIL_CODE_FIRST) if !mail_configured() => {
+            Ok(Err(NO_EMAIL_CODES.into()))
         }
         GoogleMatch::Refused(message) => Ok(Err(message.into())),
         GoogleMatch::Create if !valid_email(&email) => Ok(Err(
