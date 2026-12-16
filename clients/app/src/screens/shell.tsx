@@ -15,6 +15,7 @@ import { effectiveAiLayout, savedAiLayout } from "../ai_layout";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
+import { SplitIconButton } from "~/ui/split-icon-button";
 import { Logo } from "~/ui/logo";
 import { NARROW, TOUCH_PHONE } from "~/ui/responsive";
 import { fmtRelative, isoDate, noteTitle } from "../format";
@@ -844,10 +845,12 @@ export function Shell(props: { store: Store }) {
   const sideNav = () => <SidebarNav store={s} items={navItems()} route={route()} go={nav.go} openTab={openLink} editing={editing()} collapsed={!narrow()} />;
   const noteActions = () => <>
     <IconButton label="Daily note" onClick={() => nav.daily()}><NotebookPen size={narrow() ? 13 : 15} /></IconButton>
-    <IconButton label="New section" onClick={() => tree?.create("section")}><Rows3 size={narrow() ? 13 : 15} /></IconButton>
-    <IconButton label="New folder" onClick={() => tree?.create("folder")}><FolderPlus size={narrow() ? 13 : 15} /></IconButton>
-    <IconButton label="New canvas" onClick={() => nav.page(s.createPage("Canvas", "", null, "canvas").id)}><LayoutDashboard size={narrow() ? 13 : 15} /></IconButton>
-    <IconButton label="New note" onClick={() => nav.newPage()}><Plus size={narrow() ? 14 : 16} /></IconButton>
+    <SplitIconButton label="New note" menuLabel="More new items" onClick={() => nav.newPage()} items={[
+      { label: "Note", icon: Plus, run: () => nav.newPage() },
+      { label: "Canvas", icon: LayoutDashboard, run: () => nav.page(s.createPage("Canvas", "", null, "canvas").id) },
+      { label: "Folder", icon: FolderPlus, run: () => tree?.create("folder") },
+      { label: "Section", icon: Rows3, run: () => tree?.create("section") },
+    ]}><Plus size={narrow() ? 14 : 16} /></SplitIconButton>
   </>;
   const notesTree = () => <div class="tree"><PageTree store={s} nav={nav} active={activePage()} favorites register={(h) => (tree = h)} /></div>;
   // The phone's drawer, under the screens' labelled links.

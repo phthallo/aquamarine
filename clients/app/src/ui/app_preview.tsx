@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, onCleanup, onMount, Show } from "solid-js";
-import { Bell, ChevronDown, Ellipsis, FolderPlus, LayoutDashboard, LayoutGrid, Maximize2, Menu, NotebookPen, Plus, RefreshCw, Rows3, Search, Settings, X } from "lucide-solid";
+import { Bell, ChevronDown, Ellipsis, LayoutGrid, Maximize2, Menu, NotebookPen, Plus, RefreshCw, Search, Settings, X } from "lucide-solid";
 import { Store } from "../store";
 import { isoDate } from "../format";
 import { NAV } from "../screens/nav";
@@ -113,10 +113,10 @@ export function AppPreview(props: { day: PreviewDay; highlight?: "workspace" | "
               <div class="panel-head">{workspace({ logo: false })}<IconButton label="Search and commands"><Search size={16} /></IconButton></div>
               <div class="note-actions" classList={{ hl: props.highlight === "notes" }}>
                 <IconButton label="Daily note"><NotebookPen size={15} /></IconButton>
-                <IconButton label="New section"><Rows3 size={15} /></IconButton>
-                <IconButton label="New folder"><FolderPlus size={15} /></IconButton>
-                <IconButton label="New canvas"><LayoutDashboard size={15} /></IconButton>
-                <IconButton label="New note"><Plus size={16} /></IconButton>
+                <div class="split-icon-btn">
+                  <IconButton label="New note"><Plus size={16} /></IconButton>
+                  <IconButton class="split-icon-more" label="More new items" aria-haspopup="menu"><ChevronDown size={12} /></IconButton>
+                </div>
               </div>
               <div class="tree"><PageTree store={store} nav={NOOP_NAV} favorites /></div>
             </div>
