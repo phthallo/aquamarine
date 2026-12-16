@@ -1,7 +1,7 @@
 import { createSignal, onCleanup, Show, Switch, Match, For, type JSX } from "solid-js";
 import { useStore } from "../solid";
 import type { Store } from "../store";
-import { ApiError, serverAddress, unencrypted, UNENCRYPTED } from "../api";
+import { ApiError, SERVER_ADDRESS_FORMAT, serverAddress, unencrypted, UNENCRYPTED } from "../api";
 import type { Access, WebSignInProvider, WebSignInStart } from "../types";
 import { GithubMark, GoogleButton } from "~/ui/brand-marks";
 import { Button } from "~/ui/button";
@@ -139,7 +139,7 @@ export function Setup(props: { store: Store }) {
     if (busy()) return;
     const address = own() ? url().trim() : hosted!;
     if (!serverAddress(address)) {
-      setError("Enter the address of your Aquamarine server, starting with https://");
+      setError(SERVER_ADDRESS_FORMAT);
       return;
     }
     setError("");
