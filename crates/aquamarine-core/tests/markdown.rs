@@ -529,7 +529,7 @@ fn private_titles_never_reach_the_visitor() {
 
 #[test]
 fn attached_images_are_shown_from_the_address_given() {
-    let source = "![[Trips/beach (1) `x`.png|300]]\n\n![[beach (1) `x`.png|the `x` beach <b>]]\n\n![[report.pdf]]\n";
+    let source = "![[Trips/beach (1) `x`.png|300]]\n\n![[beach (1) `x`.png|the `x` beach <b>]]\n\n![[report.pdf]]\n\n| pic |\n| --- |\n| ![[beach (1) `x`.png\\|a dog\\|200x100]] |\n";
     let resolve = |l: &WikiLink| match publish::file_name(&l.title) {
         "beach (1) `x`.png" => Target::Image {
             src: "/p/trip/files/beach%20%281%29%20%60x%60.png".into(),
@@ -538,7 +538,14 @@ fn attached_images_are_shown_from_the_address_given() {
     };
     let html = publish::render(&publish::snapshot(source), resolve);
     assert!(
-        html.contains(r#"<img src="/p/trip/files/beach%20%281%29%20%60x%60.png" alt="" />"#),
+        html.contains(
+            r#"<img src="/p/trip/files/beach%20%281%29%20%60x%60.png" alt="" width="300" />"#
+        ),
+        "{html}"
+    );
+    // Obsidian's size after the alt text, in a table cell as well.
+    assert!(
+        html.contains(r#"<td><img src="/p/trip/files/beach%20%281%29%20%60x%60.png" alt="a dog" width="200" height="100" /></td>"#),
         "{html}"
     );
     // The `|` text describes the picture, read as written.
@@ -550,6 +557,18 @@ fn attached_images_are_shown_from_the_address_given() {
     );
     assert!(html.contains("File not available"), "{html}");
     assert!(!html.contains("Trips/"), "{html}");
+}
+
+#[test]
+fn an_unclosed_or_altered_align_line_stays_text() {
+    for source in [
+        "<div align=\"center\">\n\ntext\n",
+        "</div>\n\n<div align=\"center\">\n\ntext\n",
+        "<div align=\"center\" onclick=\"x\">\n\ntext\n\n</div>\n",
+    ] {
+        let html = render_html(source, &RenderOptions { link: &exists });
+        assert!(!html.contains("<div"), "{source}: {html}");
+    }
 }
 
 /// Text built from pieces of Markdown syntax, so random inputs hit the

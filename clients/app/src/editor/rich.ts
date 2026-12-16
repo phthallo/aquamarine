@@ -6,7 +6,8 @@ import { history, redo, undo } from "prosemirror-history";
 import { keymap } from "prosemirror-keymap";
 import { InputRule, inputRules, textblockTypeInputRule, wrappingInputRule, undoInputRule } from "prosemirror-inputrules";
 import { liftListItem, sinkListItem, splitListItem, wrapInList } from "prosemirror-schema-list";
-import { fromMarkdown, schema, wikiLabel, wikiTarget } from "./markdown_doc";
+import { alignsIn, fromMarkdown, schema, wikiTarget, type Align } from "./markdown_doc";
+import { EmbedImageView, ImageView } from "./image_view";
 import { blockHandles, columnWidths } from "./blocks";
 import { footnotes } from "./footnotes";
 import { dateWords } from "./date_words";
@@ -29,7 +30,10 @@ const { nodes: n, marks: m } = schema;
 export type Format =
   | "bold" | "italic" | "strike" | "code" | "link"
   | "paragraph" | "h1" | "h2" | "h3"
-  | "bullet" | "ordered" | "task" | "quote" | "callout";
+  | "bullet" | "ordered" | "task" | "quote" | "callout"
+  | "left" | "center" | "right";
+
+const ALIGNS: Partial<Record<Format, Align>> = { left: "", center: "center", right: "right" };
 
 const MARK: Partial<Record<Format, MarkType>> = { bold: m.strong, italic: m.em, strike: m.strike, code: m.code };
 
@@ -47,9 +51,40 @@ function ancestor(state: EditorState, test: (node: Node) => boolean) {
   return null;
 }
 
+// The paragraphs and headings of the selection that can be aligned: those
+// on the page or in a column.
+export function alignable(state: EditorState) {
+  const found: { node: Node; pos: number }[] = [];
+  const { from, to } = state.selection;
+  state.doc.nodesBetween(from, to, (node, pos, parent) => {
+    if (!node.isTextblock) return true;
+    if ((node.type === n.paragraph || node.type === n.heading) && parent && alignsIn(parent)) found.push({ node, pos });
+    return false;
+  });
+  return found;
+}
+
+function setAlign(align: Align): Command {
+  return (state, dispatch) => {
+    const blocks = alignable(state);
+    if (!blocks.length) return false;
+    if (dispatch) {
+      const tr = state.tr;
+      for (const { node, pos } of blocks) tr.setNodeMarkup(pos, undefined, { ...node.attrs, align });
+      dispatch(tr.scrollIntoView());
+    }
+    return true;
+  };
+}
+
 export function active(state: EditorState, format: Format): boolean {
   const mark = MARK[format];
   if (mark) return markActive(state, mark);
+  const align = ALIGNS[format];
+  if (align != null) {
+    const blocks = alignable(state);
+    return !!blocks.length && blocks.every((b) => (b.node.attrs.align === "left" ? "" : b.node.attrs.align) === align);
+  }
   const parent = state.selection.$from.parent;
   switch (format) {
     case "link": return markActive(state, m.link);
@@ -90,8 +125,9 @@ function listKind(state: EditorState): NodeType | null {
 function heading(level: number): Command {
   return (state, dispatch) => {
     const parent = state.selection.$from.parent;
-    if (parent.type === n.heading && parent.attrs.level === level) return setBlockType(n.paragraph)(state, dispatch);
-    return setBlockType(n.heading, { level })(state, dispatch);
+    const align = parent.attrs.align ?? "";
+    if (parent.type === n.heading && parent.attrs.level === level) return setBlockType(n.paragraph, { align })(state, dispatch);
+    return setBlockType(n.heading, { level, align })(state, dispatch);
   };
 }
 
@@ -187,8 +223,10 @@ export function markRange(state: EditorState, type: MarkType) {
 export function command(format: Format): Command {
   const mark = MARK[format];
   if (mark) return toggleMark(mark);
+  const align = ALIGNS[format];
+  if (align != null) return setAlign(align);
   switch (format) {
-    case "paragraph": return setBlockType(n.paragraph);
+    case "paragraph": return (state, dispatch) => setBlockType(n.paragraph, { align: state.selection.$from.parent.attrs.align ?? "" })(state, dispatch);
     case "h1": return heading(1);
     case "h2": return heading(2);
     case "h3": return heading(3);
@@ -213,7 +251,10 @@ export const KEYS: Record<string, Format> = {
   "Mod-Shift-8": "bullet",
   "Mod-Shift-7": "ordered",
   "Mod-Shift-9": "task",
-  "Mod-Shift-.": "quote"
+  "Mod-Shift-.": "quote",
+  "Mod-Shift-l": "left",
+  "Mod-Shift-e": "center",
+  "Mod-Shift-r": "right"
 };
 
 // Typing Markdown at the start of a line or around a word formats it, the
@@ -353,77 +394,6 @@ export interface RichOptions {
   watchFiles?: ((fn: () => void) => () => void) | undefined;
   // The file's upload from this device, while it goes up or after it failed.
   uploadState?: ((name: string) => { error: string | null } | null) | undefined;
-}
-
-// `![[photo.png]]`: the link as text, and in its place the image once it
-// loads.
-class EmbedView implements NodeView {
-  dom: HTMLSpanElement;
-  private imageUrl: (name: string) => Promise<string | null>;
-  private unwatch: () => void;
-  private asking = false;
-  // The files changed while it asked; ask again once it has the answer.
-  private again = false;
-  private gone = false;
-  private uploadState: RichOptions["uploadState"];
-  private alt: string;
-  constructor(node: Node, imageUrl: (name: string) => Promise<string | null>, watch?: (fn: () => void) => () => void, uploadState?: RichOptions["uploadState"]) {
-    const raw = String(node.attrs.raw);
-    this.imageUrl = imageUrl;
-    this.uploadState = uploadState;
-    this.dom = document.createElement("span");
-    this.dom.className = "wikilink";
-    this.dom.dataset.wiki = wikiTarget(raw);
-    this.dom.dataset.embed = "";
-    this.dom.textContent = wikiLabel(raw);
-    // `![[x.png|a dog]]` describes the picture; `|300` is a width.
-    const label = wikiLabel(raw);
-    this.alt = label === this.dom.dataset.wiki || /^\d+(x\d+)?$/.test(label) ? "" : label;
-    this.show();
-    this.unwatch = watch?.(() => this.show()) ?? (() => {});
-  }
-  private show() {
-    if (this.gone || this.dom.querySelector("img")) return;
-    this.markUpload();
-    if (this.asking) { this.again = true; return; }
-    this.asking = true;
-    const name = this.dom.dataset.wiki!;
-    void this.imageUrl(name).then((url) => {
-      this.asking = false;
-      if (!url) {
-        if (this.again) { this.again = false; this.show(); }
-        return;
-      }
-      if (this.gone || this.dom.querySelector("img")) return;
-      const img = document.createElement("img");
-      img.src = url;
-      img.alt = this.alt;
-      img.setAttribute("decoding", "async");
-      img.className = "attachment-image";
-      this.dom.replaceChildren(img);
-    });
-  }
-  // "Uploading" beside the link while the file goes up, and the reason
-  // once the server refused it.
-  private markUpload() {
-    const state = this.uploadState?.(this.dom.dataset.wiki!);
-    const status = state ? (state.error == null ? "Uploading" : `Not uploaded: ${state.error}`) : null;
-    if (state) this.dom.dataset.upload = state.error == null ? "sending" : "failed";
-    else delete this.dom.dataset.upload;
-    let note = this.dom.querySelector<HTMLElement>(".embed-status");
-    if (!status) { note?.remove(); return; }
-    if (!note) {
-      note = document.createElement("span");
-      note.className = "embed-status";
-      this.dom.append(note);
-    }
-    note.textContent = status;
-  }
-  ignoreMutation() { return true; }
-  destroy() {
-    this.gone = true;
-    this.unwatch();
-  }
 }
 
 // Enter on a selected image or link starts a new line after it instead of
@@ -675,7 +645,9 @@ function urlLabels(exists?: (title: string) => boolean) {
 
 export function createState(doc: Node, options: Pick<RichOptions, "placeholder"> & { plugins?: Plugin[]; exists?: (title: string) => boolean }) {
   const keys: Record<string, Command> = {};
-  for (const [key, format] of Object.entries(KEYS)) keys[key] = command(format);
+  // Ctrl+Shift+R reloads the page, so an alignment key is taken even where
+  // nothing can be aligned.
+  for (const [key, format] of Object.entries(KEYS)) keys[key] = ALIGNS[format] != null ? (s, d) => { command(format)(s, d); return true; } : command(format);
   return EditorState.create({
     doc,
     plugins: [
@@ -748,10 +720,12 @@ export function createView(parent: HTMLElement, state: EditorState, options: Ric
       table: (_node, v, getPos) => new TableView(v, getPos),
       callout: (node, v, getPos) => new CalloutView(node, v, getPos),
       reference: (node) => new ReferenceView(node, options.referenceLabel, options.referenceSaved),
+      image: (node, v, getPos) => new ImageView(node, v, getPos),
       ...(options.imageUrl ? {
-        wikilink: (node: Node) => {
+        wikilink: (node: Node, v: EditorView, getPos: () => number | undefined) => {
           const raw = String(node.attrs.raw);
-          return raw.startsWith("!") && namesImage(wikiTarget(raw)) ? new EmbedView(node, options.imageUrl!, options.watchFiles, options.uploadState) : (undefined as unknown as NodeView);
+          const source = { imageUrl: options.imageUrl!, watch: options.watchFiles, uploadState: options.uploadState };
+          return raw.startsWith("!") && namesImage(wikiTarget(raw)) ? new EmbedImageView(node, v, getPos, source) : (undefined as unknown as NodeView);
         }
       } : {})
     },

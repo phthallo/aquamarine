@@ -31,7 +31,9 @@ describe("plainText", () => {
     ["[Check prod deploy](aquamarine:aquamarine/task-t1)", "Check prod deploy"],
     ["![[photo.png]] ![map](map.png) ~~old~~ ==new==", "old new"],
     ["snake_case_name and 2 * 3 * 4", "snake_case_name and 2 * 3 * 4"],
-    ["\\*not emphasis\\*", "*not emphasis*"]
+    ["\\*not emphasis\\*", "*not emphasis*"],
+    ["<div align=\"center\">", ""],
+    ["</div>", ""]
   ])("reads %j as %j", (line, want) => {
     expect(plainText(line)).toBe(want);
   });

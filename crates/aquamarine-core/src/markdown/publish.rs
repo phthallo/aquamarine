@@ -71,7 +71,8 @@ pub fn view_dated(
             let link = &dated(link, date_format);
             match resolve(link) {
                 Target::Image { src } => {
-                    format!("![{}]({src})", markdown_text(image_alt(link)))
+                    let (alt, size) = image_parts(link);
+                    format!("![{}{size}]({src})", markdown_text(alt))
                 }
                 target => match link_view(link, &target) {
                     LinkView::Href(href) => format!("[{}]({href})", markdown_text(link.text())),
@@ -135,16 +136,19 @@ pub fn file_name(title: &str) -> &str {
         .trim()
 }
 
-/// What `![[photo.png|a dog]]` says about the picture; none for a bare
-/// name or a width such as `|300`, as a file name describes nothing.
-fn image_alt(link: &WikiLink) -> &str {
+/// What `![[photo.png|a dog|300]]` says about the picture, and its size as
+/// the end of a Markdown image's alt text (`\|300`, escaped so it holds in
+/// a table row). A bare name describes nothing, as a file name says nothing
+/// about the picture.
+fn image_parts(link: &WikiLink) -> (&str, String) {
     let text = link.text();
-    let (width, height) = text.split_once('x').unwrap_or((text, "1"));
-    let digits = |s: &str| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit());
-    if text == link.title || (digits(width) && digits(height)) {
-        ""
-    } else {
-        text
+    match super::html::image_size(text, true) {
+        Some((alt, width, height)) => {
+            let height = height.map(|h| format!("x{h}")).unwrap_or_default();
+            (alt, format!("\\|{width}{height}"))
+        }
+        None if text == link.title => ("", String::new()),
+        None => (text, String::new()),
     }
 }
 

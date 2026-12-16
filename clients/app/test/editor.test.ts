@@ -12,6 +12,7 @@ import { growSelection, shrinkSelection } from "../src/editor/scopes";
 import { apply, toggleInline, setHeading, toggleBlock, insertLink } from "../src/editor/format";
 import { DOMParser as PMDOMParser, DOMSerializer, type Node } from "prosemirror-model";
 import { calloutType } from "../src/callout";
+import { embedWithWidth } from "../src/image_size";
 import parity from "../../../crates/aquamarine-core/tests/markdown/parity_corpus.json";
 
 const PAGE = [
@@ -986,5 +987,100 @@ describe("task markers", () => {
     const source = "Release checklist\n\n* [ ] - [ ] check the bundle\n  * [ ] - [ ] ask Sam\n\n```\n- [ ] - [ ] kept in code\n```\n";
     const parsed = fromMarkdown(source);
     expect(toMarkdown(parsed.doc, parsed)).toBe("Release checklist\n\n* [ ] check the bundle\n  * [ ] ask Sam\n\n```\n- [ ] - [ ] kept in code\n```\n");
+  });
+});
+
+describe("image size and alignment", () => {
+  // Each block's alignment and each image's size as the editor reads them.
+  function shape(doc: Node) {
+    const out: string[] = [];
+    doc.descendants((node) => {
+      if (node.attrs.align) out.push(`${node.type.name} ${node.attrs.align}`);
+      if (node.type === schema.nodes.image) out.push(`image ${node.attrs.alt ?? ""} ${node.attrs.width ?? "-"}x${node.attrs.height ?? "-"}`);
+    });
+    return out;
+  }
+
+  it.each<[string, string, string[]]>([
+    ["a plain image", "![cat](cat.png)\n", ["image cat -x-"]],
+    ["an image with a width", "![cat|300](cat.png)\n", ["image cat 300x-"]],
+    ["an image with a width and height", "![a cat|300x200](cat.png \"Tom\")\n", ["image a cat 300x200"]],
+    ["a sized image without alt text", "![|300](cat.png)\n", ["image  300x-"]],
+    ["an image in a list", "- ![cat|300](cat.png)\n- two\n", ["image cat 300x-"]],
+    ["an image in a table", "| pic |\n| --- |\n| ![cat\\|300](cat.png) |\n", ["image cat 300x-"]],
+    ["an Obsidian embed", "![[photo.png|300]]\n", []],
+    ["a centred heading", "<div align=\"center\">\n\n# Title\n\n</div>\n\nbody\n", ["heading center"]],
+    ["a right-aligned embed", "<div align=\"right\">\n\n![[photo.png|300]]\n\n</div>\n", ["paragraph right"]],
+    ["a justified paragraph", "<div align=\"justify\">\n\nlong **text**\n\n</div>\n", ["paragraph justify"]],
+    ["two blocks in one wrapper", "<div align=\"center\">\n\n## A\n\nb\n\n</div>\n", ["heading center", "paragraph center"]],
+    ["a wrapper in a column", "%% col-start %%\n\n%% col-break %%\n\n<div align=\"center\">\n\nleft\n\n</div>\n\n%% col-break %%\n\nright\n\n%% col-end %%\n", ["paragraph center"]],
+    // Not wrappers: the lines read as they always have.
+    ["a wrapper without blank lines", "<div align=\"center\">\ntext\n</div>\n", []],
+    ["a wrapper around a list", "<div align=\"center\">\n\n- item\n\n</div>\n", []],
+    ["a wrapper with text right after it", "<div align=\"center\">\n\ntext\n\n</div>\nmore\n", []],
+    ["an unknown alignment", "<div align=\"middle\">\n\ntext\n\n</div>\n", []],
+    ["a wrapper in a quote", "> <div align=\"center\">\n>\n> text\n>\n> </div>\n", []],
+    ["a wrapper in code", "```\n<div align=\"center\">\n\ntext\n\n</div>\n```\n", []],
+    ["a bare number as alt text", "![300](cat.png)\n", ["image 300 -x-"]]
+  ])("reads %s and writes it back unchanged", (_name, source, expected) => {
+    const parsed = fromMarkdown(source);
+    expect(shape(parsed.doc)).toEqual(expected);
+    expect(toMarkdown(parsed.doc, parsed)).toBe(source);
+  });
+
+  it.each<[string, string, string, Format, string]>([
+    ["centres a paragraph", "intro\n\nnext\n", "intro", "center", "<div align=\"center\">\n\nintro\n\n</div>\n\nnext\n"],
+    ["keeps a blank line after a centred heading", "# Plan\nbody\n", "Plan", "center", "<div align=\"center\">\n\n# Plan\n\n</div>\n\nbody\n"],
+    ["aligns left by taking the wrapper away", "<div align=\"center\">\n\nintro\n\n</div>\n", "intro", "left", "intro\n"],
+    ["keeps the wrapper of an edited block", "<div align=\"right\">\n\nintro\n\n</div>\n", "intro", "bold", "<div align=\"right\">\n\n**intro**\n\n</div>\n"],
+    ["keeps the alignment when a paragraph becomes a heading", "<div align=\"center\">\n\nintro\n\n</div>\n", "intro", "h2", "<div align=\"center\">\n\n## intro\n\n</div>\n"],
+    ["leaves a list item as it is", "- item\n", "item", "center", "- item\n"]
+  ])("%s", (_name, source, text, f, expected) => {
+    const out = format(source, text, f);
+    expect(out).toBe(expected);
+    const again = fromMarkdown(out);
+    expect(toMarkdown(again.doc, again)).toBe(out);
+  });
+
+  it("undoes an alignment in one step", () => {
+    const { view, parsed } = viewAt("one\n\ntwo\n", "one");
+    command("center")(view.state, view.dispatch);
+    expect(toMarkdown(view.state.doc, parsed)).toBe("<div align=\"center\">\n\none\n\n</div>\n\ntwo\n");
+    undo(view.state, view.dispatch);
+    expect(toMarkdown(view.state.doc, parsed)).toBe("one\n\ntwo\n");
+    view.destroy();
+  });
+
+  it("takes Ctrl+Shift+R in the editor even where nothing can be aligned, so the page does not reload", () => {
+    const { view } = viewAt("```\ncode\n```\n", "code");
+    const key = new KeyboardEvent("keydown", { key: "R", code: "KeyR", keyCode: 82, ctrlKey: true, shiftKey: true });
+    expect(view.someProp("handleKeyDown", (f) => f(view, key))).toBe(true);
+    view.destroy();
+  });
+
+  it.each<[string, string, number | null, string]>([
+    ["sizes an image", "![cat](cat.png)\n", 240, "![cat|240](cat.png)\n"],
+    ["replaces a width and height with the new width", "![cat|300x200](cat.png)\n", 240, "![cat|240](cat.png)\n"],
+    ["goes back to the image's own size", "![cat|300](cat.png)\n", null, "![cat](cat.png)\n"],
+    ["escapes the bar in a table", "| pic |\n| --- |\n| ![cat](cat.png) |\n", 240, "| pic                  |\n| -------------------- |\n| ![cat\\|240](cat.png) |\n"]
+  ])("%s", (_name, source, width, expected) => {
+    const parsed = fromMarkdown(source);
+    let state = createState(parsed.doc, { placeholder: "" });
+    let at = -1;
+    state.doc.descendants((node, pos) => { if (node.type === schema.nodes.image) at = pos; });
+    const image = state.doc.nodeAt(at)!;
+    state = state.apply(state.tr.setNodeMarkup(at, undefined, { ...image.attrs, width, height: null }));
+    expect(toMarkdown(state.doc, parsed)).toBe(expected);
+  });
+
+  it.each<[string, number | null, string]>([
+    ["![[photo.png]]", 240, "![[photo.png|240]]"],
+    ["![[photo.png|300]]", 240, "![[photo.png|240]]"],
+    ["![[photo.png|a dog|300x200]]", 240, "![[photo.png|a dog|240]]"],
+    ["![[photo.png|a dog]]", 240, "![[photo.png|a dog|240]]"],
+    ["![[photo.png\\|300]]", 240, "![[photo.png\\|240]]"],
+    ["![[photo.png|300]]", null, "![[photo.png]]"]
+  ])("sizes the embed %s", (raw, width, expected) => {
+    expect(embedWithWidth(raw, width)).toBe(expected);
   });
 });
