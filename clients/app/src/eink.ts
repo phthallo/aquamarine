@@ -107,6 +107,11 @@ ${E}[data-theme] {
 ${E} :is(.c-gray, .c-blue, .c-teal, .c-green, .c-amber, .c-rose, .c-violet) { --c: #000000; --c-dark: #000000; --c-ink: #000000; }
 
 ${E} .icon-btn, ${E} .icon-btn[data-size="sm"], ${E} .icon-btn[data-size="touch"], ${E} .workspace .tabs .icon-btn { min-width: 48px; min-height: 48px; }
+${E} .tab { padding-right: 56px; }
+${E} .leaf.many .wtab { padding-right: 52px; }
+${E} .calendar-page > header.compact { flex-wrap: wrap; }
+${E} .calendar-page > header.compact .title-group { flex-basis: 100%; }
+${E} .calendar-page > header.compact .actions { flex: 1 1 auto; min-width: 0; flex-wrap: wrap; justify-content: flex-end; }
 ${E} a:not(.btn, .btn-primary, .btn-quiet, [role], [aria-current], .tree-row, .bottom-nav > a, nav a, .tab) { text-decoration: underline; text-underline-offset: 2px; }
 ${E} :is(.link, .ext-link) { text-decoration: underline; text-underline-offset: 2px; }
 
