@@ -21,7 +21,7 @@ use super::sessions::{self, Provider, github};
 use crate::browser::{self, Browser, esc, html, redirect};
 use crate::params::{self, Params};
 use crate::webauthn::{self, Refusal, RelyingParty};
-use crate::{ApiError, AppState, auth, google_sign_in as google, time, zones};
+use crate::{ApiError, AppState, auth, google_sign_in as google, signups, time, zones};
 
 type Answer = Result<Response, ApiError>;
 
@@ -46,8 +46,11 @@ pub fn router() -> Router<AppState> {
         .route("/session/google/confirm", post(google_confirm))
         .route("/session/passkey/options", post(passkey_options))
         .route("/session/passkey", post(passkey_create))
+        .route("/session/sign_out", post(destroy))
+        .route("/session/request", get(request_new).post(request_create))
         .route("/profile/new", get(profile_new))
         .route("/profile", post(profile_create))
+        .route("/profile/request", post(profile_request))
         .route("/accounts", get(accounts_index).post(accounts_create))
         .route("/accounts/new", get(accounts_new))
         // Rails routes by method and path together, so a known path with
@@ -60,6 +63,7 @@ const MAGIC_LINKS: &str = "web/sessions/magic_links";
 const GITHUBS: &str = "web/sessions/githubs";
 const GOOGLES: &str = "web/sessions/googles";
 const PASSKEYS: &str = "web/sessions/passkeys";
+const ACCESS_REQUESTS: &str = "web/access_requests";
 const DID_NOT_VERIFY: &str = "That passkey did not verify.";
 
 /// `rate_limit to: 10, within: 3.minutes`, counted per controller.
@@ -120,7 +124,7 @@ fn web_app_path(path: &str) -> bool {
 /// `GET /session/new`. The web app sends its address along when its
 /// session ends, so signing in goes back to the same screen. An invitation
 /// email links here with `email`, which fills in the address.
-async fn new(mut b: Browser, RawQuery(raw): RawQuery) -> Response {
+async fn new(mut b: Browser, State(state): State<AppState>, RawQuery(raw): RawQuery) -> Response {
     let raw = raw.unwrap_or_default();
     let param = |name: &str| {
         form_urlencoded::parse(raw.as_bytes())
@@ -149,6 +153,7 @@ async fn new(mut b: Browser, RawQuery(raw): RawQuery) -> Response {
             google: google::credentials().is_some(),
             github: github::credentials().is_some(),
             email: sessions::mail_configured(),
+            open: signups::open(&mut *state.pool.acquire().await?).await?,
         };
         let body = sign_in_body(ways, &b.csrf_field(), &invited);
         Ok(html(b.page("Sign in", None, &body)))
@@ -157,12 +162,14 @@ async fn new(mut b: Browser, RawQuery(raw): RawQuery) -> Response {
     b.finish(r)
 }
 
-/// The ways in this server offers on its sign-in page.
+/// The ways in this server offers on its sign-in page, and whether a new
+/// address can make an account (`open`) or must request access.
 #[derive(Clone, Copy)]
 struct Offered {
     google: bool,
     github: bool,
     email: bool,
+    open: bool,
 }
 
 /// Google's standard colour G, unchanged as its branding guidelines require.
@@ -187,9 +194,22 @@ fn sign_in_body(ways: Offered, csrf: &str, invited: &str) -> String {
             "btn"
         }
     };
-    let mut body = String::from(
-        "<h1>Sign in or create an account</h1>\n<div class=\"stack\" style=\"margin-top:16px\">\n",
+    let mut body = format!(
+        "<h1>{}</h1>\n<div class=\"stack\" style=\"margin-top:16px\">\n",
+        if ways.open {
+            "Sign in or create an account"
+        } else {
+            "Sign in"
+        }
     );
+    let (email_hint, hint) = if ways.open {
+        (
+            r#" aria-describedby="email_hint""#,
+            r#"<p class="hint" id="email_hint">A new address gets a new account.</p>"#,
+        )
+    } else {
+        ("", "")
+    };
     if ways.google {
         body.push_str(&format!(
             r#"<form class="stack tight" method="post" action="/session/google"><button class="gsi-btn" type="submit"><span class="gsi-logo">{GOOGLE_G}</span><span>Continue with Google</span></button>{csrf}</form>
@@ -204,8 +224,8 @@ fn sign_in_body(ways: Offered, csrf: &str, invited: &str) -> String {
             r#"<form class="stack tight" action="/session" accept-charset="UTF-8" method="post">{csrf}
       <div class="field">
         <label for="email_address">Email</label>
-        <input required="required" autocomplete="username webauthn" autofocus="autofocus" type="email" name="email_address" id="email_address" aria-describedby="email_hint"{invited} />
-        <p class="hint" id="email_hint">A new address gets a new account.</p>
+        <input required="required" autocomplete="username webauthn" autofocus="autofocus" type="email" name="email_address" id="email_address"{email_hint}{invited} />
+        {hint}
       </div>
       <button name="button" type="submit" class="{}">Email me a code</button>
 </form>
@@ -239,11 +259,223 @@ fn sign_in_body(ways: Offered, csrf: &str, invited: &str) -> String {
 "#,
         filled(!ways.email && !ways.github)
     ));
-    if !ways.email && !ways.github && !ways.google {
+    if !ways.open {
+        body.push_str(r#"<p class="hint" style="text-align:center;margin-top:8px">New here? <a href="/session/request">Request access</a></p>"#);
+    } else if !ways.email && !ways.github && !ways.google {
         body.push_str(r#"<p class="muted">New accounts need Google, GitHub or outgoing email set up on this server. See <code>.env.example</code>.</p>"#);
     }
     body.push_str("\n</div>");
     body
+}
+
+/// The line under "Request access". The hosted server points at hosting
+/// one's own, which would be wrong on any other server.
+fn request_lead() -> &'static str {
+    if signups::hosted() {
+        r#"Request access to the hosted version of Aquamarine. (Hey, did you know this is open source and you can <a href="/docs/self-hosting">host the server yourself</a>?)"#
+    } else {
+        "Sign-ups on this server are closed."
+    }
+}
+
+/// The ways an approved address can sign in here, for the line after a
+/// request: "Google or GitHub".
+fn sign_in_ways() -> Option<String> {
+    let mut ways: Vec<&str> = Vec::new();
+    if sessions::Provider::Google.offered() {
+        ways.push("Google");
+    }
+    if sessions::Provider::Github.offered() {
+        ways.push("GitHub");
+    }
+    if sessions::mail_configured() {
+        ways.push("an email code");
+    }
+    let last = ways.pop()?;
+    Some(if ways.is_empty() {
+        last.to_string()
+    } else {
+        format!("{} or {last}", ways.join(", "))
+    })
+}
+
+/// The note field of both request forms.
+fn note_field(note: &str) -> String {
+    format!(
+        r#"<div class="field">
+    <label for="note">Note (optional)</label>
+    <textarea name="note" id="note" rows="3" maxlength="{max}">{note}</textarea>
+  </div>"#,
+        max = signups::NOTE_MAX,
+        note = esc(note),
+    )
+}
+
+fn error_line(error: Option<&str>) -> String {
+    error
+        .map(|e| format!(r#"<p class="flash alert" role="alert">{}</p>"#, esc(e)))
+        .unwrap_or_default()
+}
+
+/// The 1B request step, for someone not signed in.
+fn request_page(b: &mut Browser, email: &str, note: &str, error: Option<&str>) -> String {
+    let body = format!(
+        r#"<h1>Request access</h1>
+<p class="muted">{lead}</p>
+<form class="stack" style="margin-top:16px" action="/session/request" accept-charset="UTF-8" method="post">{csrf}
+  {error}
+  <div class="field">
+    <label for="email_address">Email</label>
+    <input required="required" autofocus="autofocus" autocomplete="email" type="email" maxlength="254" name="email_address" id="email_address" value="{email}" />
+  </div>
+  {note}
+  <button name="button" type="submit" class="btn-primary">Request access</button>
+  <p style="text-align:center"><a href="/session/new">Back to sign in</a></p>
+</form>"#,
+        lead = request_lead(),
+        csrf = b.csrf_field(),
+        error = error_line(error),
+        email = esc(email),
+        note = note_field(note),
+    );
+    b.page("Request access", None, &body)
+}
+
+/// The answer to a typed request, the same for every address.
+fn request_sent_page(b: &mut Browser, email: &str) -> String {
+    let line = match sign_in_ways() {
+        Some(ways) => format!("Once it's approved, sign in with {ways} as {}.", esc(email)),
+        None => format!("Once it's approved, sign in as {}.", esc(email)),
+    };
+    let body = format!(
+        r#"<h1>Request sent</h1>
+<p class="muted">{line}</p>
+<p style="margin-top:16px"><a href="/session/new">Back to sign in</a></p>"#
+    );
+    b.page("Request sent", None, &body)
+}
+
+/// `GET /session/request`: asking for an account while sign-ups are closed.
+async fn request_new(mut b: Browser, State(state): State<AppState>) -> Response {
+    let r = async {
+        if signups::open(&mut *state.pool.acquire().await?).await? {
+            return Ok(redirect("/session/new"));
+        }
+        Ok(html(request_page(&mut b, "", "", None)))
+    }
+    .await;
+    b.finish(r)
+}
+
+/// `POST /session/request`: a typed address, unverified until it signs in.
+async fn request_create(
+    mut b: Browser,
+    State(state): State<AppState>,
+    params: Result<Params, ApiError>,
+) -> Response {
+    let r = async {
+        let params = params?;
+        if let Some(refused) = b.csrf_refusal(Some(&params)) {
+            return Ok(refused);
+        }
+        if let Some(refused) = limited(&state, &b, ACCESS_REQUESTS) {
+            return Ok(refused);
+        }
+        let (email, note) = (params.text("email_address"), params.text("note"));
+        let mut tx = state.pool.begin().await?;
+        match signups::request(&mut tx, &email, &note, false).await? {
+            Ok(()) => {
+                tx.commit().await?;
+                Ok(html(request_sent_page(&mut b, &signups::normalize(&email))))
+            }
+            Err(why) => {
+                drop(tx);
+                let page = request_page(&mut b, &email, &note, Some(refusal(&why)));
+                Ok((StatusCode::UNPROCESSABLE_ENTITY, html(page)).into_response())
+            }
+        }
+    }
+    .await;
+    b.finish(r)
+}
+
+fn refusal(why: &signups::Refused) -> &'static str {
+    match why {
+        signups::Refused::Invalid => sessions::EMAIL_INVALID,
+        signups::Refused::NoteTooLong => "That note is too long. Keep it under 500 characters.",
+    }
+}
+
+/// What someone signed in without an account sees while sign-ups are
+/// closed: a request from their proven address, or that it is waiting.
+fn no_account_page(
+    b: &mut Browser,
+    email: &str,
+    access: signups::Access,
+    error: Option<&str>,
+) -> String {
+    let sign_out = format!(
+        r#"<form action="/session/sign_out" method="post" style="text-align:center">{}<button type="submit" class="btn-quiet">Sign out</button></form>"#,
+        b.csrf_field()
+    );
+    let body = if access == signups::Access::Pending {
+        format!(
+            r#"<h1>No account yet</h1>
+<p class="muted">Your request is waiting for approval.</p>
+<div class="stack" style="margin-top:16px">{sign_out}</div>"#
+        )
+    } else {
+        format!(
+            r#"<h1>No account yet</h1>
+<p class="muted">{lead} Send a request as <strong>{email}</strong>.</p>
+<form class="stack" style="margin-top:16px" action="/profile/request" accept-charset="UTF-8" method="post">{csrf}
+  {error}
+  {note}
+  <button name="button" type="submit" class="btn-primary">Request access</button>
+</form>
+<div class="stack" style="margin-top:8px">{sign_out}</div>"#,
+            lead = request_lead(),
+            email = esc(email),
+            csrf = b.csrf_field(),
+            error = error_line(error),
+            note = note_field(""),
+        )
+    };
+    b.page("No account yet", None, &body)
+}
+
+/// `POST /profile/request`: a request from the signed-in identity, whose
+/// address sign-in proved.
+async fn profile_request(
+    mut b: Browser,
+    State(state): State<AppState>,
+    params: Result<Params, ApiError>,
+) -> Response {
+    let r = async {
+        let params = params?;
+        if let Some(refused) = b.csrf_refusal(Some(&params)) {
+            return Ok(refused);
+        }
+        let identity = match identity(&mut b) {
+            Ok(identity) => identity,
+            Err(asked) => return Ok(*asked),
+        };
+        let (email, user) = auth::identity_user(&state.pool, identity).await?;
+        if user.is_some() {
+            return Ok(redirect("/accounts"));
+        }
+        let mut tx = state.pool.begin().await?;
+        if let Err(why) = signups::request(&mut tx, &email, &params.text("note"), true).await? {
+            drop(tx);
+            let access = signups::access(&mut *state.pool.acquire().await?, &email).await?;
+            let page = no_account_page(&mut b, &email, access, Some(refusal(&why)));
+            return Ok((StatusCode::UNPROCESSABLE_ENTITY, html(page)).into_response());
+        }
+        tx.commit().await?;
+        Ok(redirect("/profile/new"))
+    }
+    .await;
+    b.finish(r)
 }
 
 /// `POST /session`: emails a code to any address; a new address becomes a
@@ -1228,6 +1460,11 @@ async fn profile_new(
         if user(&state, identity).await?.is_ok() {
             return Ok(redirect("/accounts"));
         }
+        let (email, _) = auth::identity_user(&state.pool, identity).await?;
+        let access = signups::access(&mut *state.pool.acquire().await?, &email).await?;
+        if access != signups::Access::Admitted {
+            return Ok(html(no_account_page(&mut b, &email, access, None)));
+        }
         let tz = params.text("tz");
         let timezone = if !params::blank(&tz) && zones::known(&tz) {
             tz.as_str()
@@ -1261,6 +1498,11 @@ async fn profile_create(
         let (email, user) = auth::identity_user(&state.pool, identity).await?;
         if user.is_some() {
             return Ok(redirect("/accounts"));
+        }
+        if signups::access(&mut *state.pool.acquire().await?, &email).await?
+            != signups::Access::Admitted
+        {
+            return Ok(redirect("/profile/new"));
         }
         let Value::Object(fields) = params.require("user")? else {
             return Err(crash("user is not a hash"));
@@ -1462,6 +1704,7 @@ mod tests {
             google,
             github,
             email,
+            open: true,
         };
         let cases = [
             // Production: no emailed codes, so no "or" line.
@@ -1502,6 +1745,35 @@ mod tests {
         for (offered, buttons, or) in cases {
             let expected: Vec<String> = buttons.iter().map(|b| b.to_string()).collect();
             assert_eq!(layout(offered), (expected, or));
+        }
+    }
+
+    #[test]
+    fn closed_sign_ups_keep_the_ways_in_and_offer_a_request_for_access_instead_of_a_new_account() {
+        for (google, github, email) in [
+            (true, true, false),
+            (true, true, true),
+            (false, true, true),
+            (false, true, false),
+            (false, false, false),
+        ] {
+            let open = Offered {
+                google,
+                github,
+                email,
+                open: true,
+            };
+            let closed = Offered {
+                open: false,
+                ..open
+            };
+            let body = sign_in_body(closed, "", "");
+            assert_eq!(layout(closed), layout(open), "{google} {github} {email}");
+            assert!(body.contains("<h1>Sign in</h1>"));
+            assert!(body.contains(r#"New here? <a href="/session/request">Request access</a>"#));
+            assert!(!body.contains("A new address gets a new account."));
+            assert!(!body.contains("New accounts need"));
+            assert!(!body.contains("email_hint"));
         }
     }
 }

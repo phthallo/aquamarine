@@ -3,7 +3,7 @@ import type {
   SearchResults, SignInMethodList, StoredAttachment, TagUse, Task, Today, Webhook
 } from "./types";
 import type { PageVersion, PageVersionText } from "./types";
-import type { AdminStats, CrashGroup } from "./types";
+import type { Access, AdminSignups, AdminStats, CrashGroup } from "./types";
 import type { DraftTask, Fact, FollowUp, MemberAnswers, Question, SetupState, SetupStep, SetupUpdate } from "./onboarding_plan";
 import type { WebSignInProvider, WebSignInStart, Publication, PublicationCheckItem, PublicationSettings, PublishingDomain } from "./types";
 import type { AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiSettings, AiSuggestionAnswer, AiSuggestionRequest, AiWebSearch, JournalSource, NoteComment, NoteCommentData, SuggestionDecision, Workflow, WorkflowAttrs, WorkflowKeyEntry, WorkflowKeyHolder, WorkflowTool, DeviceContextIds, DeviceContextReach, DeviceLoopOffer, DeviceToolCall, DeviceToolResult, DueWorkflow, ProviderKey, Runner } from "./types";
@@ -288,6 +288,15 @@ export class Api {
   adminStats(days: number) { return this.get<AdminStats>("/admin/stats", { days: String(days) }); }
   adminCrashes() { return this.get<{ groups: CrashGroup[] }>("/admin/crashes"); }
   adminCrash(fingerprint: string) { return this.get<Record<string, unknown>>(`/admin/crashes/${encodeURIComponent(fingerprint)}`); }
+  adminSignups() { return this.get<AdminSignups>("/admin/signups"); }
+  setSignupsOpen(open: boolean) { return this.put<{ open: boolean }>("/admin/signups", { open }); }
+  approveAccessRequest(id: string, approved: boolean) { return this.patch<void>(`/admin/access_requests/${encodeURIComponent(id)}`, { approved }); }
+  dismissAccessRequest(id: string) { return this.delete<void>(`/admin/access_requests/${encodeURIComponent(id)}`); }
+  // The signed-in person's own access while sign-ups are closed.
+  access() { return this.get<Access>("/access_request"); }
+  requestOwnAccess(note: string) { return this.post<Access>("/access_request", { note }); }
+  // From someone not signed in; every address gets the same answer.
+  requestAccess(email: string, note: string) { return this.post<void>("/access_requests", { email_address: email, note }); }
   // Sets each named extension's approval, or removes it where null.
   updateExtensionApprovals(approvals: Record<string, unknown>) { return this.patch<Me>("/me", { extension_approvals: approvals }); }
   today(date?: string) { return this.get<Today>("/today", date ? { date } : undefined); }

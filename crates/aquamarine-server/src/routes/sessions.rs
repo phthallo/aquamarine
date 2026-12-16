@@ -154,9 +154,12 @@ pub(crate) const MAIL_NOT_SET_UP: &str = "Emailed codes are not set up on this s
 pub(crate) const EMAIL_INVALID: &str = "That email address does not look right.";
 
 /// `GET /server` (`Api::V1::ServersController`), which needs no token: the
-/// sign-in methods this deployment offers.
-async fn server() -> Json<Server> {
-    Json(Server {
+/// sign-in methods this deployment offers, and whether new people can make
+/// an account.
+async fn server(State(state): State<AppState>) -> Result<Json<Server>, ApiError> {
+    let mut conn = state.pool.acquire().await?;
+    let open = crate::signups::open(&mut conn).await?;
+    Ok(Json(Server {
         name: "Aquamarine".into(),
         origin: crate::site::origin(),
         sign_in: SignInMethods {
@@ -164,7 +167,9 @@ async fn server() -> Json<Server> {
             email: mail_configured(),
             google: Provider::Google.offered(),
         },
-    })
+        sign_up: if open { "open" } else { "closed" }.into(),
+        hosted: crate::signups::hosted(),
+    }))
 }
 
 /// `POST /session/code`: emails a sign-in code, making the identity for a

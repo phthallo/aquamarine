@@ -9,6 +9,17 @@ pub struct Server {
     pub name: String,
     pub origin: String,
     pub sign_in: SignInMethods,
+    /// `open` or `closed`. Missing from servers older than closed sign-ups,
+    /// which are open.
+    #[serde(default = "open")]
+    pub sign_up: String,
+    /// Whether this is the public hosted server.
+    #[serde(default)]
+    pub hosted: bool,
+}
+
+fn open() -> String {
+    "open".into()
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

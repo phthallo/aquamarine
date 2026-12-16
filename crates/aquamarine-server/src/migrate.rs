@@ -348,6 +348,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "20261216120000",
         include_str!("../migrations/20261216120000_add_google_to_identities.sql"),
     ),
+    (
+        "20261216180000",
+        include_str!("../migrations/20261216180000_create_access_requests.sql"),
+    ),
 ];
 
 /// Any key for `pg_advisory_xact_lock`, so two processes starting together

@@ -79,6 +79,13 @@ export function About(props: { store: Store }) {
   const store = useStore(props.store);
   const server = serverVersion;
   onMount(() => checkServerVersion(props.store, true));
+  // Requests for an account waiting for an operator, shown on the way to
+  // Server stats.
+  const [waiting, setWaiting] = createSignal(0);
+  onMount(() => {
+    if (!props.store.operator) return;
+    props.store.api.adminSignups().then((s) => setWaiting(s.requests.filter((r) => !r.approved_at).length), () => {});
+  });
   const status = () => {
     const s = store();
     const state = s.offline ? "Offline" : s.syncing ? "Syncing" : `Synced ${s.syncedAt ? fmtRelative(s.syncedAt.toISOString()) : "never"}`;
@@ -104,7 +111,7 @@ export function About(props: { store: Store }) {
           <span class="version">{server() ? versionLine(server()!) : serverVersionFailed() ? "Unreachable" : "Loading"}</span>
         </Row>
         <Show when={store().operator}>
-          <Row label="Server stats">
+          <Row label="Server stats" hint={waiting() ? `${waiting()} access request${waiting() === 1 ? "" : "s"} waiting` : null}>
             <Button size="sm" variant="outline" onClick={() => { window.location.hash = "#/server-stats"; }}>Open</Button>
           </Row>
         </Show>

@@ -10,6 +10,8 @@
       "github": false,
       "email": true,
       "google": false
-    }
+    },
+    "sign_up": "open",
+    "hosted": false
   }
 }

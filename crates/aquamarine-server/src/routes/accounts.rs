@@ -20,7 +20,7 @@ use super::sessions::accounts_of;
 use crate::auth::{Controller, Rule, Signed};
 use crate::changes::Changes;
 use crate::params::{self, Params};
-use crate::{ApiError, AppState, preferences, time, zones};
+use crate::{ApiError, AppState, preferences, signups, time, zones};
 
 pub struct ProfilesController;
 
@@ -214,7 +214,8 @@ async fn create(
 /// personal workspace, and the workspaces of invitations waiting for the
 /// email address. A timezone ActiveSupport does not know becomes UTC. A
 /// blank `workspace` names the workspace after the user. The inner error is
-/// the user's validation messages.
+/// the user's validation messages. While sign-ups are closed, an address
+/// they do not admit is refused with 403 ([`signups::access`]).
 pub(crate) async fn set_up(
     conn: &mut PgConnection,
     identity: Uuid,
@@ -223,6 +224,9 @@ pub(crate) async fn set_up(
     timezone: &str,
     workspace: &str,
 ) -> Result<Result<Uuid, Vec<String>>, ApiError> {
+    if signups::access(conn, email_address).await? != signups::Access::Admitted {
+        return Err(ApiError::new(StatusCode::FORBIDDEN, signups::CLOSED));
+    }
     let timezone = if zones::known(timezone) {
         timezone
     } else {
@@ -276,6 +280,7 @@ pub(crate) async fn set_up(
             .execute(&mut *conn)
             .await?;
     }
+    signups::forget(conn, email_address).await?;
     Ok(Ok(user))
 }
 
