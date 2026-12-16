@@ -25,7 +25,10 @@ describe("a plain http server address", () => {
     ["http://localhost:3000", false],
     ["http://127.0.0.1:3000", false],
     ["http://[::1]:3000", false],
-    ["http://nas.local", false]
+    ["http://nas.local", false],
+    ["http://100.101.1.2:3000", false],
+    ["http://box.tail1234.ts.net", false],
+    ["http://100.128.0.1", true]
   ])("%s shows the warning under the field: %s", (address, shown) => {
     const store = new Store(memoryStorage({}), { fetch: fakeServer().fetch });
     const { container } = render(() => <App store={store} />);
