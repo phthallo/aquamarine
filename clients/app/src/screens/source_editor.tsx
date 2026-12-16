@@ -59,7 +59,8 @@ export function SourceEditor(props: { body: string; onBody: (body: string) => vo
       before: line.text.slice(0, head.head - line.from),
       from: (length: number) => head.head - length,
       to: head.head,
-      coords: (pos: number) => v.coordsAtPos(pos)
+      coords: (pos: number) => v.coordsAtPos(pos),
+      context: v.dom
     };
   }
   const noteEdit: NoteEdit = {

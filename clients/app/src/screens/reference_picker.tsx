@@ -8,6 +8,8 @@ import { typedWikilink } from "../editor/note_titles";
 import { noteTitle } from "../format";
 import type { Pill } from "../links";
 import { COARSE, useMedia } from "../ui/responsive";
+import { rectAnchor } from "../ui/anchored";
+import type { ReferenceElement } from "@floating-ui/dom";
 
 // What `[[` opens: the notes, to insert a [[wikilink]] to one.
 export const WIKILINK_CLAIM: ReferenceEntry = {
@@ -29,10 +31,11 @@ export interface ReferenceSource {
 
 // Where the typed prefix is: `from` is its position in the editor, `before`
 // the text from the start of the line or block to the cursor.
-export interface Typed { before: string; from: (length: number) => number; to: number; coords: (pos: number) => { left: number; bottom: number } | null }
+// `context` is the editor's element, which the list follows as it scrolls.
+export interface Typed { before: string; from: (length: number) => number; to: number; coords: (pos: number) => { left: number; top: number; bottom: number } | null; context: Element }
 
 // `prefix` is what opened the list: a claim's prefix or "<keyword>:".
-interface Open { prefix: string; query: string; from: number; to: number; top: number; left: number }
+interface Open { prefix: string; query: string; from: number; to: number; anchor: ReferenceElement }
 
 const SEARCH_DELAY = 120;
 
@@ -95,10 +98,12 @@ export function referencePicker(source: () => ReferenceSource | null, insert: (f
       if (open()) close();
       return;
     }
-    const at = typed!.coords(from);
-    if (!at) return close();
-    if (open()?.from !== from || open()?.prefix !== found.trigger) { setChosen(null); setIndex(0); moved = false; }
-    setOpen({ prefix: found.trigger, query: found.query, from, to: typed!.to, top: at.bottom + 4, left: Math.max(8, Math.min(window.innerWidth - 288, at.left)) });
+    if (!typed!.coords(from)) return close();
+    const same = open()?.from === from;
+    if (!same || open()?.prefix !== found.trigger) { setChosen(null); setIndex(0); moved = false; }
+    const { coords, context } = typed!;
+    const anchor = same ? open()!.anchor : rectAnchor(() => { try { return coords(from); } catch { return null; } }, context);
+    setOpen({ prefix: found.trigger, query: found.query, from, to: typed!.to, anchor });
   }
 
   function pick(i: number) {
@@ -137,7 +142,7 @@ export function referencePicker(source: () => ReferenceSource | null, insert: (f
   const view = (
     <Show when={open()}>
       {(o) => {
-        const at = () => (coarse() ? null : { top: o().top, left: o().left });
+        const at = () => (coarse() ? null : o().anchor);
         return (
           <Portal>
             <Show when={choosingClaim()} fallback={
@@ -147,7 +152,7 @@ export function referencePicker(source: () => ReferenceSource | null, insert: (f
                 index={index()}
                 onHover={setIndex}
                 onPick={pick}
-                at={at()}
+                anchor={at()}
                 row={(r) => (
                   <>
                     <span class="ref-title">{claim()?.icon ? iconElement(claim()!.icon) : claim()?.prefix}{claim() === WIKILINK_CLAIM ? noteTitle(r) : r.title}</span>
@@ -163,7 +168,7 @@ export function referencePicker(source: () => ReferenceSource | null, insert: (f
                 index={index()}
                 onHover={setIndex}
                 onPick={pick}
-                at={at()}
+                anchor={at()}
                 head={<div class="ref-head">Several kinds of record use {o().prefix}. Which one?</div>}
                 row={(c) => <span class="ref-title">{c.extensionName}</span>}
               />

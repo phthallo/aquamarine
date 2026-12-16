@@ -1,4 +1,6 @@
-import { For, Show, type JSX } from "solid-js";
+import { createEffect, createMemo, For, onCleanup, Show, type JSX } from "solid-js";
+import type { ReferenceElement } from "@floating-ui/dom";
+import { anchor } from "../ui/anchored";
 
 // The row after ArrowDown or ArrowUp in a list of `n`, or null for any
 // other key.
@@ -18,19 +20,27 @@ export function CaretMenu<T>(props: {
   index: number;
   onHover: (i: number) => void;
   onPick: (i: number) => void;
-  at: { top: number; left: number } | null;
+  // What the menu opens by (ui/anchored.ts); null docks it.
+  anchor: ReferenceElement | null;
   head?: JSX.Element;
   empty?: JSX.Element;
   // A heading to show above the item, for the first item of a group.
   group?: (item: T, index: number) => string | undefined;
 }) {
+  let el!: HTMLDivElement;
+  // A memo, so that a new props object with the same anchor keeps the menu where it is.
+  const at = createMemo(() => props.anchor);
+  createEffect(() => {
+    const a = at();
+    if (a) onCleanup(anchor(a, el));
+  });
   return (
     <div
+      ref={el}
       class="ref-picker"
-      classList={{ docked: !props.at }}
+      classList={{ docked: !props.anchor }}
       role="listbox"
       aria-label={props.label}
-      style={props.at ? { top: `${props.at.top}px`, left: `${props.at.left}px` } : undefined}
       onMouseDown={(e) => e.preventDefault()}
     >
       {props.head}
