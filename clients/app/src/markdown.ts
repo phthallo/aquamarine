@@ -324,6 +324,13 @@ export function splitFrontmatter(source: string): [string, string] {
   return match ? [match[0], source.slice(match[0].length)] : ["", source];
 }
 
+// The text after the frontmatter as the rich editor writes it. Without
+// frontmatter, a divider on the first line and a later `---` line would read
+// back as frontmatter, so that divider is written `***`.
+export function afterFrontmatter(front: string, rest: string) {
+  return !front && FRONTMATTER.test(rest) ? rest.replace(/^---/, "***") : rest;
+}
+
 // The body with these frontmatter keys set: a list writes `[a, b]`, an
 // empty value removes the key, other keys keep their lines. A body with no
 // frontmatter gets a block when any value is set.

@@ -325,6 +325,13 @@ function rules() {
         return range ? tr.wrap(range, [{ type: n.footnote_def, attrs: { label: ref.attrs.label } }]) : null;
       }),
       textblockTypeInputRule(/^```([\w-]*)\s$/, n.code_block, (match) => ({ params: match[1] || "" })),
+      // `---`, `***` or `___` as a whole top-level line becomes a divider. The
+      // caret stays in the line, now empty, so Backspace can map it back.
+      new InputRule(/^(?:---|\*\*\*|___)$/, (state, match, start, end) => {
+        const $from = state.selection.$from;
+        if ($from.depth !== 1 || $from.parent.type !== n.paragraph || $from.parent.content.size !== match[0].length - 1) return null;
+        return state.tr.delete(start, end).insert(start - 1, n.horizontal_rule.create());
+      }, { inCodeMark: false }),
       // `![alt](src)` is an image, so a `!` before the bracket is not a link.
       new InputRule(/(^|[^!\\])\[([^[\]\n]+)\]\(([^()\s]+)\)$/, (state, match, start, end) => {
         const from = start + match[1].length;

@@ -8,7 +8,7 @@ import { markPulse } from "../editor/pulse";
 import { slashAt, slashHint } from "../editor/slash";
 import { refreshRichSuggestions, richSuggestions } from "../editor/suggest_rich";
 import { noteSuggestions, type SuggestSource } from "./note_suggestions";
-import { render, splitFrontmatter } from "../markdown";
+import { afterFrontmatter, render, splitFrontmatter } from "../markdown";
 import type { NoteEdit } from "../attachments";
 import { firstLine, type AttachmentSource, type Open } from "./page_editor_common";
 import { NodeSelection, TextSelection } from "prosemirror-state";
@@ -540,7 +540,7 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
       watchFiles: props.attachments ? (fn) => props.attachments!.watch(fn) : undefined,
       uploadState: props.attachments?.uploadState,
       onChange(doc) {
-        rest = toMarkdown(doc, parsed);
+        rest = afterFrontmatter(front, toMarkdown(doc, parsed));
         props.onBody(front + rest);
       },
       onSelection: (v) => { setTableMenu(null); followSlash(v); place(v); },
