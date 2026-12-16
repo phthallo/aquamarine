@@ -1438,4 +1438,18 @@ mod tests {
             assert_eq!(known_scope(scope), known, "{scope}");
         }
     }
+
+    #[test]
+    fn a_read_only_device_token_is_refused_on_a_write() {
+        use crate::routes::pages::PagesController;
+        let reader = session(Some(&["read:notes"]), None, None);
+        assert!(require_scope::<PagesController>(&reader, &Method::GET).is_ok());
+        let error = require_scope::<PagesController>(&reader, &Method::POST).unwrap_err();
+        assert_eq!(error.status(), StatusCode::FORBIDDEN);
+        assert_eq!(error.body()["scopes"], serde_json::json!(["write:notes"]));
+
+        // A token made without a scope list keeps full access.
+        let full = session(None, None, None);
+        assert!(require_scope::<PagesController>(&full, &Method::POST).is_ok());
+    }
 }
