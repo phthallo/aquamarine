@@ -144,6 +144,10 @@ AQUAMARINE_OPERATOR_EMAILS=you@example.org
 
 Check: after the app is reloaded, Settings › About shows a "Server stats" row. Crash reports arrive only from people who turned them on.
 
+The homepage can take email addresses from people who want to hear when your server launches. It's off by default. To turn it on, open Server stats and switch on "Notify me form on the homepage" under Launch list. No restart is needed.
+
+Check: the homepage shows a "Notify me" form, and the Launch list group counts the addresses left in it. Export CSV still works after you turn the form off. Nothing is mailed to the addresses; send to them from the exported file.
+
 ## Updating
 
 ```sh

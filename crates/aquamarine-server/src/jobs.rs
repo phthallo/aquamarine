@@ -133,5 +133,6 @@ async fn session_cleanup(pool: &PgPool) -> Result<(), Failure> {
     }
     crate::routes::pages::publications::clear_expired(pool).await?;
     crate::signups::clean_up(pool).await?;
+    crate::launch_signups::clean_up(pool).await?;
     Ok(())
 }

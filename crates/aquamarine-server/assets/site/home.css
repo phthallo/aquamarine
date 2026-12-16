@@ -67,13 +67,29 @@ body.site:has(> .home) svg.logo { display: inline-block; }
 .home-waves path { fill: none; stroke: var(--dusk-ink); stroke-width: 2.5; stroke-linecap: round; }
 
 /* The app's .btn-primary and .btn at their big size; "Open in browser" is
-   the one filled button. */
+   the one filled button, or "Notify me" when the launch list is on. */
 .home-cta { display: grid; justify-items: center; gap: 16px; margin-top: 8px; }
 .home-cta-row { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 12px; }
 .home-cta-meta { font-size: var(--text-md); color: var(--dusk-ink-2); }
 .home-dusk a:not(.btn, .btn-primary) { color: var(--dusk-ink); }
 .home-arrow { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .is-close .home-cta-row > a:not(.btn, .btn-primary) { padding: 0 12px; }
+
+/* The launch list's "Notify me" form, on a dusk band in either theme. The
+   app's --danger is too dark on the band in the light theme, so an error
+   uses the band's warm --dusk-3. */
+.notify { width: min(100%, 440px); text-align: left; }
+.notify-form label { display: block; margin-bottom: 4px; font-size: var(--text-sm); font-weight: 500; color: var(--dusk-ink-2); }
+.notify-row { display: flex; gap: 8px; }
+.notify-row input[type="email"] { flex: 1 1 auto; min-width: 0; min-height: 52px; font-size: 17px; color: var(--ink); }
+.notify-row .big { flex: none; }
+.notify-row input[aria-invalid="true"] { border-color: var(--dusk-3); box-shadow: 0 0 0 1px var(--dusk-3); }
+.notify-error { margin: 4px 0 0; font-size: var(--text-sm); color: var(--dusk-3); }
+.notify-done { margin: 0; font-size: var(--text-md); color: var(--dusk-ink); text-align: center; }
+.notify-done:empty { display: none; }
+.home-cta-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 24px; margin: 0; }
+.is-close .home-cta { margin-top: 0; }
+.is-close .home-cta-links { margin-top: 4px; }
 
 /* Tabs that switch the copy of the app under them: app.css's segmented
    control (.segment), with aria-selected for its pressed state. The
@@ -367,6 +383,9 @@ body.site:has(> .home) {
   .home-cta-row { flex-direction: column; align-items: stretch; width: 100%; }
   .home-cta { justify-items: stretch; width: 100%; }
   .home-cta-meta { text-align: center; }
+  .notify { width: 100%; }
+  .notify-row { flex-direction: column; }
+  .notify-row .big { width: 100%; justify-content: center; }
   .home .segment button { min-height: var(--btn-h); padding: 0 8px; font-size: var(--text-md); }
   .home-tile { padding: 20px; }
 }

@@ -1,8 +1,8 @@
 // The home page: tab lists for the sections that switch between copies of
 // the app, the audience heading that cycles through its tabs, and the hero's
 // app window. The copies themselves are drawn by the client's site script
-// (src/home_preview.tsx); everything here is sample data and nothing is sent
-// anywhere.
+// (src/home_preview.tsx); everything in them is sample data. The one thing
+// sent anywhere is the launch list's "Notify me" form, at the end.
 
 const still = matchMedia("(prefers-reduced-motion: reduce)")
 
@@ -112,3 +112,40 @@ if (app) {
     peopleList.querySelector(`[data-person="${from}"]`).focus()
   }))
 }
+
+// The launch list's forms. Without this script they post as usual and the
+// server sends the page back with the answer in place.
+document.querySelectorAll(".notify").forEach((box) => {
+  const form = box.querySelector("form")
+  const input = form.querySelector('input[type="email"]')
+  const error = form.querySelector(".notify-error")
+  const done = box.querySelector(".notify-done")
+  const button = form.querySelector('button[type="submit"]')
+  form.noValidate = true
+  const fail = (text) => {
+    error.textContent = text
+    error.hidden = false
+    input.setAttribute("aria-invalid", "true")
+    input.focus()
+  }
+  input.addEventListener("input", () => {
+    error.hidden = true
+    input.removeAttribute("aria-invalid")
+  })
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault()
+    if (!input.value.trim() || !input.checkValidity()) return fail(error.dataset.invalid)
+    button.disabled = true
+    try {
+      const r = await fetch(form.action, { method: "POST", headers: { Accept: "application/json" }, body: new URLSearchParams(new FormData(form)) })
+      if (r.ok) {
+        form.hidden = true
+        done.textContent = done.dataset.thanks
+      } else fail(r.status === 422 ? error.dataset.invalid : error.dataset.busy)
+    } catch {
+      fail(error.dataset.busy)
+    } finally {
+      button.disabled = false
+    }
+  })
+})

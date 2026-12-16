@@ -30,11 +30,13 @@ mod integrations;
 mod jobs;
 mod json_schema;
 mod key_ring;
+mod launch_signups;
 mod mailer;
 pub mod migrate;
 mod outbound;
 mod params;
 mod preferences;
+mod public_form;
 pub mod queue;
 mod recurrence;
 mod reminders;
@@ -162,6 +164,7 @@ pub fn app(pool: PgPool, at_rest: at_rest::Key, files: Arc<files::Files>) -> Rou
         .merge(routes::docs::router())
         .merge(routes::download::router())
         .merge(routes::home::router())
+        .merge(routes::launch_signups::router())
         .merge(routes::web_app::router())
         .merge(routes::community::router())
         .merge(routes::published::router())

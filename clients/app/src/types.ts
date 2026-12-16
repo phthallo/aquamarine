@@ -486,6 +486,9 @@ export interface AccessRequest {
   created_at: string;
 }
 export interface AdminSignups { open: boolean; requests: AccessRequest[] }
+// GET /admin/launch_signups: the homepage's launch list. `enabled` shows its
+// form; PUT sets it.
+export interface LaunchList { count: number; enabled: boolean }
 
 // GET /access_request: whether the signed-in person may make an account.
 export interface Access { status: "admitted" | "pending" | "closed"; email: string }
