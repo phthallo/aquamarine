@@ -3363,7 +3363,10 @@ button.ext-more { display: flex; margin: 12px auto 0; }
 /* The calendar fills its pane: the header stays and the hours scroll under
    the sticky day names. */
 .calendar-page { display: flex; flex-direction: column; height: 100%; box-sizing: border-box; padding-bottom: 16px; }
-.widget-body.screen > .calendar-page { padding-bottom: 12px; }
+/* Above the medium and compact panes' page padding, which leaves room for
+   a page to scroll past its end; the grid scrolls inside itself instead. */
+.main > .page.wide.calendar-page { padding-bottom: 16px; }
+.widget-body.screen > .page.calendar-page { padding-bottom: 12px; }
 .calendar-page > header { flex: none; }
 .calendar-page > header.compact { flex-wrap: nowrap; }
 /* The title group's basis, not the title, decides when the header wraps,
