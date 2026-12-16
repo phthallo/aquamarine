@@ -469,7 +469,9 @@ select:not([multiple], [size]), .tz-trigger, .ext-select-button {
 @media (hover: hover) and (pointer: fine) { .check-btn:hover { border-color: var(--accent); color: var(--accent-text); } }
 .check-btn:active { transform: scale(0.9); }
 .check-btn.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
-.chip { display: inline-flex; align-items: center; gap: 4px; font-size: var(--text-xs); padding: 1px 7px; border-radius: 999px; background: var(--surface-2); color: var(--ink-2); line-height: 1.6; white-space: nowrap; }
+.chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; font-size: var(--text-xs); padding: 1px 7px; border-radius: 999px; background: var(--surface-2); color: var(--ink-2); line-height: 1.6; white-space: nowrap; }
+/* A name too long for the chip ends in an ellipsis. */
+.chip > .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .chip.proj { background: color-mix(in srgb, var(--c) 14%, var(--bg)); color: var(--c-ink, var(--c)); }
 .chip.agent.workflow { border: 1px dashed var(--line-strong); }
 .chip.tag::before { content: "#"; opacity: 0.6; }

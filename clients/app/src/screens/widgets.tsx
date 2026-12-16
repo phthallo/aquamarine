@@ -258,7 +258,7 @@ function TagsWidget(props: WidgetProps) {
       <Show when={counts().length} fallback={<WidgetEmpty text="No tags yet" />}>
         <div class="tag-cloud">
           <For each={shown()}>{([name, n]) => (
-            <button type="button" class={tagChipClass(store().tagColors[name])} data-weight={weight(n)} data-tag-menu={name} onClick={() => props.nav.open(tagRoute(name))} {...draggable({ type: "route", route: tagRoute(name) }, `#${name}`)}>{name}<span class="count">{n}</span></button>
+            <button type="button" class={tagChipClass(store().tagColors[name])} data-weight={weight(n)} data-tag-menu={name} onClick={() => props.nav.open(tagRoute(name))} {...draggable({ type: "route", route: tagRoute(name) }, `#${name}`)}><span class="name">{name}</span><span class="count">{n}</span></button>
           )}</For>
         </div>
       </Show>
@@ -708,7 +708,7 @@ function TaskWidget(props: WidgetProps) {
             <Show when={day() || (t().tags || []).length}>
               <div class="task-meta">
                 <Show when={day()}>{(d) => <span classList={{ overdue: d() < today() }}>{dayLabel(d(), today())}</span>}</Show>
-                <For each={t().tags || []}>{(tag) => <span class={tagChipClass(store().tagColors[tag])}>{tag}</span>}</For>
+                <For each={t().tags || []}>{(tag) => <span class={tagChipClass(store().tagColors[tag])}><span class="name">{tag}</span></span>}</For>
               </div>
             </Show>
             <Show when={roomy() && t().notes?.trim()}>

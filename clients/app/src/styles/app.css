@@ -1027,7 +1027,9 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
 .page-tree .empty { padding: 4px 6px 4px 24px; font-size: var(--text-xs); color: var(--ink-3); }
 .page-tree.detail .tree-row { padding-top: 7px; padding-bottom: 7px; font-size: var(--text-md); color: var(--ink); }
 .page-tree.detail .tree-section-head { font-size: var(--text-xs); padding-top: 8px; }
-.page-tree .tags { display: inline-flex; gap: 4px; }
+/* The title keeps at least half the row; long tags end in an ellipsis. */
+.page-tree .tags { display: inline-flex; gap: 4px; min-width: 0; max-width: 50%; }
+.page-tree .tags .chip { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .page-tree .when { font-size: var(--text-xs); color: var(--ink-3); }
 /* Star or unstar a note: an outline star on hover, kept in view on the Notes
    screen once starred. The sidebar lists starred notes above the tree. */
@@ -1603,14 +1605,7 @@ button.notif { position: relative; padding-right: 32px; }
 .project-bar .project-tools { display: inline-flex; gap: 2px; margin-left: auto; }
 :is(.project-bar, .linked-chips) .chip.project .dot { background: var(--c); }
 /* A long project name is cut to the bar's width; the chip's title has it whole. */
-.project-bar .chip.project { max-width: 100%; min-width: 0; }
-.project-bar .chip.project .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-/* On a phone the chips are one row that scrolls sideways, + last. */
-@media (max-width: 600px) {
-  .project-bar { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
-  .project-bar .chip { flex: none; }
-  .project-bar .chip.project { max-width: 60vw; }
-}
+.project-bar .chip.project { min-width: 0; }
 .vcard .vmeta > .chip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Lists in a tile 340px or narrower (COMPACT_SCREEN_WIDTH in responsive.ts;
    Today and Lists): projects are picked in the Filter bar, and each task is
