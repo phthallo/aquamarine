@@ -5,7 +5,7 @@
 //   node script/widget-sweep.mjs seed
 //   node script/widget-sweep.mjs fill [--worst]
 //   node script/widget-sweep.mjs screens [--only <route regex>] [--eink]
-//   node script/widget-sweep.mjs [--themes a,b] [--kinds a,b] [--sizes a,b] [--shots dir]
+//   node script/widget-sweep.mjs [--themes a,b] [--kinds a,b] [--sizes a,b] [--shots dir] [--eink]
 //
 // seed makes a workspace of its own through `drive.mjs seed`, kept apart
 // from drive.mjs's session because the sweep rewrites the member's `layout`,
@@ -23,7 +23,8 @@
 // scroll, scrollWidth past clientWidth), outside SIDE_SCROLL_ALLOWED.
 // screens visits every screen, Settings section and subpage and extension
 // tab, at 1440 wide and at 390 wide with touch; with --eink, in the e-ink
-// look (eink.ts) at 702 × 936 and 960 × 1280 with touch.
+// look (eink.ts) at 702 × 936 and 960 × 1280 with touch and at 1396 × 468
+// without. The tile sweep takes --eink too.
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -55,8 +56,8 @@ if (!existsSync(sessionFile)) {
 const session = JSON.parse(readFileSync(sessionFile, "utf8"));
 
 const THEMES = ["default", "spotify", "discord", "tui", "macos", "retro", "claude", "github", "slack"];
-// "today" is the Today screen in a tile, as a screen widget.
-const KINDS = ["week", "calendar", "counts", "week-report", "tasks", "recent", "projects", "tags", "toc", "links", "note", "task", "routine", "today"];
+// "today" and "calendar-screen" are those screens in a tile, as screen widgets.
+const KINDS = ["week", "calendar", "counts", "week-report", "tasks", "recent", "projects", "tags", "toc", "links", "note", "task", "routine", "today", "calendar-screen"];
 // Tiles side by side beside a main view: `per` of them take what `main` leaves.
 const SIZES = {
   tall: { viewport: { width: 1500, height: 900 }, per: 3, main: 0.25 },
@@ -232,11 +233,14 @@ async function screens() {
   let faults = 0;
   try {
     // The phone has touch, so the 44px touch sizes are measured too.
-    // --eink: the e-ink look at the Supernote Nomad's and Manta's sizes, both touch.
+    // --eink: the e-ink look at the Supernote Nomad's and Manta's sizes, both
+    // touch, and in a short desktop window with a mouse.
     const eink = args.includes("--eink");
-    const viewports = eink ? [{ width: 702, height: 936 }, { width: 960, height: 1280 }] : [{ width: 1440, height: 900 }, { width: 390, height: 844 }];
-    for (const viewport of viewports) {
-      const phone = eink || viewport.width < 768;
+    const viewports = eink
+      ? [{ width: 702, height: 936 }, { width: 960, height: 1280 }, { width: 1396, height: 468, desktop: true }]
+      : [{ width: 1440, height: 900 }, { width: 390, height: 844 }];
+    for (const { desktop, ...viewport } of viewports) {
+      const phone = (eink && !desktop) || viewport.width < 768;
       const context = await browser.newContext({ viewport, ...(phone && { hasTouch: true, isMobile: true }) });
       if (eink) await context.addInitScript(() => { try { localStorage.setItem("aquamarine.eink-look", "eink"); localStorage.setItem("aquamarine.motion", "off"); } catch { /* a sandboxed frame */ } });
       for (const route of routes.filter((r) => !only || only.test(r))) {
@@ -293,7 +297,8 @@ async function records() {
     note: { page_id: longest(pages)?.id },
     task: { task_id: longest(tasks)?.id },
     routine: { routine_id: longest(routines)?.id },
-    today: { kind: "screen", route: "today" }
+    today: { kind: "screen", route: "today" },
+    "calendar-screen": { kind: "screen", route: "calendar" }
   };
 }
 
@@ -338,6 +343,7 @@ async function sweep(args) {
   const themes = opt("themes", THEMES), kinds = opt("kinds", KINDS), sizes = opt("sizes", Object.keys(SIZES));
   const shots = opt("shots", [null])[0];
   if (shots) mkdirSync(shots, { recursive: true });
+  const eink = args.includes("--eink");
 
   const { createServer } = await import("vite");
   // Vite reads port 0 as its default (5173); strictPort off moves on when
@@ -360,6 +366,7 @@ async function sweep(args) {
           // A new page each time: the client keeps the preferences it loaded.
           const page = await browser.newPage({ viewport: size.viewport });
           page.on("pageerror", (e) => console.log(`page error: ${e.message}`));
+          if (eink) await page.addInitScript(() => { try { localStorage.setItem("aquamarine.eink-look", "eink"); localStorage.setItem("aquamarine.motion", "off"); } catch { /* a sandboxed frame */ } });
           await page.addInitScript((s) => {
             localStorage.setItem("server", s.server);
             localStorage.setItem("token", s.token);
