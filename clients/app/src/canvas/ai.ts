@@ -5,8 +5,7 @@
 
 import type { AiContext, AiRun } from "../types";
 import { parseAnyRef } from "../references";
-import { nodeId } from "./edit";
-import type { Canvas, CanvasNode, TextNode } from "./model";
+import { nodeId, type Canvas, type CanvasNode, type TextNode } from "./model";
 
 // A text card points as its first 200 characters, as the plan for Ctrl+J says.
 const CARD_TEXT_LIMIT = 200;

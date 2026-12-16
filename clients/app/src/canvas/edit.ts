@@ -1,8 +1,10 @@
 // Changes to a canvas, each returning a new canvas and leaving the one given
 // as it was, so a change can be undone by putting the old one back. Fields
-// this app does not know stay on the nodes and edges they were on.
+// this app does not know stay on the nodes and edges they were on. Pen
+// strokes (./ink.ts) are moved, copied and deleted by id alongside the cards.
 
-import { BACKGROUND_FIELD, SHAPE_FIELD, type Background, type Canvas, type CanvasEdge, type CanvasNode, type Shape, type Side } from "./model";
+import { BACKGROUND_FIELD, nodeId, SHAPE_FIELD, type Background, type Canvas, type CanvasEdge, type CanvasNode, type Shape, type Side } from "./model";
+import { moveStrokes, readInk, strokeBox, writeInk, type InkPoint, type Stroke } from "./ink";
 import { bounds, type Box } from "./viewport";
 
 const MIN_WIDTH = 60;
@@ -11,10 +13,7 @@ const MIN_HEIGHT = 40;
 const GROUP_PAD = 24;
 const DUPLICATE_STEP = 24;
 
-// A node id as Obsidian makes them: 16 hex digits.
-export function nodeId() {
-  return [...crypto.getRandomValues(new Uint8Array(8))].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
+export { nodeId };
 
 const contains = (outer: Box, inner: Box) => inner.x >= outer.x && inner.y >= outer.y && inner.x + inner.width <= outer.x + outer.width && inner.y + inner.height <= outer.y + outer.height;
 
@@ -25,28 +24,47 @@ export function inGroup(canvas: Canvas, groupId: string): string[] {
   return canvas.nodes.filter((n) => n.id !== groupId && contains(group, n)).map((n) => n.id);
 }
 
-// The ids that move with `ids`: each moved group takes the cards inside it.
+// The ids that move with `ids`: each moved group takes the cards and strokes
+// inside it.
 export function moving(canvas: Canvas, ids: readonly string[]): Set<string> {
   const out = new Set(ids);
-  for (const id of ids) for (const inner of inGroup(canvas, id)) out.add(inner);
+  for (const id of ids) {
+    const group = canvas.nodes.find((n) => n.id === id);
+    if (group?.type !== "group") continue;
+    for (const inner of inGroup(canvas, id)) out.add(inner);
+    for (const s of readInk(canvas)) if (contains(group, strokeBox(s))) out.add(s.id);
+  }
   return out;
 }
 
+// Cards land on whole pixels, and strokes move by the rounded step, so a
+// mixed selection keeps its layout.
 export function moveNodes(canvas: Canvas, ids: readonly string[], dx: number, dy: number): Canvas {
   if (!dx && !dy) return canvas;
   const all = moving(canvas, ids);
-  return { ...canvas, nodes: canvas.nodes.map((n) => (all.has(n.id) ? { ...n, x: Math.round(n.x + dx), y: Math.round(n.y + dy) } : n)) };
+  const nodes = canvas.nodes.map((n) => (all.has(n.id) ? { ...n, x: Math.round(n.x + dx), y: Math.round(n.y + dy) } : n));
+  return moveStrokes({ ...canvas, nodes }, all, Math.round(dx), Math.round(dy));
 }
 
 export function resizeNode(canvas: Canvas, id: string, width: number, height: number): Canvas {
   return { ...canvas, nodes: canvas.nodes.map((n) => (n.id === id ? { ...n, width: Math.max(MIN_WIDTH, Math.round(width)), height: Math.max(MIN_HEIGHT, Math.round(height)) } : n)) };
 }
 
-// Removes the nodes and every edge to or from them.
+// Removes the nodes and strokes, and every edge to or from the nodes.
 export function deleteNodes(canvas: Canvas, ids: readonly string[]): Canvas {
   const gone = new Set(ids);
-  return { ...canvas, nodes: canvas.nodes.filter((n) => !gone.has(n.id)), edges: canvas.edges.filter((e) => !gone.has(e.fromNode) && !gone.has(e.toNode)) };
+  const ink = readInk(canvas);
+  const out = { ...canvas, nodes: canvas.nodes.filter((n) => !gone.has(n.id)), edges: canvas.edges.filter((e) => !gone.has(e.fromNode) && !gone.has(e.toNode)) };
+  return ink.some((s) => gone.has(s.id)) ? writeInk(out, ink.filter((s) => !gone.has(s.id))) : out;
 }
+
+// Copies of the strokes in `ids` with new ids, moved by (dx, dy).
+function copyStrokes(canvas: Canvas, ids: ReadonlySet<string>, dx: number, dy: number) {
+  return readInk(canvas).filter((s) => ids.has(s.id)).map((s) => ({ ...s, id: nodeId(), points: s.points.map(([x, y, ...p]) => [x + dx, y + dy, ...p] as InkPoint) }));
+}
+
+// `canvas` with `strokes` added on top of its own.
+const addStrokes = (canvas: Canvas, strokes: Stroke[]) => (strokes.length ? writeInk(canvas, [...readInk(canvas), ...strokes]) : canvas);
 
 // Copies of the nodes, a step down and right, with copies of the edges
 // between them. Returns the canvas and the copies' ids.
@@ -63,18 +81,19 @@ export function duplicateNodes(canvas: Canvas, ids: readonly string[]): { canvas
   const edges: CanvasEdge[] = canvas.edges
     .filter((e) => map.has(e.fromNode) && map.has(e.toNode))
     .map((e) => ({ ...e, id: nodeId(), fromNode: map.get(e.fromNode)!, toNode: map.get(e.toNode)! }));
-  return { canvas: { ...canvas, nodes: [...canvas.nodes, ...copies], edges: [...canvas.edges, ...edges] }, ids: copies.map((c) => c.id) };
+  const strokes = copyStrokes(canvas, chosen, DUPLICATE_STEP, DUPLICATE_STEP);
+  return { canvas: addStrokes({ ...canvas, nodes: [...canvas.nodes, ...copies], edges: [...canvas.edges, ...edges] }, strokes), ids: [...copies, ...strokes].map((c) => c.id) };
 }
 
-// A group drawn around the nodes, placed behind the first of them so it
-// does not cover them. Returns the canvas and the group's id.
+// A group drawn around the nodes and strokes, placed behind the first of the
+// nodes so it does not cover them. Returns the canvas and the group's id.
 export function groupAround(canvas: Canvas, ids: readonly string[], label = ""): { canvas: Canvas; id: string } | null {
-  const chosen = canvas.nodes.filter((n) => ids.includes(n.id));
-  const b = bounds(chosen);
+  const b = bounds(itemBoxes(canvas, ids));
   if (!b) return null;
   const id = nodeId();
   const group: CanvasNode = { id, type: "group", x: b.x - GROUP_PAD, y: b.y - GROUP_PAD, width: b.width + GROUP_PAD * 2, height: b.height + GROUP_PAD * 2, ...(label ? { label } : {}) };
-  const at = canvas.nodes.findIndex((n) => ids.includes(n.id));
+  // Strokes are drawn over every card, so a group of strokes only goes at the back.
+  const at = Math.max(0, canvas.nodes.findIndex((n) => ids.includes(n.id)));
   const nodes = [...canvas.nodes];
   nodes.splice(at, 0, group);
   return { canvas: { ...canvas, nodes }, id };
@@ -132,6 +151,12 @@ export function newNode(kind: NewKind, at: { x: number; y: number }): CanvasNode
   return { ...box, type: "text", text: "", [SHAPE_FIELD]: kind, ...(kind === "sticky" ? { color: "3" } : {}) };
 }
 
+// The boxes of the nodes and strokes in `ids`.
+export function itemBoxes(canvas: Canvas, ids: Iterable<string>): Box[] {
+  const chosen = new Set(ids);
+  return [...canvas.nodes.filter((n) => chosen.has(n.id)), ...readInk(canvas).filter((s) => chosen.has(s.id)).map(strokeBox)];
+}
+
 // Sets or, with undefined, clears the colour of the nodes and edges.
 export function recolour(canvas: Canvas, ids: readonly string[], color: string | undefined): Canvas {
   const chosen = new Set(ids);
@@ -148,23 +173,26 @@ export function setBackground(canvas: Canvas, background: Background): Canvas {
   return (background === "dots" ? rest : { ...rest, [BACKGROUND_FIELD]: background }) as Canvas;
 }
 
-// The nodes and the edges between them, as a canvas of their own: what a
-// copy puts on the clipboard.
+// The nodes, the edges between them and the strokes, as a canvas of its
+// own: what a copy puts on the clipboard.
 export function extract(canvas: Canvas, ids: readonly string[]): Canvas {
   const chosen = moving(canvas, ids);
-  return { nodes: canvas.nodes.filter((n) => chosen.has(n.id)), edges: canvas.edges.filter((e) => chosen.has(e.fromNode) && chosen.has(e.toNode)) };
+  const piece = { nodes: canvas.nodes.filter((n) => chosen.has(n.id)), edges: canvas.edges.filter((e) => chosen.has(e.fromNode) && chosen.has(e.toNode)) };
+  return writeInk(piece, readInk(canvas).filter((s) => chosen.has(s.id)));
 }
 
 // `piece` added with new ids, its middle at `at`. Returns the canvas and the
-// new nodes' ids.
+// new nodes' and strokes' ids.
 export function insert(canvas: Canvas, piece: Canvas, at: { x: number; y: number }): { canvas: Canvas; ids: string[] } {
-  const b = bounds(piece.nodes);
+  const strokeIds = new Set(readInk(piece).map((s) => s.id));
+  const b = bounds(itemBoxes(piece, [...piece.nodes.map((n) => n.id), ...strokeIds]));
   if (!b) return { canvas, ids: [] };
   const dx = Math.round(at.x - (b.x + b.width / 2)), dy = Math.round(at.y - (b.y + b.height / 2));
   const map = new Map(piece.nodes.map((n) => [n.id, nodeId()]));
   const nodes = piece.nodes.map((n) => ({ ...n, id: map.get(n.id)!, x: n.x + dx, y: n.y + dy }));
   const edges = piece.edges.filter((e) => map.has(e.fromNode) && map.has(e.toNode)).map((e) => ({ ...e, id: nodeId(), fromNode: map.get(e.fromNode)!, toNode: map.get(e.toNode)! }));
-  return { canvas: { ...canvas, nodes: [...canvas.nodes, ...nodes], edges: [...canvas.edges, ...edges] }, ids: nodes.map((n) => n.id) };
+  const strokes = copyStrokes(piece, strokeIds, dx, dy);
+  return { canvas: addStrokes({ ...canvas, nodes: [...canvas.nodes, ...nodes], edges: [...canvas.edges, ...edges] }, strokes), ids: [...nodes, ...strokes].map((n) => n.id) };
 }
 
 // Where `box` can go without overlapping a card in `nodes`: where it is, or

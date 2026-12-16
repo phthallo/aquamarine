@@ -20,7 +20,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "~/ui/popover";
 import { NARROW, useMedia } from "~/ui/responsive";
 import { Segmented } from "~/ui/segmented";
 import { presetVar } from "./model";
-import { erasedBy, INK_SIZES, makeStroke, readInk, strokeBounds, writeInk, type InkPoint, type Sample, type Stroke } from "./ink";
+import { erasedBy, INK_SIZES, makeStroke, readInk, strokeBox, writeInk, type InkPoint, type Sample, type Stroke } from "./ink";
 import { drawnRect, MARGIN, overlaps, type Box } from "./viewport";
 import { loadFreehand, strokePath } from "./ink_path";
 import { PenInput, selectModifier, type Tool } from "./pen_input";
@@ -98,27 +98,32 @@ export function InkLayer(props: { slot: InkSlot }) {
   const load = () => { if (!freehand()) void loadFreehand().then(setFreehand); };
   createEffect(() => { if (strokes().length) load(); });
 
-  // A stroke's path and box, kept by id: a stroke never changes once drawn.
-  const paths = new Map<string, string>();
-  const boxes = new Map<string, Box>();
-  const pathOf = (fh: Freehand, s: Stroke) => {
-    let d = paths.get(s.id);
-    if (d === undefined) paths.set(s.id, (d = strokePath(fh, s)));
-    return d;
+  // A stroke's path and box, kept by id. A stroke's shape never changes once
+  // drawn, and a move shifts every point alike, so a moved stroke is drawn
+  // from its kept path, shifted by (dx, dy).
+  type Kept = { first: InkPoint; last: InkPoint; count: number; box: Box; d?: string };
+  const kept = new Map<string, Kept>();
+  const keptOf = (s: Stroke) => {
+    const first = s.points[0], last = s.points[s.points.length - 1];
+    let k = kept.get(s.id);
+    const dx = k ? first[0] - k.first[0] : 0, dy = k ? first[1] - k.first[1] : 0;
+    if (k && k.count === s.points.length && last[0] - k.last[0] === dx && last[1] - k.last[1] === dy) return { k, dx, dy };
+    kept.set(s.id, (k = { first, last, count: s.points.length, box: strokeBox(s) }));
+    return { k, dx: 0, dy: 0 };
   };
-  const boxOf = (s: Stroke) => {
-    let b = boxes.get(s.id);
-    if (!b) {
-      const { minX, minY, maxX, maxY } = strokeBounds(s);
-      boxes.set(s.id, (b = { x: minX, y: minY, width: maxX - minX, height: maxY - minY }));
-    }
-    return b;
+  const pathOf = (fh: Freehand, s: Stroke) => {
+    const { k, dx, dy } = keptOf(s);
+    k.d ??= strokePath(fh, s);
+    return { d: k.d, shift: dx || dy ? `translate(${dx} ${dy})` : undefined };
+  };
+  const boxOf = (s: Stroke): Box => {
+    const { k, dx, dy } = keptOf(s);
+    return { ...k.box, x: k.box.x + dx, y: k.box.y + dy };
   };
   const byId = createMemo(() => new Map(strokes().map((s) => [s.id, s])));
   createEffect(() => {
     const ids = byId();
-    for (const id of paths.keys()) if (!ids.has(id)) paths.delete(id);
-    for (const id of boxes.keys()) if (!ids.has(id)) boxes.delete(id);
+    for (const id of kept.keys()) if (!ids.has(id)) kept.delete(id);
   });
 
   // Only strokes in `region` are in the DOM: the screen and a margin
@@ -293,7 +298,10 @@ export function InkLayer(props: { slot: InkSlot }) {
               <For each={shown()}>
                 {(id) => (
                   <Show when={byId().get(id)}>
-                    {(s) => <path d={pathOf(fh(), s())} fill={inkFill(s().color)} class={erasing().has(id) ? "erasing" : undefined} />}
+                    {(s) => {
+                      const p = createMemo(() => pathOf(fh(), s()));
+                      return <path d={p().d} transform={p().shift} fill={inkFill(s().color)} class={erasing().has(id) ? "erasing" : undefined} />;
+                    }}
                   </Show>
                 )}
               </For>

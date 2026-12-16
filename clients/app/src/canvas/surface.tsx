@@ -11,6 +11,8 @@
 // press adds a card to the selection and drags it, or on empty space draws a
 // box, two fingers pinch. Fingers do nothing while a pen draws.
 // Keys: + - 0, arrows, Tab, Enter, Escape, Delete, Ctrl+D, Ctrl+G, Ctrl+] and Ctrl+[, Ctrl+Z.
+// Pen strokes are selected, moved, copied and deleted like cards. Being
+// drawn over the cards, a stroke within HIT of a press takes it first.
 
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack, type Accessor, type JSX } from "solid-js";
 import { Copy, Spline, Trash2 } from "lucide-solid";
@@ -19,7 +21,8 @@ import { plainText } from "../markdown";
 import { Button } from "../ui/button";
 import { EmptyState } from "../ui/empty-state";
 import { COARSE, NARROW, useMedia } from "../ui/responsive";
-import { addEdge, nodeId, deleteEdges, deleteNodes, duplicateNodes, extract, freeSpot, groupAround, insert, labelEdge, moveNodes, moving, newNode, recolour, resizeNode, restack, setBackground, SHAPE_NAMES, snap, type NewKind } from "./edit";
+import { addEdge, nodeId, deleteEdges, deleteNodes, duplicateNodes, extract, freeSpot, groupAround, insert, itemBoxes, labelEdge, moveNodes, moving, newNode, recolour, resizeNode, restack, setBackground, SHAPE_NAMES, snap, type NewKind } from "./edit";
+import { readInk, strokeAt, strokeBox, writeInk, type Stroke } from "./ink";
 import { colourStyle, customLine } from "./colour";
 import { COLOURS, PointMenu, SelectionBar, ZoomPill, type MenuEntry } from "./controls";
 import { anchor, edgePoints, Edges, facingSides, labelAt, type Point } from "./edges";
@@ -131,6 +134,10 @@ const SNAP = 6;
 // Two taps on empty space this close together zoom in.
 const DOUBLE_TAP_MS = 300;
 const CHROME = "[data-canvas-chrome]";
+// How near, in screen pixels, a press must be to a pen stroke's edge to take it.
+const HIT = 6;
+// Room left between a selected stroke and its outline, in canvas pixels.
+const STROKE_PAD = 4;
 
 // A text card's first line with words, as a reader sees it.
 export function textTitle(text: string) {
@@ -196,7 +203,6 @@ export default function Surface(props: SurfaceProps) {
     undos.length = 0;
     redos.length = 0;
     const ids = new Set([...next.nodes.map((n) => n.id), ...next.edges.map((e) => e.id)]);
-    setSelected(new Set([...selected()].filter((id) => ids.has(id))));
     const edited = editing(), label = labelling(), link = linking();
     if (edited && !ids.has(edited)) setEditing(null);
     if (label && !ids.has(label)) setLabelling(null);
@@ -218,11 +224,16 @@ export default function Surface(props: SurfaceProps) {
     setCanvas(prev);
     sent = serializeCanvas(prev);
     props.onBody(sent);
-    const ids = new Set([...prev.nodes.map((n) => n.id), ...prev.edges.map((e) => e.id)]);
-    setSelected(new Set([...selected()].filter((id) => ids.has(id))));
   }
 
   const byId = createMemo(() => new Map(canvas().nodes.map((n) => [n.id, n])));
+  const strokes = createMemo(() => readInk(canvas()));
+  const strokeById = createMemo(() => new Map(strokes().map((s) => [s.id, s])));
+  // What can be moved, copied and deleted: cards and strokes, not arrows.
+  const selectedItems = () => [...selected()].filter((id) => byId().has(id) || strokeById().has(id));
+  const selectedStrokeIds = createMemo(() => strokes().filter((s) => selected().has(s.id)).map((s) => s.id), [], { equals: (a, b) => a.length === b.length && a.every((id, i) => id === b[i]) });
+  // The topmost stroke under a client point.
+  const strokeHit = (clientX: number, clientY: number) => strokeAt(strokes(), at(clientX, clientY), HIT / view().zoom);
   const node = (id: string) => byId().get(id);
   const isSelected = (id: string) => selected().has(id);
   // Keyboard connect: C on a selected card, then Tab or the arrow keys pick
@@ -294,6 +305,12 @@ export default function Surface(props: SurfaceProps) {
   // looks up the cards in the page instead of filtering every edge.
   const edgeList = createMemo(() => canvas().edges);
   const edgeById = createMemo(() => new Map(edgeList().map((e) => [e.id, e])));
+  // What is gone (undone, erased, changed elsewhere) leaves the selection.
+  createEffect(() => {
+    const sel = selected();
+    const there = (id: string) => byId().has(id) || edgeById().has(id) || strokeById().has(id);
+    if ([...sel].some((id) => !there(id))) setSelected(new Set([...sel].filter(there)));
+  });
   const edgesOf = createMemo(() => {
     const by = new Map<string, number[]>();
     const put = (id: string, i: number) => { const list = by.get(id); if (list) list.push(i); else by.set(id, [i]); };
@@ -433,9 +450,9 @@ export default function Surface(props: SurfaceProps) {
 
   // A drag of the selection, snapping to the cards that stay put.
   function moveDrag(id: number, x: number, y: number, only: string | null = null): Drag {
-    const ids = [...selected()].filter((s) => byId().has(s));
+    const ids = selectedItems();
     const all = moving(canvas(), ids);
-    const box = bounds(canvas().nodes.filter((n) => all.has(n.id)));
+    const box = bounds(itemBoxes(canvas(), all));
     const near = box ? drawnRect(view(), size().width, size().height) : null;
     const others = near ? canvas().nodes.filter((n) => !all.has(n.id) && n.x < near.x + near.width && near.x < n.x + n.width && n.y < near.y + near.height && near.y < n.y + n.height) : [];
     return { kind: "move", id, x, y, before: canvas(), ids, moved: false, box, others, only };
@@ -488,10 +505,11 @@ export default function Surface(props: SurfaceProps) {
       }
       return;
     }
-    if (!panning && card) {
-      const id = card.dataset.node!;
-      // A click that does not move on a card of a larger selection selects
-      // only that card when it lifts; a drag moves the whole selection.
+    const hit = panning ? null : strokeHit(e.clientX, e.clientY) ?? card?.dataset.node;
+    if (hit) {
+      const id = hit;
+      // A click that does not move on an item of a larger selection selects
+      // only that item when it lifts; a drag moves the whole selection.
       const only = !e.shiftKey && isSelected(id) && selected().size > 1 ? id : null;
       if (e.shiftKey) select(id, true);
       else if (!isSelected(id)) setSelected(new Set([id]));
@@ -609,9 +627,10 @@ export default function Surface(props: SurfaceProps) {
     return !!id && isSelected(id);
   }
 
-  function cardAt(clientX: number, clientY: number) {
+  // The stroke or card under a client point, the stroke first, as it is drawn over the cards.
+  function itemAt(clientX: number, clientY: number) {
     const el = document.elementFromPoint(clientX, clientY)?.closest<HTMLElement>("[data-node]");
-    return el && root.contains(el) ? el.dataset.node! : null;
+    return strokeHit(clientX, clientY) ?? (el && root.contains(el) ? el.dataset.node! : null);
   }
 
   function gesture(out: Gesture[]) {
@@ -619,7 +638,8 @@ export default function Surface(props: SurfaceProps) {
       switch (g.type) {
         case "tap": {
           if (liveTouch) break;
-          const id = cardAt(g.x, g.y);
+          const id = itemAt(g.x, g.y);
+          if (id && strokeById().has(id)) { setSelected(new Set([id])); break; }
           const n = id ? node(id) : undefined;
           const now = performance.now();
           if (!n) {
@@ -644,17 +664,17 @@ export default function Surface(props: SurfaceProps) {
         }
         case "press": {
           pressedAt = { x: g.x, y: g.y };
-          const id = cardAt(g.x, g.y);
+          const id = itemAt(g.x, g.y);
           // On empty space the drag after a long press selects with a box.
           if (!id) {
             const p = at(g.x, g.y);
             setDrag({ kind: "marquee", id: TOUCH_BOX, from: p, to: p, add: new Set<string>() });
             break;
           }
-          if (!byId().has(id)) break;
+          if (!byId().has(id) && !strokeById().has(id)) break;
           if (!isSelected(id)) setSelected(new Set([...selected(), id]));
           navigator.vibrate?.(10);
-          if (!props.readOnly) held = { before: canvas(), ids: [...selected()].filter((s) => byId().has(s)), dx: 0, dy: 0 };
+          if (!props.readOnly) held = { before: canvas(), ids: selectedItems(), dx: 0, dy: 0 };
           break;
         }
         case "drag": {
@@ -705,11 +725,13 @@ export default function Surface(props: SurfaceProps) {
     x: Math.min(d.from.x, d.to.x), y: Math.min(d.from.y, d.to.y),
     width: Math.abs(d.to.x - d.from.x), height: Math.abs(d.to.y - d.from.y)
   });
-  // Selects the cards wholly inside the box, besides those in `add`.
+  // Selects the cards and strokes wholly inside the box, besides those in `add`.
   function boxSelect(d: { from: Point; to: Point; add: Set<string> }) {
     const box = marqueeBox(d);
     const next = new Set(d.add);
-    for (const n of canvas().nodes) if (n.x >= box.x && n.y >= box.y && n.x + n.width <= box.x + box.width && n.y + n.height <= box.y + box.height) next.add(n.id);
+    const inside = (n: Box) => n.x >= box.x && n.y >= box.y && n.x + n.width <= box.x + box.width && n.y + n.height <= box.y + box.height;
+    for (const n of canvas().nodes) if (inside(n)) next.add(n.id);
+    for (const s of strokes()) if (inside(strokeBox(s))) next.add(s.id);
     setSelected(next);
   }
 
@@ -717,15 +739,17 @@ export default function Surface(props: SurfaceProps) {
     const ids = [...selected()];
     if (!ids.length || props.readOnly) return;
     const before = canvas();
-    const nodeIds = ids.filter((id) => byId().has(id));
-    const next = deleteEdges(deleteNodes(before, nodeIds), ids);
-    const removedNodes = before.nodes.filter((n) => nodeIds.includes(n.id));
-    const removedEdges = before.edges.filter((e) => !next.edges.some((x) => x.id === e.id));
+    const next = deleteEdges(deleteNodes(before, selectedItems()), ids);
+    const kept = new Set<unknown>([...next.nodes, ...next.edges]);
+    const removedNodes = before.nodes.filter((n) => !kept.has(n));
+    const removedEdges = before.edges.filter((e) => !kept.has(e));
+    const removedStrokes = strokes().filter((s) => selected().has(s.id));
     commit(next, before);
     setSelected(new Set<string>());
-    const text = removedNodes.length ? `Deleted ${removedNodes.length === 1 ? "a card" : `${removedNodes.length} cards`}` : `Deleted ${removedEdges.length === 1 ? "an arrow" : `${removedEdges.length} arrows`}`;
+    const count = (n: number, one: string, many: string) => (n === 1 ? one : `${n} ${many}`);
+    const text = `Deleted ${removedNodes.length ? count(removedNodes.length, "a card", "cards") : removedStrokes.length ? count(removedStrokes.length, "a pen stroke", "pen strokes") : count(removedEdges.length, "an arrow", "arrows")}`;
     // Undo puts back what was deleted, leaving later changes as they are.
-    deleteNote(text, { undo: () => commit(putBack(canvas(), before, removedNodes, removedEdges)), settled: gone });
+    deleteNote(text, { undo: () => commit(putBack(canvas(), before, removedNodes, removedEdges, removedStrokes)), settled: gone });
   }
 
   function onKeyDown(e: KeyboardEvent) {
@@ -766,8 +790,9 @@ export default function Surface(props: SurfaceProps) {
     if (mod && e.key.toLowerCase() === "y") { done(); step(redos, undos); return; }
     if (mod && e.key.toLowerCase() === "a") {
       done();
-      setSelected(new Set(canvas().nodes.map((n) => n.id)));
-      say(`${canvas().nodes.length} ${canvas().nodes.length === 1 ? "card" : "cards"} selected`);
+      selectAll();
+      const cards = canvas().nodes.length, pen = strokes().length;
+      say(`${cards} ${cards === 1 ? "card" : "cards"}${pen ? ` and ${pen} ${pen === 1 ? "pen stroke" : "pen strokes"}` : ""} selected`);
       return;
     }
     if (mod && e.key.toLowerCase() === "d") { done(); duplicate(); return; }
@@ -785,7 +810,7 @@ export default function Surface(props: SurfaceProps) {
     if (e.shiftKey && e.code === "Digit0") { done(); zoomActual(); return; }
     if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
       done();
-      const sel = bounds(selectedNodes());
+      const sel = bounds(itemBoxes(canvas(), selectedItems()));
       const r = root.getBoundingClientRect();
       const p = sel ? toScreen(view(), sel.x + sel.width, sel.y) : { x: size().width / 2, y: size().height / 2 };
       openMenu(r.left + p.x, r.top + p.y, true);
@@ -818,7 +843,7 @@ export default function Surface(props: SurfaceProps) {
     const arrow = arrows[e.key];
     if (arrow) {
       done();
-      const ids = selectedNodes().map((n) => n.id);
+      const ids = selectedItems();
       const by = e.shiftKey ? ARROW_STEP_BIG : ARROW_STEP;
       if (ids.length && !props.readOnly) commit(moveNodes(canvas(), ids, arrow[0] * by, arrow[1] * by));
       else setView(panBy(view(), -arrow[0] * by * 4, -arrow[1] * by * 4));
@@ -843,18 +868,21 @@ export default function Surface(props: SurfaceProps) {
     return false;
   }
 
-  // Tab and Shift+Tab go through the cards in reading order, bringing each
-  // into view and selecting it.
-  // False past the last card or before the first, so Tab can leave the canvas.
+  // Tab and Shift+Tab go through the cards in reading order, then the pen
+  // strokes in reading order, bringing each into view and selecting it.
+  // Strokes come last so handwriting does not put many stops between cards.
+  // False past the last item or before the first, so Tab can leave the canvas.
   function tabTo(dir: 1 | -1) {
     const cards = canvas().nodes;
-    const order = readingOrder(cards).map((i) => cards[i]);
+    const pen = strokes().map((s) => ({ ...strokeBox(s), id: s.id }));
+    const order = [...readingOrder(cards).map((i) => cards[i]), ...readingOrder(pen).map((i) => pen[i])];
     const now = order.findIndex((n) => isSelected(n.id));
     const next = order[now < 0 ? (dir > 0 ? 0 : order.length - 1) : now + dir];
     if (!next) return false;
     setSelected(new Set([next.id]));
     reveal(next);
-    queueMicrotask(() => root.querySelector<HTMLElement>(`[data-node="${CSS.escape(next.id)}"]`)?.focus({ preventScroll: true }));
+    const id = CSS.escape(next.id);
+    queueMicrotask(() => root.querySelector<HTMLElement>(`[data-node="${id}"], [data-stroke="${id}"]`)?.focus({ preventScroll: true }));
     return true;
   }
 
@@ -935,7 +963,7 @@ export default function Surface(props: SurfaceProps) {
 
   // Pans so the card is in view, zooming to where cards are drawn in full
   // when the view is further out.
-  function reveal(n: CanvasNode) {
+  function reveal(n: Box) {
     const { width } = size();
     const height = shownHeight();
     if (!width || !height) return;
@@ -968,9 +996,10 @@ export default function Surface(props: SurfaceProps) {
 
   const fitView = (boxes: readonly Box[] = canvas().nodes) => fit(boxes, size().width, size().height, FIT_PAD);
   function zoomToSelection() {
-    const sel = selectedNodes();
+    const sel = itemBoxes(canvas(), selectedItems());
     if (sel.length) setView(fitView(sel));
   }
+  const selectAll = () => setSelected(new Set([...canvas().nodes.map((n) => n.id), ...strokes().map((s) => s.id)]));
   const zoomActual = () => setView(zoomAt(view(), size().width / 2, size().height / 2, 1 / view().zoom));
   // The middle of the view, in canvas units.
   const middle = () => toCanvas(view(), size().width / 2, size().height / 2);
@@ -996,7 +1025,7 @@ export default function Surface(props: SurfaceProps) {
   // Copy and paste go through the system clipboard as JSON Canvas text, so
   // cards move between canvases, tabs and Obsidian alike.
   async function copySelection(cut = false) {
-    const ids = selectedNodes().map((n) => n.id);
+    const ids = selectedItems();
     if (!ids.length) return false;
     const text = serializeCanvas(extract(canvas(), ids));
     clipboard = text;
@@ -1009,7 +1038,7 @@ export default function Surface(props: SurfaceProps) {
   function pasteText(text: string, at = middle()) {
     if (props.readOnly || !text.trim()) return;
     const piece = text.trim().startsWith("{") ? parseCanvas(text.trim()) : null;
-    if (piece?.nodes.length) {
+    if (piece && (piece.nodes.length || readInk(piece).length)) {
       const made = insert(canvas(), piece, at);
       commit(made.canvas);
       setSelected(new Set(made.ids));
@@ -1032,9 +1061,10 @@ export default function Surface(props: SurfaceProps) {
     if (text) { e.preventDefault(); pasteText(text, spot); }
   }
   function onCopy(e: ClipboardEvent) {
-    if ((e.target as Element).closest("input, textarea, [contenteditable=true]") || editing() || !selectedNodes().length) return;
+    const ids = selectedItems();
+    if ((e.target as Element).closest("input, textarea, [contenteditable=true]") || editing() || !ids.length) return;
     e.preventDefault();
-    const text = serializeCanvas(extract(canvas(), selectedNodes().map((n) => n.id)));
+    const text = serializeCanvas(extract(canvas(), ids));
     clipboard = text;
     e.clipboardData?.setData("text/plain", text);
     if (e.type === "cut") removeSelected();
@@ -1056,17 +1086,29 @@ export default function Surface(props: SurfaceProps) {
   function openMenu(clientX: number, clientY: number, fromKeys = false, under?: Element) {
     const el = fromKeys ? null : under ?? document.elementFromPoint(clientX, clientY);
     const edgeId = el?.closest<SVGElement>("[data-edge]")?.dataset.edge;
-    const cardId = el?.closest<HTMLElement>("[data-node]")?.dataset.node;
+    const itemId = fromKeys ? null : strokeHit(clientX, clientY) ?? el?.closest<HTMLElement>("[data-node]")?.dataset.node;
     const spot = fromKeys ? middle() : at(clientX, clientY);
     if (edgeId) { if (!isSelected(edgeId)) setSelected(new Set([edgeId])); }
-    else if (cardId) { if (!isSelected(cardId)) setSelected(new Set([cardId])); }
+    else if (itemId) { if (!isSelected(itemId)) setSelected(new Set([itemId])); }
     else if (!fromKeys) setSelected(new Set<string>());
     const nodes = selectedNodes();
     const edges = canvas().edges.filter((x) => selected().has(x.id));
+    const pen = selectedStrokeIds().length;
     const ro = !!props.readOnly;
     let entries: MenuEntry[];
     let label: string;
-    if (nodes.length) {
+    if (!nodes.length && pen) {
+      label = pen === 1 ? "Pen stroke" : `${pen} pen strokes`;
+      entries = [
+        { label: "Copy", run: () => void copySelection(), keys: "Mod+C" },
+        ...(ro ? [] : [
+          { label: "Duplicate", run: duplicate, keys: "Mod+D" },
+          ...(pen > 1 ? [{ label: "Group", run: group, keys: "Mod+G" }] : []),
+          "-" as const,
+          { label: "Delete", run: removeSelected, keys: "Delete", danger: true }
+        ])
+      ];
+    } else if (nodes.length) {
       const ids = nodes.map((n) => n.id);
       const one = nodes.length === 1 ? nodes[0] : null;
       label = one ? cardTitle(one) : `${nodes.length} cards`;
@@ -1080,7 +1122,7 @@ export default function Surface(props: SurfaceProps) {
           "-" as const,
           { label: "Bring to front", run: () => commit(restack(canvas(), ids, "front")), keys: "Mod+]" },
           { label: "Send to back", run: () => commit(restack(canvas(), ids, "back")), keys: "Mod+[" },
-          ...(nodes.length > 1 ? [{ label: "Group", run: group, keys: "Mod+G" }] : []),
+          ...(nodes.length + pen > 1 ? [{ label: "Group", run: group, keys: "Mod+G" }] : []),
           ...(one && one.type !== "group" ? [{ label: "Connect to…", run: () => startLinking(one), keys: "C" }] : []),
           "-" as const,
           { label: "Delete", run: removeSelected, keys: "Delete", danger: true }
@@ -1104,7 +1146,7 @@ export default function Surface(props: SurfaceProps) {
           { label: "Paste", run: () => void pasteFromMenu(spot), keys: "Mod+V" },
           "-" as const
         ]),
-        { label: "Select all", run: () => setSelected(new Set(canvas().nodes.map((n) => n.id))), keys: "Mod+A" },
+        { label: "Select all", run: selectAll, keys: "Mod+A" },
         { label: "Zoom to fit", run: () => setView(fitView()), keys: "Shift+1" },
         ...(ro ? [] : [{ label: "Background", value: backgroundOf(canvas()), options: BACKGROUNDS.map((b) => [b, BACKGROUND_NAMES[b]] as const), choose: (v: string) => commit(setBackground(canvas(), v as (typeof BACKGROUNDS)[number])) }])
       ];
@@ -1122,14 +1164,14 @@ export default function Surface(props: SurfaceProps) {
   }
 
   function duplicate() {
-    const ids = selectedNodes().map((n) => n.id);
+    const ids = selectedItems();
     if (!ids.length || props.readOnly) return;
     const copy = duplicateNodes(canvas(), ids);
     commit(copy.canvas);
     setSelected(new Set(copy.ids));
   }
   function group() {
-    const made = props.readOnly ? null : groupAround(canvas(), selectedNodes().map((n) => n.id));
+    const made = props.readOnly ? null : groupAround(canvas(), selectedItems());
     if (made) { commit(made.canvas); setSelected(new Set([made.id])); }
   }
   function startLinking(from: CanvasNode) {
@@ -1148,25 +1190,26 @@ export default function Surface(props: SurfaceProps) {
     if (props.readOnly || editing() || labelling() || linking() || (d && d.kind !== "pan") || touchMoving() || menu()) return null;
     const nodes = selectedNodes();
     const edges = canvas().edges.filter((x) => selected().has(x.id));
-    if (!nodes.length && !edges.length) return null;
-    const b = bounds(nodes);
-    if (!b) return { x: size().width / 2, y: 64, below: false, nodes, edges };
+    const pen = selectedStrokeIds().length;
+    if (!nodes.length && !edges.length && !pen) return null;
+    const b = bounds(itemBoxes(canvas(), selectedItems()));
+    if (!b) return { x: size().width / 2, y: 64, below: false, nodes, edges, pen };
     const top = toScreen(view(), b.x + b.width / 2, b.y);
     const bottom = toScreen(view(), b.x, b.y + b.height);
     const below = top.y < 110;
     // The bar's width, roughly: its buttons and padding; kept on screen.
-    const half = ((edges.length && !nodes.length ? 3 : nodes.length === 1 ? 5 : 4) * (phone() ? 44 : 28) + 12) / 2;
+    const half = ((!nodes.length ? 3 : nodes.length === 1 ? 5 : 4) * (phone() ? 44 : 28) + 12) / 2;
     const x = Math.max(8 + half, Math.min(size().width - 8 - half, top.x));
     const y = below ? Math.min(bottom.y + 12, size().height - 120) : top.y - 12;
     if (y < 0 || y > size().height || bottom.x > size().width + b.width * view().zoom) return null;
-    return { x, y, below, nodes, edges };
+    return { x, y, below, nodes, edges, pen };
   });
   // The bar's buttons change only with what kind of selection it is, not as
   // the bar follows a pan, zoom or drag.
   const barKind = createMemo(() => {
     const b = bar();
     if (!b) return null;
-    return b.nodes.length === 1 && b.nodes[0].type !== "group" && !b.edges.length ? "card" : b.nodes.length ? "cards" : "arrows";
+    return b.nodes.length === 1 && b.nodes[0].type !== "group" && !b.edges.length && !b.pen ? "card" : b.nodes.length || b.pen ? "cards" : "arrows";
   });
   const barActions = createMemo(() => {
     const kind = barKind();
@@ -1261,7 +1304,7 @@ export default function Surface(props: SurfaceProps) {
         // A press captures the pointer to the surface, so the browser aims
         // the double-click at the surface itself; find what is under it.
         const target = (e.target === root ? document.elementFromPoint?.(e.clientX, e.clientY) : e.target as Element) ?? root;
-        if (target.closest(LIVE) || target.closest(".canvas-edge")) return;
+        if (target.closest(LIVE) || target.closest(".canvas-edge") || strokeHit(e.clientX, e.clientY)) return;
         const id = target.closest<HTMLElement>("[data-node]")?.dataset.node;
         const n = id ? node(id) : undefined;
         if (n) { if (editing() !== n.id) open(n); return; }
@@ -1311,6 +1354,19 @@ export default function Surface(props: SurfaceProps) {
         <Show when={(() => { const d = drag(); return d?.kind === "marquee" ? marqueeBox(d) : null; })()}>
           {(b) => <div class="canvas-marquee" style={{ left: `${b().x}px`, top: `${b().y}px`, width: `${b().width}px`, height: `${b().height}px`, "border-width": `${1 / view().zoom}px` }} />}
         </Show>
+        {/* A selected stroke's outline, which also takes focus for the keyboard
+            and screen readers: the strokes' own SVG is hidden from them. */}
+        <For each={selectedStrokeIds()}>
+          {(id) => {
+            const b = createMemo(() => { const s = strokeById().get(id); return s ? strokeBox(s) : null; });
+            return (
+              <Show when={b()}>
+                {(b) => <div class="canvas-stroke-box" data-stroke={id} tabindex="-1" role="img" aria-label="Pen stroke" aria-description="Selected."
+                  style={{ left: `${b().x - STROKE_PAD}px`, top: `${b().y - STROKE_PAD}px`, width: `${b().width + STROKE_PAD * 2}px`, height: `${b().height + STROKE_PAD * 2}px` }} />}
+              </Show>
+            );
+          }}
+        </For>
         {props.ink?.(inkSlot)}
       </div>
       <Show when={!canvas().nodes.length}>
@@ -1323,10 +1379,11 @@ export default function Surface(props: SurfaceProps) {
       </Show>
       <div class="sr-only" role="status">{said()}</div>
       <ZoomPill zoom={view().zoom} onStep={(f) => setView(zoomAt(view(), size().width / 2, size().height / 2, f))} onFit={() => setView(fitView())} onActual={zoomActual}
-        onSelection={selectedNodes().length ? zoomToSelection : undefined} />
+        onSelection={selectedItems().length ? zoomToSelection : undefined} />
       <Show when={bar()}>{(b) => (
         <SelectionBar x={b().x} y={b().y} below={b().below}
-          colour={{ value: colourOf([...b().nodes, ...b().edges].map((x) => x.id)) || "none", choose: (v) => setColour([...b().nodes, ...b().edges].map((x) => x.id), v) }}
+          // For cards and arrows only: strokes keep the colour they were drawn in.
+          colour={b().nodes.length || b().edges.length ? { value: colourOf([...b().nodes, ...b().edges].map((x) => x.id)) || "none", choose: (v) => setColour([...b().nodes, ...b().edges].map((x) => x.id), v) } : undefined}
           actions={barActions()}
           onMore={(p) => openMenu(p.x, p.y, true)} />
       )}</Show>
@@ -1413,24 +1470,32 @@ function EdgeLabel(props: { canvas: Canvas; id: string; onDone: (label: string |
   );
 }
 
-// `current` with the deleted nodes and edges back, each node at its old
-// place in the drawing order, and nothing else changed.
-export function putBack(current: Canvas, before: Canvas, nodes: readonly CanvasNode[], edges: readonly CanvasEdge[]): Canvas {
-  const have = new Set(current.nodes.map((n) => n.id));
-  const out = [...current.nodes];
-  for (const n of nodes) {
+// `current` with the deleted nodes, edges and strokes back, each node and
+// stroke at its old place in the drawing order, and nothing else changed.
+export function putBack(current: Canvas, before: Canvas, nodes: readonly CanvasNode[], edges: readonly CanvasEdge[], strokes: readonly Stroke[] = []): Canvas {
+  const out = restore(current.nodes, before.nodes, nodes);
+  const have = new Set(out.map((n) => n.id));
+  const edgeIds = new Set(current.edges.map((e) => e.id));
+  const back = edges.filter((e) => !edgeIds.has(e.id) && have.has(e.fromNode) && have.has(e.toNode));
+  const next = { ...current, nodes: out, edges: [...current.edges, ...back] };
+  return strokes.length ? writeInk(next, restore(readInk(current), readInk(before), strokes)) : next;
+}
+
+// `current` with `gone` put back, each after the nearest item that was below
+// it in `before` and is still there.
+function restore<T extends { id: string }>(current: readonly T[], before: readonly T[], gone: readonly T[]): T[] {
+  const have = new Set(current.map((n) => n.id));
+  const out = [...current];
+  for (const n of gone) {
     if (have.has(n.id)) continue;
-    const prev = before.nodes.findIndex((x) => x.id === n.id);
-    // After the nearest node that was below it and is still there.
+    const prev = before.findIndex((x) => x.id === n.id);
     let at = 0;
     for (let i = prev - 1; i >= 0; i--) {
-      const j = out.findIndex((x) => x.id === before.nodes[i].id);
+      const j = out.findIndex((x) => x.id === before[i].id);
       if (j >= 0) { at = j + 1; break; }
     }
     out.splice(at, 0, n);
     have.add(n.id);
   }
-  const edgeIds = new Set(current.edges.map((e) => e.id));
-  const back = edges.filter((e) => !edgeIds.has(e.id) && have.has(e.fromNode) && have.has(e.toNode));
-  return { ...current, nodes: out, edges: [...current.edges, ...back] };
+  return out;
 }
