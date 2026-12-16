@@ -1,7 +1,7 @@
 name: Release
 
 # script/release commits a version bump and tags it, from a terminal or from
-# the Cut a release workflow. Pushing a v* tag, or running this workflow on
+# the Make a release workflow. Pushing a v* tag, or running this workflow on
 # one, builds the Linux desktop app, the signed Android APK, the browser
 # extension zip, the standalone server and runner, and the web app and community extensions the
 # standalone server serves, and publishes them as a GitHub release.
@@ -11,8 +11,13 @@ name: Release
 on:
   push:
     tags: [ 'v*' ]
-  # Cut a release starts it on the tag it pushed.
+  # Make a release starts it on the tag it pushed.
   workflow_dispatch:
+    inputs:
+      prerelease:
+        description: Mark the release as a pre-release
+        type: boolean
+        default: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -403,6 +408,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
+          PRERELEASE: ${{ inputs.prerelease }}
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release edit "$TAG" --notes-file notes.md
@@ -410,5 +416,6 @@ jobs:
           else
             prerelease=()
             case "$TAG" in *-*) prerelease=(--prerelease) ;; esac
+            [[ $PRERELEASE == true ]] && prerelease=(--prerelease)
             gh release create "$TAG" --verify-tag --title "Aquamarine $TAG" --notes-file notes.md "${prerelease[@]}" dist/*
           fi
