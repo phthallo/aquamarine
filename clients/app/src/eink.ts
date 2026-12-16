@@ -81,7 +81,8 @@ const SHAPES: Record<string, string> = {
   green: "border-radius: 0; clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);",
   amber: "border-radius: 0; clip-path: polygon(50% 0, 100% 100%, 0 100%);",
   rose: "border-radius: 1px; border: 1.5px solid #000; background: none;",
-  violet: "border-radius: 0; clip-path: polygon(0 0, 100% 0, 50% 100%);"
+  violet: "border-radius: 0; clip-path: polygon(0 0, 100% 0, 50% 100%);",
+  orange: "border-radius: 0; clip-path: polygon(0 50%, 100% 0, 100% 100%);"
 };
 
 const DOTS = `:is(.dot, .tag-dot)`;
@@ -145,7 +146,23 @@ ${E} .tl-now { background: #fff; border-color: #000; }
 ${E} .tl-row.now > i { box-shadow: none; }
 
 ${E} ${DOTS} { background: #000; }
-${HUES.filter((h) => SHAPES[h]).map((h) => `${E} ${DOTS}.c-${h}, ${E} .c-${h} > .dot, ${E} .c-${h} .dot { ${SHAPES[h]} }`).join("\n")}
+${HUES.filter((h) => SHAPES[h]).map((h) => `${E} ${DOTS}.c-${h}, ${E} .c-${h} > .dot, ${E} .c-${h} .dot, ${E} .ext-dot.ext-hue-${h}::before { ${SHAPES[h]} }`).join("\n")}
+
+${E} :is(.meter, .focus .bar, .bars .bar > i) { background: #fff; box-shadow: inset 0 0 0 1px #000; }
+${E} .meter { --meter-h: 6px; }
+${E} .bars .bar.peak > i { background: #000; }
+
+${E} .preset { background: #fff; color: #000; border-color: var(--line); }
+${E} .preset .swatches { display: none; }
+${E} .preset[aria-pressed="true"] { border-color: #000; }
+${E} .preset[aria-pressed="true"]::after { color: #000; }
+
+${E} .ext-avatar { background: #fff; box-shadow: inset 0 0 0 1px #000; color: #000; }
+${E} :is(.ext-note, .ext-ref):not(.unavailable) { background: none; text-decoration: underline; text-underline-offset: 2px; }
+/* The strip scrolls sideways, so it clips a tab border pulled over its own border. */
+${E} .ext-tabs { border-bottom: 0; box-shadow: inset 0 -1px var(--line); }
+${E} .ext-tabs > button { border-bottom-width: 1px; margin-bottom: 0; }
+${E} .ext-tabs > button[aria-current="page"] { border-bottom-color: #000; color: #000; font-weight: 600; }
 `;
 
 const BOLD_CSS = `

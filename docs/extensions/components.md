@@ -51,7 +51,7 @@ Text and lists:
 | `ext-rows` | A list of rows. A row that opens something is a `button.ext-item` holding `ext-item-text` (a `strong` title and a second line). `ext-row-end` holds controls at the end of a row. |
 | `ext-chips` | A list of small chips. `ext-tag-chips` holds `ui.tag` chips, and `ext-tags` puts them at the end of a row. |
 | `ext-facts-list` | A `dl` of labels and values. `ext-facts-aligned` gives the labels one width. |
-| `ext-dot` | A coloured dot before the text, in the colour of an `ext-hue-*` class on the same element: `gray`, `blue`, `teal`, `green`, `amber`, `orange`, `rose` or `violet`. With no hue the dot is grey. The hues are lighter in dark themes. In `ui.style`, use `var(--hue)` for fills and borders, never as text colour: some hues are too light to read as text. |
+| `ext-dot` | A coloured dot before the text, in the colour of an `ext-hue-*` class on the same element: `gray`, `blue`, `teal`, `green`, `amber`, `orange`, `rose` or `violet`. With no hue the dot is grey. The hues are lighter in dark themes. In the e-ink look every hue is black and each has its own shape (circle, square, diamond, triangles, outlined circle and square), as tag and project dots do, so do not tell categories apart by `var(--hue)` alone in `ui.style`. In `ui.style`, use `var(--hue)` for fills and borders, never as text colour: some hues are too light to read as text. |
 | `ext-link` | A button drawn as a link. A plain `a` inside a sentence is underlined. |
 | `ext-summary` | A row above a list: totals on the left, and one `ext-toggle` or `actions` at the end. |
 | `ext-figures` | Lines of figures, smaller after the first. `ext-figure` is the one large number. |
