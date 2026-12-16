@@ -3386,7 +3386,12 @@ button.ext-more { display: flex; margin: 12px auto 0; }
 /* Above the medium and compact panes' page padding, which leaves room for
    a page to scroll past its end; the grid scrolls inside itself instead. */
 .main > .page.wide.calendar-page { padding-bottom: 16px; }
-.widget-body.screen > .page.calendar-page { padding-bottom: 12px; }
+/* In a tile the same inset on all four sides, and no scrollbar gutter
+   reserved on the right: the grid scrolls inside itself, so the tile scrolls
+   only when it is too short for the page. */
+.widget-body.screen:has(> .page.calendar-page) { scrollbar-gutter: auto; }
+.widget-body.screen > .page.calendar-page { padding: 16px; }
+[data-tile="compact"] > .widget-body.screen > .page.calendar-page { padding: 12px; }
 .calendar-page > header { flex: none; }
 .calendar-page > header.compact { flex-wrap: nowrap; }
 /* The title group's basis, not the title, decides when the header wraps,
