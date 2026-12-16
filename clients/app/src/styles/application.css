@@ -98,8 +98,10 @@
   --heading-rule-gap: 0px;
   /* One row of a list in a pane widget, with --text-sm text. */
   --row-widget: 32px;
-  /* One button scale for .btn* and the solid-ui Button (src/ui/button.tsx). */
-  --btn-h: 34px;
+  /* One button scale for .btn* and the solid-ui Button (src/ui/button.tsx).
+     --btn-h is also the height of every one-line field and select, so a
+     button beside a field lines up with it. */
+  --btn-h: 36px;
   --btn-h-sm: 30px;
   --btn-h-lg: 40px;
   --btn-pad: 14px;
@@ -410,8 +412,8 @@ details[open] > summary::before { content: "▾ "; }
 .field .hint { font-size: var(--text-sm); }
 .ext-html input:not([type]), input[type="text"], input[type="email"], input[type="password"], input[type="number"], input[type="time"], input[type="date"], input[type="datetime-local"], input[type="url"], input[type="search"], select, textarea {
   width: 100%;
-  min-height: 36px;
-  padding: 6px 10px;
+  min-height: var(--btn-h);
+  padding: 4px 10px;
 }
 /* Resting field looks sit in a layer under every unlayered component rule,
    so a component that clears a border never fights the defaults or a
@@ -428,8 +430,21 @@ details[open] > summary::before { content: "▾ "; }
   input:user-invalid { border-color: var(--danger); }
 }
 :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]), textarea, select):focus-visible { outline: none; border-color: var(--accent); }
-textarea { min-height: 96px; resize: vertical; line-height: 1.5; }
-select { appearance: auto; }
+textarea { min-height: 96px; padding-block: 6px; resize: vertical; line-height: 1.5; }
+/* One chevron for native selects, .tz-trigger and the extension toolkit's
+   .ext-select-button. A native select keeps its keyboard and screen reader
+   behaviour; only the browser's arrow is swapped. WebKitGTK draws
+   `appearance: auto` selects as raised GTK buttons that ignore border and
+   background. Rules that pad these controls set padding-left only. */
+select:not([multiple], [size]), .tz-trigger, .ext-select-button {
+  appearance: none;
+  padding-right: 28px;
+  background-image: linear-gradient(45deg, transparent 50%, var(--ink-3) 50%, var(--ink-3) calc(50% + 1.2px), transparent calc(50% + 1.2px)),
+    linear-gradient(-45deg, transparent 50%, var(--ink-3) 50%, var(--ink-3) calc(50% + 1.2px), transparent calc(50% + 1.2px));
+  background-size: 4px 4px;
+  background-position: calc(100% - 14px) 50%, calc(100% - 10px) 50%;
+  background-repeat: no-repeat;
+}
 .check { display: flex; align-items: center; gap: 8px; min-height: 28px; font-size: var(--text-base); }
 .check input { width: 16px; height: 16px; margin: 0; }
 .choices { display: flex; gap: 6px; flex-wrap: wrap; }
@@ -454,7 +469,9 @@ select { appearance: auto; }
 @media (hover: hover) and (pointer: fine) { .check-btn:hover { border-color: var(--accent); color: var(--accent-text); } }
 .check-btn:active { transform: scale(0.9); }
 .check-btn.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
-.chip { display: inline-flex; align-items: center; gap: 4px; font-size: var(--text-xs); padding: 1px 7px; border-radius: 999px; background: var(--surface-2); color: var(--ink-2); line-height: 1.6; white-space: nowrap; }
+.chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; font-size: var(--text-xs); padding: 1px 7px; border-radius: 999px; background: var(--surface-2); color: var(--ink-2); line-height: 1.6; white-space: nowrap; }
+/* A name too long for the chip ends in an ellipsis. */
+.chip > .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .chip.proj { background: color-mix(in srgb, var(--c) 14%, var(--bg)); color: var(--c-ink, var(--c)); }
 .chip.agent.workflow { border: 1px dashed var(--line-strong); }
 .chip.tag::before { content: "#"; opacity: 0.6; }
@@ -495,7 +512,8 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
 /* Task views (shared with the desktop app) */
 .view { min-width: 0; }
 .vfilter { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: -8px 0 12px; }
-.vfilter input, .vfilter select { min-height: 30px; padding: 0 8px; font-size: var(--text-sm); width: auto; }
+.vfilter input, .vfilter select { min-height: 30px; padding-block: 0; padding-left: 8px; font-size: var(--text-sm); width: auto; }
+.vfilter input { padding-right: 8px; }
 .vfilter input[type="search"] { flex: 1 1 100px; max-width: 200px; }
 .vfilter input[type="date"] { width: 118px; padding: 0 4px; }
 .vfilter.active { padding: 4px 6px; border-radius: var(--radius); background: var(--accent-soft); }
@@ -788,8 +806,6 @@ dialog { border: 1px solid var(--line); border-radius: var(--radius-lg); backgro
   :root :is(.side nav a, .side nav button.nav) { min-height: var(--row); }
   :root .tl-head .q-chip { min-width: 44px; min-height: 44px; }
   :root :is(.task-editor, .event-editor) :is(input:not([type="checkbox"], [type="radio"]), select, .tz-trigger) { min-height: 44px; }
-  /* Without :root, so a component that sizes its own inline fields keeps them. */
-  .ext-html input:not([type]), input[type="text"], input[type="email"], input[type="password"], input[type="number"], input[type="time"], input[type="date"], input[type="datetime-local"], input[type="url"], input[type="search"], select { min-height: 44px; }
   :root :is(.tz-trigger, .preset) { min-height: 44px; }
   :root button.more { min-width: 44px; }
   :root .format-menu :is(button, .link-form input) { min-width: 44px; height: 44px; }

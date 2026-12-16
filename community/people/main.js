@@ -412,12 +412,12 @@ function listPage(everyone, interactions, ideas) {
   const all = shown.length
     ? `<section class="section"><h2>${filtering ? "Matches" : "Everyone"} <span class="count">${shown.length}</span></h2><ul class="ext-rows">${shown.map((p) => row(p, detail(p), p.data.archived ? "Archived" : tagsOf(p))).join("")}</ul></section>`
     : filtering
-      ? `<div class="ext-empty"><p>No one matches.</p><button type="button" class="btn" data-action="${list.clearAction}">Show everyone</button></div>`
+      ? `<div class="ext-empty"><p>Nothing matches these filters</p><button type="button" class="btn" data-action="${list.clearAction}">Clear filters</button></div>`
       : everyone.length
-        ? `<div class="ext-empty"><p>Everyone is archived.</p><button type="button" class="btn" data-go="new">Add person</button></div>`
-        : `<div class="ext-empty"><p>No one yet</p><button type="button" class="btn" data-go="new">Add person</button></div>`;
+        ? `<div class="ext-empty"><p>Everyone is archived</p><button type="button" class="btn" data-go="new">New person</button></div>`
+        : `<div class="ext-empty"><p>No people yet</p><button type="button" class="btn" data-go="new">New person</button></div>`;
   // The empty state has its own add button.
-  const actions = shown.length || filtering ? `<div class="actions">${aquamarine.ui.overflowMenu([{ label: "Add person", icon: "plus", go: "new", primary: true }])}</div>` : "";
+  const actions = shown.length || filtering ? `<div class="actions">${aquamarine.ui.overflowMenu([{ label: "New person", icon: "plus", go: "new", primary: true }])}</div>` : "";
   return `<header><h1>People</h1>${actions}</header>` +
     (everyone.length >= SEARCH_FROM || filtering ? toolbar : "") + soonHtml + dueHtml + favoritesHtml + all;
 }

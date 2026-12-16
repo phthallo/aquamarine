@@ -6,7 +6,8 @@
 //
 // The full check runs against script/drive-server with a session from
 // `node script/drive.mjs seed`, like drive.mjs. It opens the home page that
-// server answers and the app at the same content width, and compares, group
+// server answers, checks that its Today pane draws, and opens the app at the
+// same content width, and compares, group
 // by group, the accessible names of the app's controls with the copy's
 // data-label attributes, in order: the sidebar, the tab strip, and the
 // Calendar, Lists and Notes headers. Extension tabs are left out, since the
@@ -75,6 +76,10 @@ async function checkControls() {
   try {
     const home = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     await home.goto(`${session.server}/`);
+    // The Today pane is drawn by the client build's site script, which the
+    // server only links when its AQUAMARINE_WEB_DIST holds a site.html.
+    const today = await home.waitForFunction(() => document.querySelector("[data-app-preview]")?.shadowRoot?.textContent?.trim(), null, { timeout: 20000 }).then(() => true, () => false);
+    if (!today) failures.push("home page: the Today pane is empty: the server found no site.html in its client build (AQUAMARINE_WEB_DIST, default clients/app/dist)");
     const copy = await home.evaluate(([fn]) => {
       const labels = new Function(`return (${fn})`)();
       return {

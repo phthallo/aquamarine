@@ -70,7 +70,7 @@ export function AddRow(props: AddRowProps) {
           maxLength={props.maxLength}
           onInput={(e) => { setValue(e.currentTarget.value); setError(""); }}
         />
-        <Button size="sm" variant="outline" type="submit" disabled={!value().trim()} aria-disabled={busy() || undefined}>{props.submit ?? "Add"}</Button>
+        <Button variant="outline" type="submit" disabled={!value().trim()} aria-disabled={busy() || undefined}>{props.submit ?? "Add"}</Button>
       </div>
       <Show when={props.details && !!value().trim()}>
         <div class="add-row-details">{props.details!(() => value().trim())}</div>
