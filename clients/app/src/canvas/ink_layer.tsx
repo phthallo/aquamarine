@@ -6,6 +6,8 @@
 // while the pen or eraser tool is on, before the surface sees it (see
 // ./pen_input.ts); touch always goes on to the surface. One stroke is one
 // undo step, and so is one eraser press, however many strokes it removes.
+// While Ctrl (Cmd) is held, the Select tool is on and shown in the toolbar
+// until the key lifts.
 
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, untrack } from "solid-js";
 import { Portal } from "solid-js/web";
@@ -21,7 +23,7 @@ import { presetVar } from "./model";
 import { erasedBy, INK_SIZES, makeStroke, readInk, strokeBounds, writeInk, type InkPoint, type Sample, type Stroke } from "./ink";
 import { drawnRect, MARGIN, overlaps, type Box } from "./viewport";
 import { loadFreehand, strokePath } from "./ink_path";
-import { PenInput, type Tool } from "./pen_input";
+import { PenInput, selectModifier, type Tool } from "./pen_input";
 import type { InkSlot } from "./surface";
 import "../styles/canvas_ink.css";
 
@@ -61,8 +63,10 @@ type Freehand = Awaited<ReturnType<typeof loadFreehand>>;
 export function InkLayer(props: { slot: InkSlot }) {
   const slot = props.slot;
   const [chosenTool, setTool] = createSignal<Tool>("select");
+  // Ctrl or Cmd held: Select stands in for the chosen tool until it lifts.
+  const [held, setHeld] = createSignal(false);
   // The Hand tool is desktop only, so a narrow canvas falls back to Select.
-  const tool = (): Tool => (narrow() && chosenTool() === "hand" ? "select" : chosenTool());
+  const tool = (): Tool => (held() || (narrow() && chosenTool() === "hand") ? "select" : chosenTool());
   const [size, setSize] = createSignal<number>(INK_SIZES[1]);
   const [color, setColor] = createSignal<string | undefined>(undefined);
   const [colorsOpen, setColorsOpen] = createSignal(false);
@@ -156,6 +160,7 @@ export function InkLayer(props: { slot: InkSlot }) {
 
   function down(e: PointerEvent) {
     took = false;
+    setHeld(selectModifier(e));
     if (inTools(e)) {
       // The tools' own buttons; the surface must not pan or select from them.
       e.stopPropagation();
@@ -239,8 +244,17 @@ export function InkLayer(props: { slot: InkSlot }) {
     e.preventDefault();
   }
 
+  // On window and capturing, so the toolbar follows Ctrl wherever focus is,
+  // the toolbar's own key handler cannot hide it, and a release outside the
+  // canvas or a switch away still ends it.
+  const modifier = (e: KeyboardEvent) => { if (e.key === "Control" || e.key === "Meta") setHeld(e.type === "keydown"); };
+  const release = () => setHeld(false);
+
   onMount(() => {
     const root = slot.root;
+    window.addEventListener("keydown", modifier, true);
+    window.addEventListener("keyup", modifier, true);
+    window.addEventListener("blur", release);
     root.addEventListener("pointerdown", down, true);
     root.addEventListener("pointermove", move, true);
     root.addEventListener("pointerup", up, true);
@@ -254,6 +268,9 @@ export function InkLayer(props: { slot: InkSlot }) {
     setMounted(true);
     onCleanup(() => {
       ro.disconnect();
+      window.removeEventListener("keydown", modifier, true);
+      window.removeEventListener("keyup", modifier, true);
+      window.removeEventListener("blur", release);
       root.removeEventListener("pointerdown", down, true);
       root.removeEventListener("pointermove", move, true);
       root.removeEventListener("pointerup", up, true);
@@ -315,7 +332,8 @@ export function InkLayer(props: { slot: InkSlot }) {
               </PopoverContent>
             </Popover>
             <Show when={slot.openAdd}>{(go) => <IconButton size="sm" label="Add note or record" title="Add note or record ([[)" onClick={() => go()()}><Plus size={14} /></IconButton>}</Show>
-            <Show when={tool() === "pen"}>
+            {/* The chosen tool's, so holding Ctrl does not shift the toolbar. */}
+            <Show when={chosenTool() === "pen"}>
               <Show when={!narrow()}>{sizes()}</Show>
               <Popover open={colorsOpen()} onOpenChange={setColorsOpen} placement="top">
                 <PopoverTrigger as={IconButton} size="sm" label={narrow() ? "Size and colour" : `Colour: ${capital(swatchOf(color()))}`}>

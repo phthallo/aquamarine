@@ -447,6 +447,27 @@ describe("canvas surface", () => {
     expect(selectedIds(surface)).toEqual([]);
   });
 
+  it("selects with Shift or Ctrl held under the Hand tool, and a click without a drag narrows a selection to the card clicked", () => {
+    const { surface } = mount({ nodes: [card("A", 0), card("B", 300)], edges: [] });
+    surface.dataset.inkTool = "hand";
+    const before = view(surface);
+    const click = (id: string, mods: { shiftKey?: boolean; ctrlKey?: boolean } = {}) => {
+      const el = surface.querySelector(`[data-node="${id}"]`)!;
+      for (const type of ["pointerdown", "pointerup"]) el.dispatchEvent(new MouseEvent(type, { bubbles: true, button: 0, ...mods }));
+    };
+    click("A", { ctrlKey: true });
+    expect(selectedIds(surface)).toEqual(["A"]);
+    click("B", { shiftKey: true });
+    expect(selectedIds(surface)).toEqual(["A", "B"]);
+    click("A", { ctrlKey: true });
+    expect(selectedIds(surface)).toEqual(["A"]);
+    click("B", { ctrlKey: true, shiftKey: true });
+    expect(selectedIds(surface)).toEqual(["A", "B"]);
+    click("B", { shiftKey: true });
+    expect(selectedIds(surface)).toEqual(["A"]);
+    expect(view(surface)).toEqual(before);
+  });
+
   it("pans with a drag while Space is held, with the middle button and with the Hand tool, selecting nothing", () => {
     const { surface, key } = mount({ nodes: [card("A", 0), card("B", 300)], edges: [] });
     const m = pointer(surface, "mouse");

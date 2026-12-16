@@ -5,10 +5,11 @@
 //
 // Pointer: drag empty space to select with a box (Shift adds to the
 // selection); Space+drag, the middle button or the Hand tool (H) to pan; the
-// wheel pans, Ctrl+wheel zooms. Touch (./touch.ts): one finger pans, a tap
-// selects and a second tap opens, a long press adds a card to the selection
-// and drags it, or on empty space draws a box, two fingers pinch. Fingers do
-// nothing while a pen draws.
+// wheel pans, Ctrl+wheel zooms. A press with Shift or Ctrl held acts as the
+// Select tool whatever tool is on (pressTool in ./pen_input.ts). Touch
+// (./touch.ts): one finger pans, a tap selects and a second tap opens, a long
+// press adds a card to the selection and drags it, or on empty space draws a
+// box, two fingers pinch. Fingers do nothing while a pen draws.
 // Keys: + - 0, arrows, Tab, Enter, Escape, Delete, Ctrl+D, Ctrl+G, Ctrl+] and Ctrl+[, Ctrl+Z.
 
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack, type Accessor, type JSX } from "solid-js";
@@ -23,6 +24,7 @@ import { colourStyle, customLine } from "./colour";
 import { COLOURS, PointMenu, SelectionBar, ZoomPill, type MenuEntry } from "./controls";
 import { anchor, edgePoints, Edges, facingSides, labelAt, type Point } from "./edges";
 import { backgroundOf, BACKGROUNDS, baseName, fileNoteTitle, parseCanvas, presetVar, serializeCanvas, shapeOf, type Canvas, type CanvasEdge, type CanvasNode, type Side } from "./model";
+import { pressTool, type Tool } from "./pen_input";
 import { TouchGestures, type Gesture } from "./touch";
 import { bounds, cull, DOM_CAP, drawnRect, fit, keepMounted, levelFor, openingView, panBy, readingOrder, toCanvas, toScreen, transformCss, wheelFactor, zoomAt, type Box, type Level, type View } from "./viewport";
 import "../styles/canvas.css";
@@ -152,7 +154,7 @@ export function cardTitle(node: CanvasNode): string {
 
 type Drag =
   | { kind: "pan"; id: number; x: number; y: number; start: View; moved: boolean }
-  | { kind: "move"; id: number; x: number; y: number; before: Canvas; ids: string[]; moved: boolean; box: Box | null; others: Box[] }
+  | { kind: "move"; id: number; x: number; y: number; before: Canvas; ids: string[]; moved: boolean; box: Box | null; others: Box[]; only: string | null }
   | { kind: "resize"; id: number; x: number; y: number; before: Canvas; node: CanvasNode }
   | { kind: "marquee"; id: number; from: Point; to: Point; add: Set<string> }
   | { kind: "edge"; id: number; from: string; side: Side; to: Point };
@@ -430,13 +432,13 @@ export default function Surface(props: SurfaceProps) {
   }
 
   // A drag of the selection, snapping to the cards that stay put.
-  function moveDrag(id: number, x: number, y: number): Drag {
+  function moveDrag(id: number, x: number, y: number, only: string | null = null): Drag {
     const ids = [...selected()].filter((s) => byId().has(s));
     const all = moving(canvas(), ids);
     const box = bounds(canvas().nodes.filter((n) => all.has(n.id)));
     const near = box ? drawnRect(view(), size().width, size().height) : null;
     const others = near ? canvas().nodes.filter((n) => !all.has(n.id) && n.x < near.x + near.width && near.x < n.x + n.width && n.y < near.y + near.height && near.y < n.y + n.height) : [];
-    return { kind: "move", id, x, y, before: canvas(), ids, moved: false, box, others };
+    return { kind: "move", id, x, y, before: canvas(), ids, moved: false, box, others, only };
   }
 
   function onPointerDown(e: PointerEvent) {
@@ -471,7 +473,7 @@ export default function Surface(props: SurfaceProps) {
     }
     if (e.pointerType === "mouse" && e.button !== 0 && e.button !== 1) return;
     root.setPointerCapture?.(e.pointerId);
-    const panning = e.button === 1 || space() || root.dataset.inkTool === "hand";
+    const panning = e.button === 1 || space() || pressTool((root.dataset.inkTool ?? "select") as Tool, e) === "hand";
     const handle = target.closest<HTMLElement>("[data-handle]");
     const card = target.closest<HTMLElement>("[data-node]");
     if (!panning && handle && card && !props.readOnly) {
@@ -488,9 +490,12 @@ export default function Surface(props: SurfaceProps) {
     }
     if (!panning && card) {
       const id = card.dataset.node!;
+      // A click that does not move on a card of a larger selection selects
+      // only that card when it lifts; a drag moves the whole selection.
+      const only = !e.shiftKey && isSelected(id) && selected().size > 1 ? id : null;
       if (e.shiftKey) select(id, true);
       else if (!isSelected(id)) setSelected(new Set([id]));
-      if (!props.readOnly && isSelected(id)) setDrag(moveDrag(e.pointerId, e.clientX, e.clientY));
+      if (isSelected(id)) setDrag(moveDrag(e.pointerId, e.clientX, e.clientY, only));
       return;
     }
     // A drag on empty space selects with a box, Shift adding to the
@@ -516,7 +521,7 @@ export default function Surface(props: SurfaceProps) {
         }
         break;
       case "move":
-        if (far || d.moved) {
+        if (!props.readOnly && (far || d.moved)) {
           const z = view().zoom;
           let dx = (e.clientX - d.x) / z, dy = (e.clientY - d.y) / z;
           // Alt moves freely.
@@ -554,6 +559,7 @@ export default function Surface(props: SurfaceProps) {
         break;
       case "move":
         if (d.moved) commit(canvas(), d.before);
+        else if (d.only) setSelected(new Set([d.only]));
         break;
       case "resize":
         commit(canvas(), d.before);

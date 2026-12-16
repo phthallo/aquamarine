@@ -10,6 +10,9 @@
 // - A mouse inks with the primary button while the pen or eraser tool is on;
 //   with the select tool it is left to the surface.
 // - While the surface pans (Space held, or the Hand tool), nothing inks.
+// - Shift or Ctrl (Cmd) held at the press makes it a select tool press in
+//   every tool (pressTool), so a modifier click selects and a modifier drag
+//   moves or draws a selection box instead of inking or panning.
 // - Touch never inks. Fingers pan, pinch and select through the surface's
 //   touch gestures (./touch.ts), which ignore them while a stroke is drawn.
 // - Pressure is the pen's own; mouse strokes have none and are drawn with
@@ -26,9 +29,20 @@ export interface PointerLike {
   clientX: number;
   clientY: number;
   getCoalescedEvents?: () => PointerLike[];
+  shiftKey?: boolean;
+  ctrlKey?: boolean;
+  metaKey?: boolean;
 }
 
 export type Tool = "select" | "hand" | "pen" | "eraser";
+
+export const selectModifier = (e: { ctrlKey?: boolean; metaKey?: boolean }) => !!(e.ctrlKey || e.metaKey);
+
+// The tool a press acts with: the chosen one, or Select while Shift, Ctrl or
+// Cmd is held.
+export function pressTool(tool: Tool, e: { shiftKey?: boolean; ctrlKey?: boolean; metaKey?: boolean }): Tool {
+  return e.shiftKey || selectModifier(e) ? "select" : tool;
+}
 // What a pointerdown does: draw a stroke, erase, or nothing here, so the
 // surface pans, selects or pinches with it.
 export type Down = "draw" | "erase" | "pass";
@@ -47,7 +61,8 @@ export class PenInput {
   get samplesSoFar(): readonly Sample[] { return this.samples; }
 
   // `onCard`: the press is on a card, handle, arrow or card control.
-  down(e: PointerLike, tool: Tool, where: { onCard?: boolean; panning?: boolean } = {}): Down {
+  down(e: PointerLike, chosen: Tool, where: { onCard?: boolean; panning?: boolean } = {}): Down {
+    const tool = pressTool(chosen, e);
     if (this.active || where.panning || tool === "hand") return "pass";
     const pen = e.pointerType === "pen";
     const eraserEnd = pen && (e.buttons & ERASER_BUTTON) !== 0;

@@ -217,6 +217,32 @@ describe("the canvas ink layer", () => {
     expect(root.querySelector('[aria-label="Colour: Red"]')?.getAttribute("aria-expanded")).toBe("false");
   });
 
+  it("acts as Select while Ctrl is held, in the toolbar and for the mouse, and goes back to the pen when it lifts or the window loses focus", () => {
+    const { root, commits, surface, send, press } = mount({ nodes: [], edges: [] });
+    const pressed = () => root.querySelector(".canvas-ink-tools [aria-pressed=true]")?.getAttribute("aria-label");
+    // From the toolbar, which keeps its own keys from the surface.
+    const ctrl = (type: "keydown" | "keyup") => root.querySelector('[aria-label="Pen"]')!.dispatchEvent(new KeyboardEvent(type, { key: "Control", ctrlKey: type === "keydown", bubbles: true }));
+    const click = (init: PointerEventInit = {}) => {
+      send("pointerdown", { pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 10, button: 0, buttons: 1, ...init });
+      send("pointerup", { pointerType: "mouse", pointerId: 1, clientX: 10, clientY: 10, ...init });
+    };
+    press("p");
+    expect(pressed()).toBe("Pen");
+    ctrl("keydown");
+    expect(pressed()).toBe("Select");
+    expect(root.dataset.inkTool).toBe("select");
+    click({ ctrlKey: true });
+    expect(surface).toEqual(["mouse"]);
+    ctrl("keyup");
+    expect(pressed()).toBe("Pen");
+    ctrl("keydown");
+    window.dispatchEvent(new Event("blur"));
+    expect(pressed()).toBe("Pen");
+    expect(commits).toHaveLength(0);
+    click();
+    expect(commits).toHaveLength(1);
+  });
+
   it("asks the surface for a text card from the toolbar's Add text card button", () => {
     const { root, added } = mount({ nodes: [], edges: [] });
     root.querySelector<HTMLElement>('[aria-label="Add text card"]')?.click();
