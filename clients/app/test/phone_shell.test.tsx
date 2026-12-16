@@ -125,12 +125,13 @@ describe("the phone shell", () => {
     dispose();
   });
 
-  it("shows unread notifications on the top bar's bell, which opens them in a sheet", async () => {
+  it("counts unread notifications that need the person on the top bar's bell, which opens them in a sheet", async () => {
     screen(390, 844, "coarse");
     const notification = { id: "n1", kind: "workflow_review", title: "Weekly review is waiting", body: null, path: "/a1/tasks/t1", data: null, read_at: null, created_at: new Date().toISOString() };
-    const { root, dispose } = await mount({ notifications: [notification] });
+    const update = { id: "n2", kind: "extension_updated", title: "Updated People to 2.13.3", body: null, path: "/a1/settings/extensions", data: null, read_at: null, created_at: new Date().toISOString() };
+    const { root, dispose } = await mount({ notifications: [notification, update] });
     const bell = await vi.waitFor(() => {
-      const el = root.querySelector<HTMLElement>(".mobile-bar button[aria-label='Notifications, 1 unread']");
+      const el = root.querySelector<HTMLElement>(".mobile-bar button[aria-label='Notifications, 1 new']");
       expect(el).not.toBeNull();
       return el!;
     });

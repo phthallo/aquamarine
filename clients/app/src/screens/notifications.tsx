@@ -1,8 +1,8 @@
-import { type Component, createMemo, createResource, For, type JSX, Show } from "solid-js";
+import { type Component, createMemo, createResource, createSignal, For, type JSX, Show } from "solid-js";
 import { Dynamic } from "solid-js/web";
-import { ChevronRight } from "lucide-solid";
+import { ChevronDown, ChevronRight } from "lucide-solid";
 import { useStore } from "../solid";
-import type { Store } from "../store";
+import { isRoutineNotification, type Store } from "../store";
 import type { Nav } from "./shell";
 import type { Device, NoticeAction, Notification } from "../types";
 import { confirmFullAccess, scopeKinds, syncedScopes } from "../workflow_access";
@@ -73,25 +73,71 @@ function limitedBody(n: Notification, l: Limited, devices: Device[]) {
   return l.unreached.length ? started : `${started} It ran without web pages, remote servers or your Behaviour instructions.`;
 }
 
+// The server titles an `extension_updated` notification "Updated <name> to <version>".
+function extensionUpdate(n: Notification) {
+  const m = n.kind === "extension_updated" ? n.title.match(/^Updated (.+) to (\S+)$/) : null;
+  return m ? { name: m[1], version: m[2] } : null;
+}
+
+// One row: `n` is shown, `all` is every notification it stands for, and
+// they are marked read together.
+type Item = { n: Notification; all: Notification[]; title: string };
+// `key` stays the same while the row's notifications change, so the row
+// keeps its element and focus. `items`: the extensions a group row opens to.
+type Row = Item & { key: string; attention: boolean; items?: Item[] };
+
+const newest = <T,>(list: T[], at: (x: T) => string) => list.reduce((a, b) => (at(b) > at(a) ? b : a));
+
+// Unread notifications that need the person come first; the rest keep the
+// store's order. A workflow that runs every day says the same thing each
+// time, so its notifications fold into the newest. One day's updates of an
+// extension fold into one row naming the latest version, and a day on which
+// several extensions updated is one row that opens to show them.
+function buildRows(list: Notification[]): Row[] {
+  const folds = new Map<string, Item>();
+  const days = new Map<string, Map<string, Notification[]>>();
+  const out: Row[] = [];
+  for (const n of list) {
+    const update = extensionUpdate(n);
+    if (update) {
+      const day = new Date(n.created_at).toDateString();
+      let names = days.get(day);
+      if (!names) {
+        names = new Map();
+        days.set(day, names);
+        out.push({ n, all: [], title: "", key: `updates ${day}`, attention: false });
+      }
+      names.set(update.name, [...(names.get(update.name) ?? []), n]);
+      continue;
+    }
+    const key = FOLDED.includes(n.kind) && n.path ? `${n.kind} ${n.path}` : null;
+    const fold = key ? folds.get(key) : undefined;
+    if (fold) { fold.all.push(n); continue; }
+    const row: Row = { n, all: [n], title: n.title, key: key ?? n.id, attention: !n.read_at && !isRoutineNotification(n) };
+    if (key) folds.set(key, row);
+    out.push(row);
+  }
+  const rows = out.map((row): Row => {
+    if (row.all.length) return row;
+    // Unread ones come first in the list, so the latest is found by time.
+    const items = [...days.get(row.key.slice("updates ".length))!.values()].map((all) => {
+      const n = newest(all, (x) => x.created_at);
+      const update = extensionUpdate(n)!;
+      return { n, all, title: `${update.name} updated to ${update.version}` };
+    });
+    if (items.length === 1) return { ...row, ...items[0] };
+    const all = items.flatMap((i) => i.all);
+    return { ...row, n: newest(items, (i) => i.n.created_at).n, all, title: `${items.length} extensions updated`, items };
+  });
+  return [...rows.filter((r) => r.attention), ...rows.filter((r) => !r.attention)];
+}
+
 // The sidebar's notification popover, and the phone's sheet, which passes
 // its dialog title as `Title`.
 export function Notifications(props: { store: Store; nav: Pick<Nav, "go" | "task">; Title?: Component<{ children: JSX.Element }> }) {
   const store = useStore(props.store);
-  // A workflow that runs every day says the same thing each time: its
-  // notifications show as one row, the newest, with how many there are.
-  const rows = createMemo(() => {
-    const groups = new Map<string, Notification[]>();
-    const out: { n: Notification; all: Notification[] }[] = [];
-    for (const n of store().notificationList) {
-      const key = FOLDED.includes(n.kind) && n.path ? `${n.kind} ${n.path}` : null;
-      const group = key ? groups.get(key) : undefined;
-      if (group) { group.push(n); continue; }
-      const all = [n];
-      if (key) groups.set(key, all);
-      out.push({ n, all });
-    }
-    return out;
-  });
+  const rows = createMemo(() => buildRows(store().notificationList));
+  const [expanded, setExpanded] = createSignal<string | null>(null);
   const read = (...all: Notification[]) => {
     for (const n of all) if (!n.read_at) attempt(() => props.store.markNotification(n.id));
   };
@@ -121,60 +167,56 @@ export function Notifications(props: { store: Store; nav: Pick<Nav, "go" | "task
     read(n);
     if (access === "full") note(`${l.name} has full access to ${workflowName(n, l) ?? "this workflow"}`);
   }
-  // Title, body and time on lines of their own, the full width of the popover.
-  const text = (n: Notification, all: Notification[], action?: JSX.Element) => (
+  const cls = (item: Item, unread: boolean, extra = "") =>
+    `notif${extra}${unread ? " unread" : ""}${isRoutineNotification(item.n) ? " routine" : ""}`;
+  // The title and its time on one line, the body under them. `title` is
+  // the title's own element, a button on a row whose answers sit beside it.
+  const text = (item: Item, unread: boolean, title?: JSX.Element, body: string | null = item.n.body) => (
     <>
-      <span class="title">{n.title}</span>
-      <Show when={n.body}><span class="text"> {n.body}</span></Show>
-      <span class="meta">
-        <span class="when">{fmtRelative(n.created_at)}</span>
-        <Show when={all.length > 1}><span class="when"> · {all.length} times</span></Show>
-        {action}
+      <span class="mark" aria-hidden="true" />
+      <Show when={unread}><span class="sr-only">Unread: </span></Show>
+      <span class="head">
+        {title ?? <span class="title" title={item.title}>{item.title}</span>}
+        <span class="meta"><span class="when">{fmtRelative(item.n.created_at)}</span></span>
       </span>
+      <Show when={item.all.length > 1 && !isRoutineNotification(item.n)}><span class="meta count">{item.all.length} times</span></Show>
+      <Show when={body}><span class="text">{body}</span></Show>
     </>
   );
-  return (
-    <>
-      <div class="pop-head">
-        <Dynamic component={props.Title ?? "span"}>Notifications</Dynamic>
-        <Show when={store().unreadCount}>
-          <Button size="sm" variant="outline" onClick={() => attempt(() => props.store.readAllNotifications())}>Mark all read</Button>
-        </Show>
-      </div>
-      <For each={rows()} fallback={<EmptyState size="line" title="No notifications" />}>{({ n, all }) => {
-        const unread = all.some((x) => !x.read_at);
-        return (
-        <Show when={!n.actions} fallback={
-          <div class={unread ? "notif plain unread" : "notif plain"}>
-            {text(n, all)}
-            <span class="notif-actions">
-              <For each={n.actions}>{(a, i) => (
-                <Button size="sm" variant={i() === 0 ? "outline" : "ghost"} onClick={() => act(n, a)}>{a.label}</Button>
-              )}</For>
-            </span>
-          </div>
-        }>
+  const row = (item: Item) => {
+    const { n, all } = item;
+    const unread = all.some((x) => !x.read_at);
+    return (
+      <Show when={!n.actions} fallback={
+        <div class={cls(item, unread, " plain")}>
+          {text(item, unread)}
+          <span class="notif-actions">
+            <For each={n.actions}>{(a, i) => (
+              <Button size="sm" variant={i() === 0 ? "outline" : "ghost"} onClick={() => act(n, a)}>{a.label}</Button>
+            )}</For>
+          </span>
+        </div>
+      }>
         <Show when={limited(n)} fallback={
-        // A notification with nowhere to go is text with its own "Mark read",
-        // not a button that opens nothing.
-        <Show
-          when={target(n.path)}
-          fallback={
-            <div class={unread ? "notif plain unread" : "notif plain"}>
-              {text(n, all, <Show when={unread}><Button size="sm" variant="ghost" class="h-6 px-1 py-0" onClick={() => read(...all)}>Mark read</Button></Show>)}
+          // A notification with nowhere to go is text with its own "Mark read",
+          // not a button that opens nothing.
+          <Show when={target(n.path)} fallback={
+            <div class={cls(item, unread, " plain")}>
+              {text(item, unread)}
+              <Show when={unread}>
+                <span class="notif-actions"><Button variant="link" tone="quiet" onClick={() => read(...all)}>Mark read</Button></span>
+              </Show>
             </div>
-          }
-        >
-          <button class={unread ? "notif unread" : "notif"} onClick={() => open(n, all)}>{text(n, all)}<ChevronRight size={16} class="go" aria-hidden="true" /></button>
-        </Show>
+          }>
+            <button type="button" class={cls(item, unread)} onClick={() => open(n, all)}>
+              {text(item, unread)}
+              <ChevronRight size={16} class="go" aria-hidden="true" />
+            </button>
+          </Show>
         }>{(l) => (
           // Its answers sit beside the text, so the row is not one button.
-          <div class={n.read_at ? "notif plain limited" : "notif plain limited unread"}>
-            <span class="head">
-              <button type="button" class="title" onClick={() => open(n)}>{limitedTitle(n, l())}</button>
-              <span class="when">{fmtRelative(n.created_at)}</span>
-            </span>
-            <span class="text">{limitedBody(n, l(), devices() ?? [])}</span>
+          <div class={cls(item, !n.read_at, " plain limited")}>
+            {text(item, !n.read_at, <button type="button" class="title" onClick={() => open(n)}>{limitedTitle(n, l())}</button>, limitedBody(n, l(), devices() ?? []))}
             <Show when={!n.read_at}>
               <span class="notif-actions">
                 <Button size="sm" variant="outline" onClick={() => answer(n, l(), "full")}>Give full access</Button>
@@ -183,9 +225,56 @@ export function Notifications(props: { store: Store; nav: Pick<Nav, "go" | "task
             </Show>
           </div>
         )}</Show>
+      </Show>
+    );
+  };
+  // Opening a day's updates shows each of them, so it marks them read.
+  function toggle(r: Row) {
+    if (expanded() === r.key) return setExpanded(null);
+    setExpanded(r.key);
+    read(...r.all);
+  }
+  const byKey = createMemo(() => new Map(rows().map((r) => [r.key, r])));
+  const keys = createMemo(() => rows().map((r) => r.key), undefined, { equals: (a, b) => a.length === b.length && a.every((k, i) => k === b[i]) });
+  return (
+    <>
+      <div class="pop-head">
+        <Dynamic component={props.Title ?? "span"}>Notifications</Dynamic>
+        <Show when={store().unreadCount}>
+          <Button variant="link" tone="quiet" onClick={() => attempt(() => props.store.readAllNotifications())}>Mark all read</Button>
         </Show>
-        );
-      }}</For>
+      </div>
+      <Show when={rows().length} fallback={<EmptyState size="line" class="notif-empty" title="No notifications" />}>
+        <ul class="notif-list" role="list">
+          <For each={keys()}>{(key, i) => {
+            // The last row under this key, while For removes a key that left.
+            let last: Row;
+            const r = () => (last = byKey().get(key) ?? last);
+            return (
+              <li classList={{ split: i() > 0 && !r().attention && !!byKey().get(keys()[i() - 1])?.attention }}>
+                <Show when={r().items} fallback={<Show when={r()} keyed>{row}</Show>}>{(items) => {
+                  // The button stays while its notifications are marked
+                  // read, so it keeps the focus.
+                  const unread = () => r().all.some((x) => !x.read_at);
+                  return (
+                    <>
+                      <button type="button" class={cls(r(), unread(), " fold")} aria-expanded={expanded() === key ? "true" : "false"} onClick={() => toggle(r())}>
+                        <Show when={r()} keyed>{(cur) => text(cur, unread(), undefined, items().map((item) => extensionUpdate(item.n)!.name).join(", "))}</Show>
+                        <ChevronDown size={16} class="go" aria-hidden="true" />
+                      </button>
+                      <Show when={expanded() === key}>
+                        <ul class="notif-list nested" role="list">
+                          <For each={items()}>{(item) => <li>{row(item)}</li>}</For>
+                        </ul>
+                      </Show>
+                    </>
+                  );
+                }}</Show>
+              </li>
+            );
+          }}</For>
+        </ul>
+      </Show>
     </>
   );
 }

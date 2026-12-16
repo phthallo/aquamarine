@@ -56,6 +56,9 @@ export const FOCUS_MINUTES = 25;
 // The notification this device adds while crash reports are unanswered.
 export const CRASH_NOTICE_ID = "crash-reports-notice";
 const CRASH_NOTICE_KEY = "aquamarine.crash-notice";
+// Notifications that only inform, which the bell's count leaves out. Every
+// other kind, including ones the server adds later, counts.
+export const isRoutineNotification = (n: Notification) => n.kind === "extension_updated";
 // A scheduled task without a length, as the calendar draws it.
 const BLOCK_MINUTES = 30;
 // The server's `MEMORY_LIMIT`, in code points.
@@ -4340,6 +4343,8 @@ export class Store extends EventTarget {
     return [...this.notifications.values(), ...this.notices.values(), ...(notice ? [notice] : [])].sort((a, b) => Number(a.read_at != null) - Number(b.read_at != null) || b.created_at.localeCompare(a.created_at));
   }
   get unreadCount() { return this.notificationList.filter((n) => n.read_at == null).length; }
+  // The bell's count: unread notifications that are not routine.
+  get attentionCount() { return this.notificationList.filter((n) => n.read_at == null && !isRoutineNotification(n)).length; }
   // Notes only; folders and sections are in `pageTree`.
   get pageList() { return [...this.pages.values()].filter((p) => !p.archived_at && isNote(p)).sort(byRecent); }
   // pageList with canvases, for lists that only open what they show.

@@ -170,8 +170,8 @@ describe("notifications popover", () => {
     document.body.append(el);
     const dispose = render(() => <Notifications store={store} nav={nav} />, el);
     const rows = () => [...el.querySelectorAll<HTMLElement>(".notif")];
-    expect(rows().map((r) => [r.querySelector(".title")!.textContent, r.querySelector(".meta")!.textContent!.includes("3 times")])).toEqual([
-      ["News has 1 change to review", true], ["Sort has 1 change to review", false]
+    expect(rows().map((r) => [r.querySelector(".title")!.textContent, r.querySelector(".count")?.textContent])).toEqual([
+      ["News has 1 change to review", "3 times"], ["Sort has 1 change to review", undefined]
     ]);
 
     rows()[0].click();
@@ -179,6 +179,40 @@ describe("notifications popover", () => {
     expect(rows().map((r) => [r.querySelector(".title")!.textContent, r.classList.contains("unread")])).toEqual([
       ["Sort has 1 change to review", true], ["News has 1 change to review", false]
     ]);
+    dispose();
+  });
+
+  it("puts what needs the person first and folds a day's extension updates into one row per extension, which opening marks read", async () => {
+    const update = (id: string, title: string, created_at: string, read_at: string | null = null) => ({ id, kind: "extension_updated", title, body: null, path: "/a1/settings/extensions", read_at, created_at });
+    const server = fakeServer({ notifications: [
+      update("u1", "Updated People to 2.13.2", "2026-12-10T12:10:00Z"),
+      update("u2", "Updated People to 2.13.3", "2026-12-10T12:50:00Z"),
+      update("u3", "Updated Recipes to 1.11.4", "2026-12-10T12:40:00Z"),
+      update("u4", "Updated People to 2.13.1", "2026-12-09T12:00:00Z", "2026-12-09T13:00:00Z"),
+      { id: "f1", kind: "workflow_failed", title: "Inbox sort failed", body: null, path: "/a1/settings/workflows?workflow=w1", read_at: null, created_at: "2026-12-10T08:00:00Z" }
+    ] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    expect([store.unreadCount, store.attentionCount]).toEqual([4, 1]);
+    const nav = { go: vi.fn(), task: vi.fn() } as unknown as Nav;
+    const el = document.createElement("div");
+    document.body.append(el);
+    const dispose = render(() => <Notifications store={store} nav={nav} />, el);
+    const titles = (list: Element) => [...list.querySelectorAll(":scope > li > .notif .title")].map((t) => t.textContent);
+    const list = el.querySelector(".notif-list")!;
+    expect(titles(list)).toEqual(["Inbox sort failed", "2 extensions updated", "People updated to 2.13.1"]);
+
+    const fold = [...el.querySelectorAll<HTMLButtonElement>("button.notif")].find((b) => b.getAttribute("aria-expanded"))!;
+    fold.focus();
+    fold.click();
+    await vi.waitFor(() => expect(store.unreadCount).toBe(1));
+    // Marking them read keeps the same button, and with it the focus.
+    expect(document.activeElement).toBe(fold);
+    expect(fold.getAttribute("aria-expanded")).toBe("true");
+    const nested = el.querySelector(".notif-list.nested")!;
+    expect(titles(nested)).toEqual(["People updated to 2.13.3", "Recipes updated to 1.11.4"]);
+    nested.querySelector<HTMLButtonElement>("button.notif")!.click();
+    expect(nav.go).toHaveBeenCalledWith("settings/extensions");
     dispose();
   });
 

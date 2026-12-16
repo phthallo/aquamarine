@@ -697,9 +697,10 @@ export function Shell(props: { store: Store }) {
   // Focus has its own row there, with the running timer.
   const moreItems = createMemo(() => navItems().filter((item) => !BOTTOM_ROUTES.includes(item.route) && item.route !== "search" && item.route !== "focus"));
   const unreadBadge = () => {
-    const n = store().unreadCount;
+    const n = store().attentionCount;
     return n > 9 ? "9+" : String(n);
   };
+  const bellLabel = () => (store().attentionCount ? `Notifications, ${store().attentionCount} new` : "Notifications");
   // Following a notification closes the popup it came from.
   const popNav: Nav = {
     ...nav,
@@ -898,9 +899,9 @@ export function Shell(props: { store: Store }) {
       <header class="mobile-bar">
         <IconButton size="touch" label="Open sidebar" onClick={() => setDrawer(true)} aria-expanded={drawer() ? "true" : "false"}><Menu size={18} /></IconButton>
         {ws.switcher}
-        <IconButton size="touch" class="bell" label={store().unreadCount ? `Notifications, ${store().unreadCount} unread` : "Notifications"} aria-haspopup="dialog" aria-expanded={notifOpen() ? "true" : "false"} onClick={() => setNotifOpen(true)}>
+        <IconButton size="touch" class="bell" label={bellLabel()} aria-haspopup="dialog" aria-expanded={notifOpen() ? "true" : "false"} onClick={() => setNotifOpen(true)}>
           <Bell size={18} aria-hidden="true" />
-          <Show when={store().unreadCount}><span class="badge" aria-hidden="true">{unreadBadge()}</span></Show>
+          <Show when={store().attentionCount}><span class="badge" aria-hidden="true">{unreadBadge()}</span></Show>
         </IconButton>
         <IconButton size="touch" label="Search and commands" onClick={() => setPaletteOpen(true)}><Search size={18} /></IconButton>
         <MoreButton open={moreOpen()} badge={aiBadge()} onOpen={() => setMoreOpen(true)} ref={(el) => (moreButton = el)} />
@@ -949,11 +950,12 @@ export function Shell(props: { store: Store }) {
               <div class="rail-nav">{sideNav()}</div>
               <div class="rail-end">
                 <Popover open={notifOpen()} onOpenChange={setNotifOpen} placement="right-end">
-                  <PopoverTrigger as={IconButton} label="Notifications">
+                  <PopoverTrigger as={IconButton} label="Notifications" aria-description={store().attentionCount ? `${store().attentionCount} new` : undefined}>
                     <Bell size={16} />
-                    <Show when={store().unreadCount}><span class="dot">{store().unreadCount}</span></Show>
+                    <Show when={store().attentionCount}><span class="dot" aria-hidden="true">{unreadBadge()}</span></Show>
                   </PopoverTrigger>
-                  <PopoverContent class="notif-pop">
+                  {/* Focus starts on the panel, not on Mark all read, which would outrank the heading. */}
+                  <PopoverContent class="notif-pop w-[360px]" onOpenAutoFocus={(e: Event) => { e.preventDefault(); document.querySelector<HTMLElement>(".notif-pop")?.focus({ preventScroll: true }); }}>
                     <Notifications store={s} nav={popNav} />
                   </PopoverContent>
                 </Popover>
