@@ -113,18 +113,9 @@ async fn latest() -> Option<Release> {
     release
 }
 
-/// The tag of the latest release and whether it has the Android APK, for
-/// the home page.
-pub async fn latest_version() -> Option<(String, bool)> {
-    latest().await.map(|r| {
-        let apk = r.sizes.contains_key(APK);
-        (r.tag, apk)
-    })
-}
-
-/// The APK's download link, for the home page.
-pub fn apk_link() -> String {
-    link(APK)
+/// The tag of the latest release, for the home page.
+pub async fn latest_version() -> Option<String> {
+    latest().await.map(|r| r.tag)
 }
 
 /// `AQUAMARINE_GITHUB_API_URL` replaces `https://api.github.com`, for

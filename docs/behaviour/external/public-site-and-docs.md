@@ -2,13 +2,13 @@
 
 ## Summary
 
-The server serves a public home page at `/` and documentation under `/docs`. Anyone can open them without an account. The home page introduces Aquamarine under the heading "A second brain on your own server", offers "Sign in" (or "Open app" when the visitor is already signed in) and "Host your own", and has demos that run in the page: a sample app window, an example-question strip, quick add and a Markdown sheet. The docs describe using the app, self-hosting, the REST API, the MCP server, publishing, and how to write extensions.
+The server serves a public home page at `/` and documentation under `/docs`. Anyone can open them without an account. The home page introduces Aquamarine under the heading "A second brain on your own server", on a dusk-coloured band with a grain texture and a few star dots. The header offers "Sign in" (or "Open app" when the visitor is already signed in). The page has a filled "Open in browser" button, an outlined "Host your own" button, a sample app window, and sections of tabs and tiles that show copies of the app on sample data. The docs describe using the app, self-hosting, the REST API, the MCP server, publishing, and how to write extensions.
 
 The docs list at `/docs` has ten pages, in this order: Using Aquamarine, REST API, MCP server, Publishing, Install, Self-hosting, Writing extensions, Extension components, Extension API and Sharing extensions. The last four are `docs/extensions/guide.md`, `components.md`, `api.md` and `community/CONTRIBUTING.md`, rendered by the server. The REST API page lists every route with a description. A table wider than the page scrolls sideways instead of cutting off its cells. Below 720 px the docs list and the page's headings are two closed pickers above the page, "Docs · <current page>" and "On this page", so a page opens on its title; Enter or Space on a picker opens it. An unknown docs address gives a 404: in a browser, the docs layout with its nav and "No docs page at this address", with a link to the overview; for a `.md` address or a request that asks for JSON, `{"error":"not found"}`.
 
 ## The simple case
 
-A visitor opens the server's address. The page says "A second brain on your own server", with a "Sign in" button and a "Host your own" button. They choose "Host your own", read "Self-hosting", and use the "On this page" list to jump to "Configure". They never sign in.
+A visitor opens the server's address. The page says "A second brain on your own server", with an "Open in browser" button and a "Host your own" button. They choose "Host your own", read "Self-hosting", and use the "On this page" list to jump to "Configure". They never sign in.
 
 ## The interaction, event by event
 
@@ -16,8 +16,8 @@ A visitor opens the server's address. The page says "A second brain on your own 
 stateDiagram-v2
     [*] --> Home
     Home --> Docs: Host your own, Docs link or header link
-    Home --> SignIn: Sign in (Open app when signed in)
-    Home --> Demo: use the app window, questions, quick add or sheet
+    Home --> SignIn: Open in browser or header Sign in (accounts list when signed in)
+    Home --> Demo: use the app window or a tab list
     Demo --> Home: leave it
     Docs --> DocsPage: choose a page
     DocsPage --> Docs: Overview
@@ -26,9 +26,9 @@ stateDiagram-v2
 
 ### Starting
 
-Opening `/`, `/docs` or `/download`. Nothing is asked of the visitor. Every public page has the same header, footer, page width and type sizes. The header has "Docs", "GitHub", "Sign in" or "Open app", and a filled "Download" button. On `/download` that button is outlined and marked as the current page. On phones the links, Download and the theme picker sit in the menu button. The home page's last section, "Host it yourself", lists the license (GPL-3.0-or-later), what it runs on (Docker and Postgres), the sign-in methods (GitHub, email code or passkey), the apps and the providers it connects to. The footer's Docs column links Using Aquamarine, Overview, REST API, MCP server and Extensions.
+Opening `/`, `/docs` or `/download`. Nothing is asked of the visitor. Every public page has the same header, footer, page width and type sizes. The header has "Docs", "GitHub", "Sign in" or "Open app", and a filled "Download" button. On `/download` that button is outlined and marked as the current page. On phones the links, Download and the theme picker sit in the menu button. The home page has no download button of its own beyond the header's; the Android APK is offered on `/download` only. The footer's Docs column links Using Aquamarine, Overview, REST API, MCP server and Extensions.
 
-`/download` shows the block for the visitor's system first. When the latest release has the Android APK, an Android visitor sees "Aquamarine for Android" with a filled "Download APK" button, an outlined "Open in browser" button and a "How to install" link, the home page's download button reads "Download for Android" and links the APK, and the "All builds" table has an "Android, 64-bit ARM" row. A release without the APK shows that row as "Not built yet", and Android visitors get "No phone app yet." with "Open in browser", as iPhone and iPad visitors always do.
+`/download` shows the block for the visitor's system first. When the latest release has the Android APK, an Android visitor sees "Aquamarine for Android" with a filled "Download APK" button, an outlined "Open in browser" button and a "How to install" link, and the "All builds" table has an "Android, 64-bit ARM" row. A release without the APK shows that row as "Not built yet", and Android visitors get "No phone app yet." with "Open in browser", as iPhone and iPad visitors always do.
 
 ### Ending at once
 
@@ -36,22 +36,27 @@ Leaving the page. Nothing is stored on the server. The visitor's theme choice an
 
 ### Becoming extended
 
-The home page has four interactive parts, all on sample data. Nothing is sent to the server or saved. After two changes, the next change replaces the control with "Sign in to keep going with your own notes, tasks and calendar." and the same "Sign in" and "Host your own" buttons.
+The home page shows copies of the app on sample data. Nothing is sent to the server or saved, and there is no limit on changes and no prompt to sign in. Top to bottom:
 
-- **App window.** A sample window with Today, Calendar, Lists and People tabs and four sample notes in a tree; a note in the tree opens the Notes screen. At 1100px wide or less the tree is hidden and a Notes tab takes its place. Today is drawn by the web app's own Today screen code.
-- **Ask strip.** Four example questions, such as "What did Priya say about the deck?". Choosing one shows an answer. An answer that proposes a task has an "Accept" button, which puts the task in the app window ("Added") and an "Undo" button.
-- **Quick add.** The input "Try a task" starts as "Write the report 45m !! #work tomorrow", with two example buttons ("Call Mum every sunday 7pm" and "Dentist friday 3pm @ High Street"). Typing or choosing an example shows how the text is read: title, due, duration, priority and tags. "Add task" puts the task in the app window and the status reads "Added to <screens> in the app above". The demo is a copy of the app's title parser that runs in the page; it reads every `#word` as a tag.
-- **Markdown sheet.** A sample note "Garden/Garden plan.md" shown rendered and as source. A checkbox on one side and its `- [ ]` on the other are one task; ticking either changes both.
+- **Hero.** The heading and lead line, then "Open in browser" (filled; it goes to the sign-in screen, or to the accounts list when signed in) and an outlined "Host your own". Under them a line reads "No desktop release yet", or "Desktop app for Linux" linking `/download` followed by "Version x" when there is a release. The sample app window follows.
+- **App window.** A sample window with Today, Calendar, Lists and People tabs, a sidebar tree of sample notes (one starred) and a toolbar. A note in the tree opens the Notes screen. At 1100px wide or less the tree is hidden and a Notes tab takes its place. People lists four people; choosing one opens their page, and a back button returns to the list. Arrow keys, Home and End move between the tabs. Today is drawn by the web app's own Today screen code.
+- **"The second brain for developers / artists / students / everyone".** The heading's last word changes with four tabs ("Developers", "Artists", "Students", "Everyone"), each showing a sample: a meeting note with code and tasks, a canvas used as a mood board, lecture notes with wikilinks and due dates, and the Today screen. Every 4 seconds the next tab is selected, only while the section is on screen and the browser tab is visible. Hovering or focusing inside the section pauses it. Once the visitor picks a tab it stops for good. With reduced motion it never starts. The tabs take arrow keys, Home and End.
+- **"With Aquamarine, you can…".** Five tabs, with no cycling: "turn notes into tasks", "plan the day", "ask your notes", "cook for six" and "remember people". Each shows a copy of the app (suggestions in a note, the Today timeline, search answering from notes, a scaled recipe, a person's page) with caption tags.
+- **"Build a knowledge base that works for you".** Five tiles: Wikilinks (a note with "Linked from"), Links widget (a graph up to two steps out), Folders (notes nested under notes, sidebar sections), Search and ask (with an AI model, Ctrl+J answers from the notes) and Plain Markdown (the desktop app keeps a folder of .md files that Obsidian can open).
+- **"Same note, every screen".** One note on a computer and on a phone.
+- **"Yours to keep".** Three tiles: Encrypted (note titles and bodies are encrypted on the device; key setup needs the desktop app), Works offline (changes wait on the device and sync when the server is back) and Your server (Docker and Postgres, GPL-3.0-or-later, with a link to the self-hosting docs).
+- **"Bring your own AI".** Anthropic with the visitor's own key, a local model through Ollama, or none, with a link to connect an MCP client and a sample chat of a client saving a recipe and adding a task.
+- **"Start your second brain".** A navy band with "Open in browser" and a "Host your own" link, then the shared footer.
 
 A **theme picker** changes the page's look. The choice is remembered in the browser. Opening `/?theme=<id>` previews a theme without remembering it.
 
 ### While extended
 
-Typing in quick add updates the reading at once. Ticking boxes works. The page's content security policy is strict; the pages load scripts from the server only.
+The sample content is drawn by the web app's own screens, so it follows the page's theme. The page's content security policy is strict; the pages load scripts from the server only.
 
 ### Finishing
 
-**Sign in** goes to the sign-in screen ([sign-in](../start/sign-in.md)). **Open app** goes to `/accounts`, the workspace list. **Host your own** opens `/docs/self-hosting`. **Docs** opens `/docs`, with a left list of pages, "Overview", and an "On this page" outline on each page. The page titles and headings are links that can be shared.
+**Sign in** and a signed-out **Open in browser** go to the sign-in screen ([sign-in](../start/sign-in.md)). **Open app** and a signed-in **Open in browser** go to `/accounts`, the workspace list. **Host your own** opens `/docs/self-hosting`. **Docs** opens `/docs`, with a left list of pages, "Overview", and an "On this page" outline on each page. The page titles and headings are links that can be shared.
 
 ## Modifiers
 
@@ -61,8 +66,8 @@ Typing in quick add updates the reading at once. Ticking boxes works. The page's
 | Visitor signed out | "Sign in". | Not applicable. |
 | Theme picked | Remembered in the browser (`aquamarine.site-theme`). | Applies at once. |
 | `?theme=<id>` | Previews that theme; not remembered. | Choosing in the picker then remembers it. Not confirmed. |
-| Scripts blocked | Static home page; demos and the theme picker do not work. | Not applicable. |
-| More than two demo changes | The next demo control is replaced by a sign-in prompt. | Not applicable. |
+| Scripts blocked | Not confirmed; the tabs, sample app copies and theme picker need scripts. | Not applicable. |
+| Reduced motion | The audience heading stays on its first tab. | Picking a tab still works. |
 | Narrow window | Not confirmed; the docs list and outline are expected to stack. | Not applicable. |
 | Desktop app | The desktop app does not show these pages. | Not applicable. |
 
@@ -70,11 +75,11 @@ Typing in quick add updates the reading at once. Ticking boxes works. The page's
 
 | Event | Before extended | While extended |
 |---|---|---|
-| Escape | No effect. | No effect on the demos. |
+| Escape | No effect. | No effect on the sample content. |
 | Click outside | No effect. | No effect. |
-| Navigate away | Nothing kept. | Demo text is lost. |
+| Navigate away | Nothing kept. | Selected tabs are lost. |
 | Switch workspace | Not applicable. | Not applicable. |
-| Window hidden or closed | Nothing kept. | Demo text is lost. |
+| Window hidden or closed | Nothing kept. | Selected tabs are lost; the heading stops cycling while the tab is hidden. |
 | Server unreachable | The browser's error page. | Demos keep working in the open page. |
 | Signed out | The header shows "Sign in" at the next load. | Same. |
 | Key unavailable | Cannot happen. These pages hold no private data. | Cannot happen. |
@@ -113,7 +118,7 @@ Typing in quick add updates the reading at once. Ticking boxes works. The page's
 ## Edge cases
 
 - **Docs pages differ from the app.** The REST and MCP pages tell the reader to make a token "in the app under Settings → Sign-in and devices → Apps and tokens" and to "give it only the scopes the client needs", but the device token form offers no scope choice ([API tokens](api-tokens.md)).
-- **The demo's parser is a copy.** It can drift from the app's title parser; it treats every `#word` as a tag.
+- **The samples are fixed text.** The home page's app copies use sample data and can differ from the app until someone updates them.
 - **Unknown docs page** shows a 404 in the docs layout, with a link to the overview.
 - **Missing client build** on the server makes app and published pages answer 503; the home page is separate.
 - **Theme preview** with a wrong id: not confirmed.
@@ -121,8 +126,7 @@ Typing in quick add updates the reading at once. Ticking boxes works. The page's
 ## Open questions and verification
 
 - **Not confirmed:** layout on narrow windows and with scripts blocked.
-- **Product question:** should the home page demo be kept in step with the title parser by a test?
 - Kept tests, contract cases in `crates/aquamarine-contract/tests/cases/site.rs`: "site/home", "site/docs". `the_docs_reference_matches_the_served_tools` in `crates/aquamarine-server/src/routes/ai/endpoint.rs` keeps the MCP part of the docs reference in step with the tools.
-- No kept test covers the theme picker, the demos or the narrow layout.
+- A unit test in `crates/aquamarine-server/src/routes/home.rs` checks the hero's "No desktop release yet" and "Version x" lines and the "Open in browser" link. No kept test covers the theme picker, the tabs or the narrow layout.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.
