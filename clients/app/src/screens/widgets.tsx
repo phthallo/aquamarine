@@ -26,11 +26,11 @@ import { IconButton } from "~/ui/icon-button";
 import { glideTo } from "~/lib/glide";
 import { Stepper } from "~/ui/stepper";
 import { CheckButton } from "~/ui/check-button";
-import { LinkGraphWidget } from "./link_graph_widget";
 import { atLeast, rowsThatFit, useBox, type TileSize } from "~/ui/responsive";
 
 // The Lists screen's views, loaded with that screen.
 const TaskViews = lazy(() => import("./views").then((m) => ({ default: m.TaskViews })));
+const LinkGraphWidget = lazy(() => import("./link_graph_widget").then((m) => ({ default: m.LinkGraphWidget })));
 
 // What the active tab shows, for widgets that follow the open note.
 export interface View {
