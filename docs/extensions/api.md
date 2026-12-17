@@ -160,6 +160,7 @@ A device run of an extension's workflow, where notes are end-to-end encrypted, i
 | Method | Scope | Returns | Description |
 | --- | --- | --- | --- |
 | `people.closeness()` | `read:extensions:people` or `read:extensions` | `{ id, name, label }[]` | The people in People with what they are to the person, such as sister, sorted by name. Only their id, name and that label, never the rest of their record. The scope can come from a scope option. Empty while People is off on this device. |
+| `people.propose(text, { id, places })` | `write:extensions:people` or `write:extensions` | `boolean` | Lists the people named in `text`, an answer to the tray row `id`, in Today's tray. There the person can add them to People with what they are to them and how they are related. `places` are place names in the answer that are not people, such as the person's town. Only works while that row's `answer` runs. Answers false, and lists nothing, while People is off on this device. After Add the extension gets a `people` event `{ id, added: [{ text, href }] }`, with the words as typed and the `aquamarine:` address of each person's record. After Undo it gets `{ id, undone: [href] }`. |
 
 ### `aquamarine.records`
 
@@ -230,7 +231,7 @@ A device run of an extension's workflow, where notes are end-to-end encrypted, i
 | `aquamarine.ui.autosave` | `name, value, { action, multiline, placeholder, label, rows, maxLength }` | A field that saves a second after typing stops and on losing focus, with "Saving…" only when slow and Retry when a save fails. |
 | `aquamarine.ui.writingField` | `name, value, { action, label, placeholder, maxLength }` | Free text written as in a note: a quiet heading over a borderless field that grows with its text and saves itself as `autosave` does. |
 | `aquamarine.ui.avatar` | `{ image, name }, { size }` | A round photo, or the name's initials. |
-| `aquamarine.events.on` | `name, handler` | Listens for `change` (the synced records changed) or `view` (the active tab changed; the handler gets `{ route, pageId }`; needs `read:workspace`). Returns a function that stops listening. |
+| `aquamarine.events.on` | `name, handler` | Listens for `change` (the synced records changed), `view` (the active tab changed; the handler gets `{ route, pageId }`; needs `read:workspace`) or `people` (people from `people.propose` were added or undone). Returns a function that stops listening. |
 
 ## Extension records
 

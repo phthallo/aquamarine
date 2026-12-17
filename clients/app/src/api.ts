@@ -770,6 +770,10 @@ export class Api {
   aiSuggestions(request: AiSuggestionRequest) {
     return this.post<AiSuggestionAnswer>("/ai/suggestions", request);
   }
+  // The people named in a short answer, as people_proposals.ts reads them.
+  aiPeople(text: string, allowSealed: boolean) {
+    return this.post<import("./people_proposals").Found>("/ai/people", { text, allow_sealed: allowSealed });
+  }
 }
 
 // `base_updated_at`, on a sealed update: the record's updated_at as this
