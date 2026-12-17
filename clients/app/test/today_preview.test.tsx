@@ -34,5 +34,7 @@ test.each(["UTC", "Australia/Sydney", "America/Los_Angeles"])("the Today timelin
   await new Promise((r) => setTimeout(r, 50));
   expect(el.textContent).toContain("Book train to Montreal");
   expect(el.textContent).toContain("Call with Priya");
+  // Today's note beside the timeline has the sample entries, not only its write box.
+  expect([...el.querySelectorAll(".tray-said")].map((e) => e.textContent)).toEqual(SAMPLE_DAY.journal!.map((e) => e.text));
   expect(el.querySelector(".zone-notice")).toBeNull();
 });

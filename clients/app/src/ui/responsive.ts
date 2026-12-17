@@ -11,6 +11,9 @@ export const TILE_WIDTHS = { compact: 420, medium: 640 } as const;
 export const SHORT_HEIGHT = 420;
 // Room for a column beside the content, such as a note's outline.
 export const WIDE_WIDTH = 1100;
+// From this pane width Today puts the day's note beside the timeline.
+// app.css repeats it as `@container (min-width: 760px)`.
+export const TODAY_COLUMNS_WIDTH = 760;
 // Below this a drawing, such as the links graph, gives way to a list.
 export const NARROW_WIDTH = 260;
 // At or below this pane width, Today and Lists show their compact layout.

@@ -357,7 +357,7 @@ function FiledLine(props: { store: Store; nav: Pick<Nav, "page">; id: string; fi
       <span class="tray-filed-where">{where()}{props.filed.guess ? ", a guess" : ""}</span>
       <Show when={movable()}>
         <DropdownMenu>
-          <DropdownMenuTrigger as={Button} variant="link" size="sm" class="h-auto p-0">Move</DropdownMenuTrigger>
+          <DropdownMenuTrigger as={Button} variant="link" tone="quiet" size="sm" class="h-auto p-0">Move</DropdownMenuTrigger>
           <DropdownMenuContent>
             <For each={places()}>{(d) => (
               <DropdownMenuItem onSelect={() => attempt(() => chat().moveFiled(props.id, d.id, (id, parent) => movePage(props.store, id, parent), open))}>{d.label}</DropdownMenuItem>
@@ -365,7 +365,7 @@ function FiledLine(props: { store: Store; nav: Pick<Nav, "page">; id: string; fi
           </DropdownMenuContent>
         </DropdownMenu>
       </Show>
-      <Button variant="link" size="sm" class="h-auto p-0" onClick={() => attempt(() => chat().unfileMessage(props.id, open))}>Undo</Button>
+      <Button variant="link" tone="quiet" size="sm" class="h-auto p-0" onClick={() => attempt(() => chat().unfileMessage(props.id, open))}>Undo</Button>
     </span>
   );
 }
@@ -421,7 +421,7 @@ function Entry(props: { store: Store; nav: Pick<Nav, "page">; anchor: string; te
             </button>
             <span class="tray-tip">
               In today's note
-              <Button variant="link" size="sm" class="h-auto p-0" onClick={() => props.store.captureChat.unjournal(m()!.id, (id) => props.nav.page(id))}>Undo</Button>
+              <Button variant="link" tone="quiet" size="sm" class="h-auto p-0" onClick={() => props.store.captureChat.unjournal(m()!.id, (id) => props.nav.page(id))}>Undo</Button>
             </span>
           </span>
         </Show>
