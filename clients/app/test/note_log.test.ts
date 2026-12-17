@@ -1,7 +1,8 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { noteAppend, noteTidy, noteUpsert, type LogContext } from "../src/note_log";
+import { noteAppend, noteUpsert, tidiedNow, type LogContext } from "../src/note_log";
+import { wasmReady } from "../src/wasm";
 
 // The rules are tested in crates/aquamarine-core/tests/note_write.rs with
 // these cases. This checks that the WebAssembly build the device applies
@@ -24,6 +25,7 @@ describe("note sections on the device", () => {
   });
 
   it.each(cases.tidy as Case[])("tidy: $name", async (c) => {
-    expect(await noteTidy(c.body, context(c))).toEqual({ body: c.out, merged: c.merged, check: c.check });
+    await wasmReady;
+    expect(tidiedNow(c.body, context(c))).toEqual({ body: c.out, merged: c.merged, kept_both: c.kept_both, left: c.left });
   });
 });

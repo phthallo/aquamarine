@@ -147,10 +147,12 @@ pub struct Tidied {
     pub body: String,
     /// How many repeated sections were merged.
     pub merged: usize,
-    /// Headings of sections the person should look over: two different
-    /// entries for one day were both kept, or a repeat with sub-headings
-    /// was left where it is.
-    pub check: Vec<String>,
+    /// The first line of each moved entry that was kept beside a different
+    /// entry for the same day, for the person to look over.
+    pub kept_both: Vec<String>,
+    /// Headings of repeats left where they are because they hold
+    /// sub-headings.
+    pub left: Vec<String>,
 }
 
 /// The year a title such as "2026" or "2026-12-10" names.
@@ -1084,7 +1086,8 @@ fn period_title(key: &SectionKey, cx: &Context) -> Option<String> {
 pub fn tidy(body: &str, cx: &Context) -> Tidied {
     let mut note = Note::new(body);
     let mut merged = 0;
-    let mut check: Vec<String> = Vec::new();
+    let mut kept_both: Vec<String> = Vec::new();
+    let mut left_headings: Vec<String> = Vec::new();
     let mut left: Vec<usize> = Vec::new();
     let mut renamed: Vec<usize> = Vec::new();
     // Each turn merges or sets aside one repeat, so a note with more
@@ -1110,8 +1113,8 @@ pub fn tidy(body: &str, cx: &Context) -> Tidied {
         let (keep, gone) = (secs[i].clone(), secs[j].clone());
         if gone.end != gone.own_end {
             left.push(gone.line);
-            if !check.contains(&gone.heading) {
-                check.push(gone.heading.clone());
+            if !left_headings.contains(&gone.heading) {
+                left_headings.push(gone.heading.clone());
             }
             continue;
         }
@@ -1142,9 +1145,7 @@ pub fn tidy(body: &str, cx: &Context) -> Tidied {
             match same {
                 Some(other) => {
                     note.insert(other.end, &item, &sec, false);
-                    if !check.contains(&sec.heading) {
-                        check.push(sec.heading.clone());
-                    }
+                    kept_both.push(item[0].clone());
                 }
                 None => {
                     let at = note.position(&sec, &entry.key);
@@ -1188,7 +1189,8 @@ pub fn tidy(body: &str, cx: &Context) -> Tidied {
             note.body()
         },
         merged,
-        check,
+        kept_both,
+        left: left_headings,
     }
 }
 

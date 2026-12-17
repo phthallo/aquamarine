@@ -13,7 +13,10 @@ export type EntryResult = { entry: string } & ({ outcome: "added" } | { outcome:
 
 export interface Upserted { body: string; results: EntryResult[]; repeated_section: boolean }
 
-export interface Tidied { body: string; merged: number; check: string[] }
+// `kept_both`: the first line of each moved entry kept beside a different
+// entry for the same day. `left`: headings of repeats left in place because
+// they hold sub-headings.
+export interface Tidied { body: string; merged: number; kept_both: string[]; left: string[] }
 
 function parsed<T>(json: string): T {
   const out = JSON.parse(json);
@@ -43,7 +46,10 @@ export function addedNow(tool: string, body: string, args: Record<string, unknow
   return done.error ? null : (done.body as string);
 }
 
-export async function noteTidy(body: string, cx: LogContext): Promise<Tidied> {
-  await wasmReady;
-  return parsed(note_tidy(body, cx.today, cx.order ?? "", cx.title));
+// The note with its repeated sections merged. Null until the WebAssembly has
+// loaded, as a note on screen cannot wait for it.
+export function tidiedNow(body: string, cx: LogContext): Tidied | null {
+  if (!wasmLoaded()) return null;
+  const done = JSON.parse(note_tidy(body, cx.today, cx.order ?? "", cx.title));
+  return done.error ? null : done;
 }
