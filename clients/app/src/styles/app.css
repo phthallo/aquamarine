@@ -264,8 +264,6 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 [data-tile="compact"] .doc .toolbar .page-actions { order: 1; padding-left: 0; margin-left: 0; border-left: 0; }
 [data-tile="compact"] .doc .toolbar:has(.mode)::after { content: ""; order: 2; flex-basis: 100%; }
 [data-tile="compact"] .doc .toolbar :is(.mode, .writing-toggle) { order: 3; }
-/* The main tab strip and every leaf header share one height. */
-.workspace { --bar: 36px; }
 .workspace .tabs { display: flex; align-items: center; gap: 2px; height: var(--bar); box-sizing: border-box; padding: 0 8px; border-bottom: 1px solid var(--line); background: var(--surface-2); min-width: 0; position: relative; }
 /* Tabs fill the bar's height, so every tab and the bar share one top edge
    and the buttons beside them sit on the tabs' centre line. */
@@ -933,22 +931,22 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
    the sidebar was dragged narrow. Only the rail's middle scrolls. */
 .app .side.rail { flex-direction: row; }
 /* The logo and the Notes panel's first row form one header as tall as the
-   logo's cell, with one line under both columns. The line between the
-   columns starts below it. Closed, the logo's cell also holds search and
-   grows, and its line keeps the inset on both sides. */
-.side.rail { --side-head: 52px; }
-/* Touch makes the logo button 44px tall. */
-@media (pointer: coarse) { .side.rail { --side-head: 60px; } }
+   tab strip, with one line under both columns at the strip's own line. The
+   line between the columns starts below it. Closed, search sits under the
+   logo's line, and the line keeps the inset on both sides. */
 .side-rail { position: relative; display: flex; flex: none; flex-direction: column; width: 56px; min-height: 0; box-sizing: border-box; }
-.side-rail::after { content: ""; position: absolute; top: var(--side-head); right: 0; bottom: 0; width: 1px; background: var(--line); pointer-events: none; }
+.side-rail::after { content: ""; position: absolute; top: var(--bar); right: 0; bottom: 0; width: 1px; background: var(--line); pointer-events: none; }
 .side.panel-closed .side-rail::after { display: none; }
 .rail-end { display: flex; flex: none; flex-direction: column; align-items: center; gap: 2px; padding: 8px 0; }
-.rail-end:first-child { position: relative; box-sizing: border-box; min-height: var(--side-head); }
-.rail-end:first-child::after { content: ""; position: absolute; left: 10px; right: 0; bottom: 0; height: 1px; background: var(--line); }
+.rail-end:first-child { position: relative; box-sizing: border-box; min-height: var(--bar); padding: 0; }
+.rail-end:first-child::after { content: ""; position: absolute; left: 10px; right: 0; top: calc(var(--bar) - 1px); height: 1px; background: var(--line); }
+.side.panel-closed .rail-end:first-child { gap: 6px; }
 .side.panel-closed .rail-end:first-child::after { right: 10px; }
 .rail-nav { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
 .side-panel { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
-.side.rail .workspace { position: relative; flex: none; width: auto; padding: 9px 11px; border-radius: var(--radius); }
+.side.rail .workspace { position: relative; flex: none; width: auto; padding: 7px 11px; border-radius: var(--radius); }
+/* Centred in the header row; on touch the button takes the whole row. */
+@media not (pointer: coarse) { .side-rail .workspace { margin-block: calc((var(--bar) - 32px) / 2); } }
 /* Over the logo's corner, so an invitation arriving does not move the logo. */
 .side.rail .workspace .invite-dot { position: absolute; top: 4px; right: 4px; }
 .side.rail .workspace :is(.name, .caret) { display: none; }
@@ -960,7 +958,7 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
 /* The Notes panel's head: the workspace name with its caret right after it,
    search at the right; then New note, its menu and New folder between two
    lines. */
-.side-panel .panel-head { position: relative; display: flex; flex: none; align-items: center; gap: 2px; box-sizing: border-box; height: var(--side-head); padding: 0 8px; }
+.side-panel .panel-head { position: relative; display: flex; flex: none; align-items: center; gap: 2px; box-sizing: border-box; height: var(--bar); padding: 0 8px; }
 .side-panel .panel-head::after { content: ""; position: absolute; left: 0; right: 10px; bottom: 0; height: 1px; background: var(--line); }
 .side.rail .side-panel .workspace { flex: 0 1 auto; min-width: 0; height: 32px; padding: 0 8px; font-size: var(--text-base); font-weight: 600; }
 .side.rail .side-panel .workspace :is(.name, .caret) { display: block; }
