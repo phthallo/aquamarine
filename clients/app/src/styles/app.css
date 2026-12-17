@@ -3635,3 +3635,10 @@ main h1[tabindex="-1"]:focus { outline: none; }
   .ai-review-bar { position: fixed; left: 50%; bottom: calc(max(var(--bnav-h, 0px), env(safe-area-inset-bottom)) + 8px); z-index: var(--z-fixed); transform: translateX(-50%); min-height: 36px; padding: 0 14px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); box-shadow: var(--shadow); color: var(--ink); font: inherit; font-size: var(--text-sm); font-weight: 500; white-space: nowrap; cursor: pointer; }
   .ai-review-bar:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 }
+
+/* The Notes screen's heading; the gallery's own styles load with it
+   (styles/note_gallery.css). */
+.notes-head { align-items: center; flex-wrap: nowrap; }
+.notes-head h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.notes-head .actions { flex: none; gap: 8px; }
+.notes-view.segment button { justify-content: center; }

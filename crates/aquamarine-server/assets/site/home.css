@@ -256,6 +256,8 @@ body.site:has(> .home) svg.logo { display: inline-block; }
 .home-pane-h .home-abtn { margin-left: auto; }
 .home-pane-h .home-abtn.is-tight { margin-left: 0; }
 .home-pane-h .is-push { margin-left: auto; }
+.home-iseg span { display: inline-flex; padding: 3px 6px; }
+.home-iseg svg { width: 14px; height: 14px; }
 .home-pane-h .home-gbtn { color: var(--ink); }
 .home-gbtn { display: inline-flex; align-items: center; }
 .home-gbtn svg { width: 14px; height: 14px; margin-right: 7px; }

@@ -1,4 +1,4 @@
-import { createSignal, createEffect, createMemo, on, onCleanup, For, Show } from "solid-js";
+import { createSignal, createEffect, createMemo, lazy, on, onCleanup, For, Show } from "solid-js";
 import { Dynamic } from "solid-js/web";
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
@@ -9,6 +9,7 @@ import { Decide, ProposalBar, marks } from "./ai_inline";
 import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 import { Stepper } from "~/ui/stepper";
+import { einkOn, onDisplayChange } from "../eink";
 import { Segmented } from "~/ui/segmented";
 import { draggable, dropTarget, type Payload } from "../dnd";
 import { nextTask } from "../next_task";
@@ -44,6 +45,9 @@ import { ConvertItems } from "./convert_menu";
 import { ALL, FOLLOWING, ONE, changedOccurrences, deleteEvent } from "./event_series";
 import { wasmLoaded, wasmReady } from "../wasm";
 
+// Only an e-ink display pages the hours.
+const PageBar = lazy(() => import("./note_gallery").then((m) => ({ default: m.PageBar })));
+
 type Mode = "day" | "three" | "week";
 const DAYS: Record<Mode, number> = { day: 1, three: 3, week: 7 };
 const MODE_LABEL: Record<Mode, string> = { day: "Day", three: "3 days", week: "Week" };
@@ -75,7 +79,13 @@ function menuTag(tags: string[] | undefined, colors: Record<string, string>) {
 }
 
 // The view mode survives leaving and reopening the screen within a session.
-let lastMode: Mode = "week";
+// Until one is picked, an upright e-ink panel shows 3 days, whose columns
+// hold a title at its larger text; everything else shows the week.
+let lastMode: Mode | null = null;
+const firstMode = (): Mode => lastMode ?? (einkOn() && typeof matchMedia === "function" && matchMedia("(orientation: portrait)").matches ? "three" : "week");
+// On an e-ink panel an hour is never shorter than this, so a block holds its
+// title at the panel's text size; Fit day then pages the hours instead.
+const EINK_HOUR = 56;
 // A day column narrower than this cannot show a block's title and time, so
 // a narrow calendar shows fewer days than the mode picked.
 const MIN_COLUMN = 80;
@@ -121,7 +131,7 @@ const otherPointer = (down: PointerEvent, e: Event) => e instanceof MouseEvent &
 export function CalendarView(props: { store: Store; nav: Nav; date?: string | undefined; onDate?: ((date: string | null) => void) | undefined }) {
   const store = useStore(props.store);
   const startsOnSunday = () => store().pref("week_start") === "sunday";
-  const [picked, setPicked] = createSignal<Mode>(lastMode);
+  const [picked, setPicked] = createSignal<Mode>(firstMode());
   const [width, setWidth] = createSignal(0);
   const mode = () => fittingMode(picked(), width());
   const fittingModes = () => (["day", "three", "week"] as Mode[]).filter((m) => fittingMode(m, width()) === m);
@@ -328,17 +338,39 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
     const shown = items().some(({ day }) => day.date === today);
     return visibleHours(data()?.hours || [], items().flatMap((c) => c.timed), zone(), shown ? now() : undefined);
   }, [], { equals: (a, b) => a.length === b.length && a.every((h, i) => h === b[i]) });
+  const [eink, setEink] = createSignal(einkOn());
+  onCleanup(onDisplayChange(() => setEink(einkOn())));
+  // E-ink with Fit day: as many hours as fit at EINK_HOUR, a page at a time.
+  const hoursPerPage = () => (eink() && fit() && hoursSpace() > 0 ? Math.max(1, Math.floor(hoursSpace() / EINK_HOUR)) : Infinity);
+  const hourPages = () => (hoursPerPage() === Infinity ? 1 : Math.ceil(hours().length / hoursPerPage()));
+  const [hourPage, setHourPage] = createSignal<number | null>(null);
+  // Until a page is picked, the one with the current hour, or the first.
+  const shownHourPage = () => {
+    const pages = hourPages();
+    if (pages <= 1) return 0;
+    const picked = hourPage();
+    if (picked !== null) return Math.min(picked, pages - 1);
+    const minutes = dates().includes(dayIn(now(), zone())) ? offsetOf(now(), hours(), 60, zone()) : null;
+    return minutes === null ? 0 : Math.floor(Math.floor(minutes / 60) / hoursPerPage());
+  };
+  const shownHours = createMemo(() => {
+    const per = hoursPerPage();
+    if (per === Infinity) return hours();
+    return hours().slice(shownHourPage() * per, (shownHourPage() + 1) * per);
+  }, [], { equals: (a, b) => a.length === b.length && a.every((h, i) => h === b[i]) });
   const hourHeight = createMemo(() => {
-    const n = hours().length;
-    if (!fit() || !n || hoursSpace() <= 0) return HOUR_HEIGHT;
+    const n = shownHours().length;
+    const least = eink() ? EINK_HOUR : MIN_FIT_HOUR;
+    if (!fit() || !n || hoursSpace() <= 0) return eink() ? Math.max(EINK_HOUR, HOUR_HEIGHT) : HOUR_HEIGHT;
     // Rounded down to a quarter pixel so the rows never outgrow the space
     // they were measured from.
-    return Math.max(MIN_FIT_HOUR, Math.floor((hoursSpace() / n) * 4) / 4);
+    // Paged, every page keeps the first page's hour height.
+    return Math.max(least, Math.floor((hoursSpace() / (hourPages() > 1 ? hoursPerPage() : n)) * 4) / 4);
   });
   // The rows drawn: one per hour, or longer intervals when an hour is too
   // short to label. The last interval stops at the last hour.
   const rows = createMemo(() => {
-    const hs = hours();
+    const hs = shownHours();
     const span = ROW_SPANS.find((s) => s * hourHeight() >= MIN_ROW) ?? ROW_SPANS[ROW_SPANS.length - 1];
     const out: { hour: number; height: number }[] = [];
     for (let i = 0; i < hs.length; i += span) out.push({ hour: hs[i], height: Math.min(span, hs.length - i) * hourHeight() });
@@ -354,10 +386,10 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
   const fitted = createMemo(() => new Map(items().map((c) => [c.day.date, fitLanes(c.timed, maxLanes(), hourHeight())])));
   const blocksOf = (ymd: string) => fitted().get(ymd)?.placed ?? [];
   const moreOf = (ymd: string) => fitted().get(ymd)?.more ?? [];
-  const firstHour = () => hours()[0] ?? 8;
+  const firstHour = () => shownHours()[0] ?? 8;
   const hasAllDay = createMemo(() => items().some(({ day }) => day.due.length > 0 || day.events.some((e) => e.all_day) || proposedOn(day.date).some((p) => p.event.all_day)));
 
-  const nowOffset = (ymd: string) => (ymd === dayIn(now(), zone()) ? offsetOf(now(), hours(), hourHeight(), zone()) : null);
+  const nowOffset = (ymd: string) => (ymd === dayIn(now(), zone()) ? offsetOf(now(), shownHours(), hourHeight(), zone()) : null);
   const timeOf = (at: Date) => fmtTime(at.toISOString(), store().timeFormat, zone());
   const style = (block: Parameters<typeof blockStyle>[0]) => blockStyle(block, firstHour(), hourHeight(), zone());
 
@@ -758,7 +790,8 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
               <div
                 class="col"
                 data-date={date}
-                style={{ height: `${hours().length * hourHeight()}px` }}
+                classList={{ paged: hourPages() > 1 }}
+                style={{ height: `${shownHours().length * hourHeight()}px` }}
                 onPointerDown={(e) => onColumnDown(e, date)}
                 ref={(el) => columnTarget(el, date)}
               >
@@ -849,6 +882,10 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
             )}</For>
           </div>
         </div>
+        <Show when={hourPages() > 1}>
+          <PageBar page={shownHourPage()} pages={hourPages()} onPage={setHourPage} label="Hours"
+            previous="Earlier" next="Later" count={`${hourLabel(shownHours()[0] ?? 0)} to ${hourLabel(((shownHours().at(-1) ?? 0) + 1) % 24)}`} />
+        </Show>
       </Show>
     </>
   );

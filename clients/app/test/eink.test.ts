@@ -52,6 +52,18 @@ describe("the e-ink look", () => {
     expect(contrast(tokens.focus, tokens.bg)).toBeGreaterThanOrEqual(3);
   });
 
+  // A tap on the panel needs about 9 mm, 53 CSS px at a device pixel ratio
+  // of 2, and text under 15 px is hard to read on it.
+  it("makes every button and row at least 52px high and text at least 15px", () => {
+    saveEink(true);
+    const css = themeLook(prefs).sheets.find(([id]) => id === "eink-css")![1];
+    const root = css.slice(css.indexOf(":root[data-eink=\"on\"][data-theme] {"), css.indexOf("}"));
+    const px = (name: string) => Number(new RegExp(`--${name}: (\\d+)px`).exec(root)?.[1]);
+    expect(["btn-h", "btn-h-sm", "btn-h-lg", "row"].map((n) => [n, px(n) >= 52])).toEqual(["btn-h", "btn-h-sm", "btn-h-lg", "row"].map((n) => [n, true]));
+    expect(["text-2xs", "text-xs", "text-sm", "text-base"].map((n) => [n, px(n) >= 15])).toEqual(["text-2xs", "text-xs", "text-sm", "text-base"].map((n) => [n, true]));
+    expect(css).toMatch(/\.icon-btn \{ min-width: (5[2-9]|[6-9]\d)px !important; min-height: (5[2-9]|[6-9]\d)px !important; \}/);
+  });
+
   it("tells listeners about a change, once, and not about a save that changes nothing", () => {
     const heard = vi.fn();
     const stop = onDisplayChange(heard);

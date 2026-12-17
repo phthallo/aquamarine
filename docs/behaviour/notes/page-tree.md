@@ -4,7 +4,7 @@
 
 The page tree is the nested list of sections, folders and notes. It shows what the workspace holds and is how the user opens a note, opens and closes folders and sections, and reaches the actions on a page (rename, icon, favorite, duplicate, move, archive or delete) through a context menu.
 
-The tree appears twice: in the sidebar under the "Notes" heading, and on the Notes screen (Ctrl+4 in the desktop app, Alt+4 in the web app) with extra detail on each note row. Each tree keeps its own state; both show the same pages. Only active pages are in the tree. Archived pages are listed on the Notes screen only ([delete and restore a page](delete-and-restore-a-page.md)). The sidebar also lists favorite notes above its tree. The tree works offline from this device's copy of the records, and in an encrypted workspace it shows every page, including notes this device cannot open.
+The tree appears twice: in the sidebar under the "Notes" heading, and on the Notes screen (Ctrl+4 in the desktop app, Alt+4 in the web app) with extra detail on each note row, while that screen is in List view ([note gallery](note-gallery.md)). Each tree keeps its own state; both show the same pages. Only active pages are in the tree. Archived pages are listed on the Notes screen only ([delete and restore a page](delete-and-restore-a-page.md)). The sidebar also lists favorite notes above its tree. The tree works offline from this device's copy of the records, and in an encrypted workspace it shows every page, including notes this device cannot open.
 
 ## The simple case
 

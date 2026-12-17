@@ -47,6 +47,7 @@ import { bridgeTaskDrag, draggable } from "../dnd";
 import { activePane, inAi, isTyping, listKey, screenKey } from "../keys";
 import { clickOpener, doubleClickMs, doubleClickOpensTab } from "../click_open";
 import { SidebarNav, SidebarResizer, sidebarWidth, type NavItem } from "./sidebar";
+import { EINK_NO_TABS, einkOn, onDisplayChange } from "../eink";
 import { BOTTOM_ROUTES, BottomNav, MoreButton, noteMore } from "./bottom_nav";
 import { followLauncher } from "./launcher_target";
 import { nextTask } from "../next_task";
@@ -355,15 +356,29 @@ export function Shell(props: { store: Store }) {
     ai: () => openAi()
   };
   followLauncher(nav);
+  const [eink, setEink] = createSignal(einkOn());
+  onCleanup(onDisplayChange(() => setEink(einkOn())));
+  // On an e-ink display the Notes screen is the notes list, so the Notes
+  // panel beside it closes and the Notes link shows in the icon column.
+  const notesScreenOnly = () => eink() && route().split("/")[0] === "pages" && !narrow();
+  const noTabsQuery = window.matchMedia?.(EINK_NO_TABS);
+  const [noTabs, setNoTabs] = createSignal(!!noTabsQuery?.matches);
+  const onNoTabs = () => setNoTabs(!!noTabsQuery?.matches);
+  noTabsQuery?.addEventListener("change", onNoTabs);
+  onCleanup(() => noTabsQuery?.removeEventListener("change", onNoTabs));
   // Launched without a route: the saved active tab decides what opens.
-  const sidebar = sidebarWidth(s);
-  // First in the tab strip, or in the icon column when no strip starts at the left edge.
+  const sidebar = sidebarWidth(s, notesScreenOnly);
+  const toggleInStrip = () => ws.stripAtLeft() && !(eink() && noTabs());
+  // First in the tab strip, or in the icon column when no strip starts at the
+  // left edge or an e-ink display hides the strip. None while the panel can't open.
   const sidebarToggle = () => {
     const label = () => (sidebar.collapsed() ? "Expand sidebar" : "Collapse sidebar");
     return (
-      <IconButton class="sidebar-toggle" label={label()} title={`${label()} (${keyLabel("Mod+\\")})`} aria-expanded={sidebar.collapsed() ? "false" : "true"} onClick={sidebar.toggle}>
-        <Show when={sidebar.collapsed()} fallback={<PanelLeftClose size={16} aria-hidden="true" />}><PanelLeftOpen size={16} aria-hidden="true" /></Show>
-      </IconButton>
+      <Show when={!notesScreenOnly()}>
+        <IconButton class="sidebar-toggle" label={label()} title={`${label()} (${keyLabel("Mod+\\")})`} aria-expanded={sidebar.collapsed() ? "false" : "true"} onClick={sidebar.toggle}>
+          <Show when={sidebar.collapsed()} fallback={<PanelLeftClose size={16} aria-hidden="true" />}><PanelLeftOpen size={16} aria-hidden="true" /></Show>
+        </IconButton>
+      </Show>
     );
   };
   const ws = workspace(s, nav, { onTabChange, restoreTab: !location.hash, lead: sidebarToggle });
@@ -693,7 +708,7 @@ export function Shell(props: { store: Store }) {
   const activePage = () => (head() === "page" ? route().split("/")[1] : null);
   let tree: { create(kind: "folder" | "section"): void } | undefined;
   // Dragged narrow, the desktop sidebar is the rail alone; the drawer keeps everything.
-  const panelClosed = () => sidebar.collapsed() && !narrow();
+  const panelClosed = () => (sidebar.collapsed() || notesScreenOnly()) && !narrow();
   const openLink = (path: string) => {
     const merged = currentRoute(path);
     nav.openTab(merged.route, merged.filter && { filter: merged.filter });
@@ -860,7 +875,7 @@ export function Shell(props: { store: Store }) {
     </button>
   );
   const searchButton = () => <IconButton label="Search and commands" onClick={() => setPaletteOpen(true)} title={`Search and commands (${keyLabel(paletteKeys())})`} {...draggable({ type: "route", route: "search" }, "Search")}><Search size={16} /></IconButton>;
-  const sideNav = () => <SidebarNav store={s} items={navItems()} route={route()} go={nav.go} openTab={openLink} editing={editing()} collapsed={!narrow()} />;
+  const sideNav = () => <SidebarNav store={s} items={navItems()} route={route()} go={nav.go} openTab={openLink} editing={editing()} collapsed={!narrow()} alsoShown={eink() && !narrow() ? ["pages"] : undefined} />;
   // The desktop panel labels New note; the drawer's Notes heading keeps icons.
   const noteActions = (o: { labelled?: boolean } = {}) => <>
     <SplitIconButton label="New note" menuLabel="More new items" labelled={!!o.labelled} onClick={() => nav.newPage()} items={[
@@ -967,7 +982,7 @@ export function Shell(props: { store: Store }) {
               </div>
               <div class="rail-nav">{sideNav()}</div>
               <div class="rail-end">
-                <Show when={!ws.stripAtLeft()}>{sidebarToggle()}</Show>
+                <Show when={!toggleInStrip()}>{sidebarToggle()}</Show>
                 <Popover open={notifOpen()} onOpenChange={setNotifOpen} placement="right-end">
                   <PopoverTrigger as={IconButton} label="Notifications" aria-description={store().attentionCount ? `${store().attentionCount} new` : undefined}>
                     <Bell size={16} />
@@ -986,7 +1001,7 @@ export function Shell(props: { store: Store }) {
           </Show>
         </div>
         {/* Outside .side, which clips, so it can sit in the gap beside it. */}
-        <SidebarResizer width={sidebar.width()} set={sidebar.set} />
+        <Show when={!notesScreenOnly()}><SidebarResizer width={sidebar.width()} set={sidebar.set} /></Show>
       </aside>
       <main class="content" id="main">{ws.el}</main>
       {/* Before the day's data loads (offline, a failed sync) it is this device's date. */}
