@@ -322,7 +322,7 @@ export function PageTree(props: TreeProps) {
   function Menu(p: { page: Page }) {
     const noteRow = () => isNoteOrCanvas(p.page);
     return (
-      <ContextMenuContent onCloseAutoFocus={(e: Event) => { const el = menuRow()?.el; if (el?.isConnected) { e.preventDefault(); el.focus(); } }}>
+      <ContextMenuContent sheet={noteTitle(p.page)} onCloseAutoFocus={(e: Event) => { const el = menuRow()?.el; if (el?.isConnected) { e.preventDefault(); el.focus(); } }}>
         <Show when={noteRow()} fallback={
           <>
             <ContextMenuItem onSelect={() => newPage(p.page)}><FilePlus size={14} />New note</ContextMenuItem>

@@ -1,5 +1,16 @@
 import { cn } from "~/lib/utils"
-import { NARROW, useMedia } from "~/ui/responsive"
+import { COARSE, NARROW, useMedia } from "~/ui/responsive"
+
+// Attributes for a menu's content: on a phone a record's menu is a sheet
+// along the bottom edge with the record's `title` on top. Its styles
+// (press.css) load with the touch layer, which a touch screen loads at
+// startup.
+export function useMenuSheet(title: () => string | undefined) {
+  const narrow = useMedia(NARROW)
+  const coarse = useMedia(COARSE)
+  const sheet = () => (narrow() && coarse() ? title() : undefined)
+  return { get "data-menu-sheet"() { return sheet() }, get "aria-label"() { return sheet() } }
+}
 
 // Shared by the dropdown and context menus, their submenus and the overflow menu.
 export const menuSurface =

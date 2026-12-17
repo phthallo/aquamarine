@@ -84,6 +84,7 @@ A new click anywhere ends the previous click's waiting window, so the earlier op
 | Ctrl or Cmd, Shift, Alt held on a click that opens | Opens at once in the current tab, with no double-click wait. Features may give the modified click its own meaning. | No effect: the click has already happened. |
 | Middle click | On a tab, closes it. Elsewhere follows the browser or system default. | No effect. |
 | Right click | Opens the row's context menu. Never starts a drag. | No effect. |
+| Finger or pen hold and lift on any row with a menu | Opens the same menu: a sheet with the record's title on a phone, under the lifted row on a tablet ([hold menu](drag-and-drop.md#the-hold-menu)). | No effect. |
 | "Double-click opens in a new tab" off | Clicks open at once; a double click does what the feature defines. | No effect on a click in progress. |
 | "Double-click speed" | Sets the double-click window, 150 to 800 ms. | No effect on a click already waiting. |
 | Keyboard instead of pointer | Opens at once; Enter and Space activate the focused row. | Cannot happen. |

@@ -9,6 +9,7 @@
 // starts a mouse drag without it.
 import type { DropHandlers, Payload } from "../dnd";
 import { bump, tick } from "./haptics";
+import "./press.css";
 
 export { bump };
 
@@ -51,11 +52,27 @@ export function blockTouchScroll(e: TouchEvent) {
   doc.addEventListener("touchcancel", release);
 }
 
+// The pointers a press follows now.
+const pressing = new Set<number>();
+
+// A touch or pen press on a record (`menuTarget`) or a menu trigger that no
+// draggable took: the hold and lift opens its menu there too. A tree row or
+// a record shows the press; a trigger around other content
+// (`data-menu-hold`) does not. A canvas (role=application) has its own hold.
+export function holdForMenu(e: PointerEvent, menuTarget: (el: Element) => { el: HTMLElement } | null) {
+  if (e.pointerType === "mouse" || !e.isPrimary || pressing.has(e.pointerId) || !(e.target instanceof Element) || e.target.closest("[role=application]")) return;
+  const el = e.target.closest<HTMLElement>("[data-menu-trigger]") ?? menuTarget(e.target)?.el;
+  const scope = el ? null : e.target.closest<HTMLElement>("[data-menu-hold]");
+  if (el) press(e, el, { onDragStart() {} });
+  else if (scope) press(e, scope, { onDragStart() {}, onHold() {} });
+}
+
 // Follows the touch or pen press `e` starts on `el`.
 export function press(e: PointerEvent, el: HTMLElement, h: PressHandlers) {
   const win = el.ownerDocument.defaultView!;
   let held = false;
   const marks = !h.onHold;
+  pressing.add(e.pointerId);
   if (marks) el.dataset.pressed = "";
   const timer = setTimeout(() => {
     held = true;
@@ -77,12 +94,28 @@ export function press(e: PointerEvent, el: HTMLElement, h: PressHandlers) {
     const eat = (c: Event) => { c.preventDefault(); c.stopPropagation(); };
     win.addEventListener("click", eat, { capture: true, once: true });
     setTimeout(() => win.removeEventListener("click", eat, true), HOLD_MS);
-    const at = { x: ev.clientX, y: ev.clientY };
-    if (h.onMenu) h.onMenu(at);
-    else (e.target as Element).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, composed: true, clientX: at.x, clientY: at.y }));
+    // A row's menu opens under the row, which stays lifted until the next
+    // press or key closes the menu.
+    const box = el.getBoundingClientRect();
+    const at = marks ? { x: box.left, y: box.bottom } : { x: ev.clientX, y: ev.clientY };
+    if (h.onMenu) return h.onMenu(at);
+    // A PointerEvent, as browsers send it, so the menu can tell a finger's.
+    const init: PointerEventInit = { bubbles: true, cancelable: true, composed: true, clientX: at.x, clientY: at.y, pointerType: e.pointerType };
+    const menu = typeof PointerEvent === "function" ? new PointerEvent("contextmenu", init) : new MouseEvent("contextmenu", init);
+    (e.target as Element).dispatchEvent(menu);
+    if (!marks || !menu.defaultPrevented) return;
+    el.dataset.lifted = "";
+    const drop = () => {
+      delete el.dataset.lifted;
+      win.removeEventListener("pointerdown", drop, true);
+      win.removeEventListener("keydown", drop, true);
+    };
+    win.addEventListener("pointerdown", drop, true);
+    win.addEventListener("keydown", drop, true);
   };
   // A second finger, a system gesture or Escape cancels; so does a scroll
-  // before the hold. Android's own long-press menu waits for the lift.
+  // before the hold. Android's own long-press menu, sent while the finger is
+  // still down, goes nowhere: the menu waits for the lift.
   const on: [string, (ev: never) => void][] = [
     ["pointermove", move],
     ["pointerup", up],
@@ -90,10 +123,11 @@ export function press(e: PointerEvent, el: HTMLElement, h: PressHandlers) {
     ["pointerdown", (ev: PointerEvent) => { if (!mine(ev)) stop(); }],
     ["keydown", (ev: KeyboardEvent) => { if (ev.key === "Escape") stop(); }],
     ["scroll", () => { if (!held) stop(); }],
-    ["contextmenu", (ev: Event) => ev.preventDefault()]
+    ["contextmenu", (ev: Event) => { ev.preventDefault(); ev.stopPropagation(); }]
   ];
   function stop() {
     clearTimeout(timer);
+    pressing.delete(e.pointerId);
     delete el.dataset.pressed;
     delete el.dataset.lifted;
     for (const [type, fn] of on) win.removeEventListener(type, fn as EventListener, true);

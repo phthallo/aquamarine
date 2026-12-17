@@ -65,6 +65,23 @@ describe("right-clicking in the shell", () => {
     dispose();
   });
 
+  it.each([
+    ["a phone", true, "Water the plants"],
+    ["a narrow window with a mouse", false, null]
+  ])("names the task on top of its menu on %s", async (_, coarse, name) => {
+    const { root, dispose } = await shell("#/tasks/list");
+    const real = window.matchMedia;
+    window.matchMedia = ((q: string) => ({ matches: q === "(pointer: coarse)" ? coarse : true, addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia;
+    try {
+      rightClick(root.querySelector('[data-ref="task:a"]')!);
+      await vi.waitFor(() => expect(items()).toContain("Mark done"));
+      expect(document.querySelector("[role=menu]")!.getAttribute("aria-label")).toBe(name);
+    } finally {
+      window.matchMedia = real;
+      dispose();
+    }
+  });
+
   it("moves a task up or down its List group in place of a drag, and offers no move the group's day order would undo", async () => {
     const { server, store, root, dispose } = await shell("#/tasks/list", [
       { id: "b", title: "Sweep the porch", status: "inbox", position: 2, tags: [] },

@@ -5,6 +5,9 @@ import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { PageTree, moveDestinations } from "../src/screens/page_tree";
 import { NoteStatus } from "../src/screens/pages";
+import { HOLD_MS } from "../src/ui/press";
+
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 const nav = { page() {}, newPage() {} };
 const pages = [
@@ -149,21 +152,42 @@ describe("page tree", () => {
     }
     const keydown = (el: Element, init: KeyboardEventInit) => el.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }));
     const touch = (type: string) => Object.assign(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: 5, clientY: 5 }), { pointerType: "touch" });
+    // A finger holds `row`, once the touch layer that a first touch loads is in.
+    async function hold(row: HTMLElement) {
+      row.dispatchEvent(touch("pointerdown"));
+      window.dispatchEvent(touch("pointercancel"));
+      await import("../src/ui/press");
+      await Promise.resolve();
+      row.dispatchEvent(touch("pointerdown"));
+    }
+    // The click a lift after a hold brings is dropped for HOLD_MS; waiting
+    // that out keeps it from taking a later test's click.
+    const lift = () => { window.dispatchEvent(touch("pointerup")); return wait(HOLD_MS); };
 
     it.each([
       ["right-click", (row: HTMLElement) => row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 5, clientY: 5 }))],
       ["the ⋯ button", (row: HTMLElement) => row.querySelector<HTMLButtonElement>(".tree-menu")!.click()],
       ["Shift+F10", (row: HTMLElement) => { row.focus(); keydown(row, { key: "F10", shiftKey: true }); }],
       ["the ContextMenu key", (row: HTMLElement) => { row.focus(); keydown(row, { key: "ContextMenu" }); }],
-      ["a long press", (row: HTMLElement) => row.dispatchEvent(touch("pointerdown"))]
+      ["a finger's hold and lift", async (row: HTMLElement) => { await hold(row); await wait(HOLD_MS + 20); await lift(); }]
     ])("opens for the row it was asked on with %s", async (_, open) => {
       const { store, beta, item } = await mountNotes();
-      open(beta);
+      await open(beta);
       await vi.waitFor(() => expect(item("Rename")).toBeDefined(), { timeout: 2000 });
       item("Rename")!.focus();
       keydown(item("Rename")!, { key: "Enter" });
       item("Rename")?.dispatchEvent(new KeyboardEvent("keyup", { key: "Enter", bubbles: true, cancelable: true }));
       await vi.waitFor(() => expect(beta.querySelector("input.rename")).not.toBeNull());
+      store.stop();
+    });
+
+    it("waits for the finger to lift, however long it holds, and then opens once", async () => {
+      const { store, beta } = await mountNotes();
+      await hold(beta);
+      await wait(1000);
+      expect(document.querySelectorAll("[role=menu]")).toHaveLength(0);
+      await lift();
+      expect(document.querySelectorAll("[role=menu]")).toHaveLength(1);
       store.stop();
     });
 
