@@ -88,7 +88,7 @@ export function PublishButton(props: { store: Store; page: Page; register?: (ope
         <Globe size={14} />
         <Show when={live() && page().publication?.stale}><span class="dot" aria-hidden="true" /></Show>
       </PopoverTrigger>
-      <PopoverContent class="publish-pop">
+      <PopoverContent class="publish-pop" trapFocus>
         <Show when={open()}><PublishPanel store={props.store} page={page()} /></Show>
       </PopoverContent>
     </Popover>

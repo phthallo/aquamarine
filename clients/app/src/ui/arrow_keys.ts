@@ -4,8 +4,17 @@
 
 export const TABBABLE = "button:not(:disabled), a[href], input:not([type=hidden]):not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]"
 
+// In the order Tab visits them: a radio group is one stop, its checked radio
+// (or its first when none is checked).
 export function tabStops(container: HTMLElement) {
-  return [...container.querySelectorAll<HTMLElement>(TABBABLE)].filter((el) => el.tabIndex >= 0 && !el.closest("[hidden], [inert]"))
+  const all = [...container.querySelectorAll<HTMLElement>(TABBABLE)]
+    .filter((el) => el.tabIndex >= 0 && !el.closest("[hidden], [inert]") && (el.checkVisibility?.() ?? true))
+  const radio = (el: HTMLElement): el is HTMLInputElement => el instanceof HTMLInputElement && el.type === "radio" && !!el.name
+  return all.filter((el) => {
+    if (!radio(el)) return true
+    const group = all.filter(radio).filter((r) => r.name === el.name)
+    return el === (group.find((r) => r.checked) ?? group[0])
+  })
 }
 
 export function arrowKeys(e: KeyboardEvent, container: HTMLElement) {

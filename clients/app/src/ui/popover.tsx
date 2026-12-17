@@ -21,8 +21,21 @@ type PopoverContentProps<T extends ValidComponent = "div"> =
     // A popover that works as a menu or a row of buttons: the arrow keys,
     // Home and End move between them, and Tab past either end closes it.
     arrowKeys?: boolean | undefined
+    // A popover that holds a form: Tab and Shift+Tab go round its controls,
+    // as in a dialog, so nothing typed is lost to a close on focus outside.
+    trapFocus?: boolean | undefined
     onKeyDown?: ((e: KeyboardEvent) => void) | undefined
   }
+
+function wrapTab(e: KeyboardEvent, content: HTMLElement) {
+  if (e.key !== "Tab" || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return
+  const stops = tabStops(content)
+  const target = e.target as HTMLElement
+  const edge = e.shiftKey ? stops[0] : stops.at(-1)
+  if (stops.length && target !== edge && stops.includes(target)) return
+  e.preventDefault()
+  ;(e.shiftKey ? stops.at(-1) : stops[0])?.focus()
+}
 
 // Menu-like popovers only: one that holds a form may lose what was typed in
 // it when it closes.
@@ -44,13 +57,14 @@ function keys(e: KeyboardEvent, content: HTMLElement) {
 const PopoverContent = <T extends ValidComponent = "div">(
   props: PolymorphicProps<T, PopoverContentProps<T>>
 ) => {
-  const [local, others] = splitProps(props as PopoverContentProps, ["class", "mount", "arrowKeys", "onKeyDown"])
+  const [local, others] = splitProps(props as PopoverContentProps, ["class", "mount", "arrowKeys", "trapFocus", "onKeyDown"])
   return (
     <PopoverPrimitive.Portal {...(local.mount !== undefined && { mount: local.mount })}>
       <PopoverPrimitive.Content
         onKeyDown={(e: KeyboardEvent & { currentTarget: HTMLElement }) => {
           local.onKeyDown?.(e)
           if (local.arrowKeys) keys(e, e.currentTarget)
+          else if (local.trapFocus) wrapTab(e, e.currentTarget)
         }}
         class={cn(
           "z-(--z-popover) w-72 origin-[var(--kb-popover-content-transform-origin)] rounded-md border bg-popover p-4 text-popover-foreground shadow-md outline-none duration-100 ease-out data-[expanded]:animate-in data-[closed]:animate-out data-[closed]:duration-150 data-[closed]:fade-out-0 data-[expanded]:fade-in-0 data-[closed]:zoom-out-[0.97] data-[expanded]:zoom-in-95",

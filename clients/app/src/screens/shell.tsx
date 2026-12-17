@@ -1009,7 +1009,7 @@ export function Shell(props: { store: Store }) {
                     <Show when={store().attentionCount}><span class="dot" aria-hidden="true">{unreadBadge()}</span></Show>
                   </PopoverTrigger>
                   {/* Focus starts on the panel, not on Mark all read, which would outrank the heading. */}
-                  <PopoverContent class="notif-pop w-[360px]" onOpenAutoFocus={(e: Event) => { e.preventDefault(); document.querySelector<HTMLElement>(".notif-pop")?.focus({ preventScroll: true }); }}>
+                  <PopoverContent class="notif-pop w-[360px]" trapFocus onOpenAutoFocus={(e: Event) => { e.preventDefault(); document.querySelector<HTMLElement>(".notif-pop")?.focus({ preventScroll: true }); }}>
                     <Notifications store={s} nav={popNav} />
                   </PopoverContent>
                 </Popover>
