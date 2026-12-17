@@ -89,6 +89,7 @@ dependencies = [
  "aes-gcm",
  "base64 0.22.1",
  "dbus",
+ "gtk",
  "hkdf 0.12.4",
  "hmac 0.12.1",
  "jni",
