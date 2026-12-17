@@ -13,9 +13,8 @@ export const GoogleG = () => (
   </svg>
 );
 
-// "Continue with Google": the app's Button for size and shape, with the
-// colours and type of Google's own theme (.gsi-btn in brand-buttons.css),
-// as the branding guidelines require.
+// "Continue with Google": the same outline Button as GitHub's, with the
+// colour G (.gsi-logo in brand-buttons.css).
 export function GoogleButton(props: { onClick: () => void; disabled?: boolean; size?: "default" | "lg"; class?: string; children?: JSX.Element }) {
   return (
     <Button variant="outline" size={props.size} class={props.class ? `gsi-btn ${props.class}` : "gsi-btn"} disabled={props.disabled} onClick={() => props.onClick()}>
