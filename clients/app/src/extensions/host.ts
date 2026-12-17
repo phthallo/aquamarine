@@ -25,7 +25,7 @@ import { sandboxedFrame, restyleFrames, type FrameFactory } from "./frame_host";
 import { extensionStyle } from "./style_check";
 import { Api, ApiError, Superseded, UNREACHABLE, secureAddress } from "../api";
 import { onDevice, startWorkflowRun } from "../device_workflows";
-import { ExtensionNotReady, RECORD_READ_STALE, sameInstant, type ExtensionRecordSender, type ExtensionRecordWrite, type Store } from "../store";
+import { SYSTEM_FOLDER, ExtensionNotReady, RECORD_READ_STALE, sameInstant, type ExtensionRecordSender, type ExtensionRecordWrite, type Store } from "../store";
 import { RecordCopy } from "./record_copy";
 import type { LocalFs } from "../platform";
 import type { AiRun, CalendarEvent, ExtensionWorkflowStatus, Page, TagUse, Task, UndoLastResult, Workflow } from "../types";
@@ -2166,6 +2166,9 @@ export class ExtensionHost extends EventTarget {
   }
 }
 
+// The "System" folder being made, so two calls at once make one.
+const systemFolderMaking = new WeakMap<Store, Promise<string>>();
+
 // Stores with a render queued for note bodies that `notes.get` fetched.
 const bodiesArriving = new WeakSet<Store>();
 const BODIES_SETTLE = 50;
@@ -2204,6 +2207,20 @@ const HANDLERS: Record<string, Handler> = {
     // Picked here, so the id the extension keeps is the note's for good.
     const pageId = crypto.randomUUID();
     return this.writeNote(ext, () => ext.api.createPage(title, body, parent, "page", pageId), () => this.store.createPage(title, body, parent, "page", pageId));
+  },
+  async "notes.systemFolder"(ext) {
+    await this.store.allNotes();
+    const known = this.store.systemFolder();
+    if (known) return known.id;
+    const store = this.store;
+    let making = systemFolderMaking.get(store);
+    if (!making) {
+      const pageId = crypto.randomUUID();
+      const made: Promise<Page> = this.writeNote(ext, () => ext.api.createPage(SYSTEM_FOLDER, "", null, "folder", pageId), () => store.createPage(SYSTEM_FOLDER, "", null, "folder", pageId));
+      making = made.then((folder) => folder.id).finally(() => systemFolderMaking.delete(store));
+      systemFolderMaking.set(store, making);
+    }
+    return making;
   },
   async "notes.update"(ext, [pageId, attrs]) {
     const a = pick(attrs, ["title", "body", "tag_names", "parent_id"], "changes");

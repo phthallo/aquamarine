@@ -476,6 +476,24 @@ fn onboarding_invalid(env: &Env) -> Outcome {
         .same("/account/preferences/accent", json!("orange"))
 }
 
+/// The titles of the workspace's notes, refused unless its only top-level
+/// note is the folder "System" and every other note is in it.
+fn in_system_folder(ws: &Workspace) -> Result<Vec<serde_json::Value>, String> {
+    let pages = ws.get("/pages")?.body;
+    let pages = pages.as_array().cloned().unwrap_or_default();
+    let (top, inside): (Vec<_>, Vec<_>) = pages.iter().partition(|p| p["parent_id"].is_null());
+    let [folder] = top.as_slice() else {
+        return Err(format!("top-level notes: {top:?}"));
+    };
+    if folder["title"] != json!("System") || folder["kind"] != json!("folder") {
+        return Err(format!("not the System folder: {folder}"));
+    }
+    if inside.iter().any(|p| p["parent_id"] != folder["id"]) {
+        return Err("a note outside the System folder".into());
+    }
+    Ok(inside.iter().map(|p| p["title"].clone()).collect())
+}
+
 fn not_onboarded(ws: &Workspace) -> Outcome {
     ws.env
         .exec(
@@ -540,8 +558,9 @@ fn onboarding_member_finish(env: &Env) -> Outcome {
                 ## People\n\nSam\nMy supervisor\n";
     ws.get(&format!("/pages/{memory}"))?
         .same("/body", json!(body))?;
-    if ws.get("/pages")?.pluck("", "title") != vec![json!("memory")] {
-        return Err("finishing made a note besides memory".into());
+    // The top-level memory note moved into the "System" folder.
+    if in_system_folder(&ws)? != vec![json!("memory")] {
+        return Err("finishing did not move the memory note alone into System".into());
     }
     let thesis = ws
         .get("/projects")?
@@ -579,14 +598,15 @@ fn onboarding_member_finish(env: &Env) -> Outcome {
     ws.get(&format!("/pages/{memory}"))?
         .same("/body", json!(body))?;
 
-    // Alone with no memory note: one is made, titled "Memory". The note
-    // above, titled "memory" by an older version, was still found.
+    // Alone with no memory note: one is made in the "System" folder, titled
+    // "Memory". The note above, titled "memory" by an older version, was
+    // still found.
     let ws = env.workspace()?;
     not_onboarded(&ws)?;
     ws.patch("/onboarding", answers.clone())?.ok()?;
     ws.patch("/onboarding", finish)?.ok()?;
-    if ws.get("/pages")?.pluck("", "title") != vec![json!("Memory")] {
-        return Err("finishing with no memory note did not make one titled Memory".into());
+    if in_system_folder(&ws)? != vec![json!("Memory")] {
+        return Err("finishing with no memory note did not make Memory in System".into());
     }
 
     // Shared: appended to the finishing member's About me, cut to 2,000

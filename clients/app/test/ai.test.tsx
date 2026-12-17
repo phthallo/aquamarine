@@ -325,24 +325,28 @@ describe("AI", () => {
     expect(instructions().value).toBe("");
     expect(instructions().placeholder).toBe("Answer first.");
 
-    // The memory note is made once, titled "Memory", then opened. A note an
-    // older version titled "memory" is opened instead of making another.
+    // The memory note is made once, titled "Memory" in the "System" folder, then
+    // opened. A note an older version titled "memory" is opened instead of
+    // making another, and one at the top level moves into the folder.
+    const systemFolder = () => [...store.pages.values()].filter((p) => p.kind === "folder" && p.title === "System" && !p.parent_id);
     try {
       // Opening waits for every note to load, so let that one step settle.
       button(el, "Make the Memory note").click();
       await store.allNotes();
       const memory = store.pageList.find((p) => p.title === "Memory")!;
       expect(memory.body).toBe("");
-      expect(location.hash).toBe(`#/page/${memory.id}`);
+      expect(systemFolder().map((f) => f.id)).toEqual([memory.parent_id]);
+      await vi.waitFor(() => expect(location.hash).toBe(`#/page/${memory.id}`));
       button(el, "Open the Memory note").click();
       await store.allNotes();
       expect(store.pageList.filter((p) => p.title.toLowerCase() === "memory")).toHaveLength(1);
-      await store.updatePage(memory.id, { title: "memory" });
+      await store.updatePage(memory.id, { title: "memory", parent_id: null });
       location.hash = "";
       button(el, "Open the Memory note").click();
-      await store.allNotes();
-      expect(location.hash).toBe(`#/page/${memory.id}`);
-      expect(store.pageList.filter((p) => p.title.toLowerCase() === "memory")).toHaveLength(1);
+      await vi.waitFor(() => expect(location.hash).not.toBe(""));
+      const memories = store.pageList.filter((p) => p.title.toLowerCase() === "memory");
+      expect(memories.map((p) => [`#/page/${p.id}`, p.parent_id])).toEqual([[location.hash, systemFolder()[0]!.id]]);
+      expect(systemFolder()).toHaveLength(1);
     } finally {
       location.hash = "";
     }

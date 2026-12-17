@@ -169,6 +169,30 @@ function memoryNote(notes) {
   return notes.filter((n) => same(n.title, MEMORY)).sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)))[0] || null;
 }
 
+// The "System" folder's id, or null in an app from before notes.systemFolder.
+function systemFolder() {
+  return Promise.resolve().then(() => aquamarine.notes.systemFolder()).catch(() => null);
+}
+
+async function createMemory(body) {
+  const folder = await systemFolder();
+  return aquamarine.notes.create(folder ? { title: MEMORY, body, parent_id: folder } : { title: MEMORY, body });
+}
+
+let filingMemory = null;
+
+// Moves a memory note still at the top level, from before the "System" folder,
+// into it. One the person put in another folder stays there.
+function fileMemory(notes) {
+  const memory = memoryNote(notes);
+  if (filingMemory || !memory || memory.parent_id || memory.locked) return filingMemory;
+  filingMemory = systemFolder()
+    .then((folder) => folder && aquamarine.notes.update(memory.id, { parent_id: folder }))
+    .catch(() => {})
+    .finally(() => { filingMemory = null; });
+  return filingMemory;
+}
+
 function sorted(notes, section) {
   if (section === "year") return notes.sort((a, b) => String(b.title).localeCompare(String(a.title), undefined, { numeric: true }));
   return notes.sort((a, b) => String(a.title).localeCompare(String(b.title), undefined, { sensitivity: "base", numeric: true }));
@@ -336,8 +360,12 @@ function notAFolder(e) {
 }
 
 // `settings.set` replaces every setting, so each write starts from the saved ones.
-async function saveSettings(changes) {
-  return aquamarine.settings.set({ ...(await aquamarine.settings.get()), ...changes });
+// Writes go one at a time, so filing pages and opening one don't drop each other's change.
+let settingsWrite = Promise.resolve();
+function saveSettings(changes) {
+  const run = settingsWrite.then(async () => aquamarine.settings.set({ ...(await aquamarine.settings.get()), ...changes }));
+  settingsWrite = run.catch(() => {});
+  return run;
 }
 
 // Questions asked later, one at a time, as a row in Today's tray. Each
@@ -456,7 +484,7 @@ function saveAnswer(question, text, { append = false } = {}) {
 async function writeAnswer(question, answer, append) {
   const memory = memoryNote(await aquamarine.notes.list());
   if (!memory) {
-    if (answer) await aquamarine.notes.create({ title: MEMORY, body: withAnswer("", question.heading, answer) });
+    if (answer) await createMemory(withAnswer("", question.heading, answer));
   } else {
     const current = await aquamarine.notes.get(memory.id);
     if (current.body == null) throw new Error(LOCKED);
@@ -512,7 +540,7 @@ function settingsPage(folder, state) {
   const problem = removed ? html`<small class="ext-field-error" role="alert">The folder was removed. Pick another.</small>` : null;
   return html`<button type="button" class="ext-back" data-go="">Personal</button><header><h1>Personal settings</h1></header>` +
     html`<form class="ext-form personal-page" data-action="save_settings"><label class="ext-field${removed ? " invalid" : ""}"><span>Folder for new pages</span>${ui.notePicker("folder", removed ? "" : folder, { kind: "folder" })}` +
-    html`<small>Existing pages stay where they are.</small>${problem}</label>` +
+    html`<small>With none, new pages go in the System folder. Existing pages stay where they are.</small>${problem}</label>` +
     html`<div class="form-actions"><button type="submit" class="btn-primary">Save</button></div></form>`;
 }
 
@@ -523,7 +551,8 @@ function createdBy(run) {
 let filing = null;
 
 // Moves the top-level pages tagged personal that the last run made into the
-// folder for new pages. It runs on this device, so it moves end-to-end
+// folder for new pages, or the "System" folder when none is picked or the picked
+// one was removed. It runs on this device, so it moves end-to-end
 // encrypted notes too. `filed` remembers what was moved for the run, so a
 // page moved back out stays out, and a change the device saves after the run
 // ended is still filed.
@@ -532,12 +561,13 @@ function fileNewPages(notes, status) {
   if (filing || !run || run.status === "running") return filing;
   filing = (async () => {
     const saved = await aquamarine.settings.get();
-    if (!saved.folder) return;
     const filed = saved.filed?.run === run.id ? saved.filed.ids : [];
     const made = new Set(createdBy(run).filter((id) => !filed.includes(id)));
     const moving = notes.filter((n) => made.has(n.id) && tagged(n) && !n.parent_id).map((n) => n.id);
     if (!moving.length) return;
-    for (const id of moving) await aquamarine.notes.update(id, { parent_id: saved.folder });
+    const folder = saved.folder && (await folderState(saved.folder)) !== "removed" ? saved.folder : await systemFolder();
+    if (!folder) return;
+    for (const id of moving) await aquamarine.notes.update(id, { parent_id: folder });
     await saveSettings({ filed: { run: run.id, ids: [...filed, ...moving] } });
   })().catch(() => {}).finally(() => { filing = null; });
   return filing;
@@ -602,7 +632,7 @@ async function move() {
     try {
       const text = String(brief.data.body || "").trim();
       const memory = memoryNote(notes);
-      if (!memory) notes.push(await aquamarine.notes.create({ title: MEMORY, body: `${text}\n` }));
+      if (!memory) notes.push(await createMemory(`${text}\n`));
       else {
         const current = await aquamarine.notes.get(memory.id);
         if (current.body == null) throw new Error("locked");
@@ -649,6 +679,7 @@ aquamarine.views.register({
     ]);
     dateFormat = dates;
     fileNewPages(notes, status);
+    fileMemory(notes);
     await readParagraphs([memoryNote(notes), ...notes.filter(isPage)]);
     return indexPage(notes, old, status, unreadPages(status, saved), left, close);
   },
@@ -695,7 +726,7 @@ aquamarine.views.register({
       return { go: "", toast: undoToast(undone, failed) };
     }
     if (name === "write_memory") {
-      const note = await aquamarine.notes.create({ title: MEMORY, body: "" });
+      const note = await createMemory("");
       aquamarine.workspace.open(`page/${note.id}`);
       return;
     }

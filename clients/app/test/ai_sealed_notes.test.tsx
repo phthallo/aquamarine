@@ -382,7 +382,10 @@ describe("the memory note", () => {
     onTestFinished(() => store.stop());
     const id = crypto.randomUUID();
     const body = `Likes tea 🍵${"é".repeat(2_100)}`;
-    server.state.pages.push({ id, title: null, ciphertext: await seal(id, { title: " Memory ", body }), key_version: 1, tags: [], links: [], updated_at: "2026-11-02T10:00:00Z" });
+    // In the "System" folder, whose title the server can't read either.
+    const folder = crypto.randomUUID();
+    server.state.pages.push({ id: folder, kind: "folder", title: null, ciphertext: await seal(folder, { title: "System", body: "" }), key_version: 1, tags: [], links: [], updated_at: "2026-11-02T10:00:00Z" });
+    server.state.pages.push({ id, parent_id: folder, title: null, ciphertext: await seal(id, { title: " Memory ", body }), key_version: 1, tags: [], links: [], updated_at: "2026-11-02T10:00:00Z" });
     await store.refresh();
 
     expect(await store.ai.ask("Hi", {})).toBe(true);

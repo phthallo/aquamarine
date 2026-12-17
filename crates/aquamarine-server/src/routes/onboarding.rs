@@ -696,8 +696,24 @@ async fn remember(
         };
         let mut attrs = Map::new();
         attrs.insert("body".into(), json!(body));
-        if id.is_none() {
-            attrs.insert("title".into(), json!("Memory"));
+        // A memory note from before the "System" folder moves into it; one the
+        // member put in another folder stays there.
+        let at_top = match id {
+            Some(id) => {
+                sqlx::query_scalar::<_, Option<Uuid>>("SELECT parent_id FROM pages WHERE id = $1")
+                    .bind(id)
+                    .fetch_one(&mut *conn)
+                    .await?
+                    .is_none()
+            }
+            None => {
+                attrs.insert("title".into(), json!("Memory"));
+                true
+            }
+        };
+        if at_top {
+            let folder = pages::system_folder(conn, account, keys.as_ref(), changes).await?;
+            attrs.insert("parent_id".into(), json!(folder.to_string()));
         }
         let id = id.map(|id| id.to_string());
         pages::save_page(
