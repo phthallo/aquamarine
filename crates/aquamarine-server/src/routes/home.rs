@@ -56,6 +56,9 @@ pub(super) enum Section {
 /// app.css. Unversioned, because app.css asks for it at this path.
 pub(super) const FONT_PRELOAD: &str = r#"<link rel="preload" href="/assets/geist-latin.woff2" as="font" type="font/woff2" crossorigin>"#;
 
+/// The hand-drawn notes' font, for a page that shows a note at every width.
+pub(super) const NOTE_FONT_PRELOAD: &str = r#"<link rel="preload" href="/assets/kalam-bold-latin.woff2" as="font" type="font/woff2" crossorigin>"#;
+
 /// A fresh script nonce (`SecureRandom.base64(16)`).
 pub(super) fn nonce() -> String {
     STANDARD.encode(browser::random(16))
@@ -346,6 +349,7 @@ async fn show(mut b: Browser, State(state): State<AppState>, Query(back): Query<
     let nonce = nonce();
     let head = format!(
         r#"{FONT_PRELOAD}
+{NOTE_FONT_PRELOAD}
 <script src="{home}" defer="defer" nonce="{nonce}"></script>"#,
         home = versioned("/assets/home.js"),
     );

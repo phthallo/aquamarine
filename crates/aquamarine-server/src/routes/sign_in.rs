@@ -189,6 +189,9 @@ const GOOGLE_G: &str = r##"<svg viewBox="0 0 48 48" aria-hidden="true"><path fil
 /// `GithubMark` (clients/app/src/ui/brand-marks.tsx).
 const GITHUB_MARK: &str = r#"<svg class="gh-mark" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"{style}><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>"#;
 
+/// The line between two ways in.
+const OR: &str = "<p class=\"hint or-row\">or</p>\n";
+
 /// The sign-in page's body: only the ways this server offers. Google's
 /// button keeps Google's own colours, so when Google is offered it leads by
 /// coming first and no other button is filled. Otherwise the first way
@@ -205,7 +208,7 @@ fn sign_in_body(ways: Offered, csrf: &str, invited: &str) -> String {
     let mut body = format!(
         "<h1>{}</h1>\n<div class=\"stack\" style=\"margin-top:16px\">\n",
         if ways.open {
-            "Sign in or create an account"
+            r#"Sign in or <span class="mark">create an account</span>"#
         } else {
             "Sign in"
         }
@@ -226,7 +229,7 @@ fn sign_in_body(ways: Offered, csrf: &str, invited: &str) -> String {
     }
     if ways.email {
         if ways.google {
-            body.push_str("<p class=\"hint\" style=\"text-align:center\">or</p>\n");
+            body.push_str(OR);
         }
         body.push_str(&format!(
             r#"<form class="stack tight" action="/session" accept-charset="UTF-8" method="post">{csrf}
@@ -241,7 +244,7 @@ fn sign_in_body(ways: Offered, csrf: &str, invited: &str) -> String {
             filled(true)
         ));
         if !ways.google {
-            body.push_str("<p class=\"hint\" style=\"text-align:center\">or</p>\n");
+            body.push_str(OR);
         }
     }
     if ways.github {
@@ -263,6 +266,7 @@ fn sign_in_body(ways: Offered, csrf: &str, invited: &str) -> String {
         r#"<div class="stack tight" data-passkey data-passkey-options-url="/session/passkey/options" data-passkey-submit-url="/session/passkey">
     <button class="{}">Use a passkey</button>
     <p class="hint" data-passkey-status aria-live="polite"></p>
+    <div class="note"><p>Face, fingerprint or a security key</p><svg viewBox="0 0 90 30" aria-hidden="true"><path d="M2 18.5c16.4-7.2 34.6-10.4 52.8-8.2 9.4 1.2 17.6 3.6 25.6 7.2"/><path d="M71.4 7.6c3.7 3 6.6 6.5 9.6 10.2-4.4 1.6-8.7 3.9-12.5 6.8"/></svg></div>
   </div>
 "#,
         filled(!ways.email && !ways.github)

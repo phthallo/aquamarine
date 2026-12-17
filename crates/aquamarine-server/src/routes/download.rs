@@ -17,7 +17,9 @@ use chrono::NaiveDate;
 use serde_json::Value;
 use tokio::sync::Mutex;
 
-use super::home::{FONT_PRELOAD, Section, SitePage, WEB_LABEL, nonce, site_response};
+use super::home::{
+    FONT_PRELOAD, NOTE_FONT_PRELOAD, Section, SitePage, WEB_LABEL, nonce, site_response,
+};
 use super::site_assets::versioned;
 use crate::AppState;
 use crate::browser::{Browser, esc};
@@ -76,8 +78,14 @@ static CACHE: Mutex<Option<(Instant, Option<Release>)>> = Mutex::const_new(None)
 async fn show(mut b: Browser) -> Response {
     let release = latest().await;
     let nonce = nonce();
+    // Only the page without a release has a note.
+    let note_font = if release.is_none() {
+        NOTE_FONT_PRELOAD
+    } else {
+        ""
+    };
     let head = format!(
-        r#"{FONT_PRELOAD}
+        r#"{FONT_PRELOAD}{note_font}
 <link rel="stylesheet" href="{css}" />
 <script src="{js}" defer="defer" nonce="{nonce}"></script>"#,
         css = versioned("/assets/download.css"),
@@ -272,7 +280,7 @@ fn size(bytes: u64) -> String {
 
 /// What every system's block shows while no release is published.
 const NO_RELEASE: &str = r#"        <p class="dl-meta">No desktop release yet.</p>
-        <div class="dl-btns"><a class="btn-primary big" href="{web_path}">{web_label}</a></div>
+        <div class="dl-btns"><a class="btn-primary big" href="{web_path}">{web_label}</a><div class="note"><p>Nothing to install</p><svg viewBox="0 0 90 30" aria-hidden="true"><path d="M2 18.5c16.4-7.2 34.6-10.4 52.8-8.2 9.4 1.2 17.6 3.6 25.6 7.2"/><path d="M71.4 7.6c3.7 3 6.6 6.5 9.6 10.2-4.4 1.6-8.7 3.9-12.5 6.8"/></svg></div></div>
         <p class="dl-note"><a href="{repo}/releases">Watch releases on GitHub</a> · <a href="/docs/self-hosting">Host your own</a></p>"#;
 
 /// Keeps the text between each `<!-- name -->` and `<!-- /name -->` pair

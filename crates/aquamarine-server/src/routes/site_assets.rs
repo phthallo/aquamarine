@@ -96,6 +96,10 @@ const FILES: &[(&str, &str, Body)] = &[
         WOFF2,
         site_file!("geist-mono-latin.woff2"),
     ),
+    // The app's copy, for the hand-drawn notes (OFL, kalam-OFL.txt beside it).
+    ("/assets/kalam-bold-latin.woff2", WOFF2, || {
+        embedded_bytes!("../../clients/app/src/assets/kalam-bold-latin.woff2")
+    }),
     // Noise tiles for the public pages' grounds: grain-12 on paper, grain-26
     // on the dusk bands, at dusk.js's grain strengths. Images, so no page
     // draws its grain with a filter.
@@ -285,5 +289,31 @@ mod tests {
             !tokens.contains("box-sizing"),
             "the tokens run into the app's rules"
         );
+    }
+
+    // app.css is served at /assets/app.css, so a relative url() in it is
+    // fetched from /assets/; one with no file here is a font or image the
+    // pages never get.
+    #[test]
+    fn every_file_app_css_points_at_is_served() {
+        let css = app_css_text();
+        let pattern = regex::Regex::new(r#"url\("?([^")]+)"?\)"#).expect("a valid pattern");
+        let urls: Vec<String> = pattern
+            .captures_iter(&css)
+            .map(|c| c[1].to_string())
+            .filter(|url| !url.starts_with("data:") && !url.starts_with('#'))
+            .collect();
+        assert!(!urls.is_empty(), "app.css points at no files");
+        for url in urls {
+            let path = if url.starts_with('/') {
+                url
+            } else {
+                format!("/assets/{url}")
+            };
+            assert!(
+                FILES.iter().any(|(served, ..)| *served == path),
+                "app.css points at {path}, which is not served"
+            );
+        }
     }
 }

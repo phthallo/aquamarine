@@ -36,6 +36,8 @@ interface TreeProps {
   register?: (handle: { create(kind: "folder" | "section"): void }) => void;
   // Starred notes listed above the tree, as the sidebar shows them.
   favorites?: boolean;
+  // A labelled New note sits above the tree, so an empty tree points at it.
+  pointAtNewNote?: boolean;
 }
 
 // Which folders and sections are open survives a reload. Sections start
@@ -517,7 +519,12 @@ export function PageTree(props: TreeProps) {
           </Show>
         </section>
       )}</For>
-      <Show when={!top().length}><EmptyState size="line" title="No notes yet" /></Show>
+      <Show when={!top().length}>
+        <EmptyState size="line" title="No notes yet" />
+        <Show when={props.pointAtNewNote}>
+          <div class="hand-note is-new-note" ref={(el) => void import("~/ui/hand-note").then((m) => m.drawHandNote(el, "Start with New note"), () => {})} />
+        </Show>
+      </Show>
     </ContextMenuTrigger>
     <Show when={menuRow()?.page} keyed>{(page) => <Menu page={page} />}</Show>
     </ContextMenu>
