@@ -3130,9 +3130,10 @@ body:has(.today-tray .composer, .canvas-page) .ai-pill-ask:not(:focus-within, :h
 
 .ext-rows { list-style: none; margin: 0; padding: 0; }
 .ext-rows > li { border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 12px; }
-.ext-rows > li > button[data-go] { flex: 1; display: flex; align-items: baseline; gap: 12px; min-height: 40px; padding: 8px; margin: 0 -8px; border: 0; border-radius: var(--radius); background: none; font: inherit; color: var(--ink); text-align: left; cursor: pointer; }
-@media (hover: hover) and (pointer: fine) { .ext-rows > li > button[data-go]:hover { background: var(--state-hover); } }
-.ext-rows > li > button[data-go] strong { font-weight: 500; }
+.ext-rows.ext-rows-no-dividers > li { border-bottom: 0; }
+.ext-rows > li > button:is([data-go], .ext-item) { flex: 1; display: flex; align-items: baseline; gap: 12px; min-height: 40px; padding: 8px; margin: 0 -8px; border: 0; border-radius: var(--radius); background: none; font: inherit; color: var(--ink); text-align: left; cursor: pointer; }
+@media (hover: hover) and (pointer: fine) { .ext-rows > li > button:is([data-go], .ext-item):hover { background: var(--state-hover); } }
+.ext-rows > li > button:is([data-go], .ext-item) strong { font-weight: 500; }
 .ext-rows .muted { font-size: var(--text-sm); }
 .ext-rows.static > li { justify-content: space-between; padding: 8px 0; }
 .ext-rows.static > li > span { display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; }

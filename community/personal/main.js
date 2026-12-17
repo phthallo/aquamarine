@@ -13,16 +13,21 @@ const MEMORY_LIMIT = 2000;
 const NOTE_REF = /^aquamarine\/note-([\w-]+)$/;
 const RECORD_REF = /^[a-z0-9][a-z0-9-]{1,63}\/[\w-]{1,64}$/;
 
+// Aquamarine 0.1.2's kit styles only data-go rows and has no
+// ext-rows-no-dividers. Drop this once minAppVersion is past 0.1.2.
+const OLD_APP_ROWS = `
+.ext-rows-no-dividers.personal-rows > li { border-bottom: 0; }
+.ext-rows > li > button.personal-row { flex: 1; min-width: 0; display: flex; min-height: 40px; margin: 0 -8px; padding: 8px; border: 0; border-radius: var(--radius); background: none; font: inherit; color: var(--ink); text-align: left; cursor: pointer; }
+@media (hover: hover) and (pointer: fine) { .ext-rows > li > button.personal-row:hover { background: var(--state-hover); } }`;
+
 aquamarine.ui.style(`
 .personal-grid { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 40px; }
 .personal-main > .ext-lede { margin: 0 0 28px; font-size: var(--text-lg); line-height: 1.55; color: var(--ink); }
 .personal-main > .ext-lede:has(+ .muted) { margin-bottom: 6px; }
 .personal-main > .muted { margin: 0 0 28px; font-size: var(--text-sm); }
 .personal-memory { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; padding: 0; border: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
-.personal-rows { list-style: none; margin: 0; padding: 0; }
-.personal-rows > li { display: flex; }
-.personal-row { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; min-height: 40px; margin: 0 -8px; padding: 8px; border: 0; border-radius: var(--radius); background: none; font: inherit; color: var(--ink); text-align: left; cursor: pointer; }
-@media (hover: hover) and (pointer: fine) { .personal-row:hover { background: var(--state-hover); } }
+.ext-rows > li > button.personal-row { flex-direction: column; align-items: stretch; gap: 2px; }
+${aquamarine.ui.undo ? "" : OLD_APP_ROWS}
 .personal-row > strong, .personal-row-head > strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 .personal-row-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .personal-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
@@ -40,7 +45,7 @@ aquamarine.ui.style(`
   .personal-para { -webkit-line-clamp: 1; }
   .personal-side > .section:first-child { margin-top: 28px; }
 }
-.personal-copy { padding: 8px 0 16px; }
+.ext-rows > li.personal-copy { display: block; padding: 8px 0 16px; }
 .personal-copy-head { display: flex; align-items: baseline; gap: 12px; margin: 0; }
 .personal-copy-head .ext-link { margin-left: auto; font-size: var(--text-sm); }
 .personal-copy .muted { margin: 2px 0 6px; font-size: var(--text-sm); }
@@ -238,9 +243,9 @@ function row(note, unread) {
   const read = paragraphOf(note);
   const para = read?.text ? html`<span class="personal-para">${read.text}</span>` : null;
   const title = html`<strong>${note.title || "Untitled"}</strong>`;
-  if (!unread.has(note.id)) return html`<li><button type="button" class="personal-row" data-note="${note.id}">${title}${para}</button></li>`;
+  if (!unread.has(note.id)) return html`<li><button type="button" class="ext-item personal-row" data-note="${note.id}">${title}${para}</button></li>`;
   const dot = html`<span class="personal-dot" title="Changed by the daily update"><span class="sr-only">changed by the daily update</span></span>`;
-  return html`<li><button type="button" class="personal-row" data-action="open_page" data-value="${note.id}"><span class="personal-row-head">${title}${dot}</span>${para}</button></li>`;
+  return html`<li><button type="button" class="ext-item personal-row" data-action="open_page" data-value="${note.id}"><span class="personal-row-head">${title}${dot}</span>${para}</button></li>`;
 }
 
 // The pages the last run changed that have not been opened from here since.
@@ -335,7 +340,7 @@ function indexPage(notes, old, status, unread, left, close) {
     always("Folder for new pages", "folder_settings")
   ]);
   const groups = sections.length
-    ? sections.map(([label, of]) => html`<section class="section"><h2>${label} <span class="count">${of.length.toLocaleString()}</span></h2><ul class="personal-rows">${of.map((n) => row(n, unread))}</ul></section>`)
+    ? sections.map(([label, of]) => html`<section class="section"><h2>${label} <span class="count">${of.length.toLocaleString()}</span></h2><ul class="ext-rows ext-rows-no-dividers personal-rows">${of.map((n) => row(n, unread))}</ul></section>`)
     : empty("No notes tagged personal yet");
   return html`<header><h1>Personal</h1><div class="actions">${menu}</div></header>` +
     html`<div class="personal-grid"><div class="personal-main">${moveNotice(old)}${introduction(memory)}${groups}</div><aside class="personal-side">${closePeople(close)}${questionsBlock(left)}${updateStatus(status)}</aside></div>`;
@@ -347,7 +352,7 @@ function relationshipsPage(relationships) {
     const summary = r.data.summary ? html`<p class="personal-para">${r.data.summary}</p>` : null;
     return html`<li class="personal-copy"><p class="personal-copy-head">${ui.recordLink(r.data.ref)}<button type="button" class="ext-link" data-action="remove_relationship" data-value="${r.id}">Remove</button></p><p class="muted">${r.data.kind}${since}</p>${summary}</li>`;
   });
-  const list = rows.length ? html`<ul class="personal-rows">${rows}</ul>` : empty("Nothing left to copy");
+  const list = rows.length ? html`<ul class="ext-rows ext-rows-no-dividers personal-rows">${rows}</ul>` : empty("Nothing left to copy");
   return html`${back()}<header><h1>Old relationships</h1></header>` +
     html`<div class="ext-reading"><p>Open each person, choose Edit and copy these under "What they are to you", then remove them here.</p>${list}</div>`;
 }

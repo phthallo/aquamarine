@@ -22,6 +22,14 @@ function classesIn(source: string): Set<string> {
   return found;
 }
 
+// The ui.style sheets in an extension's source. A `${...}` part is replaced
+// by the text of the constant it names, so a sheet that adds rules for older
+// apps is checked whole.
+function sheets(source: string): string[] {
+  const consts = new Map([...source.matchAll(/const (\w+) = `([\s\S]*?)`;/g)].map((m) => [m[1], m[2]]));
+  return [...source.matchAll(/aquamarine\.ui\.style\(`([\s\S]*?)`\)/g)].map((m) => m[1].replace(/\$\{[^}]*?(\w+)\s*\}/g, (_, name) => consts.get(name) ?? ""));
+}
+
 // Classes the community extensions still take from the app's stylesheet
 // outside the toolkit. The list only shrinks: move a class onto the
 // toolkit (spec.json and docs/extensions/components.md), or rename it with
@@ -52,7 +60,7 @@ describe("extension classes", () => {
     for (const id of extensions) {
       let source = "";
       try { source = readFileSync(join(community, id, "main.js"), "utf8"); } catch { continue; }
-      for (const m of source.matchAll(/aquamarine\.ui\.style\(`([\s\S]*?)`\)/g)) expect(() => extensionStyle(id, m[1]), id).not.toThrow();
+      for (const css of sheets(source)) expect(() => extensionStyle(id, css), id).not.toThrow();
     }
   });
 
@@ -63,8 +71,8 @@ describe("extension classes", () => {
     for (const id of extensions) {
       let source = "";
       try { source = readFileSync(join(community, id, "main.js"), "utf8"); } catch { continue; }
-      for (const m of source.matchAll(/aquamarine\.ui\.style\(`([\s\S]*?)`\)/g)) {
-        for (const d of m[1].matchAll(/([a-z-]+)\s*:\s*([^;{}]+)/g)) {
+      for (const css of sheets(source)) {
+        for (const d of css.matchAll(/([a-z-]+)\s*:\s*([^;{}]+)/g)) {
           const [, prop, value] = d;
           const colour = /#[0-9a-f]{3,8}\b|\b(rgb|hsl|oklch)a?\(|\b(white|black)\b/i.test(value) && !/^--/.test(prop);
           const size = (prop === "font-size" || prop === "font") && /\d(px|rem|em)\b/.test(value);
