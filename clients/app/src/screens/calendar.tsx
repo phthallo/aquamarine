@@ -13,7 +13,7 @@ import { Stepper } from "~/ui/stepper";
 import { einkOn, onDisplayChange } from "../eink";
 import { Segmented } from "~/ui/segmented";
 import { draggable, dropTarget, type Payload } from "../dnd";
-import { blockTouchScroll, edgeScroll, holdScroll, press } from "~/ui/press";
+import { blockTouchScroll, edgeScroll, edgeStep, holdScroll, press } from "~/ui/press";
 import { nextTask } from "../next_task";
 import { blockMinutes, SWITCHED } from "../store";
 import { attempt, finishTask, note, undoNote } from "../notify";
@@ -519,25 +519,26 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
     follow(e, ymd, from, offset);
   };
   const follow = (e: PointerEvent, ymd: string, from: number, offset: (ev: PointerEvent) => number, now = e) => {
-    // Near the top or bottom of the hours, they scroll every frame, and a
-    // still pointer keeps the range growing.
+    // Near the top or bottom of the hours, they scroll every frame (a page
+    // at a time on e-ink), and a still pointer keeps the range growing.
     let last = now;
-    let frame = now === e ? 0 : requestAnimationFrame(() => scroll());
+    let frame: (() => void) | undefined;
     const scroll = () => {
-      frame = 0;
+      frame = undefined;
       if (!edgeScroll(document, last.clientX, last.clientY)) return;
       setSelection({ date: ymd, from, to: offset(last) });
-      frame = requestAnimationFrame(scroll);
+      frame = edgeStep(document, scroll);
     };
+    if (now !== e) frame = edgeStep(document, scroll);
     const move = (ev: PointerEvent) => {
       if (otherPointer(e, ev)) return;
       last = ev;
       setSelection({ date: ymd, from, to: offset(ev) });
-      frame ||= requestAnimationFrame(scroll);
+      frame ??= edgeStep(document, scroll);
     };
     const finish = (ev: Event) => {
       if (otherPointer(e, ev)) return;
-      cancelAnimationFrame(frame);
+      frame?.();
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", finish);
       window.removeEventListener("pointercancel", finish);

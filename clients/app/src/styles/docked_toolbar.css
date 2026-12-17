@@ -16,5 +16,9 @@
 .format-menu.docked .format-more button { height: 48px; justify-content: flex-start; gap: 12px; padding: 0 8px; color: var(--ink); font-size: var(--text-base); }
 .format-more button svg { color: var(--ink-2); }
 :root[data-eink="on"] .format-menu.docked button { min-width: 48px; height: 48px; }
+/* E-ink has no tints or shadows: an open More and a pressed style get an
+   outline, in the floating bar too, and the panel a black edge. */
+:root[data-eink="on"] .format-menu :is(button[aria-pressed="true"], button[aria-expanded="true"]) { background: none; outline: 2px solid var(--ink); outline-offset: -2px; }
+:root[data-eink="on"] .format-more { border: 1px solid var(--ink); border-bottom: 0; box-shadow: none; }
 /* Room to scroll the last line above the docked toolbar. */
 .rich-host.docked { padding-bottom: calc(var(--kb-inset) + 64px); }

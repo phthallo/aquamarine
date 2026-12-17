@@ -31,6 +31,7 @@ import { backgroundOf, BACKGROUNDS, baseName, fileNoteTitle, nodeField, parseCan
 import { pressTool, type Tool } from "./pen_input";
 import { TouchGestures, type Gesture } from "./touch";
 import { tick } from "../ui/haptics";
+import { edgeStep, pageTurned, paging } from "../ui/press";
 import { bounds, cull, DOM_CAP, drawnRect, fit, keepMounted, levelFor, openingView, panBy, readingOrder, toCanvas, toScreen, transformCss, wheelFactor, zoomAt, type Box, type Level, type View } from "./viewport";
 import "../styles/canvas.css";
 
@@ -143,6 +144,8 @@ const PAN_STEP = 16;
 // Two taps on empty space this close together zoom in.
 const DOUBLE_TAP_MS = 300;
 const CHROME = "[data-canvas-chrome]";
+// The selection bar's height, in px: a pill of 28 px buttons, or 44 px ones on touch.
+const BAR_TALL = { mouse: 36, touch: 50 };
 // How near, in screen pixels, a press must be to a pen stroke's edge to take it.
 const HIT = 6;
 // Room left between a selected stroke and its outline, in canvas pixels.
@@ -188,6 +191,9 @@ export default function Surface(props: SurfaceProps) {
   let sent = props.body;
   const [canvas, setCanvas] = createSignal<Canvas>(parseCanvas(props.body) ?? empty);
   const [size, setSize] = createSignal({ width: 0, height: 0 });
+  // Surface px from the top that the page's floating title and actions
+  // (.canvas-head, screens/pages.tsx) cover, plus a gap; the selection bar stays below.
+  const [headRoom, setHeadRoom] = createSignal(8);
   const [view, setFittedView] = createSignal<View>({ x: 0, y: 0, zoom: 1 });
   // A zoom or pan before the surface has a size skips the opening fit, which
   // would otherwise replace it once the size arrives.
@@ -348,9 +354,19 @@ export default function Surface(props: SurfaceProps) {
     return [...at].sort((a, b) => a - b).map((i) => edges[i]);
   });
 
+  let ro: ResizeObserver | undefined;
+  let swallowClick = false;
+  let head: HTMLElement | null = null;
   const measure = () => {
     const r = root.getBoundingClientRect();
     setSize({ width: r.width, height: r.height });
+    if (!head) {
+      for (let el = root.parentElement; el && !head; el = el.parentElement) head = el.querySelector<HTMLElement>(":scope > .canvas-head");
+      // A wrap to two rows changes the head's size, not the surface's.
+      if (head) ro?.observe(head);
+    }
+    const h = head?.getBoundingClientRect();
+    setHeadRoom(h?.height ? Math.max(8, h.bottom - r.top + 8) : 8);
     if (!fitted && r.width && r.height) {
       fitted = true;
       const nodes = canvas().nodes;
@@ -363,13 +379,21 @@ export default function Surface(props: SurfaceProps) {
     if (fitted && props.viewKey) keptViews.set(props.viewKey, v);
   });
   onMount(() => {
+    ro = new ResizeObserver(measure);
     measure();
-    const ro = new ResizeObserver(measure);
     ro.observe(root);
     // Not passive, so the page itself never scrolls or zooms under the canvas.
     root.addEventListener("wheel", onWheel, { passive: false });
     window.addEventListener("aquamarine-pinch", onPinch);
-    onCleanup(() => { ro.disconnect(); root.removeEventListener("wheel", onWheel); window.removeEventListener("aquamarine-pinch", onPinch); });
+    // Capture, ahead of the control's own handler; a keyboard click (detail 0) still acts.
+    const onClickCapture = (e: MouseEvent) => {
+      if (!swallowClick || !e.detail || (e.target as Element).closest?.(CHROME)) return;
+      swallowClick = false;
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    root.addEventListener("click", onClickCapture, true);
+    onCleanup(() => { ro?.disconnect(); root.removeEventListener("wheel", onWheel); root.removeEventListener("click", onClickCapture, true); window.removeEventListener("aquamarine-pinch", onPinch); });
     // A phone's keyboard opening over a card being written in: the browser
     // would scroll the page to the caret. Undo that and pan the card into the
     // part left above the keyboard instead.
@@ -522,6 +546,8 @@ export default function Surface(props: SurfaceProps) {
     pointer = pressAt = { x: e.clientX, y: e.clientY };
     lastMove = null;
     if ((e.target as Element).closest(CHROME)) return;
+    // A press in connect mode connects, so a link or button it lands on must not act too.
+    swallowClick = !!linking();
     if (e.pointerType === "pen") {
       pens.add(e.pointerId);
       gesture(fingers.penDown());
@@ -764,14 +790,14 @@ export default function Surface(props: SurfaceProps) {
 
   // Auto-pan: while a card, a box, a handle or an arrow end is dragged
   // within EDGE_PAN of the surface's edge, the view pans towards it each
-  // frame, faster nearer the edge, and the dragged thing stays under the
-  // pointer.
+  // frame, faster nearer the edge (on e-ink a screen at a time, with a
+  // wait between), and the dragged thing stays under the pointer.
   let pressAt: Point = { x: 0, y: 0 };
   // The pointer has moved past CLICK_SLOP since it came down.
   let dragged = false;
   let lastMove: PointerEvent | null = null;
-  let panFrame = 0;
-  onCleanup(() => cancelAnimationFrame(panFrame));
+  let panFrame: (() => void) | undefined;
+  onCleanup(() => panFrame?.());
   const edgeDrag = () => {
     const d = drag();
     if (held) return touchMoving();
@@ -780,15 +806,17 @@ export default function Surface(props: SurfaceProps) {
   };
   function autoPan() {
     if (panFrame || !edgeDrag()) return;
-    panFrame = requestAnimationFrame(() => {
-      panFrame = 0;
+    panFrame = edgeStep(document, () => {
+      panFrame = undefined;
       if (!pointer || !edgeDrag()) return;
       const p = local(pointer.x, pointer.y);
       const { width, height } = size();
-      const speed = (gap: number) => (gap < EDGE_PAN ? Math.ceil(PAN_STEP * Math.min(1, (EDGE_PAN - gap) / EDGE_PAN)) : 0);
-      const px = -(speed(width - p.x) || -speed(p.x));
-      const py = -(speed(height - p.y) || -speed(p.y));
+      const pages = paging(document);
+      const speed = (gap: number, length: number) => (gap >= EDGE_PAN ? 0 : pages ? Math.max(PAN_STEP, length - EDGE_PAN) : Math.ceil(PAN_STEP * Math.min(1, (EDGE_PAN - gap) / EDGE_PAN)));
+      const px = -(speed(width - p.x, width) || -speed(p.x, width));
+      const py = -(speed(height - p.y, height) || -speed(p.y, height));
       if (!px && !py) return;
+      if (pages) pageTurned();
       setView(panBy(view(), px, py));
       const z = view().zoom;
       const d = drag();
@@ -1417,15 +1445,22 @@ export default function Surface(props: SurfaceProps) {
     const edges = edgeList().filter((x) => selected().has(x.id));
     const pen = selectedStrokeIds().length;
     if (!nodes.length && !edges.length && !pen) return null;
-    const b = bounds(itemBoxes(canvas(), selectedItems()));
-    if (!b) return { x: size().width / 2, y: 64, below: false, nodes, edges, pen };
+    const arrowBoxes = edges.flatMap((a) => {
+      const p = arrowPoints(a, node);
+      if (!p) return [];
+      const xs = p.map((q) => q.x), ys = p.map((q) => q.y);
+      const x = Math.min(...xs), y = Math.min(...ys);
+      return [{ x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y }];
+    });
+    const b = bounds([...itemBoxes(canvas(), selectedItems()), ...arrowBoxes]);
+    if (!b) return { x: size().width / 2, y: headRoom(), below: true, nodes, edges, pen };
     const top = toScreen(view(), b.x + b.width / 2, b.y);
     const bottom = toScreen(view(), b.x, b.y + b.height);
-    const below = top.y < 110;
+    const below = top.y - 12 - (phone() ? BAR_TALL.touch : BAR_TALL.mouse) < headRoom();
     // The bar's width, roughly: its buttons and padding; kept on screen.
     const half = linking() ? (phone() ? 120 : 100) : ((!nodes.length ? 3 : nodes.length === 1 ? 5 : 4) * (phone() ? 44 : 28) + 12) / 2;
     const x = Math.max(8 + half, Math.min(size().width - 8 - half, top.x));
-    const y = below ? Math.min(bottom.y + 12, size().height - 120) : top.y - 12;
+    const y = below ? Math.max(headRoom(), Math.min(bottom.y + 12, size().height - 120)) : top.y - 12;
     if (y < 0 || y > size().height || bottom.x > size().width + b.width * view().zoom) return null;
     return { x, y, below, nodes, edges, pen };
   });
