@@ -3,7 +3,7 @@ import type { Store } from "../store";
 import { ApiError } from "../api";
 import { Button } from "~/ui/button";
 import { AddRow } from "~/ui/add-row";
-import { attempt, deleteNote, note, undoWindow } from "../notify";
+import { attempt, holdDelete, note } from "../notify";
 import { saveFile } from "../platform";
 import { Row, SwitchRow } from "./settings/row";
 import type { LaunchList } from "../types";
@@ -48,29 +48,16 @@ export function LaunchListGroup(props: { store: Store }) {
     note(`Removed ${email}`);
   }
 
-  // Held back until the Undo window ends, as other deletes are.
   let held: (() => Promise<void>) | null = null;
   function clear() {
-    let settle!: () => void;
-    const settled = new Promise<void>((done) => (settle = done));
-    const commit = async () => {
-      if (held !== commit) return;
-      held = null;
-      settle();
-      if (await attempt(() => props.store.api.deleteLaunchSignups())) setCount(0);
-      setCleared(false);
-    };
-    held = commit;
-    setCleared(true);
-    void undoWindow().then(commit);
-    deleteNote("Deleted the launch list", {
-      undo: () => {
-        if (held !== commit) throw new Error("It was already deleted, so it can't be brought back.");
+    held = holdDelete("Deleted the launch list", {
+      hide: () => setCleared(true),
+      show: () => { held = null; setCleared(false); },
+      commit: async () => {
         held = null;
-        settle();
+        if (await attempt(() => props.store.api.deleteLaunchSignups())) setCount(0);
         setCleared(false);
-      },
-      settled
+      }
     });
   }
   onCleanup(() => { if (held) void held(); });
