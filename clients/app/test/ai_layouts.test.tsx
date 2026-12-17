@@ -5,7 +5,7 @@ import { Store } from "../src/store";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import { App } from "../src/app";
 import { contextAt } from "../src/point_context";
-import { collectContext } from "../src/screens/ai_bar";
+import { collectContext } from "../src/ai_refs";
 import { saveAiLayout } from "../src/ai_layout";
 import { taskSheet } from "../src/screens/tasks";
 import { keysFor } from "../src/collection_keys";

@@ -12,7 +12,7 @@
 
 import { mergeContext } from "../ai_session";
 import { attrIs, type CanvasSpot, type Pointed } from "../point_context";
-import { collectContext, parseRef } from "../screens/ai_bar";
+import { collectContext, parseRef } from "../ai_refs";
 import { cardsContext } from "./ai";
 import type { Canvas } from "./model";
 
