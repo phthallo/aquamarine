@@ -189,19 +189,19 @@ body.site:has(> .home) svg.logo { display: inline-block; }
 .home-win { height: 620px; grid-template-columns: 284px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; font-size: var(--text-md); }
 .home-win svg { flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .home-win .home-app-side { flex-direction: row; padding: 0; gap: 0; overflow: hidden; background: var(--surface-2); }
-/* The logo and the panel's first row share a header as tall as the tab strip
-   (--bar), with one line under both at the strip's line; the column's right
-   border starts below it. */
+/* The icon column is one strip (app.css .side-rail): the logo row is as
+   tall as the tab strip (--bar) with no line under it, the column's right
+   border runs from the top, and the first screen button sits right under
+   the logo row. */
 .home-col { position: relative; display: flex; flex: none; flex-direction: column; width: 56px; }
-.home-col::after { content: ""; position: absolute; top: var(--bar); right: 0; bottom: 0; width: 1px; background: var(--line); }
+.home-col::after { content: ""; position: absolute; top: 0; right: 0; bottom: 0; width: 1px; background: var(--line); }
 .home-col-end { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 0; }
-.home-col-end:first-child { position: relative; box-sizing: border-box; justify-content: center; height: var(--bar); padding: 0; }
-.home-col-end:first-child::after { content: ""; position: absolute; left: 10px; right: 0; bottom: 0; height: 1px; background: var(--line); }
+.home-col-end:first-child { box-sizing: border-box; justify-content: center; height: var(--bar); padding: 0; }
 .home-col-end:last-child { margin-top: auto; }
 .home-col-btn { display: grid; place-items: center; width: 40px; height: 36px; color: var(--ink-3); }
 .home-col-btn.is-nav { height: 32px; }
 .home-col-btn svg, .home-side-nav svg { width: 16px; height: 16px; }
-.home-side-nav { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 4px 8px; }
+.home-side-nav { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 0 8px 4px; }
 .home-win .home-side-nav button { display: grid; place-items: center; width: 40px; height: 32px; padding: 0; border: 0; border-radius: var(--radius); background: none; color: var(--ink-3); }
 .home-win .home-side-nav [aria-selected="true"] { background: var(--accent-soft); color: var(--accent-text, var(--link)); }
 @media (hover: hover) { .home-win .home-side-nav button:hover { background: var(--state-hover, var(--surface)); color: var(--ink); } }
@@ -216,12 +216,12 @@ body.site:has(> .home) svg.logo { display: inline-block; }
    name hugging its caret, search at the right, then New note with its menu
    and New folder between two lines. */
 .home-panel-head { position: relative; box-sizing: border-box; display: flex; align-items: center; gap: 2px; height: var(--bar); padding: 0 8px; }
-.home-panel-head::after { content: ""; position: absolute; left: 0; right: 10px; bottom: 0; height: 1px; background: var(--line); }
-.home-ws { display: flex; flex: 0 1 auto; align-items: center; gap: 6px; min-width: 0; height: 32px; padding: 0 8px; font-size: 14px; font-weight: 600; color: var(--ink); }
+.home-panel-head::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 1px; background: var(--line); }
+.home-ws { display: flex; flex: 0 1 auto; align-items: center; gap: 6px; min-width: 0; height: 32px; padding: 0 var(--space) 0 calc(var(--space) + 3px); font-size: 14px; font-weight: 600; color: var(--ink); }
 .home-ws span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .home-ws svg { width: 12px; height: 12px; color: var(--ink-3); }
 .home-panel-head .home-col-btn { width: 34px; height: 34px; margin-left: auto; }
-.home-note-actions { display: flex; align-items: center; gap: 2px; margin: 0 8px 4px; padding: 6px 0; border-bottom: 1px solid var(--line); color: var(--ink-3); }
+.home-note-actions { display: flex; align-items: center; gap: 2px; margin: 0 0 4px; padding: 6px var(--space); border-bottom: 1px solid var(--line); color: var(--ink-3); }
 .home-note-actions span[data-label] { display: grid; place-items: center; width: 28px; height: 28px; }
 .home-note-actions svg { width: 15px; height: 15px; }
 .home-note-actions .home-split { display: flex; flex: 1; min-width: 0; }
@@ -231,7 +231,7 @@ body.site:has(> .home) svg.logo { display: inline-block; }
 .home-note-actions .home-new svg { width: 14px; height: 14px; }
 .home-starred { display: flex; flex-direction: column; margin-bottom: 4px; }
 .home-tree { display: flex; flex-direction: column; padding: 0 8px 8px; }
-.home-tree button { display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 4px 6px 4px 24px; border: 0; border-radius: var(--radius); background: none; color: var(--ink-2); text-align: left; font-size: 13px; white-space: nowrap; }
+.home-tree button { display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 4px var(--space) 4px 24px; border: 0; border-radius: var(--radius); background: none; color: var(--ink-2); text-align: left; font-size: 13px; white-space: nowrap; }
 .home-tree [aria-current="true"] { background: var(--accent-soft); color: var(--ink); font-weight: 500; }
 @media (hover: hover) { .home-tree button:hover { background: var(--state-hover, var(--surface)); color: var(--ink); } }
 .home-tree button::before, .home-index button::before { content: attr(data-icon); width: 16px; flex: none; font-size: 12px; text-align: center; }

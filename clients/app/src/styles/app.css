@@ -942,18 +942,19 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
 /* Desktop: a column of screen icons, and the Notes panel beside it unless
    the sidebar was dragged narrow. Only the rail's middle scrolls. */
 .app .side.rail { flex-direction: row; }
-/* The logo and the Notes panel's first row form one header as tall as the
-   tab strip, with one line under both columns at the strip's own line. The
-   line between the columns starts below it. Closed, search sits under the
-   logo's line, and the line keeps the inset on both sides. */
+/* The icon column is one strip: its logo row is as tall as the tab strip,
+   with no line under it, and the line between the columns runs from the
+   top. The Notes panel's lines run from that line to the panel's edge. */
 .side-rail { position: relative; display: flex; flex: none; flex-direction: column; width: 56px; min-height: 0; box-sizing: border-box; }
-.side-rail::after { content: ""; position: absolute; top: var(--bar); right: 0; bottom: 0; width: 1px; background: var(--line); pointer-events: none; }
+.side-rail::after { content: ""; position: absolute; top: 0; right: 0; bottom: 0; width: 1px; background: var(--line); pointer-events: none; }
 .side.panel-closed .side-rail::after { display: none; }
 .rail-end { display: flex; flex: none; flex-direction: column; align-items: center; gap: 2px; padding: 8px 0; }
-.rail-end:first-child { position: relative; box-sizing: border-box; min-height: var(--bar); padding: 0; }
-.rail-end:first-child::after { content: ""; position: absolute; left: 10px; right: 0; top: calc(var(--bar) - 1px); height: 1px; background: var(--line); }
-.side.panel-closed .rail-end:first-child { gap: 6px; }
-.side.panel-closed .rail-end:first-child::after { right: 10px; }
+.rail-end:first-child { box-sizing: border-box; min-height: var(--bar); padding: 0; }
+/* The first button's highlight starts right under the logo's row, so the
+   logo has as much space below it as above. Closed, search is that button. */
+.side.rail .rail-nav > nav:first-child { padding-top: 0; }
+.side.panel-closed .rail-end:first-child { gap: 0; }
+.side.panel-closed .rail-nav > nav:first-child { padding-top: calc(var(--space) / 4); }
 .rail-nav { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
 .side-panel { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
 .side.rail .workspace { position: relative; flex: none; width: auto; padding: 7px 11px; border-radius: var(--radius); }
@@ -971,17 +972,21 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
    search at the right; then New note, its menu and New folder between two
    lines. */
 .side-panel .panel-head { position: relative; display: flex; flex: none; align-items: center; gap: 2px; box-sizing: border-box; height: var(--bar); padding: 0 8px; }
-.side-panel .panel-head::after { content: ""; position: absolute; left: 0; right: 10px; bottom: 0; height: 1px; background: var(--line); }
-.side.rail .side-panel .workspace { flex: 0 1 auto; min-width: 0; height: 32px; padding: 0 8px; font-size: var(--text-base); font-weight: 600; }
+.side-panel .panel-head::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 1px; background: var(--line); }
+/* The + and the tree's chevrons are drawn 3px inside their boxes, so the
+   name starts 3px further in to share their left edge. */
+.side.rail .side-panel .workspace { flex: 0 1 auto; min-width: 0; height: 32px; padding: 0 var(--space) 0 calc(var(--space) + 3px); font-size: var(--text-base); font-weight: 600; }
 .side.rail .side-panel .workspace :is(.name, .caret) { display: block; }
 .side.rail .side-panel .workspace .name { flex: 0 1 auto; min-width: 0; }
 .side.rail .side-panel .workspace .caret { flex: none; color: var(--ink-3); }
 .side-panel .panel-head .icon-btn { flex: none; margin-left: auto; color: var(--ink-3); }
-.side-panel .note-actions { display: flex; flex: none; align-items: center; gap: 2px; margin: 0 8px 4px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.side-panel .note-actions { display: flex; flex: none; align-items: center; gap: 2px; margin: 0 0 4px; padding: 6px var(--space); border-bottom: 1px solid var(--line); }
 .side-panel .note-actions .icon-btn { color: var(--ink-3); }
 .side-panel .note-actions .split-icon-text { color: var(--ink-2); }
 @media (hover: hover) and (pointer: fine) { .side-panel :is(.panel-head, .note-actions) .icon-btn:hover { color: var(--ink); } }
 .side-panel .favorites { border-bottom: 0; }
+/* Counts end where search and New folder end. */
+.side-panel .tree-row { padding-right: var(--space); }
 
 /* Page tree: sections, folders and pages, in the sidebar and on Pages */
 .page-tree { min-height: 48px; border-radius: var(--radius); }
