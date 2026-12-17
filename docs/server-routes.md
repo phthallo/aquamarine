@@ -2472,7 +2472,7 @@ with `operator`. See `docs/privacy-model.md`, section 5.
 - [x] PATCH /api/v1/admin/access_requests/:id (`approved`; nothing is mailed) and DELETE (dismiss, or take an approval back)
 - [x] GET and POST /api/v1/access_request (the signed-in identity's own access, and a request from it; `status` is `admitted`, `pending` or `closed`)
 - [x] POST /api/v1/access_requests (`email_address`, `note`; no token; 10 per 3 minutes per IP; 202 for every valid address, and for a filled-in `website` honeypot field, which stores nothing)
-- [x] GET /api/v1/admin/launch_signups (`count` and `enabled`, the homepage launch list; operators only)
+- [x] GET /api/v1/admin/launch_signups (`count`, `max` and `enabled`, the homepage launch list; operators only)
 - [x] PUT /api/v1/admin/launch_signups (`enabled`: shows or hides the homepage's "Notify me" form; an unrestricted operator session with a user)
 - [x] GET /api/v1/admin/launch_signups.csv (`email_address,created_at`, oldest first; a value starting with `=`, `+`, `-`, `@`, tab or carriage return gets a leading `'`; operators only)
 - [x] DELETE /api/v1/admin/launch_signups?email= (removes one address, 404 when it is not on the list; with no `email`, the whole list; an unrestricted operator session with a user)

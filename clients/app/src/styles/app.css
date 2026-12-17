@@ -2188,21 +2188,6 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .failure-log summary { cursor: pointer; }
 .failure-log pre { margin: 4px 0 8px; white-space: pre-wrap; color: var(--ink-3); }
 
-/* Server stats: sign-ups per day is the focal point; the rest is quieter. */
-.server-stats { display: flex; flex-direction: column; gap: 28px; }
-.server-stats .settings .group:first-child { margin-top: 0; }
-.server-stats h2 { margin: 0 0 8px; font-size: var(--text-base); font-weight: 600; }
-.stats-total { margin: 0 0 8px; color: var(--ink-2); }
-.stats-total strong { font-size: var(--text-page-title); font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; margin-right: 6px; }
-.stats-bars { display: grid; grid-template-columns: repeat(var(--days), minmax(0, 1fr)); gap: min(2px, calc(25% / var(--days))); align-items: end; height: 140px; border-bottom: 1px solid var(--line); }
-.stats-bars > i { background: var(--accent); border-radius: 2px 2px 0 0; min-height: 1px; }
-.stats-row { display: flex; flex-wrap: wrap; gap: 12px 32px; margin: 0; }
-.stats-row dt { color: var(--ink-3); font-size: var(--text-sm); }
-.stats-row dd { margin: 2px 0 0; font-size: var(--text-lg, 1.125rem); font-weight: 500; font-variant-numeric: tabular-nums; }
-.stats-row .muted dd { font-size: var(--text-base); font-weight: 400; color: var(--ink-2); }
-.stats-line { margin: 0; font-size: var(--text-sm); }
-.stats-crashes { max-height: none; }
-.stats-crashes summary { padding: 3px 0; }
 /* Theme editor */
 .settings .token-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 6px 16px; }
 .settings .token-field { display: grid; grid-template-columns: minmax(0, 1fr) 28px 108px 20px; align-items: center; gap: 6px; min-height: 32px; }

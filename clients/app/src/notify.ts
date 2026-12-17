@@ -408,6 +408,33 @@ export function deleteNote(text: string, held: { undo: () => void; settled: Prom
   undoNote(text, held.undo, undefined, held.settled, "It was already deleted, so it can't be brought back.");
 }
 
+// A delete held back until the Undo window ends: `hide` runs now, `commit`
+// when the window ends, and Undo before then runs `show` instead. The
+// returned function commits at once, for a screen that closes first.
+export function holdDelete(text: string, step: { hide: () => void; show: () => void; commit: () => unknown }) {
+  let settle!: () => void;
+  const settled = new Promise<void>((done) => (settle = done));
+  let pending = true;
+  const commit = async () => {
+    if (!pending) return;
+    pending = false;
+    settle();
+    await step.commit();
+  };
+  step.hide();
+  void undoWindow().then(commit);
+  deleteNote(text, {
+    undo: () => {
+      if (!pending) throw new Error("It was already deleted, so it can't be brought back.");
+      pending = false;
+      settle();
+      step.show();
+    },
+    settled
+  });
+  return commit;
+}
+
 export async function undoLast() {
   const change = undos.at(-1);
   if (!change) { note("Nothing to undo"); return false; }
