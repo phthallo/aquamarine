@@ -87,8 +87,12 @@ export function forgetFocus() {
   last = null;
 }
 
+// A field marked autofocus, such as a new note's title, takes focus before the heading.
 function focusHeading(root: Element) {
   if (!lost()) return false;
+  const wanted = root.querySelector<HTMLElement>("[autofocus]");
+  wanted?.focus();
+  if (wanted && document.activeElement === wanted) return true;
   // A heading in a note's text is the editor's to draw: marking it redraws
   // it, which drops focus and starts this again.
   const heading = [...root.querySelectorAll<HTMLElement>("h1")].find((h) => !h.closest("[contenteditable]"));

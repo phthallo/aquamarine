@@ -89,7 +89,7 @@ export function PreferenceControl(props: { field: PreferenceField; value: unknow
       </Match>
       <Match when={props.field.type === "number"}>
         <span class="unit">
-          <input type="number" id={props.id} aria-label={props.label} min={props.field.min} max={props.field.max} value={(current() as number) ?? ""} onChange={(e) => setNumber(e.currentTarget)} />
+          <input type="number" inputMode="decimal" id={props.id} aria-label={props.label} min={props.field.min} max={props.field.max} value={(current() as number) ?? ""} onChange={(e) => setNumber(e.currentTarget)} />
           {props.field.unit}
         </span>
       </Match>

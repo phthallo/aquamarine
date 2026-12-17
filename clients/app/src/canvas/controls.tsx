@@ -89,7 +89,18 @@ export function ZoomPill(props: { zoom: number; onStep: (factor: number) => void
   );
 }
 
-export interface BarAction { label: string; icon: JSX.Element; run: () => void; keys?: string }
+export interface BarAction { label: string; icon: JSX.Element; run: (e?: MouseEvent) => void; keys?: string }
+
+// The selection bar's place in connect mode: what a tap does, and Cancel.
+export function ConnectBar(props: { x: number; y: number; below: boolean; hint: string; onCancel: () => void }) {
+  return (
+    <div class="canvas-pill canvas-selection-bar" classList={{ below: props.below }} data-canvas-chrome role="toolbar" aria-label="Connect"
+      style={{ left: `${props.x}px`, top: `${props.y}px` }} onPointerDown={keep} onDblClick={keep}>
+      <span class="canvas-connect-hint">{props.hint}</span>
+      <Button size="sm" variant="ghost" onClick={props.onCancel}>Cancel</Button>
+    </div>
+  );
+}
 
 // The bar over the selection: its colour, the actions, and More, which opens
 // the full menu. Placed by the surface at a point within the root.

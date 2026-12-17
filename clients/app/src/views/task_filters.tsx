@@ -95,7 +95,7 @@ export function FilterBar(props: { filter: unknown; projects?: Project[]; tags?:
   );
   return (
     <div class={filterActive(f()) ? "vfilter active" : "vfilter"}>
-      <input type="search" placeholder="Search" aria-label="Search tasks" value={f().text} onInput={change("text")} />
+      <input type="search" enterkeyhint="search" placeholder="Search" aria-label="Search tasks" value={f().text} onInput={change("text")} />
       {select("status", () => STATUSES, "Status")}
       {select("tag", () => [["", "Any tag"], ...(props.tags || []).map((t): [string, string] => [t, `#${t}`])], "Tag")}
       {select("project_id", () => [["", "Any project"], ...(props.projects || []).map((p): [string, string] => [p.id, p.name])], "Project")}

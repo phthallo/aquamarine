@@ -36,6 +36,15 @@ describe("calendar placement", () => {
     });
   });
 
+  it("draws blocks at a finger's height on a touch screen, side by side where that height reaches the next block", () => {
+    const blocks = [timed("a", at(9), at(9, 5)), timed("b", at(9, 5), at(9, 10)), timed("c", at(9, 30), at(9, 45)), timed("d", at(11, 10), at(11, 25)), timed("e", at(11, 30), at(14, 30))];
+    const { placed } = fitLanes(blocks, Infinity, 48, 44);
+    const by = Object.fromEntries(placed.map((p) => [p.item, [p.lane, p.lanes, blockStyle(p, 8, 48, undefined, 44).height]]));
+    expect(by).toEqual({
+      a: [0, 3, "44px"], b: [1, 3, "44px"], c: [2, 3, "44px"], d: [0, 2, "44px"], e: [1, 2, "144px"]
+    });
+  });
+
   it("sizes a block from its time, widens short ones to be readable and leaves a free strip on the right", () => {
     expect(blockStyle({ item: "x", start: at(9, 30), end: at(10, 30), lane: 0, lanes: 1 }, 8)).toEqual({
       top: "72px", height: "48px", left: "calc((100% - 12px) / 1 * 0 + 2px)", width: "calc((100% - 12px) / 1 - 4px)"

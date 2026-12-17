@@ -264,6 +264,7 @@ export function PaletteSearch(props: { store: Store; nav: PaletteNav; commands: 
     <>
       <input
         type="search"
+        enterkeyhint="search"
         placeholder="Search or run a command"
         aria-label="Search or run a command"
         role="combobox"

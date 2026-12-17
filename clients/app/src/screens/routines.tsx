@@ -215,7 +215,7 @@ function RoutineEditor(props: { store: Store; routine?: Routine | undefined; onC
             <div class="step">
               <input type="text" maxlength={8} placeholder="·" aria-label="Step icon" value={s.icon} onInput={(e) => patchStep(s.key, { icon: e.currentTarget.value })} />
               <input type="text" maxlength={120} placeholder="Step" aria-label="Step name" value={s.name} onInput={(e) => patchStep(s.key, { name: e.currentTarget.value })} />
-              <input type="number" min="0.5" max="480" step="0.5" aria-label="Minutes" value={s.minutes} onInput={(e) => patchStep(s.key, { minutes: e.currentTarget.value })} />
+              <input type="number" inputMode="decimal" min="0.5" max="480" step="0.5" aria-label="Minutes" value={s.minutes} onInput={(e) => patchStep(s.key, { minutes: e.currentTarget.value })} />
               <label class="check"><input type="checkbox" checked={s.optional} onChange={(e) => patchStep(s.key, { optional: e.currentTarget.checked })} />Optional</label>
               <IconButton label="Move up" disabled={i() === 0} onClick={() => moveStep(i(), -1)}><ChevronUp size={16} /></IconButton>
               <IconButton label="Move down" disabled={i() === steps().length - 1} onClick={() => moveStep(i(), 1)}><ChevronDown size={16} /></IconButton>

@@ -73,7 +73,7 @@ export function AiHistory(props: { store: Store }) {
       <Show when={!loaded()}><LoadState error={error()} retry={load} /></Show>
       <Show when={list().length} fallback={<Show when={loaded()}><p class="muted">No conversations yet</p></Show>}>
         <Show when={list().length > SEARCH_FROM}>
-          <input type="search" class="history-search" placeholder="Search conversations" aria-label="Search conversations" value={query()} onInput={(e) => { setQuery(e.currentTarget.value); paging.setPage(0); }} />
+          <input type="search" enterkeyhint="search" class="history-search" placeholder="Search conversations" aria-label="Search conversations" value={query()} onInput={(e) => { setQuery(e.currentTarget.value); paging.setPage(0); }} />
         </Show>
         <Show when={!found().length}><p class="muted">No conversation matches</p></Show>
         <For each={paging.shown()}>{(c, i) => (

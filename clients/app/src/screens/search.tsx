@@ -180,6 +180,7 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
         <input
           type="search"
           class="search-box"
+          enterkeyhint="search"
           placeholder="Search"
           aria-label="Search"
           autocomplete="off"

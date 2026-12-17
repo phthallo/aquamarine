@@ -388,9 +388,21 @@ function PageEditor(props: PageViewProps) {
     }
   }
 
+  // An existing note with nothing written in it opens ready to type, as a
+  // new one does, when a tap or a key opened it (not a restored tab).
+  let titleField: HTMLTextAreaElement | undefined;
+  function focusIfEmpty() {
+    const p = page();
+    if (!props.id || !p || mode() === "read" || p.locked || p.kind === "canvas" || waitingForKeys() || withoutFrontmatter(body()).trim()) return;
+    if (!(navigator.userActivation?.isActive ?? true)) return;
+    if (!title().trim() && titleField) { titleField.autofocus = true; titleField.focus(); }
+    else { focusPending = true; focusWhenReady(); }
+  }
+
   onMount(async () => {
     if (loading()) await load();
     if (props.initialTitle) changed();
+    focusIfEmpty();
   });
 
   // A rename from elsewhere shows here unless the title field has its own
@@ -797,9 +809,13 @@ function PageEditor(props: PageViewProps) {
         value={title()}
         placeholder="Untitled"
         aria-label="Title"
+        enterkeyhint="next"
         spellcheck={true}
         readOnly={mode() === "read" || !!page()?.locked || waitingForKeys()}
+        autofocus={!props.id}
         ref={(el) => {
+          titleField = el;
+          // The shell puts focus on the autofocus field once the screen is shown.
           if (!props.id) queueMicrotask(() => el.focus());
         }}
         onInput={(e) => {

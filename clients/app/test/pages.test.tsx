@@ -117,6 +117,9 @@ describe("page uploads", () => {
     ["a saved note", "p1"],
     ["a new note, saved after the file was added", null]
   ])("marks the embed of a file that could not be sent, without the server's address, in %s", async (_, id) => {
+    // An empty note opens focused, so the editor scrolls the caret into view.
+    Range.prototype.getClientRects ??= () => [new DOMRect(10, 10, 1, 16)] as unknown as DOMRectList;
+    Range.prototype.getBoundingClientRect ??= () => new DOMRect(10, 10, 1, 16);
     const { server, screen, el } = await open(id ? [{ id, title: "Trip", body: "", updated_at: "2026-11-01T10:00:00Z" }] : [], id, "Trip");
     await showMode(screen, "Edit");
     server.state.uploadsUnreachable = true;
@@ -236,6 +239,56 @@ describe("page uploads", () => {
     shown.style.bottom = "24px";
     shown.getBoundingClientRect = () => new DOMRect(312, 704 - (Number.parseFloat(shown.style.getPropertyValue("--note-lift")) || 0), 400, 40);
     await vi.waitFor(() => expect(shown.style.getPropertyValue("--note-lift")).toBe("28px"));
+    screen.dispose!();
+  });
+
+  it("indents and undoes from the toolbar above a phone's keyboard, keeps the rest under More, and hides the keyboard", async () => {
+    const matchMedia = window.matchMedia;
+    window.matchMedia = ((query: string) => ({ matches: query === "(pointer: coarse)" || query.startsWith("(max-width: 767.98px)"), media: query, addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia;
+    onTestFinished(() => { window.matchMedia = matchMedia; });
+    Range.prototype.getClientRects ??= () => [new DOMRect(10, 10, 1, 16)] as unknown as DOMRectList;
+    Range.prototype.getBoundingClientRect ??= () => new DOMRect(10, 10, 1, 16);
+    const { server, screen, el } = await open([{ id: "p1", title: "Trip", body: "- one\n- two\n", updated_at: "2026-11-01T10:00:00Z" }], "p1");
+    // A phone's note row has no mode buttons; a note opens in edit mode.
+    const editor = await vi.waitFor(() => q<HTMLElement>(el, ".rich-host .ProseMirror") ?? Promise.reject(new Error("no editor")), { timeout: 10000 });
+    editor.focus();
+    // The caret in "two".
+    const two = [...editor.querySelectorAll("li p")].at(-1)!.firstChild!;
+    getSelection()!.collapse(two, 1);
+    document.dispatchEvent(new Event("selectionchange"));
+    const bar = await vi.waitFor(() => q<HTMLElement>(document.body, ".format-menu.docked"));
+    const press = (root: Element, label: string) => [...root.querySelectorAll<HTMLButtonElement>("button")].find((b) => (b.getAttribute("aria-label") ?? b.textContent) === label)!.click();
+    const saved = async (body: string) => {
+      screen.shortcut!(new KeyboardEvent("keydown", { key: "s", ctrlKey: true }));
+      await vi.waitFor(() => expect(server.state.pages[0].body).toBe(body));
+    };
+
+    await vi.waitFor(() => expect(bar.querySelector("[aria-label=Indent]")!.getAttribute("aria-disabled")).toBe("false"));
+    press(bar, "Indent");
+    await saved("- one\n  - two\n");
+    press(bar, "Undo");
+    await saved("- one\n- two\n");
+
+    expect(bar.querySelector("[aria-label=Bold]")).toBeNull();
+    press(bar, "More formatting");
+    const more = q<HTMLElement>(bar, "[role=group][aria-label='More formatting']");
+    press(more, "Bold");
+    expect(bar.querySelector("[role=group]")).toBeNull();
+
+    press(bar, "Hide keyboard");
+    expect(editor.contains(document.activeElement)).toBe(false);
+    await vi.waitFor(() => expect(document.querySelector(".format-menu.docked")).toBeNull());
+    screen.dispose!();
+  });
+
+  it.each([
+    ["an empty note with a title opens with the caret in its body", "Trip", "", ".rich-host .ProseMirror"],
+    ["an empty note with no title opens with the caret in its title", "", "", ".title-input"],
+    ["a written note opens with nothing focused", "Trip", "Day one\n", null]
+  ] as const)("%s", async (_, title, body, focused) => {
+    const { screen, el } = await open([{ id: "p1", title, body, updated_at: "2026-11-01T10:00:00Z" }], "p1");
+    await vi.waitFor(() => expect(el.querySelector(".rich-host .ProseMirror")).not.toBeNull(), { timeout: 10000 });
+    await vi.waitFor(() => expect(document.activeElement).toBe(focused ? q(el, focused) : document.body));
     screen.dispose!();
   });
 });

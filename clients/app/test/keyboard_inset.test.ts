@@ -71,6 +71,37 @@ describe("watchKeyboardInset", () => {
     stop();
   });
 
+  it("scrolls a focused field in a sheet clear of the keyboard as it opens, but not on a plain scroll or outside a sheet", () => {
+    const view = new FakeViewport();
+    vi.stubGlobal("visualViewport", view);
+    const stop = watchKeyboardInset();
+    // jsdom has no layout: record the room each scroll asked to keep below the field.
+    const asked: string[] = [];
+    const field = (inSheet: boolean) => {
+      const input = document.createElement("input");
+      input.scrollIntoView = function () { asked.push(this.style.scrollMarginBottom); };
+      const holder = document.createElement("div");
+      if (inSheet) holder.setAttribute("role", "dialog");
+      holder.append(input);
+      document.body.append(holder);
+      return input;
+    };
+    const outside = field(false);
+    const inSheet = field(true);
+
+    outside.focus();
+    view.resize(window.innerHeight - 300);
+    expect(asked).toEqual([]);
+    view.resize(window.innerHeight);
+
+    inSheet.focus();
+    view.resize(window.innerHeight - 300);
+    expect(asked).toEqual(["308px"]);
+    view.dispatchEvent(new Event("scroll"));
+    expect(asked).toEqual(["308px"]);
+    stop();
+  });
+
   it("ignores a viewport shrunk by pinch zoom", () => {
     const view = new FakeViewport();
     vi.stubGlobal("visualViewport", view);

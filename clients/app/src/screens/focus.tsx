@@ -322,6 +322,7 @@ export function Focus(props: { store: Store; nav: Pick<Nav, "go">; id?: string |
                         type="text"
                         placeholder="Add a subtask"
                         aria-label="New subtask"
+                        enterkeyhint="done"
                         value={subtaskText()}
                         onInput={(e) => setSubtaskText(e.currentTarget.value)}
                         onKeyDown={(e) => {

@@ -13,7 +13,7 @@ import { Stepper } from "~/ui/stepper";
 import { einkOn, onDisplayChange } from "../eink";
 import { Segmented } from "~/ui/segmented";
 import { draggable, dropTarget, type Payload } from "../dnd";
-import { blockTouchScroll, holdScroll, press } from "~/ui/press";
+import { blockTouchScroll, edgeScroll, holdScroll, press } from "~/ui/press";
 import { nextTask } from "../next_task";
 import { blockMinutes, SWITCHED } from "../store";
 import { attempt, finishTask, note, undoNote } from "../notify";
@@ -23,7 +23,7 @@ import { choose, confirm, unsavedGuard } from "./confirm";
 import { RepeatField } from "./repeat_field";
 import { formatRule, occurrenceDate, parseRule, seriesChange, seriesDelete, weekdayOf, withRule, type Rule, type SeriesWrites } from "../recurrence";
 import { EditorRow, Field, LocationField, TagsField, splitTags } from "./shared_fields";
-import { grow, taskEditor } from "./task_editor";
+import { focusOnOpen, grow, taskEditor } from "./task_editor";
 import { openRecord } from "./open_reference";
 import { LoadState } from "./load_state";
 import { PAST, UnplacedList, addLabel, applyPlan, placementEnd, previewPlan } from "./autoplan";
@@ -35,7 +35,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "~/ui/popover";
 import { LinkedFrom, RecordLinksField, hashNav, refParts } from "./record_links_field";
 import { coreRef } from "../links";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu";
-import { atMost, useTileSize } from "~/ui/responsive";
+import { COARSE, atMost, useMedia, useTileSize } from "~/ui/responsive";
 import { fmtDate, fmtFullDate, fmtRange, fmtShortRange, fmtTime, fmtWeekday, localDay, parseTime } from "../format";
 import { HOUR_HEIGHT, MORE_STRIP, addDays, blockStyle, fitLanes, isShort, lanesThatFit, offsetOf, parsedEventTimes, slotAt, slotRange, visibleHours, weekStart, weekTitle, type More, type Timed } from "../calendar";
 import { allDayDays, allDayRange, dayOf as dayIn, fromInput, instant, showCalendarZone, toInput, validTimezone } from "../zone";
@@ -92,6 +92,8 @@ const EINK_HOUR = 56;
 // a narrow calendar shows fewer days than the mode picked.
 const MIN_COLUMN = 80;
 const GUTTER = 48;
+// The least height of a block on a touch screen, a finger's target.
+const TOUCH_BLOCK = 44;
 // All-day items shown per day before "+N more".
 const ALLDAY_SHOWN = 3;
 function fittingMode(mode: Mode, width: number): Mode {
@@ -385,7 +387,9 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
   const dayOf = (ymd: string) => byDate().get(ymd)?.day;
   // Lanes a day column has room for; before the first measure, the most.
   const maxLanes = () => (width() ? lanesThatFit((width() - GUTTER) / Math.max(1, dates().length)) : Infinity);
-  const fitted = createMemo(() => new Map(items().map((c) => [c.day.date, fitLanes(c.timed, maxLanes(), hourHeight())])));
+  const coarse = useMedia(COARSE);
+  const least = () => (coarse() ? TOUCH_BLOCK : undefined);
+  const fitted = createMemo(() => new Map(items().map((c) => [c.day.date, fitLanes(c.timed, maxLanes(), hourHeight(), least())])));
   const blocksOf = (ymd: string) => fitted().get(ymd)?.placed ?? [];
   const moreOf = (ymd: string) => fitted().get(ymd)?.more ?? [];
   const firstHour = () => shownHours()[0] ?? 8;
@@ -394,6 +398,10 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
   const nowOffset = (ymd: string) => (ymd === dayIn(now(), zone()) ? offsetOf(now(), shownHours(), hourHeight(), zone()) : null);
   const timeOf = (at: Date) => fmtTime(at.toISOString(), store().timeFormat, zone());
   const style = (block: Parameters<typeof blockStyle>[0]) => blockStyle(block, firstHour(), hourHeight(), zone());
+  // A record's block, at least a finger's height on a touch screen.
+  const blockBox = (block: Parameters<typeof blockStyle>[0]) => blockStyle(block, firstHour(), hourHeight(), zone(), least());
+  // A touch screen's blocks are tall enough for the title and time on two lines.
+  const short = (block: Timed<unknown>) => !coarse() && isShort(block, hourHeight());
 
   const title = () => {
     const a = localDay(range().from);
@@ -500,7 +508,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
         onDragStart: (ev) => {
           holdScroll(true);
           setSelection({ date: ymd, from, to: offset(ev) });
-          follow(e, ymd, from, offset);
+          follow(e, ymd, from, offset, ev);
         },
         onMenu: () => newHour(ymd, from)
       });
@@ -510,10 +518,26 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
     setSelection({ date: ymd, from, to: from });
     follow(e, ymd, from, offset);
   };
-  const follow = (e: PointerEvent, ymd: string, from: number, offset: (ev: PointerEvent) => number) => {
-    const move = (ev: PointerEvent) => { if (!otherPointer(e, ev)) setSelection({ date: ymd, from, to: offset(ev) }); };
+  const follow = (e: PointerEvent, ymd: string, from: number, offset: (ev: PointerEvent) => number, now = e) => {
+    // Near the top or bottom of the hours, they scroll every frame, and a
+    // still pointer keeps the range growing.
+    let last = now;
+    let frame = now === e ? 0 : requestAnimationFrame(() => scroll());
+    const scroll = () => {
+      frame = 0;
+      if (!edgeScroll(document, last.clientX, last.clientY)) return;
+      setSelection({ date: ymd, from, to: offset(last) });
+      frame = requestAnimationFrame(scroll);
+    };
+    const move = (ev: PointerEvent) => {
+      if (otherPointer(e, ev)) return;
+      last = ev;
+      setSelection({ date: ymd, from, to: offset(ev) });
+      frame ||= requestAnimationFrame(scroll);
+    };
     const finish = (ev: Event) => {
       if (otherPointer(e, ev)) return;
+      cancelAnimationFrame(frame);
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", finish);
       window.removeEventListener("pointercancel", finish);
@@ -844,7 +868,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
                   <div class="now" style={{ top: `${nowOffset(date)}px` }} aria-hidden="true" />
                 </Show>
                 <For each={blocksOf(date)}>{(block) => block.item.kind === "event" && block.item.action ? (
-                  <div class={`block proposed ai-pending${isShort(block, hourHeight()) ? " short" : ""}`} style={style(block)} title={`Proposed: ${block.item.event.title}, ${timeOf(block.start)}`} {...marks(block.item.action)}>
+                  <div class={`block proposed ai-pending${short(block) ? " short" : ""}`} style={blockBox(block)} title={`Proposed: ${block.item.event.title}, ${timeOf(block.start)}`} {...marks(block.item.action)}>
                     <span class="n">{block.item.event.title}</span>
                     <span class="t">{timeOf(block.start)}</span>
                     <Decide store={props.store} action={block.item.action} icons />
@@ -856,8 +880,8 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
                     <button
                       type="button"
                       class="block proposed"
-                      classList={{ dropped: off(), short: isShort(block, hourHeight()) }}
-                      style={style(block)}
+                      classList={{ dropped: off(), short: short(block) }}
+                      style={blockBox(block)}
                       aria-pressed={!off()}
                       aria-label={`${p.title || "Untitled"}, ${timeOf(block.start)}`}
                       title={`${p.title || "Untitled"}, ${timeOf(block.start)}`}
@@ -873,9 +897,9 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
                   const done = task.status === "done";
                   return (
                     <div
-                      class={`block task${done ? " done" : ""}${taskClass(task, store().tagColors, store().projects)}${isShort(block, hourHeight()) ? " short" : ""}${notSaved(block.item) ? " not-saved" : ""}`}
+                      class={`block task${done ? " done" : ""}${taskClass(task, store().tagColors, store().projects)}${short(block) ? " short" : ""}${notSaved(block.item) ? " not-saved" : ""}`}
                       data-tag-menu={menuTag(blockTags(block.item), store().tagColors)}
-                      style={style(block)}
+                      style={blockBox(block)}
                       title={`${task.title}, ${notSaved(block.item) ? `not saved: ${notSaved(block.item)}` : timeOf(block.start)}`}
                       {...draggable({ type: "task", task_id: task.id }, task.title)}
                     >
@@ -891,9 +915,9 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
                   return (
                     <button
                       type="button"
-                      class={`block event${eventClass(event, store().tagColors)}${isShort(block, hourHeight()) ? " short" : ""}${struck(event.id) ? " ai-struck" : ""}${notSent(event) ? " not-sent" : ""}`}
+                      class={`block event${eventClass(event, store().tagColors)}${short(block) ? " short" : ""}${struck(event.id) ? " ai-struck" : ""}${notSent(event) ? " not-sent" : ""}`}
                       data-tag-menu={menuTag(blockTags(block.item), store().tagColors)}
-                      style={style(block)}
+                      style={blockBox(block)}
                       title={`${event.title}${feedTitle(event)}, ${timeOf(block.start)}${notSent(event) ? `, not saved yet: ${notSent(event)}` : ""}`}
                       data-ref={`event:${event.id}`}
                       data-starts={event.starts_at}
@@ -976,7 +1000,7 @@ export async function eventEditor(store: Store, options: EventEditorOptions): Pr
     const guard = unsavedGuard(() => close(false));
     return (
       <Dialog open onOpenChange={(next) => { if (!next) guard.dismiss(); }}>
-        <DialogContent class="event-editor sheet max-w-xl" sheetAction={options.event?.read_only ? undefined : "Save"} onInput={guard.touched} onChange={guard.touched}>
+        <DialogContent class="event-editor sheet max-w-xl" sheetAction={options.event?.read_only ? undefined : "Save"} onInput={guard.touched} onChange={guard.touched} onOpenAutoFocus={(e: Event) => focusOnOpen(e, options.event ? null : "#event-title")}>
           <EventEditor store={store} options={options} onClose={close} onTask={(patch, parseTitle) => close({ patch, parseTitle })} />
         </DialogContent>
       </Dialog>
@@ -1241,7 +1265,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
       </Show>
       <fieldset class="plain" disabled={external}>
       <Field id="event-title" label="Title" class="title" after={<div class="save-as">{title().trim() ? saveAs() : "Try “lunch friday 1pm 90m @ Café Lune #social”"}</div>}>
-        <input ref={titleInput} id="event-title" type="text" value={title()} placeholder="Add title" onInput={(e) => onTitle(e.currentTarget.value)} autofocus maxlength="300" autocomplete="off" />
+        <input ref={titleInput} id="event-title" type="text" value={title()} placeholder="Add title" onInput={(e) => onTitle(e.currentTarget.value)} enterkeyhint="done" maxlength="300" autocomplete="off" />
       </Field>
       <Show when={!existing}>
         <button type="button" class="link make-task" onClick={asTask}>Make it a task</button>
