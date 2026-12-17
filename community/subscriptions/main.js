@@ -35,8 +35,34 @@ let calendarWarned = false;
 // What was wrong with the last save: { field, text }, field null for the form.
 let problem = null;
 const drafts = new Map();
-// Deleted records by id, for Undo.
-const deleted = new Map();
+
+// ui.undo came after Aquamarine 0.1.2. On an app without it, a toast's Undo
+// runs through the view's "undo_run" action. Drop this once minAppVersion
+// is past 0.1.2.
+const undoRuns = new Map();
+let undoSeq = 0;
+function undoToast(run) {
+  if (aquamarine.ui.undo) return aquamarine.ui.undo(run);
+  const key = String(++undoSeq);
+  undoRuns.set(key, run);
+  return { action: "undo_run", value: key };
+}
+function runUndo(key) {
+  const run = undoRuns.get(key);
+  undoRuns.delete(key);
+  return run ? run() : undefined;
+}
+// ui.back and ui.empty, drawn by hand on an app older than them.
+function backLink(label, go = "") {
+  if (aquamarine.ui.back) return aquamarine.ui.back({ label, go });
+  return aquamarine.ui.html`<button type="button" class="ext-back" data-go="${go}" data-key="Escape">${label}</button>`;
+}
+function emptyState(text, { label, go, action } = {}) {
+  if (aquamarine.ui.empty) return aquamarine.ui.empty(text, { label, go, action });
+  const { html } = aquamarine.ui;
+  const button = label == null ? "" : go != null ? html`<button type="button" class="btn" data-go="${go}">${label}</button>` : html`<button type="button" class="btn" data-action="${action}">${label}</button>`;
+  return html`<div class="ext-empty"><p>${text}</p>${button}</div>`;
+}
 
 // Dates -----------------------------------------------------------------------
 
@@ -450,8 +476,8 @@ function totalsBlock(records) {
 
 function unknownPage(records) {
   const rows = unknownActive(records).sort(byName);
-  const body = rows.length ? html`<ul class="ext-rows">${rows.map((r) => row(r))}</ul>` : html`<div class="ext-empty"><p>Every subscription has a currency.</p></div>`;
-  return html`<button type="button" class="ext-back" data-go="" data-key="Escape">Subscriptions</button><header><h1>Unknown currency</h1></header>${body}`;
+  const body = rows.length ? html`<ul class="ext-rows">${rows.map((r) => row(r))}</ul>` : emptyState("Every subscription has a currency");
+  return html`${backLink("Subscriptions")}<header><h1>Unknown currency</h1></header>${body}`;
 }
 
 function monthName(ymd, today) {
@@ -517,7 +543,7 @@ async function listPage(records, size) {
   notice = "";
   if (!records.length) {
     // The empty state has its own add button.
-    return html`<header><h1>Subscriptions</h1></header>` + shown + html`<div class="ext-empty"><p>No subscriptions yet.</p><button type="button" class="btn" data-go="new">Add a subscription</button></div>`;
+    return html`<header><h1>Subscriptions</h1></header>` + shown + emptyState("No subscriptions yet", { label: "New subscription", go: "new" });
   }
   const header = html`<header><h1>Subscriptions</h1><div class="actions">${aquamarine.ui.overflowMenu([{ label: "New subscription", icon: "plus", go: "new", key: "n", primary: true }])}</div></header>`;
   const by = await grouping();
@@ -654,7 +680,7 @@ aquamarine.views.register({
         if (e.message === "not found") return null;
         throw e;
       });
-      if (!record) return html`<button type="button" class="ext-back" data-go="">Subscriptions</button><div class="ext-empty"><p>This subscription was deleted.</p></div>`;
+      if (!record) return html`${backLink("Subscriptions")}${emptyState("This subscription was deleted")}`;
       if (sub === "edit") return editPage(record, drafts.get(path), { ...(await currencies()), currency: record.data.currency });
       return detailPage(record);
     } finally {
@@ -662,6 +688,7 @@ aquamarine.views.register({
     }
   },
   async action(name, data, { path }) {
+    if (name === "undo_run") return runUndo(String(data.value));
     const [id] = path.split("/");
     if (name === "save") {
       const { data: sub, error } = formToData(data);
@@ -697,20 +724,16 @@ aquamarine.views.register({
       for (const e of await aquamarine.calendar.list({ record_id: record.id }).catch(() => [])) await aquamarine.calendar.delete(e.id).catch(() => {});
       const removed = await removeReminder(record.data.reminder_task_id).catch(() => false);
       await aquamarine.records.delete(SUBS, record.id);
-      deleted.set(record.id, { record, removed });
       // A pass that read the record before it went may have put its event back.
       await reconcile().catch(() => {});
-      return { go: "", toast: { text: `Deleted ${record.data.name}`, undo: { action: "restore", value: record.id, label: "Undo" } } };
-    }
-    if (name === "restore") {
-      const gone = deleted.get(String(data.value));
-      if (!gone) return;
-      deleted.delete(gone.record.id);
-      // Without the deleted reminder's id, reconcile makes it again.
-      const back = gone.removed ? withoutNulls({ ...gone.record.data, reminder_task_id: null, reminder_for: null }) : gone.record.data;
-      await aquamarine.records.create(SUBS, back, { id: gone.record.id, tags: gone.record.tags || [] });
-      await reconcile().catch(() => {});
-      return { go: gone.record.id };
+      const undo = undoToast(async () => {
+        // Without the deleted reminder's id, reconcile makes it again.
+        const back = removed ? withoutNulls({ ...record.data, reminder_task_id: null, reminder_for: null }) : record.data;
+        await aquamarine.records.create(SUBS, back, { id: record.id, tags: record.tags || [] });
+        await reconcile().catch(() => {});
+        return { go: record.id };
+      });
+      return { go: "", toast: { text: `Deleted ${record.data.name}`, undo } };
     }
   }
 });

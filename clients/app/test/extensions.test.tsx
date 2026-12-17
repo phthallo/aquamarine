@@ -117,12 +117,12 @@ describe("manifest", () => {
     expect(() => validateIndex([{ id: "xy", name: "X", url: "xy/", sha256: "not hex" }])).toThrow(/sha256/);
   });
 
-  it("lists each bundled extension at its manifest's version and its code's hash", () => {
+  it("lists each bundled extension with its manifest's name, description and version, and its code's hash", () => {
     const index = validateIndex(JSON.parse(readFileSync(resolve(COMMUNITY, "index.json"), "utf8")));
     for (const entry of index) {
       const manifest = JSON.parse(readFileSync(resolve(COMMUNITY, entry.url, "manifest.json"), "utf8"));
       const code = readFileSync(resolve(COMMUNITY, entry.url, manifest.main));
-      expect([entry.id, entry.version, entry.sha256]).toEqual([entry.id, manifest.version, createHash("sha256").update(code).digest("hex")]);
+      expect([entry.id, entry.name, entry.description, entry.version, entry.sha256]).toEqual([manifest.id, manifest.name, manifest.description, manifest.version, createHash("sha256").update(code).digest("hex")]);
     }
   });
 
@@ -2920,7 +2920,7 @@ describe("extension tabs", () => {
     host.open = () => {};
     const render = async (path = "") => { const el = document.createElement("div"); el.innerHTML = sanitizeView(await host.renderView("personal", "personal", path)); return el; };
     const create = async (title: string) => (await host.call("personal", "notes.create", [{ title, body: "---\ntags: [personal]\ncategory: theme\n---\n" }]) as { id: string }).id;
-    const writes = () => server.state.requests.filter((r: any) => (r.method === "POST" && r.path === "/pages") || r.method === "PATCH");
+    const writes = () => server.state.requests.filter((r: any) => r.path.startsWith("/pages") && (r.method === "POST" || r.method === "PATCH"));
     const old = await create("Health");
     await host.viewAction("personal", "personal", "turn_on", {}, "");
     const workflow = server.state.workflows[0];
@@ -3022,9 +3022,8 @@ describe("extension tabs", () => {
     expect(server.state.records.map((r: any) => r.id)).toEqual([anna]);
     plainRefused = false;
     const removed = await host.viewAction("personal", "personal", "remove_relationship", { value: anna }, "relationships");
-    expect(removed.toast?.undo?.action).toBe("undo_remove");
     expect(server.state.records).toEqual([]);
-    await host.viewAction("personal", "personal", "undo_remove", {}, "relationships");
+    await host.viewAction("personal", "personal", removed.toast!.undo!.action, {}, "relationships");
     expect(server.state.records.map((r: any) => [r.id, r.data.kind])).toEqual([[anna, "best friend"]]);
     await host.viewAction("personal", "personal", "remove_relationship", { value: anna }, "relationships");
     expect(texts(await render(), ".ext-notice")).toEqual([]);
@@ -3556,12 +3555,17 @@ describe("extension tabs", () => {
     expect(await titles()).toEqual(["Filler 555"]);
     await act("list:books:clear", {}, "");
 
+    // Delete asks nothing: the toast's Undo is the way back.
+    expect((await page(id)).querySelector(`[data-action="crud:books:delete"]`)!.hasAttribute("data-confirm")).toBe(false);
     const gone = await act("crud:books:delete", { value: id }, id);
-    expect(gone).toEqual({ path: "", toast: { text: "Deleted book", undo: { action: "crud:books:restore", value: "1", label: "Undo" } } });
+    expect(gone).toMatchObject({ path: "", toast: { text: "Deleted book", undo: { label: "Undo" } } });
     expect(server.state.records.some((r: any) => r.id === id)).toBe(false);
     const back = await act(gone.toast!.undo!.action, { value: gone.toast!.undo!.value }, "");
     expect(back.path).toBe(id);
     expect(book(id)).toEqual({ name: "Piranesi", read: true, shelf: "home", tags: ["fantasy"] });
+    // A second press of the same Undo makes nothing.
+    await act(gone.toast!.undo!.action, { value: gone.toast!.undo!.value }, "");
+    expect(server.state.records.filter((r: any) => r.id === id)).toHaveLength(1);
   });
 
   it("keeps a form page's Save on, puts a missing field's error under it, asks before leaving a changed form, and saves on Ctrl+Enter", async () => {

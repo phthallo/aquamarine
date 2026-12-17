@@ -55,7 +55,7 @@ aquamarine.ui.style(`
 .ext-row > .recipe-import-go { align-self: flex-end; }
 .recipe-uses { border: 0; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
 .recipe-uses legend { float: left; margin-right: 6px; padding: 0; font-size: var(--text-sm); color: var(--ink-2); line-height: 26px; }
-.recipe-use { display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; min-height: 26px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); font-size: var(--text-sm); color: var(--ink-2); cursor: pointer; }
+.recipe-use { display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; min-height: 26px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--bg); font-size: var(--text-sm); color: var(--ink-2); cursor: pointer; }
 .recipe-use input { margin: 0; accent-color: var(--accent); }
 .recipe-use:has(:checked) { border-color: var(--accent); color: var(--ink); }
 .recipe-table { border: 1px solid var(--line-strong); font-size: var(--text-base); }
@@ -69,9 +69,7 @@ aquamarine.ui.style(`
 :is([data-tile="compact"], [data-tile="medium"]) :is(.recipe-table .recipe-step, .recipe-table .recipe-ingredient) { min-width: 0; }
 `);
 
-// Deleted recipes by id, for Undo. The photo stays stored until Undo can no
-// longer be pressed.
-const deleted = new Map();
+// A deleted recipe's photo stays stored until its Undo has left the screen.
 const PHOTO_KEPT_MS = 2 * 60 * 1000;
 const UNITS = new Set(["g", "kg", "mg", "ml", "l", "dl", "cl", "tsp", "tbsp", "teaspoon", "teaspoons", "tablespoon", "tablespoons", "cup", "cups", "oz", "lb", "lbs", "pinch", "pinches", "clove", "cloves", "can", "cans", "stick", "sticks", "slice", "slices", "quart", "quarts", "pint", "pints", "large", "medium", "small", "bunch", "handful", "sprig", "sprigs", "dash"]);
 const FRACTIONS = [[1 / 8, "⅛"], [1 / 4, "¼"], [1 / 3, "⅓"], [1 / 2, "½"], [2 / 3, "⅔"], [3 / 4, "¾"]];
@@ -105,6 +103,34 @@ const SORTS = [["recent", "Recently edited"], ["name", "Name"], ["quickest", "Qu
 // they reset when the app restarts.
 const servingsFor = new Map();
 const drafts = new Map();
+
+// ui.undo came after Aquamarine 0.1.2. On an app without it, a toast's Undo
+// runs through the view's "undo_run" action. Drop this once minAppVersion
+// is past 0.1.2.
+const undoRuns = new Map();
+let undoSeq = 0;
+function undoToast(run) {
+  if (aquamarine.ui.undo) return aquamarine.ui.undo(run);
+  const key = String(++undoSeq);
+  undoRuns.set(key, run);
+  return { action: "undo_run", value: key };
+}
+function runUndo(key) {
+  const run = undoRuns.get(key);
+  undoRuns.delete(key);
+  return run ? run() : undefined;
+}
+// ui.back and ui.empty, drawn by hand on an app older than them.
+function backLink(label, go = "") {
+  if (aquamarine.ui.back) return aquamarine.ui.back({ label, go });
+  return aquamarine.ui.html`<button type="button" class="ext-back" data-go="${go}" data-key="Escape">${label}</button>`;
+}
+function emptyState(text, { label, go, action } = {}) {
+  if (aquamarine.ui.empty) return aquamarine.ui.empty(text, { label, go, action });
+  const { html } = aquamarine.ui;
+  const button = label == null ? "" : go != null ? html`<button type="button" class="btn" data-go="${go}">${label}</button>` : html`<button type="button" class="btn" data-action="${action}">${label}</button>`;
+  return html`<div class="ext-empty"><p>${text}</p>${button}</div>`;
+}
 let search = "";
 let tag = "";
 let maxMinutes = 0;
@@ -113,9 +139,7 @@ let sort = "recent";
 let showFilters = false;
 let problem = "";
 
-function escape(text) {
-  return String(text ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-}
+const { escape } = aquamarine.ui;
 
 function amountText(n) {
   if (n == null || !Number.isFinite(n)) return "";
@@ -291,15 +315,15 @@ function listPage(recipes, everyone, size) {
       `${tags.length ? `<span class="ext-tags">${tags.map((t) => aquamarine.ui.tag(t, { link: false })).join("")}</span>` : ""}` +
       `<span class="ext-aside">${escape(time)}</span></button>${menu}</li>`;
   }).join("");
-  const empty = everyone.length
-    ? `<div class="ext-empty"><p>Nothing matches these filters</p><button type="button" class="btn" data-action="clear">Clear filters</button></div>`
-    : `<div class="ext-empty"><p>No recipes yet</p><button type="button" class="btn" data-go="new">New recipe</button></div>`;
+  const empty = String(everyone.length
+    ? emptyState("Nothing matches these filters", { label: "Clear filters", action: "clear" })
+    : emptyState("No recipes yet", { label: "New recipe", go: "new" }));
   const count = filterCount();
   const toggle = everyone.length
     ? `<button type="button" class="btn small${count ? " on" : ""}" data-action="filters" aria-pressed="${showFilters}">${count ? `Filter · ${count}` : "Filter"}</button>`
     : "";
   // The empty state has its own add button.
-  const actions = everyone.length ? `<div class="actions">${toggle}${aquamarine.ui.overflowMenu([{ label: "New recipe", icon: "plus", go: "new", primary: true }])}</div>` : "";
+  const actions = everyone.length ? `<div class="actions">${toggle}${aquamarine.ui.overflowMenu([{ label: "New recipe", icon: "plus", go: "new", key: "n", primary: true }])}</div>` : "";
   return `<header><h1>Recipes</h1>${actions}</header>` +
     (showFilters && everyone.length ? filterBar(everyone) : "") +
     (items ? `<ul class="ext-rows">${items}</ul>` : empty);
@@ -351,7 +375,7 @@ function recipePage(record) {
       `</div>` +
     `</div>` +
     (view === "table" ? tableView(d, scale) : stepsView(d, scale)) +
-    `<section class="section"><h2>Linked from</h2>${aquamarine.ui.mentions(record.id, { empty: "None yet" })}</section>`;
+    `<section class="section"><h2>Linked from</h2>${aquamarine.ui.mentions(record.id)}</section>`;
 }
 
 function hostname(url) {
@@ -624,9 +648,7 @@ aquamarine.views.register({
         throw e;
       });
       if (!record) {
-        return `<button type="button" class="ext-back" data-go="">Recipes</button>` +
-          `<header><h1>This recipe was deleted</h1></header>` +
-          `<p class="muted">Notes that linked to it still show its name.</p>`;
+        return String(backLink("Recipes")) + String(emptyState("This recipe was deleted"));
       }
       if (sub === "edit") return editPage(record, drafts.get(path));
       return recipePage(record);
@@ -635,6 +657,7 @@ aquamarine.views.register({
     }
   },
   async action(name, data, { path }) {
+    if (name === "undo_run") return runUndo(String(data.value));
     const [id] = path.split("/");
     if (name === "search") { search = String(data.query ?? data.value ?? "").trim(); return; }
     if (name === "filters") { showFilters = !showFilters; return; }
@@ -649,20 +672,18 @@ aquamarine.views.register({
       const target = String(data.value || id);
       const record = await aquamarine.records.get(COLLECTION, target);
       await aquamarine.records.delete(COLLECTION, target);
-      deleted.set(target, record);
+      let restored = false;
       if (record.data.photo) {
         setTimeout(() => {
-          if (deleted.get(target) === record) aquamarine.files.delete(record.data.photo).catch(() => {});
+          if (!restored) aquamarine.files.delete(record.data.photo).catch(() => {});
         }, PHOTO_KEPT_MS);
       }
-      return { go: "", toast: { text: `Deleted ${record.data.name}`, undo: { action: "restore", value: target, label: "Undo" } } };
-    }
-    if (name === "restore") {
-      const record = deleted.get(String(data.value));
-      if (!record) return;
-      deleted.delete(record.id);
-      await aquamarine.records.create(COLLECTION, record.data, { id: record.id, tags: record.tags || [] });
-      return { go: record.id };
+      const undo = undoToast(async () => {
+        restored = true;
+        await aquamarine.records.create(COLLECTION, record.data, { id: record.id, tags: record.tags || [] });
+        return { go: record.id };
+      });
+      return { go: "", toast: { text: `Deleted ${record.data.name}`, undo } };
     }
     // Enter in the address field presses the hidden Save, so a form with an
     // address and no name imports too.

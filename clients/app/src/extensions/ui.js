@@ -38,6 +38,9 @@ const attr = (name, value) => (value == null || value === false ? "" : value ===
 const LIST = "list";
 const TABLE = "table";
 const CRUD = "crud";
+const UNDO = "undo";
+// How many toasts' Undo can still run; an older one has left the screen.
+const UNDO_KEPT = 20;
 
 // records.list answers at most PAGE records, and a collection holds at most
 // MAX_RECORDS (ExtensionRecord::LIST_LIMIT and MAX_PER_COLLECTION).
@@ -68,14 +71,17 @@ const pad = (n) => String(n).padStart(2, "0");
 
 // Dates ------------------------------------------------------------------------
 
-// "2026-11-05" is a day in the person's timezone, not midnight UTC.
+// "2026-11-05" is a day in the person's timezone, not midnight UTC, and
+// "--11-05" a day of the year with no year.
 function parseDate(value) {
-  if (value instanceof Date) return { date: value, dayOnly: false };
+  if (value instanceof Date) return { date: value, kind: "time" };
   const s = String(value ?? "");
   const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
-  if (day) return { date: new Date(+day[1], +day[2] - 1, +day[3]), dayOnly: true };
+  if (day) return { date: new Date(+day[1], +day[2] - 1, +day[3]), kind: "day" };
+  const yearless = /^--(\d{2})-(\d{2})$/.exec(s);
+  if (yearless) return { date: new Date(2000, +yearless[1] - 1, +yearless[2]), kind: "yearless" };
   const date = new Date(s);
-  return Number.isNaN(date.getTime()) ? null : { date, dayOnly: false };
+  return Number.isNaN(date.getTime()) ? null : { date, kind: "time" };
 }
 
 function relative(date, dayOnly, now) {
@@ -93,22 +99,26 @@ function relative(date, dayOnly, now) {
   return rtf.format(Math.round(days / 365), "year");
 }
 
-function absolute(date, dayOnly, now) {
-  const options = { day: "numeric", month: "short" };
-  if (date.getFullYear() !== now.getFullYear()) options.year = "numeric";
-  if (!dayOnly) { options.hour = "numeric"; options.minute = "2-digit"; }
-  return date.toLocaleString(undefined, options);
-}
+// The app's default date_format ("4 Nov 2026"). The app writes each
+// `time.ext-time` again in the person's date_format and time_format before
+// the frame shows it (enhance.ts), so the extension never needs them.
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const dayMonth = (d) => `${d.getDate()} ${MONTHS[d.getMonth()]}`;
+const clock = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 
 export function formatDate(value, { relative: rel = false } = {}) {
   const parsed = parseDate(value);
   if (!parsed) return new Html("");
-  const { date, dayOnly } = parsed;
+  const { date, kind } = parsed;
   const now = new Date();
-  const iso = dayOnly ? `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}` : date.toISOString();
-  const full = date.toLocaleString(undefined, dayOnly ? { dateStyle: "full" } : { dateStyle: "full", timeStyle: "short" });
-  const shown = rel ? relative(date, dayOnly, now) : absolute(date, dayOnly, now);
-  return html`<time class="ext-time" datetime="${iso}" title="${full}">${shown}</time>`;
+  const ymd = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  const iso = kind === "yearless" ? `--${ymd.slice(5)}` : kind === "day" ? ymd : date.toISOString();
+  const time = kind === "time" ? ` ${clock(date)}` : "";
+  const full = kind === "yearless" ? dayMonth(date) : `${DAYS[date.getDay()]} ${dayMonth(date)} ${date.getFullYear()}${time}`;
+  const year = kind !== "yearless" && date.getFullYear() !== now.getFullYear() ? ` ${date.getFullYear()}` : "";
+  const shown = rel && kind !== "yearless" ? relative(date, kind === "day", now) : `${dayMonth(date)}${year}${time}`;
+  return html`<time class="ext-time" datetime="${iso}" title="${full}" data-date="${kind}"${raw(attr("data-relative", rel && kind !== "yearless"))}>${shown}</time>`;
 }
 
 // Forms ------------------------------------------------------------------------
@@ -317,7 +327,7 @@ export function noteLink(id, title) {
 // list in, so the extension needs no scope and never sees the notes.
 // `noteAction` adds a button to each note's row, which sends its action with
 // that one note's title and date.
-export function mentions(recordId, { empty = "No notes mention this yet.", noteAction = null } = {}) {
+export function mentions(recordId, { empty = "No notes mention this yet", noteAction = null } = {}) {
   const action = noteAction && typeof noteAction.action === "string" ? noteAction : null;
   return html`<div class="ext-mentions" data-mentions="${recordId}" data-empty="${empty}"${raw(attr("data-note-action", action?.action))}${raw(attr("data-note-action-label", action && String(action.label || "")))}></div>`;
 }
@@ -439,6 +449,14 @@ function backLink(back) {
   if (!back) return "";
   if (typeof back.label !== "string") throw new Error("back needs a label and the path it goes to");
   return html`<button type="button" class="ext-back" data-go="${back.go ?? ""}" data-key="Escape">${back.label}</button>`;
+}
+
+// What a list or page shows with nothing in it, with at most one way on.
+export function emptyState(text, { label, go, action, value } = {}) {
+  const button = label == null ? ""
+    : go != null ? html`<button type="button" class="btn" data-go="${go}">${label}</button>`
+    : html`<button type="button" class="btn" data-action="${action}"${raw(attr("data-value", value))}>${label}</button>`;
+  return html`<div class="ext-empty"><p>${text}</p>${button}</div>`;
 }
 
 // The header of one record's page: back link, title, and its actions. A
@@ -650,7 +668,7 @@ function createTable(id) {
       if (state.sort === column) state.desc = !state.desc;
       else { state.sort = column; state.desc = false; }
     },
-    render(items, { columns, row, empty = "Nothing here yet." }) {
+    render(items, { columns, row, empty = "Nothing here yet" }) {
       if (!Array.isArray(columns) || !columns.length) throw new Error("a table needs columns");
       const value = (column, item) => (typeof column.value === "function" ? column.value(item) : item && item.data ? item.data[column.id] : undefined);
       let rows = Array.isArray(items) ? items.slice() : [];
@@ -696,6 +714,25 @@ export function createUi({ call, collections = {}, registerView, registerStyle =
   const lists = new Map();
   const tables = new Map();
   const cruds = new Map();
+  const undos = new Map();
+  let undoSeq = 0;
+
+  // A toast's `undo` that runs `fn` once, with what it answers used as the
+  // action's result.
+  function undo(fn, { label } = {}) {
+    if (typeof fn !== "function") throw new Error("ui.undo takes a function");
+    const key = String(++undoSeq);
+    undos.set(key, fn);
+    if (undos.size > UNDO_KEPT) undos.delete(undos.keys().next().value);
+    return label ? { action: `${UNDO}:${key}:run`, label } : { action: `${UNDO}:${key}:run` };
+  }
+
+  function runUndo(key) {
+    const fn = undos.get(key);
+    if (!fn) return;
+    undos.delete(key);
+    return fn();
+  }
 
   const schemaOf = (ref) => {
     if (typeof ref === "string") {
@@ -712,6 +749,7 @@ export function createUi({ call, collections = {}, registerView, registerStyle =
     if (kind === LIST && lists.has(id)) return { handled: true, value: lists.get(id).act(what, data || {}) };
     if (kind === TABLE && tables.has(id)) return { handled: true, value: tables.get(id).act(what, data || {}) };
     if (kind === CRUD && cruds.has(id)) return { handled: true, value: cruds.get(id)(what, data || {}, ctx || {}) };
+    if (kind === UNDO && what === "run") return { handled: true, value: runUndo(id) };
     return { handled: false };
   }
 
@@ -751,9 +789,6 @@ export function createUi({ call, collections = {}, registerView, registerStyle =
     const formFields = tagged && Array.isArray(def.fields) ? [...def.fields, "tags"] : def.fields;
     // What the person typed when a save failed, keyed by the form's path.
     const drafts = new Map();
-    // Deleted records, so the toast's Undo can bring one back.
-    const deleted = new Map();
-    let deletedSeq = 0;
     const own = (what) => `${CRUD}:${id}:${what}`;
 
     const facts = (record) => {
@@ -791,10 +826,10 @@ export function createUi({ call, collections = {}, registerView, registerStyle =
       const { items, total, active, toolbar, more } = control.apply(records);
       const head = html`<header><h1>${def.name}</h1><div class="actions"><button type="button" class="btn-primary" data-go="new" data-key="n">New ${one}</button></div></header>`;
       if (!records.length) {
-        return html`${head}<div class="ext-empty"><p>${def.empty || `No ${String(def.name).toLowerCase()} yet`}</p><button type="button" class="btn" data-go="new">New ${one}</button></div>`;
+        return html`${head}${emptyState(def.empty || `No ${String(def.name).toLowerCase()} yet`, { label: `New ${one}`, go: "new" })}`;
       }
       if (!total) {
-        return html`${head}${toolbar}<div class="ext-empty"><p>Nothing matches these filters</p><button type="button" class="btn" data-action="${control.clearAction}">Clear filters</button></div>`;
+        return html`${head}${toolbar}${emptyState("Nothing matches these filters", { label: "Clear filters", action: control.clearAction })}`;
       }
       const body = Array.isArray(def.columns)
         ? table(items, { id, columns: def.columns, row: (r) => r.id })
@@ -812,7 +847,7 @@ export function createUi({ call, collections = {}, registerView, registerStyle =
       try {
         record = await call("records.get", [collection, recordId]);
       } catch {
-        return html`<button type="button" class="ext-back" data-go="">${def.name}</button><div class="ext-empty"><p>This ${one} is gone.</p></div>`;
+        return html`${backLink({ label: def.name, go: "" })}${emptyState(`This ${one} was deleted`)}`;
       }
       if (sub === "edit") return renderForm(`${recordId}/edit`, valuesOf(record), `Edit ${title(record)}`, { label: title(record), go: recordId });
       const body = typeof def.detail === "function" ? await def.detail(record) : facts(record);
@@ -822,7 +857,7 @@ export function createUi({ call, collections = {}, registerView, registerStyle =
         record: `${collection}/${recordId}`,
         actions: [
           { label: "Edit", icon: "pencil", go: `${recordId}/edit`, key: "e", primary: true },
-          { label: `Delete ${one}`, action: own("delete"), value: recordId, confirm: `Delete this ${one}?`, danger: true }
+          { label: `Delete ${one}`, action: own("delete"), value: recordId, danger: true }
         ]
       })}${body}`;
     }
@@ -857,16 +892,12 @@ export function createUi({ call, collections = {}, registerView, registerStyle =
         const recordId = String(data.value || "");
         const record = await call("records.get", [collection, recordId]);
         await call("records.delete", [collection, recordId]);
-        const key = String(++deletedSeq);
-        deleted.set(key, record);
-        return { go: "", toast: { text: `Deleted ${one}`, undo: { action: own("restore"), value: key } } };
-      }
-      if (what === "restore") {
-        const saved = deleted.get(String(data.value || ""));
-        if (!saved) return;
-        deleted.delete(String(data.value));
-        const record = await call("records.create", [collection, saved.data, { id: saved.id, ...(tagged && { tags: saved.tags || [] }) }]);
-        return { go: record.id, toast: "Restored" };
+        // The same id, so links and mentions of the record work again.
+        const restore = async () => {
+          const back = await call("records.create", [collection, record.data, { id: record.id, ...(tagged && { tags: record.tags || [] }) }]);
+          return { go: back.id };
+        };
+        return { go: "", toast: { text: `Deleted ${one}`, undo: undo(restore) } };
       }
     });
 
@@ -890,7 +921,8 @@ export function createUi({ call, collections = {}, registerView, registerStyle =
   const read = (ref, fields, opts) => readForm(schemaOf(ref), fields, opts);
 
   const api = Object.freeze({
-    html, raw, escape: escapeHtml, list, table, crud, form, readForm: read,
+    html, raw, escape: escapeHtml, list, table, crud, form, readForm: read, undo,
+    back: backLink, empty: emptyState,
     confirm: confirmButton, date: formatDate, stats, progress, checklist,
     note: noteLink, notePicker, tag, tagPicker, choicesPicker, recordPicker, recordLink, sortable, chart, overflowMenu, rowMenu, adaptiveButton, mentions, image, imageInput, tabs,
     recordHeader, formPage, field: labelledField, fieldRow, repeatRow, section, inlineForm, autosave, writingField, avatar,

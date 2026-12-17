@@ -10,7 +10,7 @@ Records appear in the extension's tab or widget, in notes as reference pills ([r
 
 ## The simple case
 
-In People, the person presses "New person", fills the form and presses "Save". The extension creates a record in `people`, and the tab goes to the new person. Later they delete it: the tab asks for confirmation, deletes it and shows the list with a status line and an Undo button. Undo puts the record back under its old id.
+In People, the person presses "New person", fills the form and presses "Save". The extension creates a record in `people`, and the tab goes to the new person. Later they delete it: the tab deletes it without asking and shows the list with a status line and an Undo button. Undo puts the record back under its old id.
 
 ## The interaction, event by event
 
@@ -22,8 +22,7 @@ stateDiagram-v2
     Form --> Detail: Save (commit)
     Form --> List: Cancel (discard)
     Detail --> Form: Edit
-    Detail --> ConfirmDelete: Delete
-    ConfirmDelete --> List: Delete (commit)
+    Detail --> List: Delete (commit)
     List --> List: Undo (commit)
 ```
 

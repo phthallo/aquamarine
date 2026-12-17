@@ -55,6 +55,9 @@ const BRIEFING = "briefing";
 
 const { ui } = aquamarine;
 const { html } = ui;
+// ui.back and ui.empty, drawn by hand on an app older than them.
+const back = () => (ui.back ? ui.back({ label: "Personal", go: "" }) : html`<button type="button" class="ext-back" data-go="" data-key="Escape">Personal</button>`);
+const empty = (text) => (ui.empty ? ui.empty(text) : html`<div class="ext-empty"><p>${text}</p></div>`);
 
 // First paragraphs by note id, for the `updated_at` they were read at.
 const paragraphs = new Map();
@@ -66,7 +69,7 @@ const reading = new Map();
 const BODY_WAIT = 150;
 // Records the last "Move" could not move.
 let unmoved = 0;
-// The relationship the last "Remove" deleted, for its Undo.
+// The last "Remove"'s Undo, on an app older than ui.undo.
 let removed = null;
 
 function plural(n, word) {
@@ -333,7 +336,7 @@ function indexPage(notes, old, status, unread, left, close) {
   ]);
   const groups = sections.length
     ? sections.map(([label, of]) => html`<section class="section"><h2>${label} <span class="count">${of.length.toLocaleString()}</span></h2><ul class="personal-rows">${of.map((n) => row(n, unread))}</ul></section>`)
-    : html`<div class="ext-empty"><p>No notes tagged personal yet.</p></div>`;
+    : empty("No notes tagged personal yet");
   return html`<header><h1>Personal</h1><div class="actions">${menu}</div></header>` +
     html`<div class="personal-grid"><div class="personal-main">${moveNotice(old)}${introduction(memory)}${groups}</div><aside class="personal-side">${closePeople(close)}${questionsBlock(left)}${updateStatus(status)}</aside></div>`;
 }
@@ -344,8 +347,8 @@ function relationshipsPage(relationships) {
     const summary = r.data.summary ? html`<p class="personal-para">${r.data.summary}</p>` : null;
     return html`<li class="personal-copy"><p class="personal-copy-head">${ui.recordLink(r.data.ref)}<button type="button" class="ext-link" data-action="remove_relationship" data-value="${r.id}">Remove</button></p><p class="muted">${r.data.kind}${since}</p>${summary}</li>`;
   });
-  const list = rows.length ? html`<ul class="personal-rows">${rows}</ul>` : html`<p class="muted">Nothing left to copy.</p>`;
-  return html`<button type="button" class="ext-back" data-go="">Personal</button><header><h1>Old relationships</h1></header>` +
+  const list = rows.length ? html`<ul class="personal-rows">${rows}</ul>` : empty("Nothing left to copy");
+  return html`${back()}<header><h1>Old relationships</h1></header>` +
     html`<div class="ext-reading"><p>Open each person, choose Edit and copy these under "What they are to you", then remove them here.</p>${list}</div>`;
 }
 
@@ -358,12 +361,24 @@ function notAFolder(e) {
   return String(e?.message || e).includes(NOT_A_FOLDER);
 }
 
-// `settings.set` replaces every setting, so each write starts from the saved ones.
+// Where `state` exists, what Personal saves (the folder for new pages, the
+// pages filed and opened, the questions asked) follows the person to each of
+// their devices; an older app keeps it on this device.
+function stored() {
+  return aquamarine.state || aquamarine.settings;
+}
+
+// What is saved, or nothing before this device has synced, such as offline.
+function savedValues() {
+  return stored().get().catch(() => ({}));
+}
+
+// `set` replaces everything saved, so each write starts from the saved values.
 // Writes go one at a time, so filing pages and opening one don't drop each other's change.
-let settingsWrite = Promise.resolve();
-function saveSettings(changes) {
-  const run = settingsWrite.then(async () => aquamarine.settings.set({ ...(await aquamarine.settings.get()), ...changes }));
-  settingsWrite = run.catch(() => {});
+let saving = Promise.resolve();
+function save(changes) {
+  const run = saving.then(async () => stored().set({ ...(await stored().get()), ...changes }));
+  saving = run.catch(() => {});
   return run;
 }
 
@@ -409,19 +424,12 @@ function questionFor(asked, today) {
   return due ? next : null;
 }
 
-// Where `state` exists the questions asked and answered follow the person
-// to each of their devices; an older app keeps them on this device.
-function askedStore() {
-  return aquamarine.state || aquamarine.settings;
-}
-
 async function loadAsked() {
-  return (await askedStore().get()).questions || {};
+  return (await stored().get()).questions || {};
 }
 
-async function saveAsked(asked) {
-  const store = askedStore();
-  return store.set({ ...(await store.get()), questions: asked });
+function saveAsked(asked) {
+  return save({ questions: asked });
 }
 
 function unanswered(asked) {
@@ -582,7 +590,7 @@ function questionsBlock(left) {
 // Every question, each answer read back from the memory note into its field.
 // `body` is null while the note is locked on this device.
 function questionsPage(body, memory) {
-  const head = html`<button type="button" class="ext-back" data-go="">Personal</button><header><h1>Questions</h1>` +
+  const head = html`${back()}<header><h1>Questions</h1>` +
     (memory ? html`<div class="actions"><button type="button" class="btn-quiet small" data-note="${memory.id}">Open memory note</button></div>` : "") + html`</header>`;
   if (body === null) return head + html`<p class="muted">The memory note is locked on this device.</p>`;
   const fields = QUESTIONS.map((q) => ui.writingField(`answer_${q.id}`, plainAnswer(answerIn(body, q.heading)), { action: "answer_question", label: q.text, placeholder: q.placeholder, maxLength: 4000 }));
@@ -602,7 +610,7 @@ async function folderState(id) {
 function settingsPage(folder, state) {
   const removed = state === "removed";
   const problem = removed ? html`<small class="ext-field-error" role="alert">The folder was removed. Pick another.</small>` : null;
-  return html`<button type="button" class="ext-back" data-go="">Personal</button><header><h1>Personal settings</h1></header>` +
+  return html`${back()}<header><h1>Personal settings</h1></header>` +
     html`<form class="ext-form ext-reading" data-action="save_settings"><label class="ext-field${removed ? " invalid" : ""}"><span>Folder for new pages</span>${ui.notePicker("folder", removed ? "" : folder, { kind: "folder" })}` +
     html`<small>With none, new pages go in the System folder. Existing pages stay where they are.</small>${problem}</label>` +
     html`<div class="form-actions"><button type="submit" class="btn-primary">Save</button></div></form>`;
@@ -625,7 +633,7 @@ function fileNewPages(notes, status) {
   const run = status?.last_run;
   if (filing || !run || run.status === "running") return filing;
   filing = (async () => {
-    const saved = await aquamarine.settings.get();
+    const saved = await stored().get();
     const filed = saved.filed?.run === run.id ? saved.filed.ids : [];
     const made = new Set(createdBy(run).filter((id) => !filed.includes(id)));
     const fresh = notes.filter((n) => made.has(n.id) && tagged(n));
@@ -637,7 +645,7 @@ function fileNewPages(notes, status) {
     const folder = saved.folder && (await folderState(saved.folder)) !== "removed" ? saved.folder : system;
     if (!folder) return;
     for (const n of moving) if (n.parent_id !== folder) await aquamarine.notes.update(n.id, { parent_id: folder });
-    await saveSettings({ filed: { run: run.id, ids: [...filed, ...moving.map((n) => n.id)] } });
+    await save({ filed: { run: run.id, ids: [...filed, ...moving.map((n) => n.id)] } });
   })().catch(() => {}).finally(() => { filing = null; });
   return filing;
 }
@@ -724,13 +732,13 @@ aquamarine.views.register({
   wide: true,
   async render({ path }) {
     if (path === "questions") {
-      if (!(await solo())) return html`<button type="button" class="ext-back" data-go="">Personal</button><header><h1>Questions</h1></header>`;
+      if (!(await solo())) return html`${back()}<header><h1>Questions</h1></header>`;
       const memory = memoryNote(await aquamarine.notes.list());
       return questionsPage(memory ? (await aquamarine.notes.get(memory.id)).body ?? null : "", memory);
     }
     if (path === "relationships") return relationshipsPage((await oldRecords()).relationships);
     if (path === "settings") {
-      const { folder } = await aquamarine.settings.get();
+      const { folder } = await savedValues();
       return settingsPage(folder || "", folder ? await folderState(folder) : "ok");
     }
     // Offline, the index still lists the notes this device has synced.
@@ -739,7 +747,7 @@ aquamarine.views.register({
       aquamarine.notes.list(),
       oldRecords().catch(() => none),
       aquamarine.workflows.status(WORKFLOW).catch(() => undefined),
-      aquamarine.settings.get(),
+      savedValues(),
       // An app from before workspace.dateFormat has no such method.
       Promise.resolve().then(() => aquamarine.workspace.dateFormat()).catch(() => "day_month"),
       // Unsynced, such as offline, the block is left out.
@@ -756,7 +764,7 @@ aquamarine.views.register({
     // A removed folder means no folder: the page goes at the top level.
     if (name === "new_page") {
       const page = { title: "Untitled", body: `${frontmatter("theme")}\n` };
-      const { folder } = await aquamarine.settings.get();
+      const { folder } = await savedValues();
       const note = await aquamarine.notes.create(folder ? { ...page, parent_id: folder } : page).catch((e) => {
         if (folder && notAFolder(e)) return aquamarine.notes.create(page);
         throw e;
@@ -776,16 +784,17 @@ aquamarine.views.register({
       if (folder && (await folderState(folder)) !== "ok") throw new Error(NOT_A_FOLDER);
       // Pages already made, the last run's too, stay where they are.
       const run = (await aquamarine.workflows.status(WORKFLOW).catch(() => null))?.last_run;
-      await saveSettings({ folder, ...(run && { filed: { run: run.id, ids: createdBy(run) } }) });
+      await save({ folder, ...(run && { filed: { run: run.id, ids: createdBy(run) } }) });
       return { go: "", toast: "Saved" };
     }
     if (name === "open_page" && data.value) {
       const id = String(data.value);
       const run = (await aquamarine.workflows.status(WORKFLOW).catch(() => null))?.last_run;
       if (run) {
-        const saved = await aquamarine.settings.get();
+        // Offline the page still opens; it is marked read once this device syncs.
+        const saved = await savedValues();
         const opened = saved.opened?.run === run.id ? saved.opened.ids : [];
-        if (!opened.includes(id)) await saveSettings({ opened: { run: run.id, ids: [...opened, id] } });
+        if (!opened.includes(id)) await save({ opened: { run: run.id, ids: [...opened, id] } }).catch(() => {});
       }
       aquamarine.workspace.open(`page/${id}`);
       return;
@@ -818,14 +827,18 @@ aquamarine.views.register({
         throw new Error(`Not removed, because it could not be put back: ${e?.message || e}`);
       }
       await aquamarine.records.delete(RELATIONSHIPS, rel.id);
-      removed = rel;
-      return { go: "relationships", toast: { text: "Removed relationship", undo: { action: "undo_remove", value: "", label: "Undo" } } };
+      const putBack = async () => {
+        await aquamarine.records.create(RELATIONSHIPS, rel.data, { tags: rel.tags || [], id: rel.id });
+        return { go: "relationships" };
+      };
+      // An app older than ui.undo runs the Undo through "undo_remove".
+      const undo = ui.undo ? ui.undo(putBack) : (removed = putBack, { action: "undo_remove" });
+      return { go: "relationships", toast: { text: "Removed relationship", undo } };
     }
     if (name === "undo_remove" && removed) {
-      const { id, data: kept, tags } = removed;
+      const run = removed;
       removed = null;
-      await aquamarine.records.create(RELATIONSHIPS, kept, { tags: tags || [], id });
-      return { go: "relationships" };
+      return run();
     }
     // `ensure` sets the workflow up, or resumes it when paused.
     if (name === "turn_on") {

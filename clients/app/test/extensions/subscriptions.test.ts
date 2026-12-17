@@ -328,11 +328,11 @@ describe("subscriptions extension", () => {
     const task = s.data(id).reminder_task_id;
 
     const done = await s.outcome("delete", { value: id }, id);
-    expect(done.toast).toMatchObject({ text: "Deleted Netflix", undo: { action: "restore", value: id } });
+    expect(done.toast).toMatchObject({ text: "Deleted Netflix", undo: { label: "Undo" } });
     expect([s.records(), s.events(), s.openTasks()]).toEqual([[], [], []]);
     expect((s.server.state.tasks as Task[]).some((t) => t.id === task)).toBe(false);
 
-    await s.act("restore", { value: id });
+    await s.act(done.toast!.undo!.action, { value: done.toast!.undo!.value });
     expect(s.data(id)).toMatchObject({ name: "Netflix" });
     expect(s.events()).toEqual([expect.objectContaining({ record_id: id })]);
     expect(s.openTasks()).toEqual([expect.objectContaining({ id: s.data(id).reminder_task_id, title: "Cancel or keep Netflix?", due_on: "2026-03-17" })]);

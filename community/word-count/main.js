@@ -8,9 +8,7 @@ function count(body) {
   return { words, characters: text.length, minutes: Math.max(1, Math.round(words / WORDS_PER_MINUTE)) };
 }
 
-function escape(text) {
-  return String(text).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
-}
+const { escape } = aquamarine.ui;
 
 aquamarine.widgets.register({
   kind: "count",
@@ -19,7 +17,7 @@ aquamarine.widgets.register({
     const { lastTotal } = await aquamarine.settings.get();
     const total = typeof lastTotal === "number" ? `<p>Every note: <strong>${lastTotal}</strong> words</p>` : "";
     const button = aquamarine.ui.adaptiveButton({ label: "Count every note", icon: "file", command: "total", iconOnly: "never" });
-    if (!note) return `<p class="empty">Open a note to count it.</p>${total}${button}`;
+    if (!note) return `<p class="empty">Open a note to count it</p>${total}${button}`;
     if (note.body == null) return '<p class="empty">Loading</p>';
     const c = count(note.body);
     const stats = aquamarine.ui.stats([
