@@ -6,6 +6,7 @@
 // are snapshots of those preferences, and a theme file is one such snapshot
 // with a format marker.
 
+import { COLOR_MIX, withoutColorMix } from "./color_mix_fallback";
 import { einkLook, motionOff } from "./eink";
 import { applyFavicon } from "./logo";
 import { CLAUDE_CSS, DISCORD_CSS, MACOS_CSS, RETRO_CSS, SPOTIFY_CSS, TUI_CSS, githubCss, slackCss } from "./theme_styles";
@@ -273,6 +274,8 @@ const adopted = new WeakMap<Document, CSSStyleSheet[]>();
 
 function setSheets(doc: Document, css: [id: string, text: string][]) {
   const Sheet = doc.defaultView?.CSSStyleSheet;
+  const CSS = doc.defaultView?.CSS;
+  if (typeof CSS?.supports === "function" && !CSS.supports(COLOR_MIX)) css = css.map(([id, text]) => [id, withoutColorMix(text)]);
   if ("adoptedStyleSheets" in doc && Sheet && "replaceSync" in Sheet.prototype) {
     const ours = adopted.get(doc) || css.map(() => new Sheet());
     adopted.set(doc, ours);
