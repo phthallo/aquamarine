@@ -4,6 +4,7 @@ import { useStore } from "../solid";
 import { isLocal, type Store } from "../store";
 import type { Parsed, Task } from "../types";
 import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
+import { COARSE } from "~/ui/responsive";
 import { Button, buttonVariants } from "~/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { attempt, deleteNote, finishTask, note } from "../notify";
@@ -56,6 +57,17 @@ export function withCompletion(task: Task, next: Task): Task {
   return { ...rest, status: next.status, ...(next.completed_at !== undefined && { completed_at: next.completed_at }) };
 }
 
+// A record sheet's onOpenAutoFocus: a new record's title (`field`) takes
+// focus at once, inside the tap, as iOS opens the keyboard only then. On a
+// touch screen an existing record (no `field`) opens without the keyboard.
+export function focusOnOpen(e: Event, field: string | null) {
+  const sheet = e.currentTarget as HTMLElement;
+  const title = field ? sheet.querySelector<HTMLElement>(field) : null;
+  if (!title && !window.matchMedia?.(COARSE).matches) return;
+  e.preventDefault();
+  (title ?? sheet).focus({ preventScroll: true });
+}
+
 // Edits one task, or makes one from `patch` (the fields a view gave it from
 // where the click was). Resolves true once the task was saved, completed or
 // deleted, null when the sheet was dismissed.
@@ -69,7 +81,7 @@ export async function taskEditor(store: Store, { id = null, patch = {}, parseTit
     const guard = unsavedGuard(() => close(null), () => unsaved());
     return (
       <Dialog open onOpenChange={(next) => { if (!next) guard.dismiss(); }}>
-        <DialogContent class="task-editor sheet overflow-visible" sheetAction="Save">
+        <DialogContent class="task-editor sheet overflow-visible" sheetAction="Save" onOpenAutoFocus={(e: Event) => focusOnOpen(e, id ? null : "#task-title")}>
           <Show when={!id || store.tasks.has(id)} fallback={<p class="muted">This task was deleted.</p>}>
             <TaskEditor store={store} id={id} patch={patch} parseTitle={parseTitle} onCreated={onCreated} signal={signal} onClose={close} unsaved={(check) => { unsaved = check; }} />
           </Show>
@@ -513,7 +525,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
                 onInput={(e) => onTitle(e.currentTarget.value)}
                 onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); save(); } }}
                 placeholder="Add title"
-                autofocus
+                enterkeyhint="done"
                 maxlength="300"
                 autocomplete="off"
               />
@@ -559,6 +571,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
                       class="subtask-title"
                       aria-label="Subtask title"
                       autocomplete="off"
+                      enterkeyhint="done"
                       value={s.title}
                       onChange={(e) => renameSubtask(s, e.currentTarget)}
                       onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur(); } }}
@@ -582,6 +595,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
                   type="text"
                   placeholder="Subtask"
                   autocomplete="off"
+                  enterkeyhint="done"
                   value={subtaskText()}
                   onInput={(e) => setSubtaskText(e.currentTarget.value)}
                   onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addSubtask(); } }}

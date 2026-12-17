@@ -857,6 +857,9 @@ export function tableActions(at: CellAt): TableAction[] {
   ];
 }
 
+// The touch toolbar's steps a phone keyboard has no key for.
+export const STEPS = { undo, redo, indent: sinkListItem(n.list_item), outdent: liftListItem(n.list_item) } satisfies Record<string, Command>;
+
 export function runFormat(view: EditorView, format: Format) {
   command(format)(view.state, view.dispatch, view);
   view.focus();

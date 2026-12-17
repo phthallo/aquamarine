@@ -46,7 +46,7 @@ export function RepeatField(props: { value: Rule | null; start: string; onChange
       <Show when={rule()}>{(r) => (
         <>
           <Field id={`${id}-interval`} label="Every" class="shown repeat-every">
-            <input id={`${id}-interval`}type="number" min="1" max="99" value={r().interval} onChange={(e) => set({ interval: whole(e.currentTarget.value, 99) })} />
+            <input id={`${id}-interval`}type="number" inputMode="numeric" min="1" max="99" value={r().interval} onChange={(e) => set({ interval: whole(e.currentTarget.value, 99) })} />
             <span class="muted">{r().interval === 1 ? unit() : `${unit()}s`}</span>
           </Field>
           <Show when={r().freq === "WEEKLY"}>
@@ -70,7 +70,7 @@ export function RepeatField(props: { value: Rule | null; start: string; onChange
           </Show>
           <Show when={r().count}>
             <Field id={`${id}-count`} label="Times" class="repeat-every">
-              <input id={`${id}-count`}type="number" min="1" max="999" value={r().count} onChange={(e) => set({ count: whole(e.currentTarget.value, 999) })} />
+              <input id={`${id}-count`}type="number" inputMode="numeric" min="1" max="999" value={r().count} onChange={(e) => set({ count: whole(e.currentTarget.value, 999) })} />
               <span class="muted">{r().count === 1 ? "time" : "times"}</span>
             </Field>
           </Show>

@@ -84,6 +84,7 @@ export function AddPicker(props: { store: Store; canvasId: string | null; onPick
         <DialogTitle class="sr-only">Add to canvas</DialogTitle>
         <input
           type="search"
+          enterkeyhint="search"
           placeholder="Search notes, tasks, people and more"
           aria-label="Search notes, tasks, people and more"
           role="combobox"

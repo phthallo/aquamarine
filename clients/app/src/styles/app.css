@@ -1852,15 +1852,8 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .format-menu.show-keys kbd { opacity: 1; transition-duration: 70ms; }
 .format-menu .link-form { display: flex; align-items: center; gap: 4px; }
 .format-menu .link-form input { width: 260px; height: 28px; border: 0; background: none; color: var(--ink); font: inherit; font-size: var(--text-sm); outline: none; padding: 0 6px; }
-/* Touch screens: the toolbar sits above the keyboard (or the bottom bar),
-   away from the system's Cut/Copy/Paste menu, and scrolls sideways. */
-.format-menu.docked { left: 0; right: 0; bottom: max(var(--kb-inset), var(--bnav-h, 0px), env(safe-area-inset-bottom)); padding: 4px max(8px, env(safe-area-inset-right)) 4px max(8px, env(safe-area-inset-left)); border-width: 1px 0 0; border-radius: 0; box-shadow: none; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
-.format-menu.docked > * { flex: none; }
-.format-menu.docked > .link-form { flex: 1 1 auto; }
-.format-menu.docked .link-form input { flex: 1; width: auto; min-width: 0; font-size: 16px; }
+/* The toolbar docked above the keyboard is in docked_toolbar.css. */
 .ref-picker.docked { left: 8px; right: 8px; bottom: calc(max(var(--kb-inset), var(--bnav-h, 0px), env(safe-area-inset-bottom)) + 60px); width: auto; max-height: 40dvh; }
-/* Room to scroll the last line above the docked toolbar. */
-.rich-host.docked { padding-bottom: calc(var(--kb-inset) + 64px); }
 .doc .prose { font-size: var(--text-lg); line-height: 1.65; }
 .doc .prose a.wikilink { cursor: pointer; }
 .doc .prose a.ref { color: var(--link); background: var(--accent-soft); padding: 0 4px; border-radius: var(--radius-sm); text-decoration: none; cursor: pointer; }

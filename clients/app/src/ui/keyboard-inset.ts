@@ -18,19 +18,35 @@ function editable(el: Element | null) {
   return el instanceof HTMLInputElement && !/^(button|checkbox|radio|range|color|file|submit|reset|image|hidden)$/.test(el.type)
 }
 
+// Scrolls `el` into the room above the keyboard and the editor's toolbar
+// docked over it, `covered` being the height the keyboard covers.
+export function keepAboveKeyboard(el: HTMLElement, covered = parseFloat(document.documentElement.style.getPropertyValue("--kb-inset")) || 0) {
+  const bar = document.querySelector(".format-menu.docked")?.getBoundingClientRect().height ?? 0
+  el.style.scrollMarginBottom = `${covered + bar + 8}px`
+  el.scrollIntoView?.({ block: "nearest" })
+  el.style.scrollMarginBottom = ""
+}
+
 export function watchKeyboardInset(): () => void {
   const root = document.documentElement
   const view = window.visualViewport
   const tallest = new Map<number, number>()
   let covered = 0
-  const update = () => {
+  let shown = ""
+  const update = (e?: Event) => {
     // Pinch zoom shrinks the visual viewport too; only a keyboard does at scale 1.
     if (view && view.scale === 1) covered = Math.max(0, Math.round(window.innerHeight - view.height - view.offsetTop))
     root.style.setProperty("--kb-inset", `${covered}px`)
     const most = Math.max(tallest.get(window.innerWidth) ?? 0, window.innerHeight)
     tallest.set(window.innerWidth, most)
-    const resized = most - window.innerHeight > SHRINK_PX && editable(document.activeElement)
-    root.toggleAttribute("data-keyboard", covered > 0 || resized)
+    const field = document.activeElement
+    const up = covered > 0 || (most - window.innerHeight > SHRINK_PX && editable(field))
+    root.toggleAttribute("data-keyboard", up)
+    // A field in a sheet or an add row stays in sight as the keyboard opens
+    // or grows, and when focus moves to it; not on every scroll.
+    const now = up ? `${covered} ${window.innerHeight}` : ""
+    if (up && (now !== shown || e?.type === "focusin") && editable(field) && field!.closest("[role=dialog], .add-row")) keepAboveKeyboard(field as HTMLElement, covered)
+    shown = now
   }
   // Focus moving from one field to the next leaves one before entering the other.
   let queued = false

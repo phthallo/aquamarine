@@ -657,7 +657,7 @@ export function WorkflowBlocksForm(props: Props) {
         </Show>
         <Show when={s.start.kind === "interval"}>
           <Field label="Hours">
-            <input type="number" required min={1} max={168} value={s.start.every_hours ?? ""} onInput={(e) => setStart(s.key, "every_hours", numberIn(e.currentTarget))} />
+            <input type="number" inputMode="decimal" required min={1} max={168} value={s.start.every_hours ?? ""} onInput={(e) => setStart(s.key, "every_hours", numberIn(e.currentTarget))} />
           </Field>
         </Show>
       </div>
@@ -798,7 +798,7 @@ export function WorkflowBlocksForm(props: Props) {
           );
           if (x.c.op === "within_days") return (
             <Field label={compare()}>
-              <span class="wf-unit"><input type="number" required aria-label={`${valueName()} days`} min={0} max={MAX_DAYS} value={String(v() ?? "")} onInput={(e) => patch(x.key, { value: numberIn(e.currentTarget) })} />days</span>
+              <span class="wf-unit"><input type="number" inputMode="decimal" required aria-label={`${valueName()} days`} min={0} max={MAX_DAYS} value={String(v() ?? "")} onInput={(e) => patch(x.key, { value: numberIn(e.currentTarget) })} />days</span>
             </Field>
           );
           if (type() === "number") return (
@@ -827,7 +827,7 @@ export function WorkflowBlocksForm(props: Props) {
       }
       case "days": return (
         <Field label={k.compare!}>
-          <span class="wf-unit"><input type="number" required aria-label={`${named} days`} min={0} max={MAX_DAYS} value={String(v() ?? "")} onInput={(e) => patch(x.key, { days: numberIn(e.currentTarget) })} />days</span>
+          <span class="wf-unit"><input type="number" inputMode="decimal" required aria-label={`${named} days`} min={0} max={MAX_DAYS} value={String(v() ?? "")} onInput={(e) => patch(x.key, { days: numberIn(e.currentTarget) })} />days</span>
         </Field>
       );
       default: return (

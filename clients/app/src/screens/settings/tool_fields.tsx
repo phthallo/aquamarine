@@ -124,7 +124,7 @@ export function ToolFields(props: { tool: WorkflowTool; values: ToolValues; onCh
                     </select>
                   </Match>
                   <Match when={f.kind === "number"}>
-                    <input type="number" id={id} aria-describedby={described} required={f.required} placeholder={placeholder} step={typeOf(f.prop) === "integer" ? 1 : "any"} min={f.prop.minimum} max={f.prop.maximum} value={text(f.key)} onInput={set} />
+                    <input type="number" inputMode={(f.prop.minimum ?? -1) >= 0 ? "decimal" : undefined} id={id} aria-describedby={described} required={f.required} placeholder={placeholder} step={typeOf(f.prop) === "integer" ? 1 : "any"} min={f.prop.minimum} max={f.prop.maximum} value={text(f.key)} onInput={set} />
                   </Match>
                   <Match when={f.kind === "text"}>
                     <input type="text" id={id} aria-describedby={described} required={f.required} placeholder={placeholder} maxLength={f.prop.maxLength} value={text(f.key)} onInput={set} />

@@ -73,6 +73,7 @@ export function Composer(props: {
         <textarea
           ref={(el) => { input = el; props.ref?.(el) }}
           rows={1}
+          enterkeyhint="send"
           value={text()}
           placeholder={props.placeholder}
           aria-label={props.label ?? props.placeholder}

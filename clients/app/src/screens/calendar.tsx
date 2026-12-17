@@ -22,7 +22,7 @@ import { choose, confirm, unsavedGuard } from "./confirm";
 import { RepeatField } from "./repeat_field";
 import { formatRule, occurrenceDate, parseRule, seriesChange, seriesDelete, weekdayOf, withRule, type Rule, type SeriesWrites } from "../recurrence";
 import { EditorRow, Field, LocationField, TagsField, splitTags } from "./shared_fields";
-import { grow, taskEditor } from "./task_editor";
+import { focusOnOpen, grow, taskEditor } from "./task_editor";
 import { openRecord } from "./open_reference";
 import { LoadState } from "./load_state";
 import { PAST, UnplacedList, addLabel, applyPlan, placementEnd, previewPlan } from "./autoplan";
@@ -974,7 +974,7 @@ export async function eventEditor(store: Store, options: EventEditorOptions): Pr
     const guard = unsavedGuard(() => close(false));
     return (
       <Dialog open onOpenChange={(next) => { if (!next) guard.dismiss(); }}>
-        <DialogContent class="event-editor sheet max-w-xl" sheetAction={options.event?.read_only ? undefined : "Save"} onInput={guard.touched} onChange={guard.touched}>
+        <DialogContent class="event-editor sheet max-w-xl" sheetAction={options.event?.read_only ? undefined : "Save"} onInput={guard.touched} onChange={guard.touched} onOpenAutoFocus={(e: Event) => focusOnOpen(e, options.event ? null : "#event-title")}>
           <EventEditor store={store} options={options} onClose={close} onTask={(patch, parseTitle) => close({ patch, parseTitle })} />
         </DialogContent>
       </Dialog>
@@ -1239,7 +1239,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
       </Show>
       <fieldset class="plain" disabled={external}>
       <Field id="event-title" label="Title" class="title" after={<div class="save-as">{title().trim() ? saveAs() : "Try “lunch friday 1pm 90m @ Café Lune #social”"}</div>}>
-        <input ref={titleInput} id="event-title" type="text" value={title()} placeholder="Add title" onInput={(e) => onTitle(e.currentTarget.value)} autofocus maxlength="300" autocomplete="off" />
+        <input ref={titleInput} id="event-title" type="text" value={title()} placeholder="Add title" onInput={(e) => onTitle(e.currentTarget.value)} enterkeyhint="done" maxlength="300" autocomplete="off" />
       </Field>
       <Show when={!existing}>
         <button type="button" class="link make-task" onClick={asTask}>Make it a task</button>

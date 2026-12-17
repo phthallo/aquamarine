@@ -90,6 +90,7 @@ export function TimezonePicker(props: { value: string; onChange: (zone: string) 
       <PopoverContent class="tz-picker">
         <input
           type="search"
+          enterkeyhint="search"
           class="tz-search"
           role="combobox"
           aria-label={`Search ${props.label.toLowerCase()}`}

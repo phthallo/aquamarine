@@ -183,6 +183,7 @@ export function PageTree(props: TreeProps) {
       </>}>
         <input
           class="rename"
+          enterkeyhint="done"
           maxlength={200}
           value={draft()}
           ref={(el) => queueMicrotask(() => {

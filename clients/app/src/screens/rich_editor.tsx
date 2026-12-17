@@ -1,9 +1,10 @@
-import { createEffect, createMemo, createSignal, on, onCleanup, onMount, For, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, onMount, For, Show, type JSX } from "solid-js";
 import { Portal } from "solid-js/web";
-import { Bold, Code, Heading1, Heading2, Heading3, Info, Italic, Link, List, ListOrdered, ListTodo, MessageCircle, Plus, Quote, Strikethrough, TextAlignCenter, TextAlignEnd, TextAlignStart } from "lucide-solid";
+import { Bold, ChevronDown, Code, Ellipsis, Heading1, Heading2, Heading3, Info, Italic, Keyboard, Link, List, ListIndentDecrease, ListIndentIncrease, ListOrdered, ListTodo, MessageCircle, Plus, Quote, Redo2, Strikethrough, TextAlignCenter, TextAlignEnd, TextAlignStart, Undo2 } from "lucide-solid";
+import type { EditorState } from "prosemirror-state";
 import type { EditorView as RichView } from "prosemirror-view";
 import { schema, fromMarkdown, noteLinkNode, toMarkdown, type Parsed } from "../editor/markdown_doc";
-import { active, createState, createView, insertBlock, markRange, replaceState, runFormat, setLink, KEYS, type Format, type TableAction } from "../editor/rich";
+import { active, createState, createView, insertBlock, markRange, replaceState, runFormat, setLink, KEYS, STEPS, type Format, type TableAction } from "../editor/rich";
 import { markPulse } from "../editor/pulse";
 import { slashAt, slashHint } from "../editor/slash";
 import { refreshRichSuggestions, richSuggestions } from "../editor/suggest_rich";
@@ -18,11 +19,13 @@ import { referencePicker, WIKILINK_CLAIM, type ReferenceSource } from "./referen
 import { CaretMenu, stepIndex } from "./caret_menu";
 import { noteLinkMarkdown } from "../note_links";
 import { IconButton } from "~/ui/icon-button";
-import { COARSE, useMedia } from "~/ui/responsive";
+import { COARSE, NARROW, useMedia } from "~/ui/responsive";
 import { rectAnchor } from "~/ui/anchored";
 import type { ReferenceElement } from "@floating-ui/dom";
 import { noteTitle } from "~/format";
+import { signalPer } from "../signal_per";
 import "prosemirror-view/style/prosemirror.css";
+import "../styles/docked_toolbar.css";
 
 const KEY_LABEL = Object.fromEntries(Object.entries(KEYS).map(([key, format]) => [format, key]));
 // A scheme, "www." or a dotted host: what the Link form treats as an address.
@@ -57,8 +60,10 @@ const BUTTONS: { format: Format; label: string; icon: typeof Bold; key?: string 
   ]
 ];
 const BY_FORMAT = new Map(BUTTONS.flat().map((b) => [b.format, b]));
-// The toolbar docked above the on-screen keyboard: fewer items, in reach.
-const DOCKED = [["bold", "italic", "strike", "link"], ["task", "bullet", "h2"], ["left", "center", "right"]].map((group) => group.map((f) => BY_FORMAT.get(f as Format)!));
+
+// A button of the toolbar docked above the on-screen keyboard. `enabled`
+// and `pressed` are asked of the editor's state; `glyph` stands in for an icon.
+interface Tool { label: string; icon?: typeof Bold; glyph?: string; run: (v: RichView, button: HTMLElement) => void; enabled?: (s: EditorState) => boolean; pressed?: (s: EditorState) => boolean }
 
 // A row of the insert menu; `trigger` is what a "Link to" row types, shown
 // at the row's end.
@@ -108,6 +113,11 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
   const coarse = useMedia(COARSE);
   const [focused, setFocused] = createSignal(false);
   const docked = () => coarse() && focused();
+  // On a phone the docked toolbar keeps the steps a phone keyboard lacks and
+  // puts the rest under More, which opens above it and keeps the keyboard up.
+  const phone = useMedia(NARROW);
+  const [more, setMore] = signalPer(docked, false);
+  const moreId = createUniqueId();
 
   const suggestions = noteSuggestions(() => props.suggest ?? null, {
     link(from, to, link) {
@@ -543,10 +553,10 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
         rest = afterFrontmatter(front, toMarkdown(doc, parsed));
         props.onBody(front + rest);
       },
-      onSelection: (v) => { setTableMenu(null); followSlash(v); place(v); },
+      onSelection: (v) => { setTableMenu(null); setMore(false); followSlash(v); place(v); },
       onLinkKey: openLink,
       onOpen: props.onOpen,
-      onKey: (e) => tableMenuKey(e) || insertKey(e) || picker.key(e) || suggestions.key(e) || toolbarKey(e),
+      onKey: (e) => tableMenuKey(e) || insertKey(e) || picker.key(e) || suggestions.key(e) || toolbarKey(e) || moreKey(e),
       onTableMenu: (at, actions) => { if (actions.length) setTableMenu({ anchor: rectAnchor(() => ({ left: at.left, top: at.top, bottom: at.top }), view!.dom), actions, index: 0 }); },
       referenceLabel: (href, saved) => {
         const ref = parseAnyRef(href);
@@ -633,6 +643,75 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
     );
   };
 
+  const format = (f: Format, label?: string): Tool => {
+    const b = BY_FORMAT.get(f)!;
+    return { label: label ?? b.label, icon: b.icon, run: (v) => { if (f === "link") openLink(v); else runFormat(v, f); }, pressed: (s) => active(s, f) };
+  };
+  const step = (name: keyof typeof STEPS, label: string, icon: typeof Bold): Tool => ({
+    label, icon, enabled: (s) => STEPS[name](s), run: (v) => { STEPS[name](v.state, v.dispatch, v); v.focus(); }
+  });
+  const undoTool = step("undo", "Undo", Undo2);
+  const firstTools: Tool[] = [
+    format("task"),
+    step("indent", "Indent", ListIndentIncrease),
+    step("outdent", "Outdent", ListIndentDecrease),
+    { label: "Link to a note", glyph: "[[", run: startWikilink }
+  ];
+  const moreTools = (): Tool[] => [
+    step("redo", "Redo", Redo2),
+    format("bold"), format("italic"), format("strike"), format("h2", "Heading"), format("link"), format("bullet"),
+    { label: "Insert", icon: Plus, run: (_, button) => insertFromToolbar(button) },
+    format("left"), format("center"), format("right"),
+    ...(props.suggest?.ask ? [{ label: "Ask about this", icon: MessageCircle, enabled: (s: EditorState) => !s.selection.empty, run: openAsk }] : [])
+  ];
+  // A tablet has the room for everything in one row.
+  const barTools = (): Tool[] => phone() ? [undoTool, ...firstTools] : [undoTool, ...moreTools().slice(0, 1), ...firstTools, ...moreTools().slice(1)];
+  const toolButton = (t: Tool, named: boolean): JSX.Element => (
+    <button
+      type="button"
+      aria-label={named ? undefined : t.label}
+      title={named ? undefined : t.label}
+      aria-pressed={t.pressed ? (tick(), !!view && t.pressed(view.state)) : undefined}
+      aria-disabled={t.enabled ? (tick(), !view || !t.enabled(view.state)) : undefined}
+      onClick={(e) => {
+        if (!view || (t.enabled && !t.enabled(view.state))) return;
+        setMore(false);
+        t.run(view, e.currentTarget);
+      }}
+    >
+      {t.icon ? <t.icon size={18} aria-hidden="true" /> : t.glyph}
+      <Show when={named}><span>{t.label}</span></Show>
+    </button>
+  );
+  function moreKey(e: KeyboardEvent) {
+    if (e.key !== "Escape" || !more()) return false;
+    setMore(false);
+    e.preventDefault();
+    return true;
+  }
+  // The editor keeps its selection, so the next tap or focus puts the caret back.
+  const hideKeyboard = () => { setMore(false); view?.dom.blur(); };
+  const dockedBar = () => (
+    <>
+      <div class="format-row">
+        <For each={barTools()}>{(t) => toolButton(t, false)}</For>
+        <Show when={phone()}>
+          <button type="button" aria-label="More formatting" title="More formatting" aria-expanded={more()} aria-controls={moreId} onClick={() => setMore((m) => !m)}>
+            <Ellipsis size={18} aria-hidden="true" />
+          </button>
+        </Show>
+      </div>
+      <button type="button" class="hide-keys" aria-label="Hide keyboard" title="Hide keyboard" onClick={hideKeyboard}>
+        <Keyboard size={18} aria-hidden="true" /><ChevronDown size={12} aria-hidden="true" />
+      </button>
+      <Show when={more()}>
+        <div class="format-more" id={moreId} role="group" aria-label="More formatting">
+          <For each={moreTools()}>{(t) => toolButton(t, true)}</For>
+        </div>
+      </Show>
+    </>
+  );
+
   // `at` is where the bubble sits over the selection; null when docked.
   const toolbar = (at: () => { top: number; left: number; room: number } | null) => (
           <Portal>
@@ -684,13 +763,11 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
                   </form>
                 }
               >
+                <Show when={at()} fallback={dockedBar()}>
                 <div class="format-groups">
-                  <For each={at() ? BUTTONS : DOCKED}>{(group, i) => (
+                  <For each={BUTTONS}>{(group) => (
                     <span class="format-group">
-                      <For each={group}>{(b) => formatButton(b, !!at())}</For>
-                      <Show when={!at() && i() === DOCKED.length - 1}>
-                        <button type="button" aria-label="Link to a note" title="Link to a note" onClick={() => { if (view) startWikilink(view); }}>[[</button>
-                      </Show>
+                      <For each={group}>{(b) => formatButton(b, true)}</For>
                     </span>
                   )}</For>
                   <span class="format-group">
@@ -704,6 +781,7 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
                     </span>
                   </Show>
                 </div>
+                </Show>
               </Show>
               </Show>
             </div>

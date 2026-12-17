@@ -139,7 +139,7 @@ export function pickRecord(store: Store, needs: "page" | "task" | "routine"): Pr
           <DialogContent variant="launcher" class="palette">
             <DialogTitle class="sr-only">Pin a {noun}</DialogTitle>
             <input
-              type="search" placeholder={`Pin a ${noun}`} aria-label={`Pin a ${noun}`} role="combobox" aria-expanded="true" aria-controls="record-picker-list"
+              type="search" enterkeyhint="search" placeholder={`Pin a ${noun}`} aria-label={`Pin a ${noun}`} role="combobox" aria-expanded="true" aria-controls="record-picker-list"
               aria-activedescendant={shown().length ? `record-picker-opt-${selected()}` : undefined}
               value={query()} onInput={(e) => { setQuery(e.currentTarget.value); setSelected(0); }} onKeyDown={onKey}
               ref={(el) => queueMicrotask(() => el.focus())}

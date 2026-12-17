@@ -66,6 +66,7 @@ export function AddRow(props: AddRowProps) {
           aria-invalid={error() ? true : undefined}
           aria-describedby={errorId}
           autocomplete={props.autocomplete ?? "off"}
+          enterkeyhint="done"
           spellcheck={false}
           maxLength={props.maxLength}
           onInput={(e) => { setValue(e.currentTarget.value); setError(""); }}
