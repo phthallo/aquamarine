@@ -24,7 +24,8 @@
 // scroll, scrollWidth past clientWidth), outside SIDE_SCROLL_ALLOWED.
 // screens visits every screen, Settings section and subpage and extension
 // tab, at 1440 wide and at 390 wide with touch; with --eink, in the e-ink
-// look (eink.ts) at 702 × 936 and 960 × 1280 with touch and at 1396 × 468
+// look (eink.ts) at the Nomad's 749 × 998 (script/eink/nomad.mjs) and the
+// Manta's 960 × 1280 with touch and at 1396 × 468
 // without. It also fails when the line under the sidebar's header row and
 // the tab strip's bottom line are at different heights. The tile sweep
 // takes --eink too.
@@ -40,6 +41,7 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { NOMAD } from "./eink/nomad.mjs";
 
 const app = fileURLToPath(new URL("..", import.meta.url));
 // drive.mjs keeps its session under $XDG_STATE_HOME/aquamarine-drive; the
@@ -331,11 +333,11 @@ async function screens() {
     // touch, and in a short desktop window with a mouse.
     const eink = args.includes("--eink");
     const viewports = eink
-      ? [{ width: 702, height: 936 }, { width: 960, height: 1280 }, { width: 1396, height: 468, desktop: true }]
+      ? [{ width: NOMAD.width, height: NOMAD.height, dpr: NOMAD.deviceScaleFactor }, { width: 960, height: 1280 }, { width: 1396, height: 468, desktop: true }]
       : [{ width: 1440, height: 900 }, { width: 390, height: 844 }];
-    for (const { desktop, ...viewport } of viewports) {
+    for (const { desktop, dpr, ...viewport } of viewports) {
       const phone = (eink && !desktop) || viewport.width < 768;
-      const context = await browser.newContext({ viewport, ...(phone && { hasTouch: true, isMobile: true }) });
+      const context = await browser.newContext({ viewport, ...(dpr && { deviceScaleFactor: dpr }), ...(phone && { hasTouch: true, isMobile: true }) });
       if (eink) await context.addInitScript(() => { try { localStorage.setItem("aquamarine.eink-look", "eink"); localStorage.setItem("aquamarine.motion", "off"); } catch { /* a sandboxed frame */ } });
       for (const route of routes.filter((r) => !only || only.test(r))) {
         const page = await context.newPage();

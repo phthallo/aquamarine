@@ -2,16 +2,16 @@
 // prints what that engine supports and saves two screenshots: as rendered,
 // and in grey with 16 levels like the e-ink panel.
 //
-//   node script/eink/old-chromium.mjs <major> [--url <url>] [--size 702x936]
-//        [--dpr 2] [--wait 4000] [--out <dir>] [--session] [--eink]
+//   node script/eink/old-chromium.mjs <major> [--url <url>] [--size 749x998]
+//        [--dpr 1.875] [--wait 4000] [--out <dir>] [--session] [--eink]
 //
 // <major> is the Chromium version the device's WebView is assumed to have,
 // e.g. 111. The build comes from the Chromium snapshot bucket (the commit
 // that the milestone branched from) and is kept in
 // ~/.cache/aquamarine-eink/chromium/<major>-<position>/.
 //
-// --size is in CSS px and --dpr is the device pixel ratio; the defaults give
-// the Nomad's 1404 x 1872 panel at Android's xhdpi density. --session puts
+// --size is in CSS px and --dpr is the device pixel ratio; the defaults are
+// the Nomad's (nomad.mjs): its 1404 x 1872 panel at density 300. --session puts
 // the session saved by `node script/drive.mjs seed` into localStorage before
 // the page loads, for a local build served next to script/drive-server.
 // --eink turns on the e-ink look and motion off (src/eink.ts) the same way.
@@ -21,6 +21,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { NOMAD } from "./nomad.mjs";
 
 function fail(message) {
   console.error(`old-chromium: ${message}`);
@@ -35,8 +36,8 @@ const option = (name, fallback) => {
   return at === -1 ? fallback : args[at + 1];
 };
 const url = option("--url", "https://is.underwhelm.ing/");
-const [width, height] = option("--size", "702x936").split("x").map(Number);
-const dpr = Number(option("--dpr", "2"));
+const [width, height] = option("--size", `${NOMAD.width}x${NOMAD.height}`).split("x").map(Number);
+const dpr = Number(option("--dpr", String(NOMAD.deviceScaleFactor)));
 const wait = Number(option("--wait", "4000"));
 const out = option("--out", join(tmpdir(), `eink-${major}`));
 const useSession = args.includes("--session");
