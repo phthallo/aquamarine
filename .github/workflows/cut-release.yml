@@ -2,8 +2,9 @@ name: Make a release
 
 # Run from the Actions tab with a version such as 0.2.0. It runs
 # script/release on main, pushes the version commit and its tag, then starts
-# the Release workflow on the tag and the Image workflow on main. A push made
-# with the workflow token starts no workflows, so both are started here.
+# the Release workflow on the tag, and CI and Image on main. A push made with
+# the workflow token starts no workflows, so all three are started here.
+# Image deploys only after a CI run passes on the version commit.
 on:
   workflow_dispatch:
     inputs:
@@ -51,7 +52,7 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: git push --atomic origin main "v$VERSION"
 
-      - name: Start the Release and Image workflows
+      - name: Start the Release, CI and Image workflows
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -59,4 +60,5 @@ jobs:
           PRERELEASE: ${{ inputs.prerelease }}
         run: |
           gh workflow run release.yml --ref "v$VERSION" -f prerelease="$PRERELEASE"
+          gh workflow run ci.yml --ref main
           gh workflow run image.yml --ref main
