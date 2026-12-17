@@ -1,0 +1,291 @@
+{
+  "_comment": "note_write::log cases, read by tests/note_write.rs and by the client's note_log.test.ts through the wasm build. Today is 2026-12-17; dates are day first unless month_first says. Expected bodies are written by hand.",
+  "upsert": [
+    {
+      "name": "a missing month section is added at the end of the note",
+      "body": "# Notes\n\nSome text.\n",
+      "section": "December 2026",
+      "entries": ["[[2026-12-10|10 December]]: Ripe"],
+      "out": "# Notes\n\nSome text.\n\n## December 2026\n- [[2026-12-10|10 December]]: Ripe\n",
+      "results": [{ "entry": "- [[2026-12-10|10 December]]: Ripe", "outcome": "added" }]
+    },
+    {
+      "name": "a so far heading is the same month and is not renamed",
+      "body": "## December so far\n- 9 December: lunch\n",
+      "section": "December 2026",
+      "entries": ["10 Dec: Ripe"],
+      "out": "## December so far\n- 9 December: lunch\n- 10 Dec: Ripe\n",
+      "results": [{ "entry": "- 10 Dec: Ripe", "outcome": "added" }]
+    },
+    {
+      "name": "a heading with a typo, brackets and a colon is the same month",
+      "body": "## Decmber (so far):\n- 9 Dec: x\n",
+      "section": "## December 2026",
+      "entries": ["- 11 Dec: y"],
+      "out": "## Decmber (so far):\n- 9 Dec: x\n- 11 Dec: y\n",
+      "results": [{ "entry": "- 11 Dec: y", "outcome": "added" }]
+    },
+    {
+      "name": "a day the person already wrote keeps their words",
+      "body": "## December 2026\n- 10 dec - ripe w/ Sam\n",
+      "section": "December 2026",
+      "entries": ["[[2026-12-10|10 December]]: Ripe in Chatswood"],
+      "out": "## December 2026\n- 10 dec - ripe w/ Sam\n",
+      "results": [{ "entry": "- [[2026-12-10|10 December]]: Ripe in Chatswood", "outcome": "kept", "existing": "- 10 dec - ripe w/ Sam" }]
+    },
+    {
+      "name": "the same day written another way is the same entry",
+      "body": "## December so far\n- 10 December: saw Ripe in Chatswood [[2026-12-10]]\n",
+      "section": "December 2026",
+      "entries": ["Wed 10th Dec - dinner in Newtown, then Ripe"],
+      "out": "## December so far\n- 10 December: saw Ripe in Chatswood [[2026-12-10]]\n",
+      "results": [{ "entry": "- Wed 10th Dec - dinner in Newtown, then Ripe", "outcome": "kept", "existing": "- 10 December: saw Ripe in Chatswood [[2026-12-10]]" }]
+    },
+    {
+      "name": "a range that overlaps a written day is left out",
+      "body": "## December 2026\n- [[2026-12-12|12 December]]: hike\n",
+      "section": "December 2026",
+      "entries": ["12 and 13 December: Blue Mountains weekend"],
+      "out": "## December 2026\n- [[2026-12-12|12 December]]: hike\n",
+      "results": [{ "entry": "- 12 and 13 December: Blue Mountains weekend", "outcome": "kept", "existing": "- [[2026-12-12|12 December]]: hike" }]
+    },
+    {
+      "name": "a day inside a written range is left out",
+      "body": "## December 2026\n- 12 and 13 December: Blue Mtns\n",
+      "section": "December 2026",
+      "entries": ["[[2026-12-13|13 December]]: drove home"],
+      "out": "## December 2026\n- 12 and 13 December: Blue Mtns\n",
+      "results": [{ "entry": "- [[2026-12-13|13 December]]: drove home", "outcome": "kept", "existing": "- 12 and 13 December: Blue Mtns" }]
+    },
+    {
+      "name": "a range into the new year goes in the month of its first day",
+      "body": "## December 2026\n- 30 Dec: packed\n",
+      "section": "December 2026",
+      "entries": ["31 Dec – 2 Jan: NYE at Kiama"],
+      "out": "## December 2026\n- 30 Dec: packed\n- 31 Dec – 2 Jan: NYE at Kiama\n",
+      "results": [{ "entry": "- 31 Dec – 2 Jan: NYE at Kiama", "outcome": "added" }]
+    },
+    {
+      "name": "a new day goes between the days around it",
+      "body": "## December 2026\n- 9 Dec: a\n- 14 Dec: c\n",
+      "section": "December 2026",
+      "entries": ["12 Dec: b"],
+      "out": "## December 2026\n- 9 Dec: a\n- 12 Dec: b\n- 14 Dec: c\n",
+      "results": [{ "entry": "- 12 Dec: b", "outcome": "added" }]
+    },
+    {
+      "name": "an undated line with other case and a full stop is already there",
+      "body": "## December 2026\n- Started reading Piranesi\n",
+      "section": "December 2026",
+      "entries": ["started reading piranesi."],
+      "out": "## December 2026\n- Started reading Piranesi\n",
+      "results": [{ "entry": "- started reading piranesi.", "outcome": "kept", "existing": "- Started reading Piranesi" }]
+    },
+    {
+      "name": "an undated line with a typo is already there",
+      "body": "## December 2026\n- Started reading Piranesi\n",
+      "section": "December 2026",
+      "entries": ["- Startd reading Piranesi"],
+      "out": "## December 2026\n- Started reading Piranesi\n",
+      "results": [{ "entry": "- Startd reading Piranesi", "outcome": "kept", "existing": "- Started reading Piranesi" }]
+    },
+    {
+      "name": "an undated line that says something else is added",
+      "body": "## December 2026\n- Started reading Piranesi\n",
+      "section": "December 2026",
+      "entries": ["Finished Piranesi"],
+      "out": "## December 2026\n- Started reading Piranesi\n- Finished Piranesi\n",
+      "results": [{ "entry": "- Finished Piranesi", "outcome": "added" }]
+    },
+    {
+      "name": "a numeric day is read in the person's order",
+      "body": "## December 2026\n- Dec 10: Ripe\n",
+      "section": "December 2026",
+      "entries": ["10/12: dinner"],
+      "out": "## December 2026\n- Dec 10: Ripe\n",
+      "results": [{ "entry": "- 10/12: dinner", "outcome": "kept", "existing": "- Dec 10: Ripe" }]
+    },
+    {
+      "name": "month first, 12/10 is the tenth of December",
+      "month_first": true,
+      "body": "## December 2026\n- 10 Dec: Ripe\n",
+      "section": "December 2026",
+      "entries": ["12/10: dinner"],
+      "out": "## December 2026\n- 10 Dec: Ripe\n",
+      "results": [{ "entry": "- 12/10: dinner", "outcome": "kept", "existing": "- 10 Dec: Ripe" }]
+    },
+    {
+      "name": "a day written as a Markdown link to its daily note",
+      "body": "## December 2026\n- [10 December](Daily/2026-12-10.md): Ripe\n",
+      "section": "December 2026",
+      "entries": ["[[2026-12-10|10 December]]: Ripe again"],
+      "out": "## December 2026\n- [10 December](Daily/2026-12-10.md): Ripe\n",
+      "results": [{ "entry": "- [[2026-12-10|10 December]]: Ripe again", "outcome": "kept", "existing": "- [10 December](Daily/2026-12-10.md): Ripe" }]
+    },
+    {
+      "name": "with two copies of a section the entries go to the first",
+      "body": "## December so far\n- 10 Dec: a\n\n## December so far\n- 11 Dec: b\n",
+      "section": "December 2026",
+      "entries": ["15 Dec: c"],
+      "out": "## December so far\n- 10 Dec: a\n- 15 Dec: c\n\n## December so far\n- 11 Dec: b\n",
+      "results": [{ "entry": "- 15 Dec: c", "outcome": "added" }],
+      "repeated_section": true
+    },
+    {
+      "name": "other headings match without case, spaces or a final colon",
+      "body": "## Things I avoid\n- Early meetings\n",
+      "section": "things  i avoid:",
+      "entries": ["Loud restaurants", "early meetings"],
+      "out": "## Things I avoid\n- Early meetings\n- Loud restaurants\n",
+      "results": [
+        { "entry": "- Loud restaurants", "outcome": "added" },
+        { "entry": "- early meetings", "outcome": "kept", "existing": "- Early meetings" }
+      ]
+    },
+    {
+      "name": "a paragraph under the heading stays above the list",
+      "body": "## December 2026\nA busy month.\n",
+      "section": "December 2026",
+      "entries": ["10 Dec: a"],
+      "out": "## December 2026\nA busy month.\n\n- 10 Dec: a\n",
+      "results": [{ "entry": "- 10 Dec: a", "outcome": "added" }]
+    },
+    {
+      "name": "a new month goes between the months around it",
+      "body": "## November 2026\n- 1 Nov: a\n\n## January 2027\n- 1 Jan: b\n",
+      "section": "December 2026",
+      "entries": ["10 Dec: x"],
+      "out": "## November 2026\n- 1 Nov: a\n\n## December 2026\n- 10 Dec: x\n\n## January 2027\n- 1 Jan: b\n",
+      "results": [{ "entry": "- 10 Dec: x", "outcome": "added" }]
+    },
+    {
+      "name": "a list item in a code block is not an entry",
+      "body": "## December 2026\n```\n- 10 Dec: in code\n```\n",
+      "section": "December 2026",
+      "entries": ["10 Dec: real"],
+      "out": "## December 2026\n```\n- 10 Dec: in code\n```\n\n- 10 Dec: real\n",
+      "results": [{ "entry": "- 10 Dec: real", "outcome": "added" }]
+    },
+    {
+      "name": "a month heading takes the year of a year page",
+      "title": "2025",
+      "body": "---\ntags: [personal]\n---\n## December\n- [[2025-12-10|10 December]]: a\n",
+      "section": "December",
+      "entries": ["10 Dec: b", "11 Dec: c"],
+      "out": "---\ntags: [personal]\n---\n## December\n- [[2025-12-10|10 December]]: a\n- 11 Dec: c\n",
+      "results": [
+        { "entry": "- 10 Dec: b", "outcome": "kept", "existing": "- [[2025-12-10|10 December]]: a" },
+        { "entry": "- 11 Dec: c", "outcome": "added" }
+      ]
+    },
+    {
+      "name": "lines under an entry move with it, and one write can hold several",
+      "body": "## December 2026\n- 14 Dec: c\n",
+      "section": "December 2026",
+      "entries": ["- 9 Dec: a\n  - with Sam\n- 10 Dec: b"],
+      "out": "## December 2026\n- 9 Dec: a\n  - with Sam\n- 10 Dec: b\n- 14 Dec: c\n",
+      "results": [
+        { "entry": "- 9 Dec: a", "outcome": "added" },
+        { "entry": "- 10 Dec: b", "outcome": "added" }
+      ]
+    }
+  ],
+  "append": [
+    {
+      "name": "text without a heading is added at the end",
+      "body": "# A\n",
+      "text": "hello",
+      "out": "# A\n\nhello\n",
+      "results": []
+    },
+    {
+      "name": "one blank line goes between the note and the text",
+      "body": "# Log\n- one\n\n",
+      "text": "- two",
+      "out": "# Log\n- one\n\n- two\n",
+      "results": []
+    },
+    {
+      "name": "an empty note takes the text alone",
+      "body": "",
+      "text": "- two\n",
+      "out": "- two\n",
+      "results": []
+    },
+    {
+      "name": "only the text's blank lines are trimmed, not its spaces",
+      "body": "a  \n",
+      "text": "\n\n  b\n\n",
+      "out": "a\n\n  b\n",
+      "results": []
+    },
+    {
+      "name": "a heading the note has takes only what it lacks",
+      "body": "## December so far\n- 10 December: saw Ripe [[2026-12-10]]\n",
+      "text": "## December so far\n- 10 December: dinner then Ripe [[2026-12-10]]\n- 14 December: swim",
+      "out": "## December so far\n- 10 December: saw Ripe [[2026-12-10]]\n- 14 December: swim\n",
+      "results": [
+        { "entry": "- 10 December: dinner then Ripe [[2026-12-10]]", "outcome": "kept", "existing": "- 10 December: saw Ripe [[2026-12-10]]" },
+        { "entry": "- 14 December: swim", "outcome": "added" }
+      ]
+    },
+    {
+      "name": "a heading the note lacks is added at the end",
+      "body": "# A\n",
+      "text": "## Ideas\n- x",
+      "out": "# A\n\n## Ideas\n- x\n",
+      "results": []
+    },
+    {
+      "name": "a paragraph the section already holds is left out",
+      "body": "## Summary\nA good month.\n",
+      "text": "## Summary\nA good month.\n\nWent swimming.",
+      "out": "## Summary\nA good month.\n\nWent swimming.\n",
+      "results": []
+    }
+  ],
+  "tidy": [
+    {
+      "name": "the owner's two December sections become one",
+      "body": "## December so far\n- 10 December: saw Ripe in Chatswood, dinner in Newtown first [[2026-12-10]]\n- 12 and 13 December: Blue Mountains\n\n## December so far\n- 10 December: dinner in Newtown, then Ripe at Chatswood [[2026-12-10]]\n- 14 December: swim\n",
+      "out": "## December 2026\n- 10 December: saw Ripe in Chatswood, dinner in Newtown first [[2026-12-10]]\n- 10 December: dinner in Newtown, then Ripe at Chatswood [[2026-12-10]]\n- 12 and 13 December: Blue Mountains\n- 14 December: swim\n",
+      "merged": 1,
+      "check": ["December so far"]
+    },
+    {
+      "name": "an entry in both copies is kept once",
+      "body": "## Ideas\n- a\n\n## Ideas\n- a\n- b\n",
+      "out": "## Ideas\n- a\n- b\n",
+      "merged": 1,
+      "check": []
+    },
+    {
+      "name": "paragraphs move after the first copy's text",
+      "body": "## Summary\nA.\n\n## Summary\nB.\n",
+      "out": "## Summary\nA.\n\nB.\n",
+      "merged": 1,
+      "check": []
+    },
+    {
+      "name": "a note without repeats is unchanged",
+      "body": "## November 2026\n- 1 Nov: a\n\n## December 2026\n- 1 Dec: b\n",
+      "out": "## November 2026\n- 1 Nov: a\n\n## December 2026\n- 1 Dec: b\n",
+      "merged": 0,
+      "check": []
+    },
+    {
+      "name": "the journal is left alone",
+      "body": "## Journal\n**09:00** a\n\n## Journal\n**10:00** b\n",
+      "out": "## Journal\n**09:00** a\n\n## Journal\n**10:00** b\n",
+      "merged": 0,
+      "check": []
+    },
+    {
+      "name": "a repeat with sub-headings is left where it is",
+      "body": "## Trip\n- a\n\n## Trip\n### Day 1\n- b\n",
+      "out": "## Trip\n- a\n\n## Trip\n### Day 1\n- b\n",
+      "merged": 0,
+      "check": ["Trip"]
+    }
+  ]
+}

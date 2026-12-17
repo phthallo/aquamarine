@@ -15,7 +15,7 @@ use super::actions::{
     forget_sealed_record, forget_sealed_text, saved,
 };
 use super::extension_tools;
-use super::toolbox::{RESULT_LIMIT, Tool, seals_note, workspace_tool};
+use super::toolbox::{RESULT_LIMIT, Tool, adds_to_note, seals_note, workspace_tool};
 use super::workspace::{self, SealedEvent, Writes};
 use super::{internal, servers};
 use crate::auth::Session;
@@ -220,7 +220,8 @@ fn writes_by(
     writes
 }
 
-/// For a `notes_append` that names its note by `date`: the arguments with
+/// For a `notes_append` or `notes_upsert` that names its note by `date`:
+/// the arguments with
 /// the id of that day's daily note, and whether the note was made now
 /// because it was missing. `None` for any other call; `Err` is the tool's
 /// failure. `session`: a caller whose token may carry the pages keys,
@@ -233,7 +234,7 @@ async fn daily_note(
     tool: &Tool,
     args: &Map<String, Value>,
 ) -> Result<Result<Option<(Map<String, Value>, bool)>, workspace::Reply>, ApiError> {
-    if tool.extension.is_some() || tool.name != "notes_append" {
+    if tool.extension.is_some() || !adds_to_note(&tool.name) {
         return Ok(Ok(None));
     }
     let day = match workspace::daily_date(args, ws.zone) {
@@ -367,8 +368,8 @@ async fn apply_workspace(
 
 const DAILY_NOTE_GONE: &str = "That day's note no longer exists. Read the day's note again.";
 
-/// A `notes_create` or `notes_append` in a workspace whose notes are
-/// end-to-end encrypted, saved as the page the app sealed. The server
+/// A note write in a workspace whose notes are end-to-end encrypted, saved
+/// as the page the app sealed. The server
 /// cannot read `sealed`, so it checks only that the page is the one the
 /// change names. Applied or failed, the change then keeps none of its text.
 /// A refusal the app can retry leaves the change waiting with its text.
@@ -823,6 +824,7 @@ async fn snapshot(
     Ok(Some(match name {
         "notes_update"
         | "notes_append"
+        | "notes_upsert"
         | "notes_replace_section"
         | "notes_move"
         | "notes_add_card"

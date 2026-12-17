@@ -445,7 +445,7 @@ message reaches the tool (`src/routes/ai/endpoint.rs`, `create`, `sign_in`,
 | Tools | Scope |
 | --- | --- |
 | `notes_list`, `notes_get`, `notes_publication_get` | `read:notes` |
-| `notes_create`, `notes_update`, `notes_append`, `notes_replace_section`, `notes_archive`, `notes_add_card`, `notes_edit_canvas` | `write:notes` |
+| `notes_create`, `notes_update`, `notes_append`, `notes_upsert`, `notes_replace_section`, `notes_archive`, `notes_add_card`, `notes_edit_canvas` | `write:notes` |
 | `notes_publish`, `notes_unpublish` | `publish:notes` |
 | `tasks_list`, `tasks_get` | `read:tasks` |
 | `tasks_create`, `tasks_update`, `tasks_complete`, `tasks_reopen` | `write:tasks` |

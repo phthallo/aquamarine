@@ -37,20 +37,6 @@
       "out": null
     }
   ],
-  "appended": [
-    {
-      "name": "blank line between",
-      "out": "# Log\n- one\n\n- two\n"
-    },
-    {
-      "name": "empty note",
-      "out": "- two\n"
-    },
-    {
-      "name": "trims newlines of the text only",
-      "out": "a\n\n  b\n"
-    }
-  ],
   "derived": [
     {
       "name": "plain",

@@ -6,10 +6,12 @@
 use std::collections::{HashMap, HashSet};
 
 use aquamarine_core::api::tasks::Status;
+use aquamarine_core::dates::DateOrder;
 #[cfg(test)]
 use aquamarine_core::note_write::NoSection;
+use aquamarine_core::note_write::log;
 pub(super) use aquamarine_core::note_write::with_section;
-use aquamarine_core::note_write::{OUTLINE_TITLE_CHARS, appended, headings, section};
+use aquamarine_core::note_write::{OUTLINE_TITLE_CHARS, headings, section};
 use chrono::{Days, NaiveDate, NaiveTime};
 use chrono_tz::Tz;
 use serde_json::{Map, Value, json};
@@ -288,13 +290,31 @@ pub(super) fn tools() -> Vec<Tool> {
         tool(
             "notes_append",
             "write:notes",
-            "Add Markdown to the end of a note, keeping what it holds. Name the note by `id`, or give `date` for a daily note.",
+            "Add Markdown to the end of a note, keeping what it holds. Text under a heading the note already has goes into that section instead, without the list items and paragraphs it already holds, as notes_upsert adds them. Name the note by `id`, or give `date` for a daily note.",
             json!({
                 "id": id,
                 "date": { "type": "string", "description": "In place of id: YYYY-MM-DD, or today, for that day's daily note, which is made when missing" },
                 "text": body,
             }),
             &["text"],
+        ),
+        tool(
+            "notes_upsert",
+            "write:notes",
+            "Add list items to one section of a note, leaving out each item the section already has: one that starts with a day the section has an entry for, however that day is written, or one with nearly the same words. Use it for anything dated or kept as a running list, such as what happened in a month. The section is found by what its heading means, so \"December so far\" and \"December 2026\" are one section; a missing one is added. Write a month's heading as \"December 2026\", never with \"so far\", and start a dated item with its day's link, as \"[[2026-12-10|10 December]]: ...\". Lines already in the note are never changed: `results` in the answer says which items were added and gives the line kept in place of each one that was not. Name the note by `id`, or give `date` for a daily note.",
+            json!({
+                "id": id,
+                "date": { "type": "string", "description": "In place of id: YYYY-MM-DD, or today, for that day's daily note, which is made when missing" },
+                "section": { "type": "string", "description": "The section's heading, such as December 2026" },
+                "entries": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "minItems": 1,
+                    "maxItems": MAX_ENTRIES,
+                    "description": "Markdown list items, one per entry. Lines indented under an item belong to it.",
+                },
+            }),
+            &["section", "entries"],
         ),
         tool(
             "notes_replace_section",
@@ -1078,6 +1098,30 @@ fn text(args: &Map<String, Value>, key: &str) -> String {
     args.get(key).map(params::to_s).unwrap_or_default()
 }
 
+/// The most list items one `notes_upsert` adds.
+pub(super) const MAX_ENTRIES: usize = 100;
+
+/// A `notes_upsert`'s list items, at most `MAX_ENTRIES`.
+pub(super) fn entries(args: &Map<String, Value>) -> Vec<String> {
+    args.get("entries")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(params::to_s)
+        .take(MAX_ENTRIES)
+        .collect()
+}
+
+/// How `note_write::log` reads the note titled `title`: today and the
+/// date order of the workspace.
+pub(super) fn log_context<'a>(ws: &Ws, title: &'a str) -> log::Context<'a> {
+    log::Context {
+        today: time::today(ws.zone),
+        month_first: ws.date_order.map(|order| order == DateOrder::MonthDay),
+        title,
+    }
+}
+
 /// The day whose daily note a `notes_append` names with `date`; `None` when
 /// it names its note by `id`. `today` is today in `zone`. `Err` is what the
 /// tool answers when it names no note.
@@ -1794,7 +1838,7 @@ async fn result(
             .await?;
             note_answer(opened_page(conn, ws, keys, page).await?, "")?
         }
-        "notes_append" | "notes_replace_section" => {
+        "notes_append" | "notes_replace_section" | "notes_upsert" => {
             let page = find_id(conn, "pages", account, &id).await?;
             if is_canvas(conn, page).await? {
                 return Err(refused(CANVAS_BODY));
@@ -1805,25 +1849,57 @@ async fn result(
                 _ if current.get("ciphertext").is_some() => return Err(refused(SEALED_CHANGE)),
                 _ => "",
             };
+            let title = current
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let cx = log_context(ws, title);
             let added = text(args, "text");
-            let body = if name == "notes_append" {
-                appended(old, &added)
-            } else {
-                with_section(old, &text(args, "heading"), &added)
-                    .map_err(|no| refused(&no.message("the note has no heading with that text")))?
+            let (body, adds) = match name {
+                "notes_append" => {
+                    let done = log::append(old, &added, &cx);
+                    (done.body.clone(), Some(done))
+                }
+                "notes_upsert" => {
+                    let (section, entries) = (text(args, "section"), entries(args));
+                    if section.trim().is_empty() || entries.iter().all(|e| e.trim().is_empty()) {
+                        return Err(refused("Name a section and give at least one entry."));
+                    }
+                    let done = log::upsert(old, &section, &entries, &cx);
+                    (done.body.clone(), Some(done))
+                }
+                _ => (
+                    with_section(old, &text(args, "heading"), &added).map_err(|no| {
+                        refused(&no.message("the note has no heading with that text"))
+                    })?,
+                    None,
+                ),
             };
-            let mut attrs = Map::new();
-            attrs.insert("body".into(), json!(body));
-            let page = save_page(
-                conn,
-                account,
-                &mut writes.changes,
-                keys,
-                Some(&page.to_string()),
-                &cast(attrs),
-            )
-            .await?;
-            opened_page(conn, ws, keys, page).await?
+            let page = if body == old {
+                page
+            } else {
+                let mut attrs = Map::new();
+                attrs.insert("body".into(), json!(body));
+                save_page(
+                    conn,
+                    account,
+                    &mut writes.changes,
+                    keys,
+                    Some(&page.to_string()),
+                    &cast(attrs),
+                )
+                .await?
+            };
+            let mut answer = opened_page(conn, ws, keys, page).await?;
+            if let (Some(done), Value::Object(fields)) = (adds, &mut answer)
+                && !done.results.is_empty()
+            {
+                fields.insert("results".into(), json!(done.results));
+                if done.repeated_section {
+                    fields.insert("repeated_section".into(), json!(true));
+                }
+            }
+            answer
         }
         "notes_move" => {
             let page = find_id(conn, "pages", account, &id).await?;
@@ -2684,15 +2760,6 @@ mod tests {
         let sealed = json!({ "id": "p", "ciphertext": "abc" });
         assert!(note_answer(sealed.clone(), "Packing").is_err());
         assert_eq!(note_answer(sealed.clone(), "").unwrap(), sealed);
-    }
-
-    #[test]
-    fn appended_text_keeps_the_note_and_a_blank_line_before_it() {
-        assert_eq!(
-            appended("# Log\n- one\n\n", "- two"),
-            "# Log\n- one\n\n- two\n"
-        );
-        assert_eq!(appended("", "- two\n"), "- two\n");
     }
 
     #[test]

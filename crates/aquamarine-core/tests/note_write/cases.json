@@ -10,11 +10,6 @@
     { "name": "closing hashes", "body": "## Done ##\n- a\n", "heading": "done", "text": "- b" },
     { "name": "missing heading", "body": "# A\none\n", "heading": "Weather", "text": "x" }
   ],
-  "appended": [
-    { "name": "blank line between", "body": "# Log\n- one\n\n", "text": "- two" },
-    { "name": "empty note", "body": "", "text": "- two\n" },
-    { "name": "trims newlines of the text only", "body": "a  \n", "text": "\n\n  b\n\n" }
-  ],
   "derived": [
     { "name": "plain", "body": "Just text." },
     { "name": "frontmatter fields", "body": "---\ncategory: \"work\"\ndate: '2026-12-09'\ntags: [one, \"#two\", 'three']\n---\nBody #four and #4 and #x/y-z\n" },

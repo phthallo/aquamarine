@@ -40,6 +40,7 @@ const LABELS: &[(&str, &str)] = &[
     ("notes_create", "Create a note"),
     ("notes_update", "Change a note"),
     ("notes_append", "Add to a note"),
+    ("notes_upsert", "Add entries to a note section"),
     ("notes_replace_section", "Replace a section of a note"),
     ("notes_archive", "Archive a note"),
     ("notes_publish", "Publish a note"),
@@ -118,7 +119,11 @@ const ARGUMENT_HINTS: &[(&str, &str)] = &[
 const TOOL_HINTS: &[(&str, &str)] = &[
     (
         "notes_append",
-        "Add Markdown to the end of a note, named by its id or by the day of a daily note.",
+        "Add Markdown to the end of a note, named by its id or by the day of a daily note. Text under a heading the note already has goes into that section, without what it already holds.",
+    ),
+    (
+        "notes_upsert",
+        "Add list items to one section of a note, named by its id or by the day of a daily note. An item for a day the section already has, or with nearly the same words, is left out.",
     ),
     (
         "notes_publish",

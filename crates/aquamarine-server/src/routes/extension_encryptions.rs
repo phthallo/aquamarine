@@ -89,6 +89,7 @@ const PAGES: Core = Core {
         "notes_create",
         "notes_update",
         "notes_append",
+        "notes_upsert",
         "notes_replace_section",
         "notes_list",
         "search",

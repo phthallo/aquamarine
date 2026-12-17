@@ -9,7 +9,7 @@ import { allowedLabels, noteTextAllowed } from "./suggest_setting";
 
 // The agent's note writes this device builds and encrypts where notes are
 // end-to-end encrypted, as `SEALED_NOTE_WRITES` in the server's toolbox.rs.
-export const SEALED_NOTE_WRITES: ReadonlySet<string> = new Set(["notes_create", "notes_append", "notes_replace_section", "notes_update"]);
+export const SEALED_NOTE_WRITES: ReadonlySet<string> = new Set(["notes_create", "notes_append", "notes_upsert", "notes_replace_section", "notes_update"]);
 
 export type Verb = "apply" | "reject" | "undo";
 export interface Bulk {
@@ -26,7 +26,7 @@ export interface Bulk {
 const BATCH = 100;
 
 // Tools that change a note's body, which a sync does not bring.
-const NOTE_EDITS = new Set(["notes_update", "notes_append", "notes_replace_section"]);
+const NOTE_EDITS = new Set(["notes_update", "notes_append", "notes_upsert", "notes_replace_section"]);
 
 // How long a waiting change the server refused is left before it is tried again.
 const PARKED_RETRY_MS = 5 * 60 * 1000;
@@ -701,7 +701,7 @@ const CORE: Record<string, [string, string]> = {
   tasks_create: ["Add", "task"], tasks_update: ["Change", "task"], tasks_complete: ["Complete", "task"], tasks_reopen: ["Reopen", "task"],
   tasks_pause: ["Pause", "task"], tasks_resume: ["Resume", "task"], tasks_unschedule: ["Unschedule", "task"],
   events_create: ["Add", "event"], events_update: ["Change", "event"], events_delete: ["Delete", "event"],
-  notes_create: ["Add", "note"], notes_update: ["Edit", "note"], notes_append: ["Edit", "note"], notes_replace_section: ["Edit", "note"], notes_move: ["Move", "note"], notes_archive: ["Archive", "note"],
+  notes_create: ["Add", "note"], notes_update: ["Edit", "note"], notes_append: ["Edit", "note"], notes_upsert: ["Edit", "note"], notes_replace_section: ["Edit", "note"], notes_move: ["Move", "note"], notes_archive: ["Archive", "note"],
   notes_restore: ["Restore", "note"], notes_publish: ["Publish", "note"], notes_unpublish: ["Unpublish", "note"],
   projects_create: ["Add", "project"], projects_update: ["Change", "project"], projects_archive: ["Archive", "project"],
   routines_start: ["Start", "routine"], routines_advance: ["Advance", "routine"], routines_defer: ["Defer", "routine step"],

@@ -50,6 +50,10 @@ pub const CASES: &[Case] = &[
     case("ai/day-links-in-note-writes", day_links_in_note_writes),
     case("ai/fixed-step-keeps-day-links", fixed_step_keeps_day_links),
     case(
+        "ai/upsert-runs-add-each-day-once",
+        upsert_runs_add_each_day_once,
+    ),
+    case(
         "ai/markdown-links-in-note-writes",
         markdown_links_in_note_writes,
     ),
@@ -3638,6 +3642,41 @@ fn fixed_step_keeps_day_links(env: &Env) -> Outcome {
     Ok(())
 }
 
+/// A workflow that adds the same days to a note on every run leaves one
+/// line for each day: the line the person wrote for a day stays as they
+/// wrote it, under the heading they gave the month.
+fn upsert_runs_add_each_day_once(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    env.exec(sqlx::query("UPDATE users SET ai_enabled = false WHERE id = $1").bind(ws.user_id))?;
+    let mine = "## December so far\n- 10 Dec 2026: first lead climb, felt great\n";
+    let page = ws.create("/pages", json!({ "title": "Climbing", "body": mine }))?;
+    let entries = json!([
+        "[[2026-12-10|10 December]]: first lead climb",
+        "[[2026-12-12|12 December]]: bouldering with Sam",
+    ]);
+    let made = ws.post(
+        "/workflows",
+        json!({ "name": "Climbing log", "instructions": null, "saves": true, "tool": "notes_upsert",
+                "tool_arguments": { "id": page, "section": "December 2026", "entries": entries } }),
+    )?;
+    made.status(201)?;
+    let id = aquamarine_contract::id_of(&made.body)?;
+    let expected = json!(format!(
+        "{mine}- [[2026-12-12|12 December]]: bouldering with Sam\n"
+    ));
+    for count in 1..=2 {
+        ws.post(&format!("/workflows/{id}/run"), json!({}))?
+            .status(201)?;
+        let ran = step_run(&ws, &id, count)?;
+        if ran["actions"][0]["status"] != json!("applied") {
+            return Err(format!("run {count}: {ran}"));
+        }
+        ws.get(&format!("/pages/{page}"))?
+            .same("/body", expected.clone())?;
+    }
+    Ok(())
+}
+
 /// A model that writes a day in words and then its daily-note link has
 /// them saved as one link, "[[2026-11-30|30 November]]". A whole body sent
 /// back keeps the lines the note already had as they were.
@@ -6239,6 +6278,23 @@ fn workflow_device_context(env: &Env) -> Outcome {
                 "a stale edit was answered {}",
                 stale.at("/results/0")
             ));
+        }
+        // An upsert is merged into the note as it is when accepted, so the
+        // same change saved since neither refuses it nor marks it read.
+        ws.post(
+            &format!("/ai/runs/{run}/tool_calls"),
+            json!({ "calls": [{ "id": "u", "name": "notes_upsert", "arguments": { "id": page, "section": "December 2026", "entries": ["[[2026-12-10|10 December]]: MARK-UPSERT"] } }] }),
+        )?
+        .same("/results/0/is_error", json!(false))?;
+        let upsert: String = env.scalar(
+            sqlx::query_scalar(
+                "SELECT status || ' ' || read_on_device::text FROM ai_actions \
+                 WHERE ai_run_id = $1 AND tool = 'notes_upsert'",
+            )
+            .bind(Uuid::parse_str(&run).map_err(|e| e.to_string())?),
+        )?;
+        if upsert != "proposed false" {
+            return Err(format!("the device's upsert stands as {upsert:?}"));
         }
         ws.post(
             &format!("/ai/runs/{run}/finish"),

@@ -52,6 +52,7 @@ const SEALED_TEXT_TOOLS: &[(&str, &str)] = &[
     ("notes_create", "pages"),
     ("notes_update", "pages"),
     ("notes_append", "pages"),
+    ("notes_upsert", "pages"),
     ("notes_replace_section", "pages"),
     ("notes_add_card", "pages"),
     ("notes_edit_canvas", "pages"),
@@ -63,7 +64,12 @@ const SEALED_TEXT_TOOLS: &[(&str, &str)] = &[
 /// The note tools that stay available where notes are end-to-end encrypted.
 /// They need none of the old text, and the server never applies them: the
 /// app seals what they write when the change is accepted.
-pub(super) const SEALED_NOTE_TOOLS: &[&str] = &["notes_create", "notes_append"];
+pub(super) const SEALED_NOTE_TOOLS: &[&str] = &["notes_create", "notes_append", "notes_upsert"];
+
+/// The note writes that add to a note and may name a daily note by `date`.
+pub(super) fn adds_to_note(name: &str) -> bool {
+    matches!(name, "notes_append" | "notes_upsert")
+}
 
 /// The note tools a device run is offered where notes are end-to-end
 /// encrypted, for the notes its device sent (`Toolbox::on_device`). The app
@@ -74,6 +80,7 @@ pub(super) const DEVICE_NOTE_TOOLS: &[&str] = &["notes_replace_section", "notes_
 pub(super) const SEALED_NOTE_WRITES: &[&str] = &[
     "notes_create",
     "notes_append",
+    "notes_upsert",
     "notes_replace_section",
     "notes_update",
 ];
@@ -1376,6 +1383,7 @@ pub(super) async fn summary(
     let text = match tool.name.as_str() {
         "notes_create" if sealed_note => "Add a note".into(),
         "notes_append" if sealed_note && has("id") => "Add to a note".into(),
+        "notes_upsert" if sealed_note && has("id") => "Add entries to a note".into(),
         "notes_update" if sealed_note => "Edit a note".into(),
         "notes_replace_section" if sealed_note => "Edit a section of a note".into(),
         "notes_create" => {
@@ -1427,6 +1435,17 @@ pub(super) async fn summary(
             Ok(Some(day)) => format!("Add to the daily note for {}", day.format("%-d %b")),
             _ => format!("Add to {}", page(conn, account, &arg("id")).await?),
         },
+        "notes_upsert" => {
+            let note = match workspace::daily_date(args, zone) {
+                Ok(Some(day)) => format!("the daily note for {}", day.format("%-d %b")),
+                _ => page(conn, account, &arg("id")).await?,
+            };
+            if sealed_note {
+                format!("Add entries to {note}")
+            } else {
+                format!("Add entries to {note}: {}", quoted(&arg("section")))
+            }
+        }
         "notes_add_card" => format!("Add a card to {}", page(conn, account, &arg("id")).await?),
         "notes_edit_canvas" => format!(
             "Change the cards of {}",
