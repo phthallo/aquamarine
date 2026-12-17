@@ -4,6 +4,9 @@ on:
   pull_request:
   push:
     branches: [ main ]
+  # cut-release.yml starts it for the version commit, which its token pushed
+  # without starting workflows. Image's deploy job waits for that run.
+  workflow_dispatch:
 
 # Rails is not installed. The contract job runs the suite against the Rust
 # server on the schema the server creates at start.
