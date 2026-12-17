@@ -1,4 +1,4 @@
-import { createSignal, For, onCleanup, Show } from "solid-js";
+import { createSignal, For, onCleanup, Show, type JSX } from "solid-js";
 import type { Store } from "../store";
 import { Button } from "~/ui/button";
 import { fmtRelative } from "../format";
@@ -59,34 +59,82 @@ export function useSignups(store: Store) {
 
 export type Signups = ReturnType<typeof useSignups>;
 
-// The requests, shown while sign-ups are closed or any are left.
+// Waiting requests shown before Show all.
+const FIRST = 3;
+
+// One request: the address, the note cut to two lines until it is
+// pressed, and when it came.
+function Request(props: { request: AccessRequest; children: JSX.Element }) {
+  const [full, setFull] = createSignal(false);
+  const r = () => props.request;
+  return (
+    <div class="row request">
+      <div>
+        <div class="request-email">{r().email}</div>
+        <Show when={r().note}>
+          <button type="button" class={full() ? "request-note" : "request-note clamp"} aria-expanded={full()} onClick={() => setFull(!full())}>{r().note}</button>
+        </Show>
+        <div class="hint">{fmtRelative(r().created_at)}{r().verified ? "" : " · not confirmed"}</div>
+      </div>
+      <div class="row">{props.children}</div>
+    </div>
+  );
+}
+
+// The requests, shown while sign-ups are closed or any are left: those
+// waiting first, a few at a time, then the approved ones folded away.
 export function AccessRequests(props: { signups: Signups }) {
   const s = props.signups;
-  const waiting = () => s.requests().filter((r) => !r.approved_at).length;
-  const hint = (r: AccessRequest) => [
-    r.note,
-    fmtRelative(r.created_at),
-    !r.verified && "Address not confirmed",
-    r.approved_at && "Approved",
-  ].filter(Boolean).join(" · ");
+  const [all, setAll] = createSignal(false);
+  const waiting = () => s.requests().filter((r) => !r.approved_at);
+  const approved = () => s.requests().filter((r) => r.approved_at);
+  const shown = () => (all() ? waiting() : waiting().slice(0, FIRST));
+  let list!: HTMLDivElement;
+  let heading!: HTMLHeadingElement;
+  // The pressed button leaves with its row, so focus goes to the row that
+  // takes its place, or to the heading when none is left.
+  const refocus = (at: number) => queueMicrotask(() => {
+    const next = list.querySelectorAll<HTMLButtonElement>("button[data-approve]");
+    (next[Math.min(at, next.length - 1)] ?? heading).focus();
+  });
+  const act = async (r: AccessRequest, run: () => unknown) => {
+    const at = shown().indexOf(r);
+    if ((await run()) !== false) refocus(at);
+  };
+  function showAll() {
+    setAll(true);
+    queueMicrotask(() => list.querySelectorAll<HTMLButtonElement>("button[data-approve]")[FIRST]?.focus());
+  }
   return (
     <Show when={s.data()} fallback={<Show when={s.error()}><div class="group"><h2>Access requests</h2><LoadState error={s.error()} retry={s.load} /></div></Show>}>
       {(d) => (
         <Show when={!d().open || s.requests().length}>
           <div class="group">
             <div class="group-head">
-              <h2>Access requests</h2>
-              <Show when={waiting()}><span class="hint">{waiting()} waiting</span></Show>
+              <h2 ref={heading} tabindex="-1">Access requests</h2>
+              <Show when={waiting().length}><span class="hint">{waiting().length} waiting</span></Show>
             </div>
-            <For each={s.requests()} fallback={<div class="row empty">No requests</div>}>{(r) => (
-              <div class="row">
-                <div><div>{r.email}</div><div class="hint">{hint(r)}</div></div>
-                <div class="row">
-                  <Show when={!r.approved_at}><Button size="sm" variant="outline" aria-label={`Approve ${r.email}`} onClick={() => void s.approve(r)}>Approve</Button></Show>
-                  <Button size="sm" variant="ghost" aria-label={`${r.approved_at ? "Remove" : "Dismiss"} ${r.email}`} onClick={() => s.dismiss(r)}>{r.approved_at ? "Remove" : "Dismiss"}</Button>
-                </div>
-              </div>
-            )}</For>
+            <div ref={list}>
+              <For each={shown()} fallback={<div class="row empty">{approved().length ? "None waiting" : "No requests"}</div>}>{(r) => (
+                <Request request={r}>
+                  <Button size="sm" variant="outline" data-approve aria-label={`Approve ${r.email}`} onClick={() => void act(r, () => s.approve(r))}>Approve</Button>
+                  <Button size="sm" variant="ghost" aria-label={`Dismiss ${r.email}`} onClick={() => void act(r, () => s.dismiss(r))}>Dismiss</Button>
+                </Request>
+              )}</For>
+            </div>
+            <Show when={!all() && waiting().length > FIRST}>
+              <div class="row"><Button variant="link" class="stats-more" onClick={showAll}>Show all {waiting().length}</Button></div>
+            </Show>
+            <Show when={approved().length}>
+              <details class="requests-approved">
+                <summary>Approved ({approved().length})</summary>
+                <For each={approved()}>{(r) => (
+                  <Request request={r}>
+                    <Button size="sm" variant="ghost" aria-label={`Remove ${r.email}`} onClick={() => s.dismiss(r)}>Remove</Button>
+                  </Request>
+                )}</For>
+              </details>
+            </Show>
           </div>
         </Show>
       )}
