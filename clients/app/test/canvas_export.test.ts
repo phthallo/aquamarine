@@ -68,6 +68,18 @@ describe("canvas export", () => {
     expect(ink[0].getAttribute("d")).toMatch(/^M[\d.]+,[\d.]+Q/);
   });
 
+  it("draws a free arrow to its point and frames the point", async () => {
+    const canvas: Canvas = {
+      nodes: [{ id: "a", type: "text", text: "", x: 0, y: 0, width: 100, height: 100 }],
+      edges: [],
+      x_aquamarine_arrows: [{ id: "f", fromNode: "a", fromSide: "right", to: [400, 50] }]
+    };
+    const doc = parse((await canvasSvg(canvas, look)).svg);
+    expect(doc.querySelector("polyline")!.getAttribute("points")).toBe("100,50 400,50");
+    const [x, , w] = doc.getAttribute("viewBox")!.split(" ").map(Number);
+    expect(x + w).toBeGreaterThan(400);
+  });
+
   it("draws a text card's Markdown as the card shows it: bold headings and runs, bullets, tick boxes and link text", async () => {
     const text = "# Plan\nSome **bold** and *soft* words\n- one\n- [ ] todo\n- [x] done\n1. first\nSee [the site](https://example.com) and `code`";
     const doc = await one({ id: "t", type: "text", text, x: 0, y: 0, width: 600, height: 200 });

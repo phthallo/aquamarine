@@ -22,7 +22,6 @@ import type { PublishedText, SealedNote } from "./api";
 import { AiSession, SEALED_NOTE_WRITES } from "./ai_session";
 import { CaptureChat } from "./capture";
 import { Attachments, renameLinks, type Placed } from "./attachments";
-import { mergeCanvas } from "./canvas/merge";
 import { mergeLines } from "./text_merge";
 import { canvasTexts, fileNotes, parseCanvas } from "./canvas/model";
 import { outboxDb, storageOutbox, type OutboxDb } from "./outbox_db";
@@ -3091,8 +3090,10 @@ export class Store extends EventTarget {
     if (current.body != null && current.body !== entry.base_body && current.body !== entry.attrs.body) {
       // A canvas merges card by card; a copy of one would be no use to anyone.
       const canvas = (current.kind ?? this.pages.get(entry.id)?.kind) === "canvas";
+      // Loaded here, not at startup: canvases are the rare case.
+      const mergeCanvas = canvas && !entry.copy_uid ? (await import("./canvas/merge")).mergeCanvas : null;
       const merged = entry.copy_uid ? null
-        : canvas ? mergeCanvas(entry.base_body ?? "", entry.attrs.body ?? "", current.body)
+        : mergeCanvas ? mergeCanvas(entry.base_body ?? "", entry.attrs.body ?? "", current.body)
           : withAddedLines(entry.base_body ?? "", current.body, entry.attrs.body ?? "") ?? mergeLines(entry.base_body ?? "", entry.attrs.body ?? "", current.body);
       if (merged != null) entry.attrs = { ...entry.attrs, body: merged };
       else {

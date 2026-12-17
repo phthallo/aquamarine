@@ -230,6 +230,34 @@ describe("canvas surface", () => {
     expect([field.style.left, field.style.top]).toEqual(["350px", "50px"]);
   });
 
+  it("leaves an arrow dropped on empty space with a free end, and snaps an end dropped just outside a card to it, keeping the arrow's id", () => {
+    const { surface, saved } = mount({ nodes: [card("A", 0), card("B", 400)], edges: [] });
+    const v = view(surface);
+    const screen = (x: number, y: number) => [v.x + x * v.zoom, v.y + y * v.zoom] as const;
+    const send = (on: Element, type: string, [x, y]: readonly [number, number]) => {
+      const e = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0 });
+      Object.defineProperties(e, { pointerType: { value: "mouse" }, pointerId: { value: 1 } });
+      on.dispatchEvent(e);
+    };
+    const a = surface.querySelector('[data-node="A"]')!;
+    send(a, "pointerdown", screen(50, 50));
+    send(surface, "pointerup", screen(50, 50));
+    send(a.querySelector('[data-handle="right"]')!, "pointerdown", screen(100, 50));
+    send(surface, "pointermove", screen(250, 300));
+    send(surface, "pointerup", screen(250, 300));
+    const [free] = saved().x_aquamarine_arrows as { id: string }[];
+    expect(saved().edges).toEqual([]);
+    expect(free).toEqual({ id: free!.id, fromNode: "A", fromSide: "right", to: [250, 300] });
+
+    // The arrow is selected after the drop, so its far end has a handle.
+    const end = surface.querySelector(`[data-arrow="${free!.id}"][data-handle="to"]`)!;
+    send(end, "pointerdown", screen(250, 300));
+    send(surface, "pointermove", screen(390, 50));
+    send(surface, "pointerup", screen(390, 50));
+    expect(saved().x_aquamarine_arrows).toBeUndefined();
+    expect(saved().edges).toEqual([{ id: free!.id, fromNode: "A", fromSide: "right", toNode: "B", toSide: "left" }]);
+  });
+
   it("lets Shift+Tab leave the canvas before the first card", () => {
     const { surface } = mount({ nodes: [card("A", 0), card("B", 300)], edges: [] });
     const tab = (shiftKey = false) => {

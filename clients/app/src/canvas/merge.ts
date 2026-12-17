@@ -8,10 +8,11 @@
 //   except a card's text: mine stays and theirs is added as a text card
 //   beside it;
 // - deleted on one side and changed on the other, the changed one is kept;
-// - an edge whose node is gone is dropped.
+// - an edge or free arrow whose node is gone is dropped.
 // Order (z order for nodes) is theirs, then what only mine has, in my order.
 // Other fields of the file merge as one field each.
-import { parseCanvas, serializeCanvas, type Canvas, type CanvasEdge, type CanvasNode } from "./model";
+import { ARROWS, parseCanvas, serializeCanvas, type Canvas, type CanvasEdge, type CanvasNode } from "./model";
+import { allArrows, settleArrows } from "./arrows";
 
 // The array of pen strokes (the plan's ink option A); each stroke has an `id`.
 export const INK = "x_aquamarine_ink";
@@ -25,11 +26,13 @@ export function mergeCanvas(base: string, mine: string, theirs: string): string 
   if (!b || !m || !t) return null;
   const merged: Canvas = { ...fields(b, m, t), nodes: [], edges: [] };
   merged.nodes = items(b.nodes, m.nodes, t.nodes, textCopy) as CanvasNode[];
-  const ids = new Set(merged.nodes.map((n) => n.id));
-  merged.edges = (items(b.edges, m.edges, t.edges) as CanvasEdge[]).filter((e) => ids.has(e.fromNode) && ids.has(e.toNode));
+  // Edges and free arrows merge as one list, as an arrow keeps its id when
+  // one side detaches it and the other relabels it; settling then puts each
+  // where its ends belong and drops one whose card is gone.
+  merged.edges = items(allArrows(b), allArrows(m), allArrows(t)) as CanvasEdge[];
   const ink = [b, m, t].map((c) => (Array.isArray(c[INK]) ? (c[INK] as unknown[]).filter(hasId) : null));
   if (ink[1] || ink[2]) merged[INK] = items(ink[0] ?? [], ink[1] ?? [], ink[2] ?? []);
-  return serializeCanvas(merged);
+  return serializeCanvas(settleArrows(merged));
 }
 
 const hasId = (v: unknown): v is Item => typeof v === "object" && v !== null && typeof (v as Item).id === "string";
@@ -47,7 +50,7 @@ const same = (a: unknown, b: unknown): boolean => {
 // that changed it, mine when both did.
 function fields(b: Canvas, m: Canvas, t: Canvas): Record<string, unknown> {
   const out: Record<string, unknown> = {};
-  const keys = [...new Set([...Object.keys(t), ...Object.keys(m)])].filter((k) => k !== "nodes" && k !== "edges" && k !== INK);
+  const keys = [...new Set([...Object.keys(t), ...Object.keys(m)])].filter((k) => k !== "nodes" && k !== "edges" && k !== INK && k !== ARROWS);
   for (const k of keys) {
     const value = !same(m[k], b[k]) ? m[k] : t[k];
     if (value !== undefined) out[k] = value;

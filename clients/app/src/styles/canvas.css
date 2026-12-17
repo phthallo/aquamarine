@@ -169,7 +169,9 @@
 /* A selected pen stroke: the selected card's outline round the stroke's box. */
 .canvas-stroke-box { position: absolute; border: 1px solid var(--accent); border-radius: var(--radius); box-shadow: 0 0 0 1px var(--accent); pointer-events: none; outline: none; }
 :is(.canvas-card, .canvas-list-item, .canvas-stroke-box):focus-visible { box-shadow: 0 0 0 2px var(--focus); }
-.canvas-card.target { box-shadow: 0 0 0 2px var(--accent); }
+/* The card an arrow being drawn or connected will attach to. */
+.canvas-card.target { box-shadow: 0 0 0 calc(2px / var(--canvas-zoom, 1)) var(--accent); }
+:root[data-eink="on"] .canvas-card.target { box-shadow: 0 0 0 calc(3px / var(--canvas-zoom, 1)) var(--accent); }
 /* A card's colour, on the surface and in the phone list alike. */
 :is(.canvas-card, .canvas-list-item)[data-color="1"] { --canvas-tint: var(--canvas-c1); --canvas-line: var(--canvas-c1-line); }
 :is(.canvas-card, .canvas-list-item)[data-color="2"] { --canvas-tint: var(--canvas-c2); --canvas-line: var(--canvas-c2-line); }
@@ -197,6 +199,12 @@
 .canvas-handle[data-side="left"] { left: -7px; top: calc(50% - 6px); }
 .canvas-handle[data-side="right"] { right: -7px; top: calc(50% - 6px); }
 .canvas-handle.resize { right: -7px; bottom: -7px; border-radius: 2px; cursor: nwse-resize; }
+/* Handles sit in the zoomed world; this keeps their screen size, so a
+   phone's fit zoom does not shrink them below a finger. */
+.canvas-handle { scale: calc(1 / var(--canvas-zoom, 1)); }
+/* Room for the scaled handles down to the far zoom. A plain length: Chromium
+   drops a calc() with var() here and clips the handles. */
+.canvas-card.selected { overflow-clip-margin: 40px; }
 /* Touch: bigger handles, and a long press selects instead of opening the
    system's text menu. The page never zooms or scrolls under a pinch. */
 @media (pointer: coarse) {
@@ -208,7 +216,11 @@
   .canvas-handle.resize { right: -11px; bottom: -11px; }
   /* A 44 px target around each 20 px handle; the card lets it out. */
   .canvas-handle::before { content: ""; position: absolute; inset: -12px; }
-  .canvas-card.selected { overflow-clip-margin: 24px; }
+  .canvas-edge-end circle:not(.hit) { r: 10px; }
+  .canvas-edge-end circle.hit { r: 22px; }
+  :root[data-eink="on"] .canvas-handle::before { inset: -14px; }
+  :root[data-eink="on"] .canvas-edge-end circle.hit { r: 24px; }
+  .canvas-card.selected { overflow-clip-margin: 120px; }
   .canvas-surface { -webkit-touch-callout: none; overscroll-behavior: contain; }
 }
 
@@ -217,7 +229,13 @@
 .canvas-edge polyline.hit { stroke: transparent; stroke-width: 14; pointer-events: stroke; cursor: pointer; }
 .canvas-edge.selected polyline:not(.hit) { stroke: var(--accent); }
 .canvas-edge text { fill: var(--ink-2); font-size: var(--text-sm); paint-order: stroke; stroke: var(--bg); stroke-width: 4px; pointer-events: all; }
-.canvas-edge-draft { stroke: var(--accent); stroke-width: 2; stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; }
+.canvas-edge-draft { fill: none; stroke: var(--accent); stroke-width: 2; stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; }
+/* Arrow end handles and the snap dot keep their screen size at every zoom. */
+.canvas-edge-end { pointer-events: all; cursor: move; }
+.canvas-edge-end circle, .canvas-edge-snap { transform: scale(calc(1 / var(--canvas-zoom, 1))); transform-box: fill-box; transform-origin: center; }
+.canvas-edge-end circle:not(.hit) { r: 6px; fill: var(--surface); stroke: var(--accent); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.canvas-edge-end circle.hit { r: 10px; fill: transparent; }
+.canvas-edge-snap { r: 5px; fill: var(--accent); stroke: var(--bg); stroke-width: 2; vector-effect: non-scaling-stroke; }
 /* A one-line field over the canvas: arrow labels and group names. */
 .canvas-inline-input { box-sizing: border-box; min-width: 0; padding: 2px calc(var(--space) / 2); border: 1px solid var(--accent); border-radius: var(--radius); background: var(--surface); color: var(--ink); font: inherit; font-size: var(--text-sm); outline: none; }
 .canvas-edge-input { position: absolute; transform: translate(-50%, -50%); width: calc(var(--space) * 20); }

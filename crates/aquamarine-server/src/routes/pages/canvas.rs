@@ -17,6 +17,12 @@ const ENDS: &[&str] = &["none", "arrow"];
 const NODE_LIMIT: usize = 5_000;
 const EDGE_LIMIT: usize = 10_000;
 const BODY_LIMIT: usize = 2 * 1024 * 1024;
+/// Arrows with an end that is not on a card, which JSON Canvas edges cannot
+/// hold: each end is a card (`fromNode`, `toNode`) or a whole-number point
+/// (`from`, `to`). Obsidian keeps the field and does not draw it. The app's
+/// canvas/model.ts checks it the same way.
+pub const ARROWS: &str = "x_aquamarine_arrows";
+const POINT_LIMIT: f64 = 1_000_000_000.0;
 /// How much of a text card the AI is given per card.
 const CARD_TEXT_LIMIT: usize = 500;
 
@@ -28,7 +34,8 @@ pub const SEARCHED_BODY: &str = "(CASE WHEN kind = 'canvas' AND ltrim(body, E' \
                FROM jsonb_array_elements(coalesce(body::jsonb->'nodes', '[]'::jsonb)) n), '') \
      || E'\\n' || \
      coalesce((SELECT string_agg(coalesce(e->>'label', ''), E'\\n') \
-               FROM jsonb_array_elements(coalesce(body::jsonb->'edges', '[]'::jsonb)) e), '') \
+               FROM jsonb_array_elements(coalesce(body::jsonb->'edges', '[]'::jsonb) \
+                                         || coalesce(body::jsonb->'x_aquamarine_arrows', '[]'::jsonb)) e), '') \
      ELSE body END)";
 
 /// The first thing that keeps `body` from being a JSON Canvas this server
@@ -60,6 +67,13 @@ pub fn problem(body: &str) -> Option<String> {
     }
     if edges.len() > EDGE_LIMIT {
         return Some(format!("has more than {EDGE_LIMIT} edges"));
+    }
+    let arrows = match list(&canvas, ARROWS) {
+        Ok(arrows) => arrows,
+        Err(problem) => return Some(problem),
+    };
+    if arrows.len() > EDGE_LIMIT {
+        return Some(format!("has more than {EDGE_LIMIT} free arrows"));
     }
     let mut ids = HashSet::new();
     let mut node_ids = HashSet::new();
@@ -126,20 +140,72 @@ pub fn problem(body: &str) -> Option<String> {
                 return Some(format!("edge {n} has a {field} that names no node"));
             }
         }
-        for (field, allowed) in [
-            ("fromSide", SIDES),
-            ("toSide", SIDES),
-            ("fromEnd", ENDS),
-            ("toEnd", ENDS),
-        ] {
-            if let Some(value) = edge.get(field)
-                && !value.as_str().is_some_and(|v| allowed.contains(&v))
-            {
-                return Some(format!("edge {n} has an unknown {field}"));
+        if let Some(field) = unknown_style(edge) {
+            return Some(format!("edge {n} has an unknown {field}"));
+        }
+    }
+    for (i, arrow) in arrows.iter().enumerate() {
+        let n = i + 1;
+        let Value::Object(arrow) = arrow else {
+            return Some(format!("free arrow {n} is not an object"));
+        };
+        let Some(id) = arrow
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty())
+        else {
+            return Some(format!("free arrow {n} has no id"));
+        };
+        if !ids.insert(id) {
+            return Some(format!("free arrow {n} repeats the id \"{id}\""));
+        }
+        for (card, point) in [("fromNode", "from"), ("toNode", "to")] {
+            let named = arrow.get(card);
+            if named.is_some_and(|v| !v.as_str().is_some_and(|id| node_ids.contains(id))) {
+                return Some(format!("free arrow {n} has a {card} that names no node"));
             }
+            let at = arrow.get(point);
+            if at.is_some_and(|v| !whole_point(v)) {
+                return Some(format!(
+                    "free arrow {n} has a {point} that is not a whole-number point"
+                ));
+            }
+            if named.is_some() == at.is_some() {
+                return Some(format!("free arrow {n} needs one of {card} and {point}"));
+            }
+        }
+        if let Some(field) = unknown_style(arrow) {
+            return Some(format!("free arrow {n} has an unknown {field}"));
         }
     }
     None
+}
+
+/// The first side or end field of an edge or free arrow that holds a value
+/// JSON Canvas does not name.
+fn unknown_style(item: &Map<String, Value>) -> Option<&'static str> {
+    [
+        ("fromSide", SIDES),
+        ("toSide", SIDES),
+        ("fromEnd", ENDS),
+        ("toEnd", ENDS),
+    ]
+    .into_iter()
+    .find(|(field, allowed)| {
+        item.get(*field)
+            .is_some_and(|value| !value.as_str().is_some_and(|v| allowed.contains(&v)))
+    })
+    .map(|(field, _)| field)
+}
+
+/// `[x, y]`, two whole numbers no further than [`POINT_LIMIT`] from 0.
+fn whole_point(value: &Value) -> bool {
+    value.as_array().is_some_and(|xy| {
+        xy.len() == 2
+            && xy
+                .iter()
+                .all(|v| integer(v) && v.as_f64().is_some_and(|f| f.abs() <= POINT_LIMIT))
+    })
 }
 
 fn list<'a>(canvas: &'a Map<String, Value>, key: &str) -> Result<&'a [Value], String> {
@@ -163,6 +229,7 @@ fn integer(value: &Value) -> bool {
     value.is_i64() || value.is_u64() || value.as_f64().is_some_and(|f| f.fract() == 0.0)
 }
 
+/// The canvas's nodes, and its arrows: the edges, then the free arrows.
 fn nodes(body: &str) -> (Vec<Value>, Vec<Value>) {
     let Ok(Value::Object(mut canvas)) = serde_json::from_str::<Value>(body) else {
         return (Vec::new(), Vec::new());
@@ -171,7 +238,10 @@ fn nodes(body: &str) -> (Vec<Value>, Vec<Value>) {
         Some(Value::Array(items)) => items,
         _ => Vec::new(),
     };
-    (take("nodes"), take("edges"))
+    let nodes = take("nodes");
+    let mut arrows = take("edges");
+    arrows.extend(take(ARROWS));
+    (nodes, arrows)
 }
 
 fn field<'a>(item: &'a Value, key: &str) -> &'a str {
@@ -349,7 +419,8 @@ fn canvas_file(path: &str) -> Option<String> {
 }
 
 /// What the AI reads of a canvas in place of its JSON: each card with its
-/// kind, what it shows and where it is, and the connections between them.
+/// kind, what it shows and where it is, and the connections between them,
+/// free arrows included.
 pub fn cards(body: &str) -> Value {
     let (nodes, edges) = nodes(body);
     let cards: Vec<Value> = nodes
@@ -397,13 +468,19 @@ pub fn cards(body: &str) -> Value {
             Value::Object(card)
         })
         .collect();
+    // A free arrow's end that is a point, not a card, is null.
+    let end = |e: &Value, key: &str| {
+        e.get(key)
+            .and_then(Value::as_str)
+            .map_or(Value::Null, |id| json!(id))
+    };
     let connections: Vec<Value> = edges
         .iter()
         .map(|e| {
             let mut out = json!({
                 "id": field(e, "id"),
-                "from": field(e, "fromNode"),
-                "to": field(e, "toNode"),
+                "from": end(e, "fromNode"),
+                "to": end(e, "toNode"),
             });
             if !field(e, "label").is_empty() {
                 out["label"] = json!(field(e, "label"));
@@ -523,16 +600,34 @@ pub fn published(body: &str) -> Published {
         out_nodes.push(Value::Object(card));
     }
     let mut out_edges = Vec::new();
-    for edge in items("edges") {
-        let (id, from, to) = (
-            field(edge, "id"),
-            field(edge, "fromNode"),
-            field(edge, "toNode"),
-        );
-        if id.is_empty() || !ids.contains(from) || !ids.contains(to) {
+    let mut out_arrows = Vec::new();
+    // An arrow end, as its field and value: a published card's id, or a
+    // point of finite numbers.
+    let end = |arrow: &Value, card: &'static str, point: &'static str| {
+        if let Some(id) = arrow.get(card).and_then(Value::as_str) {
+            return ids.contains(id).then(|| (card, json!(id)));
+        }
+        let xy = arrow.get(point)?.as_array()?;
+        let x = xy.first()?.as_f64().filter(|v| v.is_finite())?;
+        let y = xy.get(1)?.as_f64().filter(|v| v.is_finite())?;
+        Some((point, json!([x, y])))
+    };
+    for (edge, free) in items("edges")
+        .map(|e| (e, false))
+        .chain(items(ARROWS).map(|a| (a, true)))
+    {
+        let id = field(edge, "id");
+        let (Some(from), Some(to)) = (end(edge, "fromNode", "from"), end(edge, "toNode", "to"))
+        else {
+            continue;
+        };
+        // Free arrows need a point end; JSON Canvas edges need two cards.
+        if id.is_empty() || free == (from.0 == "fromNode" && to.0 == "toNode") {
             continue;
         }
-        let mut out = json!({ "id": id, "fromNode": from, "toNode": to });
+        let mut out = json!({ "id": id });
+        out[from.0] = from.1;
+        out[to.0] = to.1;
         for (key, allowed) in [
             ("fromSide", SIDES),
             ("toSide", SIDES),
@@ -549,7 +644,11 @@ pub fn published(body: &str) -> Published {
         if !field(edge, "label").is_empty() {
             out["label"] = json!(field(edge, "label"));
         }
-        out_edges.push(out);
+        if free {
+            out_arrows.push(out);
+        } else {
+            out_edges.push(out);
+        }
     }
     let mut ink = Vec::new();
     for stroke in items(INK) {
@@ -578,8 +677,13 @@ pub fn published(body: &str) -> Published {
         ink.push(out);
     }
     Published {
-        body: json!({ "nodes": out_nodes, "edges": out_edges, "x_aquamarine_ink": ink })
-            .to_string(),
+        body: json!({
+            "nodes": out_nodes,
+            "edges": out_edges,
+            "x_aquamarine_ink": ink,
+            "x_aquamarine_arrows": out_arrows,
+        })
+        .to_string(),
         notes,
     }
 }
@@ -777,6 +881,90 @@ mod tests {
         for (body, expected) in cases {
             assert_eq!(problem(body), Some(expected), "{body}");
         }
+    }
+
+    #[test]
+    fn free_arrows_need_unique_ids_and_a_card_or_whole_point_at_each_end() {
+        let canvas = |arrows: &str| {
+            format!(
+                r#"{{"nodes":[{{"id":"a","type":"text","text":"","x":0,"y":0,"width":1,"height":1}}],
+                    "edges":[{{"id":"e","fromNode":"a","toNode":"a"}}],"x_aquamarine_arrows":{arrows}}}"#
+            )
+        };
+        for good in [
+            r#"[]"#,
+            r#"[{"id":"f","fromNode":"a","to":[40,-12]}]"#,
+            r#"[{"id":"f","from":[0,0],"to":[5,5],"toEnd":"none","label":"x"}]"#,
+        ] {
+            assert_eq!(problem(&canvas(good)), None, "{good}");
+        }
+        let cases = [
+            (r#"{}"#, "has x_aquamarine_arrows that is not a list"),
+            (r#"[3]"#, "free arrow 1 is not an object"),
+            (r#"[{"fromNode":"a","to":[0,0]}]"#, "free arrow 1 has no id"),
+            (
+                r#"[{"id":"e","fromNode":"a","to":[0,0]}]"#,
+                "free arrow 1 repeats the id \"e\"",
+            ),
+            (
+                r#"[{"id":"a","fromNode":"a","to":[0,0]}]"#,
+                "free arrow 1 repeats the id \"a\"",
+            ),
+            (
+                r#"[{"id":"f","fromNode":"z","to":[0,0]}]"#,
+                "free arrow 1 has a fromNode that names no node",
+            ),
+            (
+                r#"[{"id":"f","fromNode":"a","to":[0.5,0]}]"#,
+                "free arrow 1 has a to that is not a whole-number point",
+            ),
+            (
+                r#"[{"id":"f","fromNode":"a","to":[0,0,0]}]"#,
+                "free arrow 1 has a to that is not a whole-number point",
+            ),
+            (
+                r#"[{"id":"f","fromNode":"a","to":[0,2000000000]}]"#,
+                "free arrow 1 has a to that is not a whole-number point",
+            ),
+            (
+                r#"[{"id":"f","fromNode":"a"}]"#,
+                "free arrow 1 needs one of toNode and to",
+            ),
+            (
+                r#"[{"id":"f","fromNode":"a","from":[0,0],"to":[1,1]}]"#,
+                "free arrow 1 needs one of fromNode and from",
+            ),
+            (
+                r#"[{"id":"f","fromNode":"a","to":[0,0],"toSide":"middle"}]"#,
+                "free arrow 1 has an unknown toSide",
+            ),
+        ];
+        for (arrows, expected) in cases {
+            assert_eq!(
+                problem(&canvas(arrows)),
+                Some(expected.to_string()),
+                "{arrows}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_published_canvas_keeps_free_arrows_whose_cards_are_published() {
+        let body = r#"{"nodes":[{"id":"a","type":"text","text":"hi","x":0,"y":0,"width":10,"height":10}],
+            "edges":[],"x_aquamarine_arrows":[
+              {"id":"f","fromNode":"a","to":[40,-12],"label":"next","x_private":"no"},
+              {"id":"g","fromNode":"gone","to":[1,1]},
+              {"id":"h","fromNode":"a","toNode":"a"}]}"#;
+        let out: Value = serde_json::from_str(&published(body).body).unwrap();
+        assert_eq!(
+            out["x_aquamarine_arrows"],
+            json!([{ "id": "f", "fromNode": "a", "to": [40.0, -12.0], "label": "next" }])
+        );
+        assert_eq!(
+            cards(body)["connections"][0],
+            json!({ "id": "f", "from": "a", "to": null, "label": "next" })
+        );
+        assert_eq!(search_text(body), "hi\nnext");
     }
 
     #[test]

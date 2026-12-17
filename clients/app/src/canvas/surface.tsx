@@ -25,8 +25,9 @@ import { addEdge, nodeId, deleteEdges, deleteNodes, duplicateNodes, extract, fre
 import { readInk, strokeAt, strokeBox, writeInk, type Stroke } from "./ink";
 import { colourStyle, customLine } from "./colour";
 import { COLOURS, PointMenu, SelectionBar, ZoomPill, type MenuEntry } from "./controls";
-import { anchor, edgePoints, Edges, facingSides, labelAt, type Point } from "./edges";
-import { backgroundOf, BACKGROUNDS, baseName, fileNoteTitle, parseCanvas, presetVar, serializeCanvas, shapeOf, type Canvas, type CanvasEdge, type CanvasNode, type Side } from "./model";
+import { anchor, arrowPoints, Edges, facingSides, labelAt, snapEnd, type Point } from "./edges";
+import { allArrows, freeArrows, isFree, moveEnd, putArrow, writeArrows } from "./arrows";
+import { backgroundOf, BACKGROUNDS, baseName, fileNoteTitle, nodeField, parseCanvas, presetVar, serializeCanvas, shapeOf, type Arrow, type ArrowEnd, type Canvas, type CanvasNode, type Side } from "./model";
 import { pressTool, type Tool } from "./pen_input";
 import { TouchGestures, type Gesture } from "./touch";
 import { bounds, cull, DOM_CAP, drawnRect, fit, keepMounted, levelFor, openingView, panBy, readingOrder, toCanvas, toScreen, transformCss, wheelFactor, zoomAt, type Box, type Level, type View } from "./viewport";
@@ -131,6 +132,9 @@ const BACKGROUND_NAMES = { dots: "Dots", grid: "Grid", lines: "Lines", none: "No
 const FIT_PAD = 72;
 // How near, in screen pixels, a moved card's edge or middle snaps to another's.
 const SNAP = 6;
+// How near, in screen pixels, an arrow end dropped outside a card attaches to
+// it: wider for a finger, which hides the edge it aims at, and on e-ink.
+const END_REACH = { mouse: 16, touch: 28, eink: 32 };
 // Two taps on empty space this close together zoom in.
 const DOUBLE_TAP_MS = 300;
 const CHROME = "[data-canvas-chrome]";
@@ -164,7 +168,10 @@ type Drag =
   | { kind: "move"; id: number; x: number; y: number; before: Canvas; ids: string[]; moved: boolean; box: Box | null; others: Box[]; only: string | null }
   | { kind: "resize"; id: number; x: number; y: number; before: Canvas; node: CanvasNode }
   | { kind: "marquee"; id: number; from: Point; to: Point; add: Set<string> }
-  | { kind: "edge"; id: number; from: string; side: Side; to: Point };
+  // A new arrow from a card's side handle, or an existing arrow's `end`
+  // dragged by its handle. `to` is where the end is now, and `target` the
+  // card and side it would attach to there.
+  | { kind: "edge"; id: number; arrow: Arrow; isNew: boolean; end: ArrowEnd; origin: Point; to: Point; target: { node: string; side?: Side } | null; reach: number };
 
 export default function Surface(props: SurfaceProps) {
   let root!: HTMLDivElement;
@@ -202,7 +209,7 @@ export default function Surface(props: SurfaceProps) {
     setCanvas(next);
     undos.length = 0;
     redos.length = 0;
-    const ids = new Set([...next.nodes.map((n) => n.id), ...next.edges.map((e) => e.id)]);
+    const ids = new Set([...next.nodes.map((n) => n.id), ...allArrows(next).map((e) => e.id)]);
     const edited = editing(), label = labelling(), link = linking();
     if (edited && !ids.has(edited)) setEditing(null);
     if (label && !ids.has(label)) setLabelling(null);
@@ -297,13 +304,14 @@ export default function Surface(props: SurfaceProps) {
     for (const el of root.querySelectorAll<HTMLElement>(".canvas-world > [data-node]")) el.style.display = show.has(el.dataset.node ?? "") ? "" : "none";
     for (const el of root.querySelectorAll<SVGElement>(".canvas-edges > [data-edge]")) {
       const e = edgeById().get(el.dataset.edge ?? "");
-      el.style.display = e && (show.has(e.fromNode) || show.has(e.toNode)) ? "" : "none";
+      el.style.display = e && (show.has(e.fromNode as string) || show.has(e.toNode as string) || (!e.fromNode && !e.toNode)) ? "" : "none";
     }
   });
   // Edge positions by the cards they touch. Moving cards keeps the edges
   // list, so this is rebuilt only when edges change, and a pan, zoom or drag
-  // looks up the cards in the page instead of filtering every edge.
-  const edgeList = createMemo(() => canvas().edges);
+  // looks up the cards in the page instead of filtering every edge. Free
+  // arrows are in the list too.
+  const edgeList = createMemo(() => allArrows(canvas()));
   const edgeById = createMemo(() => new Map(edgeList().map((e) => [e.id, e])));
   // What is gone (undone, erased, changed elsewhere) leaves the selection.
   createEffect(() => {
@@ -314,12 +322,18 @@ export default function Surface(props: SurfaceProps) {
   const edgesOf = createMemo(() => {
     const by = new Map<string, number[]>();
     const put = (id: string, i: number) => { const list = by.get(id); if (list) list.push(i); else by.set(id, [i]); };
-    edgeList().forEach((e, i) => { put(e.fromNode, i); if (e.toNode !== e.fromNode) put(e.toNode, i); });
+    // An arrow with no card at either end is always drawn, under "".
+    edgeList().forEach((e, i) => {
+      const a = e.fromNode as string | undefined, b = e.toNode as string | undefined;
+      if (a) put(a, i);
+      if (b && b !== a) put(b, i);
+      if (!a && !b) put("", i);
+    });
     return by;
   });
   const domEdges = createMemo(() => {
     if (level() === "rects") return [];
-    const at = new Set<number>();
+    const at = new Set<number>(edgesOf().get("") ?? []);
     for (const id of domIds()) for (const i of edgesOf().get(id) ?? []) at.add(i);
     const edges = edgeList();
     return [...at].sort((a, b) => a - b).map((i) => edges[i]);
@@ -471,6 +485,23 @@ export default function Surface(props: SurfaceProps) {
     return { kind: "move", id, x, y, before: canvas(), ids, moved: false, box, others, only };
   }
 
+  // Starts dragging `end` of `arrow`, a new one when `isNew`.
+  function endDrag(e: PointerEvent, arrow: Arrow, end: ArrowEnd, isNew: boolean, to: Point) {
+    const reach = (document.documentElement.dataset.eink === "on" ? END_REACH.eink : e.pointerType === "mouse" ? END_REACH.mouse : END_REACH.touch);
+    setDrag({ kind: "edge", id: e.pointerId, arrow, isNew, end, origin: to, to, target: null, reach });
+  }
+
+  // A pointer down on a selected arrow's end handle.
+  function onArrowEnd(id: string, end: ArrowEnd, e: PointerEvent) {
+    lastPointer = e.pointerType;
+    const arrow = edgeById().get(id);
+    const p = arrow && arrowPoints(arrow, node);
+    if (props.readOnly || drawing || !arrow || !p || (e.pointerType === "mouse" && e.button !== 0)) return;
+    e.preventDefault();
+    root.setPointerCapture?.(e.pointerId);
+    endDrag(e, arrow, end, false, end === "from" ? p[0] : p[p.length - 1]);
+  }
+
   function onPointerDown(e: PointerEvent) {
     lastPointer = e.pointerType;
     if ((e.target as Element).closest(CHROME)) return;
@@ -514,7 +545,7 @@ export default function Surface(props: SurfaceProps) {
       if (handle.dataset.handle === "resize") setDrag({ kind: "resize", id: e.pointerId, x: e.clientX, y: e.clientY, before: canvas(), node: n });
       else {
         const side = handle.dataset.handle as Side;
-        setDrag({ kind: "edge", id: e.pointerId, from: id, side, to: anchor(n, side) });
+        endDrag(e, { id: "", fromNode: id, fromSide: side }, "to", true, anchor(n, side));
       }
       return;
     }
@@ -573,11 +604,21 @@ export default function Surface(props: SurfaceProps) {
       case "marquee":
         setDrag({ ...d, to: at(e.clientX, e.clientY) });
         break;
-      case "edge":
-        setDrag({ ...d, to: at(e.clientX, e.clientY) });
+      case "edge": {
+        const to = at(e.clientX, e.clientY);
+        // Alt leaves the end free.
+        const other = d.arrow[nodeField(d.end === "from" ? "to" : "from")] as string | undefined;
+        const target = e.altKey ? null : snapEnd(canvas().nodes, to, d.reach / view().zoom, other);
+        setDrag({ ...d, to, target });
         break;
+      }
     }
   }
+
+  // The arrow a drag of one of its ends would leave, or null when the end
+  // is back on the card at the other end, which cancels the drag.
+  const draggedArrow = (d: Extract<Drag, { kind: "edge" }>) =>
+    moveEnd(d.arrow, d.end, d.target ?? { point: [d.to.x, d.to.y] });
 
   function onPointerUp(e: PointerEvent) {
     if (e.pointerType === "touch") gesture(fingers.up(e, performance.now()));
@@ -599,13 +640,13 @@ export default function Surface(props: SurfaceProps) {
         boxSelect(d);
         break;
       case "edge": {
-        const card = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>("[data-node]");
-        const to = card?.dataset.node;
-        const made = to ? addEdge(canvas(), d.from, to, d.side) : null;
-        if (made) {
-          commit(made.canvas);
-          setSelected(new Set([made.id]));
-        }
+        // A handle pressed and let go without moving changes nothing.
+        if (Math.hypot(d.to.x - d.origin.x, d.to.y - d.origin.y) * view().zoom < CLICK_SLOP) break;
+        const next = draggedArrow(d);
+        if (!next) break;
+        const arrow = d.isNew ? { ...next, id: nodeId() } : next;
+        commit(putArrow(canvas(), arrow));
+        setSelected(new Set([arrow.id]));
         break;
       }
     }
@@ -753,9 +794,9 @@ export default function Surface(props: SurfaceProps) {
     if (!ids.length || props.readOnly) return;
     const before = canvas();
     const next = deleteEdges(deleteNodes(before, selectedItems()), ids);
-    const kept = new Set<unknown>([...next.nodes, ...next.edges]);
+    const kept = new Set<unknown>([...next.nodes, ...allArrows(next)]);
     const removedNodes = before.nodes.filter((n) => !kept.has(n));
-    const removedEdges = before.edges.filter((e) => !kept.has(e));
+    const removedEdges = allArrows(before).filter((e) => !kept.has(e));
     const removedStrokes = strokes().filter((s) => selected().has(s.id));
     commit(next, before);
     setSelected(new Set<string>());
@@ -846,7 +887,7 @@ export default function Surface(props: SurfaceProps) {
       case "Enter": {
         const only = selectedNodes();
         if (only.length === 1) { done(); open(only[0]); return; }
-        const edge = selected().size === 1 && !props.readOnly ? canvas().edges.find((x) => selected().has(x.id)) : undefined;
+        const edge = selected().size === 1 && !props.readOnly ? edgeList().find((x) => selected().has(x.id)) : undefined;
         if (edge) { done(); setLabelling(edge.id); }
         return;
       }
@@ -922,12 +963,14 @@ export default function Surface(props: SurfaceProps) {
     const by = new Map<string, string[]>();
     const add = (id: string, s: string) => { const l = by.get(id); if (l) l.push(s); else by.set(id, [s]); };
     const title = titles();
+    // An end with no card reads as "a point".
     for (const e of edgeList()) {
-      const a = title.get(e.fromNode), b = title.get(e.toNode);
+      const from = e.fromNode as string | undefined, to = e.toNode as string | undefined;
+      const a = from === undefined ? "a point" : title.get(from), b = to === undefined ? "a point" : title.get(to);
       if (a === undefined || b === undefined) continue;
       const label = e.label ? `: ${e.label}` : "";
-      add(e.fromNode, `Arrow to ${b}${label}.`);
-      add(e.toNode, `Arrow from ${a}${label}.`);
+      if (from !== undefined) add(from, `Arrow to ${b}${label}.`);
+      if (to !== undefined) add(to, `Arrow from ${a}${label}.`);
     }
     return by;
   });
@@ -1087,7 +1130,7 @@ export default function Surface(props: SurfaceProps) {
 
   const setColour = (ids: string[], value: string) => commit(recolour(canvas(), ids, value === "none" ? undefined : value));
   const colourOf = (ids: string[]) => {
-    const items = [...canvas().nodes, ...canvas().edges].filter((x) => ids.includes(x.id));
+    const items = [...canvas().nodes, ...edgeList()].filter((x) => ids.includes(x.id));
     const first = items[0]?.color ?? "none";
     return items.every((x) => (x.color ?? "none") === first) ? first : "";
   };
@@ -1105,7 +1148,7 @@ export default function Surface(props: SurfaceProps) {
     else if (itemId) { if (!isSelected(itemId)) setSelected(new Set([itemId])); }
     else if (!fromKeys) setSelected(new Set<string>());
     const nodes = selectedNodes();
-    const edges = canvas().edges.filter((x) => selected().has(x.id));
+    const edges = edgeList().filter((x) => selected().has(x.id));
     const pen = selectedStrokeIds().length;
     const ro = !!props.readOnly;
     let entries: MenuEntry[];
@@ -1202,7 +1245,7 @@ export default function Surface(props: SurfaceProps) {
     const d = drag();
     if (props.readOnly || editing() || labelling() || linking() || (d && d.kind !== "pan") || touchMoving() || menu()) return null;
     const nodes = selectedNodes();
-    const edges = canvas().edges.filter((x) => selected().has(x.id));
+    const edges = edgeList().filter((x) => selected().has(x.id));
     const pen = selectedStrokeIds().length;
     if (!nodes.length && !edges.length && !pen) return null;
     const b = bounds(itemBoxes(canvas(), selectedItems()));
@@ -1337,7 +1380,7 @@ export default function Surface(props: SurfaceProps) {
             // cards it changes and not every card's attributes.
             const isOn = createMemo(() => isSelected(id));
             const isEditing = createMemo(() => editing() === id);
-            const isTarget = createMemo(() => linking()?.to === id);
+            const isTarget = createMemo(() => { const d = drag(); return linking()?.to === id || (d?.kind === "edge" && d.target?.node === id && !!draggedArrow(d)); });
             const handles = createMemo(() => !props.readOnly && !isEditing() && isOn() && selected().size === 1);
             return (
               <Show when={byId().get(id)}>
@@ -1356,11 +1399,19 @@ export default function Surface(props: SurfaceProps) {
           selected={isSelected}
           onSelect={(id, add) => select(id, add)}
           onLabel={(id) => { if (!props.readOnly) setLabelling(id); }}
+          onEnd={props.readOnly ? undefined : onArrowEnd}
+          hide={(() => { const d = drag(); return d?.kind === "edge" && !d.isNew ? d.arrow.id : undefined; })()}
           draft={(() => {
             const link = linking();
             const a = link && node(link.from), b = link && node(link.to);
-            if (a && b && a !== b) { const [s, t] = facingSides(a, b); return [anchor(a, s), anchor(b, t)] as [Point, Point]; }
-            const d = drag(); const from = d?.kind === "edge" ? node(d.from) : undefined; return d?.kind === "edge" && from ? [anchor(from, d.side), d.to] as [Point, Point] : null;
+            if (a && b && a !== b) { const [s, t] = facingSides(a, b); return { points: [anchor(a, s), anchor(b, t)], dot: null }; }
+            const d = drag();
+            if (d?.kind !== "edge") return null;
+            // Back on the card at the other end: the drop would cancel.
+            const next = draggedArrow(d);
+            const points = next ? arrowPoints(next, node) : null;
+            if (!points) return null;
+            return { points, dot: d.target ? (d.end === "to" ? points[points.length - 1] : points[0]) : null };
           })()}
         />
         <Show when={labelling()}>{(id) => <EdgeLabel canvas={canvas()} id={id()} onDone={(label) => { const edge = id(); setLabelling(null); if (label != null) commit(labelEdge(canvas(), edge, label)); root.focus(); }} />}</Show>
@@ -1456,14 +1507,13 @@ function CardBody(props: { node: CanvasNode }) {
 }
 
 function EdgeLabel(props: { canvas: Canvas; id: string; onDone: (label: string | null) => void }) {
-  const edge = props.canvas.edges.find((e) => e.id === props.id);
-  const from = edge && props.canvas.nodes.find((n) => n.id === edge.fromNode);
-  const to = edge && props.canvas.nodes.find((n) => n.id === edge.toNode);
-  if (!edge || !from || !to) {
+  const edge = allArrows(props.canvas).find((e) => e.id === props.id);
+  const points = edge && arrowPoints(edge, (id) => props.canvas.nodes.find((n) => n.id === id));
+  if (!edge || !points) {
     queueMicrotask(() => props.onDone(null));
     return null;
   }
-  const spot = labelAt(edgePoints(edge, from, to));
+  const spot = labelAt(points);
   let done = false;
   const finish = (label: string | null) => { if (!done) { done = true; props.onDone(label); } };
   return (
@@ -1485,12 +1535,15 @@ function EdgeLabel(props: { canvas: Canvas; id: string; onDone: (label: string |
 
 // `current` with the deleted nodes, edges and strokes back, each node and
 // stroke at its old place in the drawing order, and nothing else changed.
-export function putBack(current: Canvas, before: Canvas, nodes: readonly CanvasNode[], edges: readonly CanvasEdge[], strokes: readonly Stroke[] = []): Canvas {
+export function putBack(current: Canvas, before: Canvas, nodes: readonly CanvasNode[], edges: readonly Arrow[], strokes: readonly Stroke[] = []): Canvas {
   const out = restore(current.nodes, before.nodes, nodes);
   const have = new Set(out.map((n) => n.id));
-  const edgeIds = new Set(current.edges.map((e) => e.id));
-  const back = edges.filter((e) => !edgeIds.has(e.id) && have.has(e.fromNode) && have.has(e.toNode));
-  const next = { ...current, nodes: out, edges: [...current.edges, ...back] };
+  const edgeIds = new Set(allArrows(current).map((e) => e.id));
+  // An end with no card is a point, which is always there to go back to.
+  const ends = (e: Arrow) => (["fromNode", "toNode"] as const).every((k) => e[k] === undefined || have.has(e[k] as string));
+  const back = edges.filter((e) => !edgeIds.has(e.id) && ends(e));
+  let next: Canvas = { ...current, nodes: out, edges: [...current.edges, ...back.filter((e) => !isFree(e))] as Canvas["edges"] };
+  if (back.some(isFree)) next = writeArrows(next, [...freeArrows(current), ...back.filter(isFree)]);
   return strokes.length ? writeInk(next, restore(readInk(current), readInk(before), strokes)) : next;
 }
 

@@ -74,10 +74,22 @@ describe("canvas model", () => {
     ["an edge with a node's id", body({ nodes: [node("a")], edges: [{ id: "a", fromNode: "a", toNode: "a" }] }), 'edge 1 repeats the id "a"'],
     ["an edge to a missing node", body({ nodes: [node("a")], edges: [{ id: "e", fromNode: "a", toNode: "b" }] }), "edge 1 has a toNode that names no node"],
     ["an unknown side", body({ nodes: [node("a")], edges: [{ id: "e", fromNode: "a", toNode: "a", fromSide: "middle" }] }), "edge 1 has an unknown fromSide"],
-    ["an unknown end", body({ nodes: [node("a")], edges: [{ id: "e", fromNode: "a", toNode: "a", toEnd: null }] }), "edge 1 has an unknown toEnd"]
+    ["an unknown end", body({ nodes: [node("a")], edges: [{ id: "e", fromNode: "a", toNode: "a", toEnd: null }] }), "edge 1 has an unknown toEnd"],
+    ["free arrows that are not a list", body({ nodes: [node("a")], x_aquamarine_arrows: {} }), "has x_aquamarine_arrows that is not a list"],
+    ["a free arrow with an edge's id", body({ nodes: [node("a")], edges: [{ id: "e", fromNode: "a", toNode: "a" }], x_aquamarine_arrows: [{ id: "e", fromNode: "a", to: [0, 0] }] }), 'free arrow 1 repeats the id "e"'],
+    ["a free arrow to a missing node", body({ nodes: [node("a")], x_aquamarine_arrows: [{ id: "f", fromNode: "z", to: [0, 0] }] }), "free arrow 1 has a fromNode that names no node"],
+    ["a free arrow to a fractional point", body({ nodes: [node("a")], x_aquamarine_arrows: [{ id: "f", fromNode: "a", to: [0.5, 0] }] }), "free arrow 1 has a to that is not a whole-number point"],
+    ["a free arrow end that is both a card and a point", body({ nodes: [node("a")], x_aquamarine_arrows: [{ id: "f", fromNode: "a", from: [0, 0], to: [1, 1] }] }), "free arrow 1 needs one of fromNode and from"],
+    ["a free arrow end that is neither", body({ nodes: [node("a")], x_aquamarine_arrows: [{ id: "f", fromNode: "a" }] }), "free arrow 1 needs one of toNode and to"]
   ])("refuses %s as the server does", (_, text, problem) => {
     expect(canvasProblem(text)).toBe(problem);
     expect(parseCanvas(text)).toBeNull();
+  });
+
+  it("keeps free arrows through a read and write, as Obsidian keeps the field", () => {
+    const text = body({ nodes: [node("a")], edges: [], x_aquamarine_arrows: [{ id: "f", fromNode: "a", to: [40, -12], label: "next" }] });
+    const canvas = parseCanvas(text)!;
+    expect(JSON.parse(serializeCanvas(canvas)).x_aquamarine_arrows).toEqual([{ id: "f", fromNode: "a", to: [40, -12], label: "next" }]);
   });
 
   it("takes the typed text \\u0000 as text, not a NUL", () => {

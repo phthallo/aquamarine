@@ -1342,15 +1342,22 @@ fn edited_canvas(canvas_body: &str, args: &Map<String, Value>) -> Result<String,
         Some(Value::Array(edges)) => edges,
         Some(_) => return Err(unreadable()),
     };
+    // Free arrows (an end on no card) are connections too.
+    let mut arrows = match fields.remove(canvas::ARROWS) {
+        None => Vec::new(),
+        Some(Value::Array(arrows)) => arrows,
+        Some(_) => return Err(unreadable()),
+    };
     let id_of = |item: &Value| item.get("id").and_then(Value::as_str).map(str::to_string);
     let no_card = |id: &str| refused(&format!("this canvas has no card \"{id}\""));
     let named = |value: &Value| value.as_str().unwrap_or_default().to_string();
 
     for gone in &disconnect {
         let gone = named(gone);
-        let before = edges.len();
+        let before = edges.len() + arrows.len();
         edges.retain(|e| id_of(e).as_deref() != Some(&gone));
-        if edges.len() == before {
+        arrows.retain(|e| id_of(e).as_deref() != Some(&gone));
+        if edges.len() + arrows.len() == before {
             return Err(refused(&format!(
                 "this canvas has no connection \"{gone}\""
             )));
@@ -1363,10 +1370,12 @@ fn edited_canvas(canvas_body: &str, args: &Map<String, Value>) -> Result<String,
         if nodes.len() == before {
             return Err(no_card(&gone));
         }
-        edges.retain(|e| {
+        let apart = |e: &Value| {
             e.get("fromNode").and_then(Value::as_str) != Some(&gone)
                 && e.get("toNode").and_then(Value::as_str) != Some(&gone)
-        });
+        };
+        edges.retain(apart);
+        arrows.retain(apart);
     }
     let at = |n: &Value, key: &str| n.get(key).and_then(Value::as_f64).unwrap_or(0.0) as i64;
     for change in &place {
@@ -1421,7 +1430,12 @@ fn edited_canvas(canvas_body: &str, args: &Map<String, Value>) -> Result<String,
             }
         }
     }
-    let mut taken: HashSet<String> = nodes.iter().chain(&edges).filter_map(id_of).collect();
+    let mut taken: HashSet<String> = nodes
+        .iter()
+        .chain(&edges)
+        .chain(&arrows)
+        .filter_map(id_of)
+        .collect();
     for link in &connect {
         let (from, to) = (named(&link["from"]), named(&link["to"]));
         for end in [&from, &to] {
@@ -1450,6 +1464,9 @@ fn edited_canvas(canvas_body: &str, args: &Map<String, Value>) -> Result<String,
     }
     fields.insert("nodes".into(), Value::Array(nodes));
     fields.insert("edges".into(), Value::Array(edges));
+    if !arrows.is_empty() {
+        fields.insert(canvas::ARROWS.into(), Value::Array(arrows));
+    }
     let body = canvas.to_string();
     if let Some(problem) = canvas::problem(&body) {
         return Err(refused(&format!(
