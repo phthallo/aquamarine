@@ -69,11 +69,29 @@ opens under its button).
 
 Buttons and layout: `btn`, `btn-primary`, `btn-danger`, `btn-quiet`,
 `small`, `muted`, `empty`, `sr-only` (text only screen readers read),
-`actions`, `form-actions`, `section`, `count`, and `ext-icon` (a `span`
-with `data-icon`, see [Icons](#icons)).
+`actions`, `form-actions`, `section`, `count`, `ext-reading` (see
+[Page layout](#page-layout)), and `ext-icon` (a `span` with `data-icon`,
+see [Icons](#icons)).
 
 A view starts with `<header><h1>…</h1></header>`. Its `h1` is the
 page's heading for screen readers.
+
+## Page layout
+
+The app lays out a tab the way it lays out its own pages. The content
+starts at the page inset from the pane's left and top edges, which is
+smaller in a tile and on a phone. It is left-aligned and held to the
+reading width, as Search is. A view registered with `wide: true` fills
+the pane's width, as Calendar does. Use `wide` only for a layout that
+needs the room, such as a side column beside the content. In a wide
+view, put `ext-reading` on a page that is plain reading, such as a form,
+to hold it and the `header` before it to the reading width.
+
+You get the inset and the width without any CSS. Don't set padding,
+outer margins, a `max-width` or centring on your view's outer elements
+in [ui.style](#uistyle). `node script/widget-sweep.mjs insets` (in
+`clients/app`) fails when a tab's content starts or ends anywhere a
+built-in page's doesn't.
 
 ## ui.style
 

@@ -117,6 +117,6 @@
     "ext-link", "ext-summary", "ext-figures", "ext-figure", "chip",
     "ext-form", "ext-field", "ext-field-error", "ext-row", "ext-form-section", "ext-photo-field", "ext-check", "ext-toggle",
     "ext-inline", "ext-search", "ext-foot", "ext-needs-choice", "ext-inline-field", "ext-repeat", "ext-more", "ext-more-items",
-    "btn", "btn-primary", "btn-danger", "btn-quiet", "small", "muted", "empty", "sr-only", "actions", "form-actions", "section", "count", "ext-icon"
+    "btn", "btn-primary", "btn-danger", "btn-quiet", "small", "muted", "empty", "sr-only", "actions", "form-actions", "section", "count", "ext-reading", "ext-icon"
   ]
 }
