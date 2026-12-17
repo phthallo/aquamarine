@@ -116,6 +116,7 @@
 }
 .canvas-selection-bar { position: absolute; translate: -50% -100%; z-index: 1; white-space: nowrap; }
 .canvas-selection-bar.below { translate: -50% 0; }
+.canvas-connect-hint { padding: 0 8px; font-size: var(--text-sm); color: var(--ink-2); }
 .canvas-menu-anchor { position: fixed; width: 0; height: 0; overflow: hidden; }
 /* Key hints are no use without a keyboard. */
 @media (pointer: coarse) { [data-canvas-chrome] .canvas-keys { display: none; } }
@@ -192,7 +193,8 @@
 .canvas-world[data-level="title"] .canvas-card-title { font-size: max(var(--text-md), calc(var(--text-xs) / var(--canvas-zoom, 1))); }
 .canvas-group-label { position: absolute; bottom: 100%; left: 0; max-width: 100%; padding: 0 2px calc(var(--space) / 2); font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-.canvas-handle { position: absolute; width: 12px; height: 12px; border: 2px solid var(--accent); border-radius: 50%; background: var(--surface); }
+/* Above the arrows, whose hit lines start at the side handles. */
+.canvas-handle { position: absolute; z-index: 1; width: 12px; height: 12px; border: 2px solid var(--accent); border-radius: 50%; background: var(--surface); }
 .canvas-handle.edge { cursor: crosshair; }
 .canvas-handle[data-side="top"] { top: -7px; left: calc(50% - 6px); }
 .canvas-handle[data-side="bottom"] { bottom: -7px; left: calc(50% - 6px); }
@@ -226,7 +228,10 @@
 
 .canvas-edges { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
 .canvas-edge polyline { fill: none; stroke: var(--ink-3); stroke-width: 2; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
-.canvas-edge polyline.hit { stroke: transparent; stroke-width: 14; pointer-events: stroke; cursor: pointer; }
+/* Chromium hit-tests a non-scaling stroke at its scaled width, so the hit
+   line scales with the world and divides by the zoom instead. */
+.canvas-edge polyline.hit { stroke: transparent; stroke-width: calc(14px / var(--canvas-zoom, 1)); vector-effect: none; pointer-events: stroke; cursor: pointer; }
+@media (pointer: coarse) { .canvas-edge polyline.hit { stroke-width: calc(32px / var(--canvas-zoom, 1)); } }
 .canvas-edge.selected polyline:not(.hit) { stroke: var(--accent); }
 .canvas-edge text { fill: var(--ink-2); font-size: var(--text-sm); paint-order: stroke; stroke: var(--bg); stroke-width: 4px; pointer-events: all; }
 .canvas-edge-draft { fill: none; stroke: var(--accent); stroke-width: 2; stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; }

@@ -24,7 +24,7 @@ import { COARSE, NARROW, useMedia } from "../ui/responsive";
 import { addEdge, nodeId, deleteEdges, deleteNodes, duplicateNodes, extract, freeSpot, groupAround, insert, itemBoxes, labelEdge, moveNodes, moving, newNode, recolour, resizeNode, restack, setBackground, SHAPE_NAMES, snap, type NewKind } from "./edit";
 import { readInk, strokeAt, strokeBox, writeInk, type Stroke } from "./ink";
 import { colourStyle, customLine } from "./colour";
-import { COLOURS, PointMenu, SelectionBar, ZoomPill, type MenuEntry } from "./controls";
+import { COLOURS, ConnectBar, PointMenu, SelectionBar, ZoomPill, type MenuEntry } from "./controls";
 import { anchor, arrowPoints, Edges, facingSides, labelAt, snapEnd, type Point } from "./edges";
 import { allArrows, freeArrows, isFree, moveEnd, putArrow, writeArrows } from "./arrows";
 import { backgroundOf, BACKGROUNDS, baseName, fileNoteTitle, nodeField, parseCanvas, presetVar, serializeCanvas, shapeOf, type Arrow, type ArrowEnd, type Canvas, type CanvasNode, type Side } from "./model";
@@ -136,6 +136,10 @@ const SNAP = 6;
 // How near, in screen pixels, an arrow end dropped outside a card attaches to
 // it: wider for a finger, which hides the edge it aims at, and on e-ink.
 const END_REACH = { mouse: 16, touch: 28, eink: 32 };
+// How near, in screen pixels, a drag must come to the surface's edge to pan
+// it, and the most it pans a frame.
+const EDGE_PAN = 48;
+const PAN_STEP = 16;
 // Two taps on empty space this close together zoom in.
 const DOUBLE_TAP_MS = 300;
 const CHROME = "[data-canvas-chrome]";
@@ -246,9 +250,11 @@ export default function Surface(props: SurfaceProps) {
   const strokeHit = (clientX: number, clientY: number) => strokeAt(strokes(), at(clientX, clientY), HIT / view().zoom);
   const node = (id: string) => byId().get(id);
   const isSelected = (id: string) => selected().has(id);
-  // Keyboard connect: C on a selected card, then Tab or the arrow keys pick
-  // the card the arrow goes to.
-  const [linking, setLinking] = createSignal<{ from: string; to: string } | null>(null);
+  // Connect mode, from C, Connect or a tap on a side handle: a tap or click
+  // on a card connects to it and one on empty space leaves a free end
+  // there; Tab or the arrow keys pick a card (`to`, `from` until picked) and
+  // Enter connects. `side` is the handle's.
+  const [linking, setLinking] = createSignal<{ from: string; to: string; side?: Side | undefined } | null>(null);
   // Read by screen readers from a live region: what is selected, and what
   // the last keyboard step did.
   const [said, say] = createSignal("");
@@ -488,10 +494,11 @@ export default function Surface(props: SurfaceProps) {
     return { kind: "move", id, x, y, before: canvas(), ids, moved: false, box, others, only };
   }
 
+  const reachFor = (pointerType: string) => (document.documentElement.dataset.eink === "on" ? END_REACH.eink : pointerType === "mouse" ? END_REACH.mouse : END_REACH.touch);
+
   // Starts dragging `end` of `arrow`, a new one when `isNew`.
   function endDrag(e: PointerEvent, arrow: Arrow, end: ArrowEnd, isNew: boolean, to: Point) {
-    const reach = (document.documentElement.dataset.eink === "on" ? END_REACH.eink : e.pointerType === "mouse" ? END_REACH.mouse : END_REACH.touch);
-    setDrag({ kind: "edge", id: e.pointerId, arrow, isNew, end, origin: to, to, target: null, reach });
+    setDrag({ kind: "edge", id: e.pointerId, arrow, isNew, end, origin: to, to, target: null, reach: reachFor(e.pointerType) });
   }
 
   // A pointer down on a selected arrow's end handle.
@@ -499,16 +506,47 @@ export default function Surface(props: SurfaceProps) {
     lastPointer = e.pointerType;
     const arrow = edgeById().get(id);
     const p = arrow && arrowPoints(arrow, node);
-    if (props.readOnly || drawing || !arrow || !p || (e.pointerType === "mouse" && e.button !== 0)) return;
+    if (props.readOnly || drawing || (e.pointerType === "touch" && penDown()) || !arrow || !p || (e.pointerType === "mouse" && e.button !== 0)) return;
+    if (e.pointerType === "touch") touches.add(e.pointerId);
+    pointer = pressAt = { x: e.clientX, y: e.clientY };
+    dragged = false;
     e.preventDefault();
     root.setPointerCapture?.(e.pointerId);
     endDrag(e, arrow, end, false, end === "from" ? p[0] : p[p.length - 1]);
   }
 
+  const panPress = (e: PointerEvent) => e.button === 1 || space() || pressTool((root.dataset.inkTool ?? "select") as Tool, e) === "hand";
+
   function onPointerDown(e: PointerEvent) {
     lastPointer = e.pointerType;
+    pointer = pressAt = { x: e.clientX, y: e.clientY };
+    lastMove = null;
     if ((e.target as Element).closest(CHROME)) return;
-    setLinking(null);
+    if (e.pointerType === "pen") {
+      pens.add(e.pointerId);
+      gesture(fingers.penDown());
+      dropPalms();
+    }
+    // Fingers on the canvas while a pen is down are palms.
+    if (e.pointerType === "touch") {
+      if (penDown()) return;
+      touches.add(e.pointerId);
+    }
+    dragged = false;
+    if (linking()) {
+      // A finger's tap connects (gesture), so it can still pan and pinch.
+      if (e.pointerType === "touch") {
+        root.setPointerCapture?.(e.pointerId);
+        gesture(fingers.down(e, performance.now()));
+        return;
+      }
+      if (e.button === 0 && !panPress(e)) {
+        e.preventDefault();
+        connectAt(e.clientX, e.clientY);
+        return;
+      }
+      if (!panPress(e)) setLinking(null);
+    }
     if (labelling()) return;
     const target = e.target as Element;
     const editingId = editing();
@@ -523,21 +561,20 @@ export default function Surface(props: SurfaceProps) {
       if (props.readOnly || target.closest(TYPING)) return;
       // No pointer capture yet: a press that does not move is a click on
       // the control, which capture would send to the surface instead.
-      if (e.pointerType === "touch") { if (!drawing) gesture(fingers.down(e, performance.now())); }
+      if (e.pointerType === "touch") gesture(fingers.down(e, performance.now()));
       else if (e.pointerType !== "mouse" || e.button === 0) setDrag(moveDrag(e.pointerId, e.clientX, e.clientY));
       return;
     }
     // A finger on a selected card's handle resizes or connects like a mouse;
     // every other finger goes to the gesture model.
     if (e.pointerType === "touch" && !onSelectedHandle(target)) {
-      if (drawing) return;
       root.setPointerCapture?.(e.pointerId);
       gesture(fingers.down(e, performance.now()));
       return;
     }
     if (e.pointerType === "mouse" && e.button !== 0 && e.button !== 1) return;
     root.setPointerCapture?.(e.pointerId);
-    const panning = e.button === 1 || space() || pressTool((root.dataset.inkTool ?? "select") as Tool, e) === "hand";
+    const panning = panPress(e);
     const handle = target.closest<HTMLElement>("[data-handle]");
     const card = target.closest<HTMLElement>("[data-node]");
     if (!panning && handle && card && !props.readOnly) {
@@ -545,11 +582,9 @@ export default function Surface(props: SurfaceProps) {
       const id = card.dataset.node!;
       const n = node(id);
       if (!n) return;
-      if (handle.dataset.handle === "resize") setDrag({ kind: "resize", id: e.pointerId, x: e.clientX, y: e.clientY, before: canvas(), node: n });
-      else {
-        const side = handle.dataset.handle as Side;
-        endDrag(e, { id: "", fromNode: id, fromSide: side }, "to", true, anchor(n, side));
-      }
+      const which = nearestHandle(n, handle.dataset.handle!, e);
+      if (which === "resize") setDrag({ kind: "resize", id: e.pointerId, x: e.clientX, y: e.clientY, before: canvas(), node: n });
+      else endDrag(e, { id: "", fromNode: id, fromSide: which as Side }, "to", true, anchor(n, which as Side));
       return;
     }
     const hit = panning ? null : strokeHit(e.clientX, e.clientY) ?? card?.dataset.node;
@@ -573,8 +608,34 @@ export default function Surface(props: SurfaceProps) {
     setDrag({ kind: "pan", id: e.pointerId, x: e.clientX, y: e.clientY, start: view(), moved: false });
   }
 
+  // At a far zoom a card's handles overlap on screen, and the resize
+  // corner's touch area covers the side handles' ends. A finger takes the
+  // handle whose middle is nearest it.
+  function nearestHandle(n: CanvasNode, hit: string, e: PointerEvent): string {
+    if (e.pointerType === "mouse") return hit;
+    const p = local(e.clientX, e.clientY);
+    const spots: [string, Point][] = [["resize", { x: n.x + n.width, y: n.y + n.height }], ...(n.type === "group" ? [] : SIDES.map((s): [string, Point] => [s, anchor(n, s)]))];
+    let best = hit, gap = Infinity;
+    for (const [name, c] of spots) {
+      const s = toScreen(view(), c.x, c.y);
+      const d = Math.hypot(s.x - p.x, s.y - p.y);
+      if (d < gap || (d === gap && name === hit)) { best = name; gap = d; }
+    }
+    return best;
+  }
+
   function onPointerMove(e: PointerEvent) {
     if (e.pointerType === "touch") gesture(fingers.move(e, performance.now()));
+    const d = drag();
+    if (!d || e.pointerId !== d.id) return;
+    lastMove = e;
+    dragged ||= Math.hypot(e.clientX - pressAt.x, e.clientY - pressAt.y) >= CLICK_SLOP;
+    if (dragged && d.kind !== "pan") autoPan();
+    dragTo(e);
+  }
+
+  // A pointer drag at `e`.
+  function dragTo(e: PointerEvent) {
     const d = drag();
     if (!d || e.pointerId !== d.id) return;
     const far = "x" in d && Math.hypot(e.clientX - d.x, e.clientY - d.y) >= CLICK_SLOP;
@@ -624,6 +685,8 @@ export default function Surface(props: SurfaceProps) {
     moveEnd(d.arrow, d.end, d.target ?? { point: [d.to.x, d.to.y] });
 
   function onPointerUp(e: PointerEvent) {
+    pens.delete(e.pointerId);
+    touches.delete(e.pointerId);
     if (e.pointerType === "touch") gesture(fingers.up(e, performance.now()));
     const d = drag();
     if (!d || e.pointerId !== d.id) return;
@@ -643,8 +706,13 @@ export default function Surface(props: SurfaceProps) {
         boxSelect(d);
         break;
       case "edge": {
-        // A handle pressed and let go without moving changes nothing.
-        if (Math.hypot(d.to.x - d.origin.x, d.to.y - d.origin.y) * view().zoom < CLICK_SLOP) break;
+        // A side handle tapped or clicked without moving starts connect
+        // mode from that side; an arrow's end handle changes nothing.
+        if (Math.hypot(d.to.x - d.origin.x, d.to.y - d.origin.y) * view().zoom < CLICK_SLOP) {
+          const from = d.isNew ? node(d.arrow.fromNode as string) : undefined;
+          if (from) startLinking(from, false, d.arrow.fromSide);
+          break;
+        }
         const next = draggedArrow(d);
         if (!next) break;
         const arrow = d.isNew ? { ...next, id: nodeId() } : next;
@@ -656,6 +724,8 @@ export default function Surface(props: SurfaceProps) {
   }
 
   function onPointerCancel(e: PointerEvent) {
+    pens.delete(e.pointerId);
+    touches.delete(e.pointerId);
     if (e.pointerType === "touch") gesture(fingers.cancel(e));
     const d = drag();
     if (!d || d.id !== e.pointerId) return;
@@ -678,6 +748,61 @@ export default function Surface(props: SurfaceProps) {
   // answers a tap.
   let liveTouch = false;
   onCleanup(() => clearTimeout(pressTimer));
+  // Pens and fingers down on the surface, by pointer id. A pen on the
+  // Select tool reaches the surface; one that draws sets `drawing` instead.
+  const pens = new Set<number>();
+  const touches = new Set<number>();
+  const penDown = () => drawing || pens.size > 0;
+  // A pen came down: a finger's resize or arrow drag was a palm, and is
+  // put back. The gesture model drops the fingers it follows itself.
+  function dropPalms() {
+    const d = drag();
+    if (!d || !touches.has(d.id)) return;
+    if (d.kind === "move" || d.kind === "resize") setCanvas(d.before);
+    setDrag(null);
+  }
+
+  // Auto-pan: while a card, a box, a handle or an arrow end is dragged
+  // within EDGE_PAN of the surface's edge, the view pans towards it each
+  // frame, faster nearer the edge, and the dragged thing stays under the
+  // pointer.
+  let pressAt: Point = { x: 0, y: 0 };
+  // The pointer has moved past CLICK_SLOP since it came down.
+  let dragged = false;
+  let lastMove: PointerEvent | null = null;
+  let panFrame = 0;
+  onCleanup(() => cancelAnimationFrame(panFrame));
+  const edgeDrag = () => {
+    const d = drag();
+    if (held) return touchMoving();
+    if (!d || d.kind === "pan") return false;
+    return d.id === TOUCH_BOX ? !pressedAt : dragged;
+  };
+  function autoPan() {
+    if (panFrame || !edgeDrag()) return;
+    panFrame = requestAnimationFrame(() => {
+      panFrame = 0;
+      if (!pointer || !edgeDrag()) return;
+      const p = local(pointer.x, pointer.y);
+      const { width, height } = size();
+      const speed = (gap: number) => (gap < EDGE_PAN ? Math.ceil(PAN_STEP * Math.min(1, (EDGE_PAN - gap) / EDGE_PAN)) : 0);
+      const px = -(speed(width - p.x) || -speed(p.x));
+      const py = -(speed(height - p.y) || -speed(p.y));
+      if (!px && !py) return;
+      setView(panBy(view(), px, py));
+      const z = view().zoom;
+      const d = drag();
+      if (d?.kind === "move" || d?.kind === "resize") setDrag({ ...d, x: d.x + px, y: d.y + py });
+      else if (d?.kind === "marquee" && d.id === TOUCH_BOX) setDrag({ ...d, to: { x: d.to.x - px / z, y: d.to.y - py / z } });
+      if (held) {
+        held.dx -= px / z;
+        held.dy -= py / z;
+        setCanvas(moveNodes(held.before, held.ids, held.dx, held.dy));
+      }
+      if (lastMove) dragTo(lastMove);
+      autoPan();
+    });
+  }
 
   function onSelectedHandle(target: Element) {
     const id = target.closest("[data-handle]") && target.closest<HTMLElement>("[data-node]")?.dataset.node;
@@ -694,6 +819,7 @@ export default function Surface(props: SurfaceProps) {
     for (const g of out) {
       switch (g.type) {
         case "tap": {
+          if (linking()) { connectAt(g.x, g.y); break; }
           if (liveTouch) break;
           const id = itemAt(g.x, g.y);
           if (id && strokeById().has(id)) { setSelected(new Set([id])); break; }
@@ -720,6 +846,7 @@ export default function Surface(props: SurfaceProps) {
           break;
         }
         case "press": {
+          setLinking(null);
           pressedAt = { x: g.x, y: g.y };
           const id = itemAt(g.x, g.y);
           // On empty space the drag after a long press selects with a box.
@@ -748,6 +875,7 @@ export default function Surface(props: SurfaceProps) {
             setTouchMoving(true);
             setCanvas(moveNodes(held.before, held.ids, held.dx, held.dy));
           }
+          autoPan();
           break;
         }
         case "release": {
@@ -828,8 +956,8 @@ export default function Surface(props: SurfaceProps) {
     const link = linking();
     if (link) {
       done();
-      if (e.key === "Escape") { setLinking(null); say("Connecting cancelled"); return; }
-      if (e.key === "Enter") { connect(link.from, link.to); return; }
+      if (e.key === "Escape") { cancelLinking(); return; }
+      if (e.key === "Enter") { if (link.to !== link.from) connect(link.from, link.to); return; }
       const step = e.key === "Tab" ? (e.shiftKey ? -1 : 1) : e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
       if (step) pickTarget(step);
       return;
@@ -1187,7 +1315,7 @@ export default function Surface(props: SurfaceProps) {
           { label: "Bring to front", run: () => commit(restack(canvas(), ids, "front")), keys: "Mod+]" },
           { label: "Send to back", run: () => commit(restack(canvas(), ids, "back")), keys: "Mod+[" },
           ...(nodes.length + pen > 1 ? [{ label: "Group", run: group, keys: "Mod+G" }] : []),
-          ...(one && one.type !== "group" ? [{ label: "Connect to…", run: () => startLinking(one), keys: "C" }] : []),
+          ...(one && one.type !== "group" ? [{ label: "Connect to…", run: () => startLinking(one, fromKeys), keys: "C" }] : []),
           "-" as const,
           { label: "Delete", run: removeSelected, keys: "Delete", danger: true }
         ])
@@ -1238,20 +1366,48 @@ export default function Surface(props: SurfaceProps) {
     const made = props.readOnly ? null : groupAround(canvas(), selectedItems());
     if (made) { commit(made.canvas); setSelected(new Set([made.id])); }
   }
-  function startLinking(from: CanvasNode) {
-    if (!targets(from.id).length) return;
+  // `pick`: from the keyboard, the first card in reading order is picked.
+  function startLinking(from: CanvasNode, pick = true, side?: Side) {
     setSelected(new Set([from.id]));
-    setLinking({ from: from.id, to: from.id });
-    pickTarget(1);
+    setLinking({ from: from.id, to: from.id, side });
+    if (pick) pickTarget(1);
     root.focus({ preventScroll: true });
-    say(`Connect ${cardTitle(from)} to ${cardTitle(node(linking()!.to)!)}. Tab or arrow keys pick another card, Enter connects, Escape cancels.`);
+    const to = linking()!.to;
+    say(to === from.id
+      ? `Connect ${cardTitle(from)}: ${phone() ? "tap" : "click"} a card or a spot, or pick a card with Tab. Escape cancels.`
+      : `Connect ${cardTitle(from)} to ${cardTitle(node(to)!)}. Tab or arrow keys pick another card, Enter connects, Escape cancels.`);
+  }
+
+  // Connect mode's tap or click at a client point: onto the card there or
+  // within reach of one, else a free end at the point.
+  function connectAt(clientX: number, clientY: number) {
+    const link = linking();
+    if (!link || props.readOnly) return;
+    const p = at(clientX, clientY);
+    const target = snapEnd(canvas().nodes, p, reachFor(lastPointer) / view().zoom, link.from);
+    // A tap on the card it starts from leaves the mode on.
+    if (target?.node === link.from) return;
+    const next = moveEnd({ id: "", fromNode: link.from, ...(link.side ? { fromSide: link.side } : {}) }, "to", target ?? { point: [p.x, p.y] });
+    if (!next) return;
+    setLinking(null);
+    const arrow = { ...next, id: nodeId() };
+    commit(putArrow(canvas(), arrow));
+    setSelected(new Set([arrow.id]));
+    root.focus({ preventScroll: true });
+    const a = node(link.from), b = target && node(target.node);
+    if (a) say(`Arrow from ${cardTitle(a)} to ${b ? cardTitle(b) : "a point"}.`);
+  }
+  function cancelLinking() {
+    setLinking(null);
+    say("Connecting cancelled");
+    root.focus({ preventScroll: true });
   }
 
   // Where the selection bar sits: centred over the selection's top edge in
   // surface pixels, or under the selection when the top is too near.
   const bar = createMemo(() => {
     const d = drag();
-    if (props.readOnly || editing() || labelling() || linking() || (d && d.kind !== "pan") || touchMoving() || menu()) return null;
+    if (props.readOnly || editing() || labelling() || (d && d.kind !== "pan") || touchMoving() || menu()) return null;
     const nodes = selectedNodes();
     const edges = edgeList().filter((x) => selected().has(x.id));
     const pen = selectedStrokeIds().length;
@@ -1262,7 +1418,7 @@ export default function Surface(props: SurfaceProps) {
     const bottom = toScreen(view(), b.x, b.y + b.height);
     const below = top.y < 110;
     // The bar's width, roughly: its buttons and padding; kept on screen.
-    const half = ((!nodes.length ? 3 : nodes.length === 1 ? 5 : 4) * (phone() ? 44 : 28) + 12) / 2;
+    const half = linking() ? (phone() ? 120 : 100) : ((!nodes.length ? 3 : nodes.length === 1 ? 5 : 4) * (phone() ? 44 : 28) + 12) / 2;
     const x = Math.max(8 + half, Math.min(size().width - 8 - half, top.x));
     const y = below ? Math.min(bottom.y + 12, size().height - 120) : top.y - 12;
     if (y < 0 || y > size().height || bottom.x > size().width + b.width * view().zoom) return null;
@@ -1278,7 +1434,7 @@ export default function Surface(props: SurfaceProps) {
   const barActions = createMemo(() => {
     const kind = barKind();
     return [
-      ...(kind === "card" ? [{ label: "Connect", icon: <Spline size={14} />, run: () => { const one = bar()?.nodes[0]; if (one) startLinking(one); }, keys: "C" }] : []),
+      ...(kind === "card" ? [{ label: "Connect", icon: <Spline size={14} />, run: (e?: MouseEvent) => { const one = bar()?.nodes[0]; if (one) startLinking(one, e?.detail === 0); }, keys: "C" }] : []),
       ...(kind !== "arrows" ? [{ label: "Duplicate", icon: <Copy size={14} />, run: duplicate, keys: "Mod+D" }] : []),
       { label: "Delete", icon: <Trash2 size={14} />, run: removeSelected, keys: "Delete" }
     ];
@@ -1314,7 +1470,10 @@ export default function Surface(props: SurfaceProps) {
     get readOnly() { return !!props.readOnly; },
     setDrawing(on) {
       drawing = on;
-      if (on) gesture(fingers.penDown());
+      if (on) {
+        gesture(fingers.penDown());
+        dropPalms();
+      }
     },
     addText,
     addNew: (kind) => addNew(kind),
@@ -1388,7 +1547,7 @@ export default function Surface(props: SurfaceProps) {
             // cards it changes and not every card's attributes.
             const isOn = createMemo(() => isSelected(id));
             const isEditing = createMemo(() => editing() === id);
-            const isTarget = createMemo(() => { const d = drag(); return linking()?.to === id || (d?.kind === "edge" && d.target?.node === id && !!draggedArrow(d)); });
+            const isTarget = createMemo(() => { const d = drag(), link = linking(); return (link?.to === id && link.from !== id) || (d?.kind === "edge" && d.target?.node === id && !!draggedArrow(d)); });
             const handles = createMemo(() => !props.readOnly && !isEditing() && isOn() && selected().size === 1);
             return (
               <Show when={byId().get(id)}>
@@ -1453,11 +1612,15 @@ export default function Surface(props: SurfaceProps) {
       <ZoomPill zoom={view().zoom} onStep={(f) => setView(zoomAt(view(), size().width / 2, size().height / 2, f))} onFit={() => setView(fitView())} onActual={zoomActual}
         onSelection={selectedItems().length ? zoomToSelection : undefined} />
       <Show when={bar()}>{(b) => (
-        <SelectionBar x={b().x} y={b().y} below={b().below}
-          // For cards and arrows only: strokes keep the colour they were drawn in.
-          colour={b().nodes.length || b().edges.length ? { value: colourOf([...b().nodes, ...b().edges].map((x) => x.id)) || "none", choose: (v) => setColour([...b().nodes, ...b().edges].map((x) => x.id), v) } : undefined}
-          actions={barActions()}
-          onMore={(p) => openMenu(p.x, p.y, true)} />
+        <Show when={linking()} fallback={
+          <SelectionBar x={b().x} y={b().y} below={b().below}
+            // For cards and arrows only: strokes keep the colour they were drawn in.
+            colour={b().nodes.length || b().edges.length ? { value: colourOf([...b().nodes, ...b().edges].map((x) => x.id)) || "none", choose: (v) => setColour([...b().nodes, ...b().edges].map((x) => x.id), v) } : undefined}
+            actions={barActions()}
+            onMore={(p) => openMenu(p.x, p.y, true)} />
+        }>
+          <ConnectBar x={b().x} y={b().y} below={b().below} hint={phone() ? "Tap a card or a spot" : "Click a card or a spot"} onCancel={cancelLinking} />
+        </Show>
       )}</Show>
       <Show when={menu()} keyed>{(m) => <PointMenu at={m.at} label={m.label} entries={m.entries} onClose={() => { setMenu(null); root.focus({ preventScroll: true }); }} />}</Show>
     </div>

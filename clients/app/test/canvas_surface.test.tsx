@@ -5,6 +5,7 @@ import Surface, { type InkSlot } from "../src/canvas/surface";
 import { HOLD_MS as PRESS_MS } from "../src/ui/press";
 import { readInk, writeInk } from "../src/canvas/ink";
 import { parseCanvas, serializeCanvas, type Canvas, type CanvasNode } from "../src/canvas/model";
+import { allArrows, freeArrows } from "../src/canvas/arrows";
 
 const card = (id: string, x: number, y = 0, extra: Partial<CanvasNode> = {}): CanvasNode =>
   ({ id, type: "text", text: `Card ${id}`, x, y, width: 100, height: 100, ...extra }) as CanvasNode;
@@ -714,6 +715,150 @@ describe("canvas surface", () => {
     f.down(100, 100);
     f.move(200, 200);
     expect(surface.querySelector<HTMLElement>(".canvas-world")!.style.transform).not.toBe(world);
+  });
+
+  it("connects by tap after Connect: a tap on a card connects to it, one on empty space leaves a free end there, and Cancel ends the mode", () => {
+    const { saved, surface } = mount({ nodes: [card("A", 0), card("B", 300)], edges: [] });
+    const f = finger(surface);
+    const v = view(surface);
+    const screen = (x: number, y: number) => [x * v.zoom + v.x, y * v.zoom + v.y] as const;
+    let now = 0;
+    const tap = (id: string | null, x: number, y: number) => {
+      if (id) f.on(id);
+      now += 1000;
+      f.at(now);
+      f.down(...screen(x, y));
+      f.up(...screen(x, y));
+    };
+    const connect = () => surface.querySelector<HTMLElement>('button[aria-label="Connect"]')!.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+    const hint = () => surface.querySelector('[role=toolbar][aria-label="Connect"]');
+
+    tap("A", 50, 50);
+    connect();
+    expect(hint()?.textContent).toContain("a card or a spot");
+    // No card is picked for the keyboard until Tab.
+    expect(surface.querySelector(".canvas-card.target")).toBeNull();
+    // A tap on the card it starts from leaves the mode on.
+    tap("A", 50, 50);
+    expect(hint()).not.toBeNull();
+    tap("B", 350, 50);
+    expect(saved().edges.map((e) => [e.fromNode, e.toNode])).toEqual([["A", "B"]]);
+    expect(hint()).toBeNull();
+
+    tap("A", 50, 50);
+    connect();
+    tap(null, 150, 400);
+    expect(freeArrows(saved()).map((a) => [a.fromNode, a.to])).toEqual([["A", [150, 400]]]);
+
+    tap("A", 50, 50);
+    connect();
+    [...hint()!.querySelectorAll("button")].find((b) => b.textContent === "Cancel")!.click();
+    expect(hint()).toBeNull();
+    const arrows = allArrows(saved()).length;
+    tap("B", 350, 50);
+    expect([allArrows(saved()).length, selectedIds(surface)]).toEqual([arrows, ["B"]]);
+  });
+
+  it("gives a finger the nearest handle where a small card's handles overlap at a far zoom: the right handle connects, the corner resizes, and a tap on a side handle starts connecting from that side", () => {
+    // A far card makes the fit zoom about a quarter, so W is about 50×20 px on screen.
+    const { saved, surface } = mount({ nodes: [card("W", 0, 0, { width: 200, height: 80 }), card("Far", 3000, 1500)], edges: [] });
+    const f = finger(surface);
+    f.on("W");
+    const v = view(surface);
+    expect(v.zoom).toBeLessThan(0.3);
+    const screen = (x: number, y: number) => [x * v.zoom + v.x, y * v.zoom + v.y] as const;
+    f.down(...screen(100, 40));
+    f.up(...screen(100, 40));
+    const corner = () => surface.querySelector<HTMLElement>('[data-node="W"] [data-handle="resize"]')!;
+    let id = 20;
+    // Every touch lands on the corner's area, which covers the right handle here.
+    const touch = (type: string, [x, y]: readonly [number, number]) => {
+      const e = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0 });
+      Object.defineProperties(e, { pointerType: { value: "touch" }, pointerId: { value: id } });
+      (type === "pointerdown" ? corner() : surface).dispatchEvent(e);
+    };
+    const drag = (from: readonly [number, number], to: readonly [number, number]) => {
+      id++;
+      touch("pointerdown", from);
+      touch("pointermove", to);
+      touch("pointerup", to);
+    };
+
+    drag(screen(200, 40), screen(400, 300));
+    expect(freeArrows(saved()).map((a) => [a.fromNode, a.fromSide])).toEqual([["W", "right"]]);
+
+    f.down(...screen(100, 40));
+    f.up(...screen(100, 40));
+    drag(screen(200, 80), screen(300, 160));
+    expect(saved().nodes.find((n) => n.id === "W")).toMatchObject({ width: 300, height: 160 });
+
+    // Tapped, not dragged: connect mode from the right side, then a tap on a spot.
+    const arrows = freeArrows(saved()).length;
+    drag(screen(300, 80), screen(300, 80));
+    f.at(7000);
+    f.down(...screen(600, 400));
+    f.up(...screen(600, 400));
+    expect(freeArrows(saved()).slice(arrows).map((a) => [a.fromNode, a.fromSide, a.to])).toEqual([["W", "right", [600, 400]]]);
+  });
+
+  it("ignores a finger on a handle while a pen is down, and puts back a resize a finger started once a pen comes down", () => {
+    let slot!: InkSlot;
+    const { surface, bodies } = mount({ nodes: [card("A", 0)], edges: [] }, (s) => (slot = s));
+    const f = finger(surface);
+    f.on("A");
+    f.down(400, 300);
+    f.up(400, 300);
+    const corner = surface.querySelector<HTMLElement>('[data-handle="resize"]')!;
+    const width = () => surface.querySelector<HTMLElement>('[data-node="A"]')!.style.width;
+    const palm = (type: string, x: number, y: number) => {
+      const e = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0 });
+      Object.defineProperties(e, { pointerType: { value: "touch" }, pointerId: { value: 9 } });
+      (type === "pointerdown" ? corner : surface).dispatchEvent(e);
+    };
+    const pen = pointer(surface, "pen");
+    // With Shift, so the pen's box keeps A selected.
+    pen.down(700, 500, { shiftKey: true });
+    palm("pointerdown", 500, 400);
+    palm("pointermove", 600, 500);
+    palm("pointerup", 600, 500);
+    pen.up(700, 500);
+    expect([width(), bodies.length]).toEqual(["100px", 0]);
+    // The same finger resizes once the pen is up; a stroke starting puts it back.
+    palm("pointerdown", 500, 400);
+    palm("pointermove", 600, 500);
+    expect(width()).not.toBe("100px");
+    slot.setDrawing(true);
+    palm("pointerup", 600, 500);
+    expect([width(), bodies.length]).toEqual(["100px", 0]);
+  });
+
+  it("pans towards the edge a dragged card is held near, every frame, keeping the card under the pointer", () => {
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (f: FrameRequestCallback) => frames.push(f));
+    vi.stubGlobal("cancelAnimationFrame", () => {});
+    onTestFinished(() => { vi.unstubAllGlobals(); });
+    const { saved, surface } = mount({ nodes: [card("A", 0), card("B", 200, 400)], edges: [] });
+    const v = view(surface);
+    const a = surface.querySelector<HTMLElement>('[data-node="A"]')!;
+    const mouse = (type: string, x: number, y: number) => {
+      const e = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0 });
+      Object.defineProperties(e, { pointerType: { value: "mouse" }, pointerId: { value: 1 } });
+      (type === "pointerdown" ? a : surface).dispatchEvent(e);
+    };
+    const start = [50 * v.zoom + v.x, 50 * v.zoom + v.y] as const;
+    mouse("pointerdown", ...start);
+    mouse("pointermove", 795, start[1]);
+    for (let i = 0; i < 3 && frames.length; i++) frames.shift()!(0);
+    const panned = v.x - view(surface).x;
+    expect(panned).toBe(45);
+    mouse("pointerup", 795, start[1]);
+    expect(saved().nodes.find((n) => n.id === "A")!.x).toBeCloseTo((795 - start[0] + panned) / v.zoom, 0);
+    // A still pointer in the middle pans nothing.
+    frames.length = 0;
+    mouse("pointerdown", 400, 300);
+    mouse("pointermove", 420, 300);
+    frames.shift()?.(0);
+    expect(frames).toEqual([]);
   });
 
   it("draws a group around the selection with Ctrl+G, and moving the group moves the cards inside it", () => {

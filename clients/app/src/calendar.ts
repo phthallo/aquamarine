@@ -50,8 +50,8 @@ export function lanes<T>(items: Timed<T>[], hourHeight = HOUR_HEIGHT): Placed<T>
 
 // As lanes, with at most `max` lanes in a cluster. A cluster that needs more
 // shows its first `max` lanes, and the blocks of the others go in `more`.
-export function fitLanes<T>(items: Timed<T>[], max: number, hourHeight = HOUR_HEIGHT): { placed: Placed<T>[]; more: More<T>[] } {
-  const drawnMs = (MIN_BLOCK_HEIGHT / hourHeight) * 3600000;
+export function fitLanes<T>(items: Timed<T>[], max: number, hourHeight = HOUR_HEIGHT, least = MIN_BLOCK_HEIGHT): { placed: Placed<T>[]; more: More<T>[] } {
+  const drawnMs = (least / hourHeight) * 3600000;
   const result: Placed<T>[] = [];
   const more: More<T>[] = [];
   let cluster: { timed: Timed<T>; lane: number }[] = [];
@@ -100,13 +100,13 @@ export function lanesThatFit(width: number): number {
 }
 
 // Pixel box of one placed block in a column whose first row is `firstHour`.
-export function blockStyle(block: Placed<unknown>, firstHour: number, hourHeight = HOUR_HEIGHT, tz?: string): Record<string, string> {
+export function blockStyle(block: Placed<unknown>, firstHour: number, hourHeight = HOUR_HEIGHT, tz?: string, least = MIN_BLOCK_HEIGHT): Record<string, string> {
   const startHour = hoursOf(block.start, tz);
   const minutes = Math.max(0, (block.end.getTime() - block.start.getTime()) / 60000);
   const lane = `(100% - ${block.capped ? MORE_STRIP : FREE_STRIP}px) / ${block.lanes}`;
   return {
     top: `${Math.round((startHour - firstHour) * hourHeight)}px`,
-    height: `${Math.round(Math.max((minutes / 60) * hourHeight, MIN_BLOCK_HEIGHT))}px`,
+    height: `${Math.round(Math.max((minutes / 60) * hourHeight, least))}px`,
     left: `calc(${lane} * ${block.lane} + 2px)`,
     width: `calc(${lane} - 4px)`
   };
