@@ -30,3 +30,7 @@
 @media (max-width: 767.98px), (pointer: coarse) and (max-height: 500px) {
   .canvas-ink-tools { left: 8px; translate: none; max-width: calc(100% - 16px - 64px); gap: 0; }
 }
+/* The same in a canvas a sidebar narrows, as on a tablet. */
+@container (max-width: 600px) {
+  .canvas-ink-tools { left: 8px; translate: none; max-width: calc(100% - 16px - 64px); gap: 0; }
+}

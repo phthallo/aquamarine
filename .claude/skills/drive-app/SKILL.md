@@ -66,6 +66,22 @@ flock /home/phthallo/.cache/aquamarine-cargo.lock env PATH=/home/phthallo/.rustu
 that leaves `/<account>/app` or lands on the wrong route, and prints where
 its screenshots and server log are.
 
+## Touch walk
+
+After a change to drags, the hold menu, the docked keyboard toolbar, the
+canvas on touch or the calendar on touch, run the touch walk against the
+same drive-server and a `seed --long` workspace:
+
+```
+node script/touch-walk.mjs [--size phone|tablet|eink|all] [--only <scene regex>] [--shots <dir>]
+```
+
+It sends real touch input (CDP `Input.dispatchTouchEvent`) at 390 × 844,
+820 × 1180 and 702 × 936 in the e-ink look, prints `pass` or `FAIL` with
+the reason for each scene, saves a screenshot of each, and exits 1 on any
+failure. The scenes are listed at the top of the script. Run it under the
+browser lock with a 3G scope, and set `TMPDIR` to a folder on disk.
+
 ## Performance
 
 After a change that could slow loading, opening notes, typing or lists, run

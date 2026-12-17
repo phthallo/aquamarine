@@ -101,6 +101,8 @@
   background-size: calc(var(--space) * 3) calc(var(--space) * 3);
   outline: none;
   cursor: default;
+  /* For the toolbar and zoom pill, which a sidebar can squeeze on a tablet. */
+  container-type: inline-size;
 }
 /* The pattern's size and position follow the view (surface.tsx). */
 /* Lines are fainter than dots, which cover less of the surface. */
@@ -112,6 +114,9 @@
 .canvas-zoom { position: absolute; right: max(var(--space), env(safe-area-inset-right)); bottom: max(var(--space), env(safe-area-inset-bottom)); }
 .canvas-zoom-level { min-width: 52px; padding: 0 6px; font-variant-numeric: tabular-nums; }
 @media (max-width: 767.98px) {
+  .canvas-zoom > .icon-btn { display: none; }
+}
+@container (max-width: 600px) {
   .canvas-zoom > .icon-btn { display: none; }
 }
 .canvas-selection-bar { position: absolute; translate: -50% -100%; z-index: 1; white-space: nowrap; }
