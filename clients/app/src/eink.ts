@@ -107,9 +107,8 @@ ${E}[data-theme] {
   color-scheme: light;
 }
 ${E} :is(.c-gray, .c-blue, .c-teal, .c-green, .c-amber, .c-rose, .c-violet) { --c: #000000; --c-dark: #000000; --c-ink: #000000; }
-/* Google's branding guidelines allow only Google's own button themes and the
-   colour G, so the Google button keeps its light theme, off the grey levels. */
-${E}[data-theme] { --gsi-fill: #ffffff; --gsi-line: #747775; --gsi-ink: #1f1f1f; --gsi-logo-bg: transparent; }
+/* The colour G sits on the white page, with no circle behind it. */
+${E}[data-theme] { --gsi-logo-bg: transparent; }
 
 ${E} .icon-btn, ${E} .icon-btn[data-size="sm"], ${E} .icon-btn[data-size="touch"], ${E} .workspace .tabs .icon-btn { min-width: 48px; min-height: 48px; }
 ${E} .tab { padding-right: 56px; }
