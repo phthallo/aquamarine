@@ -77,7 +77,7 @@
     { "name": "ui.readForm", "args": "collection or schema, fields, { fields }", "description": "Turns the fields a `ui.form` sent into `{ data, errors, ok }` that match the schema; an emptied field is `null`." },
     { "name": "ui.html", "args": "template literal", "description": "A tagged template that escapes every value except the output of another `ui` call or `ui.raw(text)`. Lists are joined; `null`, `undefined` and booleans render nothing. `ui.escape(text)` escapes one value." },
     { "name": "ui.confirm", "args": "{ label, action, value, message, body, confirm, danger, small }", "description": "A button that asks first, in the app's own dialog, then calls `action`." },
-    { "name": "ui.date", "args": "value, { relative }", "description": "A `<time>` for an ISO date or time: \"5 Nov\", or \"in 3 days\" with `relative`, with the full date on hover." },
+    { "name": "ui.date", "args": "value, { relative }", "description": "A `<time>` for an ISO date or time, or `--MM-DD` for a day with no year: \"5 Nov\" in the workspace's date format, or \"in 3 days\" with `relative`, with the full date on hover." },
     { "name": "ui.stats", "args": "[{ label, value, hint }]", "description": "A row of number tiles." },
     { "name": "ui.progress", "args": "value, max, { label, text }", "description": "A progress bar with \"value / max\" or `text` beside it." },
     { "name": "ui.checklist", "args": "items, { action, label(item), checked(item), value(item) }", "description": "Checkboxes that call `action(name, { value, item })` when ticked or unticked." },

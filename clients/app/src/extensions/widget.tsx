@@ -15,7 +15,7 @@ import { WidgetBody } from "~/ui/widget";
 const PURIFY = {
   FORBID_TAGS: ["img", "picture", "source", "video", "audio", "iframe", "object", "embed", "svg", "math", "link", "style", "form", "input", "textarea", "select"],
   FORBID_ATTR: ["style", "srcset", "src", "action", "formaction", "ping", "background", "poster"],
-  ADD_ATTR: ["data-command", "data-note", "data-chart", "data-points", "data-icon", "data-icon-only", "data-collapse"],
+  ADD_ATTR: ["data-command", "data-note", "data-chart", "data-points", "data-icon", "data-icon-only", "data-collapse", "data-date", "data-relative"],
   ALLOW_DATA_ATTR: false
 };
 

@@ -607,9 +607,11 @@ aquamarine.ui.date("2026-11-05")               // 5 Nov
 aquamarine.ui.date(record.updated_at, { relative: true })  // 3 hours ago
 ```
 
-A `<time>` with the full date and time on hover. A date without a time
-(`YYYY-MM-DD`) is that day wherever the person is. The year shows when it
-is not this year.
+A `<time>` with the full date and time on hover, written in the
+workspace's date format and the person's time format, as the app's own
+dates are. A date without a time (`YYYY-MM-DD`) is that day wherever the
+person is, and `--MM-DD` is a day with no year, such as a birthday whose
+year is unknown. The year shows when it is not this year.
 
 ## ui.stats
 

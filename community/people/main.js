@@ -77,7 +77,7 @@ const TIME = /^\d{2}:\d{2}$/;
 const SINCE = /^\d{4}(-\d{2}(-\d{2})?)?$/;
 
 // Shown once, on the next render after "Remind me" or a save with a
-// calendar problem.
+// calendar problem. It is markup: escape what goes in.
 let notice = "";
 let problem = "";
 // Errors shown under their field on the edit form, by field name.
@@ -154,18 +154,13 @@ function nextOccurrence(value, from = today()) {
   return { date: next, days: Math.round((next - from) / DAY), years: year ? next.getFullYear() - year : null };
 }
 
-function dateText(value, withYear = true) {
-  const m = DATE.exec(value || "");
-  if (!m) return escape(value);
-  const year = m[1] && withYear;
-  const date = new Date(year ? Number(m[1]) : 2000, Number(m[2]) - 1, Number(m[3]));
-  return date.toLocaleDateString(undefined, year ? { day: "numeric", month: "long", year: "numeric" } : { day: "numeric", month: "long" });
-}
-
-// A date on the page, in the app's own format when the year is known.
+// A date in the workspace's date format, without a year for "--04-12".
 function shownDate(value) {
   const m = DATE.exec(value || "");
-  return m && m[1] ? String(aquamarine.ui.date(`${m[1]}-${m[2]}-${m[3]}`)) : dateText(value);
+  if (!m) return escape(value);
+  // Aquamarine 0.1.2's ui.date reads "--MM-DD" as a day in 2001; its kit has no ui.undo.
+  if (m[1] || aquamarine.ui.undo) return String(aquamarine.ui.date(value));
+  return new Date(2000, Number(m[2]) - 1, Number(m[3])).toLocaleDateString(undefined, { day: "numeric", month: "long" });
 }
 
 function whenText(days) {
@@ -174,14 +169,9 @@ function whenText(days) {
   return `In ${days} days`;
 }
 
+// "3 days ago", with the date on hover.
 function ago(isoDate) {
-  const days = Math.round((today() - new Date(`${isoDate}T00:00:00`)) / DAY);
-  if (days < 0) return days === -1 ? "tomorrow" : `in ${-days} days`;
-  if (days === 0) return "today";
-  if (days === 1) return "yesterday";
-  if (days < 60) return `${days} days ago`;
-  if (days < 730) return `${Math.round(days / 30)} months ago`;
-  return `${Math.round(days / 365)} years ago`;
+  return String(aquamarine.ui.date(isoDate, { relative: true }));
 }
 
 // The workspace's currency, read on each render of a person; amounts owed
@@ -439,9 +429,6 @@ function deleteLink(action, id, what) {
   return `<button type="button" class="btn-quiet small people-remove" data-action="${action}" data-value="${escape(id)}" aria-label="Delete ${what}" title="Delete ${what}"><span class="ext-icon" data-icon="x"></span></button>`;
 }
 
-function timeTag(date) {
-  return `<time title="${escape(dateText(date))}">${escape(ago(date))}</time>`;
-}
 
 // The people a person knows: those listed on their record, and those who
 // list them, with the relationship turned round.
@@ -519,7 +506,7 @@ function overviewTab(record, everyone, interactions) {
   const tags = record.tags || [];
   const summary = p.close?.kind && p.close.summary ? prose(p.close.summary) : "";
   const empty = !about.length && !details.length && !reach.length && !rels && !dates.length && !tags.length;
-  return quickLog(record, everyone, lastTalked ? timeTag(lastTalked) : "") +
+  return quickLog(record, everyone, lastTalked ? ago(lastTalked) : "") +
     (tags.length ? `<p class="ext-tag-chips">${tags.map((t) => aquamarine.ui.tag(t)).join("")}</p>` : "") +
     facts([...dates, ...details]) +
     section("About", about.length || summary ? facts(about) + summary : "") +
@@ -540,7 +527,7 @@ function notesSection(record) {
 function logItem(record, i, byId) {
   const others = (i.data.person_ids || []).filter((id) => id !== record.id).map((id) => byId.get(id)).filter(Boolean);
   return `<li><div class="people-log-head"><strong>${escape(KINDS[i.data.kind] || "Note")}</strong>` +
-    `<span class="muted">${i.data.date ? timeTag(i.data.date) : "Undated"}${i.data.time ? ` at ${escape(i.data.time)}` : ""}</span>` +
+    `<span class="muted">${i.data.date ? ago(i.data.date) : "Undated"}${i.data.time ? ` at ${escape(i.data.time)}` : ""}</span>` +
     `${others.length ? `<span class="muted">with ${others.map((o) => escape(o.data.name)).join(", ")}</span>` : ""}` +
     `${i.data.event_id ? `<span class="muted">On your calendar</span>` : ""}` +
     deleteLink("forget", i.id, "this log entry") + `</div>` +
@@ -552,7 +539,7 @@ const RECORD_REF = /^[a-z0-9][a-z0-9-]{1,63}\/[\w-]{1,64}$/;
 const refsOf = (value) => [...new Set([value].flat().map((v) => String(v ?? "")).filter((r) => RECORD_REF.test(r)))].slice(0, 20);
 
 function simpleItem(title, date, detail, remove) {
-  return `<li><div class="people-log-head"><strong>${title}</strong><span class="muted">${timeTag(date)}</span>${detail ? `<span class="muted">${detail}</span>` : ""}${remove}</div></li>`;
+  return `<li><div class="people-log-head"><strong>${title}</strong><span class="muted">${ago(date)}</span>${detail ? `<span class="muted">${detail}</span>` : ""}${remove}</div></li>`;
 }
 
 // Everything that happened with and to a person, newest first, under the
@@ -640,7 +627,7 @@ function giftsTab(record, everyone, gifts) {
     `<span class="ext-row-end"><button type="button" class="btn-quiet small" data-action="gift_given" data-value="${escape(g.id)}">Given</button>` +
     deleteLink("gift_remove", g.id, "this gift") + `</span></div></li>`).join("");
   const pastRows = past.map((g) =>
-    `<li><div class="people-log-head"><strong>${title(g)}</strong><span class="muted">${g.data.status === "given" ? "Given" : "Received"}${g.data.date ? ` ${escape(ago(g.data.date))}` : ""}</span>${occasion(g)}` +
+    `<li><div class="people-log-head"><strong>${title(g)}</strong><span class="muted">${g.data.status === "given" ? "Given" : "Received"}${g.data.date ? ` ${ago(g.data.date)}` : ""}</span>${occasion(g)}` +
     `<span class="ext-row-end">${deleteLink("gift_remove", g.id, "this gift")}</span></div></li>`).join("");
   const { ui } = aquamarine;
   const statusOptions = Object.entries(GIFT_STATUS).map(([k, label]) => `<option value="${k}">${label}</option>`).join("");
@@ -672,7 +659,7 @@ function moneyTab(record, everyone, debts) {
       `${d.data.reason ? `<span class="muted">${escape(d.data.reason)}</span>` : ""}` +
       (others(d) ? `<span class="muted">split with ${others(d)}</span>` : "") +
       (d.data.total && d.data.total !== d.data.amount ? `<span class="muted">${money(d.data.total)} in all</span>` : "") +
-      `${d.data.date ? `<span class="muted">${timeTag(d.data.date)}</span>` : ""}` +
+      `${d.data.date ? `<span class="muted">${ago(d.data.date)}</span>` : ""}` +
       `<span class="ext-row-end">${d.data.settled ? "" : `<button type="button" class="btn-quiet small" data-action="settle" data-value="${escape(d.id)}">Paid back</button>`}` +
       deleteLink("debt_remove", d.id, "this debt") + `</span></div></li>`;
   };
@@ -1003,7 +990,7 @@ aquamarine.views.register({
       ]);
       currency = info?.currency ?? null;
       const counts = { gifts: gifts.filter((g) => g.data.status === "idea").length, money: debts.filter((d) => !d.data.settled).length };
-      const shown = notice ? `<p class="ext-notice" role="status">${escape(notice)}</p>` : "";
+      const shown = notice ? `<p class="ext-notice" role="status">${notice}</p>` : "";
       notice = "";
       const body = tab === "timeline" ? timelineTab(record, everyone, interactions, gifts, debts)
         : tab === "gifts" ? giftsTab(record, everyone, gifts)
@@ -1277,7 +1264,7 @@ aquamarine.views.register({
       if (!next) return;
       const title = birthday ? `${person.name}'s birthday` : `${person.name}: ${d.label}`;
       await aquamarine.tasks.create({ title, due_on: iso(next.date), ...(next.years ? { notes: `Turns ${next.years}` } : {}) });
-      notice = `Added the task “${title}” for ${dateText(iso(next.date), false)}.`;
+      notice = `Added the task “${escape(title)}” for ${shownDate(`--${iso(next.date).slice(5)}`)}.`;
     }
   }
 });

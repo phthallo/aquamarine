@@ -201,7 +201,7 @@ A device run of an extension's workflow, where notes are end-to-end encrypted, i
 | `aquamarine.ui.readForm` | `collection or schema, fields, { fields }` | Turns the fields a `ui.form` sent into `{ data, errors, ok }` that match the schema; an emptied field is `null`. |
 | `aquamarine.ui.html` | `template literal` | A tagged template that escapes every value except the output of another `ui` call or `ui.raw(text)`. Lists are joined; `null`, `undefined` and booleans render nothing. `ui.escape(text)` escapes one value. |
 | `aquamarine.ui.confirm` | `{ label, action, value, message, body, confirm, danger, small }` | A button that asks first, in the app's own dialog, then calls `action`. |
-| `aquamarine.ui.date` | `value, { relative }` | A `<time>` for an ISO date or time: "5 Nov", or "in 3 days" with `relative`, with the full date on hover. |
+| `aquamarine.ui.date` | `value, { relative }` | A `<time>` for an ISO date or time, or `--MM-DD` for a day with no year: "5 Nov" in the workspace's date format, or "in 3 days" with `relative`, with the full date on hover. |
 | `aquamarine.ui.stats` | `[{ label, value, hint }]` | A row of number tiles. |
 | `aquamarine.ui.progress` | `value, max, { label, text }` | A progress bar with "value / max" or `text` beside it. |
 | `aquamarine.ui.checklist` | `items, { action, label(item), checked(item), value(item) }` | Checkboxes that call `action(name, { value, item })` when ticked or unticked. |

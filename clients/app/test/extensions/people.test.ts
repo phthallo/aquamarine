@@ -29,8 +29,8 @@ function communityFetch(url: string) {
 
 afterEach(() => vi.useRealTimers());
 
-async function running(list: Record<string, unknown>[], ai = false) {
-  const server = fakeServer({});
+async function running(list: Record<string, unknown>[], ai = false, preferences: Record<string, string> = {}) {
+  const server = fakeServer({ preferences });
   for (const data of list) server.state.records.push({ id: crypto.randomUUID(), extension_id: "people", collection: "people", data, tags: [] });
   const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
   server.me.user.ai_enabled = ai;
@@ -162,15 +162,26 @@ describe("A person's overview", () => {
     const overview = await page(host, ana);
     const rows = (dl: Element) => [...dl.querySelectorAll("dt")].map((dt) => [dt.textContent, dt.nextElementSibling?.textContent]);
     const [facts, reach] = [...overview.querySelectorAll("dl")];
-    // Dates follow the device locale, so CI (en-US) and a local en-AU run differ.
-    const day = (iso: string) => new Date(`${iso}T00:00`).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
     expect(rows(facts)).toEqual([
-      ["Birthday", `${day("1990-11-07")} turns 36 in 4 daysAdd a task`],
-      ["Anniversary", `${day("2020-11-20")} in 17 daysAdd a task`],
-      ["Started at work", day("2024-02-12")],
+      ["Birthday", "7 Nov 1990 turns 36 in 4 daysAdd a task"],
+      ["Anniversary", "20 Nov 2020 in 17 daysAdd a task"],
+      ["Started at work", "12 Feb 2024"],
       ["Food", "Vegetarian"]
     ]);
     expect(rows(reach).map(([label]) => label)).toEqual(["Mobile", "Email"]);
+  });
+
+  it("writes dates in the workspace's date format, a day with no year included", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-03T09:00:00"));
+    const { store, host, ids: [ana] } = await running([{ name: "Ana", birthday: "--11-07", dates: [{ label: "Started at work", date: "2024-02-12" }] }], false, { date_format: "mdy" });
+    await host.viewAction("people", "people", "log", { kind: "call", date: "2026-11-01", summary: "Rang" }, ana);
+    const el = document.createElement("div");
+    el.innerHTML = prepareHtml(sanitizeView(await host.renderView("people", "people", ana)), store);
+    const dates = [...el.querySelectorAll("dl")[0].querySelectorAll("dd time")].map((t) => [t.textContent, t.getAttribute("title")]);
+    expect(dates).toEqual([["Nov 7", "Nov 7"], ["02/12/2024", "Mon 02/12/2024"]]);
+    // A relative date keeps its words and shows the date on hover.
+    expect(el.querySelector(".people-quicklog-last time")!.getAttribute("title")).toBe("Sun 11/01/2026");
   });
 
   it("has no filled button, shows Favorite as a pressed star, and keeps Edit in the header row", async () => {

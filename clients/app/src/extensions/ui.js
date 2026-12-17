@@ -68,14 +68,17 @@ const pad = (n) => String(n).padStart(2, "0");
 
 // Dates ------------------------------------------------------------------------
 
-// "2026-11-05" is a day in the person's timezone, not midnight UTC.
+// "2026-11-05" is a day in the person's timezone, not midnight UTC, and
+// "--11-05" a day of the year with no year.
 function parseDate(value) {
-  if (value instanceof Date) return { date: value, dayOnly: false };
+  if (value instanceof Date) return { date: value, kind: "time" };
   const s = String(value ?? "");
   const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
-  if (day) return { date: new Date(+day[1], +day[2] - 1, +day[3]), dayOnly: true };
+  if (day) return { date: new Date(+day[1], +day[2] - 1, +day[3]), kind: "day" };
+  const yearless = /^--(\d{2})-(\d{2})$/.exec(s);
+  if (yearless) return { date: new Date(2000, +yearless[1] - 1, +yearless[2]), kind: "yearless" };
   const date = new Date(s);
-  return Number.isNaN(date.getTime()) ? null : { date, dayOnly: false };
+  return Number.isNaN(date.getTime()) ? null : { date, kind: "time" };
 }
 
 function relative(date, dayOnly, now) {
@@ -93,22 +96,26 @@ function relative(date, dayOnly, now) {
   return rtf.format(Math.round(days / 365), "year");
 }
 
-function absolute(date, dayOnly, now) {
-  const options = { day: "numeric", month: "short" };
-  if (date.getFullYear() !== now.getFullYear()) options.year = "numeric";
-  if (!dayOnly) { options.hour = "numeric"; options.minute = "2-digit"; }
-  return date.toLocaleString(undefined, options);
-}
+// The app's default date_format ("4 Nov 2026"). The app writes each
+// `time.ext-time` again in the person's date_format and time_format before
+// the frame shows it (enhance.ts), so the extension never needs them.
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const dayMonth = (d) => `${d.getDate()} ${MONTHS[d.getMonth()]}`;
+const clock = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 
 export function formatDate(value, { relative: rel = false } = {}) {
   const parsed = parseDate(value);
   if (!parsed) return new Html("");
-  const { date, dayOnly } = parsed;
+  const { date, kind } = parsed;
   const now = new Date();
-  const iso = dayOnly ? `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}` : date.toISOString();
-  const full = date.toLocaleString(undefined, dayOnly ? { dateStyle: "full" } : { dateStyle: "full", timeStyle: "short" });
-  const shown = rel ? relative(date, dayOnly, now) : absolute(date, dayOnly, now);
-  return html`<time class="ext-time" datetime="${iso}" title="${full}">${shown}</time>`;
+  const ymd = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  const iso = kind === "yearless" ? `--${ymd.slice(5)}` : kind === "day" ? ymd : date.toISOString();
+  const time = kind === "time" ? ` ${clock(date)}` : "";
+  const full = kind === "yearless" ? dayMonth(date) : `${DAYS[date.getDay()]} ${dayMonth(date)} ${date.getFullYear()}${time}`;
+  const year = kind !== "yearless" && date.getFullYear() !== now.getFullYear() ? ` ${date.getFullYear()}` : "";
+  const shown = rel && kind !== "yearless" ? relative(date, kind === "day", now) : `${dayMonth(date)}${year}${time}`;
+  return html`<time class="ext-time" datetime="${iso}" title="${full}" data-date="${kind}"${raw(attr("data-relative", rel && kind !== "yearless"))}>${shown}</time>`;
 }
 
 // Forms ------------------------------------------------------------------------

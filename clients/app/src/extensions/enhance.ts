@@ -4,7 +4,7 @@
 import type { Store } from "../store";
 import { drawIcons, iconElement } from "./icons";
 import { hostFor } from "./hosts";
-import { isoDate, noteTitle } from "../format";
+import { fmtDayLabel, fmtDayMonth, fmtFullDate, fmtTime, isoDate, noteTitle } from "../format";
 import { coreSuggestions, linkPill, linkedFrom, parseCoreRef, type Backlink, type Pill } from "../links";
 import { tagName } from "../collection_keys";
 
@@ -151,6 +151,23 @@ export async function fillHostParts(html: string, store: Store | null, extension
   return root.innerHTML;
 }
 
+// A `ui.date` in the person's date and time formats. A day with no year
+// keeps month names in the numeric formats, as fmtShortRange does.
+function timeText(kind: string, value: string, formats: { date: string; time: string }) {
+  if (kind === "yearless") {
+    const m = /^--(\d{2})-(\d{2})$/.exec(value);
+    if (!m) return null;
+    const monthFirst = formats.date === "month_day" || formats.date === "mdy";
+    const text = fmtDayMonth(new Date(2000, +m[1] - 1, +m[2]), monthFirst ? "month_day" : "day_month");
+    return { text, full: text };
+  }
+  const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  const date = day ? new Date(+day[1], +day[2] - 1, +day[3]) : new Date(value);
+  if (Number.isNaN(date.getTime()) || (kind === "day") !== !!day) return null;
+  const time = kind === "time" ? ` ${fmtTime(value, formats.time)}` : "";
+  return { text: `${fmtDayLabel(date, undefined, formats.date)}${time}`, full: `${fmtFullDate(date, formats.date)}${time}` };
+}
+
 // Cleaned HTML with the named icons drawn in and each note picker's
 // starting page title, as the frame should show it.
 export function prepareHtml(html: string, store: Store | null) {
@@ -166,6 +183,13 @@ export function prepareHtml(html: string, store: Store | null) {
     input.removeAttribute("data-label");
     const folder = store?.pages.get(input.value);
     if (folder?.kind === "folder" && !folder.archived_at) input.dataset.label = folder.title || "Untitled";
+  });
+  const formats = { date: store?.pref("date_format") || "day_month", time: store?.pref("time_format") || "24h" };
+  root.querySelectorAll<HTMLElement>("time.ext-time[data-date]").forEach((el) => {
+    const shown = timeText(el.dataset.date || "", el.getAttribute("datetime") || "", formats);
+    if (!shown) return;
+    el.title = shown.full;
+    if (!el.hasAttribute("data-relative")) el.textContent = shown.text;
   });
   const colors = store?.tagColors ?? {};
   root.querySelectorAll<HTMLElement>("[data-tag]").forEach((chip) => {
