@@ -3040,6 +3040,9 @@ body:has(.today-tray .composer, .canvas-page) .ai-pill-ask:not(:focus-within, :h
 /* The status toast from notify.ts. Keyed on its id: page tree rows also carry `.note`. */
 #note {
   position: fixed;
+  /* The text wraps and its buttons stay together at the end of the line. */
+  display: flex;
+  align-items: center;
   left: 50%;
   /* --note-lift (notify.ts) clears a bar or dialog along the bottom. */
   bottom: calc(24px + var(--note-lift, 0px));
