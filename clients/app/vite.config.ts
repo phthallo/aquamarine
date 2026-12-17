@@ -7,6 +7,7 @@ import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import type { Plugin } from "vite";
 import { precacheList } from "./src/sw/precache";
+import { NO_COLOR_MIX, colorMixFallback } from "./src/color_mix_fallback";
 
 const repo = fileURLToPath(new URL("../..", import.meta.url));
 const src = fileURLToPath(new URL("./src/", import.meta.url));
@@ -117,10 +118,42 @@ function hoverOnlyWithPointer() {
 }
 hoverOnlyWithPointer.postcss = true;
 
+// After each rule that uses color-mix(), the same rule with plain colours
+// for browsers without it (src/color_mix_fallback.ts). Keyframes can't hold
+// @supports, so their flashes go without a colour there. Tailwind writes its
+// own fallback rule before an @supports (color: color-mix()) block, taking
+// the first colour, which for a 6% ink tint (ui/button.tsx) is solid ink;
+// that rule gets the same plain colour instead.
+function colorMixFallbacks() {
+  return {
+    postcssPlugin: "color-mix-fallbacks",
+    OnceExit(root: any, { postcss }: any) {
+      root.walkRules((rule: any) => {
+        const mixed = rule.nodes.filter((n: any) => n.type === "decl" && /color-mix\(/i.test(n.value));
+        if (!mixed.length) return;
+        const parent = rule.parent;
+        if (parent.type === "atrule" && parent.name === "supports" && /^\(color:\s*color-mix/.test(parent.params)) {
+          const before = parent.prev();
+          if (before?.type !== "rule" || before.selector !== rule.selector) return;
+          for (const d of mixed) before.walkDecls(d.prop, (f: any) => { f.value = colorMixFallback(d.prop, d.value); });
+          return;
+        }
+        for (let p = parent; p; p = p.parent) {
+          if (p.type === "atrule" && (/keyframes$/.test(p.name) || (p.name === "supports" && p.params.includes("color-mix")))) return;
+        }
+        const copy = rule.clone({ nodes: [] });
+        for (const d of mixed) copy.append(d.clone({ value: colorMixFallback(d.prop, d.value) }));
+        rule.after(postcss.atRule({ name: "supports", params: NO_COLOR_MIX }).append(copy));
+      });
+    }
+  };
+}
+colorMixFallbacks.postcss = true;
+
 // Tauri serves the built files from dist and runs the dev server on 1420.
 export default defineConfig({
   plugins: [solid(), tailwindcss(), removeStaleAssets(), versionFile(), preloadWasm(), serviceWorker()],
-  css: { postcss: { plugins: [hoverOnlyWithPointer()] } },
+  css: { postcss: { plugins: [hoverOnlyWithPointer(), colorMixFallbacks()] } },
   clearScreen: false,
   // Extensions compare their minAppVersion against __APP_VERSION__.
   define: {

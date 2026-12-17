@@ -11,6 +11,7 @@ import fieldProblemSource from "./field_problem.js?raw";
 import { runFrame } from "./frame.js";
 import { RELAY, type Port } from "./sandbox";
 import { themeLook } from "../theme";
+import { COLOR_MIX, withoutColorMix } from "../color_mix_fallback";
 
 // A "card" is a widget on a Today card, which has no height of its own and
 // grows to its content like a view.
@@ -81,10 +82,12 @@ function appStylesheet() {
 }
 
 // The extension's sheet comes before the theme's, so the person's custom CSS
-// still wins.
+// still wins. The app's sheet, read back from the page, already carries its
+// color-mix() fallbacks; the others get them here.
 function styleMessage(kind: FrameKind, ownCss: string) {
   if (!look) return null;
-  return { t: "style", dataset: look.dataset, sheets: [appStylesheet(), ...(ownCss ? [ownCss] : []), ...look.sheets, FRAME_CSS[kind]] };
+  const plain = typeof globalThis.CSS?.supports === "function" && !CSS.supports(COLOR_MIX) ? withoutColorMix : (css: string) => css;
+  return { t: "style", dataset: look.dataset, sheets: [appStylesheet(), ...(ownCss ? [plain(ownCss)] : []), ...look.sheets.map(plain), FRAME_CSS[kind]] };
 }
 
 // After an extension's `ui.style` sheet changes.
