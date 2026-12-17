@@ -22,9 +22,9 @@
     "name": "People",
     "description": "A People tab for the people in your life: photos, ways to reach them, how you met, what they are to you, relationships, birthdays on your calendar, hangouts, life events, gift ideas, money owed, notes and a timeline of when you last talked.",
     "author": "Aquamarine",
-    "version": "2.14.0",
+    "version": "2.15.0",
     "url": "people/",
-    "sha256": "894f5b804399ceaf68839b0764f0daf0a6665db26364f11ddd67b48cd7b82c92"
+    "sha256": "ba2f61927f7cedc85adad2fa530a45df76b46b3e930105eea4a8b48536188977"
   },
   {
     "id": "personal",

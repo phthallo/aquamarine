@@ -3376,12 +3376,15 @@ describe("extension tabs", () => {
 
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date(2026, 11, 20));
+    let reminded;
     try {
-      await act("remind", { value: "birthday" }, ada);
+      reminded = await host.viewAction("people", "people", "remind", { value: "birthday" }, ada);
     } finally {
       vi.useRealTimers();
     }
     expect([...store.tasks.values()].find((t) => t.title === "Ada's birthday")).toMatchObject({ due_on: "2027-12-10" });
+    expect(reminded.toast).toEqual({ text: `Added the task “Ada's birthday” for ${new Date(2027, 11, 10).toLocaleDateString(undefined, { day: "numeric", month: "long" })}`, undo: null });
+    expect(await host.renderView("people", "people", ada)).not.toContain("Added the task");
 
     await act("gift", { gift_status: "idea", gift_title: "Punch cards" }, ada);
     await act("debt", { debt_direction: "they_owe", debt_amount: "30" }, ada);
