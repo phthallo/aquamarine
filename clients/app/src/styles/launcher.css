@@ -1,6 +1,7 @@
 /* The desktop launcher window (screens/launcher.tsx): the whole window,
-   with no sidebar. */
-.launcher { box-sizing: border-box; height: 100vh; display: flex; flex-direction: column; background: var(--bg); color: var(--ink); border: 1px solid var(--line); overflow: hidden; }
+   with no sidebar. `main`, because the palette dialog carries .launcher
+   too, and Settings › Shortcuts loads this sheet into the app. */
+main.launcher { box-sizing: border-box; height: 100vh; display: flex; flex-direction: column; background: var(--bg); color: var(--ink); border: 1px solid var(--line); overflow: hidden; }
 .launcher-tabs { display: flex; gap: 4px; padding: 8px 10px 0; flex: none; }
 .launcher-tabs button { border: 0; background: none; padding: 6px 10px; border-radius: var(--radius); color: var(--ink-3); font: inherit; font-size: var(--text-sm); cursor: pointer; }
 .launcher-tabs button[aria-selected="true"] { color: var(--ink); background: var(--option-active); }
