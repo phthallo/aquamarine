@@ -4,7 +4,7 @@ There is no Supernote emulator. Ratta publishes none, and Chauvet (Android 11 on
 
 ## Option 1: old Chromium at the Nomad's size
 
-`old-chromium.mjs` loads a page in a desktop Chromium of a chosen major version, at 702 × 936 CSS px and a device pixel ratio of 2 (the Nomad's 1404 × 1872 panel), with touch emulation, `prefers-reduced-motion` not set, and an Android WebView user agent. It prints the engine's version, `CSS.supports` and `matchMedia` results, page errors and the number of running animations, and saves `color.png` and `eink.png` (grey, 16 levels).
+`old-chromium.mjs` loads a page in a desktop Chromium of a chosen major version, at 749 × 998 CSS px and a device pixel ratio of 1.875 (the Nomad's 1404 × 1872 panel at density 300, as adb reports it; `nomad.mjs` holds the size), with touch emulation, `prefers-reduced-motion` not set, and an Android WebView user agent. It prints the engine's version, `CSS.supports` and `matchMedia` results, page errors and the number of running animations, and saves `color.png` and `eink.png` (grey, 16 levels).
 
 ```sh
 systemd-run --user --wait --collect --pipe --same-dir --slice=aquamarine-agents.slice \
@@ -25,7 +25,7 @@ python3 -m http.server 47813 --bind 127.0.0.1 --directory dist &
 node script/eink/old-chromium.mjs 111 --session --url 'http://127.0.0.1:47813/#/today'
 ```
 
-Stop both servers afterwards. `--size` and `--dpr` change the viewport; DPR 2 is a guess until the Phase 0 probe reports the real one. At 702 CSS px the app uses its phone layout, with the bottom bar.
+Stop both servers afterwards. `--size` and `--dpr` change the viewport. At 749 CSS px the app uses its phone layout, with the bottom bar.
 
 Measured on 2026-12-16 against a build of main at e68e9d32 (with `public/browser_check.js`):
 
@@ -50,7 +50,7 @@ The e-ink look, motion and bold text are settings of one device, kept in `localS
 
 Set them in the browser's console and reload, or let a script do it:
 
-- `node script/drive.mjs --size 702x936 --dpr 2 --touch eink go today screenshot /tmp/eink-today.png`: the `eink` step sets the first two keys and reloads; from then on each screenshot is drawn in 16 greys, and each `go` and `screenshot` fails if an animation is still running a second later. Use 960x1280 for the Manta.
+- `node script/drive.mjs --size 749x998 --dpr 1.875 --touch eink go today screenshot /tmp/eink-today.png`: the `eink` step sets the first two keys and reloads; from then on each screenshot is drawn in 16 greys, and each `go` and `screenshot` fails if an animation is still running a second later. Use 960x1280 for the Manta.
 - `node script/widget-sweep.mjs screens --eink`: every screen in the e-ink look at both Supernote sizes and in a 1396 × 468 desktop window, failing on text that overflows or a box that scrolls sideways. `node script/widget-sweep.mjs --eink --kinds calendar-screen,today --shots <dir>` puts screens and widgets in tiles in the same look.
 
 Inside a systemd scope with `MemoryMax`, set `TMPDIR` to a folder on disk (for example `TMPDIR=$HOME/.cache/eink-tmp`) for drive.mjs and widget-sweep.mjs. Chromium keeps its profile in `TMPDIR`, which is `/tmp` and so tmpfs by default; tmpfs pages count against the scope as shared memory, and a reload (as the `eink` step does) grew it past 4 GB, which got the whole scope killed.

@@ -77,7 +77,7 @@ node script/touch-walk.mjs [--size phone|tablet|eink|all] [--only <scene regex>]
 ```
 
 It sends real touch input (CDP `Input.dispatchTouchEvent`) at 390 × 844,
-820 × 1180 and 702 × 936 in the e-ink look, prints `pass` or `FAIL` with
+820 × 1180 and the Nomad's 749 × 998 in the e-ink look, prints `pass` or `FAIL` with
 the reason for each scene, saves a screenshot of each, and exits 1 on any
 failure. The scenes are listed at the top of the script. Run it under the
 browser lock with a 3G scope, and set `TMPDIR` to a folder on disk.

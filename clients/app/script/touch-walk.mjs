@@ -5,8 +5,9 @@
 //   node script/drive.mjs seed --long        once: a workspace with 300 tasks
 //   node script/touch-walk.mjs [--size phone|tablet|eink|all] [--only <scene regex>] [--shots <dir>]
 //
-// Sizes: phone 390 × 844, tablet 820 × 1180 and e-ink 702 × 936 (the e-ink
-// look and motion off), each at DPR 2 with a touch screen. Every run adds its
+// Sizes: phone 390 × 844 and tablet 820 × 1180 at DPR 2, and e-ink 749 × 998
+// at DPR 1.875 (the Nomad, script/eink/nomad.mjs, with the e-ink look and
+// motion off), each with a touch screen. Every run adds its
 // own canvases, events and note to drive.mjs's workspace, so runs don't
 // depend on each other. Scenes:
 //
@@ -35,6 +36,7 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { NOMAD } from "./eink/nomad.mjs";
 
 const app = fileURLToPath(new URL("..", import.meta.url));
 const state = join(process.env.XDG_STATE_HOME || join(homedir(), ".local/state"), "aquamarine-drive");
@@ -44,7 +46,7 @@ const option = (name, fallback) => { const i = args.indexOf(name); return i >= 0
 const SIZES = {
   phone: { viewport: { width: 390, height: 844 } },
   tablet: { viewport: { width: 820, height: 1180 } },
-  eink: { viewport: { width: 702, height: 936 }, eink: true }
+  eink: { viewport: { width: NOMAD.width, height: NOMAD.height }, dpr: NOMAD.deviceScaleFactor, eink: true }
 };
 const which = option("--size", "all");
 const sizes = which === "all" ? Object.keys(SIZES) : which.split(",");
@@ -99,8 +101,8 @@ const browser = await chromium.launch({ headless: true });
 let failed = 0;
 
 async function open(size, { fit = true } = {}) {
-  const { viewport, eink } = SIZES[size];
-  const context = await browser.newContext({ viewport, deviceScaleFactor: 2, hasTouch: true, isMobile: true });
+  const { viewport, dpr = 2, eink } = SIZES[size];
+  const context = await browser.newContext({ viewport, deviceScaleFactor: dpr, hasTouch: true, isMobile: true });
   const page = await context.newPage();
   page.on("pageerror", (e) => { failed++; console.log(`  page error: ${e.message}`); });
   await page.addInitScript(([s, eink, fit]) => {
