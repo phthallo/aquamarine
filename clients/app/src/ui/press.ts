@@ -22,6 +22,10 @@ export interface PressHandlers {
   // to the pressed element at the finger, which opens the record menu and
   // Kobalte menu triggers; iOS sends none of its own.
   onMenu?(at: { x: number; y: number }): void;
+  // Shows the hold in place of the element's pressed and lifted states, for
+  // an element too big to tint, such as a calendar day: true at the hold,
+  // false when the press ends, before `onDragStart` or `onMenu`.
+  onHold?(held: boolean): void;
 }
 
 // While a finger holds or drags something, moving it must not scroll the
@@ -51,10 +55,12 @@ export function blockTouchScroll(e: TouchEvent) {
 export function press(e: PointerEvent, el: HTMLElement, h: PressHandlers) {
   const win = el.ownerDocument.defaultView!;
   let held = false;
-  el.dataset.pressed = "";
+  const marks = !h.onHold;
+  if (marks) el.dataset.pressed = "";
   const timer = setTimeout(() => {
     held = true;
-    el.dataset.lifted = "";
+    if (marks) el.dataset.lifted = "";
+    h.onHold?.(true);
     holdScroll(true);
     tick();
   }, HOLD_MS);
@@ -92,6 +98,7 @@ export function press(e: PointerEvent, el: HTMLElement, h: PressHandlers) {
     delete el.dataset.lifted;
     for (const [type, fn] of on) win.removeEventListener(type, fn as EventListener, true);
     holdScroll(false);
+    if (held) h.onHold?.(false);
   }
   for (const [type, fn] of on) win.addEventListener(type, fn as EventListener, true);
 }
@@ -107,6 +114,29 @@ export interface Moving {
   // Where the drag came to rest, and the timer for the target's `rest`.
   still?: { x: number; y: number; timer: ReturnType<typeof setTimeout> };
   frame?: number;
+  lifted?: Lifted;
+}
+
+interface Lifted { row: HTMLElement; css: string; box: DOMRect; from?: { x: number; y: number }; tx: number; ty: number }
+
+// A list row (`data-lift`) that a finger drags follows it itself, out of
+// the list's flow, so the list closes behind it.
+export function lift(d: Moving, row: HTMLElement) {
+  const box = row.getBoundingClientRect();
+  d.lifted = { row, css: row.style.cssText, box, tx: 0, ty: 0 };
+  Object.assign(row.style, { position: "fixed", left: `${box.left}px`, top: `${box.top}px`, width: `${box.width}px`, margin: "0", zIndex: "var(--z-toast)", pointerEvents: "none" });
+  row.dataset.lifted = "";
+}
+
+// Keeps the lifted row where the finger has taken it. An ancestor with
+// layout containment or a transform holds fixed elements in place of the
+// window, so the row is measured and corrected on every move.
+function follow(l: Lifted, e: MouseEvent) {
+  l.from ??= { x: e.clientX, y: e.clientY };
+  const now = l.row.getBoundingClientRect();
+  l.tx += l.box.left + e.clientX - l.from.x - now.left;
+  l.ty += l.box.top + e.clientY - l.from.y - now.top;
+  l.row.style.translate = `${l.tx}px ${l.ty}px`;
 }
 
 const REST_MS = 700;
@@ -117,6 +147,7 @@ const REST_MS = 700;
 // as the target under a still finger changes; `live` says the drag is on.
 export function moved(d: Moving, e: MouseEvent, changed: boolean, again: (e: MouseEvent) => void, live: () => boolean) {
   d.last = e;
+  if (d.lifted) follow(d.lifted, e);
   if (changed || !d.still || Math.hypot(e.clientX - d.still.x, e.clientY - d.still.y) > SLOP) {
     clearTimeout(d.still?.timer);
     const target = d.target;
@@ -137,6 +168,10 @@ export function stopped(d: Moving) {
   clearTimeout(d.still?.timer);
   if (d.frame) cancelAnimationFrame(d.frame);
   holdScroll(false);
+  if (d.lifted) {
+    d.lifted.row.style.cssText = d.lifted.css;
+    delete d.lifted.row.dataset.lifted;
+  }
 }
 
 // Scrolls the nearest area under the pointer that can still scroll towards

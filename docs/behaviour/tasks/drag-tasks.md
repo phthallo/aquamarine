@@ -2,16 +2,13 @@
 
 ## Summary
 
-A task can be dragged and dropped to change one thing about it: its day, project, board column, priority, scheduled time or place on screen. What a drop does depends on where the task is dropped, not on where it started. There are two kinds of drag, which look alike but start differently:
+A task can be dragged and dropped to change one thing about it: its day, project, board column, priority, scheduled time or place on screen. What a drop does depends on where the task is dropped, not on where it started. Cards in the task views ([task views](task-views.md)), task rows and calendar blocks (in Today's timeline and cards, search results, tag screens, task widgets and the calendar) all use the app's pointer drag: a mouse starts it after 5 px of movement, a finger or pen after a 400 ms hold ([drag and drop](../foundations/drag-and-drop.md)). In Today's timeline the Now row's title, planned tasks and the tasks suggested for free time can be dragged.
 
-- **Cards in the task views** ([task views](task-views.md)) use the browser's own drag. A card is dragged by pressing on it and moving.
-- **Task rows and calendar blocks** (in Today's timeline and cards, search results, tag screens, task widgets and the calendar) use the app's pointer drag, which starts after 5 px of movement ([actions and input](../foundations/actions-and-input.md#becoming-extended)). In Today's timeline the Now row's title, planned tasks and the tasks suggested for free time can be dragged.
-
-Both kinds can be dropped on the same places outside the task views: the sidebar's Today entry and, when shown, its Unscheduled link, the project row's "Unscheduled" and project chips, a calendar day column, and the edge of a pane. Cards reorder by drag in Kanban columns and in List groups other than "Done" (also when the List is filtered to a project): a card dropped between two others goes there, and the new order of that column or group is queued as one "reorder tasks" write. A List group takes only its own cards. List groups sort by day first, so the order shows among tasks on the same day and among tasks with no date.
+All of them can be dropped on the same places outside the task views: the sidebar's Today entry and, when shown, its Unscheduled link, the project row's "Unscheduled" and project chips, a calendar day column, and the edge of a pane. A task view's places take only the view's own tasks. Cards reorder by drag in Kanban columns and in List groups other than "Done" (also when the List is filtered to a project): while the drag is over the column or group, a gap the height of the dragged card opens where it would land; a card dropped there goes there, and the new order of that column or group is queued as one "reorder tasks" write. "Move up" and "Move down" in a card's menu do the same one place at a time ([drag and drop](../foundations/drag-and-drop.md#without-dragging)). A List group takes only its own cards. List groups sort by day first, so the order shows among tasks on the same day and among tasks with no date.
 
 ## The simple case
 
-The user drags a card from the "Backlog" column of Kanban to "Doing". The column lights up as the pointer enters it. They let go. The card is in "Doing" at once and the change is sent to the server in the background ([records and sync](../foundations/records-and-sync.md)).
+The user drags a card from the "Backlog" column of Kanban to "Doing". As the pointer enters "Doing", its cards move apart where the card would land. They let go. The card is in "Doing" at once and the change is sent to the server in the background ([records and sync](../foundations/records-and-sync.md)).
 
 ## The interaction, event by event
 
@@ -27,7 +24,7 @@ stateDiagram-v2
 
 ### Starting
 
-- **A card in a task view** is draggable when the view can move cards, which is true on the Lists screen and in a task list widget. The press does not start a drag until the browser decides the pointer has moved far enough; the distance is the browser's, not the 5 px of the app's own drag. A card carries the task's id.
+- **A card in a task view** is draggable when the view can move cards, which is true on the Lists screen and in a task list widget. It starts like a task row.
 - **A task row or calendar block**: a left-button press on the row or block, then a move of 5 px. A press on a text field, close button or the check button does not start a drag. A press that stays under 5 px is a click and opens the task ([actions and input](../foundations/actions-and-input.md)).
 - **The "next up" card** on Today is dragged the same way.
 
@@ -39,12 +36,12 @@ Releasing under the threshold is a click. Pressing a card and releasing without 
 
 ### Becoming extended
 
-Once the drag is under way a preview of the task's title follows the pointer. Places that accept a task are marked as the pointer passes over them: a highlighted column or day in a view, the sidebar entry, a project chip, a time range in the calendar, or the edge of a pane. Places that do not accept a task are not marked.
+Once the drag is under way a preview of the task's title follows the pointer; on touch, a card or row follows the finger itself ([drag and drop](../foundations/drag-and-drop.md#becoming-extended)). Places that accept a task are marked as the pointer passes over them: a gap in a Kanban column or List group, a tinted column or day in other views, the sidebar entry, a project chip, a time range in the calendar, or the edge of a pane. Places that do not accept a task are not marked.
 
 ### While extended
 
 - The pointer can go over any part of the window and over other panes. Only accepting places react.
-- Escape ends a pointer drag at once with nothing moved. For a card, Escape cancels the browser's drag.
+- Escape ends the drag at once with nothing moved.
 - Any other key is ignored.
 - The rest of the app keeps running; tasks that change elsewhere redraw.
 
@@ -70,7 +67,7 @@ Skyline, Stream and Workload accept no drops. List groups accept only their own 
 
 | Variant | Set at the start | Changed while extended |
 |---|---|---|
-| Card in a task view | Browser drag; works with the mouse. | No effect. |
+| Card in a task view | Pointer drag, as a row. | No effect. |
 | Row or block | Pointer drag with a 5 px threshold. | No effect. |
 | Right click | Opens the context menu; never starts a drag. | No effect. |
 | Done task | A row cannot be moved to a day, project, "Unscheduled" or slot. A Kanban card can. | No effect. |
@@ -137,9 +134,7 @@ The user is left on the same screen with the task where it was, or where the dro
 ## Open questions and verification
 
 - **Reordering has no undo.** Dragging a card back is another reorder.
-- **Not confirmed:** a native drag to the sidebar or a pane is bridged from the browser's drag. A `dragend` listener on the document clears the bridge when the drag ends outside the window; this was not run.
-- **Not confirmed:** how far a card must move to start the browser's drag, which differs by platform.
 - **Not confirmed:** Matrix drops on a done task.
-- Kept tests in `clients/app/test/task_views.test.tsx`: "moves a due date, or a scheduled time keeping its clock time"; "completes on the Done column and reopens when leaving it"; "puts a card dropped between two cards of a Kanban column there, and a card from another column too"; "reorders a List group by drag and takes no cards from other groups". Contract case `tasks/reorder`. The calendar drag-to-slot test belongs to [calendar events](../calendar/calendar-events.md). No kept test covers the sidebar, project chip, pane or Matrix drops.
+- Kept tests in `clients/app/test/task_views.test.tsx`: "moves a due date, or a scheduled time keeping its clock time"; "completes on the Done column and reopens when leaving it"; "puts a card dropped between two cards of a Kanban column there, and a card from another column too"; "reorders a List group by drag and takes no cards from other groups". `clients/app/test/record_menu.test.tsx` "moves a task up or down its List group in place of a drag, and offers no move the group's day order would undo". Contract case `tasks/reorder`. The calendar drag-to-slot test belongs to [calendar events](../calendar/calendar-events.md). No kept test covers the sidebar, project chip, pane or Matrix drops.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

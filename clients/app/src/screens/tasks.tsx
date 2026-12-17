@@ -52,7 +52,7 @@ export function TaskRow(props: { store: Store; task: Task; showTime?: boolean; s
     else finishTask(props.store, live().id);
   };
   return (
-    <div class={done() ? "task done" : overdue() ? "task overdue" : "task"} tabIndex={-1} data-task-id={live().id} onClick={() => taskSheet(props.store, live().id)} {...draggable(() => ({ type: "task", task_id: live().id }), () => live().title)}>
+    <div class={done() ? "task done" : overdue() ? "task overdue" : "task"} tabIndex={-1} data-task-id={live().id} data-lift onClick={() => taskSheet(props.store, live().id)} {...draggable(() => ({ type: "task", task_id: live().id }), () => live().title)}>
       <Show when={props.showTime}><span class="time">{store().clock(live().scheduled_at)}</span></Show>
       <CheckButton done={done()} label={live().title} onCheck={toggle} />
       <div class="body">

@@ -23,7 +23,7 @@ import { WorkspaceList } from "./workspace_list";
 import { Popover, PopoverTrigger, PopoverContent } from "~/ui/popover";
 import { Palette, dayWords, isMac, isPaletteKey, keyLabel, paletteKeys, type Command, type Icon, type PaletteItem } from "./palette";
 import { SETTINGS_TABS, confirmSignOut, settingsTabSlug } from "./settings_tabs";
-import { checkServerVersion, copyDiagnostics, updateAvailable, versionsTitle } from "./settings/about";
+import { checkServerVersion, copyDiagnostics, updateAvailable, versionsTitle } from "./settings/version";
 import { Bug, CalendarDays, CalendarRange, ChartColumn, Columns2, Ellipsis, Keyboard, LayoutDashboard, LayoutTemplate, PanelLeftClose, PanelLeftOpen, Pencil, Redo2, SquareX, Trash2, Undo2, History } from "lucide-solid";
 import { weekStart } from "../calendar";
 import { newFromTemplate } from "./templates";
@@ -40,7 +40,7 @@ import { NewWorkspaceDialog, renameWorkspace } from "./gate";
 import { deleteWorkspace } from "./takedown";
 import { workspace } from "./workspace";
 import { NAV, VIEW_ICONS } from "./nav";
-import { bridgeTaskDrag, draggable } from "../dnd";
+import { draggable } from "../dnd";
 import { activePane, inAi, isTyping, listKey, screenKey } from "../keys";
 import { clickOpener, doubleClickMs, doubleClickOpensTab } from "../click_open";
 import { SidebarNav, SidebarResizer, sidebarWidth, type NavItem } from "./sidebar";
@@ -982,7 +982,7 @@ export function Shell(props: { store: Store }) {
       {/* display: contents, so the sidebar and its resize handle are both grid
           items of .app and both inside this landmark. */}
       <aside class="side-landmark">
-        <div class="side" classList={{ rail: !narrow(), "panel-closed": panelClosed() }} ref={(el) => { side = el; bridgeTaskDrag(el); }}>
+        <div class="side" classList={{ rail: !narrow(), "panel-closed": panelClosed() }} ref={(el) => { side = el; }}>
           <Show when={!narrow()} fallback={
             <>
               <div class="head">

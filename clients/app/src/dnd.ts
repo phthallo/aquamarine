@@ -1,8 +1,7 @@
 // Drag and drop between the workspace's parts, on pointer events. HTML5
 // drag events do not reach the page reliably in WebKitGTK (Tauri on Linux),
 // so a drag is pointerdown, a move past a small threshold, and pointerup,
-// with the element under the pointer found by hit test. Shared task views
-// still use HTML5 drag for their cards; the workspace bridges those here.
+// with the element under the pointer found by hit test.
 
 import type { LeafNode } from "./layout";
 import { nextTask } from "./next_task";
@@ -50,7 +49,6 @@ interface Drag extends Moving {
   touch: boolean;
 }
 
-export const TASK_TYPE = "application/x-aquamarine-task";
 const THRESHOLD = 5;
 
 const targets = new WeakMap<Element, DropHandlers>();
@@ -149,7 +147,34 @@ export function dropInto(el: Element, handlers: Pick<DropHandlers, "accepts" | "
   });
 }
 
-// `touch`: a finger or a pen, whose ghost goes above the finger.
+// Move up and Move down in a row's menu, the drag's equivalent (WCAG 2.5.7):
+// `move(row, by)` gives the move of `row` by one place in `list`, or null
+// where it can't go.
+type RowMove = (row: Element, by: -1 | 1) => (() => void) | null;
+const moves = new WeakMap<Element, RowMove>();
+export function rowMoves(list: Element, move: RowMove) {
+  moves.set(list, move);
+  return () => moves.delete(list);
+}
+export function rowMove(row: Element, by: -1 | 1) {
+  for (let el = row.parentElement; el; el = el.parentElement) if (moves.has(el)) return moves.get(el)!(row, by);
+  return null;
+}
+
+// Marks where a drag lands among `items` with `mark`: on the item it lands
+// before, or with `drop-end` on the last item when it lands after them all.
+// `at` null clears the marks.
+export function markAt(items: Iterable<Element>, at: number | null, mark = "drop-line") {
+  const all = [...items];
+  for (const el of all) el.classList.remove(mark, "drop-end");
+  const el = at === null ? undefined : all[Math.min(at, all.length - 1)];
+  el?.classList.add(mark);
+  if (el && at! >= all.length) el.classList.add("drop-end");
+}
+
+// `touch`: a finger or a pen, whose ghost goes above the finger. A source
+// with `data-lift` (a list row) sets `--drag-gap` to its height for the gap
+// a list opens where it will land, and on touch follows the finger itself.
 export function begin(payload: Payload, label = "", source: Element | null = null, pointer?: number, touch = false) {
   if (drag) end();
   const doc = source?.ownerDocument || document;
@@ -159,7 +184,12 @@ export function begin(payload: Payload, label = "", source: Element | null = nul
   doc.body.append(ghost);
   drag = { payload, source, ghost, target: null, doc, pointer, touch };
   doc.documentElement.classList.add("layout-drag", `drag-${payload.type}`);
-  source?.classList.add("drag-source");
+  const row = source instanceof HTMLElement && source.dataset.lift !== undefined ? source : null;
+  if (row) doc.documentElement.style.setProperty("--drag-gap", `${row.offsetHeight}px`);
+  if (row && touch && kit) {
+    kit.lift(drag, row);
+    ghost.hidden = true;
+  } else source?.classList.add("drag-source");
   const win = doc.defaultView!;
   win.addEventListener("pointermove", track);
   win.addEventListener("pointerup", finish);
@@ -251,6 +281,7 @@ export function end() {
   target?.handlers.leave();
   ghost.remove();
   source?.classList.remove("drag-source");
+  doc.documentElement.style.removeProperty("--drag-gap");
   doc.documentElement.className = doc.documentElement.className.replace(/\blayout-drag\b|\bdrag-\w+/g, "").trim();
   drag = null;
 }
@@ -259,34 +290,3 @@ document.addEventListener("click", (e) => {
   if (swallow && swallow.contains(e.target as Node)) { e.stopPropagation(); e.preventDefault(); }
   swallow = null;
 }, true);
-
-// A task card from the shared task views arrives as an HTML5 drag; `root`
-// turns it into a drag of a task payload over the same targets. A view's own
-// drop zone (a Kanban column) runs first and cancels the event; then the
-// drag belongs to the view, not to the workspace.
-export function bridgeTaskDrag(root: HTMLElement) {
-  root.addEventListener("dragover", (e) => {
-    if (![...(e.dataTransfer?.types || [])].includes(TASK_TYPE)) return;
-    if (e.defaultPrevented) {
-      if (drag?.payload.type === "task") end();
-      return;
-    }
-    if (!drag) begin({ type: "task", task_id: null });
-    e.preventDefault();
-    track(e);
-  });
-  root.addEventListener("dragleave", (e) => {
-    if (drag && !root.contains(e.relatedTarget as Node)) end();
-  });
-  root.addEventListener("drop", (e) => {
-    if (!drag) return;
-    if (e.defaultPrevented) {
-      if (drag.payload.type === "task") end();
-      return;
-    }
-    e.preventDefault();
-    if (drag.payload.type === "task") drag.payload.task_id = e.dataTransfer?.getData(TASK_TYPE) || null;
-    finish(e);
-  });
-  document.addEventListener("dragend", () => { if (drag?.payload.type === "task" && drag.payload.task_id === null) end(); });
-}

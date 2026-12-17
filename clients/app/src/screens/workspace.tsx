@@ -12,7 +12,7 @@ import { keyLabel } from "./palette";
 import { NARROW } from "~/ui/responsive";
 import { normalizeLayout, leaves, findWidget, sameWidget, closeLeaf, dockWidget, addWidget, removeWidget, moveWidget, resizeSplit, moveTab, openTab as openTabIn, tabShowing, closeTab as closeTabIn, type Layout, type LayoutNode, type LeafNode, type MainNode, type SplitNode, type Widget, type Tab, type Target, type Side } from "../layout";
 import { WIDGETS, widgetByKind as builtinByKind, WidgetIcon, widgetTitle as builtinTitle, pickRecord, type View, type WidgetDef } from "./widgets";
-import { draggable, dropTarget, bridgeTaskDrag, type Payload } from "../dnd";
+import { draggable, dropTarget, markAt, type Payload } from "../dnd";
 import { hostFor } from "../extensions/hosts";
 import { keptView } from "../extensions/kept_views";
 import { ExtensionMenu, extensionOf } from "../extensions/menu";
@@ -224,16 +224,13 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     };
     const clear = () => {
       list.classList.remove("drop-active");
-      for (const t of list.querySelectorAll(".drop-before, .drop-after")) t.classList.remove("drop-before", "drop-after");
+      markAt(list.querySelectorAll(selector), null);
     };
     onCleanup(dropTarget(list, {
       accepts,
       over: (_p, e) => {
-        clear();
         list.classList.add("drop-active");
-        const i = indexAt(e);
-        const items = list.querySelectorAll(selector);
-        (items[i] || items[items.length - 1])?.classList.add(items[i] ? "drop-before" : "drop-after");
+        markAt(list.querySelectorAll(selector), indexAt(e));
       },
       leave: clear,
       drop: (p, e) => drop(p, indexAt(e)),
@@ -902,7 +899,6 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
   const switcher = document.createElement("div");
   switcher.className = "pane-switch-slot";
   const disposeSwitcher = mount(() => <Switcher />, switcher);
-  bridgeTaskDrag(el);
 
   return {
     el,

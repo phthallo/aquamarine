@@ -11,7 +11,7 @@ import { ColorSwatches } from "~/ui/color-swatches";
 import { ChipCombobox } from "~/ui/chip-combobox";
 import { attempt, deleteNote, undoNote } from "../notify";
 import { unsavedGuard } from "./confirm";
-import { draggable, dropInto, dropTarget, type Payload } from "../dnd";
+import { draggable, dropInto, dropTarget, markAt, type Payload } from "../dnd";
 import { moveTask, type TaskDestination } from "../task_drop";
 import { normalizeFilter, ownedTasks, type TaskFilter } from "../views/task_filters";
 import { FileText, Pencil, Plus } from "lucide-solid";
@@ -56,15 +56,10 @@ export function ProjectBar(props: { store: Store; filter: TaskFilter; onFilter: 
       const i = chips().findIndex((c) => { const b = c.getBoundingClientRect(); return e.clientX < b.left + b.width / 2; });
       return i < 0 ? chips().length : i;
     };
-    const clear = () => { for (const c of chips()) c.classList.remove("drop-before", "drop-after"); };
+    const clear = () => markAt(chips(), null);
     onCleanup(dropTarget(list, {
       accepts: (p: Payload) => p.type === "project",
-      over: (_p, e) => {
-        clear();
-        const all = chips();
-        const i = indexAt(e);
-        (all[i] || all[all.length - 1])?.classList.add(all[i] ? "drop-before" : "drop-after");
-      },
+      over: (_p, e) => markAt(chips(), indexAt(e)),
       leave: clear,
       drop: (p, e) => {
         clear();

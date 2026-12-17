@@ -117,9 +117,14 @@ describe("reordering", () => {
     const i = [...(c.parentElement?.children || [])].indexOf(c);
     c.getBoundingClientRect = () => ({ top: i * 100, height: 100, bottom: i * 100 + 100, left: 0, right: 100, width: 100, x: 0, y: i * 100, toJSON() {} });
   });
+  // A mouse drag: pressed on the card, moved past the threshold, then over
+  // `to`, where jsdom's missing hit test makes the move's target the one under the pointer.
   const drag = (from: HTMLElement, to: HTMLElement, y: number) => {
-    from.dispatchEvent(Object.assign(new Event("dragstart", { bubbles: true }), { dataTransfer: { setData() {}, effectAllowed: "" } }));
-    to.dispatchEvent(Object.assign(new Event("drop", { bubbles: true, cancelable: true }), { clientY: y }));
+    const pointer = (type: string, clientY: number, clientX = 50) => new MouseEvent(type, { bubbles: true, cancelable: true, clientX, clientY, button: 0 });
+    from.dispatchEvent(pointer("pointerdown", 0, 0));
+    window.dispatchEvent(pointer("pointermove", 0));
+    to.dispatchEvent(pointer("pointermove", y));
+    window.dispatchEvent(pointer("pointerup", y));
   };
   const column = [
     task({ id: "x", title: "X", position: 0 }), task({ id: "y", title: "Y", position: 1 }), task({ id: "z", title: "Z", position: 2 }),

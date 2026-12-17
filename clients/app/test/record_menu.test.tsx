@@ -30,11 +30,12 @@ const pick = (text: string) => {
 // On the fake server's today, which the calendar opens on.
 const at = (h: number) => new Date(2026, 10, 3, h).toISOString();
 
-async function shell(hash: string) {
+async function shell(hash: string, tasks: object[] = []) {
   const server = fakeServer({
     tasks: [
       { id: "a", title: "Water the plants", status: "inbox", position: 1, tags: [] },
-      { id: "s1", title: "Fill the can", status: "inbox", position: 1, tags: [], parent_id: "a" }
+      { id: "s1", title: "Fill the can", status: "inbox", position: 1, tags: [], parent_id: "a" },
+      ...tasks
     ],
     pages: [{ id: "n1", title: "Plans", body: "", kind: "page", parent_id: null, tags: [] }],
     routines: [{ id: "r1", name: "Morning", steps: [{ title: "Stretch", minutes: 5 }] }],
@@ -61,6 +62,33 @@ describe("right-clicking in the shell", () => {
     await vi.waitFor(() => expect(store.tasks.get("a")?.status).toBe("done"));
     await store.flush();
     expect(server.state.tasks.find((t: { id: string }) => t.id === "a").status).toBe("done");
+    dispose();
+  });
+
+  it("moves a task up or down its List group in place of a drag, and offers no move the group's day order would undo", async () => {
+    const { server, store, root, dispose } = await shell("#/tasks/list", [
+      { id: "b", title: "Sweep the porch", status: "inbox", position: 2, tags: [] },
+      { id: "c", title: "Call the plumber", status: "inbox", position: 1, tags: [], due_on: "2026-11-05" },
+      { id: "d", title: "Pay the rent", status: "inbox", position: 2, tags: [], due_on: "2026-11-06" }
+    ]);
+    const open = async (id: string) => {
+      rightClick(await vi.waitFor(() => root.querySelector<HTMLElement>(`[data-ref="task:${id}"]`) ?? Promise.reject(new Error("no row"))));
+      await vi.waitFor(() => expect(items()).toContain("Open"));
+    };
+    const disabled = (text: string) => [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((i) => i.textContent === text)!.hasAttribute("data-disabled");
+
+    await open("d");
+    expect(items()).not.toContain("Move up");
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await vi.waitFor(() => expect(items()).toEqual([]));
+
+    await open("b");
+    expect(disabled("Move up")).toBe(false);
+    expect(disabled("Move down")).toBe(true);
+    pick("Move up");
+    await vi.waitFor(() => expect(store.tasks.get("b")?.position).toBe(0));
+    await store.flush();
+    expect(server.state.requests.filter((r: { path: string }) => r.path === "/tasks/reorder").map((r: { body: unknown }) => r.body)).toEqual([{ ids: ["b", "a"] }]);
     dispose();
   });
 

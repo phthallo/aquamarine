@@ -12,6 +12,7 @@ import { Stepper } from "~/ui/stepper";
 import { einkOn, onDisplayChange } from "../eink";
 import { Segmented } from "~/ui/segmented";
 import { draggable, dropTarget, type Payload } from "../dnd";
+import { blockTouchScroll, holdScroll, press } from "~/ui/press";
 import { nextTask } from "../next_task";
 import { blockMinutes, SWITCHED } from "../store";
 import { attempt, finishTask, note, undoNote } from "../notify";
@@ -460,6 +461,9 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
   // The ends are kept in hours below the first row, as Fit day can change the
   // hour height while the drag is under way.
   type Selection = { date: string; from: number; to: number };
+  // The event tapped last. On a touch screen only its end can be dragged,
+  // so a swipe over the others scrolls.
+  const [chosen, setChosen] = createSignal<string | null>(null);
   const [selection, setSelection] = createSignal<Selection | null>(null);
   const selectedRange = (sel: Selection) => slotRange(sel.date, sel.from * hourHeight(), sel.to * hourHeight(), firstHour(), hourHeight(), zone());
   const selectionStyle = (sel: Selection) => style({ ...selectedRange(sel), item: null, lane: 0, lanes: 1 });
@@ -467,15 +471,45 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
     const { start, end } = selectedRange(sel);
     return `${timeOf(start)} – ${timeOf(end)}`;
   };
+  const newHour = (ymd: string, from: number) => {
+    const start = slotAt(ymd, from * hourHeight(), firstHour(), hourHeight(), zone());
+    editEvent({ start, end: new Date(start.getTime() + 3600000) });
+  };
+  // A tap on a column's empty space by a finger or pen, taken by the
+  // column's click, which a swipe that scrolled never sends.
+  let tap: { ymd: string; from: number } | null = null;
   const onColumnDown = (e: PointerEvent, ymd: string) => {
+    tap = null;
     // Shift+click picks records for the AI; it never starts a new event.
     if (e.button !== 0 || e.shiftKey || (e.target as HTMLElement).closest(".block, .block-more")) return;
-    e.preventDefault();
+    setChosen(null);
     const col = e.currentTarget as HTMLElement;
     const offset = (ev: PointerEvent) =>
       Math.min(Math.max(ev.clientY - col.getBoundingClientRect().top, 0), col.clientHeight - 1) / hourHeight();
     const from = offset(e);
+    // A finger scrolls the day; holding it still first selects from there,
+    // and a hold let go without moving makes an hour-long event.
+    if (e.pointerType === "touch" || e.pointerType === "pen") {
+      tap = { ymd, from };
+      press(e, col, {
+        onHold: (held) => {
+          tap = null;
+          setSelection(held ? { date: ymd, from, to: from } : null);
+        },
+        onDragStart: (ev) => {
+          holdScroll(true);
+          setSelection({ date: ymd, from, to: offset(ev) });
+          follow(e, ymd, from, offset);
+        },
+        onMenu: () => newHour(ymd, from)
+      });
+      return;
+    }
+    e.preventDefault();
     setSelection({ date: ymd, from, to: from });
+    follow(e, ymd, from, offset);
+  };
+  const follow = (e: PointerEvent, ymd: string, from: number, offset: (ev: PointerEvent) => number) => {
     const move = (ev: PointerEvent) => { if (!otherPointer(e, ev)) setSelection({ date: ymd, from, to: offset(ev) }); };
     const finish = (ev: Event) => {
       if (otherPointer(e, ev)) return;
@@ -483,15 +517,12 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
       window.removeEventListener("pointerup", finish);
       window.removeEventListener("pointercancel", finish);
       window.removeEventListener("keydown", escape);
+      holdScroll(false);
       const sel = selection();
       setSelection(null);
       if (!sel || ev.type !== "pointerup") return;
-      if (Math.abs(sel.to - sel.from) * hourHeight() < 4) {
-        const start = slotAt(ymd, sel.from * hourHeight(), firstHour(), hourHeight(), zone());
-        editEvent({ start, end: new Date(start.getTime() + 3600000) });
-      } else {
-        editEvent(selectedRange(sel));
-      }
+      if (Math.abs(sel.to - sel.from) * hourHeight() < 4) newHour(ymd, sel.from);
+      else editEvent(selectedRange(sel));
     };
     const escape = (ev: KeyboardEvent) => { if (ev.key === "Escape") finish(ev); };
     window.addEventListener("pointermove", move);
@@ -793,6 +824,8 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
                 classList={{ paged: hourPages() > 1 }}
                 style={{ height: `${shownHours().length * hourHeight()}px` }}
                 onPointerDown={(e) => onColumnDown(e, date)}
+                onTouchStart={blockTouchScroll}
+                onClick={() => { if (tap) newHour(tap.ymd, tap.from); tap = null; }}
                 ref={(el) => columnTarget(el, date)}
               >
                 <For each={rows()}>{(row) => <div class="hour" style={{ height: `${row.height}px` }} />}</For>
@@ -863,7 +896,8 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
                       title={`${event.title}${feedTitle(event)}, ${timeOf(block.start)}${notSent(event) ? `, not saved yet: ${notSent(event)}` : ""}`}
                       data-ref={`event:${event.id}`}
                       data-starts={event.starts_at}
-                      onClick={() => open(block.item)}
+                      data-chosen={chosen() === event.id ? "" : undefined}
+                      onClick={() => { setChosen(event.id); open(block.item); }}
                       {...(movable(event) ? eventDrag(event) : {})}
                     >
                       <span class="n">

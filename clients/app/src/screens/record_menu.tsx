@@ -1,6 +1,6 @@
 import { For, Match, Show, Switch } from "solid-js";
 import { Dynamic } from "solid-js/web";
-import { Check, Copy, FileText, ListChecks, MessageCircle, Palette, PanelTop, Play, Plus, Puzzle, RotateCcw, Star, Timer, Trash2 } from "lucide-solid";
+import { ArrowDown, ArrowUp, Check, Copy, FileText, ListChecks, MessageCircle, Palette, PanelTop, Play, Plus, Puzzle, RotateCcw, Star, Timer, Trash2 } from "lucide-solid";
 import type { Store } from "../store";
 import { isNoteOrCanvas } from "../page_kind";
 import type { CalendarEvent, Task } from "../types";
@@ -11,6 +11,7 @@ import { archivePage, duplicatePage } from "./page_actions";
 import { deletable, deleteEvent } from "./event_series";
 import { openRecord } from "./open_reference";
 import { attrIs } from "../point_context";
+import { rowMove } from "../dnd";
 import { parseRule } from "../recurrence";
 import { wasmLoaded } from "../wasm";
 import { extensionSettingsRoute, frameRecordMenus } from "../extensions/menu";
@@ -132,6 +133,9 @@ export function RecordMenu(props: { store: Store; nav: Nav; at: MenuAt; onClose:
   const asked = t.el.dataset.ref && t.kind !== "link" ? t.el.dataset.ref : null;
   // An extension record's own Open and ⋯ items, from its view's frame.
   const frameMenu = t.kind === "record" ? frameRecordMenus.get(t.el) : undefined;
+  // A row of a list in manual order moves by one place, as a drag would.
+  const up = t.kind === "task" ? rowMove(t.el, -1) : null;
+  const down = t.kind === "task" ? rowMove(t.el, 1) : null;
 
   function toggleDone() {
     const done = task()?.status === "done";
@@ -163,6 +167,10 @@ export function RecordMenu(props: { store: Store; nav: Nav; at: MenuAt; onClose:
               </DropdownMenuItem>
               <Show when={it().status !== "done"}>
                 <DropdownMenuItem onSelect={focus}><Timer size={14} />Start focus</DropdownMenuItem>
+              </Show>
+              <Show when={up || down}>
+                <DropdownMenuItem disabled={!up} onSelect={() => up?.()}><ArrowUp size={14} />Move up</DropdownMenuItem>
+                <DropdownMenuItem disabled={!down} onSelect={() => down?.()}><ArrowDown size={14} />Move down</DropdownMenuItem>
               </Show>
               <DropdownMenuSeparator />
               <DropdownMenuItem danger onSelect={removeTask}><Trash2 size={14} />Delete</DropdownMenuItem>

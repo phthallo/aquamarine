@@ -2,13 +2,13 @@
 
 ## Summary
 
-Rows that can be moved (notes and folders in the tree, tasks, tabs, pane widgets, Today cards, calendar blocks, sidebar entries) are picked up and dropped the same way everywhere. A mouse drags as soon as it moves. A finger or a pen holds the row first, so a swipe over a list still scrolls it. Every number here is shared by the whole app, including the canvas's long press. [Actions and input](actions-and-input.md) owns clicks, keys and the rest of the input patterns.
+Rows that can be moved (notes and folders in the tree, tasks, task cards in every task view, tabs, pane widgets, Today cards, calendar blocks, sidebar entries) are picked up and dropped the same way everywhere. A mouse drags as soon as it moves. A finger or a pen holds the row first, so a swipe over a list still scrolls it. Every number here is shared by the whole app, including the canvas's long press. [Actions and input](actions-and-input.md) owns clicks, keys and the rest of the input patterns.
 
 ## The simple case
 
-On a phone, a user puts a finger on a task in Lists. The row takes a grey tint at once. After 400 ms it lifts: it gets a shadow and grows slightly, and the phone gives a short tick. The user moves the finger; a label with the task's title follows above and to the left of the finger, and each place that would take the task is tinted as the finger passes over it. They drop it on a list in the sidebar; the task moves there, and the phone gives a light bump.
+On a phone, a user puts a finger on a task in Lists. The row takes a grey tint at once. After 400 ms it lifts: it gets a shadow and grows slightly, and the phone gives a short tick. The user moves the finger; the row itself follows the finger, and the list closes up behind it. Within its group, the other rows move apart to leave a row-high gap where it would land. They let go over the gap; the row drops into it, and the phone gives a light bump. Dragged out of the list onto a sidebar entry instead, the row tints each place that would take the task as it passes over it.
 
-With a mouse, the same drag starts as soon as the pointer has moved 5 px with the button down. There is no tint, no hold and no vibration, and the label follows below and to the right of the pointer.
+With a mouse, the same drag starts as soon as the pointer has moved 5 px with the button down. There is no tint, no hold and no vibration. The row stays in its place, faded, and a label with the task's title follows below and to the right of the pointer; the gap opens where it would land, as on touch.
 
 ## The interaction, event by event
 
@@ -26,11 +26,13 @@ With a mouse, the same drag starts as soon as the pointer has moved 5 px with th
 
 ### Becoming extended
 
-- After the hold, a move of more than 8 px from where the finger went down starts the drag. The row stays where it is, faded; a label with its name follows the finger above and to the left of it, and moves to the other side when it would leave the window. A mouse's label sits below and to the right.
+- After the hold, a move of more than 8 px from where the finger went down starts the drag.
+- **Task rows and task cards** (Lists, every task view, task rows on the tag and search screens and on a note) lift out of their list and follow the finger, keeping the shadow; the list closes up behind them.
+- **Everything else** stays where it is, faded; a label with its name follows the finger above and to the left of it, and moves to the other side when it would leave the window. A mouse's label sits below and to the right, for task rows too.
 
 ### While extended
 
-- **Targets.** Only places that take the dragged item are marked, with the accent tint.
+- **Targets.** Only places that take the dragged item are marked. A place the item lands in (a folder, a sidebar entry, a day, a Planner or Grid column) takes the accent tint. A place where the item lands between others shows where: tabs, widget tabs, sidebar entries and project chips get a line between items; a List group or Kanban column opens a gap the height of the dragged row. The rows slide apart to open the gap; while motion is off, the system reduces motion or the e-ink look is on, they move at once.
 - **Edge scrolling.** When the pointer is within 48 px of an edge of a scrolling area under it (a list, the tree, a tab strip) or of the window, that area scrolls towards the edge, faster the closer the pointer is, up to 16 px a frame. If that area is already at its end, the next scrolling area around it scrolls instead, up to the page. Scrolling stops when nothing can scroll further. The tinted target follows the content under a still finger.
 - **Spring-loading.** A drag that rests on a closed folder in the note tree for 700 ms (moving less than 8 px) opens the folder, so a note can reach a nested folder in one drag. A drag that rests on a tab in the tab strip, or on a widget tab in a pane, for 700 ms switches to that tab. Reordering tabs does not switch them.
 
@@ -59,4 +61,15 @@ The tick at the lift and the bump at a drop play in the Android app and in brows
 - On a device whose main pointer is a mouse or trackpad but which also has a touch screen, the first touch on a row only scrolls; the hold works from the next touch on.
 - With the e-ink look on, nothing vibrates. The lift is drawn with the same shadow; a black outline for e-ink is planned.
 - Tree rows and sidebar entries also have a menu that opens after the menu library's own long press (about 700 ms). Holding one of those rows longer than that may open its menu before the finger lifts.
-- Task cards in the view-switcher task views (Kanban, Planner and the rest) still use the browser's own drag ([drag tasks](../tasks/drag-tasks.md)), which touch browsers start unreliably.
+## Without dragging
+
+Every drag that reorders has a menu equivalent. A task card in a List group or Kanban column (both kept in the order set by hand) has "Move up" and "Move down" in its menu, from a right click or a hold. Each moves the task one place, the same write a drag makes. "Move up" is greyed out on the first card and "Move down" on the last. List groups sort by day first, so between two tasks on different days neither item would change anything; when neither can move the task, both are left out. Moving a note or task elsewhere has "Move to…".
+
+## Calendar on touch
+
+In a calendar day column a finger works differently from a mouse ([calendar events](../calendar/calendar-events.md)):
+
+- A tap on empty space makes an hour-long event there, as a click does.
+- A swipe scrolls the calendar.
+- A hold of 400 ms marks the quarter hour under the finger and ticks; moving then selects the quarter hours covered, and lifting opens the event sheet for them. Holding and lifting without moving makes an hour-long event.
+- An event's bottom edge can be dragged only on the event tapped last, so a swipe over other events scrolls. On that event a short grip shows at the bottom edge, with a 44 px area across it. A tap on empty space clears it.
