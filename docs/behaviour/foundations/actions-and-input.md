@@ -19,7 +19,11 @@ stateDiagram-v2
     [*] --> Idle
     Idle --> Pressed: pointer down on a draggable row
     Pressed --> Idle: release under 5 px (click)
-    Pressed --> Dragging: move 5 px or more
+    Pressed --> Dragging: move 5 px or more (mouse)
+    Pressed --> Idle: finger or pen moves more than 8 px within 400 ms (scroll)
+    Pressed --> Lifted: finger or pen still for 400 ms
+    Lifted --> Dragging: move more than 8 px
+    Lifted --> Idle: lift without moving (opens the row's menu)
     Dragging --> Idle: drop on a target that accepts (commit)
     Dragging --> Idle: drop elsewhere, Escape, pointer cancelled (discard)
     Idle --> FieldOpen: field opens (F2, menu item, double click)
@@ -55,7 +59,7 @@ A new click anywhere ends the previous click's waiting window, so the earlier op
 
 ### Becoming extended
 
-- A press becomes a drag when the pointer has moved 5 px or more from where it went down. From that moment the dragged item is fixed, a preview follows the pointer, and drop targets that accept it are marked as the pointer passes over them.
+- A press becomes a drag when the pointer has moved 5 px or more from where it went down. A finger or a pen first has to hold still for 400 ms (within 8 px) and then move more than 8 px; [drag and drop](drag-and-drop.md) owns that path, the hold menu, edge scrolling and spring-loaded folders and tabs. From that moment the dragged item is fixed, a preview follows the pointer, and drop targets that accept it are marked as the pointer passes over them.
 - A field becomes dirty with the first change to its text.
 - A command becomes extended when it has to wait: for a confirmation, for a picker, or for the server.
 
@@ -86,6 +90,7 @@ A new click anywhere ends the previous click's waiting window, so the earlier op
 | Narrow window | Same rules; the sidebar is a drawer, closed by Escape, a click on the dimmed content, or opening a screen from the shell. | No effect. |
 | Touch screen (hover: none) | A note's row menu button in the tree is always visible and 44 px; keyboard hints are hidden. | No effect. |
 | Coarse pointer | Every control takes a tap at least 44 px each way. Text buttons such as "Undo", "Try again" and "Mark read", the Today timeline's "Earlier" pill and the Send button keep their drawn size inside a larger invisible tap area. Controls that sit closer than 44 px apart are drawn larger instead: tag colour dots, project chips, palette rows, the editors' "Add" buttons, the time zone button, the Read/Edit/Source switch, note properties, the suggestion card's chips and "More options", the Lists filter fields, the sidebar's workspace button, the records an AI answer lists, the AI panel's "New conversation", "History" and "Hide", and in Settings the row "…" menus, sub-page links, form fields, check boxes and radio buttons, and the workflow form's fields and weekday boxes. | No effect. |
+| Finger or pen on a draggable row | The row is tinted at once and lifts after a 400 ms hold; a move then drags, a lift opens the row's menu, and a move of more than 8 px before the hold scrolls ([drag and drop](drag-and-drop.md)). | A second finger ends the drag with nothing moved. |
 | Window under 768 px wide | Text fields use 16 px text so iOS does not zoom when one is focused. | No effect. |
 | Web app | Same rules. The app does not bind the keys a browser keeps (Ctrl/Cmd+N, T, W, R, P, Tab and digits); it uses Alt+1 to 4 and Alt+N instead. | No effect. |
 

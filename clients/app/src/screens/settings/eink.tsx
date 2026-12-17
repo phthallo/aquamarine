@@ -1,5 +1,6 @@
 import { createSignal, onCleanup, Show } from "solid-js";
 import { boldText, einkOn, motionSettingOff, onDisplayChange, saveBoldText, saveEink, saveMotionOff } from "../../eink";
+import { hapticsExist, hapticsOn, saveHaptics } from "~/ui/haptics";
 import { useMedia } from "~/ui/responsive";
 import { SwitchRow } from "./row";
 
@@ -18,6 +19,7 @@ export function useDisplay() {
 export function EinkDisplay() {
   const display = useDisplay();
   const systemStill = useMedia("(prefers-reduced-motion: reduce)");
+  const [vibrate, setVibrate] = createSignal(hapticsOn());
   return (
     <div class="group">
       <p class="group-hint">Set per device.</p>
@@ -29,6 +31,9 @@ export function EinkDisplay() {
         disabled={systemStill()}
         onChange={(on) => saveMotionOff(!on)}
       />
+      <Show when={(display.eink(), hapticsExist())}>
+        <SwitchRow label="Vibrate when picking things up" checked={vibrate()} onChange={(on) => { saveHaptics(on); setVibrate(on); }} />
+      </Show>
       <SwitchRow label="Bold text" checked={display.bold()} onChange={saveBoldText} />
     </div>
   );

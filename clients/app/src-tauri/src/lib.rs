@@ -124,6 +124,8 @@ pub fn run() {
     let builder = builder
         .plugin(pinch::plugin())
         .plugin(history_buttons::plugin());
+    #[cfg(mobile)]
+    let builder = builder.plugin(tauri_plugin_haptics::init());
     builder
         .plugin(navigation_guard())
         .plugin(tauri_plugin_opener::init())

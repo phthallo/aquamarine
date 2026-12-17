@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { PRESS_MS, TouchGestures, type Gesture } from "../src/canvas/touch";
+import { TouchGestures, type Gesture } from "../src/canvas/touch";
+import { HOLD_MS as PRESS_MS } from "../src/ui/press";
 
 const t = (pointerId: number, clientX: number, clientY: number) => ({ pointerId, clientX, clientY });
 

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { createSignal, type JSX } from "solid-js";
 import { render } from "solid-js/web";
 import Surface, { type InkSlot } from "../src/canvas/surface";
-import { PRESS_MS } from "../src/canvas/touch";
+import { HOLD_MS as PRESS_MS } from "../src/ui/press";
 import { readInk, writeInk } from "../src/canvas/ink";
 import { parseCanvas, serializeCanvas, type Canvas, type CanvasNode } from "../src/canvas/model";
 

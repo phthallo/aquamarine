@@ -159,7 +159,11 @@ export default defineConfig({
         // (icons, helpers), each one more request at startup. Rollup merges
         // chunks under this size into others without running code an entry
         // didn't run before. Larger values merge app code into site.html.
-        experimentalMinChunkSize: 5_000
+        experimentalMinChunkSize: 5_000,
+        // dnd.ts loads the touch layer with import(); left to the merge
+        // above, it lands in a chunk loaded at startup. Vite's import()
+        // helper needs its own chunk, or it joins haptics.ts in "touch".
+        manualChunks: (id) => (/\/src\/ui\/(press|haptics)\.ts$/.test(id) ? "touch" : id.includes("vite/preload-helper") ? "preload" : undefined)
       }
     }
   },

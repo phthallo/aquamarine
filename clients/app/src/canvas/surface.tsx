@@ -30,6 +30,7 @@ import { allArrows, freeArrows, isFree, moveEnd, putArrow, writeArrows } from ".
 import { backgroundOf, BACKGROUNDS, baseName, fileNoteTitle, nodeField, parseCanvas, presetVar, serializeCanvas, shapeOf, type Arrow, type ArrowEnd, type Canvas, type CanvasNode, type Side } from "./model";
 import { pressTool, type Tool } from "./pen_input";
 import { TouchGestures, type Gesture } from "./touch";
+import { tick } from "../ui/haptics";
 import { bounds, cull, DOM_CAP, drawnRect, fit, keepMounted, levelFor, openingView, panBy, readingOrder, toCanvas, toScreen, transformCss, wheelFactor, zoomAt, type Box, type Level, type View } from "./viewport";
 import "../styles/canvas.css";
 
@@ -729,7 +730,7 @@ export default function Surface(props: SurfaceProps) {
           }
           if (!byId().has(id) && !strokeById().has(id)) break;
           if (!isSelected(id)) setSelected(new Set([...selected(), id]));
-          navigator.vibrate?.(10);
+          tick();
           if (!props.readOnly) held = { before: canvas(), ids: movable(), dx: 0, dy: 0 };
           break;
         }

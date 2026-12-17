@@ -214,8 +214,9 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
 
   // A header holding a horizontal list of tabs as a drop target: the
   // insertion point comes from the pointer against each tab's middle and is
-  // marked on that tab.
-  function listTarget(list: HTMLElement, selector: string, accepts: (p: Payload) => boolean, drop: (p: Payload, at: number) => void) {
+  // marked on that tab. A drag that rests on a tab switches to it (`show`),
+  // unless it is one of the list's own tabs being reordered (`own`).
+  function listTarget(list: HTMLElement, selector: string, accepts: (p: Payload) => boolean, drop: (p: Payload, at: number) => void, own: Payload["type"], show: (i: number) => void) {
     const indexAt = (e: MouseEvent) => {
       const items = [...list.querySelectorAll(selector)];
       const i = items.findIndex((t) => { const r = t.getBoundingClientRect(); return e.clientX < r.left + r.width / 2; });
@@ -235,7 +236,11 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
         (items[i] || items[items.length - 1])?.classList.add(items[i] ? "drop-before" : "drop-after");
       },
       leave: clear,
-      drop: (p, e) => drop(p, indexAt(e))
+      drop: (p, e) => drop(p, indexAt(e)),
+      rest: (p, e) => {
+        const i = [...list.querySelectorAll(selector)].indexOf(document.elementFromPoint(e.clientX, e.clientY)?.closest(selector)!);
+        if (p.type !== own && i >= 0) show(i);
+      }
     }));
   }
 
@@ -481,7 +486,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
       else if (t.right > l.right) list.scrollLeft += t.right - l.right;
     });
     return (
-      <div class="tabs" ref={(head) => listTarget(head, ".tab", acceptsTab, dropOnTabs)}>
+      <div class="tabs" ref={(head) => listTarget(head, ".tab", acceptsTab, dropOnTabs, "tab", activate)}>
         <Show when={lead && stripAtLeft()}>{lead!()}</Show>
         <div class="tab-list" role="tablist" ref={list}
           onWheel={(e) => {
@@ -749,7 +754,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
       <section class="leaf" classList={{ many: widgets().length > 1, "pane-on": shown(leaf), full: full() === leaf }} style={rectStyle(geometry().rects.get(leaf))} ref={paneEl(leaf)}
         onFocusIn={() => { lastPane = leaf; }} onPointerDown={() => { lastPane = leaf; }}
         aria-label={(tick(), s(), widget() ? widgetTitle(store, widget()) : undefined)} data-kind={widget()?.kind} data-route={widget()?.kind === SCREEN_WIDGET.kind ? widget().route || undefined : undefined}>
-        <header class="leaf-head" ref={(head) => listTarget(head, ".wtab", (p) => accepts(leaf, "center", p, true), (p, at) => drop(leaf, "center", p, at))}>
+        <header class="leaf-head" ref={(head) => listTarget(head, ".wtab", (p) => accepts(leaf, "center", p, true), (p, at) => drop(leaf, "center", p, at), "widget", (i) => selectWidget(leaf, i))}>
           <div class="wtabs" role="tablist">
             <For each={widgets()}>{(w, index) => {
               const remove = () => { removeWidget(layout, leaf, index()); changed({ structure: true }); };

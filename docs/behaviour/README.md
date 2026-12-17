@@ -148,6 +148,7 @@ Documents are grouped by how the user meets them. Each line is one planned docum
 ### Foundations
 
 - [foundations/actions-and-input.md](foundations/actions-and-input.md): clicks, double clicks, drags, keys, menus, confirmations and status notes; owns every input threshold and timing.
+- [foundations/drag-and-drop.md](foundations/drag-and-drop.md): press, hold and drag with a mouse, a finger or a pen; the hold menu, edge scrolling, spring-loaded folders and tabs, haptics.
 - [foundations/records-and-sync.md](foundations/records-and-sync.md): what a record is, how a write travels from this device to the server, the change feed, refusals, conflict copies, offline and sign-out.
 - [foundations/navigation.md](foundations/navigation.md): the start-up gates, screens and routes, tabs and panes as places, what "navigate away" means.
 
@@ -316,6 +317,7 @@ Each kept test in the [test purge](../rewrite/test-purge.md) is linked from the 
 | Document | State |
 |---|---|
 | foundations/actions-and-input | drafted |
+| foundations/drag-and-drop | drafted |
 | foundations/records-and-sync | drafted |
 | foundations/navigation | drafted |
 | start/choose-a-server | drafted |

@@ -3,7 +3,7 @@
 // timeout a long press needs, and this decides:
 //
 // - One finger: a tap, or a pan once it moves past SLOP.
-// - One finger held PRESS_MS within SLOP: a press, which selects; moving it
+// - One finger held HOLD_MS within SLOP: a press, which selects; moving it
 //   then drags the selection until it lifts.
 // - Two fingers: pinch to zoom about their midpoint, and pan with it. A
 //   second finger ends a pending press, a pan or a drag.
@@ -16,9 +16,7 @@
 // Positions are client pixels; the surface turns them into canvas units.
 
 import type { PointerLike } from "./pen_input";
-
-const SLOP = 8;
-export const PRESS_MS = 500;
+import { HOLD_MS, SLOP } from "../ui/press";
 
 export type Gesture =
   | { type: "tap"; x: number; y: number }
@@ -53,7 +51,7 @@ export class TouchGestures {
 
   // When the surface should call `tick`, or null when no press is pending.
   deadline(): number | null {
-    return this.state.kind === "down" ? this.state.at + PRESS_MS : null;
+    return this.state.kind === "down" ? this.state.at + HOLD_MS : null;
   }
 
   down(e: Touch, now: number): Gesture[] {
@@ -69,10 +67,10 @@ export class TouchGestures {
     return out;
   }
 
-  // A press fires once its finger has been still for PRESS_MS.
+  // A press fires once its finger has been still for HOLD_MS.
   tick(now: number): Gesture[] {
     const s = this.state;
-    if (s.kind !== "down" || now < s.at + PRESS_MS) return [];
+    if (s.kind !== "down" || now < s.at + HOLD_MS) return [];
     this.state = { kind: "press", id: s.id, last: s.last };
     return [{ type: "press", x: s.start.x, y: s.start.y }];
   }
@@ -115,7 +113,7 @@ export class TouchGestures {
       this.state = { kind: "idle" };
       if (s.kind === "down" && s.id === e.pointerId) {
         // Lifted after the press time with no move between: still a press.
-        if (now >= s.at + PRESS_MS) return [{ type: "press", x: s.start.x, y: s.start.y }, { type: "release" }];
+        if (now >= s.at + HOLD_MS) return [{ type: "press", x: s.start.x, y: s.start.y }, { type: "release" }];
         return [{ type: "tap", x: s.start.x, y: s.start.y }];
       }
       return s.kind === "press" ? [{ type: "release" }] : [];

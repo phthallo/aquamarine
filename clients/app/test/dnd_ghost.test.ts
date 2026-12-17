@@ -26,4 +26,14 @@ describe("drag preview", () => {
     move(780, 590);
     expect(ghost()).toBe("translate(568px, 554px)");
   });
+
+  it("sits above and left of a finger, and moves below or right of it near the window's top and left edges", () => {
+    window800x600();
+    begin({ type: "route", route: "today" }, "Today", null, 1, true);
+    const finger = (x: number, y: number) => window.dispatchEvent(Object.assign(new MouseEvent("pointermove", { clientX: x, clientY: y }), { pointerId: 1 }));
+    finger(400, 300);
+    expect(ghost()).toBe("translate(176px, 252px)");
+    finger(100, 20);
+    expect(ghost()).toBe("translate(124px, 44px)");
+  });
 });
