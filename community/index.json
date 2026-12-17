@@ -4,9 +4,9 @@
     "name": "Word count",
     "description": "A widget with the word, character and reading-time count of the open note.",
     "author": "Aquamarine",
-    "version": "1.0.3",
+    "version": "1.0.4",
     "url": "word-count/",
-    "sha256": "94468c8c3ad3fe42cddaebfcd069cf7aac0b3b21c909fe670373931fcf84a232"
+    "sha256": "8e986797cb4f7f833955c133ca3b846b4acd6b1f8134b4cd2ed9a08419b5497b"
   },
   {
     "id": "recipes",
@@ -15,7 +15,7 @@
     "author": "Aquamarine",
     "version": "1.12.0",
     "url": "recipes/",
-    "sha256": "21830d3f6a959f3e70dd4b10425b3ea0840535e0bfb649b7e959f507334d905f"
+    "sha256": "6e3242548ec4a683315b592e5aef7efcdb25cfe0fde4a20d1d89888176176769"
   },
   {
     "id": "people",
@@ -24,7 +24,7 @@
     "author": "Aquamarine",
     "version": "2.14.0",
     "url": "people/",
-    "sha256": "b4d10d40c06613663c052faeaa3f7f02ab069807b4b4e95fc550b3454d81d5c1"
+    "sha256": "ebd07f3e04538df02337d0e818e35d0ba8093c81971cbdb5b3a2ff8665f9a54e"
   },
   {
     "id": "personal",

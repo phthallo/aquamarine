@@ -139,9 +139,7 @@ let sort = "recent";
 let showFilters = false;
 let problem = "";
 
-function escape(text) {
-  return String(text ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-}
+const { escape } = aquamarine.ui;
 
 function amountText(n) {
   if (n == null || !Number.isFinite(n)) return "";

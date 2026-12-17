@@ -123,9 +123,7 @@ const PHOTO_KEPT_MS = 2 * 60 * 1000;
 // The add form open on the Gifts or Money tab, as "gift:<id>" or "debt:<id>".
 let adding = "";
 
-function escape(text) {
-  return String(text ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-}
+const { escape } = aquamarine.ui;
 
 function today() {
   const d = new Date();
