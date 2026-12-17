@@ -56,8 +56,17 @@ describe("page tree", () => {
     expect(work.getAttribute("aria-expanded")).toBe("true");
     await Promise.resolve();
     key("ArrowDown");
-    expect(document.activeElement?.textContent).toContain("Plan");
-    expect(stops()).toEqual([document.activeElement]);
+    const plan = document.activeElement!;
+    expect(plan.textContent).toContain("Plan");
+    expect(stops()).toEqual([plan]);
+    // A screen reader hears a tree, with Plan one level inside Work.
+    expect(root.querySelector(".page-tree")!.getAttribute("role")).toBe("tree");
+    expect([work.getAttribute("role"), work.getAttribute("aria-level"), plan.getAttribute("role"), plan.getAttribute("aria-level")]).toEqual(["treeitem", "1", "treeitem", "2"]);
+    key("ArrowLeft");
+    expect(document.activeElement).toBe(work);
+    expect(work.getAttribute("aria-expanded")).toBe("true");
+    key("ArrowRight");
+    expect(document.activeElement).toBe(plan);
     key("ArrowUp");
     key("ArrowLeft");
     expect(work.getAttribute("aria-expanded")).toBe("false");
