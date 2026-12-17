@@ -314,9 +314,9 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .leaf-actions-list { display: flex; align-items: center; gap: 2px; }
 .leaf-actions .leaf-more { display: none; color: var(--ink-3); }
 @container leaf-head (width < 200px) {
-  .leaf-actions:has(.leaf-tools:not(:empty)) .leaf-more { display: inline-flex; }
-  .leaf-actions:has(.leaf-tools:not(:empty)) .leaf-actions-list { display: none; position: absolute; top: calc(100% + 4px); right: 0; z-index: var(--z-popover); padding: 4px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
-  .leaf-actions.open:has(.leaf-tools:not(:empty)) .leaf-actions-list { display: flex; }
+  .leaf-actions .leaf-more { display: inline-flex; }
+  .leaf-actions .leaf-actions-list { display: none; position: absolute; top: calc(100% + 4px); right: 0; z-index: var(--z-popover); padding: 4px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
+  .leaf-actions.open .leaf-actions-list { display: flex; }
 }
 .leaf-tools:empty { display: none; }
 .leaf-tools .icon-btn { color: var(--ink-3); }
