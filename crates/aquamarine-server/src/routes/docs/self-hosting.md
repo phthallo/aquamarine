@@ -171,9 +171,9 @@ docker run -d --name aquamarine --restart unless-stopped --env-file aquamarine.e
 You need a Postgres 16 or 17 server, with a database and a user for Aquamarine. Each release has a Linux server binary, a build of the web app and the community extension index. Download all three into the same directory:
 
 ```sh
-curl -fsSLo aquamarine-server https://github.com/phthallo/aquamarine/releases/latest/download/aquamarine-server-linux-x86_64 && chmod +x aquamarine-server
-curl -fsSL https://github.com/phthallo/aquamarine/releases/latest/download/aquamarine-web.tar.gz | tar -xz
-curl -fsSL https://github.com/phthallo/aquamarine/releases/latest/download/aquamarine-community.tar.gz | tar -xz
+curl -fsSLo aquamarine-server {origin}/download/aquamarine-server-linux-x86_64 && chmod +x aquamarine-server
+curl -fsSL {origin}/download/aquamarine-web.tar.gz | tar -xz
+curl -fsSL {origin}/download/aquamarine-community.tar.gz | tar -xz
 ```
 
 Check: `ls aquamarine-web/index.html community/index.json` finds both files.

@@ -606,12 +606,24 @@ function NoAccount(props: { store: Store; access: Access; onChange: (a: Access) 
     await attempt(async () => props.onChange(await props.store.api.requestOwnAccess(note().trim())));
     setBusy(false);
   }
+  async function check() {
+    setBusy(true);
+    await attempt(async () => props.onChange(await props.store.api.access()));
+    setBusy(false);
+  }
+  const pending = () => props.access.status !== "closed";
   return (
     <Gate foot={() => <GateFoot store={props.store} />}>
       <SetupSteps at={0} />
-      <h1>No account yet</h1>
+      <h1>{pending() ? "Waiting for approval" : "No account yet"}</h1>
       <div class="stack">
-        <Show when={props.access.status === "closed"} fallback={<p class="muted">Your request is waiting for approval.</p>}>
+        <Show
+          when={!pending()}
+          fallback={<>
+            <p class="muted">Your request from <strong>{props.access.email}</strong> has not been approved yet.</p>
+            <div class="row gate-actions"><Button variant="outline" onClick={check} disabled={busy()}>Check again</Button></div>
+          </>}
+        >
           <RequestLead store={props.store} hosted={hosted()} />
           <p>Send a request as <strong>{props.access.email}</strong>.</p>
           <NoteField value={note()} onChange={setNote} />

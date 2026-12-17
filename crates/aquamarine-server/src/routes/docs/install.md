@@ -8,7 +8,7 @@ Aquamarine runs in a browser, as a Linux desktop app, as an Android app and as a
 
 ## Where to get a build
 
-Every build is on [GitHub Releases](https://github.com/phthallo/aquamarine/releases/latest) and on the [download page](/download), which shows the build for your system first. Direct links use the form `https://github.com/phthallo/aquamarine/releases/latest/download/<file>`.
+Every build is on [GitHub Releases](https://github.com/phthallo/aquamarine/releases) and on the [download page](/download), which shows the build for your system first. Direct links use the form `{origin}/download/<file>` and always give the newest release, pre-releases included.
 
 | System | File |
 | --- | --- |
@@ -34,7 +34,7 @@ Run the steps for one format in the directory you downloaded to. The commands be
 ### AppImage
 
 ```sh
-curl -fsSLO https://github.com/phthallo/aquamarine/releases/latest/download/Aquamarine_x86_64.AppImage
+curl -fsSLO {origin}/download/Aquamarine_x86_64.AppImage
 ```
 
 Check: `ls -l Aquamarine_x86_64.AppImage` shows a file of several megabytes.
@@ -54,7 +54,7 @@ Check: a window opens and asks for the server address. If it fails with a FUSE e
 ### Fedora and other RPM systems
 
 ```sh
-curl -fsSLO https://github.com/phthallo/aquamarine/releases/latest/download/aquamarine.x86_64.rpm
+curl -fsSLO {origin}/download/aquamarine.x86_64.rpm
 ```
 
 ```sh
@@ -66,7 +66,7 @@ Check: `rpm -q aquamarine-desktop` prints the package version. Start the app fro
 ### Debian and Ubuntu
 
 ```sh
-curl -fsSLO https://github.com/phthallo/aquamarine/releases/latest/download/aquamarine_amd64.deb
+curl -fsSLO {origin}/download/aquamarine_amd64.deb
 ```
 
 ```sh
@@ -87,7 +87,7 @@ It is built for 64-bit ARM (arm64-v8a) and Android 7.0 or newer. That covers cur
 
 ### On a phone
 
-In the phone's browser, download https://github.com/phthallo/aquamarine/releases/latest/download/Aquamarine_arm64.apk and open the file. When Android asks, allow the browser to install unknown apps.
+In the phone's browser, download {origin}/download/Aquamarine_arm64.apk and open the file. When Android asks, allow the browser to install unknown apps.
 
 Check: Aquamarine appears in the app list.
 
@@ -96,7 +96,7 @@ Check: Aquamarine appears in the app list.
 This works for any device, including a Supernote. It needs adb from the Android platform tools. On a Supernote, first turn on Settings > Security & Privacy > Sideloading (firmware 3.18.29 or newer) and connect it to the computer by USB.
 
 ```sh
-curl -fsSLO https://github.com/phthallo/aquamarine/releases/latest/download/Aquamarine_arm64.apk
+curl -fsSLO {origin}/download/Aquamarine_arm64.apk
 ```
 
 Check: `ls -l Aquamarine_arm64.apk` shows the file.
@@ -128,7 +128,7 @@ On first launch the app asks for the server address. Enter https://is.underwhelm
 Download `SHA256SUMS` into the same directory as the files you downloaded:
 
 ```sh
-curl -fsSLO https://github.com/phthallo/aquamarine/releases/latest/download/SHA256SUMS
+curl -fsSLO {origin}/download/SHA256SUMS
 ```
 
 ```sh
@@ -145,7 +145,7 @@ The extension isn't in the Chrome or Firefox stores yet. Release Firefox removes
 - Firefox Developer Edition, Nightly or ESR.
 
 ```sh
-curl -fsSLO https://github.com/phthallo/aquamarine/releases/latest/download/aquamarine-extension.zip
+curl -fsSLO {origin}/download/aquamarine-extension.zip
 ```
 
 Check: `unzip -l aquamarine-extension.zip` lists `manifest.json`.
