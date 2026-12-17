@@ -505,6 +505,22 @@ describe("workspace", () => {
     expect(kinds(ws)).toEqual(["main", "recent"]);
   });
 
+  it("moves between the tray's widgets with the arrow keys", async () => {
+    const { ws } = await setup();
+    ws.setRoute("today");
+    ws.el.querySelector('[aria-label="Widgets"]').click();
+    const tiles = [...ws.el.querySelectorAll(".tray .widget-tile")];
+    const key = (k) => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
+    tiles[0].focus();
+    key("ArrowRight");
+    expect(document.activeElement).toBe(tiles[1]);
+    key("ArrowLeft");
+    key("ArrowUp");
+    expect(document.activeElement).toBe(tiles.at(-1));
+    key("Home");
+    expect(document.activeElement).toBe(tiles[0]);
+  });
+
   it("opens the server's layout over a stale kept copy, saving nothing over it before the refresh", async () => {
     const kept = { tabs: [{ route: "tasks" }, { route: "page/p1" }], active: 1, root: { type: "split", dir: "row", sizes: [1, 1], children: [{ type: "main" }, leaf({ kind: "calendar" })] } };
     const server = fakeServer({ tasks, pages, preferences: { layout: kept } });
