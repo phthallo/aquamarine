@@ -4,7 +4,8 @@ import type { Store } from "../store";
 import { hostFor } from "../extensions/hosts";
 import type { ExtensionHost, TrayOffer } from "../extensions/host";
 import { attempt } from "../notify";
-import { Button } from "~/ui/button";
+import { X } from "lucide-solid";
+import { IconButton } from "~/ui/icon-button";
 import { MoreMenu } from "./settings/row";
 import { DayTray, type TrayAnswer } from "./today_tray";
 import type { Nav } from "./shell";
@@ -66,17 +67,20 @@ export function TodayTray(props: { store: Store; nav: Pick<Nav, "go" | "task" | 
   );
 }
 
+// One quiet line: the question is the button that turns the box to
+// answering it.
 function Question(props: { store: Store; offer: TrayOffer; today: string; answer: () => void }) {
   // The row only shows while a host offers it.
   const host = () => hostFor(props.store) as ExtensionHost;
+  const notNow = () => host().trayNotNow(props.offer.extensionId, props.offer.id, props.today);
   return (
-    <div class="tray-question" data-extension={props.offer.extensionId}>
-      <p>{props.offer.text}</p>
-      <div class="tray-question-actions">
-        <Button variant="outline" size="sm" onClick={() => props.answer()}>Answer</Button>
-        <Button variant="ghost" size="sm" onClick={() => host().trayNotNow(props.offer.extensionId, props.offer.id, props.today)}>Not now</Button>
-        <MoreMenu label={`${props.offer.extensionName} questions`} actions={[{ label: "Stop asking", run: () => host().trayStop(props.offer.extensionId) }]} />
-      </div>
+    <div class="tray-question tray-ask" data-extension={props.offer.extensionId}>
+      {/* One button, so the question wraps as text does. */}
+      <button type="button" class="tray-ask-text" onClick={() => props.answer()}>
+        {props.offer.extensionName} asks: <span>{props.offer.text}</span>
+      </button>
+      <IconButton label="Not now" size="sm" onClick={notNow}><X size={14} aria-hidden="true" /></IconButton>
+      <MoreMenu label={`${props.offer.extensionName} questions`} actions={[{ label: "Not now", run: notNow }, { label: "Stop asking", run: () => host().trayStop(props.offer.extensionId) }]} />
     </div>
   );
 }
