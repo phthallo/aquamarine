@@ -1,7 +1,7 @@
 import { createSignal, createEffect, createMemo, ErrorBoundary, lazy, on, onCleanup, onMount, For, Show, Suspense, type JSX } from "solid-js";
 import type { AttachmentSource } from "./page_editor_common";
 import { canvasLinkTitle } from "../note_links";
-import { Copy, Archive, ArchiveRestore, BookOpen, Calculator, CalendarDays, ChevronLeft, ChevronRight, Ellipsis, Network, NotebookPen, FileCode, FilePlus, FileText, Focus, Folder, FolderPlus, Globe, History, ImageDown, LayoutDashboard, LayoutGrid, LayoutTemplate, Link, List, MessageSquare, Minimize2, Pencil, Plus, Rows3, Star, Tag, Trash2, Underline } from "lucide-solid";
+import { Copy, Archive, ArchiveRestore, BookOpen, Calculator, CalendarDays, ChevronRight, Ellipsis, Network, NotebookPen, FileCode, FilePlus, FileText, Focus, Folder, FolderPlus, Globe, History, ImageDown, LayoutDashboard, LayoutGrid, LayoutTemplate, Link, List, MessageSquare, Minimize2, Pencil, Plus, Rows3, Star, Tag, Trash2, Underline } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { mountScreen, useStore } from "../solid";
 import { isLocal, type Store } from "../store";
@@ -282,13 +282,6 @@ function PageEditor(props: PageViewProps) {
   // note's menu; with no hover, an icon alone does not say what it does.
   const [eink, setEink] = createSignal(einkOn());
   onCleanup(onDisplayChange(() => setEink(einkOn())));
-  // The folder the note is in, which the e-ink back link opens. A section
-  // is not a place of its own, so it is passed over.
-  const parentFolder = () => {
-    let parent = page()?.parent_id ? store().pages.get(page()!.parent_id!) : undefined;
-    while (parent?.kind === "section") parent = parent.parent_id ? store().pages.get(parent.parent_id) : undefined;
-    return parent?.kind === "folder" ? parent : undefined;
-  };
   const [mode, setMode] = createSignal<Mode>("edit");
   const [title, setTitle] = createSignal(props.initialTitle || page()?.title || "");
   const [body, setBody] = createSignal(page()?.body || "");
@@ -939,11 +932,6 @@ function PageEditor(props: PageViewProps) {
         <button type="button" class="writing-exit" aria-label="Leave writing mode" title="Leave writing mode (Esc)" onClick={() => setWriting(false)}><Minimize2 size={14} /></button>
       </Show>
       <div class="note-head">
-      <Show when={eink() && phone()}>
-        <a class="note-back" href={parentFolder() ? `#/pages/${parentFolder()!.id}` : "#/pages"}>
-          <ChevronLeft size={18} aria-hidden="true" />{parentFolder()?.title || "Notes"}
-        </a>
-      </Show>
       <div class="toolbar">
         <span class="toolbar-start">
           <NoteStatus edited={page() && editedAt(page()!)} by={editedByOther(store(), page())} state={shownState()} />
