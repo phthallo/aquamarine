@@ -32,7 +32,108 @@ pub const CASES: &[Case] = &[
         "signin/invited-newcomer-opens-the-invited-workspace",
         invited_newcomer,
     ),
+    case(
+        "signin/workspace-picker-answers-invitations",
+        picker_invitations,
+    ),
 ];
+
+/// A pending invitation keeps a lone workspace from opening at once, so the
+/// picker can show it. Decline drops it and Join opens the workspace; neither
+/// answers another address's invitation or a form without the page's token.
+fn picker_invitations(env: &Env) -> Outcome {
+    let (_, user, email, _) = env.identity("picker", Some("Ola"))?;
+    let own = env.account("Ola's workspace", user.ok_or("no user")?)?;
+    let (_, host, _, _) = env.identity("host", Some("Tunde"))?;
+    let host = host.ok_or("no host")?;
+    let (book, film) = (
+        env.account("Book club", host)?,
+        env.account("Film club", host)?,
+    );
+    let invite = |account: Uuid, to: &str| {
+        env.insert(
+            sqlx::query(
+                "INSERT INTO invitations (account_id, email_address, token, created_at, updated_at) \
+                 VALUES ($1, $2, $3, now(), now()) RETURNING id",
+            )
+            .bind(account)
+            .bind(to.to_string())
+            .bind(Uuid::new_v4().simple().to_string()),
+        )
+    };
+    let mut browser = Browser::new(env);
+    page(&browser.get("/session/new")?)?;
+    browser.form("POST", "/session", &format!("email_address={email}"))?;
+    let code = subject_code(&email)?;
+    let signed_in = browser.form(
+        "POST",
+        "/session/magic_link",
+        &format!("code={code}&email={email}"),
+    )?;
+    redirect_to(&signed_in, "/accounts")?;
+    redirect_to(&browser.get("/accounts")?, &format!("/{own}/start"))?;
+
+    let declined = invite(book, &email)?;
+    let joined = invite(film, &email)?;
+    let (_, _, stranger, _) = env.identity("stranger", None)?;
+    let theirs = invite(book, &stranger)?;
+    shows(
+        &browser.get("/accounts")?,
+        &format!("/accounts/invitations/{joined}/accept"),
+    )?;
+    let path = |id: Uuid, answer: &str| format!("/accounts/invitations/{id}/{answer}");
+    redirect_to(
+        &browser.form("POST", &path(theirs, "accept"), "")?,
+        "/accounts",
+    )?;
+    redirect_to(
+        &browser.form("POST", &path(theirs, "decline"), "")?,
+        "/accounts",
+    )?;
+    let token = browser.csrf.take();
+    status(&browser.form("POST", &path(declined, "decline"), "")?, 422)?;
+    status(&browser.form("POST", &path(joined, "accept"), "")?, 422)?;
+    browser.csrf = token;
+    redirect_to(
+        &browser.form("POST", &path(declined, "decline"), "")?,
+        "/accounts",
+    )?;
+    redirect_to(
+        &browser.form("POST", &path(joined, "accept"), "")?,
+        &format!("/{film}/app"),
+    )?;
+    redirect_to(
+        &browser.form("POST", &path(joined, "accept"), "")?,
+        "/accounts",
+    )?;
+
+    let member = |account: Uuid| {
+        env.scalar(
+            sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS (SELECT 1 FROM memberships m JOIN users u ON u.id = m.user_id \
+                 JOIN identities i ON i.id = u.identity_id \
+                 WHERE i.email_address = $1 AND m.account_id = $2)",
+            )
+            .bind(email.clone())
+            .bind(account),
+        )
+    };
+    let open = |id: Uuid| {
+        env.scalar(
+            sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS (SELECT 1 FROM invitations WHERE id = $1 AND accepted_at IS NULL)",
+            )
+            .bind(id),
+        )
+    };
+    let state = (member(book)?, member(film)?, open(declined)?, open(theirs)?);
+    if state != (false, true, false, true) {
+        return Err(format!(
+            "(in Book club, in Film club, declined open, theirs open) = {state:?}"
+        ));
+    }
+    Ok(())
+}
 
 /// A newcomer who was invited gets a workspace of their own too, but their
 /// first sign-in opens the one they were invited to: the browser goes there

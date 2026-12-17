@@ -127,6 +127,34 @@ details[open] > summary::before { content: "▾ "; }
 .published-list a { min-width: 0; overflow-wrap: anywhere; }
 .published-list time { flex-shrink: 0; color: var(--ink-3); font-size: 13px; }
 
+/* The workspace picker at /accounts (routes/workspace_picker.rs). */
+.ws-who { display: flex; align-items: center; justify-content: space-between; gap: var(--space); margin-top: 4px; color: var(--ink-2); font-size: var(--text-sm); }
+.ws-who .email { min-width: 0; overflow-wrap: anywhere; }
+.ws-who form { flex: none; margin-right: -12px; }
+.ws-filter { margin-top: calc(var(--space) * 2); }
+.ws-filter input { width: 100%; }
+.ws-none { margin-top: var(--space); }
+.ws-group > h2 { margin: calc(var(--space) * 2) 0 6px; font-size: var(--text-sm); font-weight: 600; color: var(--ink-3); }
+.ws-tiles, .ws-invites { list-style: none; margin: 0; padding: 0; }
+.ws-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: var(--space); }
+.ws-tile { display: flex; flex-direction: column; justify-content: center; gap: 2px; height: 100%; min-height: 64px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-lg); color: var(--ink); text-decoration: none; transition: background-color 120ms var(--ease-out); }
+.ws-tile:hover { background: var(--state-hover); text-decoration: none; }
+.ws-tile:focus-visible { border-radius: var(--radius-lg); }
+.ws-tile .name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-weight: 500; }
+.ws-tile .hint { overflow-wrap: anywhere; }
+.ws-tile.last { border-color: var(--line-strong); background: var(--surface); }
+.ws-invite { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space); min-height: 44px; }
+.ws-invite .name { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
+.ws-invite .actions { display: flex; gap: 4px; }
+.ws-foot { margin-top: calc(var(--space) * 2); padding-top: calc(var(--space) * 2); border-top: 1px solid var(--line); }
+@media (max-width: 720px) {
+  .ws-tiles { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .ws-tile { min-height: 44px; padding: 8px 12px; }
+}
+@media (max-width: 720px), (pointer: coarse) {
+  .ws-who .btn-quiet, .ws-invite :is(.btn, .btn-quiet), .ws-foot .btn, .ws-filter input { min-height: 44px; }
+}
+
 /* Blocks */
 .card { background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: calc(var(--space) * 2.5); }
 .card.soft { background: var(--surface); border-color: transparent; }

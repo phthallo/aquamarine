@@ -72,6 +72,7 @@ pub mod workflow_conditions;
 pub mod workflow_keys;
 pub mod workflow_starts;
 pub mod workflows;
+pub mod workspace_picker;
 
 /// Rails' `/up`: the process answers.
 pub async fn health() -> StatusCode {
@@ -254,24 +255,14 @@ async fn me_payload(
         })
     })
     .collect::<Result<Vec<_>, sqlx::Error>>()?;
-    let invitations = sqlx::query(
-        "SELECT i.id, a.name FROM invitations i JOIN accounts a ON a.id = i.account_id \
-         WHERE i.accepted_at IS NULL AND i.email_address = $1 AND NOT EXISTS \
-         (SELECT 1 FROM memberships m WHERE m.account_id = i.account_id AND m.user_id = $2) \
-         ORDER BY i.created_at, i.id",
-    )
-    .bind(&ctx.email_address)
-    .bind(ctx.user.id)
-    .fetch_all(&mut *conn)
-    .await?
-    .iter()
-    .map(|row| {
-        Ok(PendingInvitation {
-            id: row.try_get::<uuid::Uuid, _>("id")?.to_string(),
-            account_name: row.try_get("name")?,
+    let invitations = accounts::pending_invitations(&mut *conn, &ctx.email_address, ctx.user.id)
+        .await?
+        .into_iter()
+        .map(|(id, account_name)| PendingInvitation {
+            id: id.to_string(),
+            account_name,
         })
-    })
-    .collect::<Result<Vec<_>, sqlx::Error>>()?;
+        .collect();
     let cursor: Option<i64> =
         sqlx::query_scalar("SELECT max(id) FROM changes WHERE account_id = $1")
             .bind(ctx.account.id)

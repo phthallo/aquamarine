@@ -69,18 +69,9 @@ async fn accept_invitation(
         .ok_or_else(|| ApiError::forbidden("profile incomplete"))?;
     let id = Uuid::parse_str(&id).map_err(|_| ApiError::not_found())?;
     let mut tx = state.pool.begin().await?;
-    let now = time::now();
-    let account: Uuid = sqlx::query_scalar(
-        "UPDATE invitations SET accepted_at = $3, updated_at = $3 \
-         WHERE id = $1 AND email_address = $2 AND accepted_at IS NULL RETURNING account_id",
-    )
-    .bind(id)
-    .bind(&ctx.email_address)
-    .bind(now)
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or_else(ApiError::not_found)?;
-    add_member(&mut tx, account, user.id, MEMBER).await?;
+    let account = accept_invited(&mut tx, id, &ctx.email_address, user.id)
+        .await?
+        .ok_or_else(ApiError::not_found)?;
     let (name, onboarded, setup_pending): (String, bool, bool) = sqlx::query_as(
         "SELECT a.name, a.onboarded_at IS NOT NULL, \
          a.onboarded_at IS NOT NULL AND coalesce(m.setup->'done' = 'false'::jsonb, false) \
@@ -112,17 +103,69 @@ async fn decline_invitation(
         return Err(ApiError::forbidden("profile incomplete"));
     }
     let id = Uuid::parse_str(&id).map_err(|_| ApiError::not_found())?;
+    if !decline_invited(&mut *state.pool.acquire().await?, id, &ctx.email_address).await? {
+        return Err(ApiError::not_found());
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// The pending invitations sent to `email` for workspaces `user` is not in
+/// yet, oldest first: their ids and workspace names.
+pub(crate) async fn pending_invitations(
+    conn: &mut PgConnection,
+    email: &str,
+    user: Uuid,
+) -> Result<Vec<(Uuid, String)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT i.id, a.name FROM invitations i JOIN accounts a ON a.id = i.account_id \
+         WHERE i.accepted_at IS NULL AND i.email_address = $1 AND NOT EXISTS \
+         (SELECT 1 FROM memberships m WHERE m.account_id = i.account_id AND m.user_id = $2) \
+         ORDER BY i.created_at, i.id",
+    )
+    .bind(email)
+    .bind(user)
+    .fetch_all(&mut *conn)
+    .await
+}
+
+/// Accepts the pending invitation `id` sent to `email` and makes `user` a
+/// member: the workspace, or `None` when there is no such invitation.
+pub(crate) async fn accept_invited(
+    conn: &mut PgConnection,
+    id: Uuid,
+    email: &str,
+    user: Uuid,
+) -> Result<Option<Uuid>, ApiError> {
+    let account: Option<Uuid> = sqlx::query_scalar(
+        "UPDATE invitations SET accepted_at = $3, updated_at = $3 \
+         WHERE id = $1 AND email_address = $2 AND accepted_at IS NULL RETURNING account_id",
+    )
+    .bind(id)
+    .bind(email)
+    .bind(time::now())
+    .fetch_optional(&mut *conn)
+    .await?;
+    if let Some(account) = account {
+        add_member(conn, account, user, MEMBER).await?;
+    }
+    Ok(account)
+}
+
+/// Deletes the pending invitation `id` sent to `email`; false when there
+/// was none.
+pub(crate) async fn decline_invited(
+    conn: &mut PgConnection,
+    id: Uuid,
+    email: &str,
+) -> Result<bool, sqlx::Error> {
     let deleted = sqlx::query(
         "DELETE FROM invitations WHERE id = $1 AND email_address = $2 AND accepted_at IS NULL",
     )
     .bind(id)
-    .bind(&ctx.email_address)
-    .execute(&state.pool)
+    .bind(email)
+    .execute(&mut *conn)
     .await?;
-    if deleted.rows_affected() == 0 {
-        return Err(ApiError::not_found());
-    }
-    Ok(StatusCode::NO_CONTENT)
+    Ok(deleted.rows_affected() > 0)
 }
 
 const OWNER: i32 = 2;

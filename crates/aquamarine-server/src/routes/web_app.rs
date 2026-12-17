@@ -97,7 +97,7 @@ async fn page(mut b: Browser, state: AppState, account_id: String) -> Response {
         let account = match Uuid::parse_str(&account_id) {
             Ok(id) if member(&state, user.id, id).await? => id,
             _ => {
-                b.flash("alert", "That workspace is not available.");
+                b.flash("alert", "That workspace is not available. Pick one below.");
                 return Ok(redirect("/accounts"));
             }
         };
