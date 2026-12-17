@@ -250,42 +250,48 @@
       "body": "## December so far\n- 10 December: saw Ripe in Chatswood, dinner in Newtown first [[2026-12-10]]\n- 12 and 13 December: Blue Mountains\n\n## December so far\n- 10 December: dinner in Newtown, then Ripe at Chatswood [[2026-12-10]]\n- 14 December: swim\n",
       "out": "## December 2026\n- 10 December: saw Ripe in Chatswood, dinner in Newtown first [[2026-12-10]]\n- 10 December: dinner in Newtown, then Ripe at Chatswood [[2026-12-10]]\n- 12 and 13 December: Blue Mountains\n- 14 December: swim\n",
       "merged": 1,
-      "check": ["December so far"]
+      "kept_both": ["- 10 December: dinner in Newtown, then Ripe at Chatswood [[2026-12-10]]"],
+      "left": []
     },
     {
       "name": "an entry in both copies is kept once",
       "body": "## Ideas\n- a\n\n## Ideas\n- a\n- b\n",
       "out": "## Ideas\n- a\n- b\n",
       "merged": 1,
-      "check": []
+      "kept_both": [],
+      "left": []
     },
     {
       "name": "paragraphs move after the first copy's text",
       "body": "## Summary\nA.\n\n## Summary\nB.\n",
       "out": "## Summary\nA.\n\nB.\n",
       "merged": 1,
-      "check": []
+      "kept_both": [],
+      "left": []
     },
     {
       "name": "a note without repeats is unchanged",
       "body": "## November 2026\n- 1 Nov: a\n\n## December 2026\n- 1 Dec: b\n",
       "out": "## November 2026\n- 1 Nov: a\n\n## December 2026\n- 1 Dec: b\n",
       "merged": 0,
-      "check": []
+      "kept_both": [],
+      "left": []
     },
     {
       "name": "the journal is left alone",
       "body": "## Journal\n**09:00** a\n\n## Journal\n**10:00** b\n",
       "out": "## Journal\n**09:00** a\n\n## Journal\n**10:00** b\n",
       "merged": 0,
-      "check": []
+      "kept_both": [],
+      "left": []
     },
     {
       "name": "a repeat with sub-headings is left where it is",
       "body": "## Trip\n- a\n\n## Trip\n### Day 1\n- b\n",
       "out": "## Trip\n- a\n\n## Trip\n### Day 1\n- b\n",
       "merged": 0,
-      "check": ["Trip"]
+      "kept_both": [],
+      "left": ["Trip"]
     }
   ]
 }

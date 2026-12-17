@@ -3710,15 +3710,17 @@ export class Store extends EventTarget {
     return { ...(await sealing.note(id, title, body, tags)), ...(page.updated_at !== undefined && { base_updated_at: page.updated_at }) };
   }
 
-  logContext(action: AiAction, title: string): LogContext {
-    return { today: dayOf(new Date(action.created_at), this.pref("timezone") || undefined), order: dateOrder(this.pref("date_format")), title };
+  // How note_write::log reads the note titled `title`: dates without a year
+  // belong to the year around `at`, in the member's time zone.
+  logContext(title: string, at = new Date()): LogContext {
+    return { today: dayOf(at, this.pref("timezone") || undefined), order: dateOrder(this.pref("date_format")), title };
   }
 
   // What a notes_append or notes_upsert leaves `body`, the text of the note
   // titled `title`, as: the server's note_write::log built as WebAssembly.
   // Dates without a year are read from the day the change was proposed.
   private async added(action: AiAction, body: string, title: string) {
-    const cx = this.logContext(action, title);
+    const cx = this.logContext(title, new Date(action.created_at));
     const arg = (key: string) => (typeof action.arguments[key] === "string" ? (action.arguments[key] as string) : "");
     if (action.tool === "notes_upsert") {
       const entries = Array.isArray(action.arguments.entries) ? action.arguments.entries.filter((e): e is string => typeof e === "string") : [];

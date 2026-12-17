@@ -126,7 +126,8 @@ mod log {
             let got = tidy(s(&case, "body"), &context(&case));
             assert_eq!(got.body, s(&case, "out"), "{}", case["name"]);
             assert_eq!(json!(got.merged), case["merged"], "{}", case["name"]);
-            assert_eq!(json!(got.check), case["check"], "{}", case["name"]);
+            assert_eq!(json!(got.kept_both), case["kept_both"], "{}", case["name"]);
+            assert_eq!(json!(got.left), case["left"], "{}", case["name"]);
         }
     }
 }

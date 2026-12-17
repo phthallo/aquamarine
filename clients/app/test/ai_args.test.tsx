@@ -12,7 +12,7 @@ const daily = { id: "p1", title: "2026-12-13", body: "# 13 December\n\n- Buy mil
 const store = {
   pages: new Map([[daily.id, daily]]),
   today: { date: "2026-12-13" },
-  logContext: (_: AiAction, title: string) => ({ today: "2026-12-13", order: "dmy", title })
+  logContext: (title: string) => ({ today: "2026-12-13", order: "dmy", title })
 } as unknown as Store;
 
 function show(a: AiAction) {

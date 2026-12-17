@@ -1,0 +1,24 @@
+/* Merge repeated sections (screens/merge_sections.tsx): the note as it would
+   read, with Cancel and Merge in a bar that stays in view, above the text or,
+   on a phone, below it. Loaded with a note, not at startup. */
+.merge-link { height: auto; font-size: var(--text-xs); }
+.merge-bar { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 12px; padding: 8px 0; border-bottom: 1px solid var(--line); background: var(--bg); font-size: var(--text-sm); }
+.merge-bar.bottom { top: auto; bottom: 0; margin: 12px 0 0; padding: 10px 0 12px; border-top: 1px solid var(--line); border-bottom: 0; }
+.merge-summary { flex: 1 1 16ch; min-width: 0; color: var(--ink-2); }
+.merge-summary b { color: var(--ink); font-weight: 600; }
+.merge-actions { display: flex; flex: none; gap: 8px; }
+.merge-bar.bottom .merge-actions { flex: 1 1 100%; }
+.merge-bar.bottom .merge-actions > * { flex: 1; min-height: 44px; }
+.merge-note { display: flex; gap: 8px; align-items: baseline; margin: 2px 0 6px; color: var(--ink-2); font-family: var(--font); font-size: var(--text-xs); line-height: 1.4; white-space: normal; }
+.merge-diff .merge-note { margin: 2px 0 8px; }
+.merge-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--warn); translate: 0 -1px; }
+.merge-diff :is(del, ins).merge-block { display: block; color: inherit; text-decoration: none; background: none; }
+/* Runs of one list split across blocks still read as one list. */
+.merge-diff .merge-block > :is(ul, ol):last-child { margin-bottom: 0; }
+.merge-diff .merge-block + .merge-block > :is(ul, ol):first-child { margin-top: 0; }
+.merge-diff .merge-block :is(h1, h2, h3, h4, h5, h6, p, li) { width: fit-content; max-width: 100%; }
+.merge-diff del.merge-block :is(h1, h2, h3, h4, h5, h6, p, li) { background: color-mix(in srgb, var(--danger) 10%, transparent); }
+.merge-diff del.merge-block :is(h1, h2, h3, h4, h5, h6, p, li, a, a.wikilink.missing) { color: var(--danger); text-decoration: line-through; }
+.merge-diff ins.merge-block :is(h1, h2, h3, h4, h5, h6, p, li) { background: color-mix(in srgb, var(--accent) 20%, transparent); }
+/* The muted link colour falls under 4.5:1 on the tint. */
+.merge-diff ins.merge-block :is(a, a.wikilink.missing) { color: inherit; }

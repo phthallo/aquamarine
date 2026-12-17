@@ -10,6 +10,9 @@ import type { Nav, Screen } from "./shell";
 import type { Page, Routine } from "../types";
 import { TaskRow } from "./tasks";
 import { NoteProposal, PendingTasks } from "./ai_inline";
+import { MergePreview } from "./merge_sections";
+import { tidiedNow, type Tidied } from "../note_log";
+import { wasmReady } from "../wasm";
 import { Button, buttonVariants } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
 import { Popover, PopoverContent, PopoverTrigger } from "~/ui/popover";
@@ -335,6 +338,45 @@ function PageEditor(props: PageViewProps) {
 
   // The editor hides behind the diff, so an edit in progress is saved first.
   createEffect(on(proposed, (now) => { if (now) flush(); }, { defer: true }));
+
+  // Sections the note repeats, as "December so far" twice from two workflow
+  // runs. Read a moment after typing stops, as merging is not offered mid-word.
+  const canMerge = () => !page()?.locked && !waitingForKeys() && !proposed() && page()?.kind !== "canvas";
+  const tidied = (text: string) => tidiedNow(text, props.store.logContext(title()));
+  const [repeats, setRepeats] = createSignal(false);
+  createEffect(on(body, (text) => {
+    let live = true;
+    const wait = setTimeout(() => void wasmReady.then(() => { if (live) setRepeats((tidied(text)?.merged ?? 0) > 0); }), 500);
+    onCleanup(() => { live = false; clearTimeout(wait); });
+  }));
+  const [merging, setMerging] = createSignal<{ before: string; tidied: Tidied } | null>(null);
+  function previewMerge() {
+    flush();
+    const next = tidied(body());
+    if (next?.merged) setMerging({ before: body(), tidied: next });
+  }
+  // Markdown as the Reader draws it, for the preview's blocks.
+  function rendered(markdown: string) {
+    const target = store().linkResolver();
+    return render(markdown, { exists: (t: string) => target(t) != null, attachment: store().attachments.lookup });
+  }
+  // The body shown here, or saved to the note when it is no longer open.
+  function putBody(id: string | null, text: string) {
+    if (!disposed && serverId() === id) { setBody(text); changed(); }
+    else if (id) void attempt(() => props.store.updatePage(id, { body: text }));
+  }
+  function merge() {
+    const m = merging();
+    setMerging(null);
+    if (!m) return;
+    // Text that arrived from elsewhere while the preview was open.
+    const next = body() === m.before ? m.tidied : tidied(body());
+    if (!next?.merged) return;
+    const id = serverId(), before = body();
+    putBody(id, next.body);
+    setRepeats(false);
+    undoNote("Merged repeated sections", () => putBody(id, before), () => putBody(id, next.body));
+  }
 
   // The editor stays hidden until the text has arrived: an editor opened on
   // a failed load would show an empty note, and typing in it would replace
@@ -721,7 +763,7 @@ function PageEditor(props: PageViewProps) {
 
   // Empty properties stay hidden until one is added from the toolbar.
   const [openedProperties, setOpenedProperties] = createSignal<NoteProperty[]>([]);
-  const canAddProperty = () => mode() !== "read" && !page()?.locked && !waitingForKeys() && !proposed() && page()?.kind !== "canvas";
+  const canAddProperty = () => mode() !== "read" && !page()?.locked && !waitingForKeys() && !proposed() && !merging() && page()?.kind !== "canvas";
   const unsetProperties = createMemo(() => {
     const set = properties(body());
     return PROPERTY_KEYS.filter((key) => !set[key]?.trim() && !openedProperties().includes(key));
@@ -905,6 +947,9 @@ function PageEditor(props: PageViewProps) {
       <div class="toolbar">
         <span class="toolbar-start">
           <NoteStatus edited={page() && editedAt(page()!)} by={editedByOther(store(), page())} state={shownState()} />
+          <Show when={repeats() && canMerge() && !merging()}>
+            <Button variant="link" size="sm" class="merge-link" onClick={previewMerge}>{phone() ? "Merge repeats" : "Merge repeated sections"}</Button>
+          </Show>
           <Show when={page()?.template}><span title="New notes can start from this one">Template</span></Show>
         </span>
         <Show when={canAddProperty() && unsetProperties().length}>
@@ -926,7 +971,8 @@ function PageEditor(props: PageViewProps) {
       {titleInput()}
       </div>
       {notices()}
-      <Show when={!proposed()}><Show
+      <Show when={merging()}>{(m) => <MergePreview before={m().before} tidied={m().tidied} bottom={phone()} render={mode() === "source" ? undefined : rendered} onCancel={() => { focusPending = mode() !== "read"; setMerging(null); }} onMerge={() => { focusPending = mode() !== "read"; merge(); }} />}</Show>
+      <Show when={!proposed() && !merging()}><Show
         when={mode() !== "read" && !page()?.locked && !waitingForKeys()}
         fallback={
           <Reader store={props.store} body={body()} backlinks={backlinks()} onEdit={edit} openLink={openLink} />

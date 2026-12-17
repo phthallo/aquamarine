@@ -10,6 +10,8 @@ import type { Nav } from "../src/screens/shell";
 import { EditorView } from "@codemirror/view";
 import { redo, undo } from "@codemirror/commands";
 import { encryptPages } from "./account_key_fixture";
+import * as cc from "../src/collection_crypto";
+import { CORE } from "../src/collection_keys";
 import { saveAutonomy, saveSuggestions } from "../src/suggest_setting";
 import type { Autonomy } from "../src/suggest_policy";
 import type { AiSuggestionRequest } from "../src/types";
@@ -1782,5 +1784,70 @@ describe("a note typed while the keys of an encrypted workspace are still loadin
     expect(store.pending).toBe(1);
     expect(store.unsaved).toBe(true);
     expect(JSON.stringify(Array.from({ length: storage.length }, (_, i) => storage.getItem(storage.key(i)!)))).not.toContain("Dinner");
+  });
+});
+
+describe("merging repeated sections", () => {
+  // Two workflow runs each wrote a December section with a line for 10 December.
+  const REPEATED = "## December 2026\n- 10 December: saw Ripe, dinner first [[2026-12-10]]\n- 12 December: Blue Mountains\n\n## December 2026\n- 10 December: dinner, then Ripe [[2026-12-10]]\n- 14 December: swim\n";
+  const MERGED = "## December 2026\n- 10 December: saw Ripe, dinner first [[2026-12-10]]\n- 10 December: dinner, then Ripe [[2026-12-10]]\n- 12 December: Blue Mountains\n- 14 December: swim\n";
+  const link = (el: Element) => [...el.querySelectorAll<HTMLButtonElement>(".merge-link")];
+  const bar = (el: Element, label: string) => [...q(el, ".merge-bar").querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === label)!;
+  const save = (screen: { shortcut?: (e: KeyboardEvent) => boolean }) => screen.shortcut!(new KeyboardEvent("keydown", { key: "s", ctrlKey: true }));
+
+  it("previews the merge in the note, saves it on Merge, and Undo puts back the exact text", async () => {
+    const { server, screen, el } = await open([{ id: "p1", title: "Weekends", body: REPEATED, updated_at: "2026-11-01T10:00:00Z" }], "p1");
+    const saved = () => server.state.pages.find((p: { id: string }) => p.id === "p1").body;
+    await vi.waitFor(() => expect(link(el)).toHaveLength(1));
+    link(el)[0].click();
+
+    await vi.waitFor(() => expect(el.querySelector(".merge-diff")).not.toBeNull());
+    expect([...el.querySelectorAll(".merge-diff del h2")].map((d) => d.textContent)).toEqual(["December 2026"]);
+    expect([...el.querySelectorAll(".merge-diff ins li")].map((d) => d.textContent)).toContainEqual(expect.stringContaining("10 December: dinner, then Ripe"));
+    const kept = q(el, ".merge-diff .merge-note");
+    expect(kept.textContent).toBe("Kept beside another line for the same day. Delete one if they say the same thing.");
+    expect(kept.previousElementSibling?.textContent).toContain("dinner, then Ripe");
+    expect(kept.nextElementSibling?.textContent).toContain("12 December: Blue Mountains");
+    expect(document.activeElement).toBe(bar(el, "Merge"));
+    expect(el.querySelector(".rich-host, .source-host")).toBeNull();
+
+    // Cancel leaves the note as it was.
+    bar(el, "Cancel").click();
+    expect(el.querySelector(".merge-bar")).toBeNull();
+    link(el)[0].click();
+    await vi.waitFor(() => expect(el.querySelector(".merge-bar")).not.toBeNull());
+    bar(el, "Merge").click();
+    save(screen);
+    await vi.waitFor(() => expect(saved()).toBe(MERGED));
+    await wait(600);
+    expect(link(el)).toEqual([]);
+
+    const undo = [...document.querySelectorAll<HTMLButtonElement>("#note button")].find((b) => b.textContent === "Undo")!;
+    expect(q(document.body, "#note").textContent).toContain("Merged repeated sections");
+    undo.click();
+    save(screen);
+    await vi.waitFor(() => expect(saved()).toBe(REPEATED));
+    screen.dispose!();
+  });
+
+  it("merges an end-to-end encrypted note on this device and sends only the sealed text", async () => {
+    const server = fakeServer();
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const { id, pagesKey } = await encryptPages(server, store, REPEATED);
+    await store.loadPage(id);
+    const screen = pageScreen(store, nav, id);
+    document.body.append(screen.el);
+    await vi.waitFor(() => expect(link(screen.el)).toHaveLength(1));
+    link(screen.el)[0].click();
+    await vi.waitFor(() => expect(screen.el.querySelector(".merge-bar")).not.toBeNull());
+    bar(screen.el, "Merge").click();
+    save(screen);
+
+    const stored = () => server.state.pages.find((p: { id: string }) => p.id === id);
+    const opened = async () => JSON.parse(await cc.decrypt(pagesKey, stored().ciphertext, cc.recordAad("a1", CORE, "pages", id, 1))).body;
+    await vi.waitFor(async () => expect(await opened()).toBe(MERGED));
+    expect(stored().body ?? null).toBeNull();
+    screen.dispose!();
   });
 });

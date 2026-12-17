@@ -21,7 +21,7 @@ function noteChange(action: AiAction, store: Store | undefined): { before: strin
   const page = action.status === "proposed" && id ? store?.pages.get(id) : undefined;
   const now = page?.body ?? "";
   if (page?.body != null && store && (action.tool === "notes_upsert" || action.tool === "notes_append")) {
-    const after = addedNow(action.tool, now, args, store.logContext(action, page.title));
+    const after = addedNow(action.tool, now, args, store.logContext(page.title, new Date(action.created_at)));
     if (after != null) return { before: now, after };
   }
   if (action.tool === "notes_upsert") return { before: "", after: `## ${typeof args.section === "string" ? args.section : ""}\n${text}` };
