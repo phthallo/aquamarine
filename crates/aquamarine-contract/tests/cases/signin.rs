@@ -9,6 +9,7 @@ use aquamarine_contract::{Env, Outcome, Resp, mail};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Value, json};
+use std::sync::atomic::{AtomicU32, Ordering};
 use uuid::Uuid;
 
 use super::authenticator::Authenticator;
@@ -217,21 +218,39 @@ const SECURITY_HEADERS: &[(&str, &str)] = &[
 ];
 
 /// One browser: its cookies, the CSRF token of the last page and, when
-/// set, a device token sent as a bearer.
+/// set, a device token sent as a bearer. Each browser has its own address,
+/// sent as `X-Forwarded-For` (the server trusts it from loopback), so the
+/// sign-in rate limits, 10 per address in 3 minutes, count each browser
+/// apart and not the whole suite as one client.
 pub(super) struct Browser<'e> {
     env: &'e Env,
     jar: Jar,
     csrf: Option<String>,
     pub(super) bearer: Option<String>,
+    address: String,
 }
+
+static BROWSERS: AtomicU32 = AtomicU32::new(0);
 
 impl<'e> Browser<'e> {
     pub(super) fn new(env: &'e Env) -> Self {
+        let n = BROWSERS.fetch_add(1, Ordering::Relaxed);
+        let pid = std::process::id();
         Self {
             env,
             jar: Jar::default(),
             csrf: None,
             bearer: None,
+            // The IPv6 documentation range, apart from the IPv4 addresses
+            // that cases set by hand. The process id keeps a rerun against
+            // the same server within the window from reusing addresses.
+            address: format!(
+                "2001:db8:{:x}:{:x}::{:x}:{:x}",
+                pid >> 16,
+                pid & 0xffff,
+                n >> 16,
+                n & 0xffff
+            ),
         }
     }
 
@@ -248,6 +267,7 @@ impl<'e> Browser<'e> {
             ("User-Agent", USER_AGENT),
             ("Accept", accept),
             ("Cookie", cookies.as_str()),
+            ("X-Forwarded-For", self.address.as_str()),
         ];
         if let Some(bearer) = &bearer {
             headers.push(("Authorization", bearer));
