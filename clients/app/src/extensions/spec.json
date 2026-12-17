@@ -117,7 +117,7 @@
   ],
   "classes": [
     "ext-lede", "ext-notice", "ext-notice-quiet", "ext-empty", "ext-aside", "ext-clamp", "ext-back",
-    "ext-rows", "ext-item", "ext-item-text", "ext-row-end", "ext-chips", "ext-tag-chips", "ext-tags",
+    "ext-rows", "ext-rows-no-dividers", "ext-item", "ext-item-text", "ext-row-end", "ext-chips", "ext-tag-chips", "ext-tags",
     "ext-facts-list", "ext-facts-aligned", "ext-dot",
     "ext-hue-gray", "ext-hue-blue", "ext-hue-teal", "ext-hue-green", "ext-hue-amber", "ext-hue-orange", "ext-hue-rose", "ext-hue-violet",
     "ext-link", "ext-summary", "ext-figures", "ext-figure", "chip",

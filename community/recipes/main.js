@@ -42,8 +42,6 @@ aquamarine.ui.style(`
 .recipe-name-row > .ext-field { flex: 1 1 240px; }
 .recipe-name-row > .ext-photo-field { flex: none; margin: 0; }
 .recipe-parsed { margin: -4px 0 0; font-size: var(--text-xs); }
-.recipe-filter { margin: -4px 0 12px; }
-.recipe-filter form { display: contents; }
 .recipe-edit-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
 .recipe-edit-step { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); }
 .recipe-edit-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
@@ -53,11 +51,10 @@ aquamarine.ui.style(`
 .ext-row > .recipe-instruction { flex: 4 1 260px; }
 .ext-row > .recipe-minutes { flex: 0 0 90px; }
 .ext-row > .recipe-import-go { align-self: flex-end; }
-.recipe-uses { border: 0; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
-.recipe-uses legend { float: left; margin-right: 6px; padding: 0; font-size: var(--text-sm); color: var(--ink-2); line-height: 26px; }
-.recipe-use { display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; min-height: 26px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--bg); font-size: var(--text-sm); color: var(--ink-2); cursor: pointer; }
+.recipe-uses { border: 0; margin: 0; padding: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; }
+.recipe-uses legend { float: left; margin-right: 4px; padding: 0; font-size: var(--text-sm); color: var(--ink-2); }
+.recipe-use { display: inline-flex; align-items: center; gap: 8px; min-height: 28px; color: var(--ink); cursor: pointer; }
 .recipe-use input { margin: 0; accent-color: var(--accent); }
-.recipe-use:has(:checked) { border-color: var(--accent); color: var(--ink); }
 .recipe-table { border: 1px solid var(--line-strong); font-size: var(--text-base); }
 .recipe-table td { border: 1px solid var(--line); padding: 6px 10px; vertical-align: middle; }
 .recipe-table .recipe-ingredient { background: var(--bg); min-width: 12em; }
@@ -95,8 +92,7 @@ const GUESSES = [
   ["grain", /\b(rice|pasta|spaghetti|noodles?|bread|breadcrumbs|oats|quinoa|couscous|tortillas?|barley|penne|macaroni|buns?|panko)\b/],
   ["produce", /\b(onions?|garlic|shallots?|tomato(es)?|potato(es)?|carrots?|celery|lettuce|spinach|kale|cabbage|broccoli|cauliflower|zucchini|courgettes?|eggplants?|aubergines?|mushrooms?|cucumbers?|chil(i|e|li)e?s?|lemons?|limes?|oranges?|apples?|bananas?|berries|avocados?|peas|corn|leeks?|scallions?|ginger|squash|pumpkin|beets?|radish(es)?|fruit|vegetables?|zest)\b/]
 ];
-const TIMES = [["", "Any time"], ["15", "15 min or less"], ["30", "30 min or less"], ["60", "1 h or less"]];
-const SORTS = [["recent", "Recently edited"], ["name", "Name"], ["quickest", "Quickest"], ["fewest", "Fewest ingredients"]];
+const TIMES = [{ value: "15", label: "15 min or less" }, { value: "30", label: "30 min or less" }, { value: "60", label: "1 h or less" }];
 
 // Per-recipe servings the person picked, the list's filters and sort, and the
 // edit form while steps are added, moved or removed. None is worth saving:
@@ -131,12 +127,6 @@ function emptyState(text, { label, go, action } = {}) {
   const button = label == null ? "" : go != null ? html`<button type="button" class="btn" data-go="${go}">${label}</button>` : html`<button type="button" class="btn" data-action="${action}">${label}</button>`;
   return html`<div class="ext-empty"><p>${text}</p>${button}</div>`;
 }
-let search = "";
-let tag = "";
-let maxMinutes = 0;
-let sort = "recent";
-// The filter bar stays collapsed until asked for, as on the Tasks tab.
-let showFilters = false;
 let problem = "";
 
 const { escape } = aquamarine.ui;
@@ -263,45 +253,43 @@ function stepsView(recipe, scale) {
   return `<div class="recipe-body">${list}${method}</div>`;
 }
 
-function filterCount() {
-  return [search, tag, maxMinutes].filter(Boolean).length;
-}
+// Search, filters and sort show from this many recipes, as on People.
+const SEARCH_FROM = 10;
 
 // Recipes with no times set are left out by a time limit and sort last by
 // time, since how long they take is unknown.
-function arrange(recipes) {
-  const shown = recipes.filter((r) => {
-    if (tag && !(r.tags || []).includes(tag)) return false;
-    if (maxMinutes) { const t = totalMinutes(r.data); if (!t || t > maxMinutes) return false; }
-    return true;
-  });
-  const time = (r) => totalMinutes(r.data) || Infinity;
-  const byName = (a, b) => a.data.name.localeCompare(b.data.name);
-  if (sort === "name") return shown.sort(byName);
-  if (sort === "quickest") return shown.sort((a, b) => time(a) - time(b) || byName(a, b));
-  if (sort === "fewest") return shown.sort((a, b) => ingredientCount(a.data) - ingredientCount(b.data) || byName(a, b));
-  return shown;
-}
+const recipeList = aquamarine.ui.list({
+  id: "recipes",
+  placeholder: "Search recipes",
+  text: (r) => [r.data.name, r.data.description, ...(r.tags || []),
+    ...(r.data.steps || []).flatMap((s) => [s.instruction, ...(s.ingredients || []).map((i) => i.food)])],
+  sorts: [
+    { id: "recent", label: "Recently edited", key: (r) => r.updated_at, desc: true },
+    { id: "name", label: "Name", key: (r) => r.data.name },
+    { id: "quickest", label: "Quickest", key: (r) => totalMinutes(r.data) || null },
+    { id: "fewest", label: "Fewest ingredients", key: (r) => ingredientCount(r.data) }
+  ],
+  filters: [
+    {
+      id: "tag",
+      label: "Tag",
+      options: (all) => [...new Set(all.flatMap((r) => r.tags || []))].sort((a, b) => a.localeCompare(b)),
+      match: (r, value) => (r.tags || []).includes(value)
+    },
+    {
+      id: "time",
+      label: "Time",
+      all: "Any time",
+      options: TIMES,
+      match: (r, value) => { const t = totalMinutes(r.data); return !!t && t <= Number(value); }
+    }
+  ]
+});
 
-function options(list, selected) {
-  return list.map(([value, label]) => `<option value="${escape(value)}"${String(value) === String(selected) ? " selected" : ""}>${escape(label)}</option>`).join("");
-}
-
-function filterBar(everyone) {
-  const tags = [...new Set(everyone.flatMap((r) => r.tags || []))].sort((a, b) => a.localeCompare(b));
-  if (tag && !tags.includes(tag)) tags.unshift(tag);
-  return `<div class="vfilter recipe-filter${filterCount() ? " active" : ""}">` +
-    `<form data-action="search" role="search"><input type="search" name="query" value="${escape(search)}" placeholder="Search" aria-label="Search recipes"></form>` +
-    (tags.length ? `<select data-action="tag" aria-label="Tag">${options([["", "Any tag"], ...tags.map((t) => [t, t])], tag)}</select>` : "") +
-    `<select data-action="time" aria-label="Time">${options(TIMES, maxMinutes || "")}</select>` +
-    `<select data-action="sort" aria-label="Sort">${options(SORTS.map(([v, l]) => [v, `Sort: ${l}`]), sort)}</select>` +
-    (filterCount() ? `<button type="button" class="btn-quiet small" data-action="clear">Clear</button>` : "") +
-  `</div>`;
-}
-
-function listPage(recipes, everyone, size) {
+function listPage(everyone, size) {
   const compact = size === "compact";
-  const items = arrange(recipes).map((r) => {
+  const { items: shown, active: filtering, toolbar } = recipeList.apply(everyone);
+  const items = shown.map((r) => {
     const d = r.data;
     const time = minutesText(totalMinutes(d));
     const tags = compact ? [] : (r.tags || []).slice(0, 3);
@@ -316,16 +304,12 @@ function listPage(recipes, everyone, size) {
       `<span class="ext-aside">${escape(time)}</span></button>${menu}</li>`;
   }).join("");
   const empty = String(everyone.length
-    ? emptyState("Nothing matches these filters", { label: "Clear filters", action: "clear" })
+    ? emptyState("Nothing matches these filters", { label: "Clear filters", action: recipeList.clearAction })
     : emptyState("No recipes yet", { label: "New recipe", go: "new" }));
-  const count = filterCount();
-  const toggle = everyone.length
-    ? `<button type="button" class="btn small${count ? " on" : ""}" data-action="filters" aria-pressed="${showFilters}">${count ? `Filter · ${count}` : "Filter"}</button>`
-    : "";
   // The empty state has its own add button.
-  const actions = everyone.length ? `<div class="actions">${toggle}${aquamarine.ui.overflowMenu([{ label: "New recipe", icon: "plus", go: "new", key: "n", primary: true }])}</div>` : "";
+  const actions = everyone.length ? `<div class="actions">${aquamarine.ui.overflowMenu([{ label: "New recipe", icon: "plus", go: "new", key: "n", primary: true }])}</div>` : "";
   return `<header><h1>Recipes</h1>${actions}</header>` +
-    (showFilters && everyone.length ? filterBar(everyone) : "") +
+    (everyone.length >= SEARCH_FROM || filtering ? String(toolbar) : "") +
     (items ? `<ul class="ext-rows">${items}</ul>` : empty);
 }
 
@@ -639,8 +623,7 @@ aquamarine.views.register({
     if (!(id === "new" || sub === "edit")) drafts.clear();
     try {
       if (!id) {
-        const everyone = await aquamarine.records.list(COLLECTION);
-        return listPage(search ? await aquamarine.records.list(COLLECTION, { query: search }) : everyone, everyone, size);
+        return listPage(await aquamarine.records.list(COLLECTION), size);
       }
       if (id === "new") return editPage(null, drafts.get(path));
       const record = await aquamarine.records.get(COLLECTION, id).catch((e) => {
@@ -659,12 +642,6 @@ aquamarine.views.register({
   async action(name, data, { path }) {
     if (name === "undo_run") return runUndo(String(data.value));
     const [id] = path.split("/");
-    if (name === "search") { search = String(data.query ?? data.value ?? "").trim(); return; }
-    if (name === "filters") { showFilters = !showFilters; return; }
-    if (name === "tag") { tag = String(data.value || ""); return; }
-    if (name === "time") { maxMinutes = Number(data.value) || 0; return; }
-    if (name === "sort") { sort = SORTS.some(([v]) => v === data.value) ? data.value : "recent"; return; }
-    if (name === "clear") { search = ""; tag = ""; maxMinutes = 0; return; }
     if (name === "servings") { const n = Number(data.value); if (n > 0) servingsFor.set(id, n); return; }
     if (name === "view") { await aquamarine.records.update(COLLECTION, id, { view: data.value === "table" ? "table" : "steps" }); return; }
     if (name === "delete") {

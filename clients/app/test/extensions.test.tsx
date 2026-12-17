@@ -3196,27 +3196,27 @@ describe("extension tabs", () => {
     ]);
 
     const names = async () => [...(await render("")).querySelectorAll(".ext-rows strong")].map((s) => s.textContent);
-    expect((await render("")).querySelector(".recipe-filter")).toBeNull();
-    await act("filters", {});
-    expect((await render("")).querySelector(".recipe-filter")).not.toBeNull();
-    await act("sort", { value: "name" });
+    // Under ten recipes the list has no search or filters, unless one is set.
+    const toolbar = async () => (await render("")).querySelector(".ext-toolbar");
+    expect(await toolbar()).toBeNull();
+    await act("list:recipes:sort", { value: "name" });
     expect(await names()).toEqual(["Banana bread", "Toast"]);
-    await act("sort", { value: "quickest" });
+    await act("list:recipes:sort", { value: "quickest" });
     expect(await names()).toEqual(["Toast", "Banana bread"]);
-    await act("time", { value: "30" });
-    await act("filters", {});
-    const list = await render("");
-    expect(list.querySelector(".recipe-filter")).toBeNull();
-    expect(list.querySelector("[data-action=filters]")!.textContent).toBe("Filter · 1");
+    await act("list:recipes:filter-time", { value: "30" });
+    expect(await toolbar()).not.toBeNull();
     expect(await names()).toEqual(["Toast"]);
-    await act("clear", {});
+    await act("list:recipes:clear", {});
     expect(await names()).toEqual(["Toast", "Banana bread"]);
 
     const saved = server.state.records.find((r: any) => r.id === toast)!;
     expect([saved.tags, saved.data.keywords]).toEqual([["breakfast"], undefined]);
-    await act("tag", { value: "breakfast" });
+    await act("list:recipes:filter-tag", { value: "breakfast" });
     expect(await names()).toEqual(["Toast"]);
     expect((await render(toast)).querySelector("button.chip.tag[data-tag=breakfast]")).not.toBeNull();
+    await act("list:recipes:clear", {});
+    for (let i = 0; i < 8; i++) server.state.records.push({ id: `more${i}`, extension_id: "recipes", collection: "recipes", data: { name: `Recipe ${i}`, steps: [{ instruction: "Cook" }] }, tags: [] });
+    expect(await toolbar()).not.toBeNull();
   });
 
   it.each([
@@ -3376,12 +3376,15 @@ describe("extension tabs", () => {
 
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date(2026, 11, 20));
+    let reminded;
     try {
-      await act("remind", { value: "birthday" }, ada);
+      reminded = await host.viewAction("people", "people", "remind", { value: "birthday" }, ada);
     } finally {
       vi.useRealTimers();
     }
     expect([...store.tasks.values()].find((t) => t.title === "Ada's birthday")).toMatchObject({ due_on: "2027-12-10" });
+    expect(reminded.toast).toEqual({ text: `Added the task “Ada's birthday” for ${new Date(2027, 11, 10).toLocaleDateString(undefined, { day: "numeric", month: "long" })}`, undo: null });
+    expect(await host.renderView("people", "people", ada)).not.toContain("Added the task");
 
     await act("gift", { gift_status: "idea", gift_title: "Punch cards" }, ada);
     await act("debt", { debt_direction: "they_owe", debt_amount: "30" }, ada);

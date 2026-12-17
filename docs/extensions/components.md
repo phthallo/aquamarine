@@ -48,7 +48,7 @@ Text and lists:
 | `ext-aside` | Quiet text at the end of a row, such as a date or count. |
 | `ext-clamp` | Cuts text to one line. |
 | `ext-back` | The link back, above a page's title. Draw it with `ui.back({ label, go })`, which also goes back on Escape. |
-| `ext-rows` | A list of rows. A row that opens something is a `button.ext-item` holding `ext-item-text` (a `strong` title and a second line). `ext-row-end` holds controls at the end of a row. |
+| `ext-rows` | A list of rows. A row that opens something is a `button.ext-item` holding `ext-item-text` (a `strong` title and a second line). `ext-row-end` holds controls at the end of a row. `ext-rows-no-dividers` leaves out the lines between rows, for short lists under a heading. |
 | `ext-chips` | A list of small chips. `ext-tag-chips` holds `ui.tag` chips, and `ext-tags` puts them at the end of a row. |
 | `ext-facts-list` | A `dl` of labels and values. `ext-facts-aligned` gives the labels one width. |
 | `ext-dot` | A coloured dot before the text, in the colour of an `ext-hue-*` class on the same element: `gray`, `blue`, `teal`, `green`, `amber`, `orange`, `rose` or `violet`. With no hue the dot is grey. The hues are lighter in dark themes. In the e-ink look every hue is black and each has its own shape (circle, square, diamond, triangles, outlined circle and square), as tag and project dots do, so do not tell categories apart by `var(--hue)` alone in `ui.style`. In `ui.style`, use `var(--hue)` for fills and borders, never as text colour: some hues are too light to read as text. |

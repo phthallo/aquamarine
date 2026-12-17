@@ -1272,7 +1272,8 @@ aquamarine.views.register({
       if (!next) return;
       const title = birthday ? `${person.name}'s birthday` : `${person.name}: ${d.label}`;
       await aquamarine.tasks.create({ title, due_on: iso(next.date), ...(next.years ? { notes: `Turns ${next.years}` } : {}) });
-      notice = `Added the task “${escape(title)}” for ${shownDate(`--${iso(next.date).slice(5)}`)}.`;
+      const day = next.date.toLocaleDateString(undefined, { day: "numeric", month: "long" });
+      return { toast: `Added the task “${title}” for ${day}` };
     }
   }
 });

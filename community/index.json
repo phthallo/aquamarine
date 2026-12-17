@@ -13,27 +13,27 @@
     "name": "Recipes",
     "description": "A Recipes tab: photos, steps with their ingredients, scaling by servings, and a table view where each step spans the ingredients it combines. Import a recipe from a web page's address, or have an MCP client import one it read online.",
     "author": "Aquamarine",
-    "version": "1.12.0",
+    "version": "1.13.0",
     "url": "recipes/",
-    "sha256": "0adb3f5f3aa9ce9b6b37087220ef1558b2103b46083f1565933722b1cff5196e"
+    "sha256": "5efec6048a8664e6292cceb09044af8c73da146582c7c6930d1e4cf5a1ae5c92"
   },
   {
     "id": "people",
     "name": "People",
     "description": "A People tab for the people in your life: photos, ways to reach them, how you met, what they are to you, relationships, birthdays on your calendar, hangouts, life events, gift ideas, money owed, notes and a timeline of when you last talked.",
     "author": "Aquamarine",
-    "version": "2.14.0",
+    "version": "2.15.0",
     "url": "people/",
-    "sha256": "894f5b804399ceaf68839b0764f0daf0a6665db26364f11ddd67b48cd7b82c92"
+    "sha256": "ba2f61927f7cedc85adad2fa530a45df76b46b3e930105eea4a8b48536188977"
   },
   {
     "id": "personal",
     "name": "Personal",
     "description": "Your notes tagged personal, grouped by their category into themes, years and projects, under the first paragraph of your memory note.",
     "author": "Aquamarine",
-    "version": "2.9.1",
+    "version": "2.10.0",
     "url": "personal/",
-    "sha256": "59f42efb37757fe279a469ec1a98b6daa47d518e607329272af6d2b7e7b27971"
+    "sha256": "7bb3ffb9e1a623ef7b6ca0ddcd39907d8fd83955c6f1022693d892759f0bb443"
   },
   {
     "id": "subscriptions",
