@@ -1077,10 +1077,9 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
 /* An extension view draws its header inside its frame, which gets this
    stylesheet too, so the cap moves down to the frame's content. */
 .page.ext-view { --page-max: none; }
-/* The column is centred in the pane, as the note editor's is. */
-:where(.ext-view-body:not(.ext-wide) > :not(.ext-frame-slot)) { max-width: var(--reading-max); margin-inline: auto; }
+/* Left-aligned at the page inset like .page > *; wide fills the pane like .page.wide. */
+:where(.ext-view-body:not(.ext-wide) > :not(.ext-frame-slot), .ext-wide .ext-html > .ext-reading, .ext-wide .ext-html:has(> .ext-reading) > header) { max-width: var(--reading-max); }
 .ext-view-body.ext-wide { container: ext-view / inline-size; }
-:where(.ext-view-body.ext-wide > :not(.ext-frame-slot)) { max-width: 1400px; margin-inline: auto; }
 /* Board views need the width: five 170px columns fit a 980px content column only with narrow gutters. */
 .page.wide { --page-max: none; padding-bottom: 40px; }
 .page > header { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin-bottom: 20px; padding-bottom: var(--heading-rule-gap); }

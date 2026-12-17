@@ -40,7 +40,6 @@ aquamarine.ui.style(`
   .personal-para { -webkit-line-clamp: 1; }
   .personal-side > .section:first-child { margin-top: 28px; }
 }
-.personal-page, header:has(+ .personal-page) { max-width: var(--reading-max); }
 .personal-copy { padding: 8px 0 16px; }
 .personal-copy-head { display: flex; align-items: baseline; gap: 12px; margin: 0; }
 .personal-copy-head .ext-link { margin-left: auto; font-size: var(--text-sm); }
@@ -347,7 +346,7 @@ function relationshipsPage(relationships) {
   });
   const list = rows.length ? html`<ul class="personal-rows">${rows}</ul>` : html`<p class="muted">Nothing left to copy.</p>`;
   return html`<button type="button" class="ext-back" data-go="">Personal</button><header><h1>Old relationships</h1></header>` +
-    html`<div class="personal-page"><p>Open each person, choose Edit and copy these under "What they are to you", then remove them here.</p>${list}</div>`;
+    html`<div class="ext-reading"><p>Open each person, choose Edit and copy these under "What they are to you", then remove them here.</p>${list}</div>`;
 }
 
 // Folder for new pages ---------------------------------------------------------
@@ -587,7 +586,7 @@ function questionsPage(body, memory) {
     (memory ? html`<div class="actions"><button type="button" class="btn-quiet small" data-note="${memory.id}">Open memory note</button></div>` : "") + html`</header>`;
   if (body === null) return head + html`<p class="muted">The memory note is locked on this device.</p>`;
   const fields = QUESTIONS.map((q) => ui.writingField(`answer_${q.id}`, plainAnswer(answerIn(body, q.heading)), { action: "answer_question", label: q.text, placeholder: q.placeholder, maxLength: 4000 }));
-  return head + html`<div class="personal-page personal-questions">${fields}</div>`;
+  return head + html`<div class="ext-reading personal-questions">${fields}</div>`;
 }
 
 // "ok", "removed" when it was deleted or archived, or "unknown" offline.
@@ -604,7 +603,7 @@ function settingsPage(folder, state) {
   const removed = state === "removed";
   const problem = removed ? html`<small class="ext-field-error" role="alert">The folder was removed. Pick another.</small>` : null;
   return html`<button type="button" class="ext-back" data-go="">Personal</button><header><h1>Personal settings</h1></header>` +
-    html`<form class="ext-form personal-page" data-action="save_settings"><label class="ext-field${removed ? " invalid" : ""}"><span>Folder for new pages</span>${ui.notePicker("folder", removed ? "" : folder, { kind: "folder" })}` +
+    html`<form class="ext-form ext-reading" data-action="save_settings"><label class="ext-field${removed ? " invalid" : ""}"><span>Folder for new pages</span>${ui.notePicker("folder", removed ? "" : folder, { kind: "folder" })}` +
     html`<small>With none, new pages go in the System folder. Existing pages stay where they are.</small>${problem}</label>` +
     html`<div class="form-actions"><button type="submit" class="btn-primary">Save</button></div></form>`;
 }

@@ -5,6 +5,7 @@
 //   node script/widget-sweep.mjs seed
 //   node script/widget-sweep.mjs fill [--worst]
 //   node script/widget-sweep.mjs screens [--only <route regex>] [--eink]
+//   node script/widget-sweep.mjs insets
 //   node script/widget-sweep.mjs [--themes a,b] [--kinds a,b] [--sizes a,b] [--shots dir] [--eink]
 //
 // seed makes a workspace of its own through `drive.mjs seed`, kept apart
@@ -25,6 +26,13 @@
 // tab, at 1440 wide and at 390 wide with touch; with --eink, in the e-ink
 // look (eink.ts) at 702 × 936 and 960 × 1280 with touch and at 1396 × 468
 // without. The tile sweep takes --eink too.
+//
+// --kinds also takes `screen:<route>` for any screen in a tile, such as
+// `screen:ext/recipes/recipes`, and an extension widget's `ext:<id>:<kind>`.
+// Extensions are installed per device, so these need a workspace where
+// they are turned on, which installs them in each new browser.
+// insets compares each extension tab's content inset with a built-in
+// page's (see insets()).
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -204,6 +212,85 @@ function sideScrolls(allowed) {
   return [...out];
 }
 
+// Extension tabs, as the sidebar links them.
+async function sidebarExtensionTabs(browser, url) {
+  const probe = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  await probe.addInitScript((s) => { localStorage.setItem("server", s.server); localStorage.setItem("token", s.token); localStorage.setItem("account", s.account); }, session);
+  await probe.goto(`${url}#/today`, { timeout: 120000 });
+  await probe.locator("div.side").first().waitFor({ timeout: 60000 }).catch(() => {});
+  await probe.waitForTimeout(3000);
+  const tabs = await probe.locator("nav[aria-labelledby='side-extensions'] a[href*='#/ext/']").evaluateAll((as) => as.map((a) => a.getAttribute("href").replace(/^.*#\//, "")));
+  await probe.close();
+  return tabs;
+}
+
+// Each extension tab's content against a built-in page's, at a desktop, a
+// narrower and a phone size: the same left and top inset from the pane edge
+// and the same width. A view registered `wide` is held to Calendar (a
+// .page.wide screen), any other to Search's reading column. Exits 1 on a
+// difference, or when the workspace has no extension tab to check.
+async function insets() {
+  // The tile sweep leaves its last layout: the main view needs the window.
+  setPrefs({ layout: null });
+  const { createServer } = await import("vite");
+  const vite = await createServer({ root: app, logLevel: "error", server: { port: Number(process.env.SWEEP_VITE_PORT) || 0, strictPort: false, host: "127.0.0.1" } });
+  await vite.listen();
+  const url = vite.resolvedUrls.local[0];
+  const { chromium } = await import("playwright-core");
+  const browser = await chromium.launch({ headless: true });
+  let faults = 0;
+  try {
+    const tabs = await sidebarExtensionTabs(browser, url);
+    if (!tabs.length) {
+      console.log("insets: the workspace has no extension tabs; install one in this browser's workspace first");
+      faults++;
+    }
+    for (const viewport of [{ width: 1440, height: 900 }, { width: 1080, height: 800 }, { width: 390, height: 844 }]) {
+      const phone = viewport.width < 768;
+      const context = await browser.newContext({ viewport, ...(phone && { hasTouch: true, isMobile: true }) });
+      await context.addInitScript((s) => { try { localStorage.setItem("server", s.server); localStorage.setItem("token", s.token); localStorage.setItem("account", s.account); } catch { /* a sandboxed frame */ } }, session);
+      const page = await context.newPage();
+      const open = async (route) => {
+        await page.goto(`${url}#/${route}`, { timeout: 120000 });
+        await page.waitForLoadState("networkidle", { timeout: 15000 }).catch(() => {});
+        await page.waitForTimeout(1500);
+      };
+      const builtIn = async (route) => {
+        await open(route);
+        return page.evaluate(() => {
+          const pane = document.querySelector(".main").getBoundingClientRect();
+          const p = document.querySelector(".main > .page");
+          const h = p.querySelector(":scope > header").getBoundingClientRect();
+          return { left: h.left - pane.left, top: h.top - pane.top, width: h.width, wide: p.classList.contains("wide") };
+        });
+      };
+      const reading = await builtIn(`search/${encodeURIComponent("e")}`);
+      const wide = await builtIn("calendar");
+      if (reading.wide || !wide.wide) { console.log(`${viewport.width}: Search or Calendar changed width class; pick other reference pages`); faults++; }
+      for (const tab of tabs) {
+        await open(tab);
+        const pane = await page.evaluate(() => ({ ...document.querySelector(".main").getBoundingClientRect().toJSON(), wide: !!document.querySelector(".main .ext-view-body.ext-wide") }));
+        const handle = await page.$(".main .page iframe");
+        const frame = await handle?.contentFrame();
+        const at = await handle?.boundingBox();
+        const box = frame && await frame.evaluate(() => document.querySelector(".ext-html")?.getBoundingClientRect().toJSON()).catch(() => null);
+        if (!box || !at) { console.log(`${viewport.width} ${tab}: no extension frame`); faults++; continue; }
+        const got = { left: box.left + at.x - pane.left, top: box.top + at.y - pane.top, width: box.width };
+        const want = pane.wide ? wide : reading;
+        const off = ["left", "top", "width"].filter((k) => Math.abs(got[k] - want[k]) > 1);
+        const show = (b) => `left ${Math.round(b.left)} top ${Math.round(b.top)} width ${Math.round(b.width)}`;
+        if (off.length) faults++;
+        console.log(`${viewport.width} ${tab}: ${off.length ? `${show(got)}, ${pane.wide ? "Calendar" : "Search"} has ${show(want)}` : `ok, ${show(got)}`}`);
+      }
+      await context.close();
+    }
+  } finally {
+    await browser.close();
+    await vite.close();
+  }
+  if (faults) process.exit(1);
+}
+
 // Each screen at a desktop and a phone size, after `fill --worst`. Prints
 // every fault, and exits 1 when there is one.
 async function screens() {
@@ -216,14 +303,7 @@ async function screens() {
   const pages = await get("/pages");
   const note = (title) => pages.find((p) => p.title === title)?.id;
   const only = args.includes("--only") ? new RegExp(args[args.indexOf("--only") + 1]) : null;
-  // Extension tabs, as the sidebar links them.
-  const probe = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-  await probe.addInitScript((s) => { localStorage.setItem("server", s.server); localStorage.setItem("token", s.token); localStorage.setItem("account", s.account); }, session);
-  await probe.goto(`${url}#/today`, { timeout: 120000 });
-  await probe.locator("div.side").first().waitFor({ timeout: 60000 }).catch(() => {});
-  await probe.waitForTimeout(3000);
-  const extensionTabs = await probe.locator("nav[aria-labelledby='side-extensions'] a[href*='#/ext/']").evaluateAll((as) => as.map((a) => a.getAttribute("href").replace(/^.*#\//, "")));
-  await probe.close();
+  const extensionTabs = await sidebarExtensionTabs(browser, url);
   const routes = [
     "today", "tasks", "calendar", "pages", "routines", `search/${encodeURIComponent("e")}`,
     `page/${note(RTL_NOTE)}`, `page/${note("Three thousand words")}`, `page/${note(LONG)}`,
@@ -305,7 +385,8 @@ async function records() {
 // Each tile keeps its share when a group has fewer widgets than `per`; the
 // main view takes what is left.
 function layout(kinds, size, picked) {
-  const leaves = kinds.map((kind) => ({ type: "leaf", widgets: [{ kind, ...picked[kind] }], active: 0 }));
+  const widget = (kind) => (kind.startsWith("screen:") ? { kind: "screen", route: kind.slice(7) } : { kind, ...picked[kind] });
+  const leaves = kinds.map((kind) => ({ type: "leaf", widgets: [widget(kind)], active: 0 }));
   const share = (1 - size.main) / size.per;
   const tab = picked.note.page_id ? `page/${picked.note.page_id}` : "today";
   return { tabs: [{ route: tab }], active: 0, root: { type: "split", dir: "row", children: [{ type: "main" }, ...leaves], sizes: [1 - share * leaves.length, ...leaves.map(() => share)] } };
@@ -368,9 +449,11 @@ async function sweep(args) {
           page.on("pageerror", (e) => console.log(`page error: ${e.message}`));
           if (eink) await page.addInitScript(() => { try { localStorage.setItem("aquamarine.eink-look", "eink"); localStorage.setItem("aquamarine.motion", "off"); } catch { /* a sandboxed frame */ } });
           await page.addInitScript((s) => {
-            localStorage.setItem("server", s.server);
-            localStorage.setItem("token", s.token);
-            localStorage.setItem("account", s.account);
+            try {
+              localStorage.setItem("server", s.server);
+              localStorage.setItem("token", s.token);
+              localStorage.setItem("account", s.account);
+            } catch { /* an extension's sandboxed frame */ }
           }, session);
           // No route in the URL: the layout's tab decides what the main view shows.
           await page.goto(url, { timeout: 120000 });
@@ -378,7 +461,7 @@ async function sweep(args) {
           await page.waitForTimeout(1000);
           if (theme !== "default" && !(await page.evaluate(() => document.adoptedStyleSheets.some((s) => s.cssRules.length)))) console.log(`${theme}: no theme stylesheet applied`);
           const rows = await page.evaluate(measure);
-          if (shots) await page.screenshot({ path: join(shots, `${theme}-${sizeName}-${group.join("+")}.png`) });
+          if (shots) await page.screenshot({ path: join(shots, `${theme}-${sizeName}-${group.join("+").replaceAll("/", "_")}.png`) });
           group.forEach((kind, j) => {
             const r = rows[j];
             console.log(r
@@ -402,4 +485,5 @@ async function sweep(args) {
 
 if (args[0] === "fill") await (args[1] === "--worst" ? fillWorst() : fill());
 else if (args[0] === "screens") await screens();
+else if (args[0] === "insets") await insets();
 else await sweep(args);
