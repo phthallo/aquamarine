@@ -116,12 +116,12 @@ describe("manifest", () => {
     expect(() => validateIndex([{ id: "xy", name: "X", url: "xy/", sha256: "not hex" }])).toThrow(/sha256/);
   });
 
-  it("lists each bundled extension at its manifest's version and its code's hash", () => {
+  it("lists each bundled extension with its manifest's name, description and version, and its code's hash", () => {
     const index = validateIndex(JSON.parse(readFileSync(resolve(COMMUNITY, "index.json"), "utf8")));
     for (const entry of index) {
       const manifest = JSON.parse(readFileSync(resolve(COMMUNITY, entry.url, "manifest.json"), "utf8"));
       const code = readFileSync(resolve(COMMUNITY, entry.url, manifest.main));
-      expect([entry.id, entry.version, entry.sha256]).toEqual([entry.id, manifest.version, createHash("sha256").update(code).digest("hex")]);
+      expect([entry.id, entry.name, entry.description, entry.version, entry.sha256]).toEqual([manifest.id, manifest.name, manifest.description, manifest.version, createHash("sha256").update(code).digest("hex")]);
     }
   });
 
