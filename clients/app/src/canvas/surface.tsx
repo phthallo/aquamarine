@@ -899,7 +899,12 @@ export default function Surface(props: SurfaceProps) {
         if (edge) { done(); setLabelling(edge.id); }
         return;
       }
-      case "Tab": if (tabTo(e.shiftKey ? -1 : 1) || leave(!e.shiftKey)) done(); else root.focus({ preventScroll: true }); return;
+      case "Tab":
+        // From the empty canvas's Add text card, Tab moves on as usual:
+        // leave() would find that button again and keep the focus there.
+        if (target.closest(".canvas-empty")) return;
+        if (tabTo(e.shiftKey ? -1 : 1) || leave(!e.shiftKey)) done(); else root.focus({ preventScroll: true });
+        return;
     }
     const arrows: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
     const arrow = arrows[e.key];

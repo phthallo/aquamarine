@@ -1153,7 +1153,7 @@ export function Shell(props: { store: Store }) {
 
       {/* Desktop: a menu under the workspace name. Phones: a sheet. */}
       <Popover open={!narrow() && menuOpen()} onOpenChange={setMenuOpen} anchorRef={() => workspaceButton} placement="bottom-start" gutter={4}>
-        <PopoverContent class="workspace-menu" aria-label="Workspaces" onInteractOutside={(e: Event) => { if (workspaceButton?.contains(e.target as Node)) e.preventDefault(); }} onEscapeKeyDown={() => { escapedMenu = true; }} onCloseAutoFocus={(e: Event) => { e.preventDefault(); if (escapedMenu) workspaceButton?.focus(); escapedMenu = false; }}>
+        <PopoverContent class="workspace-menu" aria-label="Workspaces" arrowKeys onInteractOutside={(e: Event) => { if (workspaceButton?.contains(e.target as Node)) e.preventDefault(); }} onEscapeKeyDown={() => { escapedMenu = true; }} onCloseAutoFocus={(e: Event) => { e.preventDefault(); if (escapedMenu) workspaceButton?.focus(); escapedMenu = false; }}>
           {workspaceMenu()}
         </PopoverContent>
       </Popover>

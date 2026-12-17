@@ -5,6 +5,7 @@ import type { PolymorphicProps } from "@kobalte/core/polymorphic"
 import * as PopoverPrimitive from "@kobalte/core/popover"
 
 import { cn } from "~/lib/utils"
+import { arrowKeys, tabStops } from "./arrow_keys"
 
 const PopoverTrigger = PopoverPrimitive.Trigger
 
@@ -17,15 +18,40 @@ type PopoverContentProps<T extends ValidComponent = "div"> =
     class?: string | undefined
     // Where to mount it instead of the body, such as the dialog it opens in.
     mount?: Node | undefined
+    // A popover that works as a menu or a row of buttons: the arrow keys,
+    // Home and End move between them, and Tab past either end closes it.
+    arrowKeys?: boolean | undefined
+    onKeyDown?: ((e: KeyboardEvent) => void) | undefined
   }
+
+// Menu-like popovers only: one that holds a form may lose what was typed in
+// it when it closes.
+function keys(e: KeyboardEvent, content: HTMLElement) {
+  if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return
+  if (e.key !== "Tab") return void arrowKeys(e, content)
+  // The content is portalled to the end of the page, so Tab past its last
+  // stop would leave the focus nowhere. It closes as Escape does instead,
+  // which puts the focus back on the trigger. A filled search field keeps
+  // its Escape for clearing the search.
+  const target = e.target as HTMLElement
+  if (target instanceof HTMLInputElement && target.value) return
+  const stops = tabStops(content)
+  if (stops.indexOf(target) !== (e.shiftKey ? 0 : stops.length - 1)) return
+  e.preventDefault()
+  content.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))
+}
 
 const PopoverContent = <T extends ValidComponent = "div">(
   props: PolymorphicProps<T, PopoverContentProps<T>>
 ) => {
-  const [local, others] = splitProps(props as PopoverContentProps, ["class", "mount"])
+  const [local, others] = splitProps(props as PopoverContentProps, ["class", "mount", "arrowKeys", "onKeyDown"])
   return (
     <PopoverPrimitive.Portal {...(local.mount !== undefined && { mount: local.mount })}>
       <PopoverPrimitive.Content
+        onKeyDown={(e: KeyboardEvent & { currentTarget: HTMLElement }) => {
+          local.onKeyDown?.(e)
+          if (local.arrowKeys) keys(e, e.currentTarget)
+        }}
         class={cn(
           "z-(--z-popover) w-72 origin-[var(--kb-popover-content-transform-origin)] rounded-md border bg-popover p-4 text-popover-foreground shadow-md outline-none duration-100 ease-out data-[expanded]:animate-in data-[closed]:animate-out data-[closed]:duration-150 data-[closed]:fade-out-0 data-[expanded]:fade-in-0 data-[closed]:zoom-out-[0.97] data-[expanded]:zoom-in-95",
           local.class

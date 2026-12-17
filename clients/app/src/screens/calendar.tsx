@@ -444,7 +444,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
     return (
       <Popover open={opened()} onOpenChange={setOpened} placement="bottom-end">
         <PopoverTrigger as="button" type="button" class="block-more" style={{ top: p.top, width: `${MORE_STRIP - 4}px` }} aria-label={`${p.more.hidden.length} more at ${timeOf(p.more.start)} on ${fmtDate(localDay(p.date))}`}>+{p.more.hidden.length}</PopoverTrigger>
-        <PopoverContent class="allday-list" aria-label={`More at ${timeOf(p.more.start)} on ${fmtDate(localDay(p.date))}`}>
+        <PopoverContent class="allday-list" arrowKeys aria-label={`More at ${timeOf(p.more.start)} on ${fmtDate(localDay(p.date))}`}>
           <h3>{fmtDate(localDay(p.date))}</h3>
           <For each={p.more.hidden}>{(block) => (
             <button type="button" class={`block ${block.item.kind === "task" ? "task" : "event"}`} onClick={() => { setOpened(false); open(block.item); }}>
@@ -804,7 +804,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
                   <Show when={total() > room()}>
                     <Popover open={moreOpen()} onOpenChange={setMoreOpen} placement="bottom-start">
                       <PopoverTrigger as="button" type="button" class="allday-more" aria-label={`${total() - room()} more all-day items on ${fmtDate(localDay(date))}`}>+{total() - room()} more</PopoverTrigger>
-                      <PopoverContent class="allday-list" aria-label={`All-day items on ${fmtDate(localDay(date))}`}>
+                      <PopoverContent class="allday-list" arrowKeys aria-label={`All-day items on ${fmtDate(localDay(date))}`}>
                         <h3>{fmtDate(localDay(date))}</h3>
                         {items({ get events() { return events(); }, get proposals() { return proposals(); }, get due() { return due(); } })}
                       </PopoverContent>

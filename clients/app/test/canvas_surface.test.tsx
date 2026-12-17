@@ -271,6 +271,16 @@ describe("canvas surface", () => {
     expect(saved().x_aquamarine_arrows).toEqual([{ id: "f", fromNode: "B", to: [216, 50] }]);
   });
 
+  it("takes Tab from a focused card to the next card", async () => {
+    const { surface } = mount({ nodes: [card("A", 0), card("B", 300)], edges: [] });
+    const at = (id: string) => surface.querySelector<HTMLElement>(`[data-node="${id}"]`)!;
+    at("A").focus();
+    at("A").dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }));
+    at("A").dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }));
+    await Promise.resolve();
+    expect(document.activeElement).toBe(at("B"));
+  });
+
   it("lets Shift+Tab leave the canvas before the first card", () => {
     const { surface } = mount({ nodes: [card("A", 0), card("B", 300)], edges: [] });
     const tab = (shiftKey = false) => {
@@ -287,6 +297,16 @@ describe("canvas surface", () => {
     for (let i = 0; i < 2; i++) surface.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }));
     expect(document.activeElement?.getAttribute("aria-label")).toBe("Zoom out");
     // The surface leaves Tab on its own controls to the browser.
+    const e = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
+    document.activeElement!.dispatchEvent(e);
+    expect(e.defaultPrevented).toBe(false);
+  });
+
+  it("takes Tab on an empty canvas to its Add text card, and the browser's Tab on from there", () => {
+    const { surface } = mount({ nodes: [], edges: [] });
+    surface.focus();
+    surface.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }));
+    expect(document.activeElement?.textContent).toBe("Add text card");
     const e = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
     document.activeElement!.dispatchEvent(e);
     expect(e.defaultPrevented).toBe(false);

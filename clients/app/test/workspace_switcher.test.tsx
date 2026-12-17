@@ -70,6 +70,38 @@ describe("the workspace switcher", () => {
     dispose();
   });
 
+  it("moves through a short list and its actions with the arrow keys, and closes on Tab past the end instead of losing the focus", async () => {
+    const { dispose } = await mount(["Bakery", "Choir"]);
+    const key = (k: string, init: KeyboardEventInit = {}) => {
+      const e = new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...init });
+      document.activeElement!.dispatchEvent(e);
+      return e;
+    };
+    const focused = () => document.activeElement!.textContent!.trim();
+    const closed = () => document.querySelector(".workspace-menu")?.hasAttribute("data-closed") ?? true;
+    // A browser moves the focus to the first row on open; jsdom does not.
+    const first = () => menu().querySelector<HTMLElement>("button")!;
+    first().focus();
+    expect(focused()).toBe("Personal");
+    key("ArrowDown");
+    expect(focused()).toBe("Bakery");
+    key("ArrowUp");
+    key("ArrowUp");
+    expect(focused()).toBe(menu().querySelector(".workspace-actions button:last-child")!.textContent!.trim());
+    key("Home");
+    expect(focused()).toBe("Personal");
+    key("End");
+    expect(key("Tab", { shiftKey: true }).defaultPrevented).toBe(false);
+    expect(closed()).toBe(false);
+    // The content sits at the end of the page, so Tab from its last button
+    // would leave the focus nowhere. It closes as Escape does, which puts the
+    // focus back on the workspace name (jsdom never ends the closing
+    // animation, so that last step shows only in a browser).
+    expect(key("Tab").defaultPrevented).toBe(true);
+    await vi.waitFor(() => expect(closed()).toBe(true));
+    dispose();
+  });
+
   it("lists the three workspaces opened last, newest first, then the first five others by name", async () => {
     const opened = ["Hiking", "Zine", "Taxes", "Bakery", "Novel", "Uni"];
     const id = (name: string) => `a${NAMES.indexOf(name) + 2}`;
