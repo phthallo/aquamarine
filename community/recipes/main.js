@@ -53,11 +53,10 @@ aquamarine.ui.style(`
 .ext-row > .recipe-instruction { flex: 4 1 260px; }
 .ext-row > .recipe-minutes { flex: 0 0 90px; }
 .ext-row > .recipe-import-go { align-self: flex-end; }
-.recipe-uses { border: 0; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
-.recipe-uses legend { float: left; margin-right: 6px; padding: 0; font-size: var(--text-sm); color: var(--ink-2); line-height: 26px; }
-.recipe-use { display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; min-height: 26px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--bg); font-size: var(--text-sm); color: var(--ink-2); cursor: pointer; }
+.recipe-uses { border: 0; margin: 0; padding: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; }
+.recipe-uses legend { float: left; margin-right: 4px; padding: 0; font-size: var(--text-sm); color: var(--ink-2); }
+.recipe-use { display: inline-flex; align-items: center; gap: 8px; min-height: 28px; color: var(--ink); cursor: pointer; }
 .recipe-use input { margin: 0; accent-color: var(--accent); }
-.recipe-use:has(:checked) { border-color: var(--accent); color: var(--ink); }
 .recipe-table { border: 1px solid var(--line-strong); font-size: var(--text-base); }
 .recipe-table td { border: 1px solid var(--line); padding: 6px 10px; vertical-align: middle; }
 .recipe-table .recipe-ingredient { background: var(--bg); min-width: 12em; }
