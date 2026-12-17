@@ -24,6 +24,8 @@ export interface PreviewDay {
   // Tasks already finished today.
   done?: string[];
   routines?: { name: string; icon: string; seconds: number }[];
+  // Entries in today's note, at a clock time, "08:42".
+  journal?: { at: string; text: string }[];
   work_start: string;
   work_end: string;
   time_format?: string;
@@ -42,6 +44,11 @@ export const SAMPLE_DAY: PreviewDay = {
   ],
   events: [{ title: "Call with Priya", at: "12:00", minutes: 30 }, { title: "Climbing", at: "18:30", minutes: 90 }],
   done: ["Reply to Sam"],
+  journal: [
+    { at: "08:42", text: "Slept badly, coffee first" },
+    { at: "09:15", text: "Priya moved our call to 12" },
+    { at: "10:05", text: "Ask Sam about the Montreal dates" }
+  ],
   work_start: "09:00",
   work_end: "17:00"
 };
@@ -89,7 +96,11 @@ export function previewRecords(day: PreviewDay, date: string, timezone: string) 
   const me: Me = { user: { id: "preview", name: "" }, account, accounts: [account], cursor: 0 };
   const routines = (day.routines || []).map((r, i) => ({ id: `preview-routine-${i}`, name: r.name, icon: r.icon, predicted_seconds: r.seconds }));
   const today: Today = { date, scheduled: [], due: [], overdue: [], events, routines, inbox_count: 0, next_task: null };
-  return { me, today, tasks, pages, now: at(now) };
+  const daily: Page | null = day.journal?.length
+    ? { id: "preview-daily", title: date, kind: "page", parent_id: null, tags: [], links: [], position: pages.length, updated_at: iso(start),
+      body: `## Journal\n${day.journal.map((e) => `**${e.at}** ${e.text}`).join("\n")}\n` }
+    : null;
+  return { me, today, tasks, pages, daily, now: at(now) };
 }
 
 // What the Today timeline reads while it is drawn, and no more, so the home
@@ -111,15 +122,18 @@ export class PreviewStore extends EventTarget {
   read(_key: string) { return null; }
   draftError(_id: string) { return null; }
   eventNotSent(_id: string) { return null; }
-  dailyNoteOf(_date: string) { return null; }
+  daily: Page | null = null;
+  dailyNoteOf(date: string) { return date === this.today?.date ? this.daily : null; }
+  async loadPage(_id: string) { return this.daily; }
   // A workspace of one: every task is the visitor's.
   mine(_task: Task) { return true; }
 
   // The workspace is on the device's zone, so Today shows no zone notice.
   fill(day: PreviewDay, date: string) {
-    const { me, today, tasks, pages, now } = previewRecords(day, date, deviceZone());
+    const { me, today, tasks, pages, daily, now } = previewRecords(day, date, deviceZone());
     this.me = me;
     this.today = today;
+    this.daily = daily;
     this.tasks = new Map(tasks.map((t) => [t.id, t]));
     this.pages = new Map(pages.map((p) => [p.id, p]));
     this.dispatchEvent(new Event("change"));

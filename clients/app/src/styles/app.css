@@ -1185,7 +1185,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 
 /* Today timeline: colour marks state only. Blue is now, amber needs an
    answer, green is done or filed. */
-.page:has(> .today-timeline) { --page-max: 672px; }
+.page:has(> .today-timeline) { --page-max: var(--reading-max); }
 .page > header.tl-head { justify-content: flex-start; gap: 10px; }
 .tl-head .day-nav { display: flex; gap: 2px; align-self: center; }
 :is(.tl-head .day-nav, .calendar-page > header .actions > .stepper) .icon-btn { width: 28px; height: 28px; }
@@ -1201,22 +1201,22 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .q-pop .tl-actions { margin-top: 4px; }
 .today-timeline { display: flex; flex-direction: column; gap: 16px; }
 .tl-main { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
-/* A pane 1000px wide or more puts the day's note beside the timeline; the
-   note stays in view and scrolls on its own. */
-@container (min-width: 1000px) {
-  .page:has(> .today-timeline) { --page-max: 1192px; }
+/* A pane 760px wide or more (TODAY_COLUMNS_WIDTH in responsive.ts) puts the
+   day's note beside the timeline: 48 padding + a 360 timeline, under which
+   the Now card's buttons wrap, + a 32 gap + a 300 note, under which a
+   reply's "2 tasks added · Undo 2" wraps, rounded up. The note stays in
+   view and scrolls on its own. A short tile keeps one column at any width,
+   with the note as one line (below). */
+@container (min-width: 760px) {
+  .page:has(> .today-timeline:not([data-tile-short] *)) { --page-max: 1352px; }
   /* The timeline's grid fills what the header leaves, so a short day doesn't scroll. */
   /* The bottom padding matches the tray's sticky top, so the tray's
      max-height below fits the pane. */
-  :is(.main, .widget-body.screen) > .page:has(> .today-timeline) { display: flex; flex-direction: column; min-height: 100%; padding-bottom: 16px; }
-  .page > .today-timeline { flex: 1 0 auto; }
-  .today-timeline { display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 440px); gap: 56px; align-items: start; }
-  .today-timeline > .today-tray { position: sticky; top: 16px; bottom: auto; align-self: stretch; height: auto; max-height: calc(100cqh - 32px); min-height: 360px; padding: 0 0 0 32px; border-top: 0; border-left: 1px solid var(--line); background: none; }
-  .today-tray .tray-log { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; padding: 0 4px; }
-  .today-tray .tray-log > .tray-entry:first-child { margin-top: auto; }
-}
-@container (min-width: 1600px) {
-  .page:has(> .today-timeline) { --page-max: 1352px; }
+  :is(.main, .widget-body.screen) > .page:has(> .today-timeline:not([data-tile-short] *)) { display: flex; flex-direction: column; min-height: 100%; padding-bottom: 16px; }
+  .page > .today-timeline:not([data-tile-short] *) { flex: 1 0 auto; display: grid; grid-template-columns: minmax(0, 1fr) clamp(300px, 38cqi, 440px); gap: 32px; align-items: start; }
+  .today-timeline:not([data-tile-short] *) > .today-tray { position: sticky; top: 16px; bottom: auto; align-self: stretch; height: auto; max-height: calc(100cqh - 32px); min-height: 360px; padding: 0 0 0 24px; border-top: 0; border-left: 1px solid var(--line); background: none; }
+  .today-timeline:not([data-tile-short] *) > .today-tray .tray-log { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; padding: 0 4px; }
+  .today-timeline:not([data-tile-short] *) > .today-tray .tray-log > .tray-entry:first-child { margin-top: auto; }
 }
 .tl:has(> .tl-empty)::before { display: none; }
 .tl-row.tl-earlier > i { background: var(--ok); border-color: var(--ok); }
@@ -1244,15 +1244,12 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tl-slot-at { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 4px; padding: 8px 8px 2px; border-top: 1px solid var(--line); color: var(--ink-2); }
 .tl-slot-at input { margin-left: 6px; font: inherit; }
 .tl-routines .routine-pills { display: flex; flex-wrap: wrap; gap: 8px; }
-/* Today in a short tile, with the day's note under the timeline (narrower
-   than the 1000px side-column layout above): the note is one line, its
-   write box, so the timeline keeps the room. While the box has focus the
-   latest lines and replies show above it. */
-@container (width < 1000px) {
-  [data-tile-short] .today-timeline > .today-tray { gap: 4px; padding-top: 8px; }
-  [data-tile-short] .today-timeline > .today-tray:not(:focus-within) > :is(.tray-head, .tray-log, .tray-more) { display: none; }
-  [data-tile-short] .today-timeline > .today-tray:focus-within > .tray-log { max-height: 30cqh; overflow-y: auto; }
-}
+/* Today in a short tile, with the day's note under the timeline at any
+   width: the note is one line, its write box, so the timeline keeps the
+   room. While the box has focus the latest lines and replies show above it. */
+[data-tile-short] .today-timeline > .today-tray { gap: 4px; padding-top: 8px; }
+[data-tile-short] .today-timeline > .today-tray:not(:focus-within) > :is(.tray-head, .tray-log, .tray-more) { display: none; }
+[data-tile-short] .today-timeline > .today-tray:focus-within > .tray-log { max-height: 30cqh; overflow-y: auto; }
 /* Today in a tile 340px or narrower (COMPACT_SCREEN_WIDTH in responsive.ts;
    Today and Lists): the day with its arrows, the count done, the Now task
    with its main action (with none, the first task that fits a gap, with Do
@@ -1293,7 +1290,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tl-progress .meter { flex: 0 0 120px; }
 /* Today's count is in the Earlier line; compact tiles hide that line and show the bar. */
 .tl-progress-today { display: none; }
-@container not (min-width: 1000px) { .tl-head h1 { font-size: var(--text-2xl); } }
+@container not (min-width: 760px) { .tl-head h1 { font-size: var(--text-2xl); } }
 .tl { --tl-time: 42px; list-style: none; margin: 0; padding: 0; position: relative; }
 .tl[data-clock="12h"] { --tl-time: 60px; }
 .tl::before { content: ""; position: absolute; left: calc(var(--tl-time) + 9px); top: 12px; bottom: 12px; width: 1px; background: var(--line); }
@@ -1377,7 +1374,8 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tray-entry > time { white-space: nowrap; }
 .tray-entry.earlier > time { grid-column: 1 / -1; }
 .tray-entry > .tray-said { grid-column: 2; }
-@container not (min-width: 1000px) { .tray-log > .tray-entry:not(:last-child, .failed) { display: none; } }
+@container not (min-width: 760px) { .tray-log > .tray-entry:not(:last-child, .failed) { display: none; } }
+[data-tile-short] .tray-log > .tray-entry:not(:last-child, .failed) { display: none; }
 .tray-said { padding: 0; border: 0; background: none; font: inherit; text-align: left; color: var(--ink); line-height: 1.5; cursor: pointer; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; }
 .tray-entry.open .tray-said { -webkit-line-clamp: unset; }
 .tray-meta { display: flex; align-items: center; gap: 10px; min-height: 21px; color: var(--ink-3); font-size: var(--text-sm); }
