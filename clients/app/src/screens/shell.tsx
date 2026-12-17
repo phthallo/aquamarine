@@ -5,9 +5,7 @@ import { keptViews } from "../extensions/kept_views";
 import { useStore } from "../solid";
 import { QUIET_CHANGE, type Store } from "../store";
 import type { Page, Project, Routine, Task } from "../types";
-import { AiBar } from "./ai_bar";
 import { DayTray } from "./today_tray";
-import { AnchoredAi, CommandAi, InPlaceAi } from "./ai_layouts";
 import { createPicks, pointedRef, pointTargets, recordAt, trackPointer, type Pointed } from "../point_context";
 import { hasContent, mergeContext } from "../ai_session";
 import { ProposalBar, ReviewBar } from "./ai_inline";
@@ -21,7 +19,6 @@ import { NARROW, TOUCH_PHONE } from "~/ui/responsive";
 import { fmtRelative, isoDate, noteTitle } from "../format";
 import { attempt, note, redoLast, undoLast } from "../notify";
 import { PageTree } from "./page_tree";
-import { Notifications } from "./notifications";
 import { WorkspaceList } from "./workspace_list";
 import { Popover, PopoverTrigger, PopoverContent } from "~/ui/popover";
 import { Palette, dayWords, isMac, isPaletteKey, keyLabel, paletteKeys, type Command, type Icon, type PaletteItem } from "./palette";
@@ -58,6 +55,16 @@ const hashUrl = (route: string) => `${location.pathname}${location.search}#/${ro
 // Where Back and Forward show, history_nav replaces this to number each entry.
 let pushRoute = (route: string) => { location.hash = `#/${route}`; };
 const prefetchSettings = () => preloadRoutes(["settings"]);
+
+// Loaded apart from the startup scripts (script/bundle-size.mjs): the AI
+// surfaces only with the AI on, the notifications panel once opened.
+const aiLayouts = () => import("./ai_layouts");
+const AiBar = lazy(() => import("./ai_bar").then((m) => ({ default: m.AiBar })));
+const AnchoredAi = lazy(() => aiLayouts().then((m) => ({ default: m.AnchoredAi })));
+const CommandAi = lazy(() => aiLayouts().then((m) => ({ default: m.CommandAi })));
+const InPlaceAi = lazy(() => aiLayouts().then((m) => ({ default: m.InPlaceAi })));
+const Notifications = lazy(() => import("./notifications").then((m) => ({ default: m.Notifications })));
+const prefetchNotifications = () => void Notifications.preload();
 
 // What the shell builds into the active tab. Solid screens mount under this
 // contract too.
@@ -945,7 +952,7 @@ export function Shell(props: { store: Store }) {
         {historyControls("touch")}
         <IconButton size="touch" label="Open sidebar" onClick={() => setDrawer(true)} aria-expanded={drawer() ? "true" : "false"}><Menu size={18} /></IconButton>
         {ws.switcher}
-        <IconButton size="touch" class="bell" label={bellLabel()} aria-haspopup="dialog" aria-expanded={notifOpen() ? "true" : "false"} onClick={() => setNotifOpen(true)}>
+        <IconButton size="touch" class="bell" label={bellLabel()} aria-haspopup="dialog" aria-expanded={notifOpen() ? "true" : "false"} onPointerDown={prefetchNotifications} onClick={() => setNotifOpen(true)}>
           <Bell size={18} aria-hidden="true" />
           <Show when={store().attentionCount}><span class="badge" aria-hidden="true">{unreadBadge()}</span></Show>
         </IconButton>
@@ -997,7 +1004,7 @@ export function Shell(props: { store: Store }) {
               <div class="rail-end">
                 <Show when={!toggleInStrip()}>{historyControls()}{sidebarToggle()}</Show>
                 <Popover open={notifOpen()} onOpenChange={setNotifOpen} placement="right-end">
-                  <PopoverTrigger as={IconButton} label="Notifications" aria-description={store().attentionCount ? `${store().attentionCount} new` : undefined}>
+                  <PopoverTrigger as={IconButton} label="Notifications" aria-description={store().attentionCount ? `${store().attentionCount} new` : undefined} onPointerEnter={prefetchNotifications} onFocus={prefetchNotifications}>
                     <Bell size={16} />
                     <Show when={store().attentionCount}><span class="dot" aria-hidden="true">{unreadBadge()}</span></Show>
                   </PopoverTrigger>

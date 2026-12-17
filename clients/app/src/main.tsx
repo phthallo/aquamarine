@@ -62,6 +62,14 @@ async function preloadEditor(store: Store) {
   import("./screens/rich_editor").catch(() => {});
 }
 
+// The shell loads the notifications panel and the AI bar on first open;
+// fetched while idle, they open at once. A failure is left for the open.
+function preloadPanels(store: Store) {
+  if (!store.signedIn || !store.hasWorkspace) return;
+  import("./screens/notifications").catch(() => {});
+  if (store.aiEnabled) import("./screens/ai_bar").catch(() => {});
+}
+
 // Runs `then` once the store has lists, from this device's copy or the
 // first refresh, or can't get them. The browser is idle while it waits for
 // the lists, so anything fetched on idle before then shares a slow network
@@ -146,11 +154,14 @@ async function bootApp(store: Store) {
 
   if (!inTauri()) adoptPathRoute();
   preloadScreens(store);
+  // With the AI on, the shell draws an AI layout at once; it loads apart
+  // from the startup scripts, so its fetch starts here, not at mount.
+  if (store.aiEnabled) import("./screens/ai_layouts").catch(() => {});
   render(() => <App store={store} />, document.getElementById("app")!);
   if (!inTauri()) showFlash();
   afterFirstLists(store, () => {
     void startExtensions(store);
-    whenIdle(() => void preloadEditor(store));
+    whenIdle(() => { void preloadEditor(store); preloadPanels(store); });
   });
 
   // Resync when the window comes back after a sleep or a long background.

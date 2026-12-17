@@ -137,12 +137,13 @@ describe("the phone shell", () => {
     });
     expect(bell.querySelector(".badge")!.textContent).toBe("1");
     bell.click();
-    const sheet = await vi.waitFor(() => {
-      const el = document.querySelector<HTMLElement>("[role=dialog].notif-sheet");
+    // The panel loads on first open.
+    const row = await vi.waitFor(() => {
+      const el = document.querySelector<HTMLElement>("[role=dialog].notif-sheet button.notif");
       expect(el).not.toBeNull();
       return el!;
     });
-    expect(sheet.querySelector("button.notif")!.textContent).toContain("Weekly review is waiting");
+    expect(row.textContent).toContain("Weekly review is waiting");
     dispose();
   });
 

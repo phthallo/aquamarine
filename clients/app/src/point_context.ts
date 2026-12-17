@@ -1,5 +1,5 @@
 import type { AiContext } from "./types";
-import { collectContext, parseRef } from "./screens/ai_bar";
+import { collectContext, parseRef } from "./ai_refs";
 
 // What an element the user dropped a new AI thread onto is about, on any
 // screen: the context sent with the thread's messages, a short label for
