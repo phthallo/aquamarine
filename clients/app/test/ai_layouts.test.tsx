@@ -38,6 +38,9 @@ async function open(layout: string, route = "inbox", data: Record<string, unknow
   await store.refresh();
   // The shell mounts once /me has answered, and its screen loads after that.
   await vi.waitFor(() => expect(document.querySelector(".app")).not.toBeNull());
+  // The AI surfaces load after the shell.
+  const surface = ({ anchored: ".ai-pill-ask", inplace: ".ai-status-ask" } as Record<string, string>)[layout];
+  if (surface) await vi.waitFor(() => expect(document.querySelector(surface)).not.toBeNull());
   await wait();
   return { store, ai, runs: () => ai.requests.filter((r) => r.path === "/ai/runs" && r.method === "POST") };
 }

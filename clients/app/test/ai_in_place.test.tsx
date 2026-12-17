@@ -32,8 +32,8 @@ async function ask(route: string, actions: any[], options: { fail?: Record<strin
   await store.refresh();
   await wait();
   fireEvent.keyDown(document, { key: "j", ctrlKey: true });
-  await wait();
-  const input = document.querySelector<HTMLTextAreaElement>(".ai-bar textarea")!;
+  // The bar loads on first open.
+  const input = await waitFor(() => document.querySelector<HTMLTextAreaElement>(".ai-bar textarea") ?? Promise.reject(new Error("no AI bar")));
   fireEvent.input(input, { target: { value: "do it" } });
   fireEvent.keyDown(input, { key: "Enter" });
   // A loaded machine can take longer than one poll to finish the run.
