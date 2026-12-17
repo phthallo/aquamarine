@@ -10,16 +10,16 @@ import { describe, expect, it } from "vitest";
 
 const source = readFileSync(resolve(__dirname, "../public/browser_check.js"), "utf8");
 
-type Features = { colorMix: boolean; has: boolean; registerProperty: boolean };
-const ALL: Features = { colorMix: true, has: true, registerProperty: true };
+type Features = { has: boolean; container: boolean; dvh: boolean };
+const ALL: Features = { has: true, container: true, dvh: true };
 
 function run(ua: string, features: Features | null) {
   const dom = new JSDOM('<!doctype html><body><div id="app"><p>app</p></div></body>', { resources: new ResourceLoader({ userAgent: ua }), runScripts: "outside-only" });
   const win = dom.window as unknown as { CSS?: unknown; stop: () => void; eval: (code: string) => void; document: Document };
   win.CSS = features ? {
     supports: (a: string, b?: string) =>
-      (a === "color" && !!b?.startsWith("color-mix(") && features.colorMix) || (a === "selector(:has(a))" && features.has),
-    ...(features.registerProperty && { registerProperty: () => {} })
+      (a === "selector(:has(a))" && features.has) || (a === "container-type" && b === "inline-size" && features.container) ||
+      (a === "height" && b === "1dvh" && features.dvh)
   } : undefined;
   let stopped = false;
   win.stop = () => { stopped = true; };
@@ -29,7 +29,7 @@ function run(ua: string, features: Features | null) {
 
 describe("browser_check.js", () => {
   it.each([
-    ["Chrome 111", "Mozilla/5.0 (Linux; Android 11) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/111.0.5563.116 Mobile Safari/537.36"],
+    ["the Supernote's Chrome 109 WebView", "Mozilla/5.0 (Linux; Android 11; Nomad; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/109.0.5414.46 Mobile Safari/537.36"],
     ["current Chrome", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36"],
     ["current Firefox", "Mozilla/5.0 (X11; Linux x86_64; rv:146.0) Gecko/20100101 Firefox/146.0"],
     ["current Safari", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Safari/605.1.15"]
@@ -38,14 +38,14 @@ describe("browser_check.js", () => {
   });
 
   it.each([
-    ["an Android 11 WebView", "Mozilla/5.0 (Linux; Android 11; SN100 Build/RQ3A.211001.001; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/90.0.4430.210 Mobile Safari/537.36", { colorMix: false, has: false, registerProperty: true }, "Chrome 90", ["color-mix(): no", "selector(:has(a)): no", "CSS.registerProperty: yes"]],
-    ["Chrome 110", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/110.0.0.0 Safari/537.36", { colorMix: false, has: true, registerProperty: true }, "Chrome 110", ["color-mix(): no"]],
-    ["Firefox 115", "Mozilla/5.0 (X11; Linux x86_64; rv:115.0) Gecko/20100101 Firefox/115.0", { colorMix: true, has: false, registerProperty: false }, "Firefox 115", ["CSS.registerProperty: no"]],
-    ["Safari 16.3", "Mozilla/5.0 (iPhone; CPU iPhone OS 16_3 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.3 Mobile/15E148 Safari/604.1", { colorMix: true, has: true, registerProperty: false }, "Safari 16.3", ["CSS.registerProperty: no"]]
+    ["an Android 11 WebView", "Mozilla/5.0 (Linux; Android 11; SN100 Build/RQ3A.211001.001; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/90.0.4430.210 Mobile Safari/537.36", { has: false, container: false, dvh: false }, "Chrome 90", ["selector(:has(a)): no", "container-type: no", "dvh: no"]],
+    ["Chrome 107", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/107.0.0.0 Safari/537.36", { has: true, container: true, dvh: false }, "Chrome 107", ["selector(:has(a)): yes", "dvh: no"]],
+    ["Firefox 115", "Mozilla/5.0 (X11; Linux x86_64; rv:115.0) Gecko/20100101 Firefox/115.0", { has: false, container: true, dvh: true }, "Firefox 115", ["selector(:has(a)): no"]],
+    ["Safari 15.6", "Mozilla/5.0 (iPhone; CPU iPhone OS 15_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.6 Mobile/15E148 Safari/604.1", { has: true, container: false, dvh: true }, "Safari 15.6", ["container-type: no"]]
   ] as const)("replaces the app on %s and stops loading", (_name, ua, features, current, lines) => {
     const { text, stopped } = run(ua, features);
     expect(text).toMatch(/^This browser is too old for Aquamarine\./);
-    expect(text).toContain(`It needs Chrome 111, Safari 16.4 or Firefox 128, or newer; this one is ${current}.`);
+    expect(text).toContain(`It needs Chrome 108, Safari 16 or Firefox 121, or newer; this one is ${current}.`);
     expect(text).toContain(ua);
     for (const line of lines) expect(text).toContain(line);
     expect(stopped).toBe(true);
@@ -53,8 +53,8 @@ describe("browser_check.js", () => {
 
   it("names no browser it can't tell, and copes with no CSS object", () => {
     const { text, stopped } = run("SomeReader/1.0", null);
-    expect(text).toContain("It needs Chrome 111, Safari 16.4 or Firefox 128, or newer.");
-    expect(text).toContain("color-mix(): no");
+    expect(text).toContain("It needs Chrome 108, Safari 16 or Firefox 121, or newer.");
+    expect(text).toContain("selector(:has(a)): no");
     expect(stopped).toBe(true);
   });
 
