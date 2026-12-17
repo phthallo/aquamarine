@@ -73,7 +73,7 @@ export function AiSettingsPanel(props: { store: Store }) {
   // before it was capitalised are titled "memory".
   async function openMemory() {
     await props.store.allNotes();
-    const page = props.store.pageByTitle("Memory") ?? props.store.createPage("Memory", "");
+    const page = await props.store.memoryNote();
     location.hash = `#/page/${page.id}`;
   }
 

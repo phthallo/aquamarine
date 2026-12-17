@@ -85,6 +85,10 @@ const DAILY_TEMPLATE = "Daily note";
 // Weekly notes are made only here, the same way.
 const WEEKLY_FOLDER = "Weekly notes";
 const WEEKLY_TEMPLATE = "Weekly note";
+// The top-level folder for the notes the app, the assistant and extensions
+// keep for themselves, such as the memory note (pages.rs SYSTEM_FOLDER).
+export const SYSTEM_FOLDER = "System";
+const MEMORY_TITLE = "Memory";
 
 interface Storage {
   getItem(key: string): string | null;
@@ -3587,6 +3591,24 @@ export class Store extends EventTarget {
 
   private topFolder(title: string) {
     return [...this.pages.values()].find((p) => !p.archived_at && !p.parent_id && !p.template && p.kind === "folder" && p.title === title);
+  }
+
+  // The "System" folder; with `create`, made when missing.
+  systemFolder(create: true): Page;
+  systemFolder(create?: false): Page | undefined;
+  systemFolder(create = false) {
+    return this.topFolder(SYSTEM_FOLDER) || (create ? this.createPage(SYSTEM_FOLDER, "", null, "folder") : undefined);
+  }
+
+  // The memory note, made in the "System" folder when missing. One still at the
+  // top level, from before the folder, moves into it; one the person put in
+  // another folder stays there.
+  async memoryNote() {
+    const page = this.pageByTitle(MEMORY_TITLE);
+    if (!page) return this.createPage(MEMORY_TITLE, "", this.systemFolder(true).id);
+    // Not moved is still the memory note, so a failed move only waits for the next open.
+    if (!page.parent_id && !page.locked) await this.updatePage(page.id, { parent_id: this.systemFolder(true).id }).catch(() => {});
+    return page;
   }
 
   private templateBody(name: string, title: string, date: string) {

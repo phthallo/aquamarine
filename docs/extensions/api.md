@@ -76,6 +76,7 @@ server refuses the same writes to a plain collection.
 | `notes.mentioning(recordId)` | `read:notes` | Note[] without bodies | Notes that refer to one of the extension's records through a prefix it claims, newest first. To only show them, use `ui.mentions`, which needs no scope. |
 | `notes.create({ title, body, parent_id })` | `write:notes` | Note | Makes a page on the server, inside the folder `parent_id` when given. Any `parent_id` that isn't an active folder is refused with "That isn't a folder." |
 | `notes.update(id, { title, body, tag_names, parent_id })` | `write:notes` | Note | Changes a page on the server. `parent_id` moves it into that folder, refused as in `notes.create` when it isn't one, or to the top level when null. |
+| `notes.systemFolder()` | `write:notes` | string | The id of the top-level folder "System", for notes the assistant or an extension keeps for itself, such as the memory note. Made when missing. `notes.list` leaves folders out, so this is how an extension finds it. |
 
 ### `aquamarine.tasks`
 

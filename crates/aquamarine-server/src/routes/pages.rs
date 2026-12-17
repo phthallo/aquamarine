@@ -88,6 +88,10 @@ const NOTE_LIMIT: i64 = 1000;
 const MAX_OFFSET: i64 = 1_000_000;
 const DAILY_FOLDER: &str = "Daily notes";
 const DAILY_TEMPLATE: &str = "Daily note";
+/// The top-level folder for the notes the app, the assistant and extensions
+/// keep for themselves, such as the memory note. `SYSTEM_FOLDER` in the
+/// app's store finds the same one.
+const SYSTEM_FOLDER: &str = "System";
 
 macro_rules! page_columns {
     ($body:literal) => {
@@ -1572,6 +1576,27 @@ pub(crate) async fn find_or_create_daily(
     }
     let (page, created) = daily_note(conn, account, day, keys, changes).await?;
     Ok((page.id, created))
+}
+
+/// The id of the top-level "System" folder, made when missing.
+pub(crate) async fn system_folder(
+    conn: &mut PgConnection,
+    account: Uuid,
+    keys: Option<&Keys>,
+    changes: &mut Changes,
+) -> Result<Uuid, ApiError> {
+    client_ids::xact_lock(conn, &format!("system-folder:{account}")).await?;
+    let filter = "AND parent_id IS NULL AND template = false AND kind = 'folder'";
+    if let Some(folder) = titled(conn, account, keys, filter, SYSTEM_FOLDER).await? {
+        return Ok(folder.id);
+    }
+    let mut page = PageRow::new();
+    page.title = SYSTEM_FOLDER.into();
+    page.kind = "folder".into();
+    Ok(Save::create(page)
+        .run(conn, account, changes, keys)
+        .await?
+        .id)
 }
 
 /// The note titled with `day` as `YYYY-MM-DD`, and whether it was made now:

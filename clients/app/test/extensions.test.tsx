@@ -1372,6 +1372,9 @@ describe("the aquamarine object", () => {
         return [...el.querySelectorAll(".personal-side h2")].map((h) => h.textContent);
       };
       await vi.waitFor(async () => expect(await side()).toContain("Questions 12"));
+      // The tab moves the top-level memory note, from before the "System" folder, into it.
+      const folders = () => server.state.pages.filter((p: { kind: string; title: string }) => p.kind === "folder" && p.title === "System");
+      await vi.waitFor(() => expect(folders().map((f: { id: string }) => f.id)).toEqual([server.state.pages.find((p: { id: string }) => p.id === uuid(1))!.parent_id]));
       const before = await page();
       expect(fields(before)[1]).toEqual(["What city or town do you live in?", ""]);
       expect(before.querySelector("textarea[name=answer_home]")!.getAttribute("placeholder")).toBe("Leeds, in a flat near the canal");
@@ -1390,6 +1393,17 @@ describe("the aquamarine object", () => {
       await host.viewAction("personal", "personal", "answer_question", { answer_food: "" }, "questions");
       expect(memory()).toBe("I like tea.\n\n## Where I live\n\nLeeds, near the canal\n");
       expect(await side()).toContain("Questions 11");
+      expect(folders()).toHaveLength(1);
+    });
+
+    it("makes a missing memory note in the System folder", async () => {
+      const { server, host } = await personal();
+      await host.viewAction("personal", "personal", "answer_question", { answer_home: "Leeds" }, "questions");
+      await host.viewAction("personal", "personal", "answer_question", { answer_food: "Vegetarian" }, "questions");
+      const folders = server.state.pages.filter((p: { kind: string }) => p.kind === "folder");
+      expect(folders.map((f: { title: string; parent_id: string | null }) => [f.title, f.parent_id])).toEqual([["System", null]]);
+      expect(server.state.pages.filter((p: { title: string }) => p.title === "Memory").map((p: { parent_id: string; body: string }) => [p.parent_id, p.body]))
+        .toEqual([[folders[0].id, "## Where I live\n\nLeeds\n\n## Food\n\nVegetarian\n"]]);
     });
   });
 
