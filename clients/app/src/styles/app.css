@@ -1259,10 +1259,17 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
    code's whole-pixel checks for a fractional width such as 340.4px. */
 @container pane (width < 341px) {
   .today-timeline > .today-tray, .tl-main > .tl-extras, .page > header.tl-head :is(.sub, .q-chip) { display: none; }
+  /* The menu and the day arrows wrap rather than run past the tile. The
+     .leaf-body prefix outranks the compact-tile nowrap header rule further down. */
+  .leaf-body .page > header.tl-head:has(> .tl-head-menu) { flex-wrap: wrap; gap: 4px; }
+  .leaf-body .page > header.tl-head:has(> .tl-head-menu) > .tl-head-menu { flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; min-width: 0; }
   /* The time-zone line, then its buttons under it. */
   .page > .zone-notice { flex-wrap: wrap; row-gap: 0; }
   .page > .zone-notice > .zn-short { flex-basis: 100%; }
-  .page > .zone-notice > .tl-actions { margin-left: -6px; }
+  /* The buttons wrap, and so does a long city name inside its button, so
+     a theme with wider buttons (tui's brackets) still fits the tile. */
+  .page > .zone-notice > .tl-actions { flex: 1 1 100%; min-width: 0; margin-left: -6px; }
+  .page > .zone-notice .zn-use { max-width: 100%; height: auto; white-space: normal; text-align: left; }
   .tl-main > .tl-progress { display: flex; white-space: nowrap; }
   .tl-main > .tl-progress .meter { flex: 1 1 auto; min-width: 24px; }
   .tl-done-word { display: none; }
@@ -1439,6 +1446,12 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 @media (pointer: coarse) {
   .tray-entry:has(> .tray-fold) { align-items: center; }
   .tray-fold { height: 44px; margin-block: -8px; }
+  /* The status line under the words keeps its 44px row for the Undo's tap
+     area (application.css), but takes back the grid gaps around it, so it
+     sits as close to the words and the reply as other lines do. */
+  @container tray-entry (max-width: 520px) {
+    .tray-entry > .tray-meta:has(> *) { margin-block: calc(var(--space) * -1); }
+  }
 }
 .tray-preview { margin: -4px 0 0; padding: 0 12px; color: var(--ink-3); font-size: var(--text-sm); overflow-wrap: anywhere; }
 .tray-preview[hidden] { display: none; }
