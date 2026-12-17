@@ -26,6 +26,8 @@ const WRITES: [&str; 5] = [
 const PARKED_RETRY: Duration = Duration::from_secs(5 * 60);
 const DAILY_FOLDER: &str = "Daily notes";
 const DAILY_TEMPLATE: &str = "Daily note";
+/// Where a workflow's new note goes when it names no folder (pages.rs).
+const SYSTEM_FOLDER: &str = "System";
 
 /// Why a change was not applied.
 enum Refusal {
@@ -326,6 +328,14 @@ async fn seal(api: &Api, keys: &Keys, ws: &Workspace, action: &Value) -> Result<
             tags,
         )?;
         note["created"] = json!(true);
+        let kind = arg(action, "kind");
+        if action.get("workflow_name").is_some_and(Value::is_string)
+            && arg(action, "parent_id").is_empty()
+            && kind != "folder"
+            && kind != "section"
+        {
+            file_in(keys, ws, &mut note, SYSTEM_FOLDER)?;
+        }
         return Ok(note);
     }
     let by_id = arg(action, "id");
@@ -417,9 +427,6 @@ async fn daily_note(
     date: &str,
     action: &Value,
 ) -> Result<Value, Refusal> {
-    let folder = ws.listed.iter().find(|p| {
-        p.kind == "folder" && p.parent_id.is_none() && !p.template && ws.title(p) == DAILY_FOLDER
-    });
     let template = ws
         .listed
         .iter()
@@ -437,16 +444,77 @@ async fn daily_note(
     let body = written(action, &start, date)?;
     let mut note = sealed_note(keys, &new_id(), date, &body, Vec::new())?;
     note["created"] = json!(true);
+    file_in(keys, ws, &mut note, DAILY_FOLDER)?;
+    Ok(note)
+}
+
+/// Puts a new sealed note in the top-level folder titled `title`, or in a
+/// new one sealed here that the server makes with the note.
+fn file_in(keys: &Keys, ws: &Workspace, note: &mut Value, title: &str) -> Result<(), Refusal> {
+    let folder = ws.listed.iter().find(|p| {
+        p.kind == "folder" && p.parent_id.is_none() && !p.template && ws.title(p) == title
+    });
     match folder {
         Some(folder) => note["parent_id"] = json!(folder.id),
         None => {
             let id = new_id();
-            let (ciphertext, key_version) = keys
-                .seal_page(&id, DAILY_FOLDER, "")
-                .ok_or(Refusal::Later)?;
+            let (ciphertext, key_version) = keys.seal_page(&id, title, "").ok_or(Refusal::Later)?;
             note["folder"] =
                 json!({ "id": id, "ciphertext": ciphertext, "key_version": key_version });
         }
     }
-    Ok(note)
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zeroize::Zeroizing;
+
+    #[tokio::test]
+    async fn a_workflows_new_note_with_no_folder_goes_in_system() {
+        let keys = Keys {
+            account_id: "acct".into(),
+            pages: HashMap::from([(1, Zeroizing::new(vec![7u8; 32]))]),
+            people: HashMap::new(),
+        };
+        let ws = Workspace {
+            listed: Vec::new(),
+            titles: HashMap::new(),
+        };
+        let api = Api::new(api::client(), "http://127.0.0.1:9", "token");
+        let create = |extra: Value| {
+            let mut action =
+                json!({ "tool": "notes_create", "arguments": { "title": "Log", "body": "Text" } });
+            if let (Some(action), Some(extra)) = (action.as_object_mut(), extra.as_object()) {
+                action.extend(extra.clone());
+            }
+            action
+        };
+        let Ok(filed) = seal(
+            &api,
+            &keys,
+            &ws,
+            &create(json!({ "workflow_name": "Diary" })),
+        )
+        .await
+        else {
+            panic!("the note was not sealed");
+        };
+        let folder = &filed["folder"];
+        let opened = folder["id"]
+            .as_str()
+            .and_then(|id| keys.open_page(id, 1, folder["ciphertext"].as_str()?));
+        assert_eq!(opened, Some(json!({ "title": "System", "body": "" })));
+        assert!(filed.get("parent_id").is_none());
+
+        let mut named = create(json!({ "workflow_name": "Diary" }));
+        named["arguments"]["parent_id"] = json!("folder-1");
+        for action in [create(json!({})), named] {
+            let Ok(note) = seal(&api, &keys, &ws, &action).await else {
+                panic!("the note was not sealed");
+            };
+            assert!(note.get("folder").is_none() && note.get("parent_id").is_none());
+        }
+    }
 }

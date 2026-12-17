@@ -25,7 +25,9 @@ use crate::key_ring::{KeySource, Keys};
 use crate::params::{self, Params};
 use crate::routes::pages::publications::{self, DISPLAY, Publisher};
 use crate::routes::pages::vault::file_name;
-use crate::routes::pages::{archive_page, canvas, like_escape, restore_page, save_page};
+use crate::routes::pages::{
+    archive_page, canvas, like_escape, restore_page, save_page, system_folder,
+};
 use crate::routes::tasks::{self, Ws};
 use crate::routes::views::{self, title_rank};
 use crate::routes::{ROLES, calendar, projects, records, routines, sealed};
@@ -257,7 +259,7 @@ pub(super) fn tools() -> Vec<Tool> {
         tool(
             "notes_create",
             "write:notes",
-            "Create a note, or a folder or section to hold notes. A folder can sit only in another folder, a section or the top level; a section only at the top level.",
+            "Create a note, or a folder or section to hold notes. A folder can sit only in another folder, a section or the top level; a section only at the top level. In a workflow run, a new note with no parent_id goes in the top-level folder \"System\".",
             {
                 let mut fields = page_fields.clone();
                 if let Some(fields) = fields.as_object_mut() {
@@ -1780,6 +1782,12 @@ async fn result(
             if present(args, "parent_id") {
                 let parent = find_id(conn, "pages", account, &text(args, "parent_id")).await?;
                 attrs.insert("parent_id".into(), json!(parent.to_string()));
+            } else if name == "notes_create"
+                && matches!(writes.author, Some(tasks::Creator::Workflow(_)))
+                && !matches!(text(args, "kind").as_str(), "folder" | "section")
+            {
+                let folder = system_folder(conn, account, keys, &mut writes.changes).await?;
+                attrs.insert("parent_id".into(), json!(folder.to_string()));
             }
             if args.contains_key("tags") {
                 attrs.insert("tag_names".into(), tag_names(args));

@@ -309,7 +309,7 @@ signs it out in Settings, Sign-in and devices, under "Apps and tokens".
 | --- | --- | --- | --- |
 | `notes_list` | `read:notes` | `query?`, `limit?` | List active notes, newest first, without bodies. `query` searches titles and bodies. |
 | `notes_get` | `read:notes` | `id`, `heading?` | A note with its body, tags and links. When the note is too long to read whole, `all_headings` lists its headings ahead of the body. With `heading`, only that section comes back, as `section`. A canvas comes back as `canvas`, its cards and the connections between them, in place of a body. |
-| `notes_create` | `write:notes` | `title`, `body?`, `kind?`, `parent_id?`, `tags?` | Create a note, or a folder or section when `kind` is `folder` or `section`. |
+| `notes_create` | `write:notes` | `title`, `body?`, `kind?`, `parent_id?`, `tags?` | Create a note, or a folder or section when `kind` is `folder` or `section`. In a workflow run, a new note with no `parent_id` goes in the top-level folder "System". |
 | `notes_archive` | `write:notes` | `id` | Archive a note or folder. A folder's notes move up to where the folder was. |
 | `notes_update` | `write:notes` | `id`, `title?`, `body?`, `parent_id?`, `tags?`, `confirm?` | Change a note's title, body, parent or tags. A new body replaces the whole note. A canvas's body cannot be changed. |
 | `notes_append` | `write:notes` | `id`, `text` | Add Markdown to the end of a note, keeping what it holds. Text under a heading the note already has goes into that section, without the items it already holds. |

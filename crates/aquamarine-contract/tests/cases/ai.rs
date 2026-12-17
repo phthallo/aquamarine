@@ -11321,6 +11321,25 @@ fn workflow_change_mixed(env: &Env) -> Outcome {
         if !workflow_runs(&ws, &on_notes)?.is_empty() {
             return Err("a note a workflow run saved started another workflow".into());
         }
+        // The accepted note named no folder, so it went in the top-level
+        // "System" folder. The second run's note of the same title was refused.
+        let pages = ws.get("/pages")?.body;
+        let pages = pages.as_array().cloned().unwrap_or_default();
+        let folders: Vec<&Value> = pages
+            .iter()
+            .filter(|p| p["kind"] == json!("folder") && p["title"] == json!("System"))
+            .collect();
+        let [system] = folders.as_slice() else {
+            return Err(format!("System folders: {folders:?}"));
+        };
+        let filed: Vec<&Value> = pages
+            .iter()
+            .filter(|p| p["title"] == json!("Seed log"))
+            .map(|p| &p["parent_id"])
+            .collect();
+        if !system["parent_id"].is_null() || filed != vec![&system["id"]] {
+            return Err(format!("the workflows' notes are in {filed:?}"));
+        }
         Ok(())
     })();
     stop.store(true, Ordering::Relaxed);
@@ -12949,7 +12968,9 @@ fn workflow_encrypted_workspace(env: &Env) -> Outcome {
         let made = Uuid::new_v4().to_string();
         apply(new_note, written(&made, json!({}))?.0)?
             .refused(422, "Sealed must be a new page for a new note")?;
-        let (sealed, made_text) = written(&made, json!({ "created": true }))?;
+        // The workflow named no folder, so the device names the "System"
+        // folder, whose title the server can't read.
+        let (sealed, made_text) = written(&made, json!({ "created": true, "parent_id": folder }))?;
         let created = apply(new_note, sealed)?;
         created.same("/status", json!("applied"))?;
         created.same("/arguments", json!({ "id": made }))?;
@@ -12958,6 +12979,7 @@ fn workflow_encrypted_workspace(env: &Env) -> Outcome {
         shown.status(200)?;
         shown.same("/ciphertext", json!(made_text))?;
         shown.same("/title", Value::Null)?;
+        shown.same("/parent_id", json!(folder))?;
         ws.post(&format!("/ai/actions/{new_note}/undo"), json!({}))?
             .same("/status", json!("undone"))?;
         if page(&made)?.at("/archived_at").is_null() {

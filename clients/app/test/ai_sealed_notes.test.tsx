@@ -301,7 +301,7 @@ describe("an agent's note writes in an encrypted workspace", () => {
     store.stop();
   });
 
-  it("dismisses a workflow's new note whose title an encrypted note already has, whatever its case, and still makes a chat's", async () => {
+  it("dismisses a workflow's new note whose title an encrypted note already has, whatever its case, files the rest in System, and still makes a chat's", async () => {
     const { server, store, propose, start, opened, accepts, rejects, action } = await workspace();
     const workflow = { workflow_name: "Update Personal pages", auto_apply: true };
     propose({ id: "w1", tool: "notes_create", arguments: { title: " diary ", body: "Health" }, ...workflow });
@@ -314,10 +314,14 @@ describe("an agent's note writes in an encrypted workspace", () => {
     expect(rejects()).toEqual(["w1"]);
     expect(action("w1").status).toBe("rejected");
     expect(await opened(accepts()[0].sealed)).toEqual({ title: "Trip", body: "Pack" });
-    expect(server.state.pages).toHaveLength(notes + 1);
+    // The workflow named no folder, so its note goes in "System", made on the server first.
+    const folder = server.state.pages.find((p: { id: string }) => p.id === accepts()[0].sealed.parent_id);
+    expect([folder?.kind, folder?.parent_id, (await opened(folder)).title]).toEqual(["folder", null, "System"]);
+    expect(server.state.pages).toHaveLength(notes + 2);
 
     expect(await store.ai.decide(action("c1"), "apply")).toBe(true);
     expect(await opened(accepts()[1].sealed)).toEqual({ title: "Diary", body: "Second diary" });
+    expect(accepts()[1].sealed.parent_id).toBeUndefined();
     store.stop();
   });
 

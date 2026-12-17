@@ -550,7 +550,8 @@ function createdBy(run) {
 
 let filing = null;
 
-// Moves the top-level pages tagged personal that the last run made into the
+// Moves the pages tagged personal that the last run made, at the top level or
+// in "System", into the
 // folder for new pages, or the "System" folder when none is picked or the picked
 // one was removed. It runs on this device, so it moves end-to-end
 // encrypted notes too. `filed` remembers what was moved for the run, so a
@@ -563,12 +564,16 @@ function fileNewPages(notes, status) {
     const saved = await aquamarine.settings.get();
     const filed = saved.filed?.run === run.id ? saved.filed.ids : [];
     const made = new Set(createdBy(run).filter((id) => !filed.includes(id)));
-    const moving = notes.filter((n) => made.has(n.id) && tagged(n) && !n.parent_id).map((n) => n.id);
+    const fresh = notes.filter((n) => made.has(n.id) && tagged(n));
+    if (!fresh.length) return;
+    // A run's new note lands in "System" when it names no folder, or at the top level from an older server.
+    const system = await systemFolder();
+    const moving = fresh.filter((n) => !n.parent_id || n.parent_id === system);
     if (!moving.length) return;
-    const folder = saved.folder && (await folderState(saved.folder)) !== "removed" ? saved.folder : await systemFolder();
+    const folder = saved.folder && (await folderState(saved.folder)) !== "removed" ? saved.folder : system;
     if (!folder) return;
-    for (const id of moving) await aquamarine.notes.update(id, { parent_id: folder });
-    await saveSettings({ filed: { run: run.id, ids: [...filed, ...moving] } });
+    for (const n of moving) if (n.parent_id !== folder) await aquamarine.notes.update(n.id, { parent_id: folder });
+    await saveSettings({ filed: { run: run.id, ids: [...filed, ...moving.map((n) => n.id)] } });
   })().catch(() => {}).finally(() => { filing = null; });
   return filing;
 }
