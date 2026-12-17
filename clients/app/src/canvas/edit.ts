@@ -46,7 +46,12 @@ export function moveNodes(canvas: Canvas, ids: readonly string[], dx: number, dy
   if (!dx && !dy) return canvas;
   const all = moving(canvas, ids);
   const nodes = canvas.nodes.map((n) => (all.has(n.id) ? { ...n, x: Math.round(n.x + dx), y: Math.round(n.y + dy) } : n));
-  return moveStrokes({ ...canvas, nodes }, all, Math.round(dx), Math.round(dy));
+  const out = moveStrokes({ ...canvas, nodes }, all, Math.round(dx), Math.round(dy));
+  // A free arrow in `ids` moves its point ends; its card ends follow the cards.
+  const arrows = freeArrows(out);
+  if (!arrows.some((a) => all.has(a.id))) return out;
+  const shift = (p: At): At => [p[0] + Math.round(dx), p[1] + Math.round(dy)];
+  return writeArrows(out, arrows.map((a) => (all.has(a.id) ? { ...a, ...(a.from && { from: shift(a.from) }), ...(a.to && { to: shift(a.to) }) } : a)));
 }
 
 export function resizeNode(canvas: Canvas, id: string, width: number, height: number): Canvas {
