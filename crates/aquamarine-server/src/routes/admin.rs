@@ -372,7 +372,7 @@ async fn destroy_request(
 }
 
 /// `GET /admin/launch_signups`: how many addresses the launch list holds,
-/// and whether the homepage takes more.
+/// how many it keeps at most, and whether the homepage takes more.
 async fn show_launch_list(
     ctx: Signed<AdminController>,
     State(state): State<AppState>,
@@ -381,7 +381,9 @@ async fn show_launch_list(
     let mut conn = state.pool.acquire().await?;
     let count = launch_signups::count(&mut conn).await?;
     let enabled = launch_signups::enabled(&mut conn).await?;
-    Ok(private(json!({ "count": count, "enabled": enabled })))
+    Ok(private(
+        json!({ "count": count, "max": launch_signups::MAX, "enabled": enabled }),
+    ))
 }
 
 /// `PUT /admin/launch_signups` with `enabled`: shows or hides the homepage

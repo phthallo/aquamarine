@@ -13,7 +13,7 @@ use crate::time;
 
 /// Addresses kept at once; past this, new ones are answered as usual and
 /// not stored.
-const MAX: i64 = 10_000;
+pub(crate) const MAX: i64 = 10_000;
 /// An address is deleted this long after it was left.
 pub(crate) const LIFETIME: TimeDelta = TimeDelta::days(365);
 
