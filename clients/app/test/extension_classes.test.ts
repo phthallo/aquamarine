@@ -58,6 +58,26 @@ describe("extension classes", () => {
     }
   });
 
+  // Colours, type sizes and corner radii come from the app's tokens, so an
+  // extension follows the theme and the app's scale.
+  it("in the community extensions' ui.style sheets use the app's tokens for colour, type size and radius", () => {
+    const found: string[] = [];
+    for (const id of extensions) {
+      let source = "";
+      try { source = readFileSync(join(community, id, "main.js"), "utf8"); } catch { continue; }
+      for (const m of source.matchAll(/aquamarine\.ui\.style\(`([\s\S]*?)`\)/g)) {
+        for (const d of m[1].matchAll(/([a-z-]+)\s*:\s*([^;{}]+)/g)) {
+          const [, prop, value] = d;
+          const colour = /#[0-9a-f]{3,8}\b|\b(rgb|hsl|oklch)a?\(|\b(white|black)\b/i.test(value) && !/^--/.test(prop);
+          const size = (prop === "font-size" || prop === "font") && /\d(px|rem|em)\b/.test(value);
+          const radius = prop.startsWith("border") && prop.includes("radius") && /\d(px|rem|em)\b/.test(value);
+          if (colour || size || radius) found.push(`${id}: ${prop}: ${value.trim()}`);
+        }
+      }
+    }
+    expect(found).toEqual([]);
+  });
+
   // An extension's own classes are styled by its ui.style sheet, which only
   // its frames get, not by the app's stylesheet.
   it("that an extension owns are not styled by the app", () => {
