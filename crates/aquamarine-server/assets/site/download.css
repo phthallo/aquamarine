@@ -7,6 +7,10 @@
 .dl-meta a { white-space: nowrap; }
 .dl-btns { display: flex; flex-wrap: wrap; gap: 10px; margin: 24px 0 12px; }
 .dl-note { margin: 0; font-size: 14px; color: var(--ink-3); }
+/* The note to the right of the one button on the page without a release. */
+.dl-btns:has(> .note) { position: relative; width: max-content; }
+.dl-btns > .note { left: calc(100% + 92px); top: 2px; }
+.dl-btns > .note svg { left: -88px; top: 4px; width: 80px; height: 28px; transform: scaleX(-1); }
 .dl-note a, .dl-meta a { text-decoration: underline; }
 
 .dl-also { display: grid; gap: 12px; padding: 16px 18px; font-size: 15px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); }
@@ -38,4 +42,6 @@
 @media (max-width: 560px) {
   .dl-btns { display: grid; grid-template-columns: 1fr 1fr; }
   .dl-btns > :first-child { grid-column: 1 / -1; }
+  .dl-btns > .note { left: calc(100% + 52px); top: -4px; }
+  .dl-btns > .note svg { left: -46px; top: 10px; width: 40px; height: 22px; }
 }

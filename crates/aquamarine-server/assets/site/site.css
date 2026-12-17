@@ -63,7 +63,7 @@ body.site {
 .site-main { width: var(--site-width); margin: 0 auto; padding: 0 0 96px; }
 
 /* Footer */
-.site-foot { margin-top: auto; border-top: 1px solid var(--line); padding: 32px 0 40px; font-size: 14px; }
+.site-foot { margin-top: auto; border-top: 1px solid; border-image: var(--rule-dusk) 1; padding: 32px 0 40px; font-size: 14px; }
 .site-foot-inner { width: var(--site-width); margin: 0 auto; color: var(--ink-3); }
 .site-foot-cols { display: grid; grid-template-columns: minmax(0, 1.3fr) repeat(3, minmax(0, 1fr)); gap: 24px; }
 .site-foot-about p { margin: 10px 0 0; max-width: 32ch; }
@@ -81,6 +81,29 @@ a.site-foot-version:hover { color: var(--ink); border-color: var(--line-strong);
 @media (max-width: 900px) {
   .site-foot-cols { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px 24px; }
 }
+
+/* Accents from the dusk on the public pages: a marker tint behind one
+   phrase, and hand-drawn notes. A note is real text beside an aria-hidden
+   arrow, placed by its page's rules, and only beside a copy of the app,
+   never inside it. Kalam is fetched only by a page that shows a note.
+   The marker sits behind --ink text at 12:1, and 9.5:1 in the dark themes.
+   The app's tokens stop at the dusk, so these stay out of its startup. */
+:root {
+  --mark: color-mix(in srgb, var(--dusk-3) 55%, var(--bg));
+  --rule-dusk: linear-gradient(90deg, var(--dusk-1), var(--dusk-2) 40%, var(--dusk-3) 72%, var(--dusk-4));
+  --note-ink: var(--accent-text);
+  --note-stroke: var(--note-ink);
+}
+[data-theme="dark"] { --mark: color-mix(in srgb, var(--dusk-4) 32%, var(--bg)); }
+@media (prefers-color-scheme: dark) {
+  [data-theme="system"] { --mark: color-mix(in srgb, var(--dusk-4) 32%, var(--bg)); }
+}
+@font-face { font-family: "Kalam"; src: url("kalam-bold-latin.woff2") format("woff2"); font-weight: 700; font-display: swap; }
+.mark { padding: 0 0.12em; margin: 0 -0.06em; border-radius: 0.35em 0.15em 0.4em 0.2em; background: linear-gradient(176deg, transparent 0 34%, var(--mark) 36% 92%, transparent 94%); box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+.note { position: absolute; z-index: 1; pointer-events: none; }
+.note p { width: max-content; max-width: 15ch; margin: 0; font: 700 17px/1.2 "Kalam", var(--font-sans); color: var(--note-ink); text-align: left; text-wrap: balance; transform: rotate(-3deg); }
+.note svg { position: absolute; overflow: visible; fill: none; stroke: var(--note-stroke); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.note path { vector-effect: non-scaling-stroke; }
 
 /* Copy buttons and tabs (public.js) */
 .copy-box { position: relative; min-width: 0; }

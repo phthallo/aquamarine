@@ -905,7 +905,7 @@ export function Shell(props: { store: Store }) {
     ]}><Plus size={o.labelled || narrow() ? 14 : 16} aria-hidden="true" /></SplitIconButton>
     <IconButton label="New folder" onClick={() => tree?.create("folder")}><FolderPlus size={narrow() ? 14 : 16} /></IconButton>
   </>;
-  const notesTree = () => <div class="tree"><PageTree store={s} nav={nav} active={activePage()} favorites register={(h) => (tree = h)} /></div>;
+  const notesTree = (o: { labelled?: boolean } = {}) => <div class="tree"><PageTree store={s} nav={nav} active={activePage()} favorites pointAtNewNote={!!o.labelled} register={(h) => (tree = h)} /></div>;
   // The phone's drawer, under the screens' labelled links.
   const notesSection = () => (
     <>
@@ -919,7 +919,7 @@ export function Shell(props: { store: Store }) {
     <>
       <div class="panel-head">{workspaceSwitcher({ logo: false })}{searchButton()}</div>
       <div class="note-actions" role="toolbar" aria-label="Note actions">{noteActions({ labelled: true })}</div>
-      {notesTree()}
+      {notesTree({ labelled: true })}
     </>
   );
   const workspaceMenu = () => (
