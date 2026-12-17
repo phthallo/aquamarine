@@ -102,6 +102,7 @@ pub const CASES: &[Case] = &[
     ),
     case("ai/suggestions-from-a-local-model", suggestions),
     case("ai/suggestion-refusals", suggestion_refusals),
+    case("ai/people-refusals", people_refusals),
     case(
         "ai/suggestions-labelled-by-decision-model",
         suggestions_by_decision_model,
@@ -5009,6 +5010,47 @@ fn suggestion_refusals(env: &Env) -> Outcome {
     let mut opted = one;
     opted["allow_sealed"] = json!(true);
     ws.post("/ai/suggestions", opted)?
+        .refused(502, "Could not reach Local.")
+}
+
+/// `/ai/people` refuses as `/ai/suggestions` does: AI off, no provider, a
+/// scoped token, a blank or long answer, and an encrypted workspace
+/// without the opt-in, all before any model is asked.
+fn people_refusals(env: &Env) -> Outcome {
+    let one = json!({ "text": "Sam, my sister; Ana from work" });
+    let off = env.workspace()?;
+    off.post("/ai/people", one.clone())?
+        .refused(403, "Turn on Use AI in Settings > Behaviour first.")?;
+    let ws = enabled(env)?;
+    ws.post("/ai/people", one.clone())?.refused(
+        422,
+        "Add an AI provider in Settings > Models and tools first.",
+    )?;
+    let token = ws.scoped(&["read:extensions", "write:extensions"])?;
+    env.call(
+        "POST",
+        "/ai/people",
+        Some(&token),
+        Some(&ws.account()),
+        Body::Json(&one),
+    )?
+    .status(403)?;
+    ws.post("/ai/people", json!({ "text": " " }))?
+        .refused(422, "Text can't be blank")?;
+    ws.post("/ai/people", json!({ "text": "x".repeat(2_001) }))?
+        .refused(422, "Text is too long (at most 2000 characters)")?;
+    ws.create(
+        "/ai/providers",
+        json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:9/v1", "model": "llama3" }),
+    )?;
+    super::keys::install(env, ws.account_id, json!({ "pages": 1 }))?;
+    ws.post("/ai/people", one.clone())?.refused(
+        409,
+        "Notes in this workspace are encrypted, so they are not sent to a model.",
+    )?;
+    let mut opted = one;
+    opted["allow_sealed"] = json!(true);
+    ws.post("/ai/people", opted)?
         .refused(502, "Could not reach Local.")
 }
 
