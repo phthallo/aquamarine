@@ -801,6 +801,53 @@ describe("canvas surface", () => {
     expect([allArrows(saved()).length, selectedIds(surface)]).toEqual([arrows, ["B"]]);
   });
 
+  it("connects to a card when the tap in connect mode lands on a link in it, without following the link", () => {
+    const followed = vi.fn();
+    const body = (n: CanvasNode) => <a href="#/elsewhere" data-canvas-live onClick={(e) => { e.preventDefault(); followed(n.id); }}>{n.id} link</a>;
+    const { saved, surface } = mount({ nodes: [card("A", 0), card("B", 300)], edges: [] }, undefined, undefined, body);
+    const f = finger(surface);
+    const v = view(surface);
+    const screen = (x: number, y: number) => [x * v.zoom + v.x, y * v.zoom + v.y] as const;
+    f.on("A");
+    f.down(...screen(50, 50));
+    f.up(...screen(50, 50));
+    surface.querySelector<HTMLElement>('button[aria-label="Connect"]')!.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+    const link = surface.querySelector<HTMLElement>('[data-node="B"] a')!;
+    const tapLink = () => {
+      const e = new MouseEvent("pointerdown", { bubbles: true, clientX: screen(350, 50)[0], clientY: screen(350, 50)[1], button: 0 });
+      Object.defineProperties(e, { pointerType: { value: "touch" }, pointerId: { value: 7 } });
+      f.at(5000);
+      link.dispatchEvent(e);
+      f.up(...screen(350, 50));
+      return link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+    };
+    expect(tapLink()).toBe(false);
+    expect([saved().edges.map((e) => [e.fromNode, e.toNode]), followed.mock.calls]).toEqual([[["A", "B"]], []]);
+    // Out of connect mode the same link works again.
+    tapLink();
+    expect(followed.mock.calls).toEqual([["B"]]);
+  });
+
+  it("puts the bar of a selected arrow over the arrow, or under it when the page's title and actions take the room above", () => {
+    const head = document.createElement("div");
+    head.className = "canvas-head";
+    head.getBoundingClientRect = () => new DOMRect(0, 0, 800, 120);
+    document.body.append(head);
+    onTestFinished(() => head.remove());
+    const { surface } = mount({ nodes: [card("A", 0), card("B", 300)], edges: [{ id: "e1", fromNode: "A", toNode: "B", fromSide: "right", toSide: "left" }] });
+    const arrowY = () => { const v = view(surface); return 50 * v.zoom + v.y; };
+    surface.querySelector('[data-edge="e1"] polyline.hit')!.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 }));
+    const bar = () => surface.querySelector<HTMLElement>('[role=toolbar][aria-label="Selection"]')!;
+    expect([parseFloat(bar().style.top), bar().classList.contains("below")]).toEqual([arrowY() - 12, false]);
+    // Panned up to just under the head: no room above, so the bar goes under the arrow.
+    surface.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: arrowY() - 140 }));
+    expect(arrowY()).toBeCloseTo(140);
+    expect([parseFloat(bar().style.top), bar().classList.contains("below")]).toEqual([arrowY() + 12, true]);
+    // Panned under the head itself: the bar stays clear of it.
+    surface.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: 60 }));
+    expect([parseFloat(bar().style.top), bar().classList.contains("below")]).toEqual([128, true]);
+  });
+
   it("gives a finger the nearest handle where a small card's handles overlap at a far zoom: the right handle connects, the corner resizes, and a tap on a side handle starts connecting from that side", () => {
     // A far card makes the fit zoom about a quarter, so W is about 50×20 px on screen.
     const { saved, surface } = mount({ nodes: [card("W", 0, 0, { width: 200, height: 80 }), card("Far", 3000, 1500)], edges: [] });
