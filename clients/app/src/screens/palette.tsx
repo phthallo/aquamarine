@@ -2,11 +2,13 @@ import { createMemo, createSignal, createEffect, on, onCleanup, For, Show, type 
 import { Dynamic } from "solid-js/web";
 import { CalendarDays, Circle, CircleCheck, FileText, Folder, Repeat, Search, Shapes, type LucideProps } from "lucide-solid";
 import type { Store } from "../store";
-import { noteTitle, titleDay } from "../format";
+import { dayLabel, isoDate, noteTitle, parseTime, titleDay } from "../format";
+import type { CalendarEvent, Task } from "../types";
+import { dayOf } from "../zone";
 import type { Nav } from "./shell";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { openEvent, openFoundRecord } from "./open_reference";
-import { recentRecords } from "../recent";
+import { recentOpened } from "../recent";
 import { useStore } from "../solid";
 
 export type Icon = Component<LucideProps>;
@@ -26,6 +28,36 @@ export interface Command {
 
 export interface PaletteItem extends Command {
   kind: string;
+  // A record's day or time after its kind: "Today", "12:00". Called only
+  // for the rows shown.
+  detail?: (() => string) | undefined;
+  // Its place among the actions offered while nothing is typed.
+  suggested?: number | undefined;
+}
+
+// The kinds that name a record; every other kind is an action.
+const RECORD_KINDS = new Set(["Note", "Task", "Done", "Event", "Project", "Routine", "Record"]);
+const isRecord = (item: PaletteItem) => RECORD_KINDS.has(item.kind);
+
+const todayOf = (store: Store) => store.today?.date || isoDate(new Date());
+
+// A day as a task row writes it, or the time when it is today.
+function dayOrTime(store: Store, at: string, allDay = false) {
+  const when = parseTime(at);
+  if (!when) return "";
+  const today = todayOf(store);
+  const day = dayOf(when, store.timezone);
+  return day === today && !allDay ? store.clock(at) : dayLabel(day, today);
+}
+
+export function taskDetail(store: Store, task: Task) {
+  if (task.status === "done") return "";
+  if (task.scheduled_at) return dayOrTime(store, task.scheduled_at);
+  return task.due_on ? dayLabel(task.due_on, todayOf(store)) : "";
+}
+
+export function eventDetail(store: Store, event: CalendarEvent) {
+  return dayOrTime(store, event.starts_at, event.all_day);
 }
 
 export function Glyph(props: { of: string | Icon }) {
@@ -95,6 +127,12 @@ const LOOSE = 2;
 const LOCAL_ENOUGH = 4;
 const DEBOUNCE = 250;
 const SHOWN = 20;
+const RECENT = 5;
+// While typing, the records come first and this many actions follow them.
+const TYPED_ACTIONS = 2;
+
+type Section = { title: string; start: number; items: PaletteItem[] };
+const itemKey = (i: PaletteItem) => `${i.kind}:${i.label}`;
 
 export type PaletteNav = Pick<Nav, "go" | "page" | "task" | "routine" | "open">;
 
@@ -123,7 +161,7 @@ export function PaletteSearch(props: { store: Store; nav: PaletteNav; commands: 
       .filter((m) => m.rank != null)
       .sort((a, b) => b.rank! - a.rank! || a.i - b.i);
   });
-  const local = () => ranked().filter((m) => !query().trim() || m.rank! > LOOSE).map((m) => m.item);
+  const local = () => ranked().filter((m) => m.rank! > LOOSE).map((m) => m.item);
   const loose = () => ranked().filter((m) => m.rank! <= LOOSE).map((m) => m.item);
   // The store only holds synced, open records; when few of them match, the
   // server's search fills the rest of the list (done tasks, page bodies).
@@ -135,17 +173,17 @@ export function PaletteSearch(props: { store: Store; nav: PaletteNav; commands: 
     const mine = ++generation;
     setRemote([]);
     const q = raw.trim();
-    if (q.length < 2 || local().length >= LOCAL_ENOUGH) return;
+    if (q.length < 2 || local().filter(isRecord).length >= LOCAL_ENOUGH) return;
     timer = setTimeout(async () => {
       try {
         const r = await s.search(q);
         if (mine !== generation) return;
         setRemote([
           ...r.pages.map((p) => ({ label: noteTitle(p), kind: "Note", glyph: p.icon || FileText, run: () => props.nav.page(p.id) })),
-          ...r.tasks.map((t) => ({ label: t.title, kind: t.status === "done" ? "Done" : "Task", glyph: t.status === "done" ? CircleCheck : Circle, run: () => props.nav.task(t.id) })),
+          ...r.tasks.map((t) => ({ label: t.title, kind: t.status === "done" ? "Done" : "Task", detail: () => taskDetail(s, t), glyph: t.status === "done" ? CircleCheck : Circle, run: () => props.nav.task(t.id) })),
           ...r.routines.map((routine) => ({ label: routine.name, kind: "Routine", glyph: routine.icon || Repeat, run: () => props.nav.routine(routine.id) })),
           ...r.projects.map((p) => ({ label: p.name, kind: "Project", glyph: Folder, run: () => props.nav.open("tasks/list", { filter: { project_id: p.id } }) })),
-          ...r.events.map((e) => ({ label: e.title, kind: "Event", glyph: CalendarDays, run: () => openEvent(s, props.nav, e) })),
+          ...r.events.map((e) => ({ label: e.title, kind: "Event", detail: () => eventDetail(s, e), glyph: CalendarDays, run: () => openEvent(s, props.nav, e) })),
           ...r.records.map((rec) => ({ label: rec.title, kind: "Record", glyph: Shapes, run: () => openFoundRecord(s, props.nav, rec) }))
         ]);
       } catch {
@@ -155,23 +193,58 @@ export function PaletteSearch(props: { store: Store; nav: PaletteNav; commands: 
   }, { defer: true }));
   onCleanup(() => { clearTimeout(timer); generation++; });
   const store = useStore(s);
-  // The notes and tasks opened lately, above the commands while nothing is typed.
+  // The notes, tasks and events opened lately, offered while nothing is typed.
   const recent = (): PaletteItem[] => {
     store();
-    return recentRecords(s).map((row) => row.kind === "page"
-      ? { label: noteTitle(row.page), kind: "Recent", glyph: row.page.icon || FileText, run: () => props.nav.page(row.page.id) }
-      : { label: row.task.title, kind: "Recent", glyph: row.task.status === "done" ? CircleCheck : Circle, run: () => props.nav.task(row.task.id) });
+    return recentOpened(s, RECENT).map((row): PaletteItem => {
+      if (row.kind === "page") return { label: noteTitle(row.page), kind: "Note", glyph: row.page.icon || FileText, run: () => props.nav.page(row.page.id) };
+      if (row.kind === "event") return { label: row.event.title, kind: "Event", detail: () => eventDetail(s, row.event), glyph: CalendarDays, run: () => openEvent(s, props.nav, row.event) };
+      const done = row.task.status === "done";
+      return { label: row.task.title, kind: done ? "Done" : "Task", detail: () => taskDetail(s, row.task), glyph: done ? CircleCheck : Circle, run: () => props.nav.task(row.task.id) };
+    });
   };
-  const items = (): PaletteItem[] => {
+  const sections = createMemo((): Section[] => {
     const q = query().trim();
-    const mine = q ? local() : [...recent(), ...local()];
-    const seen = new Set(mine.map((i) => `${i.kind}:${i.label}`));
-    const found = remote().filter((i) => !seen.has(`${i.kind}:${i.label}`));
-    for (const i of found) seen.add(`${i.kind}:${i.label}`);
-    const shown = [...mine, ...found, ...(q ? loose().filter((i) => !seen.has(`${i.kind}:${i.label}`)) : [])].slice(0, SHOWN);
-    if (!q) return shown;
-    return [...shown, { label: `Search everything for “${q}”`, kind: "Search", glyph: Search, run: () => props.nav.go(`search/${encodeURIComponent(q)}`) }];
-  };
+    const groups: [string, PaletteItem[]][] = [];
+    if (!q) {
+      const offered = props.commands().filter((c) => c.suggested != null).sort((a, b) => a.suggested! - b.suggested!);
+      groups.push(["Recent", recent()], ["Actions", offered]);
+    } else {
+      const seen = new Set<string>();
+      const records: PaletteItem[] = [];
+      for (const i of [...local(), ...remote(), ...loose()]) {
+        if (!isRecord(i) || seen.has(itemKey(i))) continue;
+        seen.add(itemKey(i));
+        records.push(i);
+      }
+      // Counted before the server answers, so its results don't cut the
+      // actions already on screen.
+      const known = [...local(), ...loose()].some(isRecord);
+      const actions = [...local(), ...loose()].filter((i) => !isRecord(i)).slice(0, known ? TYPED_ACTIONS : SHOWN);
+      groups.push(["Results", records.slice(0, SHOWN)], ["Actions", [...actions, { label: `Search everything for “${q}”`, kind: "Search", glyph: Search, run: () => props.nav.go(`search/${encodeURIComponent(q)}`) }]]);
+    }
+    let start = 0;
+    return groups.filter(([, list]) => list.length).map(([title, list]) => {
+      const section = { title, start, items: list };
+      start += list.length;
+      return section;
+    });
+  });
+  const items = () => sections().flatMap((sec) => sec.items);
+  // The highlighted row, kept when the server's results arrive and move it.
+  let pinned: string | null = null;
+  createEffect(on(items, (list) => {
+    const at = pinned == null ? -1 : list.findIndex((i) => itemKey(i) === pinned);
+    if (at >= 0) return setSelected(at);
+    const n = Math.min(selected(), Math.max(0, list.length - 1));
+    setSelected(n);
+    pinned = list[n] ? itemKey(list[n]) : null;
+  }));
+  function select(to: number) {
+    setSelected(to);
+    const item = items()[to];
+    pinned = item ? itemKey(item) : null;
+  }
   function pick(idx: number) {
     const item = items()[idx];
     if (!item) return;
@@ -179,7 +252,7 @@ export function PaletteSearch(props: { store: Store; nav: PaletteNav; commands: 
     item.run();
   }
   function move(to: number) {
-    setSelected(to);
+    select(to);
     document.getElementById(`palette-opt-${to}`)?.scrollIntoView?.({ block: "nearest" });
   }
   function keydown(e: KeyboardEvent) {
@@ -199,16 +272,27 @@ export function PaletteSearch(props: { store: Store; nav: PaletteNav; commands: 
         aria-autocomplete="list"
         aria-activedescendant={items().length ? `palette-opt-${selected()}` : undefined}
         value={query()}
-        onInput={(e) => { setQuery(e.currentTarget.value); setSelected(0); }}
+        onInput={(e) => { pinned = null; setSelected(0); setQuery(e.currentTarget.value); }}
         onKeyDown={keydown}
         ref={(el) => queueMicrotask(() => el.focus())}
       />
-      <ul id="palette-list" role="listbox" aria-label="Results">
-        <For each={items()} fallback={<li class="none" role="presentation">Nothing matches</li>}>{(item, idx) => (
-          <li id={`palette-opt-${idx()}`} role="option" aria-selected={idx() === selected()} onClick={() => pick(idx())} onMouseMove={() => setSelected(idx())}>
-            <Glyph of={item.glyph} />{item.label}
-            <Show when={item.keys}>{(keys) => <kbd>{keyLabel(keys())}</kbd>}</Show>
-            <span class="kind">{item.kind}</span>
+      <ul id="palette-list" role="listbox" aria-label="Search and commands">
+        <For each={sections()} fallback={<li class="none" role="presentation">Nothing matches</li>}>{(section, g) => (
+          <li class="palette-group" role="group" aria-labelledby={`palette-group-${g()}`}>
+            <div class="palette-head" id={`palette-group-${g()}`}>{section.title}</div>
+            <ul role="none">
+              <For each={section.items}>{(item, i) => {
+                const idx = () => section.start + i();
+                const detail = () => item.detail?.();
+                return (
+                  <li id={`palette-opt-${idx()}`} role="option" aria-selected={idx() === selected()} onClick={() => pick(idx())} onMouseMove={() => select(idx())}>
+                    <Glyph of={item.glyph} />{item.label}
+                    <Show when={item.keys}>{(keys) => <kbd>{keyLabel(keys())}</kbd>}</Show>
+                    <Show when={isRecord(item)}><span class="kind">{item.kind}{detail() ? ` · ${detail()}` : ""}</span></Show>
+                  </li>
+                );
+              }}</For>
+            </ul>
           </li>
         )}</For>
       </ul>

@@ -1024,7 +1024,7 @@ describe("app", () => {
     expect(palette).not.toBeNull();
     fireEvent.input(palette!.querySelector("input")!, { target: { value: "hom" } });
     // The last row hands the query to the full search.
-    const rows = () => [...palette!.querySelectorAll("li")].map((li) => li.textContent).slice(0, -1);
+    const rows = () => [...palette!.querySelectorAll('[role="option"]')].map((li) => li.textContent).slice(0, -1);
     expect(rows()).toEqual(["HomeNote"]);
     // Few local matches: the server's search adds what the store does not hold, without repeating the page.
     await wait(300);

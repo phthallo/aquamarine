@@ -21,7 +21,7 @@ import { attempt, note, redoLast, undoLast } from "../notify";
 import { PageTree } from "./page_tree";
 import { WorkspaceList } from "./workspace_list";
 import { Popover, PopoverTrigger, PopoverContent } from "~/ui/popover";
-import { Palette, dayWords, isMac, isPaletteKey, keyLabel, paletteKeys, type Command, type Icon, type PaletteItem } from "./palette";
+import { Palette, dayWords, isMac, isPaletteKey, keyLabel, paletteKeys, taskDetail, type Command, type Icon, type PaletteItem } from "./palette";
 import { SETTINGS_TABS, confirmSignOut, settingsTabSlug } from "./settings_tabs";
 import { checkServerVersion, copyDiagnostics, updateAvailable, versionsTitle } from "./settings/version";
 import { Bug, CalendarDays, CalendarRange, ChartColumn, Columns2, Ellipsis, Keyboard, LayoutDashboard, LayoutTemplate, PanelLeftClose, PanelLeftOpen, Pencil, Redo2, SquareX, Trash2, Undo2, History } from "lucide-solid";
@@ -776,23 +776,25 @@ export function Shell(props: { store: Store }) {
     ["system", "Match system theme", SunMoon, ["auto theme"]]
   ];
   // Everything the palette lists: the current screen's actions first, then
-  // the app's, then records to open.
+  // the app's, then records to open. `suggested` picks the actions offered
+  // before anything is typed: New note, New task, the screen's first action
+  // and Settings.
   function commands(): PaletteItem[] {
     const st = store();
     const focus = st.runningFocus;
     const vault = st.vault;
     return [
-      ...(screen?.commands?.() || []).map((c) => ({ ...c, kind: "This page" })),
+      ...(screen?.commands?.() || []).map((c, i) => ({ ...c, kind: "This page", suggested: i === 0 ? 3 : undefined })),
       ...[...NAV, ...MORE].map(([key, label, glyph]) => go(label, glyph, key, navKeys(key))),
-      go("Settings", Settings, "settings"),
+      { ...go("Settings", Settings, "settings"), suggested: 4 },
       ...SETTINGS_TABS.map((tab) => ({ ...go(`Settings: ${tab}`, Settings, `settings/${settingsTabSlug(tab)}`), aliases: SETTINGS_ALIASES[tab] })),
       go("Search", Search, "search"),
       ...(st.operator ? [{ ...go("Server stats", ChartColumn, "server-stats"), aliases: ["admin", "analytics", "crash reports"] }] : []),
       { label: "Unscheduled", kind: "Go", glyph: Inbox, aliases: ["inbox"], run: () => nav.open("tasks/list", { filter: { status: "inbox" } }) },
       { label: "Notifications", kind: "Go", glyph: Bell, run: () => setNotifOpen(true) },
       { label: "Capture", kind: "Do", glyph: MessageCircle, keys: captureKeys(), aliases: ["journal", "log my day", "quick add"], run: openTray },
-      { label: "New task", kind: "Do", glyph: SquareCheck, aliases: ["add task"], run: () => nav.newTask() },
-      { label: "New note", kind: "Do", glyph: Plus, aliases: ["new page", "new file"], run: () => nav.newPage() },
+      { label: "New task", kind: "Do", glyph: SquareCheck, aliases: ["add task"], suggested: 2, run: () => nav.newTask() },
+      { label: "New note", kind: "Do", glyph: Plus, aliases: ["new page", "new file"], suggested: 1, run: () => nav.newPage() },
       { label: "New canvas", kind: "Do", glyph: LayoutDashboard, aliases: ["whiteboard", "board"], run: () => nav.page(s.createPage("Canvas", "", null, "canvas").id) },
       { label: "New note from template", kind: "Do", glyph: LayoutTemplate, aliases: ["template"], run: () => newFromTemplate(s, nav) },
       { label: "New project", kind: "Do", glyph: Folder, run: () => projectEditor(s).then((id) => id && nav.open("tasks/list", { filter: { project_id: id } })) },
@@ -832,7 +834,7 @@ export function Shell(props: { store: Store }) {
       ...(s.pageList as Page[]).map((p) => ({ label: noteTitle(p), aliases: [p.title, ...dayWords(p.title)], kind: "Note", glyph: p.icon || FileText, run: () => nav.page(p.id) })),
       ...st.projectList.map((p: Project) => ({ label: p.name, kind: "Project", glyph: Folder, run: () => nav.open("tasks/list", { filter: { project_id: p.id } }) })),
       ...(s.routineList as Routine[]).map((r) => ({ label: r.name, kind: "Routine", glyph: r.icon || Repeat, run: () => nav.routine(r.id) })),
-      ...(s.openTasks as Task[]).map((t) => ({ label: t.title, aliases: dayWords(t.due_on), kind: "Task", glyph: Circle, run: () => taskSheet(s, t.id) }))
+      ...(s.openTasks as Task[]).map((t) => ({ label: t.title, aliases: dayWords(t.due_on), kind: "Task", detail: () => taskDetail(s, t), glyph: Circle, run: () => taskSheet(s, t.id) }))
     ];
   }
   // The app-wide shortcuts, from the palette's own entries so the two agree.
