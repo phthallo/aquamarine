@@ -2188,47 +2188,6 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .failure-log summary { cursor: pointer; }
 .failure-log pre { margin: 4px 0 8px; white-space: pre-wrap; color: var(--ink-3); }
 
-/* Server stats: requests to act on, then sign-ups per day as the focal
-   point, then the quieter numbers and settings. */
-.server-stats { display: flex; flex-direction: column; gap: 36px; }
-.server-stats .group:not(:where(input + .group)) { margin-top: 0; }
-.server-stats .stats-activity { display: flex; flex-direction: column; gap: 16px; }
-.server-stats .request > div:first-child { display: flex; flex-direction: column; gap: 2px; }
-.server-stats .request-email { overflow-wrap: anywhere; }
-.server-stats .request-note { all: unset; display: block; max-width: 60ch; font-size: var(--text-sm); line-height: 1.35; color: var(--ink-2); overflow-wrap: anywhere; cursor: pointer; }
-.server-stats .request-note.clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-.server-stats .request-note:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius-sm); }
-.server-stats .group-head h2:focus { outline: none; }
-.server-stats .stats-more { min-height: 24px; }
-.server-stats .requests-approved { border-top: 1px solid var(--line); }
-.server-stats .requests-approved > summary { min-height: 44px; display: flex; align-items: center; gap: 4px; cursor: pointer; font-size: var(--text-sm); color: var(--ink-2); }
-.stats-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin-bottom: 8px; }
-.stats-total { margin: 0; color: var(--ink-2); }
-.stats-total strong { font-size: var(--text-page-title); font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; margin-right: 6px; }
-.stats-bars { display: grid; grid-template-columns: repeat(var(--days), minmax(0, 1fr)); gap: min(2px, calc(25% / var(--days))); align-items: end; height: 140px; border-bottom: 1px solid var(--line); }
-.stats-bars > i { background: var(--accent); border-radius: 2px 2px 0 0; min-height: 1px; }
-.stats-row { display: flex; flex-wrap: wrap; gap: 12px 32px; margin: 0; }
-.stats-row dt { color: var(--ink-3); font-size: var(--text-sm); }
-.stats-row dd { margin: 2px 0 0; font-size: var(--text-lg, 1.125rem); font-weight: 500; font-variant-numeric: tabular-nums; }
-.stats-row .muted dd { font-size: var(--text-base); font-weight: 400; color: var(--ink-2); }
-.stats-line { margin: 0; font-size: var(--text-sm); }
-.stats-crashes { list-style: none; margin: 0; padding: 0; user-select: text; -webkit-user-select: text; }
-.stats-crashes > li { border-bottom: 1px solid var(--line); }
-.stats-crashes summary { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 6px; padding: 8px 0; cursor: pointer; }
-.stats-crashes summary::before { grid-row: 1; color: var(--ink-3); }
-.stats-crashes summary > .crash-line { grid-column: 2; }
-.stats-crashes .crash-line { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; min-width: 0; }
-.stats-crashes .crash-name { overflow-wrap: anywhere; }
-.stats-crashes .crash-count { flex: none; color: var(--ink-2); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
-.stats-crashes .crash-sub { font-size: var(--text-xs); color: var(--ink-3); }
-.stats-crashes .crash-sub > :last-child { flex: none; }
-.stats-crashes .crash-frame { font-family: var(--font-mono); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.stats-crashes .crash-body { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 0 0 12px 18px; font-size: var(--text-sm); }
-.stats-crashes .crash-body p { margin: 0; }
-.stats-crashes .crash-message { overflow-wrap: anywhere; }
-.stats-crashes .crash-frames { list-style: none; margin: 0; padding: 0; max-width: 100%; font-family: var(--font-mono); font-size: var(--text-xs); line-height: 1.6; color: var(--ink-2); }
-.stats-crashes .crash-frames li { overflow-wrap: anywhere; }
-.stats-crashes .crash-place { color: var(--ink-3); }
 /* Theme editor */
 .settings .token-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 6px 16px; }
 .settings .token-field { display: grid; grid-template-columns: minmax(0, 1fr) 28px 108px 20px; align-items: center; gap: 6px; min-height: 32px; }

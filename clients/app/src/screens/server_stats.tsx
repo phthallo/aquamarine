@@ -1,6 +1,7 @@
 import { createResource, createSignal, For, Show, type JSX } from "solid-js";
 import type { Store } from "../store";
 import { mountScreen } from "../solid";
+import "../styles/server_stats.css";
 import { Segmented } from "~/ui/segmented";
 import { Button } from "~/ui/button";
 import { fmtDay } from "../format";
