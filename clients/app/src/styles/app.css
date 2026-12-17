@@ -1364,6 +1364,12 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tray-question { display: grid; gap: 6px; margin: 0; font-size: var(--text-sm); }
 .tray-question p { margin: 0; color: var(--ink); overflow-wrap: anywhere; }
 .tray-question-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+/* An extension's question: one muted line, the question its own button. */
+.tray-ask { display: flex; align-items: center; gap: 2px; }
+.tray-ask > :is(button, [role="button"]) { flex: none; color: var(--ink-3); }
+.tray-ask > .tray-ask-text { flex: 1; min-width: 0; padding: 0; border: 0; background: none; font: inherit; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.tray-ask-text > span { color: var(--ink-2); text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; }
+@media (hover: hover) and (pointer: fine) { .tray-ask-text:hover > span { color: var(--ink); text-decoration-color: currentColor; } }
 .tray-undo { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 0; color: var(--ink-2); font-size: var(--text-sm); overflow-wrap: anywhere; }
 /* An entry is one line until opened. Narrow, only the newest shows, as the
    tray under the timeline. */

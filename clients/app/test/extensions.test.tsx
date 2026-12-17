@@ -1255,16 +1255,18 @@ describe("the aquamarine object", () => {
       const button = (text: string) => [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === text)!;
       const box = el.querySelector<HTMLTextAreaElement>(".composer textarea")!;
       try {
-        await vi.waitFor(() => expect(el.querySelector(".tray-question p")?.textContent).toBe("Who are the people you see or talk to most?"));
-        // Words typed before Answer stay in the box and become the answer.
+        const question = "Who are the people you see or talk to most?";
+        const ask = `Personal asks: ${question}`;
+        await vi.waitFor(() => expect(button(ask)).toBeDefined());
+        // Words typed before the question is picked stay in the box and become the answer.
         fireEvent.input(box, { target: { value: "Sam, my sister" } });
-        button("Answer").click();
+        button(ask).click();
         expect(document.activeElement).toBe(box);
         expect([box.placeholder, box.getAttribute("aria-label")]).toEqual(["Sam, my sister; Ana from work", "Answer: Who are the people you see or talk to most?"]);
         expect(el.querySelector(".tray-question")).toBeNull();
         fireEvent.keyDown(box, { key: "Escape" });
         expect([box.value, box.getAttribute("aria-label")]).toEqual(["Sam, my sister", "Write to today's note"]);
-        button("Answer").click();
+        button(ask).click();
         fireEvent.keyDown(box, { key: "Enter" });
         await vi.waitFor(() => expect(server.state.pages.find((p: { title: string }) => p.title === "memory").body).toBe("I like tea.\n\n## People who matter\n\nSam, my sister\n"));
         await vi.waitFor(() => expect(el.querySelector(".tray-question")).toBeNull());
