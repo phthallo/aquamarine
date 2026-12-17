@@ -47,7 +47,8 @@ ndk-context = "0.1"
 [target.'cfg(target_os = "linux")'.dependencies]
 dbus = "0.9"
 libc = "0.2"
-# The same gtk as wry's, for the webview's pinch gesture (src/pinch.rs).
+# The same gtk as wry's, for the webview's pinch gesture (src/pinch.rs) and
+# mouse side buttons (src/history_buttons.rs).
 gtk = "0.18"
 
 [dev-dependencies]

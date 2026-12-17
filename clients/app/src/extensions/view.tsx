@@ -163,7 +163,10 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
     const route = viewRoute(props.extensionId, props.viewId, path);
     if (replace) {
       trail[trail.length - 1] = { path, mark: null };
-      location.replace(`#/${route}`);
+      // Not location.replace: where Back and Forward show, history_nav keeps
+      // the entry's place through replaceState.
+      history.replaceState(null, "", `${location.pathname}${location.search}#/${route}`);
+      dispatchEvent(new HashChangeEvent("hashchange"));
     } else {
       trail.push({ path, mark: null });
       props.nav.go(route);

@@ -32,6 +32,7 @@ import { installAndEnable } from "../src/screens/settings/extensions";
 import { connectFrame, inlineFrame } from "../src/extensions/frame_host";
 import { autosave, chart, tagPicker } from "../src/extensions/ui.js";
 import { back } from "../src/android";
+import { pushRoute, watchHistory } from "../src/history_nav";
 import { drawIcons } from "../src/extensions/icons";
 import { linkPill, linkedFrom } from "../src/links";
 import { openRecord } from "../src/screens/open_reference";
@@ -3621,6 +3622,10 @@ describe("extension tabs", () => {
     connectFrame(frame, { note: () => {}, url: () => {}, command: () => {}, suggest: () => [] });
     const draw = async (path: string) => { frame.post({ t: "render", html: sanitizeView(await host.renderView("probe", "books", path)) }); await settle(); await settle(); };
     const historyBack = vi.spyOn(history, "back").mockImplementation(() => {});
+    // A screen earlier in this visit for Back to return to.
+    watchHistory();
+    pushRoute("today");
+    pushRoute("ext/probe/books");
 
     await draw(b1);
     const menu = frame.el.querySelector<HTMLDetailsElement>(".ext-record-head details.ext-more")!;

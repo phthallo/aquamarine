@@ -1,0 +1,6 @@
+/* Back and Forward (ui/history-buttons.tsx): quiet, like the sidebar toggle beside them. */
+.history-buttons { display: flex; flex: none; align-items: center; gap: 2px; }
+.history-buttons .icon-btn, .history-buttons .icon-btn:disabled:hover { color: var(--ink-3); }
+@media (hover: hover) and (pointer: fine) { .history-buttons .icon-btn:not(:disabled):hover { color: var(--ink); } }
+.workspace .tabs .history-buttons { margin-right: 4px; }
+.side .rail-end .history-buttons { flex-direction: column; }
