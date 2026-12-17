@@ -481,6 +481,38 @@ function saveAnswer(question, text, { append = false } = {}) {
   return run;
 }
 
+// Links to People records in an answer, `[words](aquamarine:people/<id>)`.
+const PERSON_LINK = /\[((?:\\.|[^\]\\])*)\]\((aquamarine:people\/[A-Za-z0-9_-]+)\)/g;
+const unescape = (label) => label.replace(/\\(.)/g, "$1");
+
+function linksIn(text) {
+  return [...text.matchAll(PERSON_LINK)].map((m) => ({ text: unescape(m[1]), href: m[2] }));
+}
+
+// The answer as the Questions page shows it, links as their words.
+function plainAnswer(text) {
+  return text.replace(PERSON_LINK, (_, label) => unescape(label));
+}
+
+// Links the first plain mention of each name, as typed, outside any link.
+function linkNames(text, names) {
+  let out = text;
+  for (const { text: words, href } of names) {
+    if (!words) continue;
+    const word = new RegExp(`(^|[^\\p{L}\\p{N}])(${words.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})(?![\\p{L}\\p{N}])`, "u");
+    const parts = out.split(/(\[(?:\\.|[^\]\\])*\]\([^)]*\))/);
+    const at = parts.findIndex((part, i) => i % 2 === 0 && word.test(part));
+    if (at < 0) continue;
+    parts[at] = parts[at].replace(word, (_, before, name) => `${before}[${name.replace(/[[\]\\]/g, "\\$&")}](${href})`);
+    out = parts.join("");
+  }
+  return out;
+}
+
+function unlinkNames(text, hrefs) {
+  return text.replace(PERSON_LINK, (link, label, href) => (hrefs.includes(href) ? unescape(label) : link));
+}
+
 async function writeAnswer(question, answer, append) {
   const memory = memoryNote(await aquamarine.notes.list());
   if (!memory) {
@@ -489,8 +521,11 @@ async function writeAnswer(question, answer, append) {
     const current = await aquamarine.notes.get(memory.id);
     if (current.body == null) throw new Error(LOCKED);
     // The tray can't show what the heading already holds, so it adds to it.
-    const before = append ? answerIn(current.body, question.heading) : "";
-    const body = withAnswer(current.body, question.heading, before ? `${before}\n\n${answer}` : answer);
+    // The Questions page shows links as their words, so an edit there keeps
+    // the links whose words are still in it.
+    const before = answerIn(current.body, question.heading);
+    const kept = plainAnswer(before) === answer ? before : linkNames(answer, linksIn(before));
+    const body = withAnswer(current.body, question.heading, append ? (before ? `${before}\n\n${answer}` : answer) : kept);
     if (body !== current.body) await aquamarine.notes.update(memory.id, { body });
   }
   const asked = await loadAsked();
@@ -507,7 +542,37 @@ async function answerQuestion(question, text) {
     throw new Error("That question was already answered");
   }
   await saveAnswer(question, text, { append: true });
+  if (question.id === "people") await proposePeople(question, text);
   aquamarine.tray?.withdraw();
+}
+
+// Lists the people in the answer in Today's tray for adding to People. An
+// app without people.propose, or the scope option "No other extensions",
+// leaves the answer in the memory note only.
+async function proposePeople(question, text) {
+  if (!aquamarine.people?.propose) return;
+  const memory = memoryNote(await aquamarine.notes.list().catch(() => []));
+  const body = memory ? (await aquamarine.notes.get(memory.id).catch(() => null))?.body ?? "" : "";
+  const places = ["Where I live", "Places I go"].map((h) => plainAnswer(answerIn(body, h))).filter(Boolean);
+  await Promise.resolve().then(() => aquamarine.people.propose(text, { id: question.id, places })).catch(() => false);
+}
+
+// After Add the names in the answer link to their People records; after
+// Undo the links go back to plain words.
+function linkAnswer({ id, added, undone }) {
+  const question = QUESTIONS.find((q) => q.id === id);
+  if (!question) return Promise.resolve();
+  const run = writing.then(async () => {
+    const memory = memoryNote(await aquamarine.notes.list());
+    if (!memory) return;
+    const current = await aquamarine.notes.get(memory.id);
+    if (current.body == null) return;
+    const before = answerIn(current.body, question.heading);
+    const after = Array.isArray(added) ? linkNames(before, added) : Array.isArray(undone) ? unlinkNames(before, undone) : before;
+    if (after !== before) await aquamarine.notes.update(memory.id, { body: withAnswer(current.body, question.heading, after) });
+  });
+  writing = run.catch(() => {});
+  return run;
 }
 
 function questionsBlock(left) {
@@ -521,7 +586,7 @@ function questionsPage(body, memory) {
   const head = html`<button type="button" class="ext-back" data-go="">Personal</button><header><h1>Questions</h1>` +
     (memory ? html`<div class="actions"><button type="button" class="btn-quiet small" data-note="${memory.id}">Open memory note</button></div>` : "") + html`</header>`;
   if (body === null) return head + html`<p class="muted">The memory note is locked on this device.</p>`;
-  const fields = QUESTIONS.map((q) => ui.writingField(`answer_${q.id}`, answerIn(body, q.heading), { action: "answer_question", label: q.text, placeholder: q.placeholder, maxLength: 4000 }));
+  const fields = QUESTIONS.map((q) => ui.writingField(`answer_${q.id}`, plainAnswer(answerIn(body, q.heading)), { action: "answer_question", label: q.text, placeholder: q.placeholder, maxLength: 4000 }));
   return head + html`<div class="personal-page personal-questions">${fields}</div>`;
 }
 
@@ -791,3 +856,4 @@ aquamarine.views.register({
 
 // An app from before tray.offer has no tray, and asks nothing.
 if (aquamarine.tray) offerQuestion().catch(() => {});
+aquamarine.events.on("people", (data) => { linkAnswer(data || {}).catch(() => {}); });

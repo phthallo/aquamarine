@@ -67,7 +67,7 @@ function communityFetch(url: string) {
 const MANIFEST = { id: "probe", name: "Probe", version: "1.0.0", minAppVersion: "0.1.0", scopes: ["read:notes"], main: "main.js" };
 
 // `ai` answers the requests under /ai/ in place of the fake server, with a
-// JSON body or a whole Response.
+// JSON body or a whole Response, or leaves one to it with undefined.
 async function workspace(ai?: (path: string, body: unknown) => unknown, options: Record<string, unknown> = {}) {
   const server = fakeServer(options);
   const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
@@ -75,6 +75,7 @@ async function workspace(ai?: (path: string, body: unknown) => unknown, options:
     const path = new URL(url).pathname.replace(/^\/api\/v1/, "");
     if (!ai || !path.startsWith("/ai/")) return server.fetch(url, init);
     const answer = ai(path, init.body ? JSON.parse(String(init.body)) : null);
+    if (answer === undefined) return server.fetch(url, init);
     if (answer instanceof Response) return answer;
     return new Response(JSON.stringify(answer), { status: 200, headers: { "Content-Type": "application/json" } });
   }) as typeof globalThis.fetch;
@@ -1404,6 +1405,126 @@ describe("the aquamarine object", () => {
       expect(folders.map((f: { title: string; parent_id: string | null }) => [f.title, f.parent_id])).toEqual([["System", null]]);
       expect(server.state.pages.filter((p: { title: string }) => p.title === "Memory").map((p: { parent_id: string; body: string }) => [p.parent_id, p.body]))
         .toEqual([[folders[0].id, "## Where I live\n\nLeeds\n\n## Food\n\nVegetarian\n"]]);
+    });
+
+    it("lists the people in the people answer for People, links them in the memory note after Add, and takes both back on Undo", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(day(3));
+      const { server, store, host } = await workspace(undefined, { pages: [{ id: uuid(1), title: "Memory", body: "## Where I live\n\nLeeds\n", updated_at: "2026-11-01T10:00:00Z" }] });
+      const ana = uuid(9);
+      server.state.records.push({ id: ana, extension_id: "people", collection: "people", data: { name: "Ana Ruiz", close: { kind: "coworker" } }, tags: [] });
+      for (const id of ["people", "personal"]) await host.install((await host.index()).find((e) => e.id === id)!);
+      await host.enable("people");
+      await host.enable("personal", false, "people");
+      const el = document.createElement("div");
+      document.body.append(el);
+      const nav = { go: vi.fn(), task: vi.fn(), page: vi.fn(), ai: vi.fn() };
+      const dispose = render(() => <TodayTray store={store} nav={nav} date={store.today!.date} />, el);
+      const memory = () => server.state.pages.find((p: { title: string }) => p.title === "Memory").body;
+      const people = (): [string, { name: string }][] => server.state.records.filter((r: { collection: string }) => r.collection === "people").map((r) => [r.id, r.data as { name: string }]);
+      const button = (text: string) => [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === text)!;
+      try {
+        await vi.waitFor(() => expect(host.trayRows(store.today!.date).map((r) => r.id)).toEqual(["people"]));
+        // Only while its tray answer runs.
+        await expect(host.call("personal", "people.propose", ["Sam", { id: "people" }])).rejects.toThrow(/tray row answer/);
+        await host.answerTray("personal", "people", "Sam, my sister; Ana from work; Leeds");
+        expect(host.peopleProposals(store.today!.date)).toMatchObject([{ id: "people", question: "Who are the people you see or talk to most?", places: ["Leeds"] }]);
+        await vi.waitFor(() => expect(el.querySelector(".pp-title")?.textContent).toBe("Add to People"));
+        expect([...el.querySelectorAll(".pp-row")].map((r) => r.textContent)).toEqual(["Samsister"]);
+        expect(el.querySelector(".pp-left")!.textContent).toBe("Not added: Ana (in People), Leeds");
+
+        button("Add 1").click();
+        await vi.waitFor(() => expect(el.querySelector(".pp-done")?.textContent).toBe("Added Sam to PeopleUndo"));
+        const sam = people().find(([, d]) => d.name === "Sam")![0];
+        expect(people()).toContainEqual([sam, { name: "Sam", close: { kind: "sister" } }]);
+        await vi.waitFor(() => expect(memory()).toBe(`## Where I live\n\nLeeds\n\n## People who matter\n\n[Sam](aquamarine:people/${sam}), my sister; [Ana](aquamarine:people/${ana}) from work; Leeds\n`));
+        expect(host.peopleProposals(store.today!.date)).toEqual([]);
+
+        // The Questions page shows the words, and an edit keeps the links.
+        const page = document.createElement("div");
+        page.innerHTML = sanitizeView(await host.renderView("personal", "personal", "questions"));
+        expect(page.querySelector<HTMLTextAreaElement>("textarea[name=answer_people]")!.value).toBe("Sam, my sister; Ana from work; Leeds");
+        await host.viewAction("personal", "personal", "answer_question", { answer_people: "Sam, my sister; Ana from work" }, "questions");
+        expect(memory()).toContain(`## People who matter\n\n[Sam](aquamarine:people/${sam}), my sister; [Ana](aquamarine:people/${ana}) from work\n`);
+
+        button("Undo").click();
+        await vi.waitFor(() => expect(memory()).toContain("## People who matter\n\nSam, my sister; Ana from work\n"));
+        expect(people().map(([id]) => id)).toEqual([ana]);
+        expect(el.querySelector(".pp-done")).toBeNull();
+      } finally {
+        dispose();
+        el.remove();
+      }
+    });
+
+    it("lists the model's reading of the answer, and writes nothing after Not now", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(day(3));
+      const sent: unknown[] = [];
+      const answer = "Grandma Rose, Coach Mike";
+      const { server, store, host } = await workspace((path, body) => {
+        if (path !== "/ai/people") return undefined;
+        sent.push([path, body]);
+        return { people: [{ name: "Grandma Rose", span: [0, 12], relation: "grandmother", confidence: 0.9 }, { name: "Mike", span: [20, 24], relation: "coach", confidence: 0.9 }], relations: [], skipped: [] };
+      }, { aiEnabled: true, ai: { providers: [{ id: "pr", name: "Anthropic", kind: "anthropic", endpoint: "https://api.anthropic.com", selected: true }] } });
+      for (const id of ["people", "personal"]) await host.install((await host.index()).find((e) => e.id === id)!);
+      await host.enable("people");
+      await host.enable("personal", false, "people");
+      const el = document.createElement("div");
+      document.body.append(el);
+      const dispose = render(() => <TodayTray store={store} nav={{ go: vi.fn(), task: vi.fn(), page: vi.fn(), ai: vi.fn() }} date={store.today!.date} />, el);
+      const button = (text: string) => [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === text)!;
+      const rows = () => [...el.querySelectorAll(".pp-row")].map((r) => r.textContent);
+      try {
+        await vi.waitFor(() => expect(host.trayRows(store.today!.date).map((r) => r.id)).toEqual(["people"]));
+        await host.answerTray("personal", "people", answer);
+        await vi.waitFor(() => expect(rows()).toEqual(["Grandma Rosegrandmother", "Mikecoach"]));
+        expect(sent).toEqual([["/ai/people", { text: answer, allow_sealed: false }]]);
+        button("Not now").click();
+        await vi.waitFor(() => expect(el.querySelector(".pp")).toBeNull());
+        expect(host.peopleProposals(store.today!.date)).toEqual([]);
+        expect(server.state.records.filter((r: { collection: string }) => r.collection === "people")).toEqual([]);
+      } finally {
+        dispose();
+        el.remove();
+      }
+    });
+
+    it("asks before sending the answer to the model where notes are encrypted, and reads it on the device without AI", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(day(3));
+      const sent: unknown[] = [];
+      const { server, store, host } = await workspace((path, body) => { if (path !== "/ai/people") return undefined; sent.push([path, body]); return { people: [], relations: [], skipped: [] }; },
+        { aiEnabled: true, ai: { providers: [{ id: "pr", name: "Anthropic", kind: "anthropic", endpoint: "https://api.anthropic.com", selected: true }] } });
+      await encryptPages(server, store, "Diary text");
+      for (const id of ["people", "personal"]) await host.install((await host.index()).find((e) => e.id === id)!);
+      await host.enable("people");
+      await host.enable("personal", false, "people");
+      const el = document.createElement("div");
+      document.body.append(el);
+      const dispose = render(() => <TodayTray store={store} nav={{ go: vi.fn(), task: vi.fn(), page: vi.fn(), ai: vi.fn() }} date={store.today!.date} />, el);
+      try {
+        await vi.waitFor(() => expect(host.trayRows(store.today!.date).map((r) => r.id)).toEqual(["people"]));
+        await host.answerTray("personal", "people", "Grandma Rose, Coach Mike");
+        await vi.waitFor(() => expect(el.querySelector(".pp-consent")?.textContent).toBe("Your notes are encrypted. To find the people in this answer, it is sent without encryption to Anthropic (api.anthropic.com)."));
+        expect(sent).toEqual([]);
+        [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Without AI")!.click();
+        await vi.waitFor(() => expect([...el.querySelectorAll(".pp-row")].map((r) => r.textContent)).toEqual(["Grandma Rosegrandmother", "Coach MikeWhat they are to you"]));
+        expect(sent).toEqual([]);
+      } finally {
+        dispose();
+        el.remove();
+      }
+    });
+
+    it("leaves the answer in the memory note only while Personal can't reach People", async () => {
+      const { store, host } = await personal();
+      await host.install((await host.index()).find((e) => e.id === "people")!);
+      await host.enable("people");
+      await vi.waitFor(() => expect(host.trayRows(store.today!.date).map((r) => r.id)).toEqual(["people"]));
+      await host.answerTray("personal", "people", "Sam, my sister");
+      expect(host.peopleProposals(store.today!.date)).toEqual([]);
+      await expect(host.call("personal", "people.propose", ["Sam", { id: "people" }])).rejects.toBeInstanceOf(ScopeError);
     });
   });
 
