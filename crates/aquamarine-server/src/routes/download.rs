@@ -1,14 +1,17 @@
 //! `GET /download`: the desktop app, the Android app, the browser extension
-//! and the server files of the latest GitHub release. Every link uses the
-//! release's fixed file names under `releases/latest/download/`; the API
-//! adds only the version, the date and the sizes. With no release known,
-//! the page offers the web app and no files, since those links would all
-//! be 404s.
+//! and the server files of the newest GitHub release, pre-releases
+//! included. GitHub's `releases/latest` leaves pre-releases out, so the
+//! links name the release's tag. `GET /download/<file>` redirects to the
+//! newest release's copy of a fixed file name, for links that never change.
+//! With no release known, the page offers the web app and no files, since
+//! those links would all be 404s.
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use axum::Router;
-use axum::response::Response;
+use axum::extract::Path;
+use axum::http::{StatusCode, header};
+use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use chrono::NaiveDate;
 use serde_json::Value;
@@ -24,6 +27,7 @@ use crate::version::REPO;
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/download", get(show))
+        .route("/download/{file}", get(file))
         .method_not_allowed_fallback(super::not_found)
 }
 
@@ -60,6 +64,7 @@ const SERVER: &[(&str, &str)] = &[
 #[derive(Clone, Debug, PartialEq)]
 struct Release {
     tag: String,
+    prerelease: bool,
     published: Option<NaiveDate>,
     /// Sizes in bytes of the fixed-name files it has.
     sizes: HashMap<&'static str, u64>,
@@ -94,6 +99,26 @@ async fn show(mut b: Browser) -> Response {
     )
 }
 
+/// `GET /download/<file>`: a redirect to the newest release's copy of one of
+/// the fixed file names. Other names are 404s, so this never sends a visitor
+/// anywhere but this repository's release files.
+async fn file(Path(file): Path<String>) -> Response {
+    let Some(file) = known_files().find(|&known| known == file) else {
+        return super::not_found().await.into_response();
+    };
+    match latest().await {
+        Some(release) if release.sizes.contains_key(file) => (
+            StatusCode::FOUND,
+            [
+                (header::LOCATION, link(&release.tag, file)),
+                (header::CACHE_CONTROL, "public, max-age=300".to_string()),
+            ],
+        )
+            .into_response(),
+        _ => super::not_found().await.into_response(),
+    }
+}
+
 /// The latest release, from the cache when it is fresh. The lock is held
 /// through the fetch, so a burst of visitors makes one request.
 async fn latest() -> Option<Release> {
@@ -113,19 +138,19 @@ async fn latest() -> Option<Release> {
     release
 }
 
-/// The tag of the latest release, for the home page.
+/// The tag of the newest release, for the home page.
 pub async fn latest_version() -> Option<String> {
     latest().await.map(|r| r.tag)
 }
 
 /// `AQUAMARINE_GITHUB_API_URL` replaces `https://api.github.com`, for
 /// checking the page with GitHub out of reach.
-fn latest_url() -> String {
+fn releases_url() -> String {
     let base = std::env::var("AQUAMARINE_GITHUB_API_URL")
         .unwrap_or_else(|_| "https://api.github.com".into());
     let repo = REPO.trim_start_matches("https://github.com/");
     format!(
-        "{}/repos/{repo}/releases/latest",
+        "{}/repos/{repo}/releases?per_page=5",
         base.trim_end_matches('/')
     )
 }
@@ -133,7 +158,7 @@ fn latest_url() -> String {
 /// The page waits on this, so the timeouts are short. `None` means GitHub
 /// gave no answer; `Some(None)` that there is no release.
 async fn fetch() -> Option<Option<Release>> {
-    let url = latest_url();
+    let url = releases_url();
     let answer = tokio::task::spawn_blocking(move || {
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .http_status_as_error(false)
@@ -157,7 +182,7 @@ async fn fetch() -> Option<Option<Release>> {
     })
     .await;
     match answer {
-        Ok(Ok(Some(Some(text)))) => Some(parse(&text)),
+        Ok(Ok(Some(Some(text)))) => Some(newest(&text)),
         Ok(Ok(Some(None))) => Some(None),
         Ok(Ok(None)) => None,
         Ok(Err(error)) => {
@@ -171,10 +196,19 @@ async fn fetch() -> Option<Option<Release>> {
     }
 }
 
+/// The newest release in GitHub's list, which comes newest first. Drafts
+/// are skipped; pre-releases count.
+fn newest(text: &str) -> Option<Release> {
+    let list: Value = serde_json::from_str(text).ok()?;
+    list.as_array()?
+        .iter()
+        .filter(|r| r.get("draft").and_then(Value::as_bool) != Some(true))
+        .find_map(parse)
+}
+
 /// The parts of GitHub's release JSON the page shows. Its URLs are never
-/// used: the links are built from [`REPO`] and the fixed names.
-fn parse(text: &str) -> Option<Release> {
-    let release: Value = serde_json::from_str(text).ok()?;
+/// used: the links are built from [`REPO`], the tag and the fixed names.
+fn parse(release: &Value) -> Option<Release> {
     let tag = release.get("tag_name")?.as_str()?;
     if !plain_tag(tag) {
         return None;
@@ -184,12 +218,8 @@ fn parse(text: &str) -> Option<Release> {
         .and_then(Value::as_str)
         .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
         .map(|at| at.date_naive());
-    let known = BUILDS
-        .iter()
-        .filter_map(|(_, file)| *file)
-        .chain(SERVER.iter().map(|(_, file)| *file));
     let assets = release.get("assets").and_then(Value::as_array);
-    let sizes = known
+    let sizes = known_files()
         .filter_map(|file| {
             let asset = assets?
                 .iter()
@@ -199,6 +229,7 @@ fn parse(text: &str) -> Option<Release> {
         .collect();
     Some(Release {
         tag: tag.to_string(),
+        prerelease: release.get("prerelease").and_then(Value::as_bool) == Some(true),
         published,
         sizes,
     })
@@ -213,8 +244,17 @@ fn plain_tag(tag: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || b".-_+".contains(&c))
 }
 
-fn link(file: &str) -> String {
-    format!("{REPO}/releases/latest/download/{file}")
+/// Every fixed file name a release has.
+fn known_files() -> impl Iterator<Item = &'static str> {
+    BUILDS
+        .iter()
+        .filter_map(|(_, file)| *file)
+        .chain(SERVER.iter().map(|(_, file)| *file))
+}
+
+/// `tag` has passed [`plain_tag`] and `file` is a fixed name.
+fn link(tag: &str, file: &str) -> String {
+    format!("{REPO}/releases/download/{tag}/{file}")
 }
 
 /// 92 MB, 4.2 MB, 880 KB.
@@ -277,19 +317,20 @@ fn render(release: Option<&Release>, signed_in: bool) -> String {
         .replace("{web_path}", web_path);
     if let Some(r) = release {
         let version = esc(r.tag.trim_start_matches('v'));
+        let pre = if r.prerelease { " (pre-release)" } else { "" };
         let date = r
             .published
             .map(|d| format!(", released {}", d.format("%-d %B %Y")))
             .unwrap_or_default();
         let meta = format!(
-            r#"Version {version}{date} · <a href="{REPO}/releases/tag/{}">What's new</a>"#,
+            r#"Version {version}{pre}{date} · <a href="{REPO}/releases/tag/{}">What's new</a>"#,
             esc(&r.tag)
         );
         let row = |system: &str, file: Option<&str>| match file {
             Some(file) => format!(
                 r#"
           <tr><td>{system}</td><td><a class="dl-file" href="{}">{file}</a></td><td class="dl-size">{}</td></tr>"#,
-                link(file),
+                link(&r.tag, file),
                 r.sizes.get(file).map(|&b| size(b)).unwrap_or_default()
             ),
             None => format!(
@@ -304,11 +345,11 @@ fn render(release: Option<&Release>, signed_in: bool) -> String {
         let server_rows: String = SERVER.iter().map(|&(s, f)| row(s, Some(f))).collect();
         // The release's text goes in last, so no placeholder can match it.
         for (placeholder, value) in [
-            ("{appimage}", link(APPIMAGE)),
-            ("{deb}", link(DEB)),
-            ("{rpm}", link(RPM)),
-            ("{extension}", link(EXTENSION)),
-            ("{apk}", link(APK)),
+            ("{appimage}", link(&r.tag, APPIMAGE)),
+            ("{deb}", link(&r.tag, DEB)),
+            ("{rpm}", link(&r.tag, RPM)),
+            ("{extension}", link(&r.tag, EXTENSION)),
+            ("{apk}", link(&r.tag, APK)),
             ("{build_rows}", build_rows),
             ("{server_rows}", server_rows),
             ("{meta}", meta),
@@ -332,7 +373,7 @@ mod tests {
 
     #[test]
     fn a_release_gives_its_version_date_and_the_sizes_of_known_files() {
-        let text = json!({
+        let release = parse(&json!({
             "tag_name": "v0.2.0",
             "html_url": "javascript:alert(1)",
             "published_at": "2026-12-10T04:05:06Z",
@@ -345,10 +386,10 @@ mod tests {
                 { "name": "Aquamarine_0.2.0_x86_64.AppImage", "size": 92_400_000 },
                 { "name": "SHA256SUMS", "size": "lots" }
             ]
-        })
-        .to_string();
-        let release = parse(&text).unwrap();
+        }))
+        .unwrap();
         assert_eq!(release.tag, "v0.2.0");
+        assert!(!release.prerelease);
         assert_eq!(release.published, NaiveDate::from_ymd_opt(2026, 12, 10));
         assert_eq!(
             release.sizes,
@@ -365,7 +406,7 @@ mod tests {
         assert!(page.contains(&format!(r#"href="{REPO}/releases/tag/v0.2.0""#)));
         assert!(page.contains(r#"<td class="dl-size">92 MB</td>"#));
         assert!(page.contains(r#"<td class="dl-size">881 KB</td>"#));
-        let apk = format!(r#"href="{REPO}/releases/latest/download/Aquamarine_arm64.apk""#);
+        let apk = format!(r#"href="{REPO}/releases/download/v0.2.0/Aquamarine_arm64.apk""#);
         assert!(page.contains(&format!(
             r#"<a class="btn-primary big" {apk}>Download APK</a>"#
         )));
@@ -379,15 +420,17 @@ mod tests {
     }
 
     #[test]
-    fn a_release_with_no_files_still_names_its_version() {
-        let release =
-            parse(r#"{"tag_name": "v0.1.1-rc.1", "published_at": null, "assets": []}"#).unwrap();
+    fn a_pre_release_with_no_files_still_names_its_version() {
+        let release = parse(&json!({
+            "tag_name": "v0.1.1-rc.1", "prerelease": true, "published_at": null, "assets": []
+        }))
+        .unwrap();
         assert_eq!(release.published, None);
         assert!(release.sizes.is_empty());
         let page = render(Some(&release), false);
-        assert!(page.contains("Version 0.1.1-rc.1 · "));
+        assert!(page.contains("Version 0.1.1-rc.1 (pre-release) · "));
         assert!(page.contains(&format!(
-            r#"href="{REPO}/releases/latest/download/aquamarine.x86_64.rpm""#
+            r#"href="{REPO}/releases/download/v0.1.1-rc.1/aquamarine.x86_64.rpm""#
         )));
         // A release without the APK links none and keeps the phone block.
         assert!(!page.contains("Aquamarine_arm64.apk"));
@@ -402,16 +445,35 @@ mod tests {
 
     #[test]
     fn malformed_json_or_an_unsafe_tag_reads_as_no_release() {
-        assert_eq!(parse("{\"tag_name\": "), None);
-        assert_eq!(parse(r#"{"message": "Not Found"}"#), None);
-        assert_eq!(parse(r#"{"tag_name": "v1\"><script>"}"#), None);
-        assert_eq!(parse(r#"{"tag_name": "1.0.0"}"#), None);
+        assert_eq!(newest("[{\"tag_name\": "), None);
+        assert_eq!(newest(r#"{"message": "Not Found"}"#), None);
+        assert_eq!(newest("[]"), None);
+        assert_eq!(newest(r#"[{"tag_name": "v1\"><script>"}]"#), None);
+        assert_eq!(newest(r#"[{"tag_name": "1.0.0"}]"#), None);
+    }
+
+    #[test]
+    fn the_newest_release_that_is_not_a_draft_is_picked() {
+        let tag = |list: Value| newest(&list.to_string()).map(|r| (r.tag, r.prerelease));
+        assert_eq!(
+            tag(json!([{ "tag_name": "v0.1.2", "prerelease": true }])),
+            Some(("v0.1.2".into(), true))
+        );
+        assert_eq!(
+            tag(json!([
+                { "tag_name": "v0.3.0", "draft": true },
+                { "tag_name": "v0.2.0-rc.1", "prerelease": true },
+                { "tag_name": "v0.1.0" }
+            ])),
+            Some(("v0.2.0-rc.1".into(), true))
+        );
+        assert_eq!(tag(json!([{ "tag_name": "v0.3.0", "draft": true }])), None);
     }
 
     #[test]
     fn with_no_release_each_system_offers_the_web_app_and_no_files() {
         let page = render(None, false);
-        assert!(!page.contains("releases/latest/download"));
+        assert!(!page.contains("releases/download"));
         assert!(!page.contains("<table"));
         assert!(!page.contains("dl-also"));
         assert!(!page.contains("{"));
@@ -435,9 +497,29 @@ mod tests {
         );
     }
 
+    /// The only test that fetches, since the cache and the variable are
+    /// shared by the whole binary.
     #[tokio::test]
-    async fn download_is_its_own_page_and_not_a_workspace_id() {
-        *CACHE.lock().await = Some((Instant::now(), None));
+    async fn download_pages_and_file_redirects_follow_the_newest_release() {
+        let list = json!([
+            { "tag_name": "v0.1.3", "draft": true,
+              "assets": [{ "name": "Aquamarine_x86_64.AppImage", "size": 1 }] },
+            { "tag_name": "v0.1.2", "prerelease": true,
+              "assets": [{ "name": "Aquamarine_x86_64.AppImage", "size": 92_400_000 }] }
+        ])
+        .to_string();
+        let github = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let api = format!("http://{}", github.local_addr().unwrap());
+        let path = format!(
+            "/repos/{}/releases",
+            REPO.trim_start_matches("https://github.com/")
+        );
+        let fake = Router::new().route(&path, get(move || async move { list }));
+        tokio::spawn(async move { axum::serve(github, fake).await });
+        // SAFETY: no other test in this binary reads this variable.
+        unsafe { std::env::set_var("AQUAMARINE_GITHUB_API_URL", &api) };
+        *CACHE.lock().await = None;
+
         let mut app = crate::app(
             sqlx::PgPool::connect_lazy("postgres://localhost/unused").unwrap(),
             crate::at_rest::Key::derive(b"password", b"salt"),
@@ -457,10 +539,25 @@ mod tests {
             .await
             .unwrap();
         let html = String::from_utf8_lossy(&bytes);
-        assert!(html.contains("Aquamarine for Linux"));
+        assert!(html.contains("Version 0.1.2 (pre-release) · "));
         // The page has its own filled button, so the header's Download is
         // outlined here.
         assert!(html.contains(r#"class="btn small site-download""#));
+
+        let redirect = get("/download/Aquamarine_x86_64.AppImage").await;
+        assert_eq!(redirect.status(), StatusCode::FOUND);
+        assert_eq!(
+            redirect.headers()[header::LOCATION],
+            format!("{REPO}/releases/download/v0.1.2/Aquamarine_x86_64.AppImage")
+        );
+        // A fixed name the release lacks, and names outside the list.
+        for path in [
+            "/download/Aquamarine_arm64.apk",
+            "/download/Cargo.toml",
+            "/download/..%2Fsecrets",
+        ] {
+            assert_eq!(get(path).await.status(), StatusCode::NOT_FOUND, "{path}");
+        }
 
         // A signed-out visitor to a workspace id is sent to sign in.
         assert!(get("/downloads").await.status().is_redirection());
