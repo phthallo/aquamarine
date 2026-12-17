@@ -1,0 +1,24 @@
+/* People found in a tray answer (screens/people_proposals.tsx), loaded with
+   it. Names and what they are show as text and turn into a field when
+   pressed. */
+.tray-question.pp .pp-q { color: var(--ink-3); }
+.pp-title { margin: 4px 0 0; font-size: var(--text-sm); font-weight: 600; color: var(--ink); }
+.pp-list, .pp-links { display: grid; margin: 0; padding: 0; list-style: none; }
+.pp-row { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto; align-items: center; gap: 0 8px; min-height: 32px; }
+.pp-who { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.pp-text { min-width: 0; max-width: 100%; margin-left: -6px; padding: 4px 6px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--ink); font: inherit; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: text; }
+.pp-text.pp-rel { color: var(--ink-2); }
+.pp-text.empty { color: var(--ink-3); }
+@media (hover: hover) and (pointer: fine) { .pp-text:hover { background: var(--state-hover); } }
+:is(.pp-text, .pp-restore, .pp-same, .pp-person):focus-visible { outline: 2px solid var(--focus); outline-offset: 0; }
+.pp-fixed { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
+.pp-field input { height: 30px; margin-left: -6px; padding: 0 6px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--bg); color: var(--ink); font-size: inherit; }
+.pp-same { flex: none; padding: 0; border: 0; background: none; font: inherit; font-size: var(--text-xs); color: var(--ink-3); white-space: nowrap; text-decoration: underline dotted; text-underline-offset: 3px; cursor: pointer; }
+.pp-row .pp-drop, .pp-links .pp-drop { color: var(--ink-3); }
+.pp-links { margin-top: 2px; color: var(--ink-2); font-size: var(--text-xs); }
+.pp-links li { display: flex; align-items: center; gap: 4px; min-height: 28px; }
+.tray-question .pp-left { color: var(--ink-3); font-size: var(--text-xs); }
+.pp-restore { padding: 0; border: 0; background: none; font: inherit; color: inherit; text-decoration: underline dotted; text-underline-offset: 3px; cursor: pointer; }
+.tray-question .pp-more { justify-self: start; color: var(--ink-2); font-size: var(--text-xs); }
+.tray-question .pp-consent { color: var(--ink-2); }
+.pp-person { padding: 0; border: 0; background: none; font: inherit; color: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }

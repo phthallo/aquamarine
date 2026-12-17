@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, type JSX, Show } from "solid-js";
+import { createMemo, createSignal, For, type JSX, lazy, Show, Suspense } from "solid-js";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import { hostFor } from "../extensions/hosts";
@@ -16,6 +16,10 @@ export function TodayTray(props: { store: Store; nav: Pick<Nav, "go" | "task" | 
   const host = () => (store(), hostFor(props.store));
   const today = () => store().today?.date ?? "";
   const rows = () => host()?.trayRows(today()) ?? [];
+  const proposals = () => host()?.peopleProposals(today()) ?? [];
+  // Mounted from the first proposal on, so a done line outlives its proposal.
+  const proposing = createMemo((was: boolean) => was || proposals().length > 0, false);
+  const PeopleProposals = lazy(() => (hostFor(props.store) as ExtensionHost).peopleProposalView());
   const [picked, setPicked] = createSignal<{ extensionId: string; id: string } | null>(null);
   // A question withdrawn or replaced while it is being answered ends the
   // answer, because the box follows this memo and not `picked`.
@@ -48,6 +52,11 @@ export function TodayTray(props: { store: Store; nav: Pick<Nav, "go" | "task" | 
   return (
     <DayTray store={props.store} nav={props.nav} date={props.date} offset={0} answer={answer()}>
       {props.children}
+      <Show when={proposing() && host()}>{(h) => (
+        <Suspense>
+          <PeopleProposals store={props.store} host={h()} proposals={proposals()} go={(route) => props.nav.go(route)} />
+        </Suspense>
+      )}</Show>
       <For each={rows()}>{(row) => (
         <Show when={row !== offer()}>
           <Question store={props.store} offer={row} today={today()} answer={() => setPicked({ extensionId: row.extensionId, id: row.id })} />

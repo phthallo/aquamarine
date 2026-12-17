@@ -163,11 +163,16 @@ interface Running {
   // Commands the person started that have not finished; workspace.open
   // only works while one runs.
   commandsRunning: number;
+  // The tray row whose answer is running; people.propose only works then.
+  answering: string | null;
   // Tab renders that have not finished.
   viewsRendering: number;
 }
 
 export interface TrayOffer { extensionId: string; extensionName: string; id: string; text: string; placeholder: string }
+// An answer whose people Today's tray lists for adding to People, from
+// people.propose. Kept on this device until Add or Not now, for the day.
+export interface PeopleProposal { extensionId: string; id: string; question: string; text: string; places: string[]; day: string }
 // What the person said to an extension's tray rows in this workspace, kept
 // by the host so the extension can't ask past it: `notNow` counts "Not now"
 // in a row, and the row stays hidden for the day it was pressed.
@@ -1134,7 +1139,7 @@ export class ExtensionHost extends EventTarget {
       manifest: { id: manifest.id, name: manifest.name, version: manifest.version, collections: Object.fromEntries(Object.entries(manifest.collections).map(([name, c]) => [name, c.schema])) },
       methods: Object.keys(METHOD_SCOPES), appVersion: APP_VERSION, apiVersion: API_VERSION
     });
-    const running: Running = { manifest, sandbox, api, widgets: new Map(), commands: new Map(), views: new Map(), ready: false, tray: null, style: "", seq: 0, pending: new Map(), commandsRunning: 0, viewsRendering: 0 };
+    const running: Running = { manifest, sandbox, api, widgets: new Map(), commands: new Map(), views: new Map(), ready: false, tray: null, style: "", seq: 0, pending: new Map(), commandsRunning: 0, viewsRendering: 0, answering: null };
     this.running.set(id, running);
     sandbox.onMessage((m) => this.receive(running, m));
     // Its writes kept while it was not running here go now.
@@ -1372,7 +1377,12 @@ export class ExtensionHost extends EventTarget {
     const ext = this.running.get(extensionId);
     if (!ext) throw new Error(NOT_RUNNING);
     if (ext.tray?.id !== rowId) throw new Error("That question was replaced. Look in the tray again.");
-    await this.ask(ext, { t: "tray", row: rowId, text: text.slice(0, 4000) }, COMMAND_TIMEOUT);
+    ext.answering = rowId;
+    try {
+      await this.ask(ext, { t: "tray", row: rowId, text: text.slice(0, 4000) }, COMMAND_TIMEOUT);
+    } finally {
+      ext.answering = null;
+    }
     if (ext.tray?.id === rowId) ext.tray = null;
     this.saveTrayAnswers(extensionId, (a) => ({ ...a, notNow: 0, hidden: null }));
     this.changed();
@@ -1384,6 +1394,62 @@ export class ExtensionHost extends EventTarget {
 
   trayStop(extensionId: string) {
     this.saveTrayAnswers(extensionId, (a) => ({ ...a, stopped: true }));
+  }
+
+  private get proposalKey() { return `people-proposals.${this.store.accountId ?? ""}`; }
+
+  private savedProposals(): PeopleProposal[] {
+    try {
+      const saved = JSON.parse(this.store.read(this.proposalKey) || "[]");
+      return Array.isArray(saved) ? saved.filter((p) => p && typeof p.extensionId === "string" && typeof p.id === "string" && typeof p.text === "string" && typeof p.day === "string").map((p) => ({ question: "", places: [], ...p })) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  // The answers to list in Today's tray: today's, from an extension still
+  // running with People, which can still reach People.
+  peopleProposals(today: string): PeopleProposal[] {
+    if (!this.running.has("people")) return [];
+    return this.savedProposals().filter((p) => p.day === today && this.running.has(p.extensionId) && this.reachesPeople(p.extensionId, true));
+  }
+
+  // Today's tray rows for them. Loaded from here and not from the tray,
+  // where an import() puts host's preload list in the startup bundle.
+  peopleProposalView() {
+    return import("../screens/people_proposals");
+  }
+
+  // After Add or Not now, or a day later.
+  endPeopleProposal(extensionId: string, id: string) {
+    const left = this.savedProposals().filter((p) => !(p.extensionId === extensionId && p.id === id));
+    this.store.write(this.proposalKey, left.length ? JSON.stringify(left) : null);
+    this.changed();
+  }
+
+  private reachesPeople(extensionId: string, write: boolean) {
+    const scopes = this.scopesOf(extensionId);
+    return write
+      ? scopes.includes("write:extensions:people") || scopes.includes("write:extensions")
+      : scopes.includes("read:extensions:people") || scopes.includes("read:extensions");
+  }
+
+  // People's records for the list an extension's answer started, read and
+  // written with People's own token while that extension may reach them.
+  async peopleRecords(extensionId: string, method: "records.list" | "records.get" | "records.create" | "records.update" | "records.delete", args: unknown[]) {
+    const people = this.running.get("people");
+    const ext = this.running.get(extensionId);
+    if (!people || !ext) throw new Error(NOT_RUNNING);
+    const write = !["records.list", "records.get"].includes(method);
+    if (!this.reachesPeople(extensionId, write)) throw new ScopeError(ext.manifest.name, write ? "write:extensions:people" : "read:extensions:people");
+    const result = await HANDLERS[method].call(this, people, ["people", ...args]);
+    if (write) this.store.recordsWritten();
+    return result;
+  }
+
+  // Tells the extension whose answer it was what happened to its people.
+  peopleEvent(extensionId: string, data: unknown) {
+    this.running.get(extensionId)?.sandbox.post({ t: "event", name: "people", data });
   }
 
   private ask(ext: Running, message: Record<string, unknown>, timeout = CALL_TIMEOUT) {
@@ -2445,6 +2511,21 @@ const HANDLERS: Record<string, Handler> = {
       const label = (d.close as { kind?: unknown } | undefined)?.kind;
       return typeof label === "string" && label.trim() && typeof d.name === "string" && !d.archived ? [{ id: r.id, name: d.name, label: label.trim() }] : [];
     }).sort((a, b) => a.name.localeCompare(b.name));
+  },
+  "people.propose"(ext, [text, options]) {
+    if (!this.reachesPeople(ext.manifest.id, true)) throw new ScopeError(ext.manifest.name, "write:extensions:people");
+    const o = obj(options, "options");
+    const id = str(o.id, "id");
+    if (ext.answering !== id) throw new Error("people.propose only works while that tray row answer runs");
+    const answer = str(text, "text").trim().slice(0, 2000);
+    const places = Array.isArray(o.places) ? o.places.filter((p: unknown): p is string => typeof p === "string").map((p) => p.slice(0, 200)).slice(0, 10) : [];
+    if (!answer || !this.running.has("people")) return false;
+    const day = this.store.today?.date ?? "";
+    const kept = (this.savedProposals() as PeopleProposal[]).filter((p) => p.day === day && !(p.extensionId === ext.manifest.id && p.id === id));
+    const question = ext.tray?.id === id ? ext.tray.text : "";
+    this.store.write(this.proposalKey, JSON.stringify([...kept, { extensionId: ext.manifest.id, id, question, text: answer, places, day }]));
+    this.changed();
+    return true;
   },
   async "records.list"(ext, [name, options]) {
     const o = options == null ? {} : obj(options, "options");

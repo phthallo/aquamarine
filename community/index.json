@@ -31,9 +31,9 @@
     "name": "Personal",
     "description": "Your notes tagged personal, grouped into themes, years and projects, under the first paragraph of your memory note.",
     "author": "Aquamarine",
-    "version": "2.6.1",
+    "version": "2.8.0",
     "url": "personal/",
-    "sha256": "395faf3d6a386b85570f5a7240d6bfede579b9fb7812e09c0ef7fcaaccea8dcf"
+    "sha256": "d3e4e1342016c0024e16a141244fe65f9459aaa32dd6b8c34ae77a73c57571f5"
   },
   {
     "id": "subscriptions",

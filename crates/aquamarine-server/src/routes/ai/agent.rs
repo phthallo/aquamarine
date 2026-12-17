@@ -2942,10 +2942,23 @@ fn personal_prompt(instructions: &str, about_me: &str, memory: Option<&str>) -> 
     out
 }
 
+/// A record link in a note, `[label](aquamarine:<ext>/<id>)`.
+static RECORD_LINK: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+    regex::Regex::new(r"\[([^\]\n]*)\]\(aquamarine:[a-z0-9][a-z0-9-]{1,63}/[A-Za-z0-9_-]{1,64}\)")
+        .unwrap()
+});
+
 /// A memory note's text as the prompt carries it: none when blank, else its
-/// first `MEMORY_LIMIT` characters.
+/// first `MEMORY_LIMIT` characters, with record links cut to their labels
+/// so their addresses don't use up the limit.
 pub(super) fn cut_memory(text: &str) -> Option<String> {
-    (!params::blank(text)).then(|| text.chars().take(MEMORY_LIMIT).collect())
+    (!params::blank(text)).then(|| {
+        RECORD_LINK
+            .replace_all(text, "$1")
+            .chars()
+            .take(MEMORY_LIMIT)
+            .collect()
+    })
 }
 
 /// Whether `account` has one member. Pages record no author, so a
@@ -3727,6 +3740,13 @@ mod tests {
             Some(MEMORY_LIMIT)
         );
         assert_eq!(cut_memory(" \n "), None);
+        let linked = format!(
+            "## People who matter\n[Sam](aquamarine:people/0b5e-91) and [Mum](aquamarine:people/a7) {}",
+            "x".repeat(MEMORY_LIMIT)
+        );
+        let cut = cut_memory(&linked).unwrap();
+        assert!(cut.starts_with("## People who matter\nSam and Mum x"));
+        assert_eq!(cut.chars().count(), MEMORY_LIMIT);
         assert_eq!(
             personal_prompt("Be brief.\n", "I live in Sydney.\n", Some("likes tea")),
             "\nThe user's instructions for you:\nBe brief.\n\
