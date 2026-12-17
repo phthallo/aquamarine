@@ -1439,6 +1439,12 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 @media (pointer: coarse) {
   .tray-entry:has(> .tray-fold) { align-items: center; }
   .tray-fold { height: 44px; margin-block: -8px; }
+  /* The status line under the words keeps its 44px row for the Undo's tap
+     area (application.css), but takes back the grid gaps around it, so it
+     sits as close to the words and the reply as other lines do. */
+  @container tray-entry (max-width: 520px) {
+    .tray-entry > .tray-meta:has(> *) { margin-block: calc(var(--space) * -1); }
+  }
 }
 .tray-preview { margin: -4px 0 0; padding: 0 12px; color: var(--ink-3); font-size: var(--text-sm); overflow-wrap: anywhere; }
 .tray-preview[hidden] { display: none; }
