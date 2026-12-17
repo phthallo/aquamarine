@@ -9,7 +9,11 @@ const action = (tool: string, args: Record<string, unknown>, more: Partial<AiAct
   id: "a1", tool, summary: "", arguments: args, status: "proposed", error: null, remote: false, server: null, undoable: true, client: null, created_at: "2026-12-13T09:00:00Z", ...more
 });
 const daily = { id: "p1", title: "2026-12-13", body: "# 13 December\n\n- Buy milk" };
-const store = { pages: new Map([[daily.id, daily]]), today: { date: "2026-12-13" } } as unknown as Store;
+const store = {
+  pages: new Map([[daily.id, daily]]),
+  today: { date: "2026-12-13" },
+  logContext: (_: AiAction, title: string) => ({ today: "2026-12-13", order: "dmy", title })
+} as unknown as Store;
 
 function show(a: AiAction) {
   const el = document.createElement("div");
@@ -42,6 +46,13 @@ describe("a proposed change's details", () => {
       expect(removed).toEqual([]);
       expect(diff).not.toContain("Buy milk");
     }
+  });
+
+  it("shows only the entries a section lacks as added", () => {
+    const { added, diff } = show(action("notes_upsert", { id: "p1", section: "13 December", entries: ["Buy milk", "Call mum"] }));
+    expect(added.join("")).toContain("- Call mum");
+    expect(added.join("")).not.toContain("milk");
+    expect(diff).toContain("- Buy milk");
   });
 
   it("lists a change sent to another server exactly as sent", () => {

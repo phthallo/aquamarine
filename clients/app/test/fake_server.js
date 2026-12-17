@@ -1532,7 +1532,7 @@ export function fakeAi(server, actions, { reply = "", fail = {}, saved = false, 
   }
   // In a workspace whose pages are end-to-end encrypted the server cannot
   // apply these; a device sends the note's ciphertext with the accept.
-  const sealsNote = (a) => (a.tool === "notes_create" || a.tool === "notes_append") && !!state.encrypted.aquamarine?.pages;
+  const sealsNote = (a) => ["notes_create", "notes_append", "notes_upsert"].includes(a.tool) && !!state.encrypted.aquamarine?.pages;
   // Saves the note a device sealed. Answers why not, when the accept is
   // refused and the action keeps waiting.
   function saveSealedNote(a, sealed) {

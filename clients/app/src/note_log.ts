@@ -1,5 +1,5 @@
 import { note_append, note_tidy, note_upsert } from "./wasm/aquamarine_wasm.js";
-import { wasmReady } from "./wasm";
+import { wasmLoaded, wasmReady } from "./wasm";
 
 // Section writes that add only what a section lacks
 // (crates/aquamarine-core/src/note_write/log.rs) built as WebAssembly, so a
@@ -29,6 +29,18 @@ export async function noteUpsert(body: string, section: string, entries: string[
 export async function noteAppend(body: string, text: string, cx: LogContext): Promise<Upserted> {
   await wasmReady;
   return parsed(note_append(body, text, cx.today, cx.order ?? "", cx.title));
+}
+
+// What a waiting notes_upsert or notes_append would leave `body` as, for
+// its preview. Null until the WebAssembly has loaded.
+export function addedNow(tool: string, body: string, args: Record<string, unknown>, cx: LogContext): string | null {
+  if (!wasmLoaded()) return null;
+  const text = (key: string) => (typeof args[key] === "string" ? (args[key] as string) : "");
+  const out = tool === "notes_upsert"
+    ? note_upsert(body, text("section"), JSON.stringify(Array.isArray(args.entries) ? args.entries : []), cx.today, cx.order ?? "", cx.title)
+    : note_append(body, text("text"), cx.today, cx.order ?? "", cx.title);
+  const done = JSON.parse(out);
+  return done.error ? null : (done.body as string);
 }
 
 export async function noteTidy(body: string, cx: LogContext): Promise<Tidied> {

@@ -199,6 +199,27 @@
       "results": []
     },
     {
+      "name": "one blank line goes between the note and the text",
+      "body": "# Log\n- one\n\n",
+      "text": "- two",
+      "out": "# Log\n- one\n\n- two\n",
+      "results": []
+    },
+    {
+      "name": "an empty note takes the text alone",
+      "body": "",
+      "text": "- two\n",
+      "out": "- two\n",
+      "results": []
+    },
+    {
+      "name": "only the text's blank lines are trimmed, not its spaces",
+      "body": "a  \n",
+      "text": "\n\n  b\n\n",
+      "out": "a\n\n  b\n",
+      "results": []
+    },
+    {
       "name": "a heading the note has takes only what it lacks",
       "body": "## December so far\n- 10 December: saw Ripe [[2026-12-10]]\n",
       "text": "## December so far\n- 10 December: dinner then Ripe [[2026-12-10]]\n- 14 December: swim",

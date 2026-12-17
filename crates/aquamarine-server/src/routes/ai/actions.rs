@@ -920,7 +920,8 @@ pub(super) async fn forget_sealed_note(
          WHEN jsonb_typeof(arguments) = 'object' AND arguments ? 'id' \
          THEN jsonb_build_object('id', arguments -> 'id') ELSE '{{}}'::jsonb END, \
          summary = CASE WHEN $2::text IS NOT NULL AND tool = 'notes_append' \
-         THEN 'Add to a note' ELSE summary END, \
+         THEN 'Add to a note' WHEN $2::text IS NOT NULL AND tool = 'notes_upsert' \
+         THEN 'Add entries to a note' ELSE summary END, \
          result = NULL, updated_at = $3 WHERE id = $1 AND {VALID}"
     ))
     .bind(action)

@@ -78,6 +78,23 @@ describe("an agent's note writes in an encrypted workspace", () => {
     store.stop();
   });
 
+  it("adds to an encrypted note, run after run, only the days its section lacks, in day order", async () => {
+    const { store, id, propose, start, pass, opened, accepts, action } = await workspace();
+    const section = "December 2026";
+    propose({ id: "w1", tool: "notes_upsert", arguments: { id, section, entries: ["7 Dec 2026: it rained all week"] }, auto_apply: true });
+    await start();
+    await vi.waitFor(() => expect(action("w1").status).toBe("applied"));
+    const entries = ["[[2026-12-07|7 December]]: rain all week", "[[2026-12-05|5 December]]: market", "[[2026-12-08|8 December]]: sun"];
+    propose({ id: "w2", tool: "notes_upsert", arguments: { id, section, entries }, auto_apply: true });
+    await pass();
+    await vi.waitFor(() => expect(action("w2").status).toBe("applied"));
+
+    const body = "Lunch with Anna\n\n## December 2026\n- [[2026-12-05|5 December]]: market\n- 7 Dec 2026: it rained all week\n- [[2026-12-08|8 December]]: sun\n";
+    expect(await opened(accepts()[1].sealed)).toEqual({ title: "Diary", body });
+    await vi.waitFor(() => expect(store.pages.get(id)!.body).toBe(body));
+    store.stop();
+  });
+
   it("appends after the text typed on this device that was still waiting to be sent", async () => {
     const { store, id, propose, start, opened, accepts, action } = await workspace();
     await store.loadPage(id);

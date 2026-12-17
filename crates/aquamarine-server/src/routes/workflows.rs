@@ -386,6 +386,7 @@ const NOTE_WRITES: &[&str] = &[
     "notes_create",
     "notes_update",
     "notes_append",
+    "notes_upsert",
     "notes_replace_section",
     "notes_move",
     "notes_restore",

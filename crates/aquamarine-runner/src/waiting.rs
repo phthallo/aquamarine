@@ -6,8 +6,8 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use aquamarine_core::crypto;
-use aquamarine_core::note_write::{appended, derived_fields, render_template, with_section};
-use chrono::DateTime;
+use aquamarine_core::note_write::{derived_fields, log, render_template, with_section};
+use chrono::{DateTime, NaiveDate};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
@@ -15,9 +15,10 @@ use crate::api::{self, Api};
 use crate::keys::Keys;
 use crate::notes::{self, Listed};
 
-const WRITES: [&str; 4] = [
+const WRITES: [&str; 5] = [
     "notes_create",
     "notes_append",
+    "notes_upsert",
     "notes_replace_section",
     "notes_update",
 ];
@@ -333,7 +334,7 @@ async fn seal(api: &Api, keys: &Keys, ws: &Workspace, action: &Value) -> Result<
         date = daily_date(action)?;
         match ws.by_title(&date) {
             Some(known) if !known.template => known.id.clone(),
-            _ => return daily_note(api, keys, ws, &date, arg(action, "text")).await,
+            _ => return daily_note(api, keys, ws, &date, action).await,
         }
     } else {
         by_id.to_string()
@@ -342,7 +343,7 @@ async fn seal(api: &Api, keys: &Keys, ws: &Workspace, action: &Value) -> Result<
     let page = match page {
         Some(page) if !(by_id.is_empty() && page.archived) => page,
         _ if by_id.is_empty() => {
-            return daily_note(api, keys, ws, &date, arg(action, "text")).await;
+            return daily_note(api, keys, ws, &date, action).await;
         }
         _ => return Err(Refusal::Final),
     };
@@ -372,16 +373,40 @@ async fn seal(api: &Api, keys: &Keys, ws: &Workspace, action: &Value) -> Result<
                 .unwrap_or(old)
                 .to_string()
         }
-        "notes_replace_section" => with_section(old, arg(action, "heading"), arg(action, "text"))
-            .map_err(|_| Refusal::Final)?,
-        _ => appended(old, arg(action, "text")),
+        _ => written(action, old, &title)?,
     };
     let mut note = sealed_note(keys, &id, &title, &body, tags)?;
     note["base_updated_at"] = json!(updated_at);
     Ok(note)
 }
 
-/// A day's note that does not exist yet, whole: the template, then `text`.
+/// What a section edit, an upsert or an append leaves `old`, the body of
+/// the note titled `title`, as. Dates without a year are read from the day
+/// the change was proposed; the runner does not know the member's date
+/// order, so only a numeric date with a part over 12 counts as a day.
+fn written(action: &Value, old: &str, title: &str) -> Result<String, Refusal> {
+    let today = text(action, "created_at")
+        .get(..10)
+        .and_then(|day| NaiveDate::parse_from_str(day, "%Y-%m-%d").ok())
+        .ok_or(Refusal::Later)?;
+    let cx = log::Context {
+        today,
+        month_first: None,
+        title,
+    };
+    Ok(match text(action, "tool") {
+        "notes_replace_section" => with_section(old, arg(action, "heading"), arg(action, "text"))
+            .map_err(|_| Refusal::Final)?,
+        "notes_upsert" => {
+            let entries = strings(action["arguments"].get("entries"));
+            log::upsert(old, arg(action, "section"), &entries, &cx).body
+        }
+        _ => log::append(old, arg(action, "text"), &cx).body,
+    })
+}
+
+/// A day's note that does not exist yet, whole: the template, then what the
+/// change adds.
 /// The server makes it with the accept, in the daily notes folder. A
 /// runner cannot write pages, so a missing folder is sealed here and sent
 /// with the note for the server to make first.
@@ -390,7 +415,7 @@ async fn daily_note(
     keys: &Keys,
     ws: &Workspace,
     date: &str,
-    text: &str,
+    action: &Value,
 ) -> Result<Value, Refusal> {
     let folder = ws.listed.iter().find(|p| {
         p.kind == "folder" && p.parent_id.is_none() && !p.template && ws.title(p) == DAILY_FOLDER
@@ -409,7 +434,8 @@ async fn daily_note(
             .unwrap_or_default(),
         None => String::new(),
     };
-    let mut note = sealed_note(keys, &new_id(), date, &appended(&start, text), Vec::new())?;
+    let body = written(action, &start, date)?;
+    let mut note = sealed_note(keys, &new_id(), date, &body, Vec::new())?;
     note["created"] = json!(true);
     match folder {
         Some(folder) => note["parent_id"] = json!(folder.id),

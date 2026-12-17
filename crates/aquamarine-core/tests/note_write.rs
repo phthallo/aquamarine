@@ -2,7 +2,7 @@
 //! was written from `note_write/cases.json` by `make_client_fixtures.mjs`
 //! running the client's own functions; regenerate it when either changes.
 
-use aquamarine_core::note_write::{appended, derived_fields, render_template, with_section};
+use aquamarine_core::note_write::{derived_fields, render_template, with_section};
 use serde_json::{Value, json};
 
 fn pairs(group: &str) -> Vec<(Value, Value)> {
@@ -38,14 +38,6 @@ fn s<'a>(case: &'a Value, key: &str) -> &'a str {
 fn section_edits_match_the_client() {
     for (case, client) in pairs("with_section") {
         let got = with_section(s(&case, "body"), s(&case, "heading"), s(&case, "text")).ok();
-        assert_eq!(json!(got), client["out"], "{}", case["name"]);
-    }
-}
-
-#[test]
-fn appends_match_the_client() {
-    for (case, client) in pairs("appended") {
-        let got = appended(s(&case, "body"), s(&case, "text"));
         assert_eq!(json!(got), client["out"], "{}", case["name"]);
     }
 }

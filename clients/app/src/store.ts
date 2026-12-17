@@ -28,6 +28,7 @@ import { canvasTexts, fileNotes, parseCanvas } from "./canvas/model";
 import { outboxDb, storageOutbox, type OutboxDb } from "./outbox_db";
 import { takeBootMe } from "./boot_me";
 import { clearNote, clearUndo, errorText, note, undoWindow, undoWindowOver } from "./notify";
+import { noteAppend, noteUpsert, type LogContext } from "./note_log";
 import { withSection } from "./note_section";
 import { isNote, isNoteOrCanvas } from "./page_kind";
 import { prefOf, preferencesOf } from "./preferences";
@@ -384,14 +385,6 @@ export const RECORD_READ_STALE = "This record changed after the update read it."
 
 // Whether two of the server's times are the same instant: it sends milliseconds.
 export const sameInstant = (a: string | null | undefined, b: string | null | undefined) => !!a && !!b && Date.parse(a) === Date.parse(b);
-
-// `appended` in the server's routes/ai/workspace.rs: `body` with `text`
-// after it, a blank line between them.
-function appended(body: string, text: string) {
-  const kept = body.trimEnd();
-  const added = text.replace(/^\n+|\n+$/g, "");
-  return kept ? `${kept}\n\n${added}\n` : `${added}\n`;
-}
 
 // What `theirs` has after `text`, when it is `text`, less the white space
 // at its end, followed by lines of its own. Null otherwise.
@@ -3644,7 +3637,7 @@ export class Store extends EventTarget {
       await this._encryptedLoad;
       if (this.pageList.some((p) => p.body == null && !p.locked)) await this.loadEncryptedBodies(generation);
       const known = this.pageByTitle(date);
-      if (!known || known.template) return this.sealedDailyNote(date, arg("text"));
+      if (!known || known.template) return this.sealedDailyNote(date, action);
       id = known.id;
     }
     id = this.serverId(id);
@@ -3656,7 +3649,7 @@ export class Store extends EventTarget {
     });
     // This device still lists a day's note that the server deleted or
     // moved to the trash.
-    if (!byId && (!page || page.archived_at)) return this.sealedDailyNote(date, arg("text"));
+    if (!byId && (!page || page.archived_at)) return this.sealedDailyNote(date, action);
     if (!page) throw new ApiError(404, "Not added: this note was deleted.", { final: true });
     if (page.locked || page.body == null) throw new ApiError(403, NO_PAGE_KEY, { locked: true });
     // A device run's change was made from the note as the device sent it.
@@ -3673,9 +3666,26 @@ export class Store extends EventTarget {
       if (edited == null) throw new ApiError(422, "Not changed: the note no longer has that heading.", { final: true });
       body = edited;
     } else {
-      body = appended(page.body, arg("text"));
+      body = await this.added(action, page.body, title);
     }
     return { ...(await sealing.note(id, title, body, tags)), ...(page.updated_at !== undefined && { base_updated_at: page.updated_at }) };
+  }
+
+  logContext(action: AiAction, title: string): LogContext {
+    return { today: dayOf(new Date(action.created_at), this.pref("timezone") || undefined), order: dateOrder(this.pref("date_format")), title };
+  }
+
+  // What a notes_append or notes_upsert leaves `body`, the text of the note
+  // titled `title`, as: the server's note_write::log built as WebAssembly.
+  // Dates without a year are read from the day the change was proposed.
+  private async added(action: AiAction, body: string, title: string) {
+    const cx = this.logContext(action, title);
+    const arg = (key: string) => (typeof action.arguments[key] === "string" ? (action.arguments[key] as string) : "");
+    if (action.tool === "notes_upsert") {
+      const entries = Array.isArray(action.arguments.entries) ? action.arguments.entries.filter((e): e is string => typeof e === "string") : [];
+      return (await noteUpsert(body, arg("section"), entries, cx)).body;
+    }
+    return (await noteAppend(body, arg("text"), cx)).body;
   }
 
   // Whether accepting the change sends a note this device encrypts. Only a
@@ -3707,9 +3717,9 @@ export class Store extends EventTarget {
   }
 
   // A day's daily note that does not exist yet, whole: the template, then
-  // `text`. The server makes it with the accept, so the folder it goes in
-  // must be on the server first.
-  private async sealedDailyNote(date: string, text: string): Promise<SealedNote> {
+  // what `action` adds. The server makes it with the accept, so the folder
+  // it goes in must be on the server first.
+  private async sealedDailyNote(date: string, action: AiAction): Promise<SealedNote> {
     let folder = this.topFolder(DAILY_FOLDER);
     if (folder && this.unsent(folder.id)) throw new ApiError(0, UNSENT_NOTE);
     if (!folder) {
@@ -3717,7 +3727,8 @@ export class Store extends EventTarget {
       this.pages.set(folder.id, folder);
       this.changed();
     }
-    const note = await this.api.sealing!.note(crypto.randomUUID(), date, appended(this.templateBody(DAILY_TEMPLATE, date, date), text), []);
+    const body = await this.added(action, this.templateBody(DAILY_TEMPLATE, date, date), date);
+    const note = await this.api.sealing!.note(crypto.randomUUID(), date, body, []);
     return { ...note, created: true, parent_id: folder.id };
   }
 
