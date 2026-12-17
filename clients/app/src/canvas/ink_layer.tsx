@@ -332,7 +332,7 @@ export function InkLayer(props: { slot: InkSlot }) {
             <Popover open={shapesOpen()} onOpenChange={setShapesOpen} placement="top">
               <PopoverTrigger as={IconButton} size="sm" label="Add shape"><Shapes size={14} /></PopoverTrigger>
               {/* A picked shape is being edited, so focus stays with it, not the trigger. */}
-              <PopoverContent class="canvas-shape-picker flex w-auto gap-1 p-1" onPointerDown={(e: PointerEvent) => e.stopPropagation()}
+              <PopoverContent class="canvas-shape-picker flex w-auto gap-1 p-1" arrowKeys onPointerDown={(e: PointerEvent) => e.stopPropagation()}
                 onCloseAutoFocus={(e: Event) => { if (picked) { picked = null; e.preventDefault(); } }}>
                 <For each={SHAPE_TOOLS}>{([kind, icon]) => (
                   <IconButton size="sm" label={SHAPE_NAMES[kind]} onClick={() => { picked = kind; setShapesOpen(false); slot.addNew(kind); }}>{icon()}</IconButton>

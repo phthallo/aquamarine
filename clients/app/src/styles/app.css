@@ -874,6 +874,7 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
 /* Shown on the row in hand only, so it does not repeat down the list; the
    other rows keep it in their accessible name. */
 .workspace-list :is(button, [role="option"]):not([aria-selected="true"]) .hint { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.workspace-list button:focus-visible { outline-offset: -2px; }
 .workspace-list :is(button, [role="option"]):focus-visible .hint { position: static; width: auto; height: auto; overflow: visible; clip: auto; }
 .workspace-list :is(button, [role="option"]):hover .hint { position: static; width: auto; height: auto; overflow: visible; clip: auto; }
 .workspace-list svg { flex: none; color: var(--accent-text); }

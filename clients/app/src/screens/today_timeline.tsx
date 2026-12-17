@@ -527,7 +527,7 @@ function ScheduleMenu(props: { store: Store; task: Task; date: string; gaps: { a
   return (
     <Popover open={props.open} onOpenChange={props.setOpen} placement="bottom-end">
       {props.trigger}
-      <PopoverContent class="tl-slots w-60 p-1.5">
+      <PopoverContent class="tl-slots w-60 p-1.5" arrowKeys>
         <Show when={props.first}>{(item) => (
           <button type="button" class="tl-slot tl-slot-first" onClick={() => { props.setOpen(false); item().run(); }}>{item().label}</button>
         )}</Show>
