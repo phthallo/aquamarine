@@ -6,7 +6,7 @@ import type { PolymorphicProps } from "@kobalte/core/polymorphic"
 
 import { cn } from "~/lib/utils"
 import { MenuDeferProvider, createMenuDefer, useMenuDefer } from "~/ui/menu-defer"
-import { menuItem, menuSubTrigger, menuSurface, useSubChevron, useSubPlacement } from "~/ui/menu-styles"
+import { menuItem, menuSubTrigger, menuSurface, useMenuSheet, useSubChevron, useSubPlacement } from "~/ui/menu-styles"
 
 const DropdownMenuTrigger = DropdownMenuPrimitive.Trigger
 const DropdownMenuGroup = DropdownMenuPrimitive.Group
@@ -29,12 +29,14 @@ type DropdownMenuContentProps<T extends ValidComponent = "div"> =
     class?: string | undefined
     // A modal dialog blocks presses outside itself, so a menu opened in one mounts there.
     mount?: Node | undefined
+    // The record's title, on top of the menu where it is a sheet (phones).
+    sheet?: string | undefined
   }
 
 const DropdownMenuContent = <T extends ValidComponent = "div">(
   props: PolymorphicProps<T, DropdownMenuContentProps<T>>
 ) => {
-  const [local, rest] = splitProps(props as DropdownMenuContentProps, ["class", "onCloseAutoFocus", "mount"])
+  const [local, rest] = splitProps(props as DropdownMenuContentProps, ["class", "onCloseAutoFocus", "mount", "sheet"])
   const menu = createMenuDefer()
   return (
     <MenuDeferProvider value={menu}>
@@ -43,6 +45,7 @@ const DropdownMenuContent = <T extends ValidComponent = "div">(
           <DropdownMenuPrimitive.Content
             class={cn(menuSurface, local.class)}
             onCloseAutoFocus={(e: Event) => { local.onCloseAutoFocus?.(e); menu.closed() }}
+            {...useMenuSheet(() => local.sheet)}
             {...rest}
           />
         </DropdownMenuPrimitive.Portal>

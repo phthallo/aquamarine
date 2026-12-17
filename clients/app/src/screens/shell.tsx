@@ -33,7 +33,7 @@ import { calendarScreen, pageScreen, preloadRoutes, screenFor, tagRoute, viewRou
 import { currentRoute } from "../merged_routes";
 import { projectEditor } from "./projects";
 import { TagMenu } from "./tag_menu";
-import { RecordMenu, menuAt, menuTarget, type MenuAt } from "./record_menu";
+import { menuAt, menuTarget, type MenuAt } from "../menu_target";
 import { focusScreen, forgetFocus, watchFocus } from "../focus_return";
 import { taskSheet } from "./tasks";
 import { NewWorkspaceDialog, renameWorkspace } from "./gate";
@@ -60,6 +60,7 @@ const prefetchSettings = () => preloadRoutes(["settings"]);
 // surfaces only with the AI on, the notifications panel once opened.
 const aiLayouts = () => import("./ai_layouts");
 const AiBar = lazy(() => import("./ai_bar").then((m) => ({ default: m.AiBar })));
+const RecordMenu = lazy(() => import("./record_menu").then((m) => ({ default: m.RecordMenu })));
 const AnchoredAi = lazy(() => aiLayouts().then((m) => ({ default: m.AnchoredAi })));
 const CommandAi = lazy(() => aiLayouts().then((m) => ({ default: m.CommandAi })));
 const InPlaceAi = lazy(() => aiLayouts().then((m) => ({ default: m.InPlaceAi })));

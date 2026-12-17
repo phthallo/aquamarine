@@ -1,5 +1,5 @@
 import type { JSX, ValidComponent } from "solid-js"
-import { onCleanup, splitProps } from "solid-js"
+import { createSignal, onCleanup, splitProps } from "solid-js"
 
 import * as ContextMenuPrimitive from "@kobalte/core/context-menu"
 import { useMenuContext } from "@kobalte/core/menu"
@@ -8,16 +8,39 @@ import type { PolymorphicProps } from "@kobalte/core/polymorphic"
 import { cn } from "~/lib/utils"
 import { nextTask } from "~/next_task"
 import { MenuDeferProvider, createMenuDefer, useMenuDefer } from "~/ui/menu-defer"
-import { menuItem, menuSubTrigger, menuSurface, useSubChevron, useSubPlacement } from "~/ui/menu-styles"
+import { menuItem, menuSubTrigger, menuSurface, useMenuSheet, useSubChevron, useSubPlacement } from "~/ui/menu-styles"
 
 const ContextMenu = ContextMenuPrimitive.Root
-const ContextMenuTrigger = ContextMenuPrimitive.Trigger
+
+type TriggerProps<T extends ValidComponent = "div"> = ContextMenuPrimitive.ContextMenuTriggerProps<T> & { onPointerDown?: (e: PointerEvent) => void }
+
+// A finger's hold opens the menu through ui/press.ts at the app's one hold
+// time, as the `contextmenu` it sends on the lift. Kobalte's own long press
+// starts at pointerdown unless the trigger is disabled then, so it is,
+// for that one event.
+const ContextMenuTrigger = <T extends ValidComponent = "div">(props: PolymorphicProps<T, TriggerProps<T>>) => {
+  const [local, rest] = splitProps(props as TriggerProps, ["disabled", "onPointerDown"])
+  const [finger, setFinger] = createSignal(false)
+  const down = (e: PointerEvent) => {
+    if (e.pointerType !== "mouse") {
+      setFinger(true)
+      queueMicrotask(() => setFinger(false))
+    }
+    local.onPointerDown?.(e)
+  }
+  return <ContextMenuPrimitive.Trigger data-menu-hold disabled={local.disabled || finger()} onPointerDown={down} {...rest} />
+}
+
 const ContextMenuSub = (props: ContextMenuPrimitive.ContextMenuSubProps) => {
   const placement = useSubPlacement()
   return <ContextMenuPrimitive.Sub {...placement()} {...props} />
 }
 
-type ContentProps<T extends ValidComponent = "div"> = ContextMenuPrimitive.ContextMenuContentProps<T> & { class?: string | undefined }
+type ContentProps<T extends ValidComponent = "div"> = ContextMenuPrimitive.ContextMenuContentProps<T> & {
+  class?: string | undefined
+  // The record's title, on top of the menu where it is a sheet (phones).
+  sheet?: string | undefined
+}
 
 const TEXT_FIELD = "textarea, [contenteditable]:not([contenteditable='false']), input:not([type=button], [type=checkbox], [type=color], [type=file], [type=hidden], [type=image], [type=radio], [type=range], [type=reset], [type=submit])"
 const redispatched = new WeakSet<Event>()
@@ -55,7 +78,7 @@ function ReopenElsewhere() {
 }
 
 const ContextMenuContent = <T extends ValidComponent = "div">(props: PolymorphicProps<T, ContentProps<T>>) => {
-  const [local, rest] = splitProps(props as ContentProps & { children?: JSX.Element }, ["class", "onCloseAutoFocus", "children"])
+  const [local, rest] = splitProps(props as ContentProps & { children?: JSX.Element }, ["class", "onCloseAutoFocus", "children", "sheet"])
   const menu = createMenuDefer()
   return (
     <MenuDeferProvider value={menu}>
@@ -63,6 +86,7 @@ const ContextMenuContent = <T extends ValidComponent = "div">(props: Polymorphic
         <ContextMenuPrimitive.Content
           class={cn(menuSurface,local.class)}
           onCloseAutoFocus={(e: Event) => { local.onCloseAutoFocus?.(e); menu.closed() }}
+          {...useMenuSheet(() => local.sheet)}
           {...rest}
         >
           <ReopenElsewhere />

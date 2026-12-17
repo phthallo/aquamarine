@@ -4,6 +4,7 @@
 // with the element under the pointer found by hit test.
 
 import type { LeafNode } from "./layout";
+import { menuTarget } from "./menu_target";
 import { nextTask } from "./next_task";
 import type { Moving } from "./ui/press";
 
@@ -64,7 +65,8 @@ let kit: typeof import("./ui/press") | undefined;
 let loading: Promise<unknown> | undefined;
 const loadKit = () => (loading ??= import("./ui/press").then((m) => (kit = m), () => (loading = undefined)));
 if (typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches) loadKit();
-
+// On the window, after a draggable's own press on the document.
+addEventListener("pointerdown", (e) => kit?.holdForMenu(e, menuTarget));
 // The pointer events of another finger.
 const foreign = (e: Event) => drag?.pointer !== undefined && (e as PointerEvent).pointerId !== drag.pointer;
 

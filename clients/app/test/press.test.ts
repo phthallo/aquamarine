@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 // A finger's press on a draggable row: hold, then drag or open the menu.
 import { describe, it, expect, afterEach, vi } from "vitest";
-import { HOLD_MS, press } from "../src/ui/press";
+import { HOLD_MS, holdForMenu, press } from "../src/ui/press";
+import { menuTarget } from "../src/menu_target";
 
 function ptr(type: string, x = 100, y = 100, pointerId = 1) {
   const e = new MouseEvent(type, { clientX: x, clientY: y, bubbles: true, cancelable: true });
@@ -67,14 +68,48 @@ describe("press and hold", () => {
     expect(onDragStart).not.toHaveBeenCalled();
   });
 
-  it("sends a contextmenu event at the finger when the row has no menu handler", () => {
+  it("opens a row's own menu under the row, which stays lifted until the next press", () => {
+    vi.useFakeTimers();
+    const { row } = pressRow();
+    row.getBoundingClientRect = () => new DOMRect(16, 200, 300, 44);
+    const menu = vi.fn();
+    row.addEventListener("contextmenu", (e) => { e.preventDefault(); menu(e.clientX, e.clientY); });
+    vi.advanceTimersByTime(HOLD_MS);
+    window.dispatchEvent(ptr("pointerup", 102, 210));
+    expect(menu).toHaveBeenCalledWith(16, 244);
+    expect(row.hasAttribute("data-lifted")).toBe(true);
+    window.dispatchEvent(ptr("pointerdown", 50, 400, 2));
+    expect(row.hasAttribute("data-lifted")).toBe(false);
+  });
+
+  it("opens the menu of a record no drag took, with one press per finger", () => {
+    vi.useFakeTimers();
+    const record = document.createElement("div");
+    record.dataset.ref = "event:e1";
+    const title = document.createElement("span");
+    record.append(title);
+    document.body.append(record);
+    const menus = vi.fn();
+    record.addEventListener("contextmenu", (e) => { e.preventDefault(); menus(); });
+    const down = ptr("pointerdown");
+    Object.defineProperties(down, { target: { value: title }, isPrimary: { value: true } });
+    holdForMenu(down, menuTarget);
+    holdForMenu(down, menuTarget);
+    expect(record.hasAttribute("data-pressed")).toBe(true);
+    vi.advanceTimersByTime(HOLD_MS);
+    window.dispatchEvent(ptr("pointerup"));
+    expect(menus).toHaveBeenCalledOnce();
+  });
+
+  it("lets no contextmenu through while the finger is still down", () => {
     vi.useFakeTimers();
     const { row } = pressRow();
     const menu = vi.fn();
-    row.addEventListener("contextmenu", (e) => menu(e.clientX, e.clientY));
-    vi.advanceTimersByTime(HOLD_MS);
-    window.dispatchEvent(ptr("pointerup", 102, 103));
-    expect(menu).toHaveBeenCalledWith(102, 103);
+    window.addEventListener("contextmenu", menu);
+    vi.advanceTimersByTime(HOLD_MS + 100);
+    row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    window.removeEventListener("contextmenu", menu);
+    expect(menu).not.toHaveBeenCalled();
   });
 
   it("treats a lift before the hold as a tap", () => {

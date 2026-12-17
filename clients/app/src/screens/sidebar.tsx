@@ -171,7 +171,7 @@ export function SidebarNav(props: {
         >
           <Glyph of={item.icon} /><span class="label">{item.label}</span>
         </ContextMenuTrigger>
-        <ContextMenuContent>
+        <ContextMenuContent sheet={item.label}>
           <ContextMenuItem onSelect={() => props.openTab(item.route)}><PanelTop size={14} />Open in new tab</ContextMenuItem>
           <ContextMenuSeparator />
           <ContextMenuItem disabled={section()[0] === item} onSelect={() => shift(item, -1)}><ArrowUp size={14} />Move up</ContextMenuItem>
