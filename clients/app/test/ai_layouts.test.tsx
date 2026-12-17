@@ -624,6 +624,18 @@ describe("AI layouts", () => {
     store.stop();
   });
 
+  it("in place: Escape gives focus back to the control Ctrl+J was pressed on", async () => {
+    const { store } = await open("inplace");
+    const from = document.querySelector<HTMLElement>(".side button.workspace")!;
+    from.focus();
+    fireEvent.keyDown(from, { key: "j", ctrlKey: true });
+    const input = document.querySelector<HTMLTextAreaElement>(".status .ai-status-ask textarea")!;
+    expect(document.activeElement).toBe(input);
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(document.activeElement).toBe(from);
+    store.stop();
+  });
+
   it("in place: Ask about this in a task's menu keeps its thread until focus leaves the empty line", async () => {
     const { store, runs } = await open("inplace");
     void taskSheet(store, "t1");

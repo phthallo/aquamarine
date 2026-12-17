@@ -52,11 +52,26 @@ function useScreenContext(route: () => string): Accessor<AiContext> {
 
 // One line to type in. Enter sends once, clearing the field straight away;
 // a send that fails puts the text back if nothing new was typed. While the
-// thread is busy a send is queued. Escape is the caller's.
+// thread is busy a send is queued. Escape is the caller's; when it leaves
+// focus nowhere, focus goes back to where it was before the field, such as
+// the control Ctrl+J was pressed on.
 function AskField(props: { placeholder: string; busy: boolean; send: (text: string) => Promise<boolean>; onEscape?: () => void; ref?: (el: HTMLTextAreaElement) => void; label?: string; tools?: JSX.Element; end?: JSX.Element; class?: string }) {
+  let opener: HTMLElement | null = null;
+  const escape = () => {
+    props.onEscape?.();
+    const at = document.activeElement;
+    if ((!at || at === document.body) && opener?.isConnected) opener.focus();
+  };
+  const field = (el: HTMLTextAreaElement) => {
+    el.addEventListener("focus", (e) => {
+      const from = e.relatedTarget;
+      if (from instanceof HTMLElement && !el.closest("[data-ai-ui]")?.contains(from)) opener = from;
+    });
+    props.ref?.(el);
+  };
   return (
     <Composer class={cn("ai-ask", props.class)} placeholder={props.placeholder} label={props.label || "Ask AI"} busy={props.busy}
-      onSend={(text) => props.send(text.trim())} onEscape={props.onEscape} ref={props.ref} tools={props.tools} end={props.end} />
+      onSend={(text) => props.send(text.trim())} onEscape={props.onEscape && escape} ref={field} tools={props.tools} end={props.end} />
   );
 }
 
