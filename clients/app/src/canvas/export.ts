@@ -5,7 +5,8 @@
 
 import { saveFile } from "../platform";
 import { cardTitle } from "./surface";
-import { edgePoints, labelAt, type Point } from "./edges";
+import { arrowPoints, labelAt, type Point } from "./edges";
+import { allArrows, freeArrows } from "./arrows";
 import { readInk, strokeBounds } from "./ink";
 import { inkFill } from "./ink_layer";
 import { loadFreehand, strokePath } from "./ink_path";
@@ -282,6 +283,7 @@ export async function canvasSvg(canvas: Canvas, look: Look, opts: ExportOptions 
     const b = strokeBounds(s);
     boxes.push({ x: b.minX, y: b.minY, width: b.maxX - b.minX, height: b.maxY - b.minY });
   }
+  for (const a of freeArrows(canvas)) for (const p of [a.from, a.to]) if (p) boxes.push({ x: p[0], y: p[1], width: 0, height: 0 });
   const b = bounds(boxes) ?? { x: 0, y: 0, width: 0, height: 0 };
   // Group labels sit above their group.
   const box = { x: b.x - PAD, y: b.y - PAD - look.card.lineHeight, width: b.width + PAD * 2, height: b.height + PAD * 2 + look.card.lineHeight };
@@ -289,10 +291,9 @@ export async function canvasSvg(canvas: Canvas, look: Look, opts: ExportOptions 
   parts.push(`<rect x="${n(box.x)}" y="${n(box.y)}" width="${n(box.width)}" height="${n(box.height)}" fill="${look.bg}"/>`);
   canvas.nodes.forEach((node, i) => parts.push(cardSvg(node, look, `card-${i}`, opts)));
   const byId = new Map(canvas.nodes.map((nd) => [nd.id, nd]));
-  for (const edge of canvas.edges) {
-    const from = byId.get(edge.fromNode), to = byId.get(edge.toNode);
-    if (!from || !to) continue;
-    const p = edgePoints(edge, from, to);
+  for (const edge of allArrows(canvas)) {
+    const p = arrowPoints(edge, (id) => byId.get(id));
+    if (!p) continue;
     const stroke = (edge.color && look.presets[edge.color]?.border) ?? edge.color ?? look.edge.stroke;
     parts.push(`<polyline points="${p.map((q) => `${n(q.x)},${n(q.y)}`).join(" ")}" fill="none" stroke="${esc(stroke)}" stroke-width="${n(look.edge.width)}" stroke-linejoin="round"/>`);
     if (edge.toEnd !== "none") parts.push(arrowHead(p[p.length - 1], p[p.length - 2], esc(stroke)));

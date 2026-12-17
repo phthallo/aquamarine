@@ -42,6 +42,25 @@ export interface CanvasEdge {
 
 export interface Canvas { nodes: CanvasNode[]; edges: CanvasEdge[]; [field: string]: unknown }
 
+// An arrow with an end that is not on a card. JSON Canvas edges must name
+// two nodes, so these live in their own top-level list, which Obsidian keeps
+// but does not draw. Each end is a card (`fromNode`, with an optional side)
+// or a whole-number point (`from`). An arrow moves between this list and
+// `edges`, keeping its id, as its ends are attached and detached.
+export const ARROWS = "x_aquamarine_arrows";
+export type At = [number, number];
+export interface FreeArrow {
+  id: string; fromNode?: string; toNode?: string; from?: At; to?: At;
+  fromSide?: Side; toSide?: Side; fromEnd?: End; toEnd?: End; color?: string; label?: string;
+  [field: string]: unknown;
+}
+// An edge or a free arrow: what the canvas draws as an arrow.
+export type Arrow = CanvasEdge | FreeArrow;
+export type ArrowEnd = "from" | "to";
+export const nodeField = (end: ArrowEnd) => (end === "from" ? "fromNode" : "toNode");
+export const sideField = (end: ArrowEnd) => (end === "from" ? "fromSide" : "toSide");
+export const isPoint = (v: unknown): v is At => Array.isArray(v) && v.length === 2 && v.every((x) => Number.isInteger(x) && Math.abs(x) <= POINT_LIMIT);
+
 // JSON Canvas preset colours: red, orange, yellow, green, cyan, purple.
 export const PRESET_COLORS = ["1", "2", "3", "4", "5", "6"] as const;
 // The CSS custom property holding a preset's theme colour; null for any other
@@ -55,6 +74,7 @@ const ENDS = ["none", "arrow"];
 const NODE_LIMIT = 5000;
 const EDGE_LIMIT = 10000;
 const BODY_LIMIT = 2 * 1024 * 1024;
+const POINT_LIMIT = 1_000_000_000;
 const NEEDS: Record<string, string> = { text: "text", file: "file", link: "url" };
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
@@ -87,13 +107,15 @@ function check(body: string): { problem: string | null; canvas?: Record<string, 
 }
 
 function shapeProblem(canvas: Record<string, unknown>): string | null {
-  for (const key of ["nodes", "edges"]) {
+  for (const key of ["nodes", "edges", ARROWS]) {
     if (key in canvas && !Array.isArray(canvas[key])) return `has ${key} that is not a list`;
   }
   const nodes = (canvas.nodes ?? []) as unknown[];
   const edges = (canvas.edges ?? []) as unknown[];
+  const arrows = (canvas[ARROWS] ?? []) as unknown[];
   if (nodes.length > NODE_LIMIT) return `has more than ${NODE_LIMIT} nodes`;
-  if (edges.length > EDGE_LIMIT) return `has more than ${EDGE_LIMIT} edges`;
+  const lists = [["edge", edges], ["free arrow", arrows]] as const;
+  for (const [what, list] of lists) if (list.length > EDGE_LIMIT) return `has more than ${EDGE_LIMIT} ${what}s`;
   const ids = new Set<string>();
   const nodeIds = new Set<string>();
   for (const [i, node] of nodes.entries()) {
@@ -113,19 +135,25 @@ function shapeProblem(canvas: Record<string, unknown>): string | null {
     const needs = NEEDS[type];
     if (needs && typeof node[needs] !== "string") return `node ${n} has no ${needs}`;
   }
-  for (const [i, edge] of edges.entries()) {
-    const n = i + 1;
-    if (!isObject(edge)) return `edge ${n} is not an object`;
-    const id = edge.id;
-    if (typeof id !== "string" || !id) return `edge ${n} has no id`;
-    if (ids.has(id)) return `edge ${n} repeats the id "${id}"`;
-    ids.add(id);
-    for (const field of ["fromNode", "toNode"]) {
-      const end = edge[field];
-      if (typeof end !== "string" || !nodeIds.has(end)) return `edge ${n} has a ${field} that names no node`;
-    }
-    for (const [field, allowed] of [["fromSide", SIDES], ["toSide", SIDES], ["fromEnd", ENDS], ["toEnd", ENDS]] as const) {
-      if (field in edge && !(typeof edge[field] === "string" && allowed.includes(edge[field] as string))) return `edge ${n} has an unknown ${field}`;
+  // An edge names a card at each end; a free arrow a card or a point.
+  for (const [what, list] of lists) {
+    for (const [i, item] of list.entries()) {
+      const at = `${what} ${i + 1}`;
+      if (!isObject(item)) return `${at} is not an object`;
+      const id = item.id;
+      if (typeof id !== "string" || !id) return `${at} has no id`;
+      if (ids.has(id)) return `${at} repeats the id "${id}"`;
+      ids.add(id);
+      for (const end of ["from", "to"] as const) {
+        const field = nodeField(end), card = item[field], free = list === arrows;
+        if ((card !== undefined || !free) && (typeof card !== "string" || !nodeIds.has(card))) return `${at} has a ${field} that names no node`;
+        if (!free) continue;
+        if (end in item && !isPoint(item[end])) return `${at} has a ${end} that is not a whole-number point`;
+        if ((card === undefined) === !(end in item)) return `${at} needs one of ${field} and ${end}`;
+      }
+      for (const [field, allowed] of [["fromSide", SIDES], ["toSide", SIDES], ["fromEnd", ENDS], ["toEnd", ENDS]] as const) {
+        if (field in item && !(typeof item[field] === "string" && allowed.includes(item[field] as string))) return `${at} has an unknown ${field}`;
+      }
     }
   }
   return null;

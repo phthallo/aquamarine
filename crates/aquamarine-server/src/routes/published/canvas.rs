@@ -338,15 +338,28 @@ fn arrow_head(tip: Point, from: Point, attrs: &str) -> String {
     )
 }
 
+/// A free arrow's point end as a card of no size, so it routes as a card.
+fn point_end(edge: &Value, key: &str) -> Option<Rect> {
+    let (x, y) = (edge[key][0].as_f64()?, edge[key][1].as_f64()?);
+    Some(Rect {
+        x,
+        y,
+        w: 0.0,
+        h: 0.0,
+    })
+}
+
 fn edge(edge: &Value, nodes: &[Value]) -> String {
-    let find = |key: &str| {
-        let id = edge[key].as_str()?;
+    let find = |card: &str, point: &str| {
+        let Some(id) = edge[card].as_str() else {
+            return point_end(edge, point);
+        };
         nodes
             .iter()
             .find(|n| n["id"].as_str() == Some(id))
             .map(rect)
     };
-    let (Some(from), Some(to)) = (find("fromNode"), find("toNode")) else {
+    let (Some(from), Some(to)) = (find("fromNode", "from"), find("toNode", "to")) else {
         return String::new();
     };
     let p = edge_points(edge, from, to);
@@ -422,8 +435,15 @@ fn ink(stroke: &Value) -> String {
 }
 
 /// The area the canvas covers, with room around it.
-fn bounds(nodes: &[Value], strokes: &[Value]) -> Option<Rect> {
+fn bounds(nodes: &[Value], strokes: &[Value], arrows: &[Value]) -> Option<Rect> {
     let mut boxes: Vec<Rect> = nodes.iter().map(rect).collect();
+    for arrow in arrows {
+        boxes.extend(
+            ["from", "to"]
+                .iter()
+                .filter_map(|key| point_end(arrow, key)),
+        );
+    }
     for stroke in strokes {
         let half = f(stroke, "size") / 2.0;
         boxes.extend(points(stroke).into_iter().map(|p| Rect {
@@ -453,8 +473,14 @@ fn bounds(nodes: &[Value], strokes: &[Value]) -> Option<Rect> {
 /// element with id `labelled_by`.
 pub(super) fn svg(canvas: &Value, labelled_by: &str) -> String {
     let list = |key: &str| canvas[key].as_array().cloned().unwrap_or_default();
-    let (nodes, edges, strokes) = (list("nodes"), list("edges"), list("x_aquamarine_ink"));
-    let Some(b) = bounds(&nodes, &strokes) else {
+    let (nodes, strokes, arrows) = (
+        list("nodes"),
+        list("x_aquamarine_ink"),
+        list("x_aquamarine_arrows"),
+    );
+    let mut edges = list("edges");
+    edges.extend(arrows.iter().cloned());
+    let Some(b) = bounds(&nodes, &strokes, &arrows) else {
         return "<p class=\"published-canvas-empty\">This canvas is empty.</p>".into();
     };
     let mut out = format!(
@@ -531,5 +557,21 @@ mod tests {
             ),
             "{svg}"
         );
+    }
+
+    #[test]
+    fn draws_a_free_arrow_to_its_point_and_frames_the_point() {
+        let canvas = json!({
+            "nodes": [{ "id": "a", "type": "text", "text": "", "x": 0, "y": 0, "width": 100, "height": 100 }],
+            "edges": [],
+            "x_aquamarine_arrows": [{ "id": "f", "fromNode": "a", "fromSide": "right", "to": [400.0, 50.0] }]
+        });
+        let svg = svg(&canvas, "title");
+        assert!(
+            svg.contains("<polyline points=\"100,50 400,50\"/>"),
+            "{svg}"
+        );
+        // x 0 to 400, padded, so the point is inside the frame.
+        assert!(svg.contains("viewBox=\"-32 -56 464 188\""), "{svg}");
     }
 }

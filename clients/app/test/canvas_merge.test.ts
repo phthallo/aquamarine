@@ -38,6 +38,15 @@ describe("canvas merge", () => {
     expect(out.edges.map((e) => e.id)).toEqual(["bc", "cb"]);
   });
 
+  it("merges an arrow detached here with its label changed there, and drops a free arrow whose card was deleted there", () => {
+    const out = merged(
+      { nodes: [card("a"), card("b"), card("c")], edges: [edge("bc", "b", "c")], x_aquamarine_arrows: [{ id: "ab", fromNode: "a", to: [500, 40] }, { id: "cf", fromNode: "c", to: [9, 9] }] },
+      { nodes: [card("a"), card("b")], edges: [{ ...edge("ab", "a", "b"), label: "then" }] }
+    );
+    expect(out.edges).toEqual([]);
+    expect(out.x_aquamarine_arrows).toEqual([{ id: "ab", fromNode: "a", to: [500, 40], label: "then" }]);
+  });
+
   it("keeps fields it does not know and merges ink stroke by stroke", () => {
     const base = file({ nodes: [card("a")], x_aquamarine_ink: [{ id: "s1", points: [0, 0] }], metadata: { v: 1 } });
     const out = merged(
