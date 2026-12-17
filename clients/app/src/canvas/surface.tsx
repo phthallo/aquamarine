@@ -31,6 +31,7 @@ import { backgroundOf, BACKGROUNDS, baseName, fileNoteTitle, nodeField, parseCan
 import { pressTool, type Tool } from "./pen_input";
 import { TouchGestures, type Gesture } from "./touch";
 import { tick } from "../ui/haptics";
+import { edgeStep, pageTurned, paging } from "../ui/press";
 import { bounds, cull, DOM_CAP, drawnRect, fit, keepMounted, levelFor, openingView, panBy, readingOrder, toCanvas, toScreen, transformCss, wheelFactor, zoomAt, type Box, type Level, type View } from "./viewport";
 import "../styles/canvas.css";
 
@@ -789,14 +790,14 @@ export default function Surface(props: SurfaceProps) {
 
   // Auto-pan: while a card, a box, a handle or an arrow end is dragged
   // within EDGE_PAN of the surface's edge, the view pans towards it each
-  // frame, faster nearer the edge, and the dragged thing stays under the
-  // pointer.
+  // frame, faster nearer the edge (on e-ink a screen at a time, with a
+  // wait between), and the dragged thing stays under the pointer.
   let pressAt: Point = { x: 0, y: 0 };
   // The pointer has moved past CLICK_SLOP since it came down.
   let dragged = false;
   let lastMove: PointerEvent | null = null;
-  let panFrame = 0;
-  onCleanup(() => cancelAnimationFrame(panFrame));
+  let panFrame: (() => void) | undefined;
+  onCleanup(() => panFrame?.());
   const edgeDrag = () => {
     const d = drag();
     if (held) return touchMoving();
@@ -805,15 +806,17 @@ export default function Surface(props: SurfaceProps) {
   };
   function autoPan() {
     if (panFrame || !edgeDrag()) return;
-    panFrame = requestAnimationFrame(() => {
-      panFrame = 0;
+    panFrame = edgeStep(document, () => {
+      panFrame = undefined;
       if (!pointer || !edgeDrag()) return;
       const p = local(pointer.x, pointer.y);
       const { width, height } = size();
-      const speed = (gap: number) => (gap < EDGE_PAN ? Math.ceil(PAN_STEP * Math.min(1, (EDGE_PAN - gap) / EDGE_PAN)) : 0);
-      const px = -(speed(width - p.x) || -speed(p.x));
-      const py = -(speed(height - p.y) || -speed(p.y));
+      const pages = paging(document);
+      const speed = (gap: number, length: number) => (gap >= EDGE_PAN ? 0 : pages ? Math.max(PAN_STEP, length - EDGE_PAN) : Math.ceil(PAN_STEP * Math.min(1, (EDGE_PAN - gap) / EDGE_PAN)));
+      const px = -(speed(width - p.x, width) || -speed(p.x, width));
+      const py = -(speed(height - p.y, height) || -speed(p.y, height));
       if (!px && !py) return;
+      if (pages) pageTurned();
       setView(panBy(view(), px, py));
       const z = view().zoom;
       const d = drag();

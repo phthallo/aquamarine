@@ -15,3 +15,22 @@
 :root [data-menu-sheet] { width: 100%; max-width: none; max-height: 85dvh; padding: 8px max(8px, env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left)); border-width: 1px 0 0; border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
 :root [data-menu-sheet] :is([role="menuitem"], [aria-haspopup]) { min-height: 48px; gap: 12px; padding: 0 8px; font-size: var(--text-base); }
 [data-menu-sheet]::before { content: attr(data-menu-sheet); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin: 0 -8px 5px; padding: 8px 16px 0; border-bottom: 12px solid transparent; box-shadow: 0 1px var(--line); font-size: var(--text-base); font-weight: 600; overflow-wrap: anywhere; }
+
+/* E-ink: black outlines in place of tints, shadows, scale and motion, which
+   dither to grey or cost a refresh each frame. dnd.ts loads this file at the
+   first drag, so the drag states (app.css) are redrawn here too. Outlines
+   are inset, as rows sit in areas that clip. */
+:root[data-eink="on"] :is([data-pressed], [data-lifted]) { box-shadow: none; outline: 2px solid var(--ink); outline-offset: -2px; scale: none; }
+:root[data-eink="on"] [data-lifted] { background-color: var(--bg); }
+:root[data-eink="on"] .drop-into { background-color: transparent !important; outline: 2px solid var(--ink); outline-offset: -2px; }
+:root[data-eink="on"] .drop-line { box-shadow: inset calc(var(--drop-x, 0) * 3px) calc((1 - var(--drop-x, 0)) * 3px) 0 var(--ink); }
+:root[data-eink="on"] .drop-line.drop-end { box-shadow: inset calc(var(--drop-x, 0) * -3px) calc((var(--drop-x, 0) - 1) * 3px) 0 var(--ink); }
+:root[data-eink="on"] .drag-source { opacity: 1; outline: 2px dashed var(--ink); outline-offset: -2px; }
+:root[data-eink="on"] .drag-ghost { background: var(--bg); color: var(--ink); border: 1px solid var(--ink); box-shadow: none; }
+:root[data-eink="on"] .week .block[data-chosen] { outline: 3px solid var(--ink); outline-offset: -3px; }
+:root[data-eink="on"] .week .block[data-chosen] .resize::after { background: var(--ink); opacity: 1; }
+/* [role="menu"] outranks the e-ink sheet's floating-surface rule (eink.ts). */
+:root[data-eink="on"] [role="menu"] { animation: none; }
+:root[data-eink="on"] [data-popper-positioner]:has(> [data-menu-sheet])::before { display: none; }
+:root[data-eink="on"] [role="menu"][data-menu-sheet] { border-width: 2px 0 0; border-color: var(--ink); }
+:root[data-eink="on"] [data-menu-sheet]::before { box-shadow: 0 1px var(--ink); }

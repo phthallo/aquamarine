@@ -225,11 +225,21 @@
   .canvas-handle::before { content: ""; position: absolute; inset: -12px; }
   .canvas-edge-end circle:not(.hit) { r: 10px; }
   .canvas-edge-end circle.hit { r: 22px; }
-  :root[data-eink="on"] .canvas-handle::before { inset: -14px; }
-  :root[data-eink="on"] .canvas-edge-end circle.hit { r: 24px; }
   .canvas-card.selected { overflow-clip-margin: 120px; }
   .canvas-surface { -webkit-touch-callout: none; overscroll-behavior: contain; }
 }
+/* E-ink, with any pointer: 24 px handles and arrow ends, each with a 48 px
+   target. */
+:root[data-eink="on"] .canvas-handle { width: 24px; height: 24px; }
+:root[data-eink="on"] .canvas-handle[data-side="top"] { top: -13px; left: calc(50% - 12px); }
+:root[data-eink="on"] .canvas-handle[data-side="bottom"] { bottom: -13px; left: calc(50% - 12px); }
+:root[data-eink="on"] .canvas-handle[data-side="left"] { left: -13px; top: calc(50% - 12px); }
+:root[data-eink="on"] .canvas-handle[data-side="right"] { right: -13px; top: calc(50% - 12px); }
+:root[data-eink="on"] .canvas-handle.resize { right: -13px; bottom: -13px; }
+:root[data-eink="on"] .canvas-handle::before { content: ""; position: absolute; inset: -14px; }
+:root[data-eink="on"] .canvas-edge-end circle:not(.hit) { r: 12px; }
+:root[data-eink="on"] .canvas-edge-end circle.hit { r: 24px; }
+:root[data-eink="on"] .canvas-card.selected { overflow-clip-margin: 120px; }
 
 .canvas-edges { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
 .canvas-edge polyline { fill: none; stroke: var(--ink-3); stroke-width: 2; stroke-linejoin: round; vector-effect: non-scaling-stroke; }

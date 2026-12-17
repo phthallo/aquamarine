@@ -147,7 +147,8 @@ export interface Moving {
   last?: MouseEvent;
   // Where the drag came to rest, and the timer for the target's `rest`.
   still?: { x: number; y: number; timer: ReturnType<typeof setTimeout> };
-  frame?: number;
+  // Cancels the pending edge scroll.
+  frame?: (() => void) | undefined;
   lifted?: Lifted;
 }
 
@@ -192,15 +193,15 @@ export function moved(d: Moving, e: MouseEvent, changed: boolean, again: (e: Mou
     };
   }
   if (d.pointer === undefined || d.frame) return;
-  d.frame = requestAnimationFrame(() => {
-    d.frame = 0;
+  d.frame = edgeStep(d.doc, () => {
+    d.frame = undefined;
     if (live() && d.last && edgeScroll(d.doc, d.last.clientX, d.last.clientY)) again(d.last);
   });
 }
 
 export function stopped(d: Moving) {
   clearTimeout(d.still?.timer);
-  if (d.frame) cancelAnimationFrame(d.frame);
+  d.frame?.();
   holdScroll(false);
   if (d.lifted) {
     d.lifted.row.style.cssText = d.lifted.css;
@@ -208,24 +209,50 @@ export function stopped(d: Moving) {
   }
 }
 
+// E-ink turns a page at the edge, then waits PAGE_MS before the next, as
+// every frame of a smooth scroll costs the panel a refresh.
+export const PAGE_MS = 700;
+let turned = -Infinity;
+export const paging = (doc: Document) => doc.documentElement.dataset.eink === "on";
+export function pageTurned() {
+  turned = performance.now();
+}
+
+// Runs `fn` when the next edge scroll or pan may: the next frame, or on
+// e-ink once the wait after the last page is over. Returns the cancel.
+export function edgeStep(doc: Document, fn: () => void): () => void {
+  const wait = paging(doc) ? turned + PAGE_MS - performance.now() : 0;
+  if (wait > 0) {
+    const timer = setTimeout(fn, wait);
+    return () => clearTimeout(timer);
+  }
+  const frame = requestAnimationFrame(fn);
+  return () => cancelAnimationFrame(frame);
+}
+
 // Scrolls the nearest area under the pointer that can still scroll towards
 // the edge the pointer is within EDGE of, or the page, by up to STEP px,
-// more the nearer the edge. Returns whether anything moved.
+// more the nearer the edge; on e-ink by the area's size less EDGE. Returns
+// whether anything moved.
 const EDGE = 48;
 const STEP = 16;
 export function edgeScroll(doc: Document, x: number, y: number) {
   const win = doc.defaultView!;
-  const speed = (d: number) => (d < EDGE ? Math.ceil(STEP * Math.min(1, (EDGE - d) / EDGE)) : 0);
+  const pages = paging(doc);
+  const speed = (d: number, size: number) => (d >= EDGE ? 0 : pages ? Math.max(STEP, size - EDGE) : Math.ceil(STEP * Math.min(1, (EDGE - d) / EDGE)));
   for (let el = doc.elementFromPoint?.(x, y) ?? null; el; el = el.parentElement) {
     const page = el === doc.scrollingElement;
     const box = page ? { top: 0, left: 0, bottom: win.innerHeight, right: win.innerWidth } : el.getBoundingClientRect();
     const style = win.getComputedStyle(el);
-    const dy = page || /auto|scroll/.test(style.overflowY) ? speed(box.bottom - y) || -speed(y - box.top) : 0;
-    const dx = page || /auto|scroll/.test(style.overflowX) ? speed(box.right - x) || -speed(x - box.left) : 0;
+    const h = box.bottom - box.top, w = box.right - box.left;
+    const dy = page || /auto|scroll/.test(style.overflowY) ? speed(box.bottom - y, h) || -speed(y - box.top, h) : 0;
+    const dx = page || /auto|scroll/.test(style.overflowX) ? speed(box.right - x, w) || -speed(x - box.left, w) : 0;
     if (!dx && !dy) continue;
     const { scrollTop, scrollLeft } = el;
     el.scrollBy({ left: dx, top: dy, behavior: "instant" });
-    if (el.scrollTop !== scrollTop || el.scrollLeft !== scrollLeft) return true;
+    if (el.scrollTop === scrollTop && el.scrollLeft === scrollLeft) continue;
+    if (pages) pageTurned();
+    return true;
   }
   return false;
 }
