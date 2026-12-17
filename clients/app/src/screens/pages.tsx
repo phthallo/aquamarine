@@ -1399,7 +1399,7 @@ function CanvasLinked(props: { store: Store; nav: PageNav; pageId: string; backl
     <Show when={props.phone} fallback={
       <Popover open={open()} onOpenChange={setOpen} placement="bottom-end">
         <PopoverTrigger as={IconButton} size="sm" label={label()} title="Linked tasks and notes" class="canvas-linked-button">{badge()}</PopoverTrigger>
-        <PopoverContent class="canvas-linked-popover">{body()}</PopoverContent>
+        <PopoverContent class="canvas-linked-popover" trapFocus>{body()}</PopoverContent>
       </Popover>
     }>
       <IconButton size="sm" label={label()} title="Linked tasks and notes" class="canvas-linked-button" onClick={() => setOpen(true)}>{badge()}</IconButton>

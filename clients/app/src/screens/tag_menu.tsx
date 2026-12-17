@@ -66,6 +66,7 @@ export function TagMenu(props: { store: Store; name: string; x: number; y: numbe
         ref={el}
         mount={props.within ?? undefined}
         class="tag-menu"
+        trapFocus
         aria-label={`#${props.name}`}
         onChange={(e: Event) => e.stopPropagation()}
         onOpenAutoFocus={(e: Event) => { e.preventDefault(); el.querySelector<HTMLElement>(".open")?.focus({ preventScroll: true }); }}

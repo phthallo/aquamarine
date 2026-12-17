@@ -168,7 +168,7 @@ function QuestionChip(props: { store: Store; overdue: Task[]; dismissed: Readonl
     <Show when={list().length}>
       <Popover open={open()} onOpenChange={setOpen} placement="bottom-start">
         <PopoverTrigger as={Chip} tone="warn" class="q-chip">{label()}</PopoverTrigger>
-        <PopoverContent class="q-pop w-[340px]">
+        <PopoverContent class="q-pop w-[340px]" trapFocus>
           <Show when={current()}>{(q) => (
             <>
               <Show when={list().length > 1}>

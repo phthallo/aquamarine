@@ -296,9 +296,16 @@ export function PageTree(props: TreeProps) {
     if (next) {
       e.preventDefault();
       next.focus();
-    } else if ((e.key === "ArrowRight" || e.key === "ArrowLeft") && row.el.hasAttribute("aria-expanded")) {
+    } else if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+      // As in a tree: Right opens a folder, then goes to its first row; Left
+      // closes it, then goes to the row it sits in.
+      const level = Number(row.el.getAttribute("aria-level"));
+      const expanded = row.el.getAttribute("aria-expanded");
+      const right = e.key === "ArrowRight";
       e.preventDefault();
-      toggle(row.page, e.key === "ArrowRight");
+      if (expanded === (right ? "false" : "true")) toggle(row.page, right);
+      else if (right && expanded === "true") { if (Number(all[at + 1]?.getAttribute("aria-level")) > level) all[at + 1]!.focus(); }
+      else if (!right) all.slice(0, at).reverse().find((r) => Number(r.getAttribute("aria-level")) < level)?.focus();
     }
   }
 
@@ -396,11 +403,13 @@ export function PageTree(props: TreeProps) {
 
   // A note or canvas row. In the starred list (`starred`) a filled star
   // takes the glyph's place and the row has no children under it.
-  function NoteRow(p: { page: Page; depth: number; starred?: boolean }) {
+  function NoteRow(p: { page: Page; depth: number; level: number; starred?: boolean }) {
     return (
       <a
         data-menu-trigger
         data-page-id={p.page.id}
+        role="treeitem"
+        aria-level={p.level}
         class="tree-row note"
         classList={{ starred: !!p.starred }}
         style={{ "--depth": p.depth }}
@@ -428,7 +437,7 @@ export function PageTree(props: TreeProps) {
     );
   }
 
-  function FolderNode(p: { page: Page; depth: number }) {
+  function FolderNode(p: { page: Page; depth: number; level: number }) {
     return (
       <div class="tree-folder">
         <div
@@ -436,7 +445,8 @@ export function PageTree(props: TreeProps) {
           data-page-id={p.page.id}
           class="tree-row folder"
           style={{ "--depth": p.depth }}
-          role="button"
+          role="treeitem"
+          aria-level={p.level}
           tabIndex={0}
           aria-expanded={isOpen(p.page)}
           ref={(el) => target(el, () => p.page)}
@@ -453,7 +463,7 @@ export function PageTree(props: TreeProps) {
           <MenuButton page={p.page} />
         </div>
         <Show when={isOpen(p.page)}>
-          <Nodes list={children(p.page.id)} depth={p.depth + 1} />
+          <Nodes list={children(p.page.id)} depth={p.depth + 1} level={p.level + 1} />
         </Show>
       </div>
     );
@@ -467,12 +477,14 @@ export function PageTree(props: TreeProps) {
 
   const starred = createMemo(() => (props.favorites ? store().pageList.filter((p) => p.favorite && isNoteOrCanvas(p)).sort((a, b) => noteTitle(a).localeCompare(noteTitle(b))) : []), undefined, { equals: sameList });
 
-  function Nodes(p: { list: Page[]; depth: number }) {
+  // `depth` indents; `level` is the tree level a screen reader announces,
+  // which counts the section a row sits in.
+  function Nodes(p: { list: Page[]; depth: number; level: number }) {
     return (
       <For each={p.list}>{(page) => (
-        <Show when={isNoteOrCanvas(page)} fallback={<FolderNode page={page} depth={p.depth} />}>
-          <NoteRow page={page} depth={p.depth} />
-          <Nodes list={children(page.id)} depth={p.depth + 1} />
+        <Show when={isNoteOrCanvas(page)} fallback={<FolderNode page={page} depth={p.depth} level={p.level} />}>
+          <NoteRow page={page} depth={p.depth} level={p.level} />
+          <Nodes list={children(page.id)} depth={p.depth + 1} level={p.level + 1} />
         </Show>
       )}</For>
     );
@@ -483,6 +495,8 @@ export function PageTree(props: TreeProps) {
     <ContextMenuTrigger
       as="div"
       class="page-tree"
+      role={top().length || starred().length ? "tree" : undefined}
+      aria-label="Notes"
       classList={{ detail: !!props.detail }}
       ref={(el: HTMLElement) => { treeEl = el; target(el, () => null); }}
       disabled={!menuRow()}
@@ -493,17 +507,18 @@ export function PageTree(props: TreeProps) {
     >
       <Show when={starred().length}>
         <div class="favorites" role="group" aria-label="Starred notes">
-          <For each={starred()}>{(page) => <NoteRow page={page} depth={0} starred />}</For>
+          <For each={starred()}>{(page) => <NoteRow page={page} depth={0} level={1} starred />}</For>
         </div>
       </Show>
-      <Nodes list={loose()} depth={0} />
+      <Nodes list={loose()} depth={0} level={1} />
       <For each={sections()}>{(section) => (
         <section class="tree-section">
           <div
             data-menu-trigger
             data-page-id={section.id}
             class="tree-section-head"
-            role="button"
+            role="treeitem"
+            aria-level={1}
             tabIndex={0}
             aria-expanded={isOpen(section)}
             ref={(el) => target(el, () => section)}
@@ -515,7 +530,7 @@ export function PageTree(props: TreeProps) {
             <MenuButton page={section} />
           </div>
           <Show when={isOpen(section)}>
-            <Nodes list={children(section.id)} depth={0} />
+            <Nodes list={children(section.id)} depth={0} level={2} />
             <Show when={!children(section.id).length}><EmptyState size="line" title="Drag notes or folders here" /></Show>
           </Show>
         </section>

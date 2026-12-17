@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { createSignal, type JSX } from "solid-js";
 import { render } from "solid-js/web";
 import Surface, { type InkSlot } from "../src/canvas/surface";
+import { InkLayer } from "../src/canvas/ink_layer";
 import { HOLD_MS as PRESS_MS } from "../src/ui/press";
 import { readInk, writeInk } from "../src/canvas/ink";
 import { parseCanvas, serializeCanvas, type Canvas, type CanvasNode } from "../src/canvas/model";
@@ -279,6 +280,27 @@ describe("canvas surface", () => {
     at("A").dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }));
     await Promise.resolve();
     expect(document.activeElement).toBe(at("B"));
+  });
+
+  it("leaves Escape in the Add shape picker to the picker, keeping the selection and the focus off the surface", async () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const dispose = render(() => <Surface body={serializeCanvas({ nodes: [card("A", 0)], edges: [] })} onBody={() => {}} ink={(slot) => <InkLayer slot={slot} />} />, host);
+    onTestFinished(() => { dispose(); host.remove(); });
+    const surface = host.querySelector<HTMLElement>(".canvas-surface")!;
+    surface.focus();
+    surface.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }));
+    await Promise.resolve();
+    const selected = () => surface.querySelector('[data-node="A"]')!.classList.contains("selected");
+    expect(selected()).toBe(true);
+    host.querySelector<HTMLElement>('[aria-label="Add shape"]')!.click();
+    await new Promise((r) => setTimeout(r, 0));
+    const rectangle = document.querySelector<HTMLElement>('[aria-label="Rectangle"]')!;
+    rectangle.focus();
+    rectangle.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await Promise.resolve();
+    expect(document.activeElement).not.toBe(surface);
+    expect(selected()).toBe(true);
   });
 
   it("lets Shift+Tab leave the canvas before the first card", () => {

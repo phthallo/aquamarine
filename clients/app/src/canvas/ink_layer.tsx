@@ -332,7 +332,7 @@ export function InkLayer(props: { slot: InkSlot }) {
             <Popover open={shapesOpen()} onOpenChange={setShapesOpen} placement="top">
               <PopoverTrigger as={IconButton} size="sm" label="Add shape"><Shapes size={14} /></PopoverTrigger>
               {/* A picked shape is being edited, so focus stays with it, not the trigger. */}
-              <PopoverContent class="canvas-shape-picker flex w-auto gap-1 p-1" arrowKeys onPointerDown={(e: PointerEvent) => e.stopPropagation()}
+              <PopoverContent class="canvas-shape-picker flex w-auto gap-1 p-1" arrowKeys data-canvas-chrome onPointerDown={(e: PointerEvent) => e.stopPropagation()}
                 onCloseAutoFocus={(e: Event) => { if (picked) { picked = null; e.preventDefault(); } }}>
                 <For each={SHAPE_TOOLS}>{([kind, icon]) => (
                   <IconButton size="sm" label={SHAPE_NAMES[kind]} onClick={() => { picked = kind; setShapesOpen(false); slot.addNew(kind); }}>{icon()}</IconButton>
@@ -348,7 +348,7 @@ export function InkLayer(props: { slot: InkSlot }) {
                   <Circle size={14} fill={inkFill(color())} stroke="none" />
                 </PopoverTrigger>
                 {/* Solid hands a portal's events on to the surface, which would take the press. */}
-                <PopoverContent class="flex w-auto flex-col items-start gap-2 p-2" onPointerDown={(e: PointerEvent) => e.stopPropagation()}>
+                <PopoverContent class="flex w-auto flex-col items-start gap-2 p-2" data-canvas-chrome onPointerDown={(e: PointerEvent) => e.stopPropagation()}>
                   {/* A phone's bar has no room for the sizes. */}
                   <Show when={narrow()}>{sizes()}</Show>
                   {/* A click or tap picks and closes; arrow keys move the choice and leave it open. */}

@@ -5,6 +5,7 @@ import { Columns3, List } from "lucide-solid";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "../src/ui/dropdown-menu";
 import { ViewPicker } from "../src/ui/view-picker";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "../src/ui/context-menu";
+import { Popover, PopoverContent, PopoverTrigger } from "../src/ui/popover";
 
 afterEach(cleanup);
 
@@ -156,5 +157,37 @@ describe("menus", () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(pick).toHaveBeenCalledWith("kanban");
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
+  });
+});
+
+describe("form popover", () => {
+  it("keeps Tab and Shift+Tab inside its controls, a radio group counting once", async () => {
+    render(() => (
+      <Popover>
+        <PopoverTrigger>Publish</PopoverTrigger>
+        <PopoverContent trapFocus>
+          <input aria-label="Address" />
+          <input type="radio" name="who" value="all" aria-label="Anyone" />
+          <input type="radio" name="who" value="pw" aria-label="Password" checked />
+          <button type="button">Save</button>
+        </PopoverContent>
+      </Popover>
+    ));
+    fireEvent.click(document.querySelector<HTMLElement>("button")!);
+    await new Promise((r) => setTimeout(r, 0));
+    const [address, , password] = [...document.querySelectorAll<HTMLElement>("[data-popper-positioner] input, [role=dialog] input")];
+    const save = [...document.querySelectorAll<HTMLElement>("button")].find((b) => b.textContent === "Save")!;
+    const tab = (from: HTMLElement, shiftKey = false) => {
+      from.focus();
+      const e = new KeyboardEvent("keydown", { key: "Tab", shiftKey, bubbles: true, cancelable: true });
+      from.dispatchEvent(e);
+      return e.defaultPrevented;
+    };
+    expect(tab(address)).toBe(false);
+    expect(tab(password, true)).toBe(false);
+    expect(tab(save)).toBe(true);
+    expect(document.activeElement).toBe(address);
+    expect(tab(address, true)).toBe(true);
+    expect(document.activeElement).toBe(save);
   });
 });

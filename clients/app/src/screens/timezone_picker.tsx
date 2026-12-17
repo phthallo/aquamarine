@@ -87,7 +87,7 @@ export function TimezonePicker(props: { value: string; onChange: (zone: string) 
       <PopoverTrigger as="button" type="button" id={props.id} class={`tz-trigger ${props.class || ""}`} aria-label={props.label} title={props.title || props.label}>
         <span class="name">{current()?.label || etcZoneLabel(props.value) || props.value}</span>
       </PopoverTrigger>
-      <PopoverContent class="tz-picker">
+      <PopoverContent class="tz-picker" trapFocus>
         <input
           type="search"
           class="tz-search"
