@@ -247,10 +247,13 @@
 /* Text on a 14% tint of the swatch: darkened on light surfaces, where the
    plain swatch falls under 4.5:1 for all but violet. */
 :is(.c-gray, .c-blue, .c-teal, .c-green, .c-amber, .c-rose, .c-violet) { --c-ink: color-mix(in srgb, var(--c) 85%, #000); }
-/* For browsers without color-mix(): these mixes worked out, and scrollbar
-   thumbs that would otherwise fall back to transparent. */
+/* For browsers without color-mix(): these mixes worked out, scrollbar thumbs
+   that would otherwise fall back to transparent, and the tokens' mixes, which
+   the server's pages read from this file without the app's build step. */
 @supports not (color: color-mix(in srgb, red, red)) {
-  :root { --scroll-thumb: var(--line-strong); --scroll-thumb-hover: var(--ink-3); }
+  :root { --state-hover: transparent; --scroll-thumb: var(--line-strong); --scroll-thumb-hover: var(--ink-3); }
+  [data-theme="dark"] { --accent-soft: var(--bg); --accent-text: #fff; }
+  @media (prefers-color-scheme: dark) { [data-theme="system"] { --accent-soft: var(--bg); --accent-text: #fff; } }
   .c-gray { --c-ink: #5b5b57; } .c-blue { --c-ink: #2851b1; } .c-teal { --c-ink: #0d6c6f; } .c-green { --c-ink: #25683b; }
   .c-amber { --c-ink: #8b5106; } .c-rose { --c-ink: #a2314d; } .c-violet { --c-ink: #5339ab; }
 }

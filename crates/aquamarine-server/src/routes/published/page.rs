@@ -624,7 +624,54 @@ fn token_css(tokens: &SchemeTokens) -> String {
             "@media (prefers-color-scheme: dark) {{ :root[data-theme=\"system\"] {{ {d} }} }}"
         ));
     }
-    parts.join("\n")
+    let css = parts.join("\n");
+    if !css.contains("color-mix(") {
+        return css;
+    }
+    format!(
+        "{css}\n@supports not (color: color-mix(in srgb, red, red)) {{ {} }}",
+        without_color_mix(&css)
+    )
+}
+
+/// `css` with each `color-mix(in <space>, a p%, b)` replaced by the colour
+/// with more weight, the second on a tie: the rule color_mix_fallback.ts
+/// uses for custom properties, for browsers without color-mix().
+fn without_color_mix(css: &str) -> String {
+    let mut out = String::new();
+    let mut rest = css;
+    while let Some(at) = rest.find("color-mix(") {
+        out.push_str(&rest[..at]);
+        let start = at + "color-mix(".len();
+        let mut depth = 1;
+        let Some(end) = rest[start..].find(|c| {
+            depth += match c {
+                '(' => 1,
+                ')' => -1,
+                _ => 0,
+            };
+            depth == 0
+        }) else {
+            out.push_str(&rest[at..]);
+            return out;
+        };
+        // The second colour is a token or var() without commas; the first
+        // may be rgb(…) with them.
+        let (head, second) = rest[start..start + end]
+            .rsplit_once(", ")
+            .unwrap_or(("", &rest[start..start + end]));
+        let first = head.split_once(", ").map_or("", |(_, first)| first);
+        let weighted = first
+            .rsplit_once(' ')
+            .and_then(|(colour, w)| Some((colour, w.strip_suffix('%')?.parse::<f64>().ok()?)));
+        out.push_str(match weighted {
+            Some((colour, w)) if w > 50.0 => colour,
+            _ => second,
+        });
+        rest = &rest[start + end + 1..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// The app icon in the look's accent (`applyFavicon`): one per scheme the
@@ -710,6 +757,31 @@ mod tests {
         assert!(
             !css.contains("</") && !in_style(&look.css).contains("</"),
             "{css}"
+        );
+    }
+
+    #[test]
+    fn token_mixes_get_plain_colours_for_browsers_without_color_mix() {
+        let look = Look::of(&json!({
+            "tokens": { "light": { "accent": "rgb(10, 20, 30)", "line": "red", "ink-2": "blue" } }
+        }));
+        let css = token_css(&look.tokens);
+        let (modern, old) = css
+            .split_once("\n@supports not (color: color-mix(in srgb, red, red)) {")
+            .expect(&css);
+        assert!(
+            modern.contains("--accent-soft: color-mix(in srgb, rgb(10, 20, 30) 18%, var(--bg));"),
+            "{css}"
+        );
+        assert!(old.contains("--accent-soft: var(--bg);"), "{css}");
+        assert!(
+            old.contains("--line-strong: red;") && old.contains("--ink-3: blue;"),
+            "{css}"
+        );
+        assert!(!old.contains("color-mix("), "{css}");
+        assert!(
+            !token_css(&Look::of(&json!({ "tokens": { "light": { "radius": "4px" } } })).tokens)
+                .contains("@supports")
         );
     }
 

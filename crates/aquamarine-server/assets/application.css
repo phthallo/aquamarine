@@ -277,6 +277,10 @@ select { appearance: auto; }
 .check-btn.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 .chip { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; padding: 1px 7px; border-radius: 999px; background: var(--surface-2); color: var(--ink-2); line-height: 1.6; white-space: nowrap; }
 .chip.proj { background: color-mix(in srgb, var(--c) 14%, var(--bg)); color: var(--c); }
+/* Each `@supports not (color: color-mix(...))` block gives the rule before it
+   plain colours for browsers without color-mix(), such as Chrome 109, by the
+   rules in clients/app/src/color_mix_fallback.ts. */
+@supports not (color: color-mix(in srgb, red, red)) { .chip.proj { background: var(--bg); } }
 .chip.tag::before { content: "#"; opacity: 0.6; }
 .chip.danger { background: var(--danger-bg); color: var(--danger); }
 .chip.ok { background: var(--ok-bg); color: var(--ok); }
@@ -358,6 +362,7 @@ select { appearance: auto; }
 .vmatrix { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .vmatrix .vcol:first-child { background: color-mix(in srgb, var(--danger) 8%, var(--surface)); }
 .vmatrix .vcol:nth-child(2) { background: color-mix(in srgb, var(--accent) 8%, var(--surface)); }
+@supports not (color: color-mix(in srgb, red, red)) { .vmatrix .vcol:first-child, .vmatrix .vcol:nth-child(2) { background: var(--surface); } }
 .vnav { display: flex; align-items: center; gap: 4px; margin-bottom: 12px; }
 .vnav .range { margin-left: 8px; font-weight: 500; }
 .vcal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); border: 1px solid var(--line); border-radius: var(--radius-lg); overflow: hidden; background: var(--line); gap: 1px; }
@@ -382,6 +387,7 @@ select { appearance: auto; }
 .week .gutter { font-size: 11px; color: var(--ink-3); text-align: right; padding: 0 4px; font-variant-numeric: tabular-nums; }
 .week .col { position: relative; border-left: 1px solid var(--line); }
 .week .col.today { background: color-mix(in srgb, var(--accent) 4%, var(--bg)); }
+@supports not (color: color-mix(in srgb, red, red)) { .week .col.today { background: var(--bg); } }
 .week .hour { height: 48px; border-top: 1px solid var(--line); }
 .week .block {
   position: absolute; left: 3px; right: 3px; border-radius: 4px; padding: 2px 6px; font-size: 12px; overflow: hidden;
@@ -461,6 +467,7 @@ select { appearance: auto; }
   --callout-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z'/%3E%3Cpath d='m15 5 4 4'/%3E%3C/svg%3E");
   border: 1px solid color-mix(in srgb, var(--callout) 45%, var(--line)); background: var(--callout-bg); border-radius: var(--radius); padding: 10px 14px; margin: 0 0 12px;
 }
+@supports not (color: color-mix(in srgb, red, red)) { .prose .callout { border: 1px solid var(--line); } }
 .prose .callout p { margin: 0 0 6px; }
 .prose .callout p:last-child { margin-bottom: 0; }
 .prose .callout-title { position: relative; padding-left: 24px; font-weight: 600; color: var(--callout); }
@@ -468,6 +475,7 @@ select { appearance: auto; }
 .prose .callout[data-callout="info"] { --callout-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Cpath d='M12 16v-4'/%3E%3Cpath d='M12 8h.01'/%3E%3C/svg%3E"); }
 .prose .callout[data-callout="todo"] { --callout-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Cpath d='m16 9-5.5 5.5L8 12'/%3E%3C/svg%3E"); }
 .prose .callout[data-callout="abstract"], .prose .callout[data-callout="summary"], .prose .callout[data-callout="tldr"], .prose .callout[data-callout="tip"], .prose .callout[data-callout="hint"], .prose .callout[data-callout="important"] { --callout: color-mix(in srgb, var(--ok) 55%, var(--accent)); --callout-bg: color-mix(in srgb, var(--callout) 12%, var(--bg)); }
+@supports not (color: color-mix(in srgb, red, red)) { .prose .callout[data-callout="abstract"], .prose .callout[data-callout="summary"], .prose .callout[data-callout="tldr"], .prose .callout[data-callout="tip"], .prose .callout[data-callout="hint"], .prose .callout[data-callout="important"] { --callout: var(--ok); --callout-bg: var(--bg); } }
 .prose .callout[data-callout="abstract"], .prose .callout[data-callout="summary"], .prose .callout[data-callout="tldr"] { --callout-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='8' height='4' x='8' y='2' rx='1' ry='1'/%3E%3Cpath d='M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2'/%3E%3Cpath d='M12 11h4'/%3E%3Cpath d='M12 16h4'/%3E%3Cpath d='M8 11h.01'/%3E%3Cpath d='M8 16h.01'/%3E%3C/svg%3E"); }
 .prose .callout[data-callout="tip"], .prose .callout[data-callout="hint"], .prose .callout[data-callout="important"] { --callout-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3q1 4 4 6.5t3 5.5a1 1 0 0 1-14 0 5 5 0 0 1 1-3 1 1 0 0 0 5 0c0-2-1.5-3-1.5-5q0-2 2.5-4'/%3E%3C/svg%3E"); }
 .prose .callout[data-callout="success"], .prose .callout[data-callout="check"], .prose .callout[data-callout="done"] { --callout: var(--ok); --callout-bg: var(--ok-bg); --callout-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E"); }
@@ -479,6 +487,7 @@ select { appearance: auto; }
 .prose .callout[data-callout="danger"], .prose .callout[data-callout="error"] { --callout-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M15.914 4a1.5 1.5 0 00-2.474-1.561l-9 9A1.5 1.5 0 005.5 14h4.002a.5.5 0 01.471.666L8.086 20a1.5 1.5 0 002.475 1.56l9-9A1.5 1.5 0 0018.5 10h-3.997a.5.5 0 01-.472-.667z'/%3E%3C/svg%3E"); }
 .prose .callout[data-callout="bug"] { --callout-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 20v-9'/%3E%3Cpath d='M14 7a4 4 0 0 1 4 4v3a6 6 0 0 1-12 0v-3a4 4 0 0 1 4-4z'/%3E%3Cpath d='M14.12 3.88 16 2'/%3E%3Cpath d='M21 21a4 4 0 0 0-3.81-4'/%3E%3Cpath d='M21 5a4 4 0 0 1-3.55 3.97'/%3E%3Cpath d='M22 13h-4'/%3E%3Cpath d='M3 21a4 4 0 0 1 3.81-4'/%3E%3Cpath d='M3 5a4 4 0 0 0 3.55 3.97'/%3E%3Cpath d='M6 13H2'/%3E%3Cpath d='m8 2 1.88 1.88'/%3E%3Cpath d='M9 7.13V6a3 3 0 1 1 6 0v1.13'/%3E%3C/svg%3E"); }
 .prose .callout[data-callout="example"] { --callout: color-mix(in srgb, var(--accent) 55%, var(--danger)); --callout-bg: color-mix(in srgb, var(--callout) 12%, var(--bg)); --callout-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 5h.01'/%3E%3Cpath d='M3 12h.01'/%3E%3Cpath d='M3 19h.01'/%3E%3Cpath d='M8 5h13'/%3E%3Cpath d='M8 12h13'/%3E%3Cpath d='M8 19h13'/%3E%3C/svg%3E"); }
+@supports not (color: color-mix(in srgb, red, red)) { .prose .callout[data-callout="example"] { --callout: var(--accent); --callout-bg: var(--bg); } }
 .prose .callout[data-callout="quote"], .prose .callout[data-callout="cite"] { --callout: var(--ink-2); --callout-bg: var(--surface); --callout-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M16 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z'/%3E%3Cpath d='M5 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z'/%3E%3C/svg%3E"); }
 /* Column layouts. A column's share of the row is its data-width, a whole
    percent from 1 to 99; in a narrow container the columns stack. */

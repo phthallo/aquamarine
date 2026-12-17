@@ -56,6 +56,8 @@ body.site:has(> .home) svg.logo { display: inline-block; }
 /* The dusk: application.css --dusk-gradient, dot stars, and the app's
    light background as its text in every theme. */
 .home-dusk { --dusk-ink: #faf7f2; --dusk-ink-2: color-mix(in srgb, var(--dusk-ink) 78%, var(--dusk-1)); color: var(--dusk-ink); }
+/* The same mix worked out, for browsers without color-mix(). */
+@supports not (color: color-mix(in srgb, red, red)) { .home-dusk { --dusk-ink-2: #caced5; } }
 .home-hero { padding: clamp(56px, 7vw, 96px) 0 0; background: url("grain-26.png"), var(--dusk-gradient); }
 /* The band ends in navy and steel only, so its text keeps AA contrast. */
 .home-ch.is-close { padding: 120px 0 160px; background: url("grain-26.png"), linear-gradient(180deg, var(--dusk-0) 0%, var(--dusk-1) 70%, var(--dusk-2) 100%); }
