@@ -1,4 +1,4 @@
-import { createSignal, createEffect, createMemo, on, onCleanup, For, Index, Match, Show, Switch } from "solid-js";
+import { createSignal, createEffect, createMemo, lazy, on, onCleanup, For, Index, Match, Show, Switch } from "solid-js";
 import { Sun, Repeat, FileText, Search, Bell, Plus, Settings, Timer, RefreshCw, CloudOff, NotebookPen, Puzzle, Rows3, FolderPlus, RotateCw, Moon, SunMoon, FolderOpen, MessageSquare, SquarePlus, LogOut, ArrowLeftRight, CircleStop, SquareCheck, Menu, Folder, Inbox, MessageCircle, X, LayoutGrid, Circle, ChevronDown } from "lucide-solid";
 import { hostFor, whenHost } from "../extensions/hosts";
 import { keptViews } from "../extensions/kept_views";
@@ -55,6 +55,8 @@ import { nextTask } from "../next_task";
 // The web page has <base href="/client/">, which a bare "#/route" would
 // resolve against, leaving an address the server does not serve.
 const hashUrl = (route: string) => `${location.pathname}${location.search}#/${route}`;
+// Where Back and Forward show, history_nav replaces this to number each entry.
+let pushRoute = (route: string) => { location.hash = `#/${route}`; };
 const prefetchSettings = () => preloadRoutes(["settings"]);
 
 // What the shell builds into the active tab. Solid screens mount under this
@@ -322,7 +324,7 @@ export function Shell(props: { store: Store }) {
     document.removeEventListener("keydown", pressed, true);
   });
 
-  const goNow = (path: string) => { location.hash = `#/${path}`; };
+  const goNow = (path: string) => pushRoute(path);
   const opener = clickOpener({
     enabled: () => doubleClickOpensTab(s.preferences) && !window.matchMedia?.(TOUCH_PHONE).matches,
     delay: () => doubleClickMs(s.preferences),
@@ -358,6 +360,16 @@ export function Shell(props: { store: Store }) {
   followLauncher(nav);
   const [eink, setEink] = createSignal(einkOn());
   onCleanup(onDisplayChange(() => setEink(einkOn())));
+  // Back and Forward where no browser toolbar offers them: the apps, e-ink
+  // mode and the installed web app. Their code loads only there.
+  const installed = !!window.matchMedia?.("(display-mode: standalone)").matches;
+  const historyShown = () => inTauri() || installed || eink();
+  // Loading starts the numbering again, so after a sign-in Back stops there.
+  const HistoryButtons = lazy(() => import("../ui/history-buttons").then((m) => {
+    pushRoute = m.startHistory(isMac(), desktopKeys(), s);
+    return { default: m.HistoryButtons };
+  }));
+  const historyControls = (size: "md" | "touch" = "md") => <Show when={historyShown()}><HistoryButtons size={size} /></Show>;
   // On an e-ink display the Notes screen is the notes list, so the Notes
   // panel beside it closes and the Notes link shows in the icon column.
   const notesScreenOnly = () => eink() && route().split("/")[0] === "pages" && !narrow();
@@ -381,7 +393,7 @@ export function Shell(props: { store: Store }) {
       </Show>
     );
   };
-  const ws = workspace(s, nav, { onTabChange, restoreTab: !location.hash, lead: sidebarToggle });
+  const ws = workspace(s, nav, { onTabChange, restoreTab: !location.hash, lead: () => <>{sidebarToggle()}{historyControls()}</> });
 
   // The active tab moved: show its route, rebuilding when the hash already
   // matches (two tabs can share a route with different filters).
@@ -392,7 +404,7 @@ export function Shell(props: { store: Store }) {
       // Shown now, not at the hashchange: when the hash changes again before
       // that event, it reads the newer hash, and a newer hash equal to the
       // old route would then leave this tab showing a route it is not at.
-      location.hash = `#/${tab.route}`;
+      pushRoute(tab.route);
       navigate();
     }
     hostFor(s)?.viewChanged(ws.view());
@@ -930,6 +942,7 @@ export function Shell(props: { store: Store }) {
     <div class="app" ref={app} classList={{ "drawer-open": drawer() }} style={{ "--sidebar": `${sidebar.width()}px` }}>
       <a class="skip-link" href="#main" onClick={skipToMain}>Skip to main content</a>
       <header class="mobile-bar">
+        {historyControls("touch")}
         <IconButton size="touch" label="Open sidebar" onClick={() => setDrawer(true)} aria-expanded={drawer() ? "true" : "false"}><Menu size={18} /></IconButton>
         {ws.switcher}
         <IconButton size="touch" class="bell" label={bellLabel()} aria-haspopup="dialog" aria-expanded={notifOpen() ? "true" : "false"} onClick={() => setNotifOpen(true)}>
@@ -982,7 +995,7 @@ export function Shell(props: { store: Store }) {
               </div>
               <div class="rail-nav">{sideNav()}</div>
               <div class="rail-end">
-                <Show when={!toggleInStrip()}>{sidebarToggle()}</Show>
+                <Show when={!toggleInStrip()}>{historyControls()}{sidebarToggle()}</Show>
                 <Popover open={notifOpen()} onOpenChange={setNotifOpen} placement="right-end">
                   <PopoverTrigger as={IconButton} label="Notifications" aria-description={store().attentionCount ? `${store().attentionCount} new` : undefined}>
                     <Bell size={16} />

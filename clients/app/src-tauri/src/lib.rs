@@ -7,6 +7,8 @@
 mod android_folder;
 mod crash;
 mod device_key;
+#[cfg(target_os = "linux")]
+mod history_buttons;
 mod keys;
 #[cfg(desktop)]
 mod launcher;
@@ -119,7 +121,9 @@ pub fn run() {
     #[cfg(desktop)]
     let builder = launcher::plugins(builder);
     #[cfg(target_os = "linux")]
-    let builder = builder.plugin(pinch::plugin());
+    let builder = builder
+        .plugin(pinch::plugin())
+        .plugin(history_buttons::plugin());
     builder
         .plugin(navigation_guard())
         .plugin(tauri_plugin_opener::init())

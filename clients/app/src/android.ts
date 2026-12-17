@@ -2,8 +2,9 @@
 // and the shade of the system bars' icons.
 import { onBackButtonPress } from "@tauri-apps/api/app";
 import { activeScheme } from "./theme";
-import { confirm } from "./screens/confirm";
 import { startEink } from "./eink_auto";
+import { canGoBack, replaceHash } from "./history_nav";
+import { closeLayer, holdUnsaved } from "./ui/history-buttons";
 
 declare global {
   interface Window {
@@ -12,44 +13,19 @@ declare global {
   }
 }
 
-// Dialogs, sheets, menus and the drawer all close on Escape. Kobalte marks
-// a layer that is animating closed with data-closed. An extension frame
-// with a menu open carries data-open-layer (frame_host.ts).
-const OPEN_LAYER = "dialog[open], [role=dialog], [role=alertdialog], [role=menu], [aria-expanded=true][aria-label='Open sidebar'], [data-open-layer]";
-const openLayers = () => [...document.querySelectorAll(OPEN_LAYER)].filter((el) => !el.hasAttribute("data-closed")).length;
-
-function pressEscape() {
-  const target = document.activeElement instanceof HTMLElement ? document.activeElement : document.body;
-  target.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, bubbles: true, cancelable: true }));
-}
-
-// Back closes what is open on top, then goes back through the routes, then
-// to the start page, and only there leaves the app. A layer that ignores
-// Escape does not hold Back. Returns false when the app should leave.
-export function back(startRoute: string, canGoBack: boolean): boolean {
-  const open = openLayers();
-  if (open > 0) {
-    pressEscape();
-    if (openLayers() < open) return true;
-  }
-  // An extension form with changes asks before Back drops them, as its own
-  // Cancel does.
-  const unsaved = [...document.querySelectorAll<HTMLElement>("[data-unsaved]")].find((el) => typeof el.checkVisibility !== "function" || el.checkVisibility());
-  if (unsaved) {
-    void confirm("Discard changes?", { action: "Discard", danger: true }).then((ok) => {
-      if (!ok) return;
-      unsaved.removeAttribute("data-unsaved");
-      if (!back(startRoute, canGoBack)) window.aquamarineAndroid?.leave();
-    });
-    return true;
-  }
-  if (canGoBack) {
+// Back closes what is open on top, then goes back through this visit's
+// routes, then to the start page, and only there leaves the app. Returns
+// false when the app should leave. `webviewBack` is Tauri's canGoBack.
+export function back(startRoute: string, webviewBack: boolean): boolean {
+  if (closeLayer()) return true;
+  if (holdUnsaved(() => { if (!back(startRoute, webviewBack)) window.aquamarineAndroid?.leave(); })) return true;
+  if (webviewBack && canGoBack()) {
     history.back();
     return true;
   }
   const route = location.hash.replace(/^#\/?/, "");
   if (route && route.split("/")[0] !== startRoute.split("/")[0]) {
-    location.replace(`#/${startRoute}`);
+    replaceHash(startRoute);
     return true;
   }
   return false;
