@@ -89,6 +89,9 @@
   --font: var(--font-sans);
   --space: 8px;
   --row: 40px;
+  /* The tab strip, every pane header and the sidebar's header row, so the
+     lines under them meet. */
+  --bar: 36px;
   /* The only sizes a style preset may change (theme_styles.ts); a preset
      sets none of the layout properties themselves. */
   --check-size: 20px;
@@ -789,7 +792,7 @@ dialog { border: 1px solid var(--line); border-radius: var(--radius-lg); backgro
   /* --row also keeps task rows apart by at least the Done circle's hit area.
      It comes after [data-density], so compact density keeps 44px rows here.
      Rows that take less than --row on fine pointers take all of it here. */
-  :root { --btn-h: 44px; --btn-h-sm: 44px; --btn-h-lg: 48px; --row: 44px; }
+  :root { --btn-h: 44px; --btn-h-sm: 44px; --btn-h-lg: 48px; --row: 44px; --bar: 44px; }
   .icon-btn { min-width: 44px !important; min-height: 44px !important; }
   :root .overflow-more { min-width: 44px; }
   :root [role^="menuitem"] { min-height: var(--row); }
@@ -800,7 +803,6 @@ dialog { border: 1px solid var(--line); border-radius: var(--radius-lg); backgro
   :root .vcard.compact .check-btn::before { inset: -3px calc(50% - 22px); }
   :root .tree-row { min-height: var(--row); padding-block: 0; }
   :root .page-tree .tree-menu { width: 44px; height: 44px; }
-  :root .workspace { --bar: 44px; }
   /* Room for the 44px close button inside the tab. */
   :root .tab { min-height: 43px; padding-right: 48px; }
   :root .wtab { padding-right: 46px; }

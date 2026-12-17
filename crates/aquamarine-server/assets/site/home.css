@@ -169,12 +169,13 @@ body.site:has(> .home) svg.logo { display: inline-block; }
 .home-win { height: 620px; grid-template-columns: 284px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; font-size: var(--text-md); }
 .home-win svg { flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .home-win .home-app-side { flex-direction: row; padding: 0; gap: 0; overflow: hidden; background: var(--surface-2); }
-/* The logo and the panel's first row share a 52px header with one line under
-   both; the column's right border starts below it. */
+/* The logo and the panel's first row share a header as tall as the tab strip
+   (--bar), with one line under both at the strip's line; the column's right
+   border starts below it. */
 .home-col { position: relative; display: flex; flex: none; flex-direction: column; width: 56px; }
-.home-col::after { content: ""; position: absolute; top: 52px; right: 0; bottom: 0; width: 1px; background: var(--line); }
+.home-col::after { content: ""; position: absolute; top: var(--bar); right: 0; bottom: 0; width: 1px; background: var(--line); }
 .home-col-end { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 0; }
-.home-col-end:first-child { position: relative; box-sizing: border-box; height: 52px; }
+.home-col-end:first-child { position: relative; box-sizing: border-box; justify-content: center; height: var(--bar); padding: 0; }
 .home-col-end:first-child::after { content: ""; position: absolute; left: 10px; right: 0; bottom: 0; height: 1px; background: var(--line); }
 .home-col-end:last-child { margin-top: auto; }
 .home-col-btn { display: grid; place-items: center; width: 40px; height: 36px; color: var(--ink-3); }
@@ -194,7 +195,7 @@ body.site:has(> .home) svg.logo { display: inline-block; }
 /* The panel's head (app.css .panel-head and .note-actions): the workspace
    name hugging its caret, search at the right, then New note with its menu
    and New folder between two lines. */
-.home-panel-head { position: relative; box-sizing: border-box; display: flex; align-items: center; gap: 2px; height: 52px; padding: 0 8px; }
+.home-panel-head { position: relative; box-sizing: border-box; display: flex; align-items: center; gap: 2px; height: var(--bar); padding: 0 8px; }
 .home-panel-head::after { content: ""; position: absolute; left: 0; right: 10px; bottom: 0; height: 1px; background: var(--line); }
 .home-ws { display: flex; flex: 0 1 auto; align-items: center; gap: 6px; min-width: 0; height: 32px; padding: 0 8px; font-size: 14px; font-weight: 600; color: var(--ink); }
 .home-ws span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -215,13 +216,13 @@ body.site:has(> .home) svg.logo { display: inline-block; }
 @media (hover: hover) { .home-tree button:hover { background: var(--state-hover, var(--surface)); color: var(--ink); } }
 .home-tree button::before, .home-index button::before { content: attr(data-icon); width: 16px; flex: none; font-size: 12px; text-align: center; }
 .home-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-.home-tabs { display: flex; align-items: center; gap: 10px; padding: 6px 8px 0; background: var(--surface-2); border-bottom: 1px solid var(--line); font-size: 13px; color: var(--ink-2); }
+.home-tabs { display: flex; align-items: center; gap: 10px; box-sizing: border-box; height: var(--bar); padding: 0 8px; background: var(--surface-2); border-bottom: 1px solid var(--line); font-size: 13px; color: var(--ink-2); }
 .home-tabs > [data-label] { display: inline-flex; }
-.home-tabs > .home-sidebar-toggle { margin-bottom: 4px; color: var(--ink-3); }
-.home-tabs > .home-tab { display: inline-flex; align-items: center; gap: 12px; padding: 5px 10px 5px 12px; background: var(--bg); border: 1px solid var(--line); border-bottom: 0; border-radius: 6px 6px 0 0; margin-bottom: -1px; color: var(--ink); }
+.home-tabs > .home-sidebar-toggle { color: var(--ink-3); }
+.home-tabs > .home-tab { align-self: flex-end; display: inline-flex; align-items: center; gap: 12px; padding: 5px 10px 5px 12px; background: var(--bg); border: 1px solid var(--line); border-bottom: 0; border-radius: 6px 6px 0 0; margin-bottom: -1px; color: var(--ink); }
 .home-tabs b { font-weight: 400; }
 .home-tabs svg { width: 13px; height: 13px; }
-.home-tabs .home-icons { margin: 0 4px 4px auto; }
+.home-tabs .home-icons { margin: 0 4px 0 auto; }
 .home-bar-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; padding-right: 22px; font-size: 13px; }
 .home-abtn svg { width: 14px; height: 14px; margin-right: 7px; }
 .home-abtn.is-select svg { margin: 0 0 0 8px; }
