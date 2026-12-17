@@ -615,10 +615,8 @@ async function folderState(id) {
 function settingsPage(folder, state) {
   const removed = state === "removed";
   const problem = removed ? html`<small class="ext-field-error" role="alert">The folder was removed. Pick another.</small>` : null;
-  return html`${back()}<header><h1>Personal settings</h1></header>` +
-    html`<form class="ext-form ext-reading" data-action="save_settings"><label class="ext-field${removed ? " invalid" : ""}"><span>Folder for new pages</span>${ui.notePicker("folder", removed ? "" : folder, { kind: "folder" })}` +
-    html`<small>With none, new pages go in the System folder. Existing pages stay where they are.</small>${problem}</label>` +
-    html`<div class="form-actions"><button type="submit" class="btn-primary">Save</button></div></form>`;
+  const field = html`<label class="ext-field${removed ? " invalid" : ""}"><span>Folder for new pages</span>${ui.notePicker("folder", removed ? "" : folder, { kind: "folder" })}<small>With none, new pages go in the System folder. Existing pages stay where they are.</small>${problem}</label>`;
+  return ui.formPage({ back: { label: "Personal", go: "" }, title: "Personal settings", action: "save_settings", fields: [field] });
 }
 
 function createdBy(run) {
