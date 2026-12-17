@@ -361,12 +361,24 @@ function notAFolder(e) {
   return String(e?.message || e).includes(NOT_A_FOLDER);
 }
 
-// `settings.set` replaces every setting, so each write starts from the saved ones.
+// Where `state` exists, what Personal saves (the folder for new pages, the
+// pages filed and opened, the questions asked) follows the person to each of
+// their devices; an older app keeps it on this device.
+function stored() {
+  return aquamarine.state || aquamarine.settings;
+}
+
+// What is saved, or nothing before this device has synced, such as offline.
+function savedValues() {
+  return stored().get().catch(() => ({}));
+}
+
+// `set` replaces everything saved, so each write starts from the saved values.
 // Writes go one at a time, so filing pages and opening one don't drop each other's change.
-let settingsWrite = Promise.resolve();
-function saveSettings(changes) {
-  const run = settingsWrite.then(async () => aquamarine.settings.set({ ...(await aquamarine.settings.get()), ...changes }));
-  settingsWrite = run.catch(() => {});
+let saving = Promise.resolve();
+function save(changes) {
+  const run = saving.then(async () => stored().set({ ...(await stored().get()), ...changes }));
+  saving = run.catch(() => {});
   return run;
 }
 
@@ -412,19 +424,12 @@ function questionFor(asked, today) {
   return due ? next : null;
 }
 
-// Where `state` exists the questions asked and answered follow the person
-// to each of their devices; an older app keeps them on this device.
-function askedStore() {
-  return aquamarine.state || aquamarine.settings;
-}
-
 async function loadAsked() {
-  return (await askedStore().get()).questions || {};
+  return (await stored().get()).questions || {};
 }
 
-async function saveAsked(asked) {
-  const store = askedStore();
-  return store.set({ ...(await store.get()), questions: asked });
+function saveAsked(asked) {
+  return save({ questions: asked });
 }
 
 function unanswered(asked) {
@@ -628,7 +633,7 @@ function fileNewPages(notes, status) {
   const run = status?.last_run;
   if (filing || !run || run.status === "running") return filing;
   filing = (async () => {
-    const saved = await aquamarine.settings.get();
+    const saved = await stored().get();
     const filed = saved.filed?.run === run.id ? saved.filed.ids : [];
     const made = new Set(createdBy(run).filter((id) => !filed.includes(id)));
     const fresh = notes.filter((n) => made.has(n.id) && tagged(n));
@@ -640,7 +645,7 @@ function fileNewPages(notes, status) {
     const folder = saved.folder && (await folderState(saved.folder)) !== "removed" ? saved.folder : system;
     if (!folder) return;
     for (const n of moving) if (n.parent_id !== folder) await aquamarine.notes.update(n.id, { parent_id: folder });
-    await saveSettings({ filed: { run: run.id, ids: [...filed, ...moving.map((n) => n.id)] } });
+    await save({ filed: { run: run.id, ids: [...filed, ...moving.map((n) => n.id)] } });
   })().catch(() => {}).finally(() => { filing = null; });
   return filing;
 }
@@ -733,7 +738,7 @@ aquamarine.views.register({
     }
     if (path === "relationships") return relationshipsPage((await oldRecords()).relationships);
     if (path === "settings") {
-      const { folder } = await aquamarine.settings.get();
+      const { folder } = await savedValues();
       return settingsPage(folder || "", folder ? await folderState(folder) : "ok");
     }
     // Offline, the index still lists the notes this device has synced.
@@ -742,7 +747,7 @@ aquamarine.views.register({
       aquamarine.notes.list(),
       oldRecords().catch(() => none),
       aquamarine.workflows.status(WORKFLOW).catch(() => undefined),
-      aquamarine.settings.get(),
+      savedValues(),
       // An app from before workspace.dateFormat has no such method.
       Promise.resolve().then(() => aquamarine.workspace.dateFormat()).catch(() => "day_month"),
       // Unsynced, such as offline, the block is left out.
@@ -759,7 +764,7 @@ aquamarine.views.register({
     // A removed folder means no folder: the page goes at the top level.
     if (name === "new_page") {
       const page = { title: "Untitled", body: `${frontmatter("theme")}\n` };
-      const { folder } = await aquamarine.settings.get();
+      const { folder } = await savedValues();
       const note = await aquamarine.notes.create(folder ? { ...page, parent_id: folder } : page).catch((e) => {
         if (folder && notAFolder(e)) return aquamarine.notes.create(page);
         throw e;
@@ -779,16 +784,17 @@ aquamarine.views.register({
       if (folder && (await folderState(folder)) !== "ok") throw new Error(NOT_A_FOLDER);
       // Pages already made, the last run's too, stay where they are.
       const run = (await aquamarine.workflows.status(WORKFLOW).catch(() => null))?.last_run;
-      await saveSettings({ folder, ...(run && { filed: { run: run.id, ids: createdBy(run) } }) });
+      await save({ folder, ...(run && { filed: { run: run.id, ids: createdBy(run) } }) });
       return { go: "", toast: "Saved" };
     }
     if (name === "open_page" && data.value) {
       const id = String(data.value);
       const run = (await aquamarine.workflows.status(WORKFLOW).catch(() => null))?.last_run;
       if (run) {
-        const saved = await aquamarine.settings.get();
+        // Offline the page still opens; it is marked read once this device syncs.
+        const saved = await savedValues();
         const opened = saved.opened?.run === run.id ? saved.opened.ids : [];
-        if (!opened.includes(id)) await saveSettings({ opened: { run: run.id, ids: [...opened, id] } });
+        if (!opened.includes(id)) await save({ opened: { run: run.id, ids: [...opened, id] } }).catch(() => {});
       }
       aquamarine.workspace.open(`page/${id}`);
       return;

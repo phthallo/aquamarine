@@ -2919,7 +2919,7 @@ describe("extension tabs", () => {
     host.open = () => {};
     const render = async (path = "") => { const el = document.createElement("div"); el.innerHTML = sanitizeView(await host.renderView("personal", "personal", path)); return el; };
     const create = async (title: string) => (await host.call("personal", "notes.create", [{ title, body: "---\ntags: [personal]\ncategory: theme\n---\n" }]) as { id: string }).id;
-    const writes = () => server.state.requests.filter((r: any) => (r.method === "POST" && r.path === "/pages") || r.method === "PATCH");
+    const writes = () => server.state.requests.filter((r: any) => r.path.startsWith("/pages") && (r.method === "POST" || r.method === "PATCH"));
     const old = await create("Health");
     await host.viewAction("personal", "personal", "turn_on", {}, "");
     const workflow = server.state.workflows[0];
