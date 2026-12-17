@@ -26,9 +26,7 @@ function classesIn(source: string): Set<string> {
 // outside the toolkit. The list only shrinks: move a class onto the
 // toolkit (spec.json and docs/extensions/components.md), or rename it with
 // the extension's prefix and style it in its ui.style sheet.
-const KNOWN: Record<string, string[]> = {
-  recipes: ["vfilter"]
-};
+const KNOWN: Record<string, string[]> = {};
 
 const extensions = readdirSync(community, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
 
