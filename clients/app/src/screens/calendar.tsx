@@ -2,6 +2,7 @@ import { createSignal, createEffect, createMemo, lazy, on, onCleanup, For, Show 
 import { Dynamic } from "solid-js/web";
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
+import { noteOpened } from "../recent";
 import type { Nav, Screen } from "./shell";
 import type { AiAction, Autoplan, AutoplanPlacement, Calendar, CalendarDay, CalendarEvent, Page, Parsed, Project, Task } from "../types";
 import { movedEvent, pendingEvent } from "../ai_session";
@@ -935,6 +936,7 @@ const EVENT_EXTRAS: { key: EventExtra; label: string; icon: typeof Tag; focus: s
 export async function eventEditor(store: Store, options: EventEditorOptions): Promise<boolean> {
   // Its repeat rule is read and written by the WebAssembly.
   if (!wasmLoaded()) await wasmReady;
+  if (options.event?.id) noteOpened(store, "event", options.event.id);
   const result = await openDialog<boolean | { patch: Partial<Task>; parseTitle: boolean }>((close) => {
     options.signal?.addEventListener("abort", () => close(false), { once: true });
     const guard = unsavedGuard(() => close(false));

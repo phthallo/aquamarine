@@ -7,6 +7,7 @@ import { App } from "../src/app";
 import { finishTask } from "../src/notify";
 import { screen } from "./screen_media";
 import { preload } from "./preload";
+import { eventEditor } from "../src/screens/calendar";
 
 beforeAll(() => preload("screens/today", "screens/views", "screens/pages", "screens/settings", "screens/task_editor"));
 
@@ -36,6 +37,25 @@ async function run(query: string) {
 
 // CI runners under load need well over waitFor's 1 s default for lazy screens.
 const SLOW = 5000;
+
+// The palette's groups: each heading, and each row's label with the text
+// on its right (the kind, or a shortcut).
+function groups() {
+  return [...palette()!.querySelectorAll('[role="group"]')].map((g) => ({
+    title: document.getElementById(g.getAttribute("aria-labelledby")!)?.textContent,
+    rows: [...g.querySelectorAll('[role="option"]')].map((o) => [
+      [...o.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE).map((n) => n.textContent).join(""),
+      o.querySelector(".kind, kbd")?.textContent ?? ""
+    ])
+  }));
+}
+
+// Closes the task or event sheet that a row opened.
+async function closeSheet() {
+  const dialog = await waitFor(() => document.querySelector<HTMLElement>("[role=dialog]") ?? Promise.reject(new Error("no sheet")), { timeout: SLOW });
+  fireEvent.keyDown(dialog, { key: "Escape" });
+  await waitFor(() => expect(document.querySelector("[role=dialog]")).toBeNull(), { timeout: SLOW });
+}
 
 async function openPage(id: string) {
   location.hash = `#/page/${id}`;
@@ -72,24 +92,111 @@ describe("command palette", () => {
     expect(palette()).not.toBeNull();
   });
 
-  it("lists the notes opened on this device first while nothing is typed", async () => {
+  it("offers the notes, tasks and events opened lately with their kind and day, then the likely actions, while nothing is typed", async () => {
     localStorage.clear();
-    await boot({ pages: [
-      { id: "p1", title: "Home", icon: null, updated_at: "2026-11-01T10:00:00Z" },
-      { id: "p2", title: "Garden", icon: null, updated_at: "2026-11-01T10:00:00Z" }
-    ] });
+    const { store } = await boot({
+      preferences: { timezone: "UTC" },
+      pages: [
+        { id: "p1", title: "Home", icon: null, updated_at: "2026-11-01T10:00:00Z" },
+        { id: "p2", title: "Garden", icon: null, updated_at: "2026-11-01T10:00:00Z" }
+      ],
+      tasks: [
+        { id: "t1", title: "Pay rent", status: "inbox", due_on: "2026-11-03", position: 1, tags: [] },
+        { id: "t2", title: "Book train", status: "planned", scheduled_at: "2026-11-06T09:00:00Z", position: 2, tags: [] }
+      ],
+      events: [{ id: "e1", title: "Call with Priya", starts_at: "2026-11-03T12:00:00Z", ends_at: "2026-11-03T13:00:00Z", source: "aquamarine" }]
+    });
     await openPage("p2");
+    await run("Book train");
+    await closeSheet();
+    await run("Pay rent");
+    await closeSheet();
+    // Every screen opens an event through its editor.
+    void eventEditor(store, { event: store.cachedEvents().find((e) => e.id === "e1")! });
+    await waitFor(() => expect(document.querySelector(".event-editor")).not.toBeNull(), { timeout: SLOW });
+    await closeSheet();
+    await openPage("p1");
+
+    fireEvent.keyDown(document, { key: "k", altKey: true });
+    const [recent, actions] = await waitFor(() => {
+      const shown = groups();
+      expect(shown.map((g) => g.title)).toEqual(["Recent", "Actions"]);
+      return shown;
+    }, { timeout: SLOW });
+    expect(recent!.rows).toEqual([
+      ["Home", "Note"],
+      ["Call with Priya", "Event · 12:00"],
+      ["Pay rent", "Task · Today"],
+      ["Book train", "Task · Fri 6"],
+      ["Garden", "Note"]
+    ]);
+    // New note, New task, the note's own first action and Settings, with no kind beside them.
+    expect(actions!.rows.map(([label]) => label)).toEqual(["New note", "New task", expect.any(String), "Settings"]);
+    expect(actions!.rows.every(([, right]) => !/^(Go|Do|This page)$/.test(right!))).toBe(true);
+  }, SLOW * 3);
+
+  it.each([
+    ["set", ["Settlement plan", "Set up printer"]],
+    ["SET ", ["Settlement plan", "Set up printer"]],
+    ["settle", ["Settlement plan"]]
+  ])("lists matching records above at most two actions for %s, then the full search", async (query, records) => {
+    await boot({
+      pages: [{ id: "p1", title: "Settlement plan", body: "", icon: null, updated_at: "2026-11-01T10:00:00Z" }],
+      tasks: [{ id: "t1", title: "Set up printer", status: "inbox", position: 1, tags: [] }]
+    });
+    fireEvent.keyDown(document, { key: "k", altKey: true });
+    const input = await waitFor(() => palette()!.querySelector("input")!, { timeout: SLOW });
+    fireEvent.input(input, { target: { value: query } });
+    await wait(400);
+    const [results, actions] = groups();
+    expect(groups().map((g) => g.title)).toEqual(["Results", "Actions"]);
+    expect(results!.rows.map(([label]) => label)).toEqual(records);
+    expect(actions!.rows.length).toBeLessThanOrEqual(3);
+    expect(actions!.rows.at(-1)![0]).toBe(`Search everything for “${query.trim()}”`);
+    // Enter opens the first record.
+    expect(document.getElementById(input.getAttribute("aria-activedescendant")!)?.textContent).toContain(records[0]);
+  });
+
+  it("keeps the highlighted action when the server's results arrive above it", async () => {
+    await boot({ tasks: [{ id: "t1", title: "Switch to dark mode", status: "done", position: 1, tags: [] }] });
+    fireEvent.keyDown(document, { key: "k", altKey: true });
+    const input = await waitFor(() => palette()!.querySelector("input")!, { timeout: SLOW });
+    const active = () => document.getElementById(input.getAttribute("aria-activedescendant")!)?.textContent;
+    fireEvent.input(input, { target: { value: "dark mode" } });
+    await wait();
+    const before = active();
+    expect(before).toContain("Dark theme");
+    await waitFor(() => expect(groups().map((g) => g.title)).toEqual(["Results", "Actions"]), { timeout: SLOW });
+    expect(active()).toBe(before);
+  });
+
+  it("lists every matching action when no record matches", async () => {
+    await boot();
+    fireEvent.keyDown(document, { key: "k", altKey: true });
+    const input = await waitFor(() => palette()!.querySelector("input")!, { timeout: SLOW });
+    fireEvent.input(input, { target: { value: "settings" } });
+    await wait(400);
+    expect(groups().map((g) => g.title)).toEqual(["Actions"]);
+    expect(groups()[0]!.rows.filter(([label]) => label!.startsWith("Settings")).length).toBeGreaterThan(2);
+  });
+
+  it("moves with the arrow keys from the recent rows into the actions and runs the one picked", async () => {
+    localStorage.clear();
+    await boot({ pages: [{ id: "p1", title: "Home", icon: null, updated_at: "2026-11-01T10:00:00Z" }] });
     await openPage("p1");
     fireEvent.keyDown(document, { key: "k", altKey: true });
-    const options = await waitFor(() => {
-      const list = [...palette()!.querySelectorAll('[role="option"]')];
-      expect(list.length).toBeGreaterThan(2);
-      return list;
-    }, { timeout: SLOW });
-    expect(options.slice(0, 2).map((li) => li.textContent)).toEqual(["HomeRecent", "GardenRecent"]);
-    // The commands follow.
-    expect(options.slice(2).some((li) => li.querySelector(".kind")?.textContent !== "Recent")).toBe(true);
-  });
+    const input = await waitFor(() => palette()!.querySelector("input")!, { timeout: SLOW });
+    const active = () => document.getElementById(input.getAttribute("aria-activedescendant")!)?.textContent;
+    await waitFor(() => expect(active()).toBe("HomeNote"), { timeout: SLOW });
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    expect(active()).toBe("New note");
+    fireEvent.keyDown(input, { key: "ArrowUp" });
+    expect(active()).toBe("HomeNote");
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(location.hash).toMatch(/^#\/page\/(?!p1$)/), { timeout: SLOW });
+    expect(palette()).toBeNull();
+  }, SLOW * 2);
 
   it.each([
     ["dec"],
