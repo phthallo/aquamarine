@@ -14,8 +14,8 @@ use serde_json::{Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use super::accounts;
 use super::sessions::{self, Provider, github};
+use super::{accounts, workspace_picker};
 use crate::browser::{self, Browser, esc, html, redirect};
 use crate::params::{self, Params};
 use crate::webauthn::{self, Refusal, RelyingParty};
@@ -51,8 +51,19 @@ pub fn router() -> Router<AppState> {
         .route("/profile/new", get(profile_new))
         .route("/profile", post(profile_create))
         .route("/profile/request", post(profile_request))
-        .route("/accounts", get(accounts_index).post(accounts_create))
+        .route(
+            "/accounts",
+            get(workspace_picker::index).post(accounts_create),
+        )
         .route("/accounts/new", get(accounts_new))
+        .route(
+            "/accounts/invitations/{id}/accept",
+            post(workspace_picker::accept),
+        )
+        .route(
+            "/accounts/invitations/{id}/decline",
+            post(workspace_picker::decline),
+        )
         // Rails routes by method and path together, so a known path with
         // another method is a 404 too.
         .method_not_allowed_fallback(super::not_found)
@@ -73,7 +84,7 @@ fn limited(state: &AppState, browser: &Browser, controller: &'static str) -> Opt
 
 /// `require_authentication`: the signed-in identity, or the answer that
 /// asks for a sign-in.
-fn identity(browser: &mut Browser) -> Result<Uuid, Box<Response>> {
+pub(super) fn identity(browser: &mut Browser) -> Result<Uuid, Box<Response>> {
     match &browser.signed_in {
         Some(session) => Ok(session.identity_id),
         None => Err(Box::new(browser.request_authentication())),
@@ -419,14 +430,16 @@ fn no_account_page(
         r#"<form action="/session/sign_out" method="post" style="text-align:center">{}<button type="submit" class="btn-quiet">Sign out</button></form>"#,
         b.csrf_field()
     );
-    let body = if access == signups::Access::Pending {
-        format!(
-            r#"<h1>No account yet</h1>
-<p class="muted">Your request is waiting for approval.</p>
-<div class="stack" style="margin-top:16px">{sign_out}</div>"#
-        )
+    let (title, body) = if access == signups::Access::Pending {
+        let body = format!(
+            r#"<h1>Waiting for approval</h1>
+<p class="muted">Your request from <strong>{email}</strong> has not been approved yet. Reload this page to check again.</p>
+<div class="stack" style="margin-top:16px">{sign_out}</div>"#,
+            email = esc(email),
+        );
+        ("Waiting for approval", body)
     } else {
-        format!(
+        let body = format!(
             r#"<h1>No account yet</h1>
 <p class="muted">{lead} Send a request as <strong>{email}</strong>.</p>
 <form class="stack" style="margin-top:16px" action="/profile/request" accept-charset="UTF-8" method="post">{csrf}
@@ -440,9 +453,10 @@ fn no_account_page(
             csrf = b.csrf_field(),
             error = error_line(error),
             note = note_field(""),
-        )
+        );
+        ("No account yet", body)
     };
-    b.page("No account yet", None, &body)
+    b.page(title, None, &body)
 }
 
 /// `POST /profile/request`: a request from the signed-in identity, whose
@@ -1536,46 +1550,6 @@ async fn profile_create(
         .await?;
         tx.commit().await?;
         Ok(redirect(&format!("/{first}/app")))
-    }
-    .await;
-    b.finish(r)
-}
-
-/// `GET /accounts`: one workspace opens; more are listed.
-async fn accounts_index(mut b: Browser, State(state): State<AppState>) -> Response {
-    let r = async {
-        let identity = match identity(&mut b) {
-            Ok(identity) => identity,
-            Err(asked) => return Ok(*asked),
-        };
-        let user = match user(&state, identity).await? {
-            Ok(user) => user,
-            Err(redirected) => return Ok(redirected),
-        };
-        let mut conn = state.pool.acquire().await?;
-        let accounts = sessions::accounts_of(&mut conn, &user.id.to_string()).await?;
-        if let [account] = accounts.as_slice() {
-            return Ok(redirect(&format!("/{}/start", account.id)));
-        }
-        let items: String = accounts
-            .iter()
-            .map(|account| {
-                format!(
-                    r#"<li><a class="btn" style="width:100%;justify-content:flex-start" href="/{}/start">{}</a></li>"#,
-                    esc(&account.id),
-                    esc(&account.name)
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-        let body = format!(
-            r#"<h1>Workspaces</h1>
-<ul class="stack tight" style="margin-top:16px">
-{items}
-</ul>
-<p style="margin-top:16px"><a href="/accounts/new">New workspace</a></p>"#
-        );
-        Ok(html(b.page("Workspaces", None, &body)))
     }
     .await;
     b.finish(r)

@@ -111,6 +111,39 @@ document.querySelectorAll("select[data-timezone]").forEach((select) => {
   if ([...select.options].some((o) => o.value === tz)) select.value = tz
 })
 
+// The workspace picker's filter, matched as the app's switcher matches:
+// every typed word in the name, ignoring case and accents. Groups left
+// empty hide, and Enter opens the first workspace still shown. Without this
+// script the filter stays hidden and every workspace shows.
+document.querySelectorAll("[data-ws-filter]").forEach((box) => {
+  const input = box.querySelector("input")
+  const none = document.querySelector("[data-ws-none]")
+  const groups = [...document.querySelectorAll("[data-ws-group]")]
+  const fold = (s) => s.toLocaleLowerCase().normalize("NFKD").replace(/\p{M}/gu, "")
+  box.hidden = false
+  input.addEventListener("input", () => {
+    const words = fold(input.value).split(/\s+/).filter(Boolean)
+    let shown = 0
+    for (const group of groups) {
+      let left = 0
+      for (const item of group.querySelectorAll("[data-ws-name]")) {
+        item.hidden = !words.every((w) => fold(item.dataset.wsName).includes(w))
+        if (!item.hidden) left++
+      }
+      group.hidden = left === 0
+      shown += left
+    }
+    none.hidden = shown > 0
+  })
+  input.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter") return
+    const first = document.querySelector("[data-ws-group]:not([hidden]) [data-ws-name]:not([hidden]) a")
+    if (!first) return
+    event.preventDefault()
+    first.click()
+  })
+})
+
 async function post(url, body) {
   const response = await fetch(url, {
     method: "POST",

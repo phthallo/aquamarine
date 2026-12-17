@@ -570,7 +570,7 @@ async fn start(
         match accounts.iter().find(|a| Some(&a.id) == wanted.as_ref()) {
             Some(account) => Ok(redirect(&format!("/{}/app", account.id))),
             None => {
-                b.flash("alert", "That workspace is not available.");
+                b.flash("alert", "That workspace is not available. Pick one below.");
                 Ok(redirect("/accounts"))
             }
         }
