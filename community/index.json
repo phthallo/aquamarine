@@ -15,7 +15,7 @@
     "author": "Aquamarine",
     "version": "1.12.0",
     "url": "recipes/",
-    "sha256": "29ae7f1ac01ae7e844591e6a095c2e95b7a39fecbc61a34e4fd3eb9b84c4e582"
+    "sha256": "21830d3f6a959f3e70dd4b10425b3ea0840535e0bfb649b7e959f507334d905f"
   },
   {
     "id": "people",
@@ -24,7 +24,7 @@
     "author": "Aquamarine",
     "version": "2.14.0",
     "url": "people/",
-    "sha256": "6386a4f2e2d7a20578cefe3239170eeac6ffa763f4e875f2bd01a8717b4ae9ef"
+    "sha256": "b4d10d40c06613663c052faeaa3f7f02ab069807b4b4e95fc550b3454d81d5c1"
   },
   {
     "id": "personal",
@@ -33,7 +33,7 @@
     "author": "Aquamarine",
     "version": "2.9.1",
     "url": "personal/",
-    "sha256": "d3d0ff0e6e97455b6e6ce69e5b9ff95d914cb58f2afcf92971661293f6e44e02"
+    "sha256": "da93d875b30d7be7db5315858f4838f9d6485852bfd31ce6d1f7db7fad686abf"
   },
   {
     "id": "subscriptions",
@@ -42,6 +42,6 @@
     "author": "Aquamarine",
     "version": "1.5.0",
     "url": "subscriptions/",
-    "sha256": "0c39cc6ba1cabe77dde052510efa7fe5f71e0f18320e98e670a133fa5e60afa7"
+    "sha256": "5a055c4e16a663c183750fba730afad35b360c584375abeda7c709b399386f6e"
   }
 ]

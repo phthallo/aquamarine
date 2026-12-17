@@ -52,6 +52,17 @@ function runUndo(key) {
   undoRuns.delete(key);
   return run ? run() : undefined;
 }
+// ui.back and ui.empty, drawn by hand on an app older than them.
+function backLink(label, go = "") {
+  if (aquamarine.ui.back) return aquamarine.ui.back({ label, go });
+  return aquamarine.ui.html`<button type="button" class="ext-back" data-go="${go}" data-key="Escape">${label}</button>`;
+}
+function emptyState(text, { label, go, action } = {}) {
+  if (aquamarine.ui.empty) return aquamarine.ui.empty(text, { label, go, action });
+  const { html } = aquamarine.ui;
+  const button = label == null ? "" : go != null ? html`<button type="button" class="btn" data-go="${go}">${label}</button>` : html`<button type="button" class="btn" data-action="${action}">${label}</button>`;
+  return html`<div class="ext-empty"><p>${text}</p>${button}</div>`;
+}
 
 // Dates -----------------------------------------------------------------------
 
@@ -465,8 +476,8 @@ function totalsBlock(records) {
 
 function unknownPage(records) {
   const rows = unknownActive(records).sort(byName);
-  const body = rows.length ? html`<ul class="ext-rows">${rows.map((r) => row(r))}</ul>` : html`<div class="ext-empty"><p>Every subscription has a currency.</p></div>`;
-  return html`<button type="button" class="ext-back" data-go="" data-key="Escape">Subscriptions</button><header><h1>Unknown currency</h1></header>${body}`;
+  const body = rows.length ? html`<ul class="ext-rows">${rows.map((r) => row(r))}</ul>` : emptyState("Every subscription has a currency");
+  return html`${backLink("Subscriptions")}<header><h1>Unknown currency</h1></header>${body}`;
 }
 
 function monthName(ymd, today) {
@@ -532,7 +543,7 @@ async function listPage(records, size) {
   notice = "";
   if (!records.length) {
     // The empty state has its own add button.
-    return html`<header><h1>Subscriptions</h1></header>` + shown + html`<div class="ext-empty"><p>No subscriptions yet.</p><button type="button" class="btn" data-go="new">Add a subscription</button></div>`;
+    return html`<header><h1>Subscriptions</h1></header>` + shown + emptyState("No subscriptions yet", { label: "New subscription", go: "new" });
   }
   const header = html`<header><h1>Subscriptions</h1><div class="actions">${aquamarine.ui.overflowMenu([{ label: "New subscription", icon: "plus", go: "new", key: "n", primary: true }])}</div></header>`;
   const by = await grouping();
@@ -669,7 +680,7 @@ aquamarine.views.register({
         if (e.message === "not found") return null;
         throw e;
       });
-      if (!record) return html`<button type="button" class="ext-back" data-go="">Subscriptions</button><div class="ext-empty"><p>This subscription was deleted.</p></div>`;
+      if (!record) return html`${backLink("Subscriptions")}${emptyState("This subscription was deleted")}`;
       if (sub === "edit") return editPage(record, drafts.get(path), { ...(await currencies()), currency: record.data.currency });
       return detailPage(record);
     } finally {

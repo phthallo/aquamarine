@@ -55,6 +55,9 @@ const BRIEFING = "briefing";
 
 const { ui } = aquamarine;
 const { html } = ui;
+// ui.back and ui.empty, drawn by hand on an app older than them.
+const back = () => (ui.back ? ui.back({ label: "Personal", go: "" }) : html`<button type="button" class="ext-back" data-go="" data-key="Escape">Personal</button>`);
+const empty = (text) => (ui.empty ? ui.empty(text) : html`<div class="ext-empty"><p>${text}</p></div>`);
 
 // First paragraphs by note id, for the `updated_at` they were read at.
 const paragraphs = new Map();
@@ -333,7 +336,7 @@ function indexPage(notes, old, status, unread, left, close) {
   ]);
   const groups = sections.length
     ? sections.map(([label, of]) => html`<section class="section"><h2>${label} <span class="count">${of.length.toLocaleString()}</span></h2><ul class="personal-rows">${of.map((n) => row(n, unread))}</ul></section>`)
-    : html`<div class="ext-empty"><p>No notes tagged personal yet.</p></div>`;
+    : empty("No notes tagged personal yet");
   return html`<header><h1>Personal</h1><div class="actions">${menu}</div></header>` +
     html`<div class="personal-grid"><div class="personal-main">${moveNotice(old)}${introduction(memory)}${groups}</div><aside class="personal-side">${closePeople(close)}${questionsBlock(left)}${updateStatus(status)}</aside></div>`;
 }
@@ -344,8 +347,8 @@ function relationshipsPage(relationships) {
     const summary = r.data.summary ? html`<p class="personal-para">${r.data.summary}</p>` : null;
     return html`<li class="personal-copy"><p class="personal-copy-head">${ui.recordLink(r.data.ref)}<button type="button" class="ext-link" data-action="remove_relationship" data-value="${r.id}">Remove</button></p><p class="muted">${r.data.kind}${since}</p>${summary}</li>`;
   });
-  const list = rows.length ? html`<ul class="personal-rows">${rows}</ul>` : html`<p class="muted">Nothing left to copy.</p>`;
-  return html`<button type="button" class="ext-back" data-go="">Personal</button><header><h1>Old relationships</h1></header>` +
+  const list = rows.length ? html`<ul class="personal-rows">${rows}</ul>` : empty("Nothing left to copy");
+  return html`${back()}<header><h1>Old relationships</h1></header>` +
     html`<div class="ext-reading"><p>Open each person, choose Edit and copy these under "What they are to you", then remove them here.</p>${list}</div>`;
 }
 
@@ -582,7 +585,7 @@ function questionsBlock(left) {
 // Every question, each answer read back from the memory note into its field.
 // `body` is null while the note is locked on this device.
 function questionsPage(body, memory) {
-  const head = html`<button type="button" class="ext-back" data-go="">Personal</button><header><h1>Questions</h1>` +
+  const head = html`${back()}<header><h1>Questions</h1>` +
     (memory ? html`<div class="actions"><button type="button" class="btn-quiet small" data-note="${memory.id}">Open memory note</button></div>` : "") + html`</header>`;
   if (body === null) return head + html`<p class="muted">The memory note is locked on this device.</p>`;
   const fields = QUESTIONS.map((q) => ui.writingField(`answer_${q.id}`, plainAnswer(answerIn(body, q.heading)), { action: "answer_question", label: q.text, placeholder: q.placeholder, maxLength: 4000 }));
@@ -602,7 +605,7 @@ async function folderState(id) {
 function settingsPage(folder, state) {
   const removed = state === "removed";
   const problem = removed ? html`<small class="ext-field-error" role="alert">The folder was removed. Pick another.</small>` : null;
-  return html`<button type="button" class="ext-back" data-go="">Personal</button><header><h1>Personal settings</h1></header>` +
+  return html`${back()}<header><h1>Personal settings</h1></header>` +
     html`<form class="ext-form ext-reading" data-action="save_settings"><label class="ext-field${removed ? " invalid" : ""}"><span>Folder for new pages</span>${ui.notePicker("folder", removed ? "" : folder, { kind: "folder" })}` +
     html`<small>With none, new pages go in the System folder. Existing pages stay where they are.</small>${problem}</label>` +
     html`<div class="form-actions"><button type="submit" class="btn-primary">Save</button></div></form>`;
@@ -724,7 +727,7 @@ aquamarine.views.register({
   wide: true,
   async render({ path }) {
     if (path === "questions") {
-      if (!(await solo())) return html`<button type="button" class="ext-back" data-go="">Personal</button><header><h1>Questions</h1></header>`;
+      if (!(await solo())) return html`${back()}<header><h1>Questions</h1></header>`;
       const memory = memoryNote(await aquamarine.notes.list());
       return questionsPage(memory ? (await aquamarine.notes.get(memory.id)).body ?? null : "", memory);
     }

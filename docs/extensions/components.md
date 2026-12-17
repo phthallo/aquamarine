@@ -44,10 +44,10 @@ Text and lists:
 |---|---|
 | `ext-lede` | The paragraph under a view's title. |
 | `ext-notice` | A status line after a change, such as "Saved". `ext-notice-quiet` is the neutral version. Give it `role="status"`. |
-| `ext-empty` | An empty state: one line and at most one `btn`. Centred on its own, and a quiet line under the heading inside a `section`. |
+| `ext-empty` | An empty state: one line with no full stop and at most one `btn`. Centred on its own, and a quiet line under the heading inside a `section`. Draw it with `ui.empty(text, { label, go })` or `{ label, action, value }`. |
 | `ext-aside` | Quiet text at the end of a row, such as a date or count. |
 | `ext-clamp` | Cuts text to one line. |
-| `ext-back` | The link back, above a record page's title. |
+| `ext-back` | The link back, above a page's title. Draw it with `ui.back({ label, go })`, which also goes back on Escape. |
 | `ext-rows` | A list of rows. A row that opens something is a `button.ext-item` holding `ext-item-text` (a `strong` title and a second line). `ext-row-end` holds controls at the end of a row. |
 | `ext-chips` | A list of small chips. `ext-tag-chips` holds `ui.tag` chips, and `ext-tags` puts them at the end of a row. |
 | `ext-facts-list` | A `dl` of labels and values. `ext-facts-aligned` gives the labels one width. |

@@ -104,6 +104,17 @@ function runUndo(key) {
   undoRuns.delete(key);
   return run ? run() : undefined;
 }
+// ui.back and ui.empty, drawn by hand on an app older than them.
+function backLink(label, go = "") {
+  if (aquamarine.ui.back) return aquamarine.ui.back({ label, go });
+  return aquamarine.ui.html`<button type="button" class="ext-back" data-go="${go}" data-key="Escape">${label}</button>`;
+}
+function emptyState(text, { label, go, action } = {}) {
+  if (aquamarine.ui.empty) return aquamarine.ui.empty(text, { label, go, action });
+  const { html } = aquamarine.ui;
+  const button = label == null ? "" : go != null ? html`<button type="button" class="btn" data-go="${go}">${label}</button>` : html`<button type="button" class="btn" data-action="${action}">${label}</button>`;
+  return html`<div class="ext-empty"><p>${text}</p>${button}</div>`;
+}
 // The Timeline's log form filled in from a note's "Log as hangout", by
 // person id, until it is logged.
 const logDrafts = new Map();
@@ -414,12 +425,10 @@ function listPage(everyone, interactions, ideas) {
   const all = shown.length
     ? `<section class="section"><h2>${filtering ? "Matches" : "Everyone"} <span class="count">${shown.length}</span></h2><ul class="ext-rows">${shown.map((p) => row(p, detail(p), p.data.archived ? "Archived" : tagsOf(p))).join("")}</ul></section>`
     : filtering
-      ? `<div class="ext-empty"><p>Nothing matches these filters</p><button type="button" class="btn" data-action="${list.clearAction}">Clear filters</button></div>`
-      : everyone.length
-        ? `<div class="ext-empty"><p>Everyone is archived</p><button type="button" class="btn" data-go="new">New person</button></div>`
-        : `<div class="ext-empty"><p>No people yet</p><button type="button" class="btn" data-go="new">New person</button></div>`;
+      ? String(emptyState("Nothing matches these filters", { label: "Clear filters", action: list.clearAction }))
+      : String(emptyState(everyone.length ? "Everyone is archived" : "No people yet", { label: "New person", go: "new" }));
   // The empty state has its own add button.
-  const actions = shown.length || filtering ? `<div class="actions">${aquamarine.ui.overflowMenu([{ label: "New person", icon: "plus", go: "new", primary: true }])}</div>` : "";
+  const actions = shown.length || filtering ? `<div class="actions">${aquamarine.ui.overflowMenu([{ label: "New person", icon: "plus", go: "new", key: "n", primary: true }])}</div>` : "";
   return `<header><h1>People</h1>${actions}</header>` +
     (everyone.length >= SEARCH_FROM || filtering ? toolbar : "") + soonHtml + dueHtml + favoritesHtml + all;
 }
@@ -472,7 +481,7 @@ function profileHeader(record, tab, counts, size) {
     record: `people/${record.id}`,
     toggles: [{ label: p.favorite ? "Unfavorite" : "Favorite", icon: "star", on: !!p.favorite, action: "favorite" }],
     actions: [
-      { label: "Edit", icon: "pencil", go: `${record.id}/edit`, primary: true },
+      { label: "Edit", icon: "pencil", go: `${record.id}/edit`, key: "e", primary: true },
       { label: "Ask about this", ask: true },
       { label: p.archived ? "Unarchive" : "Archive", action: "archive" },
       { label: `Delete ${p.name}`, action: "delete", danger: true }
@@ -524,7 +533,7 @@ function overviewTab(record, everyone, interactions) {
     section("About", about.length || summary ? facts(about) + summary : "") +
     section("Reach", facts(reach)) +
     section("People they know", rels ? `<ul class="ext-rows">${rels}</ul>` : "") +
-    (empty ? `<div class="ext-empty"><p>Add how you met, their birthday and how to reach them.</p><button type="button" class="btn" data-go="${escape(record.id)}/edit">Edit ${escape(p.name)}</button></div>` : "") +
+    (empty ? String(emptyState("Add how you met, their birthday and how to reach them", { label: `Edit ${p.name}`, go: `${record.id}/edit` })) : "") +
     notesSection(record);
 }
 
@@ -653,7 +662,7 @@ function giftsTab(record, everyone, gifts) {
       ui.field("Shared with", ui.raw(ui.choicesPicker("gift_with", choices(everyone, record.id), [], { label: "Shared with" })))
     )) }], { action: "gift", submit: "Add", cancel: { action: "close_add" } }) : "";
   const add = adding === `gift:${record.id}` ? undefined : { label: "Add", icon: "plus", action: "open_add", value: "gift" };
-  return ui.section("Ideas", ui.raw(form + (ideaRows ? `<ul class="people-log-list">${ideaRows}</ul>` : form ? "" : `<p class="muted">No gift ideas yet.</p>`)), { count: ideas.length || undefined, action: add }) +
+  return ui.section("Ideas", ui.raw(form + (ideaRows ? `<ul class="people-log-list">${ideaRows}</ul>` : form ? "" : String(emptyState("No gift ideas yet")))), { count: ideas.length || undefined, action: add }) +
     (pastRows ? ui.section("Given and received", ui.raw(`<ul class="people-log-list">${pastRows}</ul>`)) : "");
 }
 
@@ -695,7 +704,7 @@ function moneyTab(record, everyone, debts) {
   const add = addingDebt ? undefined : { label: "Add", icon: "plus", action: "open_add", value: "debt" };
   // One open debt already says the balance.
   return (open.length > 1 && summary ? `<p><strong>${summary}</strong></p>` : "") +
-    ui.section("Owed", ui.raw(form + (open.length ? `<ul class="people-log-list">${open.map(line).join("")}</ul>` : form ? "" : `<p class="muted">Nothing owed either way.</p>`)), { action: add }) +
+    ui.section("Owed", ui.raw(form + (open.length ? `<ul class="people-log-list">${open.map(line).join("")}</ul>` : form ? "" : String(emptyState("Nothing owed either way")))), { action: add }) +
     (settled.length ? ui.section("Paid back", ui.raw(`<ul class="people-log-list people-settled">${settled.map(line).join("")}</ul>`)) : "");
 }
 
@@ -855,9 +864,7 @@ async function restorePerson({ person, kept, removed, events, retargeted }) {
 
 // Where a note or calendar event still links to someone who was deleted.
 function deletedPage() {
-  return `<button type="button" class="ext-back" data-go="">People</button>` +
-    `<header><h1>This person was deleted</h1></header>` +
-    `<p class="muted">Notes and calendar events that linked to them still show their name.</p>`;
+  return String(backLink("People")) + String(emptyState("This person was deleted"));
 }
 
 // The form as typed, blank rows included, for redrawing it.

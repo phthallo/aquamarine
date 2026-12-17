@@ -327,7 +327,7 @@ export function noteLink(id, title) {
 // list in, so the extension needs no scope and never sees the notes.
 // `noteAction` adds a button to each note's row, which sends its action with
 // that one note's title and date.
-export function mentions(recordId, { empty = "No notes mention this yet.", noteAction = null } = {}) {
+export function mentions(recordId, { empty = "No notes mention this yet", noteAction = null } = {}) {
   const action = noteAction && typeof noteAction.action === "string" ? noteAction : null;
   return html`<div class="ext-mentions" data-mentions="${recordId}" data-empty="${empty}"${raw(attr("data-note-action", action?.action))}${raw(attr("data-note-action-label", action && String(action.label || "")))}></div>`;
 }
@@ -449,6 +449,14 @@ function backLink(back) {
   if (!back) return "";
   if (typeof back.label !== "string") throw new Error("back needs a label and the path it goes to");
   return html`<button type="button" class="ext-back" data-go="${back.go ?? ""}" data-key="Escape">${back.label}</button>`;
+}
+
+// What a list or page shows with nothing in it, with at most one way on.
+export function emptyState(text, { label, go, action, value } = {}) {
+  const button = label == null ? ""
+    : go != null ? html`<button type="button" class="btn" data-go="${go}">${label}</button>`
+    : html`<button type="button" class="btn" data-action="${action}"${raw(attr("data-value", value))}>${label}</button>`;
+  return html`<div class="ext-empty"><p>${text}</p>${button}</div>`;
 }
 
 // The header of one record's page: back link, title, and its actions. A
@@ -660,7 +668,7 @@ function createTable(id) {
       if (state.sort === column) state.desc = !state.desc;
       else { state.sort = column; state.desc = false; }
     },
-    render(items, { columns, row, empty = "Nothing here yet." }) {
+    render(items, { columns, row, empty = "Nothing here yet" }) {
       if (!Array.isArray(columns) || !columns.length) throw new Error("a table needs columns");
       const value = (column, item) => (typeof column.value === "function" ? column.value(item) : item && item.data ? item.data[column.id] : undefined);
       let rows = Array.isArray(items) ? items.slice() : [];
@@ -818,10 +826,10 @@ export function createUi({ call, collections = {}, registerView, registerStyle =
       const { items, total, active, toolbar, more } = control.apply(records);
       const head = html`<header><h1>${def.name}</h1><div class="actions"><button type="button" class="btn-primary" data-go="new" data-key="n">New ${one}</button></div></header>`;
       if (!records.length) {
-        return html`${head}<div class="ext-empty"><p>${def.empty || `No ${String(def.name).toLowerCase()} yet`}</p><button type="button" class="btn" data-go="new">New ${one}</button></div>`;
+        return html`${head}${emptyState(def.empty || `No ${String(def.name).toLowerCase()} yet`, { label: `New ${one}`, go: "new" })}`;
       }
       if (!total) {
-        return html`${head}${toolbar}<div class="ext-empty"><p>Nothing matches these filters</p><button type="button" class="btn" data-action="${control.clearAction}">Clear filters</button></div>`;
+        return html`${head}${toolbar}${emptyState("Nothing matches these filters", { label: "Clear filters", action: control.clearAction })}`;
       }
       const body = Array.isArray(def.columns)
         ? table(items, { id, columns: def.columns, row: (r) => r.id })
@@ -839,7 +847,7 @@ export function createUi({ call, collections = {}, registerView, registerStyle =
       try {
         record = await call("records.get", [collection, recordId]);
       } catch {
-        return html`<button type="button" class="ext-back" data-go="">${def.name}</button><div class="ext-empty"><p>This ${one} is gone.</p></div>`;
+        return html`${backLink({ label: def.name, go: "" })}${emptyState(`This ${one} was deleted`)}`;
       }
       if (sub === "edit") return renderForm(`${recordId}/edit`, valuesOf(record), `Edit ${title(record)}`, { label: title(record), go: recordId });
       const body = typeof def.detail === "function" ? await def.detail(record) : facts(record);
@@ -914,6 +922,7 @@ export function createUi({ call, collections = {}, registerView, registerStyle =
 
   const api = Object.freeze({
     html, raw, escape: escapeHtml, list, table, crud, form, readForm: read, undo,
+    back: backLink, empty: emptyState,
     confirm: confirmButton, date: formatDate, stats, progress, checklist,
     note: noteLink, notePicker, tag, tagPicker, choicesPicker, recordPicker, recordLink, sortable, chart, overflowMenu, rowMenu, adaptiveButton, mentions, image, imageInput, tabs,
     recordHeader, formPage, field: labelledField, fieldRow, repeatRow, section, inlineForm, autosave, writingField, avatar,

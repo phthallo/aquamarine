@@ -120,6 +120,17 @@ function runUndo(key) {
   undoRuns.delete(key);
   return run ? run() : undefined;
 }
+// ui.back and ui.empty, drawn by hand on an app older than them.
+function backLink(label, go = "") {
+  if (aquamarine.ui.back) return aquamarine.ui.back({ label, go });
+  return aquamarine.ui.html`<button type="button" class="ext-back" data-go="${go}" data-key="Escape">${label}</button>`;
+}
+function emptyState(text, { label, go, action } = {}) {
+  if (aquamarine.ui.empty) return aquamarine.ui.empty(text, { label, go, action });
+  const { html } = aquamarine.ui;
+  const button = label == null ? "" : go != null ? html`<button type="button" class="btn" data-go="${go}">${label}</button>` : html`<button type="button" class="btn" data-action="${action}">${label}</button>`;
+  return html`<div class="ext-empty"><p>${text}</p>${button}</div>`;
+}
 let search = "";
 let tag = "";
 let maxMinutes = 0;
@@ -306,15 +317,15 @@ function listPage(recipes, everyone, size) {
       `${tags.length ? `<span class="ext-tags">${tags.map((t) => aquamarine.ui.tag(t, { link: false })).join("")}</span>` : ""}` +
       `<span class="ext-aside">${escape(time)}</span></button>${menu}</li>`;
   }).join("");
-  const empty = everyone.length
-    ? `<div class="ext-empty"><p>Nothing matches these filters</p><button type="button" class="btn" data-action="clear">Clear filters</button></div>`
-    : `<div class="ext-empty"><p>No recipes yet</p><button type="button" class="btn" data-go="new">New recipe</button></div>`;
+  const empty = String(everyone.length
+    ? emptyState("Nothing matches these filters", { label: "Clear filters", action: "clear" })
+    : emptyState("No recipes yet", { label: "New recipe", go: "new" }));
   const count = filterCount();
   const toggle = everyone.length
     ? `<button type="button" class="btn small${count ? " on" : ""}" data-action="filters" aria-pressed="${showFilters}">${count ? `Filter · ${count}` : "Filter"}</button>`
     : "";
   // The empty state has its own add button.
-  const actions = everyone.length ? `<div class="actions">${toggle}${aquamarine.ui.overflowMenu([{ label: "New recipe", icon: "plus", go: "new", primary: true }])}</div>` : "";
+  const actions = everyone.length ? `<div class="actions">${toggle}${aquamarine.ui.overflowMenu([{ label: "New recipe", icon: "plus", go: "new", key: "n", primary: true }])}</div>` : "";
   return `<header><h1>Recipes</h1>${actions}</header>` +
     (showFilters && everyone.length ? filterBar(everyone) : "") +
     (items ? `<ul class="ext-rows">${items}</ul>` : empty);
@@ -366,7 +377,7 @@ function recipePage(record) {
       `</div>` +
     `</div>` +
     (view === "table" ? tableView(d, scale) : stepsView(d, scale)) +
-    `<section class="section"><h2>Linked from</h2>${aquamarine.ui.mentions(record.id, { empty: "None yet" })}</section>`;
+    `<section class="section"><h2>Linked from</h2>${aquamarine.ui.mentions(record.id)}</section>`;
 }
 
 function hostname(url) {
@@ -639,9 +650,7 @@ aquamarine.views.register({
         throw e;
       });
       if (!record) {
-        return `<button type="button" class="ext-back" data-go="">Recipes</button>` +
-          `<header><h1>This recipe was deleted</h1></header>` +
-          `<p class="muted">Notes that linked to it still show its name.</p>`;
+        return String(backLink("Recipes")) + String(emptyState("This recipe was deleted"));
       }
       if (sub === "edit") return editPage(record, drafts.get(path));
       return recipePage(record);
