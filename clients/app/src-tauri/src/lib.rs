@@ -11,6 +11,8 @@ mod keys;
 #[cfg(desktop)]
 mod launcher;
 mod memory;
+#[cfg(target_os = "linux")]
+mod pinch;
 mod session_token;
 #[cfg(desktop)]
 mod tray;
@@ -116,6 +118,8 @@ pub fn run() {
         ));
     #[cfg(desktop)]
     let builder = launcher::plugins(builder);
+    #[cfg(target_os = "linux")]
+    let builder = builder.plugin(pinch::plugin());
     builder
         .plugin(navigation_guard())
         .plugin(tauri_plugin_opener::init())

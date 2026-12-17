@@ -538,6 +538,52 @@ describe("canvas surface", () => {
     drag(30);
   });
 
+  // The canvas point under the screen point (sx, sy) of the surface.
+  const under = (surface: HTMLElement, sx: number, sy: number) => {
+    const v = view(surface);
+    return { x: (sx - v.x) / v.zoom, y: (sy - v.y) / v.zoom };
+  };
+
+  it("zooms about the pointer on Ctrl+wheel, as a touchpad pinch comes in Chromium and Firefox, and pans on a plain wheel, keeping the page still", () => {
+    const { surface } = mount({ nodes: [card("A", 0), card("B", 300)], edges: [] });
+    const wheel = (init: WheelEventInit) => {
+      const e = new WheelEvent("wheel", { bubbles: true, cancelable: true, clientX: 200, clientY: 150, ...init });
+      surface.dispatchEvent(e);
+      return e;
+    };
+    const before = view(surface);
+    const point = under(surface, 200, 150);
+    expect(wheel({ deltaY: -40, ctrlKey: true }).defaultPrevented).toBe(true);
+    expect(view(surface).zoom).toBeGreaterThan(before.zoom);
+    expect(under(surface, 200, 150).x).toBeCloseTo(point.x);
+    expect(under(surface, 200, 150).y).toBeCloseTo(point.y);
+
+    const zoomed = view(surface);
+    expect(wheel({ deltaY: 30, deltaX: 10 }).defaultPrevented).toBe(true);
+    expect(view(surface)).toEqual({ x: zoomed.x - 10, y: zoomed.y - 30, zoom: zoomed.zoom });
+  });
+
+  it("zooms about the pinch on a pinch the desktop app passes on over the canvas, and ignores one elsewhere", () => {
+    const { surface } = mount({ nodes: [card("A", 0), card("B", 300)], edges: [] });
+    const doc = document as unknown as { elementFromPoint?: (x: number, y: number) => Element | null };
+    let target: Element = surface;
+    doc.elementFromPoint = () => target;
+    onTestFinished(() => { delete doc.elementFromPoint; });
+    const pinch = (factor: number) => window.dispatchEvent(new CustomEvent("aquamarine-pinch", { detail: { factor, x: 300, y: 200 } }));
+
+    const before = view(surface);
+    const point = under(surface, 300, 200);
+    pinch(1.5);
+    expect(view(surface).zoom).toBeCloseTo(before.zoom * 1.5);
+    expect(under(surface, 300, 200).x).toBeCloseTo(point.x);
+    expect(under(surface, 300, 200).y).toBeCloseTo(point.y);
+
+    const zoomed = view(surface);
+    target = document.body;
+    pinch(1.5);
+    expect(view(surface)).toEqual(zoomed);
+  });
+
   it("pans with one finger on empty space, and draws a box with a finger after a long press there", () => {
     const { surface } = mount({ nodes: [card("A", 0), card("B", 300)], edges: [] });
     const v = view(surface);

@@ -345,7 +345,8 @@ export default function Surface(props: SurfaceProps) {
     ro.observe(root);
     // Not passive, so the page itself never scrolls or zooms under the canvas.
     root.addEventListener("wheel", onWheel, { passive: false });
-    onCleanup(() => { ro.disconnect(); root.removeEventListener("wheel", onWheel); });
+    window.addEventListener("aquamarine-pinch", onPinch);
+    onCleanup(() => { ro.disconnect(); root.removeEventListener("wheel", onWheel); window.removeEventListener("aquamarine-pinch", onPinch); });
     // A phone's keyboard opening over a card being written in: the browser
     // would scroll the page to the caret. Undo that and pan the card into the
     // part left above the keyboard instead.
@@ -428,10 +429,15 @@ export default function Surface(props: SurfaceProps) {
     return toCanvas(view(), p.x, p.y);
   };
 
+  const zoomAround = (clientX: number, clientY: number, factor: number) => {
+    const p = local(clientX, clientY);
+    setView(zoomAt(view(), p.x, p.y, factor));
+  };
+
+  // Chromium and Firefox send a touchpad pinch as Ctrl+wheel.
   function onWheel(e: WheelEvent) {
     e.preventDefault();
-    const p = local(e.clientX, e.clientY);
-    if (e.ctrlKey || e.metaKey) setView(zoomAt(view(), p.x, p.y, wheelFactor(e.deltaY, e.deltaMode)));
+    if (e.ctrlKey || e.metaKey) zoomAround(e.clientX, e.clientY, wheelFactor(e.deltaY, e.deltaMode));
     else {
       const unit = e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? size().height : 1;
       // Shift turns a mouse wheel sideways.
@@ -439,6 +445,13 @@ export default function Surface(props: SurfaceProps) {
       const dy = e.shiftKey && !e.deltaX ? 0 : e.deltaY;
       setView(panBy(view(), -dx * unit, -dy * unit));
     }
+  }
+
+  // The desktop app on Linux passes on a touchpad pinch itself (src-tauri/src/pinch.rs).
+  function onPinch(e: Event) {
+    const { factor, x, y } = (e as CustomEvent<{ factor: number; x: number; y: number }>).detail;
+    if (!(factor > 0) || !root.contains(document.elementFromPoint(x, y))) return;
+    zoomAround(x, y, factor);
   }
 
   function select(id: string, add: boolean) {
