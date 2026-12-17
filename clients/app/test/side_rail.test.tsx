@@ -8,8 +8,9 @@ import { Shell } from "../src/screens/shell";
 import { screen } from "./screen_media";
 import { preload } from "./preload";
 import { createSource } from "../src/editor/source";
+import { saveEink } from "../src/eink";
 
-beforeAll(() => preload("screens/today"));
+beforeAll(() => preload("screens/today", "screens/pages"));
 
 afterEach(() => { vi.unstubAllGlobals(); document.body.replaceChildren(); localStorage.removeItem("aquamarine.sidebar-collapsed"); });
 
@@ -24,7 +25,9 @@ async function mount(sidebar: object = {}, { collapsed = false, layout }: { coll
   document.body.append(root);
   const dispose = render(() => <Shell store={store} />, root);
   const side = await vi.waitFor(() => root.querySelector<HTMLElement>(".app .side") ?? Promise.reject(new Error("no sidebar")));
-  return { root, side, dispose };
+  // The preferences the app sent to the server.
+  const sent = () => server.state.requests.filter((r) => r.method === "PATCH" && r.path === "/me").map((r) => r.body.preferences ?? {});
+  return { root, side, dispose, sent };
 }
 
 const labels = (el: Element | null) => [...(el?.querySelectorAll("button, a") ?? [])].map((b) => b.getAttribute("aria-label") || b.getAttribute("title") || b.textContent);
@@ -63,6 +66,29 @@ describe("the desktop sidebar", () => {
     fireEvent.keyDown(daily, { key: "Enter" });
     await vi.waitFor(() => expect(location.hash).toMatch(/^#\/page\//));
     dispose();
+  });
+
+  it("on an e-ink display closes the Notes panel on the Notes screen and shows the Notes link in the column, without saving either", async () => {
+    saveEink(true);
+    try {
+      const { root, side, dispose, sent } = await mount();
+      const notesLink = () => [...side.querySelectorAll<HTMLAnchorElement>(".rail-nav nav a")].find((a) => a.title === "Notes");
+      expect(side.querySelector(".side-panel")).not.toBeNull();
+      expect(notesLink()).toBeDefined();
+      location.hash = "#/pages";
+      await vi.waitFor(() => expect(side.querySelector(".side-panel")).toBeNull());
+      expect(root.querySelector<HTMLElement>(".app")!.style.getPropertyValue("--sidebar")).toBe("56px");
+      expect(notesLink()!.getAttribute("aria-current")).toBe("page");
+      expect(root.querySelector(".sidebar-toggle")).toBeNull();
+      location.hash = "#/today";
+      await vi.waitFor(() => expect(side.querySelector(".side-panel")).not.toBeNull());
+      expect(root.querySelectorAll(".sidebar-toggle")).toHaveLength(1);
+      expect(root.querySelector<HTMLElement>(".app")!.style.getPropertyValue("--sidebar")).not.toBe("56px");
+      expect(sent().filter((body) => "sidebar" in body)).toEqual([]);
+      dispose();
+    } finally {
+      saveEink(false);
+    }
   });
 
   it("keeps the column, with search moved into it, and drops the Notes panel when the sidebar was collapsed on this device", async () => {

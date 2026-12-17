@@ -23,7 +23,8 @@
 //   press <key>             press a key, e.g. Enter, Control+k
 //   type <text>             type at the focus, key by key; \n is Enter
 //   wait <ms>
-//   snapshot                print the accessibility tree of the page
+//   resize <w>x<h>          change the window size, as when a tablet is turned
+//   snapshot               print the accessibility tree of the page
 //   screenshot <path>       save a PNG
 //   eink                    turn on the e-ink look and motion off (eink.ts) and
 //                           reload; from then on the page is drawn in 16 greys
@@ -262,6 +263,13 @@ async function drive(args) {
     press: async (key) => page.keyboard.press(key),
     type: async (text) => page.keyboard.type(text.replaceAll("\\n", "\n"), { delay: 5 }),
     wait: async (ms) => page.waitForTimeout(Number(ms)),
+    resize: async (size) => {
+      const [width, height] = size.split("x").map(Number);
+      if (!width || !height) throw new Error(`resize: give WxH, not ${size}`);
+      await page.setViewportSize({ width, height });
+      // Two frames: the resize observers run, then what they changed is drawn.
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    },
     snapshot: async () => console.log(await page.locator("body").ariaSnapshot()),
     screenshot: async (path) => {
       if (eink) await einkFrame();

@@ -1,7 +1,7 @@
 import { createSignal, createEffect, createMemo, ErrorBoundary, lazy, on, onCleanup, onMount, For, Show, Suspense, type JSX } from "solid-js";
 import type { AttachmentSource } from "./page_editor_common";
 import { canvasLinkTitle } from "../note_links";
-import { Copy, Archive, ArchiveRestore, BookOpen, Calculator, CalendarDays, ChevronRight, Ellipsis, Network, NotebookPen, FileCode, FilePlus, FileText, Focus, Folder, FolderPlus, Globe, History, ImageDown, LayoutDashboard, LayoutTemplate, Link, MessageSquare, Minimize2, Pencil, Plus, Rows3, Star, Tag, Trash2, Underline } from "lucide-solid";
+import { Copy, Archive, ArchiveRestore, BookOpen, Calculator, CalendarDays, ChevronLeft, ChevronRight, Ellipsis, Network, NotebookPen, FileCode, FilePlus, FileText, Focus, Folder, FolderPlus, Globe, History, ImageDown, LayoutDashboard, LayoutGrid, LayoutTemplate, Link, List, MessageSquare, Minimize2, Pencil, Plus, Rows3, Star, Tag, Trash2, Underline } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { mountScreen, useStore } from "../solid";
 import { isLocal, type Store } from "../store";
@@ -26,6 +26,8 @@ import { LoadState } from "./load_state";
 import { editedAt, fmtDate, fmtFullDate, fmtRelative, isoDate, noteTitle } from "../format";
 import { tagChipClass } from "../views/task_views";
 import { PageTree } from "./page_tree";
+import { notesView, saveNotesView, type NotesView } from "../notes_view";
+import { einkOn, onDisplayChange } from "../eink";
 import { render, properties, setProperties, outline, wordCount, withoutFrontmatter, propertyFields } from "../markdown";
 import { aiNoteKind, suggestSource } from "./note_suggestions";
 import { noteDay } from "../suggestions";
@@ -82,6 +84,7 @@ import { matchTitles } from "../editor/note_titles";
 import { openGraph } from "./link_graph_widget";
 import { convertRecord, type ConvertMode, type RecordKind } from "../convert";
 import { ConvertItems } from "./convert_menu";
+import "../styles/notes.css";
 
 // Opens the record a reference link names in its extension's tab.
 function openReference(store: Store, nav: Pick<Nav, "go">, href: string, label: string) {
@@ -93,6 +96,8 @@ function openReference(store: Store, nav: Pick<Nav, "go">, href: string, label: 
 // in a chunk each.
 const RichEditor = lazy(() => import("./rich_editor").then((m) => ({ default: m.RichEditor })));
 const SourceEditor = lazy(() => import("./source_editor").then((m) => ({ default: m.SourceEditor })));
+const NoteGallery = lazy(() => import("./note_gallery").then((m) => ({ default: m.NoteGallery })));
+const FolderCrumbs = lazy(() => import("./note_gallery").then((m) => ({ default: m.FolderCrumbs })));
 // The pen layer is fetched alongside the surface and cards, not after them.
 const CanvasInk = lazy(() => import("../canvas/ink_layer").then((m) => ({ default: m.InkLayer })));
 const CanvasPage = lazy(() => { void CanvasInk.preload(); return import("../canvas/canvas_page"); });
@@ -112,27 +117,48 @@ function EditorFailed(props: { error: unknown; body: string }) {
 
 // Pages in their folders and sections, with the archived ones below, closed
 // until asked for.
-export function Pages(props: { store: Store; nav: Pick<Nav, "page" | "newPage" | "daily" | "openTab"> }) {
+export function Pages(props: { store: Store; nav: Pick<Nav, "page" | "newPage" | "daily" | "openTab">; folderId?: () => string | null }) {
   const store = useStore(props.store);
   let tree: { create(kind: "folder" | "section"): void } | undefined;
   const [showArchived, setShowArchived] = createSignal(false);
+  const [view, setView] = createSignal<NotesView>(notesView());
+  const chooseView = (next: NotesView) => { setView(next); saveNotesView(next); };
+  // A folder opened in the gallery; the tree shows every folder at once.
+  const folder = () => (view() === "gallery" ? props.folderId?.() ?? null : null);
+  const folderPage = () => { const id = folder(); return id ? store().pages.get(id) : undefined; };
+  // Folders and sections are named in the tree's rename field, so the tree
+  // shows for it; the device's saved view stays as it was.
+  const create = (kind: "folder" | "section") => {
+    if (view() === "list") return tree?.create(kind);
+    setView("list");
+    queueMicrotask(() => tree?.create(kind));
+  };
   return (
     <>
-      <header>
-        <h1>Notes</h1>
-        <OverflowMenu actions={[
-          { label: "Today's note", icon: NotebookPen, title: "Open today's daily note", run: () => props.nav.daily() },
-          { label: "New note", icon: Plus, primary: true, run: () => props.nav.newPage(), options: [
-            { label: "New note", icon: FilePlus, run: () => props.nav.newPage() },
-            { label: "New canvas", icon: LayoutDashboard, run: () => props.nav.page(props.store.createPage("Canvas", "", null, "canvas").id) },
-            { label: "New note from template", icon: LayoutTemplate, run: () => newFromTemplate(props.store, props.nav) },
-            { label: "New folder", icon: FolderPlus, run: () => tree?.create("folder") },
-            { label: "New section", icon: Rows3, run: () => tree?.create("section") }
-          ] }
-        ]} />
+      <header class="notes-head">
+        <h1>{folderPage()?.title || "Notes"}</h1>
+        <div class="actions">
+          <Segmented class="icon-segment notes-view" label="Show notes as" value={view()} onChange={chooseView} options={[
+            ["gallery", <LayoutGrid size={16} aria-hidden="true" />, "Gallery view"],
+            ["list", <List size={16} aria-hidden="true" />, "List view"]
+          ]} />
+          <OverflowMenu actions={[
+            { label: "Today's note", icon: NotebookPen, title: "Open today's daily note", run: () => props.nav.daily() },
+            { label: "New note", icon: Plus, primary: true, run: () => props.nav.newPage(undefined, folder() ?? undefined), options: [
+              { label: "New note", icon: FilePlus, run: () => props.nav.newPage(undefined, folder() ?? undefined) },
+              { label: "New canvas", icon: LayoutDashboard, run: () => props.nav.page(props.store.createPage("Canvas", "", folder(), "canvas").id) },
+              { label: "New note from template", icon: LayoutTemplate, run: () => newFromTemplate(props.store, props.nav) },
+              { label: "New folder", icon: FolderPlus, run: () => create("folder") },
+              { label: "New section", icon: Rows3, run: () => create("section") }
+            ] }
+          ]} />
+        </div>
       </header>
-      <PageTree store={props.store} nav={props.nav} detail register={(h) => (tree = h)} />
-      <Show when={store().archivedPages.length}>
+      <Show when={view() === "gallery"} fallback={<PageTree store={props.store} nav={props.nav} detail register={(h) => (tree = h)} />}>
+        <Show when={folder()}>{(id) => <FolderCrumbs store={props.store} folderId={id()} />}</Show>
+        <NoteGallery store={props.store} folderId={folder()} />
+      </Show>
+      <Show when={view() === "list" && store().archivedPages.length}>
         <section class="section">
           <h2>
             <Button size="sm" variant="ghost" class="-ml-2 text-inherit" aria-expanded={showArchived() ? "true" : "false"} aria-controls="archived-notes" onClick={() => setShowArchived(!showArchived())}>
@@ -161,8 +187,18 @@ async function deleteForever(store: Store, page: Page) {
   return attempt(() => store.deletePage(page.id));
 }
 
-export function pagesScreen(store: Store, nav: Nav): Screen {
-  return mountScreen(() => <Pages store={store} nav={nav} />, "page wide");
+// `folderId`: the folder opened in the gallery, from the route pages/<id>.
+export function pagesScreen(store: Store, nav: Nav, folderId?: string): Screen {
+  const [folder, setFolder] = createSignal(folderId ?? null);
+  return {
+    ...mountScreen(() => <Pages store={store} nav={nav} folderId={folder} />, "page wide"),
+    show: (route) => {
+      const [head, id] = route.split("/");
+      if (head !== "pages") return false;
+      setFolder(id || null);
+      return true;
+    }
+  };
 }
 
 type PageNav = Pick<Nav, "page" | "newPage" | "replace" | "go" | "newTask" | "routine" | "task" | "ai">;
@@ -239,6 +275,17 @@ function PageEditor(props: PageViewProps) {
   const unplaced: Upload[] = [];
   const serverId = () => { const id = pageId(); return id ? store().serverId(id) : null; };
   const page = () => { const id = serverId(); return id ? store().pages.get(id) : undefined; };
+  // On e-ink the mode switch is labelled and Writing mode moves into the
+  // note's menu; with no hover, an icon alone does not say what it does.
+  const [eink, setEink] = createSignal(einkOn());
+  onCleanup(onDisplayChange(() => setEink(einkOn())));
+  // The folder the note is in, which the e-ink back link opens. A section
+  // is not a place of its own, so it is passed over.
+  const parentFolder = () => {
+    let parent = page()?.parent_id ? store().pages.get(page()!.parent_id!) : undefined;
+    while (parent?.kind === "section") parent = parent.parent_id ? store().pages.get(parent.parent_id) : undefined;
+    return parent?.kind === "folder" ? parent : undefined;
+  };
   const [mode, setMode] = createSignal<Mode>("edit");
   const [title, setTitle] = createSignal(props.initialTitle || page()?.title || "");
   const [body, setBody] = createSignal(page()?.body || "");
@@ -751,7 +798,7 @@ function PageEditor(props: PageViewProps) {
                 <IconButton size="sm" label="Restore" onClick={() => attempt(() => props.store.restorePage(p().id))}><ArchiveRestore size={14} /></IconButton>
                 <IconButton size="sm" label="Delete" title="Delete for good" onClick={async () => { if (await deleteForever(props.store, p())) props.nav.go("pages"); }}><Trash2 size={14} /></IconButton>
               </Show>
-              <Show when={!p().archived_at}><NoteMenu store={props.store} pageId={p().id} hideTrigger={phone()} open={optionsAt() !== null} anchor={optionsAt()} onOpenChange={(open) => { if (!open) setOptionsAt(null); }} title={title()} body={body()} onGraph={() => openGraph(props.store, props.nav, p().id)} onHistory={() => history(p().id)} onProperties={(patch) => { setBody(setProperties(body(), patch)); changed(); }} onConvert={p().locked ? undefined : convertTo} onExport={p().kind === "canvas" ? exportCanvas : undefined} /></Show>
+              <Show when={!p().archived_at}><NoteMenu store={props.store} pageId={p().id} onWriting={eink() ? toggleWriting : undefined} onPublish={eink() ? () => openPublish?.() : undefined} hideTrigger={phone()} open={optionsAt() !== null} anchor={optionsAt()} onOpenChange={(open) => { if (!open) setOptionsAt(null); }} title={title()} body={body()} onGraph={() => openGraph(props.store, props.nav, p().id)} onHistory={() => history(p().id)} onProperties={(patch) => { setBody(setProperties(body(), patch)); changed(); }} onConvert={p().locked ? undefined : convertTo} onExport={p().kind === "canvas" ? exportCanvas : undefined} /></Show>
             </span>
           )}
         </Show>
@@ -850,6 +897,11 @@ function PageEditor(props: PageViewProps) {
         <button type="button" class="writing-exit" aria-label="Leave writing mode" title="Leave writing mode (Esc)" onClick={() => setWriting(false)}><Minimize2 size={14} /></button>
       </Show>
       <div class="note-head">
+      <Show when={eink() && phone()}>
+        <a class="note-back" href={parentFolder() ? `#/pages/${parentFolder()!.id}` : "#/pages"}>
+          <ChevronLeft size={18} aria-hidden="true" />{parentFolder()?.title || "Notes"}
+        </a>
+      </Show>
       <div class="toolbar">
         <span class="toolbar-start">
           <NoteStatus edited={page() && editedAt(page()!)} by={editedByOther(store(), page())} state={shownState()} />
@@ -865,8 +917,10 @@ function PageEditor(props: PageViewProps) {
             </DropdownMenuContent>
           </DropdownMenu>
         </Show>
-        <Show when={!phone()}>{modeSwitch()}</Show>
-        <IconButton size="sm" class="writing-toggle" label="Writing mode" title={`Writing mode (${keyLabel("Mod+Shift+Enter")})`} onClick={toggleWriting}><Focus size={14} /></IconButton>
+        <Show when={!phone()}>{modeSwitch(eink())}</Show>
+        <Show when={!eink()}>
+          <IconButton size="sm" class="writing-toggle" label="Writing mode" title={`Writing mode (${keyLabel("Mod+Shift+Enter")})`} onClick={toggleWriting}><Focus size={14} /></IconButton>
+        </Show>
         {pageActions()}
       </div>
       {titleInput()}
@@ -929,7 +983,7 @@ function UploadSummary(props: { store: Store; uploads: Upload[] }) {
 
 // The note's … menu. On a phone it has no button of its own: More opens it,
 // under `anchor`.
-function NoteMenu(props: { store: Store; pageId: string; title: string; body: string; onGraph: () => void; onHistory: () => void; onProperties: (patch: Record<string, string | null>) => void; onConvert?: ((to: RecordKind, mode: ConvertMode) => void) | undefined; onExport?: ((format: "svg" | "png") => void) | undefined; hideTrigger: boolean; open: boolean; anchor: DOMRect | null; onOpenChange: (open: boolean) => void }) {
+function NoteMenu(props: { store: Store; pageId: string; onWriting?: (() => void) | undefined; onPublish?: (() => void) | undefined; title: string; body: string; onGraph: () => void; onHistory: () => void; onProperties: (patch: Record<string, string | null>) => void; onConvert?: ((to: RecordKind, mode: ConvertMode) => void) | undefined; onExport?: ((format: "svg" | "png") => void) | undefined; hideTrigger: boolean; open: boolean; anchor: DOMRect | null; onOpenChange: (open: boolean) => void }) {
   const [triggered, setTriggered] = createSignal(false);
   // Values per line live in the frontmatter, so they reach the workspace
   // folder and Obsidian keeps them.
@@ -979,6 +1033,8 @@ function NoteMenu(props: { store: Store; pageId: string; title: string; body: st
         </Show>
         <DropdownMenuItem onSelect={props.onGraph}><Network size={14} />Graph</DropdownMenuItem>
         <DropdownMenuItem onSelect={props.onHistory}><History size={14} />History</DropdownMenuItem>
+        <Show when={props.onPublish}>{(run) => <DropdownMenuItem onSelect={run()}><Globe size={14} />Publish</DropdownMenuItem>}</Show>
+        <Show when={props.onWriting}>{(run) => <DropdownMenuItem onSelect={run()}><Focus size={14} />Writing mode</DropdownMenuItem>}</Show>
         <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={() => setTemplate(props.store, props.pageId, !props.store.pages.get(props.pageId)?.template)}>
           <LayoutTemplate size={14} />{props.store.pages.get(props.pageId)?.template ? "Stop using as template" : "Use as template"}

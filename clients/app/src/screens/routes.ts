@@ -112,6 +112,7 @@ export function screenFor(store: Store, nav: Nav, path: string): Screen {
   if (head === "settings") return lazyScreen(async () => (await LOAD.settings()).settingsScreen(store, path.slice("settings/".length)));
   if (head === "server-stats") return lazyScreen(async () => (await LOAD.serverStats()).serverStatsScreen(store));
   if (head === "page" && id && id !== "new") return pageScreen(store, nav, id);
+  if (head === "pages" && id) return lazyScreen(async () => (await LOAD.pages()).pagesScreen(store, nav, id));
   if (head === "tag" && id) return lazyScreen(async () => (await LOAD.tag()).tagScreen(store, nav, decodeURIComponent(id)));
   if (head === "search" && id) return lazyScreen(async () => (await LOAD.search()).searchScreen(store, nav, decodeURIComponent(id)));
   if (head === "ext") return lazyScreen(async () => (await LOAD.extensionView()).extensionViewScreen(store, nav, path));

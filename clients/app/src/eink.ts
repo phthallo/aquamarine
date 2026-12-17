@@ -55,6 +55,8 @@ export function einkLook(): { dataset: Record<string, string>; css: string } {
 }
 
 const E = `:root[data-eink="on"]`;
+// Where an e-ink display has no tab strip.
+export const EINK_NO_TABS = "(orientation: landscape) and (max-width: 1279.98px)";
 
 // Every colour is one of the panel's 16 grey levels (#000, #111 … #fff), so
 // nothing dithers. Hierarchy comes from size and weight; fills become 1 px
@@ -103,20 +105,34 @@ ${E}[data-theme] {
   ${HUES.map((h) => `--hue-${h}: #000000; --hue-${h}-dark: #000000;`).join(" ")}
   --shadow: none; --state-hover: transparent; --option-active: transparent; --scrim: transparent;
   --sg-shadow: none; --sg-line: #000000; --sg-surface: #ffffff;
-  --btn-h: 48px; --btn-h-sm: 40px; --btn-h-lg: 52px; --row: 48px; --check-size: 24px;
+  --btn-h: 56px; --btn-h-sm: 52px; --btn-h-lg: 56px; --row: 56px; --check-size: 24px;
+  --text-2xs: 15px; --text-xs: 15px; --text-sm: 16px; --text-base: 17px; --text-md: 17px; --text-lg: 18px; --text-xl: 20px;
   color-scheme: light;
 }
 ${E} :is(.c-gray, .c-blue, .c-teal, .c-green, .c-amber, .c-rose, .c-violet) { --c: #000000; --c-dark: #000000; --c-ink: #000000; }
 /* The colour G sits on the white page, with no circle behind it. */
 ${E}[data-theme] { --gsi-logo-bg: transparent; }
 
-${E} .icon-btn, ${E} .icon-btn[data-size="sm"], ${E} .icon-btn[data-size="touch"], ${E} .workspace .tabs .icon-btn { min-width: 48px; min-height: 48px; }
-${E} .tab { padding-right: 56px; }
-${E} .leaf.many .wtab { padding-right: 52px; }
+/* !important outranks the coarse-pointer 44 px minimum in application.css. */
+${E} .icon-btn { min-width: 56px !important; min-height: 56px !important; }
+${E} .segment button { min-width: 56px; min-height: 56px; }
+/* The drawer covers the page in white: an e-ink panel has no dimmed scrim. */
+${E} .app.drawer-open > .drawer-scrim { background: #fff; }
+${E} .app.drawer-open .side { box-shadow: 1px 0 0 #000; }
+/* A star shows only on starred notes: there is no hover to find it by. */
+${E} .page-tree .tree-star { opacity: 0; display: none; }
+${E} .page-tree .tree-star[aria-pressed="true"] { opacity: 1; display: inline-flex; width: 44px; height: 44px; }
+${E} .tab { padding-right: 64px; }
+${E} .leaf.many .wtab { padding-right: 60px; }
+/* On its side a 7.8 inch panel has room for one pane: no tab strip. */
+@media ${EINK_NO_TABS} { ${E} .workspace .tabs { display: none; } }
+/* More e-ink rules load with the Notes screen and the page bars (styles/notes.css). */
+${E} .week > .head:has(.day-note) { min-height: 56px; padding-right: 52px; }
+${E} .week .head .day-note { width: 48px; height: 48px; top: 4px; right: 4px; color: #000; }
 ${E} .calendar-page > header.compact { flex-wrap: wrap; }
 ${E} .calendar-page > header.compact .title-group { flex-basis: 100%; }
 ${E} .calendar-page > header.compact .actions { flex: 1 1 auto; min-width: 0; flex-wrap: wrap; justify-content: flex-end; }
-${E} a:not(.btn, .btn-primary, .btn-quiet, [role], [aria-current], .tree-row, .bottom-nav > a, nav a, .tab) { text-decoration: underline; text-underline-offset: 2px; }
+${E} a:not(.btn, .btn-primary, .btn-quiet, [role], [aria-current], .tree-row, .bottom-nav > a, nav a, .tab, .note-card, .note-folder) { text-decoration: underline; text-underline-offset: 2px; }
 ${E} :is(.link, .ext-link) { text-decoration: underline; text-underline-offset: 2px; }
 
 ${FLOATING} { border: 1px solid #000; box-shadow: none; }

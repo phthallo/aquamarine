@@ -5,6 +5,7 @@ import { fakeServer, memoryStorage } from "./fake_server.js";
 import { calendarScreen, eventEditor } from "../src/screens/calendar";
 import type { Nav, Screen } from "../src/screens/shell";
 import { keysFor, CORE } from "../src/collection_keys";
+import { saveEink } from "../src/eink";
 
 const wait = (ms = 10) => new Promise((r) => setTimeout(r, ms));
 // The fake server's workspace date is 2026-11-03.
@@ -691,6 +692,37 @@ describe("the header", () => {
     const title = () => screen!.el.querySelector(".calendar-page > header h1")?.textContent ?? "";
     await vi.waitFor(() => expect(title()).not.toMatch(/2026/));
     expect(screen.el.querySelector(".calendar-page > header")!.classList.contains("tight")).toBe(true);
+    vi.restoreAllMocks();
+    store.stop();
+  });
+});
+
+describe("the calendar on an e-ink display", () => {
+  afterEach(() => saveEink(false));
+
+  it("keeps each hour at least 56px high with Fit day and pages the hours that do not fit", async () => {
+    // 600 px for the hours row holds 10 hours; the workday has 11.
+    vi.stubGlobal("ResizeObserver", class { constructor(private fn: (entries: unknown[]) => void) {} observe(target: Element) { this.fn([{ target, contentRect: { width: 1168, height: 900 } }]); } unobserve() {} disconnect() {} });
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1168);
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
+    saveEink(true);
+    const server = fakeServer();
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    screen = calendarScreen(store, {} as Nav);
+    document.body.append(screen.el);
+    const labels = () => [...screen!.el.querySelectorAll<HTMLElement>(".gutter .hour")].map((h) => [h.textContent, parseFloat(h.style.height) >= 56]);
+    const bar = await vi.waitFor(() => screen!.el.querySelector<HTMLElement>(".page-bar") ?? Promise.reject(new Error("no page bar")));
+    const [earlier, later] = [...bar.querySelectorAll("button")];
+    expect(labels()).toHaveLength(10);
+    expect(labels().every(([, tall]) => tall)).toBe(true);
+    expect([earlier.disabled, later.disabled]).toEqual([true, false]);
+    const first = labels()[0][0];
+
+    later.click();
+    await vi.waitFor(() => expect(labels()).toHaveLength(1));
+    expect(labels()[0][0]).not.toBe(first);
+    expect([earlier.disabled, later.disabled]).toEqual([false, true]);
     vi.restoreAllMocks();
     store.stop();
   });

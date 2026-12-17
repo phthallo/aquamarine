@@ -70,11 +70,13 @@ export function SidebarNav(props: {
   editing?: boolean;
   // Icons only: the label shows as a tooltip.
   collapsed?: boolean;
+  // Optional links shown on this device whatever the saved preference says.
+  alsoShown?: string[] | undefined;
 }) {
   const store = useStore(props.store);
   const order = () => list(saved(store()).order);
   const hidden = () => list(saved(store()).hidden);
-  const shown = () => list(saved(store()).shown);
+  const shown = () => [...list(saved(store()).shown), ...(props.alsoShown ?? [])];
 
   // Items not in the saved order (new ones, or from a new extension) go after
   // the ordered ones, in their default order.
@@ -98,7 +100,7 @@ export function SidebarNav(props: {
 
   function setVisible(item: NavItem, on: boolean) {
     const key = item.optional ? "shown" : "hidden";
-    const rest = (item.optional ? shown() : hidden()).filter((r) => r !== item.route);
+    const rest = (item.optional ? list(saved(store()).shown) : hidden()).filter((r) => r !== item.route);
     save(props.store, { [key]: on === !!item.optional ? [...rest, item.route] : rest });
   }
 
@@ -248,8 +250,9 @@ export function SidebarNav(props: {
 // saved once, on release. Past COLLAPSE_BELOW it snaps to the icon rail, and
 // the last full width is kept for when it is dragged open again.
 // Collapsed is kept per device, and the drag and the toggle share it; the
-// width follows the member.
-export function sidebarWidth(store: Store) {
+// width follows the member. `hidden`: the panel is closed for now (the e-ink
+// Notes gallery), without changing what is saved.
+export function sidebarWidth(store: Store, hidden: () => boolean = () => false) {
   const live = useStore(store);
   const [dragged, setDragged] = createSignal<number | null>(null);
   const [closed, setClosed] = createSignal((() => { try { return localStorage.getItem(COLLAPSED) === "1"; } catch { return false; } })());
@@ -265,7 +268,7 @@ export function sidebarWidth(store: Store) {
     const px = dragged();
     return px === null ? closed() : px === RAIL_WIDTH;
   };
-  const width = () => (collapsed() ? RAIL_WIDTH : dragged() ?? full());
+  const width = () => (collapsed() || hidden() ? RAIL_WIDTH : dragged() ?? full());
   const set = (px: number, done: boolean) => {
     const rail = px < COLLAPSE_BELOW;
     const next = rail ? RAIL_WIDTH : Math.round(Math.min(WIDTH_MAX, Math.max(widthMin(), px)));
