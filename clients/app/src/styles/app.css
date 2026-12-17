@@ -2201,10 +2201,7 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .server-stats .group-head h2:focus { outline: none; }
 .server-stats .stats-more { min-height: 24px; }
 .server-stats .requests-approved { border-top: 1px solid var(--line); }
-.server-stats .requests-approved > summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-size: var(--text-sm); color: var(--ink-2); list-style: none; }
-.server-stats .requests-approved > summary::-webkit-details-marker { display: none; }
-.server-stats .requests-approved > summary::before { content: "▸"; margin-right: 6px; color: var(--ink-3); }
-.server-stats .requests-approved[open] > summary::before { content: "▾"; }
+.server-stats .requests-approved > summary { min-height: 44px; display: flex; align-items: center; gap: 4px; cursor: pointer; font-size: var(--text-sm); color: var(--ink-2); }
 .stats-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin-bottom: 8px; }
 .stats-total { margin: 0; color: var(--ink-2); }
 .stats-total strong { font-size: var(--text-page-title); font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; margin-right: 6px; }
@@ -2215,8 +2212,23 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .stats-row dd { margin: 2px 0 0; font-size: var(--text-lg, 1.125rem); font-weight: 500; font-variant-numeric: tabular-nums; }
 .stats-row .muted dd { font-size: var(--text-base); font-weight: 400; color: var(--ink-2); }
 .stats-line { margin: 0; font-size: var(--text-sm); }
-.stats-crashes { max-height: none; }
-.stats-crashes summary { padding: 3px 0; }
+.stats-crashes { list-style: none; margin: 0; padding: 0; user-select: text; -webkit-user-select: text; }
+.stats-crashes > li { border-bottom: 1px solid var(--line); }
+.stats-crashes summary { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 6px; padding: 8px 0; cursor: pointer; }
+.stats-crashes summary::before { grid-row: 1; color: var(--ink-3); }
+.stats-crashes summary > .crash-line { grid-column: 2; }
+.stats-crashes .crash-line { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; min-width: 0; }
+.stats-crashes .crash-name { overflow-wrap: anywhere; }
+.stats-crashes .crash-count { flex: none; color: var(--ink-2); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
+.stats-crashes .crash-sub { font-size: var(--text-xs); color: var(--ink-3); }
+.stats-crashes .crash-sub > :last-child { flex: none; }
+.stats-crashes .crash-frame { font-family: var(--font-mono); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stats-crashes .crash-body { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 0 0 12px 18px; font-size: var(--text-sm); }
+.stats-crashes .crash-body p { margin: 0; }
+.stats-crashes .crash-message { overflow-wrap: anywhere; }
+.stats-crashes .crash-frames { list-style: none; margin: 0; padding: 0; max-width: 100%; font-family: var(--font-mono); font-size: var(--text-xs); line-height: 1.6; color: var(--ink-2); }
+.stats-crashes .crash-frames li { overflow-wrap: anywhere; }
+.stats-crashes .crash-place { color: var(--ink-3); }
 /* Theme editor */
 .settings .token-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 6px 16px; }
 .settings .token-field { display: grid; grid-template-columns: minmax(0, 1fr) 28px 108px 20px; align-items: center; gap: 6px; min-height: 32px; }

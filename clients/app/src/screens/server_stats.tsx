@@ -111,15 +111,14 @@ function ServerStats(props: { store: Store }) {
                     <Active stats={s()} />
                     <Platforms stats={s()} />
                     <p class="muted stats-line">
-                      {count(s().sealed_workspaces)} workspace{s().sealed_workspaces === 1 ? "" : "s"} with encrypted notes ·
-                      crash reports on for {count(s().consent.granted)}, off for {count(s().consent.declined)}, not asked {count(s().consent.unasked)}
+                      {count(s().sealed_workspaces)} workspace{s().sealed_workspaces === 1 ? "" : "s"} with encrypted notes
                     </p>
                   </>
                 )}
               </Show>
             </Show>
           </div>
-          <Crashes store={props.store} />
+          <Crashes store={props.store} consent={stats.error ? undefined : stats()?.consent} />
           <SignupsSwitch signups={signups} />
           <LaunchListGroup store={props.store} />
         </div>
