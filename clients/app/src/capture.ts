@@ -125,6 +125,9 @@ export class CaptureChat {
   // Copies for showing; `live` holds the ones the work changes.
   messages: CaptureMessage[] = [];
   private live = new Map<string, CaptureMessage>();
+  // Replies the person opened (true) or closed (false) under their
+  // entries, by message id, for this session.
+  readonly folds = new Map<string, boolean>();
   private conversation: string | undefined;
   // The day the conversation started and the messages sent in it.
   private conversationDay: string | null = null;

@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, For, Index, type JSX, lazy, on, onCleanup, onMount, Show } from "solid-js";
-import { Camera, Check, ImagePlus, MessageSquare, Paperclip, Plus, X } from "lucide-solid";
+import { Camera, Check, ChevronRight, ImagePlus, MessageSquare, Paperclip, Plus, X } from "lucide-solid";
+import { NARROW, TODAY_COLUMNS_WIDTH, useMedia } from "../ui/responsive";
 import { keyLabel } from "./palette";
 import { useStore } from "../solid";
 import type { Store } from "../store";
@@ -89,23 +90,43 @@ export function DayTray(props: {
     ...unwritten().map((m) => ({ anchor: `${pad(m.sent.getHours())}:${pad(m.sent.getMinutes())}:${pad(m.sent.getSeconds())}`, day: m.day || props.date, text: m.text, message: m as CaptureMessage | undefined }))
   ].sort((a, b) => a.day.localeCompare(b.day) || a.anchor.localeCompare(b.anchor)));
   const last = () => live()[live().length - 1];
-  // The newest run answers its own message; one with nothing to show takes no room.
-  const reply = () => {
-    const raw = last()?.run;
+  // A message's run answers it; one with nothing to show takes no room.
+  const replyOf = (m: CaptureMessage | undefined) => {
+    const raw = m?.run;
     if (!raw) return null;
     const run = withoutEmptyAnswer(raw);
     const visible = (b: AiBlock) => b.type !== "not_journal" && b.type !== "filing" && !(b.type === "text" && !b.text.trim());
     const shown = run.status !== "done" || !!run.reply?.trim() || !!run.blocks?.some(visible) || run.actions.length > 0 || !!run.question;
     return shown ? run : null;
   };
-  const replyFor = (run: () => AiRun) => (
+  const reply = () => replyOf(last());
+  const replyFor = (run: () => AiRun, latest: () => boolean) => (
     <div class="tray-reply">
       <Show when={run().status === "running"}><span aria-label="Working">…</span></Show>
       <Show when={run().status === "failed"}><span class="error">{run().error || "The AI couldn't finish. Your words are in today's note."}</span></Show>
-      <Answer store={props.store} nav={props.nav} route={props.route || (() => "today")} run={run()} latest={run().status !== "running"}
+      <Answer store={props.store} nav={props.nav} route={props.route || (() => "today")} run={run()} latest={latest() && run().status !== "running"}
         send={(value) => void props.store.captureChat.send(value, { chip: true })} other={() => input.focus()} brief />
     </div>
   );
+  // Replies fold under their entries. The newest starts open when the note
+  // is beside the timeline, and one that waits for a decision always does.
+  // What the person opens or closes holds for the session.
+  const phone = useMedia(NARROW);
+  const [paneWide, setPaneWide] = createSignal(false);
+  const beside = () => (props.docked ? !phone() : paneWide());
+  const newest = createMemo(() => [...live()].reverse().find((m) => !m.chip && replyOf(m)));
+  // A question waits until the next message answers it.
+  const waiting = (m: CaptureMessage, run: AiRun) => (!!run.question && m === last()) || run.actions.some((a) => {
+    const now = store().ai.latest(a);
+    return now.status === "proposed" && !now.auto_apply;
+  });
+  const [folded, setFolded] = createSignal(0);
+  const isOpen = (m: CaptureMessage, run: AiRun) => (folded(), chat().folds.get(m.id)) ?? (waiting(m, run) || (beside() && m === newest()));
+  const fold = (m: () => CaptureMessage, run: () => AiRun): Fold => ({
+    open: () => isOpen(m(), run()),
+    working: () => run().status === "running",
+    toggle: () => { props.store.captureChat.folds.set(m().id, !isOpen(m(), run())); setFolded((n) => n + 1); }
+  });
   const heading = () => props.offset === 0 ? "Today's note" : props.offset === -1 ? "Yesterday's note" : props.offset === 1 ? "Tomorrow's note" : `${fmtDate(noon(props.date))} note`;
   const placeholder = () => props.offset === 0 ? "Add to today's note"
     : props.offset < 0 ? `Add to ${props.offset === -1 ? "yesterday's" : "this day's"} note`
@@ -125,6 +146,20 @@ export function DayTray(props: {
   onMount(() => {
     if (props.docked) { before = document.activeElement; input?.focus(); }
     if (isToday()) void props.store.captureChat.sweep();
+    // app.css puts the note beside the timeline from this pane width,
+    // outside a short tile. The tray is drawn before the screen is in the
+    // page, so the pane is found once the tray has a size.
+    if (props.docked || typeof ResizeObserver === "undefined") return;
+    let pane: HTMLElement | null = null;
+    const observer = new ResizeObserver(() => {
+      if (!pane && (pane = tray.closest<HTMLElement>(".main, .widget-body.screen"))) observer.observe(pane);
+      if (!pane) return;
+      const s = getComputedStyle(pane);
+      const width = pane.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight);
+      setPaneWide(width >= TODAY_COLUMNS_WIDTH && !tray.closest("[data-tile-short]"));
+    });
+    observer.observe(tray);
+    onCleanup(() => observer.disconnect());
   });
   // Messages a reload left unwritten, and entries held for filing; read once
   // the workspace's person is known.
@@ -180,12 +215,20 @@ export function DayTray(props: {
       <div class="tray-log" ref={log} aria-live="polite">
         {/* Index keeps an opened entry open while the note changes around it. */}
         <Index each={entries()}>{(e) => (
-          <Entry store={props.store} nav={props.nav} anchor={e().anchor} text={e().text} message={e().message}>
-            <Show when={e().message && e().message === last() && reply()}>{(run) => replyFor(run)}</Show>
-          </Entry>
+          <Show when={e().message && replyOf(e().message)}
+            fallback={<Entry store={props.store} nav={props.nav} anchor={e().anchor} text={e().text} message={e().message} />}>
+            {(run) => {
+              const f = fold(() => e().message!, run);
+              return (
+                <Entry store={props.store} nav={props.nav} anchor={e().anchor} text={e().text} message={e().message} fold={f}>
+                  <Show when={f.open()}>{replyFor(run, () => e().message === last())}</Show>
+                </Entry>
+              );
+            }}
+          </Show>
         )}</Index>
         {/* A reply to a button press has no entry of its own. */}
-        <Show when={last()?.chip && reply()}>{(run) => replyFor(run)}</Show>
+        <Show when={last()?.chip && reply()}>{(run) => replyFor(run, () => true)}</Show>
       </div>
       <Show when={linesOutsideJournal(page()?.body || "")}>{(n) => (
         <Button variant="link" size="sm" class="tray-more h-auto p-0" onClick={() => void openNote()}>{n()} more {n() === 1 ? "line" : "lines"} in the note</Button>
@@ -374,9 +417,13 @@ function FiledLine(props: { store: Store; nav: Pick<Nav, "page">; id: string; fi
 // or task box.
 const LIST_MARKER = /^[-*+]\s+(?:\[[ xX]\]\s+)?/;
 
+// Whether an entry's reply shows under it.
+interface Fold { open: () => boolean; working: () => boolean; toggle: () => void }
+
 // One journal entry, on one line until opened. A message sent this session
-// also shows what became of it, with Undo.
-function Entry(props: { store: Store; nav: Pick<Nav, "page">; anchor: string; text: string; message?: CaptureMessage | undefined; children?: JSX.Element }) {
+// also shows what became of it, with Undo, and its reply behind the arrow
+// between the time and the words.
+function Entry(props: { store: Store; nav: Pick<Nav, "page">; anchor: string; text: string; message?: CaptureMessage | undefined; fold?: Fold; children?: JSX.Element }) {
   const store = useStore(props.store);
   const [open, setOpen] = createSignal(false);
   const [tip, setTip] = createSignal(false);
@@ -391,8 +438,15 @@ function Entry(props: { store: Store; nav: Pick<Nav, "page">; anchor: string; te
   return (
     <div class="tray-entry" classList={{ open: open(), failed: !!m()?.failed, earlier: !!earlier() }}>
       <time>{earlier() ? `${fmtDate(noon(earlier()!))}, ` : ""}{clock(props.anchor, store().timeFormat)}</time>
+      <Show when={props.fold}>{(f) => (
+        <button type="button" class="tray-fold" aria-expanded={f().open()} onClick={() => f().toggle()}
+          aria-label={`${f().open() ? "Hide" : "Show"} reply to ${clock(props.anchor, store().timeFormat)}`} title={f().open() ? "Hide reply" : "Show reply"}>
+          <ChevronRight size={14} aria-hidden="true" />
+        </button>
+      )}</Show>
       <button type="button" class="tray-said" aria-expanded={open()} onClick={() => setOpen(!open())}>{props.text.replace(LIST_MARKER, "")}</button>
       <span class="tray-meta">
+        <Show when={props.fold?.working() && !props.fold.open()}><span aria-label="Working">…</span></Show>
         <Show when={m()?.tasks}>{(n) => <span>{n() === 1 ? "Task added" : `${n()} tasks added`}</span>}</Show>
         <Show when={m()?.plain && !m()!.chip && !m()!.tasks && !m()!.failed}>
           <Button variant="link" size="sm" class="h-auto p-0" onClick={() => props.store.captureChat.toTask(m()!.id)}>Make it a task</Button>

@@ -9,6 +9,11 @@ import { watchFocus } from "../src/focus_return";
 
 const wait = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 const button = (root: ParentNode, text: string) => [...root.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === text || b.getAttribute("aria-label") === text)!;
+// The tests' pane has no width, so Today has one column and replies start folded.
+const openReply = async (root: ParentNode) => {
+  await vi.waitFor(() => expect(root.querySelector(".tray-fold")).not.toBeNull());
+  root.querySelector<HTMLButtonElement>(".tray-fold")!.click();
+};
 
 const signedIn = () => memoryStorage({ server: "https://s", token: "tok", account: "a1" });
 
@@ -335,6 +340,7 @@ describe("today timeline", () => {
     box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
 
     const row = () => screen.el.querySelector<HTMLElement>('.tray-reply [data-ai-action="x1"], .tray-reply .ai-item');
+    await openReply(screen.el);
     await vi.waitFor(() => expect(row()).not.toBeNull());
     // The server saves a capture's tasks at once; this stand-in waits to be accepted.
     button(row()!, "Add task").click();
@@ -364,9 +370,41 @@ describe("today timeline", () => {
     box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
 
     const entry = () => [...screen.el.querySelectorAll(".tray-entry")].find((e) => e.textContent?.includes("pots and pans"));
+    await openReply(screen.el);
     await vi.waitFor(() => expect(entry()?.querySelector(".tray-reply")?.textContent).toContain("Both are on tomorrow's list."));
     expect(store.captureChat.messages[0].written).toBeNull();
     expect(entry()!.querySelector("time")!.textContent).toMatch(/^\d\d:\d\d$/);
+    screen.dispose!();
+    store.stop();
+  });
+
+  it("opens a reply that waits for a decision, and keeps it folded for the session once folded", async () => {
+    const server = fakeServer({ preferences: { timezone: "UTC" } });
+    const ai = fakeAi(server, [{ id: "x1", tool: "tasks_create", summary: "Create task “Call the plumber”", arguments: { title: "Call the plumber" }, auto_apply: false }]);
+    server.me.user.ai_enabled = true;
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: ai.fetch });
+    await store.refresh();
+    const nav = { openTab: vi.fn(), go: vi.fn(), open: vi.fn() } as unknown as Nav;
+    let screen = todayScreen(store, nav);
+    document.body.append(screen.el);
+    await wait();
+    const box = screen.el.querySelector<HTMLTextAreaElement>(".today-tray textarea")!;
+    box.value = "plumber";
+    box.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+
+    const fold = () => screen.el.querySelector<HTMLButtonElement>(".tray-fold");
+    await vi.waitFor(() => expect(screen.el.querySelector(".tray-reply .ai-item")).not.toBeNull());
+    expect([fold()!.getAttribute("aria-expanded"), fold()!.getAttribute("aria-label")]).toEqual(["true", `Hide reply to ${screen.el.querySelector(".tray-entry time")!.textContent}`]);
+    fold()!.click();
+    expect([fold()!.getAttribute("aria-expanded"), screen.el.querySelector(".tray-reply")]).toEqual(["false", null]);
+    screen.dispose!();
+    screen.el.remove();
+
+    screen = todayScreen(store, nav);
+    document.body.append(screen.el);
+    await wait();
+    expect([fold()!.getAttribute("aria-expanded"), screen.el.querySelector(".tray-reply")]).toEqual(["false", null]);
     screen.dispose!();
     store.stop();
   });
@@ -388,6 +426,7 @@ describe("today timeline", () => {
     box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
 
     const card = () => screen.el.querySelector<HTMLAnchorElement>(".tray-reply a.ai-link-card");
+    await openReply(screen.el);
     await vi.waitFor(() => expect(card()).not.toBeNull());
     expect(card()!.getAttribute("href")).toBe(url);
     expect([...card()!.querySelectorAll("span")].map((s) => s.textContent)).toEqual(["Apple pie", "example.com"]);

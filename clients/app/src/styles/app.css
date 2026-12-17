@@ -1367,7 +1367,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tray-undo { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 0; color: var(--ink-2); font-size: var(--text-sm); overflow-wrap: anywhere; }
 /* An entry is one line until opened. Narrow, only the newest shows, as the
    tray under the timeline. */
-.tray-entry { display: grid; grid-template-columns: calc(var(--text-xs) * 4.6) minmax(0, 1fr) auto; align-items: baseline; gap: 8px; padding: 3px 4px; margin: 0 -4px; border-radius: var(--radius); font-size: var(--text-base); }
+.tray-entry { display: grid; grid-template-columns: calc(var(--text-xs) * 4.6 + 16px) minmax(0, 1fr) auto; align-items: baseline; gap: 8px; padding: 3px 4px; margin: 0 -4px; border-radius: var(--radius); font-size: var(--text-base); }
 @media (hover: hover) and (pointer: fine) { .tray-entry:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); } }
 .tray-entry time { color: var(--ink-3); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
 /* The first column fits "12:59 pm" on one line. An earlier day's date and
@@ -1420,6 +1420,20 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
    and in muted ink, so it reads apart from the user's own words. */
 .tray-entry > .tray-reply { grid-column: 2 / -1; margin: 4px 0 6px; padding: 2px 0 2px 12px; color: var(--ink-2); cursor: auto; }
 .tray-entry:has(> .tray-reply):hover { background: none; }
+/* The arrow that shows an entry's reply sits at the end of the time's
+   column, the 16px added to it above, with its target running into the gap
+   so the words start where they do on entries without a reply. On a touch
+   screen the target is 44px tall and runs into the rows above and below. */
+.tray-entry > :is(time, .tray-fold) { grid-row: 1; grid-column: 1; }
+.tray-entry.earlier > .tray-fold { grid-row: 2; }
+.tray-fold { justify-self: end; align-self: center; display: grid; place-items: center; width: 24px; height: 24px; margin-right: -6px; padding: 0; border: 0; border-radius: var(--radius); background: none; color: var(--ink-3); cursor: pointer; }
+@media (hover: hover) and (pointer: fine) { .tray-fold:hover { background: var(--state-hover); color: var(--ink); } }
+.tray-fold:focus-visible { background: var(--state-hover); color: var(--ink); }
+.tray-fold[aria-expanded="true"] > svg { transform: rotate(90deg); }
+@media (pointer: coarse) {
+  .tray-entry:has(> .tray-fold) { align-items: center; }
+  .tray-fold { height: 44px; margin-block: -8px; }
+}
 .tray-preview { margin: -4px 0 0; padding: 0 12px; color: var(--ink-3); font-size: var(--text-sm); overflow-wrap: anywhere; }
 .tray-preview[hidden] { display: none; }
 /* ui/composer.tsx */
