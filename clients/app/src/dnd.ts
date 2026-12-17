@@ -1,11 +1,11 @@
 // Drag and drop between the workspace's parts, on pointer events. HTML5
 // drag events do not reach the page reliably in WebKitGTK (Tauri on Linux),
 // so a drag is pointerdown, a move past a small threshold, and pointerup,
-// with the element under the pointer found by hit test. Shared task views
-// still use HTML5 drag for their cards; the workspace bridges those here.
+// with the element under the pointer found by hit test.
 
 import type { LeafNode } from "./layout";
 import { nextTask } from "./next_task";
+import type { Moving } from "./ui/press";
 
 export type Payload =
   | { type: "widget"; leaf: LeafNode; index: number }
@@ -38,23 +38,18 @@ export interface DropHandlers {
   over(payload: Payload, e: MouseEvent): void;
   leave(): void;
   drop(payload: Payload, e: MouseEvent): void;
+  // The drag has rested on this target for a while (ui/press.ts): a closed
+  // folder opens, a tab is switched to.
+  rest?(payload: Payload, e: MouseEvent): void;
 }
 
-interface Drag {
-  payload: Payload;
+interface Drag extends Moving {
   source: Element | null;
   ghost: HTMLElement;
-  target: { el: Element; handlers: DropHandlers } | null;
-  doc: Document;
-  // The pointer that started the drag; an HTML5 drag has none.
-  pointer?: number | undefined;
+  touch: boolean;
 }
 
-export const TASK_TYPE = "application/x-aquamarine-task";
 const THRESHOLD = 5;
-// A touch drag starts only after a press this long without movement, so a
-// swipe over tabs and sidebar rows still scrolls them.
-const HOLD_MS = 400;
 
 const targets = new WeakMap<Element, DropHandlers>();
 let drag: Drag | null = null;
@@ -62,8 +57,15 @@ let drag: Drag | null = null;
 // after pointerup must not open or activate it.
 let swallow: Element | null = null;
 
-// A second finger sends its own pointer events, which must not move, drop
-// or cancel the drag.
+// The hold for fingers and pens, edge scrolling, resting and haptics, kept
+// out of the startup bundle. A touch screen loads it at once; elsewhere the
+// first drag or touch does, and a touch press before it arrives scrolls.
+let kit: typeof import("./ui/press") | undefined;
+let loading: Promise<unknown> | undefined;
+const loadKit = () => (loading ??= import("./ui/press").then((m) => (kit = m), () => (loading = undefined)));
+if (typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches) loadKit();
+
+// The pointer events of another finger.
 const foreign = (e: Event) => drag?.pointer !== undefined && (e as PointerEvent).pointerId !== drag.pointer;
 
 // The record an element stands for, as the AI bar reads it from a selection.
@@ -78,8 +80,8 @@ function refOf(p: Payload) {
 
 // Attributes for an element that starts a drag of `payload` (a record or
 // a function returning one) when the pointer moves while pressed on it. A
-// touch waits for `HOLD_MS` first, unless the element is a drag handle
-// (`handle`, or `touch-action: none`), where a swipe has nothing else to do.
+// touch holds first (ui/press.ts), unless the element is a drag handle
+// (`handle`, or `touch-action: none`).
 export function draggable(payload: Payload | (() => Payload), label: string | (() => string), handle = false) {
   return {
     get "data-ref"() { return refOf(typeof payload === "function" ? payload() : payload); },
@@ -88,73 +90,43 @@ export function draggable(payload: Payload | (() => Payload), label: string | ((
     // Links and images start a native drag on their own, which ends the
     // pointer events this drag runs on.
     ondragstart: (e: DragEvent) => e.preventDefault(),
-    ontouchstart: blockTouchScroll,
+    ontouchstart: (e: TouchEvent) => kit?.blockTouchScroll(e),
     onpointerdown: (e: PointerEvent) => {
       if (e.button !== 0 || e.isPrimary === false || (e.target as Element).closest(".close, input, textarea")) return;
-      const el = e.currentTarget as Element;
+      const el = e.currentTarget as HTMLElement;
       const data = typeof payload === "function" ? payload() : payload;
       const text = typeof label === "function" ? label() : label;
-      const start = { x: e.clientX, y: e.clientY };
-      const win = el.ownerDocument.defaultView!;
-      const touch = e.pointerType === "touch";
-      let held = handle || !touch || win.getComputedStyle(el).touchAction === "none";
-      const timer = held ? undefined : setTimeout(() => {
-        held = true;
-        holdScroll(true);
-      }, HOLD_MS);
-      const arm = (ev: PointerEvent) => {
-        if (ev.pointerId !== e.pointerId || Math.hypot(ev.clientX - start.x, ev.clientY - start.y) < THRESHOLD) return;
-        const drags = held;
-        cancel();
-        if (!drags) return;
-        begin(data, text, el, e.pointerId);
+      const finger = e.pointerType === "touch" || e.pointerType === "pen";
+      const start = (ev: PointerEvent) => {
+        begin(data, text, el, e.pointerId, finger);
         track(ev);
+      };
+      const win = el.ownerDocument.defaultView!;
+      if (finger && !handle && win.getComputedStyle(el).touchAction !== "none") {
+        loadKit();
+        kit?.press(e, el, { onDragStart: start });
+        return;
+      }
+      const arm = (ev: PointerEvent) => {
+        if (ev.pointerId !== e.pointerId || Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) < THRESHOLD) return;
+        cancel();
+        start(ev);
       };
       const lift = (ev: PointerEvent) => { if (ev.pointerId === e.pointerId) cancel(); };
       const cancel = () => {
-        clearTimeout(timer);
-        if (!drag) holdScroll(false);
         win.removeEventListener("pointermove", arm);
         win.removeEventListener("pointerup", lift);
         win.removeEventListener("pointercancel", lift);
-        win.removeEventListener("contextmenu", menu);
-      };
-      // A long press that opens the row's menu is not a drag. Android opens
-      // it after the hold has fired; by then the press is a drag.
-      const menu = (ev: Event) => {
-        if (touch && held) ev.preventDefault();
-        else cancel();
+        win.removeEventListener("contextmenu", cancel);
       };
       win.addEventListener("pointermove", arm);
       win.addEventListener("pointerup", lift);
       win.addEventListener("pointercancel", lift);
-      win.addEventListener("contextmenu", menu);
+      win.addEventListener("contextmenu", cancel);
     }
   };
 }
 
-// While a touch drag is held or running, moving the finger must not scroll
-// the page, which would cancel the pointer and end the drag. The listener
-// goes on at touchstart, as iOS decides then whether the touch's moves can
-// be cancelled, and comes off when the last finger lifts, so other touches
-// scroll without waiting for the main thread.
-let scrollHeld = false;
-function holdScroll(on: boolean) {
-  scrollHeld = on;
-}
-const stopScroll = (e: TouchEvent) => { if (scrollHeld) e.preventDefault(); };
-function blockTouchScroll(e: TouchEvent) {
-  const doc = (e.target as Node).ownerDocument ?? document;
-  const release = (ev: TouchEvent) => {
-    if (ev.touches.length) return;
-    doc.removeEventListener("touchmove", stopScroll);
-    doc.removeEventListener("touchend", release);
-    doc.removeEventListener("touchcancel", release);
-  };
-  doc.addEventListener("touchmove", stopScroll, { passive: false });
-  doc.addEventListener("touchend", release);
-  doc.addEventListener("touchcancel", release);
-}
 const stopMenu = (e: Event) => { e.preventDefault(); e.stopPropagation(); };
 
 // Registers a drop target: `accepts(payload, e)` says whether the drag may
@@ -167,7 +139,7 @@ export function dropTarget(el: Element, handlers: DropHandlers) {
 
 // A drop target that the whole drag lands in, marked with the shared
 // `drop-into` tint while the drag hovers it.
-export function dropInto(el: Element, handlers: Pick<DropHandlers, "accepts" | "drop">) {
+export function dropInto(el: Element, handlers: Pick<DropHandlers, "accepts" | "drop" | "rest">) {
   return dropTarget(el, {
     ...handlers,
     over: () => el.classList.add("drop-into"),
@@ -175,31 +147,67 @@ export function dropInto(el: Element, handlers: Pick<DropHandlers, "accepts" | "
   });
 }
 
-export function begin(payload: Payload, label = "", source: Element | null = null, pointer?: number) {
+// Move up and Move down in a row's menu, the drag's equivalent (WCAG 2.5.7):
+// `move(row, by)` gives the move of `row` by one place in `list`, or null
+// where it can't go.
+type RowMove = (row: Element, by: -1 | 1) => (() => void) | null;
+const moves = new WeakMap<Element, RowMove>();
+export function rowMoves(list: Element, move: RowMove) {
+  moves.set(list, move);
+  return () => moves.delete(list);
+}
+export function rowMove(row: Element, by: -1 | 1) {
+  for (let el = row.parentElement; el; el = el.parentElement) if (moves.has(el)) return moves.get(el)!(row, by);
+  return null;
+}
+
+// Marks where a drag lands among `items` with `mark`: on the item it lands
+// before, or with `drop-end` on the last item when it lands after them all.
+// `at` null clears the marks.
+export function markAt(items: Iterable<Element>, at: number | null, mark = "drop-line") {
+  const all = [...items];
+  for (const el of all) el.classList.remove(mark, "drop-end");
+  const el = at === null ? undefined : all[Math.min(at, all.length - 1)];
+  el?.classList.add(mark);
+  if (el && at! >= all.length) el.classList.add("drop-end");
+}
+
+// `touch`: a finger or a pen, whose ghost goes above the finger. A source
+// with `data-lift` (a list row) sets `--drag-gap` to its height for the gap
+// a list opens where it will land, and on touch follows the finger itself.
+export function begin(payload: Payload, label = "", source: Element | null = null, pointer?: number, touch = false) {
   if (drag) end();
   const doc = source?.ownerDocument || document;
   const ghost = doc.createElement("div");
   ghost.className = "drag-ghost";
   ghost.textContent = label;
   doc.body.append(ghost);
-  drag = { payload, source, ghost, target: null, doc, pointer };
+  drag = { payload, source, ghost, target: null, doc, pointer, touch };
   doc.documentElement.classList.add("layout-drag", `drag-${payload.type}`);
-  source?.classList.add("drag-source");
+  const row = source instanceof HTMLElement && source.dataset.lift !== undefined ? source : null;
+  if (row) doc.documentElement.style.setProperty("--drag-gap", `${row.offsetHeight}px`);
+  if (row && touch && kit) {
+    kit.lift(drag, row);
+    ghost.hidden = true;
+  } else source?.classList.add("drag-source");
   const win = doc.defaultView!;
   win.addEventListener("pointermove", track);
   win.addEventListener("pointerup", finish);
   win.addEventListener("pointercancel", abort);
+  win.addEventListener("pointerdown", abort);
   win.addEventListener("keydown", escape);
   win.addEventListener("contextmenu", stopMenu, true);
-  holdScroll(true);
+  if (touch) kit?.holdScroll(true);
+  loadKit();
 }
 
 function escape(e: KeyboardEvent) {
   if (e.key === "Escape") end();
 }
 
+// A system gesture on the drag's pointer, or a second finger, puts it back.
 function abort(e: Event) {
-  if (!foreign(e)) end();
+  if (e.type === "pointerdown" ? foreign(e) : !foreign(e)) end();
 }
 
 // The registered target under the pointer, the innermost first.
@@ -217,33 +225,45 @@ function targetAt(e: MouseEvent) {
   return null;
 }
 
-// The ghost sits below and right of the pointer, and flips to the other side
-// of it near the window's edge so the label stays on screen.
+// The ghost sits below and right of a mouse pointer, and above and left of
+// a finger, which would hide it. Near the window's edge it moves to the
+// pointer's other side so the label stays on screen.
 const GHOST_OFFSET = 12;
+const GHOST_TOUCH = 24;
 const GHOST_MARGIN = 4;
-function ghostAt(pointer: number, size: number, view: number) {
-  const after = pointer + GHOST_OFFSET;
-  if (!view || after + size <= view - GHOST_MARGIN) return after;
-  return Math.max(GHOST_MARGIN, Math.min(pointer - GHOST_OFFSET - size, view - GHOST_MARGIN - size));
+function ghostAt(pointer: number, size: number, view: number, touch: boolean) {
+  const gap = touch ? GHOST_TOUCH : GHOST_OFFSET;
+  const after = pointer + gap;
+  const before = pointer - gap - size;
+  const fitsAfter = !view || after + size <= view - GHOST_MARGIN;
+  if (touch ? before < GHOST_MARGIN && fitsAfter : fitsAfter) return after;
+  return Math.max(GHOST_MARGIN, Math.min(before, view - GHOST_MARGIN - size));
 }
 
 export function track(e: MouseEvent) {
   if (!drag || foreign(e)) return;
-  drag.ghost.style.transform = `translate(${ghostAt(e.clientX, drag.ghost.offsetWidth, drag.doc.documentElement.clientWidth)}px, ${ghostAt(e.clientY, drag.ghost.offsetHeight, drag.doc.documentElement.clientHeight)}px)`;
+  const { ghost, doc, touch } = drag;
+  ghost.style.transform = `translate(${ghostAt(e.clientX, ghost.offsetWidth, doc.documentElement.clientWidth, touch)}px, ${ghostAt(e.clientY, ghost.offsetHeight, doc.documentElement.clientHeight, touch)}px)`;
   const next = targetAt(e);
-  if (drag.target && drag.target.el !== next?.el) drag.target.handlers.leave();
+  const changed = drag.target?.el !== next?.el;
+  if (drag.target && changed) drag.target.handlers.leave();
   drag.target = next;
   next?.handlers.over(drag.payload, e);
+  const d = drag;
+  kit?.moved(d, e, changed, track, () => drag === d);
 }
 
 function finish(e: MouseEvent) {
   if (!drag || foreign(e)) return;
-  const { target, payload, source } = drag;
+  const { target, payload, source, touch } = drag;
   if (source) {
     swallow = source;
     nextTask(() => { if (swallow === source) swallow = null; });
   }
-  if (target) target.handlers.drop(payload, e);
+  if (target) {
+    target.handlers.drop(payload, e);
+    if (touch) kit?.bump();
+  }
   end();
 }
 
@@ -251,15 +271,17 @@ export function end() {
   if (!drag) return;
   const { doc, ghost, source, target } = drag;
   const win = doc.defaultView!;
+  kit?.stopped(drag);
   win.removeEventListener("pointermove", track);
   win.removeEventListener("pointerup", finish);
   win.removeEventListener("pointercancel", abort);
+  win.removeEventListener("pointerdown", abort);
   win.removeEventListener("keydown", escape);
   win.removeEventListener("contextmenu", stopMenu, true);
-  holdScroll(false);
   target?.handlers.leave();
   ghost.remove();
   source?.classList.remove("drag-source");
+  doc.documentElement.style.removeProperty("--drag-gap");
   doc.documentElement.className = doc.documentElement.className.replace(/\blayout-drag\b|\bdrag-\w+/g, "").trim();
   drag = null;
 }
@@ -268,34 +290,3 @@ document.addEventListener("click", (e) => {
   if (swallow && swallow.contains(e.target as Node)) { e.stopPropagation(); e.preventDefault(); }
   swallow = null;
 }, true);
-
-// A task card from the shared task views arrives as an HTML5 drag; `root`
-// turns it into a drag of a task payload over the same targets. A view's own
-// drop zone (a Kanban column) runs first and cancels the event; then the
-// drag belongs to the view, not to the workspace.
-export function bridgeTaskDrag(root: HTMLElement) {
-  root.addEventListener("dragover", (e) => {
-    if (![...(e.dataTransfer?.types || [])].includes(TASK_TYPE)) return;
-    if (e.defaultPrevented) {
-      if (drag?.payload.type === "task") end();
-      return;
-    }
-    if (!drag) begin({ type: "task", task_id: null });
-    e.preventDefault();
-    track(e);
-  });
-  root.addEventListener("dragleave", (e) => {
-    if (drag && !root.contains(e.relatedTarget as Node)) end();
-  });
-  root.addEventListener("drop", (e) => {
-    if (!drag) return;
-    if (e.defaultPrevented) {
-      if (drag.payload.type === "task") end();
-      return;
-    }
-    e.preventDefault();
-    if (drag.payload.type === "task") drag.payload.task_id = e.dataTransfer?.getData(TASK_TYPE) || null;
-    finish(e);
-  });
-  document.addEventListener("dragend", () => { if (drag?.payload.type === "task" && drag.payload.task_id === null) end(); });
-}

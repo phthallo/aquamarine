@@ -5,7 +5,7 @@ import { cssFiles, declarations, repoRoot as root } from "./css_rules";
 
 // The owner ruled out decorative left accent bars. Quotes in Markdown and the
 // tab drop marker are the only rules that may draw one.
-const ALLOWED = [/\.prose\s+blockquote/, /\.drop-before/];
+const ALLOWED = [/\.prose\s+blockquote/, /\.drop-line/];
 
 function isLeftBar(declaration: string): boolean {
   const side = /^border-(?:left|inline-start)(?:-width)?\s*:(.*)$/is.exec(declaration);

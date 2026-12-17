@@ -162,7 +162,8 @@ export function PageTree(props: TreeProps) {
         const into = parent();
         movePage(props.store, props.store.serverId(payload.page_id), into?.id ?? null);
         if (into) toggle(into, true);
-      }
+      },
+      rest: () => { const into = parent(); if (into && !isOpen(into)) toggle(into, true); }
     });
     onCleanup(off);
   }

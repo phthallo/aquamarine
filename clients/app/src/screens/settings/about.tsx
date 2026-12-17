@@ -6,59 +6,14 @@ import { attempt, note } from "../../notify";
 import { fmtRelative } from "../../format";
 import { inTauri, inTauriMobile, openExternal, reloadApp } from "../../platform";
 import {
-  bugReportUrl, CLIENT_VERSION, clearFailures, diagnosticsReport, onFailures, recentFailures, serverNewer, staleClient, versionLine,
-  type Failure, type ServerVersion
+  bugReportUrl, CLIENT_VERSION, clearFailures, onFailures, recentFailures, serverNewer, versionLine, type Failure
 } from "../../diagnostics";
+import { checkServerVersion, copyDiagnostics, reportFor, serverVersion, serverVersionFailed, updateAvailable } from "./version";
 import { Row, SwitchRow } from "./row";
 import {
   clearWaiting, CRASH_HINT, CRASH_QUESTION, crashReports, deleteWaiting, onCrashReports, type CrashReport
 } from "../../crash_queue";
 import { unencrypted, UNENCRYPTED } from "../../api";
-import { checkOfflineShell } from "../../offline_shell";
-
-export function reportFor(store: Store, server: ServerVersion | null) {
-  return diagnosticsReport({
-    platform: inTauriMobile() ? "Android (Tauri)" : inTauri() ? "desktop (Tauri)" : "web",
-    userAgent: navigator.userAgent,
-    server,
-    workspaceId: store.accountId,
-    online: !store.offline,
-    syncing: store.syncing,
-    syncedAt: store.syncedAt,
-    pending: store.pending
-  });
-}
-
-const [serverVersion, setServerVersion] = createSignal<ServerVersion | null>(null);
-const [serverVersionFailed, setServerVersionFailed] = createSignal(false);
-let checkedAt = 0;
-
-// Shared by About and the status bar: at most one request per five minutes
-// unless forced.
-export function checkServerVersion(store: Store, force = false) {
-  if (!force && Date.now() - checkedAt < 5 * 60_000) return;
-  checkedAt = Date.now();
-  Promise.resolve().then(() => store.api.serverVersion()).then(
-    (v) => { setServerVersion(v); setServerVersionFailed(false); if (staleClient(v)) checkOfflineShell(); },
-    () => setServerVersionFailed(true)
-  );
-}
-
-// A desktop build ships on its own schedule, so only a web tab is stale.
-export const updateAvailable = () => staleClient(serverVersion()) && !inTauri();
-
-export function versionsTitle() {
-  const server = serverVersion();
-  return `Client ${versionLine(CLIENT_VERSION)} · Server ${server ? versionLine(server) : "unknown"}`;
-}
-
-export async function copyDiagnostics(store: Store, server?: ServerVersion | null) {
-  const version = server !== undefined ? server : await store.api.serverVersion().catch(() => null);
-  await attempt(async () => {
-    await navigator.clipboard.writeText(reportFor(store, version));
-    note("Diagnostics copied");
-  });
-}
 
 const time = (at: Date) => at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 

@@ -191,6 +191,51 @@ describe("calendar screen", () => {
     expect(document.querySelector("[role=dialog]")).toBeNull();
   });
 
+  it("on a touch screen, leaves a swipe over a day to scrolling, makes an hour-long event on a tap, and selects a range on a hold and a drag", async () => {
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: fakeServer().fetch });
+    await store.refresh();
+    screen = calendarScreen(store, {} as Nav);
+    document.body.append(screen.el);
+    await wait();
+    const col = screen.el.querySelector<HTMLElement>('.col[data-date="2026-11-03"]')!;
+    // jsdom has no layout: the column's top is at 0 and its hours are 48px.
+    Object.defineProperty(col, "clientHeight", { value: 48 * 24 });
+    const finger = (type: string, y: number) => {
+      const e = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: 50, clientY: y, button: 0 });
+      Object.defineProperties(e, { pointerId: { value: 1 }, pointerType: { value: "touch" } });
+      return e;
+    };
+    const minutes = async () => {
+      const times = await vi.waitFor(() => {
+        const inputs = [...document.querySelectorAll<HTMLInputElement>("#event-start-time, #event-end-time")];
+        return inputs.length === 2 ? inputs : Promise.reject(new Error("no editor"));
+      });
+      const [start, end] = times.map((i) => /^(\d+):(\d+)/.exec(i.value)!).map(([, h, m]) => Number(h) * 60 + Number(m));
+      document.querySelector<HTMLElement>(".event-editor")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      await vi.waitFor(() => expect(document.querySelector(".event-editor")).toBeNull());
+      return end - start;
+    };
+
+    col.dispatchEvent(finger("pointerdown", 480));
+    window.dispatchEvent(finger("pointermove", 520));
+    window.dispatchEvent(finger("pointerup", 520));
+    await wait(450);
+    expect(document.querySelector(".event-editor")).toBeNull();
+
+    col.dispatchEvent(finger("pointerdown", 480));
+    window.dispatchEvent(finger("pointerup", 480));
+    col.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(await minutes()).toBe(60);
+
+    col.dispatchEvent(finger("pointerdown", 480));
+    await wait(450);
+    window.dispatchEvent(finger("pointermove", 600));
+    window.dispatchEvent(finger("pointerup", 600));
+    // 10:00 to the end of the quarter hour from 12:30 that the finger is on.
+    expect(await minutes()).toBe(165);
+    store.stop();
+  });
+
   it("draws a feed's event in the feed's colour and opens it read-only, with Close and no Save, Delete or extra fields", async () => {
     const event = {
       id: "f1", title: "Maths", starts_at: at(3, 9), ends_at: at(3, 10), all_day: false, source: "feed",

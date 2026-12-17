@@ -30,6 +30,7 @@ import { allArrows, freeArrows, isFree, moveEnd, putArrow, writeArrows } from ".
 import { backgroundOf, BACKGROUNDS, baseName, fileNoteTitle, nodeField, parseCanvas, presetVar, serializeCanvas, shapeOf, type Arrow, type ArrowEnd, type Canvas, type CanvasNode, type Side } from "./model";
 import { pressTool, type Tool } from "./pen_input";
 import { TouchGestures, type Gesture } from "./touch";
+import { tick } from "../ui/haptics";
 import { bounds, cull, DOM_CAP, drawnRect, fit, keepMounted, levelFor, openingView, panBy, readingOrder, toCanvas, toScreen, transformCss, wheelFactor, zoomAt, type Box, type Level, type View } from "./viewport";
 import "../styles/canvas.css";
 
@@ -238,6 +239,8 @@ export default function Surface(props: SurfaceProps) {
   const strokeById = createMemo(() => new Map(strokes().map((s) => [s.id, s])));
   // What can be moved, copied and deleted: cards and strokes, not arrows.
   const selectedItems = () => [...selected()].filter((id) => byId().has(id) || strokeById().has(id));
+  // What a drag or the arrow keys move: those, and selected free arrows.
+  const movable = () => [...selectedItems(), ...freeArrows(canvas()).filter((a) => selected().has(a.id)).map((a) => a.id)];
   const selectedStrokeIds = createMemo(() => strokes().filter((s) => selected().has(s.id)).map((s) => s.id), [], { equals: (a, b) => a.length === b.length && a.every((id, i) => id === b[i]) });
   // The topmost stroke under a client point.
   const strokeHit = (clientX: number, clientY: number) => strokeAt(strokes(), at(clientX, clientY), HIT / view().zoom);
@@ -477,7 +480,7 @@ export default function Surface(props: SurfaceProps) {
 
   // A drag of the selection, snapping to the cards that stay put.
   function moveDrag(id: number, x: number, y: number, only: string | null = null): Drag {
-    const ids = selectedItems();
+    const ids = movable();
     const all = moving(canvas(), ids);
     const box = bounds(itemBoxes(canvas(), all));
     const near = box ? drawnRect(view(), size().width, size().height) : null;
@@ -727,8 +730,8 @@ export default function Surface(props: SurfaceProps) {
           }
           if (!byId().has(id) && !strokeById().has(id)) break;
           if (!isSelected(id)) setSelected(new Set([...selected(), id]));
-          navigator.vibrate?.(10);
-          if (!props.readOnly) held = { before: canvas(), ids: selectedItems(), dx: 0, dy: 0 };
+          tick();
+          if (!props.readOnly) held = { before: canvas(), ids: movable(), dx: 0, dy: 0 };
           break;
         }
         case "drag": {
@@ -779,13 +782,18 @@ export default function Surface(props: SurfaceProps) {
     x: Math.min(d.from.x, d.to.x), y: Math.min(d.from.y, d.to.y),
     width: Math.abs(d.to.x - d.from.x), height: Math.abs(d.to.y - d.from.y)
   });
-  // Selects the cards and strokes wholly inside the box, besides those in `add`.
+  // Selects the cards and strokes wholly inside the box, and the free arrows
+  // whose point ends all are, besides those in `add`.
   function boxSelect(d: { from: Point; to: Point; add: Set<string> }) {
     const box = marqueeBox(d);
     const next = new Set(d.add);
     const inside = (n: Box) => n.x >= box.x && n.y >= box.y && n.x + n.width <= box.x + box.width && n.y + n.height <= box.y + box.height;
     for (const n of canvas().nodes) if (inside(n)) next.add(n.id);
     for (const s of strokes()) if (inside(strokeBox(s))) next.add(s.id);
+    for (const a of freeArrows(canvas())) {
+      const points = [a.from, a.to].filter((p) => p !== undefined);
+      if (points.every(([x, y]) => inside({ x, y, width: 0, height: 0 }))) next.add(a.id);
+    }
     setSelected(next);
   }
 
@@ -897,7 +905,7 @@ export default function Surface(props: SurfaceProps) {
     const arrow = arrows[e.key];
     if (arrow) {
       done();
-      const ids = selectedItems();
+      const ids = movable();
       const by = e.shiftKey ? ARROW_STEP_BIG : ARROW_STEP;
       if (ids.length && !props.readOnly) commit(moveNodes(canvas(), ids, arrow[0] * by, arrow[1] * by));
       else setView(panBy(view(), -arrow[0] * by * 4, -arrow[1] * by * 4));

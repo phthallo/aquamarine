@@ -3,7 +3,7 @@ import { ArrowDown, ArrowUp, Eye, EyeOff, GripVertical, PanelTop, Plus, Puzzle }
 import { Glyph, type Icon } from "./palette";
 import type { Store } from "../store";
 import { useStore } from "../solid";
-import { draggable, dropTarget, type Payload } from "../dnd";
+import { draggable, dropTarget, markAt, type Payload } from "../dnd";
 import { nextTask } from "../next_task";
 import { extensionSettingsRoute } from "../extensions/menu";
 import { attempt } from "../notify";
@@ -132,14 +132,14 @@ export function SidebarNav(props: {
       const rect = el.getBoundingClientRect();
       return e.clientY > rect.top + rect.height / 2;
     };
-    const clear = () => el.classList.remove("drop-before", "drop-after", "drop-into");
+    const clear = () => { el.classList.remove("drop-into"); markAt([el], null); };
     // A task dropped on Unscheduled or Today moves there.
     const takesTask = (payload: Payload) => payload.type === "task" && routeDestination(item.route, props.store) !== null;
     const off = dropTarget(el, {
       accepts: (payload) => takesTask(payload) || (isItem(payload) && payload.route !== item.route && sameSection(payload, item)),
       over: (payload, e) => {
-        clear();
-        el.classList.add(takesTask(payload) ? "drop-into" : below(e) ? "drop-after" : "drop-before");
+        if (takesTask(payload)) el.classList.add("drop-into");
+        else markAt([el], below(e) ? 1 : 0);
       },
       leave: clear,
       drop: (payload, e) => {

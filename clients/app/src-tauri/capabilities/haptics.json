@@ -1,0 +1,9 @@
+{
+  "$schema": "https://schema.tauri.app/config/2/capability",
+  "identifier": "haptics",
+  "description": "On a phone, the main window may play a short selection or light impact vibration when something is picked up or dropped.",
+  "windows": ["main"],
+  "local": true,
+  "platforms": ["android", "iOS"],
+  "permissions": ["haptics:allow-selection-feedback", "haptics:allow-impact-feedback"]
+}

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { createSignal, type JSX } from "solid-js";
 import { render } from "solid-js/web";
 import Surface, { type InkSlot } from "../src/canvas/surface";
-import { PRESS_MS } from "../src/canvas/touch";
+import { HOLD_MS as PRESS_MS } from "../src/ui/press";
 import { readInk, writeInk } from "../src/canvas/ink";
 import { parseCanvas, serializeCanvas, type Canvas, type CanvasNode } from "../src/canvas/model";
 
@@ -256,6 +256,19 @@ describe("canvas surface", () => {
     send(surface, "pointerup", screen(390, 50));
     expect(saved().x_aquamarine_arrows).toBeUndefined();
     expect(saved().edges).toEqual([{ id: free!.id, fromNode: "A", fromSide: "right", toNode: "B", toSide: "left" }]);
+  });
+
+  it("selects a free arrow whose point a box covers, and moves its point with the cards", () => {
+    const { surface, saved } = mount({ nodes: [card("A", 0), card("B", 600)], edges: [], x_aquamarine_arrows: [{ id: "f", fromNode: "B", to: [200, 50] }] });
+    const v = view(surface);
+    const screen = (x: number, y: number) => [v.x + x * v.zoom, v.y + y * v.zoom] as const;
+    const m = pointer(surface, "mouse");
+    m.down(...screen(-20, -20));
+    m.move(...screen(250, 120));
+    m.up(...screen(250, 120));
+    for (const _ of [0, 1]) surface.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+    expect(saved().nodes.map((n) => [n.id, n.x])).toEqual([["A", 16], ["B", 600]]);
+    expect(saved().x_aquamarine_arrows).toEqual([{ id: "f", fromNode: "B", to: [216, 50] }]);
   });
 
   it("lets Shift+Tab leave the canvas before the first card", () => {
