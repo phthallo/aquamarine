@@ -1,4 +1,4 @@
-import { createSignal, onCleanup, Show, Switch, Match, For, type JSX } from "solid-js";
+import { createSignal, lazy, onCleanup, Show, Switch, Match, For, type JSX } from "solid-js";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import { ApiError, SERVER_ADDRESS_FORMAT, serverAddress, unencrypted, UNENCRYPTED } from "../api";
@@ -11,7 +11,6 @@ import { Logo } from "~/ui/logo";
 import { DuskField } from "~/ui/dusk_field";
 import { AppPreview } from "~/ui/app_preview";
 import { SAMPLE_DAY } from "~/ui/today_preview";
-import { PersonPicture } from "~/ui/person_picture";
 import { NARROW, useMedia } from "~/ui/responsive";
 import { Mail } from "lucide-solid";
 import { attempt, errorText } from "../notify";
@@ -34,6 +33,10 @@ function focusOnMount(el: HTMLElement) {
 }
 
 const onEnter = (run: () => void) => (e: KeyboardEvent) => { if (e.key === "Enter") run(); };
+
+// Only the profile step shows it, so it and onboarding.css stay out of the
+// startup bundle (script/bundle-size.mjs).
+const PersonPicture = lazy(() => import("~/ui/person_picture").then((m) => ({ default: m.PersonPicture })));
 
 // The first-run frame: the dusk band with a preview of the app, and the form.
 // `phone` keeps the preview on narrow windows, where the band is short.
@@ -639,7 +642,9 @@ export function Profile(props: { store: Store }) {
   const [access, setAccess] = createSignal<Access | null>(null);
   const [checked, setChecked] = createSignal(false);
   // A server older than closed sign-ups has no such route: the form shows.
-  props.store.api.access().then(setAccess, () => setAccess(null)).finally(() => setChecked(true));
+  // The picture's styles lay out the step, so it waits for them too.
+  const checkAccess = props.store.api.access().then(setAccess, () => setAccess(null));
+  void Promise.allSettled([checkAccess, PersonPicture.preload()]).then(() => setChecked(true));
   return (
     <Show when={checked()}>
       <Show when={access() && access()!.status !== "admitted"} fallback={<ProfileForm store={props.store} />}>
