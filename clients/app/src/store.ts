@@ -3593,6 +3593,19 @@ export class Store extends EventTarget {
     return this.topFolder(SYSTEM_FOLDER) || (create ? this.createPage(SYSTEM_FOLDER, "", null, "folder") : undefined);
   }
 
+  // The "System" folder as the server has it, made there first when
+  // missing, so a sealed note sent into it finds it.
+  private async sentSystemFolder() {
+    let folder = this.systemFolder();
+    if (folder && this.unsent(folder.id)) throw new ApiError(0, UNSENT_NOTE);
+    if (!folder) {
+      folder = await this.api.createPage(SYSTEM_FOLDER, "", null, "folder");
+      this.pages.set(folder.id, folder);
+      this.changed();
+    }
+    return folder;
+  }
+
   // The memory note, made in the "System" folder when missing. One still at the
   // top level, from before the folder, moves into it; one the person put in
   // another folder stays there.
@@ -3640,7 +3653,11 @@ export class Store extends EventTarget {
       }
       const tags = action.arguments.tags;
       const names = Array.isArray(tags) ? tags.filter((t): t is string => typeof t === "string") : [];
-      return { ...(await sealing.note(crypto.randomUUID(), arg("title"), arg("body"), names)), created: true };
+      const note: SealedNote = { ...(await sealing.note(crypto.randomUUID(), arg("title"), arg("body"), names)), created: true };
+      // A workflow's new note with no folder named goes in "System", which the server can't find by title.
+      const kind = arg("kind");
+      if (action.workflow_name && !arg("parent_id") && kind !== "folder" && kind !== "section") note.parent_id = (await this.sentSystemFolder()).id;
+      return note;
     }
     if (!waiting) this.dispatchEvent(new Event("save-drafts"));
     // An open editor queues its draft after this same check, so waiting for

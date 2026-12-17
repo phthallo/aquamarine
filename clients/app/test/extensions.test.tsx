@@ -2812,7 +2812,9 @@ describe("extension tabs", () => {
     expect(writes().slice(from).map((r: any) => [r.body.parent_id, typeof r.body.ciphertext, r.body.title])).toEqual([[life, "string", undefined]]);
 
     // A page the run made moves once the run is done, and once only; a page it edited stays.
-    const made = await create("Sleep");
+    // The run named no folder, so its page starts in "System".
+    const system = await host.call("personal", "notes.systemFolder", []) as string;
+    const made = (await host.call("personal", "notes.create", [{ title: "Sleep", body: "---\ntags: [personal]\ncategory: theme\n---\n", parent_id: system }]) as { id: string }).id;
     const applied = (id: string, tool: string, noteId: string) => ({ id, tool, status: "applied", undoable: true, summary: tool, arguments: { id: noteId }, result: null });
     const run = { id: "r1", status: "running", actions: [applied("a1", "notes_create", made), applied("a2", "notes_append", old)] };
     server.state.workflowRuns[workflow.id] = [run];

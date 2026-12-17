@@ -535,6 +535,8 @@ The "before extended" column covers the open form and the menu. "While extended"
 
 **Archived and locked state.** A locked note or event (key not held here) cannot be read by a run, unless the workflow holds a key copy of its collection and the copy has not ended.
 
+**Folders.** A note a run creates with no folder named goes in the top-level folder "System", made when missing. That covers runs on the server, fixed steps, and runs on a device or a runner. A folder the run names wins, and a folder or section it creates stays where it says. `notes_append` and `notes_upsert` add to a note that exists, or to the day's note in "Daily notes", so they never file a note in "System". Where notes are end-to-end encrypted, the device that seals the note names the folder.
+
 **Workspace folder.** Changes a workflow makes reach files after the next sync.
 
 **Publishing.** A workflow's publishing and unpublishing always wait for the member, even in "Save at once".

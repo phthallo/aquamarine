@@ -390,6 +390,14 @@ async fn apply_sealed_note(
     // An append that names its note by `date`: the app finds or makes that
     // day's note, whose title the server cannot read.
     let daily = !creates && named.is_none();
+    // A workflow's new note with no folder named goes in the "System" folder,
+    // whose title only the device can read, so the device names it.
+    let filed = creates
+        && action.workflow_name.is_some()
+        && !args.get("parent_id").is_some_and(params::present)
+        && !args
+            .get("kind")
+            .is_some_and(|kind| kind == "folder" || kind == "section");
     let unprocessable = |message: &str| Failure::Api(params::invalid(&[message.to_string()]));
     if creates && !sent.created {
         return Err(unprocessable("Sealed must be a new page for a new note"));
@@ -415,7 +423,12 @@ async fn apply_sealed_note(
                 attrs.insert(key.into(), value.clone());
             }
         }
-    } else if let Some(parent) = sent.parent_id.as_deref().filter(|_| sent.created) {
+    }
+    if let Some(parent) = sent
+        .parent_id
+        .as_deref()
+        .filter(|_| sent.created && (filed || !creates))
+    {
         match workspace::find_id(conn, "pages", account, parent).await {
             Ok(parent) => attrs.insert("parent_id".into(), json!(parent.to_string())),
             Err(error) if error.status() == StatusCode::NOT_FOUND => {
@@ -427,7 +440,7 @@ async fn apply_sealed_note(
     let folder = sent
         .folder
         .as_ref()
-        .filter(|_| daily && sent.created && sent.parent_id.is_none());
+        .filter(|_| (daily || filed) && sent.created && sent.parent_id.is_none());
     if let Some(folder) = folder {
         attrs.insert("parent_id".into(), json!(folder.id.to_string()));
     }
