@@ -1,4 +1,4 @@
-import { createResource, createSignal, For, Show } from "solid-js";
+import { createResource, createSignal, For, Show, type JSX } from "solid-js";
 import type { Store } from "../store";
 import { mountScreen } from "../solid";
 import { Segmented } from "~/ui/segmented";
@@ -6,7 +6,7 @@ import { Button } from "~/ui/button";
 import { fmtDay } from "../format";
 import { ApiError } from "../api";
 import { LaunchListGroup } from "./server_stats_launch";
-import { SignUpRequests } from "./server_stats_requests";
+import { AccessRequests, SignupsSwitch, useSignups } from "./server_stats_requests";
 import { Crashes } from "./server_stats_crashes";
 import type { AdminStats } from "../types";
 
@@ -36,7 +36,7 @@ function rangeDays(days: Day[], range: number): Day[] {
   });
 }
 
-function Signups(props: { stats: AdminStats; range: number }) {
+function Signups(props: { stats: AdminStats; range: number; control: JSX.Element }) {
   const days = () => rangeDays(props.stats.days, props.range);
   const peak = () => days().reduce((top, d) => (d.signups > top.signups ? d : top), days()[0]);
   const max = () => Math.max(1, peak().signups);
@@ -45,7 +45,10 @@ function Signups(props: { stats: AdminStats; range: number }) {
     : `No sign-ups in the last ${props.range} days`;
   return (
     <section class="stats-focus" aria-label="Sign-ups per day">
-      <p class="stats-total"><strong>{count(props.stats.signups)}</strong> sign-up{props.stats.signups === 1 ? "" : "s"}</p>
+      <div class="stats-head">
+        <p class="stats-total"><strong>{count(props.stats.signups)}</strong> sign-up{props.stats.signups === 1 ? "" : "s"}</p>
+        {props.control}
+      </div>
       <div class="stats-bars" role="img" aria-label={summary()} style={{ "--days": days().length }}>
         <For each={days()}>{(d) => (
           <i title={`${d.day}: ${count(d.signups)} sign-up${d.signups === 1 ? "" : "s"}, ${count(d.daily_active)} active`}
@@ -85,41 +88,41 @@ function Platforms(props: { stats: AdminStats }) {
   );
 }
 
+// Requests to act on first, then the numbers, then the settings.
 function ServerStats(props: { store: Store }) {
   const [range, setRange] = createSignal<Range>("30");
   // Keeps the range the data is for, so the chart doesn't pad the old range's
   // days to the new one while the new data loads.
   const [stats, { refetch }] = createResource(range, async (r) => ({ ...(await props.store.api.adminStats(Number(r))), range: Number(r) }));
+  const notOperator = () => stats.error instanceof ApiError && stats.error.status === 404;
+  const signups = useSignups(props.store);
   return (
     <>
-      <header>
-        <h1>Server stats</h1>
-        <div class="actions">
-          <Segmented label="Range" options={RANGES} value={range()} onChange={setRange} />
+      <header><h1>Server stats</h1></header>
+      <Show when={!notOperator()} fallback={<p class="muted">Server stats are only for the people who run this server.</p>}>
+        <div class="settings server-stats">
+          <AccessRequests signups={signups} />
+          <div class="group stats-activity">
+            <Show when={!stats.error} fallback={<p class="muted">Server stats didn't load. <Button variant="link" onClick={refetch}>Try again</Button></p>}>
+              <Show when={stats()} fallback={<p class="muted">Loading</p>}>
+                {(s) => (
+                  <>
+                    <Signups stats={s()} range={s().range} control={<Segmented label="Range" options={RANGES} value={range()} onChange={setRange} />} />
+                    <Active stats={s()} />
+                    <Platforms stats={s()} />
+                    <p class="muted stats-line">
+                      {count(s().sealed_workspaces)} workspace{s().sealed_workspaces === 1 ? "" : "s"} with encrypted notes ·
+                      crash reports on for {count(s().consent.granted)}, off for {count(s().consent.declined)}, not asked {count(s().consent.unasked)}
+                    </p>
+                  </>
+                )}
+              </Show>
+            </Show>
+          </div>
+          <Crashes store={props.store} />
+          <SignupsSwitch signups={signups} />
+          <LaunchListGroup store={props.store} />
         </div>
-      </header>
-      <Show when={!stats.error} fallback={
-        <Show when={!(stats.error instanceof ApiError && stats.error.status === 404)}
-          fallback={<p class="muted">Server stats are only for the people who run this server.</p>}>
-          <p class="muted">Server stats didn't load. <Button variant="link" onClick={refetch}>Try again</Button></p>
-        </Show>
-      }>
-        <Show when={stats()} fallback={<p class="muted">Loading</p>}>
-          {(s) => (
-            <div class="server-stats">
-              <SignUpRequests store={props.store} />
-              <LaunchListGroup store={props.store} />
-              <Signups stats={s()} range={s().range} />
-              <Active stats={s()} />
-              <Platforms stats={s()} />
-              <Crashes store={props.store} />
-              <p class="muted stats-line">
-                {count(s().sealed_workspaces)} workspace{s().sealed_workspaces === 1 ? "" : "s"} with encrypted notes ·
-                crash reports on for {count(s().consent.granted)}, off for {count(s().consent.declined)}, not asked {count(s().consent.unasked)}
-              </p>
-            </div>
-          )}
-        </Show>
       </Show>
     </>
   );

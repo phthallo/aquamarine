@@ -29,13 +29,13 @@ function Crash(props: { store: Store; group: CrashGroup }) {
 export function Crashes(props: { store: Store }) {
   const [crashes] = createResource(() => props.store.api.adminCrashes());
   return (
-    <section>
+    <div class="group">
       <h2>Crashes</h2>
       <Show when={crashes()?.groups.length} fallback={<p class="muted">No crash reports in the last 30 days.</p>}>
         <ol class="failure-log stats-crashes">
           <For each={crashes()!.groups}>{(g) => <Crash store={props.store} group={g} />}</For>
         </ol>
       </Show>
-    </section>
+    </div>
   );
 }
