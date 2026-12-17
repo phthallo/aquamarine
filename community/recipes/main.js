@@ -69,9 +69,7 @@ aquamarine.ui.style(`
 :is([data-tile="compact"], [data-tile="medium"]) :is(.recipe-table .recipe-step, .recipe-table .recipe-ingredient) { min-width: 0; }
 `);
 
-// Deleted recipes by id, for Undo. The photo stays stored until Undo can no
-// longer be pressed.
-const deleted = new Map();
+// A deleted recipe's photo stays stored until its Undo has left the screen.
 const PHOTO_KEPT_MS = 2 * 60 * 1000;
 const UNITS = new Set(["g", "kg", "mg", "ml", "l", "dl", "cl", "tsp", "tbsp", "teaspoon", "teaspoons", "tablespoon", "tablespoons", "cup", "cups", "oz", "lb", "lbs", "pinch", "pinches", "clove", "cloves", "can", "cans", "stick", "sticks", "slice", "slices", "quart", "quarts", "pint", "pints", "large", "medium", "small", "bunch", "handful", "sprig", "sprigs", "dash"]);
 const FRACTIONS = [[1 / 8, "⅛"], [1 / 4, "¼"], [1 / 3, "⅓"], [1 / 2, "½"], [2 / 3, "⅔"], [3 / 4, "¾"]];
@@ -105,6 +103,23 @@ const SORTS = [["recent", "Recently edited"], ["name", "Name"], ["quickest", "Qu
 // they reset when the app restarts.
 const servingsFor = new Map();
 const drafts = new Map();
+
+// ui.undo came after Aquamarine 0.1.2. On an app without it, a toast's Undo
+// runs through the view's "undo_run" action. Drop this once minAppVersion
+// is past 0.1.2.
+const undoRuns = new Map();
+let undoSeq = 0;
+function undoToast(run) {
+  if (aquamarine.ui.undo) return aquamarine.ui.undo(run);
+  const key = String(++undoSeq);
+  undoRuns.set(key, run);
+  return { action: "undo_run", value: key };
+}
+function runUndo(key) {
+  const run = undoRuns.get(key);
+  undoRuns.delete(key);
+  return run ? run() : undefined;
+}
 let search = "";
 let tag = "";
 let maxMinutes = 0;
@@ -635,6 +650,7 @@ aquamarine.views.register({
     }
   },
   async action(name, data, { path }) {
+    if (name === "undo_run") return runUndo(String(data.value));
     const [id] = path.split("/");
     if (name === "search") { search = String(data.query ?? data.value ?? "").trim(); return; }
     if (name === "filters") { showFilters = !showFilters; return; }
@@ -649,20 +665,18 @@ aquamarine.views.register({
       const target = String(data.value || id);
       const record = await aquamarine.records.get(COLLECTION, target);
       await aquamarine.records.delete(COLLECTION, target);
-      deleted.set(target, record);
+      let restored = false;
       if (record.data.photo) {
         setTimeout(() => {
-          if (deleted.get(target) === record) aquamarine.files.delete(record.data.photo).catch(() => {});
+          if (!restored) aquamarine.files.delete(record.data.photo).catch(() => {});
         }, PHOTO_KEPT_MS);
       }
-      return { go: "", toast: { text: `Deleted ${record.data.name}`, undo: { action: "restore", value: target, label: "Undo" } } };
-    }
-    if (name === "restore") {
-      const record = deleted.get(String(data.value));
-      if (!record) return;
-      deleted.delete(record.id);
-      await aquamarine.records.create(COLLECTION, record.data, { id: record.id, tags: record.tags || [] });
-      return { go: record.id };
+      const undo = undoToast(async () => {
+        restored = true;
+        await aquamarine.records.create(COLLECTION, record.data, { id: record.id, tags: record.tags || [] });
+        return { go: record.id };
+      });
+      return { go: "", toast: { text: `Deleted ${record.data.name}`, undo } };
     }
     // Enter in the address field presses the hidden Save, so a form with an
     // address and no name imports too.

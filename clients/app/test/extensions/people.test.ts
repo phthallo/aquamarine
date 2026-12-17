@@ -259,7 +259,7 @@ describe("A person's overview", () => {
     const left = (server.state.records as { id: string; collection: string; data: { archived?: boolean } }[]).filter((r) => r.collection === "people");
     expect([left.map((r) => [r.id, r.data.archived ?? null]), result]).toEqual([
       [[sam, true]],
-      { path: "", toast: { text: "Deleted Ana", undo: { action: "restore", label: "Undo", value: ana } } }
+      { path: "", toast: { text: "Deleted Ana", undo: { action: result.toast!.undo!.action, label: "Undo", value: "" } } }
     ]);
   });
 });
@@ -298,14 +298,14 @@ describe("Deleting a person", () => {
     const before = state();
 
     const done = await host.viewAction("people", "people", "delete", {}, ana);
-    expect(done.toast).toMatchObject({ text: "Deleted Ana", undo: { action: "restore", value: ana } });
+    expect(done.toast).toMatchObject({ text: "Deleted Ana", undo: { label: "Undo" } });
     const rows = server.state.records as Row[];
     expect(rows.map((r) => r.collection).sort()).toEqual(["gifts", "interactions", "people"]);
     expect(rows.find((r) => r.id === shared)!.data.person_ids).toEqual([ben]);
     expect(rows.find((r) => r.id === sharedGift)!.data).toMatchObject({ person_id: ben });
     expect(state().events).toEqual([["Meal with Ana and Ben", ben]]);
 
-    await host.viewAction("people", "people", "restore", { value: ana }, "");
+    await host.viewAction("people", "people", done.toast!.undo!.action, { value: done.toast!.undo!.value }, "");
     expect(state()).toEqual(before);
   });
 });

@@ -87,16 +87,28 @@ const ROW_ACTIONS = new Set(["archive", "delete"]);
 // The edit form while rows are added or removed, by path. Dropped when the
 // person leaves the form.
 const drafts = new Map();
+
+// ui.undo came after Aquamarine 0.1.2. On an app without it, a toast's Undo
+// runs through the view's "undo_run" action. Drop this once minAppVersion
+// is past 0.1.2.
+const undoRuns = new Map();
+let undoSeq = 0;
+function undoToast(run) {
+  if (aquamarine.ui.undo) return aquamarine.ui.undo(run);
+  const key = String(++undoSeq);
+  undoRuns.set(key, run);
+  return { action: "undo_run", value: key };
+}
+function runUndo(key) {
+  const run = undoRuns.get(key);
+  undoRuns.delete(key);
+  return run ? run() : undefined;
+}
 // The Timeline's log form filled in from a note's "Log as hangout", by
 // person id, until it is logged.
 const logDrafts = new Map();
-// Deleted people by id, with what went with them, for Undo. The photo stays
-// stored until Undo can no longer be pressed.
-const deleted = new Map();
+// A deleted person's photo stays stored until their Undo has left the screen.
 const PHOTO_KEPT_MS = 2 * 60 * 1000;
-// Log entries, gifts, debts and life events deleted from a person's page,
-// for Undo.
-const removedEntries = new Map();
 // The add form open on the Gifts or Money tab, as "gift:<id>" or "debt:<id>".
 let adding = "";
 
@@ -817,6 +829,30 @@ function editPage(record, everyone, draft) {
   });
 }
 
+// Undo for a deleted person: the person, their records as they were, and
+// their calendar events.
+async function restorePerson({ person, kept, removed, events, retargeted }) {
+  await aquamarine.records.create(PEOPLE, person.data, { id: person.id, tags: person.tags || [] });
+  // Restored events get new ids, so hangouts point at the new ones.
+  const eventIds = new Map();
+  for (const event of events) {
+    const set = Object.fromEntries(Object.entries(event).filter(([, v]) => v != null));
+    const made = await aquamarine.calendar.create({ ...set, record_id: person.id }).catch(() => null);
+    if (made) eventIds.set(event.id, made.id);
+  }
+  for (const [collection, record] of removed) {
+    const values = record.data.event_id && eventIds.has(record.data.event_id) ? { ...record.data, event_id: eventIds.get(record.data.event_id) } : record.data;
+    await aquamarine.records.create(collection, values, { id: record.id, tags: record.tags || [] });
+  }
+  for (const [collection, record] of kept) {
+    await aquamarine.records.update(collection, record.id, collection === GIFTS
+      ? { person_id: record.data.person_id, person_ids: record.data.person_ids ?? null }
+      : { person_ids: record.data.person_ids });
+  }
+  for (const eventId of retargeted) await aquamarine.calendar.update(eventId, { record_id: person.id }).catch(() => {});
+  return { go: person.id };
+}
+
 // Where a note or calendar event still links to someone who was deleted.
 function deletedPage() {
   return `<button type="button" class="ext-back" data-go="">People</button>` +
@@ -1003,6 +1039,7 @@ aquamarine.views.register({
     }
   },
   async action(name, data, { path }) {
+    if (name === "undo_run") return runUndo(String(data.value));
     // A list row's menu names its person in the value; a person's page is the path.
     const [pathId] = path.split("/");
     const id = ROW_ACTIONS.has(name) && typeof data.value === "string" && data.value ? data.value : pathId;
@@ -1089,39 +1126,17 @@ aquamarine.views.register({
       const gone = events.filter((e) => !retargeted.has(e.id));
       for (const event of gone) await aquamarine.calendar.delete(event.id).catch(() => {});
       await aquamarine.records.delete(PEOPLE, id);
-      const entry = { person, kept, removed, events: gone, retargeted: [...retargeted] };
-      deleted.set(id, entry);
+      let restored = false;
       if (person.data.photo) {
         setTimeout(() => {
-          if (deleted.get(id) === entry) aquamarine.files.delete(person.data.photo).catch(() => {});
+          if (!restored) aquamarine.files.delete(person.data.photo).catch(() => {});
         }, PHOTO_KEPT_MS);
       }
-      return { go: "", toast: { text: `Deleted ${person.data.name}`, undo: { action: "restore", value: id, label: "Undo" } } };
-    }
-    if (name === "restore") {
-      const entry = deleted.get(String(data.value));
-      if (!entry) return;
-      const { person, kept, removed, events, retargeted } = entry;
-      deleted.delete(person.id);
-      await aquamarine.records.create(PEOPLE, person.data, { id: person.id, tags: person.tags || [] });
-      // Restored events get new ids, so hangouts point at the new ones.
-      const eventIds = new Map();
-      for (const event of events) {
-        const set = Object.fromEntries(Object.entries(event).filter(([, v]) => v != null));
-        const made = await aquamarine.calendar.create({ ...set, record_id: person.id }).catch(() => null);
-        if (made) eventIds.set(event.id, made.id);
-      }
-      for (const [collection, record] of removed) {
-        const values = record.data.event_id && eventIds.has(record.data.event_id) ? { ...record.data, event_id: eventIds.get(record.data.event_id) } : record.data;
-        await aquamarine.records.create(collection, values, { id: record.id, tags: record.tags || [] });
-      }
-      for (const [collection, record] of kept) {
-        await aquamarine.records.update(collection, record.id, collection === GIFTS
-          ? { person_id: record.data.person_id, person_ids: record.data.person_ids ?? null }
-          : { person_ids: record.data.person_ids });
-      }
-      for (const eventId of retargeted) await aquamarine.calendar.update(eventId, { record_id: person.id }).catch(() => {});
-      return { go: person.id };
+      const undo = undoToast(() => {
+        restored = true;
+        return restorePerson({ person, kept, removed, events: gone, retargeted: [...retargeted] });
+      });
+      return { go: "", toast: { text: `Deleted ${person.data.name}`, undo } };
     }
     if (name === "favorite" || name === "archive") {
       const field = name === "favorite" ? "favorite" : "archived";
@@ -1174,23 +1189,17 @@ aquamarine.views.register({
         await aquamarine.calendar.delete(entry.data.event_id).catch(() => {});
       }
       await aquamarine.records.delete(collection, entry.id);
-      removedEntries.set(entry.id, { collection, entry, event });
       const what = name === "forget" ? "log entry" : name === "gift_remove" ? "gift" : "debt";
-      return { toast: { text: `Deleted ${what}`, undo: { action: "undo_remove", value: entry.id, label: "Undo" } } };
-    }
-    if (name === "undo_remove") {
-      const kept = removedEntries.get(String(data.value));
-      if (!kept) return;
-      removedEntries.delete(String(data.value));
-      const { collection, entry, event } = kept;
-      const values = { ...entry.data };
-      if (event) {
-        const set = Object.fromEntries(Object.entries(event).filter(([key, v]) => v != null && key !== "id"));
-        const made = await aquamarine.calendar.create(set).catch(() => null);
-        if (made) values.event_id = made.id; else delete values.event_id;
-      } else delete values.event_id;
-      await aquamarine.records.create(collection, values, { id: entry.id, tags: entry.tags || [] });
-      return;
+      const undo = undoToast(async () => {
+        const values = { ...entry.data };
+        if (event) {
+          const set = Object.fromEntries(Object.entries(event).filter(([key, v]) => v != null && key !== "id"));
+          const made = await aquamarine.calendar.create(set).catch(() => null);
+          if (made) values.event_id = made.id; else delete values.event_id;
+        } else delete values.event_id;
+        await aquamarine.records.create(collection, values, { id: entry.id, tags: entry.tags || [] });
+      });
+      return { toast: { text: `Deleted ${what}`, undo } };
     }
     if (name === "event_remove") {
       const person = (await aquamarine.records.get(PEOPLE, id)).data;
@@ -1198,17 +1207,11 @@ aquamarine.views.register({
       const [gone] = events.splice(Number(data.value), 1);
       await aquamarine.records.update(PEOPLE, id, { life_events: events });
       if (!gone) return;
-      const key = `life:${id}:${Date.now()}`;
-      removedEntries.set(key, { life: gone, person: id });
-      return { toast: { text: "Deleted life event", undo: { action: "undo_life", value: key, label: "Undo" } } };
-    }
-    if (name === "undo_life") {
-      const kept = removedEntries.get(String(data.value));
-      if (!kept) return;
-      removedEntries.delete(String(data.value));
-      const person = (await aquamarine.records.get(PEOPLE, kept.person)).data;
-      await aquamarine.records.update(PEOPLE, kept.person, { life_events: [...(person.life_events || []), kept.life] });
-      return;
+      const undo = undoToast(async () => {
+        const now = (await aquamarine.records.get(PEOPLE, id)).data;
+        await aquamarine.records.update(PEOPLE, id, { life_events: [...(now.life_events || []), gone] });
+      });
+      return { toast: { text: "Deleted life event", undo } };
     }
     if (name === "gift") {
       const title = String(data.gift_title || "").trim().slice(0, 200);

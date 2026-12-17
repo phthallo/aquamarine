@@ -38,6 +38,9 @@ const attr = (name, value) => (value == null || value === false ? "" : value ===
 const LIST = "list";
 const TABLE = "table";
 const CRUD = "crud";
+const UNDO = "undo";
+// How many toasts' Undo can still run; an older one has left the screen.
+const UNDO_KEPT = 20;
 
 // records.list answers at most PAGE records, and a collection holds at most
 // MAX_RECORDS (ExtensionRecord::LIST_LIMIT and MAX_PER_COLLECTION).
@@ -703,6 +706,25 @@ export function createUi({ call, collections = {}, registerView, registerStyle =
   const lists = new Map();
   const tables = new Map();
   const cruds = new Map();
+  const undos = new Map();
+  let undoSeq = 0;
+
+  // A toast's `undo` that runs `fn` once, with what it answers used as the
+  // action's result.
+  function undo(fn, { label } = {}) {
+    if (typeof fn !== "function") throw new Error("ui.undo takes a function");
+    const key = String(++undoSeq);
+    undos.set(key, fn);
+    if (undos.size > UNDO_KEPT) undos.delete(undos.keys().next().value);
+    return label ? { action: `${UNDO}:${key}:run`, label } : { action: `${UNDO}:${key}:run` };
+  }
+
+  function runUndo(key) {
+    const fn = undos.get(key);
+    if (!fn) return;
+    undos.delete(key);
+    return fn();
+  }
 
   const schemaOf = (ref) => {
     if (typeof ref === "string") {
@@ -719,6 +741,7 @@ export function createUi({ call, collections = {}, registerView, registerStyle =
     if (kind === LIST && lists.has(id)) return { handled: true, value: lists.get(id).act(what, data || {}) };
     if (kind === TABLE && tables.has(id)) return { handled: true, value: tables.get(id).act(what, data || {}) };
     if (kind === CRUD && cruds.has(id)) return { handled: true, value: cruds.get(id)(what, data || {}, ctx || {}) };
+    if (kind === UNDO && what === "run") return { handled: true, value: runUndo(id) };
     return { handled: false };
   }
 
@@ -758,9 +781,6 @@ export function createUi({ call, collections = {}, registerView, registerStyle =
     const formFields = tagged && Array.isArray(def.fields) ? [...def.fields, "tags"] : def.fields;
     // What the person typed when a save failed, keyed by the form's path.
     const drafts = new Map();
-    // Deleted records, so the toast's Undo can bring one back.
-    const deleted = new Map();
-    let deletedSeq = 0;
     const own = (what) => `${CRUD}:${id}:${what}`;
 
     const facts = (record) => {
@@ -829,7 +849,7 @@ export function createUi({ call, collections = {}, registerView, registerStyle =
         record: `${collection}/${recordId}`,
         actions: [
           { label: "Edit", icon: "pencil", go: `${recordId}/edit`, key: "e", primary: true },
-          { label: `Delete ${one}`, action: own("delete"), value: recordId, confirm: `Delete this ${one}?`, danger: true }
+          { label: `Delete ${one}`, action: own("delete"), value: recordId, danger: true }
         ]
       })}${body}`;
     }
@@ -864,16 +884,12 @@ export function createUi({ call, collections = {}, registerView, registerStyle =
         const recordId = String(data.value || "");
         const record = await call("records.get", [collection, recordId]);
         await call("records.delete", [collection, recordId]);
-        const key = String(++deletedSeq);
-        deleted.set(key, record);
-        return { go: "", toast: { text: `Deleted ${one}`, undo: { action: own("restore"), value: key } } };
-      }
-      if (what === "restore") {
-        const saved = deleted.get(String(data.value || ""));
-        if (!saved) return;
-        deleted.delete(String(data.value));
-        const record = await call("records.create", [collection, saved.data, { id: saved.id, ...(tagged && { tags: saved.tags || [] }) }]);
-        return { go: record.id, toast: "Restored" };
+        // The same id, so links and mentions of the record work again.
+        const restore = async () => {
+          const back = await call("records.create", [collection, record.data, { id: record.id, ...(tagged && { tags: record.tags || [] }) }]);
+          return { go: back.id };
+        };
+        return { go: "", toast: { text: `Deleted ${one}`, undo: undo(restore) } };
       }
     });
 
@@ -897,7 +913,7 @@ export function createUi({ call, collections = {}, registerView, registerStyle =
   const read = (ref, fields, opts) => readForm(schemaOf(ref), fields, opts);
 
   const api = Object.freeze({
-    html, raw, escape: escapeHtml, list, table, crud, form, readForm: read,
+    html, raw, escape: escapeHtml, list, table, crud, form, readForm: read, undo,
     confirm: confirmButton, date: formatDate, stats, progress, checklist,
     note: noteLink, notePicker, tag, tagPicker, choicesPicker, recordPicker, recordLink, sortable, chart, overflowMenu, rowMenu, adaptiveButton, mentions, image, imageInput, tabs,
     recordHeader, formPage, field: labelledField, fieldRow, repeatRow, section, inlineForm, autosave, writingField, avatar,

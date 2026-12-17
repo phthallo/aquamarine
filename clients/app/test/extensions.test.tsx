@@ -3021,9 +3021,8 @@ describe("extension tabs", () => {
     expect(server.state.records.map((r: any) => r.id)).toEqual([anna]);
     plainRefused = false;
     const removed = await host.viewAction("personal", "personal", "remove_relationship", { value: anna }, "relationships");
-    expect(removed.toast?.undo?.action).toBe("undo_remove");
     expect(server.state.records).toEqual([]);
-    await host.viewAction("personal", "personal", "undo_remove", {}, "relationships");
+    await host.viewAction("personal", "personal", removed.toast!.undo!.action, {}, "relationships");
     expect(server.state.records.map((r: any) => [r.id, r.data.kind])).toEqual([[anna, "best friend"]]);
     await host.viewAction("personal", "personal", "remove_relationship", { value: anna }, "relationships");
     expect(texts(await render(), ".ext-notice")).toEqual([]);
@@ -3555,12 +3554,17 @@ describe("extension tabs", () => {
     expect(await titles()).toEqual(["Filler 555"]);
     await act("list:books:clear", {}, "");
 
+    // Delete asks nothing: the toast's Undo is the way back.
+    expect((await page(id)).querySelector(`[data-action="crud:books:delete"]`)!.hasAttribute("data-confirm")).toBe(false);
     const gone = await act("crud:books:delete", { value: id }, id);
-    expect(gone).toEqual({ path: "", toast: { text: "Deleted book", undo: { action: "crud:books:restore", value: "1", label: "Undo" } } });
+    expect(gone).toMatchObject({ path: "", toast: { text: "Deleted book", undo: { label: "Undo" } } });
     expect(server.state.records.some((r: any) => r.id === id)).toBe(false);
     const back = await act(gone.toast!.undo!.action, { value: gone.toast!.undo!.value }, "");
     expect(back.path).toBe(id);
     expect(book(id)).toEqual({ name: "Piranesi", read: true, shelf: "home", tags: ["fantasy"] });
+    // A second press of the same Undo makes nothing.
+    await act(gone.toast!.undo!.action, { value: gone.toast!.undo!.value }, "");
+    expect(server.state.records.filter((r: any) => r.id === id)).toHaveLength(1);
   });
 
   it("keeps a form page's Save on, puts a missing field's error under it, asks before leaving a changed form, and saves on Ctrl+Enter", async () => {

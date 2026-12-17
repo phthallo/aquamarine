@@ -218,8 +218,10 @@ How the HTML talks back to the extension:
 
 `action` may return `{ go: path }` to move to another path, and `toast`
 for a line in the status bar: `{ toast: "Saved" }`, or
-`{ toast: { text: "Deleted", undo: { action: "restore", value: id } } }`
-for one with an Undo button that runs that action. Paths are segments of
+`{ toast: { text: "Deleted Piranesi", undo: aquamarine.ui.undo(putBack) } }`
+for one with an Undo button that runs `putBack` once (see
+[ui.undo](components.md#uiundo)). Deletes happen at once with Undo; they
+don't ask first. Paths are segments of
 letters, digits, `-` and `_` separated by `/`, such as `<record id>/edit`.
 
 The same tab, with search, a form built from the schema, editing and

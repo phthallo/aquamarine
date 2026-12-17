@@ -152,15 +152,15 @@ aquamarine.ui.crud({
 
 The form and the record page come from the collection's schema (see
 [ui.form](#uiform)). Saving checks the schema's types, limits and
-`required` fields and shows what is wrong next to each field. Delete asks
-first, then shows "Deleted book" with Undo, which creates the record again
-under a new id.
+`required` fields and shows what is wrong next to each field. Delete
+deletes at once and shows "Deleted book" with Undo, which creates the
+record again with the same id.
 
 | Option | Default | Does |
 | --- | --- | --- |
 | `id`, `name`, `icon` | | As for `views.register`; `id` also names the list's controls |
 | `collection` | | A collection the manifest declares |
-| `singular` | `"item"` | Used in "New book", "Delete this book?" |
+| `singular` | `"item"` | Used in "New book", "Deleted book" |
 | `title(record)` | `data.name` or `data.title` | The record's name in the list and on its page |
 | `subtitle(record)` | | A second line in the list |
 | `columns` | | Show the list as a [table](#uitable) with these columns instead |
@@ -298,7 +298,7 @@ aquamarine.ui.recordHeader({
   toggles: [{ label: "Favorite", icon: "star", on: recipe.data.favorite, action: "favorite", value: recipe.id }],
   actions: [
     { label: "Edit", icon: "pencil", go: `${recipe.id}/edit`, key: "e", primary: true },
-    { label: "Delete recipe", action: "delete", value: recipe.id, confirm: "Delete this recipe?", danger: true }
+    { label: "Delete recipe", action: "delete", value: recipe.id, danger: true }
   ]
 });
 ```
@@ -439,12 +439,37 @@ again from it, such as the ingredients a recipe step reads. Nothing is
 saved. The field being typed in keeps its text and caret through the
 render.
 
-## ui.confirm
+## ui.undo
 
-A button that asks in the app's own dialog before it runs an action:
+Deletes don't ask first. They happen at once and the toast offers Undo,
+as everywhere in the app. `ui.undo(fn)` makes that toast's `undo`: a press
+runs `fn` once, and what `fn` returns is the action's result.
 
 ```js
-aquamarine.ui.confirm({ label: "Delete", action: "delete", value: book.id, message: "Delete this book?", body: "Its notes go too.", danger: true });
+async action(name, data) {
+  if (name === "delete") {
+    const book = await aquamarine.records.get("books", data.value);
+    await aquamarine.records.delete("books", book.id);
+    const undo = aquamarine.ui.undo(async () => {
+      await aquamarine.records.create("books", book.data, { id: book.id, tags: book.tags });
+      return { go: book.id };
+    });
+    return { go: "", toast: { text: `Deleted ${book.data.name}`, undo } };
+  }
+}
+```
+
+The button says Undo; pass `{ label }` for other text. Only the last 20
+toasts' Undo can still run.
+
+## ui.confirm
+
+A button that asks in the app's own dialog before it runs an action. Use
+it for what Undo can't take back, such as sending something, not for
+deletes:
+
+```js
+aquamarine.ui.confirm({ label: "Send", action: "send", value: invite.id, message: "Send this invite?", body: "Ana gets an email." });
 ```
 
 `confirm` is the dialog's button text (the label by default). Any button

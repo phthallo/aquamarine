@@ -35,8 +35,23 @@ let calendarWarned = false;
 // What was wrong with the last save: { field, text }, field null for the form.
 let problem = null;
 const drafts = new Map();
-// Deleted records by id, for Undo.
-const deleted = new Map();
+
+// ui.undo came after Aquamarine 0.1.2. On an app without it, a toast's Undo
+// runs through the view's "undo_run" action. Drop this once minAppVersion
+// is past 0.1.2.
+const undoRuns = new Map();
+let undoSeq = 0;
+function undoToast(run) {
+  if (aquamarine.ui.undo) return aquamarine.ui.undo(run);
+  const key = String(++undoSeq);
+  undoRuns.set(key, run);
+  return { action: "undo_run", value: key };
+}
+function runUndo(key) {
+  const run = undoRuns.get(key);
+  undoRuns.delete(key);
+  return run ? run() : undefined;
+}
 
 // Dates -----------------------------------------------------------------------
 
@@ -662,6 +677,7 @@ aquamarine.views.register({
     }
   },
   async action(name, data, { path }) {
+    if (name === "undo_run") return runUndo(String(data.value));
     const [id] = path.split("/");
     if (name === "save") {
       const { data: sub, error } = formToData(data);
@@ -697,20 +713,16 @@ aquamarine.views.register({
       for (const e of await aquamarine.calendar.list({ record_id: record.id }).catch(() => [])) await aquamarine.calendar.delete(e.id).catch(() => {});
       const removed = await removeReminder(record.data.reminder_task_id).catch(() => false);
       await aquamarine.records.delete(SUBS, record.id);
-      deleted.set(record.id, { record, removed });
       // A pass that read the record before it went may have put its event back.
       await reconcile().catch(() => {});
-      return { go: "", toast: { text: `Deleted ${record.data.name}`, undo: { action: "restore", value: record.id, label: "Undo" } } };
-    }
-    if (name === "restore") {
-      const gone = deleted.get(String(data.value));
-      if (!gone) return;
-      deleted.delete(gone.record.id);
-      // Without the deleted reminder's id, reconcile makes it again.
-      const back = gone.removed ? withoutNulls({ ...gone.record.data, reminder_task_id: null, reminder_for: null }) : gone.record.data;
-      await aquamarine.records.create(SUBS, back, { id: gone.record.id, tags: gone.record.tags || [] });
-      await reconcile().catch(() => {});
-      return { go: gone.record.id };
+      const undo = undoToast(async () => {
+        // Without the deleted reminder's id, reconcile makes it again.
+        const back = removed ? withoutNulls({ ...record.data, reminder_task_id: null, reminder_for: null }) : record.data;
+        await aquamarine.records.create(SUBS, back, { id: record.id, tags: record.tags || [] });
+        await reconcile().catch(() => {});
+        return { go: record.id };
+      });
+      return { go: "", toast: { text: `Deleted ${record.data.name}`, undo } };
     }
   }
 });

@@ -66,7 +66,7 @@ const reading = new Map();
 const BODY_WAIT = 150;
 // Records the last "Move" could not move.
 let unmoved = 0;
-// The relationship the last "Remove" deleted, for its Undo.
+// The last "Remove"'s Undo, on an app older than ui.undo.
 let removed = null;
 
 function plural(n, word) {
@@ -818,14 +818,18 @@ aquamarine.views.register({
         throw new Error(`Not removed, because it could not be put back: ${e?.message || e}`);
       }
       await aquamarine.records.delete(RELATIONSHIPS, rel.id);
-      removed = rel;
-      return { go: "relationships", toast: { text: "Removed relationship", undo: { action: "undo_remove", value: "", label: "Undo" } } };
+      const putBack = async () => {
+        await aquamarine.records.create(RELATIONSHIPS, rel.data, { tags: rel.tags || [], id: rel.id });
+        return { go: "relationships" };
+      };
+      // An app older than ui.undo runs the Undo through "undo_remove".
+      const undo = ui.undo ? ui.undo(putBack) : (removed = putBack, { action: "undo_remove" });
+      return { go: "relationships", toast: { text: "Removed relationship", undo } };
     }
     if (name === "undo_remove" && removed) {
-      const { id, data: kept, tags } = removed;
+      const run = removed;
       removed = null;
-      await aquamarine.records.create(RELATIONSHIPS, kept, { tags: tags || [], id });
-      return { go: "relationships" };
+      return run();
     }
     // `ensure` sets the workflow up, or resumes it when paused.
     if (name === "turn_on") {
