@@ -1,17 +1,23 @@
 //! The provider integrations (Rails' `Integrations` module and its
 //! `Sync` and `Client` classes) and the jobs that run them:
 //! `Integrations::PushJob`, `SyncJob`, `SyncAllJob` and
-//! `ProcessInboundEventJob`.
+//! `ProcessInboundEventJob`. Each provider is a [`Provider`] in its own
+//! module; the jobs and routes reach it through [`provider`].
 //!
 //! Records a pull writes go through the route helpers with
 //! `Changes::skip_sync`, so they get change rows and webhook events but are
 //! not pushed back. A record a pull deletes is not pushed either (Rails
 //! pushes a pulled Todoist project delete back to Todoist), and its sync
 //! links go with it.
+use std::future::Future;
+use std::pin::Pin;
 use std::time::Duration;
 
+use axum::http::{HeaderMap, HeaderValue};
 use chrono::{NaiveDate, NaiveDateTime, TimeDelta};
+use hmac::{Hmac, Mac};
 use serde_json::{Value, json};
+use sha2::Sha256;
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
@@ -519,6 +525,126 @@ pub(crate) struct Pushed {
     pub status_changed: bool,
 }
 
+/// A boxed future, so [`Provider`] can be used as `dyn`.
+pub(crate) type BoxFut<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// One provider: its OAuth endpoints, how it checks webhook deliveries,
+/// and how it syncs.
+pub(crate) trait Provider: Sync {
+    /// The `connections.provider` value.
+    fn key(&self) -> &'static str;
+
+    /// The OAuth endpoints and how the provider answers them.
+    fn oauth(&self) -> &'static OAuth;
+
+    /// Whether a webhook delivery really came from the provider.
+    fn verify<'a>(
+        &'a self,
+        pool: &'a PgPool,
+        headers: &'a HeaderMap,
+        body: &'a [u8],
+    ) -> BoxFut<'a, Result<bool, sqlx::Error>>;
+
+    /// Reads the provider's changes into the workspace.
+    fn pull<'a>(
+        &'a self,
+        pool: &'a PgPool,
+        ws: &'a Ws,
+        connection: Connection,
+    ) -> BoxFut<'a, Result<(), Error>>;
+
+    /// Sends a local write to the provider.
+    fn push<'a>(
+        &'a self,
+        pool: &'a PgPool,
+        ws: &'a Ws,
+        connection: Connection,
+        pushed: &'a Pushed,
+    ) -> BoxFut<'a, Result<(), Error>>;
+
+    /// The connections a stored delivery is for
+    /// (`ProcessInboundEventJob#connections_for`).
+    fn recipients<'a>(
+        &'a self,
+        pool: &'a PgPool,
+        payload: &'a Value,
+    ) -> BoxFut<'a, Result<Vec<Connection>, sqlx::Error>>;
+
+    /// Applies a stored delivery. By default the delivery only says
+    /// something changed, so this pulls.
+    fn handle_event<'a>(
+        &'a self,
+        pool: &'a PgPool,
+        ws: &'a Ws,
+        connection: Connection,
+        _payload: &'a Value,
+    ) -> BoxFut<'a, Result<(), Error>> {
+        self.pull(pool, ws, connection)
+    }
+}
+
+pub(crate) use google::Google;
+pub(crate) use slack::Slack;
+pub(crate) use todoist::Todoist;
+
+const PROVIDERS: &[&dyn Provider] = &[&Google, &Slack, &Todoist];
+
+/// The provider behind a `connections.provider` value.
+pub(crate) fn provider(key: &str) -> Option<&'static dyn Provider> {
+    PROVIDERS.iter().copied().find(|p| p.key() == key)
+}
+
+/// How a provider's OAuth endpoints are called.
+pub(crate) struct OAuth {
+    pub authorize: &'static str,
+    pub token: &'static str,
+    pub revoke: Revoke,
+    /// Authorize URL pairs besides the client id, state, redirect URI and
+    /// PKCE challenge.
+    pub authorize_params: &'static [(&'static str, &'static str)],
+    /// Sends `redirect_uri` with the authorize URL and the code exchange.
+    pub redirect: bool,
+    /// Sends a PKCE challenge, and its verifier with the code exchange.
+    pub pkce: bool,
+    /// Sends `grant_type=authorization_code` with the code exchange.
+    pub grant_type: bool,
+    /// The provider answers 200 with `ok` instead of an error status, and a
+    /// refused refresh leaves the connection as it was.
+    pub ok_field: bool,
+    /// Stores the team, the user token and their ids from a code exchange.
+    pub team: bool,
+    /// What a failed refresh calls the provider.
+    pub label: &'static str,
+}
+
+/// How a provider revokes a token.
+pub(crate) enum Revoke {
+    /// Posts the refresh token, else the access token.
+    Token(&'static str),
+    /// Sends the access token as the bearer.
+    Bearer(&'static str),
+    /// Posts the access token with the client id and secret.
+    WithClient(&'static str),
+}
+
+/// A request header's bytes, empty when it is missing.
+pub(crate) fn header_text<'h>(headers: &'h HeaderMap, name: &str) -> &'h [u8] {
+    headers.get(name).map_or(&[], HeaderValue::as_bytes)
+}
+
+pub(crate) fn hmac_sha256(secret: &str, parts: &[&[u8]]) -> [u8; 32] {
+    let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(secret.as_bytes()).expect("any key length");
+    for part in parts {
+        mac.update(part);
+    }
+    mac.finalize().into_bytes().into()
+}
+
+/// A payload value as Ruby's `to_s` reads it, `None` when null or missing.
+fn payload_text(value: Option<&Value>) -> Option<String> {
+    value.filter(|v| !v.is_null()).map(params::to_s)
+}
+
 /// `Integrations::PushJob#perform`.
 pub(crate) async fn push(pool: &PgPool, args: &Value) -> Result<(), Failure> {
     let uuid = |key: &str| args[key].as_str().and_then(|s| Uuid::parse_str(s).ok());
@@ -553,13 +679,10 @@ pub(crate) async fn push(pool: &PgPool, args: &Value) -> Result<(), Failure> {
     // One broken connection must not keep the write from the others.
     let mut failed = None;
     for connection in connected {
-        let result = match connection.provider.as_str() {
-            "todoist" => todoist::push(pool, &ws, connection.clone(), &pushed).await,
-            "slack" => slack::push(pool, &ws, &connection, &pushed).await,
-            "google_calendar" => google::push(pool, &ws, connection.clone(), &pushed).await,
-            _ => Ok(()),
+        let Some(handler) = provider(&connection.provider) else {
+            continue;
         };
-        match result {
+        match handler.push(pool, &ws, connection.clone(), &pushed).await {
             Ok(()) => {}
             Err(Error::Provider(message)) => {
                 connection.mark_error(pool, &message).await?;
@@ -612,16 +735,6 @@ async fn notify_failure(
     tx.commit().await
 }
 
-/// Runs a provider's pull for a connection.
-async fn pull(pool: &PgPool, ws: &Ws, connection: Connection) -> Result<(), Error> {
-    match connection.provider.as_str() {
-        "todoist" => todoist::pull(pool, ws, connection).await,
-        "slack" => slack::pull(pool, ws, &connection).await,
-        "google_calendar" => google::pull(pool, ws, connection).await,
-        _ => Ok(()),
-    }
-}
-
 /// `Integrations::SyncJob#perform`, with `connection_id` in `args`.
 pub(crate) async fn sync(pool: &PgPool, args: &Value) -> Result<(), Failure> {
     let Some(id) = args["connection_id"]
@@ -641,7 +754,10 @@ pub(crate) async fn sync(pool: &PgPool, args: &Value) -> Result<(), Failure> {
         return Ok(());
     };
     drop(conn);
-    match pull(pool, &ws, connection.clone()).await {
+    let Some(handler) = provider(&connection.provider) else {
+        return Ok(());
+    };
+    match handler.pull(pool, &ws, connection.clone()).await {
         Ok(()) => Ok(()),
         Err(Error::Provider(message)) => {
             // A refused token refresh has set `expired`, which stops the
@@ -703,32 +819,33 @@ pub(crate) async fn process_inbound(pool: &PgPool, args: &Value) -> Result<(), F
     if processed.is_some() {
         return Ok(());
     }
-    let provider: String = row.try_get("provider")?;
+    let key: String = row.try_get("provider")?;
     let payload: Value = row.try_get("payload")?;
-    for connection in connections_for(pool, &provider, &payload).await? {
-        let mut conn = pool.acquire().await?;
-        let Some((_, ws)) = workspace(&mut conn, connection.account_id).await? else {
-            continue;
-        };
-        drop(conn);
-        let result = match provider.as_str() {
-            "slack" => slack::handle_event(pool, &ws, &connection, &payload).await,
-            // Todoist and Google Calendar deliveries only say something
-            // changed: `handle_event` pulls.
-            _ => pull(pool, &ws, connection.clone()).await,
-        };
-        match result {
-            Ok(()) => {}
-            Err(Error::Provider(message)) => {
-                connection.mark_error(pool, &message).await?;
-                sqlx::query("UPDATE inbound_events SET error = $2, updated_at = $3 WHERE id = $1")
+    if let Some(handler) = provider(&key) {
+        for connection in handler.recipients(pool, &payload).await? {
+            let mut conn = pool.acquire().await?;
+            let Some((_, ws)) = workspace(&mut conn, connection.account_id).await? else {
+                continue;
+            };
+            drop(conn);
+            match handler
+                .handle_event(pool, &ws, connection.clone(), &payload)
+                .await
+            {
+                Ok(()) => {}
+                Err(Error::Provider(message)) => {
+                    connection.mark_error(pool, &message).await?;
+                    sqlx::query(
+                        "UPDATE inbound_events SET error = $2, updated_at = $3 WHERE id = $1",
+                    )
                     .bind(id)
                     .bind(truncate(&message, 500))
                     .bind(time::now())
                     .execute(pool)
                     .await?;
+                }
+                Err(other) => return Err(other.into()),
             }
-            Err(other) => return Err(other.into()),
         }
     }
     let now = time::now();
@@ -738,50 +855,6 @@ pub(crate) async fn process_inbound(pool: &PgPool, args: &Value) -> Result<(), F
         .execute(pool)
         .await?;
     Ok(())
-}
-
-/// `ProcessInboundEventJob#connections_for`.
-async fn connections_for(
-    pool: &PgPool,
-    provider: &str,
-    payload: &Value,
-) -> Result<Vec<Connection>, sqlx::Error> {
-    let text = |value: Option<&Value>| value.filter(|v| !v.is_null()).map(params::to_s);
-    match provider {
-        "slack" => {
-            let team = text(payload.get("team_id"))
-                .or_else(|| text(payload.get("command").and_then(|c| c.get("team_id"))));
-            Connection::all(
-                pool,
-                "provider = 'slack' AND external_account_id = $1",
-                &[team],
-            )
-            .await
-        }
-        "google_calendar" => {
-            Connection::all(
-                pool,
-                "provider = 'google_calendar' AND settings->>'channel_id' = $1",
-                &[text(payload.get("channel_id"))],
-            )
-            .await
-        }
-        "todoist" => {
-            // `user_id.to_s`: a missing id matches the empty string.
-            let user = text(payload.get("user_id")).unwrap_or_default();
-            let matched = Connection::all(
-                pool,
-                "provider = 'todoist' AND external_account_id = $1",
-                &[Some(user)],
-            )
-            .await?;
-            if !matched.is_empty() {
-                return Ok(matched);
-            }
-            Connection::all(pool, "provider = 'todoist'", &[]).await
-        }
-        _ => Ok(Vec::new()),
-    }
 }
 
 /// `Integrations::Slack::Sync#post_daily_plan(Day.new(account, date))`,

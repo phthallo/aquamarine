@@ -21,17 +21,13 @@ use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
-use hmac::{Hmac, Mac};
 use serde_json::{Map, Value, json};
-use sha2::Sha256;
-use sqlx::Row;
 use uuid::Uuid;
 
 use super::connections::{self, credentials};
 use crate::auth;
 use crate::browser::{Browser, cookie, redirect};
+use crate::integrations::{Google, Provider, Slack, Todoist, header_text};
 use crate::params::{self, Params};
 use crate::queue::{self, Job};
 use crate::{ApiError, AppState, jobs, time};
@@ -183,7 +179,9 @@ async fn start(
         _ => None,
     };
     let known = connections::provider(&provider);
-    let (Some(token), Some(account), Some(known)) = (token, account, known) else {
+    let handler = crate::integrations::provider(&provider);
+    let (Some(token), Some(account), Some(known), Some(handler)) = (token, account, known, handler)
+    else {
         return Ok(redirect("/accounts"));
     };
     if token.provider != provider || token.user_id != user {
@@ -201,7 +199,7 @@ async fn start(
         web: token.web,
         started: Instant::now(),
     };
-    let url = oauth::authorize_url(known.key, &credentials, &attempt.state, &attempt.verifier);
+    let url = oauth::authorize_url(handler, &credentials, &attempt.state, &attempt.verifier);
     let handle = hold(attempt);
     let mut response = redirect(&url);
     if let Ok(value) = HeaderValue::from_str(&set_cookie(&handle, None)) {
@@ -328,73 +326,10 @@ async fn receive(
     Ok(())
 }
 
-fn header_text<'h>(headers: &'h HeaderMap, name: &str) -> &'h [u8] {
-    headers.get(name).map_or(&[], HeaderValue::as_bytes)
-}
-
 fn header_value(headers: &HeaderMap, name: &str) -> Option<String> {
     headers
         .get(name)
         .map(|v| String::from_utf8_lossy(v.as_bytes()).into_owned())
-}
-
-fn hmac_sha256(secret: &str, parts: &[&[u8]]) -> [u8; 32] {
-    let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(secret.as_bytes()).expect("any key length");
-    for part in parts {
-        mac.update(part);
-    }
-    mac.finalize().into_bytes().into()
-}
-
-/// Ruby's `String#to_i`: leading blanks, a sign and digits; anything
-/// else reads as 0.
-fn ruby_to_i(text: &str) -> i128 {
-    let text = text.trim_start();
-    let (negative, digits) = match text.as_bytes().first() {
-        Some(b'-') => (true, &text[1..]),
-        Some(b'+') => (false, &text[1..]),
-        _ => (false, text),
-    };
-    let value = digits
-        .bytes()
-        .take_while(u8::is_ascii_digit)
-        .fold(0i128, |n, d| {
-            n.saturating_mul(10).saturating_add(i128::from(d - b'0'))
-        });
-    if negative { -value } else { value }
-}
-
-/// `SlackEventsController#verify_signature`: the signing secret's
-/// HMAC-SHA256 of `v0:<timestamp>:<body>`, sent within five minutes.
-fn slack_signed(headers: &HeaderMap, body: &[u8]) -> bool {
-    let Some(secret) = credentials("slack").and_then(|c| c.signing_secret) else {
-        return false;
-    };
-    let timestamp = String::from_utf8_lossy(header_text(headers, "x-slack-request-timestamp"));
-    if params::blank(&timestamp)
-        || (i128::from(chrono::Utc::now().timestamp()) - ruby_to_i(&timestamp)).abs() > 300
-    {
-        return false;
-    }
-    let digest = hmac_sha256(&secret, &[b"v0:", timestamp.as_bytes(), b":", body]);
-    let expected = format!("v0={}", auth::hex(&digest));
-    auth::constant_time_eq(
-        expected.as_bytes(),
-        header_text(headers, "x-slack-signature"),
-    )
-}
-
-/// `TodoistWebhooksController#verify_signature`: the base64 HMAC-SHA256 of
-/// the body under the client secret.
-fn todoist_signed(headers: &HeaderMap, body: &[u8]) -> bool {
-    let Some(credentials) = credentials("todoist") else {
-        return false;
-    };
-    let expected = STANDARD.encode(hmac_sha256(&credentials.client_secret, &[body]));
-    auth::constant_time_eq(
-        expected.as_bytes(),
-        header_text(headers, "x-todoist-hmac-sha256"),
-    )
 }
 
 /// `POST /integrations/slack/events`: Slack's URL check, else an event.
@@ -405,7 +340,7 @@ async fn slack_event(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, ApiError> {
-    if !slack_signed(&headers, &body) {
+    if !Slack.verify(&state.pool, &headers, &body).await? {
         return Ok(StatusCode::UNAUTHORIZED.into_response());
     }
     let Ok(Value::Object(payload)) = serde_json::from_slice::<Value>(&body) else {
@@ -423,7 +358,7 @@ async fn slack_event(
             .into_response());
     }
     let external_id = payload.get("event_id").and_then(params::string);
-    receive(&state, "slack", &Value::Object(payload), external_id).await?;
+    receive(&state, Slack.key(), &Value::Object(payload), external_id).await?;
     Ok(StatusCode::OK.into_response())
 }
 
@@ -446,7 +381,7 @@ async fn slack_command(
     let body = axum::body::to_bytes(body, 2 * 1024 * 1024)
         .await
         .map_err(|_| params::bad_request())?;
-    if !slack_signed(&parts.headers, &body) {
+    if !Slack.verify(&state.pool, &parts.headers, &body).await? {
         return Ok(StatusCode::UNAUTHORIZED.into_response());
     }
     let params = Params::from_request(Request::from_parts(parts, Body::from(body)), &state).await?;
@@ -456,7 +391,7 @@ async fn slack_command(
         .collect();
     let external_id = params.get("trigger_id").and_then(params::string);
     let payload = json!({ "type": "slash_command", "command": command });
-    receive(&state, "slack", &payload, external_id).await?;
+    receive(&state, Slack.key(), &payload, external_id).await?;
     Ok(axum::Json(json!({
         "response_type": "ephemeral",
         "text": "Added to your Aquamarine inbox."
@@ -464,33 +399,15 @@ async fn slack_command(
     .into_response())
 }
 
-/// `POST /integrations/google_calendar/notifications`. Google signs
-/// nothing: the channel id and token must match a stored connection.
+/// `POST /integrations/google_calendar/notifications`.
 async fn google_notification(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    let channel = String::from_utf8_lossy(header_text(&headers, "x-goog-channel-id")).into_owned();
-    let token = header_text(&headers, "x-goog-channel-token");
-    let stored: Option<Value> = sqlx::query(
-        "SELECT settings FROM connections WHERE provider = 'google_calendar' \
-         AND settings->>'channel_id' = $1 ORDER BY id LIMIT 1",
-    )
-    .bind(&channel)
-    .fetch_optional(&state.pool)
-    .await?
-    .map(|row| row.try_get("settings"))
-    .transpose()?;
-    let verified = stored.is_some_and(|settings| {
-        let expected = settings
-            .get("channel_token")
-            .map(params::to_s)
-            .unwrap_or_default();
-        auth::constant_time_eq(expected.as_bytes(), token)
-    });
-    if !verified {
+    if !Google.verify(&state.pool, &headers, &[]).await? {
         return Ok(StatusCode::UNAUTHORIZED.into_response());
     }
+    let channel = String::from_utf8_lossy(header_text(&headers, "x-goog-channel-id")).into_owned();
     let resource_state = header_value(&headers, "x-goog-resource-state");
     if resource_state.as_deref() == Some("sync") {
         return Ok(StatusCode::OK.into_response());
@@ -503,7 +420,7 @@ async fn google_notification(
     });
     receive(
         &state,
-        "google_calendar",
+        Google.key(),
         &payload,
         Some(format!("{channel}:{message}")),
     )
@@ -518,46 +435,13 @@ async fn todoist_webhook(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, ApiError> {
-    if !todoist_signed(&headers, &body) {
+    if !Todoist.verify(&state.pool, &headers, &body).await? {
         return Ok(StatusCode::UNAUTHORIZED.into_response());
     }
     let Ok(payload) = serde_json::from_slice::<Value>(&body) else {
         return Ok(StatusCode::BAD_REQUEST.into_response());
     };
     let delivery = header_value(&headers, "x-todoist-delivery-id").filter(|d| !params::blank(d));
-    receive(&state, "todoist", &payload, delivery).await?;
+    receive(&state, Todoist.key(), &payload, delivery).await?;
     Ok(StatusCode::OK.into_response())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    // The contract suite keeps Todoist unconfigured, since deleting a
-    // configured Todoist connection calls Todoist; this is the only proof of
-    // the signed path.
-    #[test]
-    fn todoist_deliveries_need_the_base64_hmac_of_the_body() {
-        // SAFETY: no other test in this binary reads these variables.
-        unsafe {
-            std::env::set_var("AQUAMARINE_TODOIST_CLIENT_ID", "contract-todoist-id");
-            std::env::set_var(
-                "AQUAMARINE_TODOIST_CLIENT_SECRET",
-                "contract-todoist-secret",
-            );
-        }
-        let body = br#"{"event_name":"item:added","user_id":"7"}"#;
-        let signed = |signature: &str| {
-            let mut headers = HeaderMap::new();
-            headers.insert(
-                "x-todoist-hmac-sha256",
-                HeaderValue::from_str(signature).unwrap(),
-            );
-            todoist_signed(&headers, body)
-        };
-        // `openssl dgst -sha256 -hmac contract-todoist-secret -binary | base64`
-        assert!(signed("qNPEfe0s0HgsO5YRv4mY3tJI50hiq/OKgAhoJfxeVJA="));
-        assert!(!signed("qNPEfe0s0HgsO5YRv4mY3tJI50hiq/OKgAhoJfxeVJB="));
-        assert!(!signed(""));
-    }
 }

@@ -12,22 +12,8 @@ use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
 use super::super::connections::{self, Credentials, credentials};
-use crate::integrations::{self, Body, truthy};
+use crate::integrations::{self, Body, Provider, Revoke, truthy};
 use crate::{ApiError, encryption, params, time};
-
-const GOOGLE_AUTHORIZE: &str = "https://accounts.google.com/o/oauth2/v2/auth";
-const GOOGLE_TOKEN: &str = "https://oauth2.googleapis.com/token";
-const GOOGLE_REVOKE: &str = "https://oauth2.googleapis.com/revoke";
-const GOOGLE_SCOPE: &str = "https://www.googleapis.com/auth/calendar.events";
-const SLACK_AUTHORIZE: &str = "https://slack.com/oauth/v2/authorize";
-const SLACK_TOKEN: &str = "https://slack.com/api/oauth.v2.access";
-const SLACK_REVOKE: &str = "https://slack.com/api/auth.revoke";
-const SLACK_BOT_SCOPES: &str = "chat:write,chat:write.public,commands,reactions:read,channels:history,channels:read,im:history";
-const SLACK_USER_SCOPES: &str = "reactions:read";
-const TODOIST_AUTHORIZE: &str = "https://app.todoist.com/oauth/authorize";
-const TODOIST_TOKEN: &str = "https://api.todoist.com/oauth/access_token";
-const TODOIST_REVOKE: &str = "https://api.todoist.com/api/v1/revoke";
-const TODOIST_SCOPES: &str = "data:read_write,data:delete,project:delete";
 
 /// `OAuthBase#redirect_uri`.
 fn redirect_uri(provider: &str) -> String {
@@ -66,49 +52,25 @@ fn to_query(mut pairs: Vec<(&str, String)>) -> String {
 
 /// `authorize_url(state:, verifier:)`: the provider page the browser goes to.
 pub fn authorize_url(
-    provider: &str,
+    provider: &dyn Provider,
     credentials: &Credentials,
     state: &str,
     verifier: &str,
 ) -> String {
-    let id = credentials.client_id.clone();
-    match provider {
-        "google_calendar" => format!(
-            "{GOOGLE_AUTHORIZE}?{}",
-            to_query(vec![
-                ("client_id", id),
-                ("redirect_uri", redirect_uri(provider)),
-                ("response_type", "code".into()),
-                ("scope", GOOGLE_SCOPE.into()),
-                ("access_type", "offline".into()),
-                ("prompt", "consent".into()),
-                ("include_granted_scopes", "true".into()),
-                ("state", state.into()),
-                ("code_challenge", pkce_challenge(verifier)),
-                ("code_challenge_method", "S256".into()),
-            ])
-        ),
-        "slack" => format!(
-            "{SLACK_AUTHORIZE}?{}",
-            to_query(vec![
-                ("client_id", id),
-                ("scope", SLACK_BOT_SCOPES.into()),
-                ("user_scope", SLACK_USER_SCOPES.into()),
-                ("redirect_uri", redirect_uri(provider)),
-                ("state", state.into()),
-            ])
-        ),
-        _ => format!(
-            "{TODOIST_AUTHORIZE}?{}",
-            to_query(vec![
-                ("client_id", id),
-                ("scope", TODOIST_SCOPES.into()),
-                ("state", state.into()),
-                ("code_challenge", pkce_challenge(verifier)),
-                ("code_challenge_method", "S256".into()),
-            ])
-        ),
+    let oauth = provider.oauth();
+    let mut pairs = vec![
+        ("client_id", credentials.client_id.clone()),
+        ("state", state.into()),
+    ];
+    pairs.extend(oauth.authorize_params.iter().map(|&(k, v)| (k, v.into())));
+    if oauth.redirect {
+        pairs.push(("redirect_uri", redirect_uri(provider.key())));
     }
+    if oauth.pkce {
+        pairs.push(("code_challenge", pkce_challenge(verifier)));
+        pairs.push(("code_challenge_method", "S256".into()));
+    }
+    format!("{}?{}", oauth.authorize, to_query(pairs))
 }
 
 /// Why connecting failed. Rails shows the message as a flash alert, which
@@ -202,52 +164,24 @@ pub async fn complete(
     verifier: String,
 ) -> Result<Uuid, Failure> {
     let credentials = credentials(provider).ok_or(Failure::NotConfigured)?;
-    let (id, secret) = (credentials.client_id, credentials.client_secret);
-    let answer = match provider {
-        "google_calendar" => {
-            post(
-                GOOGLE_TOKEN,
-                vec![
-                    ("client_id", id),
-                    ("client_secret", secret),
-                    ("code", code),
-                    ("code_verifier", verifier),
-                    ("grant_type", "authorization_code".into()),
-                    ("redirect_uri", redirect_uri(provider)),
-                ],
-                None,
-            )
-            .await?
-        }
-        "slack" => {
-            post(
-                SLACK_TOKEN,
-                vec![
-                    ("client_id", id),
-                    ("client_secret", secret),
-                    ("code", code),
-                    ("redirect_uri", redirect_uri(provider)),
-                ],
-                None,
-            )
-            .await?
-        }
-        "todoist" => {
-            post(
-                TODOIST_TOKEN,
-                vec![
-                    ("client_id", id),
-                    ("client_secret", secret),
-                    ("code", code),
-                    ("code_verifier", verifier),
-                ],
-                None,
-            )
-            .await?
-        }
-        _ => return Err(Failure::NotConfigured),
-    };
-    let accepted = if provider == "slack" {
+    let handler = integrations::provider(provider).ok_or(Failure::NotConfigured)?;
+    let oauth = handler.oauth();
+    let mut form = vec![
+        ("client_id", credentials.client_id),
+        ("client_secret", credentials.client_secret),
+        ("code", code),
+    ];
+    if oauth.pkce {
+        form.push(("code_verifier", verifier));
+    }
+    if oauth.grant_type {
+        form.push(("grant_type", "authorization_code".into()));
+    }
+    if oauth.redirect {
+        form.push(("redirect_uri", redirect_uri(provider)));
+    }
+    let answer = post(oauth.token, form, None).await?;
+    let accepted = if oauth.ok_field {
         truthy(answer.body.get("ok"))
     } else {
         (200..300).contains(&answer.status) && truthy(answer.body.get("access_token"))
@@ -255,17 +189,17 @@ pub async fn complete(
     if !accepted {
         return Err(Failure::Refused(answer.status));
     }
-    store(pool, provider, account, &answer.body, true).await
+    store(pool, provider, account, &answer.body, oauth.team).await
 }
 
-/// `store!`, plus Slack's team, user token and ids on a code exchange; a
-/// refresh keeps those.
+/// `store!`, plus Slack's team, user token and ids when `team` is set (a
+/// Slack code exchange); otherwise the stored ones are kept.
 async fn store(
     pool: &PgPool,
     provider: &str,
     account: Uuid,
     body: &Map<String, Value>,
-    exchange: bool,
+    team: bool,
 ) -> Result<Uuid, Failure> {
     let encrypt = |value: Option<String>| -> Result<Option<String>, ApiError> {
         Ok(value.map(|v| encryption::encrypt(&v)).transpose()?)
@@ -297,7 +231,7 @@ async fn store(
     };
     let refresh = refresh.map_or_else(|| kept("refresh_token"), |r| Ok(Some(r)))?;
     let scopes = scopes.map_or_else(|| kept("scopes"), |s| Ok(Some(s)))?;
-    let (secondary, team_id, team_name, settings) = if provider == "slack" && exchange {
+    let (secondary, team_id, team_name, settings) = if team {
         let user = body.get("authed_user");
         let team = body.get("team");
         fn dig<'v>(outer: Option<&'v Value>, key: &str) -> Option<&'v Value> {
@@ -366,19 +300,18 @@ pub(crate) async fn refresh(
     let Some(credentials) = credentials(provider) else {
         return Err(format!("{name} is not configured on this server."));
     };
-    let url = match provider {
-        "google_calendar" => GOOGLE_TOKEN,
-        "slack" => SLACK_TOKEN,
-        "todoist" => TODOIST_TOKEN,
-        _ => return Err(format!("{name} is not configured on this server.")),
+    let Some(handler) = integrations::provider(provider) else {
+        return Err(format!("{name} is not configured on this server."));
     };
+    let oauth = handler.oauth();
+    let label = oauth.label;
     let form = vec![
         ("client_id", credentials.client_id),
         ("client_secret", credentials.client_secret),
         ("grant_type", "refresh_token".to_string()),
         ("refresh_token", refresh_token.to_string()),
     ];
-    let answer = post(url, form, None)
+    let answer = post(oauth.token, form, None)
         .await
         .map_err(|_| format!("Could not reach {name}."))?;
     let error = answer
@@ -387,16 +320,11 @@ pub(crate) async fn refresh(
         .filter(|v| !v.is_null())
         .map(params::to_s)
         .unwrap_or_default();
-    if provider == "slack" {
+    if oauth.ok_field {
         if !truthy(answer.body.get("ok")) {
-            return Err(format!("Slack refresh failed: {error}."));
+            return Err(format!("{label} refresh failed: {error}."));
         }
     } else if !(200..300).contains(&answer.status) {
-        let label = if provider == "todoist" {
-            "Todoist"
-        } else {
-            "Google"
-        };
         sqlx::query(
             "UPDATE connections SET status = 'expired', last_error = $2, updated_at = $3 WHERE id = $1",
         )
@@ -420,25 +348,23 @@ pub(crate) async fn refresh(
 /// `revoke(connection)`, with any failure ignored as the controller's
 /// `rescue nil` does. Google and Slack need no client credentials for it.
 pub async fn revoke(provider: &str, access: Option<String>, refresh: Option<String>) {
+    let Some(handler) = integrations::provider(provider) else {
+        return;
+    };
     let access = connections::decrypt(access);
     let refresh = connections::decrypt(refresh);
-    let sent = match provider {
-        "google_calendar" => {
+    let sent = match handler.oauth().revoke {
+        Revoke::Token(url) => {
             let token = refresh.filter(|t| !params::blank(t)).or(access);
-            post(
-                GOOGLE_REVOKE,
-                vec![("token", token.unwrap_or_default())],
-                None,
-            )
-            .await
+            post(url, vec![("token", token.unwrap_or_default())], None).await
         }
-        "slack" => post(SLACK_REVOKE, vec![], Some(access.unwrap_or_default())).await,
-        "todoist" => {
+        Revoke::Bearer(url) => post(url, vec![], Some(access.unwrap_or_default())).await,
+        Revoke::WithClient(url) => {
             let Some(credentials) = credentials(provider) else {
                 return;
             };
             post(
-                TODOIST_REVOKE,
+                url,
                 vec![
                     ("client_id", credentials.client_id),
                     ("client_secret", credentials.client_secret),
@@ -448,7 +374,6 @@ pub async fn revoke(provider: &str, access: Option<String>, refresh: Option<Stri
             )
             .await
         }
-        _ => return,
     };
     if sent.is_err() {
         tracing::info!(provider, "revoking the token failed");
@@ -466,13 +391,28 @@ mod tests {
             client_secret: String::new(),
             signing_secret: None,
         };
-        let url = authorize_url("todoist", &credentials, "s", "v");
+        let url = authorize_url(&integrations::Todoist, &credentials, "s", "v");
         // Expected values from openssl (the challenge) and ActiveSupport's
         // `Hash#to_query` (the rest).
         assert_eq!(
             url,
             "https://app.todoist.com/oauth/authorize?client_id=id+1&code_challenge=TJRIXgwhrmxBzh3-e2v6zupato5AokdvUCCOUm9QYIA\
              &code_challenge_method=S256&scope=data%3Aread_write%2Cdata%3Adelete%2Cproject%3Adelete&state=s"
+        );
+        // Slack's URL is pinned by the contract suite; Google has no
+        // contract case, as the suite leaves it unconfigured.
+        let origin = crate::site::origin()
+            .replace(':', "%3A")
+            .replace('/', "%2F");
+        assert_eq!(
+            authorize_url(&integrations::Google, &credentials, "s", "v"),
+            format!(
+                "https://accounts.google.com/o/oauth2/v2/auth?access_type=offline&client_id=id+1\
+                 &code_challenge=TJRIXgwhrmxBzh3-e2v6zupato5AokdvUCCOUm9QYIA&code_challenge_method=S256\
+                 &include_granted_scopes=true&prompt=consent\
+                 &redirect_uri={origin}%2Fintegrations%2Fgoogle_calendar%2Fcallback&response_type=code\
+                 &scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fcalendar.events&state=s"
+            )
         );
     }
 }

@@ -2,18 +2,22 @@
 //! `Sync`): events come in as calendar events, scheduled tasks go out as
 //! events, and a push channel is kept when the server is reachable over
 //! https.
+use axum::http::HeaderMap;
 use chrono::{NaiveDateTime, TimeDelta};
 use serde_json::{Map, Value, json};
-use sqlx::PgPool;
+use sqlx::{PgPool, Row};
 use url::Url;
 use uuid::Uuid;
 
-use super::{Answer, Body, Connection, Error, Link, Pushed, request};
+use super::{
+    Answer, Body, BoxFut, Connection, Error, Link, OAuth, Provider, Pushed, Revoke, header_text,
+    payload_text, request,
+};
 use crate::changes::Changes;
 use crate::params::{self, Params};
 use crate::routes::calendar;
 use crate::routes::tasks::{self, Ws};
-use crate::time;
+use crate::{auth, time};
 
 const API: &str = "https://www.googleapis.com/calendar/v3";
 const UNREACHABLE: &str = "Google Calendar could not be reached.";
@@ -141,7 +145,7 @@ async fn send(
 }
 
 /// `Sync#pull`.
-pub(super) async fn pull(pool: &PgPool, ws: &Ws, connection: Connection) -> Result<(), Error> {
+async fn pull(pool: &PgPool, ws: &Ws, connection: Connection) -> Result<(), Error> {
     let connection = connection.ensure_fresh(pool).await?;
     let (events, token) = list_events(&connection, connection.cursor()).await?;
     for event in &events {
@@ -243,7 +247,7 @@ async fn stop(
 
 /// `Sync#push`: scheduled open tasks become events when `push_tasks` is
 /// on; a task that is deleted, unscheduled or done loses its event.
-pub(super) async fn push(
+async fn push(
     pool: &PgPool,
     ws: &Ws,
     connection: Connection,
@@ -534,4 +538,103 @@ async fn apply_remote(
 /// A UTC time as the calendar helpers' `starts_at` and `ends_at` read it.
 fn time_param(at: NaiveDateTime) -> String {
     at.format("%Y-%m-%dT%H:%M:%S%.6fZ").to_string()
+}
+
+/// Google signs nothing: the channel id and token must match a stored
+/// connection.
+async fn signed(pool: &PgPool, headers: &HeaderMap) -> Result<bool, sqlx::Error> {
+    let channel = String::from_utf8_lossy(header_text(headers, "x-goog-channel-id")).into_owned();
+    let token = header_text(headers, "x-goog-channel-token");
+    let stored: Option<Value> = sqlx::query(
+        "SELECT settings FROM connections WHERE provider = 'google_calendar' \
+         AND settings->>'channel_id' = $1 ORDER BY id LIMIT 1",
+    )
+    .bind(&channel)
+    .fetch_optional(pool)
+    .await?
+    .map(|row| row.try_get("settings"))
+    .transpose()?;
+    Ok(stored.is_some_and(|settings| {
+        let expected = settings
+            .get("channel_token")
+            .map(params::to_s)
+            .unwrap_or_default();
+        auth::constant_time_eq(expected.as_bytes(), token)
+    }))
+}
+
+const KEY: &str = "google_calendar";
+
+const OAUTH: OAuth = OAuth {
+    authorize: "https://accounts.google.com/o/oauth2/v2/auth",
+    token: "https://oauth2.googleapis.com/token",
+    revoke: Revoke::Token("https://oauth2.googleapis.com/revoke"),
+    authorize_params: &[
+        ("response_type", "code"),
+        ("scope", "https://www.googleapis.com/auth/calendar.events"),
+        ("access_type", "offline"),
+        ("prompt", "consent"),
+        ("include_granted_scopes", "true"),
+    ],
+    redirect: true,
+    pkce: true,
+    grant_type: true,
+    ok_field: false,
+    team: false,
+    label: "Google",
+};
+
+pub(crate) struct Google;
+
+impl Provider for Google {
+    fn key(&self) -> &'static str {
+        KEY
+    }
+
+    fn oauth(&self) -> &'static OAuth {
+        &OAUTH
+    }
+
+    fn verify<'a>(
+        &'a self,
+        pool: &'a PgPool,
+        headers: &'a HeaderMap,
+        _body: &'a [u8],
+    ) -> BoxFut<'a, Result<bool, sqlx::Error>> {
+        Box::pin(signed(pool, headers))
+    }
+
+    fn pull<'a>(
+        &'a self,
+        pool: &'a PgPool,
+        ws: &'a Ws,
+        connection: Connection,
+    ) -> BoxFut<'a, Result<(), Error>> {
+        Box::pin(pull(pool, ws, connection))
+    }
+
+    fn push<'a>(
+        &'a self,
+        pool: &'a PgPool,
+        ws: &'a Ws,
+        connection: Connection,
+        pushed: &'a Pushed,
+    ) -> BoxFut<'a, Result<(), Error>> {
+        Box::pin(push(pool, ws, connection, pushed))
+    }
+
+    fn recipients<'a>(
+        &'a self,
+        pool: &'a PgPool,
+        payload: &'a Value,
+    ) -> BoxFut<'a, Result<Vec<Connection>, sqlx::Error>> {
+        Box::pin(async move {
+            Connection::all(
+                pool,
+                "provider = 'google_calendar' AND settings->>'channel_id' = $1",
+                &[payload_text(payload.get("channel_id"))],
+            )
+            .await
+        })
+    }
 }

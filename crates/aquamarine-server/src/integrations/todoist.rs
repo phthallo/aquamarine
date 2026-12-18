@@ -1,14 +1,21 @@
 //! Todoist API v1 (`Integrations::Todoist::Client` and `Sync`): tasks and
 //! projects both ways through the sync endpoint.
 use aquamarine_core::api::tasks::Status;
+use axum::http::HeaderMap;
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use super::{Body, Connection, Error, Link, Pushed, request, truncate, truthy};
+use super::{
+    Body, BoxFut, Connection, Error, Link, OAuth, Provider, Pushed, Revoke, header_text,
+    hmac_sha256, payload_text, request, truncate, truthy,
+};
 use crate::changes::Changes;
+use crate::routes::connections::credentials;
 use crate::routes::tasks::{self, Stored, Ws};
-use crate::{params, time};
+use crate::{auth, params, time};
 
 const SYNC_URL: &str = "https://api.todoist.com/api/v1/sync";
 const UNREACHABLE: &str = "Todoist could not be reached.";
@@ -79,7 +86,7 @@ async fn sync(
 }
 
 /// `Sync#pull`.
-pub(super) async fn pull(pool: &PgPool, ws: &Ws, connection: Connection) -> Result<(), Error> {
+async fn pull(pool: &PgPool, ws: &Ws, connection: Connection) -> Result<(), Error> {
     let connection = connection.ensure_fresh(pool).await?;
     let cursor = connection.cursor().unwrap_or("*").to_string();
     let response = sync(&connection, &cursor, &["items", "projects"], &[]).await?;
@@ -289,7 +296,7 @@ async fn apply_item(
 }
 
 /// `Sync#push`.
-pub(super) async fn push(
+async fn push(
     pool: &PgPool,
     ws: &Ws,
     connection: Connection,
@@ -521,9 +528,128 @@ async fn push_project(pool: &PgPool, connection: Connection, pushed: &Pushed) ->
     Ok(())
 }
 
+/// `TodoistWebhooksController#verify_signature`: the base64 HMAC-SHA256 of
+/// the body under the client secret.
+fn signed(headers: &HeaderMap, body: &[u8]) -> bool {
+    let Some(credentials) = credentials(KEY) else {
+        return false;
+    };
+    let expected = STANDARD.encode(hmac_sha256(&credentials.client_secret, &[body]));
+    auth::constant_time_eq(
+        expected.as_bytes(),
+        header_text(headers, "x-todoist-hmac-sha256"),
+    )
+}
+
+const KEY: &str = "todoist";
+
+const OAUTH: OAuth = OAuth {
+    authorize: "https://app.todoist.com/oauth/authorize",
+    token: "https://api.todoist.com/oauth/access_token",
+    revoke: Revoke::WithClient("https://api.todoist.com/api/v1/revoke"),
+    authorize_params: &[("scope", "data:read_write,data:delete,project:delete")],
+    redirect: false,
+    pkce: true,
+    grant_type: false,
+    ok_field: false,
+    team: false,
+    label: "Todoist",
+};
+
+pub(crate) struct Todoist;
+
+impl Provider for Todoist {
+    fn key(&self) -> &'static str {
+        KEY
+    }
+
+    fn oauth(&self) -> &'static OAuth {
+        &OAUTH
+    }
+
+    fn verify<'a>(
+        &'a self,
+        _pool: &'a PgPool,
+        headers: &'a HeaderMap,
+        body: &'a [u8],
+    ) -> BoxFut<'a, Result<bool, sqlx::Error>> {
+        Box::pin(async move { Ok(signed(headers, body)) })
+    }
+
+    fn pull<'a>(
+        &'a self,
+        pool: &'a PgPool,
+        ws: &'a Ws,
+        connection: Connection,
+    ) -> BoxFut<'a, Result<(), Error>> {
+        Box::pin(pull(pool, ws, connection))
+    }
+
+    fn push<'a>(
+        &'a self,
+        pool: &'a PgPool,
+        ws: &'a Ws,
+        connection: Connection,
+        pushed: &'a Pushed,
+    ) -> BoxFut<'a, Result<(), Error>> {
+        Box::pin(push(pool, ws, connection, pushed))
+    }
+
+    fn recipients<'a>(
+        &'a self,
+        pool: &'a PgPool,
+        payload: &'a Value,
+    ) -> BoxFut<'a, Result<Vec<Connection>, sqlx::Error>> {
+        Box::pin(async move {
+            // `user_id.to_s`: a missing id matches the empty string.
+            let user = payload_text(payload.get("user_id")).unwrap_or_default();
+            let matched = Connection::all(
+                pool,
+                "provider = 'todoist' AND external_account_id = $1",
+                &[Some(user)],
+            )
+            .await?;
+            if !matched.is_empty() {
+                return Ok(matched);
+            }
+            Connection::all(pool, "provider = 'todoist'", &[]).await
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use axum::http::HeaderValue;
+
     use super::*;
+
+    // The contract suite keeps Todoist unconfigured, since deleting a
+    // configured Todoist connection calls Todoist; this is the only proof of
+    // the signed path.
+    #[test]
+    fn deliveries_need_the_base64_hmac_of_the_body() {
+        // SAFETY: no other test in this binary reads these variables.
+        unsafe {
+            std::env::set_var("AQUAMARINE_TODOIST_CLIENT_ID", "contract-todoist-id");
+            std::env::set_var(
+                "AQUAMARINE_TODOIST_CLIENT_SECRET",
+                "contract-todoist-secret",
+            );
+        }
+        let body = br#"{"event_name":"item:added","user_id":"7"}"#;
+        let check = |signature: &str| {
+            let mut headers = HeaderMap::new();
+            headers.insert(
+                "x-todoist-hmac-sha256",
+                HeaderValue::from_str(signature).unwrap(),
+            );
+            signed(&headers, body)
+        };
+        // `openssl dgst -sha256 -hmac contract-todoist-secret -binary | base64`
+        assert!(check("qNPEfe0s0HgsO5YRv4mY3tJI50hiq/OKgAhoJfxeVJA="));
+        assert!(!check("qNPEfe0s0HgsO5YRv4mY3tJI50hiq/OKgAhoJfxeVJB="));
+        assert!(!check(""));
+    }
 
     #[test]
     fn priorities_map_both_ways() {
