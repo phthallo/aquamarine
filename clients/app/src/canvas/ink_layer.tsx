@@ -21,7 +21,7 @@ import { NARROW, useMedia } from "~/ui/responsive";
 import { Segmented } from "~/ui/segmented";
 import { presetVar } from "./model";
 import { erasedBy, INK_SIZES, makeStroke, readInk, strokeBox, writeInk, type InkPoint, type Sample, type Stroke } from "./ink";
-import { drawnRect, MARGIN, overlaps, type Box } from "./viewport";
+import { drawnRect, MARGIN, overlaps, toCanvas, type Box } from "./viewport";
 import { loadFreehand, strokePath } from "./ink_path";
 import { LiveInk } from "./live_ink";
 import { PenInput, selectModifier, type Tool } from "./pen_input";
@@ -93,12 +93,11 @@ export function InkLayer(props: { slot: InkSlot }) {
   const [erasing, setErasing] = createSignal<ReadonlySet<string>>(new Set());
   const [mounted, setMounted] = createSignal(false);
   const strokes = createMemo(() => readInk(slot.canvas));
-  // The mapping to canvas units is read once per press: the view holds
-  // still while a pointer draws, and the surface reads its box, which
-  // forces a layout, on every call. It only pans and zooms, so two points
-  // give it.
-  let pressed: { x: number; y: number; scale: number } | null = null;
-  const input = new PenInput((x, y) => (pressed ? { x: pressed.x + x * pressed.scale, y: pressed.y + y * pressed.scale } : slot.toCanvas(x, y)));
+  // The surface's box is read once per press, as reading it forces a
+  // layout; the view is read for every sample, so a pan while the pen is
+  // down still leaves the rest of the stroke under the pen.
+  let pressed: { left: number; top: number } | null = null;
+  const input = new PenInput((x, y) => (pressed ? toCanvas(slot.view(), x - pressed.left, y - pressed.top) : slot.toCanvas(x, y)));
   let last: Sample | null = null;
   // The last pointerdown drew or erased.
   let took = false;
@@ -182,8 +181,8 @@ export function InkLayer(props: { slot: InkSlot }) {
     }
     if (slot.readOnly || inChrome(e)) return;
     const onCard = e.target instanceof Element && !!e.target.closest(SURFACE_TARGETS);
-    const origin = slot.toCanvas(0, 0);
-    pressed = { ...origin, scale: slot.toCanvas(1, 0).x - origin.x };
+    const box = slot.root.getBoundingClientRect();
+    pressed = { left: box.left, top: box.top };
     const what = input.down(e, tool(), { onCard, panning: slot.root.classList.contains("panning") });
     took = what !== "pass";
     if (!took) {

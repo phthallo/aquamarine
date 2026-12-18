@@ -111,6 +111,17 @@ describe("the canvas ink layer", () => {
     expect(commits).toHaveLength(1);
   });
 
+  it("keeps drawing under the pen after the view pans while the pen is down", () => {
+    const { commits, send, press, setView } = mount({ nodes: [], edges: [] });
+    press("p");
+    send("pointerdown", { pointerType: "pen", pointerId: 7, clientX: 10, clientY: 10, pressure: 0.5, button: 0, buttons: 1 });
+    setView({ x: 0, y: -100, zoom: 2 });
+    send("pointermove", { pointerType: "pen", pointerId: 7, clientX: 30, clientY: 10, pressure: 0.5, buttons: 1 });
+    send("pointerup", { pointerType: "pen", pointerId: 7, clientX: 30, clientY: 10 });
+    // Client (30, 10) is canvas (15, 55) once the view has panned 100 px up.
+    expect(readInk(commits[0]!)[0]!.points.at(-1)!.slice(0, 2)).toEqual([15, 55]);
+  });
+
   it("leaves touch to the surface, and a mouse too until P or E picks a tool", () => {
     const { commits, surface, send, press } = mount({ nodes: [], edges: [] });
     send("pointerdown", { pointerType: "touch", pointerId: 2, clientX: 10, clientY: 10 });
