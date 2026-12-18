@@ -1042,7 +1042,7 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
 @media (hover: hover) and (pointer: fine) { .page-tree .tree-menu:hover { background: var(--state-hover); color: var(--ink); } }
 .page-tree [data-menu-trigger][data-expanded] { background: var(--surface); color: var(--ink); }
 .page-tree [data-menu-trigger][data-expanded] .tree-menu { opacity: 1; }
-/* iOS sends no contextmenu on a long press, so this button is the only way in. */
+/* Touch screens without hover keep the button in view; phones hide it below. */
 @media (hover: none) { .page-tree .tree-menu { opacity: 1; } }
 /* With a mouse the hidden row buttons leave the layout, so titles use the
    row's full width until it is hovered or focused. */
@@ -1080,6 +1080,12 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
 .page-tree .tags { display: inline-flex; gap: 4px; min-width: 0; max-width: 50%; }
 .page-tree .tags .chip { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .page-tree .when { font-size: var(--text-xs); color: var(--ink-3); }
+/* Phones: one 44px line per row, with tags as quiet text. The ⋯ button
+   goes: a long press opens the same menu (ui/press.ts), as do Shift+F10
+   and the ContextMenu key on the focused row. */
+:root[data-phone="on"] .page-tree :is(.tree-row, .tree-section-head) { min-height: 44px; padding-block: 0; }
+:root[data-phone="on"] .page-tree .tree-menu { display: none; }
+:root[data-phone="on"] .page-tree .tags .chip { padding: 0; background: none; color: var(--ink-3); }
 /* Star or unstar a note: an outline star on hover, kept in view on the Notes
    screen once starred. The sidebar lists starred notes above the tree. */
 .page-tree .tree-star { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; flex: none; padding: 0; border: 0; border-radius: var(--radius-sm); background: none; color: var(--ink-3); cursor: pointer; opacity: 0; }
@@ -3166,7 +3172,7 @@ body:has(.today-tray .composer, .canvas-page) .ai-pill-ask:not(:focus-within, :h
 
 .ext-list { margin: 0; padding-left: 20px; line-height: 1.7; list-style: disc; }
 .ext-chips { list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
-.ext-chips > li { border: 1px solid var(--line); border-radius: 999px; padding: 1px 10px; font-size: var(--text-sm); color: var(--ink-2); }
+.ext-chips > li { border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 1px 10px; font-size: var(--text-sm); color: var(--ink-2); }
 .ext-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; margin-bottom: 12px; color: var(--ink-2); font-size: var(--text-base); }
 .ext-facts-list { display: grid; grid-template-columns: max-content 1fr; gap: 6px 20px; margin: 0 0 8px; font-size: var(--text-base); }
 .ext-facts-list dt { color: var(--ink-3); }
@@ -3689,3 +3695,18 @@ main h1[tabindex="-1"]:focus { outline: none; }
 .notes-head h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .notes-head .actions { flex: none; gap: 8px; }
 .notes-view.segment button { justify-content: center; }
+
+/* Phones: the top bar names the screen. A heading that repeats it
+   (.repeats-bar) stays only for screen readers; one that adds to it, such
+   as a date range, a folder or a settings section, is smaller. An
+   extension view's heading repeats the tab's name, as in a compact tile;
+   frames get data-phone from frame_host.ts. */
+:root[data-phone="on"] :is(.repeats-bar, .ext-html > header:not(.ext-profile, .ext-record-head) > h1) { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+:root[data-phone="on"] .page > header { margin-bottom: 12px; }
+:root[data-phone="on"] .page > header h1 { font-size: var(--text-lg); }
+:root[data-phone="on"] .page > header.tl-head > .sub { display: inline; }
+:root[data-phone="on"] .page > header.tl-head > h1.repeats-bar + .sub { color: var(--ink); font-size: var(--text-lg); font-weight: 600; }
+:root[data-phone="on"] .notes-head .actions { margin-left: auto; }
+:root[data-phone="on"] .doc .title-heading { font-size: var(--text-page-title); }
+:root[data-phone="on"] .ext-html > header:not(.ext-profile, .ext-record-head) { margin-bottom: 12px; }
+:root[data-phone="on"] .ext-html > header:not(.ext-profile, .ext-record-head) > .actions { margin-left: auto; }
