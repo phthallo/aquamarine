@@ -1,7 +1,10 @@
 import { Show, type JSX } from "solid-js";
-import { Puzzle } from "lucide-solid";
+import { Dynamic } from "solid-js/web";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "~/ui/context-menu";
+import { extensionSettings } from "../actions/extension";
 import type { FrameMenuItem } from "./frame_host";
+
+export { extensionSettingsRoute } from "../actions/extension";
 
 // The extension behind a widget kind (ext:<id>:<kind>) or a route (ext/<id>/…).
 export function extensionOf(kindOrRoute: string | null | undefined) {
@@ -13,8 +16,9 @@ export function extensionOf(kindOrRoute: string | null | undefined) {
 // for, set just before the app's menu opens on the frame.
 export const frameRecordMenus = new WeakMap<HTMLElement, { items: FrameMenuItem[]; pick(index: number): void }>();
 
-export function extensionSettingsRoute(extensionId: string) {
-  return `settings/extensions/${encodeURIComponent(extensionId)}`;
+export function ExtensionSettingsItem(props: { extensionId: string; go(path: string): void }) {
+  const action = () => extensionSettings(props.extensionId, props.go);
+  return <ContextMenuItem onSelect={() => action().run()}><Dynamic component={action().glyph} size={14} />{action().label}</ContextMenuItem>;
 }
 
 // A right-click menu leading to the extension's settings, around something
@@ -25,7 +29,7 @@ export function ExtensionMenu(props: { extensionId: string | null; go(path: stri
       <ContextMenu>
         <ContextMenuTrigger as="div" class="menu-scope">{props.children}</ContextMenuTrigger>
         <ContextMenuContent>
-          <ContextMenuItem onSelect={() => props.go(extensionSettingsRoute(id()))}><Puzzle size={14} />Extension settings</ContextMenuItem>
+          <ExtensionSettingsItem extensionId={id()} go={props.go} />
         </ContextMenuContent>
       </ContextMenu>
     )}</Show>

@@ -1,11 +1,11 @@
 import { createSignal, For, Show, onCleanup, type JSX } from "solid-js";
-import { ArrowDown, ArrowUp, Eye, EyeOff, GripVertical, PanelTop, Plus, Puzzle } from "lucide-solid";
+import { ArrowDown, ArrowUp, Eye, EyeOff, GripVertical, PanelTop, Plus } from "lucide-solid";
 import { Glyph, type Icon } from "./palette";
 import type { Store } from "../store";
 import { useStore } from "../solid";
 import { draggable, dropTarget, markAt, type Payload } from "../dnd";
 import { nextTask } from "../next_task";
-import { extensionSettingsRoute } from "../extensions/menu";
+import { ExtensionSettingsItem } from "../extensions/menu";
 import { attempt } from "../notify";
 import { einkOn } from "../eink";
 import { moveTask, routeDestination } from "../task_drop";
@@ -190,7 +190,7 @@ export function SidebarNav(props: {
           <Show when={item.extensionId}>{(id) => (
             <>
               <ContextMenuSeparator />
-              <ContextMenuItem onSelect={() => props.go(extensionSettingsRoute(id()))}><Puzzle size={14} />Extension settings</ContextMenuItem>
+              <ExtensionSettingsItem extensionId={id()} go={props.go} />
             </>
           )}</Show>
         </ContextMenuContent>

@@ -1,0 +1,120 @@
+import { ArrowDown, ArrowUp, Check, Copy, FileText, ListChecks, MessageCircle, Palette, PanelTop, Play, Plus, RotateCcw, Star, Timer, Trash2 } from "lucide-solid";
+import type { Store } from "../store";
+import { isNoteOrCanvas } from "../page_kind";
+import type { CalendarEvent, Task } from "../types";
+import { attempt, deleteNote } from "../notify";
+import type { Nav } from "../screens/shell";
+import { archivePage, duplicatePage } from "../screens/page_actions";
+import { deletable, deleteEvent } from "../screens/event_series";
+import { openRecord } from "../screens/open_reference";
+import type { MenuTarget } from "../menu_target";
+import { EXTENSION_ICONS } from "../extensions/icons";
+import type { FrameMenuItem } from "../extensions/frame_host";
+import { extensionSettings } from "./extension";
+import { SEPARATOR, type Action, type MenuEntry } from "./action";
+
+// What the record menu reads about its target, looked up again each time
+// the store changes.
+export interface RecordFacts {
+  task?: Task | undefined;
+  page?: ReturnType<Store["pages"]["get"]>;
+  event?: CalendarEvent | undefined;
+  routine?: ReturnType<Store["routines"]["get"]>;
+  aiEnabled: boolean;
+}
+
+// What the record menu fixed when it opened.
+export interface RecordMenuContext {
+  store: Store;
+  nav: Nav;
+  target: MenuTarget;
+  // The `data-ref` Ctrl+J would ask about, or null.
+  asked: string | null;
+  tag: string | undefined;
+  frameMenu: { items: FrameMenuItem[]; pick(index: number): void } | undefined;
+  // A row of a list in manual order moves by one place, as a drag would.
+  up: (() => void) | null;
+  down: (() => void) | null;
+  openEvent: () => void;
+  onTag: (name: string) => void;
+}
+
+function frameAction(menu: NonNullable<RecordMenuContext["frameMenu"]>, item: FrameMenuItem): Action {
+  const glyph = Object.hasOwn(EXTENSION_ICONS, item.icon) ? EXTENSION_ICONS[item.icon] : undefined;
+  return { label: item.label, glyph, danger: item.danger, run: () => menu.pick(menu.items.indexOf(item)) };
+}
+
+// The record menu's rows for the target, top to bottom.
+export function recordActions(c: RecordMenuContext, f: RecordFacts): MenuEntry[] {
+  const { store, nav, target: t } = c;
+  const id = "id" in t ? t.id : "";
+  const out: MenuEntry[] = [];
+  const add = (...entries: MenuEntry[]) => out.push(...entries);
+
+  if (t.kind === "task") {
+    add({ label: "Open", glyph: FileText, run: () => nav.task(id) });
+    const task = f.task;
+    if (task) {
+      const done = task.status === "done";
+      add(done
+        ? { label: "Reopen", glyph: RotateCcw, run: () => attempt(() => store.reopenTask(id)) }
+        : { label: "Mark done", glyph: Check, run: () => attempt(() => store.completeTask(id)) });
+      if (!done) add({ label: "Start focus", glyph: Timer, run: () => attempt(async () => { await store.startFocus(id); nav.go("focus"); }) });
+      if (c.up || c.down) {
+        add({ label: "Move up", glyph: ArrowUp, disabled: !c.up, run: () => c.up?.() },
+          { label: "Move down", glyph: ArrowDown, disabled: !c.down, run: () => c.down?.() });
+      }
+      add(SEPARATOR, { label: "Delete", glyph: Trash2, danger: true, run: () => deleteNote(`Deleted ${task.title || "task"}`, store.holdDelete("task", id)) });
+    }
+  } else if (t.kind === "page") {
+    add({ label: "Open", glyph: FileText, run: () => nav.page(id) },
+      { label: "Open in new tab", glyph: PanelTop, run: () => nav.openTab(`page/${id}`) });
+    const page = f.page;
+    if (page) {
+      if (isNoteOrCanvas(page)) {
+        add({ label: page.favorite ? "Remove from favorites" : "Add to favorites", glyph: Star, run: () => attempt(() => store.favoritePage(id)) },
+          { label: page.template ? "New note from template" : "Duplicate", glyph: Copy, run: () => duplicatePage(store, page, nav.page) });
+      }
+      add(SEPARATOR, { label: isNoteOrCanvas(page) ? "Archive" : "Delete", glyph: Trash2, danger: true, run: () => archivePage(store, page) });
+    }
+  } else if (t.kind === "event") {
+    add({ label: "Open", glyph: FileText, run: c.openEvent });
+    const event = f.event;
+    if (event && deletable(store, event)) add(SEPARATOR, { label: "Delete", glyph: Trash2, danger: true, run: () => void deleteEvent(store, event) });
+  } else if (t.kind === "project") {
+    const listOf = { filter: { project_id: id } };
+    add({ label: "Open tasks", glyph: ListChecks, run: () => nav.open("tasks/list", listOf) },
+      { label: "Open in new tab", glyph: PanelTop, run: () => nav.openTab("tasks/list", listOf) });
+  } else if (t.kind === "routine") {
+    add({ label: "Open", glyph: FileText, run: () => nav.routine(id) });
+    const routine = f.routine;
+    if (routine) {
+      add({ label: "Start", glyph: Play, run: () => nav.routine(id, true) },
+        SEPARATOR,
+        { label: "Delete", glyph: Trash2, danger: true, run: () => deleteNote(`Deleted ${routine.name || "routine"}. Its run history goes with it.`, store.holdDelete("routine", id)) });
+    }
+  } else if (t.kind === "route") {
+    add({ label: "Open", glyph: FileText, run: () => nav.go(t.path) },
+      { label: "Open in new tab", glyph: PanelTop, run: () => nav.openTab(t.path) });
+  } else if (t.kind === "day") {
+    add({ label: "New task due this day", glyph: Plus, run: () => nav.newTask({ due_on: t.date }) });
+  } else if (t.kind === "link") {
+    add({ label: "Open", glyph: FileText, run: () => openRecord(store, nav, t.extensionId, t.recordId, t.el.textContent || "") });
+  } else if (t.kind === "record" && c.frameMenu) {
+    const menu = c.frameMenu;
+    add(...menu.items.filter((i) => !i.danger).map((i) => frameAction(menu, i)));
+    if (menu.items.some((i) => i.danger)) add(SEPARATOR, ...menu.items.filter((i) => i.danger).map((i) => frameAction(menu, i)));
+  }
+
+  const asked = c.asked;
+  if (asked && f.aiEnabled) {
+    add(SEPARATOR, { label: "Ask AI about this", glyph: MessageCircle, run: () => store.ai.askAbout(asked, t.el.dataset.refLabel || "", t.el.dataset.refKind) });
+  }
+  const tag = c.tag;
+  if (tag) add(SEPARATOR, { label: `Colour of #${tag}`, glyph: Palette, run: () => c.onTag(tag) });
+  if (t.kind === "record") {
+    if (c.frameMenu?.items.length || (asked && f.aiEnabled)) add(SEPARATOR);
+    add(extensionSettings(t.extensionId, nav.go));
+  }
+  return out;
+}

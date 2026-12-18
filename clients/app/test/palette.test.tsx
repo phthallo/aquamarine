@@ -180,6 +180,41 @@ describe("command palette", () => {
     expect(groups()[0]!.rows.filter(([label]) => label!.startsWith("Settings")).length).toBeGreaterThan(2);
   });
 
+  it("lists the app's actions that match, best match first and in the app's order within a rank", async () => {
+    await boot();
+    fireEvent.keyDown(document, { key: "k", altKey: true });
+    const input = await waitFor(() => palette()!.querySelector("input")!, { timeout: SLOW });
+    fireEvent.input(input, { target: { value: "new" } });
+    await wait(400);
+    expect(groups()).toEqual([{ title: "Actions", rows: [
+      ["New task", ""], ["New note", ""], ["New canvas", ""], ["New note from template", ""], ["New project", ""],
+      ["New folder", ""], ["New section", ""], ["New tab", ""], ["New workspace", ""],
+      ["Split right", ""], ["Search everything for “new”", ""]
+    ] }]);
+  });
+
+  it("lists the app's shortcuts in the palette's order", async () => {
+    await boot();
+    await run("keyboard shortcuts");
+    const rows = await waitFor(() => {
+      const found = [...document.querySelectorAll<HTMLElement>("[role=dialog] .stack.tight .row")];
+      return found.length ? found : Promise.reject(new Error("no shortcuts"));
+    }, { timeout: SLOW });
+    expect(rows.map((r) => [r.firstElementChild!.textContent, [...r.querySelectorAll("kbd")].map((k) => k.textContent).join(" ")])).toEqual([
+      ["Search and commands", "Alt+K Ctrl+J"],
+      ["Insert link (editor)", "Ctrl+Shift+K"],
+      ["Today", "Alt+1"],
+      ["Calendar", "Alt+2"],
+      ["Lists", "Alt+3"],
+      ["Notes", "Alt+4"],
+      ["Capture", "Alt+N"],
+      ["Collapse sidebar", "Ctrl+\\"],
+      ["Undo", "Ctrl+Z"],
+      ["Redo", "Ctrl+Shift+Z"],
+      ["Keyboard shortcuts", "?"]
+    ]);
+  });
+
   it("moves with the arrow keys from the recent rows into the actions and runs the one picked", async () => {
     localStorage.clear();
     await boot({ pages: [{ id: "p1", title: "Home", icon: null, updated_at: "2026-11-01T10:00:00Z" }] });

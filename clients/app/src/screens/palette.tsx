@@ -1,6 +1,7 @@
-import { createMemo, createSignal, createEffect, on, onCleanup, For, Show, type Component } from "solid-js";
+import { createMemo, createSignal, createEffect, on, onCleanup, For, Show } from "solid-js";
 import { Dynamic } from "solid-js/web";
-import { CalendarDays, Circle, CircleCheck, FileText, Folder, Repeat, Search, Shapes, type LucideProps } from "lucide-solid";
+import { CalendarDays, Circle, CircleCheck, FileText, Folder, Repeat, Search, Shapes } from "lucide-solid";
+import type { Action, Icon } from "../actions/action";
 import type { Store } from "../store";
 import { dayLabel, isoDate, noteTitle, parseTime, titleDay } from "../format";
 import type { CalendarEvent, Task } from "../types";
@@ -11,19 +12,12 @@ import { openEvent, openFoundRecord } from "./open_reference";
 import { recentOpened } from "../recent";
 import { useStore } from "../solid";
 
-export type Icon = Component<LucideProps>;
+export type { Icon };
 
 // Something the palette can run: an app action, a screen's own action or a
-// record to open.
-export interface Command {
-  label: string;
-  // A page's own emoji, or an icon component.
+// record to open. The palette always shows a glyph.
+export interface Command extends Action {
   glyph: string | Icon;
-  run: () => void;
-  // The shortcut that does the same, written with "Mod" for Ctrl or Cmd.
-  keys?: string | undefined;
-  // Other words that find it.
-  aliases?: string[];
 }
 
 export interface PaletteItem extends Command {
