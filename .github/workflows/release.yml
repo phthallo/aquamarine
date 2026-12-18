@@ -337,6 +337,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write
+      actions: write
     steps:
       # git-cliff needs the history and the earlier tags.
       - name: Checkout code
@@ -418,3 +419,12 @@ jobs:
             [[ $PRERELEASE == true ]] && prerelease=(--prerelease)
             gh release create "$TAG" --verify-tag --title "Aquamarine $TAG" --notes-file notes.md "${prerelease[@]}" dist/*
           fi
+
+      # A release published with github.token starts no `release` event, so
+      # loops.yml is dispatched at the tag and attaches its videos itself.
+      - name: Record the showcase loops
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: gh workflow run loops.yml --ref "$TAG"

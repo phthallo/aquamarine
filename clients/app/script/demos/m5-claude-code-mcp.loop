@@ -1,0 +1,24 @@
+# M5: Claude Code adds to the workspace over MCP while the app is open. The
+# right half is the terminal; its lines are scripted, and each `mcp` step
+# is a real call to the server's /mcp as the client "Claude Code". The app
+# at the left keeps the live stream open, so each change shows at once.
+@seed --set hackathon --mcp "Claude Code"
+@size 1600x900
+@live
+
+frame split claude · ~/driftwood-hack
+nav today
+click Write to today's note
+start
+wait 1200
+term Add a task to collect the photo consent forms at the doors today, and one to print the judging rubric
+wait 900
+mcp tasks_create {"title": "Collect photo consent forms at the doors", "due_on": "{{day}}"}
+mcp tasks_create {"title": "Print the judging rubric", "due_on": "{{day}}"}
+say Added both tasks for today in Aquamarine.
+see Collect photo consent forms at the doors
+see Print the judging rubric
+wait 800
+poster
+wait 2200
+end

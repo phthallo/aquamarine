@@ -71,6 +71,11 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Route:** `demo` (a driver step, then `go <route>` opens routes inside it; needs no seed or drive-server)
 - **Proof:** `demo.test.ts`; contract cases "site/demo" and "workspace/onboarding-starter-sets"; `node script/drive.mjs demo click "Plan my hackathon week" wait 3000 screenshot /tmp/x.png`
 
+### Loops
+- **Reach:** not a screen: short videos of the app (MP4, WebM and a PNG poster) for the site and releases, from the step files in `script/demos/`. The Loops workflow records them for every release (release.yml dispatches it at the tag) or by hand. `docs/behaviour/showcase/loops.md`.
+- **Route:** `loop <file>` (a driver command; seeds by the file's `@seed` line, needs drive-server)
+- **Proof:** no kept test; `node script/drive.mjs loop script/demos/m4-line-to-task.loop --out /tmp/loops`, then watch `/tmp/loops/m4-line-to-task.mp4`. `m3-plan-week.loop` also writes `plan-hackathon-week.json`, which should match `src/demo/fixtures/plan-hackathon-week.json`.
+
 ## Settings
 
 ### General

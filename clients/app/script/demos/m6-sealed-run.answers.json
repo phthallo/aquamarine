@@ -1,0 +1,7 @@
+[
+  { "calls": [
+    { "name": "tasks_create", "arguments": { "title": "Compare urchin counts inside and outside the protected area", "duration_minutes": 60 } },
+    { "name": "tasks_create", "arguments": { "title": "Look up what sets the tipping point between kelp forest and urchin barren", "duration_minutes": 30 } }
+  ] },
+  { "text": "Added 2 tasks from BIO 214 lecture 5. The grazing paper and the error bars question are already on your list." }
+]

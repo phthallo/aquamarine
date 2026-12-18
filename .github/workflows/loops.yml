@@ -1,0 +1,155 @@
+name: Loops
+
+# Records the showcase loops in clients/app/script/demos/ with
+# `drive.mjs loop`, as MP4, WebM and a PNG poster each, and attaches them to
+# the release. Started only by a published release or a dispatch, never by a
+# push. release.yml dispatches it at the tag after it publishes, since a
+# release published with the workflow token starts no `release` event; a run
+# dispatched at a tag attaches to that tag's release.
+# M7 waits on shared handwriting (H1); add it to LOOPS once it records.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_BUILD_JOBS: 2
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=mold
+  LOOPS: m3-plan-week m4-line-to-task m5-claude-code-mcp m6-sealed-run
+
+permissions:
+  contents: read
+
+jobs:
+  # One job and one browser at a time, as the runner has 7 GB.
+  record:
+    name: Record the loops
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: write
+
+    services:
+      postgres:
+        image: postgres
+        env:
+          POSTGRES_USER: aquamarine
+          POSTGRES_PASSWORD: aquamarine
+          POSTGRES_DB: aquamarine
+        ports:
+          - 5432:5432
+        options: --health-cmd="pg_isready" --health-interval=10s --health-timeout=5s --health-retries=3
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: clients/app/pnpm-lock.yaml
+
+      - name: Install the client's packages
+        working-directory: clients/app
+        run: pnpm install --frozen-lockfile
+
+      - name: Set up Rust
+        uses: ./.github/actions/rust
+        with:
+          cache-key: loops
+          packages: ffmpeg postgresql-client
+
+      - name: Set up wasm-bindgen
+        uses: ./.github/actions/wasm-bindgen
+
+      - name: Build the server
+        run: cargo build -p aquamarine-server --bin aquamarine-server
+
+      - name: Build the client's wasm
+        working-directory: clients/app
+        run: pnpm build:wasm
+
+      - name: Read the Playwright version
+        id: playwright
+        working-directory: clients/app
+        run: echo "version=$(node -p 'require("playwright-core/package.json").version')" >>"$GITHUB_OUTPUT"
+
+      - name: Cache Playwright's Chromium
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+
+      - name: Install Chromium
+        working-directory: clients/app
+        run: pnpm exec playwright-core install --with-deps chromium
+
+      # What script/drive-server does, without podman.
+      - name: Start the server
+        env:
+          PGPASSWORD: aquamarine
+        run: |
+          psql -h 127.0.0.1 -U aquamarine -d postgres -c 'CREATE DATABASE aquamarine_loops'
+          mkdir -p "$RUNNER_TEMP/mail"
+          AQUAMARINE_ENV=development \
+          AQUAMARINE_BIND=127.0.0.1:3971 \
+          AQUAMARINE_MAIL_DIR="$RUNNER_TEMP/mail" \
+          AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS=true \
+          AQUAMARINE_DATABASE_HOST=127.0.0.1 \
+          AQUAMARINE_DATABASE_PORT=5432 \
+          AQUAMARINE_DATABASE_USER=aquamarine \
+          AQUAMARINE_DATABASE_PASSWORD=aquamarine \
+          AQUAMARINE_DATABASE_NAME=aquamarine_loops \
+          AQUAMARINE_ENCRYPTION_PRIMARY_KEY="$(openssl rand -hex 32)" \
+          AQUAMARINE_ENCRYPTION_KEY_DERIVATION_SALT="$(openssl rand -hex 32)" \
+            nohup target/debug/aquamarine-server >"$RUNNER_TEMP/server.txt" 2>&1 &
+          for _ in $(seq 60); do curl -sf http://127.0.0.1:3971/up >/dev/null && exit 0; sleep 1; done
+          cat "$RUNNER_TEMP/server.txt"
+          exit 1
+
+      - name: Record
+        working-directory: clients/app
+        env:
+          AQUAMARINE_DRIVE_PSQL: local
+          AQUAMARINE_DRIVE_PG_PORT: "5432"
+          AQUAMARINE_DRIVE_DATABASE: aquamarine_loops
+          XDG_STATE_HOME: ${{ runner.temp }}/state
+        run: |
+          for loop in $LOOPS; do
+            node script/drive.mjs loop "script/demos/$loop.loop" --out "$RUNNER_TEMP/loops"
+          done
+          rm -rf "$RUNNER_TEMP"/loops/*.raw
+          ls -l "$RUNNER_TEMP/loops"
+
+      - name: Upload the loops
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: loops
+          path: |
+            ${{ runner.temp }}/loops
+            ${{ runner.temp }}/server.txt
+          if-no-files-found: ignore
+
+      # release.yml starts this run at the release's tag, as a dispatch.
+      - name: Attach the loops to the release
+        if: github.event_name == 'release' || github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name || github.ref_name }}
+        run: gh release upload "$TAG" --clobber "$RUNNER_TEMP"/loops/*.mp4 "$RUNNER_TEMP"/loops/*.webm "$RUNNER_TEMP"/loops/*.png

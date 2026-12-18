@@ -1,0 +1,24 @@
+# M3: the recorder's own loop. The AI bar is asked the demo's first
+# question; the stand-in model answers with the demo fixture's proposals and
+# reply; the run is written back out as a fixture, which should match the
+# one it was played from. Re-recording a demo fixture is the same loop with
+# AQUAMARINE_DRIVE_MODEL_* set and no `answers` step.
+@seed --ai --set hackathon
+@size 1280x800
+
+answers ../../src/demo/fixtures/plan-hackathon-week.json
+go today
+start
+wait 800
+press Control+j
+slowtype Plan my hackathon week
+wait 500
+press Enter
+see 7 changes
+wait 1500
+click Accept all
+wait 1500
+poster
+wait 2000
+end
+fixture plan-hackathon-week.json - Plan my hackathon week

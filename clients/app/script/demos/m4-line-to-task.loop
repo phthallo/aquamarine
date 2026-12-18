@@ -1,0 +1,18 @@
+# M4: a line typed in Today's box becomes a task. The preview under the box
+# reads it as it is typed; Enter saves it and it lands on the timeline.
+# No model is involved: the parse is the server's rule-based one.
+@seed --set hackathon
+@size 1280x800
+
+go today
+click Write to today's note
+start
+wait 800
+slowtype [ ] Walk the venue with the caterer tomorrow 3pm 45m
+wait 1600
+press Enter
+see Walk the venue with the caterer
+wait 600
+poster
+wait 2000
+end

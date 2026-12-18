@@ -1,0 +1,24 @@
+# M7: handwriting on a canvas stays where it was written while the window
+# narrows from 1280 to 390 px and widens again. Waits on H1 (shared
+# handwriting): not recorded until it merges, and the pen strokes may need
+# new points once H1 decides where ink lives on a narrow window.
+@seed --set hackathon
+@size 1280x800
+
+frame window -
+open Floor plan
+click Pen
+start
+wait 800
+pen 520,330 540,318 566,314 590,322 602,340 596,362 574,374 548,372 530,360 522,344
+pen 640,320 640,372
+pen 640,320 668,320 676,334 666,346 640,346
+pen 700,372 716,320 732,372
+pen 706,352 726,352
+wait 900
+resizeto 390x800 2600
+wait 1200
+poster
+resizeto 1280x800 1800
+wait 1500
+end

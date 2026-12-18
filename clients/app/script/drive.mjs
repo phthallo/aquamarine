@@ -1,29 +1,49 @@
 // Drives the web app in headless Chromium against script/drive-server, so an
 // agent can check a change by using it and keep a screenshot as proof.
 //
-//   node script/drive.mjs seed [--ai] [--long] [--set hackathon|coursework]
+//   node script/drive.mjs seed [--ai] [--sealed] [--mcp <client>] [--long] [--set hackathon|coursework]
 //   node script/drive.mjs perf    timings for docs/performance-history.md
 //   node script/drive.mjs [--size 1280x800] [--dpr 1] [--touch] [--video <dir>] <step>...
+//   node script/drive.mjs loop <file> [--out <dir>]
 //
 // AQUAMARINE_DRIVE_VITE_PORT runs Vite on that port instead of 5173, so
 // agents driving at once don't collide. AQUAMARINE_DRIVE_AI_PORT moves the
 // stand-in model off 3972; give the same value to seed and to every drive.
+// AQUAMARINE_DRIVE_PSQL=local uses the psql on PATH at 127.0.0.1 and
+// AQUAMARINE_DRIVE_PG_PORT (5432) in place of the aquamarine-pg container,
+// as in CI. The browser's /api/v1/live stream is cut unless
+// AQUAMARINE_DRIVE_LIVE=1 (a loop's `@live`).
 //
 // seed makes a user with a workspace in drive-server's database and keeps its
 // session. --ai turns AI on and adds a provider that answers from a stand-in
 // model this script serves on 127.0.0.1:3972 while it drives; a prompt with
-// DRIVE-SET or DRIVE-LONG gets a set of proposed changes. --long adds a
-// long note and 300 tasks. --set finishes onboarding with that starter set
-// (onboarding.rs STARTER_SETS). --video records the run as a WebM in <dir>.
-// --dpr sets the device pixel ratio, and --touch makes the page a touch
-// screen (hover: none, pointer: coarse), as on a phone or a Supernote.
+// DRIVE-SET or DRIVE-LONG gets a set of proposed changes. With
+// AQUAMARINE_DRIVE_MODEL_KIND (openai or anthropic), _MODEL_URL, _MODEL and
+// _MODEL_KEY set, the provider is that real model instead, to record
+// fixtures from. --sealed is --ai with the provider at api.openai.com, which
+// a browser may call itself; the browser's requests there are answered by
+// the stand-in, so a run on the device never leaves the machine. It also adds
+// a workflow "Lecture follow-up" that runs on the device. The notes are
+// sealed by the `seal` step, in the same run, since the keys stay in that
+// browser. --mcp adds a second session named <client>, for `mcp` steps.
+// --long adds a long note and 300 tasks. --set finishes onboarding with that
+// starter set (onboarding.rs STARTER_SETS). --video records the run as a
+// WebM in <dir>. --dpr sets the device pixel ratio, and --touch makes the
+// page a touch screen (hover: none, pointer: coarse), as on a phone or a
+// Supernote.
+//
+// loop plays a loop file from script/demos/ (format in demos/loop.mjs): it
+// seeds as its @seed line says, records the steps, keeps the parts between
+// `start` and `end`, and writes <name>.mp4, <name>.webm and <name>.png (the
+// `poster` step's frame) to --out (the state folder's loops/ by default).
+//
 // Steps run in order in one browser:
 //
 //   demo                    open /demo (demo.html) instead of the seeded
 //                           workspace; as the first step, needs no seed or
 //                           drive-server. Later go steps open its routes
 //   go <route>              open #/<route>, e.g. go today, go settings/account
-//   click <name>            click the button, link, tab, menu item or checkbox with this accessible name
+//   click <name>            click the button, link, tab, menu item, checkbox or text field with this accessible name
 //   fill <label> <text>     type into the field with this label or placeholder
 //   press <key>             press a key, e.g. Enter, Control+k
 //   type <text>             type at the focus, key by key; \n is Enter
@@ -40,14 +60,49 @@
 //                           Escape; stops on a page error or a 5xx answer. The
 //                           same seed replays the same run on a fresh `seed`.
 //
+// Steps for recorded loops:
+//
+//   slowtype <text>         type at the focus at a person's pace
+//   resizeto <w>x<h> <ms>   change the window size gradually over <ms>
+//   pen <x,y x,y ...>       draw one pen stroke through these points
+//                           (viewport pixels), with pressure
+//   see <text>              wait up to 60 s until this text shows
+//   frame <kind> <title>    put the app in a frame: "split" beside a panel
+//                           headed <title>, or "window" alone on a backdrop;
+//                           later steps act in the frame
+//   term <text>             type a line into the panel, as a person in a
+//                           terminal
+//   mcp <tool> <json>       call this MCP tool as the --mcp client, and show
+//                           the call and its answer in the panel; {{day}}
+//                           in <json> is today's date, {{day+1}} tomorrow's
+//   say <text>              show a line in the panel at once, as a reply
+//   cipher <title>          show in the panel, each second, what the server
+//                           stores for the note titled <title>
+//   seal                    set up the account key in Settings > Encryption
+//                           and encrypt notes end to end
+//   answers <file>          the stand-in model's next answers: a JSON list of
+//                           turns, each {"text"} or {"calls": [{name,
+//                           arguments}]}, or a demo fixture (version 1),
+//                           played as its proposals then its reply
+//   fixture <path> <note> <label>
+//                           write the newest AI run as a demo fixture (format
+//                           v1); <note> is the note it opens first, or -. In
+//                           a loop <path> is relative to --out
+//   nav <route>             open #/<route> in the app without loading it
+//                           again, as following a link does
+//   open <title>            nav to the note with this title
+//   start, end              keep the video from here, until here
+//   poster                  the loop's poster frame is now
+//
 // Page errors and failed API calls are printed as they happen, and a step
 // that fails exits 1 after saving a screenshot next to the state folder.
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { encode, formatFixture, harness, loopSteps, readLoop, toFixture, turnsFor } from "./demos/loop.mjs";
 
 const app = fileURLToPath(new URL("..", import.meta.url));
 const state = join(process.env.XDG_STATE_HOME || join(homedir(), ".local/state"), "aquamarine-drive");
@@ -68,7 +123,11 @@ function database() {
 }
 
 function psql(sql) {
-  return execFileSync("podman", ["exec", "-i", "aquamarine-pg", "psql", "-U", "aquamarine", "-d", database(), "-v", "ON_ERROR_STOP=1", "-tA"], { input: sql, encoding: "utf8" }).trim();
+  const args = ["-U", "aquamarine", "-d", database(), "-v", "ON_ERROR_STOP=1", "-tA"];
+  const [command, all] = process.env.AQUAMARINE_DRIVE_PSQL === "local"
+    ? ["psql", ["-h", "127.0.0.1", "-p", process.env.AQUAMARINE_DRIVE_PG_PORT || "5432", ...args]]
+    : ["podman", ["exec", "-i", "aquamarine-pg", "psql", ...args]];
+  return execFileSync(command, all, { input: sql, encoding: "utf8", env: { ...process.env, PGPASSWORD: "aquamarine" } }).trim();
 }
 
 const AI_PORT = Number(process.env.AQUAMARINE_DRIVE_AI_PORT) || 3972;
@@ -91,6 +150,8 @@ async function seed(options) {
   const token = randomBytes(18).toString("hex");
   const digest = createHash("sha256").update(token).digest("hex");
   const email = `drive-${randomBytes(6).toString("hex")}@drive.test`;
+  // A sealed loop's runs say they ran on the "Laptop".
+  const sealed = options.includes("--sealed");
   const account = psql(`
     WITH identity AS (
       INSERT INTO identities (email_address, created_at, updated_at) VALUES ('${email}', now(), now()) RETURNING id
@@ -101,16 +162,33 @@ async function seed(options) {
     ), member AS (
       INSERT INTO memberships (user_id, account_id, role, created_at, updated_at) SELECT person.id, workspace.id, 2, now(), now() FROM person, workspace
     ), session AS (
-      INSERT INTO sessions (identity_id, token, kind, name, interactive, created_at, updated_at) SELECT id, '${digest}', 'device', 'Drive', true, now(), now() FROM identity
+      INSERT INTO sessions (identity_id, token, kind, name, interactive, created_at, updated_at) SELECT id, '${digest}', 'device', '${sealed ? "Laptop" : "Drive"}', true, now(), now() FROM identity
     )
     SELECT id FROM workspace;`).split("\n").pop();
-  const session = { server, token, account, email, ai: options.includes("--ai") };
+  const real = realModel();
+  const session = { server, token, account, email, ai: options.includes("--ai") || sealed, sealed, real: !!real };
   // Finishing onboarding with a starter set (onboarding.rs STARTER_SETS)
   // makes its records, as the demo shows them.
   if (set) await api(session, "PATCH", "/onboarding", { step: "first", starter: set });
   if (session.ai) {
     psql(`UPDATE users SET ai_enabled = true WHERE identity_id = (SELECT id FROM identities WHERE email_address = '${email}');`);
-    await api(session, "POST", "/ai/providers", { name: "Drive stand-in", kind: "openai", base_url: `http://127.0.0.1:${AI_PORT}/v1`, model: "drive", api_key: "sk-drive", selected: true });
+    const base = sealed ? "https://api.openai.com/v1" : `http://127.0.0.1:${AI_PORT}/v1`;
+    const provider = real ?? { name: "Drive stand-in", kind: "openai", base_url: base, model: "drive", api_key: "sk-drive" };
+    await api(session, "POST", "/ai/providers", { ...provider, selected: true });
+  }
+  if (sealed) {
+    await api(session, "POST", "/workflows", {
+      name: "Lecture follow-up", instructions: "Read the lecture notes changed since the last run and add a task for each thing to do before the next class.",
+      tool: null, tool_arguments: null, saves: true, fetches: false, remote_server_ids: [], starts: [], conditions: null, runs_on: "device", save_after_read: true
+    });
+  }
+  const mcp = options.includes("--mcp") ? options[options.indexOf("--mcp") + 1] : null;
+  if (options.includes("--mcp") && !mcp) fail("--mcp needs a client name");
+  if (mcp) {
+    session.mcp = { name: mcp, token: randomBytes(18).toString("hex") };
+    const quoted = mcp.replaceAll("'", "''");
+    psql(`INSERT INTO sessions (identity_id, token, kind, name, account_id, created_at, updated_at)
+      SELECT id, '${createHash("sha256").update(session.mcp.token).digest("hex")}', 'device', '${quoted}', '${account}', now(), now() FROM identities WHERE email_address = '${email}';`);
   }
   if (options.includes("--long")) {
     const sections = Array.from({ length: 150 }, (_, i) => `## Section ${i + 1}\n\nA paragraph long enough to wrap across several lines in the editor, with **bold**, *italic*, \`code\` and a [link](https://example.com/${i}).\n\n- An item\n  - A nested item\n- [ ] An open checkbox\n\n> A quote that runs on long enough to wrap.\n`);
@@ -120,7 +198,41 @@ async function seed(options) {
   }
   mkdirSync(state, { recursive: true });
   writeFileSync(sessionFile, JSON.stringify(session, null, 2), { mode: 0o600 });
-  console.log(`seeded ${email}, workspace ${account}${session.ai ? ", AI on" : ""}${options.includes("--long") ? ", long note and 300 tasks" : ""}${set ? `, ${set} starter set` : ""}`);
+  console.log(`seeded ${email}, workspace ${account}${session.ai ? `, AI on${real ? ` (${real.model})` : ""}` : ""}${sealed ? ", device workflow" : ""}${mcp ? `, MCP client ${mcp}` : ""}${options.includes("--long") ? ", long note and 300 tasks" : ""}${set ? `, ${set} starter set` : ""}`);
+}
+
+// A real provider to record fixtures from, from the environment.
+function realModel() {
+  const env = process.env;
+  if (!env.AQUAMARINE_DRIVE_MODEL_KIND) return null;
+  for (const name of ["AQUAMARINE_DRIVE_MODEL_URL", "AQUAMARINE_DRIVE_MODEL", "AQUAMARINE_DRIVE_MODEL_KEY"]) if (!env[name]) fail(`${name} is needed with AQUAMARINE_DRIVE_MODEL_KIND`);
+  return { name: "Drive recording", kind: env.AQUAMARINE_DRIVE_MODEL_KIND, base_url: env.AQUAMARINE_DRIVE_MODEL_URL, model: env.AQUAMARINE_DRIVE_MODEL, api_key: env.AQUAMARINE_DRIVE_MODEL_KEY };
+}
+
+// An OpenAI-style chat completions endpoint, streamed when the request asks
+// for it. A DRIVE-SET or DRIVE-LONG prompt gets standInCalls' changes;
+// otherwise each request takes the next turn an `answers` step queued, then
+// one fixed answer. `answer` also serves the browser's requests to
+// api.openai.com.
+const FIXED_ANSWER = "This is the stand-in model from script/drive.mjs.";
+const script = [];
+let callCount = 0;
+
+function answer(body) {
+  const request = (() => { try { return JSON.parse(body); } catch { return {}; } })();
+  const stream = request.stream === true;
+  const preset = standInCalls(request);
+  const turn = preset ? { text: null } : script.shift() ?? { text: FIXED_ANSWER };
+  const calls = preset ?? (turn.calls ?? []).map((c) => ({ id: `call_${++callCount}`, type: "function", function: { name: c.name, arguments: JSON.stringify(c.arguments ?? {}) } }));
+  const finish = calls.length ? "tool_calls" : "stop";
+  if (!stream) {
+    const message = { role: "assistant", content: turn.text ?? null, ...(calls.length && { tool_calls: calls }) };
+    return { type: "application/json", body: JSON.stringify({ choices: [{ index: 0, message, finish_reason: finish }] }) };
+  }
+  const chunk = (delta, finish_reason = null) => `data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+  let out = chunk({ role: "assistant", content: turn.text ?? "" });
+  calls.forEach((c, index) => { out += chunk({ tool_calls: [{ index, ...c }] }); });
+  return { type: "text/event-stream", body: `${out}${chunk({}, finish)}data: [DONE]\n\n` };
 }
 
 // Tool calls the stand-in model makes for a prompt with DRIVE-SET (a note,
@@ -142,42 +254,25 @@ function standInCalls(request) {
   return null;
 }
 
-// An OpenAI-style chat completions endpoint that gives one fixed answer,
-// streamed when the request asks for it.
 async function standInModel() {
   const { createServer } = await import("node:http");
-  const answer = "This is the stand-in model from script/drive.mjs.";
   const model = createServer((req, res) => {
     let body = "";
     req.on("data", (chunk) => { body += chunk; });
     req.on("end", () => {
-      const request = (() => { try { return JSON.parse(body); } catch { return {}; } })();
-      const stream = request.stream === true;
-      const calls = standInCalls(request);
-      if (!stream) {
-        res.writeHead(200, { "Content-Type": "application/json" });
-        const message = calls ? { role: "assistant", content: null, tool_calls: calls } : { role: "assistant", content: answer };
-        res.end(JSON.stringify({ choices: [{ index: 0, message, finish_reason: calls ? "tool_calls" : "stop" }] }));
-        return;
-      }
-      res.writeHead(200, { "Content-Type": "text/event-stream" });
-      if (calls) {
-        const deltas = calls.map((c, index) => ({ index, ...c }));
-        res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { role: "assistant", tool_calls: deltas } }] })}\n\n`);
-        res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] })}\n\n`);
-        res.end("data: [DONE]\n\n");
-        return;
-      }
-      res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { role: "assistant", content: answer } }] })}\n\n`);
-      res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] })}\n\n`);
-      res.end("data: [DONE]\n\n");
+      const out = answer(body);
+      res.writeHead(200, { "Content-Type": out.type });
+      res.end(out.body);
     });
   });
   await new Promise((resolve, reject) => model.once("error", reject).listen(AI_PORT, "127.0.0.1", resolve));
   return model;
 }
 
-async function drive(args) {
+// Runs the steps and answers the exit code. `loop` is set by `loop`: the
+// folder its file is in, where `answers` files are found, and where the
+// `start`, `end` and `poster` marks are collected.
+async function drive(args, loop = null) {
   let size = { width: 1280, height: 800 };
   let video = null;
   let dpr = 1;
@@ -208,17 +303,57 @@ async function drive(args) {
 
   const { createServer } = await import("vite");
   // Port 0 means Vite's default, 5173, which another driver may hold.
-  const vite = await createServer({ root: app, logLevel: "error", server: { port: Number(process.env.AQUAMARINE_DRIVE_VITE_PORT) || 0, host: "127.0.0.1" } });
+  // /__drive/frame.html is the page `frame` puts the app in, served from the
+  // app's origin so the frame shares its storage.
+  const framePage = {
+    name: "drive-frame",
+    configureServer(s) {
+      s.middlewares.use("/__drive/frame.html", (_req, res) => {
+        res.setHeader("Content-Type", "text/html");
+        res.end(harness());
+      });
+    }
+  };
+  const vite = await createServer({ root: app, logLevel: "error", plugins: [framePage], server: { port: Number(process.env.AQUAMARINE_DRIVE_VITE_PORT) || 0, host: "127.0.0.1" } });
   await vite.listen();
   const url = vite.resolvedUrls.local[0];
 
   const { chromium } = await import("playwright-core");
   const browser = await chromium.launch({ headless: true });
-  const context = await browser.newContext({ viewport: size, deviceScaleFactor: dpr, ...(touch && { hasTouch: true, isMobile: true }), ...(video && { recordVideo: { dir: video, size } }) });
+  // A loop's browser is on the seeded workspace's clock (UTC), so Today shows
+  // no "this device is on another time" notice.
+  const context = await browser.newContext({ viewport: size, deviceScaleFactor: dpr, ...(loop && { timezoneId: "UTC" }), ...(touch && { hasTouch: true, isMobile: true }), ...(video && { recordVideo: { dir: video, size } }) });
   // The live stream never ends, so a networkidle wait would never return;
-  // without it the app asks for changes instead.
-  await context.route("**/api/v1/live", (route) => route.abort());
+  // without it the app asks for changes instead. AQUAMARINE_DRIVE_LIVE=1 keeps
+  // it, for runs that wait only on text or selectors.
+  if (process.env.AQUAMARINE_DRIVE_LIVE !== "1") await context.route("**/api/v1/live", (route) => route.abort());
+  // The browser calls a provider itself only at these hosts (device_workflows.ts);
+  // here the stand-in answers, so nothing leaves the machine.
+  if (session?.ai && !session.real) {
+    await context.route(/^https:\/\/api\.(openai|anthropic)\.com\//, (route) => {
+      const out = answer(route.request().postData() ?? "");
+      return route.fulfill({ status: 200, contentType: out.type, body: out.body, headers: { "Access-Control-Allow-Origin": "*" } });
+    });
+  }
+  // A recording shows no pointer, so a dot follows it.
+  if (video) await context.addInitScript(() => {
+    addEventListener("pointermove", (e) => {
+      let dot = document.getElementById("drive-pointer");
+      if (!dot) {
+        dot = document.createElement("div");
+        dot.id = "drive-pointer";
+        dot.style.cssText = "position:fixed;z-index:2147483647;width:18px;height:18px;margin:-9px 0 0 -9px;border-radius:50%;background:rgba(20,20,20,.35);border:2px solid #fff;pointer-events:none;transition:transform .1s";
+        document.documentElement.append(dot);
+      }
+      dot.style.left = `${e.clientX}px`;
+      dot.style.top = `${e.clientY}px`;
+      dot.style.transform = e.pointerType === "pen" ? "scale(.4)" : "";
+    }, true);
+  });
   const page = await context.newPage();
+  // Marks are seconds from here, which is where the recording starts.
+  const t0 = Date.now();
+  const at = () => (Date.now() - t0) / 1000;
   // What explore stops on: a page error or a server error.
   const faults = [];
   page.on("pageerror", (e) => { console.log(`page error: ${e.message}`); faults.push(`page error: ${e.message}`); });
@@ -248,17 +383,57 @@ async function drive(args) {
   let entry = url;
   if (!demo) await page.goto(url);
 
+  // Where click, fill, see and snapshot look: the page, or the app's frame
+  // once `frame` ran.
+  let appFrame = null;
+  const ui = () => appFrame ?? page;
   const target = (name) =>
-    page.getByRole("button", { name, exact: true })
-      .or(page.getByRole("link", { name, exact: true }))
-      .or(page.getByRole("tab", { name, exact: true }))
-      .or(page.getByRole("menuitem", { name, exact: true }))
-      .or(page.getByRole("menuitemradio", { name, exact: true }))
-      .or(page.getByRole("checkbox", { name, exact: true }))
-      .or(page.getByRole("switch", { name, exact: true }))
-      .or(page.getByRole("treeitem", { name, exact: true }))
-      .or(page.getByRole("option", { name, exact: true }))
+    ui().getByRole("button", { name, exact: true })
+      .or(ui().getByRole("link", { name, exact: true }))
+      .or(ui().getByRole("tab", { name, exact: true }))
+      .or(ui().getByRole("menuitem", { name, exact: true }))
+      .or(ui().getByRole("menuitemradio", { name, exact: true }))
+      .or(ui().getByRole("checkbox", { name, exact: true }))
+      .or(ui().getByRole("switch", { name, exact: true }))
+      .or(ui().getByRole("treeitem", { name, exact: true }))
+      .or(ui().getByRole("option", { name, exact: true }))
+      .or(ui().getByRole("textbox", { name, exact: true }))
       .first();
+
+  // The panel beside the app in a split frame.
+  const panel = {
+    head: (text) => page.evaluate((t) => { document.querySelector("#side header").textContent = t; }, text),
+    add: (text, kind) => page.evaluate(([t, k]) => {
+      const line = document.createElement("div");
+      line.className = k;
+      line.textContent = t;
+      document.getElementById("lines").append(line);
+      return document.getElementById("lines").childElementCount - 1;
+    }, [text, kind]),
+    set: (index, text) => page.evaluate(([i, t]) => { document.getElementById("lines").children[i].textContent = t; }, [index, text]),
+    clear: () => page.evaluate(() => { document.getElementById("lines").replaceChildren(); })
+  };
+  let cipherTimer = null;
+  // Note ids by title, read by `seal` before the titles are encrypted.
+  const titles = new Map();
+  // A person's typing: 50 to 140 ms a key, longer after a word or a sentence.
+  // Seeded, so a loop types the same way each time it is recorded.
+  let typingSeed = 7;
+  const keyDelay = (ch) => {
+    typingSeed = (typingSeed * 1103515245 + 12345) % 2147483648;
+    const jitter = 50 + (typingSeed / 2147483648) * 90;
+    return jitter + (ch === " " ? 40 : /[.,!?]/.test(ch) ? 180 : 0);
+  };
+  const marks = { segments: [], open: null, poster: null };
+  // Relative to the loop file, else to the working folder.
+  const local = (path) => (isAbsolute(path) ? path : resolve(loop?.dir ?? process.cwd(), path));
+  // With the live stream open the network is never idle, so a load waits for
+  // the app to draw and its first requests to answer instead.
+  const settle = async (target) => {
+    if (process.env.AQUAMARINE_DRIVE_LIVE !== "1") return target.waitForLoadState("networkidle");
+    await target.waitForSelector("#app *", { timeout: 30_000 });
+    await target.waitForTimeout(1500);
+  };
 
   // The Supernote's panel: grey, then 16 flat levels.
   let eink = false;
@@ -289,13 +464,13 @@ async function drive(args) {
   const steps = {
     go: async (route) => {
       await page.goto(`${entry}#/${route}`);
-      await page.waitForLoadState("networkidle");
+      await settle(page);
       if (eink) await einkFrame();
     },
     demo: async () => {
       entry = `${url}demo.html`;
       await page.goto(entry);
-      await page.waitForLoadState("networkidle");
+      await settle(page);
       if (eink) await einkFrame();
     },
     eink: async () => {
@@ -307,11 +482,11 @@ async function drive(args) {
       });
       eink = true;
       await page.reload();
-      await page.waitForLoadState("networkidle");
+      await settle(page);
       await einkFrame();
     },
     click: async (name) => target(name).click({ timeout: 5000 }),
-    fill: async (label, text) => page.getByLabel(label, { exact: true }).or(page.getByPlaceholder(label, { exact: true })).first().fill(text, { timeout: 5000 }),
+    fill: async (label, text) => ui().getByLabel(label, { exact: true }).or(ui().getByPlaceholder(label, { exact: true })).first().fill(text, { timeout: 5000 }),
     press: async (key) => page.keyboard.press(key),
     type: async (text) => page.keyboard.type(text.replaceAll("\\n", "\n"), { delay: 5 }),
     wait: async (ms) => page.waitForTimeout(Number(ms)),
@@ -322,11 +497,222 @@ async function drive(args) {
       // Two frames: the resize observers run, then what they changed is drawn.
       await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
     },
-    snapshot: async () => console.log(await page.locator("body").ariaSnapshot()),
+    snapshot: async () => console.log(await ui().locator("body").ariaSnapshot()),
     screenshot: async (path) => {
       if (eink) await einkFrame();
       await page.screenshot({ path });
       console.log(`saved ${path}`);
+    },
+    slowtype: async (text) => {
+      for (const ch of text.replaceAll("\\n", "\n")) {
+        await page.keyboard.type(ch);
+        await page.waitForTimeout(keyDelay(ch));
+      }
+    },
+    resizeto: async (size, ms) => {
+      const [width, height] = size.split("x").map(Number);
+      if (!width || !height) throw new Error(`resizeto: give WxH, not ${size}`);
+      // In a frame the frame narrows on a fixed page, so the recording keeps
+      // its size; else the window itself does.
+      const from = appFrame
+        ? await page.evaluate(() => { const r = document.querySelector("iframe").getBoundingClientRect(); return { width: r.width, height: r.height }; })
+        : page.viewportSize();
+      const frames = Math.max(1, Math.round(Number(ms) / 33));
+      for (let i = 1; i <= frames; i++) {
+        // Eased, as a window edge dragged by hand slows at the end.
+        const k = 1 - (1 - i / frames) ** 3;
+        const w = Math.round(from.width + (width - from.width) * k);
+        const h = Math.round(from.height + (height - from.height) * k);
+        if (appFrame) await page.evaluate(([fw, fh]) => { const f = document.querySelector("iframe"); f.style.width = `${fw}px`; f.style.height = `${fh}px`; }, [w, h]);
+        else await page.setViewportSize({ width: w, height: h });
+        await page.waitForTimeout(33);
+      }
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    },
+    pen: async (points) => {
+      const path = points.trim().split(/\s+/).map((p) => p.split(",").map(Number));
+      if (path.length < 2 || path.some((p) => p.length !== 2 || p.some((n) => !Number.isFinite(n)))) throw new Error(`pen: give two or more x,y points, not ${points}`);
+      // Playwright has no pen; Chromium takes one through the DevTools protocol,
+      // and hit-tests it into frames as a real pen.
+      const cdp = await context.newCDPSession(page);
+      const send = (type, [x, y], force) => cdp.send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1, force, pointerType: "pen" });
+      await send("mousePressed", path[0], 0.3);
+      let step = 0;
+      for (let i = 1; i < path.length; i++) {
+        const [ax, ay] = path[i - 1];
+        const [bx, by] = path[i];
+        const n = Math.max(1, Math.round(Math.hypot(bx - ax, by - ay) / 4));
+        for (let j = 1; j <= n; j++) {
+          step++;
+          await send("mouseMoved", [ax + ((bx - ax) * j) / n, ay + ((by - ay) * j) / n], 0.45 + 0.25 * Math.sin(step / 9));
+          await page.waitForTimeout(8);
+        }
+      }
+      await send("mouseReleased", path.at(-1), 0);
+      await cdp.detach();
+    },
+    see: async (text) => ui().getByText(text).first().waitFor({ state: "visible", timeout: 60_000 }),
+    frame: async (kind, title) => {
+      if (kind !== "split" && kind !== "window") throw new Error(`frame: give split or window, not ${kind}`);
+      await page.goto(`${url}__drive/frame.html`);
+      await page.evaluate(([k, t]) => { document.body.dataset.kind = k; document.querySelector("#side header").textContent = t; }, [kind, title]);
+      appFrame = page.frame({ name: "app" });
+      await appFrame.goto(`${entry}#/today`);
+      await settle(appFrame);
+    },
+    // Moves within the app without loading it again, as a click on a link does.
+    nav: async (route) => {
+      await ui().evaluate((r) => { location.hash = `#/${r}`; }, route);
+      await page.waitForTimeout(400);
+    },
+    open: async (title) => {
+      const id = titles.get(title) ?? (await api(session, "GET", "/pages")).find((p) => p.title === title)?.id;
+      if (!id) throw new Error(`open: no note titled ${title}`);
+      await steps.nav(`page/${id}`);
+    },
+    term: async (text) => {
+      const line = await panel.add("> ", "you");
+      let shown = "> ";
+      for (const ch of text) {
+        shown += ch;
+        await panel.set(line, shown);
+        await page.waitForTimeout(keyDelay(ch));
+      }
+      await page.waitForTimeout(500);
+    },
+    mcp: async (tool, json) => {
+      if (!session?.mcp) throw new Error("mcp: seed with --mcp <client> first");
+      // {{day}} is today's date, {{day+1}} tomorrow's, so a loop keeps working.
+      const dated = json.replace(/\{\{day([+-]\d+)?\}\}/g, (_, n) => {
+        const d = new Date(Date.now() + Number(n ?? 0) * 86_400_000);
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+      });
+      let args;
+      try { args = JSON.parse(dated); } catch { throw new Error(`mcp: the arguments are not JSON: ${json}`); }
+      const shown = Object.entries(args).map(([k, v]) => `${k}: ${JSON.stringify(v)}`).join(", ");
+      await panel.add(`● aquamarine - ${tool} (MCP)(${shown})`, "call");
+      const text = await mcpCall(session, tool, args);
+      // A record answer shows as its title, as a terminal client would summarise it.
+      let line = text.split("\n")[0];
+      try {
+        const record = JSON.parse(text);
+        if (record?.title) line = `"${record.title}"${record.id ? ` · ${String(record.id).slice(0, 8)}` : ""}`;
+      } catch { /* not JSON: the first line as it is */ }
+      await panel.add(`  ⎿  ${line.slice(0, 160)}`, "out");
+    },
+    say: async (text) => {
+      await panel.add(text, "you");
+      await page.waitForTimeout(400);
+    },
+    cipher: async (title) => {
+      const id = titles.get(title) ?? (await api(session, "GET", "/pages")).find((p) => p.title === title)?.id;
+      if (!id) throw new Error(`cipher: no note titled ${title}`);
+      clearInterval(cipherTimer);
+      // Not `api`, which ends the process on an error answer.
+      const show = async () => {
+        const res = await fetch(`${session.server}/api/v1/pages/${id}`, { headers: { Authorization: `Bearer ${session.token}`, "X-Aquamarine-Account": session.account, Accept: "application/json" } });
+        if (!res.ok) return;
+        const row = await res.json();
+        const lines = row.ciphertext
+          ? [`id           ${row.id}`, `key_version  ${row.key_version}`, `title        ${row.title ?? "(sealed)"}`, "ciphertext", row.ciphertext.slice(0, 900)]
+          : [`id     ${row.id}`, `title  ${row.title}`, "body", (row.body ?? "").slice(0, 900)];
+        await page.evaluate((all) => {
+          const pre = document.getElementById("lines");
+          pre.style.justifyContent = "flex-start";
+          pre.replaceChildren(...all.map((t, i) => Object.assign(document.createElement("div"), { textContent: t, className: i === all.length - 1 ? "cipher" : "out" })));
+        }, lines).catch(() => {});
+      };
+      await show();
+      cipherTimer = setInterval(() => void show().catch(() => {}), 1000);
+    },
+    // A browser cannot make the account key or encrypt a collection, so a
+    // stand-in for the desktop app does both from here (demos/desktop_keys.mjs),
+    // then approves this browser, which is then clicked through as a person
+    // would.
+    seal: async () => {
+      for (const p of await api(session, "GET", "/pages")) if (p.title) titles.set(p.title, p.id);
+      const desktopToken = randomBytes(18).toString("hex");
+      const digest = (t) => createHash("sha256").update(t).digest("hex");
+      const [identityId, desktopId] = psql(`INSERT INTO sessions (identity_id, token, kind, name, interactive, created_at, updated_at)
+        SELECT identity_id, '${digest(desktopToken)}', 'device', 'Desktop app', true, now(), now() FROM sessions WHERE token = '${digest(session.token)}' RETURNING identity_id, id;`).split("\n")[0].split("|");
+      const call = async (token, method, path, body) => {
+        const res = await fetch(`${session.server}/api/v1${path}`, { method, headers: { Authorization: `Bearer ${token}`, "X-Aquamarine-Account": session.account, "Content-Type": "application/json", Accept: "application/json" }, body: body && JSON.stringify(body) });
+        if (!res.ok) throw new Error(`seal: ${method} ${path}: ${res.status} ${await res.text()}`);
+        return res.status === 204 ? null : res.json();
+      };
+      const cc = await vite.ssrLoadModule("/src/collection_crypto.ts");
+      const { messages } = await vite.ssrLoadModule("/src/account_keys.ts");
+      const { desktop } = await import("./demos/desktop_keys.mjs");
+      const stand = await desktop({ cc, messages, call, token: desktopToken, sessionId: desktopId, identityId, accountId: session.account });
+      await stand.encryptNotes();
+      await steps.nav("settings/encryption");
+      // A browser usually makes its device key on its own, so Start shows
+      // only sometimes.
+      await target("Start").or(target("Check again")).first().waitFor({ timeout: 15_000 });
+      if (await target("Start").isVisible()) await target("Start").click();
+      let browserKey = "";
+      for (let i = 0; i < 50 && !browserKey; i++) {
+        browserKey = psql(`SELECT coalesce(public_key, '') FROM sessions WHERE token = '${digest(session.token)}';`);
+        if (!browserKey) await page.waitForTimeout(200);
+      }
+      if (!browserKey) throw new Error("seal: the browser registered no device key");
+      const browserId = psql(`SELECT id FROM sessions WHERE token = '${digest(session.token)}';`);
+      await stand.approve(browserId, browserKey);
+      await target("Check again").click({ timeout: 10_000 });
+      await target("Codes match").click({ timeout: 10_000 });
+      await ui().getByText("Use the recovery code").waitFor({ state: "detached", timeout: 10_000 }).catch(() => {});
+    },
+    answers: async (file) => {
+      const data = JSON.parse(readFileSync(local(file), "utf8"));
+      if (Array.isArray(data)) {
+        script.push(...data);
+        return;
+      }
+      if (data.version !== 1) throw new Error(`answers: ${file} is neither a list of turns nor a version 1 fixture`);
+      // The demo's own `resolve`, so a fixture plays as the demo plays it.
+      const { resolve: proposals } = await vite.ssrLoadModule("/src/demo/fixtures.ts");
+      const [tasks, projects, pages] = await Promise.all([api(session, "GET", "/tasks"), api(session, "GET", "/projects"), api(session, "GET", "/pages")]);
+      const lookup = {
+        task: (t) => tasks.find((x) => x.title === t),
+        project: (n) => projects.find((x) => x.name === n)?.id,
+        note: (t) => pages.find((x) => x.title === t)?.id
+      };
+      script.push(...turnsFor(data, proposals(data, new Date(), lookup)));
+    },
+    fixture: async (path, note, label) => {
+      const conversations = await api(session, "GET", "/ai/runs");
+      const newest = conversations.sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
+      if (!newest) throw new Error("fixture: no AI run yet");
+      const run = (await api(session, "GET", `/ai/runs/${newest.id}/conversation`)).at(-1);
+      if (run.status !== "done") throw new Error(`fixture: the newest run is ${run.status}`);
+      const [projects, pages] = await Promise.all([api(session, "GET", "/projects"), api(session, "GET", "/pages")]);
+      const taskTitles = new Map();
+      for (const a of run.actions) {
+        if (a.tool === "tasks_update" && a.arguments?.id) taskTitles.set(a.arguments.id, (await api(session, "GET", `/tasks/${a.arguments.id}`)).title);
+      }
+      const names = {
+        task: (id) => taskTitles.get(id),
+        project: (id) => projects.find((p) => p.id === id)?.name,
+        note: (id) => pages.find((p) => p.id === id)?.title
+      };
+      // A loop writes next to its video, never into script/demos/.
+      const out = isAbsolute(path) ? path : resolve(loop ? dirname(loop.out) : process.cwd(), path);
+      const { fixture, skipped } = toFixture(run, { id: basename(out, ".json"), label, note: note === "-" ? null : note, today: new Date(), names });
+      writeFileSync(out, formatFixture(fixture));
+      console.log(`wrote ${out}: ${fixture.reply.length} paragraph(s), ${fixture.actions.length} action(s)${skipped.length ? `; left out ${skipped.join(", ")}` : ""}`);
+    },
+    start: async () => {
+      if (marks.open != null) throw new Error("start: the last start has no end");
+      marks.open = at();
+    },
+    end: async () => {
+      if (marks.open == null) throw new Error("end: no start before it");
+      marks.segments.push([marks.open, at()]);
+      marks.open = null;
+    },
+    poster: async () => {
+      if (loop) await page.screenshot({ path: `${loop.out}.png` });
+      marks.poster = at();
     },
     explore: async (count, seed) => {
       let s = Number(seed) || 1;
@@ -372,6 +758,7 @@ async function drive(args) {
 
   let code = 0;
   try {
+    if (loop) args = [...args, ...loopSteps(loop, (name) => steps[name]?.length)];
     for (let i = 0; i < args.length;) {
       const step = steps[args[i]];
       if (!step) throw new Error(`unknown step "${args[i]}"`);
@@ -387,12 +774,57 @@ async function drive(args) {
     console.error(`drive: ${e.message.split("\n")[0]} (screenshot: ${path})`);
     code = 1;
   }
+  clearInterval(cipherTimer);
+  if (marks.open != null) marks.segments.push([marks.open, at()]);
   await context.close();
-  if (video) console.log(`video: ${await page.video().path()}`);
+  const recording = video ? await page.video().path() : null;
+  if (recording) console.log(`video: ${recording}`);
   await browser.close();
   await vite.close();
   model?.close();
-  process.exit(code);
+  return { code, recording, marks };
+}
+
+// Calls one tool on the workspace's MCP server as the --mcp client, and
+// answers the text of its result.
+async function mcpCall(session, tool, args) {
+  const res = await fetch(`${session.server}/mcp`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${session.mcp.token}`, "X-Aquamarine-Account": session.account, "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: tool, arguments: args } })
+  });
+  if (!res.ok) throw new Error(`mcp ${tool}: ${res.status} ${await res.text()}`);
+  const body = await res.json();
+  if (body.error) throw new Error(`mcp ${tool}: ${body.error.message}`);
+  const text = (body.result?.content ?? []).map((c) => c.text ?? "").join("\n");
+  if (body.result?.isError) throw new Error(`mcp ${tool}: ${text}`);
+  return text;
+}
+
+// `loop <file>`: seeds, records the steps, and writes the cut video and poster.
+async function playLoop(options) {
+  const file = options[0];
+  if (!file || !existsSync(file)) fail("usage: node script/drive.mjs loop <file> [--out <dir>]");
+  const out = options.includes("--out") ? options[options.indexOf("--out") + 1] : join(state, "loops");
+  const loop = readLoop(file);
+  // Day offsets in `answers` and `fixture` count on the browser's clock.
+  process.env.TZ = "UTC";
+  if (loop.live) process.env.AQUAMARINE_DRIVE_LIVE = "1";
+  const name = basename(file).replace(/\.[^.]+$/, "");
+  mkdirSync(out, { recursive: true });
+  // Playwright names the recording itself, so the folder holds only this one.
+  const raw = join(out, `${name}.raw`);
+  rmSync(raw, { recursive: true, force: true });
+  mkdirSync(raw, { recursive: true });
+  if (loop.seed) await seed(loop.seed);
+  const flags = ["--size", loop.size, "--dpr", loop.dpr, ...(loop.touch ? ["--touch"] : []), "--video", raw];
+  const { code, recording, marks } = await drive(flags, { dir: dirname(resolve(file)), out: join(out, name), ...loop });
+  if (code) return code;
+  if (!marks.segments.length) fail(`${file} has no start step, so nothing would be kept`);
+  encode(recording, marks.segments, join(out, name));
+  const kept = marks.segments.reduce((sum, [a, b]) => sum + b - a, 0);
+  console.log(`wrote ${join(out, name)}.mp4, .webm${marks.poster != null ? " and .png" : ""} (${kept.toFixed(1)} s)`);
+  return 0;
 }
 
 // Times the production build on the `seed --long` workspace, best of RUNS
@@ -480,5 +912,6 @@ async function perf() {
 const args = process.argv.slice(2);
 if (args[0] === "seed") await seed(args.slice(1));
 else if (args[0] === "perf") await perf();
-else if (args.length) await drive(args);
-else fail("usage: node script/drive.mjs seed [--ai] [--long] | node script/drive.mjs [--size WxH] [--video <dir>] <step>...");
+else if (args[0] === "loop") process.exit(await playLoop(args.slice(1)));
+else if (args.length) process.exit((await drive(args)).code);
+else fail("usage: node script/drive.mjs seed [--ai] [--sealed] [--mcp <client>] [--long] | node script/drive.mjs [--size WxH] [--video <dir>] <step>... | node script/drive.mjs loop <file> [--out <dir>]");

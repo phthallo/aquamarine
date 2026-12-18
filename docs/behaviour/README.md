@@ -162,6 +162,10 @@ Documents are grouped by how the user meets them. Each line is one planned docum
 - start/sign-out.md: signing out and what is kept or forgotten on this device.
 - start/demo.md: `/demo`, the app on sample data in the browser with scripted AI answers; the sample sets onboarding and the driver share.
 
+### Showcase
+
+- showcase/loops.md: the recorded loops (`script/demos/*.loop`), the driver steps that record them, writing demo fixtures from AI runs, and the Loops workflow.
+
 ### Shell
 
 - shell/sidebar.md: navigation entries, the page tree in the sidebar, the workspace switcher, collapse.

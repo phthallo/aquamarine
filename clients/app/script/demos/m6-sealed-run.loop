@@ -1,0 +1,31 @@
+# M6: an AI run on a sealed workspace happens on the laptop. The left half
+# is the app, which opens the lecture note; the right half is what the
+# server stores for that same note, polled each second: ciphertext. "Run
+# now" on a workflow that runs on this device sends the note from the
+# browser to the model (answered here by drive.mjs's stand-in) and only
+# the tasks it makes go to the server.
+@seed --sealed --set coursework
+@size 1600x900
+
+frame split What the server stores for this note
+seal
+cipher BIO 214 lecture 5, kelp forests
+answers m6-sealed-run.answers.json
+open BIO 214 lecture 5, kelp forests
+see Kelp forests grow on rocky coasts
+start
+wait 2500
+nav settings/workflows
+see Lecture follow-up
+wait 800
+click Run now
+wait 1500
+click Runs
+see On this device
+wait 2000
+nav tasks
+see Compare urchin counts inside and outside the protected area
+wait 800
+poster
+wait 2200
+end
