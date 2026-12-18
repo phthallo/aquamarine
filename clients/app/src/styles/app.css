@@ -226,6 +226,15 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
   [data-panels="rounded"] .app .side { margin: 0; border-radius: 0 var(--panel-radius) var(--panel-radius) 0; }
   [data-panels="rounded"] .app > .mobile-bar { border-bottom: 0; background: none; }
 }
+/* In the phone layout a screen runs edge to edge: Panels draws no frame, as
+   a gap and border cost a 360px screen about 22px a side. */
+:root[data-phone="on"][data-panels="rounded"] .app { --gap: 0px; --panel-radius: 0px; background: var(--bg); }
+:root[data-phone="on"][data-panels="rounded"] .app > .content { padding-inline: env(safe-area-inset-left) env(safe-area-inset-right); }
+:root[data-phone="on"][data-panels="rounded"] :is(.leaf, .workspace.inside > *) { border: 0; }
+:root[data-phone="on"][data-panels="rounded"] .app > .mobile-bar { border-bottom: 1px solid var(--line); background: var(--surface-2); }
+:root[data-phone="on"][data-panels="rounded"] .bottom-nav { background: var(--surface-2); }
+:root[data-phone="on"] :is(.page, .page.wide) { padding: 12px 16px 24px; }
+:root[data-phone="on"][data-eink="on"] :is(.page, .page.wide) { padding-bottom: 16px; }
 
 /* Workspace: a tree of splits around the main view. Every leaf and divider
    is a child of one .tiles box, placed by the rectangle workspace.tsx
