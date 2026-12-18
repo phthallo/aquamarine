@@ -32,6 +32,7 @@ pub fn router() -> Router<AppState> {
         .route("/{account_id}/app", get(show))
         .route("/{account_id}/app/", get(show))
         .route("/{account_id}/app/{*rest}", get(show_route))
+        .route("/demo", get(demo))
         // Older builds left tabs on /client/#/route, which reloads here.
         .route("/client", get(to_accounts))
         .route("/client/", get(to_accounts))
@@ -160,6 +161,55 @@ async fn page(mut b: Browser, state: AppState, account_id: String) -> Response {
     }
     .await;
     b.finish(r)
+}
+
+/// `GET /demo`: the build's demo.html, the web app on a stand-in server kept
+/// in the browser (clients/app/src/demo/). Anyone may open it: it reads no
+/// session and holds no token, and its policy lets it fetch only from this
+/// server, which it asks for nothing but the build's files.
+async fn demo() -> Response {
+    let Ok(page) = std::fs::read_to_string(dist().join("demo.html")) else {
+        let mut response = (
+            StatusCode::SERVICE_UNAVAILABLE,
+            [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+            "The client is not built. Run pnpm build in clients/app.",
+        )
+            .into_response();
+        set_demo_policy(&mut response);
+        return response;
+    };
+    let mut response = html(page.replacen("<head>", "<head><base href=\"/client/\">", 1));
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    set_demo_policy(&mut response);
+    response
+}
+
+/// The web app's policy without `https:` in `connect-src`, inline scripts
+/// or the extension relay: the demo runs no extensions and talks to no
+/// server but its own.
+fn set_demo_policy(response: &mut Response) {
+    let policy = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; \
+                  connect-src 'self'; img-src 'self' data: blob:; \
+                  style-src 'self' 'unsafe-inline'; font-src 'self' data:; object-src 'none'; \
+                  base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+    let headers = response.headers_mut();
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(policy),
+    );
+    // The headers `Browser::finish` adds to every page; the demo answers
+    // without a `Browser` so that it reads no session.
+    for (name, value) in [
+        ("x-frame-options", "SAMEORIGIN"),
+        ("x-xss-protection", "0"),
+        ("x-content-type-options", "nosniff"),
+        ("x-permitted-cross-domain-policies", "none"),
+        ("referrer-policy", "strict-origin-when-cross-origin"),
+    ] {
+        headers.insert(name, HeaderValue::from_static(value));
+    }
 }
 
 /// What `GET /me` answers the page's own token in `account`, so the client's

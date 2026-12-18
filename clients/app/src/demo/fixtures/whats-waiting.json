@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "id": "whats-waiting",
+  "label": "What's waiting for me?",
+  "prompt": "What's waiting for me?",
+  "reply": [
+    "Today: confirm the food order with the bakery at 10:00, email the mentors at 13:30, problem set 4 at 14:00, BIO 214 office hours at 15:00 and the lecture 8 slides at 17:00.",
+    "Late: the photo consent forms were due yesterday.",
+    "Coming up: the venue walkthrough in 3 days, problem set 4 due in 4, and Driftwood Hack in 9.",
+    "The consent forms fit at 11:00, between the bakery and the mentors."
+  ],
+  "actions": [
+    { "tool": "tasks_update", "target": "Collect photo consent forms", "arguments": { "scheduled": { "day": 0, "time": "11:00" } } }
+  ]
+}

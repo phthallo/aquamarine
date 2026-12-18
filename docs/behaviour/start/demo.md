@@ -1,0 +1,73 @@
+# Demo
+
+## Summary
+
+`/demo` opens the real web app with no account and no server behind it. The person sees a workspace named "Demo" that already holds two sample sets: a 24-hour hackathon ("Driftwood Hack") and a term of coursework (two courses, "BIO 214 Marine Ecology" and "CS 220 Data Structures"). Every screen, editor and setting works on that data. Nothing leaves the browser: the app's requests go to a stand-in for the API (`clients/app/src/demo/backend.ts`) that keeps the workspace in `localStorage`, under keys that start with `aquamarine_demo:`, so a real session in the same browser is never read or changed.
+
+A bar across the top holds "Demo", three scripted questions, "Start over" and the filled button "Keep using it". The questions are "Plan my hackathon week", "Turn this lecture note into tasks" and "What's waiting for me?". The model is not called: each question replays a fixture, a recorded reply and a list of proposed changes, through the same proposal rows the [AI bar](../ai/ai-bar.md) uses.
+
+The same two sample sets are the onboarding starter content when `starter` names one, and what `node script/drive.mjs seed --set <name>` makes.
+
+## The simple case
+
+A visitor opens `/demo`. Today shows the hackathon's and the courses' tasks and events for this week, dated from today. They press "Plan my hackathon week". A panel opens at the right with the question as its heading, and the reply appears a paragraph at a time. Then seven proposed changes appear under it, each with "Change task" or "Add task" and "Dismiss", and "Accept all" at the bottom of the panel. They press "Accept all". Each row now shows "Undo", and Today moves the tasks to their new times. After their fifth change to a task, note, project or event, the dialog "Keep using Aquamarine" opens with "What you made here stays in this browser.", "Sign up" and "Self-host".
+
+## The interaction, event by event
+
+```mermaid
+stateDiagram-v2
+    [*] --> Seeded: first visit (both sets, dated from today)
+    [*] --> Kept: later visit (the stored workspace)
+    Seeded --> Using
+    Kept --> Using
+    Using --> Answering: a question in the bar
+    Answering --> Proposed: last reply paragraph shown
+    Proposed --> Using: Close, or every change decided
+    Using --> Offer: fifth write, or Keep using it
+    Offer --> Using: Escape or outside click
+    Using --> Seeded: Start over
+```
+
+- **Opening.** The page is `demo.html`, built separately from the app's own page, so the app's start-up files are unchanged. The server answers `/demo` with that file for anyone, signed in or not, with no session, cookie or boot script, and a policy that allows requests to this server only. A browser with no stored demo workspace gets both sets, dated from that day; a stored one is kept as it was left, its dates included.
+- **A question.** The panel opens beside the app (over the lower part of the window below 768 px). "Turn this lecture note into tasks" first opens the note "BIO 214 lecture 5, kelp forests". The reply's paragraphs appear 450 ms apart in a live region, then the proposals. A proposal names a task by its title; one whose task was deleted or renamed is left out. Asking again replaces the panel and makes fresh proposals; undecided earlier ones stay waiting.
+- **Deciding.** "Change task", "Add task" or "Add event" applies one change, "Dismiss" drops it, "Undo" puts the records back as they were. "Accept all" shows while more than one change is waiting. Each decision is a write to the stand-in, which the app sees through its usual change feed.
+- **The offer.** It opens by itself once per browser tab, after the fifth write to a task, note, project, event or capture. Settings, themes and AI decisions do not count. "Keep using it" opens it at any time. "Sign up" goes to `/session/new`, "Self-host" to `/docs/self-hosting`. Nothing made in the demo is carried into a new account.
+- **Start over.** Replaces the stored workspace with both sets dated from today and reloads on Today. The offer can open by itself again.
+- **What the demo refuses.** A request for anything the stand-in does not hold answers "This isn't part of the demo." (404 for a read, 403 for a write), and the app shows it where it would show a server's refusal. That covers AI providers and keys, integrations, sharing, publishing, members, workflows, extension installs and file uploads.
+
+## Modifiers
+
+Below 1024 px the three questions move into the bar's "…" menu with "Start over"; "Keep using it" stays. The app inside follows its own [narrow window](../shell/narrow-window.md) and tile rules; the bar adds one 44 px row above it.
+
+## Cancel and interrupt
+
+The panel's "Close" (×) stops a reply that is still appearing and makes no proposals; proposals already made stay waiting. Closing the tab keeps the workspace as it was.
+
+## Interactions with other systems
+
+- **Sample sets.** `clients/app/src/demo/starter/hackathon.json` and `coursework.json` are the one source. The server reads them at compile time (`routes/onboarding.rs`, `STARTER_SETS`); the demo imports them. Each set has projects, folders, notes (a canvas allowed), daily notes, tasks and events. Days are offsets from today (`0` today, `-1` yesterday) or a weekday in a week (`{"weekday": "tue", "week": 1}`, weeks starting Monday, `0` this week). Tasks may have a due day, a scheduled day and time, a project, a note and a done flag. Names, places and organisations are invented.
+- **Onboarding.** The first step's `starter` takes `true` (content chosen by the uses ticked, as before), `false`, `"hackathon"` or `"coursework"`. A set name makes "Start here" and that set. Any other value is refused with "Starter must be true, false, hackathon or coursework" and nothing is made. The onboarding screens do not offer the sets yet ([profile and onboarding](profile-and-onboarding.md)).
+- **Fixtures.** `clients/app/src/demo/fixtures/*.json`, version 1: `id`, `label` (the bar's button), `prompt` (the panel's heading), an optional `note` to open first, `reply` (paragraphs) and `actions`. An action is `tasks_create`, `tasks_update` (with `target`, a task title) or `events_create`, with arguments in the sample sets' day format. They become proposals with the server's argument names and summaries.
+- **Search, Today, Calendar.** Answered by the stand-in from the stored workspace. Search matches note titles and text (not canvases), task titles and notes, and project names. Today lists the day's scheduled tasks, open tasks due that day with no time, overdue ones and the day's events; it has no routines, and Autoplan's planner is not run.
+
+## Edge cases
+
+- Storage full: the workspace keeps working in that tab and is lost on reload.
+- Two demo tabs: each keeps its own copy and the last one to write wins on the next load.
+- A stored workspace from an older demo version is replaced by a fresh one.
+- The replies are fixed text written for the day the sets were seeded ("Driftwood Hack is in 9 days"). On a later visit to a kept workspace they no longer match the dates until "Start over".
+
+## Design choice
+
+Three layouts were mocked for the demo's own controls:
+
+- **A, a bar above the app (chosen).** Live demos of other apps (Grafana Play, Plausible's live dashboard) mark themselves the same way: a strip above an unchanged product. It leaves the app's own layout, tiles and phone navigation as they are, and only user content scrolls.
+- **B, a floating panel in a corner.** On phones it covers the bottom navigation and the note composer.
+- **C, entries in the app's sidebar.** Needs changes inside the app for a page only the demo uses, and the sidebar is hidden on phones.
+
+The scripted answer sits beside the app rather than in the AI bar because the AI bar needs a model, and a recorded answer in the real AI bar would claim a model the demo does not have.
+
+## Open questions and verification
+
+- Kept tests: `clients/app/test/demo.test.ts`; server unit tests in `routes/onboarding.rs` ("starter_names_a_set_or_says_yes_or_no", "each_sample_set_holds_together", "sample_weekdays_fall_in_the_named_week"); contract cases "site/demo" (`site.rs`) and "workspace/onboarding-starter-sets" (`workspace.rs`).
+- In a browser: `node script/drive.mjs demo screenshot /tmp/x.png` needs no seed or drive-server.

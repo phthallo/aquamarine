@@ -1,0 +1,74 @@
+{
+  "version": 1,
+  "id": "coursework",
+  "name": "Coursework",
+  "projects": ["BIO 214 Marine Ecology", "CS 220 Data Structures"],
+  "folders": [
+    { "title": "BIO 214 Marine Ecology", "icon": "🐚" },
+    { "title": "CS 220 Data Structures", "icon": "🌲" }
+  ],
+  "notes": [
+    {
+      "title": "BIO 214 lecture 5, kelp forests",
+      "icon": "📝",
+      "folder": "BIO 214 Marine Ecology",
+      "body": "## Main points\n\n- Kelp forests grow on rocky coasts in cold, nutrient-rich water.\n- Sea urchins graze kelp. When urchin predators decline, urchins can strip a forest bare and leave an urchin barren.\n- Barrens can stay barren for years even after predators return: two stable states.\n\n## For the lab report\n\n- Compare urchin counts inside and outside the protected area.\n- Read pages 12 to 30 of the grazing paper on the [[Reading list]] before Thursday.\n- Ask in office hours whether the report needs error bars on every plot.\n\n## Questions\n\n- What sets the tipping point between forest and barren?\n"
+    },
+    {
+      "title": "BIO 214 lecture 6, tide pools",
+      "icon": "📝",
+      "folder": "BIO 214 Marine Ecology",
+      "body": "## Main points\n\n- Zones from high to low tide: splash, high, mid, low.\n- Higher zones are limited by drying out; lower zones by competition and predation.\n\n## To do\n\n- Field trip permission form due Friday.\n"
+    },
+    {
+      "title": "CS 220 lecture 7, binary search trees",
+      "icon": "📝",
+      "folder": "CS 220 Data Structures",
+      "body": "## Main points\n\n- Every key in the left subtree is smaller, every key in the right subtree larger.\n- Search, insert and delete are O(h), where h is the height.\n- Inserting sorted keys makes a tree that is really a linked list: h = n.\n\n## Delete, three cases\n\n1. Leaf: remove it.\n2. One child: replace the node with its child.\n3. Two children: swap with the in-order successor, then delete that.\n\n## For problem set 4\n\n- Implement insert and delete, with tests for all three delete cases.\n- Start early: the autograder runs hidden tests on deep trees.\n"
+    },
+    {
+      "title": "CS 220 lecture 8, balanced trees",
+      "icon": "📝",
+      "folder": "CS 220 Data Structures",
+      "body": "## Main points\n\n- Balanced trees keep h = O(log n) by rotating after inserts and deletes.\n- A rotation changes the shape but keeps the in-order sequence.\n\n## Questions\n\n- When is a hash table the better choice?\n"
+    },
+    {
+      "title": "Reading list",
+      "icon": "📚",
+      "body": "## BIO 214\n\n- [x] Course reader, chapter 3: rocky shore communities\n- [ ] Course reader, chapter 4: kelp forest food webs\n- [ ] Paper on urchin grazing pressure, pages 12 to 30 (on the course page)\n- [ ] Field guide pages for the tide pool trip\n\n## CS 220\n\n- [x] Textbook section 3.2: binary search trees\n- [ ] Textbook section 3.3: balanced search trees\n- [ ] Lecture 8 slides\n"
+    },
+    {
+      "title": "Exam plan",
+      "icon": "🎯",
+      "body": "| Course | Exam | Weight | Topics |\n| --- | --- | ---: | --- |\n| BIO 214 | Midterm | 30% | Lectures 1 to 6 |\n| CS 220 | Midterm | 25% | Lists, stacks, trees |\n\nStudy blocks go on the calendar the week before. Lecture notes: [[BIO 214 lecture 5, kelp forests]], [[CS 220 lecture 7, binary search trees]].\n"
+    }
+  ],
+  "daily": [
+    {
+      "day": 0,
+      "body": "Office hours moved to 15:00. Problem set 4 autograder is up.\n"
+    }
+  ],
+  "tasks": [
+    { "title": "Problem set 4: BST insert and delete", "minutes": 120, "project": "CS 220 Data Structures", "due": 4, "scheduled": { "day": 0, "time": "14:00" }, "note": "CS 220 lecture 7, binary search trees" },
+    { "title": "Read the urchin grazing paper", "minutes": 60, "project": "BIO 214 Marine Ecology", "due": 2, "note": "Reading list" },
+    { "title": "Kelp forest lab report", "minutes": 180, "project": "BIO 214 Marine Ecology", "due": 8, "note": "BIO 214 lecture 5, kelp forests" },
+    { "title": "Field trip permission form", "minutes": 10, "project": "BIO 214 Marine Ecology", "due": 3 },
+    { "title": "Review lecture 8 slides", "minutes": 30, "project": "CS 220 Data Structures", "due": 1, "scheduled": { "day": 0, "time": "17:00" } },
+    { "title": "Problem set 3", "minutes": 120, "project": "CS 220 Data Structures", "due": -3, "done": true },
+    { "title": "Start midterm study notes", "minutes": 60, "due": 10, "note": "Exam plan" },
+    { "title": "Ask about error bars in office hours", "minutes": 10, "project": "BIO 214 Marine Ecology" }
+  ],
+  "events": [
+    { "title": "BIO 214 lecture", "weekday": "monday", "week": 0, "start": "09:00", "end": "10:30", "location": "Science building, room 2" },
+    { "title": "BIO 214 lecture", "weekday": "wednesday", "week": 0, "start": "09:00", "end": "10:30", "location": "Science building, room 2" },
+    { "title": "CS 220 lecture", "weekday": "tuesday", "week": 0, "start": "11:00", "end": "12:30", "location": "Engineering hall, room 104" },
+    { "title": "CS 220 lecture", "weekday": "thursday", "week": 0, "start": "11:00", "end": "12:30", "location": "Engineering hall, room 104" },
+    { "title": "BIO 214 lecture", "weekday": "monday", "week": 1, "start": "09:00", "end": "10:30", "location": "Science building, room 2" },
+    { "title": "BIO 214 lecture", "weekday": "wednesday", "week": 1, "start": "09:00", "end": "10:30", "location": "Science building, room 2" },
+    { "title": "CS 220 lecture", "weekday": "tuesday", "week": 1, "start": "11:00", "end": "12:30", "location": "Engineering hall, room 104" },
+    { "title": "CS 220 lecture", "weekday": "thursday", "week": 1, "start": "11:00", "end": "12:30", "location": "Engineering hall, room 104" },
+    { "title": "BIO 214 office hours", "day": 0, "start": "15:00", "end": "16:00" },
+    { "title": "Tide pool field trip", "weekday": "saturday", "week": 1, "start": "07:00", "end": "11:00", "location": "North beach car park" }
+  ]
+}

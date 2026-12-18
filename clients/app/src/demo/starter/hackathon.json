@@ -1,0 +1,91 @@
+{
+  "version": 1,
+  "id": "hackathon",
+  "name": "Hackathon",
+  "projects": ["Driftwood Hack"],
+  "folders": [{ "title": "Driftwood Hack", "icon": "🌊" }],
+  "notes": [
+    {
+      "title": "Driftwood Hack",
+      "icon": "🌊",
+      "folder": "Driftwood Hack",
+      "body": "A 24-hour hackathon for 150 high school students, 10:00 on day 1 to 10:00 on day 2.\n\n- [[Run of show]]\n- [[Budget]]\n- [[Floor plan]]\n- [[Volunteer roles]]\n\n## Numbers\n\n- 150 hackers, 18 volunteers, 6 judges\n- Doors at 09:00, hacking starts 10:00\n- Demos on day 2 at 08:30\n"
+    },
+    {
+      "title": "Run of show",
+      "icon": "🕘",
+      "folder": "Driftwood Hack",
+      "body": "## Day 1\n\n| Time | What | Where | Who |\n| --- | --- | --- | --- |\n| 08:00 | Volunteers arrive, set up tables | Main hall | Setup crew |\n| 09:00 | Doors open, check-in | Registration | Check-in desk |\n| 09:45 | Opening talk | Stage | Lead organiser |\n| 10:00 | Hacking starts | Main hall | Everyone |\n| 12:30 | Lunch | Food area | Food crew |\n| 14:00 | Workshop: your first web app | Workshop room | Mentors |\n| 16:00 | Workshop: soldering basics | Workshop room | Hardware mentor |\n| 18:30 | Dinner | Food area | Food crew |\n| 22:00 | Lightning talks | Stage | Hackers |\n\n## Day 2\n\n| Time | What | Where | Who |\n| --- | --- | --- | --- |\n| 00:00 | Midnight snack | Food area | Food crew |\n| 07:30 | Breakfast | Food area | Food crew |\n| 08:30 | Demos start | Stage | Judges |\n| 09:30 | Prizes and closing | Stage | Lead organiser |\n| 10:00 | Doors close, pack down | Everywhere | Setup crew |\n\nSee [[Floor plan]] for where each area is.\n"
+    },
+    {
+      "title": "Budget",
+      "icon": "💰",
+      "folder": "Driftwood Hack",
+      "body": "| Item | Estimate | Spent | Notes |\n| --- | ---: | ---: | --- |\n| Venue hire | 1,200 | 1,200 | Paid, deposit receipt in email |\n| Food, 5 meals | 2,250 | 0 | 150 people, 3 per head per meal |\n| Snacks and drinks | 400 | 120 | First shop done |\n| T-shirts | 900 | 900 | 170 printed |\n| Stickers | 150 | 150 | |\n| Prizes | 600 | 0 | 3 tracks, 200 each |\n| Extension leads and tape | 120 | 85 | |\n| Insurance | 300 | 300 | |\n| **Total** | **5,920** | **2,755** | |\n\n## Money in\n\n| Source | Amount | Status |\n| --- | ---: | --- |\n| Harbour Print Co. | 1,500 | Received |\n| Town youth grant | 2,500 | Approved, arrives next week |\n| Corner bakery (food in kind) | 800 | Confirmed |\n| Ticket donations | 1,200 | Expected |\n"
+    },
+    {
+      "title": "Volunteer roles",
+      "icon": "🙋",
+      "folder": "Driftwood Hack",
+      "body": "## Check-in desk (3)\n\n- Scan tickets, hand out badges and T-shirts\n- Keep the photo consent list\n\n## Food crew (4)\n\n- Set out meals on time, track dietary labels\n- Clear tables after each meal\n\n## Setup crew (5)\n\n- Tables, power, signs, pack down on day 2\n\n## Mentors (6)\n\n- Walk the floor every hour, run the two workshops\n"
+    },
+    {
+      "title": "Floor plan",
+      "icon": "🗺️",
+      "folder": "Driftwood Hack",
+      "kind": "canvas",
+      "canvas": {
+        "nodes": [
+          { "id": "hall", "type": "group", "label": "Main hall", "x": 0, "y": 0, "width": 640, "height": 400 },
+          { "id": "tables", "type": "text", "text": "Hacking tables\n\n25 tables, 6 seats each", "x": 40, "y": 60, "width": 260, "height": 120 },
+          { "id": "power", "type": "text", "text": "Power strips along both walls", "x": 340, "y": 60, "width": 260, "height": 80 },
+          { "id": "stage", "type": "text", "text": "Stage\n\nOpening, talks, demos", "x": 40, "y": 240, "width": 260, "height": 120, "color": "5" },
+          { "id": "help", "type": "text", "text": "Mentor help desk", "x": 340, "y": 240, "width": 260, "height": 80 },
+          { "id": "front", "type": "group", "label": "Entrance", "x": 700, "y": 0, "width": 300, "height": 180 },
+          { "id": "checkin", "type": "text", "text": "Check-in desk\n\nBadges and T-shirts", "x": 730, "y": 50, "width": 240, "height": 100, "color": "4" },
+          { "id": "food", "type": "group", "label": "Food area", "x": 700, "y": 220, "width": 300, "height": 180 },
+          { "id": "serving", "type": "text", "text": "Serving tables\n\nDietary labels on every tray", "x": 730, "y": 270, "width": 240, "height": 100, "color": "2" },
+          { "id": "workshop", "type": "group", "label": "Workshop room", "x": 0, "y": 440, "width": 640, "height": 160 },
+          { "id": "benches", "type": "text", "text": "Soldering benches, 12 seats\n\nFire blanket by the door", "x": 40, "y": 490, "width": 300, "height": 90 },
+          { "id": "quiet", "type": "group", "label": "Quiet room", "x": 700, "y": 440, "width": 300, "height": 160 },
+          { "id": "rest", "type": "text", "text": "Lights low after midnight", "x": 730, "y": 490, "width": 240, "height": 80 }
+        ],
+        "edges": [
+          { "id": "e1", "fromNode": "checkin", "fromSide": "left", "toNode": "tables", "toSide": "right", "label": "after check-in" },
+          { "id": "e2", "fromNode": "tables", "fromSide": "right", "toNode": "serving", "toSide": "left", "label": "meals" }
+        ]
+      }
+    }
+  ],
+  "daily": [
+    {
+      "day": -1,
+      "body": "Venue walkthrough moved back three days. The hall has 40 outlets, not 60, so we need more extension leads.\n\nHarbour Print Co. confirmed the T-shirts ship Monday.\n"
+    },
+    {
+      "day": 0,
+      "body": "Grant office says the money arrives next week. Food order has to go in before then, so pay the bakery deposit from what we have.\n\nNeed two more mentors for the soldering workshop.\n"
+    }
+  ],
+  "tasks": [
+    { "title": "Confirm food order with the bakery", "minutes": 20, "project": "Driftwood Hack", "due": 0, "scheduled": { "day": 0, "time": "10:00" }, "note": "Budget" },
+    { "title": "Email mentors about the soldering workshop", "minutes": 15, "project": "Driftwood Hack", "due": 1, "scheduled": { "day": 0, "time": "13:30" } },
+    { "title": "Buy 10 more extension leads", "minutes": 30, "project": "Driftwood Hack", "due": 2, "note": "Floor plan" },
+    { "title": "Venue walkthrough", "minutes": 60, "project": "Driftwood Hack", "due": 3, "scheduled": { "day": 3, "time": "16:00" } },
+    { "title": "Print check-in lists and badges", "minutes": 45, "project": "Driftwood Hack", "due": 6 },
+    { "title": "Send the run of show to volunteers", "minutes": 20, "project": "Driftwood Hack", "due": 4, "note": "Run of show" },
+    { "title": "Pick judges for the three prize tracks", "minutes": 30, "project": "Driftwood Hack", "due": 5 },
+    { "title": "Write the opening talk", "minutes": 90, "project": "Driftwood Hack", "due": 7 },
+    { "title": "Collect photo consent forms", "minutes": 25, "project": "Driftwood Hack", "due": -1 },
+    { "title": "Order T-shirts", "minutes": 30, "project": "Driftwood Hack", "due": -4, "done": true },
+    { "title": "Book the venue", "minutes": 30, "project": "Driftwood Hack", "due": -20, "done": true },
+    { "title": "Buy prize gift cards", "minutes": 20, "project": "Driftwood Hack" },
+    { "title": "Make signs for the quiet room" }
+  ],
+  "events": [
+    { "title": "Organiser call", "day": 1, "start": "18:00", "end": "18:45" },
+    { "title": "Venue walkthrough", "day": 3, "start": "16:00", "end": "17:00", "location": "Library event hall" },
+    { "title": "Driftwood Hack", "day": 9, "start": "08:00", "end": "23:59", "location": "Library event hall" },
+    { "title": "Driftwood Hack demos", "day": 10, "start": "08:30", "end": "10:00", "location": "Library event hall" }
+  ]
+}

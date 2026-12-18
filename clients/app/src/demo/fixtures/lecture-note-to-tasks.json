@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "id": "lecture-note-to-tasks",
+  "label": "Turn this lecture note into tasks",
+  "prompt": "Turn this lecture note into tasks",
+  "note": "BIO 214 lecture 5, kelp forests",
+  "reply": [
+    "BIO 214 lecture 5 asks for three things before the lab report.",
+    "You already have tasks for the grazing paper and the error bars question, so I moved those instead of adding copies: the paper is now due tomorrow, before the next lecture, and office hours are at 15:00 today.",
+    "The urchin count comparison is new, so it gets its own task in BIO 214."
+  ],
+  "actions": [
+    { "tool": "tasks_create", "arguments": { "title": "Compare urchin counts inside and outside the protected area", "minutes": 60, "project": "BIO 214 Marine Ecology", "due": 6, "note": "BIO 214 lecture 5, kelp forests" } },
+    { "tool": "tasks_update", "target": "Read the urchin grazing paper", "arguments": { "due": 1 } },
+    { "tool": "tasks_update", "target": "Ask about error bars in office hours", "arguments": { "scheduled": { "day": 0, "time": "15:00" }, "minutes": 10 } }
+  ]
+}

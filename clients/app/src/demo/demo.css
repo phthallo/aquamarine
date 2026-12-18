@@ -1,0 +1,42 @@
+/* The demo's frame around the app: one bar on top, the app below, and the
+   scripted answer beside it, or over its lower half on a phone. Only the
+   answer's text scrolls. */
+.demo { display: flex; flex-direction: column; height: 100%; }
+.demo-bar {
+  display: flex; align-items: center; gap: 12px; flex: none;
+  min-height: 44px; padding: 4px max(12px, env(safe-area-inset-right)) 4px max(12px, env(safe-area-inset-left));
+  padding-top: max(4px, env(safe-area-inset-top));
+  background: var(--bar); color: var(--ink); border-bottom: 1px solid var(--line);
+}
+.demo-name { font-weight: 600; }
+.demo-actions { display: flex; align-items: center; gap: 4px; flex: 1; justify-content: flex-end; min-width: 0; }
+.demo-body { position: relative; display: flex; flex: 1; min-height: 0; }
+.demo-app { flex: 1; min-width: 0; min-height: 0; position: relative; }
+.demo-answer {
+  display: flex; flex-direction: column; gap: 12px; flex: none;
+  width: min(380px, 40%); min-height: 0; padding: 12px 16px;
+  background: var(--bg); color: var(--ink); border-left: 1px solid var(--line);
+}
+.demo-answer > header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.demo-answer h2 { margin: 0; font-size: 1rem; font-weight: 600; }
+.demo-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+.demo-reply p { margin: 0 0 8px; line-height: 1.5; }
+.demo-changes { list-style: none; margin: 12px 0 0; padding: 0; }
+.demo-change { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 6px 0; border-top: 1px solid var(--line); }
+.demo-answer > footer { display: flex; justify-content: flex-end; flex: none; }
+.demo-change .name { flex: 1; min-width: 0; }
+.demo-change[data-status="rejected"] .name { color: var(--ink-3); text-decoration: line-through; }
+.demo-offer p { margin: 8px 0 0; color: var(--ink-2); }
+
+/* Phones and narrow windows: the answer covers the lower half. */
+@media (max-width: 767.98px) {
+  .demo-answer {
+    position: absolute; left: 0; right: 0; bottom: 0; width: auto; max-height: 60%;
+    z-index: var(--z-fixed, 30); border-left: 0; border-top: 1px solid var(--line);
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0; box-shadow: 0 -8px 24px rgb(0 0 0 / 0.12);
+    padding-bottom: max(12px, env(safe-area-inset-bottom));
+  }
+}
+
+/* E-ink: borders and weight, no shadow. */
+:root[data-eink="on"] .demo-answer { box-shadow: none; border-width: 2px; }

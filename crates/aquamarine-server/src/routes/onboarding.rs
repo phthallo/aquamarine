@@ -5,13 +5,15 @@
 //! `member` holds the asking member's answers to the questions step
 //! (`memberships.setup`) until they finish, when the answers go to the
 //! "memory" note or their "About me".
+use aquamarine_core::api::tasks::Status;
 use aquamarine_core::api::workspace::{
     DraftTask, Fact, FactValue, FollowUp, MemberAnswers, MemberSetup, Onboarding, OnboardingAnswers,
 };
 use axum::extract::State;
 use axum::routing::get;
 use axum::{Json, Router};
-use chrono::NaiveDateTime;
+use chrono::{Days, NaiveDate, NaiveDateTime, NaiveTime, Weekday};
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -19,7 +21,7 @@ use uuid::Uuid;
 use super::accounts::account_errors;
 use super::ai::agent;
 use super::ai::settings::ABOUT_ME_LIMIT;
-use super::{pages, projects, routines, sealed, tasks};
+use super::{calendar, pages, projects, routines, sealed, tasks};
 use crate::auth::{self, Controller, Ctx, Rule};
 use crate::changes::Changes;
 use crate::params::{self, Params};
@@ -901,6 +903,7 @@ async fn update(
         Some("first") => {
             // Skipping finishes with nothing made, whatever else was sent.
             let skip = params.get("skip").is_some_and(preferences::boolean);
+            let starter = starter_choice(params.get("starter"))?;
             // Set up by someone else: a member finishing their own steps.
             let joining = state.onboarded_at.is_some();
             if state.onboarded_at.is_none() {
@@ -946,9 +949,17 @@ async fn update(
                 state.onboarded_at = Some(time::now());
                 save(&mut tx, &mut changes, account, &before, &state, true).await?;
                 saved = true;
-                if !skip && params.get("starter").is_some_and(preferences::boolean) {
-                    let uses = answers(&state.onboarding_answers).uses;
-                    starter_content(&mut tx, &mut changes, &seeded, &uses).await?;
+                if !skip {
+                    match starter {
+                        StarterChoice::Nothing => {}
+                        StarterChoice::ByUses => {
+                            let uses = answers(&state.onboarding_answers).uses;
+                            starter_content(&mut tx, &mut changes, &seeded, &uses).await?;
+                        }
+                        StarterChoice::Set(set) => {
+                            starter_set(&mut tx, &mut changes, &seeded, set).await?;
+                        }
+                    }
                 }
             }
             if !setup.done {
@@ -1232,9 +1243,397 @@ async fn starter_content(
     Ok(())
 }
 
+/// The sample sets `starter` may name. The demo (clients/app/src/demo/) and
+/// `drive.mjs seed --set` read the same files.
+pub(crate) const STARTER_SETS: [(&str, &str); 2] = [
+    (
+        "hackathon",
+        include_str!("../../../../clients/app/src/demo/starter/hackathon.json"),
+    ),
+    (
+        "coursework",
+        include_str!("../../../../clients/app/src/demo/starter/coursework.json"),
+    ),
+];
+
+const STARTER_INVALID: &str = "Starter must be true, false, hackathon or coursework";
+
+/// What the last step's `starter` asks for.
+#[derive(Debug, PartialEq)]
+enum StarterChoice {
+    Nothing,
+    /// The original starter, following the first step's uses.
+    ByUses,
+    /// "Start here" and one of [`STARTER_SETS`].
+    Set(&'static str),
+}
+
+fn starter_choice(value: Option<&Value>) -> Result<StarterChoice, ApiError> {
+    let Some(value) = value else {
+        return Ok(StarterChoice::Nothing);
+    };
+    if let Value::String(name) = value {
+        if let Some((set, _)) = STARTER_SETS.iter().find(|(set, _)| set == name) {
+            return Ok(StarterChoice::Set(set));
+        }
+        let flag = ["", "0", "1", "t", "f", "true", "false", "on", "off"];
+        if !flag.contains(&name.to_ascii_lowercase().as_str()) {
+            return Err(params::invalid(&[STARTER_INVALID.to_string()]));
+        }
+    }
+    Ok(if preferences::boolean(value) {
+        StarterChoice::ByUses
+    } else {
+        StarterChoice::Nothing
+    })
+}
+
+/// A starter set file. Days count from the workspace's today; `weekday`
+/// with `week` names a day of this week (0) or a later one, weeks starting
+/// on Monday.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SampleSet {
+    #[allow(dead_code)]
+    version: u32,
+    #[allow(dead_code)]
+    id: String,
+    #[allow(dead_code)]
+    name: String,
+    projects: Vec<String>,
+    folders: Vec<SampleFolder>,
+    notes: Vec<SampleNote>,
+    daily: Vec<SampleDaily>,
+    tasks: Vec<SampleTask>,
+    events: Vec<SampleEvent>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SampleFolder {
+    title: String,
+    icon: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SampleNote {
+    title: String,
+    icon: Option<String>,
+    folder: Option<String>,
+    kind: Option<String>,
+    #[serde(default)]
+    body: String,
+    /// A canvas's JSON Canvas body.
+    canvas: Option<Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SampleDaily {
+    day: i64,
+    body: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SampleTask {
+    title: String,
+    minutes: Option<i64>,
+    project: Option<String>,
+    due: Option<i64>,
+    scheduled: Option<SampleAt>,
+    note: Option<String>,
+    #[serde(default)]
+    done: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SampleAt {
+    day: i64,
+    time: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SampleEvent {
+    title: String,
+    day: Option<i64>,
+    weekday: Option<String>,
+    week: Option<u64>,
+    start: String,
+    end: String,
+    location: Option<String>,
+}
+
+impl SampleNote {
+    fn body(&self) -> String {
+        match &self.canvas {
+            Some(canvas) => canvas.to_string(),
+            None => self.body.clone(),
+        }
+    }
+}
+
+impl SampleEvent {
+    fn date(&self, today: NaiveDate) -> Option<NaiveDate> {
+        if let Some(day) = self.day {
+            return offset(today, day);
+        }
+        let weekday: Weekday = self.weekday.as_deref()?.parse().ok()?;
+        let monday = today.week(Weekday::Mon).first_day();
+        let week = monday.checked_add_days(Days::new(7 * self.week.unwrap_or(0)))?;
+        week.checked_add_days(Days::new(u64::from(weekday.num_days_from_monday())))
+    }
+}
+
+fn sample_set(name: &str) -> Option<SampleSet> {
+    let (_, text) = STARTER_SETS.iter().find(|(set, _)| *set == name)?;
+    serde_json::from_str(text).ok()
+}
+
+fn offset(today: NaiveDate, days: i64) -> Option<NaiveDate> {
+    let n = Days::new(days.unsigned_abs());
+    if days < 0 {
+        today.checked_sub_days(n)
+    } else {
+        today.checked_add_days(n)
+    }
+}
+
+fn on_day(day: NaiveDate, text: &str) -> Option<NaiveDateTime> {
+    NaiveTime::parse_from_str(text, "%H:%M")
+        .ok()
+        .map(|t| day.and_time(t))
+}
+
+/// "Start here", then the projects, folders, notes, daily notes, tasks and
+/// events of the sample set `name`.
+async fn starter_set(
+    conn: &mut PgConnection,
+    changes: &mut Changes,
+    account: &auth::Account,
+    name: &str,
+) -> Result<(), ApiError> {
+    let set = sample_set(name).ok_or_else(|| params::invalid(&[STARTER_INVALID.to_string()]))?;
+    let start = start_here(&Starter {
+        work: false,
+        focus: false,
+        study: false,
+        writing: false,
+        morning: false,
+    });
+    pages::create_page(conn, account.id, changes, "Start here", "🌊", &start, false).await?;
+    let zone = time::zone_of(&account.preferences);
+    let today = time::today(zone);
+    let made: i64 = sqlx::query_scalar("SELECT count(*) FROM projects WHERE account_id = $1")
+        .bind(account.id)
+        .fetch_one(&mut *conn)
+        .await?;
+    let mut project_ids = Vec::new();
+    for (i, project) in set.projects.iter().enumerate() {
+        let position = i32::try_from(made).unwrap_or(0) + i as i32;
+        let id = projects::create_named(conn, changes, account.id, project, position).await?;
+        project_ids.push((project.as_str(), id));
+    }
+    let page = |fields: Value| match fields {
+        Value::Object(map) => Params(map),
+        _ => Params(Map::new()),
+    };
+    let mut folder_ids = Vec::new();
+    for folder in &set.folders {
+        let params = page(json!({ "title": folder.title, "icon": folder.icon, "kind": "folder" }));
+        let id = pages::save_page(conn, account.id, changes, None, None, &params).await?;
+        folder_ids.push((folder.title.as_str(), id));
+    }
+    let mut note_ids = Vec::new();
+    for note in &set.notes {
+        let parent = note
+            .folder
+            .as_deref()
+            .and_then(|f| folder_ids.iter().find(|(t, _)| *t == f))
+            .map(|(_, id)| id.to_string());
+        let params = page(json!({
+            "title": note.title,
+            "icon": note.icon,
+            "body": note.body(),
+            "kind": note.kind.as_deref().unwrap_or("page"),
+            "parent_id": parent,
+        }));
+        let id = pages::save_page(conn, account.id, changes, None, None, &params).await?;
+        note_ids.push((note.title.as_str(), id));
+    }
+    for daily in &set.daily {
+        let Some(day) = offset(today, daily.day) else {
+            continue;
+        };
+        let (id, _) = pages::find_or_create_daily(conn, account.id, day, None, changes).await?;
+        let params = page(json!({ "body": daily.body }));
+        pages::save_page(
+            conn,
+            account.id,
+            changes,
+            None,
+            Some(&id.to_string()),
+            &params,
+        )
+        .await?;
+    }
+    let ws = tasks::Ws {
+        account_id: account.id,
+        zone,
+        default_minutes: preferences::integer(&preferences::get(
+            &account.preferences,
+            "default_task_minutes",
+        )),
+        date_order: tasks::date_order(&account.preferences),
+    };
+    for (position, sample) in set.tasks.iter().enumerate() {
+        let mut task = tasks::Stored::new();
+        task.f.title = Some(sample.title.clone());
+        task.f.duration_minutes = sample.minutes;
+        task.f.position = position as i64;
+        task.f.project_id = sample
+            .project
+            .as_deref()
+            .and_then(|p| project_ids.iter().find(|(n, _)| *n == p))
+            .map(|(_, id)| *id);
+        task.f.page_id = sample
+            .note
+            .as_deref()
+            .and_then(|n| note_ids.iter().find(|(t, _)| *t == n))
+            .map(|(_, id)| *id);
+        task.f.due_on = sample.due.and_then(|d| offset(today, d));
+        task.f.scheduled_at = sample
+            .scheduled
+            .as_ref()
+            .and_then(|at| on_day(offset(today, at.day)?, &at.time))
+            .map(|at| time::local(zone, at));
+        if sample.done {
+            let day = task.f.due_on.unwrap_or(today).min(today);
+            task.f.status = Status::Done;
+            task.f.completed_at = on_day(day, "17:00").map(|at| time::local(zone, at));
+        }
+        tasks::insert(conn, changes, &ws, task, None).await?;
+    }
+    for event in &set.events {
+        let Some(day) = event.date(today) else {
+            continue;
+        };
+        let at = |t: &str| format!("{}T{t}", day.format("%Y-%m-%d"));
+        let params = page(json!({
+            "title": event.title,
+            "starts_at": at(&event.start),
+            "ends_at": at(&event.end),
+            "location": event.location,
+        }));
+        calendar::create_event(conn, changes, account.id, zone, &params, None, None).await?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn starter_names_a_set_or_says_yes_or_no() {
+        let choice = |v: Value| starter_choice(Some(&v)).map_err(|_| ());
+        assert_eq!(starter_choice(None).unwrap(), StarterChoice::Nothing);
+        assert_eq!(choice(json!(true)).unwrap(), StarterChoice::ByUses);
+        assert_eq!(choice(json!("true")).unwrap(), StarterChoice::ByUses);
+        assert_eq!(choice(json!(false)).unwrap(), StarterChoice::Nothing);
+        assert_eq!(choice(json!("0")).unwrap(), StarterChoice::Nothing);
+        assert_eq!(
+            choice(json!("hackathon")).unwrap(),
+            StarterChoice::Set("hackathon")
+        );
+        assert_eq!(
+            choice(json!("coursework")).unwrap(),
+            StarterChoice::Set("coursework")
+        );
+        assert!(choice(json!("garden")).is_err());
+    }
+
+    #[test]
+    fn each_sample_set_holds_together() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 18).unwrap();
+        for (name, _) in STARTER_SETS {
+            let set = sample_set(name).unwrap_or_else(|| panic!("{name} does not parse"));
+            let folders: Vec<&str> = set.folders.iter().map(|f| f.title.as_str()).collect();
+            let notes: Vec<&str> = set.notes.iter().map(|n| n.title.as_str()).collect();
+            for note in &set.notes {
+                let body = note.body();
+                if note.kind.as_deref() == Some(pages::canvas::KIND) {
+                    assert_eq!(
+                        pages::canvas::problem(&body),
+                        None,
+                        "{name}: {}",
+                        note.title
+                    );
+                } else {
+                    assert!(note.canvas.is_none(), "{name}: {}", note.title);
+                    let parsed = pages::text::parse(&body);
+                    assert_eq!(parsed.tag_names, Vec::<String>::new(), "{}", note.title);
+                    for link in parsed.link_titles {
+                        assert!(
+                            notes.iter().any(|t| t.eq_ignore_ascii_case(&link)),
+                            "{name}: {} links to a missing [[{link}]]",
+                            note.title
+                        );
+                    }
+                }
+                if let Some(folder) = &note.folder {
+                    assert!(folders.contains(&folder.as_str()), "{name}: {folder}");
+                }
+            }
+            for daily in &set.daily {
+                assert!(pages::text::parse(&daily.body).tag_names.is_empty());
+            }
+            for task in &set.tasks {
+                if let Some(project) = &task.project {
+                    assert!(set.projects.contains(project), "{name}: {project}");
+                }
+                if let Some(note) = &task.note {
+                    assert!(notes.contains(&note.as_str()), "{name}: {note}");
+                }
+                if let Some(at) = &task.scheduled {
+                    assert!(on_day(today, &at.time).is_some(), "{}", task.title);
+                }
+            }
+            for event in &set.events {
+                let day = event
+                    .date(today)
+                    .unwrap_or_else(|| panic!("{}", event.title));
+                assert!(on_day(day, &event.start) < on_day(day, &event.end));
+            }
+        }
+    }
+
+    #[test]
+    fn sample_weekdays_fall_in_the_named_week() {
+        // A Friday.
+        let today = NaiveDate::from_ymd_opt(2026, 12, 18).unwrap();
+        let event = |weekday: &str, week| SampleEvent {
+            title: String::new(),
+            day: None,
+            weekday: Some(weekday.into()),
+            week: Some(week),
+            start: "09:00".into(),
+            end: "10:00".into(),
+            location: None,
+        };
+        assert_eq!(
+            event("monday", 0).date(today),
+            NaiveDate::from_ymd_opt(2026, 12, 14)
+        );
+        assert_eq!(
+            event("saturday", 1).date(today),
+            NaiveDate::from_ymd_opt(2026, 12, 26)
+        );
+        assert_eq!(event("someday", 0).date(today), None);
+    }
 
     #[test]
     fn the_start_here_page_has_no_tags() {

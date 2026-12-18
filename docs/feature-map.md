@@ -66,6 +66,11 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Route:** `go ext/<extension>/<view>` (path after the view is optional)
 - **Proof:** `extensions.test.tsx`, `extensions/people.test.ts`, `extensions/subscriptions.test.ts`; `node script/drive.mjs go ext/people/people screenshot /tmp/x.png`
 
+### Demo
+- **Reach:** `/demo` on the server, signed in or not; the whole app on sample data kept in the browser. Its bar's questions replay scripted AI answers.
+- **Route:** `demo` (a driver step, then `go <route>` opens routes inside it; needs no seed or drive-server)
+- **Proof:** `demo.test.ts`; contract cases "site/demo" and "workspace/onboarding-starter-sets"; `node script/drive.mjs demo click "Plan my hackathon week" wait 3000 screenshot /tmp/x.png`
+
 ## Settings
 
 ### General

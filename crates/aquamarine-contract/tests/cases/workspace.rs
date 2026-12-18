@@ -19,6 +19,7 @@ pub const CASES: &[Case] = &[
         "workspace/onboarding-starter-follows-uses",
         onboarding_starter,
     ),
+    case("workspace/onboarding-starter-sets", onboarding_starter_sets),
     case("workspace/onboarding-validates", onboarding_invalid),
     case(
         "workspace/onboarding-finish-writes-member-answers",
@@ -413,6 +414,144 @@ fn onboarding_starter(env: &Env) -> Outcome {
         if got != want {
             return Err(format!("starter for {uses:?}: got {got:?}, want {want:?}"));
         }
+    }
+    Ok(())
+}
+
+/// `starter` naming a sample set makes "Start here" and the set's records,
+/// dated from the workspace's today, as the demo and `drive.mjs seed --set`
+/// read the same files. Any other name is refused and makes nothing.
+fn onboarding_starter_sets(env: &Env) -> Outcome {
+    let sets = [
+        include_str!("../../../../clients/app/src/demo/starter/hackathon.json"),
+        include_str!("../../../../clients/app/src/demo/starter/coursework.json"),
+    ];
+    let day = |offset: i64| (today() + chrono::Duration::days(offset)).to_string();
+    let titles = |resp: aquamarine_contract::Resp, field: &str| -> Vec<String> {
+        resp.pluck("", field)
+            .into_iter()
+            .filter_map(|v| v.as_str().map(str::to_string))
+            .collect()
+    };
+    for text in sets {
+        let set: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+        let name = set["id"].as_str().unwrap_or_default();
+        let ws = env.workspace()?;
+        env.exec(
+            sqlx::query("UPDATE accounts SET onboarded_at = NULL WHERE id = $1")
+                .bind(ws.account_id),
+        )?;
+        ws.patch("/onboarding", json!({ "step": "first", "starter": name }))?
+            .status(200)?;
+        let projects = titles(ws.get("/projects")?, "name");
+        for project in set["projects"].as_array().into_iter().flatten() {
+            if !projects
+                .iter()
+                .any(|p| Some(p.as_str()) == project.as_str())
+            {
+                return Err(format!("{name}: no project {project}"));
+            }
+        }
+        let pages = ws.get("/pages")?;
+        // A folder and a note may share a title, as "Driftwood Hack" does.
+        let page = |title: &str, folder: bool| {
+            pages.at("").as_array().and_then(|all| {
+                all.iter()
+                    .find(|p| {
+                        p["title"] == json!(title) && (p["kind"] == json!("folder")) == folder
+                    })
+                    .cloned()
+            })
+        };
+        page("Start here", false).ok_or(format!("{name}: no Start here"))?;
+        for folder in set["folders"].as_array().into_iter().flatten() {
+            if page(folder["title"].as_str().unwrap_or_default(), true).is_none() {
+                return Err(format!("{name}: no folder {}", folder["title"]));
+            }
+        }
+        for note in set["notes"].as_array().into_iter().flatten() {
+            let made = page(note["title"].as_str().unwrap_or_default(), false)
+                .ok_or(format!("{name}: no note {}", note["title"]))?;
+            let kind = note["kind"].as_str().unwrap_or("page");
+            if made["kind"] != json!(kind) || made["tags"] != json!([]) {
+                return Err(format!("{name}: {} is {made}", note["title"]));
+            }
+        }
+        for daily in set["daily"].as_array().into_iter().flatten() {
+            let title = day(daily["day"].as_i64().unwrap_or_default());
+            let made = page(&title, false).ok_or(format!("{name}: no daily note {title}"))?;
+            let body = ws.get(&format!(
+                "/pages/{}",
+                made["id"].as_str().unwrap_or_default()
+            ))?;
+            if !body
+                .at("/body")
+                .as_str()
+                .is_some_and(|b| b.contains(daily["body"].as_str().unwrap_or("?")))
+            {
+                return Err(format!("{name}: daily note {title} is {}", body.body));
+            }
+        }
+        let tasks = ws.get("/tasks")?;
+        for sample in set["tasks"].as_array().into_iter().flatten() {
+            let made = tasks
+                .at("")
+                .as_array()
+                .and_then(|all| all.iter().find(|t| t["title"] == sample["title"]).cloned())
+                .ok_or(format!("{name}: no task {}", sample["title"]))?;
+            let due = sample["due"]
+                .as_i64()
+                .map(|d| json!(day(d)))
+                .unwrap_or(Value::Null);
+            let status = if sample["done"] == json!(true) {
+                "done"
+            } else if sample["scheduled"].is_object() {
+                "planned"
+            } else {
+                "inbox"
+            };
+            if made["due_on"] != due || made["status"] != json!(status) {
+                return Err(format!("{name}: task {made}"));
+            }
+            if sample["project"].is_string() && made["project_id"].is_null() {
+                return Err(format!("{name}: task {} has no project", sample["title"]));
+            }
+        }
+        let range = format!("/calendar?from={}&to={}", day(-7), day(14));
+        let events: Vec<String> = ws
+            .get(&range)?
+            .at("/days")
+            .as_array()
+            .into_iter()
+            .flatten()
+            .flat_map(|d| d["events"].as_array().cloned().unwrap_or_default())
+            .filter_map(|e| e["title"].as_str().map(str::to_string))
+            .collect();
+        for event in set["events"].as_array().into_iter().flatten() {
+            if !events
+                .iter()
+                .any(|t| Some(t.as_str()) == event["title"].as_str())
+            {
+                return Err(format!("{name}: no event {}", event["title"]));
+            }
+        }
+    }
+    let ws = env.workspace()?;
+    env.exec(
+        sqlx::query("UPDATE accounts SET onboarded_at = NULL WHERE id = $1").bind(ws.account_id),
+    )?;
+    ws.patch(
+        "/onboarding",
+        json!({ "step": "first", "starter": "garden" }),
+    )?
+    .refused(422, "Starter must be true, false, hackathon or coursework")?;
+    if ws
+        .get("/pages")?
+        .at("")
+        .as_array()
+        .is_some_and(|p| !p.is_empty())
+    {
+        return Err("a refused starter made pages".into());
     }
     Ok(())
 }

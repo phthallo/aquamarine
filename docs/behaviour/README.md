@@ -160,6 +160,7 @@ Documents are grouped by how the user meets them. Each line is one planned docum
 - start/workspaces.md: creating, choosing, switching, joining by invitation and deleting a workspace.
 - start/choose-a-workspace-folder.md: the desktop step that picks a folder for each workspace.
 - start/sign-out.md: signing out and what is kept or forgotten on this device.
+- start/demo.md: `/demo`, the app on sample data in the browser with scripted AI answers; the sample sets onboarding and the driver share.
 
 ### Shell
 

@@ -72,6 +72,7 @@ COPY crates crates
 COPY docs/extensions docs/extensions
 COPY community community
 COPY clients/app/src/extensions/relay.js clients/app/src/extensions/relay.js
+COPY clients/app/src/demo/starter clients/app/src/demo/starter
 COPY clients/app/src/styles/application.css clients/app/src/styles/application.css
 COPY clients/app/src/styles/brand-buttons.css clients/app/src/styles/brand-buttons.css
 COPY clients/app/src/assets/kalam-bold-latin.woff2 clients/app/src/assets/kalam-bold-latin.woff2

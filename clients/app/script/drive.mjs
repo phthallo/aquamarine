@@ -1,7 +1,7 @@
 // Drives the web app in headless Chromium against script/drive-server, so an
 // agent can check a change by using it and keep a screenshot as proof.
 //
-//   node script/drive.mjs seed [--ai] [--long]
+//   node script/drive.mjs seed [--ai] [--long] [--set hackathon|coursework]
 //   node script/drive.mjs perf    timings for docs/performance-history.md
 //   node script/drive.mjs [--size 1280x800] [--dpr 1] [--touch] [--video <dir>] <step>...
 //
@@ -12,11 +12,15 @@
 // seed makes a user with a workspace in drive-server's database and keeps its
 // session. --ai turns AI on and adds a provider that answers from a stand-in
 // model this script serves on 127.0.0.1:3972 while it drives. --long adds a
-// long note and 300 tasks. --video records the run as a WebM in <dir>.
+// long note and 300 tasks. --set finishes onboarding with that starter set
+// (onboarding.rs STARTER_SETS). --video records the run as a WebM in <dir>.
 // --dpr sets the device pixel ratio, and --touch makes the page a touch
 // screen (hover: none, pointer: coarse), as on a phone or a Supernote.
 // Steps run in order in one browser:
 //
+//   demo                    open /demo (demo.html) instead of the seeded
+//                           workspace; as the first step, needs no seed or
+//                           drive-server. Later go steps open its routes
 //   go <route>              open #/<route>, e.g. go today, go settings/account
 //   click <name>            click the button, link, tab, menu item or checkbox with this accessible name
 //   fill <label> <text>     type into the field with this label or placeholder
@@ -81,6 +85,8 @@ async function api(session, method, path, body) {
 }
 
 async function seed(options) {
+  const set = options.includes("--set") ? options[options.indexOf("--set") + 1] : null;
+  if (set != null && !["hackathon", "coursework"].includes(set)) fail("--set needs hackathon or coursework");
   const token = randomBytes(18).toString("hex");
   const digest = createHash("sha256").update(token).digest("hex");
   const email = `drive-${randomBytes(6).toString("hex")}@drive.test`;
@@ -90,7 +96,7 @@ async function seed(options) {
     ), person AS (
       INSERT INTO users (identity_id, name, timezone, created_at, updated_at) SELECT id, 'Kim', 'UTC', now(), now() FROM identity RETURNING id
     ), workspace AS (
-      INSERT INTO accounts (name, preferences, onboarded_at, created_at, updated_at) VALUES ('Kim''s workspace', '{"timezone": "UTC"}', now(), now(), now()) RETURNING id
+      INSERT INTO accounts (name, preferences, onboarded_at, created_at, updated_at) VALUES ('Kim''s workspace', '{"timezone": "UTC"}', ${set ? "NULL" : "now()"}, now(), now()) RETURNING id
     ), member AS (
       INSERT INTO memberships (user_id, account_id, role, created_at, updated_at) SELECT person.id, workspace.id, 2, now(), now() FROM person, workspace
     ), session AS (
@@ -98,6 +104,9 @@ async function seed(options) {
     )
     SELECT id FROM workspace;`).split("\n").pop();
   const session = { server, token, account, email, ai: options.includes("--ai") };
+  // Finishing onboarding with a starter set (onboarding.rs STARTER_SETS)
+  // makes its records, as the demo shows them.
+  if (set) await api(session, "PATCH", "/onboarding", { step: "first", starter: set });
   if (session.ai) {
     psql(`UPDATE users SET ai_enabled = true WHERE identity_id = (SELECT id FROM identities WHERE email_address = '${email}');`);
     await api(session, "POST", "/ai/providers", { name: "Drive stand-in", kind: "openai", base_url: `http://127.0.0.1:${AI_PORT}/v1`, model: "drive", api_key: "sk-drive", selected: true });
@@ -110,7 +119,7 @@ async function seed(options) {
   }
   mkdirSync(state, { recursive: true });
   writeFileSync(sessionFile, JSON.stringify(session, null, 2), { mode: 0o600 });
-  console.log(`seeded ${email}, workspace ${account}${session.ai ? ", AI on" : ""}${options.includes("--long") ? ", long note and 300 tasks" : ""}`);
+  console.log(`seeded ${email}, workspace ${account}${session.ai ? ", AI on" : ""}${options.includes("--long") ? ", long note and 300 tasks" : ""}${set ? `, ${set} starter set` : ""}`);
 }
 
 // An OpenAI-style chat completions endpoint that gives one fixed answer,
@@ -160,10 +169,12 @@ async function drive(args) {
     } else break;
     args = args.slice(2);
   }
-  if (!existsSync(sessionFile)) fail("no session: run `node script/drive.mjs seed` with script/drive-server running");
+  // Steps that start with `demo` drive /demo, which needs no session or server.
+  const demo = args[0] === "demo";
+  if (!demo && !existsSync(sessionFile)) fail("no session: run `node script/drive.mjs seed` with script/drive-server running");
   if (!existsSync(join(app, "src/wasm/aquamarine_wasm.js"))) fail("src/wasm is missing: run `pnpm build:wasm`");
-  const session = JSON.parse(readFileSync(sessionFile, "utf8"));
-  const model = session.ai ? await standInModel().catch((e) => fail(`the stand-in model could not listen on ${AI_PORT}: ${e.message}`)) : null;
+  const session = demo ? null : JSON.parse(readFileSync(sessionFile, "utf8"));
+  const model = session?.ai ? await standInModel().catch((e) => fail(`the stand-in model could not listen on ${AI_PORT}: ${e.message}`)) : null;
 
   const { createServer } = await import("vite");
   // Port 0 means Vite's default, 5173, which another driver may hold.
@@ -190,7 +201,7 @@ async function drive(args) {
   // Links that open a new window are closed at once.
   context.on("page", (p) => { if (p !== page) void p.close(); });
   // Init scripts also run in the sandboxed extension frames, which have no localStorage.
-  await page.addInitScript((s) => {
+  if (session) await page.addInitScript((s) => {
     try {
       if (localStorage.getItem("token") !== s.token) {
         localStorage.clear();
@@ -200,7 +211,9 @@ async function drive(args) {
       }
     } catch { /* a sandboxed frame */ }
   }, session);
-  await page.goto(url);
+  // The page `go` opens routes in: the app, or demo.html once `demo` ran.
+  let entry = url;
+  if (!demo) await page.goto(url);
 
   const target = (name) =>
     page.getByRole("button", { name, exact: true })
@@ -242,7 +255,13 @@ async function drive(args) {
 
   const steps = {
     go: async (route) => {
-      await page.goto(`${url}#/${route}`);
+      await page.goto(`${entry}#/${route}`);
+      await page.waitForLoadState("networkidle");
+      if (eink) await einkFrame();
+    },
+    demo: async () => {
+      entry = `${url}demo.html`;
+      await page.goto(entry);
       await page.waitForLoadState("networkidle");
       if (eink) await einkFrame();
     },

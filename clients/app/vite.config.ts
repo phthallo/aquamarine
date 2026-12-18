@@ -1,4 +1,4 @@
-import { defineConfig } from "vite";
+import { build as viteBuild, defineConfig } from "vite";
 import solid from "vite-plugin-solid";
 import tailwindcss from "@tailwindcss/vite";
 import { fileURLToPath } from "node:url";
@@ -38,16 +38,16 @@ function versionFile(): Plugin {
 // bin/dev rebuilds without emptying dist, so the running app never loses its
 // files mid-build. Assets of the build before last are removed afterwards;
 // those of the last one stay for pages still open on it.
-function removeStaleAssets(): Plugin {
+function removeStaleAssets(folder = "assets"): Plugin {
   let previous = new Set<string>();
   return {
     name: "remove-stale-assets",
     apply: "build",
     writeBundle(options, bundle) {
       const current = new Set(Object.keys(bundle));
-      const dir = join(options.dir!, "assets");
+      const dir = join(options.dir!, folder);
       for (const name of readdirSync(dir)) {
-        const path = `assets/${name}`;
+        const path = `${folder}/${name}`;
         if (!current.has(path) && !previous.has(path)) rmSync(join(dir, name));
       }
       previous = current;
@@ -150,9 +150,44 @@ function colorMixFallbacks() {
 }
 colorMixFallbacks.postcss = true;
 
+// /demo (demo.html, src/demo/) is built after the app by a second build
+// into dist/demo-assets. Built together, the two entries would share chunks,
+// splitting the app's startup files into more requests.
+const DEMO_BUILD = "AQUAMARINE_DEMO_BUILD";
+function demoBuild(): Plugin {
+  let outDir = "dist";
+  return {
+    name: "demo-build",
+    apply: "build",
+    configResolved(config) {
+      outDir = config.build.outDir;
+    },
+    async closeBundle() {
+      if (process.env[DEMO_BUILD]) return;
+      process.env[DEMO_BUILD] = "1";
+      try {
+        await viteBuild({ configFile: fileURLToPath(import.meta.url), logLevel: "warn", build: { outDir } });
+      } finally {
+        delete process.env[DEMO_BUILD];
+      }
+    }
+  };
+}
+
+const demo = !!process.env[DEMO_BUILD];
+const demoBuildOptions = {
+  target: ["es2022", "safari16"],
+  outDir: "dist",
+  emptyOutDir: false,
+  assetsDir: "demo-assets",
+  rollupOptions: { input: { demo: fileURLToPath(new URL("./demo.html", import.meta.url)) } }
+};
+
 // Tauri serves the built files from dist and runs the dev server on 1420.
 export default defineConfig({
-  plugins: [solid(), tailwindcss(), removeStaleAssets(), versionFile(), preloadWasm(), serviceWorker()],
+  plugins: demo
+    ? [solid(), tailwindcss(), removeStaleAssets("demo-assets")]
+    : [solid(), tailwindcss(), removeStaleAssets(), versionFile(), preloadWasm(), serviceWorker(), demoBuild()],
   css: { postcss: { plugins: [hoverOnlyWithPointer(), colorMixFallbacks()] } },
   clearScreen: false,
   // Extensions compare their minAppVersion against __APP_VERSION__.
@@ -176,7 +211,7 @@ export default defineConfig({
   // site.html carries the script tags of the home and docs pages;
   // recovery.html is the desktop's recovery code window. The service worker
   // keeps a fixed name, which the browser checks for a new build.
-  build: {
+  build: demo ? demoBuildOptions : {
     target: ["es2022", "safari16"],
     manifest: true,
     rollupOptions: {

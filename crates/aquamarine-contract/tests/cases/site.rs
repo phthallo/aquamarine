@@ -28,7 +28,61 @@ pub const CASES: &[Case] = &[
     case("site/client-root-revalidates", client_root_revalidates),
     case("site/service-worker-scope", service_worker_scope),
     case("site/launch-signups", launch_signups),
+    case("site/demo", demo),
 ];
+
+/// `/demo` opens for anyone with no session: no token, no cookie, its build
+/// files under /client/demo-assets/, and a policy that lets it fetch from
+/// this server only.
+fn demo(env: &Env) -> Outcome {
+    let resp = env.call_out("GET", "/demo", &[], None)?;
+    page(&resp)?;
+    if resp.header("set-cookie").is_some() {
+        return Err("/demo set a cookie".into());
+    }
+    if !body(&resp).starts_with("<!doctype html>\n<html")
+        || !body(&resp).contains(r#"<head><base href="/client/">"#)
+    {
+        return Err("/demo is not the build's demo.html under /client/".into());
+    }
+    if body(&resp).contains("var boot =") || body(&resp).contains("csrf-token") {
+        return Err("/demo carries a boot script or a session".into());
+    }
+    let script = attrs(body(&resp), "src")
+        .into_iter()
+        .find(|src| src.starts_with("./demo-assets/") && src.ends_with(".js"))
+        .ok_or("/demo loads no script from ./demo-assets/")?;
+    status(
+        &env.call_out(
+            "GET",
+            &format!("/client/{}", script.trim_start_matches("./")),
+            &[],
+            None,
+        )?,
+        200,
+    )?;
+    let expected = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; \
+                    connect-src 'self'; img-src 'self' data: blob:; \
+                    style-src 'self' 'unsafe-inline'; font-src 'self' data:; object-src 'none'; \
+                    base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+    match resp.header("content-security-policy") {
+        Some(policy) if policy == expected => {}
+        policy => return Err(format!("/demo: the policy is {policy:?}")),
+    }
+    // A signed-in browser gets the same page: nothing of its session.
+    let ws = env.workspace()?;
+    let signed_in = env.call_out(
+        "GET",
+        "/demo",
+        &[("authorization", &format!("Bearer {}", ws.token))],
+        None,
+    )?;
+    page(&signed_in)?;
+    if signed_in.body != resp.body {
+        return Err("/demo differs for a signed-in browser".into());
+    }
+    Ok(())
+}
 
 /// Each docs page: its path, `<title>` text and `h1`.
 const DOCS: &[(&str, &str, &str)] = &[

@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "id": "plan-hackathon-week",
+  "label": "Plan my hackathon week",
+  "prompt": "Plan my hackathon week",
+  "reply": [
+    "Driftwood Hack is in 9 days. Six open tasks are due before then, and the photo consent forms are already a day late.",
+    "I put the short errands on the mornings around your lectures, kept the walkthrough's afternoon clear, and gave the opening talk two evenings since it's the longest job.",
+    "Two things were missing: nobody is shopping for the midnight snack, and the judges have no scoring sheet. I added both."
+  ],
+  "actions": [
+    { "tool": "tasks_update", "target": "Collect photo consent forms", "arguments": { "scheduled": { "day": 0, "time": "11:00" } } },
+    { "tool": "tasks_update", "target": "Buy 10 more extension leads", "arguments": { "scheduled": { "day": 1, "time": "08:00" } } },
+    { "tool": "tasks_update", "target": "Send the run of show to volunteers", "arguments": { "scheduled": { "day": 2, "time": "13:00" } } },
+    { "tool": "tasks_update", "target": "Pick judges for the three prize tracks", "arguments": { "scheduled": { "day": 4, "time": "13:00" } } },
+    { "tool": "tasks_update", "target": "Write the opening talk", "arguments": { "scheduled": { "day": 5, "time": "19:00" } } },
+    { "tool": "tasks_create", "arguments": { "title": "Shop for the midnight snack", "minutes": 45, "project": "Driftwood Hack", "due": 8 } },
+    { "tool": "tasks_create", "arguments": { "title": "Write a scoring sheet for judges", "minutes": 30, "project": "Driftwood Hack", "due": 6, "note": "Run of show" } }
+  ]
+}

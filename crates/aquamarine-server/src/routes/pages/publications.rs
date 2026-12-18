@@ -78,6 +78,7 @@ const RESERVED: &[&str] = &[
     "up",
     "client",
     "assets",
+    "demo",
 ];
 static SLUG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-z0-9]+(?:-[a-z0-9]+)*$").unwrap());
 
