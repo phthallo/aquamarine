@@ -9,6 +9,7 @@ import { INK } from "../src/canvas/merge";
 import { moveNodes } from "../src/canvas/edit";
 import type { Canvas } from "../src/canvas/model";
 import { saveFirmwareInk, SETTLE_MS } from "../src/canvas/firmware_ink";
+import { savePenCrosshair } from "../src/canvas/pen_crosshair";
 
 // jsdom has no PointerEvent; without it the events lose their pointer fields.
 class FakePointer extends MouseEvent {
@@ -380,5 +381,21 @@ describe("the canvas ink layer", () => {
     send("pointerdown", { pointerType: "pen", pointerId: 7, clientX: 10, clientY: 10, pressure: 0.5, button: 0, buttons: 1 });
     unmount();
     expect(calls).toEqual(["on", "clear", "off"]);
+  });
+
+  it("draws a crosshair where the pen is, over the surface, once it is turned on in Settings", async () => {
+    expect(mount({ nodes: [], edges: [] }).root.querySelector(".canvas-pen-crosshair")).toBeNull();
+
+    savePenCrosshair(true);
+    cleanups.push(() => savePenCrosshair(false));
+    const { root, send } = mount({ nodes: [], edges: [] });
+    root.getBoundingClientRect = () => new DOMRect(20, 30, 400, 300);
+    const crosshair = root.querySelector<HTMLElement>(".canvas-pen-crosshair")!;
+    expect(crosshair.dataset.shown).toBeUndefined();
+    send("pointermove", { pointerType: "mouse", clientX: 300, clientY: 200 });
+    send("pointermove", { pointerType: "pen", clientX: 120, clientY: 80 });
+    await new Promise(requestAnimationFrame);
+    expect(crosshair.dataset.shown).toBe("");
+    expect([crosshair.style.getPropertyValue("--x"), crosshair.style.getPropertyValue("--y")]).toEqual(["100px", "50px"]);
   });
 });
