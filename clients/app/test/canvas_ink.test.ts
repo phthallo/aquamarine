@@ -125,4 +125,15 @@ describe("pen input", () => {
     expect(pen.up(stylus)!.samples).toHaveLength(4);
     expect(pen.up(stylus)).toBeNull();
   });
+
+  it("drops moves less than a screen pixel from the last sample kept, so a slow pen's dense samples don't pile up", () => {
+    const pen = input();
+    const stylus = ev("pen");
+    pen.down(stylus, "pen");
+    const at = (clientX: number) => ({ ...stylus, clientX });
+    expect(pen.move({ ...at(12), getCoalescedEvents: () => [10.4, 10.8, 11.2, 11.6, 12].map(at) }).map((s) => s.x)).toEqual([5.6]);
+    expect(pen.move(at(12.1))).toEqual([]);
+    expect(pen.move(at(12.4)).map((s) => s.x)).toEqual([6.2]);
+    expect(pen.up(stylus)!.samples.map((s) => s.x)).toEqual([5, 5.6, 6.2]);
+  });
 });
