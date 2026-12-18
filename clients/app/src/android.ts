@@ -8,8 +8,16 @@ import { closeLayer, holdUnsaved } from "./ui/history-buttons";
 
 declare global {
   interface Window {
-    // deviceInfo returns JSON: MainActivity.kt `Host.deviceInfo`.
-    aquamarineAndroid?: { setDarkBars(dark: boolean): void; leave(): void; deviceInfo?(): string };
+    // deviceInfo returns JSON: MainActivity.kt `Host.deviceInfo`. The
+    // firmware ink calls are src/canvas/firmware_ink.ts's.
+    aquamarineAndroid?: {
+      setDarkBars(dark: boolean): void;
+      leave(): void;
+      deviceInfo?(): string;
+      firmwareInk?(): boolean;
+      setFirmwareInk?(on: boolean, width: number, shade: number): void;
+      clearFirmwareInk?(): void;
+    };
   }
 }
 
@@ -52,6 +60,8 @@ export function einkReader(deviceInfo: string | undefined): boolean {
 // interface the listener steps aside, so the next Back closes the app.
 export function watchAndroid(startRoute: () => string) {
   startEink(einkReader(window.aquamarineAndroid?.deviceInfo?.()));
+  // A reload drops the canvas that turned the firmware's ink on.
+  window.aquamarineAndroid?.setFirmwareInk?.(false, 0, 0);
   const listener = onBackButtonPress(({ canGoBack }) => {
     if (back(startRoute(), canGoBack)) return;
     if (window.aquamarineAndroid) window.aquamarineAndroid.leave();
