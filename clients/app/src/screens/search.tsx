@@ -173,7 +173,7 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
 
   return (
     <>
-      <header>
+      <header class="repeats-bar">
         <h1>Search</h1>
       </header>
       <form class="ask-form" onSubmit={(e) => { e.preventDefault(); if (canAsk()) ask(); }}>

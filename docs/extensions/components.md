@@ -494,8 +494,11 @@ again, because the app's stylesheet picks what shows.
 
 A tab shown in a compact tile beside other panes hides the `h1` of its
 `<header>`, because the pane's own header already names it; the header's
-actions stay, at the end. The same tab on a phone, also `compact`, keeps
-its `h1`. In a compact pane the [ui.list](#uilist) search box takes its
+actions stay, at the end. On a phone the top bar names the tab, so the
+same `h1` is kept only for screen readers and the actions move to the
+end. A record's header ([ui.recordHeader](#uirecordheader)) keeps its
+title. The frame's root has `data-phone="on"` on a phone, for your own
+phone rules. In a compact pane the [ui.list](#uilist) search box takes its
 own row and the filter and sort menus share the row under it.
 
 On a touch screen every control the builders draw takes a tap at least
