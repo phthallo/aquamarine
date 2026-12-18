@@ -362,6 +362,11 @@ const MIGRATIONS: &[(&str, &str)] = &[
 /// apply a migration once.
 const LOCK: i64 = 0x6171_6d5f_6d69_6772;
 
+/// The versions of the migrations this server has, oldest first.
+pub(crate) fn versions() -> impl Iterator<Item = &'static str> {
+    MIGRATIONS.iter().map(|(version, _)| *version)
+}
+
 /// Applies the migrations this database has not run, each in its own
 /// transaction. Answers how many ran.
 pub async fn run(pool: &PgPool) -> Result<usize, sqlx::Error> {

@@ -126,9 +126,27 @@ curl -fsS https://notes.example.com/version
 
 Check: it prints JSON with a `version` field.
 
-### 6. Sign in
+### 6. Run the server check
+
+```sh
+docker compose exec aquamarine aquamarine-server check
+```
+
+It checks the settings, the database and its migrations, SMTP when it is set, the server's `/up`, and `/up` at the public address over HTTPS. It prints one line per check, and for each failure a line starting with `Next:` that says what to fix. Secret settings show only as `set` or `missing`, never their values.
+
+Check: it exits with status 0, and its last line says all checks passed. If a check fails, it exits with status 1. Fix the first failure, then run the check again.
+
+### 7. Sign in and connect an MCP client
 
 The person opens `https://notes.example.com` and signs in with the method from step 2. An agent can't do this step for them.
+
+To connect an MCP client, follow [MCP server](/docs/mcp) with the server's MCP URL, `https://notes.example.com/mcp`. Claude Code, for example:
+
+```sh
+claude mcp add --transport http aquamarine https://notes.example.com/mcp
+```
+
+Check: the client signs in through the browser, and its `tools/list` call returns a list of tools.
 
 ## Integrations
 
@@ -148,13 +166,42 @@ The homepage can take email addresses from people who want to hear when your ser
 
 Check: the homepage shows a "Notify me" form, and the Launch list group counts the addresses left in it. Export CSV still works after you turn the form off. Nothing is mailed to the addresses; send to them from the exported file.
 
-## Updating
+## Upgrading
+
+Take a backup first, as under [Backups](#backups). Then, in the directory with `compose.yml`:
 
 ```sh
 docker compose pull && docker compose up -d
 ```
 
-Migrations run on start. Check: `curl -fsS https://notes.example.com/version` prints the new version.
+The server applies new migrations when it starts. Going back to an older version after that isn't supported, so restore the backup instead.
+
+Check: `curl -fsS https://notes.example.com/version` prints the new version, and `docker compose exec aquamarine aquamarine-server check` passes.
+
+## Backups
+
+A backup has three parts: the database, the attachments and `aquamarine.env`. Keep it somewhere other than this server. The database and attachments are useless without the keys in `aquamarine.env`.
+
+```sh
+docker compose exec -T db pg_dump -U aquamarine -Fc aquamarine_production >aquamarine-db.dump
+docker compose exec -T aquamarine tar -czf - -C /app/storage . >aquamarine-files.tar.gz
+cp aquamarine.env aquamarine.env.backup
+```
+
+Check: `ls -l aquamarine-db.dump aquamarine-files.tar.gz` shows two files larger than zero bytes.
+
+To restore onto a new server, put `compose.yml` and the backed-up `aquamarine.env` in a new directory, start only the database, load the dump, then start the server:
+
+```sh
+docker compose up -d db
+docker compose exec -T db pg_restore -U aquamarine -d aquamarine_production --clean --if-exists <aquamarine-db.dump
+docker compose up -d aquamarine
+docker compose exec -T aquamarine tar -xzf - -C /app/storage <aquamarine-files.tar.gz
+```
+
+Check: `docker compose exec aquamarine aquamarine-server check` passes, and the notes open after signing in.
+
+With S3 storage (`AQUAMARINE_S3_BUCKET`), attachments are in the bucket, not in `/app/storage`. Back the bucket up with your provider's tools.
 
 ## Without compose
 
@@ -165,6 +212,8 @@ docker run -d --name aquamarine --restart unless-stopped --env-file aquamarine.e
 ```
 
 `docker run --env-file` keeps quotes as part of a value, so remove any single quotes `init` put around a password.
+
+Run the server check from step 6 with `docker exec aquamarine aquamarine-server check`.
 
 ## Without Docker
 
@@ -184,4 +233,10 @@ Write the settings with `./aquamarine-server init --host https://notes.example.c
 set -a && . ./aquamarine.env && set +a && AQUAMARINE_ENV=production AQUAMARINE_BIND=127.0.0.1:8080 AQUAMARINE_WEB_DIST="$PWD/aquamarine-web" AQUAMARINE_COMMUNITY_DIR="$PWD/community" ./aquamarine-server
 ```
 
-Check: `curl -fsS http://127.0.0.1:8080/up` succeeds. Then set up the reverse proxy as in step 4. Download the three files from the same release, and update them together. `SHA256SUMS` in the release lists their checksums.
+Check: `curl -fsS http://127.0.0.1:8080/up` succeeds. Then set up the reverse proxy as in step 4, and run the server check from step 6 with the same settings:
+
+```sh
+set -a && . ./aquamarine.env && set +a && AQUAMARINE_ENV=production AQUAMARINE_BIND=127.0.0.1:8080 ./aquamarine-server check
+```
+
+Download the three files from the same release, and update them together. `SHA256SUMS` in the release lists their checksums.

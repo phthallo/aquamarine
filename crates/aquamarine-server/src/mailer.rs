@@ -125,13 +125,31 @@ fn build(mail: &Mail) -> Result<Message, Failure> {
 /// unless the server is this machine, and PLAIN auth when a user is set.
 fn send_smtp(message: &Message) -> Result<(), Failure> {
     use lettre::Transport;
-    let address = std::env::var("AQUAMARINE_SMTP_ADDRESS").unwrap_or_default();
-    let port = std::env::var("AQUAMARINE_SMTP_PORT")
-        .ok()
+    let transport = smtp_transport(&|name| std::env::var(name).ok(), None)
+        .map_err(|error| Failure::Fail(error.into()))?;
+    transport.send(message).map(|_| ()).map_err(|error| {
+        // The error carries the server's reply, never the credentials.
+        let text = format!("SMTP delivery failed: {error}");
+        if error.is_permanent() {
+            Failure::Fail(text)
+        } else {
+            Failure::Retry(text)
+        }
+    })
+}
+
+/// The transport [`send_smtp`] sends with, from `AQUAMARINE_SMTP_*` as
+/// `var` reads them. `timeout` replaces lettre's default when given.
+pub(crate) fn smtp_transport(
+    var: &impl Fn(&str) -> Option<String>,
+    timeout: Option<std::time::Duration>,
+) -> Result<SmtpTransport, &'static str> {
+    let address = var("AQUAMARINE_SMTP_ADDRESS").unwrap_or_default();
+    let port = var("AQUAMARINE_SMTP_PORT")
         .and_then(|p| p.trim().parse().ok())
         .unwrap_or(587);
-    let tls = TlsParameters::new(address.clone())
-        .map_err(|_| Failure::Fail("the SMTP TLS settings are invalid".into()))?;
+    let tls =
+        TlsParameters::new(address.clone()).map_err(|_| "the SMTP TLS settings are invalid")?;
     // Optional STARTTLS can be stripped on the way, which would send the
     // password and the sign-in codes in the clear.
     let local = address == "localhost"
@@ -146,22 +164,17 @@ fn send_smtp(message: &Message) -> Result<(), Failure> {
     let mut builder = SmtpTransport::builder_dangerous(&address)
         .port(port)
         .tls(tls);
-    let user = std::env::var("AQUAMARINE_SMTP_USER").unwrap_or_default();
+    if timeout.is_some() {
+        builder = builder.timeout(timeout);
+    }
+    let user = var("AQUAMARINE_SMTP_USER").unwrap_or_default();
     if !user.trim().is_empty() {
-        let password = std::env::var("AQUAMARINE_SMTP_PASSWORD").unwrap_or_default();
+        let password = var("AQUAMARINE_SMTP_PASSWORD").unwrap_or_default();
         builder = builder
             .credentials(Credentials::new(user, password))
             .authentication(vec![Mechanism::Plain]);
     }
-    builder.build().send(message).map(|_| ()).map_err(|error| {
-        // The error carries the server's reply, never the credentials.
-        let text = format!("SMTP delivery failed: {error}");
-        if error.is_permanent() {
-            Failure::Fail(text)
-        } else {
-            Failure::Retry(text)
-        }
-    })
+    Ok(builder.build())
 }
 
 /// Action Mailer's `:file` delivery: the encoded message and a blank line,

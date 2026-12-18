@@ -147,12 +147,49 @@ jobs:
           curl -fsS -o /dev/null "$CONTRACT_BASE_URL/up"
           cargo test -p aquamarine-contract --test contract
 
+      # The "Without Docker" commands from /docs/self-hosting
+      # (crates/aquamarine-server/src/routes/docs/self-hosting.md) on the
+      # binary built above, in their own database, ending with the server
+      # check. A check with a wrong database password must fail.
+      - name: Self-hosting doc commands
+        run: |
+          dir="$RUNNER_TEMP/self-host"
+          mkdir -p "$dir"
+          cd "$dir"
+          ln -s "$GITHUB_WORKSPACE/target/debug/aquamarine-server" aquamarine-server
+          ln -s "$GITHUB_WORKSPACE/clients/app/dist" aquamarine-web
+          ln -s "$GITHUB_WORKSPACE/community" community
+          ./aquamarine-server init --host http://localhost:3972 --out . --github-client-id ci-id --github-client-secret ci-secret
+          PGPASSWORD=aquamarine psql -h 127.0.0.1 -U aquamarine -d aquamarine_contract -c 'CREATE DATABASE aquamarine_self_host'
+          sed -i -e 's/^AQUAMARINE_DATABASE_HOST=.*/AQUAMARINE_DATABASE_HOST=127.0.0.1/' \
+            -e 's/^AQUAMARINE_DATABASE_PASSWORD=.*/AQUAMARINE_DATABASE_PASSWORD=aquamarine/' \
+            -e 's/^AQUAMARINE_DATABASE_NAME=.*/AQUAMARINE_DATABASE_NAME=aquamarine_self_host/' aquamarine.env
+          # The job's DATABASE_URL would win over the AQUAMARINE_DATABASE_* lines.
+          unset DATABASE_URL
+          set -a && . ./aquamarine.env && set +a
+          export AQUAMARINE_ENV=production AQUAMARINE_BIND=127.0.0.1:3972
+          AQUAMARINE_WEB_DIST="$PWD/aquamarine-web" AQUAMARINE_COMMUNITY_DIR="$PWD/community" ./aquamarine-server >"$RUNNER_TEMP/self-host.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for _ in $(seq 60); do
+            curl -fsS -o /dev/null http://127.0.0.1:3972/up && break
+            sleep 2
+          done
+          curl -fsS -o /dev/null http://127.0.0.1:3972/up
+          ./aquamarine-server check
+          if AQUAMARINE_DATABASE_PASSWORD=wrong ./aquamarine-server check; then
+            echo "check passed with a wrong database password"
+            exit 1
+          fi
+
       - name: Upload the server log
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: contract-server-log
-          path: ${{ runner.temp }}/rust.log
+          path: |
+            ${{ runner.temp }}/rust.log
+            ${{ runner.temp }}/self-host.log
           if-no-files-found: ignore
 
   deny:

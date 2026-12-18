@@ -142,3 +142,10 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Route:** `go settings/about`
 - **Contains:** version and app information; under "Developer", subpage Diagnostics.
 - **Proof:** `diagnostics.test.ts`, `settings_sections.test.tsx`; `node script/drive.mjs go settings/about screenshot /tmp/x.png`
+
+## Server commands
+
+### Server check
+- **Reach:** `aquamarine-server check` on the server, or `docker compose exec aquamarine aquamarine-server check`; step 6 of `/docs/self-hosting`.
+- **Behaviour:** [server check](behaviour/external/server-check.md).
+- **Proof:** `cargo test -p aquamarine-server --lib check::`; the CI contract job's "Self-hosting doc commands" step runs the doc's commands and the check.

@@ -1,7 +1,7 @@
 use std::net::SocketAddr;
 use std::process::ExitCode;
 
-use aquamarine_server::{Config, app, migrate, queue, sweep_files, warn_of_private_hosts};
+use aquamarine_server::{Config, app, check, migrate, queue, sweep_files, warn_of_private_hosts};
 use sqlx::postgres::PgPoolOptions;
 use tracing_subscriber::filter::{LevelFilter, Targets};
 use tracing_subscriber::layer::SubscriberExt;
@@ -14,6 +14,9 @@ async fn main() -> ExitCode {
     let mut args = std::env::args().skip(1).peekable();
     if args.peek().is_some_and(|arg| arg == "init") {
         return init::main(args.skip(1));
+    }
+    if args.peek().is_some_and(|arg| arg == "check") {
+        return check::main(args.skip(1)).await;
     }
     // AQUAMARINE_LOG is a level (error, warn, info, debug, trace), optionally
     // followed by target=level overrides, as in `info,tower_http=debug`.

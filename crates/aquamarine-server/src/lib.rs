@@ -18,6 +18,7 @@ pub mod at_rest;
 pub mod auth;
 mod browser;
 mod changes;
+pub mod check;
 mod cors;
 mod dns;
 mod embed;
