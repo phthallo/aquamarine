@@ -1786,6 +1786,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
    negative margin keeps that padding out of the layout. */
 .title-heading { display: contents; }
 .doc .title-heading { display: grid; grid-template-columns: minmax(0, 1fr); margin: 0 0 8px; font-size: var(--text-display); font-weight: 700; line-height: 1.2; letter-spacing: -0.02em; color: var(--ink); }
+:root[data-phone="on"] .doc .title-heading { font-size: var(--text-page-title); }
 .doc .title-heading > *, .doc .title-heading::after { grid-area: 1 / 1; }
 .doc .title-heading::after { content: attr(data-value) " "; visibility: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
 .doc .title-input { display: block; font: inherit; letter-spacing: inherit; word-spacing: inherit; text-transform: inherit; color: inherit; border: 0; background: none; width: 100%; height: auto; min-height: 0; field-sizing: content; padding: 0 0 0.25em; margin: 0 0 -0.25em; outline: none; box-shadow: none; resize: none; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -2226,6 +2227,10 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .settings-list-row:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .settings-list-row .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .settings-list-row > svg { flex: none; color: var(--ink-3); }
+/* On phones the sections are a plain list: dividers between rows, no box. */
+:root[data-phone="on"] .settings .settings-list { gap: 12px; }
+:root[data-phone="on"] .settings-list ul { border: 0; border-radius: 0; background: none; }
+:root[data-phone="on"] .settings-list-heading, :root[data-phone="on"] .settings .settings-list-row { padding-inline: 0; }
 .page > header.settings-section-head { flex-direction: column; align-items: flex-start; gap: 4px; }
 .settings-back { display: inline-flex; align-items: center; gap: 4px; min-height: 44px; margin-left: -10px; padding: 0 10px 0 4px; border-radius: var(--radius); color: var(--accent-text); font-size: var(--text-base); text-decoration: none; }
 @media (hover: hover) and (pointer: fine) { .settings-back:hover { background: var(--state-hover); } }
@@ -3493,6 +3498,22 @@ button.ext-more { display: flex; margin: 12px auto 0; }
 @media (hover: hover) and (pointer: fine) { .week .head .day-note:hover { color: var(--ink); background: var(--surface-2); } }
 /* Fit day: the grid takes exactly the scroll area's height. */
 .calendar-page .week.fit { flex: 1 0 0; min-height: 0; }
+/* On phones the grid runs to the screen's edges with no box, and the range
+   heading drops to 18px so it fits beside the icon buttons. */
+:root[data-phone="on"] .widget-body.screen > .page.calendar-page, :root[data-phone="on"] .main > .page.wide.calendar-page { padding-inline: 0; }
+:root[data-phone="on"] .calendar-page > :not(.week-wrap) { margin-inline: 16px; }
+:root[data-phone="on"] .calendar-page .week-wrap { border: 0; border-radius: 0; }
+:root[data-phone="on"] .calendar-page .week > .head:first-child { border-left: 0; }
+:root[data-phone="on"] .calendar-page > header h1 { font-size: var(--text-xl); }
+/* The drawer lists the extensions, so the phone's More sheet leaves them out. */
+:root[data-phone="on"] .more-list > a.more-row[href^="#/ext/"] { display: none; }
+/* Focus on phones: the offer and the running task sit on the page, not in a card. */
+:root[data-phone="on"] .focus-card { border: 0; border-radius: 0; background: none; }
+:root[data-phone="on"] .focus-offer { padding-inline: 0; }
+:root[data-phone="on"] .focus-offer .footer { margin-inline: 0; }
+:root[data-phone="on"] .focus-card :is(.chips, .title-row, .meta, .subtasks) { padding-inline: 0; }
+:root[data-phone="on"] .focus-card .meter { margin-inline: 0; }
+:root[data-phone="on"] .focus-card .footer { padding-inline: 0; border-top: 0; }
 /* The focus screen centres in its pane rather than in the window. */
 .page:has(> .focus) { display: flex; flex-direction: column; min-height: 100%; box-sizing: border-box; }
 .page > .focus { flex: 1; min-height: 0; justify-content: safe center; }
@@ -3510,8 +3531,11 @@ button.ext-more { display: flex; margin: 12px auto 0; }
 /* Sized to its labels there, so each button is as wide as its own label. */
 [data-tile="compact"] .settings .row:not(.block) > .segment > button { flex: 1 0 auto; }
 [data-tile="compact"] .settings .row:not(.block) > :is(input:is([type="text"], [type="email"], [type="url"], [type="password"], [type="search"]), form.row) { flex-basis: 100%; width: 100%; margin-left: 0; }
+/* Wrapped, a column's line is as wide as its widest item, so the device-name
+   field and its Add button would run past the pane. */
+:is([data-tile="medium"], [data-tile="compact"]) .settings .row.add-row { flex-wrap: nowrap; }
 /* A checkbox or switch stays on its label's line, however long the hint. */
-:is([data-tile="medium"], [data-tile="compact"]) .settings .row:has(> input[type="checkbox"], > .switch-cell) { flex-wrap: nowrap; }
+:is([data-tile="medium"], [data-tile="compact"]) .settings .row:has(> input[type="checkbox"], > .switch-cell, > .pref-switch) { flex-wrap: nowrap; }
 [data-tile="medium"] :is(.page, .page.wide) { padding: 20px 16px 48px; }
 [data-tile="medium"] .page > header h1 { font-size: var(--text-3xl); }
 [data-tile="compact"] :is(.page, .page.wide) { padding: 16px 12px 40px; }
@@ -3637,6 +3661,9 @@ details.ext-more > summary.ext-more-button,
    frame's width stands in for the window's. */
 @media (max-width: 767.98px), (pointer: coarse) and (max-height: 500px) {
   .ext-html > header .btn-primary { border-color: var(--line-strong); background: var(--bg); color: var(--ink); }
+  /* Icon-only, it is a plain icon in the accent colour. Extension frames
+     don't get data-phone, so this keys off the media query too. */
+  :is([data-tile="compact"] .btn-primary.ext-adaptive[data-icon-only], [data-tile="medium"] .btn-primary.ext-adaptive[data-icon-only="medium"]) { border-color: transparent; background: transparent; color: var(--accent-text); }
 }
 @media (hover: hover) and (pointer: fine) {
   li:not(:hover, :focus-within) > .ext-row-menu > details.ext-more:not([open]) { opacity: 0; }

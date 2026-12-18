@@ -94,7 +94,7 @@ export function PreferenceControl(props: { field: PreferenceField; value: unknow
         </span>
       </Match>
       <Match when={props.field.type === "check"}>
-        <Toggle checked={current() === true} onChange={set}><SwitchControl size="sm" inputId={props.id} label={props.label}><SwitchThumb /></SwitchControl></Toggle>
+        <Toggle class="pref-switch" checked={current() === true} onChange={set}><SwitchControl size="sm" inputId={props.id} label={props.label}><SwitchThumb /></SwitchControl></Toggle>
       </Match>
       <Match when={props.field.type === "css"}>
         <CssField id={props.id} value={(current() as string) || ""} onChange={set} />

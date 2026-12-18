@@ -890,6 +890,27 @@ describe("canvas surface", () => {
     expect(freeArrows(saved()).slice(arrows).map((a) => [a.fromNode, a.fromSide, a.to])).toEqual([["W", "right", [600, 400]]]);
   });
 
+  it("keeps the view still when the keyboard opens over the card being written in while a pen draws", () => {
+    const vv = Object.assign(new EventTarget(), { offsetTop: 0, height: 600 });
+    Object.defineProperty(window, "visualViewport", { value: vv, configurable: true });
+    onTestFinished(() => { delete (window as { visualViewport?: unknown }).visualViewport; });
+    let slot!: InkSlot;
+    const { surface, key } = mount({ nodes: [card("A", 0), card("B", 0, 500)], edges: [] }, (s) => (slot = s));
+    key("Tab");
+    key("Tab");
+    key("Enter");
+    expect(surface.querySelector('[data-node="B"]')!.classList.contains("editing")).toBe(true);
+    const world = () => surface.querySelector<HTMLElement>(".canvas-world")!.style.transform;
+    const before = world();
+    const keyboard = (height: number) => { vv.height = height; vv.dispatchEvent(new Event("resize")); };
+    slot.setDrawing(true);
+    keyboard(250);
+    expect(world()).toBe(before);
+    slot.setDrawing(false);
+    keyboard(240);
+    expect(world()).not.toBe(before);
+  });
+
   it("ignores a finger on a handle while a pen is down, and puts back a resize a finger started once a pen comes down", () => {
     let slot!: InkSlot;
     const { surface, bodies } = mount({ nodes: [card("A", 0)], edges: [] }, (s) => (slot = s));

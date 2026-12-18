@@ -396,12 +396,13 @@ export default function Surface(props: SurfaceProps) {
     onCleanup(() => { ro?.disconnect(); root.removeEventListener("wheel", onWheel); root.removeEventListener("click", onClickCapture, true); window.removeEventListener("aquamarine-pinch", onPinch); });
     // A phone's keyboard opening over a card being written in: the browser
     // would scroll the page to the caret. Undo that and pan the card into the
-    // part left above the keyboard instead.
+    // part left above the keyboard instead. Not while a pen draws: the
+    // stroke would move away from the pen.
     const vv = window.visualViewport;
     if (!vv) return;
     const keyboard = () => {
       const id = editing();
-      if (!id) return;
+      if (!id || drawing) return;
       for (let el: HTMLElement | null = root.parentElement; el; el = el.parentElement) if (el.scrollTop) el.scrollTop = 0;
       const n = canvas().nodes.find((x) => x.id === id);
       if (n) reveal(n);
