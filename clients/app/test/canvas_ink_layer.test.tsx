@@ -371,4 +371,14 @@ describe("the canvas ink layer", () => {
     first.unmount();
     expect(calls).toEqual(["on", "on"]);
   });
+
+  it("clears the firmware's ink before turning it off when the canvas closes mid-stroke", () => {
+    const calls = supernote((on) => (on ? "on" : "off"));
+    const { send, press, unmount } = mount({ nodes: [], edges: [] });
+    press("p");
+    send("pointerover", { pointerType: "pen" });
+    send("pointerdown", { pointerType: "pen", pointerId: 7, clientX: 10, clientY: 10, pressure: 0.5, button: 0, buttons: 1 });
+    unmount();
+    expect(calls).toEqual(["on", "clear", "off"]);
+  });
 });

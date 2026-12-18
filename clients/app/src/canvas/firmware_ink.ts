@@ -98,8 +98,9 @@ export class FirmwareInk {
     try { this.b.clearFirmwareInk?.(); } catch { /* nothing to clear */ }
   }
 
+  // Cleared first: the firmware clears its layer only while its ink is on.
   dispose() {
-    this.set(false);
     this.clear();
+    this.set(false);
   }
 }
