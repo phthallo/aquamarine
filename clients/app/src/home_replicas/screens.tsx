@@ -1,10 +1,11 @@
 import { For, Show, type JSX } from "solid-js";
-import { CalendarDays, ChevronRight, FileText, Folder, FolderOpen, Square, Star, User } from "lucide-solid";
+import { Bell, CalendarDays, ChevronRight, Ellipsis, FileText, Folder, FolderOpen, Menu, Search, Square, Star, User } from "lucide-solid";
 import { render } from "../markdown";
 import { LABEL_SIZE, layoutLocal, polyPoints, type GraphNode, type LocalGraph } from "../link_graph_layout";
 import { TodayPreview, type PreviewDay } from "../ui/today_preview";
 import { BottomNav } from "../screens/bottom_nav";
 import { Button } from "../ui/button";
+import { IconButton } from "../ui/icon-button";
 import { RecordRow } from "../ui/record-row";
 import { Segmented } from "../ui/segmented";
 import { SuggestCard, SuggestChip } from "../ui/suggest-card";
@@ -239,9 +240,21 @@ function Devices() {
         <div class="devices-side"><Tree /></div>
         <div class="devices-main page">{note()}</div>
       </div>
-      <div class="devices-phone app-preview is-bare">
+      {/* The phone layout of screens/shell.tsx: the menu, the screen's name
+          and the bar's buttons, the note edge to edge, the review row
+          (screens/ai_inline.tsx) and the bottom bar. */}
+      <div class="devices-phone app-preview is-bare"><div class="devices-phone-screen">
+        <header class="mobile-bar">
+          <IconButton size="touch" label="Open sidebar"><Menu size={18} /></IconButton>
+          <div class="pane-title"><span>Notes</span></div>
+          <IconButton size="touch" label="Notifications"><Bell size={18} /></IconButton>
+          <IconButton size="touch" label="Search and commands"><Search size={18} /></IconButton>
+          <IconButton size="touch" label="More"><Ellipsis size={18} /></IconButton>
+        </header>
         <div class="devices-phone-body page">{note()}</div>
+        <div class="ai-review-bar"><span>1 change to review</span><span class="ai-review-go">Review</span></div>
         <BottomNav route="pages" trayOpen={false} onCapture={() => {}} />
+      </div>
       </div>
     </div>
   );

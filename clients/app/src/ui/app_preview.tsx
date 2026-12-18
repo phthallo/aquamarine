@@ -64,6 +64,14 @@ export function AppPreview(props: { day: PreviewDay; highlight?: "workspace" | "
   narrowQuery?.addEventListener("change", onNarrow);
   onCleanup(() => narrowQuery?.removeEventListener("change", onNarrow));
   const size = () => (narrow() ? PHONE : WIDE);
+  // The phone rules key off data-phone, which the shell sets. Without a
+  // shell (the sign-in pages) the preview sets it, and takes it off again.
+  const root = document.documentElement;
+  const ownsPhone = root.dataset.phone === undefined;
+  if (ownsPhone) {
+    createEffect(() => { root.dataset.phone = narrow() ? "on" : "off"; });
+    onCleanup(() => { delete root.dataset.phone; });
+  }
 
   let box!: HTMLDivElement;
   const [scale, setScale] = createSignal(1);
@@ -85,17 +93,19 @@ export function AppPreview(props: { day: PreviewDay; highlight?: "workspace" | "
   // The workspace switcher: the logo in the icon column, the name at the top
   // of the Notes panel, both as in screens/shell.tsx.
   const workspace = (o: { logo?: boolean } = {}) => (
-    <button type="button" class="workspace" classList={{ hl: props.highlight === "workspace" && (o.logo === false || narrow()) }} aria-label={`Switch workspace: ${props.day.workspace || "Workspace"}`}>
+    <button type="button" class="workspace" classList={{ hl: props.highlight === "workspace" && o.logo === false }} aria-label={`Switch workspace: ${props.day.workspace || "Workspace"}`}>
       <Show when={o.logo !== false}><Logo size={18} /></Show><span class="name">{props.day.workspace || "Workspace"}</span><ChevronDown size={12} class="caret" aria-hidden="true" />
     </button>
   );
   return (
     <div ref={box} class={`app-preview ${props.class ?? ""}`} style={{ height: `${size().height * scale()}px` }} aria-hidden="true" inert>
       <div class="app app-preview-frame" style={{ width: `${size().width}px`, height: `${size().height}px`, transform: `scale(${scale()})`, "--sidebar": "284px" }}>
-        {/* The phone bar and the desktop sidebar of screens/shell.tsx. */}
+        {/* The phone bar and the desktop sidebar of screens/shell.tsx. On a
+            phone the workspace switcher is in the drawer and the bar names
+            the screen. */}
         <header class="mobile-bar">
           <IconButton size="touch" label="Open sidebar"><Menu size={18} /></IconButton>
-          {workspace()}
+          <div class="pane-switch-slot"><div class="pane-title"><span>Today</span></div></div>
           <IconButton size="touch" label="Notifications"><Bell size={18} /></IconButton>
           <IconButton size="touch" label="Search and commands"><Search size={18} /></IconButton>
           <IconButton size="touch" label="More"><Ellipsis size={18} /></IconButton>

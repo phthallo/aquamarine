@@ -2,13 +2,13 @@
 
 ## Summary
 
-A window less than 768 px wide is a narrow window. The sidebar becomes a drawer that slides over the content, a top bar appears with a menu button, the pane labels and a search button, a round "Capture" button floats in the corner, and the panes are shown one at a time, picked from a row of labels in the top bar instead of being tiled. Widening the window back restores the tiled layout exactly, because the choice of pane is not saved.
+A window less than 768 px wide is a narrow window. The sidebar becomes a drawer that slides over the content, a top bar appears with a menu button, the shown screen's name, the notifications bell, a search button and a More button, a bottom bar holds Today, Lists, Capture, Calendar and Notes, and the panes are shown one at a time, picked from the name in the top bar instead of being tiled. The content runs to the screen's edges with no panel frame. Widening the window back restores the tiled layout exactly, because the choice of pane is not saved.
 
 Inside panes and dashboard cards, content adapts to the size of its own tile, not to the window. Tile sizes are in [panes and widgets](panes-and-widgets.md) and [today dashboard](../today/today-dashboard.md#modifiers). Narrow is a property of the window; compact is a property of a tile. A tile can be compact in a wide window.
 
 ## The simple case
 
-The user shrinks the window below 768 px. The sidebar disappears and a bar appears at the top with a menu button and a search button, and a round "Capture" button floats in the corner. They tap the menu button: the sidebar slides in from the left over a dimmed screen. They tap "Lists"; the drawer closes and the main view shows Lists.
+The user shrinks the window below 768 px. The sidebar disappears, a bar appears at the top with a menu button, the screen's name and a search button, and a bar appears at the bottom with the main screens. They tap the menu button: the sidebar slides in from the left over a dimmed screen. They tap "Lists"; the drawer closes and the main view shows Lists.
 
 ## The interaction, event by event
 
@@ -37,12 +37,15 @@ The drawer opens with the menu button, labelled "Open sidebar". It slides in ove
 ### While extended
 
 - The sidebar's side-resizer is hidden.
-- The top bar holds, in order: the menu button ("Open sidebar"), the pane labels (only when there is more than one pane) and the search button ("Search and commands"). Each button is 44 px square. The workspace button is only in the drawer.
-- The "Capture" button is a round floating button at the bottom right. It docks Today's tray at the bottom of the page ([quick capture](quick-capture.md)). It is hidden while a tray is shown, because that tray already has the write box, and while the docked AI panel or an AI card is open, so it does not cover their reply box and links. It is also hidden on Settings, while a dialog or sheet is open, and while a text field or the note editor has focus, so it does not cover a form's last field or button.
-- The notifications bell is in the top bar, before the search button, with a badge of the unread count ("9+" past nine). It and the palette entry "Notifications" open the list as a full-screen sheet ([notifications](notifications.md)). The sidebar header has no bell on a phone.
-- The More button's sheet lists, after AI and Focus, every sidebar entry that neither bar shows (Routines, Unscheduled, and each installed extension's views), whether or not the sidebar shows it, then Settings.
-- The footer (sync status, running focus, Settings) stays at the bottom of the window ([sync status](sync-status.md)).
-- With more than one pane, the top bar shows one label for the main view (named like the active tab) and one label per widget of every pane. The shown pane is underlined. Picking a label shows that pane, and for a widget label also selects that widget in its pane. Pane headers are hidden, so the labels are the only way to switch.
+- The top bar holds, in order: the menu button ("Open sidebar"), the shown screen's name, the notifications bell, the search button ("Search and commands") and the More button. Each button is 44 px square. The workspace button is only in the drawer. Back and Forward are in the bar only in e-ink mode; elsewhere the phone's own Back steps through the history.
+- An open note is named "Notes" in the bar; the note's title is its page's own heading. A page heading that only repeats the bar's name (such as "Today" on today's timeline, or an extension view's name) is kept for screen readers but not shown. A heading that adds to it, such as a date range or a settings section, is shown smaller.
+- The content has no panel frame: no gap, border or rounded corners around it. List rows are at least 44 px tall.
+- The bottom bar holds Today, Lists, Capture, Calendar and Notes. Capture docks Today's tray at the bottom of the page ([quick capture](quick-capture.md)).
+- While AI changes wait and none of their rows is in view, a row above the bottom bar reads "2 changes to review", with "Review" at its end ([AI bar](../ai/ai-bar.md)). It takes its own room, so it covers nothing, and hides while the keyboard is up.
+- The notifications bell has a badge of the unread count ("9+" past nine). It and the palette entry "Notifications" open the list as a full-screen sheet ([notifications](notifications.md)). The sidebar header has no bell on a phone.
+- The More button's sheet lists, after AI and Focus, every sidebar entry that neither bar shows (Routines and Unscheduled), then Settings, the open tabs, sync status and Sign out. Extension views are not repeated there: the drawer lists them.
+- Sync problems show as a strip under the top bar ([sync status](sync-status.md)); there is no footer.
+- With more than one pane, the screen's name in the top bar opens a menu with one entry for the main view (named like the active tab) and one per widget of every pane. Picking an entry shows that pane, and for a widget also selects that widget in its pane. Pane headers are hidden, so the menu is the only way to switch.
 - The tab strip keeps working ([tabs](tabs.md)).
 
 ### Finishing
@@ -55,8 +58,9 @@ The drawer opens with the menu button, labelled "Open sidebar". It slides in ove
 
 | Variant | Set at the start | Changed while extended |
 |---|---|---|
-| One pane only (the main view) | No pane labels in the top bar. | Adding a widget makes the labels appear. |
-| Several panes | Labels for the main view and every widget. | Removing widgets reduces them. |
+| One pane only (the main view) | The top bar shows the screen's name as plain text. | Adding a widget turns the name into the pane menu. |
+| Several panes | The name opens a menu with the main view and every widget. | Removing widgets reduces it. |
+| E-ink mode | Back and Forward come first in the top bar. | Follows the setting. |
 | Window widened to 768 px or more | Tiled layout returns with the saved sizes. | Same; the drawer is closed by the layout change (not confirmed). |
 | Tile compact, medium or full | Decided by the tile's width, not the window's. | Follows the tile when it is resized. |
 | Short tile (under 420 px tall) | Marked short. | Follows the tile. |
