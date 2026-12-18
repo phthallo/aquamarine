@@ -11,7 +11,7 @@ import { confirm, withUnopenedKeys } from "./confirm";
 import { deleteWorkspace } from "./takedown";
 import { hostFor } from "../extensions/hosts";
 import { DangerRow, Row, SwitchRow } from "./settings/row";
-import { inTauri } from "../platform";
+import { askToNotify, inTauri } from "../platform";
 import { TOKENS } from "../theme";
 import { ManagersOnly, Pref, PrefRow } from "./settings/prefs";
 import { Members } from "./settings/members";
@@ -189,6 +189,37 @@ function Email(props: { store: Store }) {
       <h2>Email</h2>
       <PrefRow store={props.store} name="daily_report_email" label="Today's summary at the end of the workday" />
       <PrefRow store={props.store} name="weekly_report_email" label="Weekly report on Sunday" />
+    </div>
+  );
+}
+
+// The member's own: each member of a shared workspace sets these.
+function Notifications(props: { store: Store }) {
+  const store = useStore(props.store);
+  const on = (name: string) => store().preferences[name] === true;
+  // A browser asks for leave to notify only from a user's own change.
+  const ask = (e: Event) => {
+    const target = e.target as HTMLSelectElement;
+    if (target.id === "pref-event_reminder" && target.value !== "off") void askToNotify();
+  };
+  return (
+    <div class="group" onChange={ask}>
+      <h2>Notifications</h2>
+      <PrefRow store={props.store} name="event_reminder" />
+      <PrefRow store={props.store} name="quiet_hours" />
+      <Show when={on("quiet_hours")}>
+        <Row label="Quiet from" for="pref-quiet_start">
+          <div class="row">
+            <Pref store={props.store} name="quiet_start" label="From" />
+            <span class="muted">to</span>
+            <Pref store={props.store} name="quiet_end" label="Until" />
+          </div>
+        </Row>
+      </Show>
+      <PrefRow store={props.store} name="digest" />
+      <Show when={on("digest")}>
+        <PrefRow store={props.store} name="digest_at" />
+      </Show>
     </div>
   );
 }
@@ -523,6 +554,7 @@ function SectionBody(props: { store: Store; extension?: string | undefined; work
       </Match>
       <Match when={tab() === "Workday"}>
         <Workday store={props.store} />
+        <Notifications store={props.store} />
         <Email store={props.store} />
       </Match>
       <Match when={tab() === "Behaviour"}>

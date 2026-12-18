@@ -1,12 +1,13 @@
 //! `/notifications` (`Api::V1::NotificationsController` and the
 //! `Notification` model). A notification is for one member, or for every
 //! member when `user_id` is null; each member marks it read for themselves
-//! in `notification_reads`.
+//! in `notification_reads`. A member's quiet hours and digest hold a new one
+//! back from them in `notification_holds` until it is released.
 use aquamarine_core::api::notifications::Notification;
 use axum::extract::{Path, State};
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
-use chrono::NaiveDateTime;
+use chrono::{NaiveDateTime, NaiveTime, TimeDelta, TimeZone};
 use chrono_tz::Tz;
 use serde::Deserialize;
 use serde_json::Value;
@@ -18,7 +19,7 @@ use crate::auth::{Controller, Ctx, Rule};
 use crate::changes::Changes;
 use crate::params::{self, Params, Patch};
 use crate::webhooks::Events;
-use crate::{ApiError, AppState, time};
+use crate::{ApiError, AppState, preferences, time};
 
 pub struct NotificationsController;
 
@@ -37,6 +38,12 @@ pub fn router() -> Router<AppState> {
 
 /// A task's reminder (`crate::reminders`).
 pub(crate) const TASK_REMINDER: &str = "task_reminder";
+/// An event's reminder (`crate::reminders`).
+pub(crate) const EVENT_REMINDER: &str = "event_reminder";
+/// The notifications a member's digest bundled ([`release_due`]).
+pub(crate) const DIGEST: &str = "digest";
+/// Kinds tied to a time, which a digest never waits for.
+const URGENT: &[&str] = &[TASK_REMINDER, EVENT_REMINDER];
 /// An invited person joined; sent to the owner and admins (`accounts`).
 pub(crate) const MEMBER_JOINED: &str = "member_joined";
 
@@ -45,6 +52,8 @@ pub(crate) const EXTENSION_UPDATED: &str = "extension_updated";
 
 const KINDS: &[&str] = &[
     MEMBER_JOINED,
+    EVENT_REMINDER,
+    DIGEST,
     EXTENSION_UPDATED,
     "routine_due",
     "sync_error",
@@ -155,13 +164,16 @@ pub(crate) async fn retitle(
     Ok(())
 }
 
-/// Logs a new notification in `changes`, so that a client that syncs shows
-/// it without reloading. No workflow watches notifications.
+/// Holds a new notification back from each member whose quiet hours or
+/// digest it falls in ([`hold`]), and logs it in `changes`, so that a
+/// client that syncs shows it without reloading. No workflow watches
+/// notifications.
 pub(crate) async fn logged(
     conn: &mut PgConnection,
     account: Uuid,
     id: Uuid,
 ) -> Result<(), sqlx::Error> {
+    hold(conn, account, id).await?;
     let mut changes = Changes::new(account);
     changes.created("Notification", id);
     // A notification causes no webhook event and no provider push.
@@ -170,11 +182,15 @@ pub(crate) async fn logged(
 }
 
 /// The notifications member `$2` of workspace `$1` sees, with their own
-/// `read_at`.
+/// `read_at`. One held back from them is left out until it is released,
+/// and is then dated from its release.
 pub(crate) const VISIBLE: &str = "SELECT n.id, n.kind, n.title, n.body, n.path, n.data, \
-     r.read_at, n.created_at FROM notifications n LEFT JOIN notification_reads r \
+     r.read_at, COALESCE(h.released_at, n.created_at) AS created_at \
+     FROM notifications n LEFT JOIN notification_reads r \
      ON r.notification_id = n.id AND r.user_id = $2 \
-     WHERE n.account_id = $1 AND (n.user_id IS NULL OR n.user_id = $2)";
+     LEFT JOIN notification_holds h ON h.notification_id = n.id AND h.user_id = $2 \
+     WHERE n.account_id = $1 AND (n.user_id IS NULL OR n.user_id = $2) \
+     AND (h.notification_id IS NULL OR h.released_at IS NOT NULL)";
 
 fn json(row: &PgRow, zone: Tz) -> Result<Notification, sqlx::Error> {
     Ok(Notification {
@@ -199,7 +215,8 @@ pub(crate) async fn list(
     zone: Tz,
 ) -> Result<Vec<Notification>, sqlx::Error> {
     sqlx::query(&format!(
-        "{VISIBLE} ORDER BY r.read_at IS NULL DESC, n.created_at DESC LIMIT 50"
+        "{VISIBLE} ORDER BY r.read_at IS NULL DESC, \
+         COALESCE(h.released_at, n.created_at) DESC LIMIT 50"
     ))
     .bind(account)
     .bind(user)
@@ -377,4 +394,373 @@ pub(crate) async fn mark_read(
         set_read_at(conn, &mut changes, row, user, Some(now)).await?;
     }
     Ok(changes.save(conn).await?)
+}
+
+/// A member's quiet hours and digest, read in the workspace's zone.
+pub(crate) struct Delivery {
+    zone: Tz,
+    /// From and until, local times; an end before the start is the next
+    /// day's.
+    quiet: Option<(NaiveTime, NaiveTime)>,
+    digest: Option<NaiveTime>,
+}
+
+impl Delivery {
+    /// From the workspace's preferences and the member's own.
+    pub(crate) fn of(workspace: &Value, member: &Value) -> Self {
+        let stored = preferences::merge(workspace, member);
+        let on = |key| preferences::get(&stored, key) == Value::Bool(true);
+        let clock = |key| {
+            NaiveTime::parse_from_str(&preferences::text(&preferences::get(&stored, key)), "%H:%M")
+                .ok()
+        };
+        let quiet = match (clock("quiet_start"), clock("quiet_end")) {
+            (Some(from), Some(until)) if on("quiet_hours") && from != until => Some((from, until)),
+            _ => None,
+        };
+        Self {
+            zone: time::zone_of(&stored),
+            quiet,
+            digest: clock("digest_at").filter(|_| on("digest")),
+        }
+    }
+
+    /// When a notification of `kind` made at `at` (UTC) reaches the member,
+    /// in UTC: at the next digest when it waits for one, moved on to the
+    /// end of quiet hours when that falls in them; `at` when nothing holds
+    /// it.
+    pub(crate) fn release_at(&self, at: NaiveDateTime, kind: &str) -> NaiveDateTime {
+        let made = self.zone.from_utc_datetime(&at).naive_local();
+        let mut local = made;
+        if let Some(digest) = self.digest.filter(|_| !URGENT.contains(&kind)) {
+            local = made.date().and_time(digest);
+            if local < made {
+                local += TimeDelta::days(1);
+            }
+        }
+        if let Some(until) = self.quiet_end(local) {
+            local = until;
+        }
+        if local == made {
+            at
+        } else {
+            time::local(self.zone, local).max(at)
+        }
+    }
+
+    /// The end of the quiet hours local time `at` falls in, if it does.
+    fn quiet_end(&self, at: NaiveDateTime) -> Option<NaiveDateTime> {
+        let (from, until) = self.quiet?;
+        let clock = at.time();
+        let day = at.date();
+        if from < until {
+            (from <= clock && clock < until).then(|| day.and_time(until))
+        } else if clock >= from {
+            Some((day + TimeDelta::days(1)).and_time(until))
+        } else {
+            (clock < until).then(|| day.and_time(until))
+        }
+    }
+}
+
+/// Holds notification `id` back from each member it is for whose quiet
+/// hours or digest it falls in. [`release_due`] releases it.
+async fn hold(conn: &mut PgConnection, account: Uuid, id: Uuid) -> Result<(), sqlx::Error> {
+    let row = sqlx::query("SELECT user_id, kind, created_at FROM notifications WHERE id = $1")
+        .bind(id)
+        .fetch_one(&mut *conn)
+        .await?;
+    let user: Option<Uuid> = row.try_get("user_id")?;
+    let kind: String = row.try_get("kind")?;
+    let at: NaiveDateTime = row.try_get("created_at")?;
+    let workspace = preferences::of_account(conn, account).await?;
+    let members = sqlx::query(
+        "SELECT user_id, preferences FROM memberships \
+         WHERE account_id = $1 AND ($2::uuid IS NULL OR user_id = $2)",
+    )
+    .bind(account)
+    .bind(user)
+    .fetch_all(&mut *conn)
+    .await?;
+    for member in members {
+        let release =
+            Delivery::of(&workspace, &member.try_get("preferences")?).release_at(at, &kind);
+        if release > at {
+            sqlx::query(
+                "INSERT INTO notification_holds (notification_id, user_id, release_at) \
+                 VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
+            )
+            .bind(id)
+            .bind(member.try_get::<Uuid, _>("user_id")?)
+            .bind(release)
+            .execute(&mut *conn)
+            .await?;
+        }
+    }
+    Ok(())
+}
+
+/// At most this many held notifications a run.
+const RELEASE_BATCH: i64 = 2000;
+
+/// Releases the held notifications whose time came, read again against
+/// each member's preferences now, so that turning quiet hours or the
+/// digest off releases what they held at the next run. When a member's
+/// digest releases two or more at once, they are marked read for that
+/// member and one `digest` notification names them. Runs with the
+/// reminders job, once a minute.
+pub(crate) async fn release_due(pool: &sqlx::PgPool) -> Result<(), sqlx::Error> {
+    let now = time::now();
+    let mut tx = pool.begin().await?;
+    let rows = sqlx::query(
+        "SELECT h.notification_id, h.user_id, h.release_at, n.account_id, n.kind, n.title, \
+           n.created_at, a.preferences AS workspace, m.preferences AS member \
+         FROM notification_holds h JOIN notifications n ON n.id = h.notification_id \
+         JOIN accounts a ON a.id = n.account_id \
+         LEFT JOIN memberships m ON m.account_id = n.account_id AND m.user_id = h.user_id \
+         WHERE h.released_at IS NULL \
+         ORDER BY h.release_at, n.created_at LIMIT $1 \
+         FOR UPDATE OF h SKIP LOCKED",
+    )
+    .bind(RELEASE_BATCH)
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut due: Vec<Due> = Vec::new();
+    for row in &rows {
+        let id: Uuid = row.try_get("notification_id")?;
+        let user: Uuid = row.try_get("user_id")?;
+        let Some(member) = row.try_get::<Option<Value>, _>("member")? else {
+            // The member left.
+            sqlx::query(
+                "DELETE FROM notification_holds WHERE notification_id = $1 AND user_id = $2",
+            )
+            .bind(id)
+            .bind(user)
+            .execute(&mut *tx)
+            .await?;
+            continue;
+        };
+        let delivery = Delivery::of(&row.try_get("workspace")?, &member);
+        let kind: String = row.try_get("kind")?;
+        let release = delivery.release_at(row.try_get("created_at")?, &kind);
+        if release > now {
+            if release != row.try_get::<NaiveDateTime, _>("release_at")? {
+                sqlx::query(
+                    "UPDATE notification_holds SET release_at = $3 \
+                     WHERE notification_id = $1 AND user_id = $2",
+                )
+                .bind(id)
+                .bind(user)
+                .bind(release)
+                .execute(&mut *tx)
+                .await?;
+            }
+            continue;
+        }
+        due.push(Due {
+            id,
+            account: row.try_get("account_id")?,
+            user,
+            bundled: delivery.digest.is_some() && !URGENT.contains(&kind.as_str()),
+            title: row.try_get("title")?,
+        });
+    }
+    // A stable sort keeps each member's in the order they were made.
+    due.sort_by_key(|d| (d.account, d.user));
+    for group in due.chunk_by(|a, b| (a.account, a.user) == (b.account, b.user)) {
+        let (account, user) = (group[0].account, group[0].user);
+        let bundled: Vec<&Due> = group.iter().filter(|d| d.bundled).collect();
+        let digest = bundled.len() >= 2;
+        let mut changes = Changes::new(account);
+        for d in group {
+            sqlx::query(
+                "UPDATE notification_holds SET released_at = $3 \
+                 WHERE notification_id = $1 AND user_id = $2",
+            )
+            .bind(d.id)
+            .bind(user)
+            .bind(now)
+            .execute(&mut *tx)
+            .await?;
+            if digest && d.bundled {
+                sqlx::query(
+                    "INSERT INTO notification_reads (notification_id, user_id, read_at) \
+                     VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
+                )
+                .bind(d.id)
+                .bind(user)
+                .bind(now)
+                .execute(&mut *tx)
+                .await?;
+            }
+            changes.created("Notification", d.id);
+        }
+        if digest {
+            let (title, body) = digest_text(bundled.iter().map(|d| d.title.as_str()));
+            // Inserted without `logged`: the digest is never held itself.
+            let id: Uuid = sqlx::query_scalar(
+                "INSERT INTO notifications (account_id, user_id, kind, title, body, path, \
+                 created_at, updated_at) VALUES ($1, $2, $3, $4, $5, NULL, $6, $6) RETURNING id",
+            )
+            .bind(account)
+            .bind(user)
+            .bind(DIGEST)
+            .bind(cut(&title))
+            .bind(cut(&body))
+            .bind(now)
+            .fetch_one(&mut *tx)
+            .await?;
+            changes.created("Notification", id);
+        }
+        let _ = changes.save(&mut tx).await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+/// A held notification whose time came.
+struct Due {
+    id: Uuid,
+    account: Uuid,
+    user: Uuid,
+    /// Whether the member's digest waited for it.
+    bundled: bool,
+    title: String,
+}
+
+/// A digest's title and body: how many it bundles, and their titles.
+fn digest_text<'a>(titles: impl ExactSizeIterator<Item = &'a str>) -> (String, String) {
+    let count = titles.len();
+    let body = titles.collect::<Vec<_>>().join(" · ");
+    (format!("Digest · {count} notifications"), body)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn at(text: &str) -> NaiveDateTime {
+        NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M").unwrap()
+    }
+
+    /// When a notification made at local time `made` in `zone` reaches a
+    /// member with preferences `member`, as a local time.
+    fn reaches(zone: &str, member: Value, made: &str, kind: &str) -> String {
+        let delivery = Delivery::of(&json!({ "timezone": zone }), &member);
+        let utc = time::local(time::zone(zone), at(made));
+        let release = delivery.release_at(utc, kind);
+        time::zone(zone)
+            .from_utc_datetime(&release)
+            .naive_local()
+            .format("%Y-%m-%d %H:%M")
+            .to_string()
+    }
+
+    const OTHER: &str = MEMBER_JOINED;
+
+    #[test]
+    fn quiet_hours_hold_a_notification_until_they_end_in_the_workspace_zone() {
+        let night = json!({ "quiet_hours": true, "quiet_start": "22:00", "quiet_end": "07:00" });
+        let lunch = json!({ "quiet_hours": true, "quiet_start": "13:00", "quiet_end": "14:00" });
+        let cases = [
+            (&night, "2026-12-18 23:30", "2026-12-19 07:00"),
+            (&night, "2026-12-18 03:00", "2026-12-18 07:00"),
+            (&night, "2026-12-18 22:00", "2026-12-19 07:00"),
+            (&night, "2026-12-18 07:00", "2026-12-18 07:00"),
+            (&night, "2026-12-18 12:00", "2026-12-18 12:00"),
+            (&lunch, "2026-12-18 13:30", "2026-12-18 14:00"),
+            (&lunch, "2026-12-18 14:00", "2026-12-18 14:00"),
+        ];
+        for (member, made, expected) in cases {
+            assert_eq!(
+                reaches("Australia/Sydney", member.clone(), made, OTHER),
+                expected,
+                "{made}"
+            );
+        }
+        // Reminders are held too: quiet means quiet.
+        assert_eq!(
+            reaches(
+                "Australia/Sydney",
+                night.clone(),
+                "2026-12-18 23:30",
+                TASK_REMINDER
+            ),
+            "2026-12-19 07:00"
+        );
+    }
+
+    #[test]
+    fn quiet_hours_and_digest_are_the_members_own_and_off_unless_turned_on() {
+        let made = "2026-12-18 23:30";
+        // Off by default, with a start equal to the end, or set on the
+        // workspace rather than the member.
+        assert_eq!(reaches("UTC", json!({}), made, OTHER), made);
+        let empty = json!({ "quiet_hours": true, "quiet_start": "22:00", "quiet_end": "22:00" });
+        assert_eq!(reaches("UTC", empty, made, OTHER), made);
+        let workspace = json!({ "timezone": "UTC", "quiet_hours": true, "digest": true });
+        let delivery = Delivery::of(&workspace, &json!({}));
+        assert_eq!(delivery.release_at(at(made), OTHER), at(made));
+    }
+
+    #[test]
+    fn a_digest_holds_what_is_not_urgent_until_the_next_digest_time() {
+        let digest = json!({ "digest": true, "digest_at": "08:00" });
+        let zone = "Australia/Sydney";
+        assert_eq!(
+            reaches(zone, digest.clone(), "2026-12-18 09:00", OTHER),
+            "2026-12-19 08:00"
+        );
+        assert_eq!(
+            reaches(zone, digest.clone(), "2026-12-18 07:00", OTHER),
+            "2026-12-18 08:00"
+        );
+        for kind in [TASK_REMINDER, EVENT_REMINDER] {
+            assert_eq!(
+                reaches(zone, digest.clone(), "2026-12-18 09:00", kind),
+                "2026-12-18 09:00"
+            );
+        }
+        // A digest time inside quiet hours waits for their end.
+        let both = json!({ "digest": true, "digest_at": "06:00",
+            "quiet_hours": true, "quiet_start": "22:00", "quiet_end": "07:00" });
+        assert_eq!(
+            reaches(zone, both, "2026-12-18 12:00", OTHER),
+            "2026-12-19 07:00"
+        );
+    }
+
+    #[test]
+    fn hold_times_follow_daylight_saving_changes() {
+        // London springs forward on 29 March 2026: 08:00 that day is 07:00
+        // UTC, 22 hours after 09:00 GMT the day before.
+        let digest = json!({ "digest": true, "digest_at": "08:00" });
+        let delivery = Delivery::of(&json!({ "timezone": "Europe/London" }), &digest);
+        assert_eq!(
+            delivery.release_at(at("2026-03-28 09:00"), OTHER),
+            at("2026-03-29 07:00")
+        );
+        // Sydney skips 02:00 to 03:00 on 4 October 2026: a quiet end of
+        // 02:30 is read an hour later, 03:30 AEDT. Made at 01:30 AEST.
+        let quiet = json!({ "quiet_hours": true, "quiet_start": "01:00", "quiet_end": "02:30" });
+        let delivery = Delivery::of(&json!({ "timezone": "Australia/Sydney" }), &quiet);
+        assert_eq!(
+            delivery.release_at(at("2026-10-03 15:30"), OTHER),
+            at("2026-10-03 16:30")
+        );
+        // Sydney repeats 02:00 to 03:00 on 5 April 2026: the first 02:30,
+        // still AEDT, ends quiet hours. Made at 01:30 AEDT.
+        assert_eq!(
+            delivery.release_at(at("2026-04-04 14:30"), OTHER),
+            at("2026-04-04 15:30")
+        );
+    }
+
+    #[test]
+    fn a_digest_names_how_many_it_bundles_and_their_titles() {
+        let (title, body) = digest_text(["Updated People to 1.2", "Lee joined"].into_iter());
+        assert_eq!(title, "Digest · 2 notifications");
+        assert_eq!(body, "Updated People to 1.2 · Lee joined");
+    }
 }

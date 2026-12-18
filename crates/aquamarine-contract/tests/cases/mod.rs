@@ -12,6 +12,7 @@ mod integrations;
 mod keys;
 mod live;
 mod mcp;
+mod notifications;
 mod pages;
 mod projects;
 mod published;
@@ -62,6 +63,7 @@ pub fn all() -> Vec<Case> {
         mcp::CASES,
         sync::CASES,
         diagnostics::CASES,
+        notifications::CASES,
     ]
     .into_iter()
     .flat_map(|cases| cases.iter().copied())

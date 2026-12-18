@@ -90,8 +90,8 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 
 ### Workday
 - **Route:** `go settings/workday`
-- **Contains:** work hours and days, focus length, default task length, email.
-- **Proof:** `settings.test.tsx`; `node script/drive.mjs go settings/workday screenshot /tmp/x.png`
+- **Contains:** work hours and days, focus length, default task length, notifications (event reminders, quiet hours, daily digest), email.
+- **Proof:** `settings.test.tsx`, `reminder_alerts.test.ts`, contract `notifications/*`; `node script/drive.mjs go settings/workday screenshot /tmp/x.png`
 
 ### Behaviour
 - **Route:** `go settings/behaviour`

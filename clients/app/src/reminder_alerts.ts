@@ -1,13 +1,15 @@
-// Shows a task reminder the server sent as a system notification, once per
-// device. Reminders reach the device with the next sync, so one shows up to
-// a sync late; one older than FRESH_MS (the device was off or offline) only
-// stays in the notifications list.
+// Shows a task or event reminder or a digest the server sent as a system
+// notification, once per device. They reach the device with the next sync,
+// so one shows up to a sync late; one older than FRESH_MS (the device was
+// off or offline) only stays in the notifications list. One held for quiet
+// hours is dated from its release.
 
 import type { Store } from "./store";
 import type { Notification } from "./types";
 import { systemNotify } from "./platform";
 
 export const TASK_REMINDER = "task_reminder";
+const ALERTED = [TASK_REMINDER, "event_reminder", "digest"];
 const FRESH_MS = 10 * 60 * 1000;
 const KEPT = 200;
 const shownKey = (account: string) => `reminders_shown:${account}`;
@@ -15,7 +17,7 @@ const shownKey = (account: string) => `reminders_shown:${account}`;
 // The reminders to show now: fresh, unread and not shown on this device.
 export function dueAlerts(notifications: Iterable<Notification>, shown: Set<string>, now = Date.now()) {
   return [...notifications].filter((n) =>
-    n.kind === TASK_REMINDER && !n.read_at && !shown.has(n.id) && now - Date.parse(n.created_at) <= FRESH_MS);
+    ALERTED.includes(n.kind) && !n.read_at && !shown.has(n.id) && now - Date.parse(n.created_at) <= FRESH_MS);
 }
 
 export function watchReminders(store: Store, notify = systemNotify) {

@@ -15,7 +15,7 @@ This document also owns the Settings screen itself: its fourteen tabs and how th
 
 Preferences come in two kinds, and the server decides which kind a key is (`MEMBER_KEYS` in `crates/aquamarine-server/src/preferences.rs`).
 
-- **Each member's own**, which follow that member to every device and change nothing for anyone else: theme, accent, font, density, panels, widgets, start page, task view, custom CSS and its extension switch, the two double-click settings, the Tasks filter, the pane layout, the Today dashboard, the sidebar's link order, hidden links and width, the theme colours, the theme style, saved themes, the two report emails and the model that answers on the Search page (`ask_model`).
+- **Each member's own**, which follow that member to every device and change nothing for anyone else: theme, accent, font, density, panels, widgets, start page, task view, custom CSS and its extension switch, the two double-click settings, the Tasks filter, the pane layout, the Today dashboard, the sidebar's link order, hidden links and width, the theme colours, the theme style, saved themes, the two report emails, the model that answers on the Search page (`ask_model`), and the "Notifications" group: event reminders, quiet hours and the daily digest.
 - **The workspace's**, which every member sees with the same value: the workday fields (Start, End, Days, Time zone, Clock, Dates, Week starts, Link style, Focus length, Default task length), "Tasks from the journal" and the integration sync interval.
 
 Every member can change their own. Only the owner and admins can change the workspace's; a plain member sees those controls greyed out under "Only the workspace owner and admins can change these." ([members](members.md) for roles).
@@ -132,8 +132,15 @@ Under the heading "Theme" are the theme presets ([theme](theme.md)). There is no
 | Days | Seven one-letter toggles in a row, M to S, each named "Monday" to "Sunday" | any set | Monday to Friday | The days that count as work days in the week report. |
 | Focus length | Number, "min" | 5 to 240 | 25 | The length of a focus session started without a length, when the task has none. |
 | Default task length | Number, "min" | 5 to 240 | 30 | The length counted for a task that has none, in the planner and in Today's planned time. |
+| Notifications: Event reminders | Select | Off, When it starts, 5, 10, 15 or 30 min before, 1 hour before | 10 min before | Each member's own choice. When an event's reminder comes ([notifications](../shell/notifications.md)). |
+| Notifications: Quiet hours | Switch | on or off | off | Each member's own choice. Holds notifications back between the two times below. |
+| Notifications: Quiet from | Two times, "From" and "Until", with "to" between | any times | 22:00 to 07:00 | Shown only while "Quiet hours" is on. An "Until" earlier than "From" ends the next day; two equal times hold nothing. |
+| Notifications: Daily digest | Switch | on or off | off | Each member's own choice. Holds notifications that are not reminders for one digest a day. |
+| Notifications: Digest at | Time | any time | 08:00 | Shown only while "Daily digest" is on. |
 | Email: Today's summary at the end of the workday | Switch | on or off | off | Each member's own choice. |
 | Email: Weekly report on Sunday | Switch | on or off | off | Each member's own choice. |
+
+The "Notifications" rows sit in their own group headed "Notifications", between the workday rows and "Email", and are not greyed out for a plain member. Their times are read in the workspace's time zone, as there is no time zone per member. What they do is in [notifications](../shell/notifications.md).
 
 The two "Email" rows sit in their own group headed "Email", below the rows above, and are not greyed out for a plain member. The daily summary goes to each member who switched it on, at the first check at or after "End" in the workspace's time zone. The server checks every 15 minutes, so an "End" of 17:30 sends between 17:30 and 17:45. The weekly report goes to each member who switched it on, on Sunday in the 18:00 hour, workspace time. Slack's plan for the next day is posted at the same time as the daily summary, whether or not anyone ticked the box.
 

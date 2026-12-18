@@ -1,6 +1,6 @@
 //! Preferences as `Account::Preferences#preference` reads them: the stored
-//! value or the default, cast by kind. Look, layout, click and report email
-//! keys are each member's own and live in `memberships.preferences`; the
+//! value or the default, cast by kind. Look, layout, click, report email
+//! and notification keys are each member's own and live in `memberships.preferences`; the
 //! rest belong to the workspace and live in `accounts.preferences`.
 use serde_json::{Map, Value, json};
 use sqlx::PgConnection;
@@ -48,6 +48,12 @@ const MEMBER_KEYS: &[&str] = &[
     "task_owner",
     "ai_after_outside_send",
     "ai_after_sealed_send",
+    "quiet_hours",
+    "quiet_start",
+    "quiet_end",
+    "digest",
+    "digest_at",
+    "event_reminder",
 ];
 
 pub(crate) fn member_key(key: &str) -> bool {
@@ -91,6 +97,8 @@ const BOOLEANS: &[&str] = &[
     "weekly_report_email",
     "double_click_new_tab",
     "custom_css_in_extensions",
+    "quiet_hours",
+    "digest",
 ];
 const INTEGERS: &[&str] = &[
     "focus_minutes",
@@ -127,8 +135,11 @@ const HASHES: &[(&str, Option<&[&str]>)] = &[
 const SEND_RULES: &[&str] = &["ask", "allow", "block"];
 const JOURNAL_SWEEP: &[&str] = &["off", "17:00", "18:00", "19:00", "20:00", "21:00", "22:00"];
 
+/// How long before an event starts its reminder comes, in minutes.
+pub(crate) const EVENT_REMINDER: &[&str] = &["off", "0", "5", "10", "15", "30", "60"];
+
 /// `Account::Preferences::DEFAULTS`, in its order.
-fn defaults() -> [(&'static str, Value); 41] {
+fn defaults() -> [(&'static str, Value); 47] {
     [
         ("theme", json!("system")),
         ("accent", json!("orange")),
@@ -194,6 +205,16 @@ fn defaults() -> [(&'static str, Value); 41] {
         // the workspace, and after it read encrypted notes.
         ("ai_after_outside_send", json!("ask")),
         ("ai_after_sealed_send", json!("block")),
+        // Notifications that come between `quiet_start` and `quiet_end`
+        // wait for the end, in the workspace's zone.
+        ("quiet_hours", json!(false)),
+        ("quiet_start", json!("22:00")),
+        ("quiet_end", json!("07:00")),
+        // Notifications that are not urgent wait for one digest a day at
+        // `digest_at`.
+        ("digest", json!(false)),
+        ("digest_at", json!("08:00")),
+        ("event_reminder", json!("10")),
     ]
 }
 
@@ -302,7 +323,8 @@ pub(crate) fn errors(stored: &Value) -> Vec<String> {
     let mut add = |key: &str, message: &str| {
         errors.push(format!("{} {message}", humanize(key)));
     };
-    let inclusions: [(&str, &[&str]); 16] = [
+    let inclusions: [(&str, &[&str]); 17] = [
+        ("event_reminder", EVENT_REMINDER),
         ("task_owner", &["mine", "everyone"]),
         ("ai_after_outside_send", SEND_RULES),
         ("ai_after_sealed_send", SEND_RULES),
@@ -346,7 +368,13 @@ pub(crate) fn errors(stored: &Value) -> Vec<String> {
         add("timezone", "is not included in the list");
     }
     let clock = regex::Regex::new(r"^[0-9]{2}:[0-9]{2}$").expect("a valid pattern");
-    for key in ["work_start", "work_end"] {
+    for key in [
+        "work_start",
+        "work_end",
+        "quiet_start",
+        "quiet_end",
+        "digest_at",
+    ] {
         if !clock.is_match(&text(key)) {
             add(key, "is invalid");
         }
@@ -498,7 +526,7 @@ mod tests {
             "custom_css": null
         });
         let prefs = all(&stored);
-        assert_eq!(prefs.len(), 41);
+        assert_eq!(prefs.len(), 47);
         assert_eq!(prefs["ai_after_sealed_send"], "block");
         assert_eq!(prefs["link_style"], "wikilink");
         assert_eq!(prefs["task_owner"], "mine");

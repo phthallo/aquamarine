@@ -10,6 +10,8 @@ const reminder = (over: Record<string, unknown> = {}) => ({
 describe("dueAlerts", () => {
   it.each([
     ["a fresh unread reminder", reminder(), [], ["n1"]],
+    ["an event reminder", reminder({ kind: "event_reminder" }), [], ["n1"]],
+    ["a digest", reminder({ kind: "digest" }), [], ["n1"]],
     ["one already shown on this device", reminder(), ["n1"], []],
     ["one already read", reminder({ read_at: "2026-12-11T08:59:30Z" }), [], []],
     ["one from before the device came back online", reminder({ created_at: "2026-12-11T08:40:00Z" }), [], []],

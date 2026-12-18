@@ -1,13 +1,18 @@
-//! Task reminders: the `REMINDERS_DUE` job sends each task's reminder as a
-//! notification once its time comes. A task's time is its scheduled time,
-//! or the workspace's "Work starts" time in its zone on its due date; the reminder
-//! comes `reminder_minutes` before it.
+//! Task and event reminders: the `REMINDERS_DUE` job sends each task's
+//! reminder as a notification once its time comes. A task's time is its
+//! scheduled time, or the workspace's "Work starts" time in its zone on its
+//! due date; the reminder comes `reminder_minutes` before it. Each member
+//! is also reminded of every event that starts at a time, the member's
+//! `event_reminder` minutes before it. The same job releases notifications
+//! held for quiet hours and digests.
 use chrono::{NaiveDate, NaiveDateTime, NaiveTime, TimeDelta, TimeZone};
 use chrono_tz::Tz;
+use serde_json::Value;
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
 use crate::queue::Failure;
+use crate::routes::calendar;
 use crate::routes::notifications::{self, ForMember};
 use crate::{preferences, time};
 
@@ -54,10 +59,19 @@ fn when(scheduled_at: Option<NaiveDateTime>, due_on: Option<NaiveDate>, zone: Tz
     }
 }
 
-/// The `REMINDERS_DUE` job, once a minute. Each task is claimed in the
-/// transaction that sends its notification, so two servers never send one
-/// twice.
+/// The `REMINDERS_DUE` job, once a minute.
 pub(crate) async fn send_due(pool: &PgPool) -> Result<(), Failure> {
+    // Released first, so a failure in either kind of reminder never keeps
+    // held notifications waiting.
+    notifications::release_due(pool).await?;
+    send_tasks(pool).await?;
+    send_events(pool).await?;
+    Ok(())
+}
+
+/// Each task is claimed in the transaction that sends its notification, so
+/// two servers never send one twice.
+async fn send_tasks(pool: &PgPool) -> Result<(), Failure> {
     let now = time::now();
     let mut tx = pool.begin().await?;
     // Due dates are read a day ahead: the zone decides the exact time.
@@ -148,6 +162,128 @@ pub(crate) async fn send_due(pool: &PgPool) -> Result<(), Failure> {
     Ok(())
 }
 
+/// The longest `event_reminder` lead, in minutes.
+const EVENT_LEAD_MAX: i64 = 60;
+/// An event reminder found this long after the event started is not sent.
+const EVENT_LATE: TimeDelta = TimeDelta::minutes(5);
+/// What an event's reminder is titled when the server cannot read its
+/// title: a sealed event's is end-to-end encrypted.
+const UNTITLED_EVENT: &str = "Event";
+
+/// A member's `event_reminder`: minutes before an event starts, or `None`
+/// when off.
+fn event_lead(stored: &Value) -> Option<i64> {
+    preferences::text(&preferences::get(stored, "event_reminder"))
+        .parse()
+        .ok()
+}
+
+/// Whether an occurrence starting at `starts` is due its reminder `lead`
+/// minutes before, at `now`: from that time until shortly after it starts.
+fn event_due(starts: NaiveDateTime, lead: i64, now: NaiveDateTime) -> bool {
+    starts - TimeDelta::minutes(lead) <= now && now <= starts + EVENT_LATE
+}
+
+/// What an event's reminder is titled. Nothing of a sealed event's text
+/// reaches it.
+fn event_title(event: &calendar::Starting) -> &str {
+    match event.title.as_deref() {
+        Some(title) if !event.sealed && !title.trim().is_empty() => title,
+        _ => UNTITLED_EVENT,
+    }
+}
+
+/// Reminds each member of the events starting soon. All-day events get
+/// none, nor does an event made for a task that has a reminder of its own.
+/// A repeating event's occurrences are each reminded once: the
+/// `event_reminders` row is claimed in the transaction that sends it.
+async fn send_events(pool: &PgPool) -> Result<(), Failure> {
+    let now = time::now();
+    let (from, to) = (now - EVENT_LATE, now + TimeDelta::minutes(EVENT_LEAD_MAX));
+    sqlx::query("DELETE FROM event_reminders WHERE starts_at < $1")
+        .bind(now - TimeDelta::days(1))
+        .execute(pool)
+        .await?;
+    let accounts: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT DISTINCT account_id FROM calendar_events WHERE all_day = false \
+           AND (recurrence IS NOT NULL OR (starts_at >= $1 AND starts_at <= $2))",
+    )
+    .bind(from)
+    .bind(to)
+    .fetch_all(pool)
+    .await?;
+    for account in accounts {
+        let mut tx = pool.begin().await?;
+        let workspace = preferences::of_account(&mut tx, account).await?;
+        let zone = time::zone_of(&workspace);
+        let members: Vec<(Uuid, i64)> =
+            sqlx::query("SELECT user_id, preferences FROM memberships WHERE account_id = $1")
+                .bind(account)
+                .fetch_all(&mut *tx)
+                .await?
+                .iter()
+                .map(|row| {
+                    let stored = preferences::merge(&workspace, &row.try_get("preferences")?);
+                    Ok((row.try_get("user_id")?, event_lead(&stored)))
+                })
+                .collect::<Result<Vec<(Uuid, Option<i64>)>, sqlx::Error>>()?
+                .into_iter()
+                .filter_map(|(user, lead)| lead.map(|lead| (user, lead)))
+                .collect();
+        if members.is_empty() {
+            continue;
+        }
+        let events = calendar::starting(&mut tx, account, (from, to), zone).await?;
+        let tasks: Vec<Uuid> = events.iter().filter_map(|e| e.task_id).collect();
+        let reminded_tasks: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM tasks WHERE id = ANY($1) AND reminder_minutes IS NOT NULL",
+        )
+        .bind(&tasks)
+        .fetch_all(&mut *tx)
+        .await?;
+        for event in events {
+            if event.all_day || event.task_id.is_some_and(|t| reminded_tasks.contains(&t)) {
+                continue;
+            }
+            for &(user, lead) in &members {
+                if !event_due(event.starts_at, lead, now) {
+                    continue;
+                }
+                let claimed = sqlx::query(
+                    "INSERT INTO event_reminders (event_id, user_id, starts_at, created_at) \
+                     VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING",
+                )
+                .bind(event.id)
+                .bind(user)
+                .bind(event.starts_at)
+                .bind(now)
+                .execute(&mut *tx)
+                .await?
+                .rows_affected()
+                    > 0;
+                if !claimed {
+                    continue;
+                }
+                let local = zone.from_utc_datetime(&event.starts_at).naive_local();
+                notifications::notify_member(
+                    &mut tx,
+                    ForMember {
+                        account,
+                        user,
+                        kind: notifications::EVENT_REMINDER,
+                        title: event_title(&event),
+                        body: Some(&format!("Starts at {}", local.format("%H:%M"))),
+                        path: &format!("/{account}/today"),
+                    },
+                )
+                .await?;
+            }
+        }
+        tx.commit().await?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -180,6 +316,42 @@ mod tests {
             Some(at("2026-12-10 20:30"))
         );
         assert_eq!(work_start(&serde_json::json!({})), DAY_START);
+    }
+
+    #[test]
+    fn an_event_is_reminded_from_the_members_lead_until_just_after_it_starts() {
+        let starts = at("2026-12-18 05:00");
+        let lead = |stored: serde_json::Value| event_lead(&stored);
+        assert_eq!(lead(serde_json::json!({})), Some(10));
+        assert_eq!(lead(serde_json::json!({ "event_reminder": "off" })), None);
+        assert_eq!(lead(serde_json::json!({ "event_reminder": "0" })), Some(0));
+        let cases = [
+            (10, "2026-12-18 04:49", false),
+            (10, "2026-12-18 04:50", true),
+            (0, "2026-12-18 04:59", false),
+            (0, "2026-12-18 05:00", true),
+            (60, "2026-12-18 05:05", true),
+            (60, "2026-12-18 05:06", false),
+        ];
+        for (lead, now, due) in cases {
+            assert_eq!(event_due(starts, lead, at(now)), due, "{lead} min, {now}");
+        }
+    }
+
+    #[test]
+    fn a_sealed_events_reminder_carries_none_of_its_text() {
+        let event = |title: Option<&str>, sealed| calendar::Starting {
+            id: Uuid::nil(),
+            task_id: None,
+            title: title.map(str::to_string),
+            sealed,
+            starts_at: at("2026-12-18 05:00"),
+            all_day: false,
+        };
+        assert_eq!(event_title(&event(Some("Dentist"), false)), "Dentist");
+        assert_eq!(event_title(&event(Some("Dentist"), true)), UNTITLED_EVENT);
+        assert_eq!(event_title(&event(Some(""), true)), UNTITLED_EVENT);
+        assert_eq!(event_title(&event(None, false)), UNTITLED_EVENT);
     }
 
     #[test]

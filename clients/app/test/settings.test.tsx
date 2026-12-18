@@ -44,9 +44,10 @@ const type = (input: HTMLInputElement, value: string) => { input.value = value; 
 describe("settings", () => {
   it("gives every preference a control on some tab or one of its subpages", async () => {
     // Search answers on, as their model is offered only then, and one
-    // connection, as the sync interval is shown only then.
+    // connection, as the sync interval is shown only then. Quiet hours and
+    // the digest on, as their times are shown only then.
     const connection = { status: "connected", connected: true, team_name: null, last_synced_at: null, last_error: null, settings: {} };
-    const { el, show } = await open({ font: "serif", work_days: ["monday"], focus_minutes: 25, ai_enabled: true, timezone: "Europe/London", custom_css: "", double_click_new_tab: true }, undefined,
+    const { el, show } = await open({ font: "serif", work_days: ["monday"], focus_minutes: 25, ai_enabled: true, timezone: "Europe/London", custom_css: "", double_click_new_tab: true, quiet_hours: true, digest: true }, undefined,
       { connections: [{ provider: "github", name: "GitHub", summary: "", configured: true, settings: [], connection }] });
     expect([...el.querySelectorAll("[role=tab]")].map((t) => t.textContent)).toEqual([
       "General", "Appearance", "Workday", "Behaviour", "Models and tools", "Workflows", "History",

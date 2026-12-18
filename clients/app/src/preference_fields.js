@@ -56,6 +56,12 @@ export const PREFERENCE_GROUPS = [
     fields: [
       { key: "daily_report_email", label: "Email me today's summary at the end of the workday", type: "check" },
       { key: "weekly_report_email", label: "Email the weekly report on Sunday", type: "check" },
+      { key: "event_reminder", label: "Event reminders", type: "select", options: [["off", "Off"], ["0", "When it starts"], ["5", "5 min before"], ["10", "10 min before"], ["15", "15 min before"], ["30", "30 min before"], ["60", "1 hour before"]] },
+      { key: "quiet_hours", label: "Quiet hours", type: "check" },
+      { key: "quiet_start", label: "From", type: "time" },
+      { key: "quiet_end", label: "Until", type: "time" },
+      { key: "digest", label: "Daily digest", type: "check" },
+      { key: "digest_at", label: "Digest at", type: "time" },
       { key: "sync_interval_minutes", label: "Sync integrations every", type: "number", min: 5, max: 120, unit: "min" }
     ]
   },

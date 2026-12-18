@@ -11,7 +11,7 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::get;
 use axum::{Json, Router};
-use chrono::{Datelike, Days, NaiveDate, NaiveDateTime};
+use chrono::{Datelike, Days, NaiveDate, NaiveDateTime, TimeDelta};
 use chrono_tz::Tz;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -1301,6 +1301,43 @@ pub(crate) async fn occurring_json(
     found.truncate(limit);
     found.iter_mut().for_each(|e| e.open(keys));
     serialize_all(conn, &found, zone).await
+}
+
+/// An event occurrence that starts in a window, as reminders read it.
+pub(crate) struct Starting {
+    pub(crate) id: Uuid,
+    pub(crate) task_id: Option<Uuid>,
+    /// The title column: blank on a sealed event.
+    pub(crate) title: Option<String>,
+    pub(crate) sealed: bool,
+    pub(crate) starts_at: NaiveDateTime,
+    pub(crate) all_day: bool,
+}
+
+/// The occurrences of [`occurring`] that start in `from..=to`, unopened.
+pub(crate) async fn starting(
+    conn: &mut PgConnection,
+    account: Uuid,
+    (from, to): (NaiveDateTime, NaiveDateTime),
+    zone: Tz,
+) -> Result<Vec<Starting>, sqlx::Error> {
+    Ok(
+        occurring(conn, account, from, to + TimeDelta::seconds(1), zone)
+            .await?
+            .into_iter()
+            .filter_map(|e| {
+                let starts_at = e.starts_at.filter(|s| (from..=to).contains(s))?;
+                Some(Starting {
+                    id: e.id,
+                    task_id: e.task_id,
+                    sealed: e.sealed(),
+                    title: e.title,
+                    starts_at,
+                    all_day: e.all_day.unwrap_or(false),
+                })
+            })
+            .collect(),
+    )
 }
 
 /// `CalendarEvent.occurring`: events overlapping `from..to`, a repeating

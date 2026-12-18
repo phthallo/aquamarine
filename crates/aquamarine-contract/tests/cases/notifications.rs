@@ -1,0 +1,224 @@
+//! Quiet hours, digests and event reminders (`src/routes/notifications.rs`,
+//! `src/reminders.rs`).
+use aquamarine_contract::{Env, Outcome, Workspace};
+use chrono::{NaiveDateTime, TimeDelta, Utc};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use super::{Case, case, run_job};
+
+pub const CASES: &[Case] = &[
+    case("notifications/quiet-hours-hold-per-member", quiet_hours),
+    case("notifications/digest-bundles-held-ones", digest),
+    case(
+        "notifications/event-reminders-once-and-sealed-untitled",
+        event_reminders,
+    ),
+];
+
+const REMINDERS: &str = "RemindersDueJob";
+
+fn now() -> NaiveDateTime {
+    Utc::now().naive_utc()
+}
+
+fn clock(at: NaiveDateTime) -> String {
+    at.format("%H:%M").to_string()
+}
+
+/// Lee, a second member of `owner`'s workspace, with no preferences set.
+fn second_member<'a>(env: &'a Env, owner: &Workspace) -> Result<Workspace<'a>, String> {
+    let (identity, user, email, token) = env.identity("lee", Some("Lee"))?;
+    let user = user.ok_or("no user")?;
+    env.member(owner.account_id, user, 0)?;
+    Ok(Workspace {
+        env,
+        account_id: owner.account_id,
+        identity_id: identity,
+        user_id: user,
+        email,
+        token,
+    })
+}
+
+/// An event row starting at `starts`, sealed as a device seals one: the
+/// text columns blank and the text in `ciphertext`.
+fn event(
+    env: &Env,
+    account: Uuid,
+    title: &str,
+    starts: NaiveDateTime,
+    sealed: bool,
+    recurrence: Option<&str>,
+) -> Result<Uuid, String> {
+    env.insert(
+        sqlx::query(
+            "INSERT INTO calendar_events (account_id, title, starts_at, ends_at, all_day, \
+             ciphertext, key_version, recurrence, created_at, updated_at) \
+             VALUES ($1, $2, $3, $4, false, $5, $6, $7, now(), now()) RETURNING id",
+        )
+        .bind(account)
+        .bind(if sealed { "" } else { title }.to_string())
+        .bind(starts)
+        .bind(starts + TimeDelta::minutes(30))
+        .bind(sealed.then(|| "c2VhbGVk".to_string()))
+        .bind(sealed.then_some(1))
+        .bind(recurrence.map(str::to_string)),
+    )
+}
+
+/// The member's notifications of `kind`, as `[title, body, read]`.
+fn listed(ws: &Workspace, kind: &str) -> Result<Vec<Value>, String> {
+    let list = ws.get("/notifications")?;
+    list.status(200)?;
+    Ok(list
+        .body
+        .as_array()
+        .map(|all| {
+            all.iter()
+                .filter(|n| n["kind"] == json!(kind))
+                .map(|n| json!([n["title"], n["body"], !n["read_at"].is_null()]))
+                .collect()
+        })
+        .unwrap_or_default())
+}
+
+/// A reminder that comes during Kim's quiet hours waits for their end; Lee,
+/// who set none, gets hers at once. Turning quiet hours off releases it at
+/// the next run, dated from then.
+fn quiet_hours(env: &Env) -> Outcome {
+    let kim = env.workspace()?;
+    let lee = second_member(env, &kim)?;
+    let start = now();
+    kim.patch(
+        "/me",
+        json!({ "preferences": { "quiet_hours": true,
+            "quiet_start": clock(start - TimeDelta::hours(1)),
+            "quiet_end": clock(start + TimeDelta::hours(2)) } }),
+    )?
+    .ok()?;
+    lee.get("/me")?
+        .same("/account/preferences/quiet_hours", json!(false))?;
+    let starts = start + TimeDelta::minutes(3);
+    event(env, kim.account_id, "Standup", starts, false, None)?;
+    run_job(env, REMINDERS, json!({}))?;
+    let body = format!("Starts at {}", clock(starts));
+    let expected = vec![json!(["Standup", body, false])];
+    if listed(&lee, "event_reminder")? != expected {
+        return Err(format!("Lee got {:?}", listed(&lee, "event_reminder")?));
+    }
+    if !listed(&kim, "event_reminder")?.is_empty() {
+        return Err("Kim got a reminder during her quiet hours".into());
+    }
+    kim.patch("/me", json!({ "preferences": { "quiet_hours": false } }))?
+        .ok()?;
+    run_job(env, REMINDERS, json!({}))?;
+    if listed(&kim, "event_reminder")? != expected {
+        return Err(format!(
+            "Kim's reminder was not released: {:?}",
+            listed(&kim, "event_reminder")?
+        ));
+    }
+    let list = kim.get("/notifications")?;
+    let dated = list.at("/0/created_at").as_str().unwrap_or_default();
+    let dated = chrono::DateTime::parse_from_rfc3339(dated)
+        .map_err(|e| format!("created_at {dated}: {e}"))?
+        .naive_utc();
+    if dated < start {
+        return Err(format!(
+            "the released reminder is dated {dated}, before {start}"
+        ));
+    }
+    Ok(())
+}
+
+/// A held notification for one member, made `ago` before now.
+fn held(ws: &Workspace, title: &str, ago: TimeDelta) -> Result<Uuid, String> {
+    let made = now() - ago;
+    let id = ws.env.insert(
+        sqlx::query(
+            "INSERT INTO notifications (account_id, user_id, kind, title, created_at, \
+             updated_at) VALUES ($1, $2, 'extension_updated', $3, $4, $4) RETURNING id",
+        )
+        .bind(ws.account_id)
+        .bind(ws.user_id)
+        .bind(title.to_string())
+        .bind(made),
+    )?;
+    ws.env.exec(
+        sqlx::query(
+            "INSERT INTO notification_holds (notification_id, user_id, release_at) \
+             VALUES ($1, $2, $3)",
+        )
+        .bind(id)
+        .bind(ws.user_id)
+        .bind(made + TimeDelta::hours(1)),
+    )?;
+    Ok(id)
+}
+
+/// Two notifications held for Kim's digest come out at its time as one
+/// unread digest naming them, with the two marked read.
+fn digest(env: &Env) -> Outcome {
+    let kim = env.workspace()?;
+    let at = now();
+    kim.patch(
+        "/me",
+        json!({ "preferences": { "digest": true,
+            "digest_at": clock(at - TimeDelta::minutes(30)) } }),
+    )?
+    .ok()?;
+    held(&kim, "Updated People to 1.2", TimeDelta::hours(3))?;
+    held(&kim, "Updated Recipes to 1.4", TimeDelta::minutes(150))?;
+    if !listed(&kim, "extension_updated")?.is_empty() {
+        return Err("held notifications are listed".into());
+    }
+    run_job(env, REMINDERS, json!({}))?;
+    let digests = listed(&kim, "digest")?;
+    let expected = vec![json!([
+        "Digest · 2 notifications",
+        "Updated People to 1.2 · Updated Recipes to 1.4",
+        false
+    ])];
+    if digests != expected {
+        return Err(format!("digest: {digests:?}"));
+    }
+    let bundled = listed(&kim, "extension_updated")?;
+    if bundled.len() != 2 || bundled.iter().any(|n| n[2] != json!(true)) {
+        return Err(format!("bundled: {bundled:?}"));
+    }
+    Ok(())
+}
+
+/// Each occurrence of a repeating event is reminded once, however often
+/// the job runs. A sealed event's reminder carries none of its text, and a
+/// member with reminders off gets none.
+fn event_reminders(env: &Env) -> Outcome {
+    let kim = env.workspace()?;
+    let lee = second_member(env, &kim)?;
+    lee.patch("/me", json!({ "preferences": { "event_reminder": "off" } }))?
+        .ok()?;
+    let starts = now() + TimeDelta::minutes(4);
+    event(
+        env,
+        kim.account_id,
+        "Walk",
+        starts - TimeDelta::days(2),
+        false,
+        Some("daily"),
+    )?;
+    event(env, kim.account_id, "Therapy", starts, true, None)?;
+    run_job(env, REMINDERS, json!({}))?;
+    run_job(env, REMINDERS, json!({}))?;
+    let body = json!(format!("Starts at {}", clock(starts)));
+    let mut got = listed(&kim, "event_reminder")?;
+    got.sort_by_key(|n| n[0].to_string());
+    let expected = vec![json!(["Event", body, false]), json!(["Walk", body, false])];
+    if got != expected {
+        return Err(format!("Kim got {got:?}"));
+    }
+    if !listed(&lee, "event_reminder")?.is_empty() {
+        return Err("Lee turned event reminders off but got one".into());
+    }
+    Ok(())
+}
