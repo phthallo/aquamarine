@@ -119,6 +119,17 @@
 @container (max-width: 600px) {
   .canvas-zoom > .icon-btn { display: none; }
 }
+/* Phones and e-ink: the title and actions are a strip above the surface, and
+   the pen tools and zoom a strip along its bottom, with no boxes or shadows. */
+:is(:root[data-phone="on"], :root[data-eink="on"]) .canvas-page { display: flex; flex-direction: column; }
+:is(:root[data-phone="on"], :root[data-eink="on"]) .canvas-page > .canvas-surface { position: relative; inset: auto; flex: 1; min-height: 0; }
+:is(:root[data-phone="on"], :root[data-eink="on"]) .canvas-head { position: sticky; top: 0; left: auto; right: auto; z-index: 1; order: -1; flex: none; pointer-events: auto; align-items: center; gap: 4px; padding: 4px 8px 4px 12px; border-bottom: 1px solid var(--line); background: var(--bg); }
+:is(:root[data-phone="on"], :root[data-eink="on"]) .canvas-head > .canvas-pill { padding: 0; border: 0; background: none; box-shadow: none; }
+:is(:root[data-phone="on"], :root[data-eink="on"]) .canvas-head > .canvas-title { flex: 1 1 auto; max-width: none; }
+:is(:root[data-phone="on"], :root[data-eink="on"]) .canvas-page.listed { padding-top: 0; }
+:is(:root[data-phone="on"], :root[data-eink="on"]) .canvas-page.listed > .canvas-head { margin-inline: -12px; }
+:is(:root[data-phone="on"], :root[data-eink="on"]) .canvas-ink-tools { left: 0; right: 0; bottom: 0; translate: none; max-width: none; padding: 0 72px 0 8px; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: var(--bg); box-shadow: none; }
+:is(:root[data-phone="on"], :root[data-eink="on"]) .canvas-zoom { right: 0; bottom: 0; z-index: 1; border: 0; border-radius: 0; background: none; box-shadow: none; }
 .canvas-selection-bar { position: absolute; translate: -50% -100%; z-index: 1; white-space: nowrap; }
 .canvas-selection-bar.below { translate: -50% 0; }
 .canvas-connect-hint { padding: 0 8px; font-size: var(--text-sm); color: var(--ink-2); }

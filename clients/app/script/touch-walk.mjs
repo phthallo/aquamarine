@@ -364,7 +364,9 @@ for (const size of sizes) {
 
   await scene(size, "canvas-controls", async ({ page, check, shot }) => {
     await go(page, `page/${canvas.id}`);
-    const rects = await page.evaluate(() => [".canvas-ink-tools", ".canvas-zoom"].map((s) => { const r = document.querySelector(s)?.getBoundingClientRect(); return r && { x: r.x, right: r.right, y: r.y, bottom: r.bottom }; }));
+    // The toolbar's controls, not its box: on phones and e-ink the box is a
+    // full-width strip that the zoom control sits on.
+    const rects = await page.evaluate(() => [".canvas-ink-tools > :last-child", ".canvas-zoom"].map((s) => { const r = document.querySelector(s)?.getBoundingClientRect(); return r && { x: r.x, right: r.right, y: r.y, bottom: r.bottom }; }));
     check(rects.every(Boolean), "no toolbar or zoom pill");
     const [tools, zoom] = rects;
     if (tools && zoom) check(!(tools.x < zoom.right && zoom.x < tools.right && tools.y < zoom.bottom && zoom.y < tools.bottom), `the toolbar (..${Math.round(tools.right)}) runs under the zoom pill (${Math.round(zoom.x)}..)`);

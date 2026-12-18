@@ -3645,6 +3645,9 @@ details.ext-more > summary.ext-more-button,
    frame's width stands in for the window's. */
 @media (max-width: 767.98px), (pointer: coarse) and (max-height: 500px) {
   .ext-html > header .btn-primary { border-color: var(--line-strong); background: var(--bg); color: var(--ink); }
+  /* Icon-only, it is a plain icon in the accent colour. Extension frames
+     don't get data-phone, so this keys off the media query too. */
+  :is([data-tile="compact"] .btn-primary.ext-adaptive[data-icon-only], [data-tile="medium"] .btn-primary.ext-adaptive[data-icon-only="medium"]) { border-color: transparent; background: transparent; color: var(--accent-text); }
 }
 @media (hover: hover) and (pointer: fine) {
   li:not(:hover, :focus-within) > .ext-row-menu > details.ext-more:not([open]) { opacity: 0; }
