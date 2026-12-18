@@ -111,6 +111,7 @@ pub fn app(pool: PgPool, at_rest: at_rest::Key, files: Arc<files::Files>) -> Rou
         .merge(routes::attachments::router())
         .merge(routes::suggestion_decisions::router())
         .merge(routes::page_ai_comments::router())
+        .merge(routes::ink::router())
         .merge(routes::publishing_domains::router())
         .merge(routes::routines::router())
         .merge(routes::settings_tags::router())

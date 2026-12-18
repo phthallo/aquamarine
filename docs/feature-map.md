@@ -65,6 +65,12 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Proof:** `pages.test.tsx`, `note_history.test.tsx`, `publish.test.tsx`, `wikilink_rename.test.ts`; `node script/drive.mjs go page/new screenshot /tmp/x.png`
 - **In the editor:** `@` then Tab (or a name) links a person, note or task, and `+` links a project (`reference_picker.tsx`; `editor.test.ts` "shows Tab to link after a record trigger …", `extensions.test.tsx` "lists people, notes and tasks after @ …"). Fenced code in a known language is coloured in edit mode, read mode and on published pages by core's `markdown/highlight.rs` (`cargo test -p aquamarine-core highlight`, `--test markdown fenced_code`; `editor.test.ts` "colours a code block …", `markdown.test.js` "colours fenced code …").
 
+### Handwriting
+- **Reach:** Settings › AI › While writing › Handwriting (per device). Then a pen writes on a note in read mode and on a saved task's notes; the note toolbar's Pen button lets a mouse write.
+- **Route:** `go page/<id>` in read mode; a task opened from Lists.
+- **Behaviour:** [handwriting](behaviour/notes/handwriting.md).
+- **Proof:** `cargo test -p aquamarine-core ink::`; contract cases `ink/groups`, `ink/invalid`, `ink/scopes`, `ink/changes`, `ink/follows-its-target`, `ink/sealed`; `ink.test.ts`.
+
 ### Tag
 - **Reach:** a tag chip on a task, note or card, or a tag in the sidebar or Settings Tags.
 - **Route:** `go tag/<name>`

@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, onCleanup, For, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, lazy, onCleanup, For, Show, Suspense } from "solid-js";
 import { Dynamic } from "solid-js/web";
 import { useStore } from "../solid";
 import { isLocal, type Store } from "../store";
@@ -32,6 +32,10 @@ import { PRIORITIES, REPEATS } from "../task_choices";
 import { parseLine } from "../quick_parse";
 import { discardDraft } from "./tasks";
 import { wasmLoaded, wasmReady } from "../wasm";
+import { handwritingOn } from "../ink/setting";
+
+// Handwriting over a task's notes, only once the setting is on.
+const InkSurface = lazy(() => import("../ink/surface"));
 
 const DURATIONS = [15, 30, 45, 60, 90, 120, 180, 240];
 
@@ -105,6 +109,24 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
 
   const [title, setTitle] = createSignal(task.title || "");
   const [notes, setNotes] = createSignal(task.notes || "");
+  // Handwriting over the notes, once the task is saved and the setting is on.
+  const [notesField, setNotesField] = createSignal<HTMLTextAreaElement>();
+  const inkTarget = () => {
+    const saved = id ? props.store.serverId(id) : null;
+    return handwritingOn() && saved && !isLocal(saved) ? { kind: "task" as const, id: saved } : null;
+  };
+  const notesInput = () => (
+    <textarea
+      id="task-notes"
+      dir="auto"
+      rows="2"
+      placeholder="Notes"
+      data-ink-field
+      value={notes()}
+      ref={(el) => { setNotesField(el); queueMicrotask(() => grow(el)); }}
+      onInput={(e) => { grow(e.currentTarget); edit("notes", setNotes)(e); }}
+    />
+  );
   const [dueOn, setDueOn] = createSignal(task.due_on || "");
   // On the workspace's clock, as the task views show it.
   const zone = props.store.timezone;
@@ -560,15 +582,13 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
             </div>
           </Show>
           <Field id="task-notes" label="Notes" class="notes">
-            <textarea
-              id="task-notes"
-              dir="auto"
-              rows="2"
-              placeholder="Notes"
-              value={notes()}
-              ref={(el) => queueMicrotask(() => grow(el))}
-              onInput={(e) => { grow(e.currentTarget); edit("notes", setNotes)(e); }}
-            />
+            <Show when={inkTarget()} fallback={notesInput()}>
+              {(target) => (
+                <Suspense fallback={notesInput()}>
+                  <InkSurface store={props.store} target={target()} field={notesField} version={notes}>{notesInput()}</InkSurface>
+                </Suspense>
+              )}
+            </Show>
           </Field>
           <Show when={shows("subtasks")}>
             <div class="field subtasks-field">

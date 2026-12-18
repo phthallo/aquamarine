@@ -208,7 +208,9 @@ export function fakeServer(options = {}) {
     onboardingStep: /** @type {string | null} */ (null),
     onboardingAnswers: /** @type {{ uses: string[], hours: string | null }} */ ({ uses: [], hours: null }),
     member: /** @type {any} */ (EMPTY_MEMBER),
-    comments: /** @type {any[]} */ ([])
+    comments: /** @type {any[]} */ ([]),
+    // Groups of handwriting, as /ink keeps them.
+    ink: /** @type {any[]} */ ([])
   };
   const me = {
     // Answered unless a test passes `diagnosticsConsent: null`, so the
@@ -692,6 +694,23 @@ export function fakeServer(options = {}) {
       return json(row);
     }
     if (path === "/suggestion_decisions/counts") return json({});
+    // /ink: groups of handwriting on a note or task, listed in id order.
+    if (path === "/ink" && method === "GET") {
+      const q = u.searchParams;
+      const rows = state.ink.filter((g) => g.target_kind === q.get("target_kind") && (!q.get("target_id") || g.target_id === q.get("target_id")) && (!q.get("after") || g.id > q.get("after")));
+      return json(rows.sort((a, b) => (a.id < b.id ? -1 : 1)).slice(0, Number(q.get("limit") || 50)));
+    }
+    if (path === "/ink" && method === "POST") {
+      const row = { id: body.id, user_id: "u1", target_kind: body.target_kind, target_id: body.target_id, field: body.target_kind === "page" ? "body" : "notes", data: body.data ?? null, ciphertext: body.ciphertext ?? null, key_version: body.key_version ?? null };
+      state.ink.push(row);
+      return json(row, 201);
+    }
+    const ink = path.match(/^\/ink\/([^/]+)$/);
+    if (ink && method === "DELETE") {
+      if (!state.ink.some((g) => g.id === ink[1])) return json({ error: "not found" }, 404);
+      state.ink = state.ink.filter((g) => g.id !== ink[1]);
+      return json(null, 204);
+    }
     const comments = path.match(/^\/pages\/([^/]+)\/ai_comments$/);
     if (comments && method === "GET") return json((state.comments ?? []).filter((c) => c.page_id === comments[1]));
     if (comments && method === "POST") {

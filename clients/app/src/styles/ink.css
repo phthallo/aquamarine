@@ -1,0 +1,30 @@
+/* Handwriting over text (ink/surface.tsx). */
+.ink-surface { position: relative; }
+/* A pen near the surface keeps the page from scrolling under it, so its
+   strokes are not cancelled; touch still scrolls. Text stays selectable:
+   the caret lookup that anchors a group finds no text under user-select: none. */
+.ink-surface[data-pen-near], .ink-surface.inking { touch-action: none; }
+.ink-surface.ink-tool { cursor: crosshair; }
+
+/* In pixels from the surface's corner; paths reach out past the box. 160px
+   is a whole number of device pixels at every Android density, which
+   Chromium otherwise rounds and scales the paths by (canvas_ink.css). */
+.ink-surface-layer { position: absolute; left: 0; top: 0; width: 160px; height: 160px; overflow: visible; pointer-events: none; }
+.ink-group { fill: var(--ink); }
+.ink-group.erasing { opacity: 0.25; }
+.ink-live { fill: none; stroke: var(--ink); stroke-linecap: round; stroke-linejoin: round; }
+:root[data-eink="on"] .ink-group.erasing { visibility: hidden; }
+
+/* The copy a textarea's text is measured through. */
+.ink-mirror { position: absolute; visibility: hidden; pointer-events: none; white-space: pre-wrap; overflow-wrap: break-word; border-color: transparent; }
+
+.ink-tools { position: sticky; top: 0; z-index: var(--z-raised); display: flex; justify-content: flex-end; gap: 2px; float: right; margin: 0 0 4px 8px; padding: 2px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); }
+
+.ink-loose { clear: both; margin-top: var(--space); padding-top: 8px; border-top: 1px solid var(--line); }
+.ink-loose h3 { display: flex; align-items: baseline; gap: 6px; margin: 0 0 6px; font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); }
+.ink-loose-count { font-weight: 400; font-variant-numeric: tabular-nums; }
+.ink-loose ul { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.ink-loose li { display: flex; align-items: center; gap: 2px; padding: 2px 2px 2px 6px; border: 1px solid var(--line); border-radius: var(--radius); }
+.ink-loose li.muted { padding: 4px 8px; font-size: var(--text-xs); }
+.ink-loose-group { width: auto; height: 32px; max-width: 160px; }
+:root[data-eink="on"] .ink-loose li { border-color: var(--ink); }

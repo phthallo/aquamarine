@@ -22,12 +22,19 @@
 //   <vault>/.aquamarine/adopted/      task lists that were in the folder
 //                                     before it joined the workspace or
 //                                     its index was lost
+//   <vault>/.aquamarine/ink/<kind>-<id>.json  the handwriting on a note or
+//                                     task, written from the server only;
+//                                     anchored to words of the text, so a
+//                                     note edited in the folder keeps it
 //
 // Each workspace has its own folder. A folder that already has notes keeps
 // them: they become pages and stay at their paths.
 
 import { isLocal, type Store } from "./store";
 import { isNote } from "./page_kind";
+import { onInkChange } from "./ink/feed";
+import { handwritingOn } from "./ink/setting";
+import type { InkGroup } from "./ink/cache";
 import type { DirEntry, LocalFs } from "./platform";
 import { note, undoNote } from "./notify";
 import type { Page, Task } from "./types";
@@ -85,7 +92,8 @@ interface TaskFile { hash: string; lines: { id: string; text: string }[]; head: 
 // `notices`: what the folder row in Settings lists until it is acted on or
 // dismissed. `dismissed`: by kind, the notes or files of a notice
 // dismissed, until they change.
-interface Index { pages: Record<string, IndexEntry>; account?: string; tasks?: boolean; taskFiles?: Record<string, TaskFile>; sections?: string; files?: Record<string, string>; toldArchived?: string | undefined; notices?: FolderNotice[]; dismissed?: Partial<Record<NoticeKind, string>> }
+// `ink`: the ink files written, by path.
+interface Index { pages: Record<string, IndexEntry>; account?: string; tasks?: boolean; taskFiles?: Record<string, TaskFile>; sections?: string; files?: Record<string, string>; ink?: string[]; toldArchived?: string | undefined; notices?: FolderNotice[]; dismissed?: Partial<Record<NoticeKind, string>> }
 // `ids`: the notes or files it is about, which an action on it works on.
 export interface FolderNotice { kind: NoticeKind; text: string; ids?: string[] }
 const noticeKey = (text: string, ids?: string[]) => (ids ? [...ids].sort().join("\n") : text);
@@ -395,7 +403,11 @@ export class Vault extends EventTarget {
     this.fs = fs;
     this.account = store.accountId;
     fs?.homeDir?.().then((home) => { this.home = home; this.changed(); }, () => {});
+    onInkChange(() => { this.inkStale = true; this.schedule(); });
   }
+
+  // Set until the ink files were written after the last ink change.
+  private inkStale = true;
 
   get available() { return this.fs != null; }
   get path() { return this.account ? this.store.read(pathKey(this.account)) : null; }
@@ -810,6 +822,41 @@ export class Vault extends EventTarget {
     await this.put(`${META}/theme.css`, String(prefs.custom_css || ""));
     await this.put(`${META}/settings.json`, JSON.stringify(Object.fromEntries(APPEARANCE.map((k) => [k, prefs[k]])), null, 2));
     await this.mirrorFiles(index);
+    if ((this.inkStale || !index.ink) && handwritingOn()) await this.mirrorInk(index);
+  }
+
+  // One file per note or task with ink. Ink is fetched only after it
+  // changed, as it is not in the store.
+  private async mirrorInk(index: Index) {
+    this.inkStale = false;
+    let groups: InkGroup[];
+    try {
+      const cache = (await import("./ink/cache")).inkCache(this.store);
+      groups = [...(await cache.all("page")), ...(await cache.all("task"))];
+    } catch {
+      // Offline: tried again on a later run.
+      this.inkStale = true;
+      return;
+    }
+    const byTarget = new Map<string, InkGroup[]>();
+    for (const g of groups) {
+      const rel = `${META}/ink/${g.target_kind}-${g.target_id}.json`;
+      byTarget.set(rel, [...(byTarget.get(rel) || []), g]);
+    }
+    const before = new Set(index.ink || []);
+    for (const [rel, list] of byTarget) {
+      this.stopIfSwitched();
+      // A group this device can't open would be left out: the file stays as it was.
+      if (list.some((g) => !g.data)) continue;
+      const file = { target_kind: list[0].target_kind, target_id: list[0].target_id, groups: list.map((g) => ({ id: g.id, user_id: g.user_id, data: g.data })) };
+      await this.put(rel, JSON.stringify(file, null, 2));
+    }
+    for (const rel of before) {
+      if (byTarget.has(rel)) continue;
+      this.stopIfSwitched();
+      await this.fs!.remove(this.file(rel)).catch(() => {});
+    }
+    index.ink = [...byTarget.keys()];
   }
 
   // Note files and sections.json. False when the run has to stop: the

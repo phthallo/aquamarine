@@ -17,6 +17,7 @@ import { aiEndpoints, aiEndpointsChanged, endpointsSentence, notesSealed, saveAi
 import { POLICY_KINDS, type Autonomy, type PolicyKind } from "../../suggest_policy";
 import { AI_LAYOUTS, saveAiLayout, savedAiLayout, type AiLayout } from "../../ai_layout";
 import { saveSums, sumsOn } from "../../line_values/setting";
+import { handwritingOn, saveHandwriting } from "../../ink/setting";
 import { fitText } from "~/lib/fit_text";
 import { checkFields } from "~/ui/check_fields";
 
@@ -104,6 +105,8 @@ export function AiSettingsPanel(props: { store: Store }) {
           <WritingSuggestions store={props.store} />
           <SwitchRow label="Work out sums" checked={sumsOn()} onChange={saveSums}
             title="Shows the answer after a line like 25*18+120, 5 km in mi or today + 10 days. Works without AI." />
+          <SwitchRow label="Handwriting" checked={handwritingOn()} onChange={saveHandwriting}
+            title="Write with a pen on notes in read mode and on a task's notes." />
           <AiWritingSuggestions store={props.store} enabled={s().ai_enabled} settings={s()} />
           <MistakeChecks store={props.store} enabled={s().ai_enabled} />
         </div>

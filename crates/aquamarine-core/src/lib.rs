@@ -6,6 +6,7 @@ pub mod crypto;
 pub mod dates;
 mod error;
 pub mod estimate;
+pub mod ink;
 pub mod keys;
 pub mod labels;
 pub mod markdown;

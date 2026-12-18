@@ -36,6 +36,7 @@ pub mod extension_records;
 pub mod extensions;
 pub mod focus;
 pub mod home;
+pub mod ink;
 pub mod integrations;
 pub mod keys;
 pub mod launch_signups;

@@ -12,6 +12,7 @@ use aquamarine_core::dates::{
     DateOrder, DatePhrase, daily_title_matches, day_patterns, intent, phrases,
 };
 use aquamarine_core::estimate;
+use aquamarine_core::ink;
 use aquamarine_core::markdown::highlight;
 use aquamarine_core::note_write::log;
 use aquamarine_core::plan;
@@ -354,6 +355,79 @@ pub fn reader_notes(answer: &str, source: &str) -> Option<String> {
 #[wasm_bindgen]
 pub fn reader_failed() -> String {
     untrusted::READER_FAILED.into()
+}
+
+/// `ink::anchor` for ink/layout.ts, as JSON.
+#[wasm_bindgen]
+pub fn ink_anchor(text: &str, start: u32, end: u32) -> String {
+    serde_json::to_string(&ink::anchor(text, start as usize, end as usize)).unwrap_or_default()
+}
+
+/// `ink::reanchor`: [start, end, exact as 0 or 1], or nothing when the
+/// anchor is not JSON or cannot be placed.
+#[wasm_bindgen]
+pub fn ink_reanchor(text: &str, anchor: &str) -> Vec<u32> {
+    serde_json::from_str(anchor)
+        .ok()
+        .and_then(|a| ink::reanchor(text, &a))
+        .map_or_else(Vec::new, |p| {
+            vec![p.start as u32, p.end as u32, u32::from(p.exact)]
+        })
+}
+
+/// Rows of x, y and pressure (negative for none); a row whose x is NaN ends
+/// a stroke.
+fn ink_rows(flat: &[f64]) -> Vec<Vec<ink::Point>> {
+    let mut strokes = vec![Vec::new()];
+    for r in flat.chunks_exact(3) {
+        if r[0].is_nan() {
+            strokes.push(Vec::new());
+        } else if let Some(stroke) = strokes.last_mut() {
+            stroke.push(ink::Point {
+                x: r[0],
+                y: r[1],
+                pressure: (r[2] >= 0.0).then_some(r[2]),
+            });
+        }
+    }
+    strokes.retain(|s| !s.is_empty());
+    strokes
+}
+
+/// `ink::to_text` and `ink::encode` for pixel strokes over `boxes` (rows of
+/// left, right, top, em, line). JSON `{strokes, first, last}`: the encoded
+/// strokes, counted from `first`, and the first and last character of
+/// `boxes` they use, which is the range to anchor.
+#[wasm_bindgen]
+pub fn ink_encode(points: &[f64], boxes: &[f64], pin: bool) -> String {
+    let mut text = ink::to_text(&ink_rows(points), &ink::CharBox::rows(boxes), pin);
+    let chars = text.iter().flatten().map(|p| p.char);
+    let (Some(first), Some(last)) = (chars.clone().min(), chars.max()) else {
+        return String::new();
+    };
+    for p in text.iter_mut().flatten() {
+        p.char -= first;
+    }
+    json!({ "strokes": ink::encode(&text), "first": first, "last": last }).to_string()
+}
+
+/// `ink::place`: rows of x, y and pressure (negative for none), a NaN row
+/// between segments; nothing when `strokes` is not what `ink_encode` wrote.
+#[wasm_bindgen]
+pub fn ink_place(strokes: &str, boxes: &[f64], drawn_len: u32) -> Vec<f64> {
+    let Some(text) = ink::decode(strokes) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for segment in ink::place(&text, &ink::CharBox::rows(boxes), drawn_len as usize) {
+        if !out.is_empty() {
+            out.extend([f64::NAN, f64::NAN, f64::NAN]);
+        }
+        for p in segment {
+            out.extend([p.x, p.y, p.pressure.unwrap_or(-1.0)]);
+        }
+    }
+    out
 }
 
 /// `estimate::task_estimate` for task_meta.ts. `titles` are the done

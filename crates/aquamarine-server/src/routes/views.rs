@@ -82,9 +82,9 @@ fn bad_date() -> ApiError {
 pub(crate) fn family(record_type: &str) -> Option<&'static str> {
     Some(match record_type {
         "Account" => "workspace",
-        "Page" | "Attachment" => "notes",
+        "Page" | "Attachment" | super::ink::PAGE_INK => "notes",
         "Project" => "projects",
-        "Task" => "tasks",
+        "Task" | super::ink::TASK_INK => "tasks",
         "CalendarEvent" => "calendar",
         "FocusSession" => "focus",
         "Routine" | "RoutineStep" | "RoutineRun" => "routines",

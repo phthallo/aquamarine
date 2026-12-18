@@ -6,6 +6,7 @@ import { takeBootMe } from "../boot_me";
 import { editingText, withApprovals } from "./shared";
 import { StoreSession } from "./session";
 import { Live } from "../live";
+import { INK_TYPES, inkChanged } from "../ink/feed";
 
 export abstract class StoreSync extends StoreSession {
   // The server's live stream. A change notice syncs at once, so the 5 s
@@ -336,6 +337,10 @@ export abstract class StoreSync extends StoreSession {
     }
     if (type === "Attachment") {
       void this.attachments.apply(change).catch(() => {});
+      return false;
+    }
+    if (INK_TYPES.has(type)) {
+      inkChanged(change);
       return false;
     }
     const map = ({

@@ -9,6 +9,7 @@ mod calendar;
 mod diagnostics;
 mod extensions;
 mod focus;
+mod ink;
 mod integrations;
 mod keys;
 mod live;
@@ -47,6 +48,7 @@ pub fn all() -> Vec<Case> {
         projects::CASES,
         tasks::CASES,
         pages::CASES,
+        ink::CASES,
         attachments::CASES,
         calendar::CASES,
         routines::CASES,

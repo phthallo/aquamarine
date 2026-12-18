@@ -781,8 +781,9 @@ async fn rewrite_records(
 }
 
 /// Rows sealed under the pages key beside the pages themselves: what each
-/// member did with a note suggestion, and the answers kept on notes.
-const ATTACHED: &[&str] = &["suggestion_decisions", "page_ai_comments"];
+/// member did with a note suggestion, the answers kept on notes, and the
+/// handwriting on notes and tasks.
+const ATTACHED: &[&str] = &["suggestion_decisions", "page_ai_comments", "ink"];
 const ATTACHED_MAX_CIPHERTEXT_BYTES: usize = 128 * 1024;
 
 fn attached_ciphertext(ciphertext: &str) -> Result<(), ApiError> {

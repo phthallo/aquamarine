@@ -477,6 +477,12 @@ pub(crate) async fn by_ids(
             .await?
             .into_iter()
             .unzip(),
+        super::ink::PAGE_INK | super::ink::TASK_INK => {
+            super::ink::by_ids(conn, ws.account_id, zone, ids)
+                .await?
+                .into_iter()
+                .unzip()
+        }
         "Notification" => {
             let rows = sqlx::query(&format!(
                 "{} AND n.id = ANY($3)",

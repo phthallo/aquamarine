@@ -378,7 +378,7 @@ export class DemoBackend extends EventTarget {
         const found = s.pages.find((p) => p.id === page[1]);
         return found ? json(found) : refuse(404, "Not found");
       }
-      if (/^\/pages\/[^/]+\/(suggestion_decisions|ai_comments|versions)$/.test(path)) return json([]);
+      if (/^\/pages\/[^/]+\/(suggestion_decisions|ai_comments|versions)$/.test(path) || path === "/ink") return json([]);
       const task = path.match(/^\/tasks\/([^/]+)$/);
       if (task) {
         const found = s.tasks.find((t) => t.id === task[1]);

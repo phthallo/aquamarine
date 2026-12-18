@@ -54,7 +54,9 @@ export const NO_PAGE_KEY ="This note is end-to-end encrypted and this device has
 // events carry `extension_id` too, so that cannot tell them apart.
 // Suggestion decisions and note answers are sealed under the pages key as
 // `{data}`.
-function wrapsData(row: Row) { return "decision" in row || ("page_id" in row && "data" in row && !("kind" in row)); }
+// Rows sealed as `{data}` under the pages key: suggestion decisions, note
+// answers and ink (target_kind).
+function wrapsData(row: Row) { return "decision" in row || ("data" in row && ("target_kind" in row || ("page_id" in row && !("kind" in row)))); }
 
 function collectionOf(row: Row): "pages" | "calendar_events" | null {
   if (typeof row.ciphertext !== "string" || typeof row.key_version !== "number" || "collection" in row) return null;

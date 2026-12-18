@@ -1,7 +1,7 @@
 import { createSignal, createEffect, createMemo, ErrorBoundary, lazy, on, onCleanup, onMount, For, Show, Suspense, type JSX } from "solid-js";
 import type { AttachmentSource } from "./page_editor_common";
 import { canvasLinkTitle } from "../note_links";
-import { Copy, Archive, ArchiveRestore, BookOpen, Calculator, CalendarDays, ChevronRight, Ellipsis, Network, NotebookPen, FileCode, FilePlus, FileText, Focus, Folder, FolderPlus, Globe, History, ImageDown, LayoutDashboard, LayoutGrid, LayoutTemplate, Link, List, MessageSquare, Minimize2, Pencil, Plus, Rows3, Scissors, Star, Tag, Trash2, Underline } from "lucide-solid";
+import { Copy, Archive, ArchiveRestore, BookOpen, Calculator, CalendarDays, ChevronRight, Ellipsis, Network, NotebookPen, FileCode, FilePlus, FileText, Focus, Folder, FolderPlus, Globe, History, ImageDown, LayoutDashboard, LayoutGrid, LayoutTemplate, Link, List, MessageSquare, Minimize2, Pencil, PenTool, Plus, Rows3, Scissors, Star, Tag, Trash2, Underline } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { mountScreen, useStore } from "../solid";
 import { isLocal, type Store } from "../store";
@@ -75,6 +75,10 @@ import { keyLabel, type Command } from "./palette";
 import { hostFor } from "../extensions/host";
 import type { Upload } from "../attachments";
 import { openRecord } from "./open_reference";
+import { handwritingOn } from "../ink/setting";
+import { signalPer } from "../signal_per";
+import type { MouseTool } from "../ink/surface";
+import type { Target } from "../ink/cache";
 import { noteOpened } from "../recent";
 import type { ReferenceSource } from "./reference_picker";
 import { AGENT_CLAIM, agentMatches, agentTask, assignToAgent } from "../agent_tasks";
@@ -106,6 +110,8 @@ const FolderCrumbs = lazy(() => import("./note_gallery").then((m) => ({ default:
 const CanvasInk = lazy(() => import("../canvas/ink_layer").then((m) => ({ default: m.InkLayer })));
 const CanvasPage = lazy(() => { void CanvasInk.preload(); return import("../canvas/canvas_page"); });
 const CanvasList = lazy(() => import("../canvas/card_list"));
+// Handwriting over a note in read mode, only once the setting is on.
+const InkSurface = lazy(() => import("../ink/surface"));
 
 // The note's text stays readable when the editor can't load.
 function EditorFailed(props: { error: unknown; body: string }) {
@@ -293,6 +299,13 @@ function PageEditor(props: PageViewProps) {
   const [eink, setEink] = createSignal(einkOn());
   onCleanup(onDisplayChange(() => setEink(einkOn())));
   const [mode, setMode] = createSignal<Mode>("edit");
+  const inkTarget = () => {
+    const id = serverId();
+    return handwritingOn() && mode() === "read" && id && !isLocal(id) && page()?.kind !== "canvas" ? { kind: "page" as const, id } : null;
+  };
+  // What a mouse does on the note in read mode; a pen always writes.
+  const [inkTool, setInkTool] = signalPer<MouseTool>(() => inkTarget()?.id ?? null, null);
+  createEffect(() => { if (handwritingOn()) void InkSurface.preload(); });
   const [title, setTitle] = createSignal(props.initialTitle || page()?.title || "");
   const [body, setBody] = createSignal(page()?.body || "");
   const [state, setState] = createSignal("");
@@ -977,6 +990,9 @@ function PageEditor(props: PageViewProps) {
             </DropdownMenuContent>
           </DropdownMenu>
         </Show>
+        <Show when={inkTarget()}>
+          <IconButton size="sm" class="ink-toggle" label="Pen" pressed={!!inkTool()} onClick={() => setInkTool(inkTool() ? null : "pen")}><PenTool size={14} /></IconButton>
+        </Show>
         <Show when={!phone()}>{modeSwitch(eink())}</Show>
         <Show when={!eink()}>
           <IconButton size="sm" class="writing-toggle" label="Writing mode" title={`Writing mode (${keyLabel("Mod+Shift+Enter")})`} onClick={toggleWriting}><Focus size={14} /></IconButton>
@@ -990,7 +1006,7 @@ function PageEditor(props: PageViewProps) {
       <Show when={!proposed() && !merging()}><Show
         when={mode() !== "read" && !page()?.locked && !waitingForKeys()}
         fallback={
-          <Reader store={props.store} body={body()} backlinks={backlinks()} onEdit={edit} openLink={openLink} />
+          <Reader store={props.store} body={body()} backlinks={backlinks()} onEdit={edit} openLink={openLink} ink={inkTarget() ? { target: inkTarget()!, tool: inkTool, setTool: setInkTool } : null} />
         }
       >
         <Editor
@@ -1331,7 +1347,7 @@ function propDate(value: string) {
   return d.getFullYear() === new Date().getFullYear() ? fmtDate(d) : fmtFullDate(d);
 }
 
-function Reader(props: { store: Store; body: string; backlinks: Page[]; onEdit: () => void; openLink: (link: { wiki?: string; href?: string; text?: string }) => void }) {
+function Reader(props: { store: Store; body: string; backlinks: Page[]; onEdit: () => void; openLink: (link: { wiki?: string; href?: string; text?: string }) => void; ink: { target: Target; tool: () => MouseTool; setTool: (tool: MouseTool) => void } | null }) {
   const store = useStore(props.store);
   const props_ = () => Object.entries(properties(props.body)).filter(([k, v]) => v.trim() && k !== "untrusted");
   const html = () => { const target = store().linkResolver(); return render(withSums(props.body), { exists: (t: string) => target(t) != null, attachment: store().attachments.lookup }); };
@@ -1374,7 +1390,15 @@ function Reader(props: { store: Store; body: string; backlinks: Page[]; onEdit: 
     <>
       <PropertyList store={props.store} entries={props_()} />
       <Show when={props.body.trim()} fallback={<button type="button" class="empty-body" onClick={props.onEdit}>Empty note</button>}>
-        <div class="prose" innerHTML={html()} onClick={click} ref={prose} />
+        <Show when={props.ink} fallback={<div class="prose" innerHTML={html()} onClick={click} ref={prose} />}>
+          {(ink) => (
+            <Suspense fallback={<div class="prose" innerHTML={html()} onClick={click} ref={prose} />}>
+              <InkSurface store={props.store} target={ink().target} tool={ink().tool} setTool={ink().setTool} version={html}>
+                <div class="prose" innerHTML={html()} onClick={click} ref={prose} />
+              </InkSurface>
+            </Suspense>
+          )}
+        </Show>
       </Show>
       <Show when={heads().length > 1}>
         <nav class="page-outline">
