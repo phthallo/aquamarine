@@ -642,7 +642,7 @@ describe("today's tray entries written as a list item", () => {
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
     await store.refresh();
     render(() => <DayTray store={store} nav={nav} date="2026-11-03" offset={0} />);
-    expect((await screen.findByRole("button", { name: shown })).textContent).toBe(shown);
+    expect((await screen.findByText(shown, { selector: ".tray-said" })).textContent).toBe(shown);
     store.stop();
   });
 });

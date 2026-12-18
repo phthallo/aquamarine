@@ -7,10 +7,10 @@ import type { Store } from "../store";
 import type { AiAction, AiBlock, AiContext, AiRecordItem, AiRun } from "../types";
 import type { Nav } from "./shell";
 import { useStore } from "../solid";
-import { render } from "../markdown";
+import { plainText, render } from "../markdown";
 import { proseDates } from "../note_links";
 import { fmtDay, fmtTime, isoDate, noteTitle, parseTime } from "../format";
-import { countLabel, doneLabel, groupActions, itemLabel, mergeContext, pastOf, pastOfAll, pendingTask, type Group, type Thread, type Verb } from "../ai_session";
+import { countLabel, doneLabel, groupActions, itemLabel, mergeContext, pastOf, pastOfAll, pendingTask, summaryText, type Group, type Thread, type Verb } from "../ai_session";
 import { BulkStatus, marks, revealOnScreen, showChange } from "./ai_inline";
 import { Button } from "~/ui/button";
 import { Composer } from "~/ui/composer";
@@ -220,7 +220,7 @@ function Item(props: { store: Store; nav: Navigate; action: AiAction; alone?: bo
         <>
           {props.tick}
           <Show when={editable()} fallback={
-            <button type="button" class="name" title={action().summary} onClick={show}>{props.alone ? action().summary : itemLabel(action())}</button>
+            <button type="button" class="name" title={summaryText(action())} onClick={show}>{props.alone ? summaryText(action()) : itemLabel(action())}</button>
           }>
             <TaskFields store={props.store} action={action()} saving={props.saving} />
           </Show>
@@ -336,12 +336,13 @@ const lineBreaks = (text: string) => text.replace(/([^\n])\n(?=[^\n])/g, "$1  \n
 
 // The reply rendered as Markdown, cut to its first lines until asked for
 // more. Beside changes that list themselves, it is one plain line, since
-// the model sometimes restates them anyway.
+// the model sometimes restates them anyway. `whole` shows it all at once,
+// where opening the answer already asked for more.
 const BRIEF_CHARS = 90;
-function Reply(props: { text: string; brief?: boolean }) {
+function Reply(props: { text: string; brief?: boolean; whole?: boolean }) {
   const [all, setAll] = createSignal(false);
   const lines = () => props.text.trim().split("\n");
-  const long = () => (props.brief ? props.text.trim().length > BRIEF_CHARS : lines().length > REPLY_LINES || props.text.length > 280);
+  const long = () => !props.whole && (props.brief ? props.text.trim().length > BRIEF_CHARS : lines().length > REPLY_LINES || props.text.length > 280);
   const shown = () => (all() || !long() || props.brief ? props.text.trim() : lines().slice(0, REPLY_LINES).join("\n").slice(0, 280) + "…");
   return (
     <div class="ai-reply" classList={{ brief: props.brief && long() && !all(), prose: !props.brief }}>
@@ -477,8 +478,9 @@ export function AnswerAnnouncer(props: { run: () => AiRun | undefined }) {
 // its proposed changes as one card, then the next steps it offers, which
 // show only under the latest answer. A run from before answers had blocks
 // shows its reply and changes. A block type this client does not know
-// shows its text, if it has any.
-export function Answer(props: { store: Store; nav: Navigate; route: () => string; run: AiRun; latest: boolean; send: (text: string) => void; other: () => void; brief?: boolean; narrow?: boolean }) {
+// shows its text, if it has any. `whole` shows the reply and the journal
+// addition uncut, for an answer the person opened.
+export function Answer(props: { store: Store; nav: Navigate; route: () => string; run: AiRun; latest: boolean; send: (text: string) => void; other: () => void; brief?: boolean; narrow?: boolean; whole?: boolean }) {
   const blocks = (): AiBlock[] => {
     const run = props.run;
     let list: AiBlock[] = run.blocks?.length ? [...run.blocks] : run.reply ? [{ type: "text", text: run.reply }] : [];
@@ -496,18 +498,19 @@ export function Answer(props: { store: Store; nav: Navigate; route: () => string
   return (
     <Index each={blocks()}>{(block) => (
       <Switch fallback={
-        <Show when={typeof (block() as { text?: unknown }).text === "string" && (block() as { text: string }).text}>{(text) => <Reply text={text()} brief={!!props.brief && props.run.actions.length > 0} />}</Show>
+        <Show when={typeof (block() as { text?: unknown }).text === "string" && (block() as { text: string }).text}>{(text) => <Reply text={text()} brief={!!props.brief && props.run.actions.length > 0} whole={!!props.whole} />}</Show>
       }>
         <Match when={block().type === "text" && (block() as { text: string }).text}>{(text) => (
           <>
-            <Reply text={text()} brief={!!props.brief && props.run.actions.length > 0} />
+            <Reply text={text()} brief={!!props.brief && props.run.actions.length > 0} whole={!!props.whole} />
             <ToCanvas store={props.store} route={props.route} run={props.run} block={blockIndex(props.run, block())} text={text()} />
           </>
         )}</Match>
         <Match when={block().type === "records" && (block() as RecordsBlock)}>{(b) => <Records store={props.store} nav={props.nav} block={b()} />}</Match>
-        <Match when={block().type === "journal" && (block() as { text: string }).text}>{(text) => (
-          <p class="ai-journal" title={text()}>Added to today's note: {text()}</p>
-        )}</Match>
+        <Match when={block().type === "journal" && (block() as { text: string }).text}>{(text) => {
+          const shown = () => text().split("\n").map(plainText).filter(Boolean).join(" ");
+          return <p class="ai-journal" classList={{ whole: !!props.whole }} title={shown()}>Added to today's note: {shown()}</p>;
+        }}</Match>
         <Match when={block().type === "link" && (block() as Extract<AiBlock, { type: "link" }>)}>{(link) => (
           <a class="ai-link-card" href={link().url} target="_blank" rel="noopener noreferrer" title={link().url}>
             <span class="title">{link().title}</span>

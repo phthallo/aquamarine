@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, For, Index, type JSX, lazy, on, onCleanup, onMount, Show } from "solid-js";
-import { Camera, Check, ChevronRight, ImagePlus, MessageSquare, Paperclip, Plus, X } from "lucide-solid";
-import { NARROW, TODAY_COLUMNS_WIDTH, useMedia } from "../ui/responsive";
+import { Camera, Check, ChevronDown, ImagePlus, MessageSquare, Paperclip, Plus, X } from "lucide-solid";
 import { keyLabel } from "./palette";
+import { groupActions } from "../ai_session";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
@@ -104,28 +104,55 @@ export function DayTray(props: {
       <Show when={run().status === "running"}><span aria-label="Working">…</span></Show>
       <Show when={run().status === "failed"}><span class="error">{run().error || "The AI couldn't finish. Your words are in today's note."}</span></Show>
       <Answer store={props.store} nav={props.nav} route={props.route || (() => "today")} run={run()} latest={latest() && run().status !== "running"}
-        send={(value) => void props.store.captureChat.send(value, { chip: true })} other={() => input.focus()} brief />
+        send={(value) => void props.store.captureChat.send(value, { chip: true })} other={() => input.focus()} brief whole />
     </div>
   );
-  // Replies fold under their entries. The newest starts open when the note
-  // is beside the timeline, and one that waits for a decision always does.
-  // What the person opens or closes holds for the session.
-  const phone = useMedia(NARROW);
-  const [paneWide, setPaneWide] = createSignal(false);
-  const beside = () => (props.docked ? !phone() : paneWide());
-  const newest = createMemo(() => [...live()].reverse().find((m) => !m.chip && replyOf(m)));
+  // Replies fold under their entries behind one summary line. Only one that
+  // waits for an answer or a decision starts open. What the person opens or
+  // closes holds for the session.
   // A question waits until the next message answers it.
   const waiting = (m: CaptureMessage, run: AiRun) => (!!run.question && m === last()) || run.actions.some((a) => {
     const now = store().ai.latest(a);
     return now.status === "proposed" && !now.auto_apply;
   });
   const [folded, setFolded] = createSignal(0);
-  const isOpen = (m: CaptureMessage, run: AiRun) => (folded(), chat().folds.get(m.id)) ?? (waiting(m, run) || (beside() && m === newest()));
-  const fold = (m: () => CaptureMessage, run: () => AiRun): Fold => ({
+  const isOpen = (m: CaptureMessage, run: AiRun) => (folded(), chat().folds.get(m.id)) ?? waiting(m, run);
+  const setOpen = (m: CaptureMessage, open: boolean) => { props.store.captureChat.folds.set(m.id, open); setFolded((n) => n + 1); };
+  // Loaded with the first folded reply, so one opened draws at once and can
+  // be scrolled into view.
+  const fold = (m: () => CaptureMessage, run: () => AiRun): Fold => (void Answer.preload(), {
     open: () => isOpen(m(), run()),
-    working: () => run().status === "running",
-    toggle: () => { props.store.captureChat.folds.set(m().id, !isOpen(m(), run())); setFolded((n) => n + 1); }
+    toggle: () => setOpen(m(), !isOpen(m(), run())),
+    summary: () => summaryOf(run()),
+    undo: () => {
+      const groups = groupActions(run()).map((g) => ({ key: g.key, list: g.actions.map((a) => store().ai.latest(a)).filter((a) => a.status === "applied" && a.undoable) }))
+        .filter((g) => g.list.length);
+      if (!groups.length) return null;
+      const n = groups.reduce((sum, g) => sum + g.list.length, 0);
+      return {
+        label: n === 1 ? "Undo change" : "Undo changes",
+        run: async () => {
+          await Promise.all(groups.map((g) => props.store.ai.bulk(g.key, g.list, "undo")));
+          // A failure shows with Try again in the opened reply.
+          if (groups.some((g) => props.store.ai.bulks.get(g.key)?.failed.length)) setOpen(m(), true);
+        }
+      };
+    }
   });
+  // The folded reply as one line: what became of its changes, else what it is.
+  const summaryOf = (run: AiRun): { text: string; error?: boolean } => {
+    if (run.status === "running") return { text: "Working…" };
+    if (run.status === "failed") return { text: "Not finished", error: true };
+    const actions = run.actions.map((a) => store().ai.latest(a));
+    const count = (status: string) => actions.filter((a) => a.status === status).length;
+    const proposed = count("proposed"), applied = count("applied");
+    if (proposed) return { text: `${proposed} to review` };
+    if (applied) return { text: applied === 1 ? "1 change" : `${applied} changes` };
+    if (actions.length && count("undone") === actions.length) return { text: "Undone" };
+    if (actions.length && count("rejected") === actions.length) return { text: "Dismissed" };
+    if (run.question) return { text: "Question" };
+    return { text: "Reply" };
+  };
   const heading = () => props.offset === 0 ? "Today's note" : props.offset === -1 ? "Yesterday's note" : props.offset === 1 ? "Tomorrow's note" : `${fmtDate(noon(props.date))} note`;
   const placeholder = () => props.offset === 0 ? "Add to today's note"
     : props.offset < 0 ? `Add to ${props.offset === -1 ? "yesterday's" : "this day's"} note`
@@ -137,28 +164,21 @@ export function DayTray(props: {
   // Focus moves within the Answer press, or a phone keeps its keyboard closed.
   createEffect(on(answering, (a) => { preview.change("", 0); if (a) input?.focus(); }, { defer: true }));
   createEffect(on(() => props.date, () => preview.change("", 0), { defer: true }));
-  // The newest entry is at the bottom.
-  createEffect(on(() => [props.date, entries().length, reply()?.status, reply()?.reply?.length], () => queueMicrotask(() => { if (log) log.scrollTop = log.scrollHeight; })));
+  // The newest entry is at the bottom. One taller than the log shows from
+  // its first line.
+  const toNewest = () => {
+    if (!log) return;
+    const entry = [...log.querySelectorAll<HTMLElement>(".tray-entry")].at(-1);
+    const top = entry ? log.scrollTop + entry.getBoundingClientRect().top - log.getBoundingClientRect().top : Infinity;
+    log.scrollTop = Math.min(log.scrollHeight, top);
+  };
+  createEffect(on(() => [props.date, entries().length, reply()?.status, reply()?.reply?.length], () => queueMicrotask(toNewest)));
   let tray!: HTMLElement;
   // Docked, the tray hands focus back to what had it before it opened.
   let before: Element | null = null;
   onMount(() => {
     if (props.docked) { before = document.activeElement; input?.focus(); }
     if (isToday()) void props.store.captureChat.sweep();
-    // app.css puts the note beside the timeline from this pane width,
-    // outside a short tile. The tray is drawn before the screen is in the
-    // page, so the pane is found once the tray has a size.
-    if (props.docked || typeof ResizeObserver === "undefined") return;
-    let pane: HTMLElement | null = null;
-    const observer = new ResizeObserver(() => {
-      if (!pane && (pane = tray.closest<HTMLElement>(".main, .widget-body.screen"))) observer.observe(pane);
-      if (!pane) return;
-      const s = getComputedStyle(pane);
-      const width = pane.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight);
-      setPaneWide(width >= TODAY_COLUMNS_WIDTH && !tray.closest("[data-tile-short]"));
-    });
-    observer.observe(tray);
-    onCleanup(() => observer.disconnect());
   });
   // Messages a reload left unwritten, and entries held for filing; read once
   // the workspace's person is known.
@@ -410,15 +430,20 @@ function FiledLine(props: { store: Store; nav: Pick<Nav, "page">; id: string; fi
 // or task box.
 const LIST_MARKER = /^[-*+]\s+(?:\[[ xX]\]\s+)?/;
 
-// Whether an entry's reply shows under it.
-interface Fold { open: () => boolean; working: () => boolean; toggle: () => void }
+// Whether an entry's reply shows under it, and the line that stands for it
+// while folded.
+interface Fold {
+  open: () => boolean;
+  toggle: () => void;
+  summary: () => { text: string; error?: boolean };
+  undo: () => { label: string; run: () => Promise<void> } | null;
+}
 
-// One journal entry, on one line until opened. A message sent this session
-// also shows what became of it, with Undo, and its reply behind the arrow
-// between the time and the words.
+// One journal entry, its words in full. A message sent this session also
+// shows what became of it, with Undo, and a line under the words that
+// opens its reply.
 function Entry(props: { store: Store; nav: Pick<Nav, "page">; anchor: string; text: string; message?: CaptureMessage | undefined; fold?: Fold; children?: JSX.Element }) {
   const store = useStore(props.store);
-  const [open, setOpen] = createSignal(false);
   const [tip, setTip] = createSignal(false);
   const m = () => props.message;
   // A message kept from an earlier day goes to that day's note.
@@ -429,17 +454,10 @@ function Entry(props: { store: Store; nav: Pick<Nav, "page">; anchor: string; te
     return text ? (store(), props.store.attachments.uploads.filter((u) => u.error && text.includes(embedMarkdown(u.name)))) : [];
   };
   return (
-    <div class="tray-entry" classList={{ open: open(), failed: !!m()?.failed, earlier: !!earlier() }}>
+    <div class="tray-entry" classList={{ failed: !!m()?.failed, earlier: !!earlier() }}>
       <time>{earlier() ? `${fmtDate(noon(earlier()!))}, ` : ""}{clock(props.anchor, store().timeFormat)}</time>
-      <Show when={props.fold}>{(f) => (
-        <button type="button" class="tray-fold" aria-expanded={f().open()} onClick={() => f().toggle()}
-          aria-label={`${f().open() ? "Hide" : "Show"} reply to ${clock(props.anchor, store().timeFormat)}`} title={f().open() ? "Hide reply" : "Show reply"}>
-          <ChevronRight size={14} aria-hidden="true" />
-        </button>
-      )}</Show>
-      <button type="button" class="tray-said" aria-expanded={open()} onClick={() => setOpen(!open())}>{props.text.replace(LIST_MARKER, "")}</button>
+      <p class="tray-said">{props.text.replace(LIST_MARKER, "")}</p>
       <span class="tray-meta">
-        <Show when={props.fold?.working() && !props.fold.open()}><span aria-label="Working">…</span></Show>
         <Show when={m()?.tasks}>{(n) => <span>{n() === 1 ? "Task added" : `${n()} tasks added`}</span>}</Show>
         <Show when={m()?.plain && !m()!.chip && !m()!.tasks && !m()!.failed}>
           <Button variant="link" size="sm" class="h-auto p-0" onClick={() => props.store.captureChat.toTask(m()!.id)}>Make it a task</Button>
@@ -473,6 +491,24 @@ function Entry(props: { store: Store; nav: Pick<Nav, "page">; anchor: string; te
           </span>
         </Show>
       </span>
+      <Show when={props.fold}>{(f) => (
+        <p class="tray-ai">
+          <button type="button" class="tray-ai-toggle" classList={{ error: !!f().summary().error }} aria-expanded={f().open()} onClick={(e) => {
+            f().toggle();
+            // The log scrolls in its own box; an opened reply below its edge comes into view.
+            const entry = e.currentTarget.closest(".tray-entry");
+            if (f().open()) requestAnimationFrame(() => entry?.scrollIntoView?.({ block: "nearest" }));
+          }}>
+            <Show when={f().open()} fallback={<><span class="sr-only">Reply to {clock(props.anchor, store().timeFormat)}: </span>{f().summary().text}</>}>
+              Hide<span class="sr-only"> reply to {clock(props.anchor, store().timeFormat)}</span>
+            </Show>
+            <ChevronDown size={14} aria-hidden="true" />
+          </button>
+          <Show when={!f().open() && f().undo()}>{(undo) => (
+            <Button variant="link" tone="quiet" size="sm" class="h-auto p-0" onClick={() => void undo().run()}>{undo().label}</Button>
+          )}</Show>
+        </p>
+      )}</Show>
       {props.children}
     </div>
   );

@@ -8,6 +8,7 @@ import type { CanvasSpot } from "./point_context";
 import { note } from "./notify";
 import { allowedLabels, noteTextAllowed } from "./suggest_setting";
 import type { RunPiece } from "./live";
+import { noteTitle, titleDay } from "./format";
 
 // The agent's note writes this device builds and encrypts where notes are
 // end-to-end encrypted, as `SEALED_NOTE_WRITES` in the server's toolbox.rs.
@@ -869,13 +870,15 @@ export function countLabel(actions: AiAction[]) {
 const PAST: Record<string, string> = {
   Add: "added", Change: "changed", Edit: "edited", Complete: "completed", Reopen: "reopened", Delete: "deleted", Remove: "removed",
   Move: "moved", Archive: "archived", Publish: "published", Unpublish: "unpublished", Start: "started",
-  Pause: "paused", Resume: "resumed", Unschedule: "unscheduled", Restore: "restored", Advance: "advanced", Defer: "deferred", Stop: "stopped"
+  Pause: "paused", Resume: "resumed", Unschedule: "unscheduled", Restore: "restored", Advance: "advanced", Defer: "deferred", Stop: "stopped",
+  Log: "logged", Settle: "settled", Import: "imported"
 };
 
-// "added", for "6 added · Undo all".
+// "added", for "6 added · Undo all". A change saved at once was never
+// accepted, so a verb this list lacks reads "saved".
 export function pastOf(action: AiAction) {
   const verb = verbOf(action);
-  return (verb && PAST[verb[0]]) || "accepted";
+  return (verb && PAST[verb[0]]) || "saved";
 }
 
 // A group label once every change in it is done: "Add 2 tasks" reads
@@ -888,7 +891,7 @@ export function doneLabel(label: string) {
 
 export function pastOfAll(actions: AiAction[]) {
   const verbs = new Set(actions.map(pastOf));
-  return verbs.size === 1 ? [...verbs][0] : "accepted";
+  return verbs.size === 1 ? [...verbs][0] : "saved";
 }
 
 // The word on a change's accept button: "Add", "Change", "Delete". "Edit"
@@ -904,9 +907,22 @@ export function allVerb(actions: AiAction[]) {
   return `${verbs.size === 1 ? [...verbs][0] : "Accept"} all`;
 }
 
-// The name an action's summary quotes, or the whole summary.
+// The summary with a quoted YYYY-MM-DD as the app shows dates.
+export function summaryText(action: AiAction) {
+  return action.summary.replace(/“(\d{4}-\d{2}-\d{2})”/g, (all, ymd: string) => (titleDay(ymd) ? `“${noteTitle({ title: ymd })}”` : all));
+}
+
+// The name an action's summary quotes, or the whole summary. A quoted
+// YYYY-MM-DD is a daily note's title, or for an extension's record without a
+// name, its date: "Interaction on 18 Dec" for "People: log interaction
+// “2026-12-18”".
 export function itemLabel(action: AiAction) {
-  return action.summary.match(/“([^”]*)”/)?.[1] || action.summary;
+  const quoted = action.summary.match(/“([^”]*)”/)?.[1];
+  if (!quoted) return action.summary;
+  if (!titleDay(quoted)) return quoted;
+  const day = noteTitle({ title: quoted });
+  const noun = action.tool in CORE ? undefined : action.summary.match(/^[^:]+:\s*\S+\s+([^“]+?)\s*“/)?.[1];
+  return noun ? `${noun.charAt(0).toUpperCase()}${noun.slice(1)} on ${day}` : day;
 }
 
 // The extension a tool belongs to: its MCP name starts with the
@@ -927,7 +943,7 @@ export function kindSummary(actions: AiAction[], done = false) {
     kinds.set(key, kind);
   }
   return [...kinds.values()].sort((a, b) => b.n - a.n).map((kind, i) => {
-    const verb = done ? PAST[kind.verb] ?? "accepted" : kind.verb.toLowerCase();
+    const verb = done ? PAST[kind.verb] ?? "saved" : kind.verb.toLowerCase();
     const text = `${verb} ${kind.n} ${kind.n === 1 || !kind.plural ? kind.noun : `${kind.noun}s`}`;
     return i ? text : text.charAt(0).toUpperCase() + text.slice(1);
   }).join(" · ");

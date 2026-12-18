@@ -12,10 +12,10 @@ import { declarations, repoRoot } from "./css_rules";
 
 const wait = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 const button = (root: ParentNode, text: string) => [...root.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === text || b.getAttribute("aria-label") === text)!;
-// The tests' pane has no width, so Today has one column and replies start folded.
+// Replies start folded unless they wait for an answer or a decision.
 const openReply = async (root: ParentNode) => {
-  await vi.waitFor(() => expect(root.querySelector(".tray-fold")).not.toBeNull());
-  root.querySelector<HTMLButtonElement>(".tray-fold")!.click();
+  await vi.waitFor(() => expect(root.querySelector(".tray-ai-toggle")).not.toBeNull());
+  root.querySelector<HTMLButtonElement>(".tray-ai-toggle")!.click();
 };
 
 const signedIn = () => memoryStorage({ server: "https://s", token: "tok", account: "a1" });
@@ -405,11 +405,12 @@ describe("today timeline", () => {
     box.dispatchEvent(new InputEvent("input", { bubbles: true }));
     box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
 
-    const fold = () => screen.el.querySelector<HTMLButtonElement>(".tray-fold");
+    const fold = () => screen.el.querySelector<HTMLButtonElement>(".tray-ai-toggle");
+    const time = () => screen.el.querySelector(".tray-entry time")!.textContent;
     await vi.waitFor(() => expect(screen.el.querySelector(".tray-reply .ai-item")).not.toBeNull());
-    expect([fold()!.getAttribute("aria-expanded"), fold()!.getAttribute("aria-label")]).toEqual(["true", `Hide reply to ${screen.el.querySelector(".tray-entry time")!.textContent}`]);
+    expect([fold()!.getAttribute("aria-expanded"), fold()!.textContent]).toEqual(["true", `Hide reply to ${time()}`]);
     fold()!.click();
-    expect([fold()!.getAttribute("aria-expanded"), screen.el.querySelector(".tray-reply")]).toEqual(["false", null]);
+    expect([fold()!.getAttribute("aria-expanded"), fold()!.textContent, screen.el.querySelector(".tray-reply")]).toEqual(["false", `Reply to ${time()}: 1 to review`, null]);
     screen.dispose!();
     screen.el.remove();
 
@@ -417,6 +418,56 @@ describe("today timeline", () => {
     document.body.append(screen.el);
     await wait();
     expect([fold()!.getAttribute("aria-expanded"), screen.el.querySelector(".tray-reply")]).toEqual(["false", null]);
+    screen.dispose!();
+    store.stop();
+  });
+
+  it("folds a reply whose changes saved at once into one line that opens it and undoes them", async () => {
+    const server = fakeServer({ preferences: { timezone: "UTC" } });
+    const words = "Dinner with Shurui at the noodle place, she's moving to Melbourne in March and wants a hand packing";
+    const ai = fakeAi(server, [
+      { id: "x1", tool: "tasks_create", summary: "Create task “Help Shurui pack”", arguments: { title: "Help Shurui pack" }, auto_apply: true },
+      { id: "x2", tool: "people_log_interaction", summary: "People: log interaction “2026-12-18”", arguments: { date: "2026-12-18", kind: "meal" }, auto_apply: true, undoable: false }
+    ], { blocks: [
+      { type: "text", text: "Logged your dinner with Shurui, who is now in People with a meal entry for today, and added a task to help her pack." },
+      { type: "journal", text: "Dinner with [[Shurui]] at the noodle place" }
+    ] });
+    // The server saved both before the run ended.
+    for (const id of ["x1", "x2"]) await ai.fetch(`https://s/api/v1/ai/actions/${id}/apply`, { method: "POST" });
+    server.me.user.ai_enabled = true;
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: ai.fetch });
+    await store.refresh();
+    const screen = todayScreen(store, { openTab: vi.fn(), go: vi.fn(), open: vi.fn(), page: vi.fn() } as unknown as Nav);
+    document.body.append(screen.el);
+    await wait();
+    const box = screen.el.querySelector<HTMLTextAreaElement>(".today-tray textarea")!;
+    box.value = words;
+    box.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+
+    const fold = () => screen.el.querySelector<HTMLButtonElement>(".tray-ai-toggle")!;
+    const time = () => screen.el.querySelector(".tray-entry time")!.textContent;
+    await vi.waitFor(() => expect(fold()?.textContent).toBe(`Reply to ${time()}: 2 changes`));
+    expect([screen.el.querySelector(".tray-said")!.textContent, fold().getAttribute("aria-expanded"), screen.el.querySelector(".tray-reply")]).toEqual([words, "false", null]);
+
+    fold().click();
+    const reply = () => screen.el.querySelector(".tray-reply")!;
+    await vi.waitFor(() => expect(reply().querySelectorAll(".ai-item")).toHaveLength(2));
+    // Opened, the reply shows whole, the note's addition without link marks, and each change by what it is.
+    expect([reply().querySelector(".ai-reply")!.textContent, reply().querySelector(".ai-journal")!.textContent]).toEqual([
+      "Logged your dinner with Shurui, who is now in People with a meal entry for today, and added a task to help her pack.",
+      "Added to today's note: Dinner with Shurui at the noodle place"
+    ]);
+    const rows = [...reply().querySelectorAll(".ai-item")].map((r) => [r.querySelector(".name")!.textContent, r.querySelector(".state")!.textContent]);
+    expect(rows[0]).toEqual(["Help Shurui pack", "Added"]);
+    expect(rows[1][0]).toMatch(/^Interaction on 18 Dec/);
+    expect(rows[1][1]).toBe("Logged");
+
+    // Folded again, Undo takes back what can be undone without opening it.
+    fold().click();
+    button(screen.el, "Undo change").click();
+    await vi.waitFor(() => expect(fold().textContent).toBe(`Reply to ${time()}: 1 change`));
+    expect([server.state.tasks.some((t: { title: string }) => t.title === "Help Shurui pack"), screen.el.querySelector(".tray-reply"), button(screen.el, "Undo change")]).toEqual([false, null, undefined]);
     screen.dispose!();
     store.stop();
   });
