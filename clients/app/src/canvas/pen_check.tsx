@@ -8,6 +8,7 @@ import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { Portal } from "solid-js/web";
 import { Button } from "~/ui/button";
 import { FirmwareInk, firmwareInkExists } from "./firmware_ink";
+import { onPenLog, penLog, penSummary, type PenPress } from "./pen_log";
 import "../styles/pen_check.css";
 
 // Rings around each target, in CSS pixels.
@@ -58,6 +59,19 @@ interface AndroidInfo {
 // What Android itself saw, beside what the page saw: Android's pen position
 // in pixels over its density should equal clientX, Y plus the WebView's place.
 // Presses are compared, as the latest move Android saw is ahead of the page's.
+// Pen presses on canvases since the app started (./pen_log.ts), newest first.
+const SHOWN_PRESSES = 12;
+function canvasRows(list: readonly PenPress[]): Row[] {
+  if (!list.length) return [["Canvas pen presses", "none yet"]];
+  return [
+    ["Canvas pen presses", penSummary(list)],
+    ...list.slice(-SHOWN_PRESSES).reverse().map((p, i): Row => [
+      i ? "" : "Latest first",
+      `${p.end ?? "drawing"} · ${p.samples} points from ${p.moves} moves · ${p.ms} ms`
+    ])
+  ];
+}
+
 function androidRows(info: AndroidInfo | null, pageDown: [number, number] | null): Row[] {
   if (!info) return [];
   const rows: Row[] = [];
@@ -98,6 +112,8 @@ export function PenCheck(props: { onClose: () => void }) {
   const [screenRows, setScreenRows] = createSignal<Row[]>([]);
   const [firmware, setFirmware] = createSignal(false);
   const [android, setAndroid] = createSignal<AndroidInfo | null>(null);
+  const [presses, setPresses] = createSignal([...penLog()]);
+  onCleanup(onPenLog(() => setPresses([...penLog()])));
   const [penDown, setPenDown] = createSignal<[number, number] | null>(null);
   const readAndroid = () => {
     if (!bridge?.penDiagnostics) return;
@@ -273,7 +289,7 @@ export function PenCheck(props: { onClose: () => void }) {
           </Show>
         </svg>
         <dl class="pen-check-readout">
-          <For each={[...penRows(), ...androidRows(android(), penDown()), ...screenRows()]}>{([k, v]) => <><dt>{k}</dt><dd>{v}</dd></>}</For>
+          <For each={[...penRows(), ...androidRows(android(), penDown()), ...screenRows(), ...canvasRows(presses())]}>{([k, v]) => <><dt>{k}</dt><dd>{v}</dd></>}</For>
         </dl>
         <div class="pen-check-bar">
           <Show when={hasFirmware}>

@@ -10,6 +10,7 @@ import { moveNodes } from "../src/canvas/edit";
 import type { Canvas } from "../src/canvas/model";
 import { saveFirmwareInk, SETTLE_MS } from "../src/canvas/firmware_ink";
 import { savePenCrosshair } from "../src/canvas/pen_crosshair";
+import { clearPenLog, penLog } from "../src/canvas/pen_log";
 
 // jsdom has no PointerEvent; without it the events lose their pointer fields.
 class FakePointer extends MouseEvent {
@@ -113,6 +114,42 @@ describe("the canvas ink layer", () => {
     await vi.waitFor(() => expect(root.querySelector(".canvas-ink path:not(.canvas-ink-live)")).not.toBeNull());
     expect(live()).toBeNull();
     expect(commits).toHaveLength(1);
+  });
+
+  it("drops a cancelled stroke that is not a pen's, and draws nothing with a finger", async () => {
+    const { root, commits, send, press } = mount({ nodes: [], edges: [] });
+    press("p");
+    for (const pointerType of ["mouse", "touch"]) {
+      send("pointerdown", { pointerType, pointerId: 3, clientX: 10, clientY: 10, button: 0, buttons: 1 });
+      send("pointermove", { pointerType, pointerId: 3, clientX: 40, clientY: 10, buttons: 1 });
+      send("pointercancel", { pointerType, pointerId: 3 });
+    }
+    await new Promise(requestAnimationFrame);
+    expect(commits).toEqual([]);
+    expect(root.querySelector(".canvas-ink-live")!.getAttribute("d")).toBeNull();
+  });
+
+  it("keeps a stroke the WebView cancels, ends one whose pointerup never came at the next press, and logs how each ended", () => {
+    clearPenLog();
+    const { root, commits, surface, send, press } = mount({ nodes: [], edges: [] });
+    press("p");
+    const stroke = (id: number, x: number) => {
+      send("pointerdown", { pointerType: "pen", pointerId: id, clientX: x, clientY: 10, pressure: 0.5, button: 0, buttons: 1 });
+      send("pointermove", { pointerType: "pen", pointerId: id, clientX: x + 20, clientY: 10, pressure: 0.5, buttons: 1 });
+    };
+    stroke(7, 10);
+    send("pointercancel", { pointerType: "pen", pointerId: 7 });
+    stroke(8, 100);
+    stroke(9, 200);
+    send("pointerup", { pointerType: "pen", pointerId: 9, clientX: 220, clientY: 10 });
+    // A capture lost mid-stroke leaves it drawing.
+    stroke(10, 300);
+    root.dispatchEvent(new FakePointer("lostpointercapture", { pointerType: "pen", pointerId: 10 }));
+    send("pointerup", { pointerType: "pen", pointerId: 10, clientX: 340, clientY: 10 });
+
+    expect(surface).toEqual([]);
+    expect(readInk(commits.at(-1)!).map((s) => s.points.map((p) => p[0]))).toEqual([[5, 15], [50, 60], [100, 110], [150, 160, 170]]);
+    expect(penLog().map((p) => [p.end, p.samples])).toEqual([["cancelled", 2], ["no pointerup", 2], ["drawn", 2], ["drawn", 3]]);
   });
 
   it("keeps drawing under the pen after the view pans while the pen is down", () => {

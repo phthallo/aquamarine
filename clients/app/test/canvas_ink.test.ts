@@ -122,8 +122,9 @@ describe("pen input", () => {
     expect(pen.move({ ...stylus, clientX: 14, getCoalescedEvents: () => merged })).toEqual([{ x: 6, y: 10, pressure: 0.2 }, { x: 7, y: 10, pressure: 0.3 }]);
     expect(pen.move({ ...stylus, clientX: 16, getCoalescedEvents: () => [] })).toEqual([{ x: 8, y: 10, pressure: 0.5 }]);
     expect(pen.move(ev("mouse", { clientX: 99 }))).toEqual([]);
-    expect(pen.up(stylus)!.samples).toHaveLength(4);
-    expect(pen.up(stylus)).toBeNull();
+    const lift = { ...stylus, clientX: 16 };
+    expect(pen.up(lift)!.samples).toHaveLength(4);
+    expect(pen.up(lift)).toBeNull();
   });
 
   it("drops moves less than a screen pixel from the last sample kept, so a slow pen's dense samples don't pile up", () => {
@@ -134,6 +135,14 @@ describe("pen input", () => {
     expect(pen.move({ ...at(12), getCoalescedEvents: () => [10.4, 10.8, 11.2, 11.6, 12].map(at) }).map((s) => s.x)).toEqual([5.6]);
     expect(pen.move(at(12.1))).toEqual([]);
     expect(pen.move(at(12.4)).map((s) => s.x)).toEqual([6.2]);
-    expect(pen.up(stylus)!.samples.map((s) => s.x)).toEqual([5, 5.6, 6.2]);
+    expect(pen.up(at(12.5))!.samples.map((s) => s.x)).toEqual([5, 5.6, 6.2]);
+  });
+
+  it("ends a stroke where the pen lifted when the last moves never came", () => {
+    const pen = input();
+    const stylus = ev("pen");
+    pen.down(stylus, "pen");
+    pen.move({ ...stylus, clientX: 20 });
+    expect(pen.up({ ...stylus, clientX: 40, clientY: 30 })!.samples.map((s) => [s.x, s.y])).toEqual([[5, 10], [10, 10], [20, 15]]);
   });
 });

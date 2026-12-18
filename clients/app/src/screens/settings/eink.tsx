@@ -53,7 +53,7 @@ export function EinkDisplay() {
         <Row label="Pen check" hint="Shows where the app sees the pen.">
           <Button size="sm" variant="outline" onClick={() => setChecking(true)}>Open</Button>
         </Row>
-        <SwitchRow label="Pen crosshair on canvases" hint="Lines through the point where the app sees the pen." checked={crosshair()} onChange={(on) => { savePenCrosshair(on); setCrosshair(on); }} />
+        <SwitchRow label="Pen crosshair on canvases" hint="Lines through the point where the app sees the pen, and what became of each press." checked={crosshair()} onChange={(on) => { savePenCrosshair(on); setCrosshair(on); }} />
       </Show>
       <Show when={checking()}><PenCheck onClose={() => setChecking(false)} /></Show>
     </div>
