@@ -51,6 +51,11 @@ export const CONFLICT_COPY = " (conflict copy)";
 const QUIET_PREFS = new Set(["layout"]);
 export const QUIET_CHANGE = "quiet-change";
 const UNSENT_NOTE = "Not added: this note has edits that haven't synced yet.";
+
+function editingText() {
+  const el = typeof document === "undefined" ? null : document.activeElement;
+  return el instanceof HTMLElement && (el.isContentEditable || el.tagName === "TEXTAREA" || el.tagName === "INPUT");
+}
 // A focus session started without a task or a length.
 export const FOCUS_MINUTES = 25;
 // The notification this device adds while crash reports are unanswered.
@@ -1997,9 +2002,11 @@ export class Store extends EventTarget {
       this.syncedAt = new Date();
       if (received || me || today) this.snapshot();
       // This runs every five seconds while the app has focus. One that
-      // brought nothing, while no screen was drawn with `syncing` set, does
-      // not draw every screen again: on an e-ink tablet that held up typing.
-      quiet = !received && !me && !today && !wasDown && this._changes === seen;
+      // brought nothing, while text is being edited, does not draw every
+      // screen again: on an e-ink tablet that held up typing. Otherwise it
+      // still does, because screens such as the calendar fetch their range
+      // again on a sync, for changes that come in without records.
+      quiet = !received && !me && !today && !wasDown && this._changes === seen && editingText();
       void this.captureChat.retryWaiting().catch(() => {});
     } catch (e) {
       await this.failSync(e, generation);
