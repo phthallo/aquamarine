@@ -165,7 +165,16 @@ function segmentsDistance(a: XY, b: XY, c: XY, d: XY) {
 
 export interface Box { minX: number; minY: number; maxX: number; maxY: number }
 
+// Strokes are never changed in place (see readStrokes and moveStrokes), so
+// each one's box is worked out once: the eraser checks every stroke per move.
+const BOUNDS = new WeakMap<Stroke, Box>();
 export function strokeBounds(stroke: Stroke): Box {
+  let box = BOUNDS.get(stroke);
+  if (!box) BOUNDS.set(stroke, (box = measure(stroke)));
+  return box;
+}
+
+function measure(stroke: Stroke): Box {
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   for (const [x, y] of stroke.points) {
     if (x < minX) minX = x;

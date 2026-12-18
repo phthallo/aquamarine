@@ -49,10 +49,16 @@ export type Down = "draw" | "erase" | "pass";
 
 // The eraser end of a pen sets this bit in `buttons`.
 const ERASER_BUTTON = 32;
+// A move less than this many screen pixels from the last sample kept is
+// dropped: a slow EMR pen reports several per pixel, and each would grow the
+// live path and the stroke. tldraw's draw tool skips points under a pixel too.
+const MIN_STEP = 1;
 
 export class PenInput {
   private active: { id: number; type: string; erase: boolean } | null = null;
   private samples: Sample[] = [];
+  // Where the last kept sample was, in client pixels.
+  private at = { x: 0, y: 0 };
 
   constructor(private toCanvas: (clientX: number, clientY: number) => { x: number; y: number }) {}
 
@@ -71,14 +77,21 @@ export class PenInput {
     const erase = tool === "eraser" || eraserEnd;
     this.active = { id: e.pointerId, type: e.pointerType, erase };
     this.samples = [this.sample(e)];
+    this.at = { x: e.clientX, y: e.clientY };
     return erase ? "erase" : "draw";
   }
 
-  // The new samples of the active pointer, coalesced moves included.
+  // The new samples of the active pointer, coalesced moves included, less
+  // those within MIN_STEP of the last one kept.
   move(e: PointerLike): Sample[] {
     if (!this.active || e.pointerId !== this.active.id) return [];
     const coalesced = typeof e.getCoalescedEvents === "function" ? e.getCoalescedEvents() : [];
-    const added = (coalesced.length ? coalesced : [e]).map((c) => this.sample(c));
+    const added: Sample[] = [];
+    for (const c of coalesced.length ? coalesced : [e]) {
+      if (Math.hypot(c.clientX - this.at.x, c.clientY - this.at.y) < MIN_STEP) continue;
+      this.at = { x: c.clientX, y: c.clientY };
+      added.push(this.sample(c));
+    }
     this.samples.push(...added);
     return added;
   }
