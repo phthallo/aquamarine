@@ -396,6 +396,25 @@ describe("the canvas ink layer", () => {
     expect(calls).toEqual(["on", "off", "clear"]);
   });
 
+  it("leaves the firmware's marks while strokes only arrive, and clears them when one is removed, not while the pen is down", () => {
+    const calls = supernote((on) => (on ? "on" : "off"));
+    const ink = (...strokes: Stroke[]): Canvas => ({ nodes: [], edges: [], [INK]: strokes });
+    const { send, press, setCanvas } = mount(ink(line("a", 0)));
+    press("p");
+    send("pointerover", { pointerType: "pen" });
+    send("pointerdown", { pointerType: "pen", pointerId: 7, clientX: 10, clientY: 10, pressure: 0.5, button: 0, buttons: 1 });
+    // The same strokes again, as a save or sync reads them, then one from another device.
+    setCanvas(ink(line("a", 0)));
+    setCanvas(ink(line("a", 0), line("b", 50)));
+    // Undone elsewhere while the pen is down: the clear waits for the lift.
+    setCanvas(ink(line("b", 50)));
+    expect(calls).toEqual(["on"]);
+    send("pointerup", { pointerType: "pen", pointerId: 7, clientX: 30, clientY: 10 });
+
+    setCanvas(ink(line("a", 0)));
+    expect(calls).toEqual(["on", "clear"]);
+  });
+
   it("keeps the firmware's ink on for the canvas still shown when another one closes", () => {
     const calls = supernote((on) => (on ? "on" : "off"));
     const first = mount({ nodes: [], edges: [] });

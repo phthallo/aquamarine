@@ -124,18 +124,24 @@ export function InkLayer(props: { slot: InkSlot }) {
   const [over, setOver] = createSignal(false);
   // The firmware's ink drew this stroke too.
   let fast = false;
-  // The stroke this layer just committed, whose arrival leaves the firmware's ink be.
-  let committed: string | null = null;
   if (firmware) {
     createEffect(() => {
       const on = mounted() && tool() === "pen" && over();
       firmware.set(on, size() * slot.view().zoom * devicePixelRatio, shadeOf(color()));
     });
-    createEffect(on(slot.view, () => firmware.clear(), { defer: true }));
+    // The firmware's marks stay right while every stroke is where it was:
+    // a stroke added, here or by sync, leaves them be. One removed or moved
+    // (undo, another device) clears them. Never while the pen is down, as a
+    // clear then wipes the stroke being written; the lift clears them anyway.
+    const keyOf = (s: Stroke) => `${s.id} ${s.points.length} ${s.points[0]} ${s.points.at(-1)}`;
+    let had = new Set(untrack(strokes).map(keyOf));
     createEffect(on(strokes, (all) => {
-      if (committed && all[all.length - 1]?.id === committed) committed = null;
-      else firmware.clear();
+      const now = new Set(all.map(keyOf));
+      const changed = [...had].some((k) => !now.has(k));
+      had = now;
+      if (changed && !input.drawing) firmware.clear();
     }, { defer: true }));
+    createEffect(on(slot.view, () => { if (!input.drawing) firmware.clear(); }, { defer: true }));
   }
   const hover = (e: PointerEvent) => {
     if (e.pointerType !== "pen" || input.drawing) return;
@@ -302,10 +308,7 @@ export function InkLayer(props: { slot: InkSlot }) {
       return;
     }
     const stroke = makeStroke(done.samples, { size: size(), color: color(), pen: done.pen });
-    if (stroke) {
-      if (wasFast) committed = stroke.id;
-      slot.commit(writeInk(slot.canvas, [...strokes(), stroke]));
-    }
+    if (stroke) slot.commit(writeInk(slot.canvas, [...strokes(), stroke]));
     logEnd(active.press, stroke ? end : "empty", done.samples.length);
     if (drew) clearLive();
   }
