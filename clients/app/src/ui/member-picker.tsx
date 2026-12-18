@@ -1,21 +1,23 @@
-import { For } from "solid-js"
+import { For, Show } from "solid-js"
 import { ChevronDown } from "lucide-solid"
 
 import { Button } from "~/ui/button"
-import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuGroupLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu"
 
 // The radio value for nobody; a user id is a UUID, so it never matches one.
 const NONE = "none"
 
 export type PickedMember = { user_id: string; name: string; you?: boolean }
 
-// Picks one member of a workspace, or nobody. `value` is a user id, or ""
-// for nobody; a member no longer in the list shows as "Former member".
-export const MemberPicker = (props: { id: string; label: string; none: string; members: readonly PickedMember[]; value: string; onChange: (userId: string) => void }) => {
+// Picks one member of a workspace, one of its agents, or nobody. `value` is
+// a user id, or "" for nobody; someone no longer in the lists shows as
+// "Former member".
+export const MemberPicker = (props: { id: string; label: string; none: string; members: readonly PickedMember[]; agents?: readonly PickedMember[]; value: string; onChange: (userId: string) => void }) => {
   const nameOf = (m: PickedMember) => (m.you ? `${m.name} (you)` : m.name)
+  const agents = () => props.agents ?? []
   const current = () => {
     if (!props.value) return props.none
-    const member = props.members.find((m) => m.user_id === props.value)
+    const member = [...props.members, ...agents()].find((m) => m.user_id === props.value)
     return member ? nameOf(member) : "Former member"
   }
   return (
@@ -27,6 +29,13 @@ export const MemberPicker = (props: { id: string; label: string; none: string; m
       <DropdownMenuContent>
         <DropdownMenuRadioGroup value={props.value || NONE} onChange={(v: string) => props.onChange(v === NONE ? "" : v)}>
           <For each={props.members}>{(m) => <DropdownMenuRadioItem value={m.user_id} closeOnSelect>{nameOf(m)}</DropdownMenuRadioItem>}</For>
+          <Show when={agents().length}>
+            <DropdownMenuSeparator />
+            <DropdownMenuGroup>
+              <DropdownMenuGroupLabel>Agents</DropdownMenuGroupLabel>
+              <For each={agents()}>{(m) => <DropdownMenuRadioItem value={m.user_id} closeOnSelect>{m.name}</DropdownMenuRadioItem>}</For>
+            </DropdownMenuGroup>
+          </Show>
           <DropdownMenuSeparator />
           <DropdownMenuRadioItem value={NONE} closeOnSelect>{props.none}</DropdownMenuRadioItem>
         </DropdownMenuRadioGroup>

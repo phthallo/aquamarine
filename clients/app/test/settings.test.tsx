@@ -166,6 +166,40 @@ describe("settings", () => {
     expect(el.querySelector('select[aria-label="Role of Ada"]')).toBeNull();
   });
 
+  it("adds an agent apart from the members, offers it as an assignee, and deletes it only once Undo has passed", async () => {
+    const bo = { user_id: "agent-bo", name: "Rook", owner_id: "u2", owner_name: "Bo", yours: false, memory_page_id: null, created_at: "2026-12-01T10:00:00Z" };
+    const { server, store, el, rowOf, button } = await open({}, "workspace", { aiEnabled: true, agents: [bo] });
+    await vi.waitFor(() => expect(button("Add agent")).toBeDefined());
+    expect(rowOf("Rook").querySelector(".hint")!.textContent).toBe("Made by Bo");
+    button("Add agent").click();
+    await tick();
+    const form = el.querySelector<HTMLFormElement>(".agents form")!;
+    const field = (label: string) => [...form.querySelectorAll("label.field")].find((f) => f.querySelector(".label")!.textContent === label)!.querySelector<HTMLInputElement | HTMLTextAreaElement>("input, textarea")!;
+    fireEvent.input(field("Name"), { target: { value: " Scout " } });
+    fireEvent.input(field("Instructions"), { target: { value: "Find flights.\nList them." } });
+    fireEvent.submit(form);
+    await vi.waitFor(() => expect(rowOf("Scout")).toBeDefined());
+    expect(server.state.agents.at(-1)).toMatchObject({ name: "Scout", instructions: "Find flights.\nList them.", provider_id: null });
+    expect(rowOf("Scout").querySelector(".hint")!.textContent).toBe("Find flights.");
+    // An agent is assignable but does not make a workspace of one shared.
+    expect(store.assignable.map((m) => m.name)).toEqual(["Ada", "Rook", "Scout"]);
+    expect(store.shared).toBe(false);
+
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    try {
+      button("Delete").click();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(rowOf("Rook")).toBeUndefined();
+      expect(server.state.agents.map((a: { name: string }) => a.name)).toEqual(["Rook", "Scout"]);
+      await vi.advanceTimersByTimeAsync(60_000);
+    } finally {
+      vi.useRealTimers();
+    }
+    await vi.waitFor(() => expect(server.state.agents.map((a: { name: string }) => a.name)).toEqual(["Scout"]));
+    expect(store.assignable.map((m) => m.name)).toEqual(["Ada", "Scout"]);
+    el.remove();
+  });
+
   it.each([
     [1.2 * 1024 ** 3, "1.2 GB of 5 GB used", false],
     [4.5 * 1024 ** 3, "4.5 GB of 5 GB used", true]

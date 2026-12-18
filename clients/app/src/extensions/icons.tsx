@@ -4,13 +4,13 @@
 import { render } from "solid-js/web";
 import type { Component } from "solid-js";
 import {
-  Archive, BookOpen, Briefcase, Calendar, Check, ChefHat, Download, Ellipsis, FileText, Film, Folder, Funnel, Gift, Heart, House,
+  Archive, BookOpen, Bot, Briefcase, Calendar, Check, ChefHat, Download, Ellipsis, FileText, Film, Folder, Funnel, Gift, Heart, House,
   MapPin, Music, Pencil, Plus, RefreshCw, Search, Settings, Share2, SquareCheckBig, Star, Tag, Trash2, Upload, User, Users, Utensils, X,
   type LucideProps
 } from "lucide-solid";
 
 export const EXTENSION_ICONS: Record<string, Component<LucideProps>> = {
-  archive: Archive, book: BookOpen, briefcase: Briefcase, calendar: Calendar, check: Check, "check-square": SquareCheckBig,
+  archive: Archive, book: BookOpen, bot: Bot, briefcase: Briefcase, calendar: Calendar, check: Check, "check-square": SquareCheckBig,
   "chef-hat": ChefHat, download: Download, file: FileText, film: Film, folder: Folder, filter: Funnel, gift: Gift, heart: Heart,
   home: House, "map-pin": MapPin, more: Ellipsis, music: Music, pencil: Pencil, plus: Plus, refresh: RefreshCw, search: Search,
   settings: Settings, share: Share2, star: Star, tag: Tag, trash: Trash2, upload: Upload, user: User, users: Users,

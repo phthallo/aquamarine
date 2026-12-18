@@ -718,18 +718,22 @@ async fn project_of(conn: &mut PgConnection, ws: &Ws, id: &str) -> Result<Uuid, 
         .ok_or_else(ApiError::not_found)
 }
 
-const NOT_A_MEMBER: &str = "Assignee must be a member of this workspace";
+const NOT_A_MEMBER: &str = "Assignee must be a member or an agent of this workspace";
 
-/// The user id `id` names, when that user is a member of the workspace.
+/// The user id `id` names, when that user is a member or an agent of the
+/// workspace.
 async fn member_of(conn: &mut PgConnection, ws: &Ws, id: &str) -> Result<Uuid, ApiError> {
     let refused = || params::invalid(&[NOT_A_MEMBER.to_string()]);
     let id = Uuid::parse_str(id).map_err(|_| refused())?;
-    sqlx::query_scalar("SELECT user_id FROM memberships WHERE account_id = $1 AND user_id = $2")
-        .bind(ws.account_id)
-        .bind(id)
-        .fetch_optional(&mut *conn)
-        .await?
-        .ok_or_else(refused)
+    sqlx::query_scalar(&format!(
+        "{} AND u.id = $2",
+        super::workflow_conditions::ASSIGNABLE
+    ))
+    .bind(ws.account_id)
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await?
+    .ok_or_else(refused)
 }
 
 /// The task ids `sent` names, in the order sent, blanks and repeats
@@ -806,20 +810,22 @@ pub(crate) async fn open_blockers(
         .collect())
 }
 
-/// A member a task can be assigned to.
+/// A member or an agent a task can be assigned to.
 pub(crate) struct Member {
     pub(crate) user_id: Uuid,
     pub(crate) name: String,
 }
 
-/// The workspace's members, oldest first.
+/// The workspace's members, oldest first, then its agents, oldest first.
 pub(crate) async fn members(
     conn: &mut PgConnection,
     account_id: Uuid,
 ) -> Result<Vec<Member>, sqlx::Error> {
     sqlx::query_as::<_, (Uuid, String)>(
-        "SELECT u.id, u.name FROM memberships m JOIN users u ON u.id = m.user_id \
-         WHERE m.account_id = $1 ORDER BY m.created_at, u.id",
+        "SELECT id, name FROM (SELECT u.id, u.name, 0 AS agent, m.created_at FROM memberships m \
+         JOIN users u ON u.id = m.user_id WHERE m.account_id = $1 \
+         UNION ALL SELECT id, name, 1, created_at FROM users WHERE account_id = $1 AND is_agent) \
+         AS listed ORDER BY agent, created_at, id",
     )
     .bind(account_id)
     .fetch_all(&mut *conn)

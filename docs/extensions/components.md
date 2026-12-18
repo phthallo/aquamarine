@@ -602,7 +602,7 @@ accessible name and tooltip.
 ## Icons
 
 Extension HTML cannot contain SVG, so the app draws icons from a fixed
-set: `archive`, `book`, `briefcase`, `calendar`, `check`, `check-square`,
+set: `archive`, `book`, `bot`, `briefcase`, `calendar`, `check`, `check-square`,
 `chef-hat`, `download`, `file`, `film`, `filter`, `folder`, `gift`,
 `heart`, `home`, `map-pin`, `more`, `music`, `pencil`, `plus`, `refresh`,
 `search`, `settings`, `share`, `star`, `tag`, `trash`, `upload`, `user`,

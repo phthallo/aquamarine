@@ -144,8 +144,8 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 
 ### Workspace
 - **Route:** `go settings/workspace`
-- **Contains:** the workspace name, members and roles, file storage, custom domains, the local workspace folder (desktop app only) and deleting the workspace.
-- **Proof:** `workspace.test.js`, `settings_sections.test.tsx`; `node script/drive.mjs go settings/workspace screenshot /tmp/x.png`
+- **Contains:** the workspace name, members and roles, agents (add, edit, delete with undo), file storage, custom domains, the local workspace folder (desktop app only) and deleting the workspace.
+- **Proof:** `workspace.test.js`, `settings_sections.test.tsx`, `settings.test.tsx` (agents); contract cases `agents/*`; `node script/drive.mjs go settings/workspace screenshot /tmp/x.png`
 
 ### Tags
 - **Route:** `go settings/tags`

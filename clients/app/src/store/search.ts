@@ -1,4 +1,4 @@
-import type { AiContext, Page, SearchResults, Task } from "../types";
+import type { AiContext, Members, Page, SearchResults, Task } from "../types";
 import { dailyNotesOn, dateOrder } from "../date_phrases";
 import { CORE, keysFor } from "../collection_keys";
 import { anyFilter, passes, typedFilters, type SearchFilters } from "../search_filters";
@@ -18,15 +18,23 @@ export abstract class StoreSearch extends StoreNotifications {
   // Whether a task is for the signed-in member: theirs, or nobody's. Without
   // a member list the workspace counts as one member's, so every task is.
   mine(task: Pick<Task, "assignee_id">) { return !this.shared || !task.assignee_id || task.assignee_id === this.me?.user.id; }
-  memberName(userId: string | null | undefined) { return this.members.find((m) => m.user_id === userId)?.name ?? null; }
+  // Who a task can be assigned to, in the server's order: members, then agents.
+  get assignable(): { user_id: string; name: string; you?: boolean }[] { return [...this.members, ...this.agents]; }
+  memberName(userId: string | null | undefined) { return this.assignable.find((m) => m.user_id === userId)?.name ?? null; }
   protected loadMembers(generation: number) {
     void this.api.members().then((list) => {
-      if (this.stale(generation)) return;
-      const was = this.shared;
-      const same = JSON.stringify(list.members) === JSON.stringify(this.members);
-      this.members = list.members;
-      if (!same && (was || this.shared)) this.changed();
+      if (!this.stale(generation)) this.takeMembers(list);
     }, () => {});
+  }
+  // A member list the server answered, also after Settings changed it.
+  takeMembers(list: Pick<Members, "members" | "agents">) {
+    const was = this.shared;
+    const same = JSON.stringify(list.members) === JSON.stringify(this.members);
+    const agents = (list.agents ?? []).map(({ user_id, name }) => ({ user_id, name }));
+    const sameAgents = JSON.stringify(agents) === JSON.stringify(this.agents);
+    this.members = list.members;
+    this.loadedAgents = agents;
+    if ((!same && (was || this.shared)) || !sameAgents) this.changed();
   }
   alone() {
     if (this.aloneIn?.account !== this.accountId) {

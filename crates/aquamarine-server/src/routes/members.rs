@@ -53,6 +53,11 @@ pub fn router() -> Router<AppState> {
             delete(destroy_member).patch(update_member),
         )
         .route("/settings/membership", delete(leave))
+        .route("/settings/agents", post(create_agent))
+        .route(
+            "/settings/agents/{id}",
+            delete(destroy_agent).patch(update_agent),
+        )
         .route("/settings/invitations", post(invite))
         .route("/settings/invitations/{id}", delete(destroy_invitation))
 }
@@ -112,9 +117,46 @@ async fn payload<C>(
     let used = super::attachments::stored_bytes(conn, ctx.account.id).await?;
     Ok(json!({
         "members": members,
+        "agents": agents_json(conn, ctx).await?,
         "invitations": invitations,
         "files": { "used": used, "limit": files.workspace_bytes },
     }))
+}
+
+/// The workspace's agents, oldest first. Each member sees their names and
+/// owners; only the owner sees an agent's model and instructions.
+async fn agents_json<C>(conn: &mut PgConnection, ctx: &Ctx<C>) -> Result<Vec<Value>, ApiError> {
+    let rows = sqlx::query(
+        "SELECT a.id, a.name, a.owner_id, o.name AS owner_name, a.ai_provider_id, \
+         a.ai_instructions, a.memory_page_id, a.created_at FROM users a \
+         JOIN users o ON o.id = a.owner_id WHERE a.account_id = $1 AND a.is_agent \
+         ORDER BY a.created_at, a.id",
+    )
+    .bind(ctx.account.id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut agents = Vec::with_capacity(rows.len());
+    for row in rows {
+        let owner: Uuid = row.try_get("owner_id")?;
+        let mut agent = json!({
+            "user_id": row.try_get::<Uuid, _>("id")?.to_string(),
+            "name": row.try_get::<String, _>("name")?,
+            "owner_id": owner.to_string(),
+            "owner_name": row.try_get::<String, _>("owner_name")?,
+            "yours": owner == ctx.user.id,
+            "memory_page_id": row.try_get::<Option<Uuid>, _>("memory_page_id")?.map(|id| id.to_string()),
+            "created_at": time::json(row.try_get("created_at")?, ctx.zone),
+        });
+        if owner == ctx.user.id {
+            agent["provider_id"] = json!(
+                row.try_get::<Option<Uuid>, _>("ai_provider_id")?
+                    .map(|id| id.to_string())
+            );
+            agent["instructions"] = json!(row.try_get::<Option<String>, _>("ai_instructions")?);
+        }
+        agents.push(agent);
+    }
+    Ok(agents)
 }
 
 /// `GET /settings/members`: any member may list them.
@@ -306,20 +348,18 @@ pub(crate) async fn remove(
         .bind(membership)
         .execute(&mut *tx)
         .await?;
-    // Logged as changes, so other members' devices see the tasks again.
-    let unassigned: Vec<Uuid> = sqlx::query_scalar(
-        "UPDATE tasks SET assignee_id = NULL, updated_at = $3 \
-         WHERE account_id = $1 AND assignee_id = $2 RETURNING id",
+    let mut changes = Changes::new(account);
+    unassign(&mut *tx, account, user, &mut changes).await?;
+    // Their agents here go with them.
+    let agents: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM users WHERE account_id = $1 AND is_agent AND owner_id = $2",
     )
     .bind(account)
     .bind(user)
-    .bind(time::now())
     .fetch_all(&mut *tx)
     .await?;
-    let mut changes = Changes::new(account);
-    for task in unassigned {
-        changes.updated("Task", task);
-        changes.changed_fields("Task", task, &["assignee_id"]);
+    for agent in agents {
+        delete_agent(&mut *tx, account, agent, &mut changes).await?;
     }
     let events = changes.save(&mut *tx).await?;
     super::workflows::delete_of_member(&mut *tx, account, user).await?;
@@ -375,6 +415,30 @@ pub(crate) async fn remove(
         .execute(&mut *tx)
         .await?;
     Ok(events)
+}
+
+/// Takes `user` off every task of `account` assigned to them, logged as
+/// changes so that other members' devices see the tasks again.
+async fn unassign(
+    tx: &mut PgConnection,
+    account: Uuid,
+    user: Uuid,
+    changes: &mut Changes,
+) -> Result<(), ApiError> {
+    let unassigned: Vec<Uuid> = sqlx::query_scalar(
+        "UPDATE tasks SET assignee_id = NULL, updated_at = $3 \
+         WHERE account_id = $1 AND assignee_id = $2 RETURNING id",
+    )
+    .bind(account)
+    .bind(user)
+    .bind(time::now())
+    .fetch_all(&mut *tx)
+    .await?;
+    for task in unassigned {
+        changes.updated("Task", task);
+        changes.changed_fields("Task", task, &["assignee_id"]);
+    }
+    Ok(())
 }
 
 /// `PATCH /settings/members/:id`: the owner makes a member an admin or an
@@ -609,6 +673,466 @@ async fn destroy_invitation(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// Per workspace.
+const MAX_AGENTS: i64 = 10;
+const AGENT_NAME_LIMIT: usize = 40;
+const AGENT_INSTRUCTIONS_LIMIT: usize = 4_000;
+/// The folder in "System" that holds the agents' memory notes.
+const AGENTS_FOLDER: &str = "Agents";
+/// The most of a memory note a run is sent.
+const MEMORY_CHARS: usize = 8_000;
+const AGENTS_FULL_ONLY: &str = "Only a full sign-in can add, change or remove agents.";
+const NOT_YOUR_AGENT: &str = "Only the member who made an agent can change it.";
+
+/// What a write to an agent may set.
+#[derive(serde::Deserialize, Default)]
+#[serde(default)]
+struct AgentPatch {
+    name: Option<String>,
+    instructions: params::Patch<String>,
+    provider_id: params::Patch<String>,
+}
+
+/// `POST /settings/agents`: a member with AI on adds an agent to the
+/// workspace. It gets a memory note in "System/Agents" when notes are not
+/// end-to-end encrypted, and a workflow that runs, as "Ask me first", when
+/// a task is assigned to it. Answers the member list.
+async fn create_agent(
+    ctx: Ctx<MembersController>,
+    State(state): State<AppState>,
+    params: Params,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    if !ctx.session.full() {
+        return Err(ApiError::forbidden(AGENTS_FULL_ONLY));
+    }
+    super::ai::require_ai_enabled(&ctx.user)?;
+    let sent: AgentPatch = params.parse()?;
+    let account = ctx.account.id;
+    let mut tx = state.pool.begin().await?;
+    lock_account(&mut tx, account).await?;
+    let mut errors = Vec::new();
+    let name = sent.name.unwrap_or_default();
+    let name = params::strip(&name).to_string();
+    errors.extend(agent_name_problem(&mut tx, account, None, &name).await?);
+    let instructions = agent_instructions(sent.instructions.sent().flatten(), &mut errors);
+    let provider = match sent.provider_id.sent().flatten() {
+        Some(id) => own_provider(&mut tx, ctx.user.id, &id, &mut errors).await?,
+        None => None,
+    };
+    let count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM users WHERE account_id = $1 AND is_agent")
+            .bind(account)
+            .fetch_one(&mut *tx)
+            .await?;
+    if count >= MAX_AGENTS {
+        errors.push(format!(
+            "A workspace can have at most {MAX_AGENTS} agents. Remove one first."
+        ));
+    }
+    if !errors.is_empty() {
+        return Err(params::invalid(&errors));
+    }
+    let now = time::now();
+    let id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO users (id, identity_id, name, timezone, created_at, updated_at, ai_enabled, \
+         is_agent, owner_id, account_id, ai_provider_id, ai_instructions) \
+         SELECT $1, NULL, $2, timezone, $3, $3, true, true, id, $4, $5, $6 FROM users WHERE id = $7",
+    )
+    .bind(id)
+    .bind(&name)
+    .bind(now)
+    .bind(account)
+    .bind(provider)
+    .bind(&instructions)
+    .bind(ctx.user.id)
+    .execute(&mut *tx)
+    .await?;
+    let mut changes = Changes::new(account);
+    if let Some(note) = make_memory_note(&mut tx, account, &name, &mut changes).await? {
+        sqlx::query("UPDATE users SET memory_page_id = $2 WHERE id = $1")
+            .bind(id)
+            .bind(note)
+            .execute(&mut *tx)
+            .await?;
+    }
+    super::workflows::add_for_agent(&mut tx, account, ctx.user.id, ctx.zone, id, &name).await?;
+    let events = changes.save(&mut tx).await?;
+    let out = payload(&mut tx, &ctx, &state.files).await?;
+    tx.commit().await?;
+    events.send(&state.pool);
+    Ok((StatusCode::CREATED, Json(out)))
+}
+
+/// `PATCH /settings/agents/:id`: its owner renames it, which renames its
+/// memory note, or changes its instructions or model. A null model is the
+/// owner's chosen one. Answers the member list.
+async fn update_agent(
+    ctx: Ctx<MembersController>,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    params: Params,
+) -> Result<Json<Value>, ApiError> {
+    if !ctx.session.full() {
+        return Err(ApiError::forbidden(AGENTS_FULL_ONLY));
+    }
+    let sent: AgentPatch = params.parse()?;
+    let account = ctx.account.id;
+    let mut tx = state.pool.begin().await?;
+    lock_account(&mut tx, account).await?;
+    let (agent, owner, memory) = find_agent(&mut tx, account, &id).await?;
+    if owner != ctx.user.id {
+        return Err(ApiError::forbidden(NOT_YOUR_AGENT));
+    }
+    let mut errors = Vec::new();
+    let name = match sent.name {
+        Some(name) => {
+            let name = params::strip(&name).to_string();
+            errors.extend(agent_name_problem(&mut tx, account, Some(agent), &name).await?);
+            Some(name)
+        }
+        None => None,
+    };
+    let instructions = sent
+        .instructions
+        .sent()
+        .map(|text| agent_instructions(text, &mut errors));
+    let provider = match sent.provider_id.sent() {
+        Some(Some(id)) if !params::blank(&id) => {
+            Some(own_provider(&mut tx, ctx.user.id, &id, &mut errors).await?)
+        }
+        Some(_) => Some(None),
+        None => None,
+    };
+    if !errors.is_empty() {
+        return Err(params::invalid(&errors));
+    }
+    sqlx::query(
+        "UPDATE users SET name = COALESCE($2, name), \
+         ai_instructions = CASE WHEN $3 THEN $4 ELSE ai_instructions END, \
+         ai_provider_id = CASE WHEN $5 THEN $6 ELSE ai_provider_id END, updated_at = $7 \
+         WHERE id = $1",
+    )
+    .bind(agent)
+    .bind(&name)
+    .bind(instructions.is_some())
+    .bind(instructions.flatten())
+    .bind(provider.is_some())
+    .bind(provider.flatten())
+    .bind(time::now())
+    .execute(&mut *tx)
+    .await?;
+    let mut changes = Changes::new(account);
+    if let (Some(name), Some(memory)) = (&name, memory)
+        && !notes_sealed(&mut tx, account).await?
+    {
+        let mut attrs = serde_json::Map::new();
+        attrs.insert("title".into(), json!(name));
+        super::pages::save_page(
+            &mut tx,
+            account,
+            &mut changes,
+            None,
+            Some(&memory.to_string()),
+            &Params(attrs),
+        )
+        .await?;
+    }
+    let events = changes.save(&mut tx).await?;
+    let out = payload(&mut tx, &ctx, &state.files).await?;
+    tx.commit().await?;
+    events.send(&state.pool);
+    Ok(Json(out))
+}
+
+/// `DELETE /settings/agents/:id`: its owner, or a workspace admin, removes
+/// an agent. Its tasks become unassigned and its workflows go; its memory
+/// note stays.
+async fn destroy_agent(
+    ctx: Ctx<MembersController>,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    if !ctx.session.full() {
+        return Err(ApiError::forbidden(AGENTS_FULL_ONLY));
+    }
+    let account = ctx.account.id;
+    let mut tx = state.pool.begin().await?;
+    lock_account(&mut tx, account).await?;
+    let (agent, owner, _) = find_agent(&mut tx, account, &id).await?;
+    if owner != ctx.user.id {
+        require_manager(&mut tx, &ctx).await?;
+    }
+    let mut changes = Changes::new(account);
+    delete_agent(&mut tx, account, agent, &mut changes).await?;
+    let events = changes.save(&mut tx).await?;
+    tx.commit().await?;
+    events.send(&state.pool);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// The agent `id` names in `account`: its id, its owner and its memory note.
+async fn find_agent(
+    conn: &mut PgConnection,
+    account: Uuid,
+    id: &str,
+) -> Result<(Uuid, Uuid, Option<Uuid>), ApiError> {
+    let id = Uuid::parse_str(id).map_err(|_| ApiError::not_found())?;
+    sqlx::query_as(
+        "SELECT id, owner_id, memory_page_id FROM users \
+         WHERE id = $1 AND account_id = $2 AND is_agent FOR UPDATE",
+    )
+    .bind(id)
+    .bind(account)
+    .fetch_optional(&mut *conn)
+    .await?
+    .ok_or_else(ApiError::not_found)
+}
+
+/// Removes an agent: unassigns its tasks, deletes the workflows that act
+/// for it, then its row.
+async fn delete_agent(
+    tx: &mut PgConnection,
+    account: Uuid,
+    agent: Uuid,
+    changes: &mut Changes,
+) -> Result<(), ApiError> {
+    unassign(&mut *tx, account, agent, changes).await?;
+    super::workflows::delete_of_agent(&mut *tx, agent).await?;
+    sqlx::query("DELETE FROM users WHERE id = $1 AND is_agent")
+        .bind(agent)
+        .execute(&mut *tx)
+        .await?;
+    Ok(())
+}
+
+/// Whether `agent` is an agent of `owner`'s in `account`.
+pub(crate) async fn owns_agent(
+    conn: &mut PgConnection,
+    account: Uuid,
+    owner: Uuid,
+    agent: Uuid,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM users WHERE id = $1 AND is_agent \
+         AND owner_id = $2 AND account_id = $3)",
+    )
+    .bind(agent)
+    .bind(owner)
+    .bind(account)
+    .fetch_one(&mut *conn)
+    .await
+}
+
+/// What is wrong with `name` for an agent of `account`: blank, too long,
+/// unfit for a note's title, or a name a member or another agent already
+/// answers to, in full or by first name, as "@name" reads them.
+async fn agent_name_problem(
+    conn: &mut PgConnection,
+    account: Uuid,
+    except: Option<Uuid>,
+    name: &str,
+) -> Result<Option<String>, ApiError> {
+    if name.is_empty() {
+        return Ok(Some("Name can't be blank".to_string()));
+    }
+    if name.chars().count() > AGENT_NAME_LIMIT {
+        return Ok(Some(format!(
+            "Name is too long (maximum is {AGENT_NAME_LIMIT} characters)"
+        )));
+    }
+    if name.contains(['/', '\\', '[', ']', '|', '#']) {
+        return Ok(Some("Name can't contain / \\ [ ] | or #".to_string()));
+    }
+    // The member's own memory note is the note titled "Memory".
+    if name.eq_ignore_ascii_case("memory") {
+        return Ok(Some("Name can't be Memory".to_string()));
+    }
+    let taken: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM users u WHERE u.id IS DISTINCT FROM $3 \
+         AND (u.account_id = $1 AND u.is_agent \
+         OR EXISTS (SELECT 1 FROM memberships m WHERE m.account_id = $1 AND m.user_id = u.id)) \
+         AND (lower(btrim(u.name)) = lower($2) \
+         OR lower(split_part(btrim(u.name), ' ', 1)) = lower(split_part($2, ' ', 1))))",
+    )
+    .bind(account)
+    .bind(name)
+    .bind(except)
+    .fetch_one(&mut *conn)
+    .await?;
+    Ok(taken.then(|| {
+        "Someone in this workspace already goes by that name or its first word".to_string()
+    }))
+}
+
+/// Sent instructions, blank as none.
+fn agent_instructions(sent: Option<String>, errors: &mut Vec<String>) -> Option<String> {
+    let text = sent
+        .map(|text| params::strip(&text).to_string())
+        .filter(|text| !text.is_empty())?;
+    if text.chars().count() > AGENT_INSTRUCTIONS_LIMIT {
+        errors.push(format!(
+            "Instructions is too long (maximum is {AGENT_INSTRUCTIONS_LIMIT} characters)"
+        ));
+    }
+    Some(text)
+}
+
+/// The id of `owner`'s provider that `id` names, or an error added.
+async fn own_provider(
+    conn: &mut PgConnection,
+    owner: Uuid,
+    id: &str,
+    errors: &mut Vec<String>,
+) -> Result<Option<Uuid>, ApiError> {
+    let found: Option<Uuid> = match Uuid::parse_str(id) {
+        Ok(id) => {
+            sqlx::query_scalar("SELECT id FROM ai_providers WHERE id = $1 AND user_id = $2")
+                .bind(id)
+                .bind(owner)
+                .fetch_optional(&mut *conn)
+                .await?
+        }
+        Err(_) => None,
+    };
+    if found.is_none() {
+        errors.push("Model must be one of your models".to_string());
+    }
+    Ok(found)
+}
+
+async fn notes_sealed(conn: &mut PgConnection, account: Uuid) -> Result<bool, ApiError> {
+    Ok(super::sealed::current_version(conn, account, "pages")
+        .await?
+        .is_some())
+}
+
+/// The agent's memory note, made empty in "System/Agents" and titled with
+/// its name. None while notes are end-to-end encrypted: the server can
+/// neither find the folder by its title nor write a sealed note.
+async fn make_memory_note(
+    conn: &mut PgConnection,
+    account: Uuid,
+    name: &str,
+    changes: &mut Changes,
+) -> Result<Option<Uuid>, ApiError> {
+    if notes_sealed(conn, account).await? {
+        return Ok(None);
+    }
+    let system = super::pages::system_folder(conn, account, None, changes).await?;
+    let folder: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM pages WHERE account_id = $1 AND parent_id = $2 AND kind = 'folder' \
+         AND template = false AND archived_at IS NULL AND title = $3 \
+         ORDER BY created_at, id LIMIT 1",
+    )
+    .bind(account)
+    .bind(system)
+    .bind(AGENTS_FOLDER)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let folder = match folder {
+        Some(folder) => folder,
+        None => {
+            let mut attrs = serde_json::Map::new();
+            attrs.insert("title".into(), json!(AGENTS_FOLDER));
+            attrs.insert("kind".into(), json!("folder"));
+            attrs.insert("parent_id".into(), json!(system.to_string()));
+            super::pages::save_page(conn, account, changes, None, None, &Params(attrs)).await?
+        }
+    };
+    let mut attrs = serde_json::Map::new();
+    attrs.insert("title".into(), json!(name));
+    attrs.insert("parent_id".into(), json!(folder.to_string()));
+    let note = super::pages::save_page(conn, account, changes, None, None, &Params(attrs)).await?;
+    Ok(Some(note))
+}
+
+/// What a workflow run that acts for an agent takes from it.
+pub(crate) struct AgentRun {
+    name: String,
+    instructions: Option<String>,
+    /// The agent's model, while it is still one of its owner's.
+    pub(crate) provider: Option<Uuid>,
+    /// Its memory note, with the note's text unless notes are end-to-end
+    /// encrypted.
+    memory: Option<(Uuid, Option<String>)>,
+}
+
+impl AgentRun {
+    /// The agent, when it is still `owner`'s in `account`.
+    pub(crate) async fn load(
+        conn: &mut PgConnection,
+        account: Uuid,
+        owner: Uuid,
+        agent: Uuid,
+    ) -> Result<Option<Self>, ApiError> {
+        let row = sqlx::query(
+            "SELECT a.name, a.ai_instructions, p.id AS provider, n.id AS memory, n.body \
+             FROM users a LEFT JOIN ai_providers p ON p.id = a.ai_provider_id AND p.user_id = a.owner_id \
+             LEFT JOIN pages n ON n.id = a.memory_page_id AND n.account_id = a.account_id \
+             AND n.archived_at IS NULL \
+             WHERE a.id = $1 AND a.is_agent AND a.owner_id = $2 AND a.account_id = $3",
+        )
+        .bind(agent)
+        .bind(owner)
+        .bind(account)
+        .fetch_optional(&mut *conn)
+        .await?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let sealed = notes_sealed(conn, account).await?;
+        let memory = row.try_get::<Option<Uuid>, _>("memory")?.map(|id| {
+            let body = row.try_get::<Option<String>, _>("body").ok().flatten();
+            (
+                id,
+                if sealed {
+                    None
+                } else {
+                    Some(body.unwrap_or_default())
+                },
+            )
+        });
+        Ok(Some(Self {
+            name: row.try_get("name")?,
+            instructions: row.try_get("ai_instructions")?,
+            provider: row.try_get("provider")?,
+            memory,
+        }))
+    }
+
+    /// What leads the run's prompt: who it is, its own instructions and its
+    /// memory note.
+    pub(crate) fn preamble(&self) -> String {
+        let mut out = format!("You are {}, an agent in this workspace.", self.name);
+        if let Some(instructions) = &self.instructions {
+            out.push('\n');
+            out.push_str(instructions);
+        }
+        match &self.memory {
+            Some((id, Some(body))) if body.trim().is_empty() => out.push_str(&format!(
+                "\n\nYour memory note has the id {id} and is empty. Keep what you learn there \
+                 with notes_upsert on that id."
+            )),
+            Some((id, Some(body))) => {
+                let body: String = body.chars().take(MEMORY_CHARS).collect();
+                out.push_str(&format!(
+                    "\n\nYour memory note has the id {id}. It holds:\n<memory>\n{}\n</memory>\n\
+                     Keep what you learn there with notes_upsert on that id.",
+                    body.trim()
+                ));
+            }
+            Some((id, None)) => out.push_str(&format!(
+                "\n\nYour memory note has the id {id}. Read it with notes_get, and keep what \
+                 you learn there with notes_upsert on that id."
+            )),
+            None => {}
+        }
+        out.push_str("\n\n");
+        out
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -618,5 +1142,38 @@ mod tests {
         assert!(EMAIL.is_match("new@aquamarine.test"));
         assert!(!EMAIL.is_match("nope"));
         assert!(!EMAIL.is_match("a@-b.test"));
+    }
+
+    #[test]
+    fn agent_preamble_carries_the_memory_note() {
+        let id = Uuid::from_u128(7);
+        let run = |memory| AgentRun {
+            name: "Scout".into(),
+            instructions: Some("Find flights.".into()),
+            provider: None,
+            memory,
+        };
+        let head = "You are Scout, an agent in this workspace.\nFind flights.\n\n";
+        for (memory, rest) in [
+            (None, ""),
+            (
+                Some((id, None)),
+                "Your memory note has the id 00000000-0000-0000-0000-000000000007. Read it with \
+                 notes_get, and keep what you learn there with notes_upsert on that id.\n\n",
+            ),
+            (
+                Some((id, Some(" \n".into()))),
+                "Your memory note has the id 00000000-0000-0000-0000-000000000007 and is empty. \
+                 Keep what you learn there with notes_upsert on that id.\n\n",
+            ),
+            (
+                Some((id, Some("Prefers aisle seats.\n".into()))),
+                "Your memory note has the id 00000000-0000-0000-0000-000000000007. It holds:\n\
+                 <memory>\nPrefers aisle seats.\n</memory>\nKeep what you learn there with \
+                 notes_upsert on that id.\n\n",
+            ),
+        ] {
+            assert_eq!(run(memory).preamble(), format!("{head}{rest}"));
+        }
     }
 }

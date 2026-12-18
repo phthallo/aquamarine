@@ -49,6 +49,8 @@ enum Type {
     Tag,
     Project,
     Note,
+    /// A member's or an agent's user id.
+    Member,
     /// Text, a number or true or false.
     Value,
 }
@@ -125,6 +127,15 @@ const SPECS: &[Spec] = &[
         &[("project_id", Type::Project, false)],
     ),
     spec(
+        "task_assignee",
+        Group::Record,
+        TASK,
+        &[
+            ("user_id", Type::Member, false),
+            ("changed", Type::Bool, true),
+        ],
+    ),
+    spec(
         "task_priority",
         Group::Record,
         TASK,
@@ -199,6 +210,7 @@ pub(crate) fn blocks() -> Vec<WorkflowCondition> {
                         Type::Tag => ("tag", &[][..], None),
                         Type::Project => ("project", &[][..], None),
                         Type::Note => ("note", &[][..], None),
+                        Type::Member => ("member", &[][..], None),
                         Type::Value => ("value", &[][..], None),
                     };
                     WorkflowConditionField {
@@ -242,6 +254,12 @@ pub(crate) enum Condition {
     /// A tag's name, normalized.
     Tag(String),
     TaskProject(Uuid),
+    /// The task is assigned to this user; with `changed`, only when the
+    /// change created it so or set its assignee.
+    TaskAssignee {
+        user: Uuid,
+        changed: bool,
+    },
     TaskPriority(i64),
     TaskCompleted(bool),
     TaskHasDue(bool),
@@ -520,6 +538,10 @@ fn condition(value: &Value, add: &mut impl FnMut(String)) -> Option<Parsed> {
         }
         "tag" => Condition::Tag(text("tag")),
         "task_project" => Condition::TaskProject(id("project_id")),
+        "task_assignee" => Condition::TaskAssignee {
+            user: id("user_id"),
+            changed: matches!(fields.get("changed"), Some(Field::Bool(true))),
+        },
         "task_priority" => Condition::TaskPriority(number("priority")),
         "task_completed" => Condition::TaskCompleted(is),
         "task_has_due" => Condition::TaskHasDue(is),
@@ -601,7 +623,9 @@ fn field(value: &Value, kind: Type) -> Option<Field> {
             let name = tags::normalize(value.as_str()?);
             (!name.is_empty() && name.chars().count() <= 40).then_some(Field::Text(name))
         }
-        Type::Project | Type::Note => Uuid::parse_str(value.as_str()?).ok().map(Field::Id),
+        Type::Project | Type::Note | Type::Member => {
+            Uuid::parse_str(value.as_str()?).ok().map(Field::Id)
+        }
         Type::Value => match value {
             Value::String(_) => match field(value, Type::Text)? {
                 Field::Text(text) => Some(Field::Json(json!(text))),
@@ -627,6 +651,7 @@ fn expected(kind: Type) -> String {
         Type::Tag => "a tag's name".to_string(),
         Type::Project => "a project's id".to_string(),
         Type::Note => "a note's id".to_string(),
+        Type::Member => "the user id of a member or an agent".to_string(),
         Type::Value => format!("text of 1 to {TEXT_LIMIT} characters, a number, or true or false"),
     }
 }
@@ -637,6 +662,7 @@ impl Condition {
             Condition::MadeBy(_) => "made_by",
             Condition::Tag(_) => "tag",
             Condition::TaskProject(_) => "task_project",
+            Condition::TaskAssignee { .. } => "task_assignee",
             Condition::TaskPriority(_) => "task_priority",
             Condition::TaskCompleted(_) => "task_completed",
             Condition::TaskHasDue(_) => "task_has_due",
@@ -678,6 +704,13 @@ impl Condition {
             }
             Condition::Tag(tag) => json!({ "kind": kind, "tag": tag }),
             Condition::TaskProject(id) => json!({ "kind": kind, "project_id": id.to_string() }),
+            Condition::TaskAssignee { user, changed } => {
+                let mut out = json!({ "kind": kind, "user_id": user.to_string() });
+                if *changed {
+                    out["changed"] = json!(true);
+                }
+                out
+            }
             Condition::NoteFolder(id) => json!({ "kind": kind, "page_id": id.to_string() }),
             Condition::TaskPriority(priority) => json!({ "kind": kind, "priority": priority }),
             Condition::TaskDueWithin(days) | Condition::EventStartsWithin(days) => {
@@ -737,6 +770,9 @@ impl Condition {
             (Condition::Tag(tag), _) => record.tags.iter().any(|name| name == tag),
             (Condition::TaskProject(id), Fields::Task { project_id, .. }) => {
                 *project_id == Some(*id)
+            }
+            (Condition::TaskAssignee { user, changed }, Fields::Task { assignee_id, .. }) => {
+                *assignee_id == Some(*user) && (!changed || change.assigned)
             }
             (Condition::TaskPriority(want), Fields::Task { priority, .. }) => {
                 i64::from(*priority) == *want
@@ -927,35 +963,41 @@ pub(crate) async fn gone(
     let mut tags = Vec::new();
     let mut projects = Vec::new();
     let mut pages = Vec::new();
+    let mut people = Vec::new();
     for (_, condition) in conditions.placed() {
         match condition {
             Condition::Tag(tag) => tags.push(tag.clone()),
             Condition::TaskProject(id) => projects.push(*id),
             Condition::NoteFolder(id) => pages.push(*id),
+            Condition::TaskAssignee { user, .. } => people.push(*user),
             _ => {}
         }
     }
-    if tags.is_empty() && projects.is_empty() && pages.is_empty() {
+    if tags.is_empty() && projects.is_empty() && pages.is_empty() && people.is_empty() {
         return Ok(Vec::new());
     }
-    let (tags, projects, pages): (Vec<String>, Vec<Uuid>, Vec<Uuid>) = sqlx::query_as(
-        "SELECT \
-         ARRAY(SELECT name::text FROM tags WHERE account_id = $1 AND name = ANY($2)), \
-         ARRAY(SELECT id FROM projects WHERE account_id = $1 AND id = ANY($3)), \
-         ARRAY(SELECT id FROM pages WHERE account_id = $1 AND id = ANY($4))",
-    )
-    .bind(account)
-    .bind(&tags)
-    .bind(&projects)
-    .bind(&pages)
-    .fetch_one(&mut *conn)
-    .await?;
+    let (tags, projects, pages, people): (Vec<String>, Vec<Uuid>, Vec<Uuid>, Vec<Uuid>) =
+        sqlx::query_as(&format!(
+            "SELECT \
+             ARRAY(SELECT name::text FROM tags WHERE account_id = $1 AND name = ANY($2)), \
+             ARRAY(SELECT id FROM projects WHERE account_id = $1 AND id = ANY($3)), \
+             ARRAY(SELECT id FROM pages WHERE account_id = $1 AND id = ANY($4)), \
+             ARRAY({ASSIGNABLE} AND u.id = ANY($5))"
+        ))
+        .bind(account)
+        .bind(&tags)
+        .bind(&projects)
+        .bind(&pages)
+        .bind(&people)
+        .fetch_one(&mut *conn)
+        .await?;
     Ok(conditions
         .placed()
         .filter(|(_, condition)| match condition {
             Condition::Tag(tag) => !tags.contains(tag),
             Condition::TaskProject(id) => !projects.contains(id),
             Condition::NoteFolder(id) => !pages.contains(id),
+            Condition::TaskAssignee { user, .. } => !people.contains(user),
             _ => false,
         })
         .map(|(at, _)| at)
@@ -998,6 +1040,15 @@ pub(crate) async fn problems(
                 .await?;
                 (!found).then(|| PROJECT_GONE.to_string())
             }
+            Condition::TaskAssignee { user, .. } => {
+                let found: bool =
+                    sqlx::query_scalar(&format!("SELECT EXISTS ({ASSIGNABLE} AND u.id = $2)"))
+                        .bind(account)
+                        .bind(user)
+                        .fetch_one(&mut *conn)
+                        .await?;
+                (!found).then(|| ASSIGNEE_GONE.to_string())
+            }
             Condition::NoteFolder(id) => {
                 let found: bool = sqlx::query_scalar(
                     "SELECT EXISTS (SELECT 1 FROM pages WHERE account_id = $1 AND id = $2)",
@@ -1029,6 +1080,14 @@ pub(crate) async fn problems(
 
 const PROJECT_GONE: &str = "A condition names a project that no longer exists. Remove it.";
 const FOLDER_GONE: &str = "A condition names a folder that no longer exists. Remove it.";
+const ASSIGNEE_GONE: &str =
+    "A condition names someone who is no longer in this workspace. Remove it.";
+
+/// The ids of the users a task of workspace `$1` may be assigned to: its
+/// members and its agents, as `u.id`. Add conditions with `AND`.
+pub(crate) const ASSIGNABLE: &str = "SELECT u.id FROM users u WHERE \
+     (u.account_id = $1 AND u.is_agent \
+     OR EXISTS (SELECT 1 FROM memberships m WHERE m.account_id = $1 AND m.user_id = u.id))";
 
 pub(crate) const FIELD_NEEDS_START: &str = "record_field needs a start on an extension collection";
 
@@ -1121,6 +1180,9 @@ pub(crate) struct Changed<'a> {
     pub(crate) origin: Option<&'a str>,
     /// `changes.client`.
     pub(crate) client: Option<&'a str>,
+    /// Whether the change made the record or named `assignee_id` among the
+    /// fields it changed.
+    pub(crate) assigned: bool,
 }
 
 /// A record's state as the conditions read it: plain columns only.
@@ -1135,6 +1197,7 @@ pub(crate) struct Record {
 pub(crate) enum Fields {
     Task {
         project_id: Option<Uuid>,
+        assignee_id: Option<Uuid>,
         priority: i32,
         completed: bool,
         due_on: Option<NaiveDate>,
@@ -1300,7 +1363,7 @@ fn table(record: &str) -> Option<&'static str> {
 /// read only while it is not.
 pub(crate) fn columns(record: &str, sealed: bool) -> Vec<&'static str> {
     let mut columns = match record {
-        "Task" => vec!["project_id", "priority", "status", "due_on"],
+        "Task" => vec!["project_id", "assignee_id", "priority", "status", "due_on"],
         "CalendarEvent" => vec!["starts_at", "all_day", "source"],
         "Page" => vec![
             "parent_id",
@@ -1356,6 +1419,7 @@ pub(crate) async fn load(
         let fields = match record {
             "Task" => Fields::Task {
                 project_id: row.try_get("project_id")?,
+                assignee_id: row.try_get("assignee_id")?,
                 priority: row.try_get("priority")?,
                 completed: Status::parse(row.try_get("status")?) == Some(Status::Done),
                 due_on: row.try_get("due_on")?,
@@ -1459,12 +1523,14 @@ mod tests {
     const WORK: &str = "work";
     const PROJECT: Uuid = Uuid::from_u128(7);
     const FOLDER: Uuid = Uuid::from_u128(8);
+    const AGENT: Uuid = Uuid::from_u128(9);
 
     fn task() -> Record {
         Record {
             tags: vec![WORK.into()],
             fields: Fields::Task {
                 project_id: Some(PROJECT),
+                assignee_id: Some(AGENT),
                 priority: 2,
                 completed: false,
                 // 2026-12-08 is "today" below.
@@ -1510,16 +1576,23 @@ mod tests {
             kind,
             origin: None,
             client: None,
+            assigned: false,
+        };
+        let assigned = || Changed {
+            assigned: true,
+            ..person("Task")
         };
         let client = |kind, name| Changed {
             kind,
             origin: Some("mcp"),
             client: Some(name),
+            assigned: false,
         };
         let sync = |kind| Changed {
             kind,
             origin: Some("sync"),
             client: None,
+            assigned: false,
         };
         let cases: Vec<(Value, Changed, Option<Record>, bool)> = vec![
             (
@@ -1573,6 +1646,30 @@ mod tests {
             (
                 json!({"kind": "task_project", "project_id": PROJECT.to_string()}),
                 person("Task"),
+                Some(task()),
+                true,
+            ),
+            (
+                json!({"kind": "task_assignee", "user_id": AGENT.to_string()}),
+                person("Task"),
+                Some(task()),
+                true,
+            ),
+            (
+                json!({"kind": "task_assignee", "user_id": PROJECT.to_string()}),
+                assigned(),
+                Some(task()),
+                false,
+            ),
+            (
+                json!({"kind": "task_assignee", "user_id": AGENT.to_string(), "changed": true}),
+                person("Task"),
+                Some(task()),
+                false,
+            ),
+            (
+                json!({"kind": "task_assignee", "user_id": AGENT.to_string(), "changed": true}),
+                assigned(),
                 Some(task()),
                 true,
             ),
@@ -1709,6 +1806,7 @@ mod tests {
             kind: "Task",
             origin: None,
             client: None,
+            assigned: false,
         };
         let check = |sent: Value| passes(Some(&parsed(sent)), &change, Some(&task()), now, Tz::UTC);
         let yes = json!({"kind": "tag", "tag": "work"});
@@ -1742,6 +1840,7 @@ mod tests {
             kind: "Page",
             origin: None,
             client: None,
+            assigned: false,
         };
         let now = utc("2026-12-08 01:00");
         let with = |template, archived| Record {
@@ -1786,7 +1885,14 @@ mod tests {
         let plain: [(&str, &[&str]); 3] = [
             (
                 "Task",
-                &["project_id", "priority", "status", "due_on", "title"],
+                &[
+                    "project_id",
+                    "assignee_id",
+                    "priority",
+                    "status",
+                    "due_on",
+                    "title",
+                ],
             ),
             ("CalendarEvent", &["starts_at", "all_day", "source"]),
             (

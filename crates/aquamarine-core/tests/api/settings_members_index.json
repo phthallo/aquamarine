@@ -33,6 +33,7 @@
         "you": false
       }
     ],
+    "agents": [],
     "invitations": [],
     "files": {
       "used": 0,

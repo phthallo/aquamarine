@@ -572,6 +572,7 @@ export abstract class StoreSaved extends StoreViews {
     this._snapshot = old ? null : raw;
     this._cursor = raw ? Number(part("cursor") || 0) : 0;
     this.members = [];
+    this.loadedAgents = null;
     if (!raw) return;
     try {
       const data = JSON.parse(raw);

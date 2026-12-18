@@ -6035,7 +6035,7 @@ fn workflow_json(id: &str, name: &str, saves: bool, enabled: bool, servers: Valu
         "due": false, "extension": null, "device_context": null, "proposed_by": null,
         "proposed_saves": false, "proposed_fetches": false, "conditions_gone": [],
         "full_access_clients": [], "full_access_integrations": [], "writers": [],
-        "send_rules": {},
+        "send_rules": {}, "agent_id": null,
     })
 }
 
@@ -8657,6 +8657,16 @@ fn condition_kinds() -> Value {
             task.clone(),
             false,
             json!([field("project_id", "project")])
+        ),
+        kind(
+            "task_assignee",
+            "record",
+            task.clone(),
+            false,
+            json!([
+                field("user_id", "member"),
+                { "field": "changed", "type": "bool", "optional": true },
+            ]),
         ),
         kind(
             "task_priority",

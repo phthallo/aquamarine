@@ -316,6 +316,18 @@ async fn me_payload(
         name,
     })
     .collect();
+    let agents = sqlx::query_as::<_, (uuid::Uuid, String)>(
+        "SELECT id, name FROM users WHERE account_id = $1 AND is_agent ORDER BY created_at, id",
+    )
+    .bind(ctx.account.id)
+    .fetch_all(&mut *conn)
+    .await?
+    .into_iter()
+    .map(|(id, name)| OtherMember {
+        user_id: id.to_string(),
+        name,
+    })
+    .collect();
     Ok(Me {
         user: User {
             id: ctx.user.id.to_string(),
@@ -333,6 +345,7 @@ async fn me_payload(
             setup_pending: ctx.account.onboarded_at.is_some() && setup_pending,
             preferences: preferences::all(prefs),
             others,
+            agents,
         },
         accounts,
         invitations,

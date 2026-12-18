@@ -4210,6 +4210,24 @@ describe("note references", () => {
     screen.dispose!();
   });
 
+  it("makes the line before @ and an agent's name a task for that agent, and links the task in its place", async () => {
+    const { store, server } = await running("", []);
+    server.state.agents.push({ user_id: "agent-1", name: "Scout", owner_id: "u1", owner_name: "Ada", yours: true, memory_page_id: null, created_at: "2026-12-18T10:00:00Z" });
+    server.state.pages.push({ id: "n1", title: "Trip", body: "", updated_at: "2026-11-01T10:00:00Z" });
+    await store.refresh();
+    await vi.waitFor(() => expect(store.agents.map((a) => a.name)).toEqual(["Scout"]));
+    const nav = { page: vi.fn(), newPage: vi.fn(), replace: vi.fn(), go: vi.fn() } as unknown as Nav;
+    const { screen, view, options, enter, typeAtEnd } = await sourceEditor(store, nav, "n1");
+
+    typeAtEnd("- [ ] Book  flights @sc");
+    await vi.waitFor(() => expect(options()).toEqual(["[icon]ScoutAgent"]));
+    enter();
+    await vi.waitFor(() => expect(server.state.tasks.at(-1)).toMatchObject({ title: "Book flights", assignee_id: "agent-1", page_id: "n1" }));
+    const task = server.state.tasks.at(-1).id;
+    await vi.waitFor(() => expect(view.state.doc.toString()).toBe(`- [ ] [Book flights](aquamarine:aquamarine/task-${task}) `));
+    screen.dispose!();
+  });
+
   it("lists people, notes and tasks after @ and projects after +, opening on Tab or a name, and never in code or mid-word", async () => {
     const references = [{ prefix: "@", icon: "user", collection: "people", title: "name", view: "people" }];
     const { call, store, server } = await running("", [], { collections: { people: { schema: { type: "object" } } }, references });

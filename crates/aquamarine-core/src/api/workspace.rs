@@ -69,6 +69,11 @@ pub struct Account {
     /// Left out in a workspace of one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub others: Vec<OtherMember>,
+    /// The workspace's agents, which tasks can be assigned to. Never in
+    /// `others`: they are not people and cannot sign in. Left out when
+    /// there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub agents: Vec<OtherMember>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

@@ -34,7 +34,7 @@ describe("parseLine", () => {
       timezone: prefs.timezone,
       pref: (key: string) => prefs[key],
       projects: new Map([["p-1", { id: "p-1", name: "Work", keyword: "work" }], ["p-2", { id: "p-2", name: "Old", keyword: "old", archived_at: "2026-01-01" }]]),
-      members: [{ user_id: "u-1", name: "Ann Lee" }, { user_id: "u-2", name: "Sam Ng" }]
+      assignable: [{ user_id: "u-1", name: "Ann Lee" }, { user_id: "u-2", name: "Sam Ng" }]
     } as unknown as Store;
     const task = await parseLine(store, "Call Bob 4/12 at 5pm @work @ann");
     // 5pm in Sydney in December is 6am UTC.

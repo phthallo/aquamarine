@@ -390,7 +390,7 @@
           "scope": [
             "read:tasks"
           ],
-          "description": "Top-level tasks, up to 500. Filter with `status` (inbox, planned, done), `date` (YYYY-MM-DD, tasks scheduled that day) or `assignee`: `me` (yours and unassigned ones), `everyone` (the default), `unassigned`, or a member's user id. With `reference` (`<extension>/<record id>`), every task linking that record instead, subtasks included, up to 200."
+          "description": "Top-level tasks, up to 500. Filter with `status` (inbox, planned, done), `date` (YYYY-MM-DD, tasks scheduled that day) or `assignee`: `me` (yours and unassigned ones), `everyone` (the default), `unassigned`, or a member's or agent's user id. With `reference` (`<extension>/<record id>`), every task linking that record instead, subtasks included, up to 200."
         },
         {
           "verbs": [
@@ -400,7 +400,7 @@
           "scope": [
             "write:tasks"
           ],
-          "description": "Creates a task. Fields include `title`, `notes`, `project_id`, `parent_id`, `page_id`, `priority`, `duration_minutes`, `due_on`, `scheduled_at`, `recurrence`, `repeat_from_completion` (the next occurrence counts from the day the task is completed instead of its due date), `reminder_minutes` (0 to 10080: a notification this many minutes before `scheduled_at`, or before 09:00 on `due_on` in the workspace's time zone, sent to the assignee or else to the member who set it; null removes it), `assignee_id` (the user id of the member the task is for, or null for anyone; left out in a workspace with more than one member, the task is the signed-in member's), `board_column`, `location`, `tags`, `record_refs` (up to 20 `<extension>/<record id>` links), `snoozed_until` (a time; until then the task is left out of MCP `tasks_list`, `today` and autoplan; empty or null clears it) and `blocked_by` (up to 20 ids of tasks that must be done first; not the task itself or a task that waits for it; ids of no task in the workspace are dropped, and a deleted task is removed from every list). An optional `id` (a UUID the client picks) makes retries safe: a repeat answers the task it made with 200, an `id` another workspace holds is refused with 409, and the `id` of a task deleted in the last 90 days answers 410."
+          "description": "Creates a task. Fields include `title`, `notes`, `project_id`, `parent_id`, `page_id`, `priority`, `duration_minutes`, `due_on`, `scheduled_at`, `recurrence`, `repeat_from_completion` (the next occurrence counts from the day the task is completed instead of its due date), `reminder_minutes` (0 to 10080: a notification this many minutes before `scheduled_at`, or before 09:00 on `due_on` in the workspace's time zone, sent to the assignee or else to the member who set it; null removes it), `assignee_id` (the user id of the member or agent the task is for, or null for anyone; left out in a workspace with more than one member, the task is the signed-in member's), `board_column`, `location`, `tags`, `record_refs` (up to 20 `<extension>/<record id>` links), `snoozed_until` (a time; until then the task is left out of MCP `tasks_list`, `today` and autoplan; empty or null clears it) and `blocked_by` (up to 20 ids of tasks that must be done first; not the task itself or a task that waits for it; ids of no task in the workspace are dropped, and a deleted task is removed from every list). An optional `id` (a UUID the client picks) makes retries safe: a repeat answers the task it made with 200, an `id` another workspace holds is refused with 409, and the `id` of a task deleted in the last 90 days answers 410."
         },
         {
           "verbs": [
@@ -2074,7 +2074,7 @@
           "scope": [
             "read:settings"
           ],
-          "description": "Members and pending invitations, and `files`: the bytes the workspace's attachments and extension files take (`used`) and their `limit`. The other member and invitation routes answer the same."
+          "description": "Members and pending invitations, the workspace's `agents` (each with `user_id`, `name`, `owner_id`, `owner_name`, `yours`, `memory_page_id`, `created_at`, and for your own `provider_id` and `instructions`), and `files`: the bytes the workspace's attachments and extension files take (`used`) and their `limit`. The other member and invitation routes answer the same."
         },
         {
           "verbs": [
@@ -2103,6 +2103,35 @@
             "write:settings"
           ],
           "description": "Sets a member's `role` to `admin` or `member` and answers the member list. The owner only; the owner's own role cannot be changed."
+        }
+      ]
+    },
+    {
+      "title": "Settings: Agents",
+      "endpoints": [
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/settings/agents",
+          "scope": "full",
+          "description": "Adds an agent with `name`, `instructions` and `provider_id` (one of your AI models, or null for your chosen one), with a memory note `System/Agents/<name>` and a workflow that runs when a task is newly assigned to it. Needs \"Use AI\" on. At most 10 agents a workspace. Answers 201 with the member list."
+        },
+        {
+          "verbs": [
+            "PATCH"
+          ],
+          "path": "/settings/agents/:id",
+          "scope": "full",
+          "description": "Changes your own agent's `name`, `instructions` or `provider_id`; a rename renames its memory note. Answers the member list, or 403 \"Only the member who made an agent can change it.\""
+        },
+        {
+          "verbs": [
+            "DELETE"
+          ],
+          "path": "/settings/agents/:id",
+          "scope": "full",
+          "description": "Deletes an agent, its workflow and runs, and unassigns its tasks; its memory note stays. Its maker, an admin or the owner. Answers 204."
         }
       ]
     },

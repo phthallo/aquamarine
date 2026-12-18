@@ -662,10 +662,10 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
               </select>
             </Field>
           </EditorRow>
-          <Show when={shared()}>
+          <Show when={shared() || store().agents.length}>
             <EditorRow icon={<UserRound />}>
               <Field id="task-assignee" label="Assignee">
-                <MemberPicker id="task-assignee" label="Assignee" none="Anyone" members={store().members} value={assignee()} onChange={typed("assignee_id", setAssignee)} />
+                <MemberPicker id="task-assignee" label="Assignee" none="Anyone" members={store().members} agents={store().agents} value={assignee()} onChange={typed("assignee_id", setAssignee)} />
               </Field>
             </EditorRow>
           </Show>

@@ -153,7 +153,7 @@ pub(super) fn tools() -> Vec<Tool> {
         "scheduled_at": { "type": "string", "description": "ISO 8601 time" },
         "duration_minutes": { "type": "integer" },
         "reminder_minutes": { "type": ["integer", "null"], "minimum": 0, "maximum": tasks::MAX_REMINDER_MINUTES, "description": "Send a reminder this many minutes before the task's scheduled time, or before 09:00 on its due date; null removes it" },
-        "assignee": { "type": ["string", "null"], "description": "The member the task is for: their name (a first name alone will do), user id or \"me\"; null leaves it for anyone. A new task in a shared workspace is yours when this is left out." },
+        "assignee": { "type": ["string", "null"], "description": "The member or agent the task is for: their name (a first name alone will do), user id or \"me\"; null leaves it for anyone. A new task in a shared workspace is yours when this is left out." },
         "snoozed_until": { "type": ["string", "null"], "description": "ISO 8601 time. Until then the task stays off Today, the task lists and autoplan; null wakes it" },
         "blocked_by": { "type": "array", "maxItems": tasks::BLOCKER_LIMIT, "items": { "type": "string" }, "description": "Ids of the tasks to finish first; replaces the list. While one is open, tasks_complete needs `anyway` and autoplan skips the task" },
         "project_id": id,
@@ -559,7 +559,7 @@ pub(super) fn tools() -> Vec<Tool> {
         tool(
             "members_list",
             "read:settings",
-            "List the workspace's members, oldest first: each one's name, user id (a task's `assignee_id`), role and whether it is you, and the invitations not yet accepted.",
+            "List the workspace's members, oldest first: each one's name, user id (a task's `assignee_id`), role and whether it is you; its agents, which a task can be assigned to as well; and the invitations not yet accepted.",
             json!({}),
             &[],
         ),
@@ -2055,12 +2055,23 @@ async fn result(
             .bind(account)
             .fetch_all(&mut *conn)
             .await?;
+            let agents: Vec<(Uuid, String)> = sqlx::query_as(
+                "SELECT id, name FROM users WHERE account_id = $1 AND is_agent \
+                 ORDER BY created_at, id",
+            )
+            .bind(account)
+            .fetch_all(&mut *conn)
+            .await?;
             json!({
                 "members": members.into_iter().map(|(id, name, role)| json!({
                     "user_id": id.to_string(),
                     "name": name,
                     "role": usize::try_from(role).ok().and_then(|r| ROLES.get(r)),
                     "you": Some(id) == writes.user,
+                })).collect::<Vec<_>>(),
+                "agents": agents.into_iter().map(|(id, name)| json!({
+                    "user_id": id.to_string(),
+                    "name": name,
                 })).collect::<Vec<_>>(),
                 "invitations": invitations.into_iter().map(|(email, at)| json!({
                     "email_address": email,

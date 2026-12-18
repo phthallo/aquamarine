@@ -1,4 +1,4 @@
-import { For, Show } from "solid-js";
+import { For, lazy, Show } from "solid-js";
 import type { Store } from "../../store";
 import type { Invitation, Member, Members as MemberList } from "../../types";
 import { AddRow } from "~/ui/add-row";
@@ -10,6 +10,7 @@ import { withUnopenedKeys } from "../confirm";
 import { Superseded } from "../../api";
 
 const ROLES = { owner: "Owner", admin: "Admin", member: "Member" } as const;
+const Agents = lazy(() => import("./agents"));
 
 // Who is in the workspace and who is invited. Admins and the owner invite
 // and remove; only the owner sets roles.
@@ -49,6 +50,7 @@ export function Members(props: { store: Store }) {
     { title: `Withdraw the invite to ${i.email_address}?`, body: "The link in their email stops working.", action: "Withdraw" }, () => api().deleteInvitation(i.id));
 
   return (
+    <>
     <div class="group">
       <h2>Members</h2>
       <SettingsList items={loaded()?.members} error={error()} retry={load} empty="No members" label="Members">{(m) => (
@@ -78,5 +80,9 @@ export function Members(props: { store: Store }) {
         <AddRow label="Invite by email" placeholder="sam@company.com" type="email" submit="Invite" onAdd={invite} />
       </Show>
     </div>
+    <Show when={loaded()}>
+      <Agents store={props.store} agents={list().agents ?? []} manager={manager()} onList={(next) => { setList(next); props.store.takeMembers(next); }} />
+    </Show>
+    </>
   );
 }

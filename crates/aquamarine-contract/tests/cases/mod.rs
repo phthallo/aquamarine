@@ -1,5 +1,6 @@
 //! The cases, one module per group of routes that moves to Rust together
 //! (see docs/server-routes.md). A case's name starts with its module.
+mod agents;
 mod ai;
 mod attachments;
 mod auth;
@@ -52,6 +53,7 @@ pub fn all() -> Vec<Case> {
         focus::CASES,
         extensions::CASES,
         settings::CASES,
+        agents::CASES,
         integrations::CASES,
         signin::CASES,
         site::CASES,

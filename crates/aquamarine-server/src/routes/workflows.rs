@@ -135,7 +135,7 @@ const NOT_STARTED: &str = "This workflow could not be started 3 times in a row. 
 const COLUMNS: &str = "w.id, w.name, w.instructions, w.saves, w.enabled, w.remote_server_ids, \
     w.fetches, w.failures, w.may_loop_client, w.tool, w.tool_arguments, w.extension_id, \
     w.extension_key, w.runs_on, w.save_after_read, w.conditions, w.proposed_by, \
-    w.proposed_session_id, w.proposed_saves, w.proposed_fetches, w.send_rules";
+    w.proposed_session_id, w.proposed_saves, w.proposed_fetches, w.send_rules, w.agent_id";
 
 /// Whether the workflow `w` runs on one of its owner's devices. With a live
 /// key copy the server also runs it, when no device took it ([`fallback`]).
@@ -244,6 +244,8 @@ struct Workflow {
     save_after_read: bool,
     /// Set while the workflow is an outside client's proposal.
     proposal: Option<Proposal>,
+    /// The owner's agent it acts for ([`members::AgentRun`]).
+    agent_id: Option<Uuid>,
 }
 
 /// An outside client's proposal, which never runs until the member saves
@@ -307,6 +309,7 @@ impl Workflow {
             runs_on: Some(RunsOn::Server),
             save_after_read: false,
             proposal: None,
+            agent_id: None,
         }
     }
 
@@ -350,6 +353,7 @@ impl Workflow {
                 }),
                 None => None,
             },
+            agent_id: row.try_get("agent_id")?,
         })
     }
 
@@ -493,6 +497,7 @@ fn json(row: &PgRow, starts: Vec<Start>, zone: Tz) -> Result<Value, sqlx::Error>
         "proposed_saves": workflow.proposal.as_ref().is_some_and(|p| p.saves),
         "proposed_fetches": workflow.proposal.as_ref().is_some_and(|p| p.fetches),
         "due": due,
+        "agent_id": workflow.agent_id.map(|id| id.to_string()),
         "extension": workflow.extension.as_ref().map(|(id, key)| json!({
             "id": id,
             "key": key,
@@ -660,6 +665,7 @@ struct WorkflowPatch {
     remote_server_ids: Option<Vec<Value>>,
     starts: Patch<Value>,
     conditions: Patch<Value>,
+    agent_id: Patch<String>,
 }
 
 /// What a write sends, as sent, for the checks that answer their own
@@ -760,6 +766,15 @@ impl Workflow {
             self.remote_server_ids =
                 unique_ids(&ids).ok_or_else(|| params::invalid(&[NOT_OWN_SERVER.to_string()]))?;
         }
+        if let Some(agent) = p.agent_id.sent() {
+            self.agent_id = match agent.filter(|id| !params::blank(id)) {
+                Some(id) => Some(
+                    Uuid::parse_str(&id)
+                        .map_err(|_| params::invalid(&[NOT_OWN_AGENT.to_string()]))?,
+                ),
+                None => None,
+            };
+        }
         Ok(())
     }
 
@@ -792,6 +807,11 @@ impl Workflow {
         .await?;
         if usize::try_from(own).ok() != Some(self.remote_server_ids.len()) {
             errors.push(NOT_OWN_SERVER.to_string());
+        }
+        if let Some(agent) = self.agent_id
+            && !super::members::owns_agent(conn, account, user, agent).await?
+        {
+            errors.push(NOT_OWN_AGENT.to_string());
         }
         if let (None, Some(tool)) = (&self.instructions, &self.tool) {
             let arguments = self.tool_arguments.as_ref().unwrap_or(&Value::Null);
@@ -857,6 +877,7 @@ const DEVICE_NO_OUTBOUND: &str =
     "A workflow that runs on a device can't fetch web pages or use remote servers.";
 
 const NOT_OWN_SERVER: &str = "Remote servers can only name your own MCP servers";
+const NOT_OWN_AGENT: &str = "Agent must be one of your agents in this workspace";
 
 async fn index(
     ctx: Ctx<WorkflowsController>,
@@ -1345,16 +1366,69 @@ async fn add(
     account: Uuid,
     user: Uuid,
     zone: Tz,
+    workflow: Workflow,
+) -> Result<Value, ApiError> {
+    let mut tx = pool.begin().await?;
+    let out = add_in(&mut tx, account, user, zone, workflow).await?;
+    tx.commit().await?;
+    Ok(out)
+}
+
+/// The agent workflow a new agent starts with: on a task made or changed
+/// so that it is assigned to the agent, with "Ask me first". Made in the
+/// transaction that makes the agent.
+pub(crate) async fn add_for_agent(
+    tx: &mut PgConnection,
+    account: Uuid,
+    owner: Uuid,
+    zone: Tz,
+    agent: Uuid,
+    name: &str,
+) -> Result<Uuid, ApiError> {
+    let assigned =
+        json!({ "kind": "task_assignee", "user_id": agent.to_string(), "changed": true });
+    let sent = Params(
+        json!({
+            "name": format!("{name}: assigned tasks"),
+            "instructions": AGENT_INSTRUCTIONS,
+            "saves": false,
+            "agent_id": agent.to_string(),
+            "starts": [
+                { "kind": "change", "on_record": "Task", "on_action": "created" },
+                { "kind": "change", "on_record": "Task", "on_action": "updated" },
+            ],
+            "conditions": { "items": [assigned] },
+        })
+        .as_object()
+        .cloned()
+        .unwrap_or_default(),
+    );
+    let mut workflow = Workflow::blank();
+    workflow.assign(&sent)?;
+    let id = workflow.id;
+    add_in(tx, account, owner, zone, workflow).await?;
+    Ok(id)
+}
+
+/// What an agent's first workflow tells it; the agent's own instructions
+/// and memory note come before it in each run ([`members::AgentRun`]).
+const AGENT_INSTRUCTIONS: &str = "A task was assigned to you. Do what it asks with the tools \
+    you have, then mark it done, or say in its notes what you need from me.";
+
+async fn add_in(
+    tx: &mut PgConnection,
+    account: Uuid,
+    user: Uuid,
+    zone: Tz,
     mut workflow: Workflow,
 ) -> Result<Value, ApiError> {
     let now = time::now();
-    let mut tx = pool.begin().await?;
     // A proposal is stored as sent: what it names is looked up at review.
     let lookups = workflow.proposal.is_none();
     workflow
-        .validate(&mut tx, account, user, lookups, lookups)
+        .validate(&mut *tx, account, user, lookups, lookups)
         .await?;
-    let (own, proposed) = counts(&mut tx, account, user).await?;
+    let (own, proposed) = counts(&mut *tx, account, user).await?;
     match &workflow.proposal {
         None if own >= MAX_WORKFLOWS => return Err(too_many_workflows()),
         Some(_) if proposed >= MAX_PROPOSALS => {
@@ -1373,9 +1447,9 @@ async fn add(
         "INSERT INTO workflows (id, account_id, user_id, name, instructions, saves, enabled, \
          remote_server_ids, fetches, created_at, updated_at, tool, tool_arguments, runs_on, \
          conditions, proposed_by, proposed_session_id, proposed_at, proposed_saves, \
-         proposed_fetches, save_after_read) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, \
-         $10, $11, $12, $13, $14, $15, $16, CASE WHEN $15 IS NULL THEN NULL ELSE $10 END, $17, \
-         $18, $19)",
+         proposed_fetches, save_after_read, agent_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, \
+         $9, $10, $10, $11, $12, $13, $14, $15, $16, CASE WHEN $15 IS NULL THEN NULL ELSE $10 END, \
+         $17, $18, $19, $20)",
     )
     .bind(workflow.id)
     .bind(account)
@@ -1396,18 +1470,19 @@ async fn add(
     .bind(proposal.is_some_and(|p| p.saves))
     .bind(proposal.is_some_and(|p| p.fetches))
     .bind(workflow.save_after_read)
+    .bind(workflow.agent_id)
     .execute(&mut *tx)
     .await?;
     let clock = workflow.clock().to_vec();
     let starts = &mut workflow.starts;
-    workflow_starts::save(&mut tx, workflow.id, &[], starts, &clock, zone, now, false).await?;
+    workflow_starts::save(&mut *tx, workflow.id, &[], starts, &clock, zone, now, false).await?;
     if !workflow_starts::watched(starts).is_empty() {
-        read_from_now(&mut tx, workflow.id).await?;
+        read_from_now(&mut *tx, workflow.id).await?;
     }
     if let Some(proposal) = &workflow.proposal {
         let title = format!("{} proposed a workflow: {}", proposal.by, workflow.name);
         notifications::notify_member(
-            &mut tx,
+            &mut *tx,
             ForMember {
                 account,
                 user,
@@ -1420,8 +1495,7 @@ async fn add(
         .await?;
     }
     let id = workflow.id.to_string();
-    let (_, out) = find_in(&mut tx, account, user, zone, None, &id).await?;
-    tx.commit().await?;
+    let (_, out) = find_in(&mut *tx, account, user, zone, None, &id).await?;
     Ok(out)
 }
 
@@ -1579,7 +1653,8 @@ async fn update_once<C>(
          conditions = CASE WHEN $17 THEN conditions ELSE $13 END, proposed_by = $14, \
          proposed_session_id = CASE WHEN $14 IS NULL THEN NULL ELSE proposed_session_id END, \
          proposed_at = CASE WHEN $14 IS NULL THEN NULL ELSE proposed_at END, \
-         proposed_saves = $15, proposed_fetches = $16, save_after_read = $18 WHERE id = $1",
+         proposed_saves = $15, proposed_fetches = $16, save_after_read = $18, agent_id = $19 \
+         WHERE id = $1",
     )
     .bind(workflow.id)
     .bind(&workflow.name)
@@ -1599,6 +1674,7 @@ async fn update_once<C>(
     .bind(workflow.proposal.as_ref().is_some_and(|p| p.fetches))
     .bind(workflow.unreadable)
     .bind(workflow.save_after_read)
+    .bind(workflow.agent_id)
     .execute(&mut *tx)
     .await?;
     // New clock conditions may let through a time they held back before.
@@ -1904,6 +1980,18 @@ pub(crate) async fn delete_of_member(
             .bind(user)
             .fetch_all(&mut *conn)
             .await?;
+    delete(conn, &ids).await
+}
+
+/// Deletes the workflows that act for an agent, before the agent goes.
+pub(crate) async fn delete_of_agent(
+    conn: &mut PgConnection,
+    agent: Uuid,
+) -> Result<(), sqlx::Error> {
+    let ids: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM workflows WHERE agent_id = $1")
+        .bind(agent)
+        .fetch_all(&mut *conn)
+        .await?;
     delete(conn, &ids).await
 }
 
@@ -3204,8 +3292,8 @@ async fn begin(
     // row and then its workflow's, and the other order could deadlock.
     runs::fail_stale(conn, runs::Stale::Workflow(workflow_id)).await?;
     let row = sqlx::query(&format!(
-        "SELECT account_id, user_id, name, instructions, tool, saves, remote_server_ids, fetches, \
-         enabled, last_change_id, last_client_change_id, limit_notified_at, \
+        "SELECT account_id, user_id, name, agent_id, instructions, tool, saves, remote_server_ids, \
+         fetches, enabled, last_change_id, last_client_change_id, limit_notified_at, \
          limited_limit_notified_at, conditions, (SELECT a.preferences \
          FROM accounts a WHERE a.id = workflows.account_id) AS preferences, \
          {CALLABLE} AS callable, \
@@ -3462,12 +3550,18 @@ async fn begin(
         }
         return Ok(None);
     }
+    let agent = match row.try_get::<Option<Uuid>, _>("agent_id")? {
+        Some(id) => super::members::AgentRun::load(conn, account, user, id).await?,
+        None => None,
+    };
     let prompt = match &tool {
         Some(tool) => fixed_step::prompt(conn, account, user, tool).await?,
         None => {
-            let mut prompt = row
-                .try_get::<Option<String>, _>("instructions")?
-                .unwrap_or_default();
+            let mut prompt = agent.as_ref().map(|a| a.preamble()).unwrap_or_default();
+            prompt.push_str(
+                &row.try_get::<Option<String>, _>("instructions")?
+                    .unwrap_or_default(),
+            );
             if let Some(extra) = extra_prompt {
                 prompt.push_str("\n\n");
                 prompt.push_str(&extra);
@@ -3654,9 +3748,10 @@ async fn begin(
     }
     // A fixed step reaches no model, so it needs neither AI turned on nor a
     // provider; its run has none.
-    let chosen = match tool {
-        Some(_) => None,
-        None => providers::chosen(conn, user).await?,
+    let chosen = match (&tool, agent.as_ref().and_then(|a| a.provider)) {
+        (Some(_), _) => None,
+        (None, Some(provider)) => Some(provider),
+        (None, None) => providers::chosen(conn, user).await?,
     };
     let stored = match chosen {
         Some(id) => providers::load(conn, id).await?,
@@ -3667,7 +3762,10 @@ async fn begin(
     // run that reads what the server cannot. A run with notes from a device
     // reads what the device sent, and one a device drives reads on the
     // device, never with the server's copy.
-    let verdict = if limited || device.is_some() {
+    // An agent's run is never keyed either: a key copy was given for the
+    // workflow's own definition, and the agent's instructions, which its
+    // owner edits apart from it, lead the prompt.
+    let verdict = if limited || device.is_some() || agent.is_some() {
         workflow_keys::Start::None
     } else {
         workflow_keys::verdict(conn, by, &definition, stored.as_ref(), zone).await?
@@ -4435,6 +4533,8 @@ struct Change {
     echo: bool,
     /// Whether it passes the workflow's conditions; see [`sift`].
     passes: bool,
+    /// Whether it made the record or set its `assignee_id`.
+    assigned: bool,
     /// An extension record's extension and collection.
     collection: Option<(String, String)>,
     /// The session that made it; `None` for the server's own changes.
@@ -4573,13 +4673,14 @@ async fn unhandled(
     let rows = sqlx::query(&format!(
         "SELECT DISTINCT ON (c.id) c.id, c.record_type, c.record_id, c.action, c.origin, \
          c.client, c.created_at, c.echo, c.extension_id, c.collection, c.writer_id, \
-         c.writer_identity_id, c.writer_scopes \
+         c.writer_identity_id, c.writer_scopes, c.assigned \
          FROM unnest($2::text[], $3::text[], $7::text[], $8::text[]) \
          AS s(on_record, on_action, extension_id, collection) \
          CROSS JOIN LATERAL (SELECT c.id, c.record_type, c.record_id, \
          CASE WHEN s.on_action = 'completed' THEN 'completed' ELSE c.action END AS action, \
          c.origin, c.client, c.created_at, c.extension_id, c.collection, c.writer_id, \
          c.writer_identity_id, c.writer_scopes, \
+         c.action = 'created' OR 'assignee_id' = ANY(c.fields) AS assigned, \
          c.origin IS NOT DISTINCT FROM 'sync' AND EXISTS (SELECT 1 FROM changes p \
          WHERE p.account_id = c.account_id AND p.record_id = c.record_id \
          AND p.record_type = c.record_type AND p.id < c.id AND p.created_at >= c.created_at - $5 \
@@ -4625,6 +4726,7 @@ async fn unhandled(
                 at: row.try_get("created_at")?,
                 echo: row.try_get("echo")?,
                 passes: true,
+                assigned: row.try_get::<Option<bool>, _>("assigned")?.unwrap_or(false),
                 collection: extension.zip(collection),
             })
         })
@@ -4664,6 +4766,7 @@ async fn sift(
             kind: &row.kind,
             origin: row.origin.as_deref(),
             client: row.client.as_deref(),
+            assigned: row.assigned,
         };
         let record = records.get(&(row.kind.clone(), row.record));
         row.passes = workflow_conditions::passes(conditions, &changed, record, now, zone);
@@ -5243,10 +5346,13 @@ pub(crate) async fn started_by_write(
             continue;
         };
         let starts_it = changed.iter().any(|(kind, action, record)| {
+            // The fields an update changed are not known here; counting it as
+            // an assignment errs towards warning of a run.
             let change = workflow_conditions::Changed {
                 kind,
                 origin: Some("mcp"),
                 client: Some(client),
+                assigned: true,
             };
             let source = sources.get(record);
             let watches = watched.iter().any(|(on, at, extension, collection)| {
@@ -5579,6 +5685,7 @@ mod tests {
             at: utc(&format!("2026-12-07 10:{minute:02}")),
             echo: false,
             passes: true,
+            assigned: false,
             collection: None,
             writer: None,
             reach: Reach::Full,

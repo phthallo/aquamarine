@@ -4,6 +4,8 @@
 
 The "Members" group, on the "Workspace" tab of Settings, lists the people in the workspace and the invitations that have not been accepted. Admins and the owner can invite someone by email address, withdraw an invitation and remove a member. Other members see the list and nothing else. Settings and its tabs are described in [preferences](preferences.md); creating, joining and deleting a workspace is in [workspaces](../start/workspaces.md).
 
+Under it, an "Agents" group lists the workspace's AI agents. A member with "Use AI" on can add one, assign it tasks, and change or delete their own; see [Agents](#agents).
+
 Unlike preferences, this group is not queued. Each action goes straight to the server and waits for its answer; the list changes only after the server accepts. When the server cannot be reached the action fails with an error note and nothing is kept.
 
 Each member row shows the name (with " (you)" after the user's own), the email address as a hint, and a chip with the role: "Member", "Admin" or "Owner". Each invitation row shows the email address and a chip "Invited". The roles are owner, admin and member: the owner and admins manage the workspace's people and settings, and members do not ([preferences](preferences.md)).
@@ -61,6 +63,18 @@ The user can keep typing, and can use the rest of Settings. The list does not re
 
 When a request is refused, an error note shows the server's message for 6 seconds and the list is unchanged. A removed member loses access to the workspace at once; what they had made stays in the workspace.
 
+### Agents
+
+An agent is an AI helper that a member makes for one workspace. Tasks can be assigned to it, and its workflow runs on each task newly assigned to it. It is not a member: it cannot sign in, has no email address, password, token or key, takes no part in sharing or roles, and does not make a workspace of one shared.
+
+**The group.** "Agents" shows under the members once the list has loaded, when the workspace has an agent or the user has "Use AI" on. Each row shows the agent's name. For the user's own agents the hint is the first line of its instructions, if any, and a "<name> actions" menu holds "Edit" and "Delete". For another member's agent the hint is "Made by <name>", and an admin or the owner sees "Delete".
+
+**Add and edit.** With "Use AI" on, "Add agent" opens a form with "Name" (at most 40 characters), "Model" ("Your default model" or one of the user's models from Settings > AI) and "Instructions" (at most 4,000 characters). "Add agent" or "Save" sends it; a refusal shows in red under the fields and keeps the form. The server refuses a blank name ("Name can't be blank"), one with `/ \ [ ] |` or `#` ("Name can't contain / \ [ ] | or #"), "Memory" ("Name can't be Memory", the title of the member memory note), a name or first word another member or agent of the workspace already goes by ("Someone in this workspace already goes by that name or its first word", so "@name" names one of them), a model that is not the user's ("Model must be one of your models"), and an 11th agent in the workspace ("A workspace can have at most 10 agents. Remove one first."). Only a full sign-in adds, changes or deletes an agent ("Only a full sign-in can add, change or remove agents."); only its maker changes it ("Only the member who made an agent can change it."), and "Use AI" must be on to add one.
+
+**What adding makes.** The agent, a note `System/Agents/<name>` for its memory (left out where notes are end-to-end encrypted), and a workflow "<name>: assigned tasks" owned by the user, with "Ask first" on. It starts when a task is created or changed, only if the task is newly assigned to the agent (see [workflows](../workflows.md#agents)). Renaming the agent renames its memory note, except where notes are end-to-end encrypted.
+
+**Delete.** "Delete" takes the row out at once with an Undo note; when the Undo window ends, the agent, its workflow and its runs are deleted and its tasks are unassigned. Its memory note stays. Leaving the tab sends the delete at once. Removing a member, or a member leaving, deletes their agents in that workspace the same way.
+
 ## Modifiers
 
 | Variant | Set at the start | Changed while extended |
@@ -97,7 +111,7 @@ After any of these the user is left on the Workspace tab, with the list as the s
 
 ## Interactions with other systems
 
-**Permissions.** Reading the list needs no role. Inviting, withdrawing and removing need "admin" or "owner"; the server answers "Only workspace admins can do that." to anyone else. Only the owner gives or takes the "admin" role. The same rule covers the workspace's other settings: webhooks, connections, extensions, the Ask key and the workspace preferences ([preferences](preferences.md)); the client greys out most of those for a plain member. The member-list buttons are hidden for a plain member.
+**Permissions.** Reading the list needs no role. Inviting, withdrawing and removing need "admin" or "owner"; the server answers "Only workspace admins can do that." to anyone else. Only the owner gives or takes the "admin" role. The same rule covers the workspace's other settings: webhooks, connections, extensions, the Ask key and the workspace preferences ([preferences](preferences.md)); the client greys out most of those for a plain member. The member-list buttons are hidden for a plain member. An agent has no role, and these checks never count it ([privacy model](../../privacy-model.md#34-agents-in-member-lists)).
 
 **Encryption.** A new member of an encrypted workspace cannot read sealed notes until a device gives them the key ([approve a device](../encryption/approve-a-device.md)).
 
@@ -134,6 +148,6 @@ After any of these the user is left on the Workspace tab, with the list as the s
 ## Open questions and verification
 
 - **Not confirmed:** what a removed member sees if they have the workspace open; whether a pending invitation expires.
-- Kept tests: `crates/aquamarine-contract/tests/cases/settings.rs` cases "settings/members-and-invitations", "settings/members-managed-by-admins-only", "settings/members-owner-stays", "settings/members-roles-set-by-the-owner", "settings/members-removed-tokens-signed-out", "settings/members-leave", "settings/profile-delete", "settings/invitations-check-the-address", "settings/invitations-are-limited" and "settings/invitations-mail-the-address". Client: `clients/app/test/settings.test.tsx` "locks workspace settings for a plain member and lets the owner set roles" covers the role drop-down only.
+- Kept tests: `crates/aquamarine-contract/tests/cases/settings.rs` cases "settings/members-and-invitations", "settings/members-managed-by-admins-only", "settings/members-owner-stays", "settings/members-roles-set-by-the-owner", "settings/members-removed-tokens-signed-out", "settings/members-leave", "settings/profile-delete", "settings/invitations-check-the-address", "settings/invitations-are-limited" and "settings/invitations-mail-the-address"; `crates/aquamarine-contract/tests/cases/agents.rs` cases "agents/not-members", "agents/managed-by-their-owner" and "agents/assignment-starts-their-workflow". Client: `clients/app/test/settings.test.tsx` "locks workspace settings for a plain member and lets the owner set roles" covers the role drop-down only.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

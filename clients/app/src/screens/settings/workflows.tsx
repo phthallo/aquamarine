@@ -528,6 +528,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   const names: Names = {
     project: (id) => props.store.projects.get(id)?.name,
     note: (id) => { const p = props.store.pages.get(id); return p && noteTitle(p); },
+    member: (id) => props.store.memberName(id),
     get records() { return props.blocks?.records; }
   };
   const runsOnDevice = () => (owned() ? editing()!.runs_on === "device" : deviceOffered() && device());

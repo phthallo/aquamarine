@@ -77,6 +77,7 @@ import type { Upload } from "../attachments";
 import { openRecord } from "./open_reference";
 import { noteOpened } from "../recent";
 import type { ReferenceSource } from "./reference_picker";
+import { AGENT_CLAIM, agentMatches, agentTask, assignToAgent } from "../agent_tasks";
 import { CORE, CORE_CLAIMS, coreMatches, coreRef, parseAnyRef, referencePill, savedName, savedPill, type CoreKind } from "../links";
 import { LinkedFrom, refParts } from "./record_links_field";
 import { fillPill } from "~/ui/record_card";
@@ -1185,8 +1186,9 @@ function Editor(props: { store: Store; nav: Pick<Nav, "go" | "task" | "ai">; tit
     open: props.onOpen
   });
   const references: ReferenceSource = {
-    claims: () => [...CORE_CLAIMS, ...(host()?.references() ?? [])],
+    claims: () => [...CORE_CLAIMS, ...(props.store.agents.length ? [AGENT_CLAIM] : []), ...(host()?.references() ?? [])],
     find: async (claim, query) => {
+      if (claim === AGENT_CLAIM) return agentMatches(props.store, query);
       const h = host();
       const [found, saved] = await Promise.all([
         claim.extensionId === CORE ? coreMatches(props.store, claim.keyword as CoreKind, query, props.pageId) : h ? h.findReferences(claim, query) : [],
@@ -1196,7 +1198,12 @@ function Editor(props: { store: Store; nav: Pick<Nav, "go" | "task" | "ai">; tit
     },
     notes: (query) => matchTitles(props.store.pageList.filter((p) => p.id !== props.pageId), query).map((p) => ({ id: p.id, title: p.title!.trim(), subtitle: null })),
     label: (extensionId, recordId, saved) => referencePill(props.store, extensionId, recordId, saved),
-    saved: (extensionId, recordId, saved) => savedPill(props.store, extensionId, recordId, saved)
+    saved: (extensionId, recordId, saved) => savedPill(props.store, extensionId, recordId, saved),
+    resolve: (claim, match, before) => {
+      if (claim !== AGENT_CLAIM) return null;
+      const { title, taken } = agentTask(before, match.title);
+      return assignToAgent(props.store, match, title, props.pageId).then((r) => r && { ...r, taken });
+    }
   };
   const attachments: AttachmentSource = {
     add: (file, edit) => {

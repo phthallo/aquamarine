@@ -74,7 +74,7 @@ function fieldPhrase(c: WorkflowCondition, names: Names) {
 }
 
 // What a value field holds: how it is entered, and the comparison its label names.
-type Value = "maker" | "tag" | "project" | "priority" | "bool" | "days" | "text" | "source" | "note" | "field";
+type Value = "maker" | "tag" | "project" | "member" | "priority" | "bool" | "days" | "text" | "source" | "note" | "field";
 
 // One kind of condition: the label in the Field menu, the record kind it is
 // checked for (null: every kind), the field its value is sent in, and its
@@ -94,7 +94,7 @@ interface Kind {
 // How the row hint and the menus name the projects and folders a condition
 // picks, and the extension collections a start watches (the server's
 // `workflow_blocks.records`).
-export interface Names { project: (id: string) => string | undefined; note: (id: string) => string | undefined; records?: WorkflowRecordKind[] | undefined }
+export interface Names { project: (id: string) => string | undefined; note: (id: string) => string | undefined; member?: (id: string) => string | null; records?: WorkflowRecordKind[] | undefined }
 
 const yes = (c: WorkflowCondition) => c.is !== false;
 const quoted = (c: WorkflowCondition) => `title contains “${String(c.text ?? "")}”`;
@@ -109,6 +109,7 @@ const KINDS: Kind[] = [
   },
   { kind: "tag", label: "Tag", record: null, key: "tag", value: "tag", compare: "Is", initial: { tag: "" }, phrase: (c) => `tagged ${String(c.tag)}` },
   { kind: "task_project", label: "Project", record: "Task", key: "project_id", value: "project", compare: "Is", initial: { project_id: "" }, phrase: (c, n) => `in ${n.project(String(c.project_id)) ?? "a deleted project"}` },
+  { kind: "task_assignee", label: "Assignee", record: "Task", key: "user_id", value: "member", compare: "Is", initial: { user_id: "" }, phrase: (c, n) => `${c.changed ? "newly assigned" : "assigned"} to ${n.member?.(String(c.user_id)) ?? "a former member"}` },
   { kind: "task_priority", label: "Priority", record: "Task", key: "priority", value: "priority", compare: "Is", initial: { priority: 3 }, phrase: (c) => PRIORITIES[Number(c.priority)]?.toLowerCase() ?? "a priority" },
   { kind: "task_completed", label: "Completed", record: "Task", key: "is", value: "bool", compare: "Is", initial: { is: true }, phrase: (c) => (yes(c) ? "completed" : "not completed") },
   { kind: "task_has_due", label: "Has a due date", record: "Task", key: "is", value: "bool", compare: "Is", initial: { is: true }, phrase: (c) => (yes(c) ? "with a due date" : "without a due date") },
@@ -273,7 +274,7 @@ const conditionsIn = (draft: BlocksDraft) => draft.items.flatMap((item) => (isGr
 const GONE: Record<string, string> = { tag: "tag", task_project: "project", note_folder: "folder" };
 const GONE_START = "This start's collection no longer exists. Remove it to save other changes.";
 // Said on the card; the refused save adds what to do.
-const goneNote = (c: WorkflowCondition) => `This ${GONE[c.kind] ?? "record"} no longer exists.`;
+const goneNote = (c: WorkflowCondition) => (c.kind === "task_assignee" ? "This person is no longer in this workspace." : `This ${GONE[c.kind] ?? "record"} no longer exists.`);
 
 // What keeps the draft from being saved, in the words of a note; null when
 // nothing. `before`: the saved workflow, whose deleted tag, project, folder
@@ -726,6 +727,7 @@ export function WorkflowBlocksForm(props: Props) {
   const names = (): Names => ({
     project: (id) => props.store.projects.get(id)?.name,
     note: (id) => { const p = props.store.pages.get(id); return p ? noteTitle(p) : undefined; },
+    member: (id) => props.store.memberName(id),
     records: records()
   });
 
@@ -763,6 +765,7 @@ export function WorkflowBlocksForm(props: Props) {
       );
       case "tag": return <Field label={k.compare!}>{pick(() => tags().map((t) => [t.name, t.name]), "Choose a tag")}</Field>;
       case "project": return <Field label={k.compare!}>{pick(() => projects().map((p) => [p.id, p.name]), "Choose a project",() => names().project(String(v())) ?? "Deleted project")}</Field>;
+      case "member": return <Field label={k.compare!}>{pick(() => props.store.assignable.map((m) => [m.user_id, m.name]), "Choose someone", () => names().member?.(String(v())) ?? "Former member")}</Field>;
       case "note": return <Field label={k.compare!}>{pick(() => folders().map((p) => [p.id, p.title || "Untitled"]), "Choose a folder",() => names().note(String(v())) ?? "Deleted folder")}</Field>;
       case "priority": return (
         <Field label={k.compare!}>

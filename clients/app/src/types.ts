@@ -439,6 +439,9 @@ export interface Account {
   preferences?: Record<string, unknown>;
   // Only on the workspace `me` describes, and only when it has other members.
   others?: { user_id: string; name: string }[];
+  // Only on the workspace `me` describes, and only when it has agents. They
+  // are never among `others`.
+  agents?: { user_id: string; name: string }[];
 }
 
 export interface Me {
@@ -604,8 +607,25 @@ export interface Invitation {
   created_at: string;
 }
 
+// A member's AI agent: it has no sign-in, tasks can be assigned to it, and
+// its workflow runs on what is assigned. Only its owner sees its model and
+// instructions.
+export interface Agent {
+  user_id: string;
+  name: string;
+  owner_id: string;
+  owner_name: string;
+  yours: boolean;
+  memory_page_id: string | null;
+  created_at: string;
+  provider_id?: string | null;
+  instructions?: string | null;
+}
+
 export interface Members {
   members: Member[];
+  // An older server leaves it out.
+  agents?: Agent[];
   invitations: Invitation[];
   // The bytes the workspace's files take and its limit; an older server leaves it out.
   files?: { used: number; limit: number };

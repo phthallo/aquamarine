@@ -447,9 +447,14 @@ fn index_assignee(env: &Env) -> Outcome {
         }
     }
     kim.get(&format!("/tasks?assignee={}", uuid::Uuid::new_v4()))?
-        .refused(422, "Assignee must be a member of this workspace")?;
-    kim.get("/tasks?assignee=nobody-here")?
-        .refused(422, "Assignee must be a member of this workspace")
+        .refused(
+            422,
+            "Assignee must be a member or an agent of this workspace",
+        )?;
+    kim.get("/tasks?assignee=nobody-here")?.refused(
+        422,
+        "Assignee must be a member or an agent of this workspace",
+    )
 }
 
 /// A task is for one member or for anyone. In a workspace of one nobody is
@@ -491,7 +496,10 @@ fn assignee(env: &Env) -> Outcome {
         "/tasks",
         json!({ "title": "Nobody's", "assignee_id": uuid::Uuid::new_v4().to_string() }),
     )?
-    .refused(422, "Assignee must be a member of this workspace")?;
+    .refused(
+        422,
+        "Assignee must be a member or an agent of this workspace",
+    )?;
     let titles = |resp: &aquamarine_contract::Resp| {
         let mut titles = resp.pluck("/due", "title");
         titles.sort_by_key(|t| t.to_string());

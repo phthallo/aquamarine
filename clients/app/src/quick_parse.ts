@@ -77,7 +77,7 @@ export function readingsOf(text: string, cx: ReadContext): Reading[] {
 // first, as for a task.
 export async function readings(store: Store, line: string): Promise<Reading[]> {
   await wasmReady;
-  return readingsOf(takeMember(line, store.members)?.title ?? line, readContext(store));
+  return readingsOf(takeMember(line, store.assignable)?.title ?? line, readContext(store));
 }
 
 // `/parse` on the device: one line read as a task, or with kind "event" as
@@ -86,7 +86,7 @@ export async function readings(store: Store, line: string): Promise<Reading[]> {
 export async function parseLine(store: Store, line: string, kind?: "event"): Promise<Parsed> {
   await wasmReady;
   const cx = readContext(store);
-  const named = kind ? null : takeMember(line, store.members);
+  const named = kind ? null : takeMember(line, store.assignable);
   const read = JSON.parse(intent_line(named?.title ?? line, cx.today, cx.order ?? "", JSON.stringify(cx.projects), kind ?? "task"));
   const parsed: Parsed = { ...read, scheduled_at: toInstant(read.scheduled_at, cx.zone) };
   if (!kind) parsed.assignee_id = named?.member.user_id ?? null;
@@ -123,14 +123,15 @@ export function taskAtCaret(text: string, caret: number) {
 const fold = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 const MENTION = /(^|\s)@([\p{L}\p{N}][\p{L}\p{N}_'’-]*)(?:[ \t]+([\p{L}\p{N}][\p{L}\p{N}_'’-]*))?/gu;
 
-// The member an "@name" in `line` names, and the line without it. A full
-// name wins over a first name, and a first name two members share names
-// nobody. Only a workspace with other members has anyone to name.
-export function takeMember(line: string, members: readonly Member[]): { title: string; member: Member } | null {
+// The member or agent an "@name" in `line` names, and the line without it.
+// A full name wins over a first name, and a first name two of them share
+// names nobody. Only a workspace with someone besides you has anyone to name.
+type Named = Pick<Member, "user_id" | "name">;
+export function takeMember(line: string, members: readonly Named[]): { title: string; member: Named } | null {
   if (members.length < 2) return null;
   const named = (name: string) => {
-    const only = (found: readonly Member[]) => (found.length === 1 ? found[0] : undefined);
-    const words = (m: Member) => m.name.trim().split(/\s+/);
+    const only = (found: readonly Named[]) => (found.length === 1 ? found[0] : undefined);
+    const words = (m: Named) => m.name.trim().split(/\s+/);
     return only(members.filter((m) => fold(words(m).join(" ")) === fold(name)))
       ?? only(members.filter((m) => fold(words(m)[0] ?? "") === fold(name)));
   };

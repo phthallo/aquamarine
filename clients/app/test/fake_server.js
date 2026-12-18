@@ -3,7 +3,7 @@
 const WORKFLOW_RECORDS = [["Task", "task"], ["CalendarEvent", "calendar event"], ["Page", "note"]];
 const CONDITION_KINDS = /** @type {const} */ ([
   ["time_between", "clock", []], ["day_in", "clock", []], ["made_by", "maker", ["Task", "CalendarEvent", "Page"]], ["tag", "record", ["Task", "CalendarEvent", "Page"]],
-  ...["task_project", "task_priority", "task_completed", "task_has_due", "task_due_within", "task_title_contains"].map((k) => [k, "record", ["Task"]]),
+  ...["task_project", "task_assignee", "task_priority", "task_completed", "task_has_due", "task_due_within", "task_title_contains"].map((k) => [k, "record", ["Task"]]),
   ...["event_starts_within", "event_all_day", "event_source", "event_title_contains"].map((k) => [k, "record", ["CalendarEvent"]]),
   ...["note_folder", "note_daily", "note_favorite", "note_category", "note_title_contains"].map((k) => [k, "record", ["Page"]]),
   ["record_field", "record", ["ExtensionRecord"]]
@@ -168,6 +168,7 @@ export function fakeServer(options = {}) {
     connections: options.connections || [],
     members: options.members || [{ id: "m1", role: "owner", user_id: "u1", name: "Ada", email_address: "ada@example.com", you: true, created_at: "2026-11-01T10:00:00Z" }],
     invitations: options.invitations || [],
+    agents: /** @type {any[]} */ (options.agents || []),
     // The bytes the workspace's files take and its limit, as the member routes answer them.
     storage: options.storage || { used: 0, limit: 5 * 1024 ** 3 },
     passkeys: options.passkeys || [],
@@ -450,8 +451,21 @@ export function fakeServer(options = {}) {
         return json(null, 204);
       }
     }
-    const membersPayload = () => ({ members: state.members, invitations: state.invitations, files: state.storage });
+    const membersPayload = () => ({ members: state.members, agents: state.agents, invitations: state.invitations, files: state.storage });
     if (path === "/settings/members") return json(membersPayload());
+    // `members::create_agent` and the routes after it, as the owner u1.
+    if (path === "/settings/agents" && method === "POST") {
+      if (!String(body.name || "").trim()) return json({ error: "Name can't be blank" }, 422);
+      state.agents.push({ user_id: `agent-${state.agents.length + 1}`, name: body.name.trim(), owner_id: "u1", owner_name: "Ada", yours: true, memory_page_id: null, created_at: "2026-12-18T10:00:00Z", provider_id: body.provider_id ?? null, instructions: body.instructions ?? null });
+      return json(membersPayload(), 201);
+    }
+    const agent = path.match(/^\/settings\/agents\/([^/]+)$/);
+    if (agent) {
+      const record = state.agents.find((a) => a.user_id === agent[1]);
+      if (!record) return json({ error: "not found" }, 404);
+      if (method === "PATCH") return (Object.assign(record, body), json(membersPayload()));
+      if (method === "DELETE") return (state.agents = state.agents.filter((a) => a !== record), json(null, 204));
+    }
     const you = () => state.members.find((m) => m.you);
     // `members::unopened_keys`: keys the leaver gave that other members' devices haven't opened.
     const stranded = () => state.unopenedKeys > 0 && !body?.confirm_unopened_keys

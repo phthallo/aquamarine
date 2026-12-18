@@ -1,0 +1,345 @@
+//! Agents: users of one workspace with no identity and no membership,
+//! made by a member, which tasks can be assigned to.
+use aquamarine_contract::{Body, Env, Outcome, Workspace};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use super::{Case, case, run_job};
+
+pub const CASES: &[Case] = &[
+    case("agents/not-members", not_members),
+    case("agents/managed-by-their-owner", managed),
+    case("agents/assignment-starts-their-workflow", assignment_starts),
+];
+
+/// Kim, with AI on and a model, in a workspace of her own.
+fn with_model(env: &Env) -> Result<(Workspace<'_>, String), String> {
+    let ws = env.workspace()?;
+    env.exec(sqlx::query("UPDATE users SET ai_enabled = true WHERE id = $1").bind(ws.user_id))?;
+    let provider = ws.create(
+        "/ai/providers",
+        json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:9/v1", "model": "llama3" }),
+    )?;
+    Ok((ws, provider))
+}
+
+/// Adds an agent and answers its user id.
+fn add_agent(ws: &Workspace, body: Value) -> Result<String, String> {
+    let made = ws.post("/settings/agents", body.clone())?;
+    made.status(201)?;
+    let name = body["name"].clone();
+    made.body["agents"]
+        .as_array()
+        .and_then(|agents| agents.iter().find(|a| a["name"] == name))
+        .and_then(|a| a["user_id"].as_str())
+        .map(str::to_string)
+        .ok_or_else(|| format!("the answer lists no agent {name}: {}", made.body))
+}
+
+fn uuid(id: &str) -> Result<Uuid, String> {
+    Uuid::parse_str(id).map_err(|e| e.to_string())
+}
+
+/// An agent is listed apart from the members everywhere a client reads
+/// them, never counts as another member, has no identity, and can't be
+/// made with one. Only a full sign-in with AI on adds one, and its name
+/// can't collide with anyone's.
+fn not_members(env: &Env) -> Outcome {
+    let (ws, provider) = with_model(env)?;
+    let agent = add_agent(
+        &ws,
+        json!({ "name": "Scout", "instructions": "Find flights.", "provider_id": provider }),
+    )?;
+    let listed = ws.get("/settings/members")?;
+    listed.same("/members/0/name", json!("Kim"))?;
+    if listed.at("/members").as_array().map(Vec::len) != Some(1) {
+        return Err(format!("the agent is among the members: {}", listed.body));
+    }
+    listed.same("/agents/0/user_id", json!(agent))?;
+    listed.same("/agents/0/owner_name", json!("Kim"))?;
+    listed.same("/agents/0/yours", json!(true))?;
+    listed.same("/agents/0/provider_id", json!(provider))?;
+    listed.same("/agents/0/instructions", json!("Find flights."))?;
+    if !listed.at("/agents/0/memory_page_id").is_string() {
+        return Err(format!(
+            "the agent has no memory note: {}",
+            listed.at("/agents/0")
+        ));
+    }
+    // A workspace of one stays one: `others` is left out.
+    let me = ws.get("/me")?;
+    me.same(
+        "/account/agents",
+        json!([{ "user_id": agent, "name": "Scout" }]),
+    )?;
+    if !me.at("/account/others").is_null() {
+        return Err(format!("the agent counts as another member: {}", me.body));
+    }
+    // Nothing can sign in as it: it has no identity, and the database
+    // refuses an agent that has one.
+    let identity: Option<Uuid> = env.scalar(
+        sqlx::query_scalar("SELECT identity_id FROM users WHERE id = $1").bind(uuid(&agent)?),
+    )?;
+    if identity.is_some() {
+        return Err("the agent has an identity".into());
+    }
+    let (spare, _, _, _) = env.identity("spare", None)?;
+    let with_identity = env.exec(
+        sqlx::query(
+            "INSERT INTO users (identity_id, name, timezone, created_at, updated_at, is_agent, \
+             owner_id, account_id) VALUES ($1, 'Twin', 'UTC', now(), now(), true, $2, $3)",
+        )
+        .bind(spare)
+        .bind(ws.user_id)
+        .bind(ws.account_id),
+    );
+    match with_identity {
+        Err(e) if e.contains("users_agent_shape") => {}
+        other => return Err(format!("an agent with an identity was stored: {other:?}")),
+    }
+
+    for (name, refusal) in [
+        ("", "Name can't be blank"),
+        (
+            "Kim",
+            "Someone in this workspace already goes by that name or its first word",
+        ),
+        (
+            "scout bot",
+            "Someone in this workspace already goes by that name or its first word",
+        ),
+        ("Memory", "Name can't be Memory"),
+        ("Ops/Inbox", "Name can't contain / \\ [ ] | or #"),
+    ] {
+        ws.post("/settings/agents", json!({ "name": name }))?
+            .refused(422, refusal)?;
+    }
+    ws.post(
+        "/settings/agents",
+        json!({ "name": "Ada", "provider_id": Uuid::new_v4().to_string() }),
+    )?
+    .refused(422, "Model must be one of your models")?;
+    let token = ws.scoped(&["read:settings", "write:settings"])?;
+    env.call(
+        "POST",
+        "/settings/agents",
+        Some(&token),
+        Some(&ws.account()),
+        Body::Json(&json!({ "name": "Ada" })),
+    )?
+    .refused(403, "Only a full sign-in can add, change or remove agents.")?;
+    env.exec(sqlx::query("UPDATE users SET ai_enabled = false WHERE id = $1").bind(ws.user_id))?;
+    ws.post("/settings/agents", json!({ "name": "Ada" }))?
+        .refused(403, "Turn on Use AI in Settings > Behaviour first.")?;
+
+    // A task can be assigned to it, but not to another workspace's agent.
+    let task = ws.post(
+        "/tasks",
+        json!({ "title": "Book flights", "assignee_id": agent }),
+    )?;
+    task.status(201)?;
+    task.same("/assignee_id", json!(agent))?;
+    let (other, _) = with_model(env)?;
+    let theirs = add_agent(&other, json!({ "name": "Scout" }))?;
+    ws.post(
+        "/tasks",
+        json!({ "title": "Book trains", "assignee_id": theirs }),
+    )?
+    .refused(
+        422,
+        "Assignee must be a member or an agent of this workspace",
+    )?;
+    Ok(())
+}
+
+/// Another member sees an agent's name and owner, not its model or
+/// instructions, and can't change it; a plain member can't remove it, an
+/// admin can. Removing the owner from the workspace removes their agents
+/// and unassigns their tasks.
+fn managed(env: &Env) -> Outcome {
+    let (ws, _) = with_model(env)?;
+    let (_, lee, _, lee_token) = env.identity("lee", Some("Lee"))?;
+    let lee = lee.ok_or("Lee has no user")?;
+    let membership = env.member(ws.account_id, lee, 0)?;
+    env.exec(sqlx::query("UPDATE users SET ai_enabled = true WHERE id = $1").bind(lee))?;
+    let as_lee = |method: &str, path: &str, body: Value| {
+        env.call(
+            method,
+            path,
+            Some(&lee_token),
+            Some(&ws.account()),
+            Body::Json(&body),
+        )
+    };
+    let scout = add_agent(
+        &ws,
+        json!({ "name": "Scout", "instructions": "Find flights." }),
+    )?;
+    let seen = as_lee("GET", "/settings/members", json!({}))?;
+    seen.same("/agents/0/yours", json!(false))?;
+    for hidden in ["provider_id", "instructions"] {
+        if seen.body["agents"][0].get(hidden).is_some() {
+            return Err(format!("another member sees the agent's {hidden}"));
+        }
+    }
+    let path = format!("/settings/agents/{scout}");
+    as_lee("PATCH", &path, json!({ "name": "Spy" }))?
+        .refused(403, "Only the member who made an agent can change it.")?;
+    as_lee("DELETE", &path, json!({}))?.refused(403, "Only workspace admins can do that.")?;
+    ws.patch(&path, json!({ "name": "Scout Two", "instructions": null }))?
+        .same("/agents/0/name", json!("Scout Two"))?;
+
+    // Lee's own agent goes when Lee is removed, and its task is unassigned.
+    let made = as_lee("POST", "/settings/agents", json!({ "name": "Rook" }))?;
+    made.status(201)?;
+    let rook = made.body["agents"]
+        .as_array()
+        .and_then(|a| a.iter().find(|a| a["name"] == json!("Rook")))
+        .and_then(|a| a["user_id"].as_str())
+        .ok_or("Rook is not listed")?
+        .to_string();
+    let task = ws.create(
+        "/tasks",
+        json!({ "title": "Sort mail", "assignee_id": rook }),
+    )?;
+    ws.delete(&format!("/settings/members/{membership}"))?
+        .status(204)?;
+    let agents = ws.get("/settings/members")?;
+    if agents.pluck("/agents", "name") != [json!("Scout Two")] {
+        return Err(format!(
+            "the removed member's agent stayed: {}",
+            agents.body
+        ));
+    }
+    ws.get(&format!("/tasks/{task}"))?
+        .same("/assignee_id", Value::Null)?;
+
+    // An admin removes another's agent; its tasks are unassigned and its
+    // workflow goes.
+    let scout_task = ws.create(
+        "/tasks",
+        json!({ "title": "Find hotels", "assignee_id": scout }),
+    )?;
+    ws.delete(&path)?.status(204)?;
+    ws.get("/settings/members")?.same("/agents", json!([]))?;
+    ws.get(&format!("/tasks/{scout_task}"))?
+        .same("/assignee_id", Value::Null)?;
+    let left: i64 = env.scalar(
+        sqlx::query_scalar("SELECT count(*) FROM workflows WHERE account_id = $1")
+            .bind(ws.account_id),
+    )?;
+    if left != 0 {
+        return Err(format!("{left} workflows outlived the agents"));
+    }
+    Ok(())
+}
+
+/// A new agent has a workflow on tasks assigned to it. Assigning a task
+/// starts a run with the agent's model and instructions; a later edit of
+/// the still-assigned task does not, and assigning another task, by hand
+/// or with "@Name" in a capture, does.
+fn assignment_starts(env: &Env) -> Outcome {
+    let (ws, _) = with_model(env)?;
+    let own = ws.create(
+        "/ai/providers",
+        json!({ "name": "Agent model", "kind": "openai", "base_url": "http://127.0.0.1:9/v1", "model": "small" }),
+    )?;
+    let agent = add_agent(
+        &ws,
+        json!({ "name": "Scout", "instructions": "Find flights.", "provider_id": own }),
+    )?;
+    let listed = ws.get("/workflows")?;
+    let workflow = listed
+        .body
+        .as_array()
+        .and_then(|all| all.iter().find(|w| w["agent_id"] == json!(agent)))
+        .ok_or_else(|| format!("no workflow acts for the agent: {}", listed.body))?
+        .clone();
+    if workflow["saves"] != json!(false) {
+        return Err(format!("the agent's workflow saves at once: {workflow}"));
+    }
+    let id = workflow["id"].as_str().ok_or("the workflow has no id")?;
+    let runs = || -> Result<i64, String> {
+        env.scalar(
+            sqlx::query_scalar("SELECT count(*) FROM ai_runs WHERE workflow_id = $1")
+                .bind(uuid(id)?),
+        )
+    };
+    // The model is unreachable, so each run fails: mark them ended, older
+    // than the wait between two runs a change starts, and not failures that
+    // pause the workflow.
+    let settle = || -> Outcome {
+        env.exec(
+            sqlx::query(
+                "UPDATE ai_runs SET status = 'done', created_at = created_at - interval '6 minutes' \
+                 WHERE workflow_id = $1",
+            )
+            .bind(uuid(id)?),
+        )?;
+        env.exec(sqlx::query("UPDATE workflows SET failures = 0 WHERE id = $1").bind(uuid(id)?))?;
+        Ok(())
+    };
+    let job = || run_job(env, "WorkflowsDueJob", json!({}));
+
+    ws.create("/tasks", json!({ "title": "Water plants" }))?;
+    job()?;
+    if runs()? != 0 {
+        return Err("an unassigned task started the agent's workflow".into());
+    }
+    let task = ws.create(
+        "/tasks",
+        json!({ "title": "Book flights", "assignee_id": agent }),
+    )?;
+    job()?;
+    match runs()? {
+        1 => {}
+        n => return Err(format!("{n} runs after the assignment, not 1")),
+    }
+    let (provider, prompt): (Option<Uuid>, String) = (
+        env.scalar(
+            sqlx::query_scalar("SELECT ai_provider_id FROM ai_runs WHERE workflow_id = $1")
+                .bind(uuid(id)?),
+        )?,
+        env.scalar(
+            sqlx::query_scalar("SELECT prompt FROM ai_runs WHERE workflow_id = $1").bind(uuid(id)?),
+        )?,
+    );
+    if provider != Some(uuid(&own)?) {
+        return Err(format!("the run used {provider:?}, not the agent's model"));
+    }
+    if !prompt.starts_with("You are Scout, an agent in this workspace.\nFind flights.") {
+        return Err(format!("the run's prompt: {prompt}"));
+    }
+    settle()?;
+    ws.patch(
+        &format!("/tasks/{task}"),
+        json!({ "title": "Book flights to Oslo" }),
+    )?
+    .ok()?;
+    job()?;
+    if runs()? != 1 {
+        return Err("editing an assigned task started another run".into());
+    }
+    let later = ws.create("/tasks", json!({ "title": "Find hotels" }))?;
+    ws.patch(&format!("/tasks/{later}"), json!({ "assignee_id": agent }))?
+        .ok()?;
+    job()?;
+    if runs()? != 2 {
+        return Err(format!(
+            "{} runs after assigning a second task, not 2",
+            runs()?
+        ));
+    }
+    // "@Name" in a capture assigns the task to the agent, even in a
+    // workspace with one member, and starts its workflow too.
+    settle()?;
+    let captured = ws.post("/captures", json!({ "text": "Renew passport @Scout" }))?;
+    captured.status(201)?;
+    captured.same("/tasks/0/title", json!("Renew passport"))?;
+    captured.same("/tasks/0/assignee_id", json!(agent))?;
+    job()?;
+    match runs()? {
+        3 => Ok(()),
+        n => Err(format!("{n} runs after a captured assignment, not 3")),
+    }
+}

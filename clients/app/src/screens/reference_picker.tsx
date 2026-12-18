@@ -52,6 +52,11 @@ export interface ReferenceSource {
   label(extensionId: string, recordId: string, saved: string): Promise<Pill | null>;
   // The pill to show from the saved label until `label` answers.
   saved(extensionId: string, recordId: string, saved: string): Pill;
+  // For a row that makes something when picked, such as an agent's task:
+  // what to insert in its place, taking `taken` characters before the
+  // trigger too; null when nothing can be linked yet. Not called for rows
+  // it answers null for synchronously.
+  resolve?(claim: ReferenceEntry, match: ReferenceMatch, before: string): Promise<{ claim: ReferenceEntry; match: ReferenceMatch; taken: number } | null> | null;
 }
 
 // Where the typed prefix is: `from` is its position in the editor, `before`
@@ -60,13 +65,16 @@ export interface ReferenceSource {
 export interface Typed { before: string; from: (length: number) => number; to: number; coords: (pos: number) => { left: number; top: number; bottom: number } | null; context: Element }
 
 // `prefix` is what opened the list: a claim's prefix or "<keyword>:".
-interface Open { prefix: string; query: string; from: number; to: number; anchor: ReferenceElement }
+// `before` is the text before the prefix.
+interface Open { prefix: string; query: string; from: number; to: number; before: string; anchor: ReferenceElement }
 
 const SEARCH_DELAY = 120;
 
 // The list that opens on a claimed prefix. The editor reports the cursor
 // with `update`, hands it keys with `key`, and inserts what is chosen.
-export function referencePicker(source: () => ReferenceSource | null, insert: (from: number, to: number, claim: ReferenceEntry, match: ReferenceMatch) => void) {
+// `expect`, when given, is the text from `from` to `to` the insert replaces;
+// the editor inserts nothing when the text there has changed.
+export function referencePicker(source: () => ReferenceSource | null, insert: (from: number, to: number, claim: ReferenceEntry, match: ReferenceMatch, expect?: string) => void) {
   const [open, setOpen] = createSignal<Open | null>(null);
   const coarse = useMedia(COARSE);
   // The extension chosen when several claim the prefix.
@@ -83,9 +91,10 @@ export function referencePicker(source: () => ReferenceSource | null, insert: (f
   let moved = false;
 
   // The claims `@` searches together: those of extensions that claim it,
-  // then notes, then tasks.
+  // then agents, notes and tasks.
   const mentionClaims = (s: ReferenceSource) => [
     ...s.claims().filter((c) => c.prefix === MENTION),
+    ...s.claims().filter((c) => c.extensionId === WIKILINK_CLAIM.extensionId && c.keyword === "agent"),
     ...(s.notes ? [WIKILINK_CLAIM] : []),
     ...s.claims().filter((c) => c.extensionId === WIKILINK_CLAIM.extensionId && c.keyword === "task")
   ];
@@ -159,7 +168,7 @@ export function referencePicker(source: () => ReferenceSource | null, insert: (f
     if (!same || open()?.prefix !== found.trigger) { setChosen(null); setIndex(0); moved = false; }
     const { coords, context } = typed!;
     const anchor = same ? open()!.anchor : rectAnchor(() => { try { return coords(from); } catch { return null; } }, context);
-    setOpen({ prefix: found.trigger, query: found.query, from, to: typed!.to, anchor });
+    setOpen({ prefix: found.trigger, query: found.query, from, to: typed!.to, before: typed!.before.slice(0, typed!.before.length - found.length), anchor });
   }
 
   function pick(i: number) {
@@ -169,7 +178,12 @@ export function referencePicker(source: () => ReferenceSource | null, insert: (f
     const row = results()[i];
     if (!row) return;
     close();
-    insert(o.from, o.to, row.claim, row.match);
+    const made = source()?.resolve?.(row.claim, row.match, o.before);
+    if (!made) return insert(o.from, o.to, row.claim, row.match);
+    // Made on the server first: the text is replaced only if it is still
+    // what was typed when the row was picked.
+    const typed = o.before + o.prefix + o.query;
+    void made.then((r) => { if (r) insert(o.from - r.taken, o.to, r.claim, r.match, typed.slice(typed.length - r.taken - (o.to - o.from))); });
   }
 
   // Opens the list on the trigger character just before the cursor, as Tab

@@ -48,8 +48,9 @@ export function SourceEditor(props: { body: string; onBody: (body: string) => vo
     end: () => view?.state.doc.length ?? 0
   });
   props.suggestRef?.(suggestions.openAtCaret);
-  const picker = referencePicker(() => props.references ?? null, (from, to, claim, match) => {
+  const picker = referencePicker(() => props.references ?? null, (from, to, claim, match, expect) => {
     if (!view) return;
+    if (expect != null && (from < 0 || to > view.state.doc.length || view.state.sliceDoc(from, to) !== expect)) return;
     const insert = claim === WIKILINK_CLAIM ? noteLinkMarkdown(match.title) : `${referenceMarkdown(claim.prefix, match.saved ?? match.title, claim.extensionId, match.id)} `;
     view.dispatch({ changes: { from, to, insert }, selection: { anchor: from + insert.length }, scrollIntoView: true, userEvent: "input.complete" });
     view.focus();

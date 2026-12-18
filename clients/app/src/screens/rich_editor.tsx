@@ -209,8 +209,9 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
     ]
   };
 
-  const picker = referencePicker(() => props.references ?? null, (from, to, claim, match) => {
+  const picker = referencePicker(() => props.references ?? null, (from, to, claim, match, expect) => {
     if (!view) return;
+    if (expect != null && (from < 0 || to > view.state.doc.content.size || view.state.doc.textBetween(from, to, "\n", "\uFFFC") !== expect)) return;
     if (claim === WIKILINK_CLAIM) {
       view.dispatch(markPulse(view.state.tr.replaceWith(from, to, noteLinkNode(match.title))).scrollIntoView());
       view.focus();

@@ -39,7 +39,7 @@ async fn prune(conn: &mut PgConnection, today: NaiveDate) -> Result<(), sqlx::Er
 /// Counts `day` into `instance_daily_stats`, replacing an earlier count.
 pub(crate) async fn build_day(conn: &mut PgConnection, day: NaiveDate) -> Result<(), sqlx::Error> {
     let count = |sql: &'static str| sqlx::query_scalar::<_, i64>(sql).bind(day);
-    let signups = count("SELECT count(*) FROM users WHERE created_at::date = $1")
+    let signups = count("SELECT count(*) FROM users WHERE created_at::date = $1 AND NOT is_agent")
         .fetch_one(&mut *conn)
         .await?;
     let workspaces = count("SELECT count(*) FROM accounts WHERE created_at::date = $1")
@@ -86,7 +86,8 @@ pub(crate) async fn build_day(conn: &mut PgConnection, day: NaiveDate) -> Result
     let consent = sqlx::query(
         "SELECT count(*) FILTER (WHERE diagnostics_consent = 'granted') AS granted, \
          count(*) FILTER (WHERE diagnostics_consent = 'declined') AS declined, \
-         count(*) FILTER (WHERE diagnostics_consent IS NULL) AS unasked FROM users",
+         count(*) FILTER (WHERE diagnostics_consent IS NULL) AS unasked FROM users \
+         WHERE NOT is_agent",
     )
     .fetch_one(&mut *conn)
     .await?;
@@ -142,7 +143,7 @@ async fn retention(
         "SELECT count(*) AS cohort, count(*) FILTER (WHERE EXISTS (\
            SELECT 1 FROM activity_days a WHERE a.user_id = u.id \
            AND a.day > $2 - 7 AND a.day <= $2)) AS retained \
-         FROM users u WHERE u.created_at::date = $1",
+         FROM users u WHERE u.created_at::date = $1 AND NOT u.is_agent",
     )
     .bind(day - TimeDelta::days(after))
     .bind(day)

@@ -442,6 +442,10 @@ export abstract class StoreState extends EventTarget {
   // loaded, which reads as a workspace of one, so a workspace of one is
   // never redrawn for them.
   members: Member[] = [];
+  // The open workspace's agents: from `me` until the member list loads.
+  // Never counted in `members`, so they don't make a workspace shared.
+  loadedAgents: { user_id: string; name: string }[] | null = null;
+  get agents() { return this.loadedAgents ?? this.me?.account.agents ?? []; }
 
   // Whether the open workspace has one member, asked once per workspace. Not
   // knowing counts as shared, so decrypted text is never sent to be dropped.
