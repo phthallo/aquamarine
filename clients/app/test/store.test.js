@@ -610,10 +610,12 @@ describe("sync", () => {
     expect(store.pages.get("p1").body).toContain("[[Other]]");
   });
 
-  it("draws screens again after a sync that brought a change, and not after one that brought nothing", async () => {
+  it("while text is edited, draws screens again after a sync that brought a change, and not after one that brought nothing", async () => {
     const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
     await store.refresh();
     await store.sync();
+    const field = document.body.appendChild(document.createElement("textarea"));
+    field.focus();
     let screens = 0;
     let background = 0;
     store.addEventListener("change", () => screens++);
@@ -624,6 +626,17 @@ describe("sync", () => {
     server.change("Page", { id: "p1", title: "Renamed", updated_at: "2026-11-03T11:00:00Z" });
     await store.sync();
     off();
+    field.remove();
+    expect(screens).toBeGreaterThan(0);
+  });
+
+  it("draws screens again after a sync that brought nothing while no text is edited", async () => {
+    const { store } = make({}, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    await store.sync();
+    let screens = 0;
+    store.addEventListener("change", () => screens++);
+    await store.sync();
     expect(screens).toBeGreaterThan(0);
   });
 
