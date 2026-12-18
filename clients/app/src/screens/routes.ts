@@ -29,6 +29,7 @@ const LOAD = {
   search: () => import("./search"),
   views: () => import("./views"),
   tag: () => import("./tag"),
+  savedView: () => import("../views/generic/screen"),
   routines: () => import("./routines"),
   focus: () => import("./focus"),
   settings: () => import("./settings"),
@@ -39,7 +40,8 @@ const LOAD = {
 // The module behind each top-level route, for preloading.
 const ROUTE_MODULES: Record<string, keyof typeof LOAD> = {
   today: "today", calendar: "calendar", pages: "pages", page: "pages", search: "search", tasks: "views", tag: "tag",
-  routines: "routines", focus: "focus", settings: "settings", "server-stats": "serverStats", ext: "extensionView"
+  routines: "routines", focus: "focus", settings: "settings", "server-stats": "serverStats", ext: "extensionView",
+  view: "savedView"
 };
 
 export function preloadRoutes(paths: string[]) {
@@ -114,6 +116,7 @@ export function screenFor(store: Store, nav: Nav, path: string): Screen {
   if (head === "page" && id && id !== "new") return pageScreen(store, nav, id);
   if (head === "pages" && id) return lazyScreen(async () => (await LOAD.pages()).pagesScreen(store, nav, id));
   if (head === "tag" && id) return lazyScreen(async () => (await LOAD.tag()).tagScreen(store, nav, decodeURIComponent(id)));
+  if (head === "view") return lazyScreen(async () => (id ? (await LOAD.savedView()).savedViewScreen(store, nav, id) : (await LOAD.savedView()).savedViewsScreen(store, nav)));
   if (head === "search" && id) return lazyScreen(async () => (await LOAD.search()).searchScreen(store, nav, decodeURIComponent(id)));
   if (head === "ext") return lazyScreen(async () => (await LOAD.extensionView()).extensionViewScreen(store, nav, path));
   return (SCREENS[head] || SCREENS.today)(store, nav);

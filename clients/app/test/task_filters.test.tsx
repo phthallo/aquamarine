@@ -3,6 +3,7 @@ import { describe, it, expect, afterEach } from "vitest";
 import { render, cleanup } from "@solidjs/testing-library";
 import { EMPTY_FILTER, normalizeFilter, filterActive, filterTasks, FilterBar, tagNames, type TaskFilter } from "../src/views/task_filters";
 import type { Task } from "../src/types";
+import viewCases from "../../../crates/aquamarine-core/src/views_cases.json";
 
 afterEach(cleanup);
 
@@ -16,6 +17,13 @@ const tasks = [
 const ids = (list: Task[]) => list.map((t) => t.id);
 
 describe("filterTasks", () => {
+  // The same cases as the server's filter for a saved view's calendar feed
+  // (aquamarine-core views.rs), so the feed holds what the view shows.
+  it.each(viewCases.map((c) => [c.name, c] as const))("agrees with the feed: %s", (_name, c) => {
+    const t = task({ title: "Write report", notes: "", ...(c.task as Partial<Task>) });
+    expect(filterTasks([t], c.filter).length === 1).toBe(c.pass);
+  });
+
   it("hides done tasks by default and shows them on request", () => {
     expect(ids(filterTasks(tasks, EMPTY_FILTER))).toEqual(["a", "b", "c"]);
     expect(ids(filterTasks(tasks, { status: "all" }))).toEqual(["a", "b", "c", "d"]);

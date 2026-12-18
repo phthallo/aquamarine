@@ -1734,16 +1734,39 @@ export class ExtensionHost extends EventTarget {
   // The records of `collection` as the extension reads them, with an
   // encrypted collection's records opened on the device. Empty while the
   // extension isn't running.
-  async collectionRecords(extensionId: string, collection: string, opts: { filter?: Record<string, unknown>; limit?: number } = {}): Promise<StoredRecord[]> {
+  async collectionRecords(extensionId: string, collection: string, opts: { filter?: Record<string, unknown>; limit?: number; offset?: number } = {}): Promise<StoredRecord[]> {
     const ext = this.running.get(extensionId);
     if (!ext) return [];
-    return await HANDLERS["records.list"].call(this, ext, [collection, { filter: opts.filter, limit: opts.limit }]) as StoredRecord[];
+    return await HANDLERS["records.list"].call(this, ext, [collection, { filter: opts.filter, limit: opts.limit, offset: opts.offset }]) as StoredRecord[];
   }
 
   async deleteRecord(extensionId: string, collection: string, recordId: string) {
     const ext = this.running.get(extensionId);
     if (!ext) return;
     await HANDLERS["records.delete"].call(this, ext, [collection, recordId]);
+    this.store.extensionRecordsVersion++;
+    this.changed();
+  }
+
+  // The collections running extensions declare, for saved views
+  // (views/generic/sources.ts): each with its schema and the field its
+  // reference claim titles records by, when it has one.
+  collections(): { extensionId: string; extensionName: string; collection: string; schema: Record<string, unknown>; title: string | null }[] {
+    return [...this.running.values()].flatMap((ext) => Object.entries(ext.manifest.collections).map(([collection, def]) => ({
+      extensionId: ext.manifest.id,
+      extensionName: ext.manifest.name,
+      collection,
+      schema: def.schema,
+      title: ext.manifest.references.find((r) => r.collection === collection)?.title ?? null
+    })));
+  }
+
+  // Changes some of a record's fields as its extension, so an encrypted
+  // collection is sealed on the device.
+  async updateRecord(extensionId: string, collection: string, recordId: string, data: Record<string, unknown>) {
+    const ext = this.running.get(extensionId);
+    if (!ext) throw new Error("Turn the extension on to change its records.");
+    await HANDLERS["records.update"].call(this, ext, [collection, recordId, data, undefined]);
     this.store.extensionRecordsVersion++;
     this.changed();
   }

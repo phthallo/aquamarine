@@ -2501,6 +2501,22 @@ stream gets `missed`. Streams end on SIGTERM and ctrl-c like
 - [x] POST /api/v1/ai/runs with a `local` provider: 422 outside the app's own session; otherwise no job is queued and the answer has `device_loop` (`agent::device_offer` plus `run_id`)
 - [x] `ai_providers.local` (POST and PATCH `/ai/providers`): any http or https URL without userinfo; `POST /ai/providers/:id/test` answers 422
 
+### Unit 32: Saved view calendar feeds (new in Rust)
+
+Cases: `view_feeds/tasks-the-view-shows`, `view_feeds/stop-and-resume`,
+`view_feeds/refused`. A saved view lives in the member's `saved_views`
+preference; a tasks or events view can have one feed, a secret link stored
+as its SHA-256 digest in `view_feeds` (migration `20261219041000`). The
+request log writes the feed path as `/feeds/views/[FILTERED]`. See
+`docs/behaviour/tasks/saved-views.md`. Unit tests in `routes/view_feeds.rs`
+and `aquamarine-core` `views` and `ics`.
+
+- [x] GET /api/v1/view_feeds (the member's running feeds, `{ view_id, created_at, fetched_at }`, without the link; scoped tokens get 403)
+- [x] POST /api/v1/view_feeds (`view_id`; the app's own session only; 422 for a view that is not tasks or events, or events while `calendar_events` is sealed; 409 while one runs; 201 with `url`, shown this once)
+- [x] DELETE /api/v1/view_feeds/:view_id (stops the link and keeps the row; 204, or 404)
+- [x] POST /api/v1/view_feeds/:view_id/resume (the same link works again; 404 when there is none)
+- [x] GET /feeds/views/:secret.ics (no token; `text/calendar`, `private, max-age=300`, `noindex`; 404 for a stopped, unknown or malformed link)
+
 ## Not yet covered by contract cases
 
 ### Crypto

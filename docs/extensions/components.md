@@ -127,6 +127,7 @@ Registers a whole tab over one collection:
 | Path | Shows |
 | --- | --- |
 | `""` | The list, with search, sorting, filters and "Show more" |
+| `as-table`, `as-board`, `as-gallery` | The same records another way, when `views` lists it |
 | `new` | A form for a new record |
 | `<id>` | The record, with Edit and Delete |
 | `<id>/edit` | The form for that record |
@@ -164,6 +165,9 @@ record again with the same id.
 | `title(record)` | `data.name` or `data.title` | The record's name in the list and on its page |
 | `subtitle(record)` | | A second line in the list |
 | `columns` | | Show the list as a [table](#uitable) with these columns instead |
+| `views` | `["list"]`, or `["table"]` with `columns` | The ways the records show: `list`, `table`, `board`, `gallery`. The first shows at `""`, each other one at `as-<kind>`, with a tab for each |
+| `group` | the first property with `enum` or a checkbox | The property a board's columns come from; a board needs one |
+| `image` | the first `x-input: "image"` property | The picture on each gallery card |
 | `sorts`, `filters`, `text`, `placeholder` | | As for [ui.list](#uilist) |
 | `pageSize` | 50 | Records shown before "Show more" |
 | `fields` | every property | The properties the form and record page show, in order |

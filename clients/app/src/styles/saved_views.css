@@ -1,0 +1,82 @@
+/* Saved views (views/generic). Loaded with the view's screen or widget. */
+
+.gview { display: flex; flex-direction: column; gap: var(--space); min-width: 0; }
+.gview-scroll { overflow-x: auto; min-width: 0; }
+/* In a pane the actions sit in the widget's head, outside the page header's spacing. */
+.gview-actions { display: flex; align-items: center; gap: 6px; }
+.gview-none { color: var(--ink-3); font-size: var(--text-sm); text-align: center; padding: calc(var(--space) * 3) 0; }
+
+/* Display menu */
+.gview-display { width: min(300px, calc(100vw - 24px)); display: flex; flex-direction: column; gap: calc(var(--space) * 1.5); padding: calc(var(--space) * 1.5); }
+.gview-kinds { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+.gview-kinds button { all: unset; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; gap: 4px; min-height: 52px; padding: 8px 4px; border-radius: var(--radius); color: var(--ink-2); font-size: var(--text-xs); cursor: pointer; }
+.gview-kinds button:hover { background: var(--surface); color: var(--ink); }
+.gview-kinds button.on { background: var(--accent-soft); color: var(--accent-text); }
+.gview-kinds button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.gview-setting { display: grid; grid-template-columns: 6.5em minmax(0, 1fr); align-items: center; gap: var(--space); font-size: var(--text-sm); }
+.gview-setting label { color: var(--ink-2); }
+.gview-setting select { min-height: 36px; min-width: 0; }
+.gview-columns { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; font-size: var(--text-sm); }
+.gview-columns legend { color: var(--ink-2); padding: 0 0 4px; }
+.gview-columns label { display: flex; align-items: center; gap: 8px; min-height: 32px; }
+
+/* Table */
+.gview-table th button { all: unset; cursor: pointer; display: inline-flex; gap: 4px; align-items: center; border-radius: var(--radius-sm); }
+.gview-table th button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.gview-table th[aria-sort="ascending"] button::after { content: "↑"; color: var(--ink-3); }
+.gview-table th[aria-sort="descending"] button::after { content: "↓"; color: var(--ink-3); }
+.gview-table td { font-size: var(--text-sm); }
+.gview-table td.num, .gview-table th.num { text-align: right; font-variant-numeric: tabular-nums; }
+.gview-table tbody tr { cursor: pointer; }
+.gview-table tbody tr:hover { background: var(--surface); }
+.gview-table tr.done .gview-open { color: var(--ink-3); text-decoration: line-through; }
+.gview-open { all: unset; cursor: pointer; color: var(--ink); font-weight: 500; overflow-wrap: anywhere; }
+.gview-open:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius-sm); }
+.gview-table td .chip { margin: 0 4px 2px 0; }
+
+/* Gallery */
+.gview-gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 10px; }
+.gview[data-size="compact"] .gview-gallery { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); }
+.gview-card { all: unset; box-sizing: border-box; display: flex; flex-direction: column; gap: 6px; min-width: 0; min-height: 44px; padding: var(--space); background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius-lg); cursor: pointer; }
+.gview-card:hover { border-color: var(--line-strong); }
+.gview-card:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.gview-card.done .gview-card-title { color: var(--ink-3); text-decoration: line-through; }
+.gview-card-title { font-weight: 500; overflow-wrap: anywhere; }
+.gview-picture { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: var(--radius); background: var(--surface); }
+
+/* Timeline */
+.gview-lanes { display: flex; flex-direction: column; gap: 4px; min-width: calc(var(--days) * 36px); }
+.gview-lane-head, .gview-lane { display: grid; grid-template-columns: repeat(var(--days), minmax(0, 1fr)); }
+.gview-lane-head { position: sticky; top: 0; background: var(--bg); border-bottom: 1px solid var(--line); padding-bottom: 4px; }
+.gview-lane-head span { display: flex; flex-direction: column; align-items: center; font-size: var(--text-xs); color: var(--ink-3); }
+.gview-lane-head span b { font-weight: 500; color: var(--ink-2); }
+.gview-lane-head span.today b { color: var(--accent-text); }
+.gview-bar { all: unset; box-sizing: border-box; min-width: 0; min-height: 32px; padding: 4px 8px; border-radius: var(--radius); background: var(--accent-soft); color: var(--ink); font-size: var(--text-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+.gview-bar:hover { background: var(--surface-2); }
+.gview-bar:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.gview-bar.done { background: var(--surface); color: var(--ink-3); text-decoration: line-through; }
+
+/* Chart */
+.gview-chart { margin: 0; }
+.gview-chart ul, .gview-chart ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.gview-chart li { display: grid; grid-template-columns: minmax(5em, 30%) minmax(0, 1fr) auto; align-items: center; gap: var(--space); font-size: var(--text-sm); min-height: 28px; }
+.gview-chart-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); }
+.gview-chart-track { height: 10px; border-radius: var(--radius-sm); background: var(--surface); overflow: hidden; }
+.gview-chart-bar { display: block; height: 100%; background: var(--accent); border-radius: var(--radius-sm); }
+.gview-chart-value { font-variant-numeric: tabular-nums; color: var(--ink); }
+
+/* The list of saved views, on its page and in an unset widget */
+.gview-index { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.gview-index button { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 6px 8px; border-radius: var(--radius); cursor: pointer; color: var(--ink-2); }
+.gview-index button:hover { background: var(--surface); }
+.gview-index button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.gview-index .name { color: var(--ink); font-weight: 500; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gview-index .muted { font-size: var(--text-sm); }
+
+.gview-dialog .gview-feed-status { font-size: var(--text-sm); }
+
+@media (pointer: coarse) {
+  :root :is(.gview-bar, .gview-setting select, .gview-columns label, .gview-table th button, .gview-open) { min-height: 44px; }
+  :root .gview-open { display: inline-flex; align-items: center; }
+  :root .gview-kinds button { min-height: 56px; }
+}

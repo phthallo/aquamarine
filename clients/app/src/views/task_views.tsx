@@ -467,7 +467,7 @@ function Rows(props: { nodes: JSX.Element[] }) {
 
 // The button under a group's rendered rows. It also loads the next page by
 // itself once it scrolls within a screen of view.
-function MoreRows(props: { count: number; shown: number; onMore: () => void }) {
+export function MoreRows(props: { count: number; shown: number; onMore: () => void }) {
   let el!: HTMLButtonElement;
   onMount(() => {
     if (typeof IntersectionObserver === "undefined") return;

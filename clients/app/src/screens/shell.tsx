@@ -201,6 +201,11 @@ export function Shell(props: { store: Store }) {
   const [menuOpen, setMenuOpen] = createSignal(false);
   const [newWorkspaceOpen, setNewWorkspaceOpen] = createSignal(false);
   const [paletteOpen, setPaletteOpen] = createSignal(false);
+  // Saved views' commands load with the palette, so their code stays out of startup.
+  const [viewCommands, setViewCommands] = createSignal<PaletteItem[]>([]);
+  createEffect(on(paletteOpen, (open) => {
+    if (open) void import("../views/generic/screen").then((m) => setViewCommands(m.savedViewCommands(s, nav)));
+  }));
   const [keysOpen, setKeysOpen] = createSignal(false);
   // The docked bar and the command box open and close; the other layouts
   // are always there and only take focus.
@@ -864,6 +869,7 @@ export function Shell(props: { store: Store }) {
       { label: "Sign out", kind: "Do", glyph: LogOut, aliases: ["log out"], run: () => confirmSignOut(s) },
       ...(hostFor(s)?.views() ?? keptViews(s)).map((v) => go(v.name, VIEW_ICONS[v.icon] || Puzzle, viewRoute(v.extensionId, v.id))),
       ...extensionCommands(s),
+      ...viewCommands(),
       ...(s.pageList as Page[]).map((p) => ({ label: noteTitle(p), aliases: [p.title, ...dayWords(p.title)], kind: "Note", glyph: p.icon || FileText, run: () => nav.page(p.id) })),
       ...st.projectList.map((p: Project) => ({ label: p.name, kind: "Project", glyph: Folder, run: () => nav.open("tasks/list", { filter: { project_id: p.id } }) })),
       ...(s.routineList as Routine[]).map((r) => ({ label: r.name, kind: "Routine", glyph: r.icon || Repeat, run: () => nav.routine(r.id) })),

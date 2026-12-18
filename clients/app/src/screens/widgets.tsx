@@ -31,6 +31,7 @@ import { atLeast, rowsThatFit, useBox, type TileSize } from "~/ui/responsive";
 // The Lists screen's views, loaded with that screen.
 const TaskViews = lazy(() => import("./views").then((m) => ({ default: m.TaskViews })));
 const LinkGraphWidget = lazy(() => import("./link_graph_widget").then((m) => ({ default: m.LinkGraphWidget })));
+const SavedViewWidget = lazy(() => import("../views/generic/screen").then((m) => ({ default: m.SavedViewWidget })));
 
 // What the active tab shows, for widgets that follow the open note.
 export interface View {
@@ -80,7 +81,8 @@ export const WIDGETS: WidgetDef[] = [
   { kind: "routine", name: "Routine", icon: "M17 2l4 4-4 4M3 11v-1a4 4 0 0 1 4-4h14M7 22l-4-4 4-4M21 13v1a4 4 0 0 1-4 4H3", needs: "routine", component: RoutineWidget },
   { kind: "counts", name: "Counts", icon: "M4 9h16M4 15h16M10 3L8 21M16 3l-2 18", component: CountsWidget },
   { kind: "recent", name: "Recent notes", icon: "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8M3 3v5h5M12 7v5l4 2", component: RecentWidget },
-  { kind: "projects", name: "Projects", icon: "M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2z", component: ProjectsWidget }
+  { kind: "projects", name: "Projects", icon: "M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2z", component: ProjectsWidget },
+  { kind: "saved-view", name: "Saved view", icon: "M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z", component: SavedViewWidget }
 ];
 
 export function widgetByKind(kind: string) {
@@ -97,6 +99,7 @@ export function widgetTitle(store: Store, widget: Widget) {
   if (!def) return widget.kind;
   if (def.needs === "page") return store.pages.get(widget.page_id!)?.title || def.name;
   if (def.needs === "routine") return store.routines.get(widget.routine_id!)?.name || def.name;
+  if (widget.kind === "saved-view" && widget.view_id) return (store.preferences.saved_views as Record<string, { name?: string }> | undefined)?.[widget.view_id]?.name || "Saved view";
   return def.name;
 }
 

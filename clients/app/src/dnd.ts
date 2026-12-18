@@ -32,7 +32,9 @@ export type Payload =
   // A record an AI answer listed. Its own type, so a record dragged out of
   // an answer only lands where a copy of it can go (a canvas), never on the
   // calendar or a list that would move the record itself.
-  | { type: "record"; kind: "task" | "event" | "note"; id: string; title: string };
+  | { type: "record"; kind: "task" | "event" | "note"; id: string; title: string }
+  // An item of a saved view's source, moving between its board's columns.
+  | { type: "item"; view: string; id: string };
 
 export interface DropHandlers {
   accepts(payload: Payload, e: MouseEvent): boolean;

@@ -10,7 +10,7 @@ const MERGED: Record<string, { route: string; filter?: Record<string, string> }>
 
 // The first part of every route a screen answers. Any other address, such as
 // a typed "#/lists", shows Today, so it is moved there.
-const SCREENS = new Set(["today", "tasks", "calendar", "routines", "pages", "page", "settings", "focus", "search", "tag", "ext", "server-stats"]);
+const SCREENS = new Set(["today", "tasks", "calendar", "routines", "pages", "page", "settings", "focus", "search", "tag", "view", "ext", "server-stats"]);
 
 // Settings tabs and subpages that moved; the query, such as ?workflow=, is kept.
 const MOVED_SETTINGS: Record<string, string> = {

@@ -77,6 +77,20 @@ describe("an unknown address in the shell", () => {
     expect(root.querySelector('.side nav a[aria-current="page"]')?.textContent).toContain("Today");
     dispose();
   });
+
+  it("keeps a saved views address", async () => {
+    const server = fakeServer({});
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    location.hash = "#/view";
+    const root = document.createElement("div");
+    document.body.append(root);
+    const dispose = render(() => <Shell store={store} />, root);
+    await wait(30);
+    expect(location.hash).toBe("#/view");
+    expect(root.querySelector('.tab[aria-selected="true"]')!.textContent).toContain("Saved views");
+    dispose();
+  });
 });
 
 describe("the sidebar in the shell", () => {

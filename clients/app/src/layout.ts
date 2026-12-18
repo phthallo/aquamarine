@@ -19,6 +19,8 @@ export interface Widget {
   detailed?: boolean;
   // The links widget's graph shows two steps out.
   depth?: 2;
+  // The saved view the Saved view widget shows.
+  view_id?: string;
 }
 
 export interface Tab {
@@ -127,7 +129,7 @@ export function leaves(layout: Layout, node: LayoutNode = layout.root, out: (Lea
   return out;
 }
 
-const IDENTITY = ["kind", "page_id", "task_id", "routine_id", "route", "view"] as const;
+const IDENTITY = ["kind", "page_id", "task_id", "routine_id", "route", "view", "view_id"] as const;
 export function sameWidget(a: Widget, b: Widget) {
   return IDENTITY.every((k) => (a[k] ?? null) === (b[k] ?? null)) && JSON.stringify(a.filter ?? null) === JSON.stringify(b.filter ?? null);
 }

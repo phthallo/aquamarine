@@ -26,6 +26,7 @@ mod signin;
 mod site;
 mod sync;
 mod tasks;
+mod view_feeds;
 mod web;
 mod workspace;
 
@@ -47,6 +48,7 @@ pub fn all() -> Vec<Case> {
         workspace::CASES,
         projects::CASES,
         tasks::CASES,
+        view_feeds::CASES,
         pages::CASES,
         ink::CASES,
         attachments::CASES,

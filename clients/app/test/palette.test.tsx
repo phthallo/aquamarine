@@ -188,7 +188,7 @@ describe("command palette", () => {
     await wait(400);
     expect(groups()).toEqual([{ title: "Actions", rows: [
       ["New task", ""], ["New note", ""], ["New canvas", ""], ["New note from template", ""], ["New project", ""],
-      ["New folder", ""], ["New section", ""], ["New tab", ""], ["New workspace", ""],
+      ["New folder", ""], ["New section", ""], ["New tab", ""], ["New workspace", ""], ["New view", ""],
       ["Split right", ""], ["Search everything for “new”", ""]
     ] }]);
   });

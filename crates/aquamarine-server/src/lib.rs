@@ -121,6 +121,7 @@ pub fn app(pool: PgPool, at_rest: at_rest::Key, files: Arc<files::Files>) -> Rou
         .merge(routes::views::router())
         .merge(routes::calendar::router())
         .merge(routes::calendar_feeds::router())
+        .merge(routes::view_feeds::router())
         .merge(routes::focus::router())
         .merge(routes::web_read::router())
         .merge(routes::notifications::router())
@@ -173,6 +174,7 @@ pub fn app(pool: PgPool, at_rest: at_rest::Key, files: Arc<files::Files>) -> Rou
         .merge(routes::web_app::router())
         .merge(routes::community::router())
         .merge(routes::published::router())
+        .merge(routes::view_feeds::public_router())
         .merge(routes::ai::endpoint::router())
         .merge(routes::mcp_oauth::router())
         .nest("/api/v1", api)
@@ -209,10 +211,13 @@ async fn writer_slot(request: Request<axum::body::Body>, next: axum::middleware:
     changes::with_writer_slot(next.run(request)).await
 }
 
-/// The path as logged: a sign-in link's code signs its holder in.
+/// The path as logged: a sign-in link's code signs its holder in, and a
+/// view feed's secret reads the member's tasks or events.
 fn logged_path(path: &str) -> &str {
     if path.starts_with("/session/magic_link/") && path != "/session/magic_link/new" {
         "/session/magic_link/[FILTERED]"
+    } else if path.starts_with(routes::view_feeds::FEED_PATH) {
+        "/feeds/views/[FILTERED]"
     } else {
         path
     }
@@ -328,6 +333,14 @@ mod logged_path_tests {
             "/session/magic_link/new"
         );
         assert_eq!(logged_path("/api/v1/pages"), "/api/v1/pages");
+    }
+
+    #[test]
+    fn view_feed_secrets_are_filtered() {
+        assert_eq!(
+            logged_path("/feeds/views/abcdefghijkmnopqrstuvwxyz1234567.ics"),
+            "/feeds/views/[FILTERED]"
+        );
     }
 }
 

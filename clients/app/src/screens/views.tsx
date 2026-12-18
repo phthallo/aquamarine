@@ -17,7 +17,7 @@ import { VIEWS, SHOWS_DONE, isViewId, planMove, recentlyDone, TaskView, type Vie
 import { EMPTY_FILTER, normalizeFilter, filterActive, filterCount, filterTasks, ownedTasks, tagNames, taskOwner, FilterBar, type TaskFilter, type TaskOwner } from "../views/task_filters";
 import { isSnoozed } from "../views/task_meta";
 import { Segmented } from "~/ui/segmented";
-import { CalendarClock, ChevronDown, ListFilter, Plus, Repeat, RotateCcw, UserRound, Users } from "lucide-solid";
+import { CalendarClock, ChevronDown, LayoutGrid, ListFilter, Plus, Repeat, RotateCcw, UserRound, Users } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { ViewPicker } from "~/ui/view-picker";
 import { EmptyState } from "~/ui/empty-state";
@@ -183,6 +183,8 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
               { label: "Autoplan", icon: CalendarClock, collapse: "medium", title: store().offline ? "Needs a connection" : "Schedule unscheduled tasks into today's free time", disabled: store().offline || planning(), run: () => plan() },
               { label: "Reset my day", icon: RotateCcw, collapse: "full", ...(store().offline && { title: "Needs a connection" }), disabled: store().offline || planning(), run: () => plan(() => resetMyDay(props.store)) },
               { label: "Routines", icon: Repeat, collapse: "full", run: () => props.nav.open("routines") },
+              { label: "Save as view", icon: LayoutGrid, collapse: "full", run: () => void import("../views/generic/screen").then((m) => m.newSavedView(props.store, props.nav, { source: { kind: "tasks" }, kind: view() === "kanban" ? "board" : view() === "calendar" ? "calendar" : "table", filter: { ...filter() } })) },
+              { label: "Saved views", icon: LayoutGrid, collapse: "full", run: () => props.nav.open("view") },
               ...(ownerInMenu() ? [owner() === "mine"
                 ? { label: "Show everyone's tasks", icon: Users, collapse: "full" as const, run: () => setOwner("everyone") }
                 : { label: "Show only mine", icon: UserRound, collapse: "full" as const, run: () => setOwner("mine") }] : []),

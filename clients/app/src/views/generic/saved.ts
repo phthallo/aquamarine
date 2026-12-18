@@ -1,0 +1,129 @@
+import type { Store } from "../../store";
+import { attempt, notice, silentUndo, undoNote } from "../../notify";
+import { VIEW_KINDS, type SavedView, type ViewKind, type ViewSource } from "./types";
+
+// Saved views live in the member's `saved_views` preference, by id. Each
+// change writes the whole map, as the sidebar's preference does, and puts
+// its opposite on the undo list.
+
+const MAX_VIEWS = 100;
+
+function savedViewMap(store: Store): Record<string, unknown> {
+  const map = store.preferences.saved_views;
+  return map && typeof map === "object" && !Array.isArray(map) ? (map as Record<string, unknown>) : {};
+}
+
+function isSource(value: unknown): value is ViewSource {
+  const s = value as Record<string, unknown> | null;
+  if (!s || typeof s !== "object") return false;
+  if (s.kind === "tasks" || s.kind === "notes" || s.kind === "events") return true;
+  return s.kind === "records" && typeof s.extension === "string" && typeof s.collection === "string";
+}
+
+function read(id: string, value: unknown): SavedView | null {
+  const v = value as Partial<SavedView> | null;
+  if (!v || typeof v !== "object" || !isSource(v.source)) return null;
+  const kind: ViewKind = VIEW_KINDS.includes(v.kind as ViewKind) ? (v.kind as ViewKind) : "table";
+  return { ...v, id, name: typeof v.name === "string" && v.name.trim() ? v.name : "Saved view", source: v.source, kind, created_at: v.created_at || "" } as SavedView;
+}
+
+// Every saved view, oldest first.
+export function savedViews(store: Store): SavedView[] {
+  return Object.entries(savedViewMap(store))
+    .map(([id, value]) => read(id, value))
+    .filter((v): v is SavedView => v != null)
+    .sort((a, b) => a.created_at.localeCompare(b.created_at) || a.name.localeCompare(b.name));
+}
+
+export function savedView(store: Store, id: string): SavedView | null {
+  const map = savedViewMap(store);
+  return Object.hasOwn(map, id) ? read(id, map[id]) : null;
+}
+
+function write(store: Store, change: (map: Record<string, unknown>) => void) {
+  const map = { ...savedViewMap(store) };
+  change(map);
+  return store.updatePreferences({ saved_views: map });
+}
+
+function stored(view: SavedView) {
+  const { id: _id, ...rest } = view;
+  return rest;
+}
+
+function newId() {
+  return `v${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+}
+
+// Saves a new view and answers it, with Undo.
+export function createView(store: Store, given: ViewPatch & Pick<SavedView, "name" | "source" | "kind">): SavedView | null {
+  if (savedViews(store).length >= MAX_VIEWS) {
+    notice({ kind: "failed", text: `You have ${MAX_VIEWS} saved views. Delete one to add another.` });
+    return null;
+  }
+  const view = defined({ ...given, id: newId(), created_at: new Date().toISOString() });
+  const put = () => write(store, (map) => { map[view.id] = stored(view); });
+  const take = () => write(store, (map) => { delete map[view.id]; });
+  void attempt(put);
+  undoNote(`Saved view ${view.name}`, take, put);
+  return view;
+}
+
+// A change to a view's settings; a key set to undefined is cleared.
+export type ViewPatch = { [K in Exclude<keyof SavedView, "id" | "created_at">]?: SavedView[K] | undefined };
+
+// Changes a view's settings. Display changes (kind, grouping, columns)
+// pass no `text`: they show no notice, and Ctrl+Z still undoes them.
+export function updateView(store: Store, id: string, patch: ViewPatch, text?: string) {
+  const before = savedView(store, id);
+  if (!before) return;
+  const after = defined({ ...before, ...patch, name: patch.name ?? before.name, source: patch.source ?? before.source, kind: patch.kind ?? before.kind });
+  const set = (v: SavedView) => () => write(store, (map) => { if (Object.hasOwn(map, id)) map[id] = stored(v); });
+  void attempt(set(after));
+  if (text) undoNote(text, set(before), set(after));
+  else silentUndo(`Changed ${before.name}`, set(before), set(after));
+}
+
+// A view without the keys a patch cleared.
+function defined(view: ViewPatch & Pick<SavedView, "id" | "created_at" | "name" | "source" | "kind">): SavedView {
+  return Object.fromEntries(Object.entries(view).filter(([, v]) => v !== undefined)) as unknown as SavedView;
+}
+
+// Deletes a view and stops its calendar feed; Undo puts both back.
+export async function deleteView(store: Store, id: string, hasFeed: boolean) {
+  const view = savedView(store, id);
+  if (!view) return;
+  const take = async () => {
+    await write(store, (map) => { delete map[id]; });
+    if (hasFeed) await stopFeed(store, id).catch(() => {});
+  };
+  const put = async () => {
+    await write(store, (map) => { map[id] = stored(view); });
+    if (hasFeed) await resumeFeed(store, id);
+  };
+  await attempt(take);
+  undoNote(`Deleted view ${view.name}`, put, take);
+}
+
+// The calendar feeds of the member's views.
+export interface ViewFeed { view_id: string; created_at: string; fetched_at: string | null; url?: string }
+
+export function viewFeeds(store: Store) {
+  return store.api.get<ViewFeed[]>("/view_feeds");
+}
+
+// Makes a feed and answers it with its link, shown this once.
+export function startFeed(store: Store, viewId: string) {
+  return store.api.post<ViewFeed>("/view_feeds", { view_id: viewId });
+}
+
+export function stopFeed(store: Store, viewId: string) {
+  return store.api.delete(`/view_feeds/${encodeURIComponent(viewId)}`);
+}
+
+export function resumeFeed(store: Store, viewId: string) {
+  return store.api.post<ViewFeed>(`/view_feeds/${encodeURIComponent(viewId)}/resume`, {});
+}
+
+// Whether a view's source can be a calendar feed: tasks and events only.
+export const feedable = (view: SavedView) => view.source.kind === "tasks" || view.source.kind === "events";

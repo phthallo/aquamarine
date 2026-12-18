@@ -230,8 +230,11 @@ export default defineConfig({
         experimentalMinChunkSize: 5_000,
         // dnd.ts loads the touch layer with import(); left to the merge
         // above, it lands in a chunk loaded at startup. Vite's import()
-        // helper needs its own chunk, or it joins haptics.ts in "touch".
-        manualChunks: (id) => (/\/src\/ui\/(press|haptics)\.ts$/.test(id) ? "touch" : id.includes("vite/preload-helper") ? "preload" : undefined)
+        // helper needs its own chunk, or it joins haptics.ts in "touch". The
+        // pen modules that the ink screens share are kept out the same way;
+        // solid-js gets its own chunk so it isn't pulled into "pen".
+        manualChunks: (id) => (/\/src\/ui\/(press|haptics)\.ts$/.test(id) ? "touch" : id.includes("vite/preload-helper") ? "preload"
+          : /\/src\/canvas\/(pen_crosshair\.tsx|pen_log\.ts|firmware_ink\.ts)$/.test(id) ? "pen" : /\/node_modules\/.*\/solid-js\/(web\/)?dist\//.test(id) ? "solid" : undefined)
       }
     }
   },

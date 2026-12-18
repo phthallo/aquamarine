@@ -1,0 +1,443 @@
+import { For, Index, Show, createMemo, createResource, createSignal, onCleanup } from "solid-js";
+import { Dynamic } from "solid-js/web";
+import "../../styles/saved_views.css";
+import { Portal } from "solid-js/web";
+import { ArrowUpRight, CalendarPlus, LayoutGrid, ListFilter, Pencil, Plus, SlidersHorizontal, Trash2 } from "lucide-solid";
+import type { PaletteItem } from "../../screens/palette";
+import { IconButton } from "~/ui/icon-button";
+import { WidgetBody, WidgetEmpty } from "~/ui/widget";
+import type { WidgetProps } from "../../screens/widgets";
+import { mountScreen, useStore } from "../../solid";
+import type { Store } from "../../store";
+import type { Nav } from "../../screens/shell";
+import { Button } from "~/ui/button";
+import { EmptyState } from "~/ui/empty-state";
+import { OverflowMenu } from "~/ui/overflow-menu";
+import { Popover, PopoverContent, PopoverTrigger } from "~/ui/popover";
+import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
+import { useTileSize, atMost, type TileSize } from "~/ui/responsive";
+import { Field } from "../../screens/shared_fields";
+import { confirm } from "../../screens/confirm";
+import { attempt, notice } from "../../notify";
+import { fmtRelative, isoDate } from "../../format";
+import { hostFor } from "../../extensions/hosts";
+import { FilterBar, filterActive, filterCount, normalizeFilter, tagNames } from "../task_filters";
+import { fieldsOf } from "./model.js";
+import { dated, groupable } from "./view_items";
+import { KIND_OPTIONS, RecordView, fieldOf } from "./record_view";
+import { sameSource, sourceChoices, sourceName, useSource, type Source } from "./sources";
+import { createView, deleteView, feedable, type ViewPatch, resumeFeed, savedView, savedViews, startFeed, stopFeed, updateView, viewFeeds, type ViewFeed } from "./saved";
+import type { SavedView, ViewKind, ViewSource } from "./types";
+
+// A saved view's tab (`view/<id>`) and the list of them (`view`). The
+// heading holds one Display menu with the kind and its settings (option C
+// in docs/behaviour/tasks/saved-views.md), so the chrome stays one row at
+// every tile size and only the view's items scroll.
+
+const FILTER_SAVE_MS = 400;
+
+export function savedViewScreen(store: Store, nav: Nav, id: string) {
+  return mountScreen(() => <SavedViewPage store={store} nav={nav} id={id} />, "page wide saved-view-page");
+}
+
+export function savedViewsScreen(store: Store, nav: Nav) {
+  return mountScreen(() => <SavedViewsIndex store={store} nav={nav} />, "page saved-views-page");
+}
+
+function SavedViewPage(props: { store: Store; nav: Nav; id: string }) {
+  const s = useStore(props.store);
+  const view = createMemo(() => (s(), savedView(props.store, props.id)));
+  return (
+    <Show when={view()} fallback={
+      <EmptyState title="This view was deleted" action={<Button size="sm" variant="outline" onClick={() => props.nav.go("view")}>Saved views</Button>} />
+    }>
+      {(v) => <ViewBody store={props.store} nav={props.nav} view={v()} />}
+    </Show>
+  );
+}
+
+// The view with its heading, also drawn by the Saved view widget with
+// `compact`: the pane's heading names it and `headSlot` takes its buttons.
+export function ViewBody(props: { store: Store; nav: Nav; view: SavedView; compact?: boolean; headSlot?: () => HTMLElement | undefined; size?: () => TileSize }) {
+  const s = useStore(props.store);
+  // A filter being typed applies at once and is saved, as one change to
+  // undo, FILTER_SAVE_MS after the last keystroke, as on Lists.
+  const [draft, setDraft] = createSignal<SavedView["filter"] | null>(null);
+  let saving: ReturnType<typeof setTimeout> | undefined;
+  const editFilter = (next: SavedView["filter"]) => {
+    setDraft(next);
+    clearTimeout(saving);
+    saving = setTimeout(() => {
+      updateView(props.store, props.view.id, { filter: next });
+      setDraft(null);
+    }, FILTER_SAVE_MS);
+  };
+  onCleanup(() => {
+    clearTimeout(saving);
+    const next = draft();
+    if (next) updateView(props.store, props.view.id, { filter: next });
+  });
+  const view = () => (draft() ? { ...props.view, filter: draft()! } : props.view);
+  const today = () => s().today?.date || isoDate(new Date());
+  const [anchor, setAnchor] = createSignal<string | null>(null);
+  const day = () => anchor() || today();
+  // An events view reads the month or weeks the calendar or timeline shows.
+  const from = () => (view().source.kind !== "events" ? null : view().kind === "calendar" ? `${day().slice(0, 7)}-01` : view().kind === "timeline" ? day() : null);
+  const source = useSource(props.store, props.nav, view, from);
+  let head: HTMLElement | undefined;
+  const measured = useTileSize(() => head);
+  const size = () => props.size?.() ?? measured();
+  const [filterOpen, setFilterOpen] = createSignal(false);
+  const sort = (field: string) => {
+    const now = view().sort;
+    const next = now?.field !== field ? { field } : now.desc ? undefined : { field, desc: true };
+    updateView(props.store, view().id, { sort: next });
+  };
+  const image = (item: { id: string; values: Record<string, unknown> }, field: string) => {
+    const src = view().source;
+    const handle = item.values[field];
+    if (src.kind !== "records" || typeof handle !== "string" || !handle) return Promise.resolve(null);
+    return hostFor(props.store)?.image(src.extension, handle, 480) ?? Promise.resolve(null);
+  };
+  const isTasks = () => view().source.kind === "tasks";
+  const filter = () => normalizeFilter(view().filter);
+  const actions = () => (
+    <div class="actions gview-actions">
+          <Show when={isTasks()}>
+            <Button size="sm" variant="outline" class={filterActive(filter()) ? "filter-btn on" : "filter-btn"} aria-expanded={filterOpen() ? "true" : "false"}
+              aria-label={filterCount(filter()) ? `Filters, ${filterCount(filter())} set` : "Filters"} title="Filters" onClick={() => setFilterOpen(!filterOpen())}>
+              <ListFilter size={14} aria-hidden="true" />
+              <Show when={!atMost(size(), "compact")}><span class="label">Filter</span></Show>
+              <Show when={filterCount(filter())}><span class="badge" aria-hidden="true">{filterCount(filter())}</span></Show>
+            </Button>
+          </Show>
+          <Display store={props.store} view={view()} source={source()} compact={atMost(size(), "compact")} />
+          <Show when={!props.compact} fallback={
+            <IconButton label="Open view" onClick={() => props.nav.open(`view/${view().id}`)}><ArrowUpRight size={14} /></IconButton>
+          }>
+            <OverflowMenu actions={[
+              { label: "Rename", icon: Pencil, collapse: "full", run: () => renameView(props.store, view()) },
+              ...(feedable(view()) ? [{ label: "Calendar feed", icon: CalendarPlus, collapse: "full" as const, run: () => feedDialog(props.store, view()) }] : []),
+              { label: "Delete view", icon: Trash2, collapse: "full", run: () => removeView(props.store, props.nav, view()) },
+              ...(view().source.kind === "tasks" ? [{ label: "New task", icon: Plus, primary: true, run: () => props.nav.newTask({}) }]
+                : view().source.kind === "notes" ? [{ label: "New note", icon: Plus, primary: true, run: () => props.nav.newPage() }] : [])
+            ]} />
+          </Show>
+    </div>
+  );
+  return (
+    <>
+      <Show when={props.headSlot?.()} fallback={
+        <header ref={head} class={props.compact ? "gview-head compact" : "gview-head"}>
+          <Show when={!props.compact}><h1 class="repeats-bar">{view().name}</h1></Show>
+          {actions()}
+        </header>
+      }>
+        {(slot) => <Portal mount={slot()}>{actions()}</Portal>}
+      </Show>
+      <Show when={isTasks() && filterOpen()}>
+        <FilterBar filter={filter()} projects={s().projectList} tags={tagNames([...s().tasks.values()])} onChange={(next) => editFilter({ ...next })} />
+      </Show>
+      <RecordView view={view()} source={source()} size={size()} anchor={day()} today={today()} weekStart={s().pref("week_start") === "sunday" ? "sunday" : "monday"}
+        tagColors={s().tagColors} onAnchor={setAnchor} onSort={sort} image={image} />
+    </>
+  );
+}
+
+// The Display menu: the kind, then the settings that kind reads.
+function Display(props: { store: Store; view: SavedView; source: Source; compact: boolean }) {
+  const set = (patch: ViewPatch) => updateView(props.store, props.view.id, patch);
+  const current = () => KIND_OPTIONS.find((k) => k.id === props.view.kind)!;
+  const fields = () => props.source.fields;
+  const select = (label: string, value: string | undefined, options: { id: string; label: string }[], onChange: (v: string | undefined) => void, none?: string) => {
+    const id = `gview-${props.view.id}-${label.toLowerCase().replace(/\W+/g, "-")}`;
+    return (
+      <div class="gview-setting">
+        <label for={id}>{label}</label>
+        <select id={id} value={value ?? ""} onChange={(e) => onChange(e.currentTarget.value || undefined)}>
+          <Show when={none}><option value="">{none}</option></Show>
+          <For each={options}>{(o) => <option value={o.id}>{o.label}</option>}</For>
+        </select>
+      </div>
+    );
+  };
+  const asOptions = (list: { id: string; label: string }[]) => list.map((f) => ({ id: f.id, label: f.label }));
+  const columns = () => props.view.columns?.length ? props.view.columns : fields().slice(0, 4).map((f) => f.id);
+  const toggleColumn = (id: string, on: boolean) => {
+    const now = columns().filter((c) => c !== id);
+    const next = on ? fields().map((f) => f.id).filter((f) => f === id || now.includes(f)) : now;
+    set({ columns: next });
+  };
+  return (
+    <Popover>
+      <PopoverTrigger as={Button} size="sm" variant="outline" class="view-picker" aria-label={`Display: ${current().name}`} title="Display">
+        <Dynamic component={current().icon} size={14} aria-hidden="true" />
+        <Show when={!props.compact}><span>{current().name}</span></Show>
+        <SlidersHorizontal size={13} aria-hidden="true" class="chev" />
+      </PopoverTrigger>
+      <PopoverContent class="gview-display" trapFocus>
+        <div class="gview-kinds" role="radiogroup" aria-label="Show as">
+          <Index each={KIND_OPTIONS}>{(k) => (
+            <button type="button" role="radio" aria-checked={props.view.kind === k().id} class={props.view.kind === k().id ? "on" : ""} onClick={() => set({ kind: k().id as ViewKind })}>
+              {(() => { const Icon = k().icon; return <Icon size={16} aria-hidden="true" />; })()}
+              <span>{k().name}</span>
+            </button>
+          )}</Index>
+        </div>
+        <Show when={props.view.kind === "table"}>
+          <fieldset class="gview-columns">
+            <legend>Columns</legend>
+            <For each={fields().filter((f) => f.id !== "title" && f.type !== "image")}>{(f) => (
+              <label><input type="checkbox" checked={columns().includes(f.id)} onChange={(e) => toggleColumn(f.id, e.currentTarget.checked)} />{f.label}</label>
+            )}</For>
+          </fieldset>
+        </Show>
+        <Show when={props.view.kind === "board" || props.view.kind === "chart"}>
+          {select(props.view.kind === "board" ? "Group by" : "Bars by", props.view.group, asOptions(groupable(fields()).filter((f) => f.id !== "title")), (v) => set({ group: v }))}
+        </Show>
+        <Show when={props.view.kind === "chart"}>
+          {select("Value", props.view.measure, asOptions(fields().filter((f) => f.type === "number")), (v) => set({ measure: v }), "Count")}
+        </Show>
+        <Show when={props.view.kind === "board" || props.view.kind === "gallery"}>
+          {select("Card shows", props.view.subtitle, asOptions(fields().filter((f) => f.id !== "title" && f.type !== "image")), (v) => set({ subtitle: v }), "Title only")}
+        </Show>
+        <Show when={props.view.kind === "gallery" && fields().some((f) => f.type === "image")}>
+          {select("Picture", props.view.image, asOptions(fields().filter((f) => f.type === "image")), (v) => set({ image: v }), "None")}
+        </Show>
+        <Show when={props.view.kind === "calendar" || props.view.kind === "timeline"}>
+          {select(props.view.kind === "timeline" ? "Starts" : "Date", props.view.date, asOptions(dated(fields())), (v) => set({ date: v }))}
+        </Show>
+        <Show when={props.view.kind === "timeline"}>
+          {select("Ends", props.view.end, asOptions(dated(fields())), (v) => set({ end: v }), "Same day")}
+        </Show>
+        <Show when={props.view.kind !== "chart"}>
+          {select("Sort", props.view.sort?.field, asOptions([{ id: "title", label: "Title" }, ...fields().filter((f) => f.id !== "title" && f.type !== "image")]), (v) => set({ sort: v ? (props.view.sort?.desc ? { field: v, desc: true } : { field: v }) : undefined }), "As they come")}
+        </Show>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+function renameView(store: Store, view: SavedView) {
+  return openDialog<void>((close) => {
+    const [name, setName] = createSignal(view.name);
+    const save = (e: SubmitEvent) => {
+      e.preventDefault();
+      const next = name().trim();
+      if (next && next !== view.name) updateView(store, view.id, { name: next }, `Renamed view to ${next}`);
+      close();
+    };
+    return (
+      <Dialog open onOpenChange={(open) => { if (!open) close(); }}>
+        <DialogContent class="gview-dialog">
+          <DialogTitle>Rename view</DialogTitle>
+          <form class="stack tight" onSubmit={save}>
+            <Field id="gview-rename" label="Name">
+              <input type="text" id="gview-rename" maxlength={80} value={name()} onInput={(e) => setName(e.currentTarget.value)} ref={(el) => queueMicrotask(() => el.select())} />
+            </Field>
+            <div class="form-actions"><Button type="submit" class="end" disabled={!name().trim()}>Save</Button></div>
+          </form>
+        </DialogContent>
+      </Dialog>
+    );
+  });
+}
+
+async function removeView(store: Store, nav: Nav, view: SavedView) {
+  const feeds = feedable(view) ? await viewFeeds(store).catch(() => [] as ViewFeed[]) : [];
+  const hasFeed = feeds.some((f) => f.view_id === view.id);
+  if (hasFeed && !(await confirm(`Delete ${view.name}?`, { body: "Its calendar feed stops too.", action: "Delete", danger: true }))) return;
+  await deleteView(store, view.id, hasFeed);
+  nav.replace("view");
+}
+
+// The view's calendar feed: make a link, copy it, or stop it.
+function feedDialog(store: Store, view: SavedView) {
+  return openDialog<void>((close) => {
+    const [feeds, { refetch }] = createResource(() => viewFeeds(store));
+    const [made, setMade] = createSignal<ViewFeed | null>(null);
+    const feed = () => made() ?? feeds()?.find((f) => f.view_id === view.id) ?? null;
+    const [busy, setBusy] = createSignal(false);
+    const make = () => attempt(async () => {
+      setBusy(true);
+      try { setMade(await startFeed(store, view.id)); } finally { setBusy(false); }
+    });
+    const stop = () => attempt(async () => {
+      await stopFeed(store, view.id);
+      setMade(null);
+      await refetch();
+      notice({ text: `Stopped the feed for ${view.name}`, undo: { run: async () => { await resumeFeed(store, view.id); await refetch(); }, redo: () => stopFeed(store, view.id) } });
+    });
+    const copy = (url: string) => attempt(async () => {
+      await navigator.clipboard.writeText(url);
+      notice({ text: "Copied the feed link" });
+    });
+    return (
+      <Dialog open onOpenChange={(open) => { if (!open) close(); }}>
+        <DialogContent class="gview-dialog">
+          <DialogTitle>Calendar feed</DialogTitle>
+          <Show when={!feeds.loading || made()} fallback={<p class="muted">Loading</p>}>
+            <Show when={feed()} fallback={
+              <div class="form-actions"><Button class="end" disabled={busy() || store.offline} onClick={make}>Make feed link</Button></div>
+            }>
+              {(f) => (
+                <div class="stack tight">
+                  <Show when={f().url} fallback={<p class="muted">The link is shown once. Stop the feed to make a new one.</p>}>
+                    <Field id="gview-feed-url" label="Link">
+                      <input type="text" id="gview-feed-url" readOnly value={f().url} ref={(el) => queueMicrotask(() => el.select())} />
+                    </Field>
+                  </Show>
+                  <p class="muted gview-feed-status">{f().fetched_at ? `Last read ${fmtRelative(f().fetched_at!)}` : "Not read yet"}</p>
+                  <div class="form-actions">
+                    <Button variant="danger-quiet" onClick={stop}>Stop feed</Button>
+                    <Show when={f().url}><Button class="end" onClick={() => copy(f().url!)}>Copy link</Button></Show>
+                  </div>
+                </div>
+              )}
+            </Show>
+          </Show>
+        </DialogContent>
+      </Dialog>
+    );
+  });
+}
+
+// Asks for a new view's source, kind and name, saves it and answers it.
+// Asks for a new view, starting from `preset`, and opens it once saved.
+export async function newSavedView(store: Store, nav: Nav, preset?: ViewPatch) {
+  const view = await newViewDialog(store, preset);
+  if (view) nav.go(`view/${view.id}`);
+}
+
+// The palette's commands: each view, the index and New view. The shell
+// loads them when the palette opens.
+export function savedViewCommands(store: Store, nav: Nav): PaletteItem[] {
+  return [
+    ...savedViews(store).map((v) => ({ label: v.name, kind: "View", glyph: LayoutGrid, run: () => nav.open(`view/${v.id}`) })),
+    { label: "Saved views", kind: "Go", glyph: LayoutGrid, aliases: ["views", "board", "gallery", "table"], run: () => nav.open("view") },
+    { label: "New view", kind: "Do", glyph: Plus, aliases: ["new saved view", "new board", "new table", "new gallery"], run: () => void newSavedView(store, nav) }
+  ];
+}
+
+export function newViewDialog(store: Store, preset?: ViewPatch): Promise<SavedView | null> {
+  return openDialog<SavedView | null>((close) => {
+    const choices = sourceChoices(store);
+    const [at, setAt] = createSignal(Math.max(0, preset?.source ? choices.findIndex((c) => sameSource(c.source, preset.source!)) : 0));
+    const [kind, setKind] = createSignal<ViewKind>(preset?.kind ?? "table");
+    const [name, setName] = createSignal(preset?.name ?? "");
+    const source = (): ViewSource => choices[at()].source;
+    const save = (e: SubmitEvent) => {
+      e.preventDefault();
+      const defaults = defaultsFor(store, source());
+      const view = createView(store, { ...defaults, ...preset, source: source(), kind: kind(), name: name().trim() || choices[at()].name });
+      close(view);
+    };
+    return (
+      <Dialog open onOpenChange={(open) => { if (!open) close(null); }}>
+        <DialogContent class="gview-dialog">
+          <DialogTitle>New view</DialogTitle>
+          <form class="stack tight" onSubmit={save}>
+            <Field id="gview-new-source" label="Shows">
+              <select id="gview-new-source" value={String(at())} onChange={(e) => setAt(Number(e.currentTarget.value))}>
+                <For each={choices}>{(c, i) => <option value={String(i())}>{c.name}</option>}</For>
+              </select>
+            </Field>
+            <Field id="gview-new-kind" label="As">
+              <select id="gview-new-kind" value={kind()} onChange={(e) => setKind(e.currentTarget.value as ViewKind)}>
+                <For each={KIND_OPTIONS}>{(k) => <option value={k.id}>{k.name}</option>}</For>
+              </select>
+            </Field>
+            <Field id="gview-new-name" label="Name">
+              <input type="text" id="gview-new-name" maxlength={80} placeholder={choices[at()].name} value={name()} onInput={(e) => setName(e.currentTarget.value)} />
+            </Field>
+            <div class="form-actions"><Button type="submit" class="end">Save</Button></div>
+          </form>
+        </DialogContent>
+      </Dialog>
+    );
+  });
+}
+
+// The settings a new view of `source` starts with, so every kind shows
+// something before the member picks fields.
+function defaultsFor(store: Store, source: ViewSource): ViewPatch {
+  if (source.kind === "tasks") return { group: "column", date: "day", columns: ["day", "project", "priority"], subtitle: "project", filter: { status: "open" } };
+  if (source.kind === "notes") return { group: "folder", date: "edited", columns: ["folder", "tags", "edited"], subtitle: "folder" };
+  if (source.kind === "events") return { group: "tags", date: "starts_at", end: "ends_at", columns: ["starts_at", "location"], subtitle: "location" };
+  const entry = hostFor(store)?.collections().find((c) => c.extensionId === source.extension && c.collection === source.collection);
+  const fields = entry ? fieldsOf(entry.schema) : [];
+  const first = (type: string) => fields.find((f) => f.type === type)?.id;
+  return {
+    group: first("choice") ?? first("boolean") ?? "tags",
+    date: first("date") ?? first("datetime"),
+    image: first("image"),
+    subtitle: fields.find((f) => f.type === "text" && f.id !== entry?.title)?.id,
+    columns: fields.filter((f) => f.type !== "image" && f.id !== entry?.title).slice(0, 4).map((f) => f.id)
+  };
+}
+
+// The Saved view widget: one saved view in a pane, at the pane's size.
+// Until it has one it lists the member's views to pick from. Kept in this
+// module so the widget and the tab load as one chunk.
+export function SavedViewWidget(props: WidgetProps) {
+  const s = useStore(props.store);
+  const view = createMemo(() => (s(), props.config.view_id ? savedView(props.store, props.config.view_id) : null));
+  const views = createMemo(() => (s(), savedViews(props.store)));
+  const pick = (id: string) => {
+    props.config.view_id = id;
+    props.tools.save();
+  };
+  const add = async () => {
+    const made = await newViewDialog(props.store);
+    if (made) pick(made.id);
+  };
+  return (
+    <WidgetBody class="saved-view-widget">
+      <Show when={view()} fallback={
+        <Show when={views().length} fallback={<WidgetEmpty text={props.config.view_id ? "This view was deleted" : "No saved views"} action={<Button size="sm" variant="outline" onClick={add}>New view</Button>} />}>
+          <ul class="gview-index" aria-label="Show a saved view">
+            <For each={views()}>{(v) => {
+              const kind = KIND_OPTIONS.find((k) => k.id === v.kind)!;
+              return <li><button type="button" onClick={() => pick(v.id)}><kind.icon size={16} aria-hidden="true" /><span class="name">{v.name}</span></button></li>;
+            }}</For>
+          </ul>
+        </Show>
+      }>
+        {(v) => <ViewBody store={props.store} nav={props.nav} view={v()} compact headSlot={props.head} size={props.size} />}
+      </Show>
+    </WidgetBody>
+  );
+}
+
+function SavedViewsIndex(props: { store: Store; nav: Nav }) {
+  const s = useStore(props.store);
+  const views = createMemo(() => (s(), savedViews(props.store)));
+  const add = async () => {
+    const view = await newViewDialog(props.store);
+    if (view) props.nav.go(`view/${view.id}`);
+  };
+  return (
+    <>
+      <header>
+        <h1 class="repeats-bar">Saved views</h1>
+        <div class="actions"><Button size="sm" onClick={add}><Plus size={14} aria-hidden="true" />New view</Button></div>
+      </header>
+      <Show when={views().length} fallback={<EmptyState title="No saved views" action={<Button size="sm" variant="outline" onClick={add}>New view</Button>} />}>
+        <ul class="gview-index">
+          <For each={views()}>{(v) => {
+            const kind = KIND_OPTIONS.find((k) => k.id === v.kind)!;
+            return (
+              <li>
+                <button type="button" onClick={() => props.nav.open(`view/${v.id}`)}>
+                  <kind.icon size={16} aria-hidden="true" />
+                  <span class="name">{v.name}</span>
+                  <span class="muted">{sourceName(props.store, v.source)} · {kind.name}</span>
+                </button>
+              </li>
+            );
+          }}</For>
+        </ul>
+      </Show>
+    </>
+  );
+}

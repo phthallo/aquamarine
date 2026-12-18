@@ -2,7 +2,9 @@
 // extension's code and return HTML in the app's `ext-*` vocabulary; the
 // controls that need the page (pickers, charts, reordering, confirmation,
 // shortcuts) are marked with data attributes that the app's view fills in.
-// Plain JavaScript, concatenated into the worker before guest.js.
+// Plain JavaScript, concatenated into the worker before guest.js, after
+// the views' model.js, whose import line the sandbox drops.
+import { fieldsOf, groupItems, valueText } from "../views/generic/model.js";
 
 // HTML an extension can nest without it being escaped again. Builders
 // return it, and `ui.html` passes it through; anything else is escaped.
@@ -38,6 +40,8 @@ const attr = (name, value) => (value == null || value === false ? "" : value ===
 const LIST = "list";
 const TABLE = "table";
 const CRUD = "crud";
+// The ways ui.crud can show its records, with the tab label of each.
+const CRUD_VIEWS = { list: "List", table: "Table", board: "Board", gallery: "Gallery" };
 const UNDO = "undo";
 // How many toasts' Undo can still run; an older one has left the screen.
 const UNDO_KEPT = 20;
@@ -791,6 +795,18 @@ export function createUi({ call, collections = {}, registerView, registerStyle =
     const drafts = new Map();
     const own = (what) => `${CRUD}:${id}:${what}`;
 
+    // `views` lists the ways the records can show, the first by default;
+    // each other one is the path `as-<kind>`.
+    const kinds = Array.isArray(def.views) && def.views.length ? def.views : [Array.isArray(def.columns) ? "table" : "list"];
+    for (const k of kinds) if (!CRUD_VIEWS[k]) throw new Error(`ui.crud views are ${Object.keys(CRUD_VIEWS).join(", ")}, not ${JSON.stringify(k)}`);
+    const fields = fieldsOf(schema);
+    const fieldNamed = (key) => fields.find((f) => f.id === key) || null;
+    const groupField = def.group != null ? fieldNamed(def.group) : fields.find((f) => f.type === "choice" || f.type === "boolean") || null;
+    if (kinds.includes("board") && !groupField) throw new Error("a ui.crud board needs `group`, a field with choices or a checkbox");
+    const pictureField = def.image != null ? fieldNamed(def.image) : fields.find((f) => f.type === "image") || null;
+    const get = (record, key) => valuesOf(record)[key];
+    const pathOf = (kind) => (kind === kinds[0] ? "" : `as-${kind}`);
+
     const facts = (record) => {
       const values = valuesOf(record);
       const rows = propertiesOf(schema, formFields).map(([key, prop]) => {
@@ -821,20 +837,36 @@ export function createUi({ call, collections = {}, registerView, registerStyle =
       return out;
     }
 
-    async function renderList() {
+    const row = (r) => html`<li data-record="${collection}/${r.id}"><button type="button" data-go="${r.id}"><strong>${title(r)}</strong>${subtitle ? html`<span class="muted">${subtitle(r)}</span>` : ""}</button></li>`;
+    const columns = () => Array.isArray(def.columns) ? def.columns : [
+      { id: "__title", label: "Name", value: title },
+      ...fields.filter((f) => f.type !== "image" && f.type !== "note" && (typeof def.title === "function" || (f.id !== "name" && f.id !== "title"))).slice(0, 4).map((f) => ({ id: f.id, label: f.label, value: (r) => valueText(f, get(r, f.id)), align: f.type === "number" ? "end" : undefined }))
+    ];
+
+    function body(kind, items) {
+      if (kind === "table") return table(items, { id, columns: columns(), row: (r) => r.id });
+      if (kind === "board") {
+        const groups = groupItems(items, groupField, get);
+        return html`<div class="ext-board">${groups.map((g) => html`<section class="ext-board-col" aria-label="${g.label}, ${g.items.length}"><h2>${g.label} <span class="count">${g.items.length}</span></h2><ul class="ext-rows">${g.items.map(row)}</ul></section>`)}</div>`;
+      }
+      if (kind === "gallery") {
+        return html`<ul class="ext-gallery">${items.map((r) => html`<li data-record="${collection}/${r.id}"><button type="button" data-go="${r.id}">${pictureField ? image(get(r, pictureField.id), { size: 360 }) : ""}<strong>${title(r)}</strong>${subtitle ? html`<span class="muted">${subtitle(r)}</span>` : ""}</button></li>`)}</ul>`;
+      }
+      return html`<ul class="ext-rows">${items.map(row)}</ul>`;
+    }
+
+    async function renderList(kind = kinds[0]) {
       const records = await allRecords();
       const { items, total, active, toolbar, more } = control.apply(records);
       const head = html`<header><h1>${def.name}</h1><div class="actions"><button type="button" class="btn-primary" data-go="new" data-key="n">New ${one}</button></div></header>`;
       if (!records.length) {
         return html`${head}${emptyState(def.empty || `No ${String(def.name).toLowerCase()} yet`, { label: `New ${one}`, go: "new" })}`;
       }
+      const switcher = kinds.length > 1 ? tabs(kinds.map((k) => ({ label: CRUD_VIEWS[k], go: pathOf(k) })), pathOf(kind), { label: "Show as" }) : "";
       if (!total) {
-        return html`${head}${toolbar}${emptyState("Nothing matches these filters", { label: "Clear filters", action: control.clearAction })}`;
+        return html`${head}${switcher}${toolbar}${emptyState("Nothing matches these filters", { label: "Clear filters", action: control.clearAction })}`;
       }
-      const body = Array.isArray(def.columns)
-        ? table(items, { id, columns: def.columns, row: (r) => r.id })
-        : html`<ul class="ext-rows">${items.map((r) => html`<li data-record="${collection}/${r.id}"><button type="button" data-go="${r.id}"><strong>${title(r)}</strong>${subtitle ? html`<span class="muted">${subtitle(r)}</span>` : ""}</button></li>`)}</ul>`;
-      return html`${head}${toolbar}${active ? html`<p class="muted">${total} of ${records.length}</p>` : ""}${body}${more}`;
+      return html`${head}${switcher}${toolbar}${active ? html`<p class="muted">${total} of ${records.length}</p>` : ""}${body(kind, items)}${more}`;
     }
 
     function renderForm(path, values, heading, back) {
@@ -907,6 +939,7 @@ export function createUi({ call, collections = {}, registerView, registerStyle =
       icon: def.icon,
       render({ path }) {
         if (!path) return renderList();
+        if (path.startsWith("as-") && kinds.includes(path.slice(3))) return renderList(path.slice(3));
         if (path === "new") return renderForm("new", def.defaults || {}, `New ${one}`, { label: def.name, go: "" });
         const [recordId, sub] = path.split("/");
         return renderRecord(recordId, sub);

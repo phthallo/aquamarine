@@ -362,6 +362,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     if (head === "routines" && id) return store.routines.get(id)?.name || "Routine";
     if (head === "tag" && id) return `#${decodeURIComponent(id)}`;
     if (head === "project" && id) return store.projects.get(id)?.name || "Project";
+    if (head === "view") return id ? (store.preferences.saved_views as Record<string, { name?: string }> | undefined)?.[id]?.name || "Saved view" : "Saved views";
     if (head === "ext") {
       const view = tab.route.split("/")[2] || "";
       const host = hostFor(store);

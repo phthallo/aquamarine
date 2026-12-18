@@ -68,6 +68,7 @@ pub mod sign_in;
 pub mod site_assets;
 pub mod suggestion_decisions;
 pub mod tasks;
+pub mod view_feeds;
 pub mod views;
 pub mod web_app;
 pub mod web_read;

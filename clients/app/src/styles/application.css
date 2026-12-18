@@ -949,3 +949,14 @@ dialog { border: 1px solid var(--line); border-radius: var(--radius-lg); backgro
   *, *::before, *::after { transition-duration: 1ms !important; animation-duration: 1ms !important; animation-iteration-count: 1 !important; }
 }
 [data-motion="off"] *, [data-motion="off"] *::before, [data-motion="off"] *::after { transition-duration: 1ms !important; animation-duration: 1ms !important; animation-iteration-count: 1 !important; }
+
+/* ui.crud's board and gallery (extensions/ui.js). */
+.ext-board { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(200px, 1fr); gap: 10px; overflow-x: auto; align-items: start; }
+.ext-board-col { background: var(--surface); border-radius: var(--radius-lg); padding: 8px 12px; min-width: 0; }
+.ext-board-col > h2 { font-size: var(--text-sm); color: var(--ink-2); font-weight: 500; margin: 0 0 4px; }
+.ext-board-col .ext-rows > li { border-bottom: 0; }
+.ext-gallery { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; }
+.ext-gallery button { all: unset; box-sizing: border-box; display: flex; flex-direction: column; gap: 6px; width: 100%; min-height: 44px; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius-lg); cursor: pointer; overflow-wrap: anywhere; }
+.ext-gallery button:hover { border-color: var(--line-strong); }
+.ext-gallery button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.ext-gallery .ext-image img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: var(--radius); }

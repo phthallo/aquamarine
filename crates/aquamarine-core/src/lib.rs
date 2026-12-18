@@ -6,6 +6,8 @@ pub mod crypto;
 pub mod dates;
 mod error;
 pub mod estimate;
+#[cfg(feature = "dates")]
+pub mod ics;
 pub mod ink;
 pub mod keys;
 pub mod labels;
@@ -20,6 +22,7 @@ pub mod trust;
 mod types;
 pub mod typo;
 pub mod untrusted;
+pub mod views;
 
 pub use error::{Error, Result};
 pub use types::IdentityKey;
