@@ -73,11 +73,16 @@ function galleryLayout(width: number, height: number, folderCount: number) {
   const folderCols = Math.max(1, Math.floor((width + GAP) / (FOLDER_MIN_WIDTH + GAP)));
   const folderBlock = folderCount ? Math.ceil(folderCount / folderCols) * (FOLDER_HEIGHT + GAP) : 0;
   const space = height - BAR_HEIGHT;
-  const rows = Math.max(1, Math.floor((space + GAP) / (CARD_MIN_HEIGHT + GAP)));
-  const cardHeight = Math.max(CARD_MIN_HEIGHT, Math.floor((space - GAP * (rows - 1)) / rows));
-  // Folders that fill the first page leave no room for cards on it.
-  const firstRows = folderCount ? Math.max(0, Math.floor((space - folderBlock + GAP) / (cardHeight + GAP))) : rows;
-  return { cols, folderCols, cardHeight, sizes: { first: firstRows * cols, rest: rows * cols } };
+  const fit = (room: number) => {
+    const rows = Math.max(0, Math.floor((room + GAP) / (CARD_MIN_HEIGHT + GAP)));
+    return { rows, height: rows ? Math.max(CARD_MIN_HEIGHT, Math.floor((room - GAP * (rows - 1)) / rows)) : CARD_MIN_HEIGHT };
+  };
+  const rest = fit(space);
+  rest.rows = Math.max(1, rest.rows);
+  // The first page has its own rows, stretched to fill the space under the
+  // folders. Folders that fill the page leave no room for cards on it.
+  const first = folderCount ? fit(space - folderBlock) : rest;
+  return { cols, folderCols, cardHeight: rest.height, firstCardHeight: first.height, sizes: { first: first.rows * cols, rest: rest.rows * cols } };
 }
 
 // A canvas's cards as outlined boxes, scaled to fit the card.
@@ -230,7 +235,7 @@ export function NoteGallery(props: { store: Store; folderId: string | null }) {
           </div>
         </Show>
         <Show when={shownIds().length}>
-          <div class="note-cards" style={grid(layout().cols, paged() ? layout().cardHeight : CARD_HEIGHT)}>
+          <div class="note-cards" style={grid(layout().cols, !paged() ? CARD_HEIGHT : page() === 0 ? layout().firstCardHeight : layout().cardHeight)}>
             <For each={shownIds()}>{(id) => <NoteCard store={props.store} id={id} group={groups().get(id) ?? null} tagged={tagged()} seen={seen} />}</For>
           </div>
         </Show>
