@@ -385,6 +385,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../migrations/20261218190000_add_agent_columns_to_users.sql"),
     ),
     (
+        "20261218190100",
+        include_str!("../migrations/20261218190100_add_sessions_to_workflow_runs.sql"),
+    ),
+    (
         "20261218200000",
         include_str!("../migrations/20261218200000_create_ink.sql"),
     ),

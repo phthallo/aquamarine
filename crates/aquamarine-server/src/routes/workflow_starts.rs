@@ -609,6 +609,16 @@ pub(crate) async fn move_on(
     due_by: NaiveDateTime,
     after: NaiveDateTime,
 ) -> Result<(), sqlx::Error> {
+    // A session's next run is due once, like a start: whether it ran or was
+    // skipped, the session goes on only if that run asks again.
+    sqlx::query(
+        "UPDATE workflows SET session_id = NULL, session_next_at = NULL \
+         WHERE id = $1 AND session_next_at <= $2",
+    )
+    .bind(workflow)
+    .bind(due_by)
+    .execute(&mut *conn)
+    .await?;
     reschedule(conn, "w.id = $1", workflow, Some(due_by), after).await
 }
 

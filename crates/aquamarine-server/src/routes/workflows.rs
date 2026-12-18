@@ -26,6 +26,7 @@ use super::extensions;
 use super::notifications::{self, ForMember};
 use super::workflow_conditions::{self, Conditions};
 use super::workflow_keys::{self, Definition};
+use super::workflow_sessions as sessions;
 use super::workflow_starts::{self, Kind, Start, Watch};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::changes::{Changes, EXTENSION_RECORD};
@@ -140,9 +141,11 @@ const COLUMNS: &str = "w.id, w.name, w.instructions, w.saves, w.enabled, w.remot
 /// Whether the workflow `w` runs on one of its owner's devices. With a live
 /// key copy the server also runs it, when no device took it ([`fallback`]).
 const ON_DEVICE: &str = "(w.runs_on = 'device')";
-/// Whether one of the time starts of the workflow `w` has come.
-const ANY_DUE: &str = "EXISTS (SELECT 1 FROM workflow_starts s WHERE s.workflow_id = w.id \
-     AND s.next_run_at <= now() AT TIME ZONE 'UTC')";
+/// Whether one of the time starts of the workflow `w`, or its session's next
+/// run, has come.
+const ANY_DUE: &str = "(EXISTS (SELECT 1 FROM workflow_starts s WHERE s.workflow_id = w.id \
+     AND s.next_run_at <= now() AT TIME ZONE 'UTC') \
+     OR w.session_next_at <= now() AT TIME ZONE 'UTC')";
 /// How long a device's claim on a due workflow holds when no run follows.
 const CLAIM_FOR: TimeDelta = TimeDelta::minutes(10);
 /// How long a due device workflow with a key copy waits for a device.
@@ -2411,9 +2414,10 @@ async fn since(
     Ok(last.map(|(through, at)| through.unwrap_or_else(|| time::json(at, zone))))
 }
 
-/// Whether one of the time starts of the workflow `w` has come by `$3`.
-const DUE_BY: &str = "EXISTS (SELECT 1 FROM workflow_starts s WHERE s.workflow_id = w.id \
-     AND s.next_run_at <= $3)";
+/// Whether one of the time starts of the workflow `w`, or its session's next
+/// run, has come by `$3`.
+const DUE_BY: &str = "(EXISTS (SELECT 1 FROM workflow_starts s WHERE s.workflow_id = w.id \
+     AND s.next_run_at <= $3) OR w.session_next_at <= $3)";
 
 /// A device workflow nothing has claimed, or whose claim lapsed, that is not
 /// running and is not a proposal.
@@ -2421,7 +2425,8 @@ const CLAIMABLE: &str = "(w.claimed_until IS NULL OR w.claimed_until <= $3) \
      AND NOT EXISTS (SELECT 1 FROM ai_runs r WHERE r.workflow_id = w.id AND r.status = 'running') \
      AND w.proposed_by IS NULL";
 
-/// The times of the workflow's starts that are due by `now`. The clock
+/// The times of the workflow's starts, and of its session's next run, that
+/// are due by `now`. The clock
 /// conditions are checked at these, not at `now`, so that a job or a device
 /// that asks late does not skip a start that fell inside the window.
 async fn due_times(
@@ -2430,7 +2435,8 @@ async fn due_times(
     now: NaiveDateTime,
 ) -> Result<Vec<NaiveDateTime>, sqlx::Error> {
     sqlx::query_scalar(
-        "SELECT next_run_at FROM workflow_starts WHERE workflow_id = $1 AND next_run_at <= $2",
+        "SELECT next_run_at FROM workflow_starts WHERE workflow_id = $1 AND next_run_at <= $2 \
+         UNION ALL SELECT session_next_at FROM workflows WHERE id = $1 AND session_next_at <= $2",
     )
     .bind(workflow)
     .bind(now)
@@ -3299,7 +3305,8 @@ async fn begin(
          {CALLABLE} AS callable, \
          EXISTS (SELECT 1 FROM workflow_keys k WHERE k.workflow_id = workflows.id \
          AND k.wrapped_key IS NOT NULL) AS key_copy, extension_id IS NOT NULL AS extension_owned, \
-         proposed_by IS NOT NULL AS proposed FROM workflows WHERE id = $1 FOR UPDATE",
+         proposed_by IS NOT NULL AS proposed, session_id, session_next_at \
+         FROM workflows WHERE id = $1 FOR UPDATE",
     ))
     .bind(workflow_id)
     .fetch_optional(&mut *conn)
@@ -3572,6 +3579,15 @@ async fn begin(
             prompt
         }
     };
+    // A time start that is the session's next run carries the plan over.
+    let session = match (timed, tool.is_none()) {
+        (true, true) => sessions::next(conn, account, &row, now).await?,
+        _ => None,
+    };
+    let prompt = match &session {
+        Some(session) => format!("{prompt}{}", session.prompt()),
+        None => prompt,
+    };
     let mut context = json!({
         "unattended": true,
         "saves": row.try_get::<bool, _>("saves")?,
@@ -3580,6 +3596,9 @@ async fn begin(
     });
     if budget == Budget::Limited {
         context["budget"] = json!("limited");
+    }
+    if let Some(session) = &session {
+        session.mark(&mut context);
     }
     if let Some(notes) = notes.filter(|_| tool.is_none()) {
         context["device_notes"] = json!(true);
@@ -3821,8 +3840,8 @@ async fn begin(
     sqlx::query(
         "INSERT INTO ai_runs (id, user_id, account_id, ai_provider_id, prompt, context, \
          conversation_id, workflow_id, status, error, transcript, created_at, updated_at, \
-         started_by, started_soon) \
-         VALUES ($1, $2, $3, $4, $5, $6, $1, $7, $8, $9, '[]'::jsonb, $10, $10, $11, $12)",
+         started_by, started_soon, session_id) \
+         VALUES ($1, $2, $3, $4, $5, $6, $1, $7, $8, $9, '[]'::jsonb, $10, $10, $11, $12, $13)",
     )
     .bind(run)
     .bind(user)
@@ -3843,6 +3862,7 @@ async fn begin(
     .bind(now)
     .bind(started_by.as_ref().map(|(by, _)| by))
     .bind(started_by.as_ref().map(|(_, soon)| soon))
+    .bind(session.as_ref().map(|s| s.id))
     .execute(&mut *conn)
     .await?;
     if trigger == Trigger::Changed || call.is_some() {
@@ -3922,10 +3942,11 @@ pub(crate) async fn run_due(pool: &PgPool) -> Result<(), Failure> {
     // A workflow that runs on a device stays due until one of them claims it,
     // or, with a key copy, until the server takes it as its fallback.
     let due: Vec<Uuid> = sqlx::query_scalar(&format!(
-        "SELECT s.workflow_id FROM workflow_starts s JOIN workflows w ON w.id = s.workflow_id \
-         WHERE w.enabled AND w.proposed_by IS NULL AND s.next_run_at <= $1 AND NOT {ON_DEVICE} \
-         GROUP BY s.workflow_id \
-         ORDER BY min(s.next_run_at), s.workflow_id"
+        "SELECT w.id FROM workflows w WHERE w.enabled AND w.proposed_by IS NULL \
+         AND {} AND NOT {ON_DEVICE} \
+         ORDER BY least(w.session_next_at, (SELECT min(s.next_run_at) FROM workflow_starts s \
+         WHERE s.workflow_id = w.id)), w.id",
+        DUE_BY.replace("$3", "$1"),
     ))
     .bind(now)
     .fetch_all(pool)
@@ -5557,7 +5578,11 @@ pub(crate) async fn ended(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx
     sqlx::query("SAVEPOINT workflow_ended")
         .execute(&mut *conn)
         .await?;
-    if let Err(error) = count_and_notify(conn, run).await {
+    let followed = async {
+        count_and_notify(&mut *conn, run).await?;
+        sessions::after(&mut *conn, run).await
+    };
+    if let Err(error) = followed.await {
         tracing::error!(%run, %error, "what follows a workflow run could not be saved");
         sqlx::query("ROLLBACK TO SAVEPOINT workflow_ended")
             .execute(&mut *conn)

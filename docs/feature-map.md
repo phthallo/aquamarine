@@ -140,8 +140,8 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 
 ### Workflows
 - **Route:** `go settings/workflows`
-- **Contains:** the member's workflows, their runs and key copies.
-- **Proof:** `settings_sections.test.tsx`, `workflow_keys.test.tsx`, `device_workflows.test.ts`; `node script/drive.mjs go settings/workflows screenshot /tmp/x.png`
+- **Contains:** the member's workflows, their runs and key copies. A run may go on in a session of up to 8 runs that share a plan note in `System/Sessions` (no screen of its own).
+- **Proof:** `settings_sections.test.tsx`, `workflow_keys.test.tsx`, `device_workflows.test.ts`; contract case `ai/workflows-session-resumes`; `node script/drive.mjs go settings/workflows screenshot /tmp/x.png`
 
 ### History
 - **Route:** `go settings/history`

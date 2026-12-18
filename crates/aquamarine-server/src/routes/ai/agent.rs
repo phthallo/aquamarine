@@ -961,6 +961,12 @@ async fn prepare(
                 .await?;
         tools.read_on_device(save.unwrap_or(false));
     }
+    if unattended
+        && run.workflow_id.is_some()
+        && crate::routes::workflow_sessions::refusal(&run.context, read_on_device).is_none()
+    {
+        tools.continuing();
+    }
     // Last, so that nothing above adds a tool that sends data out, and
     // before `opening`, which reads the run's row.
     let reads = match (keyed, run.workflow_id) {
@@ -2062,6 +2068,25 @@ async fn handle(
     };
     if input.get("_unparsed").is_some() {
         return Ok(result(&call.id, "The arguments were not valid JSON.", true));
+    }
+    if tool.server.is_none() && tool.name == crate::routes::workflow_sessions::TOOL {
+        let outside = tools.has_read_outside();
+        return match crate::routes::workflow_sessions::keep_plan(conn, run.id, &input, outside)
+            .await
+        {
+            Ok((text, error, events)) => {
+                if let (Some(events), Some(pool)) = (events, save) {
+                    events.send(pool);
+                }
+                Ok(result(&call.id, text, error))
+            }
+            Err(e) => {
+                let id = run.id;
+                let error = e.body();
+                tracing::error!(%id, %error, "a session's plan could not be kept");
+                Ok(result(&call.id, "The plan could not be kept.", true))
+            }
+        };
     }
     // What the run has read decides whether a call that sends out goes, by
     // the member's two send settings. Limited and keyed runs, and saves

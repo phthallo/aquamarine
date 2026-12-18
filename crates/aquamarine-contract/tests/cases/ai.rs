@@ -189,6 +189,7 @@ pub const CASES: &[Case] = &[
     ),
     case("ai/workflows-starts", workflow_starts),
     case("ai/workflows-due-read-after-lock", workflow_due_after_lock),
+    case("ai/workflows-session-resumes", workflow_session_resumes),
     case(
         "ai/workflows-cursor-moves-past-other-changes",
         workflow_cursor_moves_on,
@@ -10323,6 +10324,139 @@ fn workflow_due_after_lock(env: &Env) -> Outcome {
         ));
     }
     ws.delete(&format!("/workflows/{timed}"))?.status(204)
+}
+
+/// A device's run that calls `session_continue` keeps its plan in a note in
+/// System/Sessions, and the workflow comes due again: the next claim starts
+/// a run of the same session whose prompt carries the plan. A run that does
+/// not ask again ends the session.
+fn workflow_session_resumes(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    ws.create(
+        "/ai/providers",
+        json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:9/v1", "model": "llama3", "api_key": "sk-SECRET" }),
+    )?;
+    let workflow = ws.create(
+        "/workflows",
+        json!({ "name": "Fares", "instructions": "Compare the fares.", "runs_on": "device", "saves": true, "starts": [interval_start(24)] }),
+    )?;
+    let id = Uuid::parse_str(&workflow).map_err(|e| e.to_string())?;
+    let uuid = |text: &str| Uuid::parse_str(text).map_err(|e| e.to_string());
+    env.exec(
+        sqlx::query(
+            "UPDATE workflow_starts SET next_run_at = now() AT TIME ZONE 'UTC' - interval '1 minute' \
+             WHERE workflow_id = $1",
+        )
+        .bind(id),
+    )?;
+    let start = |n: usize| -> Result<(String, String), String> {
+        ws.post(&format!("/workflows/{workflow}/claim"), json!({}))?
+            .status(200)?;
+        let started = ws.post(
+            &format!("/workflows/{workflow}/run"),
+            json!({ "loop": "device" }),
+        )?;
+        started.status(201)?;
+        if !started
+            .at("/tools")
+            .to_string()
+            .contains("\"session_continue\"")
+        {
+            return Err(format!("run {n} was not offered session_continue"));
+        }
+        let run = started
+            .at("/run_id")
+            .as_str()
+            .ok_or("no run_id")?
+            .to_string();
+        let prompt = started
+            .at("/instructions")
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        Ok((run, prompt))
+    };
+    let (first, prompt) = start(1)?;
+    if prompt != "Compare the fares." {
+        return Err(format!("the first run's prompt was {prompt:?}"));
+    }
+    let kept = ws.post(
+        &format!("/ai/runs/{first}/tool_calls"),
+        json!({ "calls": [
+            { "id": "a", "name": "session_continue", "arguments": { "plan": " " } },
+            { "id": "b", "name": "session_continue", "arguments": { "plan": "Done: two airlines. Next: MARK-NEXT." } },
+        ] }),
+    )?;
+    kept.status(200)?;
+    kept.same("/results/0/is_error", json!(true))?;
+    kept.same("/results/1/is_error", json!(false))?;
+    ws.post(
+        &format!("/ai/runs/{first}/finish"),
+        json!({ "reply": "Halfway.", "failed": false }),
+    )?
+    .status(200)?;
+    let note: String = env.scalar(
+        sqlx::query_scalar(
+            "SELECT f.title || '/' || p.title || ': ' || p.body FROM ai_runs r \
+             JOIN pages p ON p.id::text = r.context->>'session_plan' \
+             JOIN pages f ON f.id = p.parent_id WHERE r.id = $1",
+        )
+        .bind(uuid(&first)?),
+    )?;
+    if !note.starts_with("Sessions/Fares ")
+        || !note.ends_with(": Done: two airlines. Next: MARK-NEXT.")
+    {
+        return Err(format!("the plan note reads {note:?}"));
+    }
+    let waits: bool = env.scalar(
+        sqlx::query_scalar(
+            "SELECT session_next_at > now() AT TIME ZONE 'UTC' FROM workflows WHERE id = $1",
+        )
+        .bind(id),
+    )?;
+    if !waits {
+        return Err("the session's next run was not set a minute on".into());
+    }
+    env.exec(
+        sqlx::query(
+            "UPDATE workflows SET session_next_at = now() AT TIME ZONE 'UTC' - interval '1 minute', \
+             claimed_until = NULL WHERE id = $1",
+        )
+        .bind(id),
+    )?;
+    let (second, prompt) = start(2)?;
+    if !prompt.starts_with("Compare the fares.")
+        || !prompt.contains("run 2 of at most 8")
+        || !prompt.contains("MARK-NEXT")
+    {
+        return Err(format!("the second run's prompt was {prompt:?}"));
+    }
+    let sessions: String = env.scalar(
+        sqlx::query_scalar(
+            "SELECT string_agg(CASE WHEN session_id = $2 THEN 'first' ELSE 'other' END, ',' \
+             ORDER BY created_at) FROM ai_runs WHERE workflow_id = $1",
+        )
+        .bind(id)
+        .bind(uuid(&first)?),
+    )?;
+    if sessions != "first,first" {
+        return Err(format!("the runs' sessions were {sessions}"));
+    }
+    ws.post(
+        &format!("/ai/runs/{second}/finish"),
+        json!({ "reply": "Done.", "failed": false }),
+    )?
+    .status(200)?;
+    let ended: bool = env.scalar(
+        sqlx::query_scalar(
+            "SELECT session_id IS NULL AND session_next_at IS NULL FROM workflows WHERE id = $1",
+        )
+        .bind(id),
+    )?;
+    if !ended {
+        return Err("a run that did not ask again left the session going".into());
+    }
+    ws.delete(&format!("/workflows/{workflow}"))?.status(204)
 }
 
 /// A workflow with several starts. Each of two time starts starts it on its

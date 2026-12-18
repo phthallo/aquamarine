@@ -1001,19 +1001,32 @@ async fn own_provider(
     Ok(found)
 }
 
-async fn notes_sealed(conn: &mut PgConnection, account: Uuid) -> Result<bool, ApiError> {
+pub(crate) async fn notes_sealed(conn: &mut PgConnection, account: Uuid) -> Result<bool, ApiError> {
     Ok(super::sealed::current_version(conn, account, "pages")
         .await?
         .is_some())
 }
 
 /// The agent's memory note, made empty in "System/Agents" and titled with
-/// its name. None while notes are end-to-end encrypted: the server can
-/// neither find the folder by its title nor write a sealed note.
+/// its name. None while notes are end-to-end encrypted.
 async fn make_memory_note(
     conn: &mut PgConnection,
     account: Uuid,
     name: &str,
+    changes: &mut Changes,
+) -> Result<Option<Uuid>, ApiError> {
+    system_note(conn, account, AGENTS_FOLDER, name, changes).await
+}
+
+/// A new empty note titled `title` in the folder `folder` of "System",
+/// which is made when missing. None while notes are end-to-end encrypted:
+/// the server can neither find the folder by its title nor write a sealed
+/// note.
+pub(crate) async fn system_note(
+    conn: &mut PgConnection,
+    account: Uuid,
+    folder_title: &str,
+    title: &str,
     changes: &mut Changes,
 ) -> Result<Option<Uuid>, ApiError> {
     if notes_sealed(conn, account).await? {
@@ -1027,21 +1040,21 @@ async fn make_memory_note(
     )
     .bind(account)
     .bind(system)
-    .bind(AGENTS_FOLDER)
+    .bind(folder_title)
     .fetch_optional(&mut *conn)
     .await?;
     let folder = match folder {
         Some(folder) => folder,
         None => {
             let mut attrs = serde_json::Map::new();
-            attrs.insert("title".into(), json!(AGENTS_FOLDER));
+            attrs.insert("title".into(), json!(folder_title));
             attrs.insert("kind".into(), json!("folder"));
             attrs.insert("parent_id".into(), json!(system.to_string()));
             super::pages::save_page(conn, account, changes, None, None, &Params(attrs)).await?
         }
     };
     let mut attrs = serde_json::Map::new();
-    attrs.insert("title".into(), json!(name));
+    attrs.insert("title".into(), json!(title));
     attrs.insert("parent_id".into(), json!(folder.to_string()));
     let note = super::pages::save_page(conn, account, changes, None, None, &Params(attrs)).await?;
     Ok(Some(note))

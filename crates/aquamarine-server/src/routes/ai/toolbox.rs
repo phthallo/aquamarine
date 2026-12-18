@@ -1218,6 +1218,28 @@ impl Toolbox {
         });
     }
 
+    /// Adds `session_continue`, for a workflow run that may go on in
+    /// another run (`workflow_sessions::refusal`). `load` never offers it:
+    /// it changes no record the member reviews.
+    pub(super) fn continuing(&mut self) {
+        use crate::routes::workflow_sessions::{DESCRIPTION, PLAN_CHARS, TOOL};
+        self.tools.push(Tool {
+            name: TOOL.into(),
+            description: DESCRIPTION.into(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "plan": { "type": "string", "maxLength": PLAN_CHARS, "description": "What is done, what is left and how to go on, in Markdown" },
+                },
+                "required": ["plan"],
+            }),
+            write: false,
+            server: None,
+            remote_name: None,
+            extension: None,
+        });
+    }
+
     /// Adds `web_fetch` for a capture run whose message holds links. It
     /// reads those pages only, as a URL the model made up could carry
     /// workspace text to another host.
