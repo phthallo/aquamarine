@@ -5,6 +5,7 @@ import { hapticsExist, hapticsOn, saveHaptics } from "~/ui/haptics";
 import { useMedia } from "~/ui/responsive";
 import { Row, SwitchRow } from "./row";
 import { firmwareInkExists, firmwareInkWanted, saveFirmwareInk } from "../../canvas/firmware_ink";
+import { penCrosshairOn, savePenCrosshair } from "../../canvas/pen_crosshair";
 
 const PenCheck = lazy(() => import("../../canvas/pen_check").then((m) => ({ default: m.PenCheck })));
 // Taps on the hint that show Pen check on a device without the firmware's ink.
@@ -29,6 +30,7 @@ export function EinkDisplay() {
   const [fastInk, setFastInk] = createSignal(firmwareInkWanted());
   const [taps, setTaps] = createSignal(0);
   const [checking, setChecking] = createSignal(false);
+  const [crosshair, setCrosshair] = createSignal(penCrosshairOn());
   return (
     <div class="group">
       <p class="group-hint" onClick={() => setTaps((n) => n + 1)}>Set per device.</p>
@@ -51,6 +53,7 @@ export function EinkDisplay() {
         <Row label="Pen check" hint="Shows where the app sees the pen.">
           <Button size="sm" variant="outline" onClick={() => setChecking(true)}>Open</Button>
         </Row>
+        <SwitchRow label="Pen crosshair on canvases" hint="Lines through the point where the app sees the pen." checked={crosshair()} onChange={(on) => { savePenCrosshair(on); setCrosshair(on); }} />
       </Show>
       <Show when={checking()}><PenCheck onClose={() => setChecking(false)} /></Show>
     </div>

@@ -26,6 +26,7 @@ import { loadFreehand, strokePath } from "./ink_path";
 import { LiveInk } from "./live_ink";
 import { FirmwareInk, firmwareInkExists, firmwareInkWanted, type Shade } from "./firmware_ink";
 import { PenInput, selectModifier, type Tool } from "./pen_input";
+import { PenCrosshair, penCrosshairOn } from "./pen_crosshair";
 import type { InkSlot } from "./surface";
 import { activeScheme } from "../theme";
 import "../styles/canvas_ink.css";
@@ -101,6 +102,7 @@ export function InkLayer(props: { slot: InkSlot }) {
   // Strokes the eraser has touched in this press, shown faded until it lifts.
   const [erasing, setErasing] = createSignal<ReadonlySet<string>>(new Set());
   const [mounted, setMounted] = createSignal(false);
+  const crosshair = penCrosshairOn();
   const strokes = createMemo(() => readInk(slot.canvas));
   // The surface's box is read once per press, as reading it forces a
   // layout; the view is read for every sample, so a pan while the pen is
@@ -398,6 +400,9 @@ export function InkLayer(props: { slot: InkSlot }) {
       </svg>
       {/* Its own SVG, so a change to it leaves the strokes' layout alone. */}
       <svg class="canvas-ink" aria-hidden="true"><path class="canvas-ink-live" ref={liveEl} /></svg>
+      <Show when={mounted() && crosshair}>
+        <Portal mount={slot.root}><PenCrosshair root={slot.root} /></Portal>
+      </Show>
       <Show when={mounted() && !slot.readOnly}>
         <Portal mount={slot.root}>
           <div class="canvas-ink-tools" role="toolbar" aria-label="Pen" data-bottom-chrome>

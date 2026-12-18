@@ -131,6 +131,10 @@ const chrome = spawn(binary, [
   `--user-data-dir=${profile}`,
   "--remote-debugging-port=0",
   `--window-size=${width},${height}`,
+  // The device scale is applied as zoom, as the Nomad's WebView does
+  // (getComputedStyle(html).zoom is 1.875 there). Emulating it over CDP
+  // instead hid an SVG scaling bug that only shows this way.
+  `--force-device-scale-factor=${dpr}`,
   "about:blank"
 ], { stdio: ["ignore", "ignore", "pipe"] });
 let chromeLog = "";
@@ -164,7 +168,7 @@ try {
 
   const { product } = await cdp.send("Browser.getVersion");
   const version = product.split("/")[1];
-  await cdp.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: dpr, mobile: true, screenWidth: width, screenHeight: height });
+  await cdp.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 0, mobile: true, screenWidth: width, screenHeight: height });
   await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
   await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] });
   // The shape of an Android System WebView user agent ("wv"), Android 11 as on Chauvet.
