@@ -12,6 +12,8 @@
 // - A pen coming down ends the gesture, and the fingers already down are
 //   palms until they lift. The surface feeds no touches while a stroke is
 //   drawn.
+// - The surface also feeds no finger that lands while a pen is near (see
+//   `palm`), so a resting hand neither pans nor zooms.
 //
 // Positions are client pixels; the surface turns them into canvas units.
 
@@ -41,6 +43,23 @@ type State =
   | { kind: "pinch"; distance: number; mid: Point }
   // A finger left over from a pinch or a cancelled press, until it lifts.
   | { kind: "rest" };
+
+// A pen is near for this long after its last event: hovering pens send
+// moves all the time, and a missed pointerout must not lock out fingers.
+export const PEN_NEAR_MS = 500;
+// A contact wider or taller than this, in CSS pixels, is a palm.
+export const PALM_PX = 40;
+
+// Whether a finger landing now is a palm: a pen is near (`penAt` is the
+// time of its last event, -Infinity before any, `penDown` whether one is
+// pressed), or, once a pen has been used, the contact is too big for a
+// fingertip. Without a pen, a flat thumb panning on a phone is no palm.
+// Rejecting touch near a hovering or just-lifted pen is the rule
+// philips/inkread's PalmFilter uses.
+export function palm(e: { width?: number; height?: number }, now: number, penAt: number, penDown: boolean) {
+  if (penDown || now - penAt < PEN_NEAR_MS) return true;
+  return penAt > -Infinity && ((e.width ?? 0) > PALM_PX || (e.height ?? 0) > PALM_PX);
+}
 
 const pointOf = (e: Touch): Point => ({ x: e.clientX, y: e.clientY });
 const far = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y) > SLOP;
