@@ -562,7 +562,15 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
       const leaf = shownLeaf();
       return `${shownPane()}:${leaf ? leaf.active : 0}`;
     };
-    const title = () => entries().find((e) => e.key === current())?.label || "";
+    // The main view's name in the bar. An open note says Notes: the note's
+    // title is the page's own heading.
+    const mainName = () => {
+      tick(); s();
+      const tab = layout.tabs[layout.active];
+      if (!tab) return "";
+      return currentRoute(tab.route).route.split("/")[0] === "page" ? "Notes" : tabName(tab);
+    };
+    const title = () => (shownLeaf() ? entries().find((e) => e.key === current())?.label || "" : mainName());
     const remove = (leaf: LeafNode) => {
       const last = leaf.widgets.length === 1;
       removeWidget(layout, leaf, leaf.active);
@@ -571,8 +579,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     };
     return (
       <Show when={narrow()}>
-        {/* One pane: the page's own heading names it, so the bar has no title. */}
-        <Show when={panes().length > 1}>
+        <Show when={panes().length > 1} fallback={<div class="pane-title"><span>{title()}</span></div>}>
           <DropdownMenu>
             <DropdownMenuTrigger class="pane-title pane-pick" aria-label={`Panes: ${title()}`}>
               <span>{title()}</span><ChevronDown size={16} aria-hidden="true" />

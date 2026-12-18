@@ -2,11 +2,12 @@
 import { describe, it, expect, vi, afterEach, beforeAll } from "vitest";
 import { render } from "solid-js/web";
 import { Store } from "../src/store";
-import { fakeServer, memoryStorage } from "./fake_server.js";
+import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import { Shell } from "../src/screens/shell";
 import { screen } from "./screen_media";
 import { watchKeyboardInset } from "../src/ui/keyboard-inset";
 import { preload } from "./preload";
+import { saveEink } from "../src/eink";
 
 beforeAll(() => preload("screens/today", "screens/views", "screens/pages"));
 
@@ -24,6 +25,93 @@ async function mount(options = {}) {
 }
 
 describe("the phone shell", () => {
+  it("marks the root as the phone layout on a phone and on the Nomad, and not on a desktop", async () => {
+    for (const [width, height, pointer, phone] of [[360, 780, "coarse", "on"], [749, 998, "coarse", "on"], [1280, 800, "fine", "off"]] as const) {
+      screen(width, height, pointer);
+      const { dispose } = await mount();
+      expect(document.documentElement.dataset.phone).toBe(phone);
+      dispose();
+      expect(document.documentElement.dataset.phone).toBeUndefined();
+    }
+  });
+
+  it("leaves Back and Forward out of an installed phone's bar, still numbering the history for the system Back, and keeps them on e-ink", async () => {
+    screen(360, 780, "coarse");
+    const phoneMedia = window.matchMedia;
+    vi.stubGlobal("matchMedia", (query: string) => (query.includes("display-mode: standalone") ? { ...phoneMedia("(pointer: coarse)"), media: query } : phoneMedia(query)));
+    const { root, dispose } = await mount();
+    const bar = () => root.querySelector(".mobile-bar")!;
+    const firstButton = () => bar().querySelector("button")!.getAttribute("aria-label");
+    expect(firstButton()).toBe("Open sidebar");
+    const { canGoBack } = await import("../src/history_nav");
+    // The shell loads the history code on its own; it numbers the steps once loaded.
+    await import("../src/ui/history-buttons");
+    await new Promise((r) => setTimeout(r, 20));
+    [...root.querySelectorAll<HTMLElement>(".bottom-nav > *")].find((el) => el.textContent?.includes("Lists"))!.click();
+    await vi.waitFor(() => expect(canGoBack()).toBe(true));
+    expect(bar().querySelector("[aria-label='Back']")).toBeNull();
+    dispose();
+
+    saveEink(true);
+    const eink = await mount();
+    await vi.waitFor(() => expect(eink.root.querySelector(".mobile-bar [aria-label='Back']")).not.toBeNull());
+    eink.dispose();
+    saveEink(false);
+  });
+
+  it("leaves extension tabs out of More, as the sidebar lists them", async () => {
+    screen(360, 780, "coarse");
+    const server = fakeServer({});
+    const store = new Store(memoryStorage({
+      server: "https://s", token: "tok", account: "a1",
+      "ext_enabled:a1": '["people"]', "ext_installed:a1": '["people"]',
+      "ext_views:a1": '[{"extensionId":"people","id":"people","name":"People","icon":"users"}]'
+    }), { fetch: server.fetch });
+    await store.refresh();
+    location.hash = "#/today";
+    const root = document.createElement("div");
+    document.body.append(root);
+    const dispose = render(() => <Shell store={store} />, root);
+    root.querySelector<HTMLElement>(".mobile-bar [aria-label='More']")!.click();
+    const rows = await vi.waitFor(() => {
+      const found = [...document.querySelectorAll(".more-list .more-row")].map((r) => r.textContent?.trim());
+      expect(found).toContain("Settings");
+      return found;
+    });
+    expect(rows).not.toContain("People");
+    expect([...root.querySelectorAll(".side a")].some((a) => a.textContent?.includes("People"))).toBe(true);
+    dispose();
+  });
+
+  it("docks the changes to review in the row above the bottom bar while none of their rows is in view", async () => {
+    screen(360, 780, "coarse");
+    const server = fakeServer({});
+    server.me.user.ai_enabled = true;
+    const add = (id: string, title: string) => ({ id, tool: "tasks_create", summary: `Add task “${title}”`, arguments: { title } });
+    const ai = fakeAi(server, [add("a1", "Call the dentist"), add("a2", "Book a haircut")], { saved: true });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: ai.fetch });
+    await store.refresh();
+    location.hash = "#/settings";
+    const root = document.createElement("div");
+    document.body.append(root);
+    const dispose = render(() => <Shell store={store} />, root);
+    const strip = await vi.waitFor(() => root.querySelector<HTMLElement>(".app > .ai-review-bar") ?? Promise.reject(new Error("no strip")));
+    expect(strip.textContent).toBe("2 changes to review" + "Review");
+    // The strip comes before the bottom bar, as a row of the shell, not inside the content.
+    expect(strip.nextElementSibling?.matches(".bottom-nav")).toBe(true);
+    dispose();
+  });
+
+  it("names the screen in the bar with one pane, and an open note as Notes", async () => {
+    screen(360, 780, "coarse");
+    const { root, dispose } = await mount({ pages: [{ id: "p1", kind: "page", title: "Meeting notes: Q1 planning", updated_at: "2026-11-01T10:00:00Z" }] });
+    const title = () => root.querySelector(".mobile-bar .pane-title")?.textContent;
+    await vi.waitFor(() => expect(title()).toBe("Today"));
+    location.hash = "#/page/p1";
+    await vi.waitFor(() => expect(title()).toBe("Notes"));
+    dispose();
+  });
+
   it("goes to Lists and Notes from the bottom bar and marks each current, Notes also on an open note", async () => {
     screen(390, 844, "coarse");
     const { root, dispose } = await mount();

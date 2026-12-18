@@ -219,6 +219,10 @@ export function Shell(props: { store: Store }) {
   const onNarrow = () => setNarrow(!!narrowQuery?.matches);
   narrowQuery?.addEventListener("change", onNarrow);
   onCleanup(() => narrowQuery?.removeEventListener("change", onNarrow));
+  // The phone layout as one root attribute, so that CSS for phones keys off
+  // `:root[data-phone="on"]` rather than repeating the media query.
+  createEffect(() => { document.documentElement.dataset.phone = narrow() ? "on" : "off"; });
+  onCleanup(() => { delete document.documentElement.dataset.phone; });
   const aiLayout = createMemo(() => effectiveAiLayout(savedAiLayout(), narrow()));
   createEffect(on(aiLayout, () => setAiOpen(false), { defer: true }));
   const opens = () => aiLayout() === "docked" || aiLayout() === "command";
@@ -369,14 +373,20 @@ export function Shell(props: { store: Store }) {
   const [eink, setEink] = createSignal(einkOn());
   onCleanup(onDisplayChange(() => setEink(einkOn())));
   // Back and Forward where no browser toolbar offers them: the apps, e-ink
-  // mode and the installed web app. Their code loads only there.
+  // mode and the installed web app. Their code loads only there. A phone
+  // has its own Back, so its bar leaves them out for the title's room, but
+  // the history still starts: Android's Back steps through it.
   const installed = !!window.matchMedia?.("(display-mode: standalone)").matches;
-  const historyShown = () => inTauri() || installed || eink();
+  const historyUsed = () => inTauri() || installed || eink();
+  const historyShown = () => eink() || (historyUsed() && !narrow());
   // Loading starts the numbering again, so after a sign-in Back stops there.
-  const HistoryButtons = lazy(() => import("../ui/history-buttons").then((m) => {
+  let historyModule: Promise<typeof import("../ui/history-buttons")> | undefined;
+  const loadHistory = () => (historyModule ??= import("../ui/history-buttons").then((m) => {
     pushRoute = m.startHistory(isMac(), desktopKeys(), s);
-    return { default: m.HistoryButtons };
+    return m;
   }));
+  createEffect(() => { if (historyUsed()) void loadHistory(); });
+  const HistoryButtons = lazy(() => loadHistory().then((m) => ({ default: m.HistoryButtons })));
   const historyControls = (size: "md" | "touch" = "md") => <Show when={historyShown()}><HistoryButtons size={size} /></Show>;
   // On an e-ink display the Notes screen is the notes list, so the Notes
   // panel beside it closes and the Notes link shows in the icon column.
@@ -746,7 +756,8 @@ export function Shell(props: { store: Store }) {
   }, []);
   // The phone's More sheet lists what the bottom and top bars don't show.
   // Focus has its own row there, with the running timer.
-  const moreItems = createMemo(() => navItems().filter((item) => !BOTTOM_ROUTES.includes(item.route) && item.route !== "search" && item.route !== "focus"));
+  // Extension views are left out: the sidebar drawer lists them.
+  const moreItems = createMemo(() => navItems().filter((item) => !BOTTOM_ROUTES.includes(item.route) && item.route !== "search" && item.route !== "focus" && !("extensionId" in item && item.extensionId)));
   const unreadBadge = () => {
     const n = store().attentionCount;
     return n > 9 ? "9+" : String(n);

@@ -136,16 +136,25 @@ export function Pages(props: { store: Store; nav: Pick<Nav, "page" | "newPage" |
     setView("list");
     queueMicrotask(() => tree?.create(kind));
   };
+  // On a phone the view switch is an item in the More menu.
+  const phone = useMedia(NARROW);
+  const viewAction = () => (view() === "gallery"
+    ? { label: "List view", icon: List, collapse: "full" as const, run: () => chooseView("list") }
+    : { label: "Gallery view", icon: LayoutGrid, collapse: "full" as const, run: () => chooseView("gallery") });
   return (
     <>
       <header class="notes-head">
-        <h1>{folderPage()?.title || "Notes"}</h1>
+        {/* The phone's top bar already says "Notes"; a folder's name adds to it. */}
+        <h1 classList={{ "repeats-bar": !folderPage() }}>{folderPage()?.title || "Notes"}</h1>
         <div class="actions">
-          <Segmented class="icon-segment notes-view" label="Show notes as" value={view()} onChange={chooseView} options={[
-            ["gallery", <LayoutGrid size={16} aria-hidden="true" />, "Gallery view"],
-            ["list", <List size={16} aria-hidden="true" />, "List view"]
-          ]} />
+          <Show when={!phone()}>
+            <Segmented class="icon-segment notes-view" label="Show notes as" value={view()} onChange={chooseView} options={[
+              ["gallery", <LayoutGrid size={16} aria-hidden="true" />, "Gallery view"],
+              ["list", <List size={16} aria-hidden="true" />, "List view"]
+            ]} />
+          </Show>
           <OverflowMenu actions={[
+            ...(phone() ? [viewAction()] : []),
             { label: "Today's note", icon: NotebookPen, title: "Open today's daily note", run: () => props.nav.daily() },
             { label: "New note", icon: Plus, primary: true, run: () => props.nav.newPage(undefined, folder() ?? undefined), options: [
               { label: "New note", icon: FilePlus, run: () => props.nav.newPage(undefined, folder() ?? undefined) },

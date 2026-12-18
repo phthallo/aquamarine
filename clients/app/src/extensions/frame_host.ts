@@ -12,6 +12,7 @@ import { runFrame } from "./frame.js";
 import { RELAY, type Port } from "./sandbox";
 import { themeLook } from "../theme";
 import { COLOR_MIX, withoutColorMix } from "../color_mix_fallback";
+import { NARROW } from "../ui/responsive";
 
 // A "card" is a widget on a Today card, which has no height of its own and
 // grows to its content like a view.
@@ -45,9 +46,12 @@ const FRAME_CSS: Record<FrameKind, string> = {
 
 // The size attributes of the tile holding `el` (see ui/responsive.ts), for
 // the frame's stylesheet, which cannot see the app's elements.
+// `phone` mirrors the root's data-phone, read from the query itself so that
+// it never depends on whether the shell has updated the attribute yet.
+const phoneQuery = typeof window.matchMedia === "function" ? window.matchMedia(NARROW) : null;
 function tileOf(el: HTMLElement) {
   const tile = el.closest<HTMLElement>("[data-tile]");
-  return { t: "tile", tile: tile?.dataset.tile ?? "full", short: tile?.dataset.tileShort != null, wide: tile?.dataset.tileWide != null };
+  return { t: "tile", tile: tile?.dataset.tile ?? "full", short: tile?.dataset.tileShort != null, wide: tile?.dataset.tileWide != null, phone: !!phoneQuery?.matches };
 }
 
 const SCRIPT = [
@@ -162,6 +166,7 @@ export function sandboxedFrame(kind: FrameKind, ownCss: () => string = () => "")
     if (lastRender) send(lastRender);
   });
   document.addEventListener("tilechange", retile);
+  phoneQuery?.addEventListener("change", retile);
   const frame: Frame = {
     el: iframe,
     post: (m) => {
@@ -171,7 +176,7 @@ export function sandboxedFrame(kind: FrameKind, ownCss: () => string = () => "")
       send(m);
     },
     onMessage: (fn) => { toHost = fn; },
-    destroy: () => { live.delete(frame); document.removeEventListener("tilechange", retile); channel?.port1.close(); channel = null; toHost = null; iframe.remove(); }
+    destroy: () => { live.delete(frame); document.removeEventListener("tilechange", retile); phoneQuery?.removeEventListener("change", retile); channel?.port1.close(); channel = null; toHost = null; iframe.remove(); }
   };
   live.add(frame);
   return frame;

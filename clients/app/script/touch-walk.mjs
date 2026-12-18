@@ -15,6 +15,8 @@
 //   lists-drag       the lifted row follows the finger, a gap opens, the drop moves it
 //   hold-menu        a still hold opens the row's menu: a sheet with its title on a
 //                    narrow screen, a menu under the row on a tablet
+//   notes-hold       on a phone a Notes row is at least 44 px with no ⋯ button, and a
+//                    still hold opens the row's menu without opening the note
 //   keyboard-bar     a focused note docks the toolbar with 44 px buttons; More opens
 //                    the second row; Hide keyboard blurs the editor
 //   canvas-connect   Connect, then a tap on a card connects and a tap on a spot leaves
@@ -226,6 +228,27 @@ for (const size of sizes) {
     await shot();
   });
 
+  await scene(size, "notes-hold", async ({ page, cdp, check, shot }) => {
+    // The list view, not e-ink's default gallery; Notes reads it when it opens.
+    await go(page, "today");
+    await page.evaluate(() => localStorage.setItem("aquamarine.notes-view", "list"));
+    await go(page, "pages");
+    const row = page.locator(".page-tree .tree-row.note:visible").first();
+    const b = await row.boundingBox();
+    if (narrow) {
+      check(b.height >= 44, `rows ${Math.round(b.height)} px`);
+      check(!(await row.locator(".tree-menu").isVisible()), "the row still shows its ⋯ button");
+    }
+    await touch(cdp, "touchStart", [middle(b)]);
+    await page.waitForTimeout(700);
+    await touch(cdp, "touchEnd", []);
+    await page.waitForTimeout(400);
+    const items = await page.locator("[role=menu] [role=menuitem]").allTextContents();
+    check(items.some((t) => t.includes("Rename")), `no row menu (${items.join(", ")})`);
+    check(page.url().includes("#/pages"), "the note opened as well");
+    await shot();
+  });
+
   await scene(size, "keyboard-bar", async ({ page, check, shot }) => {
     await go(page, `page/${note.id}`);
     const ed = await box(page, ".ProseMirror");
@@ -364,7 +387,9 @@ for (const size of sizes) {
 
   await scene(size, "canvas-controls", async ({ page, check, shot }) => {
     await go(page, `page/${canvas.id}`);
-    const rects = await page.evaluate(() => [".canvas-ink-tools", ".canvas-zoom"].map((s) => { const r = document.querySelector(s)?.getBoundingClientRect(); return r && { x: r.x, right: r.right, y: r.y, bottom: r.bottom }; }));
+    // The toolbar's controls, not its box: on phones and e-ink the box is a
+    // full-width strip that the zoom control sits on.
+    const rects = await page.evaluate(() => [".canvas-ink-tools > :last-child", ".canvas-zoom"].map((s) => { const r = document.querySelector(s)?.getBoundingClientRect(); return r && { x: r.x, right: r.right, y: r.y, bottom: r.bottom }; }));
     check(rects.every(Boolean), "no toolbar or zoom pill");
     const [tools, zoom] = rects;
     if (tools && zoom) check(!(tools.x < zoom.right && zoom.x < tools.right && tools.y < zoom.bottom && zoom.y < tools.bottom), `the toolbar (..${Math.round(tools.right)}) runs under the zoom pill (${Math.round(zoom.x)}..)`);

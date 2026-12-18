@@ -21,7 +21,8 @@ export const NARROW_WIDTH = 260;
 export const COMPACT_SCREEN_WIDTH = 340;
 
 // The window, not a tile: below this width, and on a phone held sideways,
-// the app takes its phone layout. The phone sections of app.css repeat it.
+// the app takes its phone layout. The shell mirrors it as
+// `:root[data-phone="on"]`, which phone rules in app.css key off.
 export const NARROW = "(max-width: 767.98px), (pointer: coarse) and (max-height: 500px)";
 export const COARSE = "(pointer: coarse)";
 // A phone: taps open in place, and settings for double clicks and panes hide.

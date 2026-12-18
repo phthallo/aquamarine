@@ -226,6 +226,16 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
   [data-panels="rounded"] .app .side { margin: 0; border-radius: 0 var(--panel-radius) var(--panel-radius) 0; }
   [data-panels="rounded"] .app > .mobile-bar { border-bottom: 0; background: none; }
 }
+/* In the phone layout a screen runs edge to edge: Panels draws no frame, as
+   a gap and border cost a 360px screen about 22px a side. */
+:root[data-phone="on"][data-panels="rounded"] .app { --gap: 0px; --panel-radius: 0px; background: var(--bg); }
+:root[data-phone="on"][data-panels="rounded"] .app > .content { padding-inline: env(safe-area-inset-left) env(safe-area-inset-right); }
+:root[data-phone="on"][data-panels="rounded"] :is(.leaf, .workspace.inside > *) { border: 0; }
+:root[data-phone="on"][data-panels="rounded"] .app > .mobile-bar { border-bottom: 1px solid var(--line); background: var(--surface-2); }
+:root[data-phone="on"][data-panels="rounded"] .bottom-nav { background: var(--surface-2); }
+:root[data-phone="on"] :is(.page, .page.wide) { padding: 12px 16px 24px; }
+:root[data-phone="on"] .mobile-bar .pane-title { font-size: var(--text-lg); }
+:root[data-phone="on"][data-eink="on"] :is(.page, .page.wide) { padding-bottom: 16px; }
 
 /* Workspace: a tree of splits around the main view. Every leaf and divider
    is a child of one .tiles box, placed by the rectangle workspace.tsx
@@ -622,7 +632,7 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
    navigation bar and its More sheet hold the rest. */
 .mobile-bar, .drawer-scrim { display: none; }
 @media (max-width: 767.98px), (pointer: coarse) and (max-height: 500px) {
-  .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr) auto auto auto; }
+  .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr) auto auto auto auto; }
   .app > .mobile-bar { grid-row: 1; display: flex; align-items: center; gap: 2px; min-width: 0; height: calc(48px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) max(4px, env(safe-area-inset-right)) 0 max(4px, env(safe-area-inset-left)); border-bottom: 1px solid var(--line); background: var(--surface-2); }
   .app > .sync-banner { grid-row: 2; grid-column: 1; }
   .app > .content { grid-row: 3; grid-column: 1; padding-inline: env(safe-area-inset-left) env(safe-area-inset-right); }
@@ -630,7 +640,7 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
   .app > .today-tray { grid-row: 4; grid-column: 1; }
   .app > .today-tray.docked { padding-inline: max(16px, env(safe-area-inset-left)) max(16px, env(safe-area-inset-right)); }
   .app > .ai-bar { grid-row: 5; grid-column: 1; max-height: 55vh; }
-  .app > .bottom-nav { grid-row: 6; grid-column: 1; }
+  .app > .bottom-nav { grid-row: 7; grid-column: 1; }
   .mobile-bar .icon-btn { flex: none; }
   .mobile-bar .pane-switch-slot { flex: 1; min-width: 0; align-self: stretch; display: flex; align-items: center; }
   /* Starts under the note strip (--note-h), which already covers the top inset. */
@@ -1032,7 +1042,7 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
 @media (hover: hover) and (pointer: fine) { .page-tree .tree-menu:hover { background: var(--state-hover); color: var(--ink); } }
 .page-tree [data-menu-trigger][data-expanded] { background: var(--surface); color: var(--ink); }
 .page-tree [data-menu-trigger][data-expanded] .tree-menu { opacity: 1; }
-/* iOS sends no contextmenu on a long press, so this button is the only way in. */
+/* Touch screens without hover keep the button in view; phones hide it below. */
 @media (hover: none) { .page-tree .tree-menu { opacity: 1; } }
 /* With a mouse the hidden row buttons leave the layout, so titles use the
    row's full width until it is hovered or focused. */
@@ -1070,6 +1080,12 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
 .page-tree .tags { display: inline-flex; gap: 4px; min-width: 0; max-width: 50%; }
 .page-tree .tags .chip { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .page-tree .when { font-size: var(--text-xs); color: var(--ink-3); }
+/* Phones: one 44px line per row, with tags as quiet text. The ⋯ button
+   goes: a long press opens the same menu (ui/press.ts), as do Shift+F10
+   and the ContextMenu key on the focused row. */
+:root[data-phone="on"] .page-tree :is(.tree-row, .tree-section-head) { min-height: 44px; padding-block: 0; }
+:root[data-phone="on"] .page-tree .tree-menu { display: none; }
+:root[data-phone="on"] .page-tree .tags .chip { padding: 0; background: none; color: var(--ink-3); }
 /* Star or unstar a note: an outline star on hover, kept in view on the Notes
    screen once starred. The sidebar lists starred notes above the tree. */
 .page-tree .tree-star { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; flex: none; padding: 0; border: 0; border-radius: var(--radius-sm); background: none; color: var(--ink-3); cursor: pointer; opacity: 0; }
@@ -2210,6 +2226,10 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .settings-list-row:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .settings-list-row .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .settings-list-row > svg { flex: none; color: var(--ink-3); }
+/* On phones the sections are a plain list: dividers between rows, no box. */
+:root[data-phone="on"] .settings .settings-list { gap: 12px; }
+:root[data-phone="on"] .settings-list ul { border: 0; border-radius: 0; background: none; }
+:root[data-phone="on"] .settings-list-heading, :root[data-phone="on"] .settings .settings-list-row { padding-inline: 0; }
 .page > header.settings-section-head { flex-direction: column; align-items: flex-start; gap: 4px; }
 .settings-back { display: inline-flex; align-items: center; gap: 4px; min-height: 44px; margin-left: -10px; padding: 0 10px 0 4px; border-radius: var(--radius); color: var(--accent-text); font-size: var(--text-base); text-decoration: none; }
 @media (hover: hover) and (pointer: fine) { .settings-back:hover { background: var(--state-hover); } }
@@ -3156,7 +3176,7 @@ body:has(.today-tray .composer, .canvas-page) .ai-pill-ask:not(:focus-within, :h
 
 .ext-list { margin: 0; padding-left: 20px; line-height: 1.7; list-style: disc; }
 .ext-chips { list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
-.ext-chips > li { border: 1px solid var(--line); border-radius: 999px; padding: 1px 10px; font-size: var(--text-sm); color: var(--ink-2); }
+.ext-chips > li { border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 1px 10px; font-size: var(--text-sm); color: var(--ink-2); }
 .ext-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; margin-bottom: 12px; color: var(--ink-2); font-size: var(--text-base); }
 .ext-facts-list { display: grid; grid-template-columns: max-content 1fr; gap: 6px 20px; margin: 0 0 8px; font-size: var(--text-base); }
 .ext-facts-list dt { color: var(--ink-3); }
@@ -3477,6 +3497,19 @@ button.ext-more { display: flex; margin: 12px auto 0; }
 @media (hover: hover) and (pointer: fine) { .week .head .day-note:hover { color: var(--ink); background: var(--surface-2); } }
 /* Fit day: the grid takes exactly the scroll area's height. */
 .calendar-page .week.fit { flex: 1 0 0; min-height: 0; }
+/* On phones the grid runs to the screen's edges with no box. The range
+   heading takes the phone heading size set further down. */
+:root[data-phone="on"] .widget-body.screen > .page.calendar-page, :root[data-phone="on"] .main > .page.wide.calendar-page { padding-inline: 0; }
+:root[data-phone="on"] .calendar-page > :not(.week-wrap) { margin-inline: 16px; }
+:root[data-phone="on"] .calendar-page .week-wrap { border: 0; border-radius: 0; }
+:root[data-phone="on"] .calendar-page .week > .head:first-child { border-left: 0; }
+/* Focus on phones: the offer and the running task sit on the page, not in a card. */
+:root[data-phone="on"] .focus-card { border: 0; border-radius: 0; background: none; }
+:root[data-phone="on"] .focus-offer { padding-inline: 0; }
+:root[data-phone="on"] .focus-offer .footer { margin-inline: 0; }
+:root[data-phone="on"] .focus-card :is(.chips, .title-row, .meta, .subtasks) { padding-inline: 0; }
+:root[data-phone="on"] .focus-card .meter { margin-inline: 0; }
+:root[data-phone="on"] .focus-card .footer { padding-inline: 0; border-top: 0; }
 /* The focus screen centres in its pane rather than in the window. */
 .page:has(> .focus) { display: flex; flex-direction: column; min-height: 100%; box-sizing: border-box; }
 .page > .focus { flex: 1; min-height: 0; justify-content: safe center; }
@@ -3494,8 +3527,11 @@ button.ext-more { display: flex; margin: 12px auto 0; }
 /* Sized to its labels there, so each button is as wide as its own label. */
 [data-tile="compact"] .settings .row:not(.block) > .segment > button { flex: 1 0 auto; }
 [data-tile="compact"] .settings .row:not(.block) > :is(input:is([type="text"], [type="email"], [type="url"], [type="password"], [type="search"]), form.row) { flex-basis: 100%; width: 100%; margin-left: 0; }
+/* Wrapped, a column's line is as wide as its widest item, so the device-name
+   field and its Add button would run past the pane. */
+:is([data-tile="medium"], [data-tile="compact"]) .settings .row.add-row { flex-wrap: nowrap; }
 /* A checkbox or switch stays on its label's line, however long the hint. */
-:is([data-tile="medium"], [data-tile="compact"]) .settings .row:has(> input[type="checkbox"], > .switch-cell) { flex-wrap: nowrap; }
+:is([data-tile="medium"], [data-tile="compact"]) .settings .row:has(> input[type="checkbox"], > .switch-cell, > .pref-switch) { flex-wrap: nowrap; }
 [data-tile="medium"] :is(.page, .page.wide) { padding: 20px 16px 48px; }
 [data-tile="medium"] .page > header h1 { font-size: var(--text-3xl); }
 [data-tile="compact"] :is(.page, .page.wide) { padding: 16px 12px 40px; }
@@ -3621,6 +3657,9 @@ details.ext-more > summary.ext-more-button,
    frame's width stands in for the window's. */
 @media (max-width: 767.98px), (pointer: coarse) and (max-height: 500px) {
   .ext-html > header .btn-primary { border-color: var(--line-strong); background: var(--bg); color: var(--ink); }
+  /* Icon-only, it is a plain icon in the accent colour. Extension frames
+     don't get data-phone, so this keys off the media query too. */
+  :is([data-tile="compact"] .btn-primary.ext-adaptive[data-icon-only], [data-tile="medium"] .btn-primary.ext-adaptive[data-icon-only="medium"]) { border-color: transparent; background: transparent; color: var(--accent-text); }
 }
 @media (hover: hover) and (pointer: fine) {
   li:not(:hover, :focus-within) > .ext-row-menu > details.ext-more:not([open]) { opacity: 0; }
@@ -3666,8 +3705,11 @@ main h1[tabindex="-1"]:focus { outline: none; }
   /* The command box's result line. --bnav-h is the bottom bar's height with
      its safe-area padding, 0 while it is hidden. */
   .ai-receipt { bottom: calc(max(var(--bnav-h, 0px), env(safe-area-inset-bottom)) + 16px); }
-  .ai-review-bar { position: fixed; left: 50%; bottom: calc(max(var(--bnav-h, 0px), env(safe-area-inset-bottom)) + 8px); z-index: var(--z-fixed); transform: translateX(-50%); min-height: 36px; padding: 0 14px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); box-shadow: var(--shadow); color: var(--ink); font: inherit; font-size: var(--text-sm); font-weight: 500; white-space: nowrap; cursor: pointer; }
-  .ai-review-bar:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  /* A row of the shell's grid above the bottom bar, not over the content. */
+  .app > .ai-review-bar { grid-row: 6; grid-column: 1; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; padding: 0 max(16px, env(safe-area-inset-right)) 0 max(16px, env(safe-area-inset-left)); border: 0; border-top: 1px solid var(--line); background: var(--surface-2); color: var(--ink-2); font: inherit; font-size: var(--text-sm); text-align: left; cursor: pointer; }
+  .ai-review-bar .ai-review-go { color: var(--accent-text); font-weight: 600; }
+  :root:is([data-keyboard], [data-writing]) .app > .ai-review-bar { display: none; }
+  .ai-review-bar:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 }
 
 /* The Notes screen's heading; the gallery's own styles load with it
@@ -3676,3 +3718,18 @@ main h1[tabindex="-1"]:focus { outline: none; }
 .notes-head h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .notes-head .actions { flex: none; gap: 8px; }
 .notes-view.segment button { justify-content: center; }
+
+/* Phones: the top bar names the screen. A heading that repeats it
+   (.repeats-bar) stays only for screen readers; one that adds to it, such
+   as a date range, a folder or a settings section, is smaller. An
+   extension view's heading repeats the tab's name, as in a compact tile;
+   frames get data-phone from frame_host.ts. */
+:root[data-phone="on"] :is(.repeats-bar, .ext-html > header:not(.ext-profile, .ext-record-head) > h1) { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+:root[data-phone="on"] .page > header { margin-bottom: 12px; }
+:root[data-phone="on"] .page > header h1 { font-size: var(--text-lg); }
+:root[data-phone="on"] .page > header.tl-head > .sub { display: inline; }
+:root[data-phone="on"] .page > header.tl-head > h1.repeats-bar + .sub { color: var(--ink); font-size: var(--text-lg); font-weight: 600; }
+:root[data-phone="on"] .notes-head .actions { margin-left: auto; }
+:root[data-phone="on"] .doc .title-heading { font-size: var(--text-page-title); }
+:root[data-phone="on"] .ext-html > header:not(.ext-profile, .ext-record-head) { margin-bottom: 12px; }
+:root[data-phone="on"] .ext-html > header:not(.ext-profile, .ext-record-head) > .actions { margin-left: auto; }

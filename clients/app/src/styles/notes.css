@@ -16,7 +16,7 @@
 .note-card-locked { display: flex; align-items: center; gap: 8px; color: var(--ink); }
 .note-card-canvas { flex: 1; min-height: 0; width: 100%; fill: var(--surface); stroke: var(--ink-3); stroke-width: 1.5; }
 .note-card-meta { flex: none; display: flex; align-items: center; gap: 8px; min-width: 0; overflow: hidden; white-space: nowrap; color: var(--ink-3); font-size: var(--text-sm); }
-.note-card-tag { padding: 0 8px; border: 1px solid var(--line); border-radius: 999px; color: var(--ink); }
+.note-card-tag { padding: 0 8px; border: 1px solid var(--line); border-radius: var(--radius-sm); color: var(--ink); }
 .note-crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: -8px 0 16px; font-size: var(--text-base); }
 .note-crumbs a { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
 .page-bar { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px; padding-top: 8px; border-top: 1px solid var(--line); }

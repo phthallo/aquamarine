@@ -161,7 +161,7 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
       <Show when={!props.compact}>
         <header ref={head}>
           {/* A project's list is titled as its tab is (workspace.tsx tabName). */}
-          <h1>{props.title || (filter().project_id ? store().projects.get(String(filter().project_id))?.name : "") || "Lists"}</h1>
+          <h1 class="repeats-bar">{props.title || (filter().project_id ? store().projects.get(String(filter().project_id))?.name : "") || "Lists"}</h1>
           <div class="actions">
             <Show when={store().shared && !ownerInMenu()}>
               <Segmented label="Whose tasks" class="task-owner" options={OWNERS} value={owner()} onChange={setOwner} />
