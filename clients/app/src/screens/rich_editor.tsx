@@ -6,6 +6,8 @@ import type { EditorView as RichView } from "prosemirror-view";
 import { schema, fromMarkdown, noteLinkNode, toMarkdown, type Parsed } from "../editor/markdown_doc";
 import { active, createState, createView, insertBlock, markRange, replaceState, runFormat, setLink, KEYS, STEPS, type Format, type TableAction } from "../editor/rich";
 import { markPulse } from "../editor/pulse";
+import { watchPastes, type PasteHost } from "../editor/paste";
+import { pasteOffersPlugin } from "../editor/paste_rich";
 import { slashAt, slashHint, textBeforeCaret, triggerHint } from "../editor/slash";
 import { triggerInsert } from "../editor/triggers";
 import { codeHighlight } from "../editor/code_highlight_rich";
@@ -16,6 +18,7 @@ import type { NoteEdit } from "../attachments";
 import { firstLine, type AttachmentSource, type Open } from "./page_editor_common";
 import { NodeSelection, TextSelection } from "prosemirror-state";
 import { splitBlock } from "prosemirror-commands";
+import { closeHistory } from "prosemirror-history";
 import { parseAnyRef, referenceHref, referenceLabel, referenceMarkdown } from "../references";
 import { MENTION, PROJECT, referencePicker, WIKILINK_CLAIM, type ReferenceSource } from "./reference_picker";
 import { CaretMenu, stepIndex } from "./caret_menu";
@@ -105,7 +108,7 @@ function scrollParent(el: HTMLElement): HTMLElement | null {
 
 // Edit mode: the page formatted as it reads, edited in place. The
 // frontmatter is not part of the editor; the property fields above edit it.
-export function RichEditor(props: { body: string; onBody: (body: string) => void; exists: (title: string) => boolean; onOpen: Open; references?: ReferenceSource | null; suggest?: SuggestSource | null; attachments?: AttachmentSource | null; suggestRef?: (openAtCaret: () => void) => void; ref?: (focus: () => void) => void; scroller?: () => HTMLElement | null | undefined }) {
+export function RichEditor(props: { body: string; onBody: (body: string) => void; exists: (title: string) => boolean; onOpen: Open; references?: ReferenceSource | null; suggest?: SuggestSource | null; paste?: PasteHost | null; attachments?: AttachmentSource | null; suggestRef?: (openAtCaret: () => void) => void; ref?: (focus: () => void) => void; scroller?: () => HTMLElement | null | undefined }) {
   let host!: HTMLDivElement;
   let view: RichView | undefined;
   let parsed: Parsed;
@@ -198,10 +201,37 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
   });
 
   props.suggestRef?.(suggestions.openAtCaret);
+  const paste = watchPastes(() => props.paste ?? null, () => props.suggest ?? null, {
+    caret: () => {
+      try {
+        const c = view!.coordsAtPos(view!.state.selection.head);
+        return new DOMRect(c.left, c.top, 0, c.bottom - c.top);
+      } catch {
+        return null;
+      }
+    },
+    dom: () => view?.dom ?? null,
+    body: () => front + rest,
+    // One step on the undo list that leaves the caret where it was.
+    setBody: (body) => {
+      const [f, r] = splitFrontmatter(body);
+      if (!view || f !== front) { props.onBody(body); return; }
+      const next = fromMarkdown(r).doc;
+      const start = view.state.doc.content.findDiffStart(next.content);
+      if (start == null) return;
+      let { a, b } = view.state.doc.content.findDiffEnd(next.content)!;
+      const overlap = start - Math.min(a, b);
+      if (overlap > 0) { a += overlap; b += overlap; }
+      view.dispatch(closeHistory(view.state.tr.replace(start, a, next.slice(start, b))));
+    },
+    inCode: () => !!view?.state.selection.$from.parent.type.spec.code,
+    focus: () => view?.focus()
+  });
   const options = {
     placeholder: "Start writing",
     exists: (title: string) => props.exists(title),
     plugins: [
+      pasteOffersPlugin(paste),
       richSuggestions(suggestions.hooks),
       slashHint({ shown: () => !coarse(), onOpen: (from) => { if (view) openInsert(view, from); } }),
       triggerHint({ chars: () => picker.chars(), shown: () => !coarse(), onOpen: () => { if (view) picker.openHere(typed(view)); } }),

@@ -1,0 +1,8 @@
+/* The row of offers under a paste in a note (editor/paste_offers.tsx). */
+.paste-offers { position: fixed; z-index: var(--z-popover); max-width: min(560px, calc(100vw - 16px)); padding: 4px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); font-family: var(--font); font-size: var(--text-sm); }
+.paste-offers-row { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.paste-offers .reading-chips { flex: 1 1 auto; }
+@media (pointer: coarse) {
+  .paste-offers .reading-chip { min-height: 44px; padding-inline: 12px; }
+  .paste-offers .icon-btn { min-width: 44px; min-height: 44px; }
+}

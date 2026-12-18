@@ -63,6 +63,14 @@ export function decide(input: { kind: PolicyKind; p: number; autonomy: Autonomy;
   return worth > interruptCost(input.moment) ? "show" : "hide";
 }
 
+// Whether a paste offer (editor/paste_offers.tsx) shows in the row under
+// the paste. The paste is finished, so the moment is "settle". An offer is
+// applied only when picked, so "auto" shows it like "suggest"; "off" hides
+// it. A link card counts as "link".
+export function offerAfterPaste(kind: PolicyKind, p: number, autonomy: Autonomy, counts?: Counts): boolean {
+  return decide({ kind, p, autonomy, moment: "settle", counts }) !== "hide";
+}
+
 // Whether linking the words to an existing record (likely the same thing
 // with probability `same`) is worth more than making a new `kind` record
 // (wanted with probability `p`). A new record that turns out to be a

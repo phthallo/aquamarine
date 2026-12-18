@@ -1,3 +1,7 @@
+import type { Store } from "../store";
+import type { SuggestSource } from "../screens/note_suggestions";
+import { nextTask } from "../next_task";
+
 // A table cell holds one line of text, so the paragraphs Google Docs and
 // Word put in each cell are joined with spaces; otherwise the parser closes
 // the table at the first paragraph. A Markdown table always has a header
@@ -93,20 +97,75 @@ export function pastedFiles(data: Pick<DataTransfer, "files" | "getData"> | null
   return [];
 }
 
-// Smart paste (plan B3), not built yet. Text pasted as text always lands
-// as typed; this names what else it could become, for reading chips
-// (U2) offered through suggest_policy.ts and never applied on their own.
-// It needs the intent reader (F3) to read lines as tasks and dates as
-// events from core through wasm, and `web.read` (F7) to title a pasted
-// address. Both editors' paste handlers call it with the pasted text and
-// where it landed once those exist; until then it offers nothing.
-export interface PasteOffer {
-  kind: "tasks" | "card" | "event";
-  // The pasted text the offer reads, as offsets into `text`.
-  from: number;
-  to: number;
+// Smart paste (plan B3). Pasted text always lands as typed. Afterwards a
+// row of reading chips under the caret offers what else it could become
+// (paste_offers.tsx, loaded on the first paste); nothing changes until one
+// is picked. Each editor reports its pastes, edits and keys through
+// paste_rich.ts or paste_source.ts.
+
+// The note the editor shows, from the page screen. Without one (a canvas
+// card) nothing is offered.
+export interface PasteHost {
+  store: Store;
+  pageId: () => string | null;
 }
 
-export function pasteOffers(_text: string): PasteOffer[] {
-  return [];
+// What the chip row needs of the editor. The note's text is read and
+// written whole, as Markdown, so both editors share one way to change it.
+export interface PasteEditor {
+  caret: () => DOMRect | null;
+  // The element the row's position follows as it scrolls.
+  dom: () => HTMLElement | null;
+  body: () => string;
+  // Writes the whole note as one edit of the editor's own.
+  setBody: (body: string) => void;
+  // The caret is in code, where a paste is offered nothing.
+  inCode: () => boolean;
+  focus: () => void;
+}
+
+export interface PasteRow { key: (e: KeyboardEvent) => boolean; close: () => void }
+
+export interface PasteWatch {
+  pasted: (text: string) => void;
+  // Any other edit or caret move: the row closes.
+  changed: () => void;
+  key: (e: KeyboardEvent) => boolean;
+  close: () => void;
+}
+
+// Longer pastes are documents: no row (paste_detect.ts MAX_CHARS).
+const MAX_PASTE = 20_000;
+
+export function watchPastes(host: () => PasteHost | null, suggest: () => SuggestSource | null, editor: PasteEditor): PasteWatch {
+  let row: PasteRow | null = null;
+  let seq = 0;
+  const close = () => {
+    seq++;
+    row?.close();
+    row = null;
+  };
+  return {
+    pasted(text) {
+      close();
+      const h = host();
+      const s = suggest();
+      if (!h || !s || !text.trim() || text.length > MAX_PASTE || editor.inCode()) return;
+      const n = seq;
+      // After the paste's own transaction and layout, so the caret is where
+      // the text ended.
+      nextTask(() => {
+        void import("./paste_offers").then(async (m) => {
+          if (n !== seq) return;
+          let opened: PasteRow | null = null;
+          opened = await m.openPasteOffers(text, h, s, editor, () => { if (row && row === opened) row = null; });
+          if (n !== seq) opened?.close();
+          else row = opened;
+        }).catch(() => {});
+      });
+    },
+    changed: close,
+    key: (e) => row?.key(e) ?? false,
+    close
+  };
 }

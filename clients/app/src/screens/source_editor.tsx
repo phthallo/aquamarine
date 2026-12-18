@@ -1,8 +1,11 @@
 import { createEffect, on, onCleanup, onMount } from "solid-js";
 import type { EditorView as SourceView } from "@codemirror/view";
 import { Transaction } from "@codemirror/state";
+import { isolateHistory } from "@codemirror/commands";
 import { createSource, syncSource } from "../editor/source";
 import { refreshSourceSuggestions, sourceSuggestions } from "../editor/suggest_source";
+import { watchPastes, type PasteHost } from "../editor/paste";
+import { pasteOffersExtension } from "../editor/paste_source";
 import { noteSuggestions, type SuggestSource } from "./note_suggestions";
 import type { NoteEdit } from "../attachments";
 import { referenceMarkdown } from "../references";
@@ -13,7 +16,7 @@ import { sourceTextBefore, sourceTriggerHint } from "../editor/source_trigger";
 import { COARSE, useMedia } from "../ui/responsive";
 
 // Source mode: the whole body, frontmatter included, as Markdown text.
-export function SourceEditor(props: { body: string; onBody: (body: string) => void; references?: ReferenceSource | null; suggest?: SuggestSource | null; attachments?: AttachmentSource | null; suggestRef?: (openAtCaret: () => void) => void; ref?: (focus: () => void) => void }) {
+export function SourceEditor(props: { body: string; onBody: (body: string) => void; references?: ReferenceSource | null; suggest?: SuggestSource | null; paste?: PasteHost | null; attachments?: AttachmentSource | null; suggestRef?: (openAtCaret: () => void) => void; ref?: (focus: () => void) => void }) {
   let host!: HTMLDivElement;
   let view: SourceView | undefined;
   const coarse = useMedia(COARSE);
@@ -48,6 +51,32 @@ export function SourceEditor(props: { body: string; onBody: (body: string) => vo
     end: () => view?.state.doc.length ?? 0
   });
   props.suggestRef?.(suggestions.openAtCaret);
+  const paste = watchPastes(() => props.paste ?? null, () => props.suggest ?? null, {
+    caret: () => {
+      const c = view?.coordsAtPos(view.state.selection.main.head);
+      return c ? new DOMRect(c.left, c.top, 0, c.bottom - c.top) : null;
+    },
+    dom: () => view?.dom ?? null,
+    body: () => view?.state.doc.toString() ?? props.body,
+    // Only the changed span, so the caret and the undo list stay.
+    setBody: (body) => {
+      if (!view) { props.onBody(body); return; }
+      const now = view.state.doc.toString();
+      let start = 0;
+      while (start < now.length && start < body.length && now[start] === body[start]) start++;
+      let end = now.length;
+      let to = body.length;
+      while (end > start && to > start && now[end - 1] === body[to - 1]) { end--; to--; }
+      if (start === end && start === to) return;
+      view.dispatch({ changes: { from: start, to: end, insert: body.slice(start, to) }, annotations: isolateHistory.of("full") });
+    },
+    inCode: () => {
+      if (!view) return false;
+      const before = view.state.sliceDoc(0, view.state.selection.main.head);
+      return (before.match(/^\s*(?:```|~~~)/gm)?.length ?? 0) % 2 === 1;
+    },
+    focus: () => view?.focus()
+  });
   const picker = referencePicker(() => props.references ?? null, (from, to, claim, match, expect) => {
     if (!view) return;
     if (expect != null && (from < 0 || to > view.state.doc.length || view.state.sliceDoc(from, to) !== expect)) return;
@@ -109,7 +138,7 @@ export function SourceEditor(props: { body: string; onBody: (body: string) => vo
       onFiles: props.attachments ? addFiles : undefined,
       onKey: (e) => picker.key(e) || suggestions.key(e),
       onCursor: (v) => picker.update(typed(v)),
-      extensions: [sourceSuggestions(suggestions.hooks), sourceTriggerHint({ chars: () => picker.chars(), shown: () => !coarse(), onOpen: (v) => picker.openHere(typed(v)) })]
+      extensions: [pasteOffersExtension(paste), sourceSuggestions(suggestions.hooks),sourceTriggerHint({ chars: () => picker.chars(), shown: () => !coarse(), onOpen: (v) => picker.openHere(typed(v)) })]
     });
     view.contentDOM.addEventListener("blur", (e) => { if (!suggestions.holdsFocus(e.relatedTarget)) suggestions.close(); });
     const scrolled = (e: Event) => suggestions.scrolled(e.target);

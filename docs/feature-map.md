@@ -71,6 +71,7 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Route:** `go page/<id>` (for example `go page/new`)
 - **Proof:** `pages.test.tsx`, `note_history.test.tsx`, `publish.test.tsx`, `wikilink_rename.test.ts`; `node script/drive.mjs go page/new screenshot /tmp/x.png`
 - **In the editor:** `@` then Tab (or a name) links a person, note or task, and `+` links a project (`reference_picker.tsx`; `editor.test.ts` "shows Tab to link after a record trigger …", `extensions.test.tsx` "lists people, notes and tasks after @ …"). Fenced code in a known language is coloured in edit mode, read mode and on published pages by core's `markdown/highlight.rs` (`cargo test -p aquamarine-core highlight`, `--test markdown fenced_code`; `editor.test.ts` "colours a code block …", `markdown.test.js` "colours fenced code …").
+- **Smart paste:** paste text into a note in edit or source mode. A chip row under the caret offers "N tasks", "Event · <day>" and "Link card" beside "Text"; Tab reaches it and Enter or a click acts. Code: `editor/paste.ts` (hook), `paste_detect.ts`, `paste_apply.ts`, `paste_offers.tsx` (loaded on the first paste), `suggest_policy.ts` `offerAfterPaste`. Behaviour: [page editor](behaviour/notes/page-editor.md) "Smart paste". Proof: `paste_detect.test.ts`, `paste_apply.test.ts`, `paste_offers.test.tsx`, `paste_editors.test.tsx`.
 
 ### Booking page
 - **Reach:** the publish panel's "Publish as" › Booking page, on a note.

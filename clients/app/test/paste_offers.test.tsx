@@ -1,0 +1,151 @@
+// @vitest-environment jsdom
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { createRoot } from "solid-js";
+import { fireEvent } from "@solidjs/testing-library";
+import { Store } from "../src/store";
+import { fakeServer, memoryStorage } from "./fake_server.js";
+import { suggestSource } from "../src/screens/note_suggestions";
+import { openPasteOffers } from "../src/editor/paste_offers";
+import type { PasteEditor, PasteRow } from "../src/editor/paste";
+import { clearUndo, undoLast } from "../src/notify";
+import { wasmReady } from "../src/wasm";
+import type { Nav } from "../src/screens/shell";
+import type { Sealing } from "../src/sealing";
+
+type Made = { title: string; due_on?: string | null; page_id?: string | null; record_refs?: string[] };
+// What paste offers made: the fake server starts with tasks of its own.
+const fromNote = (records: Made[]) => records.filter((r) => r.page_id === "p1" || r.record_refs?.includes("aquamarine/note-p1"));
+
+const nav = new Proxy({}, { get: () => vi.fn() }) as unknown as Nav;
+const PAGE = { id: "p1", title: "Plans", body: "", updated_at: "2026-12-19T09:00:00Z" };
+
+beforeAll(async () => { await wasmReady; });
+
+// The page screen's real store and suggestion source, over the fake
+// server; the editor is the note's Markdown, as both editors give it.
+async function setUp(body: string, opts: { sealed?: boolean } = {}) {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-19T09:00:00Z") });
+  const server = fakeServer({ today: "2026-12-19", pages: [{ ...PAGE, body }] });
+  const reads: string[] = [];
+  const fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
+    if (new URL(String(url)).pathname.endsWith("/web/read")) {
+      reads.push(JSON.parse(String(init.body)).url);
+      return new Response(JSON.stringify({ url: "https://example.com/post", untrusted: true, as: "metadata", title: "A post", description: "What it says", site_name: null, image: null, type: null, author: null, published: null, canonical: null }));
+    }
+    return server.fetch(url, init);
+  };
+  const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+  await store.refresh();
+  if (opts.sealed) store.api.sealing = { encrypts: async () => true, open: async (json: unknown) => json } as unknown as Sealing;
+  const dom = document.createElement("div");
+  document.body.append(dom);
+  const note = { body };
+  const editor: PasteEditor = { caret: () => new DOMRect(20, 20, 0, 16), dom: () => dom, body: () => note.body, setBody: (b) => { note.body = b; }, inCode: () => false, focus: () => {} };
+  const { suggest, dispose } = createRoot((dispose) => ({ dispose, suggest: suggestSource(store, nav, { pageId: () => "p1", self: () => ["Plans"], open: () => {} }) }));
+  const open = (text: string) => openPasteOffers(text, { store, pageId: () => "p1" }, suggest, editor, () => {});
+  return { server, store, note, reads, open, done: () => { dispose(); store.stop(); dom.remove(); } };
+}
+
+const chips = () => [...document.querySelectorAll<HTMLElement>(".paste-offers [role=radio]")].map((c) => c.textContent);
+const pick = (name: string) => {
+  const chip = [...document.querySelectorAll<HTMLElement>(".paste-offers [role=radio]")].find((c) => c.textContent === name)!;
+  fireEvent.pointerDown(chip);
+  fireEvent.click(chip);
+};
+
+afterEach(() => {
+  clearUndo();
+  vi.useRealTimers();
+  document.querySelectorAll(".paste-offers").forEach((e) => e.remove());
+});
+
+describe("paste offers", () => {
+  it("offer each kind beside the text as pasted, which stays picked", async () => {
+    const t = await setUp("");
+    const row = await t.open("- book flights\n- pack charger\nFlight leaves monday 6am\nhttps://example.com/post");
+    expect(chips()).toEqual(["Text", "2 tasks", expect.stringMatching(/^Event · Mon 21/), "Link card"]);
+    expect(document.querySelector(".paste-offers [aria-checked=true]")!.textContent).toBe("Text");
+    row!.close();
+    t.done();
+  });
+
+  it("show nothing when the paste offers nothing", async () => {
+    const t = await setUp("");
+    expect(await t.open("It rained all day and the river was high.")).toBeNull();
+    expect(document.querySelector(".paste-offers")).toBeNull();
+    t.done();
+  });
+
+  it("make the tasks, link their lines, and take both back on Undo", async () => {
+    const before = "Trip\n- book flights\n- pack charger tomorrow";
+    const t = await setUp(before);
+    await t.open("- book flights\n- pack charger tomorrow");
+    pick("2 tasks");
+    expect(document.querySelector(".paste-offers")).toBeNull();
+    await vi.waitFor(() => expect(t.note.body).toMatch(/^Trip\n- \[ \] \[book flights\]\(aquamarine:aquamarine\/task-[^)]+\)\n- \[ \] \[pack charger tomorrow\]\(aquamarine:aquamarine\/task-[^)]+\)$/));
+    await t.store.flush();
+    expect(fromNote(t.server.state.tasks).map((x) => [x.title, x.due_on ?? null])).toEqual([["book flights", null], ["pack charger", "2026-12-20"]]);
+
+    await undoLast();
+    await t.store.flush();
+    expect(t.note.body).toBe(before);
+    expect(fromNote(t.server.state.tasks)).toEqual([]);
+    t.done();
+  });
+
+  it("make the event on its day, linked to the note, until Undo", async () => {
+    const t = await setUp("");
+    await t.open("Dentist on Monday at 3pm");
+    pick(chips()[1]!);
+    await t.store.flush();
+    expect(fromNote(t.server.state.events).map((e) => e.title)).toEqual([expect.stringMatching(/^Dentist/)]);
+    await undoLast();
+    await t.store.flush();
+    expect(fromNote(t.server.state.events)).toEqual([]);
+    t.done();
+  });
+
+  it("read the page only when Link card is picked, and put the address back on Undo", async () => {
+    const t = await setUp("See\nhttps://example.com/post");
+    await t.open("https://example.com/post");
+    expect(t.reads).toEqual([]);
+    pick("Link card");
+    await vi.waitFor(() => expect(t.note.body).toBe("See\n> [!link|untrusted] [A post](https://example.com/post)\n> What it says"));
+    expect(t.reads).toEqual(["https://example.com/post"]);
+    await undoLast();
+    expect(t.note.body).toBe("See\nhttps://example.com/post");
+    t.done();
+  });
+
+  it("offer no link card where notes are end-to-end encrypted", async () => {
+    const t = await setUp("", { sealed: true });
+    const row = await t.open("- milk\n- eggs\nhttps://example.com/post");
+    expect(chips()).toEqual(["Text", "2 tasks"]);
+    row!.close();
+    t.done();
+  });
+
+  it("change nothing on Escape or Text", async () => {
+    const t = await setUp("- milk\n- eggs");
+    const row: PasteRow | null = await t.open("- milk\n- eggs");
+    expect(row!.key(new KeyboardEvent("keydown", { key: "Escape" }))).toBe(true);
+    expect(document.querySelector(".paste-offers")).toBeNull();
+    await t.open("- milk\n- eggs");
+    pick("Text");
+    expect(document.querySelector(".paste-offers")).toBeNull();
+    await t.store.flush();
+    expect(fromNote(t.server.state.tasks)).toEqual([]);
+    expect(t.note.body).toBe("- milk\n- eggs");
+    t.done();
+  });
+
+  it("move Tab from the editor to the first offer", async () => {
+    const t = await setUp("");
+    const row = await t.open("- milk\n- eggs");
+    expect(row!.key(new KeyboardEvent("keydown", { key: "Tab" }))).toBe(true);
+    expect(document.activeElement?.textContent).toBe("2 tasks");
+    expect(document.activeElement?.getAttribute("aria-checked")).toBe("true");
+    row!.close();
+    t.done();
+  });
+});

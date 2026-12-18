@@ -74,6 +74,7 @@ import { PublishButton, confirmUnpublish, copyPublicLink, unpublishWithUndo } fr
 import { keyLabel, type Command } from "./palette";
 import { hostFor } from "../extensions/host";
 import type { Upload } from "../attachments";
+import type { PasteHost } from "../editor/paste";
 import { openRecord } from "./open_reference";
 import { handwritingOn } from "../ink/setting";
 import { signalPer } from "../signal_per";
@@ -1208,6 +1209,7 @@ function Editor(props: { store: Store; nav: Pick<Nav, "go" | "task" | "ai">; tit
     note: () => ({ title: props.title, body: props.body }),
     open: props.onOpen
   });
+  const paste: PasteHost = { store: props.store, pageId: () => props.pageId };
   const references: ReferenceSource = {
     claims: () => [...CORE_CLAIMS, ...(props.store.agents.length ? [AGENT_CLAIM] : []), ...(host()?.references() ?? [])],
     find: async (claim, query) => {
@@ -1282,9 +1284,9 @@ function Editor(props: { store: Store; nav: Pick<Nav, "go" | "task" | "ai">; tit
         <Suspense>
           <Show
             when={props.source}
-            fallback={<RichEditor body={props.body} onBody={typed} exists={(t) => linkTarget()(t) != null} onOpen={props.onOpen} references={references} suggest={suggest} attachments={attachments} suggestRef={props.suggestRef} ref={props.ref} />}
+            fallback={<RichEditor body={props.body} onBody={typed} exists={(t) => linkTarget()(t) != null} onOpen={props.onOpen} references={references} suggest={suggest} paste={paste} attachments={attachments} suggestRef={props.suggestRef} ref={props.ref} />}
           >
-            <SourceEditor body={props.body} onBody={typed} references={references} suggest={suggest} attachments={attachments} suggestRef={props.suggestRef} ref={props.ref} />
+            <SourceEditor body={props.body} onBody={typed} references={references} suggest={suggest} paste={paste} attachments={attachments} suggestRef={props.suggestRef} ref={props.ref} />
           </Show>
         </Suspense>
       </ErrorBoundary>
