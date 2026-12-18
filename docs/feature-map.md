@@ -7,7 +7,7 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 ### Today
 - **Reach:** sidebar item Today; bottom nav Today; Mod+1 on desktop, Alt+1 on web.
 - **Route:** `go today`
-- **Proof:** `today.test.tsx`, `today_timeline.test.ts`, `today_tray_kept.test.tsx`, `today_tray_lines.test.tsx`; `node script/drive.mjs go today screenshot /tmp/x.png`
+- **Proof:** `today.test.tsx`, `today_timeline.test.ts`, `today_tray_kept.test.tsx`, `today_tray_lines.test.tsx`; free time: `cargo test -p aquamarine-core plan`; `node script/drive.mjs go today screenshot /tmp/x.png`
 
 ### Lists
 - **Reach:** sidebar item Lists; bottom nav Lists; Mod+3 / Alt+3. `tasks/<id>` opens one list; `inbox` (Unscheduled) is an optional sidebar item.

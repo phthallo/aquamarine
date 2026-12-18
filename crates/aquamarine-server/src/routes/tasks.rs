@@ -2162,27 +2162,26 @@ fn open_day(
     }
 }
 
-/// `Planner#free_slot`: the first gap of `duration` from `from` that ends
-/// by `until`.
+/// `Planner#free_slot` (`aquamarine_core::plan::free_slot`) on the
+/// server's clock, in microseconds as Postgres keeps them, with `GAP` after
+/// each busy stretch.
 fn free_slot(
     from: NaiveDateTime,
     until: NaiveDateTime,
     busy: &[(NaiveDateTime, NaiveDateTime)],
     duration: TimeDelta,
 ) -> Option<NaiveDateTime> {
-    let mut sorted = busy.to_vec();
-    sorted.sort_by_key(|(start, _)| *start);
-    let mut cursor = from;
-    loop {
-        let finish = cursor + duration;
-        if finish > until {
-            return None;
-        }
-        match sorted.iter().find(|(s, e)| *s < finish && *e > cursor) {
-            Some((_, end)) => cursor = *end + GAP,
-            None => return Some(cursor),
-        }
-    }
+    let micros = |at: NaiveDateTime| at.and_utc().timestamp_micros();
+    let busy: Vec<_> = busy.iter().map(|&(s, e)| (micros(s), micros(e))).collect();
+    let length = |d: TimeDelta| d.num_microseconds().unwrap_or(i64::MAX);
+    let slot = aquamarine_core::plan::free_slot(
+        micros(from),
+        micros(until),
+        &busy,
+        length(GAP),
+        length(duration),
+    )?;
+    chrono::DateTime::from_timestamp_micros(slot).map(|at| at.naive_utc())
 }
 
 /// Today's `OpenDay::open` and cursor for a work day starting at `start`.

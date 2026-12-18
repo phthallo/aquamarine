@@ -2,7 +2,10 @@
 // scheduled tasks, and the free time between them. Free time lists tasks
 // without a time that fit it; they are suggestions and get no time.
 
+import { createSignal } from "solid-js";
 import type { CalendarEvent, Task } from "./types";
+import { plan_free_gaps } from "./wasm/aquamarine_wasm.js";
+import { wasmLoaded, wasmReady } from "./wasm";
 
 const MINUTE = 60_000;
 // Shorter free time isn't worth showing or filling.
@@ -94,6 +97,21 @@ export function focusMinutes(task: Task, now: number, dayEnd: number | undefined
   return left > 0 ? left : undefined;
 }
 
+// The free time from `from` to `until` between `busy` stretches, by the
+// server's rule (crates/aquamarine-core/src/plan.rs). Before the
+// WebAssembly has loaded there is none; reading `ready` makes a memo that
+// built the timeline run again once it has.
+const [ready, setReady] = createSignal(wasmLoaded());
+if (!wasmLoaded()) void wasmReady.then(() => setReady(true));
+function freeGaps(from: number, until: number, busy: { start: number; end: number }[]) {
+  if (!ready()) return [];
+  const pairs = busy.filter((b) => Number.isFinite(b.start) && Number.isFinite(b.end)).flatMap((b) => [b.start, b.end]);
+  const flat = plan_free_gaps(from, until, Float64Array.from(pairs), 0, MIN_GAP * MINUTE);
+  const gaps: { at: number; minutes: number }[] = [];
+  for (let i = 0; i < flat.length; i += 2) gaps.push({ at: flat[i], minutes: Math.round(flat[i + 1] / MINUTE) });
+  return gaps;
+}
+
 export function buildTimeline(input: TimelineInput): Timeline {
   const { now, defaultMinutes } = input;
   const dayLeft = minutesLeftToday(now, input.dayEnd);
@@ -142,16 +160,7 @@ export function buildTimeline(input: TimelineInput): Timeline {
   let cursor = Math.max(now, input.workStart ?? now);
   if (current?.scheduled_at) cursor =Math.max(cursor, startOf(current) + minutesOf(current, defaultMinutes) * MINUTE);
   const end = input.workEnd == null || input.dayEnd == null ? input.workEnd : Math.min(input.workEnd, input.dayEnd);
-  const gaps: { at: number; minutes: number }[] = [];
-  if (end != null && cursor < end) {
-    for (const f of fixed) {
-      if (f.end <= cursor) continue;
-      if (f.start >= end) break;
-      if (f.start - cursor >= MIN_GAP * MINUTE) gaps.push({ at: cursor, minutes: Math.round((f.start - cursor) / MINUTE) });
-      cursor = Math.max(cursor, f.end);
-    }
-    if (end - cursor >= MIN_GAP * MINUTE) gaps.push({ at: cursor, minutes: Math.round((end - cursor) / MINUTE) });
-  }
+  const gaps = end != null && cursor < end ? freeGaps(cursor, end, fixed) : [];
 
   // An unscheduled task in the Now row takes the start of the free time.
   const first = gaps[0];

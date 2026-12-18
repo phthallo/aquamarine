@@ -9,6 +9,7 @@ pub mod keys;
 pub mod markdown;
 pub mod messages;
 pub mod note_write;
+pub mod plan;
 #[cfg(feature = "dates")]
 pub mod recurrence;
 pub mod trust;

@@ -67,6 +67,8 @@ The rules, per request:
 5. After a task is placed, the point on that day moves to the end of the task plus 5 minutes. After a clash, it moves to the end of the clashing item plus 5 minutes.
 6. A task that fits on no day is left unscheduled, is not counted, and is listed under "Left for later". Tasks with the same priority, due date and position are taken in a fixed order, so the same data always gives the same plan.
 7. A placed task gets the scheduled time, becomes planned and keeps its due date. Its length is saved on it, so a task without a length now has the default length.
+> Technical note: the gap search in steps 4 and 5 is `free_slot` in `crates/aquamarine-core/src/plan.rs`, which Today also uses through WebAssembly for its free time.
+
 8. A task with a due date is never placed on a day after it. An overdue task can only be placed today, when today is in the range. A task that has no gap on those days is left out with "no room before its due date".
 
 The work window is the "Work start" and "Work end" preferences in the workspace time zone (09:00 to 17:00 unless changed). Only the days in the preference "Work days" are planned: a Saturday is skipped unless it is a work day.

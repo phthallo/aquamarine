@@ -59,6 +59,8 @@ Other days: the arrows move one day at a time with no limit. Questions open on c
 
 **Without a time.** Open tasks with no date or due in the next 3 days that fit no free time, most urgent first. Five show, then "Show <n> more". Each row opens the task and has an "Add to timeline" button; right-clicking the row opens the same menu. The menu lists the free slots long enough for the task ("<time>", "<length> free"), or "No free time is long enough" when there are free slots but none is long enough, and an "At" time field with "Add". On a later day the menu lists that day's free slots. When the day has no free slots at all, the menu shows only the "At" field. Choosing one sets the task's scheduled time and shows "Added to the timeline" with "Undo".
 
+> Technical note: the free time is found by the same code as autoplan's gaps, `free_gaps` in `crates/aquamarine-core/src/plan.rs`, built as WebAssembly. Until the WebAssembly has loaded the timeline shows no free time, and it is drawn again once it has.
+
 **Routines.** One button per routine active today, with its icon, name and predicted length. Clicking opens the routine ([routine runs](../routines/routine-runs.md#starting)); it can be dragged.
 
 **Empty.** "Nothing planned today", "Write a plan in today's note, or add a task for today." and an "Add a task" button.

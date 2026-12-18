@@ -732,17 +732,7 @@ async fn recent_actuals(
 /// `RoutineStep#predicted_seconds`: the median of the recent runs once
 /// there are two, else the estimate.
 fn predicted(estimated: i64, samples: &[i64]) -> i64 {
-    if samples.len() < 2 {
-        return estimated;
-    }
-    let mut sorted = samples.to_vec();
-    sorted.sort_unstable();
-    let mid = sorted.len() / 2;
-    if sorted.len() % 2 == 1 {
-        sorted[mid]
-    } else {
-        ((sorted[mid - 1] + sorted[mid]) as f64 / 2.0).round() as i64
-    }
+    aquamarine_core::plan::estimate(estimated, samples)
 }
 
 /// Ruby's `(later - earlier).to_i`: whole seconds, toward zero.

@@ -73,6 +73,8 @@ A finished run counts in the [week report](../today/week-report.md) and feeds th
 
 A step's predicted time is its estimate until the routine has two finished runs of it; after that it is the median of its recent actual times, so one slow morning does not move it. The predicted total on the routine's row and on Today is the sum of its steps' predicted times. When a run is started with a finish-by time (the API can, the app does not), the required steps' times are scaled down to fit, to at most a quarter.
 
+> Technical note: the median rule is `estimate` in `crates/aquamarine-core/src/plan.rs`, which other estimates can share.
+
 ## Modifiers
 
 | Variant | Set at the start | Changed while extended |

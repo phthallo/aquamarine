@@ -1,13 +1,15 @@
 //! The date phrase parser for clients/app/src/date_phrases.ts, the dates
 //! a search names for clients/app/src/store.ts, the
 //! repeat rules for clients/app/src/recurrence.ts, the crash report
-//! scrub for clients/app/src/crash_report.ts and the section writes for
-//! clients/app/src/note_log.ts. Notes are parsed on the
+//! scrub for clients/app/src/crash_report.ts, the section writes for
+//! clients/app/src/note_log.ts and the free time for
+//! clients/app/src/today_timeline.ts. Notes are parsed on the
 //! device, so their text never goes to the server for this. Offsets in and
 //! out are UTF-16 code units, as JavaScript strings count.
 use aquamarine_core::api::crash;
 use aquamarine_core::dates::{DateOrder, DatePhrase, daily_title_matches, day_patterns, phrases};
 use aquamarine_core::note_write::log;
+use aquamarine_core::plan;
 use aquamarine_core::recurrence::{Freq, Rule};
 use chrono::{NaiveDate, Weekday};
 use serde_json::{Value, json};
@@ -251,6 +253,33 @@ pub fn daily_notes_on(query: &str, order: &str, titles: &str) -> Vec<u32> {
         .filter(|(title, _)| daily_title_matches(title, &patterns))
         .map(|(_, i)| i)
         .collect()
+}
+
+/// `plan::free_gaps` for today_timeline.ts, in whole milliseconds: `busy`
+/// is flat (start, end) pairs, and the answer flat (at, length) pairs.
+#[wasm_bindgen]
+pub fn plan_free_gaps(from: f64, until: f64, busy: &[f64], pad: f64, min_length: f64) -> Vec<f64> {
+    let busy: Vec<(i64, i64)> = busy
+        .chunks_exact(2)
+        .map(|pair| (pair[0] as i64, pair[1] as i64))
+        .collect();
+    plan::free_gaps(
+        from as i64,
+        until as i64,
+        &busy,
+        pad as i64,
+        min_length as i64,
+    )
+    .iter()
+    .flat_map(|gap| [gap.at as f64, gap.length as f64])
+    .collect()
+}
+
+/// `plan::estimate` over whole numbers in any one unit.
+#[wasm_bindgen]
+pub fn plan_estimate(fallback: f64, samples: &[f64]) -> f64 {
+    let samples: Vec<i64> = samples.iter().map(|s| *s as i64).collect();
+    plan::estimate(fallback as i64, &samples) as f64
 }
 
 fn day(text: &str) -> Option<NaiveDate> {
