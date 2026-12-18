@@ -2,6 +2,8 @@ package app.aquamarine.mobile
 
 import android.os.Build
 import android.os.Bundle
+import android.view.MotionEvent
+import android.view.View
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import androidx.activity.enableEdgeToEdge
@@ -31,7 +33,33 @@ class MainActivity : TauriActivity() {
   }
 
   override fun onWebViewCreate(webView: WebView) {
+    web = WeakReference(webView)
     webView.addJavascriptInterface(Host(), "aquamarineAndroid")
+  }
+
+  private var web: WeakReference<WebView>? = null
+  // The last stylus event as Android delivered it, before the WebView, for the Pen check view.
+  @Volatile private var lastPen: JSONObject? = null
+  // The last press on its own: by the time the page asks, a moving pen's latest event is ahead of the page's.
+  @Volatile private var lastDown: JSONObject? = null
+
+  private fun notePen(ev: MotionEvent) {
+    if (ev.getToolType(0) != MotionEvent.TOOL_TYPE_STYLUS && ev.getToolType(0) != MotionEvent.TOOL_TYPE_ERASER) return
+    val seen = JSONObject().put("action", MotionEvent.actionToString(ev.actionMasked))
+      .put("x", ev.x.toDouble()).put("y", ev.y.toDouble())
+      .put("rawX", ev.rawX.toDouble()).put("rawY", ev.rawY.toDouble())
+    lastPen = seen
+    if (ev.actionMasked == MotionEvent.ACTION_DOWN) lastDown = seen
+  }
+
+  override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+    notePen(ev)
+    return super.dispatchTouchEvent(ev)
+  }
+
+  override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
+    notePen(ev)
+    return super.dispatchGenericMotionEvent(ev)
   }
 
   override fun onPause() {
@@ -79,6 +107,36 @@ class MainActivity : TauriActivity() {
     @JavascriptInterface
     fun clearFirmwareInk() {
       FirmwareInk.clear()
+    }
+
+    // For the Pen check view: the last stylus event in screen pixels, where
+    // the WebView sits, the insets around it, and how the firmware calls went.
+    @JavascriptInterface
+    fun penDiagnostics(): String {
+      val info = JSONObject()
+      try {
+        info.put("density", resources.displayMetrics.density.toDouble())
+        info.put("pen", lastPen ?: JSONObject.NULL)
+        info.put("down", lastDown ?: JSONObject.NULL)
+        web?.get()?.let { v ->
+          val at = IntArray(2)
+          v.getLocationOnScreen(at)
+          info.put("webView", JSONObject().put("x", at[0]).put("y", at[1]).put("width", v.width).put("height", v.height))
+          ViewCompat.getRootWindowInsets(v)?.let { insets ->
+            val sides = { type: Int -> insets.getInsets(type).let { "${it.left}, ${it.top}, ${it.right}, ${it.bottom}" } }
+            info.put("ime", sides(WindowInsetsCompat.Type.ime()) + if (insets.isVisible(WindowInsetsCompat.Type.ime())) " shown" else " hidden")
+            info.put("systemBars", sides(WindowInsetsCompat.Type.systemBars()))
+            info.put("displayCutout", sides(WindowInsetsCompat.Type.displayCutout()))
+          }
+        }
+        findViewById<View>(android.R.id.content)?.let {
+          info.put("contentPadding", "${it.paddingLeft}, ${it.paddingTop}, ${it.paddingRight}, ${it.paddingBottom}")
+        }
+        info.put("firmware", FirmwareInk.status())
+      } catch (e: Throwable) {
+        info.put("error", e.toString())
+      }
+      return info.toString()
     }
 
     // For the device probe in Settings > About > Diagnostics. "eink" is the

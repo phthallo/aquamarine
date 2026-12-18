@@ -3,6 +3,7 @@ package app.aquamarine.mobile
 import android.content.Context
 import android.os.IBinder
 import android.os.Parcel
+import org.json.JSONObject
 
 // Live pen ink from the Supernote firmware's pen service, which paints under
 // the nib in a layer above the app, as fast as Ratta's own notes app does.
@@ -43,6 +44,14 @@ object FirmwareInk {
   private var live = false
   private var widthPx = 4f
   private var shade = 0
+  // The outcome of each call's last attempt, for the Pen check view.
+  private val outcomes = linkedMapOf<String, String>()
+
+  @Synchronized
+  fun status(): JSONObject = JSONObject().apply {
+    put("live", live)
+    for ((k, v) in outcomes) put(k, v)
+  }
 
   @Synchronized
   fun exists(): Boolean = service() != null
@@ -117,10 +126,12 @@ object FirmwareInk {
     looked = true
     binder = try {
       val get = Class.forName("android.os.ServiceManager").getMethod("getService", String::class.java)
-      NAMES.firstNotNullOfOrNull { get.invoke(null, it) as? IBinder }
+      NAMES.firstNotNullOfOrNull { name -> (get.invoke(null, name) as? IBinder)?.also { outcomes["service"] = name } }
     } catch (e: Throwable) {
+      outcomes["service"] = e.toString()
       null
     }
+    if (binder == null) outcomes.putIfAbsent("service", "missing")
     return binder
   }
 
@@ -132,9 +143,11 @@ object FirmwareInk {
       data.writeInterfaceToken(TOKEN)
       data.writeString(CALLER)
       write(data)
-      b.transact(code, data, reply, 0)
+      val ok = b.transact(code, data, reply, 0)
+      outcomes["tx$code"] = if (ok) "ok, ${reply.dataSize()} byte reply" else "refused"
     } catch (e: Throwable) {
       // A dead or refusing service leaves the page's own live stroke.
+      outcomes["tx$code"] = e.toString()
     } finally {
       data.recycle()
       reply.recycle()
@@ -145,10 +158,12 @@ object FirmwareInk {
   // found it refused to apps outside the system; it is asked anyway, as
   // supernote_draw does.
   private fun fullUiAuto(context: Context, on: Boolean) {
-    try {
-      val eink = context.getSystemService("eink") ?: return
-      eink.javaClass.getMethod("enableFullUiAuto", Boolean::class.javaPrimitiveType).invoke(eink, on)
+    outcomes["enableFullUiAuto"] = try {
+      val eink = context.getSystemService("eink")
+      if (eink == null) "no eink service"
+      else "$on: ${eink.javaClass.getMethod("enableFullUiAuto", Boolean::class.javaPrimitiveType).invoke(eink, on)}"
     } catch (e: Throwable) {
+      "$on: ${(e.cause ?: e)}"
     }
   }
 }

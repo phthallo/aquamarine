@@ -41,6 +41,44 @@ interface Seen {
   offset: [number, number];
 }
 
+interface AndroidPen { action: string; x: number; y: number; rawX: number; rawY: number }
+interface AndroidInfo {
+  density?: number;
+  pen?: AndroidPen | null;
+  down?: AndroidPen | null;
+  webView?: { x: number; y: number; width: number; height: number };
+  contentPadding?: string;
+  ime?: string;
+  systemBars?: string;
+  displayCutout?: string;
+  firmware?: Record<string, string | boolean>;
+  error?: string;
+}
+
+// What Android itself saw, beside what the page saw: Android's pen position
+// in pixels over its density should equal clientX, Y plus the WebView's place.
+// Presses are compared, as the latest move Android saw is ahead of the page's.
+function androidRows(info: AndroidInfo | null, pageDown: [number, number] | null): Row[] {
+  if (!info) return [];
+  const rows: Row[] = [];
+  const d = info.density;
+  const w = info.webView;
+  const css = (p: AndroidPen) => [(p.rawX - (w?.x ?? 0)) / d!, (p.rawY - (w?.y ?? 0)) / d!] as const;
+  rows.push(["Android density", n(d, 3)]);
+  if (w) rows.push(["WebView on screen", `${w.x}, ${w.y}, ${w.width} × ${w.height} px`]);
+  if (info.pen && d) rows.push(["Android pen ÷ density", `${pair(...css(info.pen))} (${info.pen.action.replace("ACTION_", "").toLowerCase()})`]);
+  if (info.down && d && pageDown) {
+    const [x, y] = css(info.down);
+    rows.push(["Press: page minus Android", pair(pageDown[0] - x, pageDown[1] - y)]);
+  }
+  for (const [k, label] of [["contentPadding", "Content padding"], ["ime", "Inset ime"], ["systemBars", "Inset systemBars"], ["displayCutout", "Inset displayCutout"]] as const) {
+    if (info[k] !== undefined) rows.push([label, String(info[k])]);
+  }
+  for (const [k, v] of Object.entries(info.firmware ?? {})) rows.push([`Firmware ${k}`, String(v)]);
+  if (info.error) rows.push(["Android error", info.error]);
+  return rows;
+}
+
 function targets(w: number, h: number): [number, number][] {
   return [[w / 2, h / 2], [INSET, INSET], [w - INSET, INSET], [INSET, h - INSET], [w - INSET, h - INSET]];
 }
@@ -59,6 +97,12 @@ export function PenCheck(props: { onClose: () => void }) {
   const [touchMax, setTouchMax] = createSignal<[number, number]>([0, 0]);
   const [screenRows, setScreenRows] = createSignal<Row[]>([]);
   const [firmware, setFirmware] = createSignal(false);
+  const [android, setAndroid] = createSignal<AndroidInfo | null>(null);
+  const [penDown, setPenDown] = createSignal<[number, number] | null>(null);
+  const readAndroid = () => {
+    if (!bridge?.penDiagnostics) return;
+    try { setAndroid(JSON.parse(bridge.penDiagnostics()) as AndroidInfo); } catch (e) { setAndroid({ error: String(e) }); }
+  };
 
   let d = "";
   let points = 0;
@@ -68,6 +112,7 @@ export function PenCheck(props: { onClose: () => void }) {
 
   const measure = () => {
     setSize({ w: window.innerWidth, h: window.innerHeight });
+    readAndroid();
     const vv = window.visualViewport;
     const el = document.documentElement;
     const pad = getComputedStyle(probe);
@@ -92,6 +137,7 @@ export function PenCheck(props: { onClose: () => void }) {
     if (!e) return;
     const p = e as PointerEvent & { altitudeAngle?: number; azimuthAngle?: number };
     setAt([e.clientX, e.clientY]);
+    if (e.pointerType === "pen") readAndroid();
     setSeen({
       type: e.pointerType,
       event: e.type,
@@ -125,7 +171,10 @@ export function PenCheck(props: { onClose: () => void }) {
       const [w, h] = touchMax();
       if (e.width > w || e.height > h) setTouchMax([Math.max(w, e.width), Math.max(h, e.height)]);
     }
-    if (e.type === "pointerdown" && e.pointerType === "pen") ink.pressed();
+    if (e.type === "pointerdown" && e.pointerType === "pen") {
+      ink.pressed();
+      setPenDown([e.clientX, e.clientY]);
+    }
     if (e.type === "pointerdown" && !onButton(e)) {
       e.preventDefault();
       pressed = e.pointerId;
@@ -224,7 +273,7 @@ export function PenCheck(props: { onClose: () => void }) {
           </Show>
         </svg>
         <dl class="pen-check-readout">
-          <For each={[...penRows(), ...screenRows()]}>{([k, v]) => <><dt>{k}</dt><dd>{v}</dd></>}</For>
+          <For each={[...penRows(), ...androidRows(android(), penDown()), ...screenRows()]}>{([k, v]) => <><dt>{k}</dt><dd>{v}</dd></>}</For>
         </dl>
         <div class="pen-check-bar">
           <Show when={hasFirmware}>
