@@ -14,6 +14,9 @@ export interface Manifest {
   version: string;
   minAppVersion: string;
   description: string;
+  // Which captured entries belong in the extension and how it keeps them,
+  // for the assistant on capture runs. Empty when it takes none.
+  capture: string;
   author: string;
   scopes: string[];
   main: string;
@@ -251,12 +254,17 @@ export function validateManifest(raw: unknown, appVersion = APP_VERSION): Manife
   });
   if (new Set(workflows.map((w) => w.id)).size < workflows.length) throw new Error("manifest.json declares one workflow id twice");
   const scopeChoices = validateScopeChoices(m.scopeChoices);
-  const description = text("description", 300, false);
-  // The server refuses these, because the description goes into the assistant's prompt.
-  if ([...description].some((c) => { const n = c.codePointAt(0)!; return n < 0x20 || (n >= 0x7f && n <= 0x9f) || n === 0x2028 || n === 0x2029; })) {
-    throw new Error('manifest.json "description" must be one line of plain text');
-  }
-  return { id, name, version, minAppVersion, description, author: text("author", 100, false), scopes: scopes as string[], main, collections, tools, references, links, workflows, scopeChoices };
+  // The server refuses line breaks in these, because they go into the assistant's prompt.
+  const oneLine = (key: string) => {
+    const value = text(key, 300, false);
+    if ([...value].some((c) => { const n = c.codePointAt(0)!; return n < 0x20 || (n >= 0x7f && n <= 0x9f) || n === 0x2028 || n === 0x2029; })) {
+      throw new Error(`manifest.json "${key}" must be one line of plain text`);
+    }
+    return value;
+  };
+  const description = oneLine("description");
+  const capture = oneLine("capture");
+  return { id, name, version, minAppVersion, description, capture, author: text("author", 100, false), scopes: scopes as string[], main, collections, tools, references, links, workflows, scopeChoices };
 }
 
 export interface IndexEntry {

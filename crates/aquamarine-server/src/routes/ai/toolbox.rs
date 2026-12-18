@@ -832,7 +832,7 @@ impl Toolbox {
                     && extensions::visible(install, own, offered, allows)
             })
             .collect();
-        Ok(extensions::listing(&shown))
+        Ok(extensions::listing(&shown, self.journal))
     }
 
     /// For a keyed run, after every other mode: reads of the collections in

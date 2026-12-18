@@ -13,7 +13,7 @@
     "name": "Recipes",
     "description": "A Recipes tab: photos, steps with their ingredients, scaling by servings, and a table view where each step spans the ingredients it combines. Import a recipe from a web page's address, or have an MCP client import one it read online.",
     "author": "Aquamarine",
-    "version": "1.13.0",
+    "version": "1.14.0",
     "url": "recipes/",
     "sha256": "5efec6048a8664e6292cceb09044af8c73da146582c7c6930d1e4cf5a1ae5c92"
   },
@@ -22,7 +22,7 @@
     "name": "People",
     "description": "A People tab for the people in your life: photos, ways to reach them, how you met, what they are to you, relationships, birthdays on your calendar, hangouts, life events, gift ideas, money owed, notes and a timeline of when you last talked.",
     "author": "Aquamarine",
-    "version": "2.15.0",
+    "version": "2.16.0",
     "url": "people/",
     "sha256": "ba2f61927f7cedc85adad2fa530a45df76b46b3e930105eea4a8b48536188977"
   },
@@ -31,7 +31,7 @@
     "name": "Personal",
     "description": "Your notes tagged personal, grouped by their category into themes, years and projects, under the first paragraph of your memory note.",
     "author": "Aquamarine",
-    "version": "2.10.0",
+    "version": "2.11.0",
     "url": "personal/",
     "sha256": "7bb3ffb9e1a623ef7b6ca0ddcd39907d8fd83955c6f1022693d892759f0bb443"
   },
@@ -40,7 +40,7 @@
     "name": "Subscriptions",
     "description": "A Subscriptions tab with what you pay for, what it comes to a month and a year in each currency, each renewal on your calendar, and a task to cancel or keep it a few days before it renews.",
     "author": "Aquamarine",
-    "version": "1.5.0",
+    "version": "1.6.0",
     "url": "subscriptions/",
     "sha256": "e50240a94c32bbbce610d3e54b134f67b7f7c9fedcebfb5a65dd33472d75f096"
   }

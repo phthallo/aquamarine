@@ -1,9 +1,10 @@
 {
   "id": "subscriptions",
   "name": "Subscriptions",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "minAppVersion": "0.1.0",
   "description": "A Subscriptions tab with what you pay for, what it comes to a month and a year in each currency, each renewal on your calendar, and a task to cancel or keep it a few days before it renews.",
+  "capture": "A subscription the user starts, changes or cancels, such as a streaming service or a gym: add it with subscriptions_add, or change its price, cycle or next renewal, or set active to false when cancelled, with subscriptions_update.",
   "author": "Aquamarine",
   "scopes": ["read:tasks", "write:tasks", "read:calendar", "write:calendar", "read:workspace"],
   "main": "main.js",

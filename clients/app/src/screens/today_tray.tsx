@@ -28,16 +28,6 @@ const Answer = lazy(() => import("./ai_bar").then((m) => ({ default: m.Answer })
 
 const noon = (date: string) => new Date(`${date}T12:00:00`);
 
-// The server's stand-in reply when the model said nothing. A capture run
-// that changed something or returned blocks has said all it needs to.
-// Superseded once the server stops sending it for capture runs.
-const EMPTY_ANSWER = "The model sent an empty answer. Try again.";
-function withoutEmptyAnswer(run: AiRun): AiRun {
-  if (run.status !== "done" || run.reply?.trim() !== EMPTY_ANSWER) return run;
-  const blocks = (run.blocks ?? []).filter((b) => !(b.type === "text" && b.text.trim() === EMPTY_ANSWER));
-  if (!run.actions.length && !blocks.length) return run;
-  return { ...run, reply: "", blocks };
-}
 const pad = (n: number) => String(n).padStart(2, "0");
 
 export interface TrayAnswer { question: string; label: string; placeholder: string; send: (text: string) => Promise<boolean>; cancel: () => void }
@@ -91,9 +81,8 @@ export function DayTray(props: {
   const last = () => live()[live().length - 1];
   // A message's run answers it; one with nothing to show takes no room.
   const replyOf = (m: CaptureMessage | undefined) => {
-    const raw = m?.run;
-    if (!raw) return null;
-    const run = withoutEmptyAnswer(raw);
+    const run = m?.run;
+    if (!run) return null;
     const visible = (b: AiBlock) => b.type !== "not_journal" && b.type !== "filing" && !(b.type === "text" && !b.text.trim());
     const shown = run.status !== "done" || !!run.reply?.trim() || !!run.blocks?.some(visible) || run.actions.length > 0 || !!run.question;
     return shown ? run : null;

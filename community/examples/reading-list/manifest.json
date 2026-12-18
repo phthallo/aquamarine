@@ -4,6 +4,7 @@
   "version": "0.1.0",
   "minAppVersion": "0.1.0",
   "description": "Books to read, as a tab with a form, a command that opens the next unread book, and MCP tools to add and list books.",
+  "capture": "A book the user wants to read: add it with reading_list_add.",
   "author": "You",
   "scopes": [],
   "main": "main.js",

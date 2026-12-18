@@ -256,6 +256,7 @@ export function Extensions(props: { store: Store; focus?: string | undefined }) 
         <DialogTitle>{state.manifest.name} {state.manifest.version}<Show when={state.official}> <Verified /></Show></DialogTitle>
         <Show when={state.manifest.description}><DialogDescription>{state.manifest.description}</DialogDescription></Show>
         <p class="muted">{access(state)}</p>
+        <Show when={state.manifest.capture}><p class="muted">From capture: {state.manifest.capture}</p></Show>
       </DialogContent>
     </Dialog>
   ));

@@ -105,6 +105,9 @@ async function running(code: string, scopes: string[] = ["read:notes"], extra: R
 describe("manifest", () => {
   it("fills defaults and refuses what the app cannot honour", () => {
     expect(validateManifest(MANIFEST).description).toBe("");
+    expect(validateManifest(MANIFEST).capture).toBe("");
+    expect(() => validateManifest({ ...MANIFEST, capture: "Two\nlines" })).toThrow(/"capture" must be one line/);
+    expect(() => validateManifest({ ...MANIFEST, capture: "c".repeat(301) })).toThrow(/"capture" is longer than 300/);
     expect(validateManifest({ ...MANIFEST, scopes: undefined }).scopes).toEqual([]);
     expect(() => validateManifest({ ...MANIFEST, id: "Has Space" })).toThrow(/id/);
     expect(() => validateManifest({ ...MANIFEST, id: "aquamarine" })).toThrow(/keeps for itself/);
@@ -121,6 +124,7 @@ describe("manifest", () => {
     const index = validateIndex(JSON.parse(readFileSync(resolve(COMMUNITY, "index.json"), "utf8")));
     for (const entry of index) {
       const manifest = JSON.parse(readFileSync(resolve(COMMUNITY, entry.url, "manifest.json"), "utf8"));
+      expect(() => validateManifest(manifest, "99.0.0")).not.toThrow();
       const code = readFileSync(resolve(COMMUNITY, entry.url, manifest.main));
       expect([entry.id, entry.name, entry.description, entry.version, entry.sha256]).toEqual([manifest.id, manifest.name, manifest.description, manifest.version, createHash("sha256").update(code).digest("hex")]);
     }

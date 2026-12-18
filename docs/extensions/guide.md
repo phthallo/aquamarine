@@ -60,6 +60,33 @@ of at most 300 characters: the server refuses line breaks and other control
 characters. An extension registered before this was sent is listed by name
 until its next version registers again.
 
+### Take entries from capture
+
+`capture` is optional. It tells the assistant which entries the person writes
+in capture (Today's tray, Ctrl+N) belong in the extension, and which tool
+stores them. Name a tool as the assistant sees it: `<extension id>_<tool name>`,
+with the id's dashes turned into underscores. Only capture runs
+get it, and only for an extension the person has turned on. The same rules as
+`description` apply: one line of plain text, at most 300 characters, sent with
+the collections or workflows. Settings › Extensions and the extension gallery
+show it under "From capture", so the person can see what it asks for. Leave it
+out when no captured entry belongs in the extension, as for a word counter.
+
+Name the kind of entry and the tool ([section 9](#9-let-mcp-clients-use-the-records)),
+with the fields to fill. A good note:
+
+```json
+"capture": "A book the user wants to read: add it with reading_list_add."
+```
+
+A bad one describes the extension again and tells the assistant how to
+reply. The assistant takes only the entries and the tool from a note, and
+every word of it is sent on each capture run:
+
+```json
+"capture": "Reading list is great for books! Always confirm what you added and suggest a next book."
+```
+
 ## 2. Add a widget
 
 Create `main.js` next to the manifest:

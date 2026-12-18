@@ -17,6 +17,7 @@ Save this as `manifest.json`:
   "version": "0.1.0",
   "minAppVersion": "0.1.0",
   "description": "Books to read, as a tab with a form, a command that opens the next unread book, and MCP tools to add and list books.",
+  "capture": "A book the user wants to read: add it with reading_list_add.",
   "author": "You",
   "scopes": [],
   "main": "main.js",
@@ -42,7 +43,7 @@ Save this as `manifest.json`:
 }
 ```
 
-`collections` declares the `books` collection. The server checks every record against its JSON Schema, and the person can encrypt the collection end to end without any change to your code. `tools` turns two actions on that collection into the MCP tools `reading_list_add` and `reading_list_list`. The server answers them itself, so no extension code runs there. `scopes` stays empty because an extension reads and writes its own records without one.
+`collections` declares the `books` collection. The server checks every record against its JSON Schema, and the person can encrypt the collection end to end without any change to your code. `tools` turns two actions on that collection into the MCP tools `reading_list_add` and `reading_list_list`. The server answers them itself, so no extension code runs there. `scopes` stays empty because an extension reads and writes its own records without one. `capture` tells the assistant that a book mentioned in capture (Today's tray) goes on the list ([take entries from capture](guide.md#take-entries-from-capture)).
 
 ## 2. Add the tab
 

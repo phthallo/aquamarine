@@ -3035,19 +3035,25 @@ const CAPTURE_RULES: &str = " Make only the changes their words support, once ea
   Read what they meant, not the exact words, and use the names and titles already in the workspace.
 - People they saw or talked to: when people tools are loaded, find the person and log the interaction. A misspelt or
   shortened name, or a nickname, is the person it is close to. Add a person only when the name is like nobody's.
-- Never write the entry into another note yourself.
+- An entry that an extension's note in <capture_notes> says belongs in it: store it with the tool the note names.
+- Never write the entry into another note yourself, except as a capture note says.
 - A message that is only a task: create the task and nothing else.
 - Give each task the project_id of the project in <projects> it most likely belongs to, on a loose match too
   (\"check the deploy\" goes to a releases project). Leave it out only when no project has anything to do with it.
 - A checkbox line (\"- [ ] call mum\") is saved as a task before you read it. Create it as usual with the title, date,
   time, tags and project you read; the saved task changes to match instead of a second one being made.
 - A task for a named day (\"tomorrow\", \"on Friday\"): set due_on to that date, worked out from the current time.
-- Most messages need no reply: end without text, since the saved changes show themselves. Reply in one short sentence
-  only when the user asked you something or a change needs explaining. Never list what you saved.
+- Most messages need no reply: end without text, since saved changes and filed entries show themselves. Reply in one
+  short sentence only to answer a question the changes don't answer, or when a change needs explaining. Never list
+  what you saved.
   A time in your reply that is not today names its day too: \"tomorrow at 9:30\", never \"at 9:30\". A saved task or
   event comes back with `when`: name its day and time in those words.
-- Ask at most one gentle question, with ask_user, and only when a missing detail (who, when, where, how it went) would
-  make the log better. Never put a question in your reply. Most messages need no question.
+- Never give advice, tips, offers, next steps, comfort, reassurance or opinions, or comment on what they wrote, in the
+  reply or with suggest_actions, even when the user's instructions ask for a next action. An entry about how they
+  feel or see themselves gets no reply at all.
+- In place of the rules above about asking: when a detail is missing, save what the words support. Call ask_user only
+  when the message is too vague to make any change or filing from it, and only to draw out more of what they meant.
+  A richer log is never a reason to ask, and neither is doubt about where to file. Never put a question in your reply.
 ";
 
 /// After `CAPTURE_RULES` when the run is offered `suggest_filing`.
@@ -3057,7 +3063,8 @@ const FILING_RULES: &str = "- An entry that is an idea, a reference or a note on
 - When this conversation shows the id of a note an earlier entry was added to, file a later entry on the same topic
   to that note (kind append) instead of making another note.
 - In a workspace with no folders, a top-level note (kind note with no destination_id) is the best guess.
-- Never file a plain diary line: what they did, felt or saw today stays only in the daily note.
+- Never file a plain diary line: what they did, felt or saw today stays in the daily note, unless a capture note
+  takes it.
 ";
 
 /// After the capture rules when the message holds links, which only then

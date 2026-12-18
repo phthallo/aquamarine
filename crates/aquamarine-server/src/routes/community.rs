@@ -91,6 +91,9 @@ struct Entry {
     /// what it reaches.
     choices: Vec<String>,
     tools: Vec<String>,
+    /// The manifest's `capture`: which captured entries the assistant
+    /// stores in it. Empty when it takes none.
+    capture: String,
 }
 
 fn text(value: &Value, key: &str) -> String {
@@ -142,6 +145,7 @@ fn entries(index: &Value, manifest: impl Fn(&str) -> Option<Value>) -> Vec<Entry
             let tool_prefix = id.replace('-', "_");
             Some(Entry {
                 scopes: strings(&found, "scopes"),
+                capture: text(&found, "capture"),
                 choices: found
                     .pointer("/scopeChoices/options")
                     .and_then(Value::as_array)
@@ -276,6 +280,13 @@ fn page(all: &[Entry]) -> String {
                 .collect();
             let _ = write!(facts, "<dt>MCP tools</dt><dd>{}</dd>", tools.join(", "));
         }
+        if !entry.capture.is_empty() {
+            let _ = write!(
+                facts,
+                "<dt>From capture</dt><dd>{}</dd>",
+                esc(&entry.capture)
+            );
+        }
         let meta = [
             (!entry.version.is_empty()).then(|| format!("Version {}", esc(&entry.version))),
             (!entry.author.is_empty()).then(|| format!("by {}", esc(&entry.author))),
@@ -377,6 +388,9 @@ fn markdown(all: &[Entry], base_url: &str) -> String {
             let tools: Vec<String> = entry.tools.iter().map(|t| format!("`{t}`")).collect();
             let _ = writeln!(out, "- MCP tools: {}", tools.join(", "));
         }
+        if !entry.capture.is_empty() {
+            let _ = writeln!(out, "- From capture: {}", entry.capture);
+        }
         let _ = write!(
             out,
             "- Install: {base_url}{}\n- Manifest: {base_url}/extensions/{}manifest.json\n- Source: {}\n",
@@ -434,9 +448,10 @@ mod tests {
 
     fn manifest(folder: &str) -> Option<Value> {
         match folder {
-            "recipes/" => {
-                Some(json!({ "scopes": [], "tools": [{ "name": "import" }, { "name": "list" }] }))
-            }
+            "recipes/" => Some(
+                json!({ "scopes": [], "tools": [{ "name": "import" }, { "name": "list" }],
+                    "capture": "A <recipe> link." }),
+            ),
             "personal/" => Some(json!({
                 "scopes": ["read:notes", "write:notes"],
                 "scopeChoices": { "options": [{ "label": "No other extensions" }, { "label": "People only" }] }
@@ -476,6 +491,8 @@ mod tests {
         ));
         assert!(html.contains("<dd>Read the workspace&#39;s name, layout and open page</dd>"));
         assert!(html.contains("<code>recipes_import</code>, <code>recipes_list</code>"));
+        assert!(html.contains("<dt>From capture</dt><dd>A &lt;recipe&gt; link.</dd>"));
+        assert_eq!(html.matches("From capture").count(), 1);
         assert!(page(&[]).contains("This server's index lists no extensions."));
     }
 
@@ -492,6 +509,7 @@ mod tests {
             )
         );
         assert!(text.contains("- MCP tools: `recipes_import`, `recipes_list`\n"));
+        assert!(text.contains("- From capture: A <recipe> link.\n"));
     }
 
     #[test]

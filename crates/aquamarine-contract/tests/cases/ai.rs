@@ -3489,7 +3489,8 @@ fn prompt_lists_extensions(env: &Env) -> Outcome {
         let ws = enabled(env)?;
         let declaration = |name: &str, description: Value| {
             json!({ "name": name, "version": "2.0.3", "collections": {}, "tools": [],
-                "workflows": [], "scopes": ["read:notes"], "description": description })
+                "workflows": [], "scopes": ["read:notes"], "description": description,
+                "capture": format!("Entries for {name}.") })
         };
         ws.put(
             "/extensions/personal",
@@ -3498,6 +3499,12 @@ fn prompt_lists_extensions(env: &Env) -> Outcome {
         .refused(
             422,
             "Declaration description must be plain text of at most 300 characters",
+        )?;
+        let mut long = declaration("Personal", json!("Fine"));
+        long["capture"] = json!("c".repeat(301));
+        ws.put("/extensions/personal", long)?.refused(
+            422,
+            "Declaration capture must be plain text of at most 300 characters",
         )?;
         ws.put(
             "/extensions/personal",
@@ -3540,9 +3547,33 @@ fn prompt_lists_extensions(env: &Env) -> Outcome {
         if !system.contains(
             "<installed_extensions>\n- Personal: A Personal tab over your notes tagged personal.\n</installed_extensions>",
         ) || system.contains("Hidden")
+            || system.contains("<capture_notes>")
         {
             return Err(format!(
                 "system prompt: {}",
+                aquamarine_contract::excerpt(&sent)
+            ));
+        }
+
+        // Only a capture run gets the capture notes, of turned-on extensions only.
+        let before = requests.lock().unwrap().len();
+        let started = ws.post(
+            "/ai/runs",
+            json!({ "prompt": "felt low today", "context": { "capture": true } }),
+        )?;
+        let run = aquamarine_contract::id_of(&started.body)?;
+        finished(&ws, &run)?.same("/status", json!("done"))?;
+        let sent: Value = {
+            let requests = requests.lock().unwrap();
+            serde_json::from_str(&requests.get(before).ok_or("no request")?.body)
+                .map_err(|e| e.to_string())?
+        };
+        let system = sent["messages"][0]["content"].as_str().unwrap_or_default();
+        if !system.contains("<capture_notes>\n- Personal: Entries for Personal.\n</capture_notes>")
+            || system.contains("Hidden")
+        {
+            return Err(format!(
+                "capture prompt: {}",
                 aquamarine_contract::excerpt(&sent)
             ));
         }

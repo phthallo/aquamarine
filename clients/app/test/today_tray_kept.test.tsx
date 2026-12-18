@@ -549,11 +549,10 @@ describe("today's tray entry that the AI filed", () => {
   ];
   const filing = (kind: string, destination_id: string | null, confidence = 0.9) => ({ type: "filing", anchor: null, kind, destination_id, title: "Dragon heist", confidence, reason: "" });
 
-  async function filed(block: unknown, { reply = "", projects = [] as unknown[] } = {}) {
+  async function filed(block: unknown, { projects = [] as unknown[] } = {}) {
     const server = fakeServer({ today: "2026-11-03", pages: PAGES.map((p) => ({ ...p })), projects });
     server.me.user.ai_enabled = true;
-    // The server's answer starts with its reply.
-    const ai = fakeAi(server, [], { blocks: reply ? [{ type: "text", text: reply }, block] : [block], reply });
+    const ai = fakeAi(server, [], { blocks: [block], reply: "" });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: ai.fetch });
     await store.refresh();
     render(() => <DayTray store={store} nav={nav} date="2026-11-03" offset={0} />);
@@ -620,13 +619,6 @@ describe("today's tray entry that the AI filed", () => {
   it("names the project a task went to", async () => {
     const { store } = await filed(filing("project", "w1"), { projects: [{ id: "w1", name: "Wedding", position: 1 }] });
     expect(await screen.findByText("Task in Wedding")).toBeTruthy();
-    store.stop();
-  });
-
-  it("shows no empty-answer reply for a run that filed the entry", async () => {
-    const { store } = await filed(filing("note", "f1"), { reply: "The model sent an empty answer. Try again." });
-    await screen.findByText("Filed to Novel");
-    expect(screen.queryByText(/empty answer/)).toBeNull();
     store.stop();
   });
 });

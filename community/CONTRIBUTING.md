@@ -39,6 +39,10 @@ A folder with two files:
 - `scopes`: only what the extension needs. The person sees this list when
   enabling it, and the token the extension gets has exactly these scopes.
   Methods outside them fail with a scope error.
+- `capture` (optional): one line of at most 300 characters saying which
+  entries written in capture belong in the extension and which tool stores
+  them. Leave it out when none do. See
+  [take entries from capture](../docs/extensions/guide.md#take-entries-from-capture).
 
 ## Storing data and adding MCP tools
 

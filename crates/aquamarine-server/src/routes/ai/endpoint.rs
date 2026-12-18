@@ -188,7 +188,7 @@ impl Caller {
                     )
             })
             .collect();
-        Ok(extensions::listing(&shown))
+        Ok(extensions::listing(&shown, false))
     }
 
     /// The mcp gem's `server/discover` result.
