@@ -3,6 +3,8 @@
 /* In canvas units at the world's origin; paths reach out past it. */
 .canvas-ink { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
 .canvas-ink path.erasing { opacity: 0.25; }
+/* A faded grey ghosts on e-ink and costs a second refresh at the lift. */
+:root[data-eink="on"] .canvas-ink path.erasing { visibility: hidden; }
 /* The stroke being drawn (canvas/live_ink.ts). */
 .canvas-ink-live { fill: none; stroke-linecap: round; stroke-linejoin: round; }
 
