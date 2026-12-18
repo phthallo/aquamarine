@@ -5,7 +5,7 @@ import { isMissingChunk, missingChunk } from "../chunks";
 
 export const ROUTE_NAMES: Record<string, string> = {
   today: "Today", tasks: "Lists", calendar: "Calendar", routines: "Routines", pages: "Notes", settings: "Settings",
-  focus: "Focus", search: "Search", "server-stats": "Server stats"
+  focus: "Focus", search: "Search", "server-stats": "Server stats", activity: "Activity"
 };
 
 // The route of a tag's summary screen. Tag names may contain "/".
@@ -34,6 +34,7 @@ const LOAD = {
   focus: () => import("./focus"),
   settings: () => import("./settings"),
   serverStats: () => import("./server_stats"),
+  activity: () => import("./activity"),
   extensionView: () => import("../extensions/view")
 };
 
@@ -41,7 +42,7 @@ const LOAD = {
 const ROUTE_MODULES: Record<string, keyof typeof LOAD> = {
   today: "today", calendar: "calendar", pages: "pages", page: "pages", search: "search", tasks: "views", tag: "tag",
   routines: "routines", focus: "focus", settings: "settings", "server-stats": "serverStats", ext: "extensionView",
-  view: "savedView"
+  view: "savedView", activity: "activity"
 };
 
 export function preloadRoutes(paths: string[]) {
@@ -112,6 +113,8 @@ export function screenFor(store: Store, nav: Nav, path: string): Screen {
   if (head === "focus") return lazyScreen(async () => (await LOAD.focus()).focusScreen(store, nav, id || undefined));
   if (head === "tasks") return viewsScreen(store, nav, id);
   if (head === "settings") return lazyScreen(async () => (await LOAD.settings()).settingsScreen(store, path.slice("settings/".length)));
+  // `activity/<record type>/<id>` is one record's History.
+  if (head === "activity") return lazyScreen(async () => (await LOAD.activity()).activityScreen(store, nav, path.split("/").slice(1)));
   if (head === "server-stats") return lazyScreen(async () => (await LOAD.serverStats()).serverStatsScreen(store));
   if (head === "page" && id && id !== "new") return pageScreen(store, nav, id);
   if (head === "pages" && id) return lazyScreen(async () => (await LOAD.pages()).pagesScreen(store, nav, id));

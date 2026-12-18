@@ -863,6 +863,18 @@ note's `title` and `date` (`YYYY-MM-DD`: the note's `date` property, or else
 the day it was last edited). People uses it for "Log as hangout". Only the
 note the person clicks reaches the extension.
 
+## ui.history
+
+```js
+aquamarine.ui.history(record.id)
+```
+
+A quiet button, "History" or `label`, that opens the record's History in
+Activity: who changed it and when, with Undo where it works. Put it in a
+record page's header or menu row. The app checks that the record is one of
+the extension's own and leaves the button out otherwise, so it needs no
+scope and the extension never sees the changes.
+
 ## Keyboard shortcuts
 
 Any button with `data-key` is clicked when the person presses that key

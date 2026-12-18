@@ -58,7 +58,8 @@ describe("AI changes in place", () => {
     fireEvent.keyDown(document.querySelector(".ai-bar textarea")!, { key: "Escape" });
     await wait();
     expect(document.querySelector(".ai-bar")).toBeNull();
-    expect(button(document, "1 pending")).toBeTruthy();
+    // The waiting change is counted on Today's Needs you, not on the status bar.
+    expect(button(document, "Ask AI")).toBeTruthy();
     const pending = content().querySelector<HTMLElement>(".task.ai-pending")!;
     expect(pending.textContent).toContain("Call the dentist");
     expect(server.state.tasks.map((t: any) => t.title)).toEqual(["Buy milk"]);
@@ -161,7 +162,7 @@ describe("AI changes in place", () => {
     expect(server.state.tasks.map((t: any) => t.title)).toEqual(["Buy milk", "Pay rent by Friday", "Call landlord"]);
     expect(card.querySelector(".uc-label")!.textContent).toBe("2 tasks added");
     expect(card.querySelector(".uc-done")).toBeNull();
-    expect(button(card, "Undo 2")).toBeTruthy();
+    expect(button(card, "Undo all")).toBeTruthy();
     expect([...card.querySelectorAll(".ai-item .state")].map((s) => s.textContent)).not.toContain("Added");
 
     const input = bar.querySelector<HTMLTextAreaElement>("textarea")!;

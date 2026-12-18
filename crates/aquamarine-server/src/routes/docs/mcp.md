@@ -62,6 +62,6 @@ A call needing a scope the token lacks is refused with HTTP 403 and `{ "error", 
 
 ## Resources
 
-`resources/list` lists the 200 most recently changed notes to a token holding `read:notes`. Each record family is also a resource template:
+`resources/list` lists `aquamarine://activity` (the first page of `activity_list`) to a token with any read scope, then the 200 most recently changed notes to a token holding `read:notes`. Each record family is also a resource template:
 
 {{resources}}

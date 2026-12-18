@@ -105,6 +105,7 @@ The controls for an existing task act at once and close the dialog. "Done" or "R
 | "Focus" | Task is not done and the server has it | Starts a focus session on the task and opens Focus ([focus sessions](../focus/focus-sessions.md)) |
 | "Pause" or "Resume" | Task is not done | [Complete, pause and reopen](complete-pause-and-reopen.md) |
 | "Unschedule" | Task is not done and has a scheduled time | Clears the scheduled time and makes the task unscheduled; the due date stays |
+| "History" | The server has the task | Opens the task's History in [Activity](../shell/activity.md) |
 | "Delete" | Always | Asks "Delete “<title>”?" with "Its subtasks are deleted too.", then deletes ([complete, pause and reopen](complete-pause-and-reopen.md)) |
 
 ## Modifiers

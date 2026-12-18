@@ -1,0 +1,287 @@
+//! /activity and /needs (`src/routes/activity.rs`, `src/routes/needs.rs`).
+use aquamarine_contract::{Body, Env, Outcome, Workspace};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use super::{Case, case};
+
+pub const CASES: &[Case] = &[
+    case("activity/writes-are-receipts-newest-first", receipts),
+    case("activity/pages-by-cursor", pages),
+    case("activity/ai-changes-carry-their-actions", ai_changes),
+    case("activity/filters-by-writer-and-record", filters),
+    case("activity/scoped-token-sees-what-it-reads", scoped),
+    case("needs/proposals-and-questions", needs),
+    case("activity/mcp-writes-answer-their-receipt", mcp_receipts),
+];
+
+/// An MCP write answers the id of its receipt, which `activity_list` and
+/// `aquamarine://activity` list with the change.
+fn mcp_receipts(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let made = super::mcp::rpc(
+        &ws,
+        &ws.token,
+        "tools/call",
+        json!({ "name": "tasks_create", "arguments": { "title": "Book the venue" } }),
+    )?;
+    made.same("/result/isError", json!(false))?;
+    let receipt = made
+        .at("/result/structuredContent/receipt_id")
+        .as_str()
+        .ok_or("no receipt_id")?
+        .to_string();
+    let listed = super::mcp::rpc(
+        &ws,
+        &ws.token,
+        "tools/call",
+        json!({ "name": "activity_list", "arguments": { "writer": "clients" } }),
+    )?;
+    listed.same("/result/structuredContent/receipts/0/id", json!(receipt))?;
+    listed.same(
+        "/result/structuredContent/receipts/0/writer/kind",
+        json!("mcp"),
+    )?;
+    listed.same(
+        "/result/structuredContent/receipts/0/actions/0/summary",
+        json!("Create task “Book the venue”"),
+    )?;
+    let read = super::mcp::rpc(
+        &ws,
+        &ws.token,
+        "resources/read",
+        json!({ "uri": "aquamarine://activity" }),
+    )?;
+    let text = read
+        .at("/result/contents/0/text")
+        .as_str()
+        .unwrap_or_default();
+    let page: Value = serde_json::from_str(text).map_err(|e| format!("resource text: {e}"))?;
+    if page["receipts"][0]["id"] != json!(receipt) {
+        return Err(format!(
+            "the resource's first receipt is {}",
+            page["receipts"][0]["id"]
+        ));
+    }
+    Ok(())
+}
+
+fn kinds(resp: &aquamarine_contract::Resp) -> Vec<Value> {
+    resp.at("/receipts")
+        .as_array()
+        .map(|list| list.iter().map(|r| r["writer"]["kind"].clone()).collect())
+        .unwrap_or_default()
+}
+
+fn titles(resp: &aquamarine_contract::Resp) -> Vec<Value> {
+    resp.at("/receipts")
+        .as_array()
+        .map(|list| {
+            list.iter()
+                .map(|r| r["items"][0]["title"].clone())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn task(ws: &Workspace, title: &str) -> Result<String, String> {
+    ws.create("/tasks", json!({ "title": title }))
+}
+
+/// A run of the app's AI with one change of `status` that made `title`.
+fn ai_change(ws: &Workspace, title: &str, status: &str) -> Result<(Uuid, Uuid), String> {
+    let run = Uuid::new_v4();
+    ws.env.exec(
+        sqlx::query("INSERT INTO ai_runs (id, user_id, account_id, conversation_id, prompt, reply, status, created_at, updated_at) VALUES ($1, $2, $3, $1, 'Plan', 'OK', 'done', now(), now())")
+            .bind(run)
+            .bind(ws.user_id)
+            .bind(ws.account_id),
+    )?;
+    let action = ws.env.insert(
+        sqlx::query("INSERT INTO ai_actions (ai_run_id, user_id, account_id, tool, arguments, summary, status, applied_at, created_at, updated_at) VALUES ($1, $2, $3, 'tasks_create', $4, $5, $6, CASE WHEN $6 = 'applied' THEN now() END, now(), now()) RETURNING id")
+            .bind(run)
+            .bind(ws.user_id)
+            .bind(ws.account_id)
+            .bind(json!({ "title": title }))
+            .bind(format!("Create task {title}"))
+            .bind(status.to_string()),
+    )?;
+    Ok((run, action))
+}
+
+fn receipts(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let first = task(&ws, "Venue walkthrough")?;
+    task(&ws, "Order lanyards")?;
+    let resp = ws.get("/activity")?;
+    resp.ok()?;
+    if titles(&resp) != vec![json!("Order lanyards"), json!("Venue walkthrough")] {
+        return Err(format!("titles: {:?}", titles(&resp)));
+    }
+    resp.same("/receipts/1/writer/kind", json!("you"))?;
+    resp.same("/receipts/1/writer/name", json!("Kim"))?;
+    resp.same("/receipts/1/items/0/record_type", json!("Task"))?;
+    resp.same("/receipts/1/items/0/record_id", json!(first))?;
+    resp.same("/receipts/1/items/0/action", json!("created"))?;
+    resp.same("/receipts/1/items/0/present", json!(true))?;
+    resp.same("/next", Value::Null)?;
+    // A deleted record's receipts stay, and say it is gone.
+    ws.delete(&format!("/tasks/{first}"))?.status(204)?;
+    let after = ws.get(&format!("/activity?record_type=Task&record_id={first}"))?;
+    after.same("/receipts/0/items/0/action", json!("deleted"))?;
+    after.same("/receipts/0/items/0/present", json!(false))?;
+    after.same("/receipts/1/items/0/action", json!("created"))?;
+    Ok(())
+}
+
+fn pages(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    for title in ["One", "Two", "Three"] {
+        task(&ws, title)?;
+    }
+    let first = ws.get("/activity?limit=2")?;
+    if titles(&first) != vec![json!("Three"), json!("Two")] {
+        return Err(format!("first page: {:?}", titles(&first)));
+    }
+    let next = first
+        .at("/next")
+        .as_str()
+        .ok_or("no next cursor")?
+        .to_string();
+    let second = ws.get(&format!("/activity?limit=2&after={next}"))?;
+    if titles(&second) != vec![json!("One")] {
+        return Err(format!("second page: {:?}", titles(&second)));
+    }
+    second.same("/next", Value::Null)?;
+    ws.get("/activity?after=nonsense")?
+        .refused(400, "after is not a cursor this route gave")?;
+    ws.get("/activity?limit=0")?
+        .refused(400, "limit must be a number from 1")?;
+    Ok(())
+}
+
+fn ai_changes(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let (_, applied) = ai_change(&ws, "Ask Prof. Lee", "applied")?;
+    ai_change(&ws, "Still waiting", "proposed")?;
+    let resp = ws.get("/activity?writer=ai")?;
+    resp.ok()?;
+    if kinds(&resp) != vec![json!("ai")] {
+        return Err(format!("writers: {:?}", kinds(&resp)));
+    }
+    resp.same("/receipts/0/actions/0/id", json!(applied.to_string()))?;
+    resp.same("/receipts/0/actions/0/status", json!("applied"))?;
+    resp.same("/receipts/0/count", json!(1))?;
+    // Another member's AI changes are theirs.
+    let (_, lee_user, _, lee) = env.identity("lee", Some("Lee"))?;
+    env.member(ws.account_id, lee_user.ok_or("no user")?, 0)?;
+    let theirs = env.call(
+        "GET",
+        "/activity?writer=ai",
+        Some(&lee),
+        Some(&ws.account()),
+        Body::None,
+    )?;
+    theirs.same("/receipts", json!([]))?;
+    Ok(())
+}
+
+fn filters(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let mine = task(&ws, "Mine")?;
+    task(&ws, "Other")?;
+    ai_change(&ws, "From the AI", "applied")?;
+    let you = ws.get("/activity?writer=you")?;
+    if kinds(&you) != vec![json!("you"), json!("you")] {
+        return Err(format!("you: {:?}", kinds(&you)));
+    }
+    let one = ws.get(&format!("/activity?record_type=Task&record_id={mine}"))?;
+    if titles(&one) != vec![json!("Mine")] {
+        return Err(format!("one record: {:?}", titles(&one)));
+    }
+    let found = ws.get("/activity?q=oth")?;
+    if titles(&found) != vec![json!("Other")] {
+        return Err(format!("search: {:?}", titles(&found)));
+    }
+    ws.get("/activity?writer=robots")?.status(400)?;
+    ws.get("/activity?record_type=Task")?.status(400)?;
+    Ok(())
+}
+
+fn scoped(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    task(&ws, "A task")?;
+    ws.create("/pages", json!({ "title": "A note" }))?;
+    ai_change(&ws, "From the AI", "applied")?;
+    let tasks_only = ws.scoped(&["read:tasks"])?;
+    let resp = env.call(
+        "GET",
+        "/activity",
+        Some(&tasks_only),
+        Some(&ws.account()),
+        Body::None,
+    )?;
+    resp.ok()?;
+    let types: Vec<Value> = resp
+        .at("/receipts")
+        .as_array()
+        .ok_or("no receipts")?
+        .iter()
+        .map(|r| r["items"][0]["record_type"].clone())
+        .collect();
+    if types != vec![json!("Task")] {
+        return Err(format!("a read:tasks token saw {types:?}"));
+    }
+    Ok(())
+}
+
+fn needs(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let (run, waiting) = ai_change(&ws, "Order lanyards", "proposed")?;
+    ai_change(&ws, "Already in", "applied")?;
+    let asked = Uuid::new_v4();
+    env.exec(
+        sqlx::query("INSERT INTO ai_runs (id, user_id, account_id, conversation_id, prompt, reply, status, question, created_at, updated_at) VALUES ($1, $2, $3, $1, 'Plan judging', 'Which room?', 'done', $4, now(), now())")
+            .bind(asked)
+            .bind(ws.user_id)
+            .bind(ws.account_id)
+            .bind(json!({ "text": "Main hall or the side rooms?", "options": ["Main hall", "Side rooms"] })),
+    )?;
+    let resp = ws.get("/needs")?;
+    resp.ok()?;
+    resp.same("/count", json!(2))?;
+    resp.same("/items/0/kind", json!("question"))?;
+    resp.same(
+        "/items/0/question/options",
+        json!(["Main hall", "Side rooms"]),
+    )?;
+    resp.same("/items/1/kind", json!("changes"))?;
+    resp.same("/items/1/id", json!(run.to_string()))?;
+    resp.same("/items/1/actions/0/id", json!(waiting.to_string()))?;
+    let first = ws.get("/needs?limit=1")?;
+    let next = first
+        .at("/next")
+        .as_str()
+        .ok_or("no next cursor")?
+        .to_string();
+    ws.get(&format!("/needs?limit=1&after={next}"))?
+        .same("/items/0/kind", json!("changes"))?;
+    // An answer in the conversation takes the question away.
+    env.exec(
+        sqlx::query("INSERT INTO ai_runs (user_id, account_id, conversation_id, prompt, reply, status, created_at, updated_at) VALUES ($1, $2, $3, 'Main hall', 'OK', 'done', now() + interval '1 second', now())")
+            .bind(ws.user_id)
+            .bind(ws.account_id)
+            .bind(asked),
+    )?;
+    ws.get("/needs")?.same("/count", json!(1))?;
+    let token = ws.scoped(&["read:tasks"])?;
+    env.call(
+        "GET",
+        "/needs",
+        Some(&token),
+        Some(&ws.account()),
+        Body::None,
+    )?
+    .refused(403, "this token cannot use needs")?;
+    Ok(())
+}

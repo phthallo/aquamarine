@@ -241,8 +241,7 @@ function Devices() {
         <div class="devices-main page">{note()}</div>
       </div>
       {/* The phone layout of screens/shell.tsx: the menu, the screen's name
-          and the bar's buttons, the note edge to edge, the review row
-          (screens/ai_inline.tsx) and the bottom bar. */}
+          and the bar's buttons, the note edge to edge and the bottom bar. */}
       <div class="devices-phone app-preview is-bare"><div class="devices-phone-screen">
         <header class="mobile-bar">
           <IconButton size="touch" label="Open sidebar"><Menu size={18} /></IconButton>
@@ -252,7 +251,6 @@ function Devices() {
           <IconButton size="touch" label="More"><Ellipsis size={18} /></IconButton>
         </header>
         <div class="devices-phone-body page">{note()}</div>
-        <div class="ai-review-bar"><span>1 change to review</span><span class="ai-review-go">Review</span></div>
         <BottomNav route="pages" trayOpen={false} onCapture={() => {}} />
       </div>
       </div>

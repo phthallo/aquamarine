@@ -29,7 +29,7 @@ export interface Sandbox extends Port {
 
 export interface SandboxInit {
   // `collections` maps each declared collection to its schema, for ui.form and ui.crud.
-  manifest: { id: string; name: string; version: string; collections: Record<string, Record<string, unknown>> };
+  manifest: { id: string; name: string; version: string; collections: Record<string, Record<string, unknown>>; readings?: { keyword: string; name: string }[] };
   methods: string[];
   appVersion: string;
   apiVersion: number;

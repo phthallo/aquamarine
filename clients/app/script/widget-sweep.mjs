@@ -465,6 +465,8 @@ async function sweep(args) {
           setPrefs({ layout: layout(group, size, picked) });
           // A new page each time: the client keeps the preferences it loaded.
           const page = await browser.newPage({ viewport: size.viewport });
+          // The live stream would keep networkidle from ever arriving.
+          await page.route("**/api/v1/live", (route) => route.abort());
           page.on("pageerror", (e) => console.log(`page error: ${e.message}`));
           if (eink) await page.addInitScript(() => { try { localStorage.setItem("aquamarine.eink-look", "eink"); localStorage.setItem("aquamarine.motion", "off"); } catch { /* a sandboxed frame */ } });
           await page.addInitScript((s) => {

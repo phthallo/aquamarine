@@ -1,6 +1,7 @@
 import { createSignal, createEffect, createMemo, lazy, on, onCleanup, For, Index, Match, Show, Switch } from "solid-js";
 import { Sun, Repeat, FileText, Search, Bell, Plus, Settings, Timer, RefreshCw, CloudOff, NotebookPen, Puzzle, Rows3, FolderPlus, RotateCw, Moon, SunMoon, FolderOpen, MessageSquare, SquarePlus, LogOut, ArrowLeftRight, CircleStop, SquareCheck, Menu, Folder, Inbox, MessageCircle, X, LayoutGrid, Circle, ChevronDown } from "lucide-solid";
 import { hostFor, whenHost } from "../extensions/hosts";
+import { countLabel, needsCount } from "../needs";
 import { keptViews } from "../extensions/kept_views";
 import { useStore } from "../solid";
 import { QUIET_CHANGE, type Store } from "../store";
@@ -8,8 +9,7 @@ import type { Page, Project, Routine, Task } from "../types";
 import { DayTray } from "./today_tray";
 import { MAX_PICKED, createPicks, pointedRef, pointTargets, recordAt, trackPointer, type Pointed } from "../point_context";
 import { selectedRefs } from "../views/selection";
-import { hasContent, mergeContext } from "../ai_session";
-import { ProposalBar, ReviewBar } from "./ai_inline";
+import { mergeContext } from "../ai_session";
 import { effectiveAiLayout, savedAiLayout } from "../ai_layout";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
@@ -153,7 +153,8 @@ export interface Nav {
 // The palette and notifications open over the app from the sidebar header.
 const MORE: [string, string, Icon][] = [
   ["pages", "Notes", FileText],
-  ["focus", "Focus", Timer]
+  ["focus", "Focus", Timer],
+  ["activity", "Activity", History]
 ];
 
 // A browser keeps Mod+N and Mod+digit, so the web app takes Alt+N and
@@ -770,7 +771,7 @@ export function Shell(props: { store: Store }) {
     nav.openTab(merged.route, merged.filter && { filter: merged.filter });
   };
   const builtinItems: NavItem[] = [
-    ...NAV.map(([route, label, icon]) => ({ route, label, icon })),
+    ...NAV.map(([route, label, icon]) => (route === "today" ? { route, label, icon, count: () => countLabel((store(), needsCount(s))) } : { route, label, icon })),
     ...([["routines", "Routines", Repeat], ["inbox", "Unscheduled", Inbox], ...MORE, ["search", "Search", Search]] as typeof NAV).map(([route, label, icon]) => ({ route, label, icon, optional: true }))
   ];
   // The same objects come back while nothing changed, so the list keeps its rows.
@@ -906,18 +907,14 @@ export function Shell(props: { store: Store }) {
     const text = String(st.error).trim();
     return /[.!?]$/.test(text) ? text : `${text}.`;
   };
-  // The AI's activity that the desktop status bar shows as a pill.
+  // The AI at work, as the desktop status bar's pill and a dot on the phone's
+  // More. Waiting changes are counted once, on Today's Needs you.
   const aiActivity = () => {
     const ai = store().ai;
-    if (!opens() || aiOpen() || !store().aiEnabled || !(ai.working || ai.proposals.length)) return null;
-    return ai.working ? "Working…" : `${ai.proposals.length} pending`;
+    if (!opens() || aiOpen() || !store().aiEnabled || !ai.working) return null;
+    return "Working…";
   };
-  const aiBadge = () => {
-    const ai = store().ai;
-    if (!aiActivity()) return undefined;
-    const n = ai.proposals.length;
-    return ai.working ? { text: "", label: "AI working" } : { text: String(n), label: `${n} AI ${n === 1 ? "change" : "changes"} pending` };
-  };
+  const aiBadge = () => (aiActivity() ? { text: "", label: "AI working" } : undefined);
   let side: HTMLElement | undefined;
   let moreButton: HTMLButtonElement | undefined;
   let afterMore: (() => void) | undefined;
@@ -1095,10 +1092,6 @@ export function Shell(props: { store: Store }) {
         <Show when={store().aiEnabled && aiLayout() === "inplace"}>
           <InPlaceAi store={s} nav={nav} route={route} register={registerAi} />
         </Show>
-        {/* Cards close; the changes they proposed still wait on the screens. */}
-        <Show when={store().aiEnabled && aiLayout() === "anchored"}>
-          <div class="ai-status-ask" data-ai-ui><ProposalBar store={s} bulkKey="status" actions={store().ai.proposalsOutside(store().ai.threads.filter(hasContent))} nav={nav} /></div>
-        </Show>
         <Show when={aiActivity()} fallback={
           <Show when={store().aiEnabled && aiLayout() === "docked" && !aiOpen()}>
             <button type="button" class="ai-pill" title={`Show the AI (${keyLabel("Mod+J")})`} onClick={() => setAiOpen(true)}>Ask AI</button>
@@ -1113,7 +1106,6 @@ export function Shell(props: { store: Store }) {
       </footer>
       </Show>
       <Show when={narrow()}>
-        <Show when={store().aiEnabled && !chatOpen()}><ReviewBar store={s} nav={nav} openAi={openAi} /></Show>
         <BottomNav route={route()} trayOpen={chatOpen()} onCapture={openTray} />
       </Show>
       <Dialog open={moreOpen()} onOpenChange={setMoreOpen}>

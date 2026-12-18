@@ -1,0 +1,63 @@
+// The Activity and Needs you widgets, loaded when a pane first shows one.
+import { createResource, createSignal, For, Show } from "solid-js";
+import { useStore } from "../solid";
+import { fetchActivity, type Receipt } from "../activity";
+import { kindSummary } from "../ai_session";
+import { countLabel, needsCount, openQuestions, proposalSets, remoteQuestions, setTodayTab } from "../needs";
+import { rowsThatFit, useBox } from "~/ui/responsive";
+import { WidgetBody, WidgetEmpty } from "~/ui/widget";
+import { ReceiptLine } from "./receipts";
+import { OpenButton, type WidgetProps } from "./widgets";
+
+import "../styles/activity.css";
+
+const ROW = 52;
+const PAD = 16;
+
+// The latest receipts, as many as fit the tile.
+export function ActivityWidget(props: WidgetProps) {
+  const store = useStore(props.store);
+  const [root, setRoot] = createSignal<HTMLDivElement>();
+  const box = useBox(root);
+  const [page, { mutate }] = createResource(() => store().generation, () => fetchActivity(props.store.api, { limit: 20 }).then((p) => p.receipts));
+  const shown = () => (page() ?? []).slice(0, rowsThatFit(box().height - PAD, ROW, 6));
+  const replace = (next: Receipt) => mutate((all) => all?.map((r) => (r.id === next.id ? next : r)));
+  return (
+    <WidgetBody class="activity-widget" ref={setRoot}>
+      <OpenButton head={props.head} label="Open Activity" onOpen={() => props.nav.open("activity")} />
+      <Show when={!page.loading || page()}>
+        <ul class="uc-receipt-list">
+          <For each={shown()} fallback={<WidgetEmpty text={page.error ? "Activity didn't load" : "Nothing has changed yet"} />}>{(r) => (
+            <ReceiptLine store={props.store} nav={props.nav} receipt={r} onChange={replace} />
+          )}</For>
+        </ul>
+      </Show>
+    </WidgetBody>
+  );
+}
+
+// How many things wait, and the first few, each opening Today's Needs you tab.
+export function NeedsWidget(props: WidgetProps) {
+  const store = useStore(props.store);
+  const open = () => { setTodayTab("needs"); props.nav.open("today"); };
+  const lines = () => {
+    store();
+    return [
+      ...proposalSets(props.store).map((set) => `${set[0].booking ?? set[0].workflow_name ?? set[0].client ?? "AI"}: ${kindSummary(set)}`),
+      ...openQuestions(props.store).map((run) => run.question!.text),
+      ...remoteQuestions(props.store).map((q) => q.question.text)
+    ];
+  };
+  const n = () => (store(), needsCount(props.store));
+  return (
+    <WidgetBody class="needs-widget">
+      <OpenButton head={props.head} label="Open Needs you" onOpen={open} />
+      <Show when={n()} fallback={<WidgetEmpty text="Nothing needs you" />}>
+        <button type="button" class="needs-widget-count" onClick={open}>{countLabel(n())} need{n() === 1 ? "s" : ""} you</button>
+        <ul class="needs-widget-list">
+          <For each={lines().slice(0, 4)}>{(line) => <li><button type="button" onClick={open}>{line}</button></li>}</For>
+        </ul>
+      </Show>
+    </WidgetBody>
+  );
+}

@@ -365,6 +365,50 @@ sees the notes. Bump `version` and rescan after changing `references` or
 `links`. To split a record's page into sections, such as About, Gifts and
 Linked from, use [`ui.tabs`](components.md#uitabs).
 
+To show who changed a record and when, add a History button:
+
+```js
+aquamarine.ui.history(record.id)
+```
+
+It opens the record's History in Activity, with Undo where it works. The
+app only shows the button for the extension's own records, and the
+extension never sees the changes.
+
+**Readings.** A reading lets the person start Today's box with a keyword to
+hand the rest of the text to the extension. Declare the keyword and the
+chip's name in the manifest:
+
+```json
+"readings": [
+  { "keyword": "recipe", "name": "Import recipe" }
+]
+```
+
+Then register what it does:
+
+```js
+aquamarine.readings.register({
+  id: "recipe",
+  preview(text) {
+    return /^https?:\/\//.test(text) ? { head: "Imports a recipe", parts: [new URL(text).host] } : null;
+  },
+  async run(text) {
+    // Import the page, then open the form.
+    await aquamarine.workspace.open("ext/recipes/recipes/new");
+  }
+});
+```
+
+- A keyword is 2 to 20 lowercase letters, digits and dashes, and at most 5
+  readings fit in a manifest.
+- The extension gets the text only when it starts with the keyword, and
+  without the keyword.
+- `preview` has 50 ms. When it answers, its line shows under the chips and
+  the reading is picked; when it answers null or late, the chip still
+  shows, unpicked.
+- Enter runs `run` as a command the person started, so it may open a route.
+
 ## 8. Images and the calendar
 
 **Images.** `aquamarine.files.put(dataUrl)` stores an image (PNG, JPEG,

@@ -1,4 +1,4 @@
-import { createEffect, createSignal, For, on, onCleanup, Show, type JSX } from "solid-js";
+import { createSignal, For, Show, type JSX } from "solid-js";
 import { Check, X } from "lucide-solid";
 import { useStore } from "../solid";
 import { signalPer } from "../signal_per";
@@ -156,44 +156,6 @@ export function ProposalBar(props: { store: Store; bulkKey: string; actions: AiA
           </span>
         </Show>
       </div>
-    </Show>
-  );
-}
-
-// On a phone: "2 changes to review" in its own row above the bottom bar, so
-// it covers nothing, while no waiting change's row is in view. It scrolls to
-// the first change's row, going to the screen that shows it, or opens the AI
-// when no screen does.
-export function ReviewBar(props: { store: Store; nav: Pick<Nav, "go" | "task" | "page">; openAi: () => void }) {
-  const store = useStore(props.store);
-  const [rowsInView, setRowsInView] = createSignal(false);
-  const check = () => {
-    const bottom = window.innerHeight - (parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--bnav-h")) || 0);
-    setRowsInView([...document.querySelectorAll(".content [data-ai-action]")].some((row) => {
-      const r = row.getBoundingClientRect();
-      return r.height > 0 && r.bottom > 0 && r.top < bottom;
-    }));
-  };
-  let frame = 0;
-  const schedule = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(check); };
-  createEffect(on(store, schedule));
-  document.addEventListener("scroll", schedule, true);
-  window.addEventListener("hashchange", schedule);
-  onCleanup(() => {
-    cancelAnimationFrame(frame);
-    document.removeEventListener("scroll", schedule, true);
-    window.removeEventListener("hashchange", schedule);
-  });
-  const count = () => store().ai.proposals.length;
-  const go = () => {
-    const waiting = store().ai.proposals;
-    if (!waiting.some((a) => revealOnScreen(a)) && !waiting.some((a) => showChange(props.store, props.nav, a))) props.openAi();
-  };
-  return (
-    <Show when={count() && !rowsInView()}>
-      <button type="button" class="ai-review-bar" data-ai-ui onClick={go}>
-        <span>{count() === 1 ? "1 change" : `${count()} changes`} to review</span><span class="ai-review-go" aria-hidden="true">Review</span>
-      </button>
     </Show>
   );
 }

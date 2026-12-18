@@ -17,7 +17,7 @@ import { RepeatField } from "./repeat_field";
 import { unsavedGuard } from "./confirm";
 import { EditorRow, Field, TagsField, CategoryField, LocationField, PageLinkField, BlockedByField, SnoozeField, linkedPage, splitTags } from "./shared_fields";
 import { estimateMinutes, isSnoozed } from "../views/task_meta";
-import { AlarmClock, Bell, CalendarDays, Hourglass, CalendarX2, Clock, Ellipsis, Flag, Folder, Link2, ListChecks, MapPin, MessageSquare, Pause, Play, Plus, Repeat, Shapes, Tag, Timer, Trash2, UserRound, X } from "lucide-solid";
+import { AlarmClock, Bell, CalendarDays, Hourglass, CalendarX2, Clock, Ellipsis, Flag, Folder, History, Link2, ListChecks, MapPin, MessageSquare, Pause, Play, Plus, Repeat, Shapes, Tag, Timer, Trash2, UserRound, X } from "lucide-solid";
 import { MemberPicker } from "~/ui/member-picker";
 import { CheckButton } from "~/ui/check-button";
 import { IconButton } from "~/ui/icon-button";
@@ -490,6 +490,10 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
     props.onClose(null);
     window.location.hash = "#/focus";
   }
+  function history() {
+    props.onClose(null);
+    window.location.hash = `#/activity/task/${id}`;
+  }
 
   // Rarely used fields stay behind the Add row until they hold a value or
   // are picked there. Once shown, a field stays for the life of the sheet,
@@ -773,6 +777,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
               <Show when={!done}><DropdownMenuSeparator /></Show>
               <Show when={props.store.aiEnabled}><DropdownMenuItem onSelect={askAbout}><MessageSquare /> Ask about this</DropdownMenuItem></Show>
               <ConvertItems from="task" convert onPick={convertTo} />
+              <Show when={!isLocal(id)}><DropdownMenuItem onSelect={history}><History /> History</DropdownMenuItem></Show>
               <DropdownMenuSeparator />
               <DropdownMenuItem danger onSelect={remove}><Trash2 /> Delete</DropdownMenuItem>
             </DropdownMenuContent>

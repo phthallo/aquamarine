@@ -13,7 +13,7 @@ import { openExtensionUrl } from "./open_url";
 import { confirm } from "../screens/confirm";
 import { inAi } from "../keys";
 import { note } from "../notify";
-import { PAGE_ID, fillHostParts, prepareHtml, suggestions } from "./enhance";
+import { HISTORY_REF, PAGE_ID, fillHostParts, prepareHtml, suggestions } from "./enhance";
 import { connectFrame, type Frame } from "./frame_host";
 import { useTileSize } from "../ui/responsive";
 import { openRecord } from "../screens/open_reference";
@@ -36,7 +36,7 @@ export const ARRIVING_MS = 15000;
 const DATA_ATTR = [
   "data-command", "data-action", "data-value", "data-go", "data-note", "data-key",
   "data-confirm", "data-confirm-body", "data-confirm-label", "data-confirm-danger", "data-picker", "data-reorder", "data-chart", "data-points",
-  "data-icon", "data-icon-only", "data-collapse", "data-mentions", "data-empty", "data-note-action", "data-note-action-label", "data-image", "data-image-size", "data-alt", "data-image-input", "data-image-original", "data-ref", "data-tag",
+  "data-icon", "data-icon-only", "data-collapse", "data-mentions", "data-history", "data-empty", "data-note-action", "data-note-action-label", "data-image", "data-image-size", "data-alt", "data-image-input", "data-image-original", "data-ref", "data-tag",
   "data-record", "data-ask", "data-guard", "data-save", "data-autosave", "data-refresh", "data-date", "data-relative", "data-ink-key"
 ];
 const PURIFY = {
@@ -201,7 +201,12 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
           });
         },
         suggest: (kind, text, exclude) => suggestions(props.store, kind, text, exclude),
-        ref: (extensionId, recordId) => openRecord(props.store, props.nav, extensionId, recordId),
+        ref: (extensionId, recordId) => {
+          // A frame can send any ref, so History opens only for the view's own records.
+          const history = `${extensionId}/${recordId}`.startsWith(HISTORY_REF) ? recordId.slice(HISTORY_REF.length - "aquamarine/".length) : null;
+          if (history == null) return openRecord(props.store, props.nav, extensionId, recordId);
+          void host()?.ownsRecord(props.extensionId, history).then((own) => { if (own) props.nav.go(`activity/record/${history}`); });
+        },
         tag: (name) => props.nav.go(tagRoute(tagName(name))),
         // The frame stands for the record under the pointer in it, for Ctrl+J.
         point: (ref, label) => {

@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createResource, createSignal, For, type JSX, Match, onCleanup, Show, Switch } from "solid-js";
+import { createEffect, createMemo, createResource, createSignal, For, type JSX, lazy, Match, onCleanup, onMount, Show, Suspense, Switch } from "solid-js";
 import { SETTLE_MS } from "../views/task_views";
 import { blockedMeta, isSnoozed, openBlockers } from "../views/task_meta";
 import { CalendarPlus, Flag } from "lucide-solid";
@@ -17,6 +17,7 @@ import { LoadState } from "./load_state";
 import { ZoneNotice } from "./zone_notice";
 import { DayTray } from "./today_tray";
 import { TodayTray } from "./tray_questions";
+import { countLabel, needsCount, refreshNeeds, setTodayTab, todayTab } from "../needs";
 import { Button } from "../ui/button";
 import { Chip } from "../ui/chip";
 import { EmptyState } from "../ui/empty-state";
@@ -28,6 +29,9 @@ import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { Progress } from "../ui/progress";
 import { Stepper } from "../ui/stepper";
 import { buildTimeline, endOfWeek, minutesOf as lengthOf, pastDay, questions, tooLateForLater, type Question, type Row } from "../today_timeline";
+
+// Loaded when the Needs you tab first shows.
+const NeedsYou = lazy(() => import("./needs_you"));
 
 const DAY_NAMES = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -92,6 +96,8 @@ export function TimelineScreen(props: { store: Store; nav: Nav; actions: (date: 
   // and the timeline, which keeps the asked task out of the free time.
   const [dismissed, setDismissed] = createSignal<ReadonlySet<string>>(new Set());
   const later = laterToday(props.store, today);
+  const needs = () => (store(), countLabel(needsCount(props.store)));
+  onMount(() => void refreshNeeds(props.store));
   return (
     <>
       <header class="tl-head">
@@ -105,10 +111,25 @@ export function TimelineScreen(props: { store: Store; nav: Nav; actions: (date: 
         </div>
       </header>
       <ZoneNotice store={props.store} />
+      <Show when={isToday()}>
+        <div class="today-tabs" role="tablist" aria-label="Today" onKeyDown={(e) => {
+          if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+          e.preventDefault();
+          const next = todayTab() === "timeline" ? "needs" : "timeline";
+          setTodayTab(next);
+          document.getElementById(`today-tab-${next}`)?.focus();
+        }}>
+          <button type="button" role="tab" id="today-tab-timeline" aria-controls="today-panel" aria-selected={todayTab() === "timeline"} tabindex={todayTab() === "timeline" ? 0 : -1} onClick={() => setTodayTab("timeline")}>Timeline</button>
+          <button type="button" role="tab" id="today-tab-needs" aria-controls="today-panel" aria-selected={todayTab() === "needs"} tabindex={todayTab() === "needs" ? 0 : -1} onClick={() => setTodayTab("needs")}>
+            Needs you<Show when={needs()}>{" "}<span class="count">{needs()}</span></Show>
+          </button>
+        </div>
+      </Show>
       <Show when={store().today} fallback={<LoadState error={store().error} retry={() => props.store.refresh()} />}>
         <div class="today-timeline">
-          <section class="tl-main">
+          <section class="tl-main" id="today-panel" role={isToday() ? "tabpanel" : undefined} aria-labelledby={isToday() ? `today-tab-${todayTab()}` : undefined}>
             <Switch>
+              <Match when={isToday() && todayTab() === "needs"}><Suspense><NeedsYou store={props.store} nav={props.nav} /></Suspense></Match>
               <Match when={isToday()}><TodayTimeline store={props.store} nav={props.nav} dismissed={dismissed()} later={later} at={props.at} /></Match>
               <Match when={offset() < 0}><OtherDay store={props.store} nav={props.nav} date={date()} past /></Match>
               <Match when={offset() > 0}><OtherDay store={props.store} nav={props.nav} date={date()} past={false} /></Match>

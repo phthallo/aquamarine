@@ -1,5 +1,6 @@
 //! The cases, one module per group of routes that moves to Rust together
 //! (see docs/server-routes.md). A case's name starts with its module.
+mod activity;
 mod agents;
 mod ai;
 mod attachments;
@@ -72,6 +73,7 @@ pub fn all() -> Vec<Case> {
         diagnostics::CASES,
         notifications::CASES,
         web::CASES,
+        activity::CASES,
     ]
     .into_iter()
     .flat_map(|cases| cases.iter().copied())

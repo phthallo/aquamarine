@@ -1,4 +1,5 @@
-import { ArrowDown, ArrowUp, Check, CheckSquare, Copy, FileText, ListChecks, MessageCircle, Palette, PanelTop, Play, Plus, RotateCcw, Star, Timer, Trash2 } from "lucide-solid";
+import { RECORD_TYPES } from "../record_types";
+import { ArrowDown, ArrowUp, Check, CheckSquare, Copy, FileText, History, ListChecks, MessageCircle, Palette, PanelTop, Play, Plus, RotateCcw, Star, Timer, Trash2 } from "lucide-solid";
 import type { Store } from "../store";
 import { isNoteOrCanvas } from "../page_kind";
 import type { CalendarEvent, Task } from "../types";
@@ -110,6 +111,14 @@ export function recordActions(c: RecordMenuContext, f: RecordFacts): MenuEntry[]
     if (menu.items.some((i) => i.danger)) add(SEPARATOR, ...menu.items.filter((i) => i.danger).map((i) => frameAction(menu, i)));
   }
 
+  // Who changed the record and when, in Activity: last of the record's own
+  // rows, above Delete. A note's History is its versions, which link here.
+  if (id && t.kind in RECORD_TYPES && t.kind !== "page") {
+    const history: Action = { label: "History", glyph: History, run: () => nav.open(`activity/${t.kind}/${id}`) };
+    const danger = out.findIndex((e, i) => e === SEPARATOR && typeof out[i + 1] === "object" && (out[i + 1] as Action).danger);
+    if (danger >= 0) out.splice(danger, 0, history);
+    else add(history);
+  }
   const asked = c.asked;
   if (asked && f.aiEnabled) {
     add(SEPARATOR, { label: "Ask AI about this", glyph: MessageCircle, run: () => store.ai.askAbout(asked, t.el.dataset.refLabel || "", t.el.dataset.refKind) });

@@ -336,6 +336,13 @@ export function mentions(recordId, { empty = "No notes mention this yet", noteAc
   return html`<div class="ext-mentions" data-mentions="${recordId}" data-empty="${empty}"${raw(attr("data-note-action", action?.action))}${raw(attr("data-note-action-label", action && String(action.label || "")))}></div>`;
 }
 
+// A button that opens the record's History in Activity: who changed it and
+// when. The app checks the record is the extension's own, so it needs no
+// scope and the extension never sees the changes.
+export function history(recordId, { label = "History" } = {}) {
+  return html`<span class="ext-history" data-history="${recordId}">${label}</span>`;
+}
+
 export function image(handle, { alt = "", round = false, size = 0 } = {}) {
   if (!handle) return html``;
   const px = Math.round(Number(size));
@@ -957,7 +964,7 @@ export function createUi({ call, collections = {}, registerView, registerStyle =
     html, raw, escape: escapeHtml, list, table, crud, form, readForm: read, undo,
     back: backLink, empty: emptyState,
     confirm: confirmButton, date: formatDate, stats, progress, checklist,
-    note: noteLink, notePicker, tag, tagPicker, choicesPicker, recordPicker, recordLink, sortable, chart, overflowMenu, rowMenu, adaptiveButton, mentions, image, imageInput, tabs,
+    note: noteLink, notePicker, tag, tagPicker, choicesPicker, recordPicker, recordLink, sortable, chart, overflowMenu, rowMenu, adaptiveButton, mentions, history, image, imageInput, tabs,
     recordHeader, formPage, field: labelledField, fieldRow, repeatRow, section, inlineForm, autosave, writingField, avatar,
     // The extension's own CSS for its own classes; the host checks it.
     style(css) {

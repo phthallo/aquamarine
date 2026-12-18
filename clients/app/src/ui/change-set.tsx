@@ -1,6 +1,6 @@
 import { createMemo, createSignal, For, Show, type JSX } from "solid-js"
 
-import { allVerb, doneLabel, kindSummary, madeIdsUsed, pastOfAll, type Verb } from "~/ai_session"
+import { acceptVerb, allVerb, doneLabel, kindSummary, madeIdsUsed, pastOfAll, type Verb } from "~/ai_session"
 import type { AiAction } from "~/types"
 import { cn } from "~/lib/utils"
 import { Button } from "~/ui/button"
@@ -85,14 +85,17 @@ export function ChangeSet(props: ChangeSetProps) {
       />
     )
   }
-  const acceptLabel = () => (ticked().length === proposed().length ? allVerb(proposed()) : `Accept ${ticked().length}`)
+  // A set of one takes its own verb, "Add", not "Add all".
+  const acceptLabel = () => (ticked().length !== proposed().length ? `Accept ${ticked().length}` : proposed().length === 1 ? acceptVerb(proposed()[0]) : allVerb(proposed()))
   const buttons = () => (
     <>
       <Show when={!settled() && applied().length}>
         <span class="uc-done">{applied().length} {pastOfAll(applied())}</span>
       </Show>
-      <Show when={!props.busy && undoable().length}>
-        <Button variant="ghost" size="sm" onClick={() => props.decide(undoable(), "undo")}>Undo {undoable().length}</Button>
+      {/* Rows outside a dialog carry their own Undo, so the set adds one
+          only for two or more. A dialog's rows have none. */}
+      <Show when={!props.busy && (undoable().length > 1 || (props.inDialog && undoable().length))}>
+        <Button variant="ghost" size="sm" onClick={() => props.decide(undoable(), "undo")}>{undoable().length > 1 ? "Undo all" : "Undo"}</Button>
       </Show>
       <Show when={!props.busy && proposed().length}>
         <span class="uc-decide">

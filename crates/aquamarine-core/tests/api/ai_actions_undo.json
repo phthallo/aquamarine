@@ -48,6 +48,7 @@
     "created_id": null,
     "auto_apply": false,
     "wait_reason": null,
+    "run_id": null,
     "applied_at": "2026-11-12T00:00:00.000Z",
     "client": null,
     "created_at": "2026-11-12T00:00:00.000Z"

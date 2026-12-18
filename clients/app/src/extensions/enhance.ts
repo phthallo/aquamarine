@@ -104,7 +104,7 @@ function backlinkItem(store: Store, link: Backlink, noteAction: { action: string
 // that mention a record. The extension never sees what goes in.
 export async function fillHostParts(html: string, store: Store | null, extensionId: string) {
   const host = store && hostFor(store);
-  if (!host || !/data-mentions|data-image|data-ref|data-picker="records"/.test(html)) return html;
+  if (!host || !/data-mentions|data-history|data-image|data-ref|data-picker="records"/.test(html)) return html;
   const root = document.createElement("div");
   root.innerHTML = html;
   // Another extension's record is named here and in the picker's chips, never
@@ -148,8 +148,19 @@ export async function fillHostParts(html: string, store: Store | null, extension
       el.innerHTML = `<ul class="ext-mention-list">${links.map((link) => backlinkItem(store!, link, noteAction)).join("")}</ul>`;
     }
   }));
+  // After the record pills, which would name this link. A record that
+  // isn't the extension's own gets no button.
+  await Promise.all(parts("[data-history]").map(async (el) => {
+    const recordId = el.dataset.history || "";
+    if (!(await host.ownsRecord(extensionId, recordId))) return el.remove();
+    el.outerHTML = `<button type="button" class="ext-ref ext-history" data-ref="${HISTORY_REF}${escapeText(recordId)}">${escapeText(el.textContent || "History")}</button>`;
+  }));
   return root.innerHTML;
 }
+
+// The `data-ref` a `ui.history` button sends, which the view opens as the
+// record's History once it has checked the record is the extension's.
+export const HISTORY_REF = "aquamarine/history-";
 
 // A `ui.date` in the person's date and time formats. A day with no year
 // keeps month names in the numeric formats, as fmtShortRange does.

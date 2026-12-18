@@ -10,7 +10,10 @@ import { ApiError } from "../api";
 import { Button } from "~/ui/button";
 import { EmptyState } from "~/ui/empty-state";
 import { attempt, errorText, note } from "../notify";
-import { fmtRelative } from "../format";
+import { fetchActivity } from "../activity";
+import { dayLabel, fmtRelative, parseTime } from "../format";
+import { dayOf } from "../zone";
+import { ReceiptLine } from "./receipts";
 
 // Kinds whose notifications of one workflow fold into one row.
 const FOLDED = ["workflow_review", "workflow_failed"];
@@ -275,6 +278,35 @@ export function Notifications(props: { store: Store; nav: Pick<Nav, "go" | "task
           }}</For>
         </ul>
       </Show>
+      <NotByYou store={props.store} nav={props.nav} />
     </>
+  );
+}
+
+// The last changes others made: members, the AI, workflows, clients and
+// extensions. The bell counts only notifications.
+function NotByYou(props: { store: Store; nav: Pick<Nav, "go" | "task"> }) {
+  const [receipts, { mutate }] = createResource(async () => {
+    const page = await fetchActivity(props.store.api, { limit: 30 });
+    return page.receipts.filter((r) => r.writer.kind !== "you").slice(0, 10);
+  });
+  const today = () => dayOf(new Date(), props.store.timezone);
+  const day = (at: string) => {
+    const d = dayOf(parseTime(at) ?? new Date(at), props.store.timezone);
+    return d === today() ? undefined : dayLabel(d, today());
+  };
+  return (
+    <Show when={!receipts.error && receipts()?.length}>
+      <div class="pop-head notif-others">
+        <span>Not by you</span>
+        <Button variant="link" tone="quiet" onClick={() => props.nav.go("activity")}>All activity</Button>
+      </div>
+      <ul class="uc-receipt-list notif-receipts">
+        <For each={receipts()}>{(r) => (
+          <ReceiptLine store={props.store} nav={props.nav} receipt={r} day={day(r.at)}
+            onChange={(next) => mutate((all) => all?.map((x) => (x.id === next.id ? next : x)))} />
+        )}</For>
+      </ul>
+    </Show>
   );
 }

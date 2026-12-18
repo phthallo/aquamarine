@@ -105,7 +105,7 @@ Not applicable.
 
 **Extensions.** No interaction.
 
-**AI and MCP.** The proposal sits on its own run, marked as reading outside text (`untrusted_read`), and that run is not listed with the AI conversations. Visitor text in the event description is outside text.
+**AI and MCP.** The proposal sits on its own run, marked as reading outside text (`untrusted_read`), and that run is not listed with the AI conversations. Visitor text in the event description is outside text. Needs you names the proposal "Booking request from <name>" and offers no "Why?" or way into a conversation; `/ai/actions` answers that title as `booking`.
 
 **Notifications and webhooks.** No email is sent to the visitor or the author.
 

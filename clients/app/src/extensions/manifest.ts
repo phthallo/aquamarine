@@ -35,6 +35,9 @@ export interface Manifest {
   // Workflows the extension may set up for the member with
   // `aquamarine.workflows.ensure`. The server checks them in full.
   workflows: ManifestWorkflow[];
+  // Words that, typed first in the composer, offer the extension's reading
+  // as a chip named `name`; `readings.register` adds what it does.
+  readings: { keyword: string; name: string }[];
   // One question the person answers when enabling it, each option adding
   // scopes to `scopes`.
   scopeChoices: ScopeChoices | null;
@@ -159,6 +162,8 @@ export interface ManifestWorkflow {
 
 const WORKFLOW_TRIGGERS = ["manual", "schedule", "interval", "change"];
 const MAX_WORKFLOWS = 5;
+const MAX_READINGS = 5;
+const READING_KEYWORD = /^[a-z][a-z0-9-]{1,19}$/;
 
 const NAME = /^[a-z][a-z0-9_]{0,30}$/;
 const KEYWORD = /^[a-z]{2,20}$/;
@@ -345,6 +350,18 @@ export function validateManifest(raw: unknown, appVersion = APP_VERSION): Manife
     return w as unknown as ManifestWorkflow;
   });
   if (new Set(workflows.map((w) => w.id)).size < workflows.length) throw new Error("manifest.json declares one workflow id twice");
+  const rawReadings = m.readings ?? [];
+  if (!Array.isArray(rawReadings) || rawReadings.length > MAX_READINGS) throw new Error(`manifest.json "readings" must be a list of at most ${MAX_READINGS}`);
+  const readings = rawReadings.map((r: Record<string, unknown> | null) => {
+    const keyword = String(r?.keyword ?? "");
+    if (!READING_KEYWORD.test(keyword) || RESERVED_KEYWORDS.includes(keyword)) {
+      throw new Error(`manifest.json reading ${JSON.stringify(r?.keyword)} needs "keyword", 2 to 20 lowercase letters, digits and dashes that do not start a link such as "https"`);
+    }
+    const name = typeof r!.name === "string" ? r!.name.trim() : "";
+    if (!name || name.length > 40) throw new Error(`manifest.json reading ${keyword} needs "name", at most 40 characters`);
+    return { keyword, name };
+  });
+  if (new Set(readings.map((r) => r.keyword)).size < readings.length) throw new Error("manifest.json declares one reading keyword twice");
   const scopeChoices = validateScopeChoices(m.scopeChoices);
   // The server refuses line breaks in these, because they go into the assistant's prompt.
   const oneLine = (key: string) => {
@@ -357,7 +374,7 @@ export function validateManifest(raw: unknown, appVersion = APP_VERSION): Manife
   const description = oneLine("description");
   const capture = oneLine("capture");
   const blueprints = validateBlueprints(m.blueprints, workflows);
-  return { id, name, version, minAppVersion, description, capture, author: text("author", 100, false), scopes: scopes as string[], main, collections, tools, references, links, workflows, scopeChoices, blueprints };
+  return { id, name, version, minAppVersion, description, capture, author: text("author", 100, false), scopes: scopes as string[], main, collections, tools, references, links, workflows, readings, scopeChoices, blueprints };
 }
 
 export interface IndexEntry {

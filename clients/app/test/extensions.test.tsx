@@ -43,6 +43,7 @@ import { openRecord } from "../src/screens/open_reference";
 import spec from "../src/extensions/spec.json";
 import { ExtensionSources, Extensions } from "../src/screens/settings/extensions";
 import { TodayTray } from "../src/screens/tray_questions";
+import NeedsYou from "../src/screens/needs_you";
 import { watchAutoEnable } from "../src/extensions/auto_enable";
 import { Notifications } from "../src/screens/notifications";
 import { CollectionEncryption } from "../src/screens/settings/collection_encryption";
@@ -1313,12 +1314,17 @@ describe("the aquamarine object", () => {
     expect(again.states()).toEqual([]);
   });
 
-  describe("Personal's questions in Today's tray", () => {
+  describe("Personal's questions in Today's Needs you tab", () => {
     const day = (d: number) => new Date(2026, 10, d, 9);
     // A fresh launch of the app on the same device and workspace.
     const launch = async (store: Store) => { const h = new ExtensionHost(store, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox }); await h.load(); return h; };
     const asked = (store: Store, host: ExtensionHost) => host.trayRows(store.today!.date).map((r) => r.text);
     const questions = (store: Store) => (store.me?.account.preferences?.extension_state as any)?.personal?.state?.questions;
+    // Today's Needs you tab, which lists the questions and the people to
+    // add, beside the tray whose box answers them.
+    const Today = (props: { store: Store; nav: Pick<Nav, "go" | "task" | "page"> & Partial<Pick<Nav, "ai">> }) => (
+      <><NeedsYou store={props.store} nav={props.nav as Nav} /><TodayTray store={props.store} nav={props.nav} date={props.store.today!.date} /></>
+    );
     async function personal(options: Record<string, unknown> = {}, on = 3) {
       vi.useFakeTimers({ toFake: ["Date"] });
       vi.setSystemTime(day(on));
@@ -1334,25 +1340,24 @@ describe("the aquamarine object", () => {
       const el = document.createElement("div");
       document.body.append(el);
       const nav = { go: vi.fn(), task: vi.fn(), page: vi.fn() };
-      const dispose = render(() => <TodayTray store={store} nav={nav} date={store.today!.date} />, el);
-      const button = (text: string) => [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === text)!;
+      const dispose = render(() => <Today store={store} nav={nav} />, el);
       const box = el.querySelector<HTMLTextAreaElement>(".composer textarea")!;
+      const offer = () => el.querySelector<HTMLElement>(".needs-card[data-extension=personal]");
+      const answer = () => offer()!.querySelector<HTMLButtonElement>("button[data-key=a]")!;
       try {
         const question = "Who are the people you see or talk to most?";
-        const ask = `Personal asks: ${question}`;
-        await vi.waitFor(() => expect(button(ask)).toBeDefined());
+        await vi.waitFor(() => expect(offer()?.querySelector(".needs-text")?.textContent).toBe(`Personal asks ${question}`));
         // Words typed before the question is picked stay in the box and become the answer.
         fireEvent.input(box, { target: { value: "Sam, my sister" } });
-        button(ask).click();
-        expect(document.activeElement).toBe(box);
+        answer().click();
+        await vi.waitFor(() => expect(document.activeElement).toBe(box));
         expect([box.placeholder, box.getAttribute("aria-label")]).toEqual(["Sam, my sister; Ana from work", "Answer: Who are the people you see or talk to most?"]);
-        expect(el.querySelector(".tray-question")).toBeNull();
         fireEvent.keyDown(box, { key: "Escape" });
         expect([box.value, box.getAttribute("aria-label")]).toEqual(["Sam, my sister", "Write to today's note"]);
-        button(ask).click();
+        answer().click();
         fireEvent.keyDown(box, { key: "Enter" });
         await vi.waitFor(() => expect(server.state.pages.find((p: { title: string }) => p.title === "memory").body).toBe("I like tea.\n\n## People who matter\n\nSam, my sister\n"));
-        await vi.waitFor(() => expect(el.querySelector(".tray-question")).toBeNull());
+        await vi.waitFor(() => expect(offer()).toBeNull());
         expect([box.value, box.getAttribute("aria-label"), store.captureChat.messages.length]).toEqual(["", "Write to today's note", 0]);
       } finally {
         dispose();
@@ -1505,7 +1510,7 @@ describe("the aquamarine object", () => {
       const el = document.createElement("div");
       document.body.append(el);
       const nav = { go: vi.fn(), task: vi.fn(), page: vi.fn(), ai: vi.fn() };
-      const dispose = render(() => <TodayTray store={store} nav={nav} date={store.today!.date} />, el);
+      const dispose = render(() => <Today store={store} nav={nav} />, el);
       const memory = () => server.state.pages.find((p: { title: string }) => p.title === "Memory").body;
       const people = (): [string, { name: string }][] => server.state.records.filter((r: { collection: string }) => r.collection === "people").map((r) => [r.id, r.data as { name: string }]);
       const button = (text: string) => [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === text)!;
@@ -1558,7 +1563,7 @@ describe("the aquamarine object", () => {
       await host.enable("personal", false, "people");
       const el = document.createElement("div");
       document.body.append(el);
-      const dispose = render(() => <TodayTray store={store} nav={{ go: vi.fn(), task: vi.fn(), page: vi.fn(), ai: vi.fn() }} date={store.today!.date} />, el);
+      const dispose = render(() => <Today store={store} nav={{ go: vi.fn(), task: vi.fn(), page: vi.fn(), ai: vi.fn() }} />, el);
       const button = (text: string) => [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === text)!;
       const rows = () => [...el.querySelectorAll(".pp-row")].map((r) => r.textContent);
       try {
@@ -1588,7 +1593,7 @@ describe("the aquamarine object", () => {
       await host.enable("personal", false, "people");
       const el = document.createElement("div");
       document.body.append(el);
-      const dispose = render(() => <TodayTray store={store} nav={{ go: vi.fn(), task: vi.fn(), page: vi.fn(), ai: vi.fn() }} date={store.today!.date} />, el);
+      const dispose = render(() => <Today store={store} nav={{ go: vi.fn(), task: vi.fn(), page: vi.fn(), ai: vi.fn() }} />, el);
       try {
         await vi.waitFor(() => expect(host.trayRows(store.today!.date).map((r) => r.id)).toEqual(["people"]));
         await host.answerTray("personal", "people", "Grandma Rose, Coach Mike");
@@ -1835,6 +1840,56 @@ describe("the aquamarine object", () => {
 
     const other = await running(code, []);
     await expect(other.host.runCommand("probe", "save")).rejects.toThrow(/write:settings:theme/);
+  });
+
+  it("hands Today's text to a reading only after its keyword, waits 50 ms for the preview, and runs it as a command", async () => {
+    const code = `
+      aquamarine.readings.register({
+        id: "log",
+        preview: (text) => text === "slow" ? new Promise((r) => setTimeout(() => r("late"), 200)) : { head: "Logs " + text, parts: [text.length + " letters"] },
+        run: (text) => aquamarine.workspace.open("page/" + text)
+      });
+    `;
+    const { host } = await running(code, [], { readings: [{ keyword: "log", name: "Log it" }, { keyword: "unused", name: "Unused" }] });
+    const opened: string[] = [];
+    host.open = (route) => opened.push(route);
+    const [reading] = host.readingsFor("Log  run-5 ");
+    expect(reading).toEqual({ extensionId: "probe", extensionName: "Probe", keyword: "log", name: "Log it" });
+    // Words that only contain the keyword, or a keyword the code never registered, offer nothing.
+    expect([host.readingsFor("blog run"), host.readingsFor("a log"), host.readingsFor("unused x")]).toEqual([[], [], []]);
+    expect(await host.previewReading(reading, "log run-5")).toEqual({ head: "Logs run-5", parts: ["5 letters"] });
+    // The preview always answers, so null here means the extension was never asked.
+    expect(await host.previewReading(reading, "blog run-5")).toBeNull();
+    expect(await host.previewReading(reading, "log slow")).toBeNull();
+    await host.runReading(reading, "log run-5");
+    expect(opened).toEqual(["page/run-5"]);
+    await expect(host.runReading(reading, "note run-5")).rejects.toThrow(/no longer has that reading/);
+  });
+
+  it("refuses a manifest reading the app cannot offer", () => {
+    const reading = (r: unknown) => () => validateManifest({ ...MANIFEST, readings: [r] });
+    expect(validateManifest({ ...MANIFEST, readings: [{ keyword: "recipe", name: " Import recipe " }] }).readings).toEqual([{ keyword: "recipe", name: "Import recipe" }]);
+    expect(reading({ keyword: "Recipe", name: "R" })).toThrow(/keyword/);
+    expect(reading({ keyword: "https", name: "R" })).toThrow(/keyword/);
+    expect(reading({ keyword: "recipe", name: "" })).toThrow(/name/);
+    expect(() => validateManifest({ ...MANIFEST, readings: [{ keyword: "ab", name: "A" }, { keyword: "ab", name: "B" }] })).toThrow(/twice/);
+    expect(() => validateManifest({ ...MANIFEST, readings: Array.from({ length: 6 }, (_, i) => ({ keyword: `k${i}x`, name: "K" })) })).toThrow(/at most 5/);
+  });
+
+  it("shows a History button only for the extension's own records", async () => {
+    const { host, store, call } = await running(`
+      aquamarine.views.register({ id: "v", name: "V", render: ({ path }) => aquamarine.ui.history(path) });
+    `, [], { collections: { things: { schema: { type: "object" } } } });
+    const mine = (await call("records.create", "things", { name: "Mine" })) as { id: string };
+    const shown = async (path: string) => {
+      const el = document.createElement("div");
+      el.innerHTML = await fillHostParts(prepareHtml(sanitizeView(await host.renderView("probe", "v", path)), store), store, "probe");
+      return el;
+    };
+    expect((await shown(mine.id)).querySelector("button")?.outerHTML)
+      .toBe(`<button type="button" class="ext-ref ext-history" data-ref="aquamarine/history-${mine.id}">History</button>`);
+    expect((await shown("someone-elses")).innerHTML).toBe("");
+    expect([await host.ownsRecord("probe", mine.id), await host.ownsRecord("probe", "someone-elses"), await host.ownsRecord("probe", "../x")]).toEqual([true, false, false]);
   });
 
   it("sets up a manifest's workflow only from a command, reports its status, and pauses it when the extension is turned off", async () => {
@@ -2951,6 +3006,32 @@ describe("extension tabs", () => {
     const refused = await importing("https://cook.example/blog", "import", "Crepes");
     expect(refused).toContain("This page has no recipe the app can read.");
     expect(submitted(refused, "save")).toMatchObject({ recipe_name: "Crepes", import_url: "https://cook.example/blog" });
+  });
+
+  it("imports a recipe typed as \"recipe <address>\" in Today's box into the new recipe form, and keeps the address when the page has none", async () => {
+    const url = "https://cook.example/pancakes";
+    const webPages = {
+      [url]: [{ "@type": "Recipe", name: "Pancakes", recipeYield: 4, recipeIngredient: ["2 eggs"], recipeInstructions: [{ "@type": "HowToStep", text: "Beat the eggs." }] }],
+      "https://cook.example/blog": [{ "@type": "Article", name: "Not food" }]
+    };
+    const { host } = await community("recipes", undefined, { webPages });
+    const opened: string[] = [];
+    host.open = (route) => opened.push(route);
+    const [reading] = host.readingsFor(`recipe ${url}`);
+    expect(reading).toMatchObject({ extensionId: "recipes", keyword: "recipe", name: "Import recipe" });
+    expect(await host.previewReading(reading, `recipe ${url}`)).toEqual({ head: "Imports a recipe", parts: ["cook.example"] });
+    // Words that are not an address leave the chip unpicked.
+    expect(await host.previewReading(reading, "recipe for pancakes")).toBeNull();
+
+    await host.runReading(reading, `recipe ${url}`);
+    expect(opened).toEqual(["ext/recipes/recipes/new"]);
+    const form = submitted(await host.renderView("recipes", "recipes", "new"), "save");
+    expect([form.recipe_name, form.source_url, [form.step_instruction].flat()]).toEqual(["Pancakes", url, ["Beat the eggs."]]);
+
+    await host.runReading(reading, "recipe https://cook.example/blog");
+    const refused = await host.renderView("recipes", "recipes", "new");
+    expect(refused).toContain("This page has no recipe the app can read.");
+    expect(submitted(refused, "save")).toMatchObject({ recipe_name: "", import_url: "https://cook.example/blog" });
   });
 
   it("registers the recipes extension's collections, saves through its token, and lays a recipe out as a table", async () => {

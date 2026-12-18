@@ -1167,6 +1167,27 @@
       ]
     },
     {
+      "title": "Activity",
+      "endpoints": [
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/activity",
+          "scope": "any_read",
+          "description": "Receipts of the changes to the workspace, newest first: `{receipts, next}`. A receipt is one save, or one AI run's changes, as `{id, at, writer {kind, name, extension_id}, count, saves?, items [{record_type, record_id, action, fields, title, present, sealed?, extension_id?, collection?}], actions}`; `actions` are the run's changes, with Undo. Only the record types the session can read are listed, and other members' AI changes are left out. Query: `after` (the last answer's `next`), `limit` (50, at most 200), `writer` (you, ai, workflows, agents, clients or extensions), `record_type` with `record_id` (one record's History) and `q` (titles and summaries)."
+        },
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/needs",
+          "scope": "full",
+          "description": "What waits for the person, for Needs you: `{count, items, next}`, where an item is `{kind: \"changes\", id, at, workflow_name, count, actions}` for one run's proposed changes or `{kind: \"question\", id, at, workflow_name, question {text, options}, conversation_id}` for a question a run asked in the last 7 days that no later run answered. A full session only."
+        }
+      ]
+    },
+    {
       "title": "Collection keys",
       "endpoints": [
         {

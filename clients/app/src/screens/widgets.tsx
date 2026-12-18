@@ -32,6 +32,8 @@ import { atLeast, rowsThatFit, useBox, type TileSize } from "~/ui/responsive";
 const TaskViews = lazy(() => import("./views").then((m) => ({ default: m.TaskViews })));
 const LinkGraphWidget = lazy(() => import("./link_graph_widget").then((m) => ({ default: m.LinkGraphWidget })));
 const SavedViewWidget = lazy(() => import("../views/generic/screen").then((m) => ({ default: m.SavedViewWidget })));
+const ActivityWidget = lazy(() => import("./activity_widgets").then((m) => ({ default: m.ActivityWidget })));
+const NeedsWidget = lazy(() => import("./activity_widgets").then((m) => ({ default: m.NeedsWidget })));
 
 // What the active tab shows, for widgets that follow the open note.
 export interface View {
@@ -82,7 +84,9 @@ export const WIDGETS: WidgetDef[] = [
   { kind: "counts", name: "Counts", icon: "M4 9h16M4 15h16M10 3L8 21M16 3l-2 18", component: CountsWidget },
   { kind: "recent", name: "Recent notes", icon: "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8M3 3v5h5M12 7v5l4 2", component: RecentWidget },
   { kind: "projects", name: "Projects", icon: "M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2z", component: ProjectsWidget },
-  { kind: "saved-view", name: "Saved view", icon: "M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z", component: SavedViewWidget }
+  { kind: "saved-view", name: "Saved view", icon: "M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z", component: SavedViewWidget },
+  { kind: "activity", name: "Activity", icon: "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8M3 3v5h5M12 7v5l4 2", component: ActivityWidget },
+  { kind: "needs", name: "Needs you", icon: "M22 12h-6l-2 3h-4l-2-3H2M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z", component: NeedsWidget }
 ];
 
 export function widgetByKind(kind: string) {
@@ -161,7 +165,7 @@ export function pickRecord(store: Store, needs: "page" | "task" | "routine"): Pr
 
 // The one way out of a widget to the screen it summarises: an icon in the
 // pane's header.
-function OpenButton(props: { head: () => HTMLElement | undefined; label: string; onOpen: () => void }) {
+export function OpenButton(props: { head: () => HTMLElement | undefined; label: string; onOpen: () => void }) {
   return (
     <Show when={props.head()}>{(el) => (
       <Portal mount={el()}>

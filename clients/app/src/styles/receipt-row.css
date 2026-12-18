@@ -1,0 +1,30 @@
+/* Receipt rows (ui/receipt-row.tsx). A theme can set the --uc-* tokens. */
+.uc-receipt-list {
+  --uc-row-gap: 2px;
+  --uc-dot: 8px;
+  --uc-selected: var(--surface);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--uc-row-gap);
+}
+.uc-receipt-item { list-style: none; }
+.uc-receipt.page-row { align-items: flex-start; min-height: 44px; }
+.uc-receipt .icon { padding-top: 6px; }
+.uc-dot { display: block; width: var(--uc-dot, 8px); height: var(--uc-dot, 8px); border-radius: 50%; }
+.uc-receipt .title { white-space: normal; }
+.uc-receipt .title .name { white-space: normal; overflow-wrap: anywhere; font-size: var(--text-base); line-height: 1.4; }
+.uc-receipt .title .snippet { white-space: nowrap; }
+.uc-writer { font-weight: 600; }
+.uc-open { border: 0; padding: 0; background: none; font: inherit; color: inherit; cursor: pointer; text-align: left; }
+@media (hover: hover) and (pointer: fine) { .uc-open:hover { text-decoration: underline; } }
+.uc-record { color: var(--link); }
+span.uc-record { color: var(--ink-2); }
+.uc-receipt .when { flex: none; padding-top: 3px; font-variant-numeric: tabular-nums; }
+/* Centred on the first line of the row, whose text is 22px tall, and as wide
+   as Undo when empty, so the times line up down the list. */
+.uc-act { flex: none; display: inline-flex; align-items: center; justify-content: flex-end; min-width: calc(4ch + 2 * var(--btn-pad-sm)); margin-block: -5px; }
+@media (pointer: coarse) { .uc-act { margin-block: -11px; } }
+.uc-receipt-item[aria-current="true"] .uc-receipt { background: var(--uc-selected); }

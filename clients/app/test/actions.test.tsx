@@ -76,12 +76,12 @@ async function openRecordMenu(store: Store, target: MenuTarget) {
 describe("record menu items", () => {
   it.each<[string, (el: HTMLElement) => MenuTarget, Record<string, string>, string[]]>([
     ["an open task", (el) => ({ kind: "task", id: "a", el }), {}, [
-      "Open · file-text", "Mark done · check", "Start focus · timer", "---", "!Delete · trash-2"
+      "Open · file-text", "Mark done · check", "Start focus · timer", "History · history", "---", "!Delete · trash-2"
     ]],
     ["a done task", (el) => ({ kind: "task", id: "d", el }), {}, [
-      "Open · file-text", "Reopen · rotate-ccw", "---", "!Delete · trash-2"
+      "Open · file-text", "Reopen · rotate-ccw", "History · history", "---", "!Delete · trash-2"
     ]],
-    ["a task not loaded on this device", (el) => ({ kind: "task", id: "gone", el }), {}, ["Open · file-text"]],
+    ["a task not loaded on this device", (el) => ({ kind: "task", id: "gone", el }), {}, ["Open · file-text", "History · history"]],
     ["a note", (el) => ({ kind: "page", id: "n1", el }), {}, [
       "Open · file-text", "Open in new tab · panel-top", "Add to favorites · star", "Duplicate · copy", "---", "!Archive · trash-2"
     ]],
@@ -89,13 +89,13 @@ describe("record menu items", () => {
       "Open · file-text", "Open in new tab · panel-top", "Remove from favorites · star", "New note from template · copy", "---", "!Archive · trash-2"
     ]],
     ["an event occurrence", (el) => ({ kind: "event", id: "e1", el }), { starts: at(10) }, [
-      "Open · file-text", "---", "!Delete · trash-2"
+      "Open · file-text", "History · history", "---", "!Delete · trash-2"
     ]],
     ["a project", (el) => ({ kind: "project", id: "p1", el }), {}, [
-      "Open tasks · list-checks", "Open in new tab · panel-top"
+      "Open tasks · list-checks", "Open in new tab · panel-top", "History · history"
     ]],
     ["a routine", (el) => ({ kind: "routine", id: "r1", el }), {}, [
-      "Open · file-text", "Start · play", "---", "!Delete · trash-2"
+      "Open · file-text", "Start · play", "History · history", "---", "!Delete · trash-2"
     ]],
     ["a route", (el) => ({ kind: "route", path: "calendar", el }), {}, [
       "Open · file-text", "Open in new tab · panel-top"
@@ -114,7 +114,7 @@ describe("record menu items", () => {
     const store = await storeWith();
     await openRecordMenu(store, { kind: "task", id: "a", el: element() });
     store.completeTask("a");
-    await vi.waitFor(() => expect(listed()).toEqual(["Open · file-text", "Reopen · rotate-ccw", "---", "!Delete · trash-2"]));
+    await vi.waitFor(() => expect(listed()).toEqual(["Open · file-text", "Reopen · rotate-ccw", "History · history", "---", "!Delete · trash-2"]));
   });
 
   it("adds Ask AI about this under anything the AI can read, with AI on", async () => {
@@ -128,7 +128,7 @@ describe("record menu items", () => {
   it("leaves Ask AI out with AI off, and on a link", async () => {
     const off = await storeWith(false);
     expect(await openRecordMenu(off, { kind: "project", id: "p1", el: element({ ref: "project:p1" }) })).toEqual([
-      "Open tasks · list-checks", "Open in new tab · panel-top"
+      "Open tasks · list-checks", "Open in new tab · panel-top", "History · history"
     ]);
     dispose!();
     document.body.innerHTML = "";

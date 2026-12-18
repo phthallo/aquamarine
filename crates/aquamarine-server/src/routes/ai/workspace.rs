@@ -110,6 +110,7 @@ pub(super) fn reads_events(name: &str) -> bool {
 /// sees them, so no run can start a workflow, and no run marks the person's
 /// notifications read before they have seen them.
 pub(super) const MCP_TOOLS: &[&str] = &[
+    "activity_list",
     "workflows_list",
     "workflows_run",
     "workflows_propose",
@@ -561,6 +562,20 @@ pub(super) fn tools() -> Vec<Tool> {
             "read:settings",
             "List the workspace's members, oldest first: each one's name, user id (a task's `assignee_id`), role and whether it is you; its agents, which a task can be assigned to as well; and the invitations not yet accepted.",
             json!({}),
+            &[],
+        ),
+        tool(
+            "activity_list",
+            ANY_READ,
+            "List receipts for the workspace's writes, newest first, at most 50 a page: each with `id` (the `receipt_id` a write answers), `at`, `writer` (`kind` you, member, ai, workflow, agent, mcp, client, extension, sync or server, and `name`), the records it touched in `items` (`record_type`, `record_id`, `action`, `fields`, `title` unless end-to-end encrypted) or the AI's changes in `actions`. Only the record kinds your token can read are listed. Pass `next` back as `after` for the page before.",
+            json!({
+                "after": text.clone(),
+                "limit": { "type": "integer", "minimum": 1, "maximum": crate::routes::activity::MAX_LIMIT },
+                "writer": { "type": "string", "enum": ["everyone", "you", "members", "ai", "workflows", "agents", "clients", "extensions", "sync"] },
+                "record_type": { "type": "string", "enum": ["Task", "Page", "CalendarEvent", "Project", "Routine", "Attachment", "ExtensionRecord"], "description": "With record_id: one record's history" },
+                "record_id": id.clone(),
+                "q": { "type": "string", "description": "Words in a record's title or a change's summary" },
+            }),
             &[],
         ),
         tool(

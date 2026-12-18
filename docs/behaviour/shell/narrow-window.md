@@ -41,7 +41,6 @@ The drawer opens with the menu button, labelled "Open sidebar". It slides in ove
 - An open note is named "Notes" in the bar; the note's title is its page's own heading. A page heading that only repeats the bar's name (such as "Today" on today's timeline, or an extension view's name) is kept for screen readers but not shown. A heading that adds to it, such as a date range or a settings section, is shown smaller.
 - The content has no panel frame: no gap, border or rounded corners around it. List rows are at least 44 px tall.
 - The bottom bar holds Today, Lists, Capture, Calendar and Notes. Capture docks Today's tray at the bottom of the page ([quick capture](quick-capture.md)).
-- While AI changes wait and none of their rows is in view, a row above the bottom bar reads "2 changes to review", with "Review" at its end ([AI bar](../ai/ai-bar.md)). It takes its own room, so it covers nothing, and hides while the keyboard is up.
 - The notifications bell has a badge of the unread count ("9+" past nine). It and the palette entry "Notifications" open the list as a full-screen sheet ([notifications](notifications.md)). The sidebar header has no bell on a phone.
 - The More button's sheet lists, after AI and Focus, every sidebar entry that neither bar shows (Routines and Unscheduled), then Settings, the open tabs, sync status and Sign out. Extension views are not repeated there: the drawer lists them.
 - Sync problems show as a strip under the top bar ([sync status](sync-status.md)); there is no footer.

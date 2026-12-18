@@ -114,7 +114,10 @@ export class PreviewStore extends EventTarget {
   today: Today | null = null;
   tasks = new Map<string, Task>();
   pages = new Map<string, Page>();
-  ai = { proposals: [] };
+  ai = { proposals: [], threads: [] };
+  // Needs you reads these; the preview never switches workspace.
+  generation = 0;
+  stale(_generation: number) { return false; }
   aiEnabled = false;
   captureChat = { messages: [], found: [], toFile: [], consent: null, restore: async () => {}, restoreToFile: async () => {}, sweep: async () => {} };
   get preferences() { return preferencesOf(this.me?.account?.preferences); }

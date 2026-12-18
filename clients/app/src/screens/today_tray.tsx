@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, Index, type JSX, lazy, on, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createMemo, createResource, createSignal, For, Index, type JSX, lazy, on, onCleanup, onMount, Show } from "solid-js";
 import { Camera, Check, ChevronDown, ImagePlus, MessageSquare, Paperclip, Plus, X } from "lucide-solid";
 import { keyLabel } from "./palette";
 import { groupActions } from "../ai_session";
@@ -6,7 +6,7 @@ import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
 import type { AiBlock, AiRun, Page } from "../types";
-import { waitsForServer, type CaptureMessage, type FileFound } from "../capture";
+import { waitsForServer, type CaptureMessage } from "../capture";
 import type { Filed } from "../filing";
 import { embedMarkdown } from "../attachments";
 import { fmtDate, fmtDay, noteTitle } from "../format";
@@ -15,7 +15,6 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { attempt, silentUndo } from "../notify";
 import { CaptureConsent } from "./capture_consent";
 import { Button } from "../ui/button";
-import { Chip } from "../ui/chip";
 import { Composer } from "../ui/composer";
 import { IconButton } from "../ui/icon-button";
 import { ReadingChips } from "../ui/reading-chips";
@@ -24,6 +23,8 @@ import { wasmLoaded, wasmReady } from "../wasm";
 import { composerReadings, eventAttrs, readTasks, taskAttrs, type ReadingId, type Readings } from "../composer_readings";
 import { clock } from "../onboarding_plan";
 import type { Landed } from "./landed";
+import { hostFor } from "../extensions/hosts";
+import type { ExtensionReading } from "../extensions/host";
 
 // Imported when an answer shows: the home page draws this tray, and must not
 // load the AI bar with it.
@@ -34,6 +35,8 @@ const LandedSheet = lazy(() => import("./landed").then((m) => ({ default: m.Land
 const noon = (date: string) => new Date(`${date}T12:00:00`);
 
 const pad = (n: number) => String(n).padStart(2, "0");
+
+const readingId = (r: ExtensionReading) => `ext:${r.extensionId}:${r.keyword}` as const;
 
 export interface TrayAnswer { question: string; label: string; placeholder: string; send: (text: string) => Promise<boolean>; cancel: () => void }
 
@@ -162,10 +165,18 @@ export function DayTray(props: {
   const [picked, setPicked] = createSignal<ReadingId | null>(null);
   const [wasm, setWasm] = createSignal(wasmLoaded());
   if (!wasm()) void wasmReady.then(() => setWasm(true), () => {});
+  // Extension readings whose keyword starts the box; only then does the
+  // text go to the extension, for its preview.
+  const named = createMemo(() => (answering() || !draft().trim() ? [] : (store(), hostFor(props.store)?.readingsFor(draft()) ?? [])));
+  const [previews] = createResource(() => (named().length ? { text: draft(), list: named() } : null), async ({ text, list }) => {
+    const host = hostFor(props.store);
+    return new Map(await Promise.all(list.map(async (r) => [readingId(r), await host?.previewReading(r, text) ?? null] as const)));
+  });
   const read = createMemo((): Readings | null => {
     if (answering() || !draft().trim()) return null;
     wasm();
-    return composerReadings(props.store, draft(), { ai: store().aiEnabled && !!props.nav.ai, day: isToday() ? null : props.date });
+    const extensions = named().map((r) => ({ id: readingId(r), label: r.name, preview: previews.latest?.get(readingId(r)) ?? null }));
+    return composerReadings(props.store, draft(), { ai: store().aiEnabled && !!props.nav.ai, day: isToday() ? null : props.date, extensions });
   });
   const reading = (): ReadingId => {
     const r = read();
@@ -253,8 +264,15 @@ export function DayTray(props: {
     if (id === "task" && r?.task) return makeTasks(r);
     if (id === "event" && r?.event) return makeEvent(r);
     if (id === "ask") return ask(text);
+    if (id.startsWith("ext:")) return runReading(id, text);
     send(text);
     return true;
+  }
+  async function runReading(id: ReadingId, text: string) {
+    const host = hostFor(props.store);
+    const reading = host?.readingsFor(text).find((r) => readingId(r) === id);
+    if (!host || !reading) return false;
+    return attempt(() => host.runReading(reading, text));
   }
   async function makeTasks(r: Readings) {
     const ids: string[] = [];
@@ -301,7 +319,6 @@ export function DayTray(props: {
           <Show when={props.docked}><IconButton label="Close" size="sm" onClick={() => props.onClose?.()}><X size={16} /></IconButton></Show>
         </span>
       </h2>
-      <Show when={isToday()}><Found store={props.store} nav={props.nav} /></Show>
       <div class="tray-log" ref={log} aria-live="polite">
         {/* Index keeps an opened entry open while the note changes around it. */}
         <Index each={entries()}>{(e) => (
@@ -376,57 +393,6 @@ function FileTools(props: { attach: (files: File[]) => void }) {
       <input ref={(el) => pickers.set(t.label, el)} type="file" hidden accept={t.accept} capture={t.capture} multiple={!t.capture} aria-label={t.label}
         onChange={(e) => { const files = [...(e.currentTarget.files ?? [])]; e.currentTarget.value = ""; props.attach(files); }} />
     )}</For>
-  </>);
-}
-
-// Where an entry held unfiled would go.
-function filingPlace(store: Store, item: FileFound) {
-  const { kind, destination_id: id } = item.block;
-  if (kind === "recipe") return "Recipes";
-  if (kind === "project") return (id && store.projects.get(id)?.name) || "a project";
-  const page = id ? store.pages.get(id) ?? [...store.pages.values()].find((p) => store.serverId(p.id) === id) : undefined;
-  return page ? noteTitle(page) : "the top level";
-}
-
-// Tasks the end-of-day sweep found in the journal, each added or dismissed,
-// and entries held unfiled while filing is set to Suggest.
-function Found(props: { store: Store; nav: Pick<Nav, "page"> }) {
-  const store = useStore(props.store);
-  const chat = () => (store(), props.store.captureChat);
-  const when = () => (chat().foundDay === store().today?.date ? "today's" : "yesterday's");
-  return (<>
-    <Show when={chat().toFile.length}>
-      <section class="tray-found" aria-label="Entries to file">
-        <p>Not filed yet, from today's journal</p>
-        <For each={chat().toFile}>{(item) => (
-          <div class="tray-found-item">
-            <Show when={item.filed} fallback={<>
-              <Chip size="md" title={item.entry.text} onClick={() => attempt(() => props.store.captureChat.addFiling(item.key))}><Plus size={12} />{item.block.title} in {filingPlace(props.store, item)}</Chip>
-              <IconButton label={`Dismiss ${item.block.title}`} size="sm" onClick={() => attempt(() => props.store.captureChat.dismissFiling(item.key))}><X size={14} /></IconButton>
-            </>}>
-              <span>Filed “{item.block.title}” in {filingPlace(props.store, item)}</span>
-              <Button variant="link" size="sm" class="h-auto p-0" onClick={() => attempt(() => props.store.captureChat.dismissFiling(item.key, (id) => props.nav.page(id)))}>Undo</Button>
-            </Show>
-          </div>
-        )}</For>
-      </section>
-    </Show>
-    <Show when={chat().found.length}>
-      <section class="tray-found" aria-label="Tasks from the journal">
-        <p>Not tasks yet, from {when()} journal</p>
-        <For each={chat().found}>{(item) => (
-          <div class="tray-found-item">
-            <Show when={item.added} fallback={<>
-              <Chip size="md" title={item.quote} onClick={() => attempt(() => props.store.captureChat.addFound(item.key))}><Plus size={12} />{item.title}</Chip>
-              <IconButton label={`Dismiss ${item.title}`} size="sm" onClick={() => attempt(() => props.store.captureChat.dismissFound(item.key))}><X size={14} /></IconButton>
-            </>}>
-              <span>Added “{item.title}”</span>
-              <Button variant="link" size="sm" class="h-auto p-0" onClick={() => attempt(() => props.store.captureChat.dismissFound(item.key))}>Undo</Button>
-            </Show>
-          </div>
-        )}</For>
-      </section>
-    </Show>
   </>);
 }
 

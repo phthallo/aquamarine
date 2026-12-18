@@ -1121,6 +1121,7 @@ fn booking(env: &Env) -> Outcome {
     if request["tool"] != json!("events_create")
         || request["arguments"]["title"] != json!("Intro call with Sam Lee")
         || request["arguments"]["starts_at"] != json!(format!("{day}T11:00:00+00:00"))
+        || request["booking"] != json!("Booking request from Sam Lee")
     {
         return Err(format!("booking proposal: {request}"));
     }

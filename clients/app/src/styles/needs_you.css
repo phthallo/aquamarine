@@ -1,0 +1,21 @@
+/* Today's Needs you tab (screens/needs_you.tsx). Cards are quiet: a
+   hairline and the surface, no accent fill. */
+.needs { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.needs-card { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); }
+.needs-card:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.needs-card.needs-small { flex-direction: row; align-items: center; gap: 8px; min-height: 44px; padding-block: 4px; }
+.needs-text { flex: 1; min-width: 0; font-size: var(--text-sm); overflow: hidden; text-overflow: ellipsis; }
+/* An added or filed one, in its place: quiet, with Undo. */
+.needs-done { display: flex; align-items: center; gap: 8px; min-height: 44px; margin: 0; padding-inline: 12px; font-size: var(--text-sm); color: var(--ink-2); }
+.needs-done > span { min-width: 0; overflow-wrap: anywhere; }
+.needs-from { display: flex; align-items: baseline; gap: 8px; margin: 0; font-size: var(--text-xs); color: var(--ink-3); }
+.needs-small .needs-from { display: inline; }
+.needs-question { margin: 0; font-size: var(--text-base); }
+.needs-why { margin: 0; font-size: var(--text-sm); color: var(--ink-2); white-space: pre-wrap; }
+.needs-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.needs-change { display: flex; align-items: baseline; gap: 8px; font-size: var(--text-sm); }
+.needs-change[data-status="rejected"] { color: var(--ink-3); text-decoration: line-through; }
+.needs-set .uc-set { border: 0; padding: 0; background: none; }
+.needs-group { display: flex; flex-direction: column; gap: 6px; }
+.needs-group-head { display: flex; align-items: center; gap: 4px; }
+.needs-group-head h2 { flex: 1; margin: 0; font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); }

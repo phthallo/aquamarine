@@ -2525,6 +2525,23 @@ and `aquamarine-core` `views` and `ics`.
 - [x] POST /api/v1/view_feeds/:view_id/resume (the same link works again; 404 when there is none)
 - [x] GET /feeds/views/:secret.ics (no token; `text/calendar`, `private, max-age=300`, `noindex`; 404 for a stopped, unknown or malformed link)
 
+### Unit 33: Activity and Needs you (new in Rust)
+
+Cases: `activity/writes-are-receipts-newest-first`,
+`activity/pages-by-cursor`, `activity/ai-changes-carry-their-actions`,
+`activity/filters-by-writer-and-record`,
+`activity/scoped-token-sees-what-it-reads`, `needs/proposals-and-questions`,
+`activity/mcp-writes-answer-their-receipt`. Both routes only read. A
+receipt is one save in `changes` (saves of one record by one writer close
+together fold into one, with `saves`) or one AI run's or MCP call's rows in
+`ai_actions`; change rows an AI action wrote are left out so a change shows
+once. Only the record types the session can read are listed, and other
+members' AI changes are left out.
+
+- [x] GET /api/v1/activity (any read scope; `after`, `limit` 1 to 200, `writer`, `record_type` with `record_id`, `q`)
+- [x] GET /api/v1/needs (full session; proposed changes grouped by run, and run questions from the last 7 days that no later run in the conversation answered)
+- [x] MCP `activity_list` and resource `aquamarine://activity`; every MCP write answers `receipt_id`
+
 ## Not yet covered by contract cases
 
 ### Crypto

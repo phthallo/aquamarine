@@ -1,0 +1,92 @@
+// @vitest-environment jsdom
+import { describe, it, expect, vi, onTestFinished } from "vitest";
+import { Store } from "../src/store";
+import { fakeServer, memoryStorage } from "./fake_server.js";
+import { activityScreen } from "../src/screens/activity";
+import { currentRoute } from "../src/merged_routes";
+import type { Nav } from "../src/screens/shell";
+import type { Receipt } from "../src/activity";
+
+const now = Date.now();
+const at = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
+const note = (n: number): Receipt => ({
+  id: `c:${n}`, at: at(n), writer: { kind: "workflow", name: "Sort", extension_id: null }, count: 1,
+  items: [{ record_type: "Page", record_id: `p${n}`, action: "updated", fields: ["body"], title: `Note ${n}`, present: true }], actions: []
+});
+const added: Receipt = {
+  id: "c:0", at: at(0), writer: { kind: "you", name: null, extension_id: null }, count: 1,
+  items: [{ record_type: "Task", record_id: "t1", action: "created", fields: [], title: "Call the bank", present: true }], actions: []
+};
+const aiRun: Receipt = {
+  id: "a:r1", at: at(1), writer: { kind: "ai", name: null, extension_id: null }, count: 1, items: [],
+  actions: [{ id: "x1", run_id: "r1", tool: "tasks_create", summary: "Add task “Book the venue”", arguments: { title: "Book the venue" }, status: "applied", error: null, remote: false, server: null, undoable: false, client: null } as never]
+};
+
+async function open(activity: Receipt[], path: string[] = []) {
+  const server = fakeServer({ activity, tasks: [{ id: "t1", title: "Call the bank", status: "inbox" }] });
+  const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+  await store.refresh();
+  const nav = { go: vi.fn(), task: vi.fn(), page: vi.fn() } as unknown as Nav;
+  const screen = activityScreen(store, nav, path);
+  document.body.append(screen.el);
+  onTestFinished(() => { screen.dispose?.(); screen.el.remove(); store.stop(); });
+  const rows = () => [...screen.el.querySelectorAll<HTMLElement>(".uc-receipt-item")];
+  const asked = () => server.state.requests.filter((r: { path: string }) => r.path === "/activity").map((r: { query: string }) => r.query);
+  return { server, store, nav, el: screen.el, rows, asked };
+}
+
+const words = (row: HTMLElement) => row.querySelector(".name")!.textContent!.replace(/\s+/g, " ").trim();
+const buttons = (row: HTMLElement) => [...row.querySelectorAll(".uc-act button")].map((b) => b.textContent);
+
+describe("Activity", () => {
+  it("names each writer and record, offers Undo only where it can work, and loads the next page", async () => {
+    const { rows, el, asked } = await open([added, aiRun, ...Array.from({ length: 50 }, (_, i) => note(i + 2))]);
+    await vi.waitFor(() => expect(rows()).toHaveLength(50));
+    expect(rows().slice(0, 3).map((r) => [words(r), buttons(r)])).toEqual([
+      ["You Added task Call the bank", ["Undo"]],
+      // Applied but not undoable: nothing to press, and the line names the record.
+      ["AI Added task Book the venue", []],
+      ["Sort Updated note Note 2", []]
+    ]);
+    expect(rows()[2].querySelector(".snippet")!.textContent).toBe("Workflow · changed body");
+    [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Show more")!.click();
+    await vi.waitFor(() => expect(rows()).toHaveLength(52));
+    expect(asked()).toEqual(["?limit=50", "?after=c%3A49&limit=50"]);
+    expect(el.textContent).not.toContain("Show more");
+  });
+
+  it("asks the server again for one writer or the words searched", async () => {
+    const { rows, el, asked } = await open([added, aiRun, note(2)]);
+    await vi.waitFor(() => expect(rows()).toHaveLength(3));
+    [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "AI")!.click();
+    await vi.waitFor(() => expect(rows().map(words)).toEqual(["AI Added task Book the venue"]));
+    const search = el.querySelector<HTMLInputElement>("input[type=search]")!;
+    search.value = "bank";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    await vi.waitFor(() => expect(el.textContent).toContain("No changes match"));
+    expect(asked().slice(1)).toEqual(["?writer=ai&limit=50", "?writer=ai&q=bank&limit=50"]);
+  });
+
+  it("undoes a task the person added by deleting it, and the row loses its Undo", async () => {
+    const { rows, store } = await open([added]);
+    await vi.waitFor(() => expect(buttons(rows()[0])).toEqual(["Undo"]));
+    rows()[0].querySelector<HTMLButtonElement>(".uc-act button")!.click();
+    await vi.waitFor(() => expect(buttons(rows()[0])).toEqual([]));
+    expect(store.tasks.has("t1")).toBe(false);
+    // Gone, so its name is no longer a link.
+    expect(rows()[0].querySelector("a.uc-record")).toBeNull();
+  });
+
+  it("keeps its routes when a tab or link opens them, which unknown routes are not", () => {
+    expect(["activity", "activity/task/t1"].map((r) => currentRoute(r).route)).toEqual(["activity", "activity/task/t1"]);
+  });
+
+  it("shows one record's History from its route", async () => {
+    const { rows, el, asked, nav } = await open([added, note(2)], ["task", "t1"]);
+    await vi.waitFor(() => expect(rows().map(words)).toEqual(["You Added task Call the bank"]));
+    expect(el.querySelector("h1")!.textContent).toBe("HistoryCall the bank");
+    expect(asked()).toEqual(["?record_type=Task&record_id=t1&limit=50"]);
+    [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "All activity")!.click();
+    expect(nav.go).toHaveBeenCalledWith("activity");
+  });
+});

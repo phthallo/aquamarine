@@ -845,6 +845,11 @@ export interface AiAction {
   wait_reason?: string | null;
   // The workflow whose run made the change; left out for any other run.
   workflow_name?: string;
+  // "Booking request from <name>" for a booking page's request, whose run
+  // is no conversation.
+  booking?: string;
+  // The run that made it; null for an MCP client's change.
+  run_id?: string | null;
   // A device run's change made from a note or record its device sent: that
   // one's updated_at as it was read. Accepting it after it changed is refused.
   read_updated_at?: string;

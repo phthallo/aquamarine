@@ -2,7 +2,7 @@
 
 ## Summary
 
-The server keeps earlier text of each note. "History" in the note's … menu, or the palette command "Note history", opens a dialog that lists those versions and shows the picked one against the note as it is now. "Restore this version" makes the version's title and body the note's text, with Undo.
+The server keeps earlier text of each note. "History" in the note's … menu, or the palette command "Note history", opens a dialog that lists those versions and shows the picked one against the note as it is now. "Restore this version" makes the version's title and body the note's text, with Undo. The link "Activity for this note" at the dialog's foot, shown also when there are no earlier versions, closes the dialog and opens the note's History in [Activity](../shell/activity.md): who changed it and when. A note's context menu has no "History" row of its own, so "History" on a note always means this dialog.
 
 ## The simple case
 

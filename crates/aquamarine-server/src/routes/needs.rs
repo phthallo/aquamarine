@@ -1,0 +1,155 @@
+//! `GET /needs`: what waits for the member, newest first: each AI run's or
+//! workflow's proposed changes as one set, and the questions the AI asked
+//! that nobody has answered. Suggestions an extension or this device makes
+//! (Today's tray, People proposals, the journal sweep) live on the device
+//! and are counted there.
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::routing::get;
+use axum::{Json, Router};
+use chrono::{DateTime, NaiveDateTime};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sqlx::Row;
+use uuid::Uuid;
+
+use super::activity::limit_of;
+use super::ai::{actions, agent};
+use crate::auth::{Controller, Ctx, Rule};
+use crate::params::Params;
+use crate::{ApiError, AppState, time};
+
+pub struct NeedsController;
+
+impl Controller for NeedsController {
+    const PATH: &'static str = "needs";
+    // Proposals are the member's own AI's, which `/ai/actions` answers
+    // only to a full session.
+    const READ: Rule = Rule::Refused;
+    const WRITE: Rule = Rule::Refused;
+}
+
+pub fn router() -> Router<AppState> {
+    Router::new().route("/needs", get(index))
+}
+
+/// The changes a set lists; the rest are counted.
+const ITEMS: i64 = 50;
+/// A question left this long is no longer waiting.
+const QUESTION_DAYS: i32 = 7;
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Sent {
+    after: Option<String>,
+    limit: Option<Value>,
+}
+
+fn cursor(text: &str) -> Option<(NaiveDateTime, Uuid)> {
+    let (micros, id) = text.split_once('_')?;
+    let at = DateTime::from_timestamp_micros(micros.parse().ok()?)?.naive_utc();
+    Some((at, Uuid::parse_str(id).ok()?))
+}
+
+async fn index(
+    ctx: Ctx<NeedsController>,
+    State(state): State<AppState>,
+    params: Params,
+) -> Result<Json<Value>, ApiError> {
+    let sent: Sent = params.parse()?;
+    let limit = limit_of(params.get("limit"))?;
+    let after = match sent.after.as_deref().filter(|a| !a.is_empty()) {
+        None => None,
+        Some(text) => Some(cursor(text).ok_or_else(|| {
+            ApiError::new(
+                StatusCode::BAD_REQUEST,
+                "after is not a cursor this route gave",
+            )
+        })?),
+    };
+    let waiting = format!(
+        "a.account_id = $1 AND a.user_id = $2 AND a.status = 'proposed' \
+         AND a.ai_run_id IS NOT NULL AND a.remote_mcp_server_id IS NULL \
+         AND a.tool NOT LIKE '%\\_\\_%' AND NOT {}",
+        agent::auto_apply_sql()
+    );
+    let question = format!(
+        "r.account_id = $1 AND r.user_id = $2 AND r.status = 'done' \
+         AND r.question IS NOT NULL AND r.question <> 'null'::jsonb \
+         AND r.created_at > now() - interval '{QUESTION_DAYS} days' \
+         AND NOT EXISTS (SELECT 1 FROM ai_runs later WHERE later.conversation_id = r.conversation_id \
+           AND later.created_at > r.created_at)"
+    );
+    let mut conn = state.pool.acquire().await?;
+    let count: i64 = sqlx::query_scalar(&format!(
+        "SELECT (SELECT count(DISTINCT a.ai_run_id) FROM ai_actions a WHERE {waiting}) \
+         + (SELECT count(*) FROM ai_runs r WHERE {question})"
+    ))
+    .bind(ctx.account.id)
+    .bind(ctx.user.id)
+    .fetch_one(&mut *conn)
+    .await?;
+    let rows = sqlx::query(&format!(
+        "SELECT * FROM ( \
+           SELECT 'changes' AS kind, a.ai_run_id AS id, max(a.created_at) AS at, count(*) AS n, \
+             (array_agg(a.id ORDER BY a.created_at, a.id))[1:{ITEMS}] AS action_ids, \
+             max(w.name) AS workflow, NULL::jsonb AS question, NULL::uuid AS conversation_id \
+           FROM ai_actions a \
+           LEFT JOIN ai_runs r ON r.id = a.ai_run_id \
+           LEFT JOIN workflows w ON w.id = r.workflow_id \
+           WHERE {waiting} GROUP BY a.ai_run_id \
+           UNION ALL \
+           SELECT 'question', r.id, r.created_at, 1, NULL, w.name, r.question, r.conversation_id \
+           FROM ai_runs r LEFT JOIN workflows w ON w.id = r.workflow_id WHERE {question} \
+         ) g WHERE ($3::timestamp IS NULL OR (g.at, g.id) < ($3, $4)) \
+         ORDER BY g.at DESC, g.id DESC LIMIT $5"
+    ))
+    .bind(ctx.account.id)
+    .bind(ctx.user.id)
+    .bind(after.map(|a| a.0))
+    .bind(after.map(|a| a.1))
+    .bind(limit + 1)
+    .fetch_all(&mut *conn)
+    .await?;
+    let more = rows.len() as i64 > limit;
+    let mut items = Vec::new();
+    let mut last = None;
+    for row in rows.iter().take(limit as usize) {
+        let kind: String = row.try_get("kind")?;
+        let id: Uuid = row.try_get("id")?;
+        let at: NaiveDateTime = row.try_get("at")?;
+        last = Some((at, id));
+        let workflow: Option<String> = row.try_get("workflow")?;
+        let mut item = json!({
+            "kind": kind,
+            "id": id.to_string(),
+            "at": time::json(at, ctx.zone),
+            "workflow_name": workflow,
+        });
+        if kind == "changes" {
+            let ids: Vec<Uuid> = row
+                .try_get::<Option<Vec<Uuid>>, _>("action_ids")?
+                .unwrap_or_default();
+            item["count"] = json!(row.try_get::<i64, _>("n")?);
+            item["actions"] =
+                Value::Array(actions::json_of(&mut conn, ctx.user.id, &ids, ctx.zone).await?);
+        } else {
+            let asked: Value = row
+                .try_get::<Option<Value>, _>("question")?
+                .unwrap_or_default();
+            item["question"] =
+                json!({ "text": asked.get("text"), "options": asked.get("options") });
+            item["conversation_id"] = json!(
+                row.try_get::<Option<Uuid>, _>("conversation_id")?
+                    .map(|c| c.to_string())
+            );
+        }
+        items.push(item);
+    }
+    let next = more
+        .then(|| last.map(|(at, id)| format!("{}_{id}", at.and_utc().timestamp_micros())))
+        .flatten();
+    Ok(Json(
+        json!({ "count": count, "items": items, "next": next }),
+    ))
+}

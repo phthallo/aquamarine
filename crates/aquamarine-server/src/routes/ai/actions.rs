@@ -63,7 +63,9 @@ fn columns() -> String {
          a.summary, a.status, a.result, a.undo, a.error, a.applied_at, a.client, a.created_at, \
          a.page_updated_at, a.read_on_device, a.wait_reason, a.depends_on, s.name AS server_name, (SELECT w.name FROM ai_runs r \
          JOIN workflows w ON w.id = r.workflow_id WHERE r.id = a.ai_run_id) AS workflow_name, \
+         (SELECT r.prompt FROM ai_runs r WHERE r.id = a.ai_run_id AND r.context ? '{}') AS booking, \
          {} AS auto_apply",
+        crate::public_form::booking::RUN_KEY,
         agent::auto_apply_sql()
     )
 }
@@ -87,6 +89,8 @@ text_column! {
 #[derive(FromRow)]
 pub(super) struct Action {
     pub(super) id: Uuid,
+    /// The run that made the change, which Needs you groups a set by.
+    ai_run_id: Option<Uuid>,
     pub(super) user_id: Uuid,
     pub(super) remote_mcp_server_id: Option<Uuid>,
     pub(super) tool: String,
@@ -106,6 +110,8 @@ pub(super) struct Action {
     server_name: Option<String>,
     /// The workflow whose run made the change.
     pub(super) workflow_name: Option<String>,
+    /// A booking request's run: its title, "Booking request from <name>".
+    booking: Option<String>,
     /// A workflow run with "Save at once" made it, so the app applies it
     /// without asking when it is still waiting.
     auto_apply: bool,
@@ -166,7 +172,8 @@ impl Action {
             .is_none_or(|at| at <= time::now() - UNDO_KEPT)
     }
 
-    /// `workflow_name` is answered only for a workflow's change, and
+    /// `workflow_name` is answered only for a workflow's change, `booking`
+    /// only for a booking request's, and
     /// `read_updated_at` only for a device run's change made from what its
     /// device sent: the note's or record's `updated_at` as it was read.
     pub(super) fn json(&self, zone: Tz) -> Value {
@@ -186,11 +193,15 @@ impl Action {
             "created_at": time::json(self.created_at, zone),
             "auto_apply": self.auto_apply,
             "wait_reason": self.wait_reason,
+            "run_id": self.ai_run_id.map(|id| id.to_string()),
             "depends_on": self.depends_on.iter().map(Uuid::to_string).collect::<Vec<_>>(),
             "created_id": self.created_id(),
         });
         if let Some(name) = &self.workflow_name {
             out["workflow_name"] = json!(name);
+        }
+        if let Some(title) = &self.booking {
+            out["booking"] = json!(title);
         }
         if let Some(at) = self.page_updated_at.filter(|_| self.read_on_device) {
             out["read_updated_at"] = json!(time::json(at, zone));
@@ -214,6 +225,26 @@ pub(super) async fn of_runs(
     rows.iter()
         .map(|row| Ok((row.try_get("ai_run_id")?, Action::from_row(row)?)))
         .collect()
+}
+
+/// `user`'s actions `ids` as `GET /ai/actions` answers them, in the order a
+/// run lists them, for Activity and Needs you.
+pub(crate) async fn json_of(
+    conn: &mut PgConnection,
+    user: Uuid,
+    ids: &[Uuid],
+    zone: Tz,
+) -> Result<Vec<Value>, sqlx::Error> {
+    let actions = sqlx::query_as::<_, Action>(&format!(
+        "SELECT {} FROM {FROM} WHERE a.id = ANY($1) AND a.user_id = $2 \
+         ORDER BY a.created_at, a.id",
+        columns()
+    ))
+    .bind(ids)
+    .bind(user)
+    .fetch_all(&mut *conn)
+    .await?;
+    Ok(actions.iter().map(|a| a.json(zone)).collect())
 }
 
 /// `set_action`, locked for the change: `with_lock` reloads the row.

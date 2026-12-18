@@ -159,6 +159,8 @@ interface Running {
   ready: boolean;
   // The one row it offers Today's tray, once it may show there.
   tray: TrayOffer | null;
+  // The keywords of its manifest readings it registered a reading for.
+  readings: Set<string>;
   // Its checked `ui.style` sheet, for its own frames.
   style: string;
   seq: number;
@@ -173,6 +175,18 @@ interface Running {
 }
 
 export interface TrayOffer { extensionId: string; extensionName: string; id: string; text: string; placeholder: string }
+// A manifest reading the composer can offer: its keyword starts the text.
+export interface ExtensionReading { extensionId: string; extensionName: string; keyword: string; name: string }
+// How long a reading's preview may take before the chip shows without it.
+const READING_PREVIEW_MS = 50;
+const RECORD_ID = /^[\w-]{1,64}$/;
+
+// The text after a reading's keyword, or null when the text doesn't start
+// with it.
+function readingText(reading: ExtensionReading, text: string): string | null {
+  const m = /^\s*(\S+)(?:\s+([\s\S]*))?$/.exec(text);
+  return m && m[1].toLowerCase() === reading.keyword ? (m[2] ?? "").trim().slice(0, 4000) : null;
+}
 // An answer whose people Today's tray lists for adding to People, from
 // people.propose. Kept on this device until Add or Not now, for the day.
 export interface PeopleProposal { extensionId: string; id: string; question: string; text: string; places: string[]; day: string }
@@ -1140,10 +1154,10 @@ export class ExtensionHost extends EventTarget {
     // decrypted, as the app does; the keys never enter its frame.
     api.sealing = this.store.api.sealing;
     const sandbox = this.makeSandbox(ext.code, {
-      manifest: { id: manifest.id, name: manifest.name, version: manifest.version, collections: Object.fromEntries(Object.entries(manifest.collections).map(([name, c]) => [name, c.schema])) },
+      manifest: { id: manifest.id, name: manifest.name, version: manifest.version, collections: Object.fromEntries(Object.entries(manifest.collections).map(([name, c]) => [name, c.schema])), readings: manifest.readings },
       methods: Object.keys(METHOD_SCOPES), appVersion: APP_VERSION, apiVersion: API_VERSION
     });
-    const running: Running = { manifest, sandbox, api, widgets: new Map(), commands: new Map(), views: new Map(), ready: false, tray: null, style: "", seq: 0, pending: new Map(), commandsRunning: 0, viewsRendering: 0, answering: null };
+    const running: Running = { manifest, sandbox, api, widgets: new Map(), commands: new Map(), views: new Map(), ready: false, tray: null, readings: new Set(), style: "", seq: 0, pending: new Map(), commandsRunning: 0, viewsRendering: 0, answering: null };
     this.running.set(id, running);
     sandbox.onMessage((m) => this.receive(running, m));
     // Its writes kept while it was not running here go now.
@@ -1289,6 +1303,12 @@ export class ExtensionHost extends EventTarget {
     try {
       if (what === "tray") return this.offerTray(ext, def);
       const d = obj(def, "registration");
+      if (what === "reading") {
+        const id = str(d.id, "reading id");
+        if (!ext.manifest.readings.some((r) => r.keyword === id)) throw new Error(`reading ${id} must be a keyword in the manifest's readings`);
+        ext.readings.add(id);
+        return this.changed();
+      }
       if (what === "style") {
         ext.style = extensionStyle(ext.manifest.id, d.css);
         restyleFrames();
@@ -1493,6 +1513,69 @@ export class ExtensionHost extends EventTarget {
 
   commands(): CommandEntry[] {
     return [...this.running.values()].flatMap((ext) => [...ext.commands.values()]);
+  }
+
+  // Readings ------------------------------------------------------------------
+
+  // The extension readings whose keyword starts `text`: the first word,
+  // in any case, then a space or nothing. Nothing is sent to an extension
+  // to find these.
+  readingsFor(text: string): ExtensionReading[] {
+    const m = /^\s*([A-Za-z][A-Za-z0-9-]{1,19})(?:\s|$)/.exec(text);
+    if (!m) return [];
+    const word = m[1].toLowerCase();
+    return [...this.running.values()].flatMap((ext) => ext.manifest.readings
+      .filter((r) => r.keyword === word && ext.readings.has(r.keyword))
+      .map((r) => ({ extensionId: ext.manifest.id, extensionName: ext.manifest.name, keyword: r.keyword, name: r.name })));
+  }
+
+  // The line under the chips for a reading, or null when it has none or
+  // takes longer than READING_PREVIEW_MS. The extension gets the text after
+  // the keyword, and only when the text starts with it.
+  async previewReading(reading: ExtensionReading, text: string): Promise<{ head: string; parts: string[] } | null> {
+    const ext = this.running.get(reading.extensionId);
+    const rest = readingText(reading, text);
+    if (!ext || rest == null) return null;
+    try {
+      const value = await this.ask(ext, { t: "reading", reading: reading.keyword, step: "preview", text: rest }, READING_PREVIEW_MS);
+      if (typeof value === "string") return { head: value.slice(0, 200), parts: [] };
+      if (!value || typeof value !== "object") return null;
+      const v = value as Record<string, unknown>;
+      const parts = Array.isArray(v.parts) ? v.parts.filter((p): p is string => typeof p === "string").slice(0, 6).map((p) => p.slice(0, 80)) : [];
+      return typeof v.head === "string" && v.head ? { head: v.head.slice(0, 200), parts } : null;
+    } catch {
+      return null;
+    }
+  }
+
+  // Runs a reading on Enter, as a command the person started, so it may
+  // open a route. Fails with the extension's message.
+  async runReading(reading: ExtensionReading, text: string) {
+    const ext = this.running.get(reading.extensionId);
+    if (!ext) throw new Error(NOT_RUNNING);
+    const rest = readingText(reading, text);
+    if (rest == null || !ext.readings.has(reading.keyword)) throw new Error("The extension was updated and no longer has that reading");
+    this.started(ext);
+    try {
+      await this.ask(ext, { t: "reading", reading: reading.keyword, step: "run", text: rest }, COMMAND_TIMEOUT);
+    } finally {
+      this.finished(ext);
+    }
+  }
+
+  // Whether `recordId` is one of the extension's own records, which is all
+  // `ui.history` may open the History of.
+  async ownsRecord(extensionId: string, recordId: string): Promise<boolean> {
+    const ext = this.running.get(extensionId);
+    if (!ext || !RECORD_ID.test(recordId)) return false;
+    for (const collection of Object.keys(ext.manifest.collections)) {
+      try {
+        if (await HANDLERS["records.get"].call(this, ext, [collection, recordId])) return true;
+      } catch {
+        // Not in this collection.
+      }
+    }
+    return false;
   }
 
   async runCommand(extensionId: string, command: string) {

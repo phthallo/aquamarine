@@ -173,7 +173,8 @@ Documents are grouped by how the user meets them. Each line is one planned docum
 - shell/quick-capture.md: capture (Ctrl+N on the desktop, Alt+N on the web), which docks Today's tray under the current page and writes to the daily note's journal.
 - shell/composer.md: the tray's write box, its reading chips (task, event, journal, Ask AI) and the sheet a new task or event opens in.
 - shell/sync-status.md: the sync label, offline and back-online notes, manual refresh.
-- shell/notifications.md: the notifications popover, read and read all.
+- shell/notifications.md: the notifications popover, read and read all, and its "Not by you" receipts.
+- shell/activity.md: Activity, receipts of every change, a record's History, filters, search, Undo, the Activity widget and the MCP tool `activity_list`.
 - shell/tabs.md: opening, switching, closing, reordering and restoring tabs.
 - shell/panes-and-widgets.md: splitting, resizing and docking panes; the widget tray and each built-in widget.
 - shell/narrow-window.md: the layout below 768 px wide and the drawer.
@@ -205,7 +206,8 @@ Documents are grouped by how the user meets them. Each line is one planned docum
 
 ### Today
 
-- today/today-dashboard.md: the Today cards and arranging them.
+- today/today-dashboard.md: the Today cards and arranging them, and the Timeline and Needs you tabs.
+- today/needs-you.md: Today's Needs you tab, what counts as waiting, each card, its keys, and where the count shows.
 - today/week-report.md: the report view and the report email's content.
 
 ### Routines and focus
@@ -318,7 +320,7 @@ Each kept test in the [test purge](../rewrite/test-purge.md) is linked from the 
 | 18 Workspace layout, tabs, tiles | shell/tabs, shell/panes-and-widgets, shell/narrow-window |
 | 19 Task, calendar, today, routine, focus screens | tasks/*, calendar/*, today/*, routines/*, focus/* |
 | 20 Workspace folder mirror | workspace-folder/workspace-folder |
-| 21 Settings, theme, palette, AI panel, notifications | settings/*, shell/command-palette, shell/notifications, ai/ai-bar |
+| 21 Settings, theme, palette, AI panel, notifications | settings/*, shell/command-palette, shell/notifications, shell/activity, ai/ai-bar |
 
 ## Coverage
 
@@ -342,6 +344,7 @@ Each kept test in the [test purge](../rewrite/test-purge.md) is linked from the 
 | shell/composer | drafted |
 | shell/sync-status | drafted |
 | shell/notifications | drafted |
+| shell/activity | drafted |
 | shell/tabs | drafted |
 | shell/panes-and-widgets | drafted |
 | shell/narrow-window | drafted |
@@ -361,6 +364,7 @@ Each kept test in the [test purge](../rewrite/test-purge.md) is linked from the 
 | calendar/calendar-events | drafted |
 | calendar/feeds | drafted |
 | today/today-dashboard | drafted |
+| today/needs-you | drafted |
 | today/week-report | drafted |
 | routines/routines | drafted |
 | routines/routine-runs | drafted |

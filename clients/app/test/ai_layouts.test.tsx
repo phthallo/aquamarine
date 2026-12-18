@@ -139,7 +139,7 @@ describe("AI layouts", () => {
     await wait(400);
     expect(runs()[0].body.context.task_ids).toEqual(["t1"]);
     expect(content().querySelector(".task.ai-pending")!.textContent).toContain("Call the dentist");
-    // The list shows the change, so the card links to it, and the status bar leaves out the open card's run.
+    // The list shows the change, so the card links to it; the status bar lists no changes.
     expect(card.querySelector(".ai-to-rows")!.textContent).toBe("1 task below ↓");
     expect(card.querySelector(".ai-items")).toBeNull();
     expect(document.querySelector(".status .ai-proposal-bar")).toBeNull();
@@ -171,8 +171,9 @@ describe("AI layouts", () => {
     await wait();
     expect(document.querySelector(".ai-card[aria-label='AI: Buy milk']")).toBeNull();
     expect(document.querySelector(".ai-bar")).toBeNull();
+    // The change waits on its row and in Today's Needs you, not in the status bar.
     expect(content().querySelector(".task.ai-pending")).not.toBeNull();
-    expect(document.querySelector(".status .ai-proposal-bar")!.textContent).toContain("Add task “Call the dentist”");
+    expect(document.querySelector(".status .ai-proposal-bar")).toBeNull();
     store.stop();
   });
 
@@ -625,7 +626,7 @@ describe("AI layouts", () => {
     saveAiLayout("docked");
     await wait();
     expect(document.querySelector(".ai-status-ask")).toBeNull();
-    expect(button(document, "1 pending")).toBeTruthy();
+    expect(button(document, "Ask AI")).toBeTruthy();
     store.stop();
   });
 
@@ -672,7 +673,7 @@ describe("AI layouts", () => {
   });
 
   it("names the workflow whose run proposed the changes that wait in the status bar", async () => {
-    localStorage.setItem("aquamarine.ai_layout", "anchored");
+    localStorage.setItem("aquamarine.ai_layout", "inplace");
     location.hash = "#/inbox";
     const server = fakeServer();
     server.me.user.ai_enabled = true;

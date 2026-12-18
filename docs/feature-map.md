@@ -9,6 +9,12 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Route:** `go today`
 - **Proof:** `today.test.tsx`, `today_timeline.test.ts`, `today_tray_kept.test.tsx`, `today_tray_lines.test.tsx`; free time: `cargo test -p aquamarine-core plan`; `node script/drive.mjs go today screenshot /tmp/x.png`
 
+### Needs you
+- **Reach:** the second tab on Today ("Timeline" | "Needs you", today only); the count beside Today in the sidebar; the tray's "N need you" link; the Needs you widget. Cards for proposed changes (one for each run), questions, extension questions, people to add, journal tasks and entries to file; keys J K A D E; "Why?".
+- **Route:** `go today`, then the "Needs you" tab. No route of its own.
+- **Behaviour:** [needs you](behaviour/today/needs-you.md).
+- **Proof:** `needs_you.test.tsx`; contract case `needs/proposals-and-questions`; `node script/drive.mjs go today screenshot /tmp/x.png`
+
 ### Lists
 - **Reach:** sidebar item Lists; bottom nav Lists; Mod+3 / Alt+3. `tasks/<id>` opens one list; `inbox` (Unscheduled) is an optional sidebar item.
 - **Route:** `go tasks`
@@ -63,6 +69,18 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Reach:** operators only: the palette's Server stats command; Settings › About › Server stats.
 - **Route:** `go server-stats`
 - **Proof:** `palette.test.tsx`; `node script/drive.mjs go server-stats screenshot /tmp/x.png`
+
+### Activity
+- **Reach:** optional sidebar item Activity ("Show hidden"); palette "Go" row; the notifications popover's "All activity" link; the Activity widget's "Open Activity"; MCP `activity_list` and the resource `aquamarine://activity`. Receipts of every change by writer, with filter chips, search, "Show more", Undo where it can work and a details sheet.
+- **Route:** `go activity`
+- **Behaviour:** [activity](behaviour/shell/activity.md).
+- **Proof:** `activity.test.tsx`; contract cases `activity/writes-are-receipts-newest-first`, `activity/pages-by-cursor`, `activity/ai-changes-carry-their-actions`, `activity/filters-by-writer-and-record`, `activity/scoped-token-sees-what-it-reads`, `activity/mcp-writes-answer-their-receipt`; `node script/drive.mjs go activity screenshot /tmp/x.png`
+
+### History
+- **Reach:** "History" in a task's, note's, event's, project's, routine's or extension record's menu (right-click or hold); `ui.history(recordId)` in an extension view.
+- **Route:** `go activity/<type>/<id>` with type task, page, event, project, routine or record.
+- **Behaviour:** [activity](behaviour/shell/activity.md), "A record's History".
+- **Proof:** `activity.test.tsx` ("shows one record's History from its route"); `extensions.test.tsx` ("shows a History button only for the extension's own records"); contract case `activity/filters-by-writer-and-record`.
 
 ## Other routes
 
@@ -243,6 +261,11 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Reach:** the write box of Today's tray, wherever it shows (Today, Ctrl+N or Alt+N docked, the launcher's Write tab, phones, the Android share sheet and widget). Chips Task, Event, Journal and Ask AI; Tab and Shift+Tab pick; Enter makes the task or event and opens it in a sheet with Undo.
 - **Behaviour:** [composer](behaviour/shell/composer.md).
 - **Proof:** `today.test.tsx` "today tray readings"; `undo.test.ts` (merged done notices).
+
+### Extension readings
+- **Reach:** the composer, when the text starts with a keyword an extension declares in its manifest `readings` and registers with `aquamarine.readings.register`. The chip is named by the manifest; it is picked only when the extension's preview answers within 50 ms; Enter runs it. Recipes adds `recipe <address>`.
+- **Behaviour:** [composer](behaviour/shell/composer.md); [extension API](extensions/api.md).
+- **Proof:** `extensions.test.tsx` ("hands Today's text to a reading only after its keyword, waits 50 ms for the preview, and runs it as a command", "refuses a manifest reading the app cannot offer").
 
 ### Web page reading and clipping
 - **Reach:** `POST /api/v1/web/read` with `as` article, metadata, jsonld or json (`Api.webRead` in `clients/app/src/api.ts`); a workflow's or capture run's `web_fetch` with `as`; the extension API's `web.read`, which Recipes' "Import from a web page" uses with `jsonld`; the browser extension popup's "Clip page" (`POST /web/clip`), which saves a note in the Clippings folder.

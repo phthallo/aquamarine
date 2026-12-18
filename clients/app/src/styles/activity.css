@@ -1,0 +1,37 @@
+/* The Activity screen (screens/activity.tsx). Rows are ui/receipt-row.tsx. */
+.activity-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.activity-head h1 { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+/* On a phone the top bar names the screen, as for extension views; History keeps its heading, which names the record. */
+:root[data-phone="on"] .activity-head > h1:only-child { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.activity-of { font-size: var(--text-md); font-weight: 400; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.activity-filters { display: flex; flex-direction: column; gap: 10px; margin-bottom: 8px; }
+.activity-filters .search-box { max-width: 420px; }
+.activity-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.activity-day { margin-top: 12px; }
+.activity-day h2 {
+  position: sticky; top: 0; z-index: 1;
+  margin: 0; padding: 6px 0;
+  background: var(--bg);
+  font-size: var(--text-sm); font-weight: 600; color: var(--ink-2);
+}
+.activity-more { padding: 12px 0; }
+.activity-facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 0 0 12px; }
+.activity-facts dt { color: var(--ink-3); }
+.activity-facts dd { margin: 0; }
+.activity-items { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.activity-items li { display: flex; flex-direction: column; }
+/* The Activity and Needs you widgets (screens/activity_widgets.tsx). */
+.activity-widget { container-type: inline-size; }
+@container (max-width: 220px) {
+  .activity-widget .uc-receipt.page-row { flex-wrap: wrap; }
+  .activity-widget .uc-receipt .title { flex: 1 1 100%; }
+  .activity-widget .uc-receipt :is(.icon, .when) { display: none; }
+  .activity-widget .uc-act { min-width: 0; margin: 0 0 0 calc(-1 * var(--btn-pad-sm)); }
+  .activity-widget .uc-act:empty { display: none; }
+}
+.needs-widget { display: flex; flex-direction: column; gap: 6px; }
+.needs-widget button { border: 0; padding: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.needs-widget-count { font-size: var(--text-md); font-weight: 600; }
+.needs-widget-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.needs-widget-list button { display: block; width: 100%; min-height: 32px; font-size: var(--text-sm); color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (hover: hover) and (pointer: fine) { .needs-widget button:hover { text-decoration: underline; } }

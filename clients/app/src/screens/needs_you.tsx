@@ -1,0 +1,239 @@
+// Today's Needs you tab: what waits for the person, one card each. Changes
+// the AI or a workflow proposed (one set per run), questions it asked,
+// extensions' questions, people an answer named, tasks the journal sweep
+// found and entries waiting to be filed. A D E J K act on the card in focus.
+import { createMemo, createResource, createSignal, For, lazy, onCleanup, onMount, Show, Suspense } from "solid-js";
+import { X } from "lucide-solid";
+import { useStore } from "../solid";
+import type { Store } from "../store";
+import type { Nav } from "./shell";
+import type { AiAction, AiContext } from "../types";
+import type { FileFound } from "../capture";
+import type { ExtensionHost, TrayOffer } from "../extensions/host";
+import { hostFor } from "../extensions/hosts";
+import { attempt } from "../notify";
+import { kindSummary, summaryText, type Verb } from "../ai_session";
+import { noteTitle } from "../format";
+import { isTyping } from "../keys";
+import { dropRemoteQuestion, openQuestions, proposalSets, refreshNeeds, remoteQuestions, setTrayAnswering, todayOf } from "../needs";
+import { Button } from "~/ui/button";
+import { ChangeSet } from "~/ui/change-set";
+import { EmptyState } from "~/ui/empty-state";
+import { IconButton } from "~/ui/icon-button";
+import { MoreMenu } from "./settings/row";
+
+import "../styles/needs_you.css";
+
+// A group of small suggestions shows this many until asked for the rest.
+const SHOWN = 3;
+
+export default function NeedsYou(props: { store: Store; nav: Nav }) {
+  const store = useStore(props.store);
+  onMount(() => {
+    void refreshNeeds(props.store);
+    document.addEventListener("keydown", onKey);
+    onCleanup(() => document.removeEventListener("keydown", onKey));
+  });
+  const host = () => (store(), hostFor(props.store));
+  const today = () => (store(), todayOf(props.store));
+  const sets = createMemo(() => (store(), proposalSets(props.store)));
+  const asked = () => (store(), openQuestions(props.store));
+  const remote = () => (store(), remoteQuestions(props.store));
+  const offers = () => host()?.trayRows(today()) ?? [];
+  const people = () => host()?.peopleProposals(today()) ?? [];
+  // Mounted from the first proposal on, so the Added line and its Undo
+  // outlive the proposal.
+  const proposing = createMemo((was: boolean) => was || people().length > 0, false);
+  const chat = () => (store(), props.store.captureChat);
+  // Added and filed ones stay, as a done line with Undo.
+  const found = () => chat().found;
+  const toFile = () => chat().toFile;
+  const PeopleProposals = lazy(() => (hostFor(props.store) as ExtensionHost).peopleProposalView());
+  const empty = () => !sets().length && !asked().length && !remote().length && !offers().length && !proposing() && !found().length && !toFile().length;
+
+  let list!: HTMLDivElement;
+  const cards = () => [...list.querySelectorAll<HTMLElement>("[data-need]")];
+  const current = () => cards().find((c) => c.contains(document.activeElement)) ?? null;
+  const press = (selector: string) => {
+    const card = current() ?? cards()[0];
+    card?.querySelector<HTMLButtonElement>(selector)?.click();
+  };
+  // Keys work from anywhere on Today's page, such as the tab just clicked,
+  // but not from another pane or a dialog.
+  const onKey = (e: KeyboardEvent) => {
+    if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || isTyping(e.target)) return;
+    const scope = list.closest(".page") ?? list;
+    if (!(e.target === document.body || (e.target instanceof Node && scope.contains(e.target)))) return;
+    const key = e.key.toLowerCase();
+    if (key === "j" || key === "k") {
+      const all = cards();
+      const at = current();
+      const i = at ? all.indexOf(at) : -1;
+      all[Math.max(0, Math.min(all.length - 1, key === "j" ? i + 1 : i < 0 ? 0 : i - 1))]?.focus();
+    } else if (key === "a") press("[data-key=a], .uc-decide .accept");
+    else if (key === "d") press("[data-key=d], .uc-decide button:last-child");
+    else if (key === "e") press("[data-key=e]");
+    else return;
+    e.preventDefault();
+  };
+
+  return (
+    <div class="needs" ref={list}>
+      <Show when={!empty()} fallback={<EmptyState title="Nothing needs you" />}>
+        <For each={sets()}>{(set) => <ProposalCard store={props.store} nav={props.nav} actions={set} />}</For>
+        <For each={asked()}>{(run) => (
+          <Asked title={run.question!.text} from="AI" options={run.question!.options}
+            answer={(text) => props.store.ai.ask(text, {} as AiContext, props.store.ai.threads.find((t) => t.runs.includes(run))?.id)}
+            open={() => props.nav.ai?.()} />
+        )}</For>
+        <For each={remote()}>{(q) => (
+          <Asked title={q.question.text} from={q.workflow_name ?? "AI"} options={q.question.options}
+            answer={async (text) => {
+              const run = await props.store.api.aiRun(text, {} as AiContext, q.conversation_id);
+              dropRemoteQuestion(q.id);
+              props.store.ai.track(run);
+              return true;
+            }} />
+        )}</For>
+        <For each={offers()}>{(offer) => <Offer store={props.store} offer={offer} today={today()} />}</For>
+        <Show when={proposing() ? host() : null}>{(h) => (
+          <section class="needs-card" data-need tabindex="-1" aria-label="People to add">
+            <Suspense><PeopleProposals store={props.store} host={h()} proposals={people()} go={(route) => props.nav.go(route)} /></Suspense>
+          </section>
+        )}</Show>
+        <Group title="Tasks from your journal" items={found()}
+          label={(f) => f.title} detail={(f) => f.quote}
+          done={(f) => (f.added ? `Added “${f.title}”` : null)}
+          add={(f) => props.store.captureChat.addFound(f.key)} dismiss={(f) => props.store.captureChat.dismissFound(f.key)}
+          undo={(f) => props.store.captureChat.dismissFound(f.key)} />
+        <Group title="Entries to file" items={toFile()}
+          label={(f) => `${f.block.title} in ${filingPlace(props.store, f)}`} detail={(f) => f.entry.text}
+          done={(f) => (f.filed ? `Filed “${f.block.title}” in ${filingPlace(props.store, f)}` : null)}
+          add={(f) => props.store.captureChat.addFiling(f.key)} dismiss={(f) => props.store.captureChat.dismissFiling(f.key)}
+          undo={(f) => props.store.captureChat.dismissFiling(f.key, (id) => props.nav.page(id))} />
+      </Show>
+    </div>
+  );
+}
+
+// One run's proposed changes, decided together.
+function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[] }) {
+  const store = useStore(props.store);
+  const [why, setWhy] = createSignal(false);
+  const actions = () => (store(), props.actions.map((a) => props.store.ai.latest(a)));
+  const first = () => props.actions[0];
+  const from = () => first().workflow_name ?? first().client ?? "AI";
+  const [reply] = createResource(() => (why() ? first().run_id : null), (id) => props.store.api.aiRunStatus(id).then((r) => r.reply).catch(() => null));
+  const [busy, setBusy] = createSignal(false);
+  const decide = async (list: AiAction[], verb: Verb) => {
+    setBusy(true);
+    try { await props.store.ai.bulk(`needs:${first().run_id ?? first().id}`, list, verb); } finally { setBusy(false); }
+  };
+  return (
+    <section class="needs-card needs-set" data-need tabindex="-1">
+      <Show when={first().booking} fallback={
+        <p class="needs-from">{from()}
+          <Button variant="link" size="sm" tone="quiet" class="h-auto p-0" aria-expanded={why()} onClick={() => setWhy(!why())}>Why?</Button>
+          <button type="button" hidden data-key="e" onClick={() => props.nav.ai?.()} />
+        </p>
+      }>{(title) => <p class="needs-from">{title()}</p>}</Show>
+      <Show when={why()}>
+        <p class="needs-why">{reply.loading ? "" : reply() || (first().workflow_name ? `The workflow ${first().workflow_name} proposed these.` : "The AI didn't say why.")}</p>
+      </Show>
+      <ChangeSet label={kindSummary(actions())} actions={actions()} busy={busy()} decide={decide}
+        item={(a, tick) => <li class="needs-change" data-status={a.status}>{tick}<span>{summaryText(a)}</span></li>} />
+    </section>
+  );
+}
+
+// A question the AI asked, with its suggested answers as buttons.
+function Asked(props: { title: string; from: string; options: string[]; answer: (text: string) => Promise<boolean>; open?: () => void }) {
+  const [busy, setBusy] = createSignal(false);
+  const send = async (text: string) => {
+    setBusy(true);
+    try { await attempt(() => props.answer(text)); } finally { setBusy(false); }
+  };
+  return (
+    <section class="needs-card" data-need tabindex="-1">
+      <p class="needs-from">{props.from} asks</p>
+      <p class="needs-question">{props.title}</p>
+      <div class="needs-actions">
+        <For each={props.options}>{(option, i) => (
+          <Button variant="outline" size="sm" disabled={busy()} data-key={i() === 0 ? "a" : undefined} onClick={() => send(option)}>{option}</Button>
+        )}</For>
+        <Show when={props.open}><Button variant="ghost" size="sm" data-key="e" onClick={() => props.open?.()}>Reply</Button></Show>
+      </div>
+    </section>
+  );
+}
+
+// An extension's question: Answer turns Today's box to it.
+function Offer(props: { store: Store; offer: TrayOffer; today: string }) {
+  const host = () => hostFor(props.store) as ExtensionHost;
+  return (
+    <section class="needs-card needs-small" data-need tabindex="-1" data-extension={props.offer.extensionId}>
+      <span class="needs-text"><span class="needs-from">{props.offer.extensionName} asks</span> {props.offer.text}</span>
+      <Button variant="outline" size="sm" data-key="a" onClick={() => setTrayAnswering({ extensionId: props.offer.extensionId, id: props.offer.id })}>Answer</Button>
+      <IconButton label="Not now" size="sm" data-key="d" onClick={() => host().trayNotNow(props.offer.extensionId, props.offer.id, props.today)}><X size={14} aria-hidden="true" /></IconButton>
+      <MoreMenu label={`${props.offer.extensionName} questions`} actions={[{ label: "Stop asking", run: () => host().trayStop(props.offer.extensionId) }]} />
+    </section>
+  );
+}
+
+// Small suggestions of one kind, three at a time, with Add all and Dismiss
+// all. One added or filed shows `done` and Undo in its place.
+function Group<T>(props: {
+  title: string;
+  items: T[];
+  label: (item: T) => string;
+  detail: (item: T) => string;
+  done: (item: T) => string | null;
+  add: (item: T) => Promise<unknown>;
+  dismiss: (item: T) => Promise<unknown>;
+  undo: (item: T) => Promise<unknown>;
+}) {
+  const [all, setAll] = createSignal(false);
+  const shown = () => (all() ? props.items : props.items.slice(0, SHOWN));
+  const pending = () => props.items.filter((item) => !props.done(item));
+  const every = (run: (item: T) => Promise<unknown>) => attempt(async () => { for (const item of pending()) await run(item); });
+  return (
+    <Show when={props.items.length}>
+      <section class="needs-group" aria-label={props.title}>
+        <div class="needs-group-head">
+          <h2>{props.title}</h2>
+          <Show when={pending().length > 1}>
+            <Button variant="ghost" size="sm" onClick={() => every(props.add)}>Add all</Button>
+            <Button variant="ghost" size="sm" onClick={() => every(props.dismiss)}>Dismiss all</Button>
+          </Show>
+        </div>
+        <For each={shown()}>{(item) => (
+          <Show when={props.done(item)} fallback={
+            <div class="needs-card needs-small" data-need tabindex="-1">
+              <span class="needs-text" title={props.detail(item)}>{props.label(item)}</span>
+              <Button variant="outline" size="sm" data-key="a" onClick={() => attempt(() => props.add(item))}>Add</Button>
+              <IconButton label={`Dismiss ${props.label(item)}`} size="sm" data-key="d" onClick={() => attempt(() => props.dismiss(item))}><X size={14} aria-hidden="true" /></IconButton>
+            </div>
+          }>{(text) => (
+            <p class="needs-done" aria-live="polite">
+              <span>{text()}</span>
+              <Button variant="link" size="sm" class="h-auto p-0" onClick={() => attempt(() => props.undo(item))}>Undo</Button>
+            </p>
+          )}</Show>
+        )}</For>
+        <Show when={!all() && props.items.length > SHOWN}>
+          <Button variant="link" size="sm" class="h-auto p-0" onClick={() => setAll(true)}>{props.items.length - SHOWN} more</Button>
+        </Show>
+      </section>
+    </Show>
+  );
+}
+
+// Where an entry held unfiled would go.
+function filingPlace(store: Store, item: FileFound) {
+  const { kind, destination_id: id } = item.block;
+  if (kind === "recipe") return "Recipes";
+  if (kind === "project") return (id && store.projects.get(id)?.name) || "a project";
+  const page = id ? store.pages.get(id) ?? [...store.pages.values()].find((p) => store.serverId(p.id) === id) : undefined;
+  return page ? noteTitle(page) : "the top level";
+}
+

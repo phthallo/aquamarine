@@ -2,7 +2,7 @@
 
 ## Summary
 
-The composer is the write box at the foot of Today's tray. It is the same box wherever the tray shows: on the Today timeline, docked under any page by Ctrl+N (Cmd+N on macOS, Alt+N in the web app), in the desktop launcher's Write tab, on a phone, and where Android's share sheet and home-screen widget put text ([Android share and widget](android-share-and-widget.md)). As the user types, a row of chips under the box shows how the words will be read: "Task", "Event", "Journal" and, for a user with the AI on, "Ask AI". One chip is picked. A line under the chips names what a task or event reading will make, with its fields. Enter does what the picked chip says. What happens to a journal entry is described in [quick capture](quick-capture.md).
+The composer is the write box at the foot of Today's tray. It is the same box wherever the tray shows: on the Today timeline, docked under any page by Ctrl+N (Cmd+N on macOS, Alt+N in the web app), in the desktop launcher's Write tab, on a phone, and where Android's share sheet and home-screen widget put text ([Android share and widget](android-share-and-widget.md)). As the user types, a row of chips under the box shows how the words will be read: "Task", "Event", "Journal" and, for a user with the AI on, "Ask AI". One chip is picked. An extension the user turned on can add a chip of its own, such as "Import recipe", when the words start with its keyword. A line under the chips names what a task or event reading will make, with its fields. Enter does what the picked chip says. What happens to a journal entry is described in [quick capture](quick-capture.md).
 
 The AI's own surfaces (the four layouts under Settings, "AI", "Layout") are unchanged and described in [AI bar](../ai/ai-bar.md).
 
@@ -26,13 +26,14 @@ stateDiagram-v2
 
 ### Starting
 
-The chips show once the box holds text that is not blank. The words are read on this device; nothing is sent to be read, so an encrypted workspace's words stay on the device until Enter. Until the device's parser has loaded, only "Journal" and "Ask AI" show.
+The chips show once the box holds text that is not blank. The words are read on this device; nothing is sent to be read, so an encrypted workspace's words stay on the device until Enter. The one exception is an extension's reading: only when the text starts with one of its keywords, the extension is sent the text after the keyword (at most 4,000 characters) so that it can write the preview line. No other text goes to an extension. Until the device's parser has loaded, only "Journal" and "Ask AI" show.
 
 The picked chip, when the user has not picked one:
 
 - **Task** for a single line the parser is sure is a task: it names a day, time, length, priority, tag, project, repeat or place ("call mum tomorow 5pm", "gotta ring the landlord fri"). Text whose every line is a task box ("- [ ] milk", "[ ] eggs") is a task too, read without the boxes.
 - **Event** for a single line the parser is sure is an event ("lunch with sam friday 12:30", "standup 9-9:15am weekdays"), when it is surer of the event than of the task.
 - **Ask AI**, with the AI on, for a single line ending in "?", or one the parser reads as a search, a move of many tasks, a routine or a workflow ("show overdue tasks", "move all #errands tasks to saturday").
+- **An extension's reading** when the first word of the text is the keyword of a reading the extension declares in its manifest and has registered, in any case, followed by a space or nothing ("recipe https://…", "Recipe"), and the extension's preview answered within 50 ms. The chip is named by the manifest ("Import recipe") and sits after Event and before Journal. With the keyword but no answer from the preview in time, or an answer of nothing ("recipe for pasta" while Recipes wants an address), the chip shows and is not picked, and the text stays journal. When it is picked it takes the place of the chip that would have been, Task and Ask AI included. A word that only contains the keyword ("recipes", "blog" for "log") does not offer it.
 - **Journal** for anything else: a plain line such as "buy milk" or "slept badly, coffee helped", and text of several lines that are not all task boxes.
 
 A line asking about something while the AI is off is journal.
@@ -47,12 +48,13 @@ Picking changes nothing until Enter. Tab in the box picks the next chip and Shif
 
 ### While extended
 
-The chips and the line under them follow every keystroke. The line shows only for Task and Event: "Adds a task: <title>" or "Adds an event: <title>", then the fields read, joined by " · ". Several task boxes read as "Adds 3 tasks" with their titles. An "@name" naming one member of a shared workspace assigns the task to them ("For Ben Okafor"); two members of that first name, someone who is not a member, or "@ the office" leave it as a place.
+The chips and the line under them follow every keystroke. The line shows for Task and Event: "Adds a task: <title>" or "Adds an event: <title>", then the fields read, joined by " · ". For an extension's reading it shows the preview the extension gave in time: a first line and up to 6 short parts (Recipes answers "Imports a recipe" and the address's host). The preview is asked again as the text changes; an answer that takes longer than 50 ms is left out, so the chip shows with no line. Several task boxes read as "Adds 3 tasks" with their titles. An "@name" naming one member of a shared workspace assigns the task to them ("For Ben Okafor"); two members of that first name, someone who is not a member, or "@ the office" leave it as a place.
 
 ### Finishing
 
 - **Task.** Each task is made on this device at once with the fields shown and queued for the server ([records and sync](../foundations/records-and-sync.md)). A task with no day, written on another day's tray, is due that day. The sheet opens with "Saved to <day>" (or "Saved" with no day) and "Undo"; several tasks show as a list with "Undo all". "Open task" opens the task editor and closes the sheet.
 - **Event.** The event is made with the day and times shown, or as an all-day event when no time was read; with no time length it lasts an hour. The sheet shows When, Where and Tags, with "Open calendar".
+- **An extension's reading.** The extension runs the reading with the text after the keyword, as a command the user started, so it may open a screen: Recipes opens its new-recipe form with the page imported, or with the address in the form and a message when the page cannot be read. An empty address opens the form with "Paste the address of a recipe page.". If the extension fails, its message shows as an error note. If the text no longer starts with the keyword, or the extension was updated and has no such reading, nothing runs and an error or nothing shows. Nothing is written to the journal, and no landing sheet opens.
 - **Journal.** The words go to the day's note exactly as before ([quick capture](quick-capture.md)).
 - **Ask AI.** The words are asked in the AI's current conversation, with what is selected on screen, and the AI's own surface opens on the answer ([AI bar](../ai/ai-bar.md)).
 
@@ -66,6 +68,8 @@ The sheet does not take focus, so the user can type the next line at once. It st
 | Another day's tray | Journal writes to that day's note; a task with no day is due that day. | No effect. |
 | Desktop launcher, Write tab | A task or event shows the launcher's own "Saved · Open" line in place of the sheet, then the launcher hides; "Open" opens the task, or the calendar for an event. | No effect. |
 | AI off | No "Ask AI" chip; a question is journal. | Turning the AI on adds the chip at the next keystroke. |
+| Text starts with an extension's keyword | A chip for the reading, picked only when its preview answered within 50 ms. | Editing the text asks for the preview again; text that no longer starts with the keyword removes the chip. |
+| Extension turned off or not running | No chip; the text is read as before. | No effect. |
 | Answering the AI's question in the tray | No chips: the words answer the question. | No effect. |
 | Encrypted workspace | Read on the device as everywhere. Tasks are not end-to-end encrypted, so a task's title reaches the server in plain text ([privacy model](../../privacy-model.md)); an event's text is sealed as other events are. | No effect. |
 
@@ -122,4 +126,7 @@ The sheet does not take focus, so the user can type the next line at once. It st
 ## Open questions and verification
 
 - Not confirmed: the sheet's layout in a 1/3 tile; it is placed against the window, not the tile.
+- Not confirmed: whether the box empties after an extension's reading runs; the code returns the result of the run as Task and Event do.
+- The tray's rows for extension questions, people proposals and found tasks moved to [Needs you](../today/needs-you.md); the composer is unchanged by that.
+- Kept tests for extension readings: `clients/app/test/extensions.test.tsx` "hands Today's text to a reading only after its keyword, waits 50 ms for the preview, and runs it as a command"; "refuses a manifest reading the app cannot offer".
 - Kept tests: `clients/app/test/today.test.tsx` "today tray readings" (the reading table, Ask AI, the landing sheet and its Undo, Tab and Shift+Tab, @name while encrypted). `clients/app/test/undo.test.ts` "merges done notices of one kind within 2 seconds into one whose Undo all undoes each, and starts over after".

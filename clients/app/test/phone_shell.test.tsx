@@ -83,7 +83,7 @@ describe("the phone shell", () => {
     dispose();
   });
 
-  it("docks the changes to review in the row above the bottom bar while none of their rows is in view", async () => {
+  it("counts waiting changes once, on Today's Needs you tab, with no row above the bottom bar and no count on More", async () => {
     screen(360, 780, "coarse");
     const server = fakeServer({});
     server.me.user.ai_enabled = true;
@@ -91,14 +91,13 @@ describe("the phone shell", () => {
     const ai = fakeAi(server, [add("a1", "Call the dentist"), add("a2", "Book a haircut")], { saved: true });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: ai.fetch });
     await store.refresh();
-    location.hash = "#/settings";
+    location.hash = "#/today";
     const root = document.createElement("div");
     document.body.append(root);
     const dispose = render(() => <Shell store={store} />, root);
-    const strip = await vi.waitFor(() => root.querySelector<HTMLElement>(".app > .ai-review-bar") ?? Promise.reject(new Error("no strip")));
-    expect(strip.textContent).toBe("2 changes to review" + "Review");
-    // The strip comes before the bottom bar, as a row of the shell, not inside the content.
-    expect(strip.nextElementSibling?.matches(".bottom-nav")).toBe(true);
+    await vi.waitFor(() => expect(root.querySelector("#today-tab-needs")?.textContent).toBe("Needs you 2"));
+    expect(root.querySelector(".ai-review-bar")).toBeNull();
+    expect(root.querySelector(".mobile-bar .more .badge")).toBeNull();
     dispose();
   });
 

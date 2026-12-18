@@ -8,7 +8,7 @@ One paragraph per term. Every document uses these words with these meanings. A w
 
 **Starting, ending at once, becoming extended, while extended, finishing.** The five phases of an action. *Starting* is the input that begins it. *Ending at once* is the short path where the user stops before anything is changed (a click without a drag, leaving a field untouched). *Becoming extended* is the moment the action crosses from a click or a look into a change in progress (the pointer passes the drag threshold, the first keystroke makes a field dirty). *While extended* is everything between that and the end. *Finishing* is the end that settles the result: a drop, a commit, a confirmation, a server answer.
 
-**Reading.** How the [composer](shell/composer.md) will treat the words in it: a task, an event, a journal entry or a question for the AI, shown as chips under the box, one of them picked.
+**Reading.** How the [composer](shell/composer.md) will treat the words in it: a task, an event, a journal entry or a question for the AI, shown as chips under the box, one of them picked. An extension can add a reading of its own: its manifest names a keyword and a chip, and its code registers a preview (the line under the chips, answered within 50 ms) and what Enter does. The chip shows only when the text starts with the keyword. See [composer](shell/composer.md) and the [extension API](../extensions/api.md).
 
 **Commit.** To make the result of an action stick on this device, so it is then written to the server (see *queued*). In a field: Enter, or leaving the field when leaving commits.
 
@@ -64,6 +64,8 @@ One paragraph per term. Every document uses these words with these meanings. A w
 
 **Change feed.** The server's list of records changed since this device last looked. The client reads it every 30 seconds and when the window becomes visible.
 
+**Receipt.** One line of [Activity](shell/activity.md): the changes one writer made in one save of the change log, or one AI run's or MCP call's changes. It names the writer, the time and the records touched, and carries Undo where that can work. A write made through MCP answers the id of its receipt as `receipt_id`.
+
 **Sync.** Sending the outbox, then reading the change feed. *Refresh* is a full fetch of every record instead of the change feed.
 
 **Offline.** The client's state after a request could not reach the server, or after the system reports no network. Writes keep being saved locally and queued.
@@ -81,6 +83,8 @@ One paragraph per term. Every document uses these words with these meanings. A w
 **Tab.** One entry in the tab strip above the main view. Each tab shows one screen and keeps its own route.
 
 **Pane.** A region of the window beside or below the main view that holds widgets. The main view and panes are split by draggable dividers.
+
+**Needs you.** Today's second tab, beside "Timeline": one card for each thing that waits for the member to decide (proposed changes, questions, people to add, tasks found in the journal, entries to file). Its count shows on the tab, beside "Today" in the sidebar, in the tray's link and in the widget. See [needs you](today/needs-you.md).
 
 **Widget.** A small view placed in a pane or on the Today dashboard: table of contents, links, tags, calendar, task list, a note, a task, a routine, counts, recent pages, or an extension's widget.
 

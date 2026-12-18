@@ -16,6 +16,7 @@ use crate::{ApiError, AppState};
 
 pub mod access_requests;
 pub mod accounts;
+pub mod activity;
 pub mod admin;
 pub mod ai;
 pub mod attachments;
@@ -45,6 +46,7 @@ pub mod live_reload;
 pub mod llms;
 pub mod mcp_oauth;
 pub mod members;
+pub mod needs;
 pub mod notifications;
 pub mod onboarding;
 pub mod page_ai_comments;

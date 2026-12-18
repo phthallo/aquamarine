@@ -83,6 +83,7 @@ const ALL_TOOLS: &[&str] = &[
     "projects_update",
     "tags_list",
     "members_list",
+    "activity_list",
     "notifications_list",
     "notifications_read",
     "notes_add_card",
@@ -148,6 +149,21 @@ fn structured(resp: &Resp) -> Result<Value, String> {
         ));
     }
     Ok(structured)
+}
+
+/// A write's result: the record the API answers, plus the id of the
+/// write's receipt in Activity.
+fn written(resp: &Resp) -> Result<Value, String> {
+    let mut made = structured(resp)?;
+    let receipt = made.as_object_mut().and_then(|m| m.remove("receipt_id"));
+    if !receipt
+        .as_ref()
+        .and_then(Value::as_str)
+        .is_some_and(|r| r.starts_with("a:"))
+    {
+        return Err(format!("a write answered receipt_id {receipt:?}"));
+    }
+    Ok(made)
 }
 
 /// A tool's error result: its text, and no `structuredContent`.
@@ -398,7 +414,14 @@ fn scopes(env: &Env) -> Outcome {
 
     let tasks = ws.scoped(&["read:tasks"])?;
     let listed = names(&tasks)?;
-    if listed != vec![json!("tasks_list"), json!("tasks_get"), json!("search")] {
+    if listed
+        != vec![
+            json!("tasks_list"),
+            json!("tasks_get"),
+            json!("search"),
+            json!("activity_list"),
+        ]
+    {
         return Err(format!("a read:tasks token lists {listed:?}"));
     }
     let templates = rpc(&ws, &tasks, "resources/templates/list", json!({}))?;
@@ -408,7 +431,10 @@ fn scopes(env: &Env) -> Outcome {
             excerpt(templates.at("/result"))
         ));
     }
-    rpc(&ws, &tasks, "resources/list", json!({}))?.same("/result/resources", json!([]))?;
+    rpc(&ws, &tasks, "resources/list", json!({}))?.same(
+        "/result/resources",
+        json!([{ "uri": "aquamarine://activity", "name": "Activity", "mimeType": "application/json" }]),
+    )?;
 
     let body = |method: &str, params: Value| {
         json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params }).to_string()
@@ -506,7 +532,7 @@ fn projects_tags_and_note_moves(env: &Env) -> Outcome {
 /// app.
 fn project_writes(env: &Env) -> Outcome {
     let ws = env.workspace()?;
-    let made = structured(&call_tool(
+    let made = written(&call_tool(
         &ws,
         "projects_create",
         json!({ "name": "Garden", "color": "green", "keyword": "Garden" }),
@@ -1589,7 +1615,10 @@ fn resources(env: &Env) -> Outcome {
     let listed = rpc(&ws, &ws.token, "resources/list", json!({}))?;
     listed.same(
         "/result/resources",
-        json!([{ "uri": uri, "name": "Garden plan", "mimeType": "application/json" }]),
+        json!([
+            { "uri": "aquamarine://activity", "name": "Activity", "mimeType": "application/json" },
+            { "uri": uri, "name": "Garden plan", "mimeType": "application/json" },
+        ]),
     )?;
     let read = rpc(&ws, &ws.token, "resources/read", json!({ "uri": uri }))?;
     read.same("/result/contents/0/uri", json!(uri))?;
@@ -1706,7 +1735,7 @@ fn extension_tools(env: &Env) -> Outcome {
     )?;
     tools.same(&format!("{add}/inputSchema/required"), json!(["name"]))?;
 
-    let made = structured(&call_tool(&ws, "people_add", json!({ "name": "Lee" }))?)?;
+    let made = written(&call_tool(&ws, "people_add", json!({ "name": "Lee" }))?)?;
     let id = made["id"].as_str().unwrap_or_default().to_string();
     let rest = ws.get(&format!("/extensions/people/records/people/{id}"))?;
     rest.ok()?;

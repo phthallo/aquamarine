@@ -5,12 +5,13 @@
 // it as is.
 //
 // Messages to the host: { t: "call", id, method, args }, { t: "register",
-// what: "widget" | "command" | "view" | "tray" | "style", def }, { t: "result", id,
-// value | error }, { t: "ready" }, { t: "error", message }.
+// what: "widget" | "command" | "view" | "tray" | "reading" | "style", def },
+// { t: "result", id, value | error }, { t: "ready" }, { t: "error", message }.
 // Messages from the host: { t: "result", id, value | error }, { t: "render",
 // id, kind, ctx }, { t: "view", id, view, ctx }, { t: "action", id, view,
 // name, data, ctx }, { t: "command", id, command }, { t: "tray", id, row,
-// text }, { t: "event", name, data }.
+// text }, { t: "reading", id, reading, step: "preview" | "run", text },
+// { t: "event", name, data }.
 //
 // This object is a convenience, not the security boundary: the host checks
 // every message it receives, whatever code sent it.
@@ -23,6 +24,7 @@ export function createGuest(port, { manifest, methods, appVersion, apiVersion })
   const commands = new Map();
   const views = new Map();
   const listeners = new Map();
+  const readings = new Map();
   let tray = null;
 
   const call = (method, args) => new Promise((resolve, reject) => {
@@ -62,6 +64,13 @@ export function createGuest(port, { manifest, methods, appVersion, apiVersion })
       answer(m.id, () => { const c = commands.get(m.command); if (c) return c.run(); });
     } else if (m.t === "tray") {
       answer(m.id, () => { if (tray && tray.id === m.row) return tray.answer(m.text); });
+    } else if (m.t === "reading") {
+      answer(m.id, () => {
+        const r = readings.get(m.reading);
+        if (!r) return null;
+        if (m.step === "run") return r.run(m.text);
+        return r.preview ? r.preview(m.text) : null;
+      });
     } else if (m.t === "event") {
       for (const fn of listeners.get(m.name) || []) {
         try { fn(m.data); } catch (e) { port.post({ t: "error", message: String((e && e.message) || e) }); }
@@ -113,6 +122,16 @@ export function createGuest(port, { manifest, methods, appVersion, apiVersion })
     withdraw() {
       tray = null;
       port.post({ t: "register", what: "tray", def: null });
+    }
+  };
+  namespaces.readings = {
+    register(def) {
+      if (!def || typeof def.run !== "function") throw new Error("a reading needs a run function");
+      if (def.preview != null && typeof def.preview !== "function") throw new Error("a reading's preview must be a function");
+      const id = text(def.id, "reading id");
+      if (!(manifest.readings || []).some((r) => r && r.keyword === id)) throw new Error(`reading ${id} must be a keyword in the manifest's readings`);
+      readings.set(id, def);
+      port.post({ t: "register", what: "reading", def: { id } });
     }
   };
   namespaces.events = {

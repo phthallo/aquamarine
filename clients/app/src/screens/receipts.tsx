@@ -1,0 +1,124 @@
+// A receipt as the app shows it, wherever it does: its writer's name, its
+// record's name and how to open it, and the one button at its end. The
+// Activity screen and the notifications popover both load this module
+// when they first show a receipt.
+import { createSignal, Show } from "solid-js";
+import type { Store } from "../store";
+import type { Nav } from "./shell";
+import { deleteNote, note } from "../notify";
+import { noteTitle } from "../format";
+import { hostFor } from "../extensions/hosts";
+import { openRecord } from "./open_reference";
+import { named, sourceLine, undoPlan, verbLine, writerHue, writerLabel, type Receipt, type ReceiptItem } from "../activity";
+import { Button } from "~/ui/button";
+import { ReceiptRow } from "~/ui/receipt-row";
+
+// What a receipt needs to open its record.
+type Go = Pick<Nav, "go" | "task">;
+
+// The record's name as this device knows it: an encrypted note or task is
+// named from the store, which holds it decrypted.
+export function itemTitle(store: Store, item: ReceiptItem): string | null {
+  switch (item.record_type) {
+    case "Task": return store.tasks.get(item.record_id)?.title ?? item.title;
+    case "Page": { const page = store.pages.get(item.record_id); return page ? noteTitle(page) : item.title; }
+    case "Routine": return store.routines.get(item.record_id)?.name ?? item.title;
+    case "Project": return store.projects.get(item.record_id)?.name ?? item.title;
+    default: return item.title;
+  }
+}
+
+// Opens a receipt's record; null for one that is gone or can't be opened.
+export function opener(store: Store, nav: Go, item: ReceiptItem): (() => void) | null {
+  if (!item.present) return null;
+  const id = item.record_id;
+  switch (item.record_type) {
+    case "Task": return () => nav.task(id);
+    case "Page": return () => nav.go(`page/${id}`);
+    case "Routine": return () => nav.go(`routines/${id}`);
+    case "Project": return () => nav.go(`project/${id}`);
+    case "CalendarEvent": return () => openRecord(store, nav, "aquamarine", `event-${id}`);
+    case "ExtensionRecord": return item.extension_id ? () => openRecord(store, nav, item.extension_id!, id) : null;
+    default: return null;
+  }
+}
+
+export function writerName(store: Store, r: Receipt): string {
+  const { kind, name, extension_id } = r.writer;
+  if (kind === "you" || kind === "ai" || kind === "server") return writerLabel(kind);
+  if (kind === "extension") {
+    const id = extension_id ?? name;
+    return hostFor(store)?.states().find((s) => s.id === id)?.manifest.name ?? id ?? writerLabel(kind);
+  }
+  return name || writerLabel(kind);
+}
+
+const HELD: Record<string, "task" | "project" | "routine"> = { Task: "task", Project: "project", Routine: "routine" };
+
+// Takes a receipt back where that can work; answers the receipt as it
+// stands after, or null when nothing changed.
+export async function undoReceipt(store: Store, r: Receipt): Promise<Receipt | null> {
+  const plan = undoPlan(r);
+  if (!plan) return null;
+  if (plan.kind === "delete") {
+    // One note, whose Undo brings every record back.
+    const held = plan.items.map((item) => store.holdDelete(HELD[item.record_type], item.record_id));
+    const one = plan.items.length === 1 ? itemTitle(store, plan.items[0]) : null;
+    deleteNote(one ? `Deleted ${one}` : `Deleted ${plan.items.length} records`, {
+      undo: () => { for (const h of held) h.undo(); },
+      settled: Promise.all(held.map((h) => h.settled)).then(() => {})
+    });
+    return { ...r, items: r.items.map((i) => (plan.items.includes(i) ? { ...i, present: false } : i)) };
+  }
+  await store.ai.bulk(`activity:${r.id}`, plan.actions, "undo");
+  const actions = r.actions.map((a) => store.ai.latest(a));
+  const undone = actions.filter((a) => a.status === "undone").length;
+  if (undone) note(undone === 1 ? "Undone" : `${undone} changes undone`);
+  return { ...r, actions };
+}
+
+// One receipt row, with Undo where it can work; the record's name opens it.
+export function ReceiptLine(props: {
+  store: Store;
+  nav: Go;
+  receipt: Receipt;
+  onChange?: (next: Receipt) => void;
+  onSelect?: (() => void) | undefined;
+  selected?: boolean | undefined;
+  // Shows the day before the time, for a list without day headings.
+  day?: string | undefined;
+}) {
+  const [busy, setBusy] = createSignal(false);
+  const r = () => props.receipt;
+  const verb = () => verbLine(r());
+  const single = () => (r().items.length === 1 && r().count === 1 ? r().items[0] : null);
+  const open = () => { const item = single(); return item ? opener(props.store, props.nav, item) : null; };
+  const name = () => (verb().named ? named(r(), (i) => itemTitle(props.store, i)) : null);
+  const time = () => (props.day ? `${props.day} ${props.store.clock(r().at)}` : props.store.clock(r().at));
+  const undo = async () => {
+    setBusy(true);
+    try {
+      const next = await undoReceipt(props.store, r());
+      if (next) props.onChange?.(next);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <ReceiptRow
+      time={time()}
+      hue={writerHue(r().writer.kind)}
+      writer={writerName(props.store, r())}
+      verb={verb().text}
+      record={name() ? { name: name()!, open: open() ?? undefined } : null}
+      source={sourceLine(r())}
+      selected={props.selected}
+      onSelect={props.onSelect}
+      action={
+        <Show when={undoPlan(r())}>
+          <Button variant="ghost" size="sm" disabled={busy()} onClick={undo}>Undo</Button>
+        </Show>
+      }
+    />
+  );
+}

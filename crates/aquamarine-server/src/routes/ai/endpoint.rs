@@ -46,10 +46,12 @@ use crate::key_ring::KeySource;
 use crate::routes::pages::publications::Publisher;
 use crate::routes::sealed;
 use crate::routes::tasks::Ws;
-use crate::routes::{extensions, mcp_oauth, notifications, workflows};
+use crate::routes::{activity, extensions, mcp_oauth, notifications, workflows};
 use crate::{ApiError, AppState, params, preferences, time};
 
 const URI_PREFIX: &str = "aquamarine://";
+/// `aquamarine://activity`: the newest page of Activity.
+const ACTIVITY: &str = "activity";
 /// `McpWorkspace::RESOURCES`: each family, its record type and its scope.
 const RESOURCES: &[(&str, &str, &str, &str)] = &[
     ("notes", "pages", "Page", "read:notes"),
@@ -448,6 +450,11 @@ async fn denial(message: &Map<String, Value>, caller: &Caller) -> Result<Option<
             let family = family.split('/').next().unwrap_or_default();
             match RESOURCES.iter().find(|r| r.0 == family) {
                 Some(resource) => resource.3,
+                None if family == ACTIVITY => {
+                    return Ok((!READ_SCOPES.iter().any(|s| session.allows(s))).then(
+                        || json!({ "error": "a read scope is required", "scopes": READ_SCOPES }),
+                    ));
+                }
                 None => return Ok(None),
             }
         }
@@ -715,8 +722,14 @@ impl ServerHandler for Handler {
         context: RequestContext<RoleServer>,
     ) -> Result<ListResourcesResult, ErrorData> {
         let caller = caller(&context)?;
+        let activity = json!({ "uri": format!("{URI_PREFIX}{ACTIVITY}"), "name": "Activity", "mimeType": "application/json" });
         if !caller.allowed("read:notes") {
-            return result(json!({ "resources": [] }));
+            let listed = if caller.allowed(ANY_READ) {
+                vec![activity]
+            } else {
+                vec![]
+            };
+            return result(json!({ "resources": listed }));
         }
         let rows: Vec<(Uuid, String)> = sqlx::query_as(
             "SELECT id, title FROM pages WHERE account_id = $1 AND archived_at IS NULL \
@@ -726,11 +739,10 @@ impl ServerHandler for Handler {
         .fetch_all(&caller.state.pool)
         .await
         .map_err(|error| internal(error.into()))?;
-        let resources: Vec<Value> = rows
-            .into_iter()
-            .map(|(id, title)| {
+        let resources: Vec<Value> = std::iter::once(activity)
+            .chain(rows.into_iter().map(|(id, title)| {
                 json!({ "uri": format!("{URI_PREFIX}notes/{id}"), "name": title, "mimeType": "application/json" })
-            })
+            }))
             .collect();
         result(json!({ "resources": resources }))
     }
@@ -766,6 +778,22 @@ impl ServerHandler for Handler {
         let rest = uri.strip_prefix(URI_PREFIX).unwrap_or(&uri);
         let (family, id) = rest.split_once('/').unwrap_or((rest, ""));
         let not_found = || invalid_params(format!("no resource at {uri}"));
+        if family == ACTIVITY && id.is_empty() {
+            let mut conn = caller
+                .state
+                .pool
+                .acquire()
+                .await
+                .map_err(|error| internal(error.into()))?;
+            let page = activity_of(&mut conn, &caller, &Map::new())
+                .await
+                .map_err(internal)?;
+            let text = serde_json::to_string_pretty(&page).map_err(|_| internal_error())?;
+            let read: ReadResourceResult = result(json!({
+                "contents": [{ "uri": uri, "mimeType": "application/json", "text": text }],
+            }))?;
+            return Ok(read.into());
+        }
         let Some((_, table, record_type, _)) = RESOURCES.iter().find(|r| r.0 == family) else {
             return Err(not_found());
         };
@@ -787,6 +815,32 @@ impl ServerHandler for Handler {
         }))?;
         Ok(read.into())
     }
+}
+
+/// `activity_list`, and the `aquamarine://activity` resource with no
+/// arguments: Activity as `GET /activity` answers this client's token.
+async fn activity_of(
+    conn: &mut PgConnection,
+    caller: &Caller,
+    args: &Map<String, Value>,
+) -> Result<Value, ApiError> {
+    let sent: activity::Sent =
+        serde_json::from_value(Value::Object(args.clone())).map_err(|_| {
+            ApiError::new(
+                StatusCode::BAD_REQUEST,
+                "after, writer, record_type, record_id and q are text",
+            )
+        })?;
+    let limit = activity::limit_of(args.get("limit"))?;
+    let reader = activity::Reader {
+        account_id: caller.account.id,
+        user_id: caller.user.id,
+        identity_id: caller.session.identity_id,
+        zone: caller.zone,
+        full: caller.session.full(),
+        types: activity::readable(|scope| caller.session.allows(scope)),
+    };
+    activity::list(conn, &reader, &sent, limit).await
 }
 
 async fn find_record(
@@ -917,7 +971,7 @@ async fn call_extension(
             .await?;
             let action = actions::reload(&mut tx, id).await?;
             match executor::apply_for_client(&mut tx, &action, &ws, &caller.session).await {
-                Ok((events, Some(reply))) => (events, reply),
+                Ok((events, Some(reply))) => (events, with_receipt(reply, id)),
                 Ok((events, None)) => (events, workspace::failure("not found", Map::new())),
                 // Dropping the transaction drops the proposed action too.
                 Err(Failure::Refused(message)) => {
@@ -947,7 +1001,7 @@ async fn call_extension(
                     Some(id) => json!({ "id": id }),
                     None => json!({}),
                 };
-                record(
+                let id = record(
                     &mut tx,
                     caller,
                     &declared.name,
@@ -956,8 +1010,10 @@ async fn call_extension(
                     ActionStatus::Applied,
                 )
                 .await?;
+                (events, with_receipt(reply, id))
+            } else {
+                (events, reply)
             }
-            (events, reply)
         }
     };
     let starts = workflows::started_by_write(
@@ -1014,6 +1070,11 @@ async fn call(
             let query = args.get("query").map(params::to_s).unwrap_or_default();
             let found = workspace::search(&mut conn, &ws, &query, |s| caller.allowed(s)).await;
             return workspace::reply(found).map(alone);
+        }
+        "activity_list" => {
+            let mut conn = pool.acquire().await?;
+            let listed = activity_of(&mut conn, caller, &args).await;
+            return workspace::reply(listed).map(alone);
         }
         "notifications_list" => {
             let mut conn = pool.acquire().await?;
@@ -1130,7 +1191,9 @@ async fn call(
         let (events, reply) =
             executor::run_unlogged(&mut tx, &ws, caller.user.id, &caller.session, &tool, &args)
                 .await?;
-        if !reply.error {
+        if reply.error {
+            (events, reply)
+        } else {
             let id = args
                 .get("id")
                 .filter(|id| !id.is_null())
@@ -1141,7 +1204,7 @@ async fn call(
                 None => json!({}),
             };
             let summary = format!("{} (end-to-end encrypted)", name.replace('_', " "));
-            record(
+            let id = record(
                 &mut tx,
                 caller,
                 name,
@@ -1150,8 +1213,8 @@ async fn call(
                 ActionStatus::Applied,
             )
             .await?;
+            (events, with_receipt(reply, id))
         }
-        (events, reply)
     } else {
         let args = tool.sent_args(&Value::Object(args));
         let summary = toolbox::summary(
@@ -1174,7 +1237,7 @@ async fn call(
         .await?;
         let action = actions::reload(&mut tx, id).await?;
         match executor::apply_for_client(&mut tx, &action, &ws, &caller.session).await {
-            Ok((events, Some(reply))) => (events, reply),
+            Ok((events, Some(reply))) => (events, with_receipt(reply, id)),
             Ok((events, None)) => (events, workspace::failure("not found", Map::new())),
             // Dropping the transaction drops the proposed action too.
             Err(Failure::Refused(message)) => {
@@ -1194,6 +1257,22 @@ async fn call(
     tx.commit().await?;
     events.send(pool);
     Ok((reply, starts))
+}
+
+/// A write's answer with the id of its receipt in Activity, which is its
+/// change's own: an MCP client's change belongs to no run.
+fn with_receipt(mut reply: Reply, action: Uuid) -> Reply {
+    // A list's text is the bare array, which has no room for it.
+    let Ok(Value::Object(mut data)) = serde_json::from_str::<Value>(&reply.text) else {
+        return reply;
+    };
+    if reply.error {
+        return reply;
+    }
+    data.insert("receipt_id".into(), json!(format!("a:{action}")));
+    reply.text = serde_json::to_string(&data).unwrap_or_default();
+    reply.structured = Some(Value::Object(data));
+    reply
 }
 
 /// An MCP client's change in the change list (`AiAction`).

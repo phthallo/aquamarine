@@ -44,13 +44,20 @@ export function openNoteHistory(store: Store, pageId: string) {
       close();
       undoNote("Restored an earlier version", () => store.updatePage(pageId, before), () => store.updatePage(pageId, version));
     };
+    // Who changed the note and when; the record menu leaves History to this dialog for notes.
+    const activity = () => (
+      <Button variant="link" size="sm" tone="quiet" class="end h-auto p-0" onClick={() => { close(); location.hash = `#/activity/page/${pageId}`; }}>Activity for this note</Button>
+    );
     return (
       <Dialog open onOpenChange={(next) => { if (!next) close(); }}>
         <DialogContent class="note-history max-w-[min(860px,calc(100vw-32px))]">
           <DialogTitle>History</DialogTitle>
           <Show when={!versions.error} fallback={<p class="error">{problem(versions.error)}</p>}>
             <Show when={versions()}>{(list) => <Show when={list().length !== 0} fallback={
-              <EmptyState title="No earlier versions yet">Earlier text is kept when you edit this note, at most once every 10 minutes.</EmptyState>
+              <>
+                <EmptyState title="No earlier versions yet">Earlier text is kept when you edit this note, at most once every 10 minutes.</EmptyState>
+                <div class="form-actions">{activity()}</div>
+              </>
             }>
               <div class="note-history-panes">
                 <ul class="note-history-list" aria-label="Versions">
@@ -84,6 +91,7 @@ export function openNoteHistory(store: Store, pageId: string) {
               <div class="form-actions">
                 <Button disabled={chosen() === CURRENT || !text() || current()?.body == null} onClick={restore}>Restore this version</Button>
                 <Button variant="outline" onClick={() => close()}>Close</Button>
+                {activity()}
               </div>
             </Show>}</Show>
           </Show>

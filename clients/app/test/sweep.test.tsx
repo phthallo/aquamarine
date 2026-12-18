@@ -4,6 +4,8 @@ import { render, cleanup, fireEvent, screen, within } from "@solidjs/testing-lib
 import { Store } from "../src/store";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import { DayTray } from "../src/screens/today_tray";
+import NeedsYou from "../src/screens/needs_you";
+import type { Nav } from "../src/screens/shell";
 import { sweepDay } from "../src/sweep";
 import { journalEntries } from "../src/journal";
 import { saveAiSuggestions, saveAutonomy } from "../src/suggest_setting";
@@ -84,8 +86,9 @@ function sweepServer() {
 
 const nav = { go: vi.fn(), task: vi.fn(), page: vi.fn() };
 
+// Today's Needs you tab lists what the sweep found; the tray beside it sweeps.
 async function openChat(store: Store) {
-  render(() => <DayTray store={store} nav={nav} date={store.today!.date} offset={0} docked onClose={() => {}} />);
+  render(() => <><NeedsYou store={store} nav={nav as unknown as Nav} /><DayTray store={store} nav={nav} date={store.today!.date} offset={0} docked onClose={() => {}} /></>);
 }
 
 describe("journal sweep in today's tray", () => {
@@ -95,7 +98,8 @@ describe("journal sweep in today's tray", () => {
     const first = new Store(signedIn(), { fetch });
     await first.refresh();
     await openChat(first);
-    const chips = () => [...document.querySelectorAll<HTMLElement>(".tray-found .chip")];
+    const found = () => document.querySelector<HTMLElement>(".needs-group[aria-label=\"Tasks from your journal\"]");
+    const chips = () => [...document.querySelectorAll<HTMLElement>(".needs-group .needs-text")];
     await vi.waitFor(() => expect(chips().map((c) => c.textContent)).toEqual(["Email the plumber"]));
     // The linked entry is not sent.
     expect(asked.map((r) => r.paragraphs.map((p) => p.text))).toEqual([["Need to email the plumber about the leak.", "Should renew my passport before March."]]);
@@ -110,7 +114,7 @@ describe("journal sweep in today's tray", () => {
     await openChat(store);
     const chip = await vi.waitFor(() => {
       expect(chips().map((c) => c.textContent)).toEqual(["Email the plumber"]);
-      return chips()[0];
+      return chips()[0].parentElement!.querySelector<HTMLButtonElement>("button")!;
     });
 
     // A double click adds it once; with nothing left to decide, the day is
@@ -120,10 +124,11 @@ describe("journal sweep in today's tray", () => {
     await vi.waitFor(() => expect(server.me.account.preferences.journal_swept_on).toBe("2026-11-03 17:10"));
     await store.flush();
     expect(server.state.tasks.filter((t: any) => t.title === "Email the plumber")).toMatchObject([{ page_id: "p1", source_anchor: "09:05" }]);
-    fireEvent.click([...document.querySelectorAll<HTMLElement>(".tray-found button")].find((b) => b.textContent === "Undo")!);
+    expect(found()!.querySelector(".needs-done span")!.textContent).toBe("Added “Email the plumber”");
+    fireEvent.click(within(found()!).getByRole("button", { name: "Undo" }));
     await vi.waitFor(() => expect(server.state.tasks.map((t: any) => t.title)).toEqual(["Book the vet"]));
     await vi.waitFor(() => expect(server.state.decisions.map((d: any) => d.data?.key)).toContain("ai|task|email the plumber"));
-    expect(document.querySelector(".tray-found")).toBeNull();
+    expect(document.querySelector(".needs-group")).toBeNull();
 
     // Opening the tray again sends nothing until an entry is written later.
     cleanup();
@@ -148,7 +153,7 @@ describe("journal sweep in today's tray", () => {
     await new Promise((r) => setTimeout(r, 30));
     expect(asked).toEqual([]);
     expect(server.me.account.preferences.journal_swept_on).toBe("");
-    expect(document.querySelector(".tray-found")).toBeNull();
+    expect(document.querySelector(".needs-group")).toBeNull();
     store.stop();
   });
 
@@ -201,14 +206,14 @@ describe("entries held unfiled while filing is set to Suggest", () => {
     await store.captureChat.send("the dragon steals the crown");
     await openChat(store);
     const section = await screen.findByRole("region", { name: "Entries to file" });
-    expect(within(section).getByText("Not filed yet, from today's journal")).toBeTruthy();
     const made = () => server.state.pages.find((p: any) => p.title === "Dragon heist");
     return { store, server, section, made };
   }
 
   it("files an entry from its chip, and Undo takes it back", async () => {
     const { store, section, made } = await held();
-    fireEvent.click(within(section).getByText("Dragon heist in Novel"));
+    expect(within(section).getByText("Dragon heist in Novel")).toBeTruthy();
+    fireEvent.click(within(section).getByRole("button", { name: "Add" }));
     await within(section).findByText("Filed “Dragon heist” in Novel");
     await store.flush();
     expect(made().parent_id).toBe("f1");
@@ -222,7 +227,7 @@ describe("entries held unfiled while filing is set to Suggest", () => {
 
   it("records a file decision when dismissed, and stops offering it", async () => {
     const { store, server, section, made } = await held();
-    fireEvent.click(within(section).getByRole("button", { name: "Dismiss Dragon heist" }));
+    fireEvent.click(within(section).getByRole("button", { name: "Dismiss Dragon heist in Novel" }));
     await vi.waitFor(() => expect(screen.queryByRole("region", { name: "Entries to file" })).toBeNull());
     await vi.waitFor(() => expect(server.state.decisions).toContainEqual(expect.objectContaining({ page_id: "p1", kind: "file", decision: "dismissed" })));
     expect(made()).toBeUndefined();

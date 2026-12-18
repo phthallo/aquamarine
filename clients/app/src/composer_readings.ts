@@ -8,7 +8,8 @@ import { parseRule, shiftDay, withRule } from "./recurrence";
 // What the composer can do with the words in it. Task and Event come from
 // the core's readings (quick_parse.ts); Journal and Ask AI are the app's
 // own. The chips show them in this order whatever their scores.
-export type ReadingId = "task" | "event" | "journal" | "ask";
+// `ext:<extension>:<keyword>` is an extension's reading.
+export type ReadingId = "task" | "event" | "journal" | "ask" | `ext:${string}`;
 
 export interface ComposerReading {
   id: ReadingId;
@@ -35,7 +36,9 @@ export interface Readings {
 // it, a plain line such as "buy milk" scores 60 as a task and stays prose.
 const SURE = 70;
 
-const ORDER: ReadingId[] = ["task", "event", "journal", "ask"];
+// Extension readings go between Event and Journal.
+const ORDER = ["task", "event", "ext", "journal", "ask"];
+const rank = (id: ReadingId) => ORDER.indexOf(id.startsWith("ext:") ? "ext" : id);
 
 export interface ReadOptions {
   // Ask AI is offered (the person turned the AI on).
@@ -45,6 +48,9 @@ export interface ReadOptions {
   day: string | null;
   // The AI answer is open, so a follow-up goes to it.
   asking?: boolean;
+  // Extension readings whose keyword starts the text, with the line under
+  // the chips each one's preview gave in time.
+  extensions?: { id: `ext:${string}`; label: string; preview: ComposerReading["preview"] }[];
 }
 
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
@@ -84,7 +90,13 @@ export function composerReadings(store: Store, text: string, opts: ReadOptions):
   if (event && lines.length === 1) list.push({ id: "event", label: eventLabel(store, event, today), preview: eventPreview(store, event) });
   list.push({ id: "journal", label: "Journal", preview: null });
   if (opts.ai) list.push({ id: "ask", label: "Ask AI", preview: null });
-  list.sort((a, b) => ORDER.indexOf(a.id) - ORDER.indexOf(b.id));
+  // A keyword typed first is picked once its extension's preview says what
+  // it would do; "recipe for pasta" stays journal when Recipes wants an address.
+  const keyworded = opts.extensions ?? [];
+  list.push(...keyworded);
+  const sure = keyworded.find((r) => r.preview);
+  if (sure && !(opts.asking && opts.ai)) fallback = sure.id;
+  list.sort((a, b) => rank(a.id) - rank(b.id));
   if (!list.some((r) => r.id === fallback)) fallback = "journal";
   return { list, fallback, task, event, assignee };
 }

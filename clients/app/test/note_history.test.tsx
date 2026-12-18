@@ -54,4 +54,13 @@ describe("note history", () => {
     expect(preview.querySelector(".note-history-diff")!.textContent).toBe(store.pages.get("p1")!.body);
     expect(button("Restore this version").disabled).toBe(true);
   });
+
+  it("opens the note's Activity from the foot, also with no earlier versions", async () => {
+    await open({ p1: [] });
+    expect(document.querySelector(".note-history")!.textContent).toContain("No earlier versions yet");
+    button("Activity for this note").click();
+    await wait(10);
+    expect(location.hash).toBe("#/activity/page/p1");
+    expect(document.querySelector(".note-history")).toBeNull();
+  });
 });

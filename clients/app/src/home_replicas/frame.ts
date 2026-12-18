@@ -63,8 +63,6 @@ export const HOME_CSS = `
 .devices-phone-body .doc { padding: 12px 16px 0; }
 .devices-phone-body .doc .title-heading { font-size: var(--text-page-title); }
 .devices-phone-body .doc .prose { font-size: var(--text-lg); }
-.devices-phone .ai-review-bar { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; padding: 0 16px; border-top: 1px solid var(--line); background: var(--surface-2); color: var(--ink-2); font-size: var(--text-sm); }
-.devices-phone .ai-review-go { color: var(--accent-text); font-weight: 600; }
 .devices-phone .bottom-nav { flex: none; }
 /* A phone-width note copy takes the app's own narrow note padding. */
 @container (max-width: 520px) {

@@ -147,6 +147,8 @@ export function fakeServer(options = {}) {
     projects: options.projects || [],
     focusSessions: options.focusSessions || [],
     notifications: options.notifications || [],
+    activity: options.activity || [],
+    needs: options.needs || [],
     // Workflows as GET /workflows answers them, and each one's runs by its
     // id, newest first.
     workflows: options.workflows || [],
@@ -912,6 +914,23 @@ export function fakeServer(options = {}) {
       return json(session);
     }
     if (path === "/notifications" && method === "GET") return json(state.notifications);
+    // Receipts as the server would build them, newest first; `after` is a
+    // receipt id, and `writer` keeps one kind.
+    if (path === "/activity" && method === "GET") {
+      const q = u.searchParams;
+      const kinds = { you: ["you"], ai: ["ai"], workflows: ["workflow"], agents: ["agent"], clients: ["mcp", "client"], extensions: ["extension"] };
+      const writer = q.get("writer");
+      const record = q.get("record_id");
+      let list = state.activity.filter((/** @type {any} */ r) =>
+        (!writer || kinds[/** @type {keyof typeof kinds} */ (writer)]?.includes(r.writer.kind)) &&
+        (!record || r.items.some((/** @type {any} */ i) => i.record_id === record)) &&
+        (!q.get("q") || JSON.stringify(r).toLowerCase().includes(String(q.get("q")).toLowerCase())));
+      const after = q.get("after");
+      if (after) list = list.slice(list.findIndex((/** @type {any} */ r) => r.id === after) + 1);
+      const limit = Number(q.get("limit") || 50);
+      return json({ receipts: list.slice(0, limit), next: list.length > limit ? list[limit - 1].id : null });
+    }
+    if (path === "/needs" && method === "GET") return json({ count: state.needs.length, items: state.needs, next: null });
     if (path === "/notifications/read_all") {
       const now = new Date().toISOString();
       for (const n of state.notifications) n.read_at ||= now;

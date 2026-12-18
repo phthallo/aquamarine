@@ -835,6 +835,38 @@ aquamarine.views.register({
   }
 });
 
+// "recipe <address>" in Today's box imports the page into the new recipe
+// form, as the form's Import does. Apps before readings have no
+// `aquamarine.readings`.
+if (aquamarine.readings) {
+  aquamarine.readings.register({
+    id: "recipe",
+    preview(text) {
+      try {
+        const url = new URL(text.trim());
+        return /^https?:$/.test(url.protocol) ? { head: "Imports a recipe", parts: [url.host] } : null;
+      } catch {
+        return null;
+      }
+    },
+    async run(text) {
+      const url = text.trim();
+      if (!url) {
+        problem = "Paste the address of a recipe page.";
+        drafts.set("new", importedDraft({}));
+      } else {
+        try {
+          drafts.set("new", await importRecipe(url));
+        } catch (e) {
+          drafts.set("new", { ...importedDraft({}), import_url: url });
+          problem = e.message || "That page could not be read.";
+        }
+      }
+      await aquamarine.workspace.open("ext/recipes/recipes/new");
+    }
+  });
+}
+
 // Removes blank steps, renumbering `uses` as moveStep does.
 function moveEmpty(steps) {
   let out = steps;
