@@ -264,6 +264,8 @@ async function insets() {
     for (const viewport of [{ width: 1440, height: 900 }, { width: 1080, height: 800 }, { width: 390, height: 844 }]) {
       const phone = viewport.width < 768;
       const context = await browser.newContext({ viewport, ...(phone && { hasTouch: true, isMobile: true }) });
+      // The live stream would keep networkidle from ever arriving.
+      await context.route("**/api/v1/live", (route) => route.abort());
       await context.addInitScript((s) => { try { localStorage.setItem("server", s.server); localStorage.setItem("token", s.token); localStorage.setItem("account", s.account); } catch { /* a sandboxed frame */ } }, session);
       const page = await context.newPage();
       const open = async (route) => {
@@ -338,6 +340,7 @@ async function screens() {
     for (const { desktop, dpr, ...viewport } of viewports) {
       const phone = (eink && !desktop) || viewport.width < 768;
       const context = await browser.newContext({ viewport, ...(dpr && { deviceScaleFactor: dpr }), ...(phone && { hasTouch: true, isMobile: true }) });
+      await context.route("**/api/v1/live", (route) => route.abort());
       if (eink) await context.addInitScript(() => { try { localStorage.setItem("aquamarine.eink-look", "eink"); localStorage.setItem("aquamarine.motion", "off"); } catch { /* a sandboxed frame */ } });
       for (const route of routes.filter((r) => !only || only.test(r))) {
         const page = await context.newPage();

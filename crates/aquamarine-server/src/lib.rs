@@ -145,6 +145,7 @@ pub fn app(pool: PgPool, at_rest: at_rest::Key, files: Arc<files::Files>) -> Rou
         .merge(routes::admin::router())
         .merge(routes::access_requests::router())
         .merge(routes::diagnostics::router())
+        .merge(routes::live::router())
         // Rails routes by method and path together, so a known path with
         // another method is a 404 too.
         .method_not_allowed_fallback(routes::not_found);

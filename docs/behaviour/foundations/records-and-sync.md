@@ -66,7 +66,9 @@ A write becomes extended when it cannot be sent at once: the server is unreachab
 
 ### The change feed
 
-Every 30 seconds while signed in to a workspace, and when the window becomes visible, the client sends the outbox and then reads the change feed: the records changed since its last read. Each change replaces this device's copy unless that record has a write waiting. A deleted record disappears. Preference, onboarding and tag colour changes cause the profile to be read again. A change to a task, page, project or routine causes Today to be read again.
+While the window is visible the client holds one live stream from the server (`GET /api/v1/live`). It carries change notices, each only the newest change id and the record types, never record text, and the text of the user's own AI runs while AI is on. A notice newer than the client's last read starts a sync at once. Without the stream (it failed, the server is older, or the window is hidden), a focused window syncs every 5 seconds; with it, only the 30-second sync runs. The stream reconnects after 1 to 60 seconds and syncs once on reconnecting, and the server closes each stream after 5 minutes so that sign-out and scope changes take effect.
+
+Every 30 seconds while signed in to a workspace, on a change notice, and when the window becomes visible, the client sends the outbox and then reads the change feed: the records changed since its last read. Each change replaces this device's copy unless that record has a write waiting. A deleted record disappears. Preference, onboarding and tag colour changes cause the profile to be read again. A change to a task, page, project or routine causes Today to be read again.
 
 On start, if this device's copy is less than 24 hours old the client continues from the feed; otherwise it fetches every record again. The server keeps the feed for 90 days.
 
@@ -107,7 +109,7 @@ After an interrupt the user is left with this device's copy as the outcome above
 
 **Offline and sync.** This document owns it.
 
-**Other devices and members.** Their changes arrive within 30 seconds through the change feed, or when the window becomes visible. While this device has a write waiting for the same record, their change is not shown until that write is answered. Some preferences belong to the member (look, layout, click, sidebar and report email choices), and the rest to the workspace: a workspace preference changed by one member reaches every member, a member's own does not ([preferences](../settings/preferences.md)).
+**Other devices and members.** Their changes arrive within a second while the live stream is open, otherwise within 5 seconds in a focused window and 30 seconds in another, or when the window becomes visible. While this device has a write waiting for the same record, their change is not shown until that write is answered. Some preferences belong to the member (look, layout, click, sidebar and report email choices), and the rest to the workspace: a workspace preference changed by one member reaches every member, a member's own does not ([preferences](../settings/preferences.md)).
 
 **History and undo.** The outbox is not a history. A refused write cannot be retried by the user; they make the change again.
 

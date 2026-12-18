@@ -2481,6 +2481,24 @@ with `operator`. See `docs/privacy-model.md`, section 5.
 - [x] Web: `GET`/`POST /session/request`, `POST /profile/request`, `POST /session/sign_out`; `GET /profile/new` shows "No account yet" while sign-ups are closed and the address is not admitted
 - [x] POST /api/v1/diagnostics/crash_reports (app session with consent `granted`; at most 16 KB and 20 an hour per session; 204)
 
+### Unit 31: Live stream (new in Rust)
+
+Cases: `live/changes-notice-ids-and-kinds`,
+`live/changes-follow-token-scopes`,
+`live/run-text-for-its-member-with-ai-on`, `live/refusals`,
+`live/local-model-runs-on-the-device`. Triggers on `changes` (once per
+statement) and `ai_runs` send `pg_notify('aquamarine_live', …)` with ids,
+cursor and record types only. One listener per process, on its own
+one-connection pool, reads them and passes them to the open streams; a run's
+reply is read from `ai_runs` only for a member with a stream that takes run
+text. After the listener's connection drops it connects again and every
+stream gets `missed`. Streams end on SIGTERM and ctrl-c like
+`/live_reload`, and send `x-accel-buffering: no`.
+
+- [x] GET /api/v1/live (`text/event-stream`; `ready`, `changes` `{cursor, types}` filtered by the token's read scopes, `run` `{id, status, error, actions, at, text}` for a full token whose user has AI on, where `text` is the reply from UTF-16 offset `at`, and `missed`; a comment every 15 s; ends after 5 min; 4 streams per session (429), 200 per process (503))
+- [x] POST /api/v1/ai/runs with a `local` provider: 422 outside the app's own session; otherwise no job is queued and the answer has `device_loop` (`agent::device_offer` plus `run_id`)
+- [x] `ai_providers.local` (POST and PATCH `/ai/providers`): any http or https URL without userinfo; `POST /ai/providers/:id/test` answers 422
+
 ## Not yet covered by contract cases
 
 ### Crypto

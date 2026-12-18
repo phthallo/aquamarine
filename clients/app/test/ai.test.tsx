@@ -447,7 +447,7 @@ describe("AI", () => {
     fireEvent.input(field, { target: { value: " sk-ant-abc " } });
     fireEvent.submit(field.form!);
     await wait();
-    expect(posted()).toEqual([{ kind: "anthropic", name: "Anthropic", base_url: null, model: "claude-opus-5-5", api_key: "sk-ant-abc" }]);
+    expect(posted()).toEqual([{ kind: "anthropic", name: "Anthropic", base_url: null, model: "claude-opus-5-5", api_key: "sk-ant-abc", local: false }]);
 
     fireEvent.input(field, { target: { value: "gsk_abc" } });
     fireEvent.submit(field.form!);
@@ -457,7 +457,7 @@ describe("AI", () => {
     fireEvent.input(field.form!.querySelector('[name="model"]')!, { target: { value: "llama-4" } });
     fireEvent.submit(field.form!);
     await wait();
-    expect(posted()[1]).toEqual({ kind: "openai", name: "Groq", base_url: "https://api.groq.com/openai/v1", model: "llama-4", api_key: "gsk_abc" });
+    expect(posted()[1]).toEqual({ kind: "openai", name: "Groq", base_url: "https://api.groq.com/openai/v1", model: "llama-4", api_key: "gsk_abc", local: false });
 
     // A detail the user typed stays when the key changes; the others follow it.
     const detail = (name: string) => field.form!.querySelector<HTMLInputElement>(`[name="${name}"]`)!;
@@ -486,7 +486,7 @@ describe("AI", () => {
 
     expect(ai.some((r) => r.path === "/ai/providers" && r.method === "POST")).toBe(false);
     const patch = ai.find((r) => r.path === "/ai/providers/p1" && r.method === "PATCH")!;
-    expect(patch.body).toEqual({ kind: "openai", name: "Ollama", base_url: "http://localhost:11434/v1", model: "qwen3" });
+    expect(patch.body).toEqual({ kind: "openai", name: "Ollama", base_url: "http://localhost:11434/v1", model: "qwen3", local: false });
     expect(el.querySelector("form:has(#ai-provider-name)")).toBeNull();
     el.remove();
     store.stop();

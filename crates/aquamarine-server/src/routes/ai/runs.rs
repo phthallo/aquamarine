@@ -819,6 +819,17 @@ async fn create(
             "Add an AI provider in Settings > Models and tools first.",
         ));
     };
+    // A local model is called by the device that asked, which drives the
+    // run through `tool_calls` and `finish`; the server never calls it.
+    let local = providers::load(&mut tx, provider)
+        .await?
+        .is_some_and(|p| p.local);
+    if local && !ctx.session.app() {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Your model is a local one, which only the app can use.",
+        ));
+    }
     #[derive(Deserialize, Default)]
     #[serde(default)]
     struct Sent {
@@ -889,6 +900,9 @@ async fn create(
             "Prompt is too long (maximum is {PROMPT_LIMIT} characters)"
         )]));
     }
+    if local {
+        context.insert("device_loop".into(), json!(true));
+    }
     let id = Uuid::new_v4();
     let conversation_id = conversation.as_ref().map_or(id, |c| c.conversation_id);
     let now = time::now();
@@ -907,10 +921,17 @@ async fn create(
     .bind(now)
     .fetch_one(&mut *tx)
     .await?;
-    agent::enqueue(&mut tx, run.id).await?;
+    if !local {
+        agent::enqueue(&mut tx, run.id).await?;
+    }
     tx.commit().await?;
     let mut out = run.json(ctx.zone, false);
     out.insert("actions".into(), json!([]));
+    if local {
+        let mut offer = agent::device_offer(&state.pool, run.id).await?;
+        offer["run_id"] = json!(run.id.to_string());
+        out.insert("device_loop".into(), offer);
+    }
     Ok((StatusCode::ACCEPTED, Json(Value::Object(out))).into_response())
 }
 

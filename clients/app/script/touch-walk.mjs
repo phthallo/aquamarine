@@ -105,6 +105,8 @@ let failed = 0;
 async function open(size, { fit = true } = {}) {
   const { viewport, dpr = 2, eink } = SIZES[size];
   const context = await browser.newContext({ viewport, deviceScaleFactor: dpr, hasTouch: true, isMobile: true });
+  // The live stream would keep networkidle from ever arriving.
+  await context.route("**/api/v1/live", (route) => route.abort());
   const page = await context.newPage();
   page.on("pageerror", (e) => { failed++; console.log(`  page error: ${e.message}`); });
   await page.addInitScript(([s, eink, fit]) => {

@@ -185,6 +185,9 @@ async function drive(args) {
   const { chromium } = await import("playwright-core");
   const browser = await chromium.launch({ headless: true });
   const context = await browser.newContext({ viewport: size, deviceScaleFactor: dpr, ...(touch && { hasTouch: true, isMobile: true }), ...(video && { recordVideo: { dir: video, size } }) });
+  // The live stream never ends, so a networkidle wait would never return;
+  // without it the app asks for changes instead.
+  await context.route("**/api/v1/live", (route) => route.abort());
   const page = await context.newPage();
   // What explore stops on: a page error or a server error.
   const faults = [];
@@ -384,6 +387,7 @@ async function perf() {
   const results = { load: [], heap: [], open: [], key50: [], key95: [], lists: [] };
   for (let run = 0; run < RUNS; run++) {
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    await context.route("**/api/v1/live", (route) => route.abort());
     await context.addInitScript((s) => {
       localStorage.setItem("server", s.server);
       localStorage.setItem("token", s.token);

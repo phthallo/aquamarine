@@ -16,6 +16,7 @@
     "endpoint": "https://api.anthropic.com",
     "model": "claude-sonnet-4-5",
     "selected": true,
+    "local": false,
     "key_set": true,
     "key_hint": "fake-key-hint",
     "created_at": "2026-11-12T00:00:00.000Z"

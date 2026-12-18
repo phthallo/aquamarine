@@ -687,6 +687,8 @@ export interface AiProvider {
   endpoint: string;
   model: string;
   selected: boolean;
+  // This device calls it, never the server. An older server leaves it out.
+  local?: boolean;
   key_set: boolean;
   key_hint: string | null;
 }
@@ -930,6 +932,9 @@ export interface AiRun {
   limited_to?: string[] | null;
   // Where a workflow run ran; null for runs made before it was recorded.
   ran_on?: RanOn | null;
+  // Only in the answer to starting a run with a local model: this device
+  // calls the model and drives the run.
+  device_loop?: DeviceLoopOffer;
 }
 
 export interface AiRecordItem {
@@ -1116,7 +1121,9 @@ export interface DeviceTool { name: string; description: string; input_schema: R
 
 // POST /workflows/:id/run with `loop: "device"`: what the device needs to
 // drive the run itself.
-export interface DeviceLoopOffer { run_id: string; instructions: string; system_prompt: string; provider_id: string | null; tools: DeviceTool[] }
+// `opening`: for a run asked in the AI bar, the first user message the
+// server's own loop would send.
+export interface DeviceLoopOffer { run_id: string; instructions: string; system_prompt: string; provider_id: string | null; tools: DeviceTool[]; opening?: string }
 
 export interface DeviceToolCall { id: string; name: string; arguments: unknown }
 export interface DeviceToolResult { id: string; content: unknown; is_error: boolean }

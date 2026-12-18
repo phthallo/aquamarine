@@ -14,7 +14,7 @@ curl {origin}/api/v1/tasks \
 
 Make a token in the app under Settings → Sign-in and devices → Apps and tokens, or with `POST /settings/devices`. Native clients get one from the sign-in endpoints below. `X-Aquamarine-Account` (or an `account_id` parameter) picks the workspace. You can leave it out when the person has one workspace or the token is scoped, because a scoped token only works in the workspace it was made in.
 
-Clients that keep a local copy poll `GET /changes?since=<cursor>` to catch up with what changed elsewhere.
+Clients that keep a local copy read `GET /changes?since=<cursor>` to catch up with what changed elsewhere, and can hold `GET /live` open to learn when to read it again.
 
 ## Scopes
 

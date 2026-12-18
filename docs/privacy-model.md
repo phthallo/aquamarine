@@ -426,7 +426,7 @@ accepts any read scope; `Rule::Own` skips the scope check for extension data
 | `write:settings` | Everything above, plus making tokens, inviting members, setting webhooks, connections, onboarding and `PATCH /me` | A holder of `write:settings` can mint tokens within its own scopes (`src/routes/settings_devices.rs`, `create`). |
 | `read:extensions`, `write:extensions` | Every extension's records and files | Plain collections as plaintext; sealed ones as ciphertext, unless the request is a key token (`src/routes/extension_records.rs`, `require_extension_data_scope`). |
 | `read:extensions:<id>`, `write:extensions:<id>` | One extension's records and files, and its MCP tools | As the broad scope, for that extension only. The broad scope covers the narrow one, never the reverse (`src/auth.rs`, `covers`, `known_scope`). |
-| any `read:` scope | Search, change feed (trimmed to the token's families) | `SearchesController`, `ChangesController` in `src/routes/views.rs`. |
+| any `read:` scope | Search, change feed (trimmed to the token's families), and the live stream's change notices (cursor and record types only, trimmed the same way) | `SearchesController`, `ChangesController` in `src/routes/views.rs`; `LiveController` in `src/routes/live.rs`. A run's reply text goes on the live stream only to a full token of the member who started it, with AI on. |
 | all `read:` scopes | Workspace export | Export returns ciphertext for sealed rows it cannot open (`src/routes/export.rs`, `add_sealed`). |
 
 A full token (`scopes` nil) holds every scope above and every `settings/*`

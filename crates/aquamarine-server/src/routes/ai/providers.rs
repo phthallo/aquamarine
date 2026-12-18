@@ -35,6 +35,7 @@ struct ProviderPatch {
     base_url: Patch<String>,
     model: Patch<String>,
     selected: Patch<bool>,
+    local: Patch<bool>,
 }
 
 /// What a provider write sends for the key.
@@ -96,7 +97,7 @@ fn request_path(kind: &str) -> Option<&'static str> {
     }
 }
 
-const COLUMNS: &str = "id, name, kind, base_url, model, api_key, selected, created_at";
+const COLUMNS: &str = "id, name, kind, base_url, model, api_key, selected, local, created_at";
 
 /// A provider as stored, or as a request left it before validation. Holds
 /// the clear key, so it has no `Debug`.
@@ -109,6 +110,9 @@ pub(crate) struct Stored {
     model: Option<String>,
     api_key: Option<String>,
     selected: bool,
+    /// The member's device calls it and the server never does, so its
+    /// address may be one only that device reaches, such as localhost.
+    pub(crate) local: bool,
     created_at: NaiveDateTime,
 }
 
@@ -122,6 +126,7 @@ impl Stored {
             model: row.try_get("model")?,
             api_key: decrypt(row.try_get("api_key")?)?,
             selected: row.try_get("selected")?,
+            local: row.try_get("local")?,
             created_at: row.try_get("created_at")?,
         })
     }
@@ -158,6 +163,9 @@ impl Stored {
         if let Some(Some(selected)) = p.selected.sent() {
             self.selected = selected;
         }
+        if let Some(Some(local)) = p.local.sent() {
+            self.local = local;
+        }
         Ok(())
     }
 
@@ -192,7 +200,15 @@ impl Stored {
         if self.api_key.as_deref().unwrap_or("").chars().count() > 2_000 {
             errors.push("Api key is too long (maximum is 2000 characters)".to_string());
         }
-        if let Some(problem) = base_url_problem(self.base_url.clone()).await? {
+        // The server never requests a local model's address, so it need not
+        // be public or https; every request the server makes checks its URL
+        // again anyway (`outbound::agent`).
+        let problem = if self.local {
+            self.base_url.as_deref().and_then(local_url_problem)
+        } else {
+            base_url_problem(self.base_url.clone()).await?
+        };
+        if let Some(problem) = problem {
             errors.push(problem);
         }
         if errors.is_empty() {
@@ -255,11 +271,24 @@ impl Stored {
             endpoint: self.endpoint(),
             model: self.model.clone().unwrap_or_default(),
             selected: self.selected,
+            local: self.local,
             key_set: self.api_key.as_deref().is_some_and(|k| !params::blank(k)),
             key_hint: key_hint(self.api_key.as_deref()),
             created_at: time::json(self.created_at, zone),
         }
     }
+}
+
+/// What is wrong with a local model's address, which only the member's
+/// device requests: any http or https URL without a user name or password.
+fn local_url_problem(url: &str) -> Option<String> {
+    let problem = match outbound::parse(url) {
+        outbound::Uri::Http { userinfo: true, .. } => "must not contain a user name or password",
+        outbound::Uri::Http { .. } => return None,
+        outbound::Uri::Other => "must be an http or https URL",
+        outbound::Uri::Invalid => "is not a valid URL",
+    };
+    Some(format!("Base url {problem}"))
 }
 
 /// The user's providers, oldest first (`ordered`).
@@ -393,6 +422,7 @@ async fn create(
         model: None,
         api_key: text_param(params.parse::<KeyPatch>()?.api_key).flatten(),
         selected: false,
+        local: false,
         created_at: now,
     };
     provider.assign(&params)?;
@@ -413,7 +443,8 @@ async fn create(
         .transpose()?;
     provider.id = sqlx::query_scalar(
         "INSERT INTO ai_providers (user_id, name, kind, base_url, model, api_key, selected, \
-         created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8) RETURNING id",
+         created_at, updated_at, local) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8, $9) \
+         RETURNING id",
     )
     .bind(ctx.user.id)
     .bind(&provider.name)
@@ -423,6 +454,7 @@ async fn create(
     .bind(key)
     .bind(provider.selected)
     .bind(now)
+    .bind(provider.local)
     .fetch_one(&mut *tx)
     .await?;
     if provider.selected {
@@ -456,7 +488,8 @@ async fn update(
         || provider.kind != before.kind
         || provider.base_url != before.base_url
         || provider.model != before.model
-        || provider.selected != before.selected;
+        || provider.selected != before.selected
+        || provider.local != before.local;
     if changed {
         let key = match &provider.api_key {
             Some(key) if key_changed => Some(encryption::encrypt(key)?),
@@ -464,8 +497,8 @@ async fn update(
         };
         sqlx::query(
             "UPDATE ai_providers SET name = $2, kind = $3, base_url = $4, model = $5, \
-             api_key = CASE WHEN $6 THEN $7 ELSE api_key END, selected = $8, updated_at = $9 \
-             WHERE id = $1",
+             api_key = CASE WHEN $6 THEN $7 ELSE api_key END, selected = $8, updated_at = $9, \
+             local = $10 WHERE id = $1",
         )
         .bind(provider.id)
         .bind(&provider.name)
@@ -476,6 +509,7 @@ async fn update(
         .bind(key)
         .bind(provider.selected)
         .bind(time::now())
+        .bind(provider.local)
         .execute(&mut *tx)
         .await?;
         if provider.selected && !before.selected {
@@ -564,6 +598,12 @@ async fn test(
         find(&mut conn, ctx.user.id, &id).await?
     };
     require_ai_enabled(&ctx.user)?;
+    if provider.local {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "The server doesn't call a local model. Ask it something in the AI bar to test it.",
+        ));
+    }
     let result = tokio::task::spawn_blocking(move || ping(&provider))
         .await
         .map_err(|_| internal("the provider test panicked"))?;
@@ -831,6 +871,7 @@ mod tests {
             model: None,
             api_key: None,
             selected: true,
+            local: false,
             created_at: NaiveDateTime::default(),
         }
     }

@@ -2,10 +2,12 @@ import { ApiError, Superseded, type SealedNote, type SealedRecord } from "./api"
 import { hostFor } from "./extensions/hosts";
 import type { ProposedRecord } from "./extensions/host";
 import type { Store } from "./store";
-import type { AiAction, AiContext, AiRun, CalendarEvent, Task } from "./types";
+import type { AiAction, AiContext, AiRun, CalendarEvent, DeviceLoopOffer, Task } from "./types";
+import { driveDeviceRun, nowLine } from "./device_loop";
 import type { CanvasSpot } from "./point_context";
 import { note } from "./notify";
 import { allowedLabels, noteTextAllowed } from "./suggest_setting";
+import type { RunPiece } from "./live";
 
 // The agent's note writes this device builds and encrypts where notes are
 // end-to-end encrypted, as `SEALED_NOTE_WRITES` in the server's toolbox.rs.
@@ -72,8 +74,11 @@ let threadCount = 0;
 let queuedCount = 0;
 const newThread = (from: Partial<Thread> = {}): Thread => ({ id: `t${++threadCount}`, runs: [], busy: false, queued: [], error: null, ...from });
 
-// The server stores a run's reply text every 250 ms while it streams.
+// The server stores a run's reply text every 250 ms while it streams. With
+// the live stream open, the text comes from it, and the run is asked for
+// when it ends, proposes a change, or has been quiet this long.
 export const RUN_POLL_MS = 300;
+export const LIVE_CHECK_MS = 5000;
 
 // A thread worth keeping on screen: it has messages, is waiting, failed, or
 // was started about something.
@@ -270,6 +275,10 @@ export class AiSession {
     const stop = thread.stopAsked;
     thread.starting = thread.stopAsked = false;
     if (this.store.stale(generation)) return false;
+    const { device_loop: offer, ...started } = run;
+    run = started;
+    // A local model: this device calls it, and the run is followed as any other.
+    if (offer) void driveDeviceRun(this.store.api, offer, openingOf(offer, context, this.store.timezone));
     this.sentWith.set(run.id, context);
     this.put(thread, run);
     if (stop && run.status === "running") run = await this.stopRun(thread, run);
@@ -280,8 +289,12 @@ export class AiSession {
   private async poll(thread: Thread, run: AiRun, generation: number) {
     try {
       while (run.status === "running") {
-        await new Promise((r) => setTimeout(r, RUN_POLL_MS));
+        const heard = await this.wait(thread, run.id, this.store.live.up ? LIVE_CHECK_MS : RUN_POLL_MS);
         if (this.store.stale(generation)) return;
+        if (heard === "text") {
+          run = thread.runs.find((r) => r.id === run.id) ?? run;
+          continue;
+        }
         run = await this.store.api.aiRunStatus(run.id);
         if (this.store.stale(generation)) return;
         this.put(thread, run);
@@ -296,6 +309,45 @@ export class AiSession {
         void this.next(thread);
       }
     }
+  }
+
+  // Runs being followed, each with what ends its wait: "text" when a piece
+  // from the live stream was put in place, "ask" when the run should be
+  // asked for.
+  private waiting = new Map<string, { thread: Thread; wake: (heard: "text" | "ask") => void }>();
+
+  private wait(thread: Thread, id: string, ms: number): Promise<"text" | "ask"> {
+    return new Promise((resolve) => {
+      const wake = (heard: "text" | "ask") => {
+        clearTimeout(timer);
+        if (this.waiting.get(id)?.wake === wake) this.waiting.delete(id);
+        resolve(heard);
+      };
+      const timer = setTimeout(() => wake("ask"), ms);
+      this.waiting.set(id, { thread, wake });
+    });
+  }
+
+  // A run's text from the live stream. Only the reply is taken from it;
+  // an end, a new change or text that doesn't follow on asks for the run.
+  piece(piece: RunPiece) {
+    const waiting = this.waiting.get(piece.id);
+    const run = waiting?.thread.runs.find((r) => r.id === piece.id);
+    if (!waiting || !run) return;
+    const reply = run.reply ?? "";
+    if (piece.status !== "running" || piece.actions !== run.actions.length || piece.at > reply.length) {
+      waiting.wake("ask");
+      return;
+    }
+    const next = reply.slice(0, piece.at) + piece.text;
+    if (next !== reply) this.put(waiting.thread, { ...run, reply: next });
+    waiting.wake("text");
+  }
+
+  // The live stream opened or may have dropped notices: every followed run
+  // is asked for.
+  heard() {
+    for (const { wake } of [...this.waiting.values()]) wake("ask");
   }
 
   // A run's proposal can replace one still waiting from an earlier run of
@@ -594,6 +646,15 @@ export class AiSession {
     this.parked.clear();
     this.sentWith.clear();
   }
+}
+
+// The first message of a run this device drives: the server's when it sends
+// one, else the prompt and the selection with the time, as the server's
+// loop starts.
+function openingOf(offer: DeviceLoopOffer, context: AiContext, timeZone: string | undefined) {
+  if (offer.opening) return offer.opening;
+  const selection = typeof context.selection === "string" ? context.selection.trim() : "";
+  return [offer.instructions, selection && `Selected text:\n${selection}`].filter(Boolean).join("\n\n") + nowLine(timeZone);
 }
 
 // `context` with the ids of records made on this device swapped for the ids

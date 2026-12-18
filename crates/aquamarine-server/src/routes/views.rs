@@ -79,7 +79,7 @@ fn bad_date() -> ApiError {
 }
 
 /// `ApiScope::RECORD_FAMILIES`.
-fn family(record_type: &str) -> Option<&'static str> {
+pub(crate) fn family(record_type: &str) -> Option<&'static str> {
     Some(match record_type {
         "Account" => "workspace",
         "Page" | "Attachment" => "notes",

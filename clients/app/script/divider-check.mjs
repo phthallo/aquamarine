@@ -150,6 +150,8 @@ try {
     setPrefs({ theme, theme_style: "" });
     for (const size of sizes) {
       const context = await browser.newContext({ viewport: { width: size.width, height: size.height } });
+      // The live stream would keep networkidle from ever arriving.
+      await context.route("**/api/v1/live", (route) => route.abort());
       await context.addInitScript((s) => {
         try {
           localStorage.setItem("server", s.server);

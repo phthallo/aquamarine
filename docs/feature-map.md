@@ -95,8 +95,8 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 
 ### Models and tools
 - **Route:** `go settings/models-and-tools`
-- **Contains:** subpages Models, Decision model, Web search, MCP servers, Search answers.
-- **Proof:** `settings_sections.test.tsx`, `ai.test.tsx`; `node script/drive.mjs go settings/models-and-tools screenshot /tmp/x.png`
+- **Contains:** subpages Models (with "Local model" in a model's form), Decision model, Web search, MCP servers, Search answers.
+- **Proof:** `settings_sections.test.tsx`, `ai.test.tsx`, `live.test.ts` (a local model's run on the device); `node script/drive.mjs go settings/models-and-tools screenshot /tmp/x.png`
 
 ### Workflows
 - **Route:** `go settings/workflows`

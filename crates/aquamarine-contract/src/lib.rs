@@ -598,6 +598,78 @@ impl Workspace<'_> {
     }
 }
 
+/// A server-sent event stream left open while a case makes other calls.
+/// `Env::answer` reads a body to its end, which such a stream never has.
+pub struct Events {
+    lines: std::io::BufReader<ureq::BodyReader<'static>>,
+}
+
+/// How long a case may hold a stream open, reads included.
+const STREAM_LIMIT: Duration = Duration::from_secs(20);
+
+impl Env {
+    /// Opens the event stream at `path` under `/api/v1`; fails on any
+    /// status but 200.
+    pub fn events(&self, path: &str, token: &str, account: &str) -> Result<Events, String> {
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .timeout_global(Some(STREAM_LIMIT))
+            .build()
+            .into();
+        let response = agent
+            .get(format!("{}/api/v1{path}", self.base))
+            .header("Accept", "text/event-stream")
+            .header("Authorization", format!("Bearer {token}"))
+            .header("X-Aquamarine-Account", account)
+            .call()
+            .map_err(|e| format!("GET {path}: {e}"))?;
+        if response.status() != 200 {
+            return Err(format!("GET {path}: answered {}", response.status()));
+        }
+        Ok(Events {
+            lines: std::io::BufReader::new(response.into_body().into_reader()),
+        })
+    }
+}
+
+impl Events {
+    /// The next event as (name, data), skipping comment lines.
+    pub fn event(&mut self) -> Result<(String, String), String> {
+        use std::io::BufRead;
+        let (mut name, mut data) = (String::from("message"), String::new());
+        loop {
+            let mut line = String::new();
+            let read = self
+                .lines
+                .read_line(&mut line)
+                .map_err(|e| format!("event stream: {e}"))?;
+            if read == 0 {
+                return Err("event stream ended".into());
+            }
+            let line = line.trim_end_matches(['\r', '\n']);
+            if line.is_empty() {
+                if !data.is_empty() {
+                    return Ok((name, data));
+                }
+            } else if let Some(rest) = line.strip_prefix("event:") {
+                name = rest.trim().to_string();
+            } else if let Some(rest) = line.strip_prefix("data:") {
+                data.push_str(rest.strip_prefix(' ').unwrap_or(rest));
+            }
+        }
+    }
+
+    /// The next event named `name`, skipping others; its data as JSON.
+    pub fn next_named(&mut self, name: &str) -> Result<Value, String> {
+        loop {
+            let (event, data) = self.event()?;
+            if event == name {
+                return serde_json::from_str(&data).map_err(|e| format!("{name} event: {e}"));
+            }
+        }
+    }
+}
+
 impl Resp {
     /// Fails unless the status is 2xx.
     pub fn ok(&self) -> Outcome {

@@ -5,8 +5,58 @@ import { CORE, keysFor, loadedKeys } from "../collection_keys";
 import { takeBootMe } from "../boot_me";
 import { editingText, withApprovals } from "./shared";
 import { StoreSession } from "./session";
+import { Live } from "../live";
 
 export abstract class StoreSync extends StoreSession {
+  // The server's live stream. A change notice syncs at once, so the 5 s
+  // sync while the window has focus is left out while it is open; the 30 s
+  // one stays, for what comes without a notice.
+  readonly live = new Live(() => this.liveTarget(), {
+    up: () => {
+      this.syncSoon();
+      this.ai.heard();
+    },
+    down: () => this.ai.heard(),
+    changes: (cursor) => {
+      if (cursor > this.cursor) this.syncSoon();
+    },
+    run: (piece) => this.ai.piece(piece),
+    missed: () => {
+      this.syncSoon();
+      this.ai.heard();
+    }
+  });
+  // A notice came during a sync, which may have read the feed before it.
+  private _syncAgain = false;
+
+  protected override get liveUp() { return this.live.up; }
+
+  private liveTarget() {
+    const { server, token, accountId: account } = this;
+    if (!server || !token || !account || this.keychainLocked) return null;
+    return { server, token, account, fetch: this.fetchFn ?? globalThis.fetch.bind(globalThis) };
+  }
+
+  override start() {
+    super.start();
+    this.live.open();
+  }
+
+  override stop() {
+    this.live.close();
+    super.stop();
+  }
+
+  protected override nextGeneration() {
+    super.nextGeneration();
+    this.live.restart();
+  }
+
+  protected syncSoon() {
+    if (this.syncing) this._syncAgain = true;
+    else void this.sync();
+  }
+
   // Full fetch. Used on sign-in, workspace switch, and sync now. Asked for
   // during a sync, it runs once that sync ends, and the promise resolves
   // after it.
@@ -123,10 +173,12 @@ export abstract class StoreSync extends StoreSession {
     if (quiet) this.changedQuietly();
     else this.changed();
     const again = this._refreshAgain;
+    const notice = this._syncAgain;
+    this._syncAgain = false;
     if (again) {
       this._refreshAgain = null;
       this.refresh().finally(again.done);
-    }
+    } else if (notice) void this.sync();
     // Not awaited: applying one may itself wait for a refresh.
     if (!this.error) void this.ai.applyWaiting();
   }

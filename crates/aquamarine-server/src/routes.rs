@@ -39,6 +39,7 @@ pub mod home;
 pub mod integrations;
 pub mod keys;
 pub mod launch_signups;
+pub mod live;
 pub mod live_reload;
 pub mod llms;
 pub mod mcp_oauth;

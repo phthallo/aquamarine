@@ -582,6 +582,9 @@ export abstract class StoreSession extends StoreSaved {
 
   // Sync -------------------------------------------------------------------
 
+  // Whether the server's live stream is open (StoreSync).
+  protected get liveUp() { return false; }
+
   start() {
     this.stop();
     if (typeof navigator !== "undefined" && navigator.onLine === false) this.offline = true;
@@ -591,7 +594,7 @@ export abstract class StoreSession extends StoreSaved {
     let last = Date.now();
     this._timer = setInterval(() => {
       const focused = typeof document !== "undefined" && document.visibilityState === "visible" && document.hasFocus();
-      if (!focused && Date.now() - last < SYNC_EVERY) return;
+      if ((!focused || this.liveUp) && Date.now() - last < SYNC_EVERY) return;
       last = Date.now();
       this.sync();
     }, FOCUSED_SYNC_EVERY);

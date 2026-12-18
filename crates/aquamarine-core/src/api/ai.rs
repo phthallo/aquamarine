@@ -12,6 +12,9 @@ pub struct Provider {
     pub endpoint: String,
     pub model: String,
     pub selected: bool,
+    /// The member's device calls it, never the server.
+    #[serde(default)]
+    pub local: bool,
     pub key_set: bool,
     pub key_hint: Option<String>,
     pub created_at: String,

@@ -10,6 +10,7 @@ mod extensions;
 mod focus;
 mod integrations;
 mod keys;
+mod live;
 mod mcp;
 mod pages;
 mod projects;
@@ -55,6 +56,7 @@ pub fn all() -> Vec<Case> {
         published::CASES,
         ai::CASES,
         keys::CASES,
+        live::CASES,
         sealed::CASES,
         runner::CASES,
         mcp::CASES,

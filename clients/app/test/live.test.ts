@@ -1,0 +1,130 @@
+// The server's live stream: the store syncs on a change notice instead of
+// every 5 s, the AI bar takes a run's text from it instead of asking for the
+// run, and a run with a local model is driven by this device. The fallback
+// to asking when the stream is unavailable is the sync interval test's.
+import { describe, it, expect, vi, afterEach } from "vitest";
+import { Store } from "../src/store";
+import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
+
+const signedIn = { server: "https://s", token: "tok", account: "a1" };
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+
+// A stream the test writes events into.
+function liveStream() {
+  let controller!: ReadableStreamDefaultController<Uint8Array>;
+  const body = new ReadableStream<Uint8Array>({ start: (c) => { controller = c; } });
+  const encoder = new TextEncoder();
+  return {
+    response: () => new Response(body, { headers: { "Content-Type": "text/event-stream" } }),
+    send: (event: string, data: unknown) => controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)),
+    end: () => controller.close()
+  };
+}
+
+const pathOf = (url: RequestInfo | URL) => new URL(String(url)).pathname.replace(/^\/api\/v1/, "");
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+describe("live stream", () => {
+  it("syncs on a change notice, and leaves out the 5 s sync while it is open", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    const server = fakeServer();
+    const live = liveStream();
+    let asked = 0;
+    const fetch = (url: RequestInfo | URL, init?: RequestInit) => {
+      if (pathOf(url) === "/live") return Promise.resolve(live.response());
+      if (pathOf(url) === "/changes") asked++;
+      return server.fetch(String(url), init);
+    };
+    const store = await Store.open(memoryStorage(signedIn), { fetch, session: memoryStorage() });
+    await store.refresh();
+    store.start();
+    live.send("ready", {});
+    await vi.waitFor(() => expect(store.live.up).toBe(true));
+    await vi.waitFor(() => expect(store.syncing).toBe(false));
+    asked = 0;
+
+    await vi.advanceTimersByTimeAsync(15000);
+    expect(asked).toBe(0);
+
+    live.send("changes", { cursor: store.cursor, types: ["Task"] });
+    live.send("changes", { cursor: store.cursor + 1, types: ["Task"] });
+    await vi.waitFor(() => expect(asked).toBe(1));
+    store.stop();
+  });
+
+  it("shows a run's reply from the stream, and asks for the run only once it ends", async () => {
+    vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    const server = fakeServer();
+    const ai = fakeAi(server, [], { reply: "Hello" });
+    const live = liveStream();
+    let polled = 0;
+    const fetch = (url: RequestInfo | URL, init?: RequestInit) => {
+      if (pathOf(url) === "/live") return Promise.resolve(live.response());
+      if (/^\/ai\/runs\/r\d+$/.test(pathOf(url))) polled++;
+      return ai.fetch(url, init);
+    };
+    const store = await Store.open(memoryStorage(signedIn), { fetch, session: memoryStorage() });
+    await store.refresh();
+    store.start();
+    live.send("ready", {});
+    await vi.waitFor(() => expect(store.live.up).toBe(true));
+
+    expect(await store.ai.ask("Say hello", {})).toBe(true);
+    live.send("run", { id: "r1", status: "running", error: null, actions: 0, at: 0, text: "Hel" });
+    await vi.waitFor(() => expect(store.ai.runs.at(-1)?.reply).toBe("Hel"));
+    live.send("run", { id: "r1", status: "running", error: null, actions: 0, at: 3, text: "lo" });
+    await vi.waitFor(() => expect(store.ai.runs.at(-1)?.reply).toBe("Hello"));
+    expect(polled).toBe(0);
+
+    live.send("run", { id: "r1", status: "done", error: null, actions: 0, at: 5, text: "" });
+    await vi.waitFor(() => expect(store.ai.runs.at(-1)?.status).toBe("done"));
+    expect(polled).toBe(1);
+    store.stop();
+  });
+
+  it("drives a run with a local model on this device", async () => {
+    const server = fakeServer({ providerKey: { kind: "openai", base_url: "http://localhost:11434/v1", model: "llama3.1", api_key: null } });
+    const sent: { path: string; body: any }[] = [];
+    let finished: any = null;
+    const fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
+      const href = String(url);
+      const body = init.body ? JSON.parse(init.body as string) : null;
+      if (href.startsWith("http://localhost:11434/")) {
+        sent.push({ path: new URL(href).pathname, body });
+        return json({ choices: [{ message: { content: "Nothing today." }, finish_reason: "stop" }] });
+      }
+      const path = pathOf(url);
+      if (path === "/live") return json({ error: "not found" }, 404);
+      if (path === "/ai/runs" && init.method === "POST") {
+        return json({
+          id: "r1", conversation_id: "r1", prompt: body.prompt, reply: null, status: "running", error: null, question: null, actions: [], created_at: "2026-12-18T00:00:00Z",
+          device_loop: { run_id: "r1", instructions: body.prompt, system_prompt: "You are helpful.", provider_id: "p1", tools: [] }
+        }, 202);
+      }
+      if (path === "/ai/runs/r1/finish") {
+        finished = body;
+        return json({});
+      }
+      if (path === "/ai/runs/r1") return json({ id: "r1", conversation_id: "r1", prompt: "", reply: finished?.reply ?? null, status: finished ? "done" : "running", error: null, question: null, actions: [], created_at: "2026-12-18T00:00:00Z" });
+      return server.fetch(href, init);
+    };
+    const store = await Store.open(memoryStorage(signedIn), { fetch, session: memoryStorage() });
+    await store.refresh();
+
+    expect(await store.ai.ask("What's on today?", { selection: "Lunch with Sam" })).toBe(true);
+    await vi.waitFor(() => expect(finished).toEqual({ reply: "Nothing today.", failed: false, error: null }));
+    expect(sent).toHaveLength(1);
+    expect(sent[0].path).toBe("/v1/chat/completions");
+    expect(sent[0].body.messages[0]).toEqual({ role: "system", content: "You are helpful." });
+    expect(sent[0].body.messages[1].content).toMatch(/^What's on today\?\n\nSelected text:\nLunch with Sam\n\nNow is /);
+    await vi.waitFor(() => expect(store.ai.runs.at(-1)?.reply).toBe("Nothing today."));
+    expect(store.ai.runs.at(-1)?.device_loop).toBeUndefined();
+  });
+});

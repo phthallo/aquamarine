@@ -273,6 +273,14 @@ export function guessProvider(text: string): ProviderGuess {
   return { kind: "openai", name: "Model", api_key: t };
 }
 
+// A server address only this device or its network reaches, such as
+// Ollama on localhost: the model is added as a local one.
+export function reachedLocally(url: string | null | undefined) {
+  let host = "";
+  try { host = new URL(url ?? "").hostname.replace(/^\[|\]$/g, ""); } catch { return false; }
+  return host === "localhost" || host.endsWith(".local") || host === "::1" || /^127\./.test(host) || /^10\./.test(host) || /^192\.168\./.test(host) || /^172\.(1[6-9]|2\d|3[01])\./.test(host);
+}
+
 // "Test" in a menu: it calls the model, so it needs "Use AI".
 const testAction = (enabled: boolean, run: () => void) => ({ label: "Test", run, disabled: !enabled, title: enabled ? undefined : NEEDS_AI });
 
@@ -283,19 +291,20 @@ function Providers(props: { store: Store; providers: AiProvider[]; enabled: bool
   const [baseUrl, setBaseUrl] = createSignal("");
   const [model, setModel] = createSignal("");
   const [key, setKey] = createSignal("");
+  const [local, setLocal] = createSignal(false);
   const [editing, setEditing] = createSignal<AiProvider | null>(null);
 
   function reset() {
-    setEditing(null); setKind("anthropic"); setName(""); setBaseUrl(""); setModel(""); setKey("");
+    setEditing(null); setKind("anthropic"); setName(""); setBaseUrl(""); setModel(""); setKey(""); setLocal(false);
   }
   function edit(p: AiProvider) {
-    setEditing(p); setKind(p.kind); setName(p.name); setBaseUrl(p.base_url ?? ""); setModel(p.model); setKey("");
+    setEditing(p); setKind(p.kind); setName(p.name); setBaseUrl(p.base_url ?? ""); setModel(p.model); setKey(""); setLocal(!!p.local);
     requestAnimationFrame(() => document.getElementById("ai-provider-name")?.focus());
   }
   async function save(e: SubmitEvent) {
     e.preventDefault();
     if (!checkFields(e.currentTarget as HTMLFormElement)) return;
-    const attrs = { kind: kind(), name: name().trim(), base_url: baseUrl().trim() || null, model: model().trim(), api_key: key().trim() || undefined };
+    const attrs = { kind: kind(), name: name().trim(), base_url: baseUrl().trim() || null, model: model().trim(), api_key: key().trim() || undefined, local: local() };
     const current = editing();
     if (!current) return;
     const ok = await attempt(async () => {
@@ -313,7 +322,8 @@ function Providers(props: { store: Store; providers: AiProvider[]; enabled: bool
       name: field("name") || guess.name,
       base_url: field("base_url") || guess.base_url || null,
       model: field("model") || guess.model || "",
-      api_key: guess.api_key ?? (field("api_key") || undefined)
+      api_key: guess.api_key ?? (field("api_key") || undefined),
+      local: reachedLocally(field("base_url") || guess.base_url)
     };
     if (!attrs.model) return "Enter the model's name.";
     try {
@@ -336,7 +346,7 @@ function Providers(props: { store: Store; providers: AiProvider[]; enabled: bool
     if (editing()?.id === p.id) reset();
     props.reload();
   }
-  const hint = (p: AiProvider) => [p.model, p.key_set ? p.endpoint : "no key"].join(" · ");
+  const hint = (p: AiProvider) => [p.model, p.key_set || p.local ? p.endpoint : "no key", p.local && "local"].filter(Boolean).join(" · ");
 
   return (
     <div class="group">
@@ -347,7 +357,7 @@ function Providers(props: { store: Store; providers: AiProvider[]; enabled: bool
             <Show when={p.selected} fallback={<Button size="sm" variant="outline" onClick={() => select(p)}>Use</Button>}>
               <Chip tone="ok">In use</Chip>
             </Show>
-            <MoreMenu label={`${p.name} actions`} actions={[{ label: "Edit", run: () => edit(p) }, testAction(props.enabled, () => test(p)), { label: "Remove", run: () => remove(p) }]} />
+            <MoreMenu label={`${p.name} actions`} actions={[{ label: "Edit", run: () => edit(p) }, ...(p.local ? [] : [testAction(props.enabled, () => test(p))]), { label: "Remove", run: () => remove(p) }]} />
           </div>
         </Row>
       )}</For>
@@ -387,6 +397,12 @@ function Providers(props: { store: Store; providers: AiProvider[]; enabled: bool
             <Field label="API key">
               <input type="password" autocomplete="off" placeholder={editing()?.key_set ? `Blank keeps key ending ${editing()!.key_hint?.replace("…", "")}` : ""} aria-label="API key" value={key()} onInput={(e) => setKey(e.currentTarget.value)} />
             </Field>
+          </div>
+          <div>
+            <div class="check-list">
+              <label class="check"><input type="checkbox" aria-describedby="ai-provider-local-hint" checked={local()} onChange={(e) => setLocal(e.currentTarget.checked)} />Local model</label>
+              <div class="hint sub" id="ai-provider-local-hint">This device calls it, so features the server runs can't use it.</div>
+            </div>
           </div>
           <FormActions submit="Save" onCancel={reset} />
         </form>
