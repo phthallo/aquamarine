@@ -10,8 +10,9 @@ import "../styles/change-set.css"
 
 // One run's changes, decided as one set: accept all or the ticked ones,
 // dismiss, undo all. A change that uses what another makes is unticked
-// with it and ticked again with it. Past LONG_SET changes the card says
-// what they are by kind and lists them in a sheet. Colours and spacing
+// with it and ticked again with it. Past LONG_SET changes, unless the set
+// fills a dialog, the card says what they are by kind and lists them in a
+// sheet. Colours and spacing
 // come from the `--uc-*` tokens in change-set.css, which a theme can set.
 
 export const LONG_SET = 10
@@ -45,6 +46,9 @@ export type ChangeSetProps = {
   busy?: boolean
   // Progress and failures of the last decision.
   status?: JSX.Element
+  // The set is a dialog's whole content and the dialog scrolls: every row
+  // is listed, however many, and accepting is the dialog's filled button.
+  inDialog?: boolean
   class?: string
   ref?: (el: HTMLElement) => void
 }
@@ -56,7 +60,7 @@ export function ChangeSet(props: ChangeSetProps) {
   const applied = () => props.actions.filter((a) => a.status === "applied")
   const undoable = () => applied().filter((a) => a.undoable)
   const ticked = () => proposed().filter((a) => !unticked().has(a.id))
-  const long = () => props.actions.length > LONG_SET
+  const long = () => !props.inDialog && props.actions.length > LONG_SET
   const settled = () => !proposed().length && applied().length === props.actions.length
   const title = createMemo(() => {
     if (long()) return kindSummary(settled() ? applied() : proposed().length ? proposed() : props.actions, settled())
@@ -92,7 +96,7 @@ export function ChangeSet(props: ChangeSetProps) {
       </Show>
       <Show when={!props.busy && proposed().length}>
         <span class="uc-decide">
-          <Button variant="outline" size="sm" class="accept" disabled={!ticked().length} onClick={() => props.decide(ticked(), "apply")}>{acceptLabel()}</Button>
+          <Button variant={props.inDialog ? "default" : "outline"} size="sm" class="accept" disabled={!ticked().length} onClick={() => props.decide(ticked(), "apply")}>{acceptLabel()}</Button>
           <Button variant="ghost" size="sm" onClick={() => props.decide(proposed(), "reject")}>Dismiss all</Button>
         </span>
       </Show>

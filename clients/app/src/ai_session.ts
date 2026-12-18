@@ -809,7 +809,7 @@ export function movedEvent(action: AiAction, before: CalendarEvent): CalendarEve
 
 const CORE: Record<string, [string, string]> = {
   tasks_create: ["Add", "task"], tasks_update: ["Change", "task"], tasks_complete: ["Complete", "task"], tasks_reopen: ["Reopen", "task"],
-  tasks_pause: ["Pause", "task"], tasks_resume: ["Resume", "task"], tasks_unschedule: ["Unschedule", "task"],
+  tasks_pause: ["Pause", "task"], tasks_resume: ["Resume", "task"], tasks_unschedule: ["Unschedule", "task"], tasks_schedule: ["Plan", "task"],
   events_create: ["Add", "event"], events_update: ["Change", "event"], events_delete: ["Delete", "event"],
   notes_create: ["Add", "note"], notes_update: ["Edit", "note"], notes_append: ["Edit", "note"], notes_upsert: ["Edit", "note"], notes_replace_section: ["Edit", "note"], notes_move: ["Move", "note"], notes_archive: ["Archive", "note"],
   notes_restore: ["Restore", "note"], notes_publish: ["Publish", "note"], notes_unpublish: ["Unpublish", "note"],
@@ -871,7 +871,7 @@ const PAST: Record<string, string> = {
   Add: "added", Change: "changed", Edit: "edited", Complete: "completed", Reopen: "reopened", Delete: "deleted", Remove: "removed",
   Move: "moved", Archive: "archived", Publish: "published", Unpublish: "unpublished", Start: "started",
   Pause: "paused", Resume: "resumed", Unschedule: "unscheduled", Restore: "restored", Advance: "advanced", Defer: "deferred", Stop: "stopped",
-  Log: "logged", Settle: "settled", Import: "imported"
+  Log: "logged", Settle: "settled", Import: "imported", Plan: "planned"
 };
 
 // "added", for "6 added · Undo all". A change saved at once was never

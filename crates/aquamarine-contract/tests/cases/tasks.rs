@@ -1,5 +1,5 @@
 //! /tasks, /captures and /parse.
-use aquamarine_contract::{Body, Env, Outcome, Workspace};
+use aquamarine_contract::{Body, Env, Outcome, Resp, Workspace};
 use serde_json::{Value, json};
 
 use super::{Case, case, meanwhile, today};
@@ -26,6 +26,8 @@ pub const CASES: &[Case] = &[
     case("tasks/snooze-and-blocked-by", snooze_blocked),
     case("tasks/complete-blocked", complete_blocked),
     case("tasks/autoplan-skips-snoozed-and-blocked", autoplan_skips),
+    case("tasks/autoplan-after-blocker", autoplan_after_blocker),
+    case("tasks/autoplan-blocker-first", autoplan_blocker_first),
     case("tasks/autoplan-estimates", autoplan_estimates),
     case("tasks/show-and-destroy", show_destroy),
     case("tasks/extension-deletes-its-own", extension_destroy),
@@ -902,6 +904,81 @@ fn autoplan_skips(env: &Env) -> Outcome {
     match time_of(&placed["scheduled_at"]) {
         Some(at) if at >= wake => Ok(()),
         _ => Err(format!("placed before it wakes: {placed}")),
+    }
+}
+
+/// The placement of `id` in an autoplan answer.
+fn placed_at(resp: &Resp, id: &str) -> Option<chrono::DateTime<chrono::FixedOffset>> {
+    let list = resp.at("/placements").as_array()?;
+    time_of(&list.iter().find(|p| p["id"] == json!(id))?["scheduled_at"])
+}
+
+/// A task whose open blocker already has a time is planned after the
+/// blocker ends.
+fn autoplan_after_blocker(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    work_days(&ws, None)?;
+    let day = today() + chrono::Days::new(2);
+    let blocker = ws.create(
+        "/tasks",
+        json!({ "title": "Book the venue", "duration_minutes": 30 }),
+    )?;
+    let blocked = ws.create(
+        "/tasks",
+        json!({ "title": "Send invitations", "duration_minutes": 30, "blocked_by": [blocker] }),
+    )?;
+    let range = json!({ "from": day.to_string(), "to": day.to_string(), "preview": true });
+    let first = ws.post("/tasks/autoplan", range.clone())?;
+    let start = placed_at(&first, &blocker).ok_or_else(|| format!("{}", first.body))?;
+    let booked = start + chrono::TimeDelta::hours(2);
+    ws.patch(
+        &format!("/tasks/{blocker}"),
+        json!({ "scheduled_at": booked.to_rfc3339() }),
+    )?
+    .ok()?;
+    let preview = ws.post("/tasks/autoplan", range)?;
+    env.expect(&preview, "tasks_autoplan_preview")?;
+    match placed_at(&preview, &blocked) {
+        Some(at) if at >= booked + chrono::TimeDelta::minutes(30) => Ok(()),
+        _ => Err(format!("not placed after its blocker: {}", preview.body)),
+    }
+}
+
+/// A task that blocks one that already has a time is planned to end before
+/// that time, and left out with `blocks` when there is no room for that.
+fn autoplan_blocker_first(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    work_days(&ws, None)?;
+    let day = today() + chrono::Days::new(2);
+    let blocker = ws.create(
+        "/tasks",
+        json!({ "title": "Book the venue", "duration_minutes": 30 }),
+    )?;
+    let range = json!({ "from": day.to_string(), "to": day.to_string(), "preview": true });
+    let first = ws.post("/tasks/autoplan", range.clone())?;
+    let start = placed_at(&first, &blocker).ok_or_else(|| format!("{}", first.body))?;
+    // The task it blocks takes the day's first slot.
+    let blocked = ws.create(
+        "/tasks",
+        json!({ "title": "Send invitations", "duration_minutes": 30,
+            "scheduled_at": start.to_rfc3339(), "blocked_by": [blocker] }),
+    )?;
+    let squeezed = ws.post("/tasks/autoplan", range.clone())?;
+    env.expect(&squeezed, "tasks_autoplan_preview")?;
+    squeezed.same("/placements", json!([]))?;
+    squeezed.same("/unplaced/0/id", json!(blocker))?;
+    squeezed.same("/unplaced/0/reason", json!("blocks"))?;
+
+    let later = start + chrono::TimeDelta::hours(3);
+    ws.patch(
+        &format!("/tasks/{blocked}"),
+        json!({ "scheduled_at": later.to_rfc3339() }),
+    )?
+    .ok()?;
+    let room = ws.post("/tasks/autoplan", range)?;
+    match placed_at(&room, &blocker) {
+        Some(at) if at + chrono::TimeDelta::minutes(30) <= later => Ok(()),
+        _ => Err(format!("not placed before its task: {}", room.body)),
     }
 }
 

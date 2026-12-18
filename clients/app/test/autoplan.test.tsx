@@ -71,20 +71,22 @@ describe("autoplan preview", () => {
     expect(store.tasks.get("b")!.status).toBe("planned");
   });
 
-  it("from Today, lists the blocks with a checkbox each and adds the ones kept", async () => {
+  it("from Today, shows the blocks as one change set and adds the ones kept", async () => {
     const { store, server } = await storeWith();
     server.state.tasks[0].due_on = "2026-11-20";
     await store.refresh();
     const done = autoplanSheet(store, "2026-11-03");
-    await wait();
+    await vi.waitFor(() => expect(document.querySelector(".autoplan-sheet .uc-set")).not.toBeNull());
     const sheet = document.querySelector<HTMLElement>(".autoplan-sheet")!;
-    const rows = [...sheet.querySelectorAll<HTMLInputElement>(".plan-list input[type=checkbox]")];
+    expect(sheet.querySelector(".uc-label")!.textContent).toBe("Plan 2 tasks");
+    const rows = [...sheet.querySelectorAll<HTMLInputElement>(".uc-items input.uc-tick")];
     expect(rows.map((r) => r.closest("label")!.querySelector(".n")!.textContent)).toEqual(["Call the bank", "Book the dentist"]);
     // Planned early, the task keeps its due date, which the row names.
     expect(rows.map((r) => r.closest("label")!.querySelector(".due")?.textContent ?? null)).toEqual(["due Fri 20 Nov", null]);
+    expect(sheet.querySelector(".left-for-later")!.textContent).toContain("Write the report");
 
     rows[1].click();
-    button(sheet, "Add 1 block")!.click();
+    button(sheet, "Accept 1")!.click();
     await done;
 
     expect(autoplanCalls(server)[1]).toEqual(expect.objectContaining({ from: "2026-11-03", placements: [{ id: "a", scheduled_at: new Date(2026, 10, 3, 9).toISOString() }] }));
@@ -95,6 +97,22 @@ describe("autoplan preview", () => {
     await wait();
     expect(status(server, "a")).toBe("inbox");
     expect(store.tasks.get("a")!.scheduled_at).toBeNull();
+  });
+
+  it("lists every block in the dialog past 10, with Plan all as the one filled button", async () => {
+    const many = Array.from({ length: 11 }, (_, i) => ({ id: `t${i}`, title: `Task ${i}`, status: "inbox", position: i, tags: [] }));
+    const server = fakeServer({ tasks: many });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const done = autoplanSheet(store, "2026-11-03");
+    await vi.waitFor(() => expect(document.querySelector(".autoplan-sheet .uc-set")).not.toBeNull());
+    const sheet = document.querySelector<HTMLElement>(".autoplan-sheet")!;
+    expect(sheet.querySelector(".uc-label")!.textContent).toBe("Plan 11 tasks");
+    expect(sheet.querySelectorAll(".uc-items .plan-row")).toHaveLength(11);
+    expect(button(sheet, "Review")).toBeUndefined();
+    expect([...sheet.querySelectorAll("button[data-variant=default]")].map((b) => b.textContent?.trim())).toEqual(["Plan all"]);
+    button(sheet, "Dismiss all")!.click();
+    await done;
   });
 
   it("for days that are over, says so and offers nothing to add", async () => {

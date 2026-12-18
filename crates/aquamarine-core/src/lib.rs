@@ -14,6 +14,7 @@ pub mod note_write;
 pub mod plan;
 #[cfg(feature = "dates")]
 pub mod recurrence;
+pub mod schedule;
 pub mod trust;
 mod types;
 pub mod typo;

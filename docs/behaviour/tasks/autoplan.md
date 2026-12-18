@@ -2,11 +2,11 @@
 
 ## Summary
 
-Autoplan gives a scheduled time to the tasks that have none. The user presses "Autoplan"; the server walks the open tasks that are not scheduled, highest priority first, and puts each one in the earliest free gap of the work window on the days asked for. It is a fixed rule, not a language model. Nothing is saved at first: the user sees the proposed blocks, drops the ones they don't want, and adds the rest. Right after adding, the status note offers "Undo"; each added task stops being unscheduled ([unscheduled tasks](inbox.md)).
+Autoplan gives a scheduled time to the tasks that have none. The user presses "Autoplan"; the server walks the open tasks that are not scheduled, highest priority first, and puts each one in the earliest free gap of the work window on the days asked for. It is a fixed rule, not a language model. Nothing is saved at first: the user sees the proposed blocks as one set of changes, unticks the ones they don't want, and accepts the rest. Right after accepting, the status note offers "Undo", which takes the whole set back; each accepted task stops being unscheduled ([unscheduled tasks](inbox.md)).
 
 ## The simple case
 
-On Today, the user presses "Autoplan" in the header menu. A dialog titled "Autoplan" lists three blocks, each with a checkbox, its time range and the task title, and under them "Left for later" with a task that did not fit and why. The user unticks one block and presses "Add 2 blocks". A note shows "Planned 2 tasks". Two tasks that were unscheduled now have blocks on today's timeline, one after another from the current time rounded up to 5 minutes, each with a 5 minute gap after the one before. The Unscheduled count on Today drops by two.
+On Today, the user presses "Autoplan" in the header menu. A dialog titled "Autoplan" shows one set of changes headed "Plan 3 tasks", with "Plan all" and "Dismiss all" beside the heading. Under it are three blocks, each with a tick, its time range and the task title, and under them "Left for later" with a task that did not fit and why. The user unticks one block; the button now reads "Accept 2". They press it. A note shows "Planned 2 tasks". Two tasks that were unscheduled now have blocks on today's timeline, one after another from the current time rounded up to 5 minutes, each with a 5 minute gap after the one before. The Unscheduled count on Today drops by two.
 
 On the Calendar, the same press draws the proposed blocks dashed over the grid instead, with events and existing blocks still solid. One line above the grid shows "3 blocks · 1 left for later ▸", "Cancel" and "Add 3 blocks"; pressing "1 left for later" opens the list of what did not fit and why. Clicking a dashed block drops it (it fades and its title is struck through); clicking it again puts it back.
 
@@ -42,13 +42,13 @@ If no open task is unscheduled, the note reads "Nothing left to plan." and nothi
 
 ### The preview
 
-The server works out the plan by the rules under Finishing and answers without saving anything. Each task it could not place is listed under "Left for later" with its length and a reason: "longer than work hours" when it is longer than the work window, "no free gap that long" when the days asked for have no gap that size, or "no room before its due date" when no day up to its due date has a gap that size. When any task is left out for its due date, a warning note reads "1 task didn't fit before its due date" or "N tasks didn't fit before their due date". In the dialog only the first three are shown, then "N more"; on the Calendar the list stays closed until "N left for later" is pressed.
+The server works out the plan by the rules under Finishing and answers without saving anything. Each task it could not place is listed under "Left for later" with its length and a reason: "longer than work hours" when it is longer than the work window, "no free gap that long" when the days asked for have no gap that size, "no room before its due date" when no day up to its due date has a gap that size, or "no room before a task it blocks" when no gap that size ends before a task it blocks starts. When any task is left out for its due date, a warning note reads "1 task didn't fit before its due date" or "N tasks didn't fit before their due date". In the dialog only the first three are shown, then "N more"; on the Calendar the list stays closed until "N left for later" is pressed.
 
-On Today and Tasks the preview is a dialog with one checkbox per block. On the Calendar the blocks are dashed over the grid; each is a button that can be reached by Tab and toggled with Enter or Space. "Add N blocks" counts the blocks still kept and is disabled when none are. While the Calendar asks for a preview, its "Autoplan" button is disabled.
+On Today and Tasks the preview is a dialog holding one set of changes, the same card the AI's proposed changes use ([proposed actions](../ai/proposed-actions.md)). Each block has a tick when there are two or more. "Plan all" accepts every block; with some unticked it reads "Accept N", and it is disabled when none are ticked. "Plan all" is the dialog's one filled button; "Dismiss all" is plain. "Dismiss all" closes the dialog and saves nothing. Every block is listed in the dialog, however many there are, and the list scrolls. On the Calendar the blocks are dashed over the grid; each is a button that can be reached by Tab and toggled with Enter or Space. "Add N blocks" counts the blocks still kept and is disabled when none are. While the Calendar asks for a preview, its "Autoplan" button is disabled.
 
 ### Becoming extended
 
-"Add N blocks" sends each kept block's task and previewed time to the server. The server saves each one at that time if the time is still free, and plans the others again among the kept tasks only (see Edge cases). In the dialog the button is disabled while the request runs.
+Accepting (or "Add N blocks" on the Calendar) sends each kept block's task and previewed time to the server. The server saves each one at that time if the time is still free, and plans the others again among the kept tasks only (see Edge cases). In the dialog the button is disabled while the request runs.
 
 ### While extended
 
@@ -61,15 +61,16 @@ The server answers with the number of tasks it placed. The device then fetches a
 The rules, per request:
 
 1. The days are the range asked for, cut to 31 days. A day before today is skipped, and so is a day that is not one of the workspace's "Work days". If every day is in the past, nothing is planned and no task is listed as left over. If the range has days but none is a work day, every task is left out with "none of these days is a work day".
-2. The tasks are the open tasks with no scheduled time and no parent, in the order: highest priority, then earliest due date (tasks without one last), then list position. From the Tasks screen, only the tasks the active filter shows are planned; Today and Calendar plan every task. Projects and tags do not narrow them. Paused tasks are included. A task with an open blocker is left out, and so is a task snoozed past the last day of the range ([task editor](task-editor.md#snooze)).
+2. The tasks are the open tasks with no scheduled time and no parent, in the order: highest priority, then earliest due date (tasks without one last), then list position. From the Tasks screen, only the tasks the active filter shows are planned; Today and Calendar plan every task. Projects and tags do not narrow them. Paused tasks are included. A task with an open blocker that has no time yet is left out, and so is a task snoozed past the last day of the range ([task editor](task-editor.md#snooze)). A task whose open blockers all have a time is planned, no earlier than the end of the last of them.
 3. Each task takes its length from the task, or else from its estimate from similar done tasks ([estimates](task-editor.md#estimates)), or else from "Default task length" (30 minutes unless changed).
 4. For each task, in that order, the server tries the days from the first and takes the first day with a gap long enough. On a day, the gap is searched from a point that starts at the work start, or today at the current time rounded up to 5 minutes if that is later, and moves forward only. It skips over anything already on that day: scheduled tasks (done ones too) and calendar events that are not linked to a task. Routines do not block.
 5. After a task is placed, the point on that day moves to the end of the task plus 5 minutes. After a clash, it moves to the end of the clashing item plus 5 minutes.
 6. A task that fits on no day is left unscheduled, is not counted, and is listed under "Left for later". Tasks with the same priority, due date and position are taken in a fixed order, so the same data always gives the same plan.
 7. A placed task gets the scheduled time, becomes planned and keeps its due date. Its length is saved on it, so a task without a length now has its estimate or the default length.
-> Technical note: the gap search in steps 4 and 5 is `free_slot` in `crates/aquamarine-core/src/plan.rs`, which Today also uses through WebAssembly for its free time.
+> Technical note: the order and the placing in steps 2 and 4 to 9 are `schedule` in `crates/aquamarine-core/src/schedule.rs`; the server loads the days and tasks and calls it. Its gap search is `free_slot` in `crates/aquamarine-core/src/plan.rs`, which Today also uses through WebAssembly for its free time.
 
 8. A task with a due date is never placed on a day after it. An overdue task can only be placed today, when today is in the range. A task that has no gap on those days is left out with "no room before its due date".
+9. A task that blocks an open task with a time still to come is placed so it ends before that task starts, or left out with "no room before a task it blocks".
 
 The work window is the "Work start" and "Work end" preferences in the workspace time zone (09:00 to 17:00 unless changed). Only the days in the preference "Work days" are planned: a Saturday is skipped unless it is a work day.
 
@@ -147,6 +148,7 @@ After any of these the user is on the same screen and no task is half-scheduled.
 - **The Calendar's range** is whatever days the screen shows; the server never plans more than 31 days.
 - **A task snoozed until a time inside the range** is placed no earlier than that time, on its wake day or later. The search point of that day does not move back for it, so tasks after it can still use the morning.
 - **Recurring tasks** are planned like any other, and their next occurrences too once they exist ([recurrence](recurrence.md)).
+- **Blocked tasks on Today's timeline.** The unscheduled tasks that Today's timeline offers in its free gaps leave out every task with an open blocker. Autoplan places such a task when all its open blockers have a time, so it can plan a task that Today did not offer. This is known and left as it is.
 
 ### Reset my day
 
@@ -162,6 +164,8 @@ After saving, the note "Rescheduled N overdue tasks" carries "Undo", which puts 
 
 - Reset my day kept tests: contract case `tasks/autoplan-replan`; `multi_select.test.tsx` "plans the overdue tasks again, skipping snoozed and blocked ones, sends the ones that don't fit to tomorrow, and undoes them together".
 
-- Kept tests: contract cases `tasks/autoplan`, `tasks/autoplan-preview`, `tasks/autoplan-apply-times` and `tasks/autoplan-limits`. No kept test covers the client buttons, the offline state or the notes.
+- Kept tests: contract cases `tasks/autoplan`, `tasks/autoplan-preview`, `tasks/autoplan-apply-times`, `tasks/autoplan-limits`, `tasks/autoplan-skips-snoozed-and-blocked`, `tasks/autoplan-estimates`, `tasks/autoplan-after-blocker` and `tasks/autoplan-blocker-first`; the scheduler's scenario table in `cargo test -p aquamarine-core schedule` (a full day, a blocker chain, due dates, missing estimates, a weekend, a clock change, a task too long for any day); `autoplan.test.tsx` for the dialog and the Calendar. No kept test covers the offline state.
+- Why one set of changes in the dialog: Reset my day and the AI's proposals already decide changes this way, so Autoplan uses the same card and the same words instead of its own checkbox list and "Add N blocks" button. The Calendar keeps its dashed blocks, because there the blocks are seen in place on the grid.
+- The scheduler can also place a task after a blocker planned in the same run. The route does not use that yet: a task whose open blocker has no time is still left out, as `tasks/autoplan-skips-snoozed-and-blocked` requires.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

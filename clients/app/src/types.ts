@@ -63,7 +63,7 @@ export interface AutoplanUnplaced {
   id: string;
   title: string;
   duration_minutes: number;
-  reason: "too_long" | "no_room" | "hours_over" | "no_work_days" | "due_date";
+  reason: "too_long" | "no_room" | "hours_over" | "no_work_days" | "due_date" | "blocks" | "blocked";
 }
 export interface Autoplan {
   from: string;

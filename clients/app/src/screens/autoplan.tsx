@@ -1,6 +1,7 @@
-import { createSignal, For, Show } from "solid-js";
+import { createSignal, For, Show, type JSX } from "solid-js";
 import type { Store } from "../store";
-import type { Autoplan, AutoplanPlacement, AutoplanUnplaced } from "../types";
+import type { AiAction, Autoplan, AutoplanPlacement, AutoplanUnplaced } from "../types";
+import type { Verb } from "../ai_session";
 import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 import { fmtDay, fmtMinutes, fmtTime } from "../format";
@@ -12,7 +13,9 @@ const REASONS: Record<AutoplanUnplaced["reason"], string> = {
   no_room: "no free gap that long",
   hours_over: "work hours are over",
   no_work_days: "none of these days is a work day",
-  due_date: "no room before its due date"
+  due_date: "no room before its due date",
+  blocks: "no room before a task it blocks",
+  blocked: "waits for a task that didn't fit"
 };
 
 const nextDay = (date: string) => {
@@ -100,30 +103,28 @@ export async function resetMyDay(store: Store) {
   await resetDaySheet(store);
 }
 
+// A placement as a row of a change set, in the shape the AI's changes have.
+function placementRow(p: AutoplanPlacement, summary: string): AiAction {
+  return {
+    id: p.id, tool: "tasks_schedule", summary, arguments: { scheduled_at: p.scheduled_at, duration_minutes: p.duration_minutes },
+    status: "proposed", error: null, remote: false, server: null, undoable: true, client: null, created_at: new Date().toISOString()
+  };
+}
+
 // Autoplan from a screen without a calendar grid: previews the plan for
-// `from`..`to` (today when unset) as a list where each block can be
-// dropped, then saves the ones kept. With `taskIds`, only those tasks.
+// `from`..`to` (today when unset) as one change set, so all, the ticked
+// blocks or none are added, and the note's Undo takes them all back. With
+// `taskIds`, only those tasks.
 export async function autoplanSheet(store: Store, from?: string, to?: string, taskIds?: string[]) {
   const plan = await previewPlan(store, from, to, taskIds);
   if (!plan) return;
+  // Loaded when first asked for, to keep them out of the startup bundle.
+  const [{ ChangeSet }] = await Promise.all([import("~/ui/change-set"), import("../styles/reset_day.css")]);
   await openDialog((close) => {
-    const [dropped, setDropped] = createSignal<ReadonlySet<string>>(new Set());
     const [busy, setBusy] = createSignal(false);
-    const kept = () => plan.placements.filter((p) => !dropped().has(p.id));
-    const toggle = (id: string) => {
-      const next = new Set(dropped());
-      if (!next.delete(id)) next.add(id);
-      setDropped(next);
-    };
     // Nothing fits only because the work hours of the range are over.
     const over = !plan.placements.length && plan.unplaced.length > 0 && plan.unplaced.every((u) => u.reason === "hours_over");
     const planNext = () => { close(); void autoplanSheet(store, nextDay(plan.to), nextDay(plan.to), taskIds); };
-    const add = async () => {
-      setBusy(true);
-      const ok = await applyPlan(store, plan.from, plan.to, kept());
-      setBusy(false);
-      if (ok) close();
-    };
     const tz = store.pref("timezone") || undefined;
     const time = (p: AutoplanPlacement) => `${fmtTime(p.scheduled_at, store.timeFormat, tz)} – ${fmtTime(placementEnd(p), store.timeFormat, tz)}`;
     // Planning a task early keeps its due date; say so when that is another day.
@@ -131,32 +132,44 @@ export async function autoplanSheet(store: Store, from?: string, to?: string, ta
       const on = store.tasks.get(p.id)?.due_on;
       return on && on !== dayOf(new Date(p.scheduled_at), tz) ? `due ${fmtDay(on, store.today?.date)}` : null;
     };
+    const byId = new Map(plan.placements.map((p) => [p.id, p]));
+    const rows = plan.placements.map((p) => placementRow(p, `Plan “${p.title || "Untitled"}” at ${time(p)}`));
+    const decide = async (picked: AiAction[], verb: Verb) => {
+      if (verb !== "apply") { close(); return; }
+      setBusy(true);
+      const ok = await applyPlan(store, plan.from, plan.to, picked.map((a) => byId.get(a.id)!));
+      setBusy(false);
+      if (ok) close();
+    };
+    const item = (action: AiAction, tick: JSX.Element | null) => {
+      const p = byId.get(action.id)!;
+      return (
+        <li>
+          <label class="plan-row">
+            {tick}
+            <span class="t">{time(p)}</span>
+            <span class="n">{p.title || "Untitled"}</span>
+            <Show when={due(p)}>{(d) => <span class="due">{d()}</span>}</Show>
+          </label>
+        </li>
+      );
+    };
+    const n = plan.placements.length;
     return (
       <Dialog open onOpenChange={(next) => { if (!next) close(); }}>
         <DialogContent class="autoplan-sheet">
           <DialogTitle>Autoplan</DialogTitle>
-          <Show when={plan.placements.length} fallback={<p class="muted">{plan.past ? PAST : over ? "Today's work hours are over." : "No task fits the free time."}</p>}>
-            <ul class="plan-list">
-              <For each={plan.placements}>{(p) => (
-                <li>
-                  <label classList={{ dropped: dropped().has(p.id) }}>
-                    <input type="checkbox" checked={!dropped().has(p.id)} onChange={() => toggle(p.id)} />
-                    <span class="t">{time(p)}</span>
-                    <span class="n">{p.title || "Untitled"}</span>
-                    <Show when={due(p)}>{(d) => <span class="due">{d()}</span>}</Show>
-                  </label>
-                </li>
-              )}</For>
-            </ul>
+          <Show when={n} fallback={<p class="muted">{plan.past ? PAST : over ? "Today's work hours are over." : "No task fits the free time."}</p>}>
+            <ChangeSet label={`Plan ${n} ${n === 1 ? "task" : "tasks"}`} actions={rows} item={item} decide={decide} busy={busy()} inDialog />
           </Show>
           <Show when={!over}><LeftForLater unplaced={plan.unplaced} /></Show>
-          <div class="form-actions">
-            <Show when={plan.placements.length || plan.past}>
-              <Button disabled={busy() || !kept().length} onClick={add}>{addLabel(kept().length)}</Button>
-            </Show>
-            <Show when={over}><Button onClick={planNext}>Plan tomorrow</Button></Show>
-            <Button variant="outline" onClick={() => close()}>{plan.placements.length || plan.past ? "Cancel" : "Close"}</Button>
-          </div>
+          <Show when={!n}>
+            <div class="form-actions">
+              <Show when={plan.past}><Button disabled>{addLabel(0)}</Button></Show>
+              <Show when={over}><Button onClick={planNext}>Plan tomorrow</Button></Show>
+              <Button variant="outline" onClick={() => close()}>{plan.past ? "Cancel" : "Close"}</Button>
+            </div>
+          </Show>
         </DialogContent>
       </Dialog>
     );

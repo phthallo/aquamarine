@@ -114,7 +114,7 @@ export async function resetDaySheet(store: Store) {
       const c = byId.get(action.id)!;
       return (
         <li>
-          <label classList={{ dropped: action.status === "undone" }}>
+          <label class="plan-row" classList={{ dropped: action.status === "undone" }}>
             {tick}
             <span class="t">{c.at ? time(c.at) : "Tomorrow"}</span>
             <span class="n">{c.task.title || "Untitled"}</span>
@@ -127,7 +127,7 @@ export async function resetDaySheet(store: Store) {
       <Dialog open onOpenChange={(next) => { if (!next) close(); }}>
         <DialogContent class="autoplan-sheet reset-day">
           <DialogTitle>Reset my day</DialogTitle>
-          <ChangeSet label={`Move ${plural(changes.length, "overdue task")}`} actions={actions()} item={item} decide={decide} busy={busy()} />
+          <ChangeSet label={`Move ${plural(changes.length, "overdue task")}`} actions={actions()} item={item} decide={decide} busy={busy()} inDialog />
         </DialogContent>
       </Dialog>
     );

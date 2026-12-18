@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 use aquamarine_core::api::tasks::{Status, Task, TaskDetail};
 use aquamarine_core::dates::DateOrder;
 use aquamarine_core::recurrence::Freq;
+use aquamarine_core::schedule;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
@@ -2023,65 +2024,45 @@ async fn autoplan(
     })))
 }
 
-/// One day's free time as `Planner#open_day` sees it.
-struct OpenDay {
-    date: NaiveDate,
-    /// The earliest time a placement from a preview may keep: work start,
-    /// or for today one 5-minute step before the plan's start, so a preview
-    /// made just before a step boundary still applies as shown.
-    open: NaiveDateTime,
-    cursor: NaiveDateTime,
-    end: NaiveDateTime,
-    /// Work start to work end, whatever is already on the day.
-    window: TimeDelta,
-    busy: Vec<(NaiveDateTime, NaiveDateTime)>,
-}
-
 /// `Planner::GAP`.
 const GAP: TimeDelta = TimeDelta::minutes(5);
 
-/// Why the planner left a task unscheduled.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Unplaced {
-    /// Longer than the work hours of every day in the range.
-    TooLong,
-    /// No day in the range has a free gap that long.
-    NoRoom,
-    /// The work hours of every day in the range are already over.
-    HoursOver,
-    /// No day in the range is a work day.
-    NoWorkDays,
-    /// No free gap on a day up to its due date, or today when it is overdue.
-    DueDate,
+/// An instant as the scheduler (`aquamarine_core::schedule`) takes it: in
+/// microseconds, as Postgres keeps them.
+fn micros(at: NaiveDateTime) -> i64 {
+    at.and_utc().timestamp_micros()
 }
 
-impl Unplaced {
-    fn code(self) -> &'static str {
-        match self {
-            Unplaced::TooLong => "too_long",
-            Unplaced::NoRoom => "no_room",
-            Unplaced::HoursOver => "hours_over",
-            Unplaced::NoWorkDays => "no_work_days",
-            Unplaced::DueDate => "due_date",
-        }
-    }
+fn from_micros(at: i64) -> NaiveDateTime {
+    chrono::DateTime::from_timestamp_micros(at)
+        .map(|at| at.naive_utc())
+        .unwrap_or_default()
+}
+
+fn span(length: TimeDelta) -> i64 {
+    length.num_microseconds().unwrap_or(i64::MAX)
+}
+
+/// A date as the scheduler labels days.
+fn day_label(date: NaiveDate) -> i64 {
+    date.num_days_from_ce().into()
 }
 
 /// What the planner would do, in the order it decided it.
-struct Proposal {
+pub(crate) struct Proposal {
     /// Every day asked for is before today; no task was considered.
-    past: bool,
-    placed: Vec<(Stored, NaiveDateTime)>,
-    unplaced: Vec<(Stored, Unplaced)>,
+    pub(crate) past: bool,
+    pub(crate) placed: Vec<(Stored, NaiveDateTime)>,
+    pub(crate) unplaced: Vec<(Stored, schedule::Unplaced)>,
     /// Tasks sent with a time that was no longer free.
-    moved: Vec<Uuid>,
+    pub(crate) moved: Vec<Uuid>,
     /// Each candidate's length in minutes: its own, else its estimate,
     /// else the workspace default.
     lengths: HashMap<Uuid, i64>,
 }
 
 impl Proposal {
-    fn minutes(&self, task: &Stored, ws: &Ws) -> i64 {
+    pub(crate) fn minutes(&self, task: &Stored, ws: &Ws) -> i64 {
         self.lengths
             .get(&task.id)
             .copied()
@@ -2130,31 +2111,37 @@ impl Past {
 
     /// The length autoplan gives `task`.
     fn planned_minutes(&self, task: &Stored, ws: &Ws) -> i64 {
-        task.f.duration_minutes.unwrap_or_else(|| {
+        let estimate = || {
             aquamarine_core::estimate::task_estimate(
                 task.f.title.as_deref().unwrap_or(""),
                 self.0.iter().map(|(t, m)| (t.as_str(), *m)),
             )
-            .map_or(ws.default_minutes, |m| m.clamp(1, 1440))
-        })
+        };
+        let own = task.f.duration_minutes;
+        schedule::length(
+            own,
+            own.is_none().then(estimate).flatten(),
+            ws.default_minutes,
+        )
     }
 }
 
 /// The tasks a plan may place, named by the caller. With `replan`, an open
 /// task whose time has already passed ("Reset my day") is planned again too.
 #[derive(Clone, Copy)]
-struct Only<'a> {
-    ids: &'a [Uuid],
-    replan: bool,
+pub(crate) struct Only<'a> {
+    pub(crate) ids: &'a [Uuid],
+    pub(crate) replan: bool,
 }
 
-/// `Planner#plan!` without the writes: highest priority first, nearest due
-/// date first, undated last; each task takes the earliest work day it fits,
-/// days already past skipped. A dated task is never placed after its due
-/// date; an overdue one can only go on today. With `only`, the
-/// other tasks are left out. With `fixed` times, only those tasks are
-/// planned: each keeps its time while it is free, the rest are placed after.
-async fn plan(
+/// What Autoplan would place from `from` to `to`, without writing: loads
+/// the work days and candidates and hands them to
+/// `aquamarine_core::schedule`, which sets the order and the times. With
+/// `only`, the other tasks are left out. With `fixed` times, only those
+/// tasks are planned: each keeps its time while it is free, the rest are
+/// placed after. Takes nothing from the request, so a workflow step can
+/// call it as the route does.
+pub(crate) async fn plan(
     conn: &mut PgConnection,
     ws: &Ws,
     preferences: &Value,
@@ -2186,17 +2173,16 @@ async fn plan(
     if proposal.past {
         return Ok(proposal);
     }
-    // Left out: tasks waiting for an open task, and tasks snoozed past the
-    // last day. With `replan`, a task whose time has passed is in too.
-    // `id` last so ties come out in the same order on every run.
+    // Left out: tasks waiting for an open task that has no time yet, and
+    // tasks snoozed past the last day. With `replan`, a task whose time has
+    // passed is in too. The scheduler sets the order.
     let replan = only.is_some_and(|o| o.replan);
     let candidates = sqlx::query(&format!(
         "SELECT {COLUMNS} FROM tasks WHERE account_id = $1 AND parent_id IS NULL \
          AND status <> 'done' AND (scheduled_at IS NULL OR ($3 AND scheduled_at < $4)) \
          AND (snoozed_until IS NULL OR snoozed_until < $2) \
          AND NOT EXISTS (SELECT 1 FROM tasks b WHERE b.id = ANY(tasks.blocked_by) \
-           AND b.status <> 'done') \
-         ORDER BY priority DESC, due_on ASC NULLS LAST, position ASC, id ASC"
+           AND b.status <> 'done' AND b.scheduled_at IS NULL)"
     ))
     .bind(ws.account_id)
     .bind(day_range(to, ws.zone).1)
@@ -2215,109 +2201,99 @@ async fn plan(
         tasks.retain(|task| only.ids.contains(&task.id));
     }
     if !fixed.is_empty() {
-        let wanted = |task: &Stored| fixed.iter().find(|(id, _)| *id == task.id).map(|f| f.1);
-        tasks.retain(|task| wanted(task).is_some());
-        let mut rest = Vec::new();
-        for task in tasks {
-            let minutes = TimeDelta::minutes(proposal.minutes(&task, ws));
-            let latest = latest_day(&task, today);
-            match wanted(&task) {
-                Some(slot)
-                    if task.f.snoozed_until.is_none_or(|s| s <= slot)
-                        && pin(&mut days, slot, minutes, latest) =>
-                {
-                    proposal.placed.push((task, slot))
-                }
-                _ => {
-                    proposal.moved.push(task.id);
-                    rest.push(task);
-                }
-            }
-        }
-        tasks = rest;
+        tasks.retain(|task| fixed.iter().any(|(id, _)| *id == task.id));
     }
-    for task in tasks {
-        let minutes = TimeDelta::minutes(proposal.minutes(&task, ws));
-        match place(
-            &mut days,
-            minutes,
-            latest_day(&task, today),
-            task.f.snoozed_until,
-        ) {
-            Ok(slot) => proposal.placed.push((task, slot)),
-            Err(reason) => proposal.unplaced.push((task, reason)),
-        }
-    }
+    let links = Links::load(conn, ws, &tasks).await?;
+    let ids: Vec<Uuid> = tasks.iter().map(|task| task.id).collect();
+    let input = schedule::Input {
+        today: day_label(today),
+        gap: span(GAP),
+        days,
+        tasks: tasks
+            .iter()
+            .map(|task| schedule::Task {
+                id: task.id,
+                length: span(TimeDelta::minutes(proposal.minutes(task, ws))),
+                priority: task.f.priority.unwrap_or(0),
+                due: task.f.due_on.map(day_label),
+                position: task.f.position,
+                wakes: task.f.snoozed_until.map(micros),
+                after: links.after.get(&task.id).copied().map(micros),
+                before: links.before.get(&task.id).copied().map(micros),
+                blocked_by: task
+                    .f
+                    .blocked_by
+                    .iter()
+                    .filter(|id| ids.contains(id))
+                    .copied()
+                    .collect(),
+                at: fixed
+                    .iter()
+                    .find(|(id, _)| *id == task.id)
+                    .map(|(_, at)| micros(*at)),
+            })
+            .collect(),
+        horizon: Some(micros(day_range(to, ws.zone).1)),
+    };
+    let plan = schedule::schedule(input);
+    let mut by_id: HashMap<Uuid, Stored> = tasks.into_iter().map(|t| (t.id, t)).collect();
+    proposal.placed = plan
+        .placed
+        .into_iter()
+        .filter_map(|(id, at)| Some((by_id.remove(&id)?, from_micros(at))))
+        .collect();
+    proposal.unplaced = plan
+        .unplaced
+        .into_iter()
+        .filter_map(|(id, reason)| Some((by_id.remove(&id)?, reason)))
+        .collect();
+    proposal.moved = plan.moved;
     Ok(proposal)
 }
 
-/// The last day `task` may be planned on: its due date, or today when that
-/// has passed.
-fn latest_day(task: &Stored, today: NaiveDate) -> Option<NaiveDate> {
-    task.f.due_on.map(|due| due.max(today))
+/// How the candidates of a plan wait on tasks outside it that already have
+/// a time.
+struct Links {
+    /// A candidate's open blockers outside the plan all have a time: when
+    /// the last of them ends.
+    after: HashMap<Uuid, NaiveDateTime>,
+    /// A candidate blocks open tasks outside the plan that have a time still
+    /// to come: when the first of them starts.
+    before: HashMap<Uuid, NaiveDateTime>,
 }
 
-/// Marks `minutes` from `at` busy when that time is inside the open hours
-/// of a day up to `latest` and free.
-fn pin(
-    days: &mut [OpenDay],
-    at: NaiveDateTime,
-    minutes: TimeDelta,
-    latest: Option<NaiveDate>,
-) -> bool {
-    let finish = at + minutes;
-    let Some(day) = days
-        .iter_mut()
-        .find(|d| d.open <= at && finish <= d.end && latest.is_none_or(|last| d.date <= last))
-    else {
-        return false;
-    };
-    if day.busy.iter().any(|(s, e)| *s < finish && *e > at) {
-        return false;
+impl Links {
+    async fn load(conn: &mut PgConnection, ws: &Ws, tasks: &[Stored]) -> Result<Self, sqlx::Error> {
+        let ids: Vec<Uuid> = tasks.iter().map(|task| task.id).collect();
+        let after = sqlx::query_as::<_, (Uuid, NaiveDateTime)>(
+            "SELECT t.id, max(b.scheduled_at + make_interval(mins => \
+               coalesce(b.duration_minutes, $3)::int)) \
+             FROM tasks t JOIN tasks b ON b.id = ANY(t.blocked_by) \
+             WHERE t.id = ANY($1) AND b.account_id = $2 AND b.status <> 'done' \
+               AND b.scheduled_at IS NOT NULL AND NOT (b.id = ANY($1)) \
+             GROUP BY t.id",
+        )
+        .bind(&ids)
+        .bind(ws.account_id)
+        .bind(ws.default_minutes)
+        .fetch_all(&mut *conn)
+        .await?;
+        let before = sqlx::query_as::<_, (Uuid, NaiveDateTime)>(
+            "SELECT b, min(d.scheduled_at) FROM tasks d, unnest(d.blocked_by) AS b \
+             WHERE d.account_id = $2 AND b = ANY($1) AND NOT (d.id = ANY($1)) \
+               AND d.status <> 'done' AND d.scheduled_at > $3 \
+             GROUP BY b",
+        )
+        .bind(&ids)
+        .bind(ws.account_id)
+        .bind(time::now())
+        .fetch_all(&mut *conn)
+        .await?;
+        Ok(Self {
+            after: after.into_iter().collect(),
+            before: before.into_iter().collect(),
+        })
     }
-    day.busy.push((at, finish));
-    true
-}
-
-/// Takes the first free gap of `minutes` across the `days` up to `latest`,
-/// from `earliest` (a snoozed task's wake time) on, and marks it busy.
-fn place(
-    days: &mut [OpenDay],
-    minutes: TimeDelta,
-    latest: Option<NaiveDate>,
-    earliest: Option<NaiveDateTime>,
-) -> Result<NaiveDateTime, Unplaced> {
-    if days.is_empty() {
-        return Err(Unplaced::NoWorkDays);
-    }
-    let allowed = |d: &OpenDay| latest.is_none_or(|last| d.date <= last);
-    let from = |d: &OpenDay| earliest.map_or(d.cursor, |e| d.cursor.max(e));
-    let found = days.iter().enumerate().find_map(|(i, d)| {
-        allowed(d)
-            .then(|| free_slot(from(d), d.end, &d.busy, minutes))
-            .flatten()
-            .map(|slot| (i, slot))
-    });
-    let Some((index, slot)) = found else {
-        let fits = days.iter().any(|d| d.window >= minutes);
-        return Err(if !fits {
-            Unplaced::TooLong
-        } else if !days.iter().all(allowed) {
-            Unplaced::DueDate
-        } else if days.iter().all(|d| d.open >= d.end) {
-            Unplaced::HoursOver
-        } else {
-            Unplaced::NoRoom
-        });
-    };
-    let day = &mut days[index];
-    day.busy.push((slot, slot + minutes));
-    // A task placed after its wake time leaves the gaps before it to the
-    // tasks that come next.
-    if earliest.is_none_or(|e| e <= day.cursor) {
-        day.cursor = slot + minutes + GAP;
-    }
-    Ok(slot)
 }
 
 /// The scheduled tasks and the events that are not task blocks, over the
@@ -2395,7 +2371,7 @@ fn open_day(
     loaded: &Busy,
     date: NaiveDate,
     today: NaiveDate,
-) -> OpenDay {
+) -> schedule::Day {
     let at = |key: &str| {
         let text = preferences::get(preferences, key);
         let clock = chrono::NaiveTime::parse_from_str(text.as_str().unwrap_or(""), "%H:%M")
@@ -2428,39 +2404,20 @@ fn open_day(
             event.zone,
         ));
     }
-    OpenDay {
-        date,
-        open,
-        cursor,
-        end,
-        window: end - start,
-        busy,
+    schedule::Day {
+        date: day_label(date),
+        open: micros(open),
+        cursor: micros(cursor),
+        end: micros(end),
+        window: span(end - start),
+        busy: busy
+            .into_iter()
+            .map(|(s, e)| (micros(s), micros(e)))
+            .collect(),
     }
 }
 
-/// `Planner#free_slot` (`aquamarine_core::plan::free_slot`) on the
-/// server's clock, in microseconds as Postgres keeps them, with `GAP` after
-/// each busy stretch.
-fn free_slot(
-    from: NaiveDateTime,
-    until: NaiveDateTime,
-    busy: &[(NaiveDateTime, NaiveDateTime)],
-    duration: TimeDelta,
-) -> Option<NaiveDateTime> {
-    let micros = |at: NaiveDateTime| at.and_utc().timestamp_micros();
-    let busy: Vec<_> = busy.iter().map(|&(s, e)| (micros(s), micros(e))).collect();
-    let length = |d: TimeDelta| d.num_microseconds().unwrap_or(i64::MAX);
-    let slot = aquamarine_core::plan::free_slot(
-        micros(from),
-        micros(until),
-        &busy,
-        length(GAP),
-        length(duration),
-    )?;
-    chrono::DateTime::from_timestamp_micros(slot).map(|at| at.naive_utc())
-}
-
-/// Today's `OpenDay::open` and cursor for a work day starting at `start`.
+/// Today's `schedule::Day::open` and cursor for a work day starting at `start`.
 fn todays_start(start: NaiveDateTime, now: NaiveDateTime) -> (NaiveDateTime, NaiveDateTime) {
     let next = round_up(now, GAP);
     (start.max(next - GAP), start.max(next))
@@ -2528,145 +2485,10 @@ mod tests {
         let work = at("2026-11-12 09:00");
         let (_, previewed) = todays_start(work, at("2026-11-12 10:04"));
         assert_eq!(previewed, at("2026-11-12 10:05"));
+        // A minute after the boundary, the previewed time is still open.
         let (open, cursor) = todays_start(work, at("2026-11-12 10:06"));
-        let mut days = [OpenDay {
-            date: work.date(),
-            open,
-            cursor,
-            end: at("2026-11-12 17:00"),
-            window: TimeDelta::hours(8),
-            busy: vec![(at("2026-11-12 11:00"), at("2026-11-12 12:00"))],
-        }];
-        let mut pins = |t: NaiveDateTime| pin(&mut days, t, TimeDelta::minutes(30), None);
-        assert!(pins(previewed));
-        assert!(!pins(at("2026-11-12 10:00")), "two steps back");
-        assert!(!pins(at("2026-11-12 10:20")), "overlaps the pin");
-        assert!(!pins(at("2026-11-12 11:30")), "overlaps busy");
-        assert!(!pins(at("2026-11-12 16:45")), "past work end");
-    }
-
-    #[test]
-    fn a_task_that_fits_no_day_says_whether_the_hours_are_over_or_full() {
-        let work = at("2026-11-12 09:00");
-        let end = at("2026-11-12 17:00");
-        let day = |now: &str, busy: Vec<(NaiveDateTime, NaiveDateTime)>| {
-            let (open, cursor) = todays_start(work, at(now));
-            OpenDay {
-                date: work.date(),
-                open,
-                cursor,
-                end,
-                window: TimeDelta::hours(8),
-                busy,
-            }
-        };
-        let thirty = TimeDelta::minutes(30);
-        let evening = || [day("2026-11-12 18:49", vec![])];
-        assert_eq!(
-            place(&mut evening(), thirty, None, None),
-            Err(Unplaced::HoursOver)
-        );
-        let full = vec![(work, end)];
-        assert_eq!(
-            place(&mut [day("2026-11-12 10:00", full)], thirty, None, None),
-            Err(Unplaced::NoRoom)
-        );
-        assert_eq!(
-            place(&mut evening(), TimeDelta::hours(9), None, None),
-            Err(Unplaced::TooLong)
-        );
-    }
-
-    #[test]
-    fn a_dated_task_is_never_placed_after_its_due_date() {
-        let day = |date: &str, full: bool| {
-            let start = at(&format!("{date} 09:00"));
-            let end = at(&format!("{date} 17:00"));
-            OpenDay {
-                date: start.date(),
-                open: start,
-                cursor: start,
-                end,
-                window: end - start,
-                busy: if full { vec![(start, end)] } else { vec![] },
-            }
-        };
-        let thirty = TimeDelta::minutes(30);
-        let date = |text: &str| NaiveDate::parse_from_str(text, "%Y-%m-%d").unwrap();
-        let today = date("2026-11-12");
-        let mut days = [
-            day("2026-11-12", true),
-            day("2026-11-13", false),
-            day("2026-11-14", false),
-        ];
-        assert_eq!(
-            place(&mut days, thirty, Some(date("2026-11-13")), None),
-            Ok(at("2026-11-13 09:00"))
-        );
-        assert_eq!(
-            place(&mut days, thirty, Some(date("2026-11-12")), None),
-            Err(Unplaced::DueDate)
-        );
-        let overdue = Some(today);
-        assert_eq!(
-            place(&mut days, thirty, overdue, None),
-            Err(Unplaced::DueDate)
-        );
-        let mut free_today = [day("2026-11-12", false), day("2026-11-13", false)];
-        assert_eq!(
-            place(&mut free_today, thirty, overdue, None),
-            Ok(at("2026-11-12 09:00"))
-        );
-        assert_eq!(
-            place(&mut [day("2026-11-13", false)], thirty, overdue, None),
-            Err(Unplaced::DueDate),
-            "today is not in the range"
-        );
-    }
-
-    #[test]
-    fn a_snoozed_task_is_placed_after_it_wakes_and_leaves_the_morning_free() {
-        let start = at("2026-11-12 09:00");
-        let end = at("2026-11-12 17:00");
-        let mut days = [OpenDay {
-            date: start.date(),
-            open: start,
-            cursor: start,
-            end,
-            window: end - start,
-            busy: vec![],
-        }];
-        let thirty = TimeDelta::minutes(30);
-        let wake = Some(at("2026-11-12 13:10"));
-        assert_eq!(
-            place(&mut days, thirty, None, wake),
-            Ok(at("2026-11-12 13:10"))
-        );
-        assert_eq!(
-            place(&mut days, thirty, None, None),
-            Ok(at("2026-11-12 09:00"))
-        );
-        let late = Some(at("2026-11-12 16:50"));
-        assert_eq!(place(&mut days, thirty, None, late), Err(Unplaced::NoRoom));
-    }
-
-    #[test]
-    fn a_slot_skips_busy_time_with_a_gap_after_it() {
-        let busy = [(at("2026-11-12 09:00"), at("2026-11-12 10:00"))];
-        let slot = free_slot(
-            at("2026-11-12 09:00"),
-            at("2026-11-12 17:00"),
-            &busy,
-            TimeDelta::minutes(30),
-        );
-        assert_eq!(slot, Some(at("2026-11-12 10:05")));
-        let none = free_slot(
-            at("2026-11-12 16:50"),
-            at("2026-11-12 17:00"),
-            &[],
-            TimeDelta::minutes(30),
-        );
-        assert_eq!(none, None);
+        assert_eq!((open, cursor), (previewed, at("2026-11-12 10:10")));
+        assert_eq!(todays_start(work, at("2026-11-12 07:00")), (work, work));
     }
 
     #[test]
