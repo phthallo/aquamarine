@@ -75,8 +75,8 @@ importers:
         specifier: 0.8.3
         version: 0.8.3
       lucide-solid:
-        specifier: ^1.67.0
-        version: 1.67.0(solid-js@1.9.18)
+        specifier: ^1.92.0
+        version: 1.92.0(solid-js@1.9.18)
       markdown-it:
         specifier: ^14.3.3
         version: 14.3.3
@@ -1717,8 +1717,8 @@ packages:
   lru-cache@5.1.1:
     resolution: {integrity: sha512-KpNARQA3Iwv+jTA0utUVVbrh+Jlrr1Fv0e56GGzAFOXN7dk/FviaDW8LHmK52DlcH4WP2n6gI8vN1aesBFgo9w==}
 
-  lucide-solid@1.67.0:
-    resolution: {integrity: sha512-aq2ze+xrYoz8PqrbtL+E67FAj2kf110g/MQad9Sk2PCqzEWh79JjIIYfFGd3DLmFLD4WUdpTW34Zomj8Kq2Ydg==}
+  lucide-solid@1.92.0:
+    resolution: {integrity: sha512-WJ5TIks2bdIVvjsmvULYWSE2R3IU/I0my7IKrsH7Y5cKLJJlQjhdrhEEeB1gPJ4ffMpqwuHWegjB8+gyOw5biA==}
     peerDependencies:
       solid-js: ^1.4.7
 
@@ -3442,7 +3442,7 @@ snapshots:
     dependencies:
       yallist: 3.1.1
 
-  lucide-solid@1.67.0(solid-js@1.9.18):
+  lucide-solid@1.92.0(solid-js@1.9.18):
     dependencies:
       solid-js: 1.9.18
 
