@@ -1,7 +1,12 @@
 .canvas-surface:is([data-ink-tool="pen"], [data-ink-tool="eraser"]) { cursor: crosshair; }
 
-/* In canvas units at the world's origin; paths reach out past it. */
-.canvas-ink { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
+/* In canvas units at the world's origin; paths reach out past it. Where the
+   WebView applies the device scale as zoom (Android, density 300 → 1.875),
+   Chromium rounds the SVG's box to whole device pixels and scales its
+   content to fit: a 1px box became 2 device px and drew every path 2/1.875
+   too large. 160px is a whole number of device pixels at every Android
+   density (dpi / 160). */
+.canvas-ink { position: absolute; left: 0; top: 0; width: 160px; height: 160px; overflow: visible; pointer-events: none; }
 .canvas-ink path.erasing { opacity: 0.25; }
 /* A faded grey ghosts on e-ink and costs a second refresh at the lift. */
 :root[data-eink="on"] .canvas-ink path.erasing { visibility: hidden; }

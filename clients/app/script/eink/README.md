@@ -6,6 +6,8 @@ There is no Supernote emulator. Ratta publishes none, and Chauvet (Android 11 on
 
 `old-chromium.mjs` loads a page in a desktop Chromium of a chosen major version, at 749 × 998 CSS px and a device pixel ratio of 1.875 (the Nomad's 1404 × 1872 panel at density 300, as adb reports it; `nomad.mjs` holds the size), with touch emulation, `prefers-reduced-motion` not set, and an Android WebView user agent. It prints the engine's version, `CSS.supports` and `matchMedia` results, page errors and the number of running animations, and saves `color.png` and `eink.png` (grey, 16 levels).
 
+The pixel ratio is set with `--force-device-scale-factor`, so the page gets it as zoom, as in the Nomad's WebView (`getComputedStyle(document.documentElement).zoom` is 1.875 there). Emulating it over the DevTools protocol instead draws small SVGs differently. That hid the bug in which every canvas stroke drew 2/1.875 too large.
+
 ```sh
 systemd-run --user --wait --collect --pipe --same-dir --slice=aquamarine-agents.slice \
   -p MemoryMax=2G -p MemorySwapMax=0 -p Nice=19 -E PATH=/usr/bin:/bin \
