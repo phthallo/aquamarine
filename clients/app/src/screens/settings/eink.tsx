@@ -4,7 +4,7 @@ import { boldText, einkOn, motionSettingOff, onDisplayChange, saveBoldText, save
 import { hapticsExist, hapticsOn, saveHaptics } from "~/ui/haptics";
 import { useMedia } from "~/ui/responsive";
 import { Row, SwitchRow } from "./row";
-import { firmwareInkExists, firmwareInkWanted, saveFirmwareInk } from "../../canvas/firmware_ink";
+import { firmwareInkExists, firmwareInkOnly, firmwareInkWanted, saveFirmwareInk, saveFirmwareInkOnly } from "../../canvas/firmware_ink";
 import { penCrosshairOn, savePenCrosshair } from "../../canvas/pen_crosshair";
 
 const PenCheck = lazy(() => import("../../canvas/pen_check").then((m) => ({ default: m.PenCheck })));
@@ -31,6 +31,7 @@ export function EinkDisplay() {
   const [taps, setTaps] = createSignal(0);
   const [checking, setChecking] = createSignal(false);
   const [crosshair, setCrosshair] = createSignal(penCrosshairOn());
+  const [inkOnly, setInkOnly] = createSignal(firmwareInkOnly());
   return (
     <div class="group">
       <p class="group-hint" onClick={() => setTaps((n) => n + 1)}>Set per device.</p>
@@ -54,6 +55,9 @@ export function EinkDisplay() {
           <Button size="sm" variant="outline" onClick={() => setChecking(true)}>Open</Button>
         </Row>
         <SwitchRow label="Pen crosshair on canvases" hint="Lines through the point where the app sees the pen, and what became of each press." checked={crosshair()} onChange={(on) => { savePenCrosshair(on); setCrosshair(on); }} />
+        <Show when={firmwareInkExists() && fastInk()}>
+          <SwitchRow label="Supernote ink only while writing" hint="The app adds your strokes once the pen rests, so the screen redraws less while you write." checked={inkOnly()} onChange={(on) => { saveFirmwareInkOnly(on); setInkOnly(on); }} />
+        </Show>
       </Show>
       <Show when={checking()}><PenCheck onClose={() => setChecking(false)} /></Show>
     </div>

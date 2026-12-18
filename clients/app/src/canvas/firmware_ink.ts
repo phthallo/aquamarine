@@ -46,6 +46,25 @@ export function saveFirmwareInk(on: boolean) {
   } catch { /* storage unavailable */ }
 }
 
+// A trial setting, under Pen check's unlock: while the firmware draws, the
+// page draws no live path and adds new strokes only once the pen rests
+// (REST_MS), as KOReader's Supernote build does. Each WebView redraw
+// refreshes the panel from the app's frame, which lacks the firmware's ink,
+// so redraws while writing can wipe the line under the nib.
+const ONLY_PREF = "aquamarine.firmware-ink-only";
+export const REST_MS = 600;
+
+export function firmwareInkOnly(): boolean {
+  try { return localStorage.getItem(ONLY_PREF) === "on"; } catch { return false; }
+}
+
+export function saveFirmwareInkOnly(on: boolean) {
+  try {
+    if (on) localStorage.setItem(ONLY_PREF, "on");
+    else localStorage.removeItem(ONLY_PREF);
+  } catch { /* storage unavailable */ }
+}
+
 // The firmware has one on/off state for the whole app: the canvas that last
 // turned it on owns it, so another canvas turning off or unmounting leaves it be.
 let owner: FirmwareInk | null = null;

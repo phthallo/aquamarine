@@ -8,7 +8,8 @@ import { readInk, type Stroke } from "../src/canvas/ink";
 import { INK } from "../src/canvas/merge";
 import { moveNodes } from "../src/canvas/edit";
 import type { Canvas } from "../src/canvas/model";
-import { saveFirmwareInk, SETTLE_MS } from "../src/canvas/firmware_ink";
+import { REST_MS, saveFirmwareInk, saveFirmwareInkOnly, SETTLE_MS } from "../src/canvas/firmware_ink";
+import { loadFreehand } from "../src/canvas/ink_path";
 import { savePenCrosshair } from "../src/canvas/pen_crosshair";
 import { clearPenLog, penLog } from "../src/canvas/pen_log";
 
@@ -413,6 +414,37 @@ describe("the canvas ink layer", () => {
 
     setCanvas(ink(line("a", 0)));
     expect(calls).toEqual(["on", "clear"]);
+  });
+
+  it("with Supernote ink only while writing, draws no live path and adds strokes once the pen has rested", async () => {
+    await loadFreehand();
+    const calls = supernote((on) => (on ? "on" : "off"));
+    saveFirmwareInkOnly(true);
+    cleanups.push(() => saveFirmwareInkOnly(false));
+    const { root, commits, send, press } = mount({ nodes: [], edges: [] });
+    const drawn = () => root.querySelectorAll(".canvas-ink path:not(.canvas-ink-live)").length;
+    const stroke = async (id: number, y: number) => {
+      send("pointerdown", { pointerType: "pen", pointerId: id, clientX: 10, clientY: y, pressure: 0.5, button: 0, buttons: 1 });
+      send("pointermove", { pointerType: "pen", pointerId: id, clientX: 30, clientY: y, pressure: 0.5, buttons: 1 });
+      await new Promise(requestAnimationFrame);
+      expect(root.querySelector(".canvas-ink-live")!.getAttribute("d")).toBeNull();
+      send("pointerup", { pointerType: "pen", pointerId: id, clientX: 30, clientY: y });
+    };
+    press("p");
+    send("pointerover", { pointerType: "pen" });
+    expect(calls).toEqual(["on"]);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    cleanups.push(() => vi.useRealTimers());
+    await stroke(7, 10);
+    vi.advanceTimersByTime(REST_MS - 100);
+    await stroke(8, 40);
+    vi.advanceTimersByTime(REST_MS - 100);
+    expect(readInk(commits.at(-1)!)).toHaveLength(2);
+    expect(drawn()).toBe(0);
+
+    vi.advanceTimersByTime(100);
+    await Promise.resolve();
+    expect(drawn()).toBe(2);
   });
 
   it("keeps the firmware's ink on for the canvas still shown when another one closes", () => {

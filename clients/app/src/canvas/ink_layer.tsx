@@ -24,7 +24,7 @@ import { erasedBy, INK_SIZES, makeStroke, readInk, strokeBox, writeInk, type Ink
 import { drawnRect, MARGIN, overlaps, toCanvas, type Box } from "./viewport";
 import { loadFreehand, strokePath } from "./ink_path";
 import { LiveInk } from "./live_ink";
-import { FirmwareInk, firmwareInkExists, firmwareInkWanted, type Shade } from "./firmware_ink";
+import { FirmwareInk, firmwareInkExists, firmwareInkOnly, firmwareInkWanted, REST_MS, type Shade } from "./firmware_ink";
 import { PenInput, selectModifier, type Ended, type Tool } from "./pen_input";
 import { logEnd, logPress, type PenEnd, type PenPress } from "./pen_log";
 import { PenCrosshair, penCrosshairOn } from "./pen_crosshair";
@@ -124,6 +124,12 @@ export function InkLayer(props: { slot: InkSlot }) {
   const [over, setOver] = createSignal(false);
   // The firmware's ink drew this stroke too.
   let fast = false;
+  // The firmware alone draws this stroke while it is written (firmwareInkOnly).
+  const inkOnly = !!firmware && firmwareInkOnly();
+  let quiet = false;
+  const [resting, setResting] = createSignal(true);
+  let rest: ReturnType<typeof setTimeout> | undefined;
+  onCleanup(() => clearTimeout(rest));
   if (firmware) {
     createEffect(() => {
       const on = mounted() && tool() === "pen" && over();
@@ -198,7 +204,10 @@ export function InkLayer(props: { slot: InkSlot }) {
     const r = untrack(region);
     if (!r || !contains(r, seen) || r.width > seen.width * REGION_SHRINK) setRegion(drawnRect(v, width, height, MARGIN));
   });
-  const shown = createMemo(() => {
+  // With firmwareInkOnly, the paths drawn stay as they are while the pen
+  // writes, and new strokes appear once it has rested.
+  const shown = createMemo<string[]>((before) => {
+    if (!resting() && before) return before;
     const r = region();
     const all = strokes();
     return (r ? all.filter((s) => overlaps(boxOf(s), r)) : all).map((s) => s.id);
@@ -269,6 +278,12 @@ export function InkLayer(props: { slot: InkSlot }) {
     } else {
       load();
       inking = true;
+      quiet = inkOnly && fast;
+      if (quiet) {
+        clearTimeout(rest);
+        setResting(false);
+        return;
+      }
       // Drawn under the firmware's ink too, in case the firmware draws nothing.
       live ??= new LiveInk(liveEl);
       live.begin(input.samplesSoFar[0], { color: inkFill(color()), width: size() });
@@ -281,7 +296,7 @@ export function InkLayer(props: { slot: InkSlot }) {
     if (active.press && e.pointerId === active.id) active.press.moves++;
     if (!added.length) return;
     e.stopPropagation();
-    if (inking) live?.add(added);
+    if (inking) { if (!quiet) live?.add(added); }
     else for (const s of added) erase(s);
   }
 
@@ -310,7 +325,10 @@ export function InkLayer(props: { slot: InkSlot }) {
     const stroke = makeStroke(done.samples, { size: size(), color: color(), pen: done.pen });
     if (stroke) slot.commit(writeInk(slot.canvas, [...strokes(), stroke]));
     logEnd(active.press, stroke ? end : "empty", done.samples.length);
-    if (drew) clearLive();
+    if (quiet) {
+      quiet = false;
+      rest = setTimeout(() => setResting(true), REST_MS);
+    } else if (drew) clearLive();
   }
 
   function up(e: PointerEvent) {
