@@ -29,7 +29,7 @@ import { anchor, arrowPoints, Edges, facingSides, labelAt, snapEnd, type Point }
 import { allArrows, freeArrows, isFree, moveEnd, putArrow, writeArrows } from "./arrows";
 import { backgroundOf, BACKGROUNDS, baseName, fileNoteTitle, nodeField, parseCanvas, presetVar, serializeCanvas, shapeOf, type Arrow, type ArrowEnd, type Canvas, type CanvasNode, type Side } from "./model";
 import { pressTool, type Tool } from "./pen_input";
-import { TouchGestures, type Gesture } from "./touch";
+import { palm, PEN_NEAR_MS, TouchGestures, type Gesture } from "./touch";
 import { tick } from "../ui/haptics";
 import { edgeStep, pageTurned, paging } from "../ui/press";
 import { bounds, cull, DOM_CAP, drawnRect, fit, keepMounted, levelFor, openingView, panBy, readingOrder, toCanvas, toScreen, transformCss, wheelFactor, zoomAt, type Box, type Level, type View } from "./viewport";
@@ -531,7 +531,7 @@ export default function Surface(props: SurfaceProps) {
     lastPointer = e.pointerType;
     const arrow = edgeById().get(id);
     const p = arrow && arrowPoints(arrow, node);
-    if (props.readOnly || drawing || (e.pointerType === "touch" && penDown()) || !arrow || !p || (e.pointerType === "mouse" && e.button !== 0)) return;
+    if (props.readOnly || drawing || (e.pointerType === "touch" && isPalm(e)) || !arrow || !p || (e.pointerType === "mouse" && e.button !== 0)) return;
     if (e.pointerType === "touch") touches.add(e.pointerId);
     pointer = pressAt = { x: e.clientX, y: e.clientY };
     dragged = false;
@@ -554,9 +554,8 @@ export default function Surface(props: SurfaceProps) {
       gesture(fingers.penDown());
       dropPalms();
     }
-    // Fingers on the canvas while a pen is down are palms.
     if (e.pointerType === "touch") {
-      if (penDown()) return;
+      if (isPalm(e)) return;
       touches.add(e.pointerId);
     }
     dragged = false;
@@ -780,6 +779,26 @@ export default function Surface(props: SurfaceProps) {
   const pens = new Set<number>();
   const touches = new Set<number>();
   const penDown = () => drawing || pens.size > 0;
+  // The time of the pen's last event over the surface, hover included.
+  let penAt = -Infinity;
+  const isPalm = (e: PointerEvent) => palm(e, performance.now(), penAt, penDown());
+  // Every pen event, a drawing pen's too, which the ink layer keeps from
+  // the surface's own handlers. A pen coming near ends what the fingers
+  // were doing, as a pen coming down does.
+  function penSeen(e: PointerEvent) {
+    if (e.pointerType !== "pen") return;
+    const now = performance.now();
+    if (now - penAt >= PEN_NEAR_MS && !penDown()) {
+      gesture(fingers.penDown());
+      dropPalms();
+    }
+    penAt = now;
+  }
+  const PEN_EVENTS = ["pointerover", "pointermove", "pointerdown", "pointerup", "pointerout", "pointerleave", "pointercancel"] as const;
+  onMount(() => {
+    for (const t of PEN_EVENTS) root.addEventListener(t, penSeen, true);
+    onCleanup(() => { for (const t of PEN_EVENTS) root.removeEventListener(t, penSeen, true); });
+  });
   // A pen came down: a finger's resize or arrow drag was a palm, and is
   // put back. The gesture model drops the fingers it follows itself.
   function dropPalms() {

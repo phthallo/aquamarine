@@ -4,6 +4,7 @@ import { render } from "solid-js/web";
 import Surface, { type InkSlot } from "../src/canvas/surface";
 import { InkLayer } from "../src/canvas/ink_layer";
 import { HOLD_MS as PRESS_MS } from "../src/ui/press";
+import { PEN_NEAR_MS } from "../src/canvas/touch";
 import { readInk, writeInk } from "../src/canvas/ink";
 import { parseCanvas, serializeCanvas, type Canvas, type CanvasNode } from "../src/canvas/model";
 import { allArrows, freeArrows } from "../src/canvas/arrows";
@@ -933,13 +934,73 @@ describe("canvas surface", () => {
     palm("pointerup", 600, 500);
     pen.up(700, 500);
     expect([width(), bodies.length]).toEqual(["100px", 0]);
-    // The same finger resizes once the pen is up; a stroke starting puts it back.
+    // The same finger resizes once the pen has gone; a stroke starting puts it back.
+    f.at(PEN_NEAR_MS + 100);
     palm("pointerdown", 500, 400);
     palm("pointermove", 600, 500);
     expect(width()).not.toBe("100px");
     slot.setDrawing(true);
     palm("pointerup", 600, 500);
     expect([width(), bodies.length]).toEqual(["100px", 0]);
+  });
+
+  it("ignores a finger while a pen hovers and until a moment after it leaves, then pans with it", () => {
+    const { surface } = mount({ nodes: [card("A", 0)], edges: [] });
+    const f = finger(surface);
+    const hover = (type: string) => {
+      const e = new MouseEvent(type, { bubbles: true, clientX: 700, clientY: 500 });
+      Object.defineProperties(e, { pointerType: { value: "pen" }, pointerId: { value: 3 } });
+      surface.dispatchEvent(e);
+    };
+    const world = () => surface.querySelector<HTMLElement>(".canvas-world")!.style.transform;
+    const before = world();
+    hover("pointerover");
+    f.at(200);
+    hover("pointermove");
+    f.down(100, 100);
+    f.move(200, 200);
+    f.up(200, 200);
+    hover("pointerout");
+    f.at(200 + PEN_NEAR_MS - 100);
+    f.down(100, 100);
+    f.move(200, 200);
+    f.up(200, 200);
+    expect(world()).toBe(before);
+    f.at(200 + 600);
+    f.down(100, 100);
+    f.move(200, 200);
+    expect(world()).not.toBe(before);
+  });
+
+  it("ignores a contact too big for a fingertip", () => {
+    const { surface } = mount({ nodes: [card("A", 0)], edges: [] });
+    finger(surface);
+    const world = () => surface.querySelector<HTMLElement>(".canvas-world")!.style.transform;
+    const before = world();
+    const send = (type: string, x: number, y: number) => {
+      const e = new MouseEvent(type, { bubbles: true, clientX: x, clientY: y, button: 0 });
+      Object.defineProperties(e, { pointerType: { value: "touch" }, pointerId: { value: 8 }, width: { value: 60 }, height: { value: 30 } });
+      surface.dispatchEvent(e);
+    };
+    send("pointerdown", 100, 100);
+    send("pointermove", 200, 200);
+    send("pointerup", 200, 200);
+    expect(world()).toBe(before);
+  });
+
+  it("lets a finger use the zoom controls while a pen hovers", () => {
+    const { surface } = mount({ nodes: [card("A", 0)], edges: [] });
+    finger(surface);
+    const e = new MouseEvent("pointermove", { bubbles: true, clientX: 700, clientY: 500 });
+    Object.defineProperties(e, { pointerType: { value: "pen" }, pointerId: { value: 3 } });
+    surface.dispatchEvent(e);
+    const zoom = view(surface).zoom;
+    const button = surface.querySelector<HTMLElement>('[aria-label="Zoom in"]')!;
+    const down = new MouseEvent("pointerdown", { bubbles: true, cancelable: true, button: 0 });
+    Object.defineProperties(down, { pointerType: { value: "touch" }, pointerId: { value: 7 } });
+    button.dispatchEvent(down);
+    button.click();
+    expect(view(surface).zoom).toBeGreaterThan(zoom);
   });
 
   it("pans towards the edge a dragged card is held near, every frame, keeping the card under the pointer", () => {
