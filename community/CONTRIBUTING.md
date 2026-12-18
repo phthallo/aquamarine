@@ -4,8 +4,10 @@ The community index is `index.json` in this folder. Every Aquamarine
 server serves its copy at `/extensions/index.json`, and the app can point
 at any other copy from Settings → Developer → Extension sources → Index → Change.
 
-New to extensions? Start with [Writing extensions](../docs/extensions/guide.md),
-which builds one step by step.
+New to extensions? Start with the [quickstart](../docs/extensions/quickstart.md),
+which builds a small one in about 50 lines, then [Writing extensions](../docs/extensions/guide.md),
+which covers each part step by step. The community extensions are listed with
+an Install link in the gallery at `/extensions` on every server.
 
 ## What an extension is
 
@@ -106,7 +108,10 @@ Before opening a pull request, check that the extension:
    `version` in both files and update `sha256`. Installed copies show Update
    when the index's version is newer. Install refuses code that doesn't
    match `sha256`, and a person's other devices install the extension by
-   themselves only when it has one.
+   themselves only when it has one. `screenshot` is optional: a PNG path
+   relative to the index, inside your folder (`my-extension/screenshot.png`),
+   shown beside the entry in the gallery at `/extensions`. The gallery lists
+   every entry, with or without one.
 3. Run the client tests from `clients/app` with `pnpm test`; they install
    every entry of the index and check its manifest.
 4. Open a pull request. Say what the extension does and why it needs each

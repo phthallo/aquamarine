@@ -206,6 +206,25 @@ ol.docs-list { list-style: decimal; }
 .endpoint-scope { font-size: 13px; color: var(--ink-2); }
 .endpoint-args { margin-top: 6px; display: flex; flex-direction: column; gap: 4px; font-size: 14px; }
 
+/* The extension gallery (/extensions): one entry per row, with its
+   screenshot beside it when the index has one. */
+.gallery { padding-top: 40px; }
+.gallery h1 { font-size: 32px; font-weight: 600; letter-spacing: -0.02em; margin: 0; }
+.gallery-lede { font-size: 17px; color: var(--ink-2); margin: 10px 0 24px; max-width: 60ch; }
+.gallery-list { list-style: none; margin: 0; padding: 0; }
+.gallery-item { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px 32px; padding: 24px 0; border-top: 1px solid var(--line); scroll-margin-top: 72px; }
+.gallery-item:has(.gallery-shot) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.gallery-text { min-width: 0; max-width: 64ch; }
+.gallery-text h2 { font-size: 20px; font-weight: 600; letter-spacing: -0.01em; margin: 0; }
+.gallery-text p { margin: 8px 0 0; }
+.gallery-meta { font-size: 14px; color: var(--ink-2); }
+.gallery-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 16px; margin: 12px 0 0; font-size: 14px; }
+.gallery-facts dt { color: var(--ink-2); }
+.gallery-facts dd { margin: 0; overflow-wrap: anywhere; }
+.gallery-text .gallery-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; margin-top: 16px; }
+.gallery-shot { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; object-position: top left; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.gallery-empty { color: var(--ink-2); padding: 24px 0; border-top: 1px solid var(--line); }
+
 @media (max-width: 1000px) {
   .docs { grid-template-columns: 160px minmax(0, 1fr); gap: 32px; }
   .docs-outline { display: none; }
@@ -218,6 +237,9 @@ ol.docs-list { list-style: decimal; }
 
   .site-bar { gap: 12px; }
   .site-main { padding-bottom: 64px; }
+  .gallery { padding-top: 20px; }
+  .gallery h1 { font-size: 26px; }
+  .gallery-item:has(.gallery-shot) { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* Phones: the wordmark, Sign in and a menu button holding the nav links and
@@ -246,5 +268,6 @@ ol.docs-list { list-style: decimal; }
   .site-menu-btn { width: 44px; height: 44px; }
   .site-nav a { display: inline-flex; align-items: center; min-height: 44px; }
   .site-foot nav a { display: inline-flex; align-items: center; min-height: 36px; }
+  .gallery-actions a { display: inline-flex; align-items: center; min-height: 44px; }
   .dropdown-list li { min-height: 44px; }
 }

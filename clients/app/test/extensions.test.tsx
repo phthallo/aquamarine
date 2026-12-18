@@ -245,6 +245,62 @@ describe("install, enable, disable, uninstall", () => {
     }
   });
 
+  describe("a gallery link's ?install=", () => {
+    const dialogButton = (text: string) => [...document.querySelectorAll<HTMLButtonElement>(".confirm button")].find((b) => b.textContent === text);
+    async function openSettings(store: Store, search: string) {
+      history.replaceState(null, "", `/a1/app${search}#/settings/extensions/recipes`);
+      const el = document.createElement("div");
+      document.body.append(el);
+      const dispose = render(() => <Extensions store={store} />, el);
+      await vi.waitFor(() => expect(el.querySelector(".row.loading")).toBeNull());
+      for (let i = 0; i < 4; i++) await settle();
+      return () => { dispose(); el.remove(); };
+    }
+
+    it("asks before installing, even an extension that wants no access, and asks once", async () => {
+      const { host, store } = await workspace();
+      let close = await openSettings(store, "?install=recipes");
+      await vi.waitFor(() => expect(document.querySelector(".confirm")?.textContent).toContain("Install Recipes?"));
+      expect(document.querySelector(".confirm")?.textContent).toContain("It asks for no access to your data.");
+      expect(location.search).toBe("");
+      expect(location.hash).toBe("#/settings/extensions/recipes");
+      dialogButton("Cancel")!.click();
+      await vi.waitFor(() => expect(document.querySelector(".confirm")).toBeNull());
+      close();
+      // Opened again without the parameter, as after a reload.
+      close = await openSettings(store, "");
+      expect(document.querySelector(".confirm")).toBeNull();
+      expect(host.states()).toEqual([]);
+      close();
+
+      close = await openSettings(store, "?install=recipes");
+      await vi.waitFor(() => expect(dialogButton("Install")).toBeTruthy());
+      dialogButton("Install")!.click();
+      await vi.waitFor(() => expect(host.states()).toMatchObject([{ id: "recipes", enabled: true, official: true }]));
+      close();
+
+      // Already installed: nothing to ask.
+      close = await openSettings(store, "?install=recipes");
+      expect(document.querySelector(".confirm")).toBeNull();
+      expect(location.search).toBe("");
+      close();
+    });
+
+    it("installs nothing for an id the index lacks, or on a device using another index", async () => {
+      const { host, store } = await workspace();
+      let close = await openSettings(store, "?install=no-such-thing");
+      expect(document.querySelector(".confirm")).toBeNull();
+      expect(location.search).toBe("");
+      close();
+
+      await host.setIndexUrl("https://other.example/extensions/index.json");
+      close = await openSettings(store, "?install=recipes");
+      expect(document.querySelector(".confirm")).toBeNull();
+      expect(host.states()).toEqual([]);
+      close();
+    });
+  });
+
   it("lists the index in Settings opened before the app has made its extension host", async () => {
     const server = fakeServer();
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
@@ -1683,6 +1739,25 @@ describe("the aquamarine object", () => {
     await host.reconnect("probe");
     await settle();
     expect(mints().at(-1)!.body.scopes).toEqual(["write:tasks"]);
+  });
+
+  it("runs the quickstart's example: its tab, and a command that opens an unread book or the new-book form", async () => {
+    const folder = resolve(COMMUNITY, "examples/reading-list");
+    const manifest = JSON.parse(readFileSync(resolve(folder, "manifest.json"), "utf8"));
+    expect(() => validateManifest(manifest)).not.toThrow();
+    const { call, host } = await running(readFileSync(resolve(folder, "main.js"), "utf8"), manifest.scopes, { ...manifest, id: "probe" });
+    expect(host.states()[0]).toMatchObject({ running: true, error: null });
+    expect(host.views().map((v) => v.name)).toEqual(["Reading list"]);
+    expect(host.commands().map((c) => c.name)).toEqual(["Open the next book"]);
+    const opened: string[] = [];
+    host.open = (route) => opened.push(route);
+
+    await host.runCommand("probe", "next");
+    const book = await call("records.create", "books", { title: "Piranesi" }) as { id: string };
+    await host.runCommand("probe", "next");
+    await call("records.update", "books", book.id, { read: true });
+    await host.runCommand("probe", "next");
+    expect(opened).toEqual(["ext/reading-list/books/new", `ext/reading-list/books/${book.id}`, "ext/reading-list/books/new"]);
   });
 
   it("keeps per-extension settings and opens routes only from a command", async () => {

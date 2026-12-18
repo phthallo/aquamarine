@@ -125,7 +125,7 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 
 ### Extensions
 - **Route:** `go settings/extensions`
-- **Contains:** installed extensions and extension sources.
+- **Contains:** installed extensions and extension sources. `settings/extensions/<id>?install=<id>` (from the gallery's Install) asks to install that extension.
 - **Proof:** `extensions.test.tsx`, `settings_sections.test.tsx`; `node script/drive.mjs go settings/extensions screenshot /tmp/x.png`
 
 ### Data
@@ -147,6 +147,17 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Route:** `go settings/about`
 - **Contains:** version and app information; "What's new" opens the server's `/changelog` at this client's version; under "Developer", subpage Diagnostics.
 - **Proof:** `diagnostics.test.ts`, `settings_sections.test.tsx`, `about_whats_new.test.tsx`; `node script/drive.mjs go settings/about screenshot /tmp/x.png`
+
+## Public pages
+
+### Extension gallery
+- **Reach:** `/extensions` on the server (no account needed); "Extension gallery" on `/docs`; `/extensions.md` and the Extensions section of `/llms.txt`. Install goes through `/app/start?install=<id>`.
+- **Behaviour:** [extension gallery](behaviour/extensions/gallery.md).
+- **Proof:** `cargo test -p aquamarine-server --lib community::`; contract cases `site/extension-gallery` and `site/start-install`; `extensions.test.tsx` ("a gallery link's ?install="); with `script/drive-server` running, open `http://localhost:<port>/extensions`.
+
+### Extension quickstart
+- **Reach:** `/docs/extension-quickstart` (`docs/extensions/quickstart.md`); the code is `community/examples/reading-list/`.
+- **Proof:** `cargo test -p aquamarine-server --lib docs::tests::the_quickstart_shows_the_example_extension_whole`; contract case `site/docs`.
 
 ## Server commands
 

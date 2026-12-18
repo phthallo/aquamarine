@@ -4,6 +4,7 @@
 //!
 //! The site pages recognise a signed-in browser but never ask for a sign-in,
 //! and do not touch the Rails session, so they set no cookie.
+use std::collections::HashMap;
 use std::fmt::Write as _;
 
 use axum::Router;
@@ -538,12 +539,22 @@ fn page(signed_in: bool, release: Option<&str>, launch: Option<&Launch>) -> Stri
 }
 
 /// `GET /:account_id` and `GET /:account_id/start`: the workspace's web
-/// app, for a member with a profile.
+/// app, for a member with a profile. With `?install=<id>` it opens on that
+/// extension in Settings → Extensions, which offers to install it.
 async fn start(
     mut b: Browser,
     State(state): State<AppState>,
     Path(account_id): Path<String>,
+    Query(query): Query<HashMap<String, String>>,
 ) -> Response {
+    // `?install=<extension id>`, from the extension gallery. An id the app
+    // would refuse is dropped, so only an id reaches the redirect.
+    let route = query
+        .get("install")
+        .filter(|id| super::community::valid_id(id))
+        .map_or_else(String::new, |id| {
+            format!("/settings/extensions/{id}?install={id}")
+        });
     let r: Result<Response, ApiError> = async {
         let Some(identity) = b.signed_in.as_ref().map(|s| s.identity_id) else {
             return Ok(b.request_authentication());
@@ -564,7 +575,7 @@ async fn start(
                 .or(accounts.first().filter(|_| accounts.len() == 1));
             return Ok(redirect(&open.map_or_else(
                 || "/accounts".to_string(),
-                |a| format!("/{}/app", a.id),
+                |a| format!("/{}/app{route}", a.id),
             )));
         }
         // `find` casts the id to a uuid first, so case and braces do not
@@ -573,7 +584,7 @@ async fn start(
             .ok()
             .map(|id| id.to_string());
         match accounts.iter().find(|a| Some(&a.id) == wanted.as_ref()) {
-            Some(account) => Ok(redirect(&format!("/{}/app", account.id))),
+            Some(account) => Ok(redirect(&format!("/{}/app{route}", account.id))),
             None => {
                 b.flash("alert", "That workspace is not available. Pick one below.");
                 Ok(redirect("/accounts"))

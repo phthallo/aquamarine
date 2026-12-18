@@ -1113,7 +1113,7 @@ Differences from Rails:
 
 Server-rendered HTML. Docs are rendered from Markdown with Commonmarker.
 
-Cases: `site/home`, `site/docs`, `site/start`, `site/web-app`,
+Cases: `site/home`, `site/docs`, `site/start`, `site/extension-gallery`, `site/start-install`, `site/web-app`,
 `site/web-app-assets`, `signin/return-to-the-web-app`. Pages are compared by
 status, the security headers and content security policy, the title, the
 `h1`, the current nav link and in-docs links resolving to an id, not by
@@ -1123,11 +1123,13 @@ markup. The web app cases need a client build in `clients/app/dist` (or
 - [x] GET /. While the `launch_signups` server setting is on (Server stats, off by default, read on each request), the hero and the closing band each have a "Notify me" form in place of the filled "Open in browser" button; `?launch=thanks|invalid&at=hero|close` shows the answer to a post without scripts in that form.
 - [x] POST /launch_signups (`email_address`, `at`; 404 while the `launch_signups` server setting is off; 10 per 3 minutes per IP; a filled-in `website` honeypot field stores nothing; at most 10,000 addresses, past which new ones are answered the same and not stored. With `Accept: application/json`, 202 for a valid address whether or not it is already on the list, 422 otherwise; without, a redirect to `/?launch=thanks|invalid&at=`)
 - [x] GET /docs
-- [x] GET /docs/:page (pages: api, mcp, publishing, self-hosting, extensions, extension-components, extension-api, sharing-extensions)
+- [x] GET /docs/:page (pages: api, mcp, publishing, self-hosting, extension-quickstart, extensions, extension-components, extension-api, sharing-extensions)
 - [x] GET /changelog (case `site/changelog`). Result: every published GitHub release, newest first, from the list `/download` fetches and caches for 10 minutes. Each entry is `docs/changelog/<version>.md` when that file exists, then the release's notes, both rendered from Markdown with raw HTML dropped. An `h2` per release has the tag as its id, which `/download`'s "What's new" link targets.
 - [x] GET /changelog.rss (case `site/changelog-rss`). Result: RSS 2.0, `application/rss+xml`, one item per release with the entry's HTML escaped in `description`; a valid empty channel when there is no release.
+- [x] GET /extensions and /extensions/ (case `site/extension-gallery`). Result: the extension gallery, one row per entry of `community/index.json` with what its manifest asks for and a link to `/app/start?install=<id>`.
+- [x] GET /extensions.md (case `site/extension-gallery`). Result: the gallery as Markdown, linked from `/llms.txt`.
 - [x] GET /:account_id
-- [x] GET /:account_id/start
+- [x] GET /:account_id/start. With `?install=<extension id>` (case `site/start-install`), the redirect goes to `/:account_id/app/settings/extensions/<id>?install=<id>`; a value that is not an extension id is dropped.
 - [x] GET /:account_id/app. Result: the client build's index.html with `<base href="/client/">` and the nonce'd boot script, a "Web app" device token made once per identity, and `AppController`'s policy with the relay script's hash.
 - [x] GET /:account_id/app/*path. Result: the same page, for reloads and deep links.
 - [x] GET /client/*. Result: the client build's files, as Rails serves `public/client`, with per-environment `Cache-Control`.

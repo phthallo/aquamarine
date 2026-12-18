@@ -1,4 +1,4 @@
-import { createResource, createSignal, For, Show } from "solid-js";
+import { createEffect, createResource, createSignal, For, Show } from "solid-js";
 import { BadgeCheck } from "lucide-solid";
 import { Button } from "~/ui/button";
 import { Chip, type ChipTone } from "~/ui/chip";
@@ -83,14 +83,14 @@ function chooseScopes(host: ExtensionHost, manifest: Manifest, title: string, ac
 
 // The prompt before an extension gets access, listing the scopes its token
 // gets. A manifest with a scope question asks it instead, and one that asks
-// for nothing goes ahead without a prompt. Resolves null when dismissed,
-// else the option picked, if any.
-async function approve(host: ExtensionHost, manifest: Manifest, title: string, action: string): Promise<{ choice?: string } | null> {
+// for nothing goes ahead without a prompt unless `always`. Resolves null
+// when dismissed, else the option picked, if any.
+async function approve(host: ExtensionHost, manifest: Manifest, title: string, action: string, always = false): Promise<{ choice?: string } | null> {
   if (manifest.scopeChoices) {
     const choice = await chooseScopes(host, manifest, title, action);
     return choice ? { choice } : null;
   }
-  if (!manifest.scopes.length) return {};
+  if (!manifest.scopes.length && !always) return {};
   return await confirm(title, { body: asks(host, manifest.scopes), action }) ? {} : null;
 }
 
@@ -100,14 +100,34 @@ export async function confirmEnable(host: ExtensionHost, manifest: Manifest) {
   if (approved) await attempt(() => host.enable(manifest.id, false, approved.choice));
 }
 
-// Install turns the extension on, so the access prompt comes first.
-export async function installAndEnable(host: ExtensionHost, entry: IndexEntry) {
+// Install turns the extension on, so the access prompt comes first. A link
+// from outside the app (`fromLink`) always asks, even for an extension that
+// needs no access or that the member approved before.
+export async function installAndEnable(host: ExtensionHost, entry: IndexEntry, fromLink = false) {
   let manifest: Manifest | undefined;
   if (!await attempt(async () => { manifest = await host.preview(entry); })) return;
-  const approved = host.approvalFor(manifest!) ?? await approve(host, manifest!, `Install ${manifest!.name}?`, "Install");
+  const title = `Install ${manifest!.name}?`;
+  const approved = fromLink ? await approve(host, manifest!, title, "Install", true) : host.approvalFor(manifest!) ?? await approve(host, manifest!, title, "Install");
   if (!approved) return;
   if (!await attempt(() => host.install(entry, manifest))) return;
   await attempt(() => host.enable(manifest!.id, false, approved.choice));
+}
+
+// `?install=<id>` in the page's address, from the server's extension
+// gallery: asks to install that extension from the server's own index.
+// The address loses the parameter first, so a reload or Back asks no more.
+export async function installFromAddress(host: ExtensionHost, index: IndexEntry[], manager: boolean) {
+  const url = new URL(location.href);
+  const id = url.searchParams.get("install");
+  if (id == null) return;
+  url.searchParams.delete("install");
+  history.replaceState(history.state, "", url);
+  if (host.installed.has(id)) return;
+  if (!manager) return note(MANAGERS_ONLY, "error");
+  if (!host.indexIsOfficial) return note(`Not installed: this device installs extensions from ${indexHost(host.indexUrl)}`, "error");
+  const entry = index.find((e) => e.id === id);
+  if (!entry) return note("This server has no such extension", "error");
+  await installAndEnable(host, entry, true);
 }
 
 // A new answer mints a new token and limits its workflows to the new scopes.
@@ -256,6 +276,11 @@ export function Extensions(props: { store: Store; focus?: string | undefined }) 
     ].filter(Boolean).join(" · ");
   };
   const replacementFor = (id: string) => host()?.replacements(index() || []).find((entry) => entry.id === id);
+  createEffect(() => {
+    const list = index();
+    // Waits for the member's role as well as the index.
+    if (list && !index.loading && store().me) void installFromAddress(host()!, list, store().manager);
+  });
 
   return (
     <>

@@ -16,12 +16,15 @@ pub fn router() -> Router<AppState> {
 }
 
 async fn show(headers: HeaderMap) -> Response {
+    let base_url = request_origin(&headers);
+    let mut body = llms_txt(&base_url);
+    body.push_str(&super::community::llms_section(&base_url).await);
     (
         [
             (header::CONTENT_TYPE, "text/plain; charset=utf-8"),
             (header::CACHE_CONTROL, "max-age=0, private, must-revalidate"),
         ],
-        llms_txt(&request_origin(&headers)),
+        body,
     )
         .into_response()
 }

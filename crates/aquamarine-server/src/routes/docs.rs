@@ -42,7 +42,7 @@ pub(super) struct Page {
 }
 
 /// `DocsController::PAGES`, in the nav's order.
-pub(super) const PAGES: [Page; 10] = [
+pub(super) const PAGES: [Page; 11] = [
     Page {
         slug: "using",
         title: "Using Aquamarine",
@@ -72,6 +72,11 @@ pub(super) const PAGES: [Page; 10] = [
         slug: "self-hosting",
         title: "Self-hosting",
         summary: "Running the server and Postgres with Docker Compose, one command and one check per step.",
+    },
+    Page {
+        slug: "extension-quickstart",
+        title: "Extension quickstart",
+        summary: "A reading list in about 50 lines: a collection, a `ui.crud` tab, a command and MCP tools.",
     },
     Page {
         slug: "extensions",
@@ -107,7 +112,12 @@ const BUILT_IN: [(&str, &str); 6] = [
 ];
 
 /// `DocsController::MARKDOWN`: page, repo path and source.
-const MARKDOWN: [(&str, &str, &str); 4] = [
+const MARKDOWN: [(&str, &str, &str); 5] = [
+    (
+        "extension-quickstart",
+        "docs/extensions/quickstart.md",
+        include_str!("../../../../docs/extensions/quickstart.md"),
+    ),
     (
         "extensions",
         "docs/extensions/guide.md",
@@ -307,7 +317,9 @@ async fn index(mut b: Browser) -> Response {
             inline_code(page.summary)
         );
     }
-    body.push_str("\n</dl>\n");
+    body.push_str(
+        "\n  <dt><a href=\"/extensions\">Extension gallery</a></dt>\n  <dd>The community extensions, what each one can reach, and a link to install it.</dd>\n</dl>\n",
+    );
     let doc = Doc {
         body,
         outline: Vec::new(),
@@ -1012,6 +1024,55 @@ mod tests {
         let hostile = built_in_html(BUILT_IN[1].1, r#"http://a"><b>"#).body;
         assert!(!hostile.contains(r#"a"><b>"#));
         assert!(hostile.contains("<code>POST http://a&quot;&gt;&lt;b&gt;/mcp</code>"));
+    }
+
+    /// The quickstart's code blocks are the example extension's files: the
+    /// blocks whose info string names a file, joined by a blank line, are
+    /// that whole file, and every file of the example is shown.
+    #[test]
+    fn the_quickstart_shows_the_example_extension_whole() {
+        const EXAMPLE: [(&str, &str); 2] = [
+            (
+                "manifest.json",
+                include_str!("../../../../community/examples/reading-list/manifest.json"),
+            ),
+            (
+                "main.js",
+                include_str!("../../../../community/examples/reading-list/main.js"),
+            ),
+        ];
+        let doc = include_str!("../../../../docs/extensions/quickstart.md");
+        let mut shown: Vec<(&str, Vec<String>)> = Vec::new();
+        let mut lines = doc.lines();
+        while let Some(line) = lines.next() {
+            let Some(info) = line.strip_prefix("```") else {
+                continue;
+            };
+            let file = info
+                .split_whitespace()
+                .nth(1)
+                .expect("a code block names its file");
+            let block: String = lines
+                .by_ref()
+                .take_while(|l| *l != "```")
+                .map(|l| format!("{l}\n"))
+                .collect();
+            match shown.iter_mut().find(|(name, _)| *name == file) {
+                Some((_, blocks)) => blocks.push(block),
+                None => shown.push((file, vec![block])),
+            }
+        }
+        let names: Vec<&str> = shown.iter().map(|(name, _)| *name).collect();
+        assert_eq!(names, ["manifest.json", "main.js"]);
+        for (file, blocks) in shown {
+            let source = EXAMPLE.iter().find(|(name, _)| *name == file).unwrap().1;
+            assert_eq!(blocks.join("\n"), source, "{file}");
+        }
+        let lines = EXAMPLE
+            .iter()
+            .map(|(_, s)| s.lines().count())
+            .sum::<usize>();
+        assert!(lines <= 55, "the example has {lines} lines");
     }
 
     /// The HTML and Markdown of a built-in page come from one source: the

@@ -21,6 +21,8 @@ pub const CASES: &[Case] = &[
     case("site/home", home),
     case("site/docs", docs),
     case("site/start", start),
+    case("site/extension-gallery", extension_gallery),
+    case("site/start-install", start_install),
     case("site/web-app", web_app),
     case("site/web-app-boot-me", web_app_boot_me),
     case("site/web-app-assets", web_app_assets),
@@ -94,6 +96,11 @@ const DOCS: &[(&str, &str, &str)] = &[
     ("/docs/mcp", "MCP server", "MCP server"),
     ("/docs/publishing", "Publishing", "Publishing"),
     ("/docs/self-hosting", "Self-hosting", "Self-hosting"),
+    (
+        "/docs/extension-quickstart",
+        "Extension quickstart",
+        "Extension quickstart",
+    ),
     (
         "/docs/extensions",
         "Writing extensions",
@@ -496,6 +503,102 @@ fn start(env: &Env) -> Outcome {
     let mut new = Browser::new(env);
     new.bearer = Some(token);
     redirect_to(&new.get(&format!("/{account}/start"))?, "/profile/new")
+}
+
+/// `/extensions` lists every entry of the served index with an install
+/// link; its Markdown copy and the llms.txt line that points at it are
+/// served too.
+fn extension_gallery(env: &Env) -> Outcome {
+    let mut visitor = Browser::new(env);
+    let resp = visitor.get("/extensions")?;
+    page(&resp)?;
+    site_policy(&resp)?;
+    if resp.header("set-cookie").is_some() {
+        return Err("GET /extensions should set no cookie".into());
+    }
+    contains(&resp, "<title>Extensions · Aquamarine</title>")?;
+    contains(&resp, "<h1>Extensions</h1>")?;
+    contains(&resp, r#"href="/docs/extension-quickstart""#)?;
+    let index = visitor.get("/extensions/index.json")?;
+    let ids: Vec<String> = index
+        .body
+        .as_array()
+        .ok_or("the index is not a list")?
+        .iter()
+        .filter_map(|e| e["id"].as_str().map(str::to_string))
+        .collect();
+    if ids.is_empty() {
+        return Err("the served index lists nothing".into());
+    }
+    for id in &ids {
+        contains(&resp, &format!(r#"<li class="gallery-item" id="{id}">"#))?;
+        contains(&resp, &format!(r#"href="/app/start?install={id}""#))?;
+    }
+    contains(&visitor.get("/extensions/")?, "<h1>Extensions</h1>")?;
+
+    let markdown = visitor.get("/extensions.md")?;
+    status(&markdown, 200)?;
+    if markdown.header("content-type") != Some("text/markdown; charset=utf-8") {
+        return Err(format!(
+            "/extensions.md: content-type {:?}",
+            markdown.header("content-type")
+        ));
+    }
+    contains(&markdown, "# Extensions\n")?;
+    contains(&markdown, "/app/start?install=recipes\n")?;
+
+    // Every link llms.txt gives on this server answers.
+    let llms = visitor.get("/llms.txt")?;
+    status(&llms, 200)?;
+    contains(&llms, "/extensions.md): ")?;
+    contains(&llms, "/docs/extension-quickstart.md): ")?;
+    for link in body(&llms).split("](").skip(1) {
+        let url = &link[..link.find(')').unwrap_or(link.len())];
+        let Some(path) = url
+            .split_once("://")
+            .and_then(|(_, rest)| rest.find('/').map(|i| &rest[i..]))
+        else {
+            continue;
+        };
+        status(&visitor.get(path)?, 200)?;
+    }
+    Ok(())
+}
+
+/// A gallery install link opens the workspace's app on that extension in
+/// Settings, still naming it; an id the app would refuse is dropped.
+fn start_install(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let account = ws.account_id;
+
+    let mut stranger = Browser::new(env);
+    redirect_to(
+        &stranger.get(&format!("/{account}/start?install=recipes"))?,
+        "/session/new",
+    )?;
+
+    let mut kim = Browser::new(env);
+    kim.bearer = Some(ws.token.clone());
+    redirect_to(
+        &kim.get(&format!("/{account}/start?install=recipes"))?,
+        &format!("/{account}/app/settings/extensions/recipes?install=recipes"),
+    )?;
+    redirect_to(
+        &kim.get(&format!("/{account}?install=word-count"))?,
+        &format!("/{account}/app/settings/extensions/word-count?install=word-count"),
+    )?;
+    for bad in ["..%2Fx", "Recipes", "a%3Fb%3Dc", "x", "%23y"] {
+        redirect_to(
+            &kim.get(&format!("/{account}/start?install={bad}"))?,
+            &format!("/{account}/app"),
+        )?;
+    }
+    let (_, other_user, _, _) = env.identity("site", Some("Sam"))?;
+    let other = env.account("Sam's workspace", other_user.ok_or("a user")?)?;
+    redirect_to(
+        &kim.get(&format!("/{other}/start?install=recipes"))?,
+        "/accounts",
+    )
 }
 
 const BOOT_ME: &str = r#"<script type="application/json" id="boot-me">"#;

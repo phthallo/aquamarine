@@ -1,0 +1,29 @@
+{
+  "id": "reading-list",
+  "name": "Reading list",
+  "version": "0.1.0",
+  "minAppVersion": "0.1.0",
+  "description": "Books to read, as a tab with a form, a command that opens the next unread book, and MCP tools to add and list books.",
+  "author": "You",
+  "scopes": [],
+  "main": "main.js",
+  "collections": {
+    "books": {
+      "description": "A book on the reading list.",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["title"],
+        "properties": {
+          "title": { "type": "string", "minLength": 1, "maxLength": 300 },
+          "author": { "type": "string", "maxLength": 200 },
+          "read": { "type": "boolean" }
+        }
+      }
+    }
+  },
+  "tools": [
+    { "name": "add", "collection": "books", "action": "create", "description": "Add a book to the reading list. Put only the title in title and the author's full name in author." },
+    { "name": "list", "collection": "books", "action": "list", "description": "List the reading list, newest first. read is true for books already read." }
+  ]
+}
