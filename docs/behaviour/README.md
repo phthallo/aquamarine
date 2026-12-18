@@ -281,6 +281,7 @@ Documents are grouped by how the user meets them. Each line is one planned docum
 - external/integrations.md: Slack, Todoist and Google Calendar as the user meets them after connecting.
 - external/published-pages-for-visitors.md: what a visitor sees at a published page, password pages, missing pages.
 - external/public-site-and-docs.md: the home page and `/docs`.
+- external/changelog.md: `/changelog`, its RSS feed, and About's "What's new".
 - external/email.md: sign-in links, invitations, daily and weekly report emails.
 
 ## Kept tests and the documents that own them
@@ -403,4 +404,5 @@ Each kept test in the [test purge](../rewrite/test-purge.md) is linked from the 
 | external/integrations | drafted |
 | external/published-pages-for-visitors | drafted |
 | external/public-site-and-docs | drafted |
+| external/changelog | drafted |
 | external/email | drafted |

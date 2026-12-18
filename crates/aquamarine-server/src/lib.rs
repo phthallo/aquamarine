@@ -165,6 +165,7 @@ pub fn app(pool: PgPool, at_rest: at_rest::Key, files: Arc<files::Files>) -> Rou
         .merge(routes::sign_in::router())
         .merge(routes::docs::router())
         .merge(routes::download::router())
+        .merge(routes::changelog::router())
         .merge(routes::home::router())
         .merge(routes::launch_signups::router())
         .merge(routes::web_app::router())

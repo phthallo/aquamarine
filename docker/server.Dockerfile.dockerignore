@@ -8,6 +8,7 @@
 !clients/app
 !community
 !docs/extensions
+!docs/changelog
 !ci-out
 
 **/target

@@ -29,6 +29,8 @@ pub const CASES: &[Case] = &[
     case("site/service-worker-scope", service_worker_scope),
     case("site/launch-signups", launch_signups),
     case("site/demo", demo),
+    case("site/changelog", changelog),
+    case("site/changelog-rss", changelog_rss),
 ];
 
 /// `/demo` opens for anyone with no session: no token, no cookie, its build
@@ -195,6 +197,52 @@ fn home(env: &Env) -> Outcome {
     let resp = kim.get("/")?;
     page(&resp)?;
     contains(&resp, r#"href="/accounts">Open app"#)
+}
+
+/// The changelog is a public site page with no cookie, linking its feed.
+/// Its entries come from GitHub, so only the frame is compared.
+fn changelog(env: &Env) -> Outcome {
+    let mut visitor = Browser::new(env);
+    let resp = visitor.get("/changelog")?;
+    page(&resp)?;
+    site_policy(&resp)?;
+    if resp.header("set-cookie").is_some() {
+        return Err("GET /changelog should set no cookie".into());
+    }
+    contains(&resp, "<title>Changelog · Aquamarine</title>")?;
+    contains(&resp, "<h1>Changelog</h1>")?;
+    contains(
+        &resp,
+        r#"<link rel="alternate" type="application/rss+xml" title="Aquamarine changelog" href="/changelog.rss">"#,
+    )?;
+    linked_files(&mut visitor, &resp)
+}
+
+/// RSS 2.0 whose channel links back to the page, with or without releases.
+fn changelog_rss(env: &Env) -> Outcome {
+    let resp = Browser::new(env).get("/changelog.rss")?;
+    status(&resp, 200)?;
+    if resp.header("content-type") != Some("application/rss+xml; charset=utf-8") {
+        return Err(format!(
+            "/changelog.rss content type: {:?}",
+            resp.header("content-type")
+        ));
+    }
+    let xml = String::from_utf8_lossy(&resp.bytes);
+    for marker in [
+        r#"<?xml version="1.0" encoding="UTF-8"?>"#,
+        r#"<rss version="2.0""#,
+        "<title>Aquamarine changelog</title>",
+        "/changelog</link>",
+    ] {
+        if !xml.contains(marker) {
+            return Err(format!("/changelog.rss has no {marker:?}"));
+        }
+    }
+    if xml.matches("<item>").count() != xml.matches("</item>").count() {
+        return Err("/changelog.rss has an unclosed item".into());
+    }
+    Ok(())
 }
 
 /// The operators' launch list switch is read on each request: while it is

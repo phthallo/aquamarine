@@ -145,8 +145,8 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 
 ### About
 - **Route:** `go settings/about`
-- **Contains:** version and app information; under "Developer", subpage Diagnostics.
-- **Proof:** `diagnostics.test.ts`, `settings_sections.test.tsx`; `node script/drive.mjs go settings/about screenshot /tmp/x.png`
+- **Contains:** version and app information; "What's new" opens the server's `/changelog` at this client's version; under "Developer", subpage Diagnostics.
+- **Proof:** `diagnostics.test.ts`, `settings_sections.test.tsx`, `about_whats_new.test.tsx`; `node script/drive.mjs go settings/about screenshot /tmp/x.png`
 
 ## Server commands
 
@@ -154,3 +154,10 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Reach:** `aquamarine-server check` on the server, or `docker compose exec aquamarine aquamarine-server check`; step 6 of `/docs/self-hosting`.
 - **Behaviour:** [server check](behaviour/external/server-check.md).
 - **Proof:** `cargo test -p aquamarine-server --lib check::`; the CI contract job's "Self-hosting doc commands" step runs the doc's commands and the check.
+
+## Public site pages
+
+### Changelog
+- **Reach:** `/changelog` on the server; site footer Changelog; "What's new" on `/download`; Settings › About › What's new. Feed at `/changelog.rss`.
+- **Contains:** every published release, newest first, with `docs/changelog/<version>.md` above the git-cliff commit list. Behaviour: `docs/behaviour/external/changelog.md`.
+- **Proof:** `cargo test -p aquamarine-server --lib changelog download`; contract cases `site/changelog`, `site/changelog-rss`.

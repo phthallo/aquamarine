@@ -4,8 +4,10 @@
 //! links name the release's tag. `GET /download/<file>` redirects to the
 //! newest release's copy of a fixed file name, for links that never change.
 //! With no release known, the page offers the web app and no files, since
-//! those links would all be 404s.
+//! those links would all be 404s. The same list of releases feeds
+//! `/changelog` ([`super::changelog`]).
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::Router;
@@ -13,7 +15,7 @@ use axum::extract::Path;
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use chrono::NaiveDate;
+use chrono::{DateTime, Utc};
 use serde_json::Value;
 use tokio::sync::Mutex;
 
@@ -62,17 +64,23 @@ const SERVER: &[(&str, &str)] = &[
     ("Checksums", "SHA256SUMS"),
 ];
 
-/// What the page shows of a published release.
+/// What the download and changelog pages show of a published release.
 #[derive(Clone, Debug, PartialEq)]
-struct Release {
-    tag: String,
-    prerelease: bool,
-    published: Option<NaiveDate>,
+pub(super) struct Release {
+    /// Passed [`plain_tag`].
+    pub tag: String,
+    pub prerelease: bool,
+    pub published: Option<DateTime<Utc>>,
+    /// The release notes as Markdown, as GitHub holds them.
+    pub body: String,
     /// Sizes in bytes of the fixed-name files it has.
-    sizes: HashMap<&'static str, u64>,
+    pub sizes: HashMap<&'static str, u64>,
 }
 
-static CACHE: Mutex<Option<(Instant, Option<Release>)>> = Mutex::const_new(None);
+/// The releases newest first, or `None` while GitHub has never answered.
+type Releases = Option<Arc<Vec<Release>>>;
+
+static CACHE: Mutex<Option<(Instant, Releases)>> = Mutex::const_new(None);
 
 /// `GET /download`.
 async fn show(mut b: Browser) -> Response {
@@ -127,23 +135,28 @@ async fn file(Path(file): Path<String>) -> Response {
     }
 }
 
-/// The latest release, from the cache when it is fresh. The lock is held
-/// through the fetch, so a burst of visitors makes one request.
-async fn latest() -> Option<Release> {
+/// The published releases, newest first, from the cache when it is fresh.
+/// The lock is held through the fetch, so a burst of visitors makes one
+/// request.
+pub(super) async fn releases() -> Releases {
     let mut cached = CACHE.lock().await;
-    if let Some((at, release)) = cached.as_ref()
+    if let Some((at, releases)) = cached.as_ref()
         && at.elapsed() < CACHE_FOR
     {
-        return release.clone();
+        return releases.clone();
     }
-    // When GitHub can't answer, the last release known stays up rather than
-    // the page switching to "no release" until the next check.
-    let release = match fetch().await {
-        Some(release) => release,
+    // When GitHub can't answer, the last releases known stay up rather than
+    // the pages switching to "no release" until the next check.
+    let releases = match fetch().await {
+        Some(list) => Some(Arc::new(list)),
         None => cached.as_ref().and_then(|(_, r)| r.clone()),
     };
-    *cached = Some((Instant::now(), release.clone()));
-    release
+    *cached = Some((Instant::now(), releases.clone()));
+    releases
+}
+
+async fn latest() -> Option<Release> {
+    releases().await?.first().cloned()
 }
 
 /// The tag of the newest release, for the home page.
@@ -158,14 +171,14 @@ fn releases_url() -> String {
         .unwrap_or_else(|_| "https://api.github.com".into());
     let repo = REPO.trim_start_matches("https://github.com/");
     format!(
-        "{}/repos/{repo}/releases?per_page=5",
+        "{}/repos/{repo}/releases?per_page=30",
         base.trim_end_matches('/')
     )
 }
 
 /// The page waits on this, so the timeouts are short. `None` means GitHub
-/// gave no answer; `Some(None)` that there is no release.
-async fn fetch() -> Option<Option<Release>> {
+/// gave no answer.
+async fn fetch() -> Option<Vec<Release>> {
     let url = releases_url();
     let answer = tokio::task::spawn_blocking(move || {
         let agent: ureq::Agent = ureq::Agent::config_builder()
@@ -190,28 +203,30 @@ async fn fetch() -> Option<Option<Release>> {
     })
     .await;
     match answer {
-        Ok(Ok(Some(Some(text)))) => Some(newest(&text)),
-        Ok(Ok(Some(None))) => Some(None),
+        Ok(Ok(Some(Some(text)))) => Some(list(&text)),
+        Ok(Ok(Some(None))) => Some(Vec::new()),
         Ok(Ok(None)) => None,
         Ok(Err(error)) => {
-            tracing::warn!(%error, "fetching the latest release");
+            tracing::warn!(%error, "fetching the releases");
             None
         }
         Err(error) => {
-            tracing::warn!(%error, "fetching the latest release");
+            tracing::warn!(%error, "fetching the releases");
             None
         }
     }
 }
 
-/// The newest release in GitHub's list, which comes newest first. Drafts
-/// are skipped; pre-releases count.
-fn newest(text: &str) -> Option<Release> {
-    let list: Value = serde_json::from_str(text).ok()?;
-    list.as_array()?
-        .iter()
+/// The releases in GitHub's list, which comes newest first. Drafts are
+/// skipped; pre-releases count. Malformed JSON reads as no release.
+fn list(text: &str) -> Vec<Release> {
+    let Ok(Value::Array(list)) = serde_json::from_str(text) else {
+        return Vec::new();
+    };
+    list.iter()
         .filter(|r| r.get("draft").and_then(Value::as_bool) != Some(true))
-        .find_map(parse)
+        .filter_map(parse)
+        .collect()
 }
 
 /// The parts of GitHub's release JSON the page shows. Its URLs are never
@@ -224,8 +239,8 @@ fn parse(release: &Value) -> Option<Release> {
     let published = release
         .get("published_at")
         .and_then(Value::as_str)
-        .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
-        .map(|at| at.date_naive());
+        .and_then(|at| DateTime::parse_from_rfc3339(at).ok())
+        .map(|at| at.to_utc());
     let assets = release.get("assets").and_then(Value::as_array);
     let sizes = known_files()
         .filter_map(|file| {
@@ -239,6 +254,11 @@ fn parse(release: &Value) -> Option<Release> {
         tag: tag.to_string(),
         prerelease: release.get("prerelease").and_then(Value::as_bool) == Some(true),
         published,
+        body: release
+            .get("body")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
         sizes,
     })
 }
@@ -331,7 +351,7 @@ fn render(release: Option<&Release>, signed_in: bool) -> String {
             .map(|d| format!(", released {}", d.format("%-d %B %Y")))
             .unwrap_or_default();
         let meta = format!(
-            r#"Version {version}{pre}{date} · <a href="{REPO}/releases/tag/{}">What's new</a>"#,
+            r#"Version {version}{pre}{date} · <a href="/changelog#{}">What's new</a>"#,
             esc(&r.tag)
         );
         let row = |system: &str, file: Option<&str>| match file {
@@ -398,7 +418,10 @@ mod tests {
         .unwrap();
         assert_eq!(release.tag, "v0.2.0");
         assert!(!release.prerelease);
-        assert_eq!(release.published, NaiveDate::from_ymd_opt(2026, 12, 10));
+        assert_eq!(
+            release.published.map(|at| at.to_rfc3339()),
+            Some("2026-12-10T04:05:06+00:00".into())
+        );
         assert_eq!(
             release.sizes,
             HashMap::from([
@@ -411,7 +434,7 @@ mod tests {
 
         let page = render(Some(&release), false);
         assert!(page.contains("Version 0.2.0, released 10 December 2026"));
-        assert!(page.contains(&format!(r#"href="{REPO}/releases/tag/v0.2.0""#)));
+        assert!(page.contains(r#"<a href="/changelog#v0.2.0">What's new</a>"#));
         assert!(page.contains(r#"<td class="dl-size">92 MB</td>"#));
         assert!(page.contains(r#"<td class="dl-size">881 KB</td>"#));
         let apk = format!(r#"href="{REPO}/releases/download/v0.2.0/Aquamarine_arm64.apk""#);
@@ -453,29 +476,30 @@ mod tests {
 
     #[test]
     fn malformed_json_or_an_unsafe_tag_reads_as_no_release() {
-        assert_eq!(newest("[{\"tag_name\": "), None);
-        assert_eq!(newest(r#"{"message": "Not Found"}"#), None);
-        assert_eq!(newest("[]"), None);
-        assert_eq!(newest(r#"[{"tag_name": "v1\"><script>"}]"#), None);
-        assert_eq!(newest(r#"[{"tag_name": "1.0.0"}]"#), None);
+        assert_eq!(list("[{\"tag_name\": "), []);
+        assert_eq!(list(r#"{"message": "Not Found"}"#), []);
+        assert_eq!(list("[]"), []);
+        assert_eq!(list(r#"[{"tag_name": "v1\"><script>"}]"#), []);
+        assert_eq!(list(r#"[{"tag_name": "1.0.0"}]"#), []);
     }
 
     #[test]
-    fn the_newest_release_that_is_not_a_draft_is_picked() {
-        let tag = |list: Value| newest(&list.to_string()).map(|r| (r.tag, r.prerelease));
+    fn drafts_are_skipped_and_github_order_is_kept() {
+        let tags = |releases: Value| {
+            list(&releases.to_string())
+                .into_iter()
+                .map(|r| (r.tag, r.prerelease))
+                .collect::<Vec<_>>()
+        };
         assert_eq!(
-            tag(json!([{ "tag_name": "v0.1.2", "prerelease": true }])),
-            Some(("v0.1.2".into(), true))
-        );
-        assert_eq!(
-            tag(json!([
+            tags(json!([
                 { "tag_name": "v0.3.0", "draft": true },
-                { "tag_name": "v0.2.0-rc.1", "prerelease": true },
+                { "tag_name": "v0.2.0-rc.1", "prerelease": true, "body": "### Fixes" },
                 { "tag_name": "v0.1.0" }
             ])),
-            Some(("v0.2.0-rc.1".into(), true))
+            [("v0.2.0-rc.1".into(), true), ("v0.1.0".into(), false)]
         );
-        assert_eq!(tag(json!([{ "tag_name": "v0.3.0", "draft": true }])), None);
+        assert_eq!(tags(json!([{ "tag_name": "v0.3.0", "draft": true }])), []);
     }
 
     #[test]
@@ -508,12 +532,15 @@ mod tests {
     /// The only test that fetches, since the cache and the variable are
     /// shared by the whole binary.
     #[tokio::test]
-    async fn download_pages_and_file_redirects_follow_the_newest_release() {
-        let list = json!([
-            { "tag_name": "v0.1.3", "draft": true,
+    async fn download_and_changelog_pages_follow_the_releases() {
+        let releases = json!([
+            { "tag_name": "v0.1.3", "draft": true, "body": "### Features\n\n- Draft only",
               "assets": [{ "name": "Aquamarine_x86_64.AppImage", "size": 1 }] },
             { "tag_name": "v0.1.2", "prerelease": true,
-              "assets": [{ "name": "Aquamarine_x86_64.AppImage", "size": 92_400_000 }] }
+              "published_at": "2026-12-10T04:05:06Z",
+              "body": "### Fixes\n\n- **sync:** Keep the outbox order (abc1234)",
+              "assets": [{ "name": "Aquamarine_x86_64.AppImage", "size": 92_400_000 }] },
+            { "tag_name": "v0.1.1", "body": "### Features\n\n- First feature" }
         ])
         .to_string();
         let github = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -522,7 +549,7 @@ mod tests {
             "/repos/{}/releases",
             REPO.trim_start_matches("https://github.com/")
         );
-        let fake = Router::new().route(&path, get(move || async move { list }));
+        let fake = Router::new().route(&path, get(move || async move { releases }));
         tokio::spawn(async move { axum::serve(github, fake).await });
         // SAFETY: no other test in this binary reads this variable.
         unsafe { std::env::set_var("AQUAMARINE_GITHUB_API_URL", &api) };
@@ -541,13 +568,15 @@ mod tests {
             app.call(request).await.unwrap()
         };
 
-        let page = get("/download").await;
-        assert_eq!(page.status(), StatusCode::OK);
-        let bytes = axum::body::to_bytes(page.into_body(), usize::MAX)
-            .await
-            .unwrap();
-        let html = String::from_utf8_lossy(&bytes);
-        assert!(html.contains("Version 0.1.2 (pre-release) · "));
+        let text = async |response: Response| {
+            assert_eq!(response.status(), StatusCode::OK);
+            let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            String::from_utf8_lossy(&bytes).into_owned()
+        };
+        let html = text(get("/download").await).await;
+        assert!(html.contains("Version 0.1.2 (pre-release), released 10 December 2026 · "));
         // The page has its own filled button, so the header's Download is
         // outlined here.
         assert!(html.contains(r#"class="btn small site-download""#));
@@ -569,5 +598,17 @@ mod tests {
 
         // A signed-out visitor to a workspace id is sent to sign in.
         assert!(get("/downloads").await.status().is_redirection());
+
+        // The changelog lists every published release from the same fetch,
+        // newest first, and the feed has one item each.
+        let html = text(get("/changelog").await).await;
+        let newer = html.find(r#"<h2 id="v0.1.2">"#).unwrap();
+        let older = html.find(r#"<h2 id="v0.1.1">"#).unwrap();
+        assert!(newer < older);
+        assert!(html.contains("<strong>sync:</strong> Keep the outbox order (abc1234)"));
+        assert!(!html.contains("Draft only"));
+        let rss = text(get("/changelog.rss").await).await;
+        assert_eq!(rss.matches("<item>").count(), 2);
+        assert!(rss.contains("<pubDate>Thu, 10 Dec 2026 04:05:06 +0000</pubDate>"));
     }
 }

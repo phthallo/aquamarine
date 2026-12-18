@@ -70,6 +70,7 @@ COPY Cargo.toml Cargo.lock ./
 COPY crates crates
 # Files the server embeds with include_str! and include_bytes!.
 COPY docs/extensions docs/extensions
+COPY docs/changelog docs/changelog
 COPY community community
 COPY clients/app/src/extensions/relay.js clients/app/src/extensions/relay.js
 COPY clients/app/src/demo/starter clients/app/src/demo/starter

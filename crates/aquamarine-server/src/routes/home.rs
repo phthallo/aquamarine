@@ -50,6 +50,7 @@ pub(super) enum Section {
     Home,
     Docs,
     Download,
+    Changelog,
 }
 
 /// The hero text's font, which the browser would otherwise find only after
@@ -126,7 +127,7 @@ pub(super) fn site_response(b: &mut Browser, nonce: &str, page: &SitePage<'_>) -
     let (docs_current, download_current) = (mark(Section::Docs), mark(Section::Download));
     // The home and download pages have their own filled button, so the
     // header's stays outlined there.
-    let download_class = if page.section == Section::Docs {
+    let download_class = if matches!(page.section, Section::Docs | Section::Changelog) {
         "btn-primary"
     } else {
         "btn"
@@ -266,7 +267,7 @@ fn footer(version: &str, sha: Option<&str>, release_tag: Option<&str>) -> String
             <h2 id="site-foot-project">Project</h2>
             <a href="{REPO}">Source on GitHub</a>
             <a href="{bug}">Report a bug</a>
-            <a href="{REPO}/releases">Releases and changelog</a>
+            <a href="/changelog">Changelog</a>
           </nav>
         </div>
         <div class="site-foot-bottom">

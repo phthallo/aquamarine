@@ -15,6 +15,10 @@ import {
 } from "../../crash_queue";
 import { unencrypted, UNENCRYPTED } from "../../api";
 
+// The server's changelog at this client's release; its entries' ids are the
+// release tags.
+const changelogUrl = (server: string) => `${server}/changelog#v${CLIENT_VERSION.version}`;
+
 const time = (at: Date) => at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 
 function FailureLine(props: { failure: Failure }) {
@@ -65,6 +69,13 @@ export function About(props: { store: Store }) {
         <Row label="Server">
           <span class="version">{server() ? versionLine(server()!) : serverVersionFailed() ? "Unreachable" : "Loading"}</span>
         </Row>
+        <Show when={store().server}>
+          {(server) => (
+            <Row label="What's new">
+              <Button size="sm" variant="outline" onClick={() => void attempt(() => openExternal(changelogUrl(server())))}>Open</Button>
+            </Row>
+          )}
+        </Show>
         <Show when={store().operator}>
           <Row label="Server stats" hint={waiting() ? `${waiting()} access request${waiting() === 1 ? "" : "s"} waiting` : null}>
             <Button size="sm" variant="outline" onClick={() => { window.location.hash = "#/server-stats"; }}>Open</Button>
