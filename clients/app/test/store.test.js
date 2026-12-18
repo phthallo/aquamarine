@@ -610,6 +610,23 @@ describe("sync", () => {
     expect(store.pages.get("p1").body).toContain("[[Other]]");
   });
 
+  it("draws screens again after a sync that brought a change, and not after one that brought nothing", async () => {
+    const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    await store.sync();
+    let screens = 0;
+    let background = 0;
+    store.addEventListener("change", () => screens++);
+    const off = store.subscribe(() => background++);
+    await store.sync();
+    expect(screens).toBe(0);
+    expect(background).toBeGreaterThan(0);
+    server.change("Page", { id: "p1", title: "Renamed", updated_at: "2026-11-03T11:00:00Z" });
+    await store.sync();
+    off();
+    expect(screens).toBeGreaterThan(0);
+  });
+
   it("gets a change committed while a refresh loads the lists from the next sync", async () => {
     const server = fakeServer();
     let listed = null;

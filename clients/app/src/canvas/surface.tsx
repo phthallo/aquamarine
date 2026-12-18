@@ -1177,13 +1177,15 @@ export default function Surface(props: SurfaceProps) {
     say(`Arrow from ${cardTitle(a)} to ${cardTitle(b)}. Enter adds a label, Delete removes it.`);
   }
 
-  // The part of the surface above a phone's keyboard.
+  // The part of the surface above a phone's keyboard and the editor's
+  // toolbar docked over it.
   function shownHeight() {
     const vv = window.visualViewport;
     const { height } = size();
-    if (!vv) return height;
-    const top = root.getBoundingClientRect().top;
-    return Math.max(80, Math.min(height, vv.offsetTop + vv.height - top));
+    const bar = document.querySelector(".format-menu.docked")?.getBoundingClientRect().top ?? Infinity;
+    const bottom = Math.min(vv ? vv.offsetTop + vv.height : Infinity, bar);
+    if (bottom === Infinity) return height;
+    return Math.max(80, Math.min(height, bottom - root.getBoundingClientRect().top));
   }
 
   // Pans so the card is in view, zooming to where cards are drawn in full

@@ -5,7 +5,9 @@ import android.os.Bundle
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import androidx.activity.enableEdgeToEdge
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.WebViewCompat
 import java.lang.ref.WeakReference
 import org.json.JSONObject
@@ -14,6 +16,16 @@ class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
+    // Edge to edge, Android no longer resizes the window for the keyboard
+    // (adjustResize), and WebView 109 does not shrink the page for it
+    // either: the keyboard covered the page and the page never knew.
+    // Padding the content by the keyboard's inset alone shrinks the WebView
+    // as adjustResize would, and the page still draws behind the bars.
+    ViewCompat.setOnApplyWindowInsetsListener(findViewById(android.R.id.content)) { view, insets ->
+      val keyboard = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+      if (view.paddingBottom != keyboard) view.setPadding(0, 0, 0, keyboard)
+      insets
+    }
     RecoveryCode.activity = WeakReference(this)
     WorkspaceFolder.register(this)
   }

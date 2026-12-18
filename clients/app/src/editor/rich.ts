@@ -401,6 +401,20 @@ export interface RichOptions {
   watchFiles?: ((fn: () => void) => () => void) | undefined;
   // The file's upload from this device, while it goes up or after it failed.
   uploadState?: ((name: string) => { error: string | null } | null) | undefined;
+  // The box the editor scrolls in, as a canvas card's: the caret is kept in
+  // its view and the page around it is not scrolled.
+  scroller?: (() => HTMLElement | null | undefined) | undefined;
+}
+
+// Scrolls `box` so the caret is in it. Measured in client pixels, which a
+// zoomed canvas scales.
+function caretInBox(view: EditorView, box: HTMLElement) {
+  if (box.scrollHeight <= box.clientHeight) return;
+  const r = box.getBoundingClientRect();
+  const scale = r.height / box.offsetHeight || 1;
+  const caret = view.coordsAtPos(view.state.selection.head);
+  if (caret.bottom > r.bottom) box.scrollTop += (caret.bottom - r.bottom) / scale + 4;
+  else if (caret.top < r.top) box.scrollTop -= (r.top - caret.top) / scale + 4;
 }
 
 // Enter on a selected image or link starts a new line after it instead of
@@ -719,6 +733,7 @@ export function createView(parent: HTMLElement, state: EditorState, options: Ric
   // Shift+Ctrl+V pastes plain text. A paste event doesn't say whether Shift
   // was held, so the last key press decides, as ProseMirror's own paste does.
   let shift = false;
+  let caretFrame = 0;
   const view: EditorView = new EditorView(parent, {
     state,
     nodeViews: {
@@ -735,6 +750,14 @@ export function createView(parent: HTMLElement, state: EditorState, options: Ric
           return raw.startsWith("!") && namesImage(wikiTarget(raw)) ? new EmbedImageView(node, v, getPos, source) : (undefined as unknown as NodeView);
         }
       } : {})
+    },
+    handleScrollToSelection(v) {
+      const box = options.scroller?.();
+      if (!box) return false;
+      // At the next frame, so the measuring shares the layout the frame
+      // makes instead of forcing one per key.
+      if (!caretFrame) caretFrame = requestAnimationFrame(() => { caretFrame = 0; if (!v.isDestroyed) caretInBox(v, box); });
+      return true;
     },
     handlePaste(v, event) {
       const files = pastedFiles(event.clipboardData);
