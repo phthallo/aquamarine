@@ -16,6 +16,31 @@ export const WIKILINK_CLAIM: ReferenceEntry = {
   prefix: "[[", keyword: null, icon: "file", collection: "pages", title: "title", subtitle: null, view: "", extensionId: "aquamarine", extensionName: "Notes"
 };
 
+// `@` lists people (and any other extension that claims `@`), notes and
+// tasks in one list; `+` lists projects.
+export const MENTION = "@";
+export const PROJECT = "+";
+const PROJECT_CLAIM: ReferenceEntry = {
+  prefix: "", keyword: "project", icon: "folder", collection: "project", title: "title", subtitle: null, view: "", extensionId: "aquamarine", extensionName: "Projects"
+};
+
+// Rows of the `@` list at most, shared out between its kinds.
+const MENTION_ROWS = 8;
+
+// A result and the claim it was found under.
+interface Row { claim: ReferenceEntry; match: ReferenceMatch }
+
+// Up to `limit` rows from `groups`, taken in turn so each kind shows, and
+// returned kind by kind in the order given.
+function shareRows<T>(groups: T[][], limit: number): T[][] {
+  const taken = groups.map(() => 0);
+  let left = limit;
+  while (left > 0 && groups.some((g, i) => taken[i] < g.length)) {
+    groups.forEach((g, i) => { if (left > 0 && taken[i] < g.length) { taken[i]++; left--; } });
+  }
+  return groups.map((g, i) => g.slice(0, taken[i]));
+}
+
 // What a note editor needs to offer references: the extensions' claims and
 // a search over one claim's records.
 export interface ReferenceSource {
@@ -46,22 +71,44 @@ export function referencePicker(source: () => ReferenceSource | null, insert: (f
   const coarse = useMedia(COARSE);
   // The extension chosen when several claim the prefix.
   const [chosen, setChosen] = createSignal<ReferenceEntry | null>(null);
-  const [results, setResults] = createSignal<ReferenceMatch[]>([]);
+  const [results, setResults] = createSignal<Row[]>([]);
   const [searching, setSearching] = createSignal(false);
   const [index, setIndex] = createSignal(0);
   // Escape closes the list until the person types somewhere else.
   let dismissedAt: number | null = null;
+  // A trigger typed alone that Tab or the insert menu opened; one typed
+  // alone otherwise only shows its hint.
+  let openedAt: number | null = null;
   // The person moved through the rows with the arrow keys.
   let moved = false;
 
+  // The claims `@` searches together: those of extensions that claim it,
+  // then notes, then tasks.
+  const mentionClaims = (s: ReferenceSource) => [
+    ...s.claims().filter((c) => c.prefix === MENTION),
+    ...(s.notes ? [WIKILINK_CLAIM] : []),
+    ...s.claims().filter((c) => c.extensionId === WIKILINK_CLAIM.extensionId && c.keyword === "task")
+  ];
+  // The trigger characters in use.
+  const prefixes = () => {
+    const s = source();
+    return s ? [...new Set([MENTION, PROJECT, ...s.claims().map((c) => c.prefix).filter(Boolean)])] : [];
+  };
+  // One list for every claim, with no first step to choose a kind.
+  const merged = () => open()?.prefix === MENTION || open()?.prefix === PROJECT;
   const claims = () => {
     const o = open();
-    if (o?.prefix === WIKILINK_CLAIM.prefix) return [WIKILINK_CLAIM];
-    return o ? source()?.claims().filter((c) => c.prefix === o.prefix || (c.keyword && `${c.keyword}:` === o.prefix)) || [] : [];
+    const s = source();
+    if (!o || !s) return [];
+    if (o.prefix === WIKILINK_CLAIM.prefix) return [WIKILINK_CLAIM];
+    if (o.prefix === MENTION) return mentionClaims(s);
+    if (o.prefix === PROJECT) return [PROJECT_CLAIM];
+    return s.claims().filter((c) => c.prefix === o.prefix || (c.keyword && `${c.keyword}:` === o.prefix));
   };
-  const claim = () => (claims().length === 1 ? claims()[0] : chosen());
-  const choosingClaim = () => !claim() && claims().length > 1;
+  const claim = () => (merged() || claims().length === 1 ? claims()[0] : chosen());
+  const choosingClaim = () => !merged() && !claim() && claims().length > 1;
   const rows = () => (choosingClaim() ? claims().length : results().length);
+  const listName = () => (open()?.prefix === MENTION ? "" : claim()?.extensionName ?? "");
 
   let request = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -70,10 +117,15 @@ export function referencePicker(source: () => ReferenceSource | null, insert: (f
     const current = ++request;
     if (!c || query == null) { setResults([]); return; }
     setSearching(true);
+    const searched = merged() ? claims() : [c];
     timer = setTimeout(async () => {
-      const found = c === WIKILINK_CLAIM ? source()?.notes?.(query) ?? [] : await source()?.find(c, query).catch(() => []) ?? [];
+      const s = source();
+      const groups = await Promise.all(searched.map(async (claim) => {
+        const found = claim === WIKILINK_CLAIM ? s?.notes?.(query) ?? [] : await s?.find(claim, query).catch(() => []) ?? [];
+        return found.map((match): Row => ({ claim, match }));
+      }));
       if (current !== request) return;
-      setResults(found);
+      setResults(groups.length > 1 ? shareRows(groups, MENTION_ROWS).flat() : groups.flat());
       setIndex(0);
       setSearching(false);
     }, SEARCH_DELAY);
@@ -88,12 +140,16 @@ export function referencePicker(source: () => ReferenceSource | null, insert: (f
 
   function update(typed: Typed | null) {
     const all = source()?.claims() || [];
-    const prefixes = [...new Set(all.map((c) => c.prefix))];
     const keywords = [...new Set(all.flatMap((c) => (c.keyword ? [c.keyword] : [])))];
     const wiki = typed && source()?.notes ? typedWikilink(typed.before) : null;
-    const found = wiki ? { trigger: WIKILINK_CLAIM.prefix, ...wiki } : typed ? typedReference(typed.before, prefixes, keywords) : null;
+    const found = wiki ? { trigger: WIKILINK_CLAIM.prefix, ...wiki } : typed ? typedReference(typed.before, prefixes(), keywords) : null;
     const from = found ? typed!.from(found.length) : null;
-    if (!found || from == null || from === dismissedAt) {
+    if (from !== openedAt) openedAt = null;
+    // A trigger character alone waits for Tab, like `/` (editor/slash.ts).
+    const waiting = found && found.trigger.length === 1 && !found.query && from !== openedAt;
+    // "+61 …" and "+1" are numbers, not projects.
+    const number = found?.trigger === PROJECT && /^\d/.test(found.query);
+    if (!found || from == null || from === dismissedAt || waiting || number) {
       if (from !== dismissedAt) dismissedAt = null;
       if (open()) close();
       return;
@@ -110,11 +166,19 @@ export function referencePicker(source: () => ReferenceSource | null, insert: (f
     const o = open();
     if (!o) return;
     if (choosingClaim()) { setChosen(claims()[i] ?? null); setIndex(0); return; }
-    const c = claim();
-    const match = results()[i];
-    if (!c || !match) return;
+    const row = results()[i];
+    if (!row) return;
     close();
-    insert(o.from, o.to, c, match);
+    insert(o.from, o.to, row.claim, row.match);
+  }
+
+  // Opens the list on the trigger character just before the cursor, as Tab
+  // does after one typed alone and the insert menu's rows do.
+  function openHere(typed: Typed | null) {
+    if (!typed) return;
+    openedAt = typed.from(1);
+    dismissedAt = null;
+    update(typed);
   }
 
   function key(e: KeyboardEvent) {
@@ -147,7 +211,7 @@ export function referencePicker(source: () => ReferenceSource | null, insert: (f
           <Portal>
             <Show when={choosingClaim()} fallback={
               <CaretMenu
-                label={`${claim()?.extensionName ?? ""} records`}
+                label={listName() ? `${listName()} records` : "People, notes and tasks"}
                 items={results()}
                 index={index()}
                 onHover={setIndex}
@@ -155,11 +219,11 @@ export function referencePicker(source: () => ReferenceSource | null, insert: (f
                 anchor={at()}
                 row={(r) => (
                   <>
-                    <span class="ref-title">{claim()?.icon ? iconElement(claim()!.icon) : claim()?.prefix}{claim() === WIKILINK_CLAIM ? noteTitle(r) : r.title}</span>
-                    <Show when={r.subtitle}><span class="ref-sub">{r.subtitle}</span></Show>
+                    <span class="ref-title">{r.claim.icon ? iconElement(r.claim.icon) : r.claim.prefix}{r.claim === WIKILINK_CLAIM ? noteTitle(r.match) : r.match.title}</span>
+                    <Show when={r.match.subtitle}><span class="ref-sub">{r.match.subtitle}</span></Show>
                   </>
                 )}
-                empty={<div class="ref-empty">{searching() ? "Searching" : o().query ? `No ${claim()?.extensionName ?? ""} match` : "Type a name"}</div>}
+                empty={<div class="ref-empty">{searching() ? "Searching" : o().query ? (listName() ? `No ${listName()} match` : "No match") : "Type a name"}</div>}
               />
             }>
               <CaretMenu
@@ -179,5 +243,5 @@ export function referencePicker(source: () => ReferenceSource | null, insert: (f
     </Show>
   );
 
-  return { update, key, close, view };
+  return { update, key, close, view, openHere, chars: () => prefixes().join("") };
 }

@@ -14,11 +14,14 @@ Beside the timeline, or below it on a phone, "Today's note" has a write box with
 
 A note is a page with a Markdown body. Notes live in a page tree in the sidebar and on the Notes screen (`Alt+4` in the web app, `Ctrl+4` in the desktop app). A folder holds notes and other folders. Use "New note", "New folder" and "New section" to add pages.
 
-Three typed triggers add references while you write:
+Typed triggers add references while you write:
 
 - `[[` opens a list of note titles. Choosing one writes a link such as `[[Weekly review]]`. The linked note lists your note under "Linked from".
-- `@` opens a list of people from the People extension. Choosing one inserts a pill that shows the person's current name and opens their record.
-- `%` opens a list of recipes from the Recipes extension and works the same way as `@`.
+- `@` lists people from the People extension, notes and open tasks in one list. Choosing a person inserts a pill that shows their current name and opens their record. A note is inserted as a link, and a task as a task reference.
+- `+` lists projects and inserts a reference to the one you choose.
+- `%` lists recipes from the Recipes extension and inserts a pill like a person's.
+
+`@`, `+` and `%` open their list once you type a letter after them, or when you press Tab straight after the character. They do nothing inside code, in a web or email address, or straight after a letter, so `ann@example.com` and `+61` stay as you typed them.
 
 Write tags as `#name` in a note or a task. The "Tags" tab in Settings renames, colours and deletes them.
 

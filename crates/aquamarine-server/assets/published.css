@@ -9,6 +9,12 @@ body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--f
 .published-page { flex: 1; display: flex; flex-direction: column; }
 .published.has-toc .published-header > :last-child { margin-bottom: 0; }
 
+/* Fenced code tokens, the classes core's markdown/highlight.rs writes. */
+.tok-keyword { color: var(--code-keyword); }
+.tok-string { color: var(--code-string); }
+.tok-number { color: var(--code-number); }
+.tok-comment { color: var(--code-comment); font-style: italic; }
+
 .published-title { font-size: 32px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.2; margin: 0 0 8px; overflow-wrap: anywhere; }
 .published-meta { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0 0 24px; font-size: 13px; color: var(--ink-3); overflow-wrap: anywhere; }
 

@@ -6,7 +6,8 @@ use comrak::nodes::{AstNode, NodeValue};
 use comrak::{Arena, create_formatter, parse_document};
 
 use super::{
-    Kept, Settle, Token, WikiLink, columns, options, replace_tokens, scan, settle, token_at,
+    Kept, Settle, Token, WikiLink, columns, highlight, options, replace_tokens, scan, settle,
+    token_at,
 };
 
 /// How one wikilink is drawn.
@@ -419,6 +420,21 @@ create_formatter!(Formatter<Ctx>, {
             context.write_str("\"")?;
         }
         context.write_str(" />")?;
+    },
+    NodeValue::CodeBlock(ref block) => |context, node, entering| {
+        let lang = highlight::fence_language(&block.info);
+        if !highlight::known_language(lang) {
+            return format_node_default(context, node, entering);
+        }
+        if entering {
+            context.cr()?;
+            context.write_str("<pre><code class=\"language-")?;
+            context.escape(lang)?;
+            context.write_str("\">")?;
+            let html = highlight::code_html(lang, &block.literal, push_escaped);
+            context.write_str(&html)?;
+            context.write_str("</code></pre>\n")?;
+        }
     },
     NodeValue::Link(ref link) => |context, node, entering| {
         match reference(&link.url) {

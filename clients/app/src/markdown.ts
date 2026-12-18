@@ -6,6 +6,7 @@ import { calloutType } from "./callout";
 import { linkText, mergeDateWords, pathLinkName, proseDatesIn } from "./note_links";
 import { MARK, columnsHtml, markColumns, withoutMarkers } from "./columns";
 import { imageSize } from "./image_size";
+import { highlightCode } from "./editor/code_highlight";
 
 // Obsidian-flavoured Markdown: frontmatter, [[wikilinks]], ==highlights==,
 // %%comments%%, footnotes, #tags and > [!type] callouts on top of GitHub
@@ -673,6 +674,7 @@ export function render(source: string, { exists = () => true, remoteImages = "li
   // Markdown links to notes' files; wikilinks are marked as they are placed.
   for (const a of fragment.querySelectorAll<HTMLAnchorElement>("a.wikilink")) if (!exists(a.dataset.wiki!)) a.classList.add("missing");
   placeLinks(fragment, out.links, exists, attachment);
+  highlightCode(fragment);
   // The task list checkbox is the only input a note has.
   for (const input of fragment.querySelectorAll("input")) {
     if (input.getAttribute("type") !== "checkbox") input.remove();

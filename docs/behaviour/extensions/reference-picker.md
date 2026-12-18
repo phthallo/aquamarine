@@ -28,7 +28,11 @@ stateDiagram-v2
 
 ### Starting
 
-The list opens when the text before the cursor, at the start of a line or after a space or an opening bracket, is a claimed prefix or "<keyword>:" followed by up to 40 characters of a name. The typed text can also be only the prefix, so the list opens at once. It opens below the cursor. Matches come 120 ms after the last key. While it waits it reads "Searching". With no matches it reads "No <extension name> match", and with nothing typed yet "Type a name".
+The list opens when the text before the cursor, at the start of a line or after a space or an opening bracket, is a prefix or "<keyword>:" followed by up to 40 characters of a name. A prefix typed alone follows the rule of `/` in the [page editor](../notes/page-editor.md): it shows the faint hint "Tab to link" after it, Tab opens the list with nothing typed, and Esc or any other key leaves it as text. No prefix is read in a code block, a code span or a link, or after a letter, digit, `/` or another prefix, so "a@b.com", "C++" and "x/@y" stay text. Touch screens show no hint; the list opens once a name is begun, or from the insert list's "Link to" rows. It opens below the cursor.
+
+Two prefixes belong to the app. `@` lists, in one list, the records of every extension that claims `@` (People), the notes whose title matches, and open tasks, people first, then notes, then tasks, each row with its kind's icon. The 8 rows are shared out in turn between the kinds. A note is inserted as a [[wikilink]] (or a Markdown link, under the link setting), a task as a reference like `task:` inserts, and a person as before. `+` lists projects and inserts a project reference; its pill shows the project's name with the folder icon. `+` is not one of the characters an extension may claim.
+
+Three layouts were compared for `@`: asking first which kind of record, as the list does for a prefix that several extensions claim; one list with a heading over each kind (Notion); and one list with the kind shown by each row's icon (Slack, Linear). The last was picked. A mention is usually a name the person already knows, so one list finds it in one step, and the icons tell the kinds apart without headings taking rows. With no match `@` reads "No match". Matches come 120 ms after the last key. While it waits it reads "Searching". With no matches it reads "No <extension name> match", and with nothing typed yet "Type a name".
 
 When several extensions claim the same prefix, the list first reads "Several kinds of record use <prefix>. Which one?" with one row for each extension name. Choosing a row shows that extension's records.
 
@@ -58,7 +62,8 @@ The pill shows the record's current name, so a rename shows in every note. Until
 
 | Variant | Set at the start | Changed while extended |
 |---|---|---|
-| Prefix or keyword | Either opens the same list. The keyword is not case sensitive. | Typing more of the name filters. |
+| Prefix or keyword | Either opens the same list. The keyword is not case sensitive. A prefix alone waits for Tab. | Typing more of the name filters. |
+| `@` or `+` | `@`: people, notes and tasks in one list. `+`: projects. | Typing more of the name filters every kind. |
 | Several extensions claim the prefix | A first list asks which one. | Escape closes it. |
 | Claim with an icon | The pill and rows show the icon in place of the prefix. | No effect. |
 | Encrypted collection | Records are searched on the device. | No effect. |
@@ -121,6 +126,6 @@ The person is left in the note with the typed text, or with the pill inserted.
 
 - Not confirmed: whether the search works while the server is unreachable.
 - Not confirmed: how a published page shows an extension reference.
-- Kept tests in `clients/app/test/extensions.test.tsx`: "inserts the record picked after @, people: or task: and shows it as a pill with the claim's icon", "refuses a reference claim the editor could not offer", "shows a reference whose record cannot be read as not available", "saves the kind of record, not its name, when a plain note links an encrypted record", "lists the notes, tasks, events and records that link a record in the extension's view without the extension reading them", "finds mentions in encrypted bodies on this device and never sends which records a note refers to", "offers projects and routines in the record picker, names them and opens their screens".
+- Kept tests in `clients/app/test/editor.test.ts`: "shows Tab to link after a record trigger …" (a table of places, code, links and addresses among them). In `clients/app/test/extensions.test.tsx`: "lists people, notes and tasks after @ and projects after +, opening on Tab or a name, and never in code or mid-word", "inserts the record picked after @, people: or task: and shows it as a pill with the claim's icon", "refuses a reference claim the editor could not offer", "shows a reference whose record cannot be read as not available", "saves the kind of record, not its name, when a plain note links an encrypted record", "lists the notes, tasks, events and records that link a record in the extension's view without the extension reading them", "finds mentions in encrypted bodies on this device and never sends which records a note refers to", "offers projects and routines in the record picker, names them and opens their screens".
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

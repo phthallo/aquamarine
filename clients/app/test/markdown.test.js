@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, properties, setProperties, outline, withoutFrontmatter, linkTargets, wordCount, plainText } from "../src/markdown";
+import { wasmReady } from "../src/wasm";
 import parity from "../../../crates/aquamarine-core/tests/markdown/parity_corpus.json";
 
 describe("setProperties", () => {
@@ -40,6 +41,13 @@ describe("plainText", () => {
 });
 
 describe("markdown", () => {
+  it("colours fenced code with the classes published pages use, and leaves an unknown language plain", async () => {
+    await wasmReady;
+    expect(render("```rust\nfn main() {} // [[x]]\n```\n\n```\nfn\n```")).toBe(
+      '<pre><code class="language-rust"><span class="tok-keyword">fn</span> main() {} <span class="tok-comment">// [[x]]</span>\n</code></pre>\n<pre><code>fn\n</code></pre>\n'
+    );
+  });
+
   it("renders wikilinks with their target title, marking missing pages", () => {
     const html = render("See [[Other Page|that one]] and [[Gone]].", { exists: (t) => t === "Other Page" });
     expect(html).toContain('class="wikilink" data-wiki="Other Page">that one</a>');

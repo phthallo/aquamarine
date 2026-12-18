@@ -92,3 +92,21 @@ export function pastedFiles(data: Pick<DataTransfer, "files" | "getData"> | null
   if (lines.length === 1 && /^https?:\/\/\S+$/.test(lines[0]) && files.every((f) => f.type.startsWith("image/"))) return files;
   return [];
 }
+
+// Smart paste (plan B3), not built yet. Text pasted as text always lands
+// as typed; this names what else it could become, for reading chips
+// (U2) offered through suggest_policy.ts and never applied on their own.
+// It needs the intent reader (F3) to read lines as tasks and dates as
+// events from core through wasm, and `web.read` (F7) to title a pasted
+// address. Both editors' paste handlers call it with the pasted text and
+// where it landed once those exist; until then it offers nothing.
+export interface PasteOffer {
+  kind: "tasks" | "card" | "event";
+  // The pasted text the offer reads, as offsets into `text`.
+  from: number;
+  to: number;
+}
+
+export function pasteOffers(_text: string): PasteOffer[] {
+  return [];
+}

@@ -17,6 +17,7 @@
 
 mod columns;
 mod date_links;
+pub mod highlight;
 mod html;
 mod note_links;
 pub mod publish;

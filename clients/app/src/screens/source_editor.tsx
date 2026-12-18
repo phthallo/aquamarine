@@ -9,11 +9,14 @@ import { referenceMarkdown } from "../references";
 import { referencePicker, WIKILINK_CLAIM, type ReferenceSource } from "./reference_picker";
 import { noteLinkMarkdown } from "../note_links";
 import { firstLine, type AttachmentSource } from "./page_editor_common";
+import { sourceTextBefore, sourceTriggerHint } from "../editor/source_trigger";
+import { COARSE, useMedia } from "../ui/responsive";
 
 // Source mode: the whole body, frontmatter included, as Markdown text.
 export function SourceEditor(props: { body: string; onBody: (body: string) => void; references?: ReferenceSource | null; suggest?: SuggestSource | null; attachments?: AttachmentSource | null; suggestRef?: (openAtCaret: () => void) => void; ref?: (focus: () => void) => void }) {
   let host!: HTMLDivElement;
   let view: SourceView | undefined;
+  const coarse = useMedia(COARSE);
   const suggestions = noteSuggestions(() => props.suggest ?? null, {
     link(from, to, link) {
       view?.dispatch({ changes: { from, to, insert: link.markdown }, scrollIntoView: true, userEvent: "input.complete" });
@@ -51,12 +54,13 @@ export function SourceEditor(props: { body: string; onBody: (body: string) => vo
     view.dispatch({ changes: { from, to, insert }, selection: { anchor: from + insert.length }, scrollIntoView: true, userEvent: "input.complete" });
     view.focus();
   });
+  // The line up to the cursor, outside code and addresses.
   function typed(v: SourceView) {
     const head = v.state.selection.main;
-    if (!head.empty || !v.hasFocus) return null;
-    const line = v.state.doc.lineAt(head.head);
+    const before = sourceTextBefore(v.state);
+    if (before == null || !v.hasFocus) return null;
     return {
-      before: line.text.slice(0, head.head - line.from),
+      before,
       from: (length: number) => head.head - length,
       to: head.head,
       coords: (pos: number) => v.coordsAtPos(pos),
@@ -104,7 +108,7 @@ export function SourceEditor(props: { body: string; onBody: (body: string) => vo
       onFiles: props.attachments ? addFiles : undefined,
       onKey: (e) => picker.key(e) || suggestions.key(e),
       onCursor: (v) => picker.update(typed(v)),
-      extensions: [sourceSuggestions(suggestions.hooks)]
+      extensions: [sourceSuggestions(suggestions.hooks), sourceTriggerHint({ chars: () => picker.chars(), shown: () => !coarse(), onOpen: (v) => picker.openHere(typed(v)) })]
     });
     view.contentDOM.addEventListener("blur", (e) => { if (!suggestions.holdsFocus(e.relatedTarget)) suggestions.close(); });
     const scrolled = (e: Event) => suggestions.scrolled(e.target);

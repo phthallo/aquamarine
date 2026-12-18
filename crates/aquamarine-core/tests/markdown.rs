@@ -461,6 +461,23 @@ fn published_pages_leave_out_comments_and_keep_fenced_code() {
 }
 
 #[test]
+fn fenced_code_in_a_known_language_gets_token_spans_on_published_pages() {
+    let source =
+        "```ts\nconst a = \"<b>\"; // [[Secret plan]] %%x%%\n```\n\n```text\nconst a\n```\n";
+    let html = publish::render(&publish::snapshot(source), resolve);
+    assert!(
+        html.contains("<pre><code class=\"language-ts\"><span class=\"tok-keyword\">const</span> a = <span class=\"tok-string\">&quot;&lt;b&gt;&quot;</span>; <span class=\"tok-comment\">// [[Secret plan]] %%x%%</span>\n</code></pre>"),
+        "{html}"
+    );
+    assert!(
+        html.contains("<pre><code class=\"language-text\">const a\n</code></pre>"),
+        "{html}"
+    );
+    let class = render_html("```\"><script>\nx\n```\n", &RenderOptions::default());
+    assert!(!class.contains("<script>"), "{class}");
+}
+
+#[test]
 fn a_wikilink_that_runs_into_code_is_text() {
     let source = "[[\n\n```%%]]";
     assert!(parse(source).wikilinks().is_empty());

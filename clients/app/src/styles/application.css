@@ -41,6 +41,12 @@
   --hue-orange: #c4520f; --hue-orange-dark: #f5a26e;
   /* A calendar event with no colour of its own: blue, light or dark like a blue one. */
   --hue-event: var(--hue-blue);
+  /* Fenced code (core markdown/highlight.rs): a hue a fifth of the way to
+     the ink keeps 4.5:1 on --surface in every style preset. */
+  --code-keyword: color-mix(in srgb, var(--hue-violet) 80%, var(--ink));
+  --code-string: color-mix(in srgb, var(--hue-green) 80%, var(--ink));
+  --code-number: color-mix(in srgb, var(--hue-blue) 80%, var(--ink));
+  --code-comment: var(--ink-2);
   /* Fills that carry text. The brand orange (--dusk-4) is too light for
      4.5:1 with white or navy text, so fills use a deeper orange. */
   --accent: #c4520f;
@@ -168,6 +174,9 @@
   --select-tint: #8a93a6;
   --scrim: rgb(0 0 0 / 0.6);
   --hue-event: var(--hue-blue-dark);
+  --code-keyword: color-mix(in srgb, var(--hue-violet-dark) 80%, var(--ink));
+  --code-string: color-mix(in srgb, var(--hue-green-dark) 80%, var(--ink));
+  --code-number: color-mix(in srgb, var(--hue-blue-dark) 80%, var(--ink));
   color-scheme: dark;
 }
 
@@ -192,6 +201,9 @@
     --select-tint: #8a93a6;
     --scrim: rgb(0 0 0 / 0.6);
     --hue-event: var(--hue-blue-dark);
+    --code-keyword: color-mix(in srgb, var(--hue-violet-dark) 80%, var(--ink));
+    --code-string: color-mix(in srgb, var(--hue-green-dark) 80%, var(--ink));
+    --code-number: color-mix(in srgb, var(--hue-blue-dark) 80%, var(--ink));
     color-scheme: dark;
   }
 }

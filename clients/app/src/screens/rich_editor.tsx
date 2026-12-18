@@ -6,7 +6,9 @@ import type { EditorView as RichView } from "prosemirror-view";
 import { schema, fromMarkdown, noteLinkNode, toMarkdown, type Parsed } from "../editor/markdown_doc";
 import { active, createState, createView, insertBlock, markRange, replaceState, runFormat, setLink, KEYS, STEPS, type Format, type TableAction } from "../editor/rich";
 import { markPulse } from "../editor/pulse";
-import { slashAt, slashHint } from "../editor/slash";
+import { slashAt, slashHint, textBeforeCaret, triggerHint } from "../editor/slash";
+import { triggerInsert } from "../editor/triggers";
+import { codeHighlight } from "../editor/code_highlight_rich";
 import { refreshRichSuggestions, richSuggestions } from "../editor/suggest_rich";
 import { noteSuggestions, type SuggestSource } from "./note_suggestions";
 import { afterFrontmatter, render, splitFrontmatter } from "../markdown";
@@ -15,7 +17,7 @@ import { firstLine, type AttachmentSource, type Open } from "./page_editor_commo
 import { NodeSelection, TextSelection } from "prosemirror-state";
 import { splitBlock } from "prosemirror-commands";
 import { parseAnyRef, referenceHref, referenceLabel, referenceMarkdown } from "../references";
-import { referencePicker, WIKILINK_CLAIM, type ReferenceSource } from "./reference_picker";
+import { MENTION, PROJECT, referencePicker, WIKILINK_CLAIM, type ReferenceSource } from "./reference_picker";
 import { CaretMenu, stepIndex } from "./caret_menu";
 import { noteLinkMarkdown } from "../note_links";
 import { IconButton } from "~/ui/icon-button";
@@ -72,16 +74,26 @@ interface InsertItem { label: string; trigger?: string; run: (v: RichView) => vo
 const CORE = WIKILINK_CLAIM.extensionId;
 const CORE_LABELS: Record<string, string> = { task: "Task", event: "Event" };
 
-// "Link to" rows: a note `[[`, then each claim's prefix or keyword, which
-// opens the record picker as if typed.
-function linkTriggers(source: ReferenceSource): InsertItem[] {
-  const rows: [string, string][] = source.notes ? [["Note", WIKILINK_CLAIM.prefix]] : [];
+// "Link to" rows: a note `[[`, a mention `@`, a project `+`, then each
+// other claim's prefix or keyword, which opens the record picker as if
+// typed. `open` opens it on a trigger character, which typed alone waits for Tab.
+function linkTriggers(source: ReferenceSource, open: (v: RichView) => void): InsertItem[] {
+  const rows: [string, string][] = [...(source.notes ? [["Note", WIKILINK_CLAIM.prefix] as [string, string]] : []), ["Mention", MENTION], ["Project", PROJECT]];
   for (const claim of source.claims()) {
     const trigger = claim.prefix || (claim.keyword ? `${claim.keyword}:` : "");
     if (!trigger || rows.some(([, t]) => t === trigger) || (claim.extensionId === CORE && !CORE_LABELS[claim.keyword ?? ""])) continue;
     rows.push([claim.extensionId === CORE ? CORE_LABELS[claim.keyword!]! : claim.extensionName, trigger]);
   }
-  return rows.map(([label, trigger]) => ({ label, trigger, run: (v) => v.dispatch(v.state.tr.insertText(trigger).scrollIntoView()) }));
+  return rows.map(([label, trigger]) => ({
+    label,
+    trigger,
+    run: (v) => {
+      v.focus();
+      const text = trigger === WIKILINK_CLAIM.prefix ? trigger : triggerInsert(textBeforeCaret(v.state), trigger);
+      v.dispatch(v.state.tr.insertText(text).scrollIntoView());
+      if (trigger.length === 1) open(v);
+    }
+  }));
 }
 
 function scrollParent(el: HTMLElement): HTMLElement | null {
@@ -186,7 +198,16 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
   });
 
   props.suggestRef?.(suggestions.openAtCaret);
-  const options = { placeholder: "Start writing", exists: (title: string) => props.exists(title), plugins: [richSuggestions(suggestions.hooks), slashHint({ shown: () => !coarse(), onOpen: (from) => { if (view) openInsert(view, from); } })] };
+  const options = {
+    placeholder: "Start writing",
+    exists: (title: string) => props.exists(title),
+    plugins: [
+      richSuggestions(suggestions.hooks),
+      slashHint({ shown: () => !coarse(), onOpen: (from) => { if (view) openInsert(view, from); } }),
+      triggerHint({ chars: () => picker.chars(), shown: () => !coarse(), onOpen: () => { if (view) picker.openHere(typed(view)); } }),
+      codeHighlight()
+    ]
+  };
 
   const picker = referencePicker(() => props.references ?? null, (from, to, claim, match) => {
     if (!view) return;
@@ -204,12 +225,11 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
 
   // The text of the block up to the cursor, outside code and links.
   function typed(v: RichView) {
+    const before = textBeforeCaret(v.state);
+    if (before == null || !v.hasFocus()) return null;
     const { selection } = v.state;
-    const $from = selection.$from;
-    const marks = [...$from.marks(), ...($from.nodeBefore?.marks || [])];
-    if (!selection.empty || !v.hasFocus() || !$from.parent.isTextblock || $from.parent.type.spec.code || marks.some((m) => m.type === schema.marks.link || m.type === schema.marks.code)) return null;
     return {
-      before: $from.parent.textBetween(0, $from.parentOffset, undefined, "￼"),
+      before,
       from: (length: number) => selection.from - length,
       to: selection.from,
       coords: (pos: number) => v.coordsAtPos(pos),
@@ -438,7 +458,7 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
       ] : []),
       // These formats toggle, so they leave the list where the caret already has them.
       ...(["callout", "task"] as const).filter((f) => !view || !active(view.state, f)).map((f) => ({ label: f === "callout" ? "Callout" : "Task list", run: (v: RichView) => runFormat(v, f) })),
-      ...(props.references ? linkTriggers(props.references) : [])
+      ...(props.references ? linkTriggers(props.references, (v) => picker.openHere(typed(v))) : [])
     ];
     const q = insertQuery()?.trim().toLowerCase() ?? "";
     return q ? all.filter((item) => item.label.toLowerCase().split(" ").some((w) => w.startsWith(q)) || item.label.toLowerCase().startsWith(q)) : all;

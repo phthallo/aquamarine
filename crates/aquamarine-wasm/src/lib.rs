@@ -12,6 +12,7 @@ use aquamarine_core::dates::{
     DateOrder, DatePhrase, daily_title_matches, day_patterns, intent, phrases,
 };
 use aquamarine_core::estimate;
+use aquamarine_core::markdown::highlight;
 use aquamarine_core::note_write::log;
 use aquamarine_core::plan;
 use aquamarine_core::recurrence::{Freq, Rule};
@@ -376,6 +377,22 @@ pub fn task_estimate(
             Some((title, minutes))
         });
     estimate::task_estimate(title, done).unwrap_or(0) as f64
+}
+
+/// The coloured runs of a fenced code block (markdown/highlight.rs) for
+/// code_highlight.ts, flat as (from, to, kind) triples.
+#[wasm_bindgen]
+pub fn code_tokens(lang: &str, code: &str) -> Vec<u32> {
+    let tokens = highlight::code_tokens(lang, code);
+    if tokens.is_empty() {
+        return Vec::new();
+    }
+    let units = Utf16Offsets::new(code);
+    let unit = |byte: usize| u32::try_from(units.at(byte)).unwrap_or(u32::MAX);
+    tokens
+        .into_iter()
+        .flat_map(|(r, kind)| [unit(r.start), unit(r.end), kind.index()])
+        .collect()
 }
 
 fn day(text: &str) -> Option<NaiveDate> {

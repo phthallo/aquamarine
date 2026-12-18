@@ -1904,7 +1904,14 @@ a.record-card.missing { color: var(--ink-3); font-style: italic; }
 .ref-picker kbd.ref-sub { margin-left: auto; font-family: var(--font-mono); }
 @media (pointer: coarse) { .ref-picker .ref-option { min-height: 44px; align-items: center; } }
 .format-menu button.insert { gap: 4px; padding: 0 8px; }
-/* "Tab to insert" after a slash typed at a line start. */
+/* Fenced code tokens (editor/code_highlight.ts). On e-ink, weight stands in for colour. */
+.tok-keyword { color: var(--code-keyword); }
+.tok-string { color: var(--code-string); }
+.tok-number { color: var(--code-number); }
+.tok-comment { color: var(--code-comment); font-style: italic; }
+:root[data-eink="on"] :is(.tok-keyword, .tok-string, .tok-number, .tok-comment) { color: inherit; }
+:root[data-eink="on"] .tok-keyword { font-weight: 700; }
+/* "Tab to insert" after a slash, and "Tab to link" after `@` or `+`, typed alone. */
 .slash-hint { margin-left: 6px; color: var(--ink-3); font-family: var(--font); font-size: var(--text-xs); font-weight: normal; font-style: normal; pointer-events: none; user-select: none; white-space: nowrap; }
 .doc .suggest { text-decoration: underline dotted var(--ink-3); text-decoration-thickness: 1px; text-underline-offset: 3px; cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { .doc .suggest:hover { text-decoration-color: var(--accent); } }

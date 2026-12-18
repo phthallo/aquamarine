@@ -4210,6 +4210,52 @@ describe("note references", () => {
     screen.dispose!();
   });
 
+  it("lists people, notes and tasks after @ and projects after +, opening on Tab or a name, and never in code or mid-word", async () => {
+    const references = [{ prefix: "@", icon: "user", collection: "people", title: "name", view: "people" }];
+    const { call, store, server } = await running("", [], { collections: { people: { schema: { type: "object" } } }, references });
+    const ann = (await call("records.create", "people", { name: "Ann Lee" })) as { id: string };
+    server.state.pages.push(
+      { id: "n1", title: "Met", body: "", updated_at: "2026-11-01T10:00:00Z" },
+      { id: "n2", title: "Annual review", body: "", updated_at: "2026-11-01T10:00:00Z" }
+    );
+    server.state.tasks.push({ id: "t1", title: "Annotate draft", status: "inbox", record_refs: [] });
+    server.state.projects.push({ id: "pr1", name: "Garden", color: "gray", keyword: null, archived_at: null, position: 0 });
+    await store.refresh();
+    const nav = { page: vi.fn(), newPage: vi.fn(), replace: vi.fn(), go: vi.fn() } as unknown as Nav;
+    const { screen, view, options, enter, typeAtEnd } = await sourceEditor(store, nav, "n1");
+    const tab = () => view.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }));
+    const hint = () => screen.el.querySelector(".source-host .slash-hint")?.textContent ?? null;
+
+    typeAtEnd("with @");
+    expect(hint()).toBe("Tab to link");
+    await settle();
+    expect(document.querySelector(".ref-picker")).toBeNull();
+    tab();
+    await vi.waitFor(() => expect(options().length).toBeGreaterThan(0));
+    typeAtEnd("ann");
+    await vi.waitFor(() => expect(options()).toEqual(["[icon]Ann Lee", "[icon]Annual review", "[icon]Annotate draft"]));
+    view.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    enter();
+    expect(view.state.doc.toString()).toBe("with [[Annual review]]");
+
+    typeAtEnd(" and @ann");
+    await vi.waitFor(() => expect(options()[0]).toBe("[icon]Ann Lee"));
+    enter();
+    typeAtEnd("for +gar");
+    await vi.waitFor(() => expect(options()).toEqual(["[icon]Garden"]));
+    enter();
+    expect(view.state.doc.toString()).toBe(`with [[Annual review]] and [@Ann Lee](aquamarine:probe/${ann.id}) for [Garden](aquamarine:aquamarine/project-pr1) `);
+
+    // `back` puts the cursor that many characters before the end.
+    for (const [text, back] of [["\nmail a@ann", 0], ["\nC++", 0], ["\nsee x/@ann", 0], ["\ncall +61 400", 0], ["\nscore +1", 0],["\nrun `a @` now", 5], ["\n```\n@", 0]] as const) {
+      typeAtEnd(text);
+      view.dispatch({ selection: { anchor: view.state.doc.length - back } });
+      await settle();
+      expect([text, hint(), document.querySelector(".ref-picker")]).toEqual([text, null, null]);
+    }
+    screen.dispose!();
+  });
+
   it("lists the notes, tasks, events and records that link a record in the extension's view without the extension reading them", async () => {
     const { host, store, server, call } = await running(`
       aquamarine.views.register({ id: "v", name: "V", render: ({ path }) => aquamarine.ui.mentions(path, { empty: "Nobody yet" }) });

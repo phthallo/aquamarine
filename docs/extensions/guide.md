@@ -308,12 +308,16 @@ A collection can be linked from notes, tasks and calendar events. Add
   `subtitle` is optional.
 - `view` is the `id` of the view that opens a record.
 
-When the person types the prefix or keyword in a note, a picker lists the extension's
-records. Choosing one inserts a link such as
+When the person types the prefix and then a letter, or the prefix and Tab,
+or the keyword, a picker lists the extension's records. A prefix inside
+code, in an address or straight after a letter opens nothing. Choosing a
+record inserts a link such as
 `[@Anna](aquamarine:people/<record id>)`. The editor shows it as a pill
 with the record's current name. A rename shows in every note. If
 several extensions claim the same prefix, the editor first asks which one
-to use. Each extension can claim a prefix once.
+to use, except for `@`: its list holds the records of every extension
+that claims it, with notes and tasks. `+` belongs to the app (projects)
+and can't be claimed. Each extension can claim a prefix once.
 
 Opening a reference opens the extension's view at the record id, so the
 view's `render({ path })` gets the id as its path. Your list rows should

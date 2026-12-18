@@ -5,7 +5,10 @@ import { undo } from "prosemirror-history";
 import { fromMarkdown, noteLinkNode, toMarkdown, schema } from "../src/editor/markdown_doc";
 import { setLinkStyle } from "../src/note_links";
 import { createState, createView, command, insertBlock, replaceState, setLink, tableActions, type Format } from "../src/editor/rich";
-import { slashHint } from "../src/editor/slash";
+import { slashHint, triggerHint } from "../src/editor/slash";
+import { bareTrigger, triggerInsert } from "../src/editor/triggers";
+import { codeHighlight } from "../src/editor/code_highlight_rich";
+import { wasmReady } from "../src/wasm";
 import { cellAt } from "../src/editor/tables";
 import { PULSE_MS } from "../src/editor/pulse";
 import { growSelection, shrinkSelection } from "../src/editor/scopes";
@@ -639,6 +642,51 @@ describe("the insert menu", () => {
     const { view, hint } = slashView("/\n", "/", false);
     expect(hint()).toBeNull();
     view.destroy();
+  });
+
+  it("colours a code block in a known language without changing its text", async () => {
+    await wasmReady;
+    const source = "```ts\nconst a = 1 // x\n```\n\n```\nconst b\n```\n";
+    const parsed = fromMarkdown(source);
+    const view = new EditorView(document.createElement("div"), { state: createState(parsed.doc, { placeholder: "", plugins: [codeHighlight()] }) });
+    expect([...view.dom.querySelectorAll("[class^='tok-']")].map((s) => [s.className, s.textContent])).toEqual([["tok-keyword", "const"], ["tok-number", "1"], ["tok-comment", "// x"]]);
+    expect(toMarkdown(view.state.doc, parsed)).toBe(source);
+    view.destroy();
+  });
+
+  it.each([
+    ["@ at a line start", "@\n", "@", true],
+    ["+ after a space", "for +\n", "for +", true],
+    ["@ after a bracket", "(@\n", "(@", true],
+    ["in an address", "mail a@\n", "a@", false],
+    ["after a plus", "C++\n", "C++", false],
+    ["after a slash", "x/@\n", "x/@", false],
+    ["in a code block", "```\n@\n```\n", "@", false],
+    ["in inline code", "Run `a @` now\n", "a @", false],
+    ["in a link", "[see @](https://x.test)\n", "see @", false],
+    ["with a name typed after it", "@an\n", "@an", false]
+  ])("shows Tab to link after a record trigger %s: %s", (_name, source, after, shown) => {
+    const parsed = fromMarkdown(source);
+    const opened: number[] = [];
+    const plugin = triggerHint({ chars: () => "@+", shown: () => true, onOpen: (from) => opened.push(from) });
+    const view = new EditorView(document.createElement("div"), { state: createState(parsed.doc, { placeholder: "", plugins: [plugin] }) });
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, find(view.state, after).to)));
+    expect(view.dom.querySelector(".slash-hint")?.textContent ?? null).toBe(shown ? "Tab to link" : null);
+    expect(!!view.someProp("handleKeyDown", (f) => f(view, new KeyboardEvent("keydown", { key: "Tab" })))).toBe(shown);
+    expect(opened).toEqual(shown ? [find(view.state, after).to - 1] : []);
+    view.destroy();
+  });
+
+  it.each([
+    ["after a word", "Ask", "@", "Ask @"],
+    ["after a space", "Ask ", "+", "Ask +"],
+    ["after a bracket", "(", "@", "(@"],
+    ["at the start of a line", "", "@", "@"],
+    ["in code, where the editor reads no text", null, "+", "+"]
+  ] as const)("inserts a trigger picked from a menu %s so it counts: %s", (_name, before, trigger, line) => {
+    const text = triggerInsert(before, trigger);
+    expect((before ?? "") + text).toBe(line);
+    if (before !== null) expect(bareTrigger(before + text, trigger)).toBe(true);
   });
 
   it.each([

@@ -62,6 +62,7 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Reach:** a note row in Notes, a wikilink or reference, or New note; `page/new` starts an empty note.
 - **Route:** `go page/<id>` (for example `go page/new`)
 - **Proof:** `pages.test.tsx`, `note_history.test.tsx`, `publish.test.tsx`, `wikilink_rename.test.ts`; `node script/drive.mjs go page/new screenshot /tmp/x.png`
+- **In the editor:** `@` then Tab (or a name) links a person, note or task, and `+` links a project (`reference_picker.tsx`; `editor.test.ts` "shows Tab to link after a record trigger …", `extensions.test.tsx` "lists people, notes and tasks after @ …"). Fenced code in a known language is coloured in edit mode, read mode and on published pages by core's `markdown/highlight.rs` (`cargo test -p aquamarine-core highlight`, `--test markdown fenced_code`; `editor.test.ts` "colours a code block …", `markdown.test.js` "colours fenced code …").
 
 ### Tag
 - **Reach:** a tag chip on a task, note or card, or a tag in the sidebar or Settings Tags.

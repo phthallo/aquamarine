@@ -150,7 +150,7 @@ After any of these the note is in the state it was in before, or in the new stat
 - **Deleting a workspace** with published notes asks for confirmation first.
 - **Leaving the workspace.** The first publisher's name stays on the notes they published.
 - **Properties.** Aliased links in shown properties show only their alias, and their targets are checked like body links.
-- **Markdown on the public page.** Footnotes render, `%%` and `<!-- -->` comments are removed, wikilinks, highlights and callouts of any type are read only outside code, and remote images load. Raw HTML is shown as escaped text except a short list of inline formatting tags, and only http, https, mailto and relative links stay links. In the app, read mode matches the first group and differs on the second ([page editor](page-editor.md#edge-cases)).
+- **Markdown on the public page.** Footnotes render, `%%` and `<!-- -->` comments are removed, wikilinks, highlights and callouts of any type are read only outside code, fenced code in a known language is coloured as in the app ([page editor](page-editor.md)), and remote images load. Raw HTML is shown as escaped text except a short list of inline formatting tags, and only http, https, mailto and relative links stay links. In the app, read mode matches the first group and differs on the second ([page editor](page-editor.md#edge-cases)).
 
 ## Open questions and verification
 
