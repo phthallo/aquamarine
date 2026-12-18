@@ -783,6 +783,11 @@ export interface AiAction {
   error: string | null;
   // The record the change made or changed, once accepted.
   result?: { id?: string } | null;
+  // The earlier changes of the same run whose records this one uses
+  // (`new:<id>` in its arguments).
+  depends_on?: string[];
+  // Once accepted, the id of the record the change made.
+  created_id?: string | null;
   remote: boolean;
   server: string | null;
   undoable: boolean;
@@ -1126,7 +1131,8 @@ export interface DeviceTool { name: string; description: string; input_schema: R
 export interface DeviceLoopOffer { run_id: string; instructions: string; system_prompt: string; provider_id: string | null; tools: DeviceTool[]; opening?: string }
 
 export interface DeviceToolCall { id: string; name: string; arguments: unknown }
-export interface DeviceToolResult { id: string; content: unknown; is_error: boolean }
+// `quarantine`: outside text the device reads into notes before the run sees it.
+export interface DeviceToolResult { id: string; content: unknown; is_error: boolean; quarantine?: { source: unknown; text: unknown } }
 
 // GET /ai/providers/:id/key. Held in memory for one run only.
 export interface ProviderKey { kind: "anthropic" | "openai"; base_url: string; model: string; api_key: string | null }

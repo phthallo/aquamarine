@@ -7,6 +7,8 @@
 import { ApiError, type Api } from "./api";
 import { inTauri } from "./platform";
 import type { DeviceLoopOffer, DeviceTool, DeviceToolCall, DeviceToolResult, ProviderKey } from "./types";
+import { wasmReady } from "./wasm";
+import { reader_body, reader_failed, reader_notes } from "./wasm/aquamarine_wasm.js";
 
 // `agent::MAX_STEPS`: the server refuses tool calls after this many requests.
 const MAX_STEPS = 10;
@@ -183,6 +185,25 @@ function errorText(e: unknown) {
 
 const ended = (e: unknown) => e instanceof ApiError && e.status === 409;
 
+// `agent::read_into_notes`: outside text the server sent goes to a reader
+// request with no tools, whose notes take the result's place. A provider
+// failure leaves the note that says so.
+async function readIntoNotes(fetchFn: ProviderFetch, key: ProviderKey, result: DeviceToolResult): Promise<DeviceToolResult> {
+  const quarantine = result.quarantine;
+  if (!quarantine) return result;
+  await wasmReady;
+  const source = asText(quarantine.source);
+  const body = JSON.parse(reader_body(key.kind, key.model, source, asText(quarantine.text)));
+  let answer = "";
+  try {
+    answer = (await providerTurn(fetchFn, key, body)).text;
+  } catch (e) {
+    if (!(e instanceof ProviderError)) throw e;
+  }
+  const notes = reader_notes(answer, source);
+  return { id: result.id, content: notes ?? reader_failed(), is_error: notes == null };
+}
+
 // The loop of a started run, to its end. `userText` is the first user
 // message. `unreachable`: the provider's base URL, when no request to it
 // got a response.
@@ -222,7 +243,9 @@ async function loop(api: Api, offer: DeviceLoopOffer, userText: string, used: { 
     if (!blank(turn.text)) said = turn.text;
     const sent = turn.calls.slice(0, CALLS_PER_REQUEST);
     const { results } = await api.deviceToolCalls(offer.run_id, sent);
-    const byId = new Map(results.map((r: DeviceToolResult) => [r.id, r]));
+    const read: DeviceToolResult[] = [];
+    for (const r of results) read.push(await readIntoNotes(fetchFn, key, r));
+    const byId = new Map(read.map((r) => [r.id, r]));
     const answered: Result[] = turn.calls.map((call, i) => {
       const r = i < CALLS_PER_REQUEST ? byId.get(call.id) : undefined;
       if (r) return { id: call.id, content: r.content, error: !!r.is_error };

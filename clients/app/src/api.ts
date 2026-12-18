@@ -744,7 +744,9 @@ export class Api {
   }
   // Decides each action in order on the server; one failing leaves the rest decided.
   // `records`: by action id, proposed extension records the extension host sealed.
-  async decideAiActions(actions: AiAction[], decision: "accept" | "skip" | "undo", records: Record<string, SealedRecord> = {}) {
+  // `together`: one transaction, in the order the changes were made (undo
+  // newest first), each change using what the earlier ones made.
+  async decideAiActions(actions: AiAction[], decision: "accept" | "skip" | "undo", records: Record<string, SealedRecord> = {}, together = false) {
     const sealed: Record<string, SealedRecord> = { ...records };
     if (decision === "accept" && actions.some((a) => a.tool === "events_create") && (await this.sealing?.encrypts("calendar_events"))) {
       for (const action of actions.filter((a) => a.tool === "events_create")) {
@@ -754,7 +756,7 @@ export class Api {
       }
     }
     return this.post<{ results: { id: string; status: number; action?: AiAction; error?: string }[] }>("/ai/actions/batch", {
-      ids: actions.map((a) => a.id), decision, ...(Object.keys(sealed).length ? { sealed } : {})
+      ids: actions.map((a) => a.id), decision, ...(Object.keys(sealed).length ? { sealed } : {}), ...(together ? { together: true } : {})
     });
   }
   editAiAction(id: string, args: Record<string, unknown>) { return this.patch<AiAction>(`/ai/actions/${id}`, { arguments: args }); }

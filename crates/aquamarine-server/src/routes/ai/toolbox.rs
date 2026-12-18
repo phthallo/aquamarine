@@ -3,6 +3,7 @@
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use aquamarine_core::labels::{self, Kind, Labels, Rule, SendRules, Setting, Sink, Verdict};
 use aquamarine_core::messages::AfterRead;
 
 use chrono_tz::Tz;
@@ -175,6 +176,36 @@ impl Tool {
             (Some(server), Some(remote)) => format!("{}__{remote}", server.id),
             _ => self.name.clone(),
         }
+    }
+
+    /// Where the call's arguments end up.
+    pub(super) fn sink(&self) -> Sink {
+        if self.server.is_some() || self.name == WEB_FETCH || self.name == WEB_SEARCH {
+            Sink::Outbound
+        } else if matches!(self.name.as_str(), "notes_publish" | "notes_unpublish") {
+            Sink::Publish
+        } else if self.write {
+            Sink::Workspace
+        } else {
+            Sink::None
+        }
+    }
+
+    pub(super) fn kind(&self) -> Kind {
+        if self.server.is_some() {
+            Kind::Remote
+        } else if self.name == WEB_FETCH {
+            Kind::WebFetch
+        } else if self.name == WEB_SEARCH {
+            Kind::WebSearch
+        } else {
+            Kind::Own
+        }
+    }
+
+    /// Whether what the call answers comes from outside the workspace.
+    pub(super) fn reads_outside(&self) -> bool {
+        self.kind() != Kind::Own
     }
 
     /// The input reduced to the fields the tool declares.
@@ -495,6 +526,41 @@ pub(super) struct Toolbox {
     /// For a capture run: the links in the user's message, the only pages
     /// its `web_fetch` may read.
     links: Option<Vec<String>>,
+    /// Set once a call answered text from outside the workspace, or from
+    /// the run's row; never cleared.
+    outside: AtomicBool,
+    /// The member's send settings, or the workflow's override of them.
+    rules: SendRules,
+    /// The workflow's own send settings, which a receipt names in place of
+    /// the member's; null for none.
+    workflow_rules: Value,
+}
+
+/// The member preferences behind the two send settings.
+pub(crate) const AFTER_OUTSIDE_PREF: &str = "ai_after_outside_send";
+pub(crate) const AFTER_SEALED_PREF: &str = "ai_after_sealed_send";
+
+/// The send settings: each of `workflow`'s (`{after_outside, after_sealed}`)
+/// that is set, else the member's preference, else the default.
+pub(super) fn send_rules(preferences: &Value, workflow: &Value) -> SendRules {
+    let defaults = SendRules::default();
+    let pick = |own: &str, pref: &str, default: Rule| {
+        workflow
+            .get(own)
+            .and_then(Value::as_str)
+            .and_then(Rule::parse)
+            .or_else(|| {
+                preferences
+                    .get(pref)
+                    .and_then(Value::as_str)
+                    .and_then(Rule::parse)
+            })
+            .unwrap_or(default)
+    };
+    SendRules {
+        after_outside: pick("after_outside", AFTER_OUTSIDE_PREF, defaults.after_outside),
+        after_sealed: pick("after_sealed", AFTER_SEALED_PREF, defaults.after_sealed),
+    }
 }
 
 /// What `search` reads, so all of them are needed for it.
@@ -515,7 +581,11 @@ pub(crate) fn kind_label(extension: &str, collection: &str) -> String {
 /// tool. Extension tools by `read:extensions` or `write:extensions`, or
 /// those scopes narrowed to that extension.
 fn scopes_allow(tool: &Tool, scope: Option<&str>, scopes: &[String]) -> bool {
-    if tool.server.is_some() || tool.name == WEB_FETCH || tool.name == WEB_SEARCH {
+    let limited = labels::Run {
+        limited: true,
+        ..labels::Run::default()
+    };
+    if labels::decide(&limited, tool.sink(), tool.kind()).rule == Rule::Block {
         return false;
     }
     let has = |s: &str| scopes.iter().any(|granted| crate::auth::covers(granted, s));
@@ -617,6 +687,7 @@ impl Toolbox {
         let user = author.id;
         let mut tools = own_tools(conn, account).await?;
         let others = server_tools(conn, user, &tools).await?;
+        let rules = send_rules(&author.preferences, &Value::Null);
         let search = web_search::find(conn, user).await?;
         if search.is_some() {
             tools.push(Tool {
@@ -655,7 +726,71 @@ impl Toolbox {
             limited: None,
             caller: None,
             links: None,
+            outside: AtomicBool::new(false),
+            rules,
+            workflow_rules: Value::Null,
         })
+    }
+
+    /// A workflow's own send settings, where it has any, in place of the
+    /// member's.
+    pub(super) fn workflow_rules(&mut self, stored: &Value) {
+        if stored.as_object().is_some_and(|o| !o.is_empty()) {
+            self.rules = send_rules(&self.author.preferences, stored);
+            self.workflow_rules = stored.clone();
+        }
+    }
+
+    /// What the run has read, and what may follow, for the rule table.
+    fn standing(&self) -> labels::Run {
+        labels::Run {
+            labels: Labels {
+                sealed_read: self.has_read(),
+                untrusted_read: self.outside.load(Ordering::SeqCst),
+            },
+            rules: self.rules,
+            limited: self.limited.is_some() || self.caller.is_some(),
+            keyed: self.reads.is_some(),
+            save_after_read: self.after_read.save,
+            search_after_read: self.after_read.search,
+        }
+    }
+
+    /// The rule for a call of `tool` now.
+    pub(super) fn verdict(&self, tool: &Tool) -> Verdict {
+        labels::decide(&self.standing(), tool.sink(), tool.kind())
+    }
+
+    /// What a call held or blocked by `verdict` is told, and what its
+    /// change's receipt says: the setting that decided it.
+    pub(super) fn reason(&self, verdict: Verdict) -> Option<String> {
+        let reason = labels::reason(verdict)?;
+        let key = match verdict.setting {
+            Some(Setting::AfterOutside) => "after_outside",
+            Some(Setting::AfterSealed) => "after_sealed",
+            _ => "",
+        };
+        Some(
+            if self
+                .workflow_rules
+                .get(key)
+                .is_some_and(|rule| rule.is_string())
+            {
+                reason.replace(labels::SETTINGS, "this workflow's settings")
+            } else {
+                reason
+            },
+        )
+    }
+
+    /// Marks the run as having read outside text.
+    pub(super) fn read_outside(&self) {
+        self.outside.store(true, Ordering::SeqCst);
+    }
+
+    /// Whether the run has read outside text.
+    pub(super) fn has_read_outside(&self) -> bool {
+        self.outside.load(Ordering::SeqCst)
     }
 
     /// The system prompt's list of the extensions the member turned on that
@@ -890,10 +1025,9 @@ impl Toolbox {
         format!("Waits for you because this run read encrypted {read} and {changed} not encrypted.")
     }
 
-    /// Whether `web_search` is refused now: the run has read and the grant
-    /// does not allow searching after that.
+    /// Whether `web_search` is refused now, by the rule table.
     fn search_refused(&self) -> bool {
-        self.has_read() && !self.after_read.search
+        labels::decide(&self.standing(), Sink::Outbound, Kind::WebSearch).rule != Rule::Allow
     }
 
     /// Whether a search now uses the grant's permission to search after
@@ -910,7 +1044,7 @@ impl Toolbox {
     /// keyed run, the workflow's for a device run) does not allow saving
     /// after that. The one rule for server, keyed and device runs.
     pub(super) fn holds_plain_saves(&self) -> bool {
-        self.has_read() && !self.after_read.save
+        labels::decide(&self.standing(), Sink::Workspace, Kind::Own).rule != Rule::Allow
     }
 
     /// Whether a plain save now uses the permission to save after reading,
@@ -1714,8 +1848,39 @@ fn moment(text: &str, zone: Tz) -> String {
     }
 }
 
+/// For `new:<id>`, the title or name the proposed create gives its record,
+/// quoted, as "new" when it gives none.
+async fn proposed_title(
+    conn: &mut PgConnection,
+    account: Uuid,
+    id: &str,
+) -> Result<Option<String>, ApiError> {
+    let Some(action) = id
+        .strip_prefix(super::actions::NEW)
+        .and_then(|id| Uuid::parse_str(id.trim()).ok())
+    else {
+        return Ok(None);
+    };
+    let title: Option<Option<String>> = sqlx::query_scalar(
+        "SELECT COALESCE(arguments->>'title', arguments->>'name') FROM ai_actions \
+         WHERE id = $1 AND account_id = $2",
+    )
+    .bind(action)
+    .bind(account)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let title = title.flatten().filter(|t| !params::blank(t));
+    Ok(Some(format!(
+        "new {}",
+        quoted(&title.unwrap_or_else(|| "record".into()))
+    )))
+}
+
 /// `page`: the page's display title, quoted.
 async fn page(conn: &mut PgConnection, account: Uuid, id: &str) -> Result<String, ApiError> {
+    if let Some(title) = proposed_title(conn, account, id).await? {
+        return Ok(title);
+    }
     let title = match Uuid::parse_str(id) {
         Ok(id) => sqlx::query_scalar::<_, Option<String>>(
             "SELECT title FROM pages WHERE account_id = $1 AND id = $2",
@@ -1742,6 +1907,9 @@ async fn named(
     id: &str,
     missing: &str,
 ) -> Result<String, ApiError> {
+    if let Some(title) = proposed_title(conn, account, id).await? {
+        return Ok(title);
+    }
     let found = match Uuid::parse_str(id) {
         Ok(id) => sqlx::query_scalar::<_, Option<String>>(&format!(
             "SELECT {column} FROM {table} WHERE account_id = $1 AND id = $2"

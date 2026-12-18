@@ -12,6 +12,8 @@ use aquamarine_core::agent::{
     Call, Turn, anthropic_turn, now_line, openai_turn, request_body, tool_result_messages,
     user_message,
 };
+use aquamarine_core::labels::{self, Kind, Rule, Sink, Verdict};
+use aquamarine_core::untrusted;
 use axum::http::StatusCode;
 use chrono::{NaiveDate, NaiveDateTime};
 use chrono_tz::Tz;
@@ -722,6 +724,9 @@ async fn drive(
         let answered = calls.answer(made).await;
         *loaded = calls.tools.loaded().to_vec();
         let mut results = answered?;
+        for answer in &mut results {
+            read_into_notes(&provider, answer).await?;
+        }
         for ask in asks.iter().skip(1) {
             results.push(result(&ask.id, "Ask one question at a time.", true));
         }
@@ -970,6 +975,33 @@ async fn prepare(
     if let Some(kinds) = read_encrypted(&run.context) {
         tools.already_read(kinds);
     }
+    // The transcript a reply carries on holds what the earlier run read.
+    let earlier = previous
+        .and_then(|row| row.try_get::<Value, _>("context").ok())
+        .is_some_and(|context| context.get(UNTRUSTED_READ) == Some(&Value::Bool(true)));
+    let marked = run.context.get(UNTRUSTED_READ) == Some(&Value::Bool(true));
+    if earlier || marked {
+        tools.read_outside();
+    }
+    // Kept on this run too, so a reply to it that makes no tool call still
+    // passes the label on.
+    if earlier && !marked {
+        sqlx::query(
+            "UPDATE ai_runs SET context = context || jsonb_build_object($2::text, true) WHERE id = $1",
+        )
+        .bind(run.id)
+        .bind(UNTRUSTED_READ)
+        .execute(&mut *conn)
+        .await?;
+    }
+    if let Some(workflow) = run.workflow_id {
+        let rules: Option<Value> =
+            sqlx::query_scalar("SELECT send_rules FROM workflows WHERE id = $1")
+                .bind(workflow)
+                .fetch_optional(&mut *conn)
+                .await?;
+        tools.workflow_rules(&rules.unwrap_or(Value::Null));
+    }
     Ok((tools, reads))
 }
 
@@ -1055,12 +1087,26 @@ impl Calls<'_> {
                     handle(&mut conn, ws, run, &self.tools, &mut self.seen, call, now).await?;
                 if capture && call.name == toolbox::WEB_FETCH && answer["error"] == json!(false) {
                     let url = call.input.get("url").map(params::to_s).unwrap_or_default();
-                    let text = answer["content"].as_str().unwrap_or_default();
+                    let text = answer["quarantine"]["text"]
+                        .as_str()
+                        .or_else(|| answer["content"].as_str())
+                        .unwrap_or_default();
                     if let Some(block) = blocks::link(url.trim(), text) {
                         blocks::keep(self.shown, block);
                     }
                 }
                 results.push(answer);
+                if self.tools.has_read_outside() && !self.seen.outside_stored {
+                    sqlx::query(
+                        "UPDATE ai_runs SET context = context || jsonb_build_object($2::text, true) \
+                         WHERE id = $1",
+                    )
+                    .bind(run.id)
+                    .bind(UNTRUSTED_READ)
+                    .execute(&mut *conn)
+                    .await?;
+                    self.seen.outside_stored = true;
+                }
                 // Kept on the row once a keyed read opened a copy, so that a
                 // run built again from its row still holds its plain changes.
                 // Written again when a read reaches another kind.
@@ -1096,20 +1142,29 @@ pub(crate) async fn device_offer(pool: &PgPool, id: Uuid) -> Result<Value, ApiEr
         let mut conn = pool.acquire().await?;
         let run = device_run(&mut conn, id).await?;
         let (setting, author) = setting(&mut conn, pool, &run).await?;
-        let (tools, _) = prepare(&mut conn, &run, author, setting.ws.zone, None).await?;
+        let previous = previous_run(&mut conn, &run).await?;
+        let (tools, _) =
+            prepare(&mut conn, &run, author, setting.ws.zone, previous.as_ref()).await?;
         let system = system(&mut conn, &run, &setting, &tools).await?;
         // A runner has no app state to read these from: the zone ends the
         // first user message, and a sealed memory note goes in it only for
         // a member alone in the workspace.
         let alone = alone(&mut conn, run.account_id).await?;
-        Ok::<Value, Stop>(json!({
+        let mut offer = json!({
             "instructions": run.prompt,
             "system_prompt": system,
             "provider_id": run.ai_provider_id.map(|p| p.to_string()),
             "tools": tools.definitions(),
             "time_zone": setting.timezone,
             "alone": alone,
-        }))
+        });
+        // A run asked from the app starts from the first user message the
+        // server's loop would send; a reply retells the earlier runs.
+        if run.workflow_id.is_none() {
+            let follows = previous.is_some();
+            offer["opening"] = json!(first_text(&mut conn, &setting.ws, &run, follows).await?);
+        }
+        Ok::<Value, Stop>(offer)
     }
     .await;
     match offered {
@@ -1225,11 +1280,16 @@ pub(crate) async fn device_calls(
     Ok(answered
         .into_iter()
         .map(|answer| {
-            json!({
+            let mut sent = json!({
                 "id": answer["id"],
                 "content": answer["content"],
                 "is_error": answer["error"],
-            })
+            });
+            // The device runs the reader step with its own provider.
+            if let Some(quarantine) = answer.get("quarantine") {
+                sent["quarantine"] = quarantine.clone();
+            }
+            sent
         })
         .collect())
 }
@@ -1430,6 +1490,44 @@ async fn turn(
     Err(answer)
 }
 
+/// For a tool result that holds outside text (`quarantine`): the reader
+/// step, a request to the run's provider with no tools, turns the text into
+/// notes, which take the result's place. The text itself never reaches the
+/// run with tools, nor its stored transcript.
+async fn read_into_notes(provider: &Provider, answer: &mut Value) -> Result<(), Stop> {
+    let Some(Value::Object(quarantine)) =
+        answer.as_object_mut().and_then(|a| a.remove("quarantine"))
+    else {
+        return Ok(());
+    };
+    let field = |key: &str| {
+        quarantine
+            .get(key)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string()
+    };
+    let (source, text) = (field("source"), field("text"));
+    let body = untrusted::reader_body(provider.kind(), provider.model(), &source, &text);
+    let provider = provider.clone();
+    let read = tokio::task::spawn_blocking(move || {
+        if provider.kind() == "anthropic" {
+            providers::anthropic_messages(&provider, &body).and_then(anthropic_turn)
+        } else {
+            providers::openai_chat(&provider, &body)
+                .and_then(|answer| openai_turn(provider.name(), &answer))
+        }
+    })
+    .await
+    .map_err(|_| Stop::Broken("the reader step panicked"))?;
+    let notes = read
+        .ok()
+        .and_then(|turn| untrusted::reader_notes(&turn.text, &source));
+    answer["error"] = json!(notes.is_none());
+    answer["content"] = json!(notes.unwrap_or_else(|| untrusted::READER_FAILED.to_string()));
+    Ok(())
+}
+
 /// How often the reply text of a streaming turn is stored.
 const PARTIAL_EVERY: Duration = Duration::from_millis(250);
 /// How often a streaming turn looks for a Stop.
@@ -1506,6 +1604,25 @@ async fn previous_run(conn: &mut PgConnection, run: &Run) -> Result<Option<PgRow
     .await
 }
 
+/// The first user message of a run that starts a new transcript: the
+/// context and the time, after the earlier runs retold as text when the run
+/// follows on from them (`follows`). A device that drives the run starts
+/// from the same text.
+async fn first_text(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    run: &Run,
+    follows: bool,
+) -> Result<String, Stop> {
+    let now = now_line(ws.zone, time::now());
+    let text = user_text(conn, ws, run).await?;
+    Ok(if follows {
+        format!("{}\n\n{text}{now}", retold(conn, run).await?)
+    } else {
+        text + &now
+    })
+}
+
 /// `opening`: the transcript this run starts from: the previous run's,
 /// carried on, or a new one with the context. A previous transcript from
 /// another kind of provider is retold as text instead.
@@ -1518,7 +1635,7 @@ async fn opening(
 ) -> Result<Vec<Value>, Stop> {
     let now = now_line(ws.zone, time::now());
     let Some(previous) = previous else {
-        return Ok(vec![user_message(user_text(conn, ws, run).await? + &now)]);
+        return Ok(vec![user_message(first_text(conn, ws, run, false).await?)]);
     };
     let kind: Option<String> = previous.try_get("provider_kind")?;
     let mut transcript = previous
@@ -1529,12 +1646,7 @@ async fn opening(
     // A transcript cleared because the notes are sealed holds nothing to
     // carry on, and its question's tool call is gone with it.
     if kind.as_deref() != Some(provider.kind()) || transcript.is_empty() {
-        let text = format!(
-            "{}\n\n{}{now}",
-            retold(conn, run).await?,
-            user_text(conn, ws, run).await?
-        );
-        return Ok(vec![user_message(text)]);
+        return Ok(vec![user_message(first_text(conn, ws, run, true).await?)]);
     }
     let before: Value = previous.try_get("context")?;
     let before_at: NaiveDateTime = previous.try_get("created_at")?;
@@ -1951,7 +2063,32 @@ async fn handle(
     if input.get("_unparsed").is_some() {
         return Ok(result(&call.id, "The arguments were not valid JSON.", true));
     }
-    if !tool.write {
+    // What the run has read decides whether a call that sends out goes, by
+    // the member's two send settings. Limited and keyed runs, and saves
+    // after an encrypted read, keep their own refusals further on.
+    let verdict = Some(tools.verdict(tool))
+        .filter(|v| {
+            matches!(
+                v.setting,
+                Some(labels::Setting::AfterOutside | labels::Setting::AfterSealed)
+            )
+        })
+        .unwrap_or(Verdict::ALLOW);
+    if verdict.rule == Rule::Block {
+        let why = tools.reason(verdict).unwrap_or_default();
+        return Ok(result(&call.id, format!("Not done. {why}"), true));
+    }
+    // A read a remote server allows without asking waits like a write.
+    let asks_first = verdict.rule == Rule::Ask && tool.server.is_some();
+    if !tool.write && verdict.rule == Rule::Ask && !asks_first {
+        let why = tools.reason(verdict).unwrap_or_default();
+        return Ok(result(
+            &call.id,
+            format!("Not done: a read cannot wait for the person. {why}"),
+            true,
+        ));
+    }
+    if !tool.write && !asks_first {
         if tool.server.is_none() && tool.name == toolbox::WEB_FETCH {
             if seen.fetches >= MAX_FETCHES {
                 return Ok(result(&call.id, FETCH_LIMIT, true));
@@ -1970,9 +2107,49 @@ async fn handle(
         if !error && tool.server.is_none() && tool.name == toolbox::WEB_FETCH {
             seen.fetched = true;
         }
-        return Ok(result(&call.id, text, error));
+        if error || !tool.reads_outside() {
+            return Ok(result(&call.id, text, error));
+        }
+        tools.read_outside();
+        // Another service's answer keeps its ids and fields for the calls
+        // that follow, so it is cleaned and quoted but not read into notes.
+        if tool.server.is_some() {
+            return Ok(result(&call.id, untrusted::wrap(&tool.name, &text), false));
+        }
+        let source = match tool.kind() {
+            Kind::WebSearch => format!(
+                "a web search for {}",
+                input.get("query").map(params::to_s).unwrap_or_default()
+            ),
+            _ => input.get("url").map(params::to_s).unwrap_or_default(),
+        };
+        let mut answer = result(&call.id, QUARANTINED, false);
+        answer["quarantine"] = json!({ "source": source.trim(), "text": untrusted::clean(&text) });
+        return Ok(answer);
     }
     let mut args = tool.sent_args(&input);
+    // A record an earlier change of the conversation proposes is named as
+    // `new:<that change's id>`: written in at once when that change is
+    // already saved, else kept until it is, and this one waits for it.
+    let mut depends_on = Vec::new();
+    let mut waits_on_earlier = false;
+    if tool.server.is_none() {
+        let mut made = Vec::new();
+        for earlier in actions::references(&Value::Object(args.clone())) {
+            match actions::named(conn, run.id, earlier).await? {
+                Ok(actions::Named::Made(id)) => made.push((earlier, id)),
+                Ok(actions::Named::Waiting) => waits_on_earlier = true,
+                Err(problem) => return Ok(result(&call.id, problem, true)),
+            }
+            depends_on.push(earlier);
+        }
+        let mut resolved = Value::Object(args);
+        actions::resolve(&mut resolved, &made);
+        args = match resolved {
+            Value::Object(args) => args,
+            _ => Map::new(),
+        };
+    }
     let mut tool = tool;
     if tool.action_tool() == "tasks_create" && tool.server.is_none() {
         if let Some(problem) = executor::source_problem(conn, ws.account_id, &args).await? {
@@ -2069,6 +2246,7 @@ async fn handle(
         _ => None,
     };
     let mut replaced: Vec<String> = Vec::new();
+    let mut replaced_ids: Vec<Uuid> = Vec::new();
     if let Some((key, Some(value))) = same.filter(|_| tool.server.is_none()) {
         // A replaced note for an encrypted workspace is decided, so its text
         // goes, as when it is accepted or skipped.
@@ -2094,6 +2272,7 @@ async fn handle(
         .await?;
         let ids: Vec<Uuid> = rows.iter().map(|(id, _)| *id).collect();
         actions::forget_keyed(conn, &ids).await?;
+        replaced_ids = ids;
         replaced = rows.into_iter().map(|(_, summary)| summary).collect();
     }
     let replaced = if replaced.is_empty() {
@@ -2131,7 +2310,8 @@ async fn handle(
         && mode(&run.context).capture;
     // A device run's change to a sealed record needs a device to seal it.
     let sealed_record = on_device && tool.extension.is_some();
-    let save = save.filter(|_| !waits && !held && !after_fetch && !sealed_record);
+    let save =
+        save.filter(|_| !waits && !held && !after_fetch && !sealed_record && !waits_on_earlier);
     let by = (run.id, run.user_id, run.account_id);
     let read_at = (on_device && !merges_when_applied(tool))
         .then(|| tools.device_read_at(&args))
@@ -2150,6 +2330,43 @@ async fn handle(
         device_read,
     )
     .await?;
+    if !depends_on.is_empty() {
+        sqlx::query("UPDATE ai_actions SET depends_on = $2 WHERE id = $1")
+            .bind(action)
+            .bind(&depends_on)
+            .execute(&mut *conn)
+            .await?;
+    }
+    for old in replaced_ids {
+        actions::carry_dependents(conn, old, action).await?;
+    }
+    // A change that sends out and waits because of what the run read names
+    // the setting that made it wait.
+    let send_reason = (verdict.rule == Rule::Ask && tool.sink() != Sink::Workspace)
+        .then(|| tools.reason(verdict))
+        .flatten();
+    if let Some(reason) = &send_reason {
+        sqlx::query("UPDATE ai_actions SET wait_reason = $2 WHERE id = $1")
+            .bind(action)
+            .bind(reason)
+            .execute(&mut *conn)
+            .await?;
+        return Ok(result(
+            &call.id,
+            format!(
+                "Waiting as change {action}: {summary}. {reason} It runs only if the person accepts it. Don't make it again."
+            ),
+            false,
+        ));
+    }
+    // A later change names what this one makes as `new:<id>`.
+    let use_it = if tool.server.is_none() && tool.action_tool().ends_with("_create") {
+        format!(
+            " To use what it makes in a later change, such as a task's page_id, write new:{action} in place of the id."
+        )
+    } else {
+        String::new()
+    };
     if waits {
         sqlx::query("UPDATE ai_actions SET waits_for_member = true WHERE id = $1")
             .bind(action)
@@ -2165,7 +2382,7 @@ async fn handle(
         return Ok(result(
             &call.id,
             format!(
-                "Waiting as change {action}: {summary}. It waits for the user: this run read a web page, so its changes are not saved at once.{replaced} Don't make it again, and don't use ids from it."
+                "Waiting as change {action}: {summary}. It waits for the user: this run read a web page, so its changes are not saved at once.{replaced} Don't make it again.{use_it}"
             ),
             false,
         ));
@@ -2198,7 +2415,7 @@ async fn handle(
         return Ok(result(
             &call.id,
             format!(
-                "Waiting as change {action}: {summary}. It waits for the person: this run has read encrypted data, so its changes outside encrypted records are not saved at once.{replaced} Don't make it again, and don't use ids from it."
+                "Waiting as change {action}: {summary}. It waits for the person: this run has read encrypted data, so its changes outside encrypted records are not saved at once.{replaced} Don't make it again.{use_it}"
             ),
             false,
         ));
@@ -2214,9 +2431,7 @@ async fn handle(
         };
         return Ok(result(
             &call.id,
-            format!(
-                "Waiting as change {action}: {summary}. {who} Don't make it again, and don't use ids from it."
-            ),
+            format!("Waiting as change {action}: {summary}. {who} Don't make it again.{use_it}"),
             false,
         ));
     }
@@ -2262,7 +2477,7 @@ async fn handle(
                 return Ok(result(
                     &call.id,
                     format!(
-                        "Waiting as change {action}: {summary}. It waits for the user ({message}). Don't make it again, and don't use ids from it."
+                        "Waiting as change {action}: {summary}. It waits for the user ({message}). Don't make it again.{use_it}"
                     ),
                     false,
                 ));
@@ -2290,7 +2505,7 @@ async fn handle(
         &call.id,
         format!(
             "Proposed as change {action}: {summary}. Nothing has changed yet; the user sees it under your reply with its own buttons, so don't describe it in your reply.{replaced} \
-             Do not propose it again, and do not use ids from proposed creates, which do not exist yet."
+             Do not propose it again.{use_it}"
         ),
         false,
     ))
@@ -2684,7 +2899,18 @@ struct Seen {
     held_after_read: bool,
     /// The row's `read_encrypted` as this process last wrote it.
     read_stored: Option<Vec<String>>,
+    /// The row's `untrusted_read` is written.
+    outside_stored: bool,
 }
+
+/// The run's context key for having read outside text, kept so that a run
+/// built again from its row, or a reply that carries on its transcript,
+/// holds to the send rules.
+const UNTRUSTED_READ: &str = "untrusted_read";
+
+/// What the run with tools is given in place of outside text until the
+/// reader step has turned it into notes.
+const QUARANTINED: &str = "This text from outside the workspace is being read into notes.";
 
 /// Why a capture run's change waits once it has read a web page.
 const FETCH_WAIT_REASON: &str = "This change waits for you because the AI read a web page first.";

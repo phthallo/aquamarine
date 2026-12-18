@@ -11,6 +11,7 @@ use aquamarine_core::dates::{DateOrder, DatePhrase, daily_title_matches, day_pat
 use aquamarine_core::note_write::log;
 use aquamarine_core::plan;
 use aquamarine_core::recurrence::{Freq, Rule};
+use aquamarine_core::untrusted;
 use chrono::{NaiveDate, Weekday};
 use serde_json::{Value, json};
 use wasm_bindgen::prelude::wasm_bindgen;
@@ -280,6 +281,26 @@ pub fn plan_free_gaps(from: f64, until: f64, busy: &[f64], pad: f64, min_length:
 pub fn plan_estimate(fallback: f64, samples: &[f64]) -> f64 {
     let samples: Vec<i64> = samples.iter().map(|s| *s as i64).collect();
     plan::estimate(fallback as i64, &samples) as f64
+}
+
+/// The reader step's request body as JSON, for device_loop.ts: the same
+/// bytes the server's loop and the runner send for outside text.
+#[wasm_bindgen]
+pub fn reader_body(kind: &str, model: &str, source: &str, text: &str) -> String {
+    untrusted::reader_body(kind, model, source, text).to_string()
+}
+
+/// The reader's answer as the notes the run with tools is given, or
+/// nothing when it holds none.
+#[wasm_bindgen]
+pub fn reader_notes(answer: &str, source: &str) -> Option<String> {
+    untrusted::reader_notes(answer, source)
+}
+
+/// What the run with tools is given when the reader gave no notes.
+#[wasm_bindgen]
+pub fn reader_failed() -> String {
+    untrusted::READER_FAILED.into()
 }
 
 fn day(text: &str) -> Option<NaiveDate> {

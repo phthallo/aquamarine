@@ -1,0 +1,135 @@
+import { createMemo, createSignal, For, Show, type JSX } from "solid-js"
+
+import { allVerb, doneLabel, kindSummary, madeIdsUsed, pastOfAll, type Verb } from "~/ai_session"
+import type { AiAction } from "~/types"
+import { cn } from "~/lib/utils"
+import { Button } from "~/ui/button"
+import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog"
+
+import "../styles/change-set.css"
+
+// One run's changes, decided as one set: accept all or the ticked ones,
+// dismiss, undo all. A change that uses what another makes is unticked
+// with it and ticked again with it. Past LONG_SET changes the card says
+// what they are by kind and lists them in a sheet. Colours and spacing
+// come from the `--uc-*` tokens in change-set.css, which a theme can set.
+
+export const LONG_SET = 10
+
+// The ids of the changes in `actions` that use what `id` makes, however
+// far down, or with `up`, the ones `id` uses.
+export function linked(actions: AiAction[], id: string, up = false): Set<string> {
+  const uses = new Map(actions.map((a) => [a.id, madeIdsUsed(a)]))
+  const found = new Set<string>()
+  const visit = (at: string) => {
+    const next = up ? uses.get(at) ?? [] : actions.filter((a) => uses.get(a.id)?.includes(at)).map((a) => a.id)
+    for (const other of next) {
+      if (found.has(other) || other === id) continue
+      found.add(other)
+      visit(other)
+    }
+  }
+  visit(id)
+  return found
+}
+
+export type ChangeSetProps = {
+  // What the card is called while changes wait: "Add 3 tasks".
+  label: string
+  // The run's changes as they are now, in the order the run made them.
+  actions: AiAction[]
+  // One change's row. `tick` goes first in it; null when nothing is ticked.
+  item: (action: AiAction, tick: JSX.Element | null) => JSX.Element
+  decide: (actions: AiAction[], verb: Verb) => void
+  // A decision is under way: the buttons wait.
+  busy?: boolean
+  // Progress and failures of the last decision.
+  status?: JSX.Element
+  class?: string
+  ref?: (el: HTMLElement) => void
+}
+
+export function ChangeSet(props: ChangeSetProps) {
+  const [unticked, setUnticked] = createSignal<ReadonlySet<string>>(new Set())
+  const [sheet, setSheet] = createSignal(false)
+  const proposed = () => props.actions.filter((a) => a.status === "proposed")
+  const applied = () => props.actions.filter((a) => a.status === "applied")
+  const undoable = () => applied().filter((a) => a.undoable)
+  const ticked = () => proposed().filter((a) => !unticked().has(a.id))
+  const long = () => props.actions.length > LONG_SET
+  const settled = () => !proposed().length && applied().length === props.actions.length
+  const title = createMemo(() => {
+    if (long()) return kindSummary(settled() ? applied() : proposed().length ? proposed() : props.actions, settled())
+    return (settled() && doneLabel(props.label)) || props.label
+  })
+  const toggle = (action: AiAction, on: boolean) => {
+    const next = new Set(unticked())
+    const moved = [action.id, ...linked(props.actions, action.id, on)]
+    for (const id of moved) on ? next.delete(id) : next.add(id)
+    setUnticked(next)
+  }
+  const tick = (action: AiAction) => {
+    if (action.status !== "proposed" || proposed().length < 2) return null
+    return (
+      <input
+        type="checkbox"
+        class="uc-tick"
+        checked={!unticked().has(action.id)}
+        aria-label={`Include ${action.summary}`}
+        onClick={(e) => e.stopPropagation()}
+        onChange={(e) => toggle(action, e.currentTarget.checked)}
+      />
+    )
+  }
+  const acceptLabel = () => (ticked().length === proposed().length ? allVerb(proposed()) : `Accept ${ticked().length}`)
+  const buttons = () => (
+    <>
+      <Show when={!settled() && applied().length}>
+        <span class="uc-done">{applied().length} {pastOfAll(applied())}</span>
+      </Show>
+      <Show when={!props.busy && undoable().length}>
+        <Button variant="ghost" size="sm" onClick={() => props.decide(undoable(), "undo")}>Undo {undoable().length}</Button>
+      </Show>
+      <Show when={!props.busy && proposed().length}>
+        <span class="uc-decide">
+          <Button variant="outline" size="sm" class="accept" disabled={!ticked().length} onClick={() => props.decide(ticked(), "apply")}>{acceptLabel()}</Button>
+          <Button variant="ghost" size="sm" onClick={() => props.decide(proposed(), "reject")}>Dismiss all</Button>
+        </span>
+      </Show>
+    </>
+  )
+  const list = () => (
+    <ul class="uc-items">
+      <For each={props.actions}>{(action) => props.item(action, tick(action))}</For>
+    </ul>
+  )
+  return (
+    <section class={cn("uc-set", props.class)} ref={props.ref} aria-label={title()} data-settled={proposed().length ? undefined : ""}>
+      <div class="uc-head">
+        <span class="uc-label" title={title()}>{title()}</span>
+        {buttons()}
+        <Show when={long()}>
+          <Button variant="ghost" size="sm" aria-haspopup="dialog" onClick={() => setSheet(true)}>Review</Button>
+        </Show>
+      </div>
+      {props.status}
+      <Show when={!long()} fallback={<SetSheet open={sheet()} close={() => setSheet(false)} title={title()} buttons={buttons()}>{list()}</SetSheet>}>
+        {list()}
+      </Show>
+    </section>
+  )
+}
+
+// The list of a long set, with the set's buttons. A dialog, a full screen
+// sheet below the narrow breakpoint.
+function SetSheet(props: { open: boolean; close: () => void; title: string; buttons: JSX.Element; children: JSX.Element }) {
+  return (
+    <Dialog open={props.open} onOpenChange={(open) => !open && props.close()}>
+      <DialogContent class="uc-sheet">
+        <DialogTitle>{props.title}</DialogTitle>
+        <div class="uc-head">{props.buttons}</div>
+        <div class="uc-scroll">{props.children}</div>
+      </DialogContent>
+    </Dialog>
+  )
+}

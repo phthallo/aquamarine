@@ -331,6 +331,14 @@ async fn capture(
             "Text is too long (maximum is {MAX_TEXT} characters)"
         )]));
     }
+    // A clip from the browser extension is text from a web page.
+    let cleaned;
+    let text = if source == "extension" {
+        cleaned = aquamarine_core::untrusted::clean(text);
+        cleaned.as_str()
+    } else {
+        text
+    };
     let mut tx = pool.begin().await?;
     if let Some(id) = id
         && client_ids::made(&mut tx, "captures", ws.account_id, id).await?

@@ -135,7 +135,7 @@ const NOT_STARTED: &str = "This workflow could not be started 3 times in a row. 
 const COLUMNS: &str = "w.id, w.name, w.instructions, w.saves, w.enabled, w.remote_server_ids, \
     w.fetches, w.failures, w.may_loop_client, w.tool, w.tool_arguments, w.extension_id, \
     w.extension_key, w.runs_on, w.save_after_read, w.conditions, w.proposed_by, \
-    w.proposed_session_id, w.proposed_saves, w.proposed_fetches";
+    w.proposed_session_id, w.proposed_saves, w.proposed_fetches, w.send_rules";
 
 /// Whether the workflow `w` runs on one of its owner's devices. With a live
 /// key copy the server also runs it, when no device took it ([`fallback`]).
@@ -488,6 +488,7 @@ fn json(row: &PgRow, starts: Vec<Start>, zone: Tz) -> Result<Value, sqlx::Error>
         "waiting_for_device": row.try_get::<i64, _>("waiting_for_device")?,
         "runs_on": workflow.runs_on,
         "save_after_read": workflow.save_after_read,
+        "send_rules": row.try_get::<Value, _>("send_rules")?,
         "proposed_by": workflow.proposal.as_ref().map(|p| &p.by),
         "proposed_saves": workflow.proposal.as_ref().is_some_and(|p| p.saves),
         "proposed_fetches": workflow.proposal.as_ref().is_some_and(|p| p.fetches),
@@ -678,6 +679,9 @@ struct Sent {
     remote_server_ids: Patch<Value>,
     runs_on: Patch<Value>,
     save_after_read: Option<Value>,
+    /// The workflow's own send settings, `{after_outside, after_sealed}`,
+    /// each "ask", "allow" or "block"; one left out follows the member's.
+    send_rules: Option<Value>,
     key: Option<Value>,
     /// The member's clients whose changes start full runs.
     full_access_clients: Patch<Value>,
@@ -950,7 +954,18 @@ async fn create(
     if workflow.tool.is_none() {
         require_ai_enabled(&ctx.user)?;
     }
-    let out = add(&state.pool, ctx.account.id, ctx.user.id, ctx.zone, workflow).await?;
+    let sent: Sent = params.parse()?;
+    let rules = sent.send_rules.as_ref().map(send_rules).transpose()?;
+    let mut out = add(&state.pool, ctx.account.id, ctx.user.id, ctx.zone, workflow).await?;
+    if let (Some(rules), Some(id)) = (rules, out["id"].as_str()) {
+        let id = Uuid::parse_str(id).map_err(|_| ApiError::not_found())?;
+        sqlx::query("UPDATE workflows SET send_rules = $2 WHERE id = $1")
+            .bind(id)
+            .bind(&rules)
+            .execute(&state.pool)
+            .await?;
+        out["send_rules"] = rules;
+    }
     Ok((StatusCode::CREATED, Json(out)))
 }
 
@@ -965,6 +980,33 @@ const NOT_REVIEWED: &str = "This workflow was proposed by an outside client. It 
 const REVIEW_EVERY_SETTING: &str = "A proposed workflow is turned on only by a save that sends \
     every setting: name, starts, conditions, saves, fetches, remote_server_ids, and instructions \
     or tool with tool_arguments.";
+
+/// A workflow's send settings as stored: only the two keys, each a rule;
+/// null clears them, so the member's apply.
+fn send_rules(sent: &Value) -> Result<Value, ApiError> {
+    const KEYS: [&str; 2] = ["after_outside", "after_sealed"];
+    const WRONG: &str = "Send rules take after_outside and after_sealed, each ask, allow or block";
+    let rules = match sent {
+        Value::Null => return Ok(json!({})),
+        Value::Object(rules) => rules,
+        _ => return Err(params::invalid(&[WRONG.to_string()])),
+    };
+    let mut kept = serde_json::Map::new();
+    for (key, value) in rules {
+        let rule = value
+            .as_str()
+            .and_then(aquamarine_core::labels::Rule::parse)
+            .filter(|_| KEYS.contains(&key.as_str()));
+        match (rule, value) {
+            (Some(rule), _) => {
+                kept.insert(key.clone(), json!(rule.as_str()));
+            }
+            (None, Value::Null) if KEYS.contains(&key.as_str()) => {}
+            _ => return Err(params::invalid(&[WRONG.to_string()])),
+        }
+    }
+    Ok(Value::Object(kept))
+}
 
 /// What a proposal may not ask for, as full messages: remote servers, a key
 /// copy, or running on a device. The member adds what they want when they
@@ -984,6 +1026,13 @@ fn proposal_refusals(sent: &Sent) -> Vec<String> {
     }
     if sent.save_after_read.as_ref().and_then(params::boolean) == Some(true) {
         errors.push("A proposed workflow can't save after reading encrypted data".to_string());
+    }
+    if sent
+        .send_rules
+        .as_ref()
+        .is_some_and(|rules| !rules.is_null())
+    {
+        errors.push("A proposed workflow can't change what it may send out".to_string());
     }
     if raw(&sent.full_access_clients).is_some() {
         errors.push("A proposed workflow can't give any client full access".to_string());
@@ -1506,6 +1555,13 @@ async fn update_once<C>(
     workflow
         .validate(&mut tx, ctx.account.id, ctx.user.id, step, lookups)
         .await?;
+    if let Some(rules) = &sent.send_rules {
+        sqlx::query("UPDATE workflows SET send_rules = $2 WHERE id = $1")
+            .bind(workflow.id)
+            .bind(send_rules(rules)?)
+            .execute(&mut *tx)
+            .await?;
+    }
     if review {
         // Reviewed, a proposal becomes one of the member's own workflows.
         if counts(&mut tx, ctx.account.id, ctx.user.id).await?.0 >= MAX_WORKFLOWS {

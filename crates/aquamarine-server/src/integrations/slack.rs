@@ -326,7 +326,7 @@ async fn capture_message(
         .filter(|v| !v.is_null())
         .map(params::to_s)
         .unwrap_or_default();
-    let text = params::strip(&text).to_string();
+    let text = params::strip(&aquamarine_core::untrusted::clean(&text)).to_string();
     if text.is_empty() {
         return Ok(());
     }

@@ -154,13 +154,14 @@ describe("AI changes in place", () => {
     expect(bar.querySelector(".ai-records.chips .ai-ref")!.textContent).toBe("Home");
 
     const card = bar.querySelector<HTMLElement>(".ai-group")!;
-    expect(card.querySelector(".ai-group-head .label")!.textContent).toBe("Add 2 tasks");
+    expect(card.querySelector(".uc-label")!.textContent).toBe("Add 2 tasks");
     fireEvent.change(card.querySelector<HTMLInputElement>('.ai-item input[aria-label="Title"]')!, { target: { value: "Pay rent by Friday" } });
     fireEvent.click(button(card, "Add all"));
     await wait(100);
     expect(server.state.tasks.map((t: any) => t.title)).toEqual(["Buy milk", "Pay rent by Friday", "Call landlord"]);
-    expect(card.querySelector(".ai-group-head .label")!.textContent).toBe("2 tasks added");
-    expect(card.querySelector(".ai-applied")!.textContent).toBe("Undo 2");
+    expect(card.querySelector(".uc-label")!.textContent).toBe("2 tasks added");
+    expect(card.querySelector(".uc-done")).toBeNull();
+    expect(button(card, "Undo 2")).toBeTruthy();
     expect([...card.querySelectorAll(".ai-item .state")].map((s) => s.textContent)).not.toContain("Added");
 
     const input = bar.querySelector<HTMLTextAreaElement>("textarea")!;
@@ -169,6 +170,40 @@ describe("AI changes in place", () => {
     await wait();
     expect(ai.requests.filter((r: any) => r.path === "/ai/runs").at(-1)!.body).toEqual({ prompt: "Plan my next week", conversation_id: "r1", context: { screen: "today" } });
     expect(input.value).toBe("half-typed");
+    store.stop();
+  });
+
+  it("accepts only a set's ticked changes, and unticking a change unticks the ones that use it", async () => {
+    const actions = [task("a1", { title: "Pack bags" }), task("a2", { title: "Book taxi" }), { ...task("a3", { title: "Tip driver" }), depends_on: ["a2"] }];
+    const { server, store, ai } = await ask("today", actions);
+    const card = document.querySelector<HTMLElement>(".ai-bar .ai-group")!;
+    const tick = (title: string) => card.querySelector<HTMLInputElement>(`input[aria-label="Include Add task “${title}”"]`)!;
+
+    fireEvent.click(tick("Book taxi"));
+    expect(tick("Tip driver").checked).toBe(false);
+    fireEvent.click(tick("Tip driver"));
+    expect(tick("Book taxi").checked).toBe(true);
+    fireEvent.click(tick("Book taxi"));
+    fireEvent.click(button(card, "Accept 1"));
+    await wait(100);
+    expect(server.state.tasks.map((t: any) => t.title)).toEqual(["Buy milk", "Pack bags"]);
+    expect(ai.requests.find((r: any) => r.path === "/ai/actions/batch")!.body).toEqual({ ids: ["a1"], decision: "accept", together: true });
+    store.stop();
+  });
+
+  it("heads a set of more than 10 changes by kind and lists them in a sheet", async () => {
+    const adds = Array.from({ length: 11 }, (_, n) => task(`a${n}`, { title: `Step ${n}` }));
+    const rename = { id: "b1", tool: "tasks_update", summary: "Change task “Buy milk”", arguments: { id: "t1", title: "Buy oat milk" } };
+    const { store } = await ask("today", [...adds, rename]);
+    const card = document.querySelector<HTMLElement>(".ai-bar .ai-group")!;
+    expect(card.querySelector(".uc-label")!.textContent).toBe("Add 11 tasks · change 1 task");
+    expect(card.querySelector(".ai-item")).toBeNull();
+
+    fireEvent.click(button(card, "Review"));
+    const sheet = await waitFor(() => document.querySelector<HTMLElement>(".uc-sheet") ?? Promise.reject(new Error("no sheet")));
+    expect(sheet.querySelectorAll(".ai-item")).toHaveLength(12);
+    expect(sheet.querySelector('.ai-more[aria-expanded="true"]')).toBeNull();
+    expect(button(sheet, "Accept all")).toBeTruthy();
     store.stop();
   });
 

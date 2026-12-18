@@ -72,7 +72,9 @@
         "journal_swept_on": "",
         "extension_state": {},
         "workflow_fallback": {},
-        "ask_model": ""
+        "ask_model": "",
+        "ai_after_outside_send": "ask",
+        "ai_after_sealed_send": "block"
       }
     },
     "accounts": [

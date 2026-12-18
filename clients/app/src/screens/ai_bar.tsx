@@ -10,12 +10,13 @@ import { useStore } from "../solid";
 import { render } from "../markdown";
 import { proseDates } from "../note_links";
 import { fmtDay, fmtTime, isoDate, noteTitle, parseTime } from "../format";
-import { allVerb, countLabel, doneLabel, groupActions, itemLabel, mergeContext, pastOf, pastOfAll, pendingTask, type Group, type Thread, type Verb } from "../ai_session";
+import { countLabel, doneLabel, groupActions, itemLabel, mergeContext, pastOf, pastOfAll, pendingTask, type Group, type Thread, type Verb } from "../ai_session";
 import { BulkStatus, marks, revealOnScreen, showChange } from "./ai_inline";
 import { Button } from "~/ui/button";
 import { Composer } from "~/ui/composer";
 import { IconButton } from "~/ui/icon-button";
 import { Decide, heldReason, ProposalRow } from "~/ui/proposal-row";
+import { ChangeSet } from "~/ui/change-set";
 import { todayDate } from "./tasks";
 import { collectContext, type RefKey } from "../ai_refs";
 import { followBottom } from "../follow_bottom";
@@ -205,7 +206,7 @@ function TaskFields(props: { store: Store; action: AiAction; saving: Saving }) {
 // enough; alone, the row needs the verb too. `detail` tells apart rows with
 // the same name; `icons` fits the buttons into a narrow card;
 // `headSaysDone` leaves out "Added" when the group head already says it.
-function Item(props: { store: Store; nav: Navigate; action: AiAction; alone?: boolean; saving: Saving; detail?: string | undefined; icons?: boolean; headSaysDone?: boolean }) {
+function Item(props: { store: Store; nav: Navigate; action: AiAction; alone?: boolean; saving: Saving; detail?: string | undefined; icons?: boolean; headSaysDone?: boolean; tick?: JSX.Element | null }) {
   const store = useStore(props.store);
   const action = () => store().ai.latest(props.action);
   const [details, setDetails] = createSignal(false);
@@ -217,6 +218,7 @@ function Item(props: { store: Store; nav: Navigate; action: AiAction; alone?: bo
     <ProposalRow as="li" class="ai-item" store={props.store} action={action()} icons={props.icons} before={() => Promise.all(props.saving)} {...marks(action())}
       name={
         <>
+          {props.tick}
           <Show when={editable()} fallback={
             <button type="button" class="name" title={action().summary} onClick={show}>{props.alone ? action().summary : itemLabel(action())}</button>
           }>
@@ -260,8 +262,8 @@ function repeatedNames(names: string[]) {
   return twice;
 }
 
-// A run's changes as one card: "Add 3 tasks" with Add all and Dismiss all,
-// then one line per change. Accepted ones fold into "6 added · Undo 6".
+// A run's changes as one card: a change set (ui/change-set.tsx) with one
+// line per change, or the one change's row.
 function GroupRow(props: { store: Store; nav: Navigate; group: Group; route: () => string; narrow?: boolean }) {
   const store = useStore(props.store);
   const actions = () => props.group.actions.map((a) => store().ai.latest(a));
@@ -270,7 +272,6 @@ function GroupRow(props: { store: Store; nav: Navigate; group: Group; route: () 
     twice().has(itemLabel(a)) ? savedWhen(store(), a.tool.startsWith("notes_") ? "note" : "task", a.arguments.id) : undefined;
   const proposed = () => actions().filter((a) => a.status === "proposed");
   const applied = () => actions().filter((a) => a.status === "applied");
-  const undoable = () => applied().filter((a) => a.undoable);
   const running = () => !!store().ai.bulks.get(props.group.key)?.running;
   const done = () => (!proposed().length && applied().length === actions().length ? doneLabel(props.group.label) : null);
   // Whether the screen shows every waiting change in place, and on which
@@ -291,15 +292,14 @@ function GroupRow(props: { store: Store; nav: Navigate; group: Group; route: () 
     document.addEventListener("scroll", again, true);
     onCleanup(() => { cancelAnimationFrame(frame); document.removeEventListener("scroll", again, true); });
   }));
-  const [chosen, setChosen] = createSignal<boolean | null>(null);
-  const open = () => chosen() ?? props.group.actions.length <= 3;
-  const setOpen = (next: boolean) => setChosen(next);
-  const visible = () => actions().filter((a) => a.status !== "applied" || open());
   const saving: Saving = new Set();
-  const bulk = async (list: () => AiAction[], verb: Verb) => {
+  const bulk = async (list: AiAction[], verb: Verb) => {
     await Promise.all(saving);
-    props.store.ai.bulk(props.group.key, list(), verb);
+    props.store.ai.bulk(props.group.key, list, verb);
   };
+  const item = (a: AiAction, tick: JSX.Element | null = null) => (
+    <Item store={props.store} nav={props.nav} action={a} alone={props.group.actions.length === 1} saving={saving} detail={detail(a)} icons={!!props.narrow} headSaysDone={!!done()} tick={tick} />
+  );
   return (
     <div class="ai-group" ref={groupEl} data-settled={proposed().length ? undefined : ""} {...(props.group.actions.length === 1 ? marks(actions()[0]) : {})}>
       <Show when={inPlace()}>{(where) => (
@@ -311,31 +311,17 @@ function GroupRow(props: { store: Store; nav: Navigate; group: Group; route: () 
         </div>
       )}</Show>
       <Show when={!inPlace() && props.group.actions.length > 1}>
-        <div class="ai-group-head">
-          <button type="button" class="toggle" aria-expanded={open() ? "true" : "false"} onClick={() => setOpen(!open())}>
-            <ChevronRight size={12} class="chev" /><span class="label" title={props.group.label}>{done() ?? props.group.label}</span>
-          </button>
-          <Show when={applied().length}>
-            <span class="ai-applied">
-              <Show when={!done()}>· {applied().length} {pastOfAll(applied())}</Show>
-              <Show when={!running() && undoable().length}>
-                <Button variant="ghost" size="sm" onClick={() => bulk(undoable, "undo")}>Undo {undoable().length}</Button>
-              </Show>
-            </span>
-          </Show>
-          <BulkStatus store={props.store} bulkKey={props.group.key} />
-          <Show when={!running() && proposed().length}>
-            <span class="ai-decide">
-              <Button variant="outline" size="sm" class="accept" onClick={() => bulk(proposed, "apply")}>{allVerb(proposed())}</Button>
-              <Button variant="ghost" size="sm" onClick={() => bulk(proposed, "reject")}>Dismiss all</Button>
-            </span>
-          </Show>
-        </div>
+        <ChangeSet
+          label={props.group.label}
+          actions={actions()}
+          busy={running()}
+          status={<BulkStatus store={props.store} bulkKey={props.group.key} />}
+          decide={bulk}
+          item={item}
+        />
       </Show>
-      <Show when={!inPlace() && (open() || props.group.actions.length === 1)}>
-        <ul class="ai-items">
-          <For each={visible()}>{(a) => <Item store={props.store} nav={props.nav} action={a} alone={props.group.actions.length === 1} saving={saving} detail={detail(a)} icons={!!props.narrow} headSaysDone={!!done()} />}</For>
-        </ul>
+      <Show when={!inPlace() && props.group.actions.length === 1}>
+        <ul class="ai-items">{item(actions()[0])}</ul>
       </Show>
     </div>
   );

@@ -109,6 +109,11 @@ export function AiSettingsPanel(props: { store: Store }) {
         </div>
         <SuggestionKinds store={props.store} />
         <fieldset class="group plain" disabled={!s().ai_enabled} title={s().ai_enabled ? undefined : NEEDS_AI}>
+          <h2>Sending out</h2>
+          <PrefRow store={props.store} name="ai_after_outside_send" />
+          <PrefRow store={props.store} name="ai_after_sealed_send" />
+        </fieldset>
+        <fieldset class="group plain" disabled={!s().ai_enabled} title={s().ai_enabled ? undefined : NEEDS_AI}>
           <ManagersOnly store={props.store}>
             <PrefRow store={props.store} name="journal_sweep" />
           </ManagersOnly>

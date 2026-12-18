@@ -11,7 +11,8 @@
 //
 // seed makes a user with a workspace in drive-server's database and keeps its
 // session. --ai turns AI on and adds a provider that answers from a stand-in
-// model this script serves on 127.0.0.1:3972 while it drives. --long adds a
+// model this script serves on 127.0.0.1:3972 while it drives; a prompt with
+// DRIVE-SET or DRIVE-LONG gets a set of proposed changes. --long adds a
 // long note and 300 tasks. --set finishes onboarding with that starter set
 // (onboarding.rs STARTER_SETS). --video records the run as a WebM in <dir>.
 // --dpr sets the device pixel ratio, and --touch makes the page a touch
@@ -122,6 +123,25 @@ async function seed(options) {
   console.log(`seeded ${email}, workspace ${account}${session.ai ? ", AI on" : ""}${options.includes("--long") ? ", long note and 300 tasks" : ""}${set ? `, ${set} starter set` : ""}`);
 }
 
+// Tool calls the stand-in model makes for a prompt with DRIVE-SET (a note,
+// then a task on it) or DRIVE-LONG (12 tasks), so a change set can be driven.
+function standInCalls(request) {
+  const messages = Array.isArray(request.messages) ? request.messages : [];
+  const asked = JSON.stringify(messages.filter((m) => m.role === "user"));
+  const results = messages.filter((m) => m.role === "tool");
+  const call = (name, args, i = 0) => ({ id: `call_${results.length}_${i}`, type: "function", function: { name, arguments: JSON.stringify(args) } });
+  if (!request.tools) return null;
+  if (asked.includes("DRIVE-SET")) {
+    if (results.length === 0) return [call("notes_create", { title: "Lisbon trip", body: "Flights on Friday." })];
+    const made = /change ([0-9a-f-]{36})/.exec(String(results[0].content))?.[1];
+    if (results.length === 1 && made) return [call("tasks_create", { title: "Book the train to Sintra", page_id: `new:${made}` })];
+  }
+  if (asked.includes("DRIVE-LONG") && results.length === 0) {
+    return Array.from({ length: 12 }, (_, i) => call("tasks_create", { title: `Pack item ${i + 1}` }, i));
+  }
+  return null;
+}
+
 // An OpenAI-style chat completions endpoint that gives one fixed answer,
 // streamed when the request asks for it.
 async function standInModel() {
@@ -131,13 +151,23 @@ async function standInModel() {
     let body = "";
     req.on("data", (chunk) => { body += chunk; });
     req.on("end", () => {
-      const stream = (() => { try { return JSON.parse(body).stream === true; } catch { return false; } })();
+      const request = (() => { try { return JSON.parse(body); } catch { return {}; } })();
+      const stream = request.stream === true;
+      const calls = standInCalls(request);
       if (!stream) {
         res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ choices: [{ index: 0, message: { role: "assistant", content: answer }, finish_reason: "stop" }] }));
+        const message = calls ? { role: "assistant", content: null, tool_calls: calls } : { role: "assistant", content: answer };
+        res.end(JSON.stringify({ choices: [{ index: 0, message, finish_reason: calls ? "tool_calls" : "stop" }] }));
         return;
       }
       res.writeHead(200, { "Content-Type": "text/event-stream" });
+      if (calls) {
+        const deltas = calls.map((c, index) => ({ index, ...c }));
+        res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { role: "assistant", tool_calls: deltas } }] })}\n\n`);
+        res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] })}\n\n`);
+        res.end("data: [DONE]\n\n");
+        return;
+      }
       res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { role: "assistant", content: answer } }] })}\n\n`);
       res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] })}\n\n`);
       res.end("data: [DONE]\n\n");

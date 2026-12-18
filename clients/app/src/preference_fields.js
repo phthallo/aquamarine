@@ -58,6 +58,13 @@ export const PREFERENCE_GROUPS = [
       { key: "weekly_report_email", label: "Email the weekly report on Sunday", type: "check" },
       { key: "sync_interval_minutes", label: "Sync integrations every", type: "number", min: 5, max: 120, unit: "min" }
     ]
+  },
+  {
+    name: "AI",
+    fields: [
+      { key: "ai_after_outside_send", label: "After reading outside text, sending out", type: "select", hint: "Outside text: web pages, search results and other services' answers.", options: [["ask", "Ask"], ["allow", "Allow"], ["block", "Block"]] },
+      { key: "ai_after_sealed_send", label: "After reading encrypted notes, sending out", type: "select", options: [["block", "Block"], ["ask", "Ask"], ["allow", "Allow"]] }
+    ]
   }
 ];
 

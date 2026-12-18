@@ -548,7 +548,13 @@ export class AiSession {
   // failure does not stop the rest; `bulks` holds the progress and what
   // failed, under the caller's key, until the next run. A retry keeps
   // counting what the first pass got done.
+  // `together`: a change set, where one change may use what an earlier one
+  // makes (`new:<id>`). Each batch is one transaction on the server, which
+  // runs undo newest first; a change encrypted here is built on the ids
+  // the ones before it made. A call to another service can't be taken back
+  // with a transaction, so a group with one is decided change by change.
   async bulk(key: string, actions: AiAction[], verb: Verb, retry = false) {
+    const together = !actions.some((a) => a.remote);
     const prior = this.bulks.get(key);
     if (prior?.running) return;
     const past = verb === "apply" && actions[0] ? pastOfAll(actions) : verb === "reject" ? "dismissed" : "undone";
@@ -563,35 +569,20 @@ export class AiSession {
     update({});
     const decision = verb === "apply" ? "accept" : verb === "reject" ? "skip" : "undo";
     const proposed: ProposedRecord[] = [];
-    for (let i = 0; i < actions.length; i += BATCH) {
-      const chunk: AiAction[] = [];
-      const records: Record<string, SealedRecord> = {};
-      const unsealed: Bulk["failed"] = [];
-      for (const action of actions.slice(i, i + BATCH)) {
-        try {
-          // Each is built on the note as the one before left it, so these
-          // are accepted one at a time.
-          if (decision === "accept" && (await this.store.sealsNoteOf(action))) {
-            this.actions.set(action.id, await this.accept(action));
-            update({ done: state.done + 1 });
-            continue;
-          }
-          const record = decision === "accept" ? await this.sealedRecord(action, proposed) : null;
-          if (record) records[action.id] = record;
-          chunk.push(action);
-        } catch (e) {
-          if (e instanceof ApiError && e.status === 409 && e.data?.action) this.actions.set(action.id, e.data.action);
-          unsealed.push({ action, error: (e as Error).message || "That didn't work." });
-        }
-      }
-      if (unsealed.length) update({ failed: [...state.failed, ...unsealed] });
-      if (!chunk.length) continue;
+    let chunk: AiAction[] = [];
+    let records: Record<string, SealedRecord> = {};
+    const send = async () => {
+      const sent = chunk;
+      const sealed = records;
+      chunk = [];
+      records = {};
+      if (!sent.length) return;
       try {
-        const { results } = await this.store.api.decideAiActions(chunk, decision, records);
+        const { results } = await this.store.api.decideAiActions(sent, decision, sealed, together);
         let done = 0;
         const failed: Bulk["failed"] = [];
         for (const [n, result] of results.entries()) {
-          const action = chunk[n];
+          const action = sent[n];
           if (result.action) this.actions.set(action.id, result.action);
           if (result.status === 200) done++;
           else failed.push({ action, error: result.error || "That didn't work." });
@@ -599,14 +590,60 @@ export class AiSession {
         update({ done: state.done + done, failed: [...state.failed, ...failed] });
       } catch (e) {
         const error = (e as Error).message || "That didn't work.";
-        update({ failed: [...state.failed, ...chunk.map((action) => ({ action, error }))] });
+        update({ failed: [...state.failed, ...sent.map((action) => ({ action, error }))] });
       }
+    };
+    for (const listed of actions) {
+      let action = listed;
+      try {
+        if (decision === "accept") {
+          // A change encrypted here holds the ids it uses, so what it uses
+          // is made first; the server swaps them in the others itself.
+          const waiting = madeIdsUsed(action).some((id) => chunk.some((c) => c.id === id));
+          if (waiting && ((await this.store.sealsNoteOf(action)) || (await this.sealedRecord(action, [...proposed])))) await send();
+          action = this.withMadeIds(action);
+        }
+        // Each is built on the note as the one before left it, so these
+        // are accepted one at a time.
+        if (decision === "accept" && (await this.store.sealsNoteOf(action))) {
+          await send();
+          this.actions.set(action.id, await this.accept(action));
+          update({ done: state.done + 1 });
+          continue;
+        }
+        const record = decision === "accept" ? await this.sealedRecord(action, proposed) : null;
+        if (record) records[action.id] = record;
+        chunk.push(action);
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 409 && e.data?.action) this.actions.set(action.id, e.data.action);
+        update({ failed: [...state.failed, { action, error: (e as Error).message || "That didn't work." }] });
+      }
+      if (chunk.length >= BATCH) await send();
     }
+    await send();
     update({ running: false });
     if (verb !== "reject" && state.done) await this.reload(actions.filter((a) => !a.remote));
   }
 
   bulks = new Map<string, Bulk>();
+
+  // `action` with each `new:<id>` of a change already accepted swapped for
+  // the id of what that change made; the server does the same on accept.
+  private withMadeIds(action: AiAction): AiAction {
+    const made = new Map<string, string>();
+    for (const id of madeIdsUsed(action)) {
+      const created = this.actions.get(id)?.created_id;
+      if (created) made.set(id, created);
+    }
+    if (!made.size) return action;
+    const swap = (value: unknown): unknown => {
+      if (typeof value === "string") return value.replace(NEW_ID, (whole, id: string) => made.get(id.toLowerCase()) ?? whole);
+      if (Array.isArray(value)) return value.map(swap);
+      if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, swap(v)]));
+      return value;
+    };
+    return { ...action, arguments: swap(action.arguments) as Record<string, unknown> };
+  }
 
   // A sync brings tasks, events and the page list; a note's body is only
   // fetched when asked for.
@@ -655,6 +692,17 @@ function openingOf(offer: DeviceLoopOffer, context: AiContext, timeZone: string 
   if (offer.opening) return offer.opening;
   const selection = typeof context.selection === "string" ? context.selection.trim() : "";
   return [offer.instructions, selection && `Selected text:\n${selection}`].filter(Boolean).join("\n\n") + nowLine(timeZone);
+}
+
+// `new:<action id>`: in a proposed change, what an earlier change of the
+// same run makes, as `actions::NEW` on the server.
+const NEW_ID = /new:([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})/g;
+
+// The changes `action` uses what they make, by action id.
+export function madeIdsUsed(action: AiAction): string[] {
+  const found = new Set<string>(action.depends_on ?? []);
+  for (const match of JSON.stringify(action.arguments ?? {}).matchAll(NEW_ID)) found.add(match[1].toLowerCase());
+  return [...found];
 }
 
 // `context` with the ids of records made on this device swapped for the ids
@@ -865,4 +913,22 @@ export function itemLabel(action: AiAction) {
 // extension's id, dashes as underscores.
 export function extensionOf(action: AiAction, extensionId: string) {
   return !action.remote && !CORE[action.tool] && action.tool.startsWith(`${extensionId.replace(/-/g, "_")}_`);
+}
+
+// A long change set by kind, largest first: "Add 24 tasks · change 6
+// notes", or once done "Added 24 tasks · changed 6 notes".
+export function kindSummary(actions: AiAction[], done = false) {
+  const kinds = new Map<string, { verb: string; noun: string; plural: boolean; n: number }>();
+  for (const action of actions) {
+    const [verb, noun, extension] = verbOf(action) ?? ["Accept", "change", false];
+    const key = `${verb} ${noun}`;
+    const kind = kinds.get(key) ?? { verb, noun, plural: !extension, n: 0 };
+    kind.n++;
+    kinds.set(key, kind);
+  }
+  return [...kinds.values()].sort((a, b) => b.n - a.n).map((kind, i) => {
+    const verb = done ? PAST[kind.verb] ?? "accepted" : kind.verb.toLowerCase();
+    const text = `${verb} ${kind.n} ${kind.n === 1 || !kind.plural ? kind.noun : `${kind.noun}s`}`;
+    return i ? text : text.charAt(0).toUpperCase() + text.slice(1);
+  }).join(" · ");
 }

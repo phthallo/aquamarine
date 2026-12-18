@@ -2532,6 +2532,10 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 .wait-reason { flex: 1 0 100%; min-width: 0; font-size: var(--text-xs); color: var(--ink-3); }
 [data-status]:is(.ai-item, .task):has(> .wait-reason) { flex-wrap: wrap; }
 .ai-kind { flex: none; color: var(--ink-3); }
+/* Never narrower than its text: the date and buttons wrap under it instead. */
+.ai-item .ai-title { flex: none; max-width: calc(100% - 3rem); }
+:is(.ai-card, .ai-bar, .ai-convo, .uc-sheet) .ai-item:has(> .ai-title) { flex-wrap: wrap; }
+.ai-item:has(> .ai-title) > .ai-decide { margin-left: auto; }
 .ai-title { min-width: 4ch; max-width: 100%; field-sizing: content; height: 24px; padding: 0 4px; margin-left: -4px; border: 1px solid transparent; border-radius: var(--radius-sm); background: none; color: var(--ink); font: inherit; box-shadow: none; }
 .ai-title:focus { border-color: var(--line); background: var(--bg); }
 @media (hover: hover) and (pointer: fine) { .ai-title:hover { border-color: var(--line); background: var(--bg); } }

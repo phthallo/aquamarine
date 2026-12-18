@@ -357,6 +357,14 @@ const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../migrations/20261216200000_create_launch_signups.sql"),
     ),
     (
+        "20261218170000",
+        include_str!("../migrations/20261218170000_add_send_rules_to_workflows.sql"),
+    ),
+    (
+        "20261218170100",
+        include_str!("../migrations/20261218170100_add_depends_on_to_ai_actions.sql"),
+    ),
+    (
         "20261218170200",
         include_str!("../migrations/20261218170200_create_live_notify_triggers.sql"),
     ),

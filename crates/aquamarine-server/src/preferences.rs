@@ -46,6 +46,8 @@ const MEMBER_KEYS: &[&str] = &[
     "workflow_fallback",
     "ask_model",
     "task_owner",
+    "ai_after_outside_send",
+    "ai_after_sealed_send",
 ];
 
 pub(crate) fn member_key(key: &str) -> bool {
@@ -122,10 +124,11 @@ const HASHES: &[(&str, Option<&[&str]>)] = &[
     ("workflow_fallback", None),
 ];
 
+const SEND_RULES: &[&str] = &["ask", "allow", "block"];
 const JOURNAL_SWEEP: &[&str] = &["off", "17:00", "18:00", "19:00", "20:00", "21:00", "22:00"];
 
 /// `Account::Preferences::DEFAULTS`, in its order.
-fn defaults() -> [(&'static str, Value); 39] {
+fn defaults() -> [(&'static str, Value); 41] {
     [
         ("theme", json!("system")),
         ("accent", json!("orange")),
@@ -187,6 +190,10 @@ fn defaults() -> [(&'static str, Value); 39] {
         // Whose tasks Lists shows in a shared workspace: the member's own
         // and unassigned ones, or everyone's.
         ("task_owner", json!("mine")),
+        // What an agent run may send out after it read text from outside
+        // the workspace, and after it read encrypted notes.
+        ("ai_after_outside_send", json!("ask")),
+        ("ai_after_sealed_send", json!("block")),
     ]
 }
 
@@ -295,8 +302,10 @@ pub(crate) fn errors(stored: &Value) -> Vec<String> {
     let mut add = |key: &str, message: &str| {
         errors.push(format!("{} {message}", humanize(key)));
     };
-    let inclusions: [(&str, &[&str]); 14] = [
+    let inclusions: [(&str, &[&str]); 16] = [
         ("task_owner", &["mine", "everyone"]),
+        ("ai_after_outside_send", SEND_RULES),
+        ("ai_after_sealed_send", SEND_RULES),
         ("theme", &["system", "light", "dark"]),
         (
             "accent",
@@ -489,7 +498,8 @@ mod tests {
             "custom_css": null
         });
         let prefs = all(&stored);
-        assert_eq!(prefs.len(), 39);
+        assert_eq!(prefs.len(), 41);
+        assert_eq!(prefs["ai_after_sealed_send"], "block");
         assert_eq!(prefs["link_style"], "wikilink");
         assert_eq!(prefs["task_owner"], "mine");
         assert_eq!(prefs["theme"], "dark");

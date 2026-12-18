@@ -6,6 +6,7 @@ pub mod crypto;
 pub mod dates;
 mod error;
 pub mod keys;
+pub mod labels;
 pub mod markdown;
 pub mod messages;
 pub mod note_write;
@@ -15,6 +16,7 @@ pub mod recurrence;
 pub mod trust;
 mod types;
 pub mod typo;
+pub mod untrusted;
 
 pub use error::{Error, Result};
 pub use types::IdentityKey;

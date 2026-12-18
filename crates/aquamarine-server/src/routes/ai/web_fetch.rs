@@ -24,8 +24,9 @@ const CUT_NOTE: &str = "\n\n[The page is longer. This is the first part.]";
 /// sentence that says why there is none. Blocks on DNS and HTTP.
 pub(super) fn run(url: &str, limit: usize) -> Result<String, String> {
     let page = fetch(url)?;
+    // What a reader of the page would not see goes before the text is read.
     let text = match page.kind {
-        Kind::Html => html_text(&page.body),
+        Kind::Html => html_text(&aquamarine_core::untrusted::drop_hidden_html(&page.body)),
         Kind::Text => page.body.trim().to_string(),
     };
     Ok(answer(&page.url, &text, limit))

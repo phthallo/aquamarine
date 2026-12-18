@@ -61,7 +61,7 @@ fn columns() -> String {
     format!(
         "a.id, a.ai_run_id, a.user_id, a.remote_mcp_server_id, a.tool, a.arguments, \
          a.summary, a.status, a.result, a.undo, a.error, a.applied_at, a.client, a.created_at, \
-         a.page_updated_at, a.read_on_device, a.wait_reason, s.name AS server_name, (SELECT w.name FROM ai_runs r \
+         a.page_updated_at, a.read_on_device, a.wait_reason, a.depends_on, s.name AS server_name, (SELECT w.name FROM ai_runs r \
          JOIN workflows w ON w.id = r.workflow_id WHERE r.id = a.ai_run_id) AS workflow_name, \
          {} AS auto_apply",
         agent::auto_apply_sql()
@@ -111,9 +111,40 @@ pub(super) struct Action {
     auto_apply: bool,
     /// Why a workflow's change waits although the workflow saves at once.
     wait_reason: Option<String>,
+    /// The earlier changes whose records this one uses (`new:<id>`).
+    pub(super) depends_on: Vec<Uuid>,
 }
 
 impl Action {
+    /// The id of the record the change made, once it is applied: its
+    /// result's, or its undo record's. A note write for encrypted notes
+    /// keeps only the note's id in its arguments once decided.
+    pub(super) fn created_id(&self) -> Option<String> {
+        if self.status != ActionStatus::Applied || self.remote() {
+            return None;
+        }
+        let id_in = |value: Option<&Value>| {
+            value
+                .and_then(|v| v.get("id"))
+                .map(params::to_s)
+                .filter(|id| Uuid::parse_str(id).is_ok())
+        };
+        let undone_by_removing = self
+            .undo
+            .as_ref()
+            .and_then(|u| u.get("kind"))
+            .and_then(Value::as_str)
+            .is_some_and(|kind| CREATE_UNDOS.contains(&kind));
+        if undone_by_removing && self.tool != "notes_restore" {
+            return id_in(self.undo.as_ref());
+        }
+        if !self.tool.ends_with("_create") {
+            return None;
+        }
+        id_in(self.result.as_ref())
+            .or_else(|| id_in(Some(&self.arguments)).filter(|_| self.tool == "notes_create"))
+    }
+
     pub(super) fn remote(&self) -> bool {
         self.remote_mcp_server_id.is_some() || self.tool.contains("__")
     }
@@ -155,6 +186,8 @@ impl Action {
             "created_at": time::json(self.created_at, zone),
             "auto_apply": self.auto_apply,
             "wait_reason": self.wait_reason,
+            "depends_on": self.depends_on.iter().map(Uuid::to_string).collect::<Vec<_>>(),
+            "created_id": self.created_id(),
         });
         if let Some(name) = &self.workflow_name {
             out["workflow_name"] = json!(name);
@@ -211,6 +244,202 @@ pub(super) async fn reload(conn: &mut PgConnection, id: Uuid) -> Result<Action, 
             .fetch_one(&mut *conn)
             .await?,
     )
+}
+
+/// The undo records that remove what a change made.
+const CREATE_UNDOS: &[&str] = &[
+    "archive_page",
+    "destroy_project",
+    "destroy_task",
+    "destroy_event",
+    "destroy_extension_record",
+];
+
+/// How a later change of a run names a record an earlier change proposes:
+/// `new:<that change's id>`.
+pub(super) const NEW: &str = "new:";
+
+/// The change ids `new:<id>` names anywhere in `value`'s strings, once each,
+/// in the order they first occur.
+pub(super) fn references(value: &Value) -> Vec<Uuid> {
+    fn walk(value: &Value, found: &mut Vec<Uuid>) {
+        match value {
+            Value::String(text) => {
+                for (at, _) in text.match_indices(NEW) {
+                    let id = text.get(at + NEW.len()..at + NEW.len() + 36);
+                    if let Some(id) = id.and_then(|id| Uuid::parse_str(id).ok())
+                        && !found.contains(&id)
+                    {
+                        found.push(id);
+                    }
+                }
+            }
+            Value::Array(items) => items.iter().for_each(|v| walk(v, found)),
+            Value::Object(map) => map.values().for_each(|v| walk(v, found)),
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    walk(value, &mut found);
+    found
+}
+
+/// `value` with each `new:<id>` of `ids` written as the record's id.
+pub(super) fn resolve(value: &mut Value, ids: &[(Uuid, String)]) {
+    match value {
+        Value::String(text) => {
+            for (action, id) in ids {
+                let named = format!("{NEW}{action}");
+                if text.contains(&named) {
+                    *text = text.replace(&named, id);
+                }
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(|v| resolve(v, ids)),
+        Value::Object(map) => map.values_mut().for_each(|v| resolve(v, ids)),
+        _ => {}
+    }
+}
+
+/// Where a change another one names as `new:<id>` stands.
+pub(super) enum Named {
+    /// Applied: the id of what it made.
+    Made(String),
+    /// Still waiting.
+    Waiting,
+}
+
+/// The change `named` as a later change of the run `run` uses it: one of the
+/// same member's runs in the same conversation that makes a record. `Err` is
+/// what the model or the member is told.
+pub(super) async fn named(
+    conn: &mut PgConnection,
+    run: Uuid,
+    named: Uuid,
+) -> Result<Result<Named, String>, ApiError> {
+    let found = sqlx::query_as::<_, Action>(&format!(
+        "SELECT {} FROM {FROM} JOIN ai_runs n ON n.id = a.ai_run_id \
+         JOIN ai_runs r ON r.conversation_id = n.conversation_id AND r.user_id = n.user_id \
+         AND r.account_id = n.account_id WHERE a.id = $1 AND r.id = $2",
+        columns()
+    ))
+    .bind(named)
+    .bind(run)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some(earlier) = found else {
+        return Ok(Err(format!(
+            "{NEW}{named} names no change of this conversation. Use new: only with the id of a create you proposed."
+        )));
+    };
+    if earlier.remote() {
+        return Ok(Err(format!(
+            "{NEW}{named} is another service's change; only workspace records can be named this way."
+        )));
+    }
+    Ok(match earlier.status {
+        ActionStatus::Applied => match earlier.created_id() {
+            Some(id) => Ok(Named::Made(id)),
+            None => Err(format!("Change {named} made no record to use.")),
+        },
+        ActionStatus::Proposed if earlier.tool.ends_with("_create") => Ok(Named::Waiting),
+        ActionStatus::Proposed => Err(format!("Change {named} makes no record to use.")),
+        status => Err(format!(
+            "Change {named} was {}, so it made nothing to use.",
+            status.as_str()
+        )),
+    })
+}
+
+/// The arguments of `action` with the ids of the changes it depends on
+/// written in, once each of them is applied, saved on the change; or why it
+/// cannot be accepted yet. Under the change's row lock.
+async fn resolve_dependencies(
+    conn: &mut PgConnection,
+    action: &Action,
+) -> Result<Option<String>, ApiError> {
+    if action.depends_on.is_empty() {
+        return Ok(None);
+    }
+    let earlier = sqlx::query_as::<_, Action>(&format!(
+        "SELECT {} FROM {FROM} WHERE a.id = ANY($1) AND a.user_id = $2",
+        columns()
+    ))
+    .bind(&action.depends_on)
+    .bind(action.user_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut ids = Vec::new();
+    for id in &action.depends_on {
+        let Some(earlier) = earlier.iter().find(|e| e.id == *id) else {
+            return Ok(Some("A change this one uses is gone.".into()));
+        };
+        match (earlier.status, earlier.created_id()) {
+            (ActionStatus::Applied, Some(made)) => ids.push((*id, made)),
+            (ActionStatus::Proposed, _) => {
+                return Ok(Some(format!(
+                    "Accept {} first: this change uses what it makes.",
+                    named_in(&earlier.summary)
+                )));
+            }
+            (status, _) => {
+                return Ok(Some(format!(
+                    "This change uses {}, which was {}.",
+                    named_in(&earlier.summary),
+                    status.as_str()
+                )));
+            }
+        }
+    }
+    let mut arguments = action.arguments.clone();
+    resolve(&mut arguments, &ids);
+    if arguments != action.arguments {
+        sqlx::query("UPDATE ai_actions SET arguments = $2 WHERE id = $1")
+            .bind(action.id)
+            .bind(arguments)
+            .execute(&mut *conn)
+            .await?;
+    }
+    Ok(None)
+}
+
+/// The waiting changes that use `action`'s record, and those that use
+/// theirs, nearest first.
+async fn waiting_dependents(
+    conn: &mut PgConnection,
+    action: Uuid,
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    sqlx::query_scalar(
+        "WITH RECURSIVE later(id, depth) AS ( \
+           SELECT id, 1 FROM ai_actions WHERE $1 = ANY(depends_on) AND status = 'proposed' \
+           UNION SELECT a.id, l.depth + 1 FROM ai_actions a JOIN later l ON l.id = ANY(a.depends_on) \
+           WHERE a.status = 'proposed' AND l.depth < 50) \
+         SELECT id FROM later GROUP BY id ORDER BY min(depth), id",
+    )
+    .bind(action)
+    .fetch_all(&mut *conn)
+    .await
+}
+
+/// After the change `old` was replaced by `new`, the waiting changes that
+/// used `old`'s record use `new`'s.
+pub(super) async fn carry_dependents(
+    conn: &mut PgConnection,
+    old: Uuid,
+    new: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE ai_actions SET depends_on = array_replace(depends_on, $1, $2), \
+         arguments = replace(arguments::text, $3, $4)::jsonb \
+         WHERE $1 = ANY(depends_on) AND status = 'proposed'",
+    )
+    .bind(old)
+    .bind(new)
+    .bind(format!("{NEW}{old}"))
+    .bind(format!("{NEW}{new}"))
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
 }
 
 /// `GET /ai/actions`: what MCP clients changed, newest first. With
@@ -485,36 +714,75 @@ async fn decide_one<C: Controller>(
     id: &str,
     step: Step,
 ) -> Result<Decided, ApiError> {
-    let ws = Ws::of(ctx);
     let mut tx = state.pool.begin().await?;
     let action = locked(&mut tx, ctx.user.id, ctx.account.id, id).await?;
+    match decide_in(&mut tx, ctx, &action, step).await? {
+        Outcome::Done(body, events) => {
+            tx.commit().await?;
+            events.send(&state.pool);
+            Ok(Decided::Done(body))
+        }
+        Outcome::Kept(message, body) => {
+            tx.commit().await?;
+            Ok(Decided::Refused(message, body))
+        }
+        Outcome::Refused(message) => {
+            tx.rollback().await?;
+            let mut conn = state.pool.acquire().await?;
+            let body = reload(&mut conn, action.id).await?.json(ctx.zone);
+            Ok(Decided::Refused(message, body))
+        }
+    }
+}
+
+/// How one decision ended inside its transaction.
+enum Outcome {
+    /// Decided: the change as it now stands, and what to tell webhooks once
+    /// the transaction commits.
+    Done(Value, crate::webhooks::Events),
+    /// Refused, with what was written on the way kept: the change as shown
+    /// again against its note.
+    Kept(String, Value),
+    /// Refused; everything it wrote is rolled back.
+    Refused(String),
+}
+
+/// One decision on `action`, locked in `conn`'s transaction.
+async fn decide_in<C: Controller>(
+    conn: &mut PgConnection,
+    ctx: &Ctx<C>,
+    action: &Action,
+    step: Step,
+) -> Result<Outcome, ApiError> {
+    let ws = Ws::of(ctx);
+    let proposed = action.status == ActionStatus::Proposed;
     // Unlike the check below, the base stays: the run never read the record
     // as it is now, so the change cannot be accepted after it changed.
     if matches!(step, Step::Apply(_))
-        && action.status == ActionStatus::Proposed
-        && let Some(refusal) = read_on_device_stale(&mut tx, &action, ctx.account.id).await?
+        && proposed
+        && let Some(refusal) = read_on_device_stale(conn, action, ctx.account.id).await?
     {
-        tx.rollback().await?;
-        let mut conn = state.pool.acquire().await?;
-        let body = reload(&mut conn, action.id).await?.json(ctx.zone);
-        return Ok(Decided::Refused(refusal.into(), body));
+        return Ok(Outcome::Refused(refusal.into()));
     }
     if matches!(step, Step::Apply(_))
-        && action.status == ActionStatus::Proposed
+        && proposed
         && !action.read_on_device
-        && let Some(now) = changed_since(&mut tx, &action, ctx.account.id).await?
+        && let Some(now) = changed_since(conn, action, ctx.account.id).await?
     {
         sqlx::query("UPDATE ai_actions SET page_updated_at = $2 WHERE id = $1")
             .bind(action.id)
             .bind(now)
-            .execute(&mut *tx)
+            .execute(&mut *conn)
             .await?;
-        let body = reload(&mut tx, action.id).await?.json(ctx.zone);
-        tx.commit().await?;
-        return Ok(Decided::Refused(STALE.into(), body));
+        let body = reload(conn, action.id).await?.json(ctx.zone);
+        return Ok(Outcome::Kept(STALE.into(), body));
     }
     let outcome = match step {
         Step::Apply(sealed) => {
+            if proposed && let Some(refusal) = resolve_dependencies(conn, action).await? {
+                return Ok(Outcome::Refused(refusal));
+            }
+            let action = &reload(conn, action.id).await?;
             let by = Publisher {
                 account_id: ctx.account.id,
                 preferences: &ctx.account.preferences,
@@ -525,36 +793,61 @@ async fn decide_one<C: Controller>(
                 // The member accepts it, but the app's own AI proposed it.
                 maker: Maker::agent(),
             };
-            let before = match page_of(&action) {
-                Some(page) => record_updated_at(&mut tx, ctx.account.id, page).await?,
+            let before = match page_of(action) {
+                Some(page) => record_updated_at(conn, ctx.account.id, page).await?,
                 None => None,
             };
-            let applied = executor::apply(&mut tx, &action, &ws, sealed?, &by).await;
+            let applied = executor::apply(conn, action, &ws, sealed?, &by).await;
             if applied.is_ok() {
-                carry_siblings(&mut tx, &action, ctx.account.id, before).await?;
+                carry_siblings(conn, action, ctx.account.id, before).await?;
             }
             applied
         }
-        Step::Undo => executor::undo(&mut tx, &action, &ws).await,
-        Step::Reject => reject_action(&mut tx, &action, ctx.account.id)
+        Step::Undo => match applied_dependent(conn, action.id).await? {
+            Some(summary) => Err(Failure::Refused(format!(
+                "Undo {} first: it uses what this change made.",
+                named_in(&summary)
+            ))),
+            None => executor::undo(conn, action, &ws).await,
+        },
+        Step::Reject => reject_action(conn, action, ctx.account.id)
             .await
             .map(|()| crate::webhooks::Events::new(ctx.account.id)),
     };
     match outcome {
-        Ok(events) => {
-            let body = reload(&mut tx, action.id).await?.json(ctx.zone);
-            tx.commit().await?;
-            events.send(&state.pool);
-            Ok(Decided::Done(body))
-        }
+        Ok(events) => Ok(Outcome::Done(
+            reload(conn, action.id).await?.json(ctx.zone),
+            events,
+        )),
         Err(Failure::Api(error)) => Err(error),
-        Err(Failure::Refused(message)) => {
-            tx.rollback().await?;
-            let mut conn = state.pool.acquire().await?;
-            let body = reload(&mut conn, action.id).await?.json(ctx.zone);
-            Ok(Decided::Refused(message, body))
-        }
+        Err(Failure::Refused(message)) => Ok(Outcome::Refused(message)),
     }
+}
+
+/// The summary of an applied change that uses what `action` made.
+/// A change as a refusal names it: the title its summary quotes, “Trip”,
+/// or the whole summary.
+fn named_in(summary: &str) -> String {
+    summary
+        .find('“')
+        .and_then(|start| {
+            let end = summary[start..].find('”')? + start;
+            Some(summary[start..end + '”'.len_utf8()].to_string())
+        })
+        .unwrap_or_else(|| summary.to_string())
+}
+
+async fn applied_dependent(
+    conn: &mut PgConnection,
+    action: Uuid,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT summary FROM ai_actions WHERE $1 = ANY(depends_on) AND status = 'applied' \
+         ORDER BY created_at DESC LIMIT 1",
+    )
+    .bind(action)
+    .fetch_optional(&mut *conn)
+    .await
 }
 
 pub(crate) const UNDO_KEPT: chrono::TimeDelta = chrono::TimeDelta::hours(24);
@@ -748,6 +1041,8 @@ async fn batch(
         decision: Option<Value>,
         ids: Option<Value>,
         sealed: Option<Value>,
+        #[serde(deserialize_with = "super::flag")]
+        together: bool,
     }
     let sent: Sent = params.parse()?;
     let decision = sent.decision.as_ref().and_then(Value::as_str).unwrap_or("");
@@ -770,14 +1065,18 @@ async fn batch(
             "Decide 1 to {BATCH_LIMIT} changes at a time."
         )));
     }
+    let step = |id: &str| match decision {
+        "accept" => Step::Apply(sealed_event(sent.sealed.as_ref().and_then(|s| s.get(id)))),
+        "skip" => Step::Reject,
+        _ => Step::Undo,
+    };
+    if sent.together {
+        let results = together(&ctx, &state, &ids, decision == "undo", step).await?;
+        return Ok(Json(json!({ "results": results })).into_response());
+    }
     let mut results = Vec::with_capacity(ids.len());
     for id in ids {
-        let step = match decision {
-            "accept" => Step::Apply(sealed_event(sent.sealed.as_ref().and_then(|s| s.get(&id)))),
-            "skip" => Step::Reject,
-            _ => Step::Undo,
-        };
-        results.push(match decide_one(&ctx, &state, &id, step).await {
+        results.push(match decide_one(&ctx, &state, &id, step(&id)).await {
             Ok(Decided::Done(action)) => json!({ "id": id, "status": 200, "action": action }),
             Ok(Decided::Refused(error, action)) => {
                 json!({ "id": id, "status": 409, "error": error, "action": action })
@@ -790,6 +1089,100 @@ async fn batch(
         });
     }
     Ok(Json(json!({ "results": results })).into_response())
+}
+
+/// A change set decided in one transaction: every named change is locked
+/// in id order, then decided oldest first (newest first for undo), so a
+/// change that uses an earlier one's record finds it made, and an undo
+/// removes what used a record before the record. Each decision has its own
+/// savepoint, so one refusal leaves the others decided. Answers each id's
+/// result in the order the ids were sent.
+async fn together(
+    ctx: &Ctx<ActionsController>,
+    state: &AppState,
+    ids: &[String],
+    newest_first: bool,
+    step: impl Fn(&str) -> Step,
+) -> Result<Vec<Value>, ApiError> {
+    let mut named: Vec<Uuid> = Vec::new();
+    for id in ids {
+        if let Ok(id) = Uuid::parse_str(id)
+            && !named.contains(&id)
+        {
+            named.push(id);
+        }
+    }
+    let mut tx = state.pool.begin().await?;
+    let found: Vec<(Uuid, NaiveDateTime)> = sqlx::query_as(
+        "SELECT id, created_at FROM ai_actions WHERE id = ANY($1) AND user_id = $2 \
+         AND account_id = $3 ORDER BY id FOR UPDATE",
+    )
+    .bind(&named)
+    .bind(ctx.user.id)
+    .bind(ctx.account.id)
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut order = found.clone();
+    order.sort_by_key(|(id, at)| (*at, *id));
+    if newest_first {
+        order.reverse();
+    }
+    let mut answers: Vec<(Uuid, Value)> = Vec::new();
+    let mut events = Vec::new();
+    for (id, _) in order {
+        sqlx::query("SAVEPOINT change_set")
+            .execute(&mut *tx)
+            .await?;
+        let action = locked(&mut tx, ctx.user.id, ctx.account.id, &id.to_string()).await?;
+        let decided = decide_in(&mut tx, ctx, &action, step(&id.to_string())).await;
+        let answer = match decided {
+            Ok(Outcome::Done(body, sent)) => {
+                sqlx::query("RELEASE SAVEPOINT change_set")
+                    .execute(&mut *tx)
+                    .await?;
+                events.push(sent);
+                json!({ "id": id.to_string(), "status": 200, "action": body })
+            }
+            Ok(Outcome::Kept(error, body)) => {
+                sqlx::query("RELEASE SAVEPOINT change_set")
+                    .execute(&mut *tx)
+                    .await?;
+                json!({ "id": id.to_string(), "status": 409, "error": error, "action": body })
+            }
+            Ok(Outcome::Refused(error)) => {
+                sqlx::query("ROLLBACK TO SAVEPOINT change_set")
+                    .execute(&mut *tx)
+                    .await?;
+                let body = reload(&mut tx, id).await?.json(ctx.zone);
+                json!({ "id": id.to_string(), "status": 409, "error": error, "action": body })
+            }
+            Err(error) => {
+                sqlx::query("ROLLBACK TO SAVEPOINT change_set")
+                    .execute(&mut *tx)
+                    .await?;
+                let mut answer = json!({ "id": id.to_string(), "status": error.status().as_u16() });
+                answer["error"] = error.body().get("error").cloned().unwrap_or(Value::Null);
+                answer
+            }
+        };
+        answers.push((id, answer));
+    }
+    tx.commit().await?;
+    for sent in events {
+        sent.send(&state.pool);
+    }
+    Ok(ids
+        .iter()
+        .map(|id| {
+            Uuid::parse_str(id)
+                .ok()
+                .and_then(|uuid| answers.iter().find(|(found, _)| *found == uuid))
+                .map(|(_, answer)| answer.clone())
+                .unwrap_or_else(|| {
+                    json!({ "id": id, "status": 404, "error": ApiError::not_found().body().get("error").cloned().unwrap_or(Value::Null) })
+                })
+        })
+        .collect())
 }
 
 /// `PATCH /ai/actions/:id {arguments}`: changes what a proposal will do
@@ -834,6 +1227,24 @@ async fn edit(
         return Err(unprocessable(problem));
     }
     let args = tool.sent_args(&Value::Object(arguments));
+    let run: Option<Uuid> = sqlx::query_scalar("SELECT ai_run_id FROM ai_actions WHERE id = $1")
+        .bind(action.id)
+        .fetch_one(&mut *tx)
+        .await?;
+    let mut depends_on = Vec::new();
+    for earlier in references(&Value::Object(args.clone())) {
+        let usable = match run {
+            Some(run) => named(&mut tx, run, earlier).await?,
+            None => Err(format!(
+                "{NEW}{earlier} names no change of this conversation."
+            )),
+        };
+        match usable {
+            Ok(_) if earlier != action.id => depends_on.push(earlier),
+            Ok(_) => return Err(unprocessable("A change cannot use its own record.".into())),
+            Err(problem) => return Err(unprocessable(problem)),
+        }
+    }
     let summary = toolbox::summary(
         &mut tx,
         &tool,
@@ -844,13 +1255,14 @@ async fn edit(
     )
     .await?;
     let done = sqlx::query(&format!(
-        "UPDATE ai_actions SET arguments = $2, summary = $3, updated_at = $4 \
+        "UPDATE ai_actions SET arguments = $2, summary = $3, updated_at = $4, depends_on = $5 \
          WHERE id = $1 AND {VALID}"
     ))
     .bind(action.id)
     .bind(Value::Object(args))
     .bind(&summary)
     .bind(time::now())
+    .bind(&depends_on)
     .execute(&mut *tx)
     .await?;
     saved(&done)?;
@@ -869,10 +1281,22 @@ async fn reject_action(
     if let Some(refusal) = action.decided() {
         return Err(Failure::Refused(refusal));
     }
-    set_status(conn, action.id, ActionStatus::Rejected).await?;
-    forget_sealed(conn, action, account).await?;
-    // Last: `forget_sealed_text` writes back the arguments as they were.
-    forget_keyed(conn, &[action.id]).await?;
+    // What uses this change's record can never be accepted, so it goes too.
+    let mut skipped = vec![action.id];
+    skipped.extend(waiting_dependents(conn, action.id).await?);
+    for id in skipped {
+        let skip: Action = sqlx::query_as(&format!(
+            "SELECT {} FROM {FROM} WHERE a.id = $1 FOR UPDATE OF a",
+            columns()
+        ))
+        .bind(id)
+        .fetch_one(&mut *conn)
+        .await?;
+        set_status(conn, skip.id, ActionStatus::Rejected).await?;
+        forget_sealed(conn, &skip, account).await?;
+        // Last: `forget_sealed_text` writes back the arguments as they were.
+        forget_keyed(conn, &[skip.id]).await?;
+    }
     Ok(())
 }
 

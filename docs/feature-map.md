@@ -90,8 +90,13 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 
 ### Behaviour
 - **Route:** `go settings/behaviour`
-- **Contains:** AI and notification behaviour options.
-- **Proof:** `settings.test.tsx`, `notifications.test.tsx`; `node script/drive.mjs go settings/behaviour screenshot /tmp/x.png`
+- **Contains:** AI and notification behaviour options, including "Sending out": what a run may send out after reading outside text or encrypted notes.
+- **Proof:** `settings.test.tsx`, `notifications.test.tsx`; contract `ai/workflows-send-after-outside-text`, `ai/workflows-web-fetch`; `cargo test -p aquamarine-core labels untrusted`; `node script/drive.mjs go settings/behaviour screenshot /tmp/x.png`
+
+### Change sets (AI bar)
+- **Reach:** a run with two or more changes shows them as one card in the AI bar; over 10, "Review" opens the list in a sheet.
+- **Route:** `go today`, then ask the AI for several changes.
+- **Proof:** `ai_in_place.test.tsx` ("accepts only a set's ticked changes…", "heads a set of more than 10 changes…"); contract `ai/change-set-note-and-task`, `ai/action-batch`.
 
 ### Models and tools
 - **Route:** `go settings/models-and-tools`
