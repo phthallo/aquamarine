@@ -23,6 +23,7 @@ import { presetVar } from "./model";
 import { erasedBy, INK_SIZES, makeStroke, readInk, strokeBox, writeInk, type InkPoint, type Sample, type Stroke } from "./ink";
 import { drawnRect, MARGIN, overlaps, type Box } from "./viewport";
 import { loadFreehand, strokePath } from "./ink_path";
+import { LiveInk } from "./live_ink";
 import { PenInput, selectModifier, type Tool } from "./pen_input";
 import type { InkSlot } from "./surface";
 import "../styles/canvas_ink.css";
@@ -83,14 +84,21 @@ export function InkLayer(props: { slot: InkSlot }) {
     />
   );
   const [freehand, setFreehand] = createSignal<Freehand | null>(null);
-  // The stroke being drawn, as points so far; null when none.
-  const [live, setLive] = createSignal<{ points: InkPoint[]; pen: boolean } | null>(null);
-  const showLive = (pen: boolean) => setLive({ points: input.samplesSoFar.map(toPoint), pen });
+  // The stroke being drawn goes straight to the DOM, not through a signal
+  // (./live_ink.ts).
+  let liveEl!: SVGPathElement;
+  let live: LiveInk | null = null;
+  let inking = false;
   // Strokes the eraser has touched in this press, shown faded until it lifts.
   const [erasing, setErasing] = createSignal<ReadonlySet<string>>(new Set());
   const [mounted, setMounted] = createSignal(false);
   const strokes = createMemo(() => readInk(slot.canvas));
-  const input = new PenInput((x, y) => slot.toCanvas(x, y));
+  // The mapping to canvas units is read once per press: the view holds
+  // still while a pointer draws, and the surface reads its box, which
+  // forces a layout, on every call. It only pans and zooms, so two points
+  // give it.
+  let pressed: { x: number; y: number; scale: number } | null = null;
+  const input = new PenInput((x, y) => (pressed ? { x: pressed.x + x * pressed.scale, y: pressed.y + y * pressed.scale } : slot.toCanvas(x, y)));
   let last: Sample | null = null;
   // The last pointerdown drew or erased.
   let took = false;
@@ -151,7 +159,8 @@ export function InkLayer(props: { slot: InkSlot }) {
   function finish(pointerId: number) {
     slot.root.releasePointerCapture?.(pointerId);
     slot.setDrawing(false);
-    setLive(null);
+    inking = false;
+    pressed = null;
     setErasing(new Set<string>());
     last = null;
   }
@@ -173,9 +182,14 @@ export function InkLayer(props: { slot: InkSlot }) {
     }
     if (slot.readOnly || inChrome(e)) return;
     const onCard = e.target instanceof Element && !!e.target.closest(SURFACE_TARGETS);
+    const origin = slot.toCanvas(0, 0);
+    pressed = { ...origin, scale: slot.toCanvas(1, 0).x - origin.x };
     const what = input.down(e, tool(), { onCard, panning: slot.root.classList.contains("panning") });
     took = what !== "pass";
-    if (!took) return;
+    if (!took) {
+      pressed = null;
+      return;
+    }
     e.stopPropagation();
     e.preventDefault();
     slot.root.setPointerCapture?.(e.pointerId);
@@ -185,7 +199,9 @@ export function InkLayer(props: { slot: InkSlot }) {
       for (const s of input.samplesSoFar) erase(s);
     } else {
       load();
-      showLive(e.pointerType === "pen");
+      inking = true;
+      live ??= new LiveInk(liveEl);
+      live.begin(input.samplesSoFar[0], { color: inkFill(color()), width: size() });
     }
   }
 
@@ -194,9 +210,17 @@ export function InkLayer(props: { slot: InkSlot }) {
     const added = input.move(e);
     if (!added.length) return;
     e.stopPropagation();
-    const now = live();
-    if (now) showLive(now.pen);
+    if (inking) live?.add(added);
     else for (const s of added) erase(s);
+  }
+
+  // The drawn stroke stays until its smoothed outline is drawn, which waits
+  // for perfect-freehand on a first stroke, so the line never blinks out.
+  let shownAs = 0;
+  function clearLive() {
+    const mine = ++shownAs;
+    if (freehand()) live?.clear();
+    else void loadFreehand().then(() => queueMicrotask(() => { if (mine === shownAs && !inking) live?.clear(); }));
   }
 
   function up(e: PointerEvent) {
@@ -204,6 +228,7 @@ export function InkLayer(props: { slot: InkSlot }) {
     if (!done) return;
     e.stopPropagation();
     const gone = erasing();
+    const drew = inking;
     finish(e.pointerId);
     if (done.erase) {
       if (gone.size) slot.commit(writeInk(slot.canvas, strokes().filter((s) => !gone.has(s.id))));
@@ -211,12 +236,14 @@ export function InkLayer(props: { slot: InkSlot }) {
     }
     const stroke = makeStroke(done.samples, { size: size(), color: color(), pen: done.pen });
     if (stroke) slot.commit(writeInk(slot.canvas, [...strokes(), stroke]));
+    if (drew) clearLive();
   }
 
   function cancel(e: PointerEvent) {
     if (input.cancel(e)) {
       e.stopPropagation();
       finish(e.pointerId);
+      live?.clear();
     }
   }
 
@@ -283,6 +310,7 @@ export function InkLayer(props: { slot: InkSlot }) {
       root.removeEventListener("keydown", key, true);
       root.removeEventListener("dblclick", dblclick, true);
       if (input.cancel()) slot.setDrawing(false);
+      live?.clear();
       delete root.dataset.inkTool;
     });
   });
@@ -305,13 +333,12 @@ export function InkLayer(props: { slot: InkSlot }) {
                   </Show>
                 )}
               </For>
-              <Show when={live()}>
-                {(l) => <path d={strokePath(fh(), { id: "", points: l().points, size: size(), pen: l().pen })} fill={inkFill(color())} />}
-              </Show>
             </>
           )}
         </Show>
       </svg>
+      {/* Its own SVG, so a change to it leaves the strokes' layout alone. */}
+      <svg class="canvas-ink" aria-hidden="true"><path class="canvas-ink-live" ref={liveEl} /></svg>
       <Show when={mounted() && !slot.readOnly}>
         <Portal mount={slot.root}>
           <div class="canvas-ink-tools" role="toolbar" aria-label="Pen" data-bottom-chrome>
@@ -363,8 +390,4 @@ export function InkLayer(props: { slot: InkSlot }) {
       </Show>
     </>
   );
-}
-
-function toPoint(s: Sample): InkPoint {
-  return s.pressure === undefined ? [s.x, s.y] : [s.x, s.y, s.pressure];
 }

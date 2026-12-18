@@ -95,6 +95,22 @@ describe("the canvas ink layer", () => {
     expect(readInk(commits[0])).toEqual([{ id: expect.any(String), points: [[5, 5, 0.4], [15, 5, 0.6], [25, 10, 0.6]], size: 4, pen: true }]);
   });
 
+  it("shows the stroke under the pen as it moves, then only the saved stroke once it lifts", async () => {
+    const { root, commits, send, press } = mount({ nodes: [], edges: [] });
+    const live = () => root.querySelector(".canvas-ink-live")!.getAttribute("d");
+    press("p");
+    send("pointerdown", { pointerType: "pen", pointerId: 7, clientX: 10, clientY: 10, pressure: 0.4, button: 0, buttons: 1 });
+    send("pointermove", { pointerType: "pen", pointerId: 7, clientX: 30, clientY: 10, pressure: 0.6, buttons: 1 });
+    send("pointermove", { pointerType: "pen", pointerId: 7, clientX: 50, clientY: 20, pressure: 0.6, buttons: 1 });
+    await vi.waitFor(() => expect(live()).toBe("M5,5L5,5L15,5L25,10"));
+    expect(commits).toHaveLength(0);
+
+    send("pointerup", { pointerType: "pen", pointerId: 7, clientX: 50, clientY: 20 });
+    await vi.waitFor(() => expect(root.querySelector(".canvas-ink path:not(.canvas-ink-live)")).not.toBeNull());
+    expect(live()).toBeNull();
+    expect(commits).toHaveLength(1);
+  });
+
   it("leaves touch to the surface, and a mouse too until P or E picks a tool", () => {
     const { commits, surface, send, press } = mount({ nodes: [], edges: [] });
     send("pointerdown", { pointerType: "touch", pointerId: 2, clientX: 10, clientY: 10 });
@@ -200,7 +216,7 @@ describe("the canvas ink layer", () => {
   it("draws only the strokes on screen and in the margin around it, and follows a pan", async () => {
     // 400×300 at zoom 2 shows 200×150 of the canvas; the margin reaches to y 187.5.
     const { root, setView } = mount({ nodes: [], edges: [], [INK]: [line("near", 10), line("margin", 180), line("far", 5000)] }, { width: 400, height: 300 });
-    const drawn = () => root.querySelectorAll(".canvas-ink path").length;
+    const drawn = () => root.querySelectorAll(".canvas-ink path:not(.canvas-ink-live)").length;
     await vi.waitFor(() => expect(drawn()).toBe(2));
     setView({ x: 0, y: -9980, zoom: 2 });
     expect(drawn()).toBe(1);

@@ -93,7 +93,7 @@ function scrollParent(el: HTMLElement): HTMLElement | null {
 
 // Edit mode: the page formatted as it reads, edited in place. The
 // frontmatter is not part of the editor; the property fields above edit it.
-export function RichEditor(props: { body: string; onBody: (body: string) => void; exists: (title: string) => boolean; onOpen: Open; references?: ReferenceSource | null; suggest?: SuggestSource | null; attachments?: AttachmentSource | null; suggestRef?: (openAtCaret: () => void) => void; ref?: (focus: () => void) => void }) {
+export function RichEditor(props: { body: string; onBody: (body: string) => void; exists: (title: string) => boolean; onOpen: Open; references?: ReferenceSource | null; suggest?: SuggestSource | null; attachments?: AttachmentSource | null; suggestRef?: (openAtCaret: () => void) => void; ref?: (focus: () => void) => void; scroller?: () => HTMLElement | null | undefined }) {
   let host!: HTMLDivElement;
   let view: RichView | undefined;
   let parsed: Parsed;
@@ -549,6 +549,7 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
       imageUrl: props.attachments ? (name) => props.attachments!.imageUrl(name) : undefined,
       watchFiles: props.attachments ? (fn) => props.attachments!.watch(fn) : undefined,
       uploadState: props.attachments?.uploadState,
+      scroller: props.scroller,
       onChange(doc) {
         rest = afterFrontmatter(front, toMarkdown(doc, parsed));
         props.onBody(front + rest);

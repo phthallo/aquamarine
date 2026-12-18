@@ -266,12 +266,13 @@ function TextEditor(props: Ctx & { node: () => TextNode }) {
   // The surface ends editing on Escape or a press elsewhere by unmounting
   // the editor, which fires no focusout.
   onCleanup(commit);
+  let box!: HTMLDivElement;
   return (
-    <div class="card-editor" data-canvas-live
+    <div class="card-editor" data-canvas-live ref={box}
       onFocusOut={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) commit(); }}>
       <Suspense fallback={<div class="card-placeholder">Loading</div>}>
         <RichEditor body={start} onBody={(b) => { text = b; }} exists={(t) => resolve()(t) != null}
-          onOpen={() => {}} ref={(focus) => queueMicrotask(focus)} />
+          onOpen={() => {}} ref={(focus) => queueMicrotask(focus)} scroller={() => (box.closest(".canvas-list-item") ? null : box)} />
       </Suspense>
     </div>
   );

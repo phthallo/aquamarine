@@ -338,6 +338,7 @@ function PageEditor(props: PageViewProps) {
   const tidied = (text: string) => tidiedNow(text, props.store.logContext(title()));
   const [repeats, setRepeats] = createSignal(false);
   createEffect(on(body, (text) => {
+    if (page()?.kind === "canvas") return;
     let live = true;
     const wait = setTimeout(() => void wasmReady.then(() => { if (live) setRepeats((tidied(text)?.merged ?? 0) > 0); }), 500);
     onCleanup(() => { live = false; clearTimeout(wait); });

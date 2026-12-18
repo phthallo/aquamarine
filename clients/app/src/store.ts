@@ -1035,9 +1035,11 @@ export class Store extends EventTarget {
   }
 
   changed() {
+    this._changes++;
     this.armAutoExtend();
     this.dispatchEvent(new Event("change"));
   }
+  private _changes = 0;
 
   // A write only the outbox count and background work need to know of,
   // such as the pane layout saved on every change of route: screens that
@@ -1866,9 +1868,10 @@ export class Store extends EventTarget {
     for (const resolve of this._idleWaiters.splice(0)) resolve();
   }
 
-  private endSync() {
+  private endSync(quiet = false) {
     this.stopSyncing();
-    this.changed();
+    if (quiet) this.changedQuietly();
+    else this.changed();
     const again = this._refreshAgain;
     if (again) {
       this._refreshAgain = null;
@@ -1938,6 +1941,9 @@ export class Store extends EventTarget {
       if (!this.cursor) return this.refresh();
     }
     this.syncing = true;
+    const seen = this._changes;
+    const wasDown = !!this.error || this.offline;
+    let quiet = false;
     try {
       await this.loadOutbox();
       await this._flushing?.catch(() => {});
@@ -1990,11 +1996,15 @@ export class Store extends EventTarget {
       this.offline = false;
       this.syncedAt = new Date();
       if (received || me || today) this.snapshot();
+      // This runs every five seconds while the app has focus. One that
+      // brought nothing, while no screen was drawn with `syncing` set, does
+      // not draw every screen again: on an e-ink tablet that held up typing.
+      quiet = !received && !me && !today && !wasDown && this._changes === seen;
       void this.captureChat.retryWaiting().catch(() => {});
     } catch (e) {
       await this.failSync(e, generation);
     } finally {
-      if (!this.stale(generation)) this.endSync();
+      if (!this.stale(generation)) this.endSync(quiet);
     }
   }
 
