@@ -24,8 +24,9 @@ import { erasedBy, INK_SIZES, makeStroke, readInk, strokeBox, writeInk, type Ink
 import { drawnRect, MARGIN, overlaps, toCanvas, type Box } from "./viewport";
 import { loadFreehand, strokePath } from "./ink_path";
 import { LiveInk } from "./live_ink";
-import { FirmwareInk, firmwareInkExists, firmwareInkWanted, type Shade } from "./firmware_ink";
-import { PenInput, selectModifier, type Tool } from "./pen_input";
+import { FirmwareInk, firmwareInkExists, firmwareInkOnly, firmwareInkWanted, REST_MS, type Shade } from "./firmware_ink";
+import { PenInput, selectModifier, type Ended, type Tool } from "./pen_input";
+import { logEnd, logPress, type PenEnd, type PenPress } from "./pen_log";
 import { PenCrosshair, penCrosshairOn } from "./pen_crosshair";
 import type { InkSlot } from "./surface";
 import { activeScheme } from "../theme";
@@ -112,6 +113,8 @@ export function InkLayer(props: { slot: InkSlot }) {
   let last: Sample | null = null;
   // The last pointerdown drew or erased.
   let took = false;
+  // The pointer drawing or erasing now, or last.
+  let active: { id: number; type: string; press: PenPress | null } = { id: -1, type: "", press: null };
 
   // On a Supernote the firmware draws the live stroke (./firmware_ink.ts).
   // It is on only while the pen hovers over the canvas with the pen tool,
@@ -121,18 +124,30 @@ export function InkLayer(props: { slot: InkSlot }) {
   const [over, setOver] = createSignal(false);
   // The firmware's ink drew this stroke too.
   let fast = false;
-  // The stroke this layer just committed, whose arrival leaves the firmware's ink be.
-  let committed: string | null = null;
+  // The firmware alone draws this stroke while it is written (firmwareInkOnly).
+  const inkOnly = !!firmware && firmwareInkOnly();
+  let quiet = false;
+  const [resting, setResting] = createSignal(true);
+  let rest: ReturnType<typeof setTimeout> | undefined;
+  onCleanup(() => clearTimeout(rest));
   if (firmware) {
     createEffect(() => {
       const on = mounted() && tool() === "pen" && over();
       firmware.set(on, size() * slot.view().zoom * devicePixelRatio, shadeOf(color()));
     });
-    createEffect(on(slot.view, () => firmware.clear(), { defer: true }));
+    // The firmware's marks stay right while every stroke is where it was:
+    // a stroke added, here or by sync, leaves them be. One removed or moved
+    // (undo, another device) clears them. Never while the pen is down, as a
+    // clear then wipes the stroke being written; the lift clears them anyway.
+    const keyOf = (s: Stroke) => `${s.id} ${s.points.length} ${s.points[0]} ${s.points.at(-1)}`;
+    let had = new Set(untrack(strokes).map(keyOf));
     createEffect(on(strokes, (all) => {
-      if (committed && all[all.length - 1]?.id === committed) committed = null;
-      else firmware.clear();
+      const now = new Set(all.map(keyOf));
+      const changed = [...had].some((k) => !now.has(k));
+      had = now;
+      if (changed && !input.drawing) firmware.clear();
     }, { defer: true }));
+    createEffect(on(slot.view, () => { if (!input.drawing) firmware.clear(); }, { defer: true }));
   }
   const hover = (e: PointerEvent) => {
     if (e.pointerType !== "pen" || input.drawing) return;
@@ -189,7 +204,10 @@ export function InkLayer(props: { slot: InkSlot }) {
     const r = untrack(region);
     if (!r || !contains(r, seen) || r.width > seen.width * REGION_SHRINK) setRegion(drawnRect(v, width, height, MARGIN));
   });
-  const shown = createMemo(() => {
+  // With firmwareInkOnly, the paths drawn stay as they are while the pen
+  // writes, and new strokes appear once it has rested.
+  const shown = createMemo<string[]>((before) => {
+    if (!resting() && before) return before;
     const r = region();
     const all = strokes();
     return (r ? all.filter((s) => overlaps(boxOf(s), r)) : all).map((s) => s.id);
@@ -215,6 +233,9 @@ export function InkLayer(props: { slot: InkSlot }) {
   }
 
   function down(e: PointerEvent) {
+    // The last stroke's pointerup never came: it ends here, kept.
+    if (input.drawing && e.pointerType === active.type) complete(input.end()!, "no pointerup");
+    const press = e.pointerType === "pen" ? logPress() : null;
     took = false;
     setHeld(selectModifier(e));
     const controls = inTools(e) || inChrome(e);
@@ -227,9 +248,13 @@ export function InkLayer(props: { slot: InkSlot }) {
     if (inTools(e)) {
       // The tools' own buttons; the surface must not pan or select from them.
       e.stopPropagation();
+      logEnd(press, "toolbar");
       return;
     }
-    if (slot.readOnly || inChrome(e)) return;
+    if (slot.readOnly || inChrome(e)) {
+      logEnd(press, slot.readOnly ? "read-only" : "toolbar");
+      return;
+    }
     const onCard = e.target instanceof Element && !!e.target.closest(SURFACE_TARGETS);
     const box = slot.root.getBoundingClientRect();
     pressed = { left: box.left, top: box.top };
@@ -237,8 +262,10 @@ export function InkLayer(props: { slot: InkSlot }) {
     took = what !== "pass";
     if (!took) {
       pressed = null;
+      logEnd(press, "passed");
       return;
     }
+    active = { id: e.pointerId, type: e.pointerType, press };
     e.stopPropagation();
     e.preventDefault();
     slot.root.setPointerCapture?.(e.pointerId);
@@ -251,6 +278,12 @@ export function InkLayer(props: { slot: InkSlot }) {
     } else {
       load();
       inking = true;
+      quiet = inkOnly && fast;
+      if (quiet) {
+        clearTimeout(rest);
+        setResting(false);
+        return;
+      }
       // Drawn under the firmware's ink too, in case the firmware draws nothing.
       live ??= new LiveInk(liveEl);
       live.begin(input.samplesSoFar[0], { color: inkFill(color()), width: size() });
@@ -260,9 +293,10 @@ export function InkLayer(props: { slot: InkSlot }) {
   function move(e: PointerEvent) {
     if (!input.drawing) return;
     const added = input.move(e);
+    if (active.press && e.pointerId === active.id) active.press.moves++;
     if (!added.length) return;
     e.stopPropagation();
-    if (inking) live?.add(added);
+    if (inking) { if (!quiet) live?.add(added); }
     else for (const s of added) erase(s);
   }
 
@@ -275,34 +309,43 @@ export function InkLayer(props: { slot: InkSlot }) {
     else void loadFreehand().then(() => queueMicrotask(() => { if (mine === shownAs && !inking) live?.clear(); }));
   }
 
+  // Saves a stroke or an eraser press however it ended: a pointercancel or a
+  // lost pointerup keeps what was drawn, as the firmware has drawn it already.
+  function complete(done: Ended, end: PenEnd) {
+    const gone = erasing();
+    const drew = inking;
+    const wasFast = fast;
+    finish(active.id);
+    if (done.erase) {
+      if (gone.size) slot.commit(writeInk(slot.canvas, strokes().filter((s) => !gone.has(s.id))));
+      if (wasFast) firmware?.clear();
+      logEnd(active.press, "erased", done.samples.length);
+      return;
+    }
+    const stroke = makeStroke(done.samples, { size: size(), color: color(), pen: done.pen });
+    if (stroke) slot.commit(writeInk(slot.canvas, [...strokes(), stroke]));
+    logEnd(active.press, stroke ? end : "empty", done.samples.length);
+    if (quiet) {
+      quiet = false;
+      rest = setTimeout(() => setResting(true), REST_MS);
+    } else if (drew) clearLive();
+  }
+
   function up(e: PointerEvent) {
     const done = input.up(e);
     if (!done) return;
     e.stopPropagation();
-    const gone = erasing();
-    const drew = inking;
-    const wasFast = fast;
-    finish(e.pointerId);
-    if (done.erase) {
-      if (gone.size) slot.commit(writeInk(slot.canvas, strokes().filter((s) => !gone.has(s.id))));
-      if (wasFast) firmware?.clear();
-      return;
-    }
-    const stroke = makeStroke(done.samples, { size: size(), color: color(), pen: done.pen });
-    if (stroke) {
-      if (wasFast) committed = stroke.id;
-      slot.commit(writeInk(slot.canvas, [...strokes(), stroke]));
-    }
-    if (drew) clearLive();
+    complete(done, "drawn");
   }
 
   function cancel(e: PointerEvent) {
-    if (input.cancel(e)) {
-      e.stopPropagation();
-      if (fast) firmware?.clear();
-      finish(e.pointerId);
-      live?.clear();
-    }
+    const done = input.cancel(e);
+    if (!done) return;
+    e.stopPropagation();
+    // Only a pen's: the firmware has drawn it. A mouse's is dropped.
+    if (done.pen) return complete(done, "cancelled");
+    finish(active.id);
+    live?.clear();
   }
 
   function key(e: KeyboardEvent) {
@@ -370,7 +413,10 @@ export function InkLayer(props: { slot: InkSlot }) {
       root.removeEventListener("dblclick", dblclick, true);
       for (const [type, f] of PEN_EVENTS) document.removeEventListener(type, f, true);
       firmware?.dispose();
-      if (input.cancel()) slot.setDrawing(false);
+      if (input.drop()) {
+        slot.setDrawing(false);
+        logEnd(active.press, "canvas closed");
+      }
       live?.clear();
       delete root.dataset.inkTool;
     });

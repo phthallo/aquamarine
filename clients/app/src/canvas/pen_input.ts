@@ -46,6 +46,7 @@ export function pressTool(tool: Tool, e: { shiftKey?: boolean; ctrlKey?: boolean
 // What a pointerdown does: draw a stroke, erase, or nothing here, so the
 // surface pans, selects or pinches with it.
 export type Down = "draw" | "erase" | "pass";
+export interface Ended { samples: Sample[]; pen: boolean; erase: boolean }
 
 // The eraser end of a pen sets this bit in `buttons`.
 const ERASER_BUTTON = 32;
@@ -86,8 +87,12 @@ export class PenInput {
   move(e: PointerLike): Sample[] {
     if (!this.active || e.pointerId !== this.active.id) return [];
     const coalesced = typeof e.getCoalescedEvents === "function" ? e.getCoalescedEvents() : [];
+    return this.add(coalesced.length ? coalesced : [e]);
+  }
+
+  private add(events: readonly PointerLike[]): Sample[] {
     const added: Sample[] = [];
-    for (const c of coalesced.length ? coalesced : [e]) {
+    for (const c of events) {
       if (Math.hypot(c.clientX - this.at.x, c.clientY - this.at.y) < MIN_STEP) continue;
       this.at = { x: c.clientX, y: c.clientY };
       added.push(this.sample(c));
@@ -96,19 +101,33 @@ export class PenInput {
     return added;
   }
 
-  // The stroke's samples when the active pointer lifts; null for any other.
-  up(e: PointerLike): { samples: Sample[]; pen: boolean; erase: boolean } | null {
+  // The stroke's samples when the active pointer lifts, ending where it
+  // lifted; null for any other pointer.
+  up(e: PointerLike): Ended | null {
     if (!this.active || e.pointerId !== this.active.id) return null;
+    this.add([e]);
+    return this.end();
+  }
+
+  // The active stroke as it is now, ended whichever pointer it is: its
+  // pointerup never came, or the WebView cancelled it. A Supernote's
+  // firmware has already drawn such a stroke on the screen, so it is kept.
+  end(): Ended | null {
+    if (!this.active) return null;
     const done = { samples: this.samples, pen: this.active.type === "pen", erase: this.active.erase };
     this.active = null;
     this.samples = [];
     return done;
   }
 
-  // pointercancel of the active pointer, or the canvas closing: the stroke
-  // is dropped. Returns whether one was.
-  cancel(e?: PointerLike) {
-    if (!this.active || (e && e.pointerId !== this.active.id)) return false;
+  // The active stroke, for pointercancel of its pointer; null for another.
+  cancel(e: PointerLike): Ended | null {
+    return this.active && e.pointerId === this.active.id ? this.end() : null;
+  }
+
+  // The canvas closing: the stroke is dropped. Returns whether one was.
+  drop() {
+    if (!this.active) return false;
     this.active = null;
     this.samples = [];
     return true;

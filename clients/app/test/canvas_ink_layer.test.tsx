@@ -8,8 +8,10 @@ import { readInk, type Stroke } from "../src/canvas/ink";
 import { INK } from "../src/canvas/merge";
 import { moveNodes } from "../src/canvas/edit";
 import type { Canvas } from "../src/canvas/model";
-import { saveFirmwareInk, SETTLE_MS } from "../src/canvas/firmware_ink";
+import { REST_MS, saveFirmwareInk, saveFirmwareInkOnly, SETTLE_MS } from "../src/canvas/firmware_ink";
+import { loadFreehand } from "../src/canvas/ink_path";
 import { savePenCrosshair } from "../src/canvas/pen_crosshair";
+import { clearPenLog, penLog } from "../src/canvas/pen_log";
 
 // jsdom has no PointerEvent; without it the events lose their pointer fields.
 class FakePointer extends MouseEvent {
@@ -113,6 +115,42 @@ describe("the canvas ink layer", () => {
     await vi.waitFor(() => expect(root.querySelector(".canvas-ink path:not(.canvas-ink-live)")).not.toBeNull());
     expect(live()).toBeNull();
     expect(commits).toHaveLength(1);
+  });
+
+  it("drops a cancelled stroke that is not a pen's, and draws nothing with a finger", async () => {
+    const { root, commits, send, press } = mount({ nodes: [], edges: [] });
+    press("p");
+    for (const pointerType of ["mouse", "touch"]) {
+      send("pointerdown", { pointerType, pointerId: 3, clientX: 10, clientY: 10, button: 0, buttons: 1 });
+      send("pointermove", { pointerType, pointerId: 3, clientX: 40, clientY: 10, buttons: 1 });
+      send("pointercancel", { pointerType, pointerId: 3 });
+    }
+    await new Promise(requestAnimationFrame);
+    expect(commits).toEqual([]);
+    expect(root.querySelector(".canvas-ink-live")!.getAttribute("d")).toBeNull();
+  });
+
+  it("keeps a stroke the WebView cancels, ends one whose pointerup never came at the next press, and logs how each ended", () => {
+    clearPenLog();
+    const { root, commits, surface, send, press } = mount({ nodes: [], edges: [] });
+    press("p");
+    const stroke = (id: number, x: number) => {
+      send("pointerdown", { pointerType: "pen", pointerId: id, clientX: x, clientY: 10, pressure: 0.5, button: 0, buttons: 1 });
+      send("pointermove", { pointerType: "pen", pointerId: id, clientX: x + 20, clientY: 10, pressure: 0.5, buttons: 1 });
+    };
+    stroke(7, 10);
+    send("pointercancel", { pointerType: "pen", pointerId: 7 });
+    stroke(8, 100);
+    stroke(9, 200);
+    send("pointerup", { pointerType: "pen", pointerId: 9, clientX: 220, clientY: 10 });
+    // A capture lost mid-stroke leaves it drawing.
+    stroke(10, 300);
+    root.dispatchEvent(new FakePointer("lostpointercapture", { pointerType: "pen", pointerId: 10 }));
+    send("pointerup", { pointerType: "pen", pointerId: 10, clientX: 340, clientY: 10 });
+
+    expect(surface).toEqual([]);
+    expect(readInk(commits.at(-1)!).map((s) => s.points.map((p) => p[0]))).toEqual([[5, 15], [50, 60], [100, 110], [150, 160, 170]]);
+    expect(penLog().map((p) => [p.end, p.samples])).toEqual([["cancelled", 2], ["no pointerup", 2], ["drawn", 2], ["drawn", 3]]);
   });
 
   it("keeps drawing under the pen after the view pans while the pen is down", () => {
@@ -357,6 +395,56 @@ describe("the canvas ink layer", () => {
     expect(calls).toEqual(["on", "off"]);
     vi.advanceTimersByTime(SETTLE_MS);
     expect(calls).toEqual(["on", "off", "clear"]);
+  });
+
+  it("leaves the firmware's marks while strokes only arrive, and clears them when one is removed, not while the pen is down", () => {
+    const calls = supernote((on) => (on ? "on" : "off"));
+    const ink = (...strokes: Stroke[]): Canvas => ({ nodes: [], edges: [], [INK]: strokes });
+    const { send, press, setCanvas } = mount(ink(line("a", 0)));
+    press("p");
+    send("pointerover", { pointerType: "pen" });
+    send("pointerdown", { pointerType: "pen", pointerId: 7, clientX: 10, clientY: 10, pressure: 0.5, button: 0, buttons: 1 });
+    // The same strokes again, as a save or sync reads them, then one from another device.
+    setCanvas(ink(line("a", 0)));
+    setCanvas(ink(line("a", 0), line("b", 50)));
+    // Undone elsewhere while the pen is down: the clear waits for the lift.
+    setCanvas(ink(line("b", 50)));
+    expect(calls).toEqual(["on"]);
+    send("pointerup", { pointerType: "pen", pointerId: 7, clientX: 30, clientY: 10 });
+
+    setCanvas(ink(line("a", 0)));
+    expect(calls).toEqual(["on", "clear"]);
+  });
+
+  it("with Supernote ink only while writing, draws no live path and adds strokes once the pen has rested", async () => {
+    await loadFreehand();
+    const calls = supernote((on) => (on ? "on" : "off"));
+    saveFirmwareInkOnly(true);
+    cleanups.push(() => saveFirmwareInkOnly(false));
+    const { root, commits, send, press } = mount({ nodes: [], edges: [] });
+    const drawn = () => root.querySelectorAll(".canvas-ink path:not(.canvas-ink-live)").length;
+    const stroke = async (id: number, y: number) => {
+      send("pointerdown", { pointerType: "pen", pointerId: id, clientX: 10, clientY: y, pressure: 0.5, button: 0, buttons: 1 });
+      send("pointermove", { pointerType: "pen", pointerId: id, clientX: 30, clientY: y, pressure: 0.5, buttons: 1 });
+      await new Promise(requestAnimationFrame);
+      expect(root.querySelector(".canvas-ink-live")!.getAttribute("d")).toBeNull();
+      send("pointerup", { pointerType: "pen", pointerId: id, clientX: 30, clientY: y });
+    };
+    press("p");
+    send("pointerover", { pointerType: "pen" });
+    expect(calls).toEqual(["on"]);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    cleanups.push(() => vi.useRealTimers());
+    await stroke(7, 10);
+    vi.advanceTimersByTime(REST_MS - 100);
+    await stroke(8, 40);
+    vi.advanceTimersByTime(REST_MS - 100);
+    expect(readInk(commits.at(-1)!)).toHaveLength(2);
+    expect(drawn()).toBe(0);
+
+    vi.advanceTimersByTime(100);
+    await Promise.resolve();
+    expect(drawn()).toBe(2);
   });
 
   it("keeps the firmware's ink on for the canvas still shown when another one closes", () => {

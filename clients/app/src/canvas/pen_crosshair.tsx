@@ -2,7 +2,8 @@
 // the owner can check on the device that ink lands under the nib. Turned on
 // in Settings › E-ink display, next to Pen check.
 
-import { onCleanup, onMount } from "solid-js";
+import { createSignal, onCleanup, onMount } from "solid-js";
+import { onPenLog, penSummary } from "./pen_log";
 
 const PREF = "aquamarine.pen-crosshair";
 
@@ -38,14 +39,21 @@ export function PenCrosshair(props: { root: HTMLElement }) {
   onMount(() => {
     for (const t of ["pointerdown", "pointermove"] as const) props.root.addEventListener(t, track, { capture: true, passive: true });
   });
+  const [summary, setSummary] = createSignal(penSummary());
+  const stop = onPenLog(() => setSummary(penSummary()));
   onCleanup(() => {
     for (const t of ["pointerdown", "pointermove"] as const) props.root.removeEventListener(t, track, { capture: true });
     cancelAnimationFrame(frame);
+    stop();
   });
   return (
-    <div ref={el} class="canvas-pen-crosshair" aria-hidden="true">
-      <div class="across" />
-      <div class="down" />
-    </div>
+    <>
+      <div ref={el} class="canvas-pen-crosshair" aria-hidden="true">
+        <div class="across" />
+        <div class="down" />
+      </div>
+      {/* What became of each pen press (./pen_log.ts); the list is in Pen check. */}
+      <p class="canvas-pen-log" role="status">{summary()}</p>
+    </>
   );
 }
