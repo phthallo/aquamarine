@@ -1,9 +1,14 @@
-import { createSignal, onCleanup, Show } from "solid-js";
+import { createSignal, lazy, onCleanup, Show } from "solid-js";
+import { Button } from "~/ui/button";
 import { boldText, einkOn, motionSettingOff, onDisplayChange, saveBoldText, saveEink, saveMotionOff } from "../../eink";
 import { hapticsExist, hapticsOn, saveHaptics } from "~/ui/haptics";
 import { useMedia } from "~/ui/responsive";
-import { SwitchRow } from "./row";
+import { Row, SwitchRow } from "./row";
 import { firmwareInkExists, firmwareInkWanted, saveFirmwareInk } from "../../canvas/firmware_ink";
+
+const PenCheck = lazy(() => import("../../canvas/pen_check").then((m) => ({ default: m.PenCheck })));
+// Taps on the hint that show Pen check on a device without the firmware's ink.
+const UNLOCK_TAPS = 5;
 
 // eink.ts has no signals; this reads its settings again after each change.
 export function useDisplay() {
@@ -22,9 +27,11 @@ export function EinkDisplay() {
   const systemStill = useMedia("(prefers-reduced-motion: reduce)");
   const [vibrate, setVibrate] = createSignal(hapticsOn());
   const [fastInk, setFastInk] = createSignal(firmwareInkWanted());
+  const [taps, setTaps] = createSignal(0);
+  const [checking, setChecking] = createSignal(false);
   return (
     <div class="group">
-      <p class="group-hint">Set per device.</p>
+      <p class="group-hint" onClick={() => setTaps((n) => n + 1)}>Set per device.</p>
       <SwitchRow label="E-ink look" hint="Black and white, with larger buttons." checked={display.eink()} onChange={saveEink} />
       <SwitchRow
         label="Motion"
@@ -40,6 +47,12 @@ export function EinkDisplay() {
       <Show when={firmwareInkExists()}>
         <SwitchRow label="Fast pen ink" hint="The Supernote's own pen drawing shows the line as you write, before the app draws it." checked={fastInk()} onChange={(on) => { saveFirmwareInk(on); setFastInk(on); }} />
       </Show>
+      <Show when={firmwareInkExists() || taps() >= UNLOCK_TAPS}>
+        <Row label="Pen check" hint="Shows where the app sees the pen.">
+          <Button size="sm" variant="outline" onClick={() => setChecking(true)}>Open</Button>
+        </Row>
+      </Show>
+      <Show when={checking()}><PenCheck onClose={() => setChecking(false)} /></Show>
     </div>
   );
 }
