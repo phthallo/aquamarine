@@ -27,17 +27,20 @@ function deps(network: (r: Request) => Promise<Response>) {
 }
 
 describe("precache list", () => {
-  it("keeps the entry and every chunk it loads now or later, with their CSS and files, and nothing of the other pages", () => {
+  it("keeps the entry and every chunk it loads now or later, with their CSS and files, but not pdf.js or the other pages", () => {
     const manifest = {
-      "index.html": { file: "assets/index-a.js", imports: ["_shared-b.js"], dynamicImports: ["src/screens/rich_editor.tsx"], css: ["assets/index-a.css"] },
+      "index.html": { file: "assets/index-a.js", imports: ["_shared-b.js"], dynamicImports: ["src/screens/rich_editor.tsx", "src/pdf/load.ts"], css: ["assets/index-a.css"] },
       "_shared-b.js": { file: "assets/shared-b.js", imports: ["index.html"] },
       "src/screens/rich_editor.tsx": { file: "assets/rich_editor-c.js", imports: ["_shared-b.js"], dynamicImports: ["src/wasm.ts"], css: ["assets/rich_editor-c.css"] },
       "src/wasm.ts": { file: "assets/wasm-d.js", assets: ["assets/aquamarine_wasm_bg-e.wasm"] },
+      // pdf.js and its worker are kept the first time a PDF opens instead.
+      "src/pdf/load.ts": { file: "assets/load-g.js", dynamicImports: ["node_modules/pdfjs-dist/legacy/build/pdf.min.mjs"], assets: ["assets/pdf.worker.min-h.mjs"] },
+      "node_modules/pdfjs-dist/legacy/build/pdf.min.mjs": { file: "assets/pdf.min-i.js" },
       "site.html": { file: "assets/site-f.js", imports: ["_shared-b.js"], css: ["assets/site-f.css"] },
       "src/sw/sw.ts": { file: "sw.js" }
     };
     expect(precacheList(manifest)).toEqual([
-      "assets/aquamarine_wasm_bg-e.wasm", "assets/index-a.css", "assets/index-a.js", "assets/rich_editor-c.css",
+      "assets/aquamarine_wasm_bg-e.wasm", "assets/index-a.css", "assets/index-a.js", "assets/load-g.js", "assets/rich_editor-c.css",
       "assets/rich_editor-c.js", "assets/shared-b.js", "assets/wasm-d.js"
     ]);
   });

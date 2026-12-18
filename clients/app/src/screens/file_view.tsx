@@ -10,6 +10,7 @@ import { Download, History, Highlighter, PenLine, Upload, ZoomIn, ZoomOut } from
 import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
 import { OverflowMenu, type Action } from "~/ui/overflow-menu";
 import { EmptyState } from "~/ui/empty-state";
+import { IconButton } from "~/ui/icon-button";
 import type { Store } from "../store";
 import type { Attachment } from "../attachments";
 import { namesImage } from "../markdown";
@@ -77,16 +78,15 @@ function FileView(props: { store: Store; id: string; nav: FileViewNav; close: ()
     if (!a) return [];
     const pdf = isPdf(a);
     return [
-      ...(pdf ? [
-        { label: "Zoom out", icon: ZoomOut, collapse: "medium" as const, disabled: zoom() <= ZOOMS[0]!, run: () => setZoom(ZOOMS[Math.max(0, ZOOMS.indexOf(zoom()) - 1)]!) },
-        { label: "Zoom in", icon: ZoomIn, collapse: "medium" as const, disabled: zoom() >= ZOOMS.at(-1)!, run: () => setZoom(ZOOMS[Math.min(ZOOMS.length - 1, ZOOMS.indexOf(zoom()) + 1)]!) },
-        { label: "Highlights", icon: Highlighter, collapse: "never" as const, pressed: listOpen(), run: () => setListOpen(!listOpen()) }
-      ] : [{ label: "Annotate", icon: PenLine, collapse: "never" as const, run: () => void annotate() }]),
-      { label: "New version", icon: Upload, run: () => picker.click() },
+      pdf
+        ? { label: "Highlights", icon: Highlighter, collapse: "never" as const, pressed: listOpen(), run: () => setListOpen(!listOpen()) }
+        : { label: "Annotate", icon: PenLine, collapse: "never" as const, run: () => void annotate() },
       { label: "History", icon: History, run: () => void import("./attachment_history").then((m) => m.openAttachmentHistory(props.store, a.id)) },
+      { label: "New version", icon: Upload, collapse: "full" as const, run: () => picker.click() },
       { label: "Download", icon: Download, collapse: "full" as const, run: () => void attachments.download(a.name) }
     ];
   };
+  const step = (by: number) => setZoom(ZOOMS[Math.min(ZOOMS.length - 1, Math.max(0, ZOOMS.indexOf(zoom()) + by))]!);
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open) props.close(); }}>
@@ -94,6 +94,13 @@ function FileView(props: { store: Store; id: string; nav: FileViewNav; close: ()
         {/* A tile, so the actions move into the menu as the dialog narrows. */}
         <header class="file-view-head" ref={(el) => onMount(() => onCleanup(observeTile(el)))}>
           <DialogTitle class="file-view-title">{file()?.name}</DialogTitle>
+          <Show when={file() && isPdf(file()!)}>
+            <div class="file-view-zoom" role="group" aria-label="Zoom">
+              <IconButton label="Zoom out" disabled={zoom() <= ZOOMS[0]!} onClick={() => step(-1)}><ZoomOut size={16} aria-hidden="true" /></IconButton>
+              <output class="file-view-zoom-level" aria-live="polite">{Math.round(zoom() * 100)}%</output>
+              <IconButton label="Zoom in" disabled={zoom() >= ZOOMS.at(-1)!} onClick={() => step(1)}><ZoomIn size={16} aria-hidden="true" /></IconButton>
+            </div>
+          </Show>
           <OverflowMenu actions={actions()} label="More file actions" />
           <input ref={picker} type="file" hidden aria-label="New version" accept={file() && isPdf(file()!) ? "application/pdf" : "image/*"}
             onChange={(e) => { const chosen = e.currentTarget.files?.[0]; e.currentTarget.value = ""; if (chosen) void newVersion(chosen); }} />

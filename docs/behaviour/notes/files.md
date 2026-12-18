@@ -20,7 +20,7 @@ A week later the author sends a corrected paper. The user opens `paper.pdf`, cho
 - A PDF (by type `application/pdf` or a `.pdf` name) or an image opens in the viewer; any other file downloads (`clients/app/src/screens/file_view.tsx`, `openFile`).
 - The viewer and pdf.js load only when a file opens, so they add nothing to the app's start.
 
-The header holds the file name and the actions. For a PDF: "Zoom out", "Zoom in", "Highlights" (shows or hides the list), "New version" and "History". For an image: "Annotate", "New version" and "History". "Download" is in the "More file actions" menu. In a narrow window, actions move into that menu as they stop fitting. Escape, a click outside or the close button shuts the viewer.
+The header holds the file name and the actions. For a PDF: "Zoom out" and "Zoom in" as icon buttons around the zoom level (such as "100%"), then "Highlights" (shows or hides the list) and "History". For an image: "Annotate" and "History". "New version" and "Download" are in the "More file actions" menu. In a narrow window, "History" moves into that menu when it stops fitting. Escape, a click outside or the close button shuts the viewer.
 
 ## Reading a PDF
 
@@ -55,7 +55,7 @@ Where notes are end-to-end encrypted:
 - "New version" picks a file from the device. It takes the place of the current bytes under the same name and id, so every note, canvas card and published page that links the file shows the new one. The bytes it replaces become a version (`crates/aquamarine-server/src/routes/attachments.rs`, `replace`).
 - Undo after "Added a new version of …" restores the replaced bytes.
 - Each file keeps its newest 20 versions; older ones are deleted as new ones are kept.
-- "History" lists the versions, newest first, by when each became the file's bytes. The picked version is shown beside "Current": an image as itself, a PDF a page at a time with "Previous page" and "Next page", any other file by its type and size. A file with no versions shows "No earlier versions yet" and "Add a new version of this file to keep the one it replaces here."
+- "History" lists the versions, newest first, by when each became the file's bytes. Versions saved in the same minute show seconds too, and versions saved in the same second also show their size. The picked version is shown beside "Current": an image as itself, a PDF a page at a time with "Previous page" and "Next page", any other file by its type and size. A file with no versions shows "No earlier versions yet" and "Add a new version of this file to keep the one it replaces here."
 - "Restore this version" makes the picked version the file's bytes again. The bytes it replaces become a version, so nothing is lost, and the note "Restored an earlier version of …" has Undo.
 - A version saved while the file was plain can't be restored after the file was encrypted: the server answers "This version was saved before the file was encrypted, so it can't be restored".
 - Two devices replacing the same file at once: the second is refused with "this file was encrypted or replaced meanwhile; try again".
@@ -66,7 +66,7 @@ Where notes are end-to-end encrypted:
 
 ## Annotating an image
 
-- "Annotate" in the viewer of an image makes a new canvas named "<image name> annotated" at the top level of Notes, and opens it (`clients/app/src/canvas/annotate.ts`).
+- "Annotate" in the viewer of an image opens the canvas already drawn over that image, found by the file its background names rather than by its title, so a renamed canvas is still found. Only when there is none, or it is archived, does it make a new canvas named "<image name> annotated" at the top level of Notes (`clients/app/src/canvas/annotate.ts`).
 - The image is the canvas's background: at the top-left corner, at its own size up to 2400 canvas units on its longer side. It can't be selected, moved or erased, and pen strokes, cards and arrows go on top of it. The canvas's dotted or lined background is off.
 - The canvas names the image in `x_aquamarine_image` (`clients/app/src/canvas/model.ts`, `IMAGE_FIELD`). Obsidian keeps the field and shows the canvas without the image.
 - A new version of the image shows on the canvas. Where the image is missing, a dashed box of its size stands in.
@@ -78,6 +78,7 @@ With the e-ink display setting on, highlights are a heavy black underline with n
 
 ## Errors
 
+- The web app doesn't download pdf.js when it installs for offline use: it keeps pdf.js the first time a PDF opens, so offline, PDFs open only on a device that has opened one before (`clients/app/src/sw/precache.ts`).
 - A file that can't be read, offline or with no key on this device: "This file couldn't be opened" and "Check your connection, or that this device has the workspace's encryption key."
 - A PDF that pdf.js can't read: "This PDF couldn't be read" and "It may be damaged. Download it to open it in another app."
 - An image that can't be decoded when annotated: "Couldn't read <name>. Try again."

@@ -2,7 +2,7 @@
 // shown beside the file as it is now: an image as itself, a PDF a page at
 // a time. Restoring makes a version the file's bytes again, with Undo; the
 // bytes it replaces become a version of their own.
-import { createEffect, createResource, createSignal, For, on, onCleanup, Show } from "solid-js";
+import { createEffect, createMemo, createResource, createSignal, For, on, onCleanup, Show } from "solid-js";
 import { ChevronLeft, ChevronRight } from "lucide-solid";
 import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
 import { Button } from "~/ui/button";
@@ -18,10 +18,24 @@ import { attempt, undoNote } from "../notify";
 import { isImage, isPdf } from "./file_view";
 import "../styles/files.css";
 
-function when(store: Store, at: string) {
+function when(store: Store, at: string, seconds: boolean) {
   const tz = store.pref("timezone") || undefined;
   const day = fmtDay(at.slice(0, 10), dayOf(new Date(), tz));
-  return `${day[0]!.toUpperCase()}${day.slice(1)} ${fmtTime(at, store.timeFormat, tz)}`;
+  let time = fmtTime(at, store.timeFormat, tz);
+  // Time zones are whole minutes from UTC, so the seconds are UTC's.
+  if (seconds) time = time.replace(/^\d+:\d\d/, (hm) => `${hm}:${String(new Date(at).getUTCSeconds()).padStart(2, "0")}`);
+  return `${day[0]!.toUpperCase()}${day.slice(1)} ${time}`;
+}
+
+// Each version's label: its day and time, with seconds where two versions
+// share a minute, and the size where they share a second too.
+function versionLabels(versions: Pick<AttachmentVersion, "id" | "saved_at" | "size">[], label: (at: string, seconds: boolean) => string) {
+  const count = (labels: string[]) => labels.reduce((m, l) => m.set(l, (m.get(l) ?? 0) + 1), new Map<string, number>());
+  const minutes = versions.map((v) => label(v.saved_at, false));
+  const byMinute = count(minutes);
+  const labels = versions.map((v, i) => (byMinute.get(minutes[i]!)! > 1 ? label(v.saved_at, true) : minutes[i]!));
+  const bySecond = count(labels);
+  return new Map(versions.map((v, i) => [v.id, bySecond.get(labels[i]!)! > 1 ? `${labels[i]} · ${fileSize(v.size)}` : labels[i]!]));
 }
 
 export function openAttachmentHistory(store: Store, id: string) {
@@ -40,11 +54,12 @@ function AttachmentHistory(props: { store: Store; id: string; close: () => void 
   const [picked, setPicked] = createSignal<string | null>(null);
   const chosen = () => picked() ?? versions()?.[0]?.id ?? null;
   const version = () => versions()?.find((v) => v.id === chosen()) ?? null;
+  const labels = createMemo(() => versionLabels(versions() ?? [], (at, seconds) => when(props.store, at, seconds)));
 
   const [current] = createResource(() => file() && { a: file()!, sha: file()!.sha256 ?? file()!.size }, async ({ a }): Promise<Side> =>
     ({ label: "Current", bytes: await attachments.bytes(a), type: a.content_type, size: a.size, at: null }));
   const [earlier] = createResource(() => file() && version() && { a: file()!, v: version()! }, async ({ a, v }): Promise<Side> =>
-    ({ label: when(props.store, v.saved_at), bytes: await attachments.versionBytes(a, v), type: v.content_type, size: v.size, at: v.saved_at }));
+    ({ label: labels().get(v.id) ?? when(props.store, v.saved_at, false), bytes: await attachments.versionBytes(a, v), type: v.content_type, size: v.size, at: v.saved_at }));
 
   const problem = (e: unknown) => (e instanceof ApiError ? e.message : "Couldn't load this file's history. Check your connection and try again.");
 
@@ -69,7 +84,7 @@ function AttachmentHistory(props: { store: Store; id: string; close: () => void 
                 <ul class="note-history-list" aria-label="Versions">
                   <For each={list()}>{(v: AttachmentVersion) => (
                     <li>
-                      <button type="button" aria-current={chosen() === v.id ? "true" : undefined} onClick={() => setPicked(v.id)}>{when(props.store, v.saved_at)}</button>
+                      <button type="button" aria-current={chosen() === v.id ? "true" : undefined} onClick={() => setPicked(v.id)}>{labels().get(v.id)}</button>
                     </li>
                   )}</For>
                 </ul>

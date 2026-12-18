@@ -1,6 +1,10 @@
 // The files the service worker keeps at install, read from Vite's build
 // manifest (dist/.vite/manifest.json): the entry's script, every chunk it
 // imports now or loads later, and their CSS, WebAssembly and other files.
+// pdf.js and its worker (1.8 MB) are left out: the worker's fetch handler
+// keeps them once a PDF first opens, and from then on offline too.
+
+const FIRST_USE = /^assets\/pdf\.(?:worker\.)?min-[^/]+\.m?js$/;
 
 export interface ManifestChunk {
   file: string;
@@ -23,5 +27,5 @@ export function precacheList(manifest: Record<string, ManifestChunk>, entry = "i
   };
   if (!manifest[entry]) throw new Error(`The build manifest has no ${entry}.`);
   visit(entry);
-  return [...files].sort();
+  return [...files].filter((f) => !FIRST_USE.test(f)).sort();
 }
