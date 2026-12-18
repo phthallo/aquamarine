@@ -52,11 +52,20 @@ export const HOME_CSS = `
 .devices-side { background: var(--surface-2); border-right: 1px solid var(--line); overflow: hidden; }
 .devices-main { overflow: hidden; }
 .devices-main .doc { padding: 28px 32px 0; }
-.devices-phone { position: absolute; right: 0; top: 30px; width: 236px; height: 470px; display: flex; flex-direction: column; border: 8px solid #0a1633; border-radius: 38px; box-shadow: 0 30px 50px -20px rgb(2 6 18 / 0.45); }
-.devices-phone-body { flex: 1; overflow: hidden; font-size: 13px; }
-.devices-phone-body .doc { padding: 24px 16px 0; }
-.devices-phone-body .title-heading { font-size: 22px; }
-.devices-phone-body .doc .prose { font-size: 14px; }
+.devices-phone { position: absolute; right: 0; top: 30px; width: 236px; height: 470px; overflow: hidden; border: 8px solid #0a1633; border-radius: 38px; box-shadow: 0 30px 50px -20px rgb(2 6 18 / 0.45); }
+/* Drawn at a 390px phone's size and scaled to the frame, so the app's own
+   sizes apply: the 48px bar, 44px buttons and rows, the 26px note title. */
+.devices-phone-screen { display: flex; flex-direction: column; width: 390px; height: calc(100% * 390 / 220); transform: scale(calc(220 / 390)); transform-origin: 0 0; }
+.devices-phone .mobile-bar { display: flex; flex: none; align-items: center; gap: 2px; height: 48px; padding: 0 4px; border-bottom: 1px solid var(--line); background: var(--surface-2); }
+.devices-phone .mobile-bar .icon-btn { flex: none; }
+.devices-phone .mobile-bar .pane-title { font-size: var(--text-lg); }
+.devices-phone-body { flex: 1; min-height: 0; overflow: hidden; }
+.devices-phone-body .doc { padding: 12px 16px 0; }
+.devices-phone-body .doc .title-heading { font-size: var(--text-page-title); }
+.devices-phone-body .doc .prose { font-size: var(--text-lg); }
+.devices-phone .ai-review-bar { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; padding: 0 16px; border-top: 1px solid var(--line); background: var(--surface-2); color: var(--ink-2); font-size: var(--text-sm); }
+.devices-phone .ai-review-go { color: var(--accent-text); font-weight: 600; }
+.devices-phone .bottom-nav { flex: none; }
 /* A phone-width note copy takes the app's own narrow note padding. */
 @container (max-width: 520px) {
   .app-preview .page:has(.doc) { padding: 0; }
