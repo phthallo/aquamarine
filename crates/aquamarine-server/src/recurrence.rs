@@ -5,7 +5,7 @@
 use chrono::{Days, NaiveDateTime, TimeZone};
 use chrono_tz::Tz;
 
-pub(crate) use aquamarine_core::recurrence::{Rule, excluded, phrase};
+pub(crate) use aquamarine_core::recurrence::{Rule, excluded};
 
 use crate::time;
 

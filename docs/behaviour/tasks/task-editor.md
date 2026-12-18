@@ -143,7 +143,7 @@ After any of these the user is back on the screen they were on, with the task as
 
 **Encryption.** No interaction. Tasks are plaintext on the server ([privacy model](../../privacy-model.md)).
 
-**Offline and sync.** Saves are queued. A task created offline appears at once with a local id and gets its server id when accepted ([records and sync](../foundations/records-and-sync.md)). The parse and the subtask list of an existing task need the server.
+**Offline and sync.** Saves are queued. A task created offline appears at once with a local id and gets its server id when accepted ([records and sync](../foundations/records-and-sync.md)). The title is parsed on this device, offline too; the subtask list of an existing task needs the server.
 
 **Other devices and members.** They see the saved task within 30 seconds. Concurrent edits of different fields both stand, because a save sends only the fields it changed.
 

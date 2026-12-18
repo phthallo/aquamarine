@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
 import { fireEvent } from "@solidjs/testing-library";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
@@ -34,8 +34,17 @@ type Request = { method: string; path: string; body: Record<string, unknown> };
 const request = (server: { state: { requests: Request[] } }, method: string, path: string) =>
   server.state.requests.find((r) => r.method === method && r.path === path)!;
 
+// The title is read on the device against today: the fake server's day.
+const onTuesday = () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-11-03T10:00:00Z"));
+};
+
 describe("task editor", () => {
+  afterEach(() => vi.useRealTimers());
+
   it("fills fields from the parsed title and saves the cleaned title with the placement", async () => {
+    onTuesday();
     const { server, dialog, closed } = await open({ patch: { board_column: 2 } });
     type(q(dialog, "#task-title"), "Call mum tomorrow !high #family @ the office");
     await wait(350);
@@ -53,6 +62,7 @@ describe("task editor", () => {
   });
 
   it("parses the title before saving when Enter comes inside the debounce", async () => {
+    onTuesday();
     const { server, dialog, closed } = await open({});
     type(q(dialog, "#task-title"), "Call mum tomorrow !high");
     submit(dialog);
@@ -73,6 +83,7 @@ describe("task editor", () => {
   });
 
   it("puts a field back when its fragment is deleted from the title, unless it was set by hand", async () => {
+    onTuesday();
     const { server, dialog, closed } = await open({ patch: {} });
     type(q(dialog, "#task-title"), "Call mum tomorrow !high @ the office");
     await wait(350);
@@ -149,7 +160,8 @@ describe("task editor", () => {
     expect(store.tasks.get("t1")?.status).toBe("done");
   });
 
-  it.each(["on Saturday", "sat", "next week", "tmrw"])("renaming an existing task with a date in the title keeps its due date and offers the new one: %s", async (words) => {
+  it.each(["on Saturday", "by sat", "next week", "tmrw"])("renaming an existing task with a date in the title keeps its due date and offers the new one: %s", async (words) => {
+    onTuesday();
     const tasks = [{ id: "t1", title: "Book the venue", status: "inbox", position: 1, tags: [], due_on: "2026-11-06" }];
     const { server, dialog, closed } = await open({ id: "t1" }, { tasks });
     const typed = `Book the venue ${words}`;

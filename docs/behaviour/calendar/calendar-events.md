@@ -43,7 +43,7 @@ Closing the sheet with Escape or the close button without changing a field makes
 
 ### Becoming extended
 
-Typing in "Title" starts a parse after 300 ms without typing: the server reads the sentence and fills the times (including a range such as "10-11:30am" or "from 2pm to 3:30pm"), length, repeat, location and tags it finds, and the line under the title reads "Saved as “<title>”" when the saved title differs. The parse needs the server and a calendar whose text is not encrypted: offline, or with calendar encryption on, the title is kept as typed. An event from a connected calendar is not parsed, and neither is the title of a saved event until the user changes it. A field the user has edited by hand (the times, the location, the tags or the "Repeat" row) is not changed by a later parse. The hint under an empty title does not change. Examples of repeats it reads are in "Repeating events".
+Typing in "Title" starts a parse after 300 ms without typing: this device reads the sentence and fills the times (including a range such as "10-11:30am" or "from 2pm to 3:30pm"), length, repeat, location and tags it finds, and the line under the title reads "Saved as “<title>”" when the saved title differs. The title is never sent to be parsed, so the parse also runs offline and with calendar encryption on. An event from a connected calendar is not parsed, and neither is the title of a saved event until the user changes it. A field the user has edited by hand (the times, the location, the tags or the "Repeat" row) is not changed by a later parse. The hint under an empty title does not change. Examples of repeats it reads are in "Repeating events".
 
 ### While extended
 
@@ -114,7 +114,7 @@ When the occurrence was moved to another day and the rule was left alone, "This 
 | Navigate away | The screen closes. | The sheet and its text are lost. |
 | Switch workspace | Same. | Text lost; a queued event write is kept on this device and sent when the same person is back in that workspace ([records and sync](../foundations/records-and-sync.md#cancel-and-interrupt)). |
 | Window hidden or closed | Nothing to keep. | Sheet text is lost; a queued write is kept. |
-| Server unreachable | Events save locally and are queued; the title parse does not run. | Same. |
+| Server unreachable | Events save locally and are queued; the title is still parsed on this device. | Same. |
 | Signed out | Returns to sign-in. | Text is lost; queued writes are kept and sent after the same person signs in again. |
 | Key unavailable | Events cannot be sealed; a new event or an edit (from the sheet or a drag) is queued and waits for the key. | Same. |
 | Changed elsewhere | The block changes under the sheet. | Last write wins. |

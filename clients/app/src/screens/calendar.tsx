@@ -46,6 +46,7 @@ import { convertRecord, convertible, eventCopy, type ConvertMode, type RecordKin
 import { ConvertItems } from "./convert_menu";
 import { ALL, FOLLOWING, ONE, changedOccurrences, deleteEvent } from "./event_series";
 import { wasmLoaded, wasmReady } from "../wasm";
+import { parseLine } from "../quick_parse";
 
 // Only an e-ink display pages the hours.
 const PageBar = lazy(() => import("./note_gallery").then((m) => ({ default: m.PageBar })));
@@ -1101,10 +1102,8 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
     // A saved title is not read again: "Weekly review" would lose its first
     // word and start repeating on a save that changed something else.
     if (existing && raw === (existing.title || "").trim()) return;
-    // The parser reads the title in plain on the server.
-    if (await props.store.api.sealing?.encrypts("calendar_events").catch(() => true)) return;
     let p: Parsed;
-    try { p = await props.store.api.parse(raw, "event"); } catch { return; }
+    try { p = await parseLine(props.store, raw, "event"); } catch { return; }
     if (title().trim() !== raw) return;
     setParsed({ raw, ...p });
     const named = parseRule(p.repeat);

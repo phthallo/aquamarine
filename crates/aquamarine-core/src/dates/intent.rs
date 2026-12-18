@@ -1,0 +1,1662 @@
+//! What a line typed into the composer is for, as ranked readings: a task,
+//! an event, a routine, a workflow, a task filter or a move of many tasks.
+//! The server's `/parse` and the device (crates/aquamarine-wasm) answer
+//! from this code, so both read a line the same way; `intent_cases.json` is
+//! the table both sides are tested with.
+//!
+//! Every reading carries a score from 0 to 100. Close readings are all
+//! kept, highest first, for the composer to offer as choices; the task
+//! reading is always among them. Days and times are wall-clock on the
+//! member's calendar: the caller passes today in the member's zone and
+//! turns times into instants itself.
+use chrono::{Datelike, Days, Months, NaiveDate, NaiveDateTime, NaiveTime, Weekday};
+use serde::{Deserialize, Serialize};
+
+use super::phrases::{day_name, weekday_from};
+use super::{
+    Candidate, DateOrder, Parsed, candidates, event_line, parse_candidate, parse_line, phrases,
+    strip,
+};
+use crate::recurrence::{self, Freq};
+use crate::typo;
+
+/// A project a line can name, by its id.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Project {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub keyword: Option<String>,
+}
+
+/// Where a line is read: today on the member's calendar, how they write
+/// numeric dates, and the workspace's active projects.
+#[derive(Clone, Copy)]
+pub struct Settings<'a> {
+    pub today: NaiveDate,
+    pub order: Option<DateOrder>,
+    pub projects: &'a [Project],
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Reading {
+    pub score: u8,
+    #[serde(flatten)]
+    pub intent: Intent,
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Intent {
+    /// One task for each line a capture of the text would make.
+    Task {
+        tasks: Vec<Task>,
+    },
+    Event(Event),
+    Routine(Routine),
+    Workflow(Workflow),
+    Filter(Filter),
+    BulkMove(BulkMove),
+}
+
+impl Intent {
+    fn rank(&self) -> u8 {
+        match self {
+            Intent::Task { .. } => 0,
+            Intent::Event(_) => 1,
+            Intent::Routine(_) => 2,
+            Intent::Workflow(_) => 3,
+            Intent::Filter(_) => 4,
+            Intent::BulkMove(_) => 5,
+        }
+    }
+}
+
+/// A task line as quick add reads it. `scheduled_at` is wall-clock time,
+/// YYYY-MM-DDTHH:MM.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Task {
+    pub title: String,
+    pub due_on: Option<String>,
+    pub scheduled_at: Option<String>,
+    pub duration_minutes: Option<i64>,
+    pub priority: i64,
+    pub tags: Vec<String>,
+    pub project_id: Option<String>,
+    pub recurrence: Option<&'static str>,
+    pub location: Option<String>,
+}
+
+/// An event's title as the event editor reads it. `time` is HH:MM; an
+/// event with none is all day. `repeat` is an RRULE.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Event {
+    pub title: String,
+    pub date: Option<String>,
+    pub time: Option<String>,
+    pub duration_minutes: Option<i64>,
+    pub repeat: Option<String>,
+    pub location: Option<String>,
+    pub tags: Vec<String>,
+    pub project_id: Option<String>,
+}
+
+/// A routine's name, the days it is due ("daily", "weekdays" or day codes
+/// such as "MO,WE"), its time and its steps.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Routine {
+    pub name: String,
+    pub days: Option<String>,
+    pub time: Option<String>,
+    pub steps: Vec<Step>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Step {
+    pub name: String,
+    pub minutes: Option<i64>,
+}
+
+/// A workflow's start in the fields the workflow form takes, and the rest
+/// of the line as its instructions.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Workflow {
+    pub start: Start,
+    pub instructions: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Start {
+    /// `days`: "daily", "weekdays" or day codes; `run_at`: HH:MM.
+    Schedule {
+        days: String,
+        run_at: Option<String>,
+    },
+    Interval {
+        every_hours: i64,
+    },
+    /// `on_record`: Task, CalendarEvent or Page; `on_action`: created,
+    /// updated, deleted, or completed for a task.
+    Change {
+        on_record: &'static str,
+        on_action: &'static str,
+    },
+}
+
+/// Which records to show. For tasks the fields are those of the task
+/// filter: `status` is open, all, inbox, planned or done; `from` and `to`
+/// are YYYY-MM-DD, both inclusive; `priority` is the lowest one shown.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Filter {
+    pub record: &'static str,
+    pub status: &'static str,
+    pub tag: Option<String>,
+    pub project_id: Option<String>,
+    pub from: Option<String>,
+    pub to: Option<String>,
+    pub priority: i64,
+    pub text: Option<String>,
+}
+
+/// The tasks `filter` finds, moved to a day, a project, or by a number of
+/// days.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct BulkMove {
+    pub filter: Filter,
+    pub to_due_on: Option<String>,
+    pub to_project_id: Option<String>,
+    pub shift_days: Option<i64>,
+}
+
+/// The readings of `text`, highest score first. Blank text has none.
+pub fn readings(text: &str, s: &Settings) -> Vec<Reading> {
+    let text = strip(text);
+    if text.is_empty() {
+        return Vec::new();
+    }
+    let lines = candidates(text);
+    let words = words(text);
+    let mut out = Vec::new();
+
+    let bulk = if lines.len() == 1 {
+        bulk_move(text, &words, s)
+    } else {
+        None
+    };
+    let filter = if lines.len() == 1 && bulk.is_none() {
+        filter(text, &words, s)
+    } else {
+        None
+    };
+    let event = (lines.len() == 1).then(|| event(text, &words, s)).flatten();
+    let routine = routine(text, &lines, s);
+    let workflow = (lines.len() == 1)
+        .then(|| workflow(text, &words, s))
+        .flatten();
+
+    let mut task_score: i32 = 60;
+    let tasks: Vec<Task> = lines
+        .iter()
+        .map(|line| task_of(&parse_candidate(line, s.today, s.order, &core(s)), s))
+        .collect();
+    if lines.len() > 1 {
+        task_score = 70;
+    } else if let Some(task) = tasks.first() {
+        if task.due_on.is_some()
+            || task.scheduled_at.is_some()
+            || task.duration_minutes.is_some()
+            || task.priority > 0
+            || !task.tags.is_empty()
+            || task.project_id.is_some()
+            || task.recurrence.is_some()
+            || task.location.is_some()
+        {
+            task_score += 10;
+        }
+        if words.len() > 14 {
+            task_score -= 25;
+        }
+        if text.ends_with('?') {
+            task_score -= 30;
+        }
+    }
+    let strongest = [
+        bulk.as_ref().map(|r| r.score),
+        filter.as_ref().map(|r| r.score),
+        routine.as_ref().map(|r| r.score),
+        workflow.as_ref().map(|r| r.score),
+    ]
+    .into_iter()
+    .flatten()
+    .max()
+    .unwrap_or(0);
+    let mut event = event;
+    if strongest >= 80 {
+        task_score -= 35;
+        if let Some(e) = event.as_mut() {
+            e.score = e.score.saturating_sub(20);
+        }
+    }
+    if event.as_ref().is_some_and(|e| e.score >= 75) {
+        task_score -= 10;
+    }
+    let task_score = score(task_score);
+    if lines.len() == 1 {
+        out.extend(alternatives(text, &tasks[0], task_score, s));
+    }
+    out.insert(
+        0,
+        Reading {
+            score: task_score,
+            intent: Intent::Task { tasks },
+        },
+    );
+    out.extend(
+        [event, routine, workflow, filter, bulk]
+            .into_iter()
+            .flatten(),
+    );
+    out.sort_by(|a, b| {
+        b.score
+            .cmp(&a.score)
+            .then(a.intent.rank().cmp(&b.intent.rank()))
+    });
+    out
+}
+
+/// The task reading of one line, as quick add reads it.
+pub fn task(line: &str, s: &Settings) -> Task {
+    task_of(&parse_line(line, s.today, s.order, &core(s)), s)
+}
+
+/// An event's title as the event editor reads it, in the fields of a
+/// task line (`/parse` with `kind=event`), and the repeat it names.
+pub fn event_fields(line: &str, s: &Settings) -> (Task, Option<String>) {
+    let (parsed, repeat) = event_line(line, s.today, s.order, &core(s));
+    (task_of(&parsed, s), repeat)
+}
+
+fn core(s: &Settings) -> Vec<super::Project> {
+    s.projects
+        .iter()
+        .map(|p| super::Project {
+            name: p.name.clone(),
+            keyword: p.keyword.clone(),
+        })
+        .collect()
+}
+
+fn ymd(day: NaiveDate) -> String {
+    day.format("%Y-%m-%d").to_string()
+}
+
+fn clock(time: NaiveTime) -> String {
+    time.format("%H:%M").to_string()
+}
+
+fn stamp(at: NaiveDateTime) -> String {
+    at.format("%Y-%m-%dT%H:%M").to_string()
+}
+
+fn score(value: i32) -> u8 {
+    u8::try_from(value.clamp(0, 100)).unwrap_or(0)
+}
+
+fn project_id(index: Option<usize>, s: &Settings) -> Option<String> {
+    index.and_then(|i| s.projects.get(i)).map(|p| p.id.clone())
+}
+
+fn task_of(p: &Parsed, s: &Settings) -> Task {
+    Task {
+        title: p.title.clone(),
+        due_on: p.due_on.map(ymd),
+        scheduled_at: p.scheduled_at.map(stamp),
+        duration_minutes: p.duration_minutes,
+        priority: p.priority,
+        tags: p.tags.clone(),
+        project_id: project_id(p.project, s),
+        recurrence: p.recurrence,
+        location: p.location.clone(),
+    }
+}
+
+fn event_of(p: Parsed, repeat: Option<String>, s: &Settings) -> Event {
+    Event {
+        date: p.due_on.or(p.scheduled_at.map(|at| at.date())).map(ymd),
+        time: p.scheduled_at.map(|at| clock(at.time())),
+        duration_minutes: p.duration_minutes,
+        repeat,
+        location: p.location,
+        tags: p.tags,
+        project_id: project_id(p.project, s),
+        title: p.title,
+    }
+}
+
+/// The task read another way where the line is unclear: a weekday that is
+/// not the written date's ("Fri 19 Dec" on a Saturday) gives the weekday's
+/// date too, and a numeric date with no date order set ("4/5") gives both
+/// orders.
+fn alternatives(text: &str, task: &Task, score: u8, s: &Settings) -> Vec<Reading> {
+    let mut out = Vec::new();
+    let alt = |tasks: Vec<Task>, minus: u8| Reading {
+        score: score.saturating_sub(minus),
+        intent: Intent::Task { tasks },
+    };
+    if let Some(day) = weekday_reading(text, s) {
+        let mut other = task.clone();
+        other.scheduled_at = other
+            .scheduled_at
+            .map(|at| format!("{}{}", ymd(day), &at[10..]));
+        other.due_on = Some(ymd(day));
+        if other != *task {
+            out.push(alt(vec![other], 1));
+        }
+    }
+    if s.order.is_none() {
+        let read = |order| {
+            let settings = Settings {
+                order: Some(order),
+                ..*s
+            };
+            self::task(text, &settings)
+        };
+        let mut both = [read(DateOrder::DayMonth), read(DateOrder::MonthDay)];
+        if both[0] != both[1] && both.iter().all(|t| t != task && t.due_on.is_some()) {
+            // The nearer date first.
+            both.sort_by(|a, b| a.due_on.cmp(&b.due_on));
+            for (minus, other) in (2..).zip(both) {
+                out.push(alt(vec![other], minus));
+            }
+        }
+    }
+    out
+}
+
+/// The date of the weekday written next to a date that is another day,
+/// the nearest such weekday to the written date.
+fn weekday_reading(text: &str, s: &Settings) -> Option<NaiveDate> {
+    let p = phrases(text, s.today, s.order)
+        .into_iter()
+        .find(|p| p.weekday_differs && p.date.is_some())?;
+    let written = p.date?;
+    let named = text[p.from..p.to]
+        .split(|c: char| !c.is_ascii_alphabetic())
+        .find_map(|w| day_name(&w.to_lowercase()))?;
+    let want = weekday_of(named)?;
+    let ahead = (i64::from(want.num_days_from_monday())
+        - i64::from(written.weekday().num_days_from_monday()))
+    .rem_euclid(7);
+    let shift = if ahead > 3 { ahead - 7 } else { ahead };
+    written.checked_add_signed(chrono::TimeDelta::days(shift))
+}
+
+fn weekday_of(name: &str) -> Option<Weekday> {
+    typo::WEEKDAYS
+        .iter()
+        .position(|d| *d == name)
+        .and_then(|i| Weekday::try_from(u8::try_from(i).ok()?).ok())
+}
+
+/// A word of the line: where it is, and its lowercase text without the
+/// punctuation around it.
+struct Word {
+    start: usize,
+    end: usize,
+    lower: String,
+}
+
+fn words(text: &str) -> Vec<Word> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    for piece in text.split_inclusive(char::is_whitespace) {
+        let raw = piece.trim_end();
+        let lead = raw.len() - raw.trim_start_matches(PUNCTUATION).len();
+        let core = raw
+            .trim_start_matches(PUNCTUATION)
+            .trim_end_matches(PUNCTUATION);
+        if !core.is_empty() {
+            out.push(Word {
+                start: at + lead,
+                end: at + lead + core.len(),
+                lower: core.to_lowercase(),
+            });
+        }
+        at += piece.len();
+    }
+    out
+}
+
+const PUNCTUATION: &[char] = &[
+    ',', '.', ';', ':', '!', '?', '(', ')', '"', '\'', '“', '”', '‘', '’', '…',
+];
+
+/// Whether `word` is `target` or a typo of it: one edit in a word of four
+/// to six letters, two from seven, with the first letter kept.
+fn near(word: &str, target: &str) -> bool {
+    if word == target {
+        return true;
+    }
+    let n = target.chars().count();
+    let allow = match n {
+        0..=3 => return false,
+        4..=6 => 1,
+        _ => 2,
+    };
+    word.chars().next() == target.chars().next() && typo::distance(word, target, allow) <= allow
+}
+
+fn near_any(word: &str, targets: &[&str]) -> bool {
+    targets.iter().any(|t| near(word, t))
+}
+
+/// Text after an intent's own words: without the punctuation and joining
+/// words left at its ends, its spaces squeezed.
+fn tidy(text: &str) -> String {
+    let squeezed = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut rest = squeezed.as_str();
+    loop {
+        let before = rest;
+        rest = rest
+            .trim_matches(|c: char| c.is_whitespace() || ",;:-–—→".contains(c))
+            .trim();
+        // `get`, as a cut may fall inside a character ("🥛 milk").
+        for lead in ["then ", "and ", "at ", "please ", "pls "] {
+            if rest.len() > lead.len()
+                && rest
+                    .get(..lead.len())
+                    .is_some_and(|head| head.eq_ignore_ascii_case(lead))
+            {
+                rest = &rest[lead.len()..];
+            }
+        }
+        for tail in [" at", " and", " then"] {
+            let at = rest.len().saturating_sub(tail.len());
+            if at > 0
+                && rest
+                    .get(at..)
+                    .is_some_and(|end| end.eq_ignore_ascii_case(tail))
+            {
+                rest = &rest[..at];
+            }
+        }
+        if rest == before {
+            break;
+        }
+    }
+    rest.to_string()
+}
+
+/// The text with "every" written as such where it was mistyped ("evry
+/// friday"), for the repeat rules, which read only the word itself.
+fn every_fixed(text: &str) -> String {
+    let mut out = text.to_string();
+    for w in words(text).iter().rev() {
+        if w.lower != "every" && w.lower != "ever" && near(&w.lower, "every") {
+            out.replace_range(w.start..w.end, "every");
+        }
+    }
+    out
+}
+
+/// The text with the byte ranges `cut` taken out.
+fn without(text: &str, mut cut: Vec<(usize, usize)>) -> String {
+    cut.sort_unstable();
+    let mut out = String::with_capacity(text.len());
+    let mut kept = 0;
+    for (from, to) in cut {
+        if from >= kept {
+            out.push_str(&text[kept..from]);
+            out.push(' ');
+            kept = to;
+        }
+    }
+    out.push_str(&text[kept..]);
+    out
+}
+
+// Events.
+
+/// Words for things that happen at a time with other people or in a place.
+const EVENT_WORDS: &[&str] = &[
+    "meeting",
+    "meet",
+    "mtg",
+    "lunch",
+    "dinner",
+    "breakfast",
+    "brunch",
+    "coffee",
+    "drinks",
+    "party",
+    "birthday",
+    "bday",
+    "appointment",
+    "appt",
+    "dentist",
+    "doctor",
+    "doctors",
+    "gp",
+    "class",
+    "lecture",
+    "tutorial",
+    "seminar",
+    "workshop",
+    "flight",
+    "concert",
+    "gig",
+    "interview",
+    "wedding",
+    "game",
+    "match",
+    "standup",
+    "stand-up",
+    "sync",
+    "catchup",
+    "catch-up",
+    "webinar",
+    "exam",
+    "haircut",
+    "movie",
+    "movies",
+    "festival",
+    "conference",
+    "hackathon",
+];
+
+fn event(text: &str, words: &[Word], s: &Settings) -> Option<Reading> {
+    let (parsed, repeat) = event_line(text, s.today, s.order, &core(s));
+    let event = event_of(parsed, repeat, s);
+    let noun = words.iter().any(|w| {
+        EVENT_WORDS.contains(&w.lower.as_str())
+            || (w.lower.len() >= 6 && near_any(&w.lower, EVENT_WORDS))
+    });
+    let range = super::time_range(text).is_some();
+    let when = event.date.is_some() || event.time.is_some() || event.repeat.is_some();
+    let value = match (noun, when) {
+        (true, true) => 75,
+        (true, false) => 45,
+        (false, true) if event.time.is_some() => 55,
+        (false, true) => 35,
+        (false, false) => return None,
+    } + if range { 10 } else { 0 };
+    Some(Reading {
+        score: score(value),
+        intent: Intent::Event(event),
+    })
+}
+
+// Routines.
+
+fn is_routine_word(word: &str) -> bool {
+    near(word, "routine") || near(word, "routines")
+}
+
+/// "morning routine: shower 5m, breakfast 15m, pack bag", "bedtime
+/// routine weekdays 9pm - brush teeth 2 min then read 20 min", or a list
+/// under a "… routine" heading.
+fn routine(text: &str, lines: &[Candidate], s: &Settings) -> Option<Reading> {
+    let (head, steps): (String, Vec<String>) = if lines.len() > 1 {
+        let heading = lines[0].heading.clone().unwrap_or_default();
+        (heading, lines.iter().map(|l| l.text.clone()).collect())
+    } else {
+        let line = text;
+        // A colon that is not a time's ("9:30").
+        let colon = line.char_indices().find(|&(at, c)| {
+            c == ':'
+                && !(line[..at].ends_with(|d: char| d.is_ascii_digit())
+                    && line[at + 1..].starts_with(|d: char| d.is_ascii_digit()))
+        });
+        let split = colon.map(|(at, _)| at).or_else(|| {
+            words(line)
+                .iter()
+                .find(|w| is_routine_word(&w.lower))
+                .map(|w| w.end)
+        });
+        let (mut head, mut body) = match split {
+            Some(at) => (&line[..at], &line[at..]),
+            None => ("", line),
+        };
+        // "bedtime routine on weekdays at 9pm - brush teeth, read": the
+        // days and time before the dash belong to the head.
+        if split.is_some_and(|at| line.as_bytes().get(at) != Some(&b':'))
+            && let Some(dash) = [" - ", " – ", " — "]
+                .iter()
+                .filter_map(|d| body.find(d))
+                .min()
+        {
+            head = &line[..head.len() + dash];
+            body = &body[dash..];
+        }
+        let body = body.trim_start_matches([':', ' ', '-', '–', '—']);
+        (head.to_string(), split_steps(body))
+    };
+    let named = words(&head).iter().any(|w| is_routine_word(&w.lower));
+    let steps: Vec<Step> = steps
+        .iter()
+        .map(|t| step(t))
+        .filter(|st| !st.name.is_empty())
+        .collect();
+    let timed = steps.iter().filter(|st| st.minutes.is_some()).count();
+    let value = if named && !steps.is_empty() {
+        90
+    } else if named {
+        70
+    } else if steps.len() >= 3 && timed >= 3 {
+        75
+    } else if steps.len() >= 2 && timed >= 2 {
+        55
+    } else {
+        return None;
+    };
+    let (name, days, time) = routine_head(&head, s);
+    Some(Reading {
+        score: value,
+        intent: Intent::Routine(Routine {
+            name,
+            days,
+            time,
+            steps,
+        }),
+    })
+}
+
+fn split_steps(body: &str) -> Vec<String> {
+    let mut parts = vec![body.to_string()];
+    for sep in [",", ";", "→", "->", " then ", " and ", " & ", " + "] {
+        parts = parts
+            .iter()
+            .flat_map(|p| {
+                // ASCII only, so the offsets are the line's own.
+                let lower = p.to_ascii_lowercase();
+                let mut out = Vec::new();
+                let mut kept = 0;
+                for (at, _) in lower.match_indices(sep) {
+                    out.push(p[kept..at].to_string());
+                    kept = at + sep.len();
+                }
+                out.push(p[kept..].to_string());
+                out
+            })
+            .collect();
+    }
+    parts
+        .into_iter()
+        .map(|p| tidy(&p))
+        .filter(|p| !p.is_empty())
+        .collect()
+}
+
+/// "shower 5m", "5 min shower", "read for 20 minutes", "stretch (10)".
+fn step(text: &str) -> Step {
+    let ws = words(text);
+    let unit = |w: &str| -> Option<i64> {
+        match w {
+            "m" | "min" | "mins" | "minute" | "minutes" | "mn" => Some(1),
+            "h" | "hr" | "hrs" | "hour" | "hours" => Some(60),
+            _ => None,
+        }
+    };
+    let joined = |w: &str| -> Option<i64> {
+        let digits = w.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+        let n: i64 = digits.parse().ok()?;
+        let u = if digits.len() == w.len() {
+            1
+        } else {
+            unit(&w[digits.len()..])?
+        };
+        Some(n * u)
+    };
+    for (i, w) in ws.iter().enumerate() {
+        let found = if let Some(next) = ws.get(i + 1)
+            && let Ok(n) = w.lower.parse::<i64>()
+            && let Some(u) = unit(&next.lower)
+        {
+            Some((n * u, w.start, next.end))
+        } else if w.lower.chars().next().is_some_and(|c| c.is_ascii_digit())
+            && (ws.len() > 1)
+            && (w.lower.chars().any(|c| c.is_ascii_alphabetic()) || text[w.end..].starts_with(')'))
+        {
+            joined(&w.lower).map(|m| (m, w.start, w.end))
+        } else {
+            None
+        };
+        if let Some((minutes, from, to)) = found
+            && (1..=600).contains(&minutes)
+        {
+            let mut from = from;
+            if i > 0 && ws[i - 1].lower == "for" {
+                from = ws[i - 1].start;
+            }
+            let rest = without(text, vec![(from, to)]);
+            let name = tidy(rest.trim_matches(['(', ')', ' ']));
+            return Step {
+                name: capitalised(name.trim_end_matches(['(', ')'])),
+                minutes: Some(minutes),
+            };
+        }
+    }
+    Step {
+        name: capitalised(&tidy(text)),
+        minutes: None,
+    }
+}
+
+fn capitalised(text: &str) -> String {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
+/// The name, days and time in a routine's head: "my morning routine on
+/// weekdays at 7am" is Morning, weekdays, 07:00.
+fn routine_head(head: &str, s: &Settings) -> (String, Option<String>, Option<String>) {
+    let mut rest = every_fixed(head);
+    let mut days = None;
+    if let Some(phrase) = recurrence::phrase(&rest, s.today) {
+        days = day_codes(&phrase.rule);
+        rest = phrase.rest;
+    }
+    let mut time = None;
+    if let Some(p) = phrases(&rest, s.today, s.order)
+        .into_iter()
+        .find(|p| p.time.is_some())
+    {
+        time = p.time.map(clock);
+        rest = without(&rest, vec![(p.from, p.to)]);
+    }
+    let lower = rest.to_lowercase();
+    let mut names: Vec<&str> = Vec::new();
+    for (w, word) in rest.split_whitespace().zip(lower.split_whitespace()) {
+        let word = word.trim_matches(PUNCTUATION);
+        if is_routine_word(word)
+            || matches!(
+                word,
+                "my" | "a"
+                    | "an"
+                    | "the"
+                    | "new"
+                    | "make"
+                    | "create"
+                    | "add"
+                    | "set"
+                    | "up"
+                    | "start"
+                    | "on"
+                    | "at"
+                    | "every"
+                    | "each"
+            )
+        {
+            continue;
+        }
+        names.push(w.trim_matches(PUNCTUATION));
+    }
+    let name = capitalised(&tidy(&names.join(" ")));
+    (
+        if name.is_empty() {
+            "Routine".to_string()
+        } else {
+            name
+        },
+        days,
+        time,
+    )
+}
+
+/// The days a repeat rule names as the workflow and routine forms write
+/// them: "daily", "weekdays" or day codes. Rules those forms cannot hold
+/// (fortnightly, monthly) have none.
+fn day_codes(rule: &recurrence::Rule) -> Option<String> {
+    const CODES: [&str; 7] = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
+    if rule.interval != 1 {
+        return None;
+    }
+    match rule.freq {
+        Freq::Daily => Some("daily".into()),
+        Freq::Weekly if rule.days.is_empty() => None,
+        Freq::Weekly => {
+            let mut days: Vec<usize> = rule
+                .days
+                .iter()
+                .map(|d| d.num_days_from_monday() as usize)
+                .collect();
+            days.sort_unstable();
+            days.dedup();
+            if days == [0, 1, 2, 3, 4] {
+                Some("weekdays".into())
+            } else if days.len() == 7 {
+                Some("daily".into())
+            } else {
+                Some(days.iter().map(|&d| CODES[d]).collect::<Vec<_>>().join(","))
+            }
+        }
+        _ => None,
+    }
+}
+
+// Workflows.
+
+/// Words that ask for work the AI does, as opposed to a task to do.
+const AI_VERBS: &[&str] = &[
+    "summarise",
+    "summarize",
+    "summary",
+    "recap",
+    "list",
+    "send",
+    "email",
+    "message",
+    "review",
+    "check",
+    "write",
+    "draft",
+    "tidy",
+    "clean",
+    "sort",
+    "file",
+    "organise",
+    "organize",
+    "collect",
+    "gather",
+    "compile",
+    "prepare",
+    "plan",
+    "search",
+    "find",
+    "archive",
+    "tag",
+    "translate",
+    "digest",
+    "brief",
+    "report",
+    "research",
+    "tell",
+    "give",
+    "move",
+    "assign",
+    "label",
+    "notify",
+    "post",
+    "add",
+    "make",
+    "create",
+    "look",
+];
+
+fn asks_ai(text: &str) -> bool {
+    words(text).iter().any(|w| {
+        AI_VERBS.contains(&w.lower.as_str()) || (w.lower.len() >= 6 && near_any(&w.lower, AI_VERBS))
+    })
+}
+
+fn workflow(text: &str, words: &[Word], s: &Settings) -> Option<Reading> {
+    if let Some((start, rest)) = change_start(text, words) {
+        let instructions = tidy(&rest);
+        if !instructions.is_empty() {
+            return Some(workflow_reading(90, start, instructions));
+        }
+    }
+    if let Some((hours, rest)) = interval_start(text, words) {
+        let instructions = tidy(&rest);
+        if !instructions.is_empty() {
+            return Some(workflow_reading(
+                85,
+                Start::Interval { every_hours: hours },
+                instructions,
+            ));
+        }
+    }
+    let phrase = recurrence::phrase(&every_fixed(text), s.today)?;
+    let days = day_codes(&phrase.rule)?;
+    let mut rest = phrase.rest;
+    let mut run_at = None;
+    if let Some(p) = phrases(&rest, s.today, s.order)
+        .into_iter()
+        .find(|p| p.time.is_some() && p.date.is_none())
+    {
+        run_at = p.time.map(clock);
+        rest = without(&rest, vec![(p.from, p.to)]);
+    }
+    let instructions = tidy(&rest);
+    if instructions.is_empty() {
+        return None;
+    }
+    let value = if asks_ai(&instructions) { 80 } else { 30 };
+    Some(workflow_reading(
+        value,
+        Start::Schedule { days, run_at },
+        instructions,
+    ))
+}
+
+fn workflow_reading(value: u8, start: Start, instructions: String) -> Reading {
+    Reading {
+        score: value,
+        intent: Intent::Workflow(Workflow {
+            start,
+            instructions,
+        }),
+    }
+}
+
+fn record_of(word: &str) -> Option<&'static str> {
+    const TASKS: &[&str] = &["task", "tasks", "todo", "todos", "to-do", "to-dos"];
+    const EVENTS: &[&str] = &[
+        "event",
+        "events",
+        "meeting",
+        "meetings",
+        "appointment",
+        "appointments",
+    ];
+    const NOTES: &[&str] = &["note", "notes", "page", "pages"];
+    if near_any(word, TASKS) {
+        Some("Task")
+    } else if near_any(word, EVENTS) {
+        Some("CalendarEvent")
+    } else if near_any(word, NOTES) {
+        Some("Page")
+    } else {
+        None
+    }
+}
+
+fn action_of(word: &str) -> Option<&'static str> {
+    const ACTIONS: &[(&str, &[&str])] = &[
+        (
+            "created",
+            &[
+                "add", "adds", "added", "adding", "create", "creates", "created", "creating",
+                "make", "makes", "made", "making", "write", "writes", "wrote", "written",
+                "writing", "new",
+            ],
+        ),
+        (
+            "updated",
+            &[
+                "change", "changes", "changed", "changing", "update", "updates", "updated",
+                "updating", "edit", "edits", "edited", "editing", "modify", "modifies", "modified",
+            ],
+        ),
+        (
+            "deleted",
+            &[
+                "delete", "deletes", "deleted", "deleting", "remove", "removes", "removed",
+                "removing",
+            ],
+        ),
+        (
+            "completed",
+            &[
+                "complete",
+                "completes",
+                "completed",
+                "completing",
+                "finish",
+                "finishes",
+                "finished",
+                "finishing",
+                "done",
+                "tick",
+                "ticks",
+                "ticked",
+                "check",
+                "checks",
+                "checked",
+            ],
+        ),
+    ];
+    // Exact words first, so "made" is not read as a typo of "make".
+    ACTIONS
+        .iter()
+        .find(|(_, words)| words.contains(&word))
+        .or_else(|| {
+            ACTIONS
+                .iter()
+                .find(|(_, words)| words.iter().any(|w| w.len() >= 5 && near(word, w)))
+        })
+        .map(|(action, _)| *action)
+}
+
+/// "when a task is completed, …", "whenever I add a note …", "every time
+/// a meeting gets deleted …", "after a new task is created …".
+fn change_start(text: &str, words: &[Word]) -> Option<(Start, String)> {
+    const FILLER: &[&str] = &[
+        "i", "someone", "anyone", "we", "you", "a", "an", "any", "the", "my", "is", "gets", "get",
+        "was", "are", "has", "been", "have", "its", "it's", "off",
+    ];
+    for (i, w) in words.iter().enumerate() {
+        let lead = match w.lower.as_str() {
+            "when" | "whenever" | "once" | "after" | "if" | "wenever" | "whenevr" => 1,
+            "each" | "every" | "any"
+                if words.get(i + 1).is_some_and(|n| near(&n.lower, "time")) =>
+            {
+                2
+            }
+            "anytime" => 1,
+            _ => continue,
+        };
+        let mut record = None;
+        let mut action = None;
+        let mut fresh = false;
+        let mut end = i + lead;
+        for (j, next) in words.iter().enumerate().skip(i + lead).take(6) {
+            let word = next.lower.as_str();
+            if FILLER.contains(&word) {
+                end = j + 1;
+                continue;
+            }
+            if word == "new" {
+                fresh = true;
+                end = j + 1;
+                continue;
+            }
+            if record.is_none()
+                && let Some(r) = record_of(word)
+            {
+                record = Some(r);
+                end = j + 1;
+                if action.is_some() {
+                    break;
+                }
+                continue;
+            }
+            if action.is_none()
+                && let Some(a) = action_of(word)
+            {
+                action = Some(a);
+                end = j + 1;
+                if record.is_some() {
+                    break;
+                }
+                continue;
+            }
+            break;
+        }
+        let record = record?;
+        let action = match action.or(fresh.then_some("created"))? {
+            "completed" if record != "Task" => "updated",
+            a => a,
+        };
+        let from = w.start;
+        let to = words.get(end - 1).map_or(text.len(), |w| w.end);
+        let rest = without(text, vec![(from, to)]);
+        return Some((
+            Start::Change {
+                on_record: record,
+                on_action: action,
+            },
+            rest,
+        ));
+    }
+    None
+}
+
+fn number_word(word: &str) -> Option<i64> {
+    Some(match word {
+        "a" | "an" | "one" => 1,
+        "two" => 2,
+        "three" => 3,
+        "four" => 4,
+        "five" => 5,
+        "six" => 6,
+        "eight" => 8,
+        "twelve" => 12,
+        _ => return word.parse().ok(),
+    })
+}
+
+/// "every 2 hours", "every hour", "hourly", "every 3h".
+fn interval_start(text: &str, words: &[Word]) -> Option<(i64, String)> {
+    let hour = |w: &str| matches!(w, "h" | "hr" | "hrs" | "hour" | "hours") || near(w, "hours");
+    for (i, w) in words.iter().enumerate() {
+        let found = if w.lower == "hourly" {
+            Some((1, i, i))
+        } else if matches!(w.lower.as_str(), "every" | "each" | "evry") {
+            let next = words.get(i + 1);
+            match next {
+                Some(n) if hour(&n.lower) => Some((1, i, i + 1)),
+                Some(n) => {
+                    let digits = n.lower.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+                    if !digits.is_empty()
+                        && digits.len() < n.lower.len()
+                        && hour(&n.lower[digits.len()..])
+                    {
+                        digits.parse().ok().map(|h| (h, i, i + 1))
+                    } else {
+                        number_word(&n.lower).and_then(|h| {
+                            words
+                                .get(i + 2)
+                                .filter(|u| hour(&u.lower))
+                                .map(|_| (h, i, i + 2))
+                        })
+                    }
+                }
+                None => None,
+            }
+        } else {
+            None
+        };
+        if let Some((hours, from, to)) = found
+            && (1..=168).contains(&hours)
+        {
+            let rest = without(text, vec![(words[from].start, words[to].end)]);
+            return Some((hours, rest));
+        }
+    }
+    None
+}
+
+// Filters and moves.
+
+/// What a run of words picks out of the member's records.
+#[derive(Default)]
+struct Selector {
+    record: Option<&'static str>,
+    status: Option<&'static str>,
+    tag: Option<String>,
+    project_id: Option<String>,
+    from: Option<NaiveDate>,
+    to: Option<NaiveDate>,
+    priority: i64,
+    text: Option<String>,
+    /// "all", "everything".
+    every: bool,
+    /// The record word is plural ("tasks", "meetings").
+    plural: bool,
+    /// Words that are none of these.
+    other: usize,
+}
+
+impl Selector {
+    fn fields(&self) -> usize {
+        [
+            self.record.is_some(),
+            self.status.is_some(),
+            self.tag.is_some(),
+            self.project_id.is_some(),
+            self.from.is_some() || self.to.is_some(),
+            self.priority > 0,
+            self.text.is_some(),
+        ]
+        .iter()
+        .filter(|f| **f)
+        .count()
+    }
+
+    fn filter(self) -> Filter {
+        Filter {
+            record: match self.record {
+                Some("CalendarEvent") => "events",
+                Some("Page") => "notes",
+                _ => "tasks",
+            },
+            status: self.status.unwrap_or("open"),
+            tag: self.tag,
+            project_id: self.project_id,
+            from: self.from.map(ymd),
+            to: self.to.map(ymd),
+            priority: self.priority,
+            text: self.text,
+        }
+    }
+}
+
+const FILLER: &[&str] = &[
+    "me",
+    "my",
+    "the",
+    "a",
+    "an",
+    "any",
+    "is",
+    "are",
+    "do",
+    "i",
+    "have",
+    "that",
+    "of",
+    "for",
+    "in",
+    "with",
+    "on",
+    "up",
+    "all",
+    "every",
+    "everything",
+    "anything",
+    "whats",
+    "what's",
+    "what",
+    "which",
+    "and",
+    "or",
+    "there",
+    "got",
+    "still",
+    "please",
+    "pls",
+    "from",
+    "stuff",
+    "things",
+    "thing",
+    "items",
+    "item",
+    "s",
+    "list",
+    "show",
+    "find",
+    "due",
+    "set",
+    "it",
+    "them",
+    "those",
+    "these",
+    "rest",
+    "else",
+];
+
+const DATE_LEADS: &[&str] = &[
+    "due", "by", "before", "until", "till", "after", "since", "from", "on",
+];
+
+/// Reads `words` of `text` as a selection of records.
+fn selector(text: &str, words: &[Word], s: &Settings) -> Selector {
+    let mut sel = Selector::default();
+    let mut used = vec![false; words.len()];
+    let lower: Vec<&str> = words.iter().map(|w| w.lower.as_str()).collect();
+    let set = |sel: &mut Selector, from: NaiveDate, to: NaiveDate| {
+        sel.from = Some(from);
+        sel.to = Some(to);
+    };
+    let monday = |day: NaiveDate| day - Days::new(u64::from(day.weekday().num_days_from_monday()));
+    let mut i = 0;
+    while i < words.len() {
+        let w = lower[i];
+        let next = lower.get(i + 1).copied().unwrap_or("");
+        // "this week", "next month", "last week".
+        if matches!(w, "this" | "next" | "nxt" | "last" | "coming")
+            && (near(next, "week") || next == "wk" || near(next, "month"))
+        {
+            let shift: i64 = match w {
+                "next" | "nxt" | "coming" => 1,
+                "last" => -1,
+                _ => 0,
+            };
+            if near(next, "month") {
+                let first = s.today.with_day(1).unwrap_or(s.today);
+                let first = if shift >= 0 {
+                    first + Months::new(shift.unsigned_abs() as u32)
+                } else {
+                    first - Months::new(1)
+                };
+                let last = first + Months::new(1) - Days::new(1);
+                set(&mut sel, first, last);
+            } else {
+                let start = monday(s.today)
+                    .checked_add_signed(chrono::TimeDelta::weeks(shift))
+                    .unwrap_or(s.today);
+                set(&mut sel, start, start + Days::new(6));
+            }
+            used[i] = true;
+            used[i + 1] = true;
+            i += 2;
+            continue;
+        }
+        if matches!(w, "today" | "todays" | "today's" | "tonight" | "tonights") || near(w, "today")
+        {
+            set(&mut sel, s.today, s.today);
+        } else if typo::day(w) == Some("tomorrow") || near(w, "tomorrow") || w == "tomorrow's" {
+            let t = s.today + Days::new(1);
+            set(&mut sel, t, t);
+        } else if near(w, "yesterday") {
+            let y = s.today - Days::new(1);
+            set(&mut sel, y, y);
+        } else if near(w, "overdue") || w == "late" || w == "missed" {
+            sel.status = Some("open");
+            sel.to = Some(s.today - Days::new(1));
+        } else if near_any(w, &["done", "completed", "finished", "ticked"]) {
+            sel.status = Some("done");
+        } else if near_any(w, &["unscheduled", "undated", "inbox"]) {
+            sel.status = Some("inbox");
+        } else if near_any(w, &["planned", "scheduled"]) {
+            sel.status = Some("planned");
+        } else if near_any(
+            w,
+            &[
+                "open",
+                "undone",
+                "outstanding",
+                "pending",
+                "remaining",
+                "unfinished",
+                "left",
+            ],
+        ) {
+            sel.status.get_or_insert("open");
+        } else if near_any(w, &["urgent", "important"]) {
+            sel.priority = 3;
+        } else if matches!(w, "high" | "medium" | "med" | "low")
+            && matches!(next, "priority" | "prio" | "pri")
+        {
+            sel.priority = match w {
+                "high" => 3,
+                "low" => 1,
+                _ => 2,
+            };
+            used[i + 1] = true;
+        } else if matches!(w, "priority" | "prio") && sel.priority > 0 {
+            // "urgent priority": read with the word before it.
+        } else if let Some(tag) = w.strip_prefix('#').filter(|t| !t.is_empty()) {
+            match project_index(tag, s) {
+                Some(p) => sel.project_id = Some(s.projects[p].id.clone()),
+                None => {
+                    sel.tag.get_or_insert_with(|| tag.to_string());
+                }
+            }
+        } else if let Some(r) = record_of(w) {
+            sel.record = Some(r);
+            sel.plural |= w.ends_with('s');
+        } else if matches!(
+            w,
+            "about"
+                | "containing"
+                | "mentioning"
+                | "matching"
+                | "called"
+                | "named"
+                | "titled"
+                | "re"
+        ) {
+            let rest = words.get(i + 1).map_or("", |n| &text[n.start..]);
+            let rest = tidy(rest);
+            if !rest.is_empty() {
+                sel.text = Some(rest);
+                used.iter_mut().skip(i).for_each(|u| *u = true);
+                break;
+            }
+        } else if matches!(
+            w,
+            "everything" | "all" | "every" | "anything" | "evrything" | "eveything"
+        ) || near(w, "everything")
+        {
+            sel.every = true;
+        } else if let Some(p) = project_at(&lower, i, s) {
+            sel.project_id = Some(s.projects[p.0].id.clone());
+            for u in used.iter_mut().skip(i).take(p.1) {
+                *u = true;
+            }
+            i += p.1;
+            continue;
+        } else if day_name(w).is_some() || typo::day(w).is_some() {
+            let name = day_name(w).or_else(|| typo::day(w));
+            if let Some(day) = name.and_then(|n| weekday_from(s.today, n, true)) {
+                place(&mut sel, i, &lower, day);
+            }
+        } else if FILLER.contains(&w) || DATE_LEADS.contains(&w) {
+        } else {
+            i += 1;
+            continue;
+        }
+        used[i] = true;
+        i += 1;
+    }
+    // Any other date, written as a date ("dec 12", "12/4").
+    for p in phrases(text, s.today, s.order) {
+        let Some(day) = p.date else { continue };
+        let covered: Vec<usize> = (0..words.len())
+            .filter(|&k| words[k].start >= p.from && words[k].end <= p.to)
+            .collect();
+        if covered.is_empty() || covered.iter().all(|&k| used[k]) {
+            continue;
+        }
+        place(&mut sel, covered[0], &lower, day);
+        for k in covered {
+            used[k] = true;
+        }
+    }
+    sel.other = used.iter().filter(|u| !**u).count();
+    sel
+}
+
+/// A day the selection names, read with the word before it: "due by" and
+/// "before" end the range, "after" and "since" start it, and otherwise the
+/// range is that one day.
+fn place(sel: &mut Selector, at: usize, lower: &[&str], day: NaiveDate) {
+    let lead = at.checked_sub(1).map_or("", |k| lower[k]);
+    match lead {
+        "by" | "before" | "until" | "till" => sel.to = Some(day),
+        "after" | "since" | "from" => sel.from = Some(day),
+        _ => {
+            sel.from = Some(day);
+            sel.to = Some(day);
+        }
+    }
+}
+
+fn project_index(word: &str, s: &Settings) -> Option<usize> {
+    let lower = word.to_lowercase();
+    s.projects.iter().position(|p| {
+        p.keyword.as_deref() == Some(lower.as_str())
+            || p.name.to_lowercase().replace(' ', "-") == lower
+    })
+}
+
+/// A project named by its words from `lower[at]` on, longest name first:
+/// its index and how many words it takes.
+fn project_at(lower: &[&str], at: usize, s: &Settings) -> Option<(usize, usize)> {
+    let mut best: Option<(usize, usize)> = None;
+    for (index, p) in s.projects.iter().enumerate() {
+        let name: Vec<String> = p
+            .name
+            .to_lowercase()
+            .split_whitespace()
+            .map(str::to_string)
+            .collect();
+        let n = name.len();
+        if n == 0 || at + n > lower.len() {
+            continue;
+        }
+        let same = name
+            .iter()
+            .zip(&lower[at..at + n])
+            .all(|(a, b)| a == b.trim_start_matches('@'));
+        if same && best.is_none_or(|(_, m)| n > m) {
+            best = Some((index, n));
+        }
+    }
+    best
+}
+
+/// Words that start a request to see records.
+const SHOW_VERBS: &[&str] = &[
+    "show", "find", "list", "filter", "search", "view", "display", "get", "see", "what", "whats",
+    "what's", "which", "open", "pull",
+];
+
+fn filter(text: &str, words: &[Word], s: &Settings) -> Option<Reading> {
+    let first = words.first()?;
+    let verb = SHOW_VERBS.contains(&first.lower.as_str())
+        || (first.lower.len() >= 4
+            && near_any(
+                &first.lower,
+                &["show", "find", "list", "filter", "search", "display"],
+            ));
+    let from = usize::from(verb);
+    let rest = &words[from..];
+    let sel = selector(text, rest, s);
+    let due = rest
+        .iter()
+        .any(|w| w.lower == "due" || w.lower == "overdue");
+    if sel.fields() == 0 && !due {
+        return None;
+    }
+    let value = if verb && sel.other <= 1 {
+        85
+    } else if !verb && sel.other == 0 && (sel.record.is_some() || due) {
+        65
+    } else {
+        return None;
+    };
+    Some(Reading {
+        score: value,
+        intent: Intent::Filter(sel.filter()),
+    })
+}
+
+/// Words that ask to move tasks to another time or place.
+const MOVE_VERBS: &[&str] = &[
+    "move",
+    "push",
+    "shift",
+    "reschedule",
+    "postpone",
+    "bump",
+    "defer",
+    "punt",
+    "slide",
+    "kick",
+    "delay",
+    "put",
+    "roll",
+    "carry",
+];
+
+fn bulk_move(text: &str, words: &[Word], s: &Settings) -> Option<Reading> {
+    let lead = usize::from(
+        words
+            .first()
+            .is_some_and(|w| matches!(w.lower.as_str(), "please" | "pls")),
+    );
+    let verb = words.get(lead)?;
+    if !(MOVE_VERBS.contains(&verb.lower.as_str())
+        || (verb.lower.len() >= 4 && near_any(&verb.lower, MOVE_VERBS)))
+    {
+        return None;
+    }
+    let body = &words[lead + 1..];
+    // A shift: "back a day", "by 2 days", "out a week".
+    let unit_days = |w: &str| -> Option<i64> {
+        if near(w, "days") || w == "day" {
+            Some(1)
+        } else if near(w, "weeks") || w == "week" || w == "wk" || w == "wks" {
+            Some(7)
+        } else {
+            None
+        }
+    };
+    let mut shift = None;
+    let mut cut = body.len();
+    for (k, w) in body.iter().enumerate() {
+        // Later only: "forward" means earlier to some and later to others.
+        if matches!(w.lower.as_str(), "back" | "by" | "out") {
+            let n = body.get(k + 1).and_then(|n| number_word(&n.lower));
+            let u = body.get(k + 2).and_then(|u| unit_days(&u.lower));
+            if let (Some(n), Some(u)) = (n, u) {
+                shift = Some(n * u);
+                cut = k;
+                break;
+            }
+            if let Some(u) = body.get(k + 1).and_then(|u| unit_days(&u.lower)) {
+                shift = Some(u);
+                cut = k;
+                break;
+            }
+        }
+    }
+    let mut to_due_on = None;
+    let mut to_project_id = None;
+    if shift.is_none() {
+        let marker = body.iter().rposition(|w| {
+            matches!(
+                w.lower.as_str(),
+                "to" | "until" | "till" | "til" | "onto" | "into" | "->" | "→"
+            )
+        })?;
+        cut = marker;
+        let target = body.get(marker + 1)?;
+        let target_text = &text[target.start..];
+        let target_words: Vec<&str> = body[marker + 1..]
+            .iter()
+            .map(|w| w.lower.as_str())
+            .collect();
+        if let Some(tag) = target_words[0].strip_prefix(['#', '@'])
+            && let Some(p) = project_index(tag, s)
+        {
+            to_project_id = Some(s.projects[p].id.clone());
+        } else if let Some((p, _)) = project_at(&target_words, 0, s).or_else(|| {
+            (target_words[0] == "project")
+                .then(|| project_at(&target_words, 1, s))
+                .flatten()
+        }) {
+            to_project_id = Some(s.projects[p].id.clone());
+        } else {
+            let day = phrases(target_text, s.today, s.order)
+                .into_iter()
+                .find_map(|p| p.date)?;
+            to_due_on = Some(ymd(day));
+        }
+    }
+    let sel = selector(text, &body[..cut], s);
+    // One record ("move the meeting to friday") is a task, not a move of
+    // many: it needs "all", a plural or something besides the record kind.
+    if !sel.every && !sel.plural && sel.fields() <= usize::from(sel.record.is_some()) {
+        return None;
+    }
+    if sel.other > 1 {
+        return None;
+    }
+    Some(Reading {
+        score: 90,
+        intent: Intent::BulkMove(BulkMove {
+            filter: sel.filter(),
+            to_due_on,
+            to_project_id,
+            shift_days: shift,
+        }),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
+
+    /// The cases the server and the device are tested with too.
+    #[test]
+    fn every_case_in_the_shared_table_reads_as_recorded() {
+        let table: Value =
+            serde_json::from_str(include_str!("intent_cases.json")).expect("cases are JSON");
+        let projects: Vec<Project> =
+            serde_json::from_value(table["projects"].clone()).expect("projects");
+        let mut failures = Vec::new();
+        for case in table["cases"].as_array().expect("cases") {
+            let text = case["text"].as_str().expect("text");
+            let today = NaiveDate::parse_from_str(
+                case["today"]
+                    .as_str()
+                    .unwrap_or(table["today"].as_str().expect("today")),
+                "%Y-%m-%d",
+            )
+            .expect("a date");
+            let order = DateOrder::of_format(case["order"].as_str().unwrap_or(""));
+            let s = Settings {
+                today,
+                order,
+                projects: &projects,
+            };
+            let got = serde_json::to_value(readings(text, &s)).expect("JSON");
+            if got != case["readings"] {
+                failures.push(format!(
+                    "{text:?}\n  want {}\n  got  {got}",
+                    case["readings"]
+                ));
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+}

@@ -11,6 +11,7 @@ use regex::{Captures, Regex};
 
 use crate::typo::WEEKDAYS;
 
+pub mod intent;
 mod phrases;
 mod search;
 
@@ -258,6 +259,64 @@ pub fn parse_line(
         trimmed.to_string()
     };
     r
+}
+
+/// A line typed as a calendar event's title: `parse_line`, and also the
+/// repeat it names (see `recurrence::phrase`) as an RRULE, and a time range
+/// ("10-11:30am") as the start and the length.
+pub fn event_line(
+    line: &str,
+    today: NaiveDate,
+    order: Option<DateOrder>,
+    projects: &[Project],
+) -> (Parsed, Option<String>) {
+    let mut text = line.to_string();
+    let mut repeat = None;
+    if let Some(phrase) = crate::recurrence::phrase(line, today) {
+        text = phrase.rest;
+        // Read below as the event's day.
+        if let Some(start) = phrase.start {
+            text.push_str(&format!(" {start}"));
+        }
+        repeat = Some(phrase.rule.to_string());
+    }
+    let length = time_range(&text).map(|(spoken, (hour, minute), minutes)| {
+        // Read below as the event's start.
+        text.replace_range(spoken, &format!(" at {hour:02}:{minute:02} "));
+        minutes
+    });
+    let mut parsed = parse_line(&text, today, order, projects);
+    if length.is_some() {
+        parsed.duration_minutes = length;
+    }
+    parsed.recurrence = None;
+    (parsed, repeat)
+}
+
+/// A capture's line parsed, then given its heading's project when it names
+/// none of its own, or its heading's tag.
+pub fn parse_candidate(
+    line: &Candidate,
+    today: NaiveDate,
+    order: Option<DateOrder>,
+    projects: &[Project],
+) -> Parsed {
+    let mut parsed = parse_line(&line.text, today, order, projects);
+    let normalize = |tag: &str| strip(tag).to_lowercase().replace(' ', "-");
+    match line
+        .heading
+        .as_deref()
+        .and_then(|h| heading_context(h, projects))
+    {
+        Some(Context::Project(index)) => {
+            parsed.project.get_or_insert(index);
+        }
+        Some(Context::Tag(tag)) if !parsed.tags.iter().any(|t| normalize(t) == tag) => {
+            parsed.tags.push(tag);
+        }
+        _ => {}
+    }
+    parsed
 }
 
 /// "10-11:30am", "from 2pm to 3:30pm", "at 9:00 - 10:30".

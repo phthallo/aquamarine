@@ -169,6 +169,13 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Reach:** `/docs/extension-quickstart` (`docs/extensions/quickstart.md`); the code is `community/examples/reading-list/`.
 - **Proof:** `cargo test -p aquamarine-server --lib docs::tests::the_quickstart_shows_the_example_extension_whole`; contract case `site/docs`.
 
+## Parsers
+
+### Title parsing and readings
+- **Reach:** typing a title in the task editor or the event editor, a task line in the Today tray (all read on the device), quick capture, and `POST /parse`, which answers the ranked `readings` (task, event, routine, workflow, filter, move) too. No screen shows the readings yet.
+- **Behaviour:** [title parsing](behaviour/tasks/title-parsing.md), section Readings.
+- **Proof:** `cargo test -p aquamarine-core --lib dates::`; `cargo test -p aquamarine-server --lib captures`; `intent_readings.test.ts` (the same case table on the WebAssembly build), `task_editor.test.tsx`, `today.test.tsx` "today tray task preview"; contract case `tasks/parse`.
+
 ## Server commands
 
 ### Server check

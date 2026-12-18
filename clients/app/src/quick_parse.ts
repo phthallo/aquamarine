@@ -2,6 +2,103 @@ import type { Store } from "./store";
 import type { Member, Parsed } from "./types";
 import { fmtDay, fmtMinutes } from "./format";
 import { PRIORITIES, REPEATS } from "./task_choices";
+import { intent_line, intent_readings } from "./wasm/aquamarine_wasm.js";
+import { wasmLoaded, wasmReady } from "./wasm";
+import { dateOrder, type DateOrder } from "./date_phrases";
+import { dayOf, instant } from "./zone";
+
+// What a line typed into the composer could be for, read by the server's
+// parser (crates/aquamarine-core/src/dates/intent.rs) built as WebAssembly,
+// so the device reads a line as `/parse` does without sending it. Each
+// reading has a score from 0 to 100, highest first; the task reading is
+// always one of them. Days and times are on the workspace's wall clock.
+export interface IntentTask {
+  title: string;
+  due_on: string | null;
+  // YYYY-MM-DDTHH:MM on the wall clock.
+  scheduled_at: string | null;
+  duration_minutes: number | null;
+  priority: number;
+  tags: string[];
+  project_id: string | null;
+  recurrence: string | null;
+  location: string | null;
+}
+
+export type TaskFilterReading = {
+  record: "tasks" | "events" | "notes";
+  status: "open" | "all" | "inbox" | "planned" | "done";
+  tag: string | null;
+  project_id: string | null;
+  from: string | null;
+  to: string | null;
+  priority: number;
+  text: string | null;
+};
+
+export type WorkflowStart =
+  | { kind: "schedule"; days: string; run_at: string | null }
+  | { kind: "interval"; every_hours: number }
+  | { kind: "change"; on_record: "Task" | "CalendarEvent" | "Page"; on_action: "created" | "updated" | "deleted" | "completed" };
+
+export type Intent =
+  | { kind: "task"; tasks: IntentTask[] }
+  | { kind: "event"; title: string; date: string | null; time: string | null; duration_minutes: number | null; repeat: string | null; location: string | null; tags: string[]; project_id: string | null }
+  | { kind: "routine"; name: string; days: string | null; time: string | null; steps: { name: string; minutes: number | null }[] }
+  | { kind: "workflow"; start: WorkflowStart; instructions: string }
+  | ({ kind: "filter" } & TaskFilterReading)
+  | { kind: "bulk_move"; filter: TaskFilterReading; to_due_on: string | null; to_project_id: string | null; shift_days: number | null };
+
+export type Reading = Intent & { score: number };
+
+// What a line is read against: today in the workspace's zone, its date
+// order and its active projects.
+export interface ReadContext {
+  today: string;
+  order: DateOrder;
+  projects: { id: string; name: string; keyword: string | null }[];
+  // Unset: the device's zone, as elsewhere in the app.
+  zone?: string | undefined;
+}
+
+export function readContext(store: Store): ReadContext {
+  const zone = store.timezone;
+  const projects = [...store.projects.values()].filter((p) => !p.archived_at).map((p) => ({ id: p.id, name: p.name, keyword: p.keyword ?? null }));
+  return { today: dayOf(new Date(), zone), order: dateOrder(store.pref("date_format")), projects, zone };
+}
+
+// The readings of `text`, or none until the WebAssembly has loaded.
+export function readingsOf(text: string, cx: ReadContext): Reading[] {
+  if (!wasmLoaded()) return [];
+  return JSON.parse(intent_readings(text, cx.today, cx.order ?? "", JSON.stringify(cx.projects)));
+}
+
+// The readings `/parse` answers for a line: a member's "@name" is taken out
+// first, as for a task.
+export async function readings(store: Store, line: string): Promise<Reading[]> {
+  await wasmReady;
+  return readingsOf(takeMember(line, store.members)?.title ?? line, readContext(store));
+}
+
+// `/parse` on the device: one line read as a task, or with kind "event" as
+// an event's title, with the same fields the server answers. A member's
+// "@name" in a task line assigns them first, as on the server.
+export async function parseLine(store: Store, line: string, kind?: "event"): Promise<Parsed> {
+  await wasmReady;
+  const cx = readContext(store);
+  const named = kind ? null : takeMember(line, store.members);
+  const read = JSON.parse(intent_line(named?.title ?? line, cx.today, cx.order ?? "", JSON.stringify(cx.projects), kind ?? "task"));
+  const parsed: Parsed = { ...read, scheduled_at: toInstant(read.scheduled_at, cx.zone) };
+  if (!kind) parsed.assignee_id = named?.member.user_id ?? null;
+  return parsed;
+}
+
+function toInstant(wall: string | null, zone?: string) {
+  if (!wall) return null;
+  const [day, time] = wall.split("T");
+  const [hour, minute] = time.split(":").map(Number);
+  return instant(day, hour, minute, zone).toISOString();
+}
 
 // A task line typed without the AI: "- [ ] call mum", "[ ] call mum".
 export const TASK_LINE = /^\s*(?:-\s*)?\[\s?\]\s+(.+)$/;

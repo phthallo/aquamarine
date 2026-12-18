@@ -19,8 +19,7 @@ import { Chip } from "../ui/chip";
 import { Composer } from "../ui/composer";
 import { IconButton } from "../ui/icon-button";
 import { journalAuthor, journalEntries, journalEntry, entryAnchor, withJournalEntry, linesOutsideJournal } from "../journal";
-import { describeParsed, takeMember, taskAtCaret } from "../quick_parse";
-import { notesSealed } from "../suggest_setting";
+import { describeParsed, parseLine, taskAtCaret } from "../quick_parse";
 import { clock } from "../onboarding_plan";
 
 // Imported when an answer shows: the home page draws this tray, and must not
@@ -283,9 +282,9 @@ function FileTools(props: { attach: (files: File[]) => void }) {
 
 const PREVIEW_DELAY = 150;
 
-// The rule-based parser's reading of the task line the caret is on. Only
-// today's messages become tasks. While notes are encrypted a draft is not
-// sent to the server to be read; only a member's "@name" is read here.
+// The rule-based parser's reading of the task line the caret is on, read on
+// the device, so a draft is never sent to be read. Only today's messages
+// become tasks.
 function taskPreview(store: Store, enabled: () => boolean) {
   const [parts, setParts] = createSignal<string[] | null>(null);
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -293,7 +292,7 @@ function taskPreview(store: Store, enabled: () => boolean) {
   let last: string | null = null;
   onCleanup(() => clearTimeout(timer));
   function change(text: string, caret: number) {
-    const line = enabled() && !store.offline ? taskAtCaret(text, caret) : null;
+    const line = enabled() ? taskAtCaret(text, caret) : null;
     if (line === last) return;
     last = line;
     const ask = ++asked;
@@ -301,13 +300,7 @@ function taskPreview(store: Store, enabled: () => boolean) {
     if (!line) { setParts(null); return; }
     timer = setTimeout(async () => {
       let shown: string[] | null = null;
-      try {
-        if (!(await notesSealed(store))) shown = describeParsed(store, await store.api.parse(line));
-        else {
-          const named = takeMember(line, store.members);
-          if (named) shown = ["Task", named.title, `For ${named.member.name}`];
-        }
-      } catch { /* offline, or the server refused: no preview */ }
+      try { shown = describeParsed(store, await parseLine(store, line)); } catch { /* the WebAssembly did not load: no preview */ }
       if (ask === asked) setParts(shown);
     }, PREVIEW_DELAY);
   }

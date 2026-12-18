@@ -17,6 +17,7 @@ afterEach(() => {
   screen?.dispose?.();
   screen = null;
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 describe("calendar screen", () => {
@@ -64,6 +65,9 @@ describe("calendar screen", () => {
   });
 
   it("says which day a new event went to when that day is out of view, and Show moves there", async () => {
+    // Titles are read on the device against today.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-03T10:00:00Z"));
     const server = fakeServer();
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
     await store.refresh();
@@ -86,10 +90,10 @@ describe("calendar screen", () => {
     expect(noteText()).not.toContain("Added to");
 
     await save("Dentist next week 3pm");
-    expect(noteText()).toContain("Added to Tue 10 Nov");
-    expect(screen.el.querySelector('.col[data-date="2026-11-10"]')).toBeNull();
+    expect(noteText()).toContain("Added to Mon 9 Nov");
+    expect(screen.el.querySelector('.col[data-date="2026-11-09"]')).toBeNull();
     [...document.querySelectorAll<HTMLButtonElement>("#note button")].find((b) => b.textContent === "Show")!.click();
-    await vi.waitFor(() => expect(screen!.el.querySelector('.col[data-date="2026-11-10"]')).not.toBeNull());
+    await vi.waitFor(() => expect(screen!.el.querySelector('.col[data-date="2026-11-09"]')).not.toBeNull());
     store.stop();
   });
 
@@ -667,8 +671,9 @@ describe("repeating events", () => {
 });
 
 describe("event sheet title", () => {
-  it.each([[false, 1], [true, 0]])("events encrypted: %s; the server parses the typed title %i times",async (encrypted, parses) => {
-    const server = fakeServer();
+  it.each([false, true])("events encrypted: %s; the typed title is read on the device and never sent to be parsed", async (encrypted) => {
+    // The title's clock time is read in the workspace's zone, the editor's too.
+    const server = fakeServer({ preferences: { timezone: "UTC" } });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
     await store.refresh();
     const keys = keysFor(store);
@@ -679,8 +684,8 @@ describe("event sheet title", () => {
     const title = document.querySelector<HTMLInputElement>(".event-editor #event-title")!;
     title.value = "Lunch with Sam tomorrow at 1pm";
     title.dispatchEvent(new Event("input", { bubbles: true }));
-    await wait(400);
-    expect(server.state.requests.filter((r: { path: string }) => r.path === "/parse")).toHaveLength(parses);
+    await vi.waitFor(() => expect(document.querySelector<HTMLInputElement>("#event-start-time")!.value).toBe("13:00"));
+    expect(server.state.requests.filter((r: { path: string }) => r.path === "/parse")).toEqual([]);
     document.querySelector(".event-editor")?.remove();
     store.stop();
   });

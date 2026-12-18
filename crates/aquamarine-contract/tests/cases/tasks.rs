@@ -998,6 +998,21 @@ fn parse(env: &Env) -> Outcome {
     resp.same("/recurrence", json!("weekly"))?;
     resp.same("/duration_minutes", json!(30))?;
     resp.same("/tags", json!(["health"]))?;
+    resp.same("/readings/0/kind", json!("task"))?;
+    // The readings rank what else a line could be for.
+    ws.post(
+        "/parse",
+        json!({ "text": "every friday 4pm summarise my week" }),
+    )?
+    .same(
+        "/readings/0",
+        json!({
+            "score": 80,
+            "kind": "workflow",
+            "start": { "kind": "schedule", "days": "FR", "run_at": "16:00" },
+            "instructions": "summarise my week"
+        }),
+    )?;
     // Parsing makes no task.
     ws.get("/tasks")?.same("", json!([]))
 }

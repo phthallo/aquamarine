@@ -5,7 +5,7 @@
 use std::sync::LazyLock;
 
 use aquamarine_core::api::tasks::Task;
-use aquamarine_core::dates::{self, Candidate, Context, DateOrder, candidates, time_range};
+use aquamarine_core::dates::{self, Candidate, DateOrder, candidates, intent};
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::routing::post;
@@ -23,7 +23,7 @@ use super::tasks::{self, Fields, Stored, Ws};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::changes::Changes;
 use crate::params::{self, Params};
-use crate::{ApiError, AppState, recurrence, tags, time};
+use crate::{ApiError, AppState, tags, time};
 
 pub struct CapturesController;
 
@@ -115,7 +115,10 @@ impl Reading {
 /// read in the workspace's zone and the project as its id.
 fn parse_line(line: &str, at: Reading, projects: &[Project]) -> Parsed {
     let r = dates::parse_line(line, at.today, at.order, &core_projects(projects));
-    let zone = at.zone;
+    in_zone(r, at.zone, projects)
+}
+
+fn in_zone(r: dates::Parsed, zone: Tz, projects: &[Project]) -> Parsed {
     Parsed {
         due_on: r.due_on,
         scheduled_at: r.scheduled_at.map(|at| time::local(zone, at)),
@@ -139,31 +142,30 @@ fn core_projects(projects: &[Project]) -> Vec<dates::Project> {
         .collect()
 }
 
-/// A line typed as a calendar event's title: `parse_line`, and also the
-/// repeat it names (see `recurrence::phrase`) as a rule, and a time range
-/// ("10-11:30am") as the start and the length.
+/// A line typed as a calendar event's title (`dates::event_line`): also the
+/// repeat it names, as a rule, and a time range as the start and length.
 fn parse_event_line(line: &str, at: Reading, projects: &[Project]) -> (Parsed, Option<String>) {
-    let mut text = line.to_string();
-    let mut repeat = None;
-    if let Some(phrase) = recurrence::phrase(line, at.today) {
-        text = phrase.rest;
-        // Read below as the event's day.
-        if let Some(start) = phrase.start {
-            text.push_str(&format!(" {start}"));
-        }
-        repeat = Some(phrase.rule.to_string());
-    }
-    let length = time_range(&text).map(|(spoken, (hour, minute), minutes)| {
-        // Read below as the event's start.
-        text.replace_range(spoken, &format!(" at {hour:02}:{minute:02} "));
-        minutes
-    });
-    let mut parsed = parse_line(&text, at, projects);
-    if length.is_some() {
-        parsed.duration_minutes = length;
-    }
-    parsed.recurrence = None;
-    (parsed, repeat)
+    let (r, repeat) = dates::event_line(line, at.today, at.order, &core_projects(projects));
+    (in_zone(r, at.zone, projects), repeat)
+}
+
+/// What the line could be for, highest score first (`dates::intent`), as
+/// the device reads it too.
+fn readings(line: &str, at: Reading, projects: &[Project]) -> Value {
+    let projects: Vec<intent::Project> = projects
+        .iter()
+        .map(|p| intent::Project {
+            id: p.id.to_string(),
+            name: p.name.clone(),
+            keyword: p.keyword.clone(),
+        })
+        .collect();
+    let settings = intent::Settings {
+        today: at.today,
+        order: at.order,
+        projects: &projects,
+    };
+    json!(intent::readings(line, &settings))
 }
 
 /// The day the quick-add parser reads from `text`, if it names one.
@@ -216,24 +218,10 @@ fn take_member(line: &str, members: &[tasks::Member]) -> (String, Option<Uuid>) 
     (line.to_string(), None)
 }
 
-/// A line parsed, then given its heading's project when it names none of
-/// its own, or its heading's tag.
+/// `dates::parse_candidate`: a line with its heading's project or tag.
 fn parse_candidate(line: &Candidate, at: Reading, projects: &[Project]) -> Parsed {
-    let mut parsed = parse_line(&line.text, at, projects);
-    match line
-        .heading
-        .as_deref()
-        .and_then(|h| dates::heading_context(h, &core_projects(projects)))
-    {
-        Some(Context::Project(index)) => {
-            parsed.project_id.get_or_insert(projects[index].id);
-        }
-        Some(Context::Tag(tag)) if !parsed.tags.iter().any(|t| tags::normalize(t) == tag) => {
-            parsed.tags.push(tag);
-        }
-        _ => {}
-    }
-    parsed
+    let r = dates::parse_candidate(line, at.today, at.order, &core_projects(projects));
+    in_zone(r, at.zone, projects)
 }
 
 /// `POST /captures`: `Capture.run!`. A repeat of a create with the same
@@ -460,15 +448,15 @@ async fn parse(
     params: Params,
 ) -> Result<Json<Value>, ApiError> {
     let line = params.text("text");
-    let (projects, members) = if line.contains(['#', '@']) {
-        let mut conn = state.pool.acquire().await?;
-        (
-            active_projects(&mut conn, ctx.account.id).await?,
-            tasks::members(&mut conn, ctx.account.id).await?,
-        )
+    // The readings name projects by name too ("tasks for Home Renovation").
+    let mut conn = state.pool.acquire().await?;
+    let projects = active_projects(&mut conn, ctx.account.id).await?;
+    let members = if line.contains('@') {
+        tasks::members(&mut conn, ctx.account.id).await?
     } else {
-        (Vec::new(), Vec::new())
+        Vec::new()
     };
+    drop(conn);
     // An event has no assignee, so its "@" stays a place.
     let event = params.text("kind") == "event";
     let (line, assignee) = if event {
@@ -494,6 +482,7 @@ async fn parse(
         "location": r.location,
         "title": r.title,
         "project_id": r.project_id.map(|id| id.to_string()),
+        "readings": readings(&line, at, &projects),
     });
     if event {
         body["repeat"] = json!(repeat);
@@ -529,6 +518,54 @@ mod tests {
 
     fn at(y: i32, m: u32, d: u32, h: u32, min: u32) -> Option<NaiveDateTime> {
         date(y, m, d).and_hms_opt(h, min, 0)
+    }
+
+    /// `/parse` answers the readings the device's WebAssembly gives for the
+    /// same line: the table aquamarine-core and quick_parse.ts are tested
+    /// with, read with the server's projects.
+    #[test]
+    fn parse_readings_match_the_shared_table() {
+        let table: Value = serde_json::from_str(include_str!(
+            "../../../aquamarine-core/src/dates/intent_cases.json"
+        ))
+        .expect("cases are JSON");
+        let projects: Vec<Project> = table["projects"]
+            .as_array()
+            .expect("projects")
+            .iter()
+            .enumerate()
+            .map(|(i, p)| Project {
+                id: Uuid::from_u128(i as u128 + 1),
+                name: p["name"].as_str().expect("name").into(),
+                keyword: p["keyword"].as_str().map(str::to_string),
+            })
+            .collect();
+        let table_ids: Vec<(String, String)> = table["projects"]
+            .as_array()
+            .expect("projects")
+            .iter()
+            .zip(&projects)
+            .map(|(p, ours)| (ours.id.to_string(), p["id"].as_str().expect("id").into()))
+            .collect();
+        let today = table["today"].as_str().expect("today");
+        for case in table["cases"].as_array().expect("cases") {
+            let text = case["text"].as_str().expect("text");
+            let at = Reading {
+                today: NaiveDate::parse_from_str(
+                    case["today"].as_str().unwrap_or(today),
+                    "%Y-%m-%d",
+                )
+                .expect("a date"),
+                zone: Tz::UTC,
+                order: DateOrder::of_format(case["order"].as_str().unwrap_or("")),
+            };
+            let mut got = readings(text, at, &projects).to_string();
+            for (ours, theirs) in &table_ids {
+                got = got.replace(ours, theirs);
+            }
+            let got: Value = serde_json::from_str(&got).expect("JSON");
+            assert_eq!(got, case["readings"], "{text:?}");
+        }
     }
 
     /// A repeated capture finds its tasks by these ids.

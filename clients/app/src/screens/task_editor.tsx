@@ -28,6 +28,7 @@ import { DateButton, TimeInput } from "./when_field";
 import { askToNotify } from "../platform";
 import { nextTask } from "../next_task";
 import { PRIORITIES, REPEATS } from "../task_choices";
+import { parseLine } from "../quick_parse";
 import { discardDraft } from "./tasks";
 import { wasmLoaded, wasmReady } from "../wasm";
 
@@ -156,9 +157,9 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
     if (!raw || parsed()?.raw === raw || (!props.parseTitle && raw === props.patch.title?.trim())) return;
     let result: Parsed;
     try {
-      result = await props.store.api.parse(raw);
+      result = await parseLine(props.store, raw);
     } catch {
-      return; // the fields stay editable by hand
+      return; // the WebAssembly did not load: the fields stay editable by hand
     }
     if (title().trim() !== raw) return;
     setParsed({ raw, ...result });

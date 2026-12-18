@@ -1,0 +1,465 @@
+{
+  "today": "2026-11-03",
+  "projects": [
+    { "id": "p-work", "name": "Work", "keyword": "work" },
+    { "id": "p-home", "name": "Home Renovation", "keyword": null }
+  ],
+  "cases": [
+    {
+      "text": "Run 5k every monday 7am 30m !2 #health",
+      "readings": [
+        {"score": 70, "kind": "task", "tasks": [{"title": "Run 5k !2", "due_on": "2026-11-09", "scheduled_at": "2026-11-09T07:00", "duration_minutes": 30, "priority": 0, "tags": ["health"], "project_id": null, "recurrence": "weekly", "location": null}]},
+        {"score": 55, "kind": "event", "title": "Run 5k !2", "date": "2026-11-03", "time": "07:00", "duration_minutes": 30, "repeat": "FREQ=WEEKLY;BYDAY=MO", "location": null, "tags": ["health"], "project_id": null},
+        {"score": 30, "kind": "workflow", "start": {"kind": "schedule", "days": "MO", "run_at": "07:00"}, "instructions": "Run 5k 30m !2 #health"}
+      ]
+    },
+    {
+      "text": "call mum tomorow 5pm",
+      "readings": [
+        {"score": 70, "kind": "task", "tasks": [{"title": "call mum", "due_on": "2026-11-04", "scheduled_at": "2026-11-04T17:00", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]},
+        {"score": 55, "kind": "event", "title": "call mum", "date": "2026-11-04", "time": "17:00", "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null}
+      ]
+    },
+    {
+      "text": "gotta ring the landlord fri",
+      "readings": [
+        {"score": 70, "kind": "task", "tasks": [{"title": "gotta ring the landlord", "due_on": "2026-11-06", "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]},
+        {"score": 35, "kind": "event", "title": "gotta ring the landlord", "date": "2026-11-06", "time": null, "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null}
+      ]
+    },
+    {
+      "text": "landlord - call him fridy",
+      "readings": [
+        {"score": 70, "kind": "task", "tasks": [{"title": "landlord - call him", "due_on": "2026-11-06", "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]},
+        {"score": 35, "kind": "event", "title": "landlord - call him", "date": "2026-11-06", "time": null, "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null}
+      ]
+    },
+    {
+      "text": "Write the notes 45m !! #work tomorrow",
+      "readings": [
+        {"score": 70, "kind": "task", "tasks": [{"title": "Write the notes", "due_on": "2026-11-04", "scheduled_at": null, "duration_minutes": 45, "priority": 2, "tags": [], "project_id": "p-work", "recurrence": null, "location": null}]},
+        {"score": 35, "kind": "event", "title": "Write the notes", "date": "2026-11-04", "time": null, "duration_minutes": 45, "repeat": null, "location": null, "tags": [], "project_id": "p-work"}
+      ]
+    },
+    {
+      "text": "buy milk",
+      "readings": [
+        {"score": 60, "kind": "task", "tasks": [{"title": "buy milk", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "I went to the beach today and it was lovely, the water was cold but we stayed for hours anyway",
+      "readings": [
+        {"score": 45, "kind": "task", "tasks": [{"title": "I went to the beach and it was lovely, the water was cold but we stayed for hours anyway", "due_on": "2026-11-03", "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]},
+        {"score": 35, "kind": "event", "title": "I went to the beach and it was lovely, the water was cold but we stayed for hours anyway", "date": "2026-11-03", "time": null, "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null}
+      ]
+    },
+    {
+      "text": "what is the capital of france?",
+      "readings": [
+        {"score": 30, "kind": "task", "tasks": [{"title": "what is the capital of france?", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "lunch with sam friday 12:30",
+      "readings": [
+        {"score": 75, "kind": "event", "title": "lunch with sam", "date": "2026-11-06", "time": "12:30", "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null},
+        {"score": 60, "kind": "task", "tasks": [{"title": "lunch with sam", "due_on": "2026-11-06", "scheduled_at": "2026-11-06T12:30", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "Dinner w/ Alice sat 7pm @ Nonna's",
+      "readings": [
+        {"score": 75, "kind": "event", "title": "Dinner w/ Alice", "date": "2026-11-07", "time": "19:00", "duration_minutes": null, "repeat": null, "location": "Nonna's", "tags": [], "project_id": null},
+        {"score": 60, "kind": "task", "tasks": [{"title": "Dinner w/ Alice", "due_on": "2026-11-07", "scheduled_at": "2026-11-07T19:00", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": "Nonna's"}]}
+      ]
+    },
+    {
+      "text": "dentist appt 4/12 at 9am",
+      "readings": [
+        {"score": 75, "kind": "event", "title": "dentist appt 4/12", "date": "2026-11-03", "time": "09:00", "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null},
+        {"score": 60, "kind": "task", "tasks": [{"title": "dentist appt 4/12", "due_on": null, "scheduled_at": "2026-11-03T09:00", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]},
+        {"score": 58, "kind": "task", "tasks": [{"title": "dentist appt", "due_on": "2026-12-04", "scheduled_at": "2026-12-04T09:00", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]},
+        {"score": 57, "kind": "task", "tasks": [{"title": "dentist appt", "due_on": "2027-04-12", "scheduled_at": "2027-04-12T09:00", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "dentist appt 4/12 at 9am", "order": "dmy",
+      "readings": [
+        {"score": 75, "kind": "event", "title": "dentist appt", "date": "2026-12-04", "time": "09:00", "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null},
+        {"score": 60, "kind": "task", "tasks": [{"title": "dentist appt", "due_on": "2026-12-04", "scheduled_at": "2026-12-04T09:00", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "dentist appt 4/12 at 9am", "order": "mdy",
+      "readings": [
+        {"score": 75, "kind": "event", "title": "dentist appt", "date": "2027-04-12", "time": "09:00", "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null},
+        {"score": 60, "kind": "task", "tasks": [{"title": "dentist appt", "due_on": "2027-04-12", "scheduled_at": "2027-04-12T09:00", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "CS101 every mon and wed 10-11:30am @ Room 204",
+      "readings": [
+        {"score": 70, "kind": "task", "tasks": [{"title": "CS101 every mon and wed", "due_on": null, "scheduled_at": "2026-11-03T10:00", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": "Room 204"}]},
+        {"score": 65, "kind": "event", "title": "CS101", "date": "2026-11-03", "time": "10:00", "duration_minutes": 90, "repeat": "FREQ=WEEKLY;BYDAY=MO,WE", "location": "Room 204", "tags": [], "project_id": null},
+        {"score": 30, "kind": "workflow", "start": {"kind": "schedule", "days": "MO,WE", "run_at": "10:00"}, "instructions": "CS101 @ Room 204"}
+      ]
+    },
+    {
+      "text": "standup 9-9:15am weekdays",
+      "readings": [
+        {"score": 85, "kind": "event", "title": "standup", "date": "2026-11-03", "time": "09:00", "duration_minutes": 15, "repeat": "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR", "location": null, "tags": [], "project_id": null},
+        {"score": 60, "kind": "task", "tasks": [{"title": "standup", "due_on": null, "scheduled_at": "2026-11-03T09:00", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": "weekdays", "location": null}]},
+        {"score": 30, "kind": "workflow", "start": {"kind": "schedule", "days": "weekdays", "run_at": "09:00"}, "instructions": "standup"}
+      ]
+    },
+    {
+      "text": "Fri 19 Nov send invoice",
+      "readings": [
+        {"score": 70, "kind": "task", "tasks": [{"title": "send invoice", "due_on": "2026-11-19", "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]},
+        {"score": 69, "kind": "task", "tasks": [{"title": "send invoice", "due_on": "2026-11-20", "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]},
+        {"score": 35, "kind": "event", "title": "send invoice", "date": "2026-11-19", "time": null, "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null}
+      ]
+    },
+    {
+      "text": "morning routine: shower 5m, breakfast 15m, pack bag 5m",
+      "readings": [
+        {"score": 90, "kind": "routine", "name": "Morning", "days": null, "time": null, "steps": [{"name": "Shower", "minutes": 5}, {"name": "Breakfast", "minutes": 15}, {"name": "Pack bag", "minutes": 5}]},
+        {"score": 35, "kind": "task", "tasks": [{"title": "morning routine: shower, breakfast, pack bag", "due_on": null, "scheduled_at": null, "duration_minutes": 5, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]},
+        {"score": 25, "kind": "event", "title": "morning routine: shower, breakfast, pack bag", "date": null, "time": null, "duration_minutes": 5, "repeat": null, "location": null, "tags": [], "project_id": null}
+      ]
+    },
+    {
+      "text": "my bedtime rutine on weekdays at 9pm - brush teeth 2 min then read for 20 minutes",
+      "readings": [
+        {"score": 90, "kind": "routine", "name": "Bedtime", "days": "weekdays", "time": "21:00", "steps": [{"name": "Brush teeth", "minutes": 2}, {"name": "Read", "minutes": 20}]},
+        {"score": 35, "kind": "event", "title": "my bedtime rutine on - brush teeth then read for", "date": "2026-11-03", "time": "21:00", "duration_minutes": 20, "repeat": "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR", "location": null, "tags": [], "project_id": null},
+        {"score": 30, "kind": "workflow", "start": {"kind": "schedule", "days": "weekdays", "run_at": "21:00"}, "instructions": "my bedtime rutine on - brush teeth 2 min then read for 20 minutes"},
+        {"score": 10, "kind": "task", "tasks": [{"title": "my bedtime rutine on - brush teeth then read for", "due_on": null, "scheduled_at": "2026-11-03T21:00", "duration_minutes": 20, "priority": 0, "tags": [], "project_id": null, "recurrence": "weekdays", "location": null}]}
+      ]
+    },
+    {
+      "text": "Morning routine:\n- stretch 10 min\n- coffee 5m\n- journal",
+      "readings": [
+        {"score": 90, "kind": "routine", "name": "Morning", "days": null, "time": null, "steps": [{"name": "Stretch", "minutes": 10}, {"name": "Coffee", "minutes": 5}, {"name": "Journal", "minutes": null}]},
+        {"score": 35, "kind": "task", "tasks": [{"title": "stretch", "due_on": null, "scheduled_at": null, "duration_minutes": 10, "priority": 0, "tags": ["morning-routine"], "project_id": null, "recurrence": null, "location": null}, {"title": "coffee", "due_on": null, "scheduled_at": null, "duration_minutes": 5, "priority": 0, "tags": ["morning-routine"], "project_id": null, "recurrence": null, "location": null}, {"title": "journal", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": ["morning-routine"], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "shower 5m, breakfast 15m, pack bag 5m",
+      "readings": [
+        {"score": 75, "kind": "routine", "name": "Routine", "days": null, "time": null, "steps": [{"name": "Shower", "minutes": 5}, {"name": "Breakfast", "minutes": 15}, {"name": "Pack bag", "minutes": 5}]},
+        {"score": 70, "kind": "task", "tasks": [{"title": "shower, breakfast, pack bag", "due_on": null, "scheduled_at": null, "duration_minutes": 5, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]},
+        {"score": 45, "kind": "event", "title": "shower, breakfast, pack bag", "date": null, "time": null, "duration_minutes": 5, "repeat": null, "location": null, "tags": [], "project_id": null}
+      ]
+    },
+    {
+      "text": "new routine evening at 9:30 - dishes 10m, tidy 5m and read",
+      "readings": [
+        {"score": 90, "kind": "routine", "name": "Evening", "days": null, "time": "09:30", "steps": [{"name": "Dishes", "minutes": 10}, {"name": "Tidy", "minutes": 5}, {"name": "Read", "minutes": null}]},
+        {"score": 35, "kind": "task", "tasks": [{"title": "new routine evening - dishes, tidy and read", "due_on": null, "scheduled_at": "2026-11-03T09:30", "duration_minutes": 5, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]},
+        {"score": 35, "kind": "event", "title": "new routine evening - dishes, tidy and read", "date": "2026-11-03", "time": "09:30", "duration_minutes": 5, "repeat": null, "location": null, "tags": [], "project_id": null}
+      ]
+    },
+    {
+      "text": "every friday 4pm summarise my week",
+      "readings": [
+        {"score": 80, "kind": "workflow", "start": {"kind": "schedule", "days": "FR", "run_at": "16:00"}, "instructions": "summarise my week"},
+        {"score": 35, "kind": "task", "tasks": [{"title": "summarise my week", "due_on": "2026-11-06", "scheduled_at": "2026-11-06T16:00", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": "weekly", "location": null}]},
+        {"score": 35, "kind": "event", "title": "summarise my week", "date": "2026-11-03", "time": "16:00", "duration_minutes": null, "repeat": "FREQ=WEEKLY;BYDAY=FR", "location": null, "tags": [], "project_id": null}
+      ]
+    },
+    {
+      "text": "evry friday at 4pm send me a recap of what i finished",
+      "readings": [
+        {"score": 80, "kind": "workflow", "start": {"kind": "schedule", "days": "FR", "run_at": "16:00"}, "instructions": "send me a recap of what i finished"},
+        {"score": 35, "kind": "task", "tasks": [{"title": "evry send me a recap of what i finished", "due_on": "2026-11-06", "scheduled_at": "2026-11-06T16:00", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]},
+        {"score": 35, "kind": "event", "title": "evry send me a recap of what i finished", "date": "2026-11-06", "time": "16:00", "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null}
+      ]
+    },
+    {
+      "text": "every weekday at 7am list today's tasks and events in my daily note",
+      "readings": [
+        {"score": 80, "kind": "workflow", "start": {"kind": "schedule", "days": "weekdays", "run_at": "07:00"}, "instructions": "list today's tasks and events in my daily note"},
+        {"score": 35, "kind": "task", "tasks": [{"title": "list today's tasks and events in my note", "due_on": null, "scheduled_at": "2026-11-03T07:00", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": "daily", "location": null}]},
+        {"score": 35, "kind": "event", "title": "list today's tasks and events in my note", "date": "2026-11-03", "time": "07:00", "duration_minutes": null, "repeat": "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR", "location": null, "tags": [], "project_id": null}
+      ]
+    },
+    {
+      "text": "when a task is completed, add a line to my daily note",
+      "readings": [
+        {"score": 90, "kind": "workflow", "start": {"kind": "change", "on_record": "Task", "on_action": "completed"}, "instructions": "add a line to my daily note"},
+        {"score": 35, "kind": "task", "tasks": [{"title": "when a task is completed, add a line to my note", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": "daily", "location": null}]},
+        {"score": 15, "kind": "event", "title": "when a task is completed, add a line to my note", "date": null, "time": null, "duration_minutes": null, "repeat": "FREQ=DAILY", "location": null, "tags": [], "project_id": null}
+      ]
+    },
+    {
+      "text": "whenever I add a new note tag it #inbox",
+      "readings": [
+        {"score": 90, "kind": "workflow", "start": {"kind": "change", "on_record": "Page", "on_action": "created"}, "instructions": "tag it #inbox"},
+        {"score": 35, "kind": "task", "tasks": [{"title": "whenever I add a new note tag it", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": ["inbox"], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "every time a meeting gets deleted email me",
+      "readings": [
+        {"score": 90, "kind": "workflow", "start": {"kind": "change", "on_record": "CalendarEvent", "on_action": "deleted"}, "instructions": "email me"},
+        {"score": 25, "kind": "task", "tasks": [{"title": "every time a meeting gets deleted email me", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]},
+        {"score": 25, "kind": "event", "title": "every time a meeting gets deleted email me", "date": null, "time": null, "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null}
+      ]
+    },
+    {
+      "text": "when a tsak is compelted log it in the done note",
+      "readings": [
+        {"score": 90, "kind": "workflow", "start": {"kind": "change", "on_record": "Task", "on_action": "completed"}, "instructions": "log it in the done note"},
+        {"score": 25, "kind": "task", "tasks": [{"title": "when a tsak is compelted log it in the done note", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "once I finish a task, write it in my log",
+      "readings": [
+        {"score": 90, "kind": "workflow", "start": {"kind": "change", "on_record": "Task", "on_action": "completed"}, "instructions": "write it in my log"},
+        {"score": 25, "kind": "task", "tasks": [{"title": "once I finish a task, write it in my log", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "after creating a task assign it to a project",
+      "readings": [
+        {"score": 90, "kind": "workflow", "start": {"kind": "change", "on_record": "Task", "on_action": "created"}, "instructions": "assign it to a project"},
+        {"score": 25, "kind": "task", "tasks": [{"title": "after creating a task assign it to a project", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "every 2 hours check my inbox and file new tasks",
+      "readings": [
+        {"score": 85, "kind": "workflow", "start": {"kind": "interval", "every_hours": 2}, "instructions": "check my inbox and file new tasks"},
+        {"score": 35, "kind": "task", "tasks": [{"title": "every check my inbox and file new tasks", "due_on": null, "scheduled_at": null, "duration_minutes": 120, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "hourly: tidy unscheduled tasks",
+      "readings": [
+        {"score": 85, "kind": "workflow", "start": {"kind": "interval", "every_hours": 1}, "instructions": "tidy unscheduled tasks"},
+        {"score": 25, "kind": "task", "tasks": [{"title": "hourly: tidy unscheduled tasks", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "each 3h look for new tasks without a project",
+      "readings": [
+        {"score": 85, "kind": "workflow", "start": {"kind": "interval", "every_hours": 3}, "instructions": "look for new tasks without a project"},
+        {"score": 35, "kind": "task", "tasks": [{"title": "each look for new tasks without a project", "due_on": null, "scheduled_at": null, "duration_minutes": 180, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "show overdue tasks",
+      "readings": [
+        {"score": 85, "kind": "filter", "record": "tasks", "status": "open", "tag": null, "project_id": null, "from": null, "to": "2026-11-02", "priority": 0, "text": null},
+        {"score": 25, "kind": "task", "tasks": [{"title": "show overdue tasks", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "shwo me tasks due this week #work",
+      "readings": [
+        {"score": 85, "kind": "filter", "record": "tasks", "status": "open", "tag": null, "project_id": "p-work", "from": "2026-11-02", "to": "2026-11-08", "priority": 0, "text": null},
+        {"score": 35, "kind": "task", "tasks": [{"title": "shwo me tasks due this week", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": "p-work", "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "what's due today",
+      "readings": [
+        {"score": 85, "kind": "filter", "record": "tasks", "status": "open", "tag": null, "project_id": null, "from": "2026-11-03", "to": "2026-11-03", "priority": 0, "text": null},
+        {"score": 35, "kind": "task", "tasks": [{"title": "what's due", "due_on": "2026-11-03", "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]},
+        {"score": 15, "kind": "event", "title": "what's due", "date": "2026-11-03", "time": null, "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null}
+      ]
+    },
+    {
+      "text": "whats due tmrw",
+      "readings": [
+        {"score": 85, "kind": "filter", "record": "tasks", "status": "open", "tag": null, "project_id": null, "from": "2026-11-04", "to": "2026-11-04", "priority": 0, "text": null},
+        {"score": 35, "kind": "task", "tasks": [{"title": "whats due", "due_on": "2026-11-04", "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]},
+        {"score": 15, "kind": "event", "title": "whats due", "date": "2026-11-04", "time": null, "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null}
+      ]
+    },
+    {
+      "text": "list done tasks from last week",
+      "readings": [
+        {"score": 85, "kind": "filter", "record": "tasks", "status": "done", "tag": null, "project_id": null, "from": "2026-10-26", "to": "2026-11-01", "priority": 0, "text": null},
+        {"score": 25, "kind": "task", "tasks": [{"title": "list done tasks from last week", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "find notes about the garden",
+      "readings": [
+        {"score": 85, "kind": "filter", "record": "notes", "status": "open", "tag": null, "project_id": null, "from": null, "to": null, "priority": 0, "text": "the garden"},
+        {"score": 25, "kind": "task", "tasks": [{"title": "find notes about the garden", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "high priority tasks",
+      "readings": [
+        {"score": 65, "kind": "filter", "record": "tasks", "status": "open", "tag": null, "project_id": null, "from": null, "to": null, "priority": 3, "text": null},
+        {"score": 60, "kind": "task", "tasks": [{"title": "high priority tasks", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "tasks for Home Renovation",
+      "readings": [
+        {"score": 65, "kind": "filter", "record": "tasks", "status": "open", "tag": null, "project_id": "p-home", "from": null, "to": null, "priority": 0, "text": null},
+        {"score": 60, "kind": "task", "tasks": [{"title": "tasks for Home Renovation", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "show my high priority #work tasks due tomorrow",
+      "readings": [
+        {"score": 85, "kind": "filter", "record": "tasks", "status": "open", "tag": null, "project_id": "p-work", "from": "2026-11-04", "to": "2026-11-04", "priority": 3, "text": null},
+        {"score": 35, "kind": "task", "tasks": [{"title": "show my high priority tasks due", "due_on": "2026-11-04", "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": "p-work", "recurrence": null, "location": null}]},
+        {"score": 15, "kind": "event", "title": "show my high priority tasks due", "date": "2026-11-04", "time": null, "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": "p-work"}
+      ]
+    },
+    {
+      "text": "move all #errands tasks to saturday",
+      "readings": [
+        {"score": 90, "kind": "bulk_move", "filter": {"record": "tasks", "status": "open", "tag": "errands", "project_id": null, "from": null, "to": null, "priority": 0, "text": null}, "to_due_on": "2026-11-07", "to_project_id": null, "shift_days": null},
+        {"score": 35, "kind": "task", "tasks": [{"title": "move all tasks to", "due_on": "2026-11-07", "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": ["errands"], "project_id": null, "recurrence": null, "location": null}]},
+        {"score": 15, "kind": "event", "title": "move all tasks to", "date": "2026-11-07", "time": null, "duration_minutes": null, "repeat": null, "location": null, "tags": ["errands"], "project_id": null}
+      ]
+    },
+    {
+      "text": "push everything due today to tomorrow",
+      "readings": [
+        {"score": 90, "kind": "bulk_move", "filter": {"record": "tasks", "status": "open", "tag": null, "project_id": null, "from": "2026-11-03", "to": "2026-11-03", "priority": 0, "text": null}, "to_due_on": "2026-11-04", "to_project_id": null, "shift_days": null},
+        {"score": 35, "kind": "task", "tasks": [{"title": "push everything due to tomorrow", "due_on": "2026-11-03", "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]},
+        {"score": 15, "kind": "event", "title": "push everything due to tomorrow", "date": "2026-11-03", "time": null, "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null}
+      ]
+    },
+    {
+      "text": "reschedule overdue to friday",
+      "readings": [
+        {"score": 90, "kind": "bulk_move", "filter": {"record": "tasks", "status": "open", "tag": null, "project_id": null, "from": null, "to": "2026-11-02", "priority": 0, "text": null}, "to_due_on": "2026-11-06", "to_project_id": null, "shift_days": null},
+        {"score": 35, "kind": "task", "tasks": [{"title": "reschedule overdue to", "due_on": "2026-11-06", "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]},
+        {"score": 15, "kind": "event", "title": "reschedule overdue to", "date": "2026-11-06", "time": null, "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null}
+      ]
+    },
+    {
+      "text": "postpone all my work tasks by a week",
+      "readings": [
+        {"score": 90, "kind": "bulk_move", "filter": {"record": "tasks", "status": "open", "tag": null, "project_id": "p-work", "from": null, "to": null, "priority": 0, "text": null}, "to_due_on": null, "to_project_id": null, "shift_days": 7},
+        {"score": 25, "kind": "task", "tasks": [{"title": "postpone all my work tasks by a week", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "mvoe everything from today to next monday",
+      "readings": [
+        {"score": 90, "kind": "bulk_move", "filter": {"record": "tasks", "status": "open", "tag": null, "project_id": null, "from": "2026-11-03", "to": "2026-11-03", "priority": 0, "text": null}, "to_due_on": "2026-11-09", "to_project_id": null, "shift_days": null},
+        {"score": 35, "kind": "task", "tasks": [{"title": "mvoe everything from to next monday", "due_on": "2026-11-03", "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]},
+        {"score": 15, "kind": "event", "title": "mvoe everything from to next monday", "date": "2026-11-03", "time": null, "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null}
+      ]
+    },
+    {
+      "text": "move all Home Renovation tasks to #work",
+      "readings": [
+        {"score": 90, "kind": "bulk_move", "filter": {"record": "tasks", "status": "open", "tag": null, "project_id": "p-home", "from": null, "to": null, "priority": 0, "text": null}, "to_due_on": null, "to_project_id": "p-work", "shift_days": null},
+        {"score": 35, "kind": "task", "tasks": [{"title": "move all Home Renovation tasks to", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": "p-work", "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "bump everything back a day",
+      "readings": [
+        {"score": 90, "kind": "bulk_move", "filter": {"record": "tasks", "status": "open", "tag": null, "project_id": null, "from": null, "to": null, "priority": 0, "text": null}, "to_due_on": null, "to_project_id": null, "shift_days": 1},
+        {"score": 25, "kind": "task", "tasks": [{"title": "bump everything back a day", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "move the couch to the garage",
+      "readings": [
+        {"score": 60, "kind": "task", "tasks": [{"title": "move the couch to the garage", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "push the car up the hill",
+      "readings": [
+        {"score": 60, "kind": "task", "tasks": [{"title": "push the car up the hill", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "- milk\n- eggs #groceries\n- bread tomorrow",
+      "readings": [
+        {"score": 70, "kind": "task", "tasks": [{"title": "milk", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}, {"title": "eggs", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": ["groceries"], "project_id": null, "recurrence": null, "location": null}, {"title": "bread", "due_on": "2026-11-04", "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "☕ coffee with José thu 8am",
+      "readings": [
+        {"score": 75, "kind": "event", "title": "☕ coffee with José", "date": "2026-11-05", "time": "08:00", "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null},
+        {"score": 60, "kind": "task", "tasks": [{"title": "☕ coffee with José", "due_on": "2026-11-05", "scheduled_at": "2026-11-05T08:00", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "PUSH EVERYTHING TO MONDAY",
+      "readings": [
+        {"score": 90, "kind": "bulk_move", "filter": {"record": "tasks", "status": "open", "tag": null, "project_id": null, "from": null, "to": null, "priority": 0, "text": null}, "to_due_on": "2026-11-09", "to_project_id": null, "shift_days": null},
+        {"score": 35, "kind": "task", "tasks": [{"title": "PUSH EVERYTHING TO", "due_on": "2026-11-09", "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]},
+        {"score": 15, "kind": "event", "title": "PUSH EVERYTHING TO", "date": "2026-11-09", "time": null, "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null}
+      ]
+    },
+    {
+      "text": "tasks",
+      "readings": [
+        {"score": 65, "kind": "filter", "record": "tasks", "status": "open", "tag": null, "project_id": null, "from": null, "to": null, "priority": 0, "text": null},
+        {"score": 60, "kind": "task", "tasks": [{"title": "tasks", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "move milk to tomorrow",
+      "readings": [
+        {"score": 70, "kind": "task", "tasks": [{"title": "move milk to", "due_on": "2026-11-04", "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]},
+        {"score": 35, "kind": "event", "title": "move milk to", "date": "2026-11-04", "time": null, "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null}
+      ]
+    },
+    {
+      "text": "move the meeting to friday",
+      "readings": [
+        {"score": 75, "kind": "event", "title": "move the meeting to", "date": "2026-11-06", "time": null, "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null},
+        {"score": 60, "kind": "task", "tasks": [{"title": "move the meeting to", "due_on": "2026-11-06", "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "reschedule my dentist appointment to friday",
+      "readings": [
+        {"score": 75, "kind": "event", "title": "reschedule my dentist appointment to", "date": "2026-11-06", "time": null, "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null},
+        {"score": 60, "kind": "task", "tasks": [{"title": "reschedule my dentist appointment to", "due_on": "2026-11-06", "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "push this task to tomorrow",
+      "readings": [
+        {"score": 70, "kind": "task", "tasks": [{"title": "push this task to", "due_on": "2026-11-04", "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]},
+        {"score": 35, "kind": "event", "title": "push this task to", "date": "2026-11-04", "time": null, "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null}
+      ]
+    },
+    {
+      "text": "buy milk 🥛",
+      "readings": [
+        {"score": 60, "kind": "task", "tasks": [{"title": "buy milk 🥛", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "🏠 Home",
+      "readings": [
+        {"score": 60, "kind": "task", "tasks": [{"title": "🏠 Home", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "купить молоко завтра",
+      "readings": [
+        {"score": 60, "kind": "task", "tasks": [{"title": "купить молоко завтра", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "买牛奶 明天 🥛🥛 and",
+      "readings": [
+        {"score": 60, "kind": "task", "tasks": [{"title": "买牛奶 明天 🥛🥛 and", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    }
+  ]
+}

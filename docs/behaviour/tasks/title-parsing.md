@@ -2,9 +2,9 @@
 
 ## Summary
 
-When the user types a task title, the server reads dates, clock times, repeats, lengths, priorities, tags, projects and places out of the words, removes those words from the title, and the task editor fills the matching fields. "Call mum tomorrow 5pm @ home #family" becomes the title "Call mum", due tomorrow, scheduled at 17:00, location "home", tag "family". The same rules read a line sent to quick capture, so a task made from capture, from the browser extension or from the task editor gets the same fields from the same words.
+When the user types a task title, the parser reads dates, clock times, repeats, lengths, priorities, tags, projects and places out of the words, removes those words from the title, and the task editor fills the matching fields. "Call mum tomorrow 5pm @ home #family" becomes the title "Call mum", due tomorrow, scheduled at 17:00, location "home", tag "family". The same rules read a line sent to quick capture, so a task made from capture, from the browser extension or from the task editor gets the same fields from the same words.
 
-The rules are fixed text matching. They do not use a language model and they do not learn. Parsing in the task editor is described here step by step. The dialog itself is in [task editor](task-editor.md); how capture splits pasted text into tasks and makes them unscheduled tasks is in [unscheduled tasks](inbox.md).
+The rules are fixed text matching in `crates/aquamarine-core`. They do not use a language model and they do not learn. The app runs them on the device, built as WebAssembly, so the title is never sent to be read; the server runs the same code for capture and for `POST /parse`. Parsing in the task editor is described here step by step. The dialog itself is in [task editor](task-editor.md); how capture splits pasted text into tasks and makes them unscheduled tasks is in [unscheduled tasks](inbox.md). What else a typed line could be for (an event, a routine, a workflow, a filter or a move of many tasks) is under [Readings](#readings).
 
 ## The simple case
 
@@ -19,7 +19,7 @@ stateDiagram-v2
     Waiting --> Typing: another keystroke (timer restarts)
     Waiting --> Asked: 300 ms with no keystroke
     Asked --> Applied: answer arrives and title is unchanged (commit)
-    Asked --> Ignored: title changed meanwhile, or the server cannot be reached (discard)
+    Asked --> Ignored: title changed meanwhile (discard)
     Typing --> Asked: Save pressed inside the 300 ms
     Applied --> [*]
 ```
@@ -30,11 +30,11 @@ Parsing starts with a change to the title field of the task editor, for a new ta
 
 ### Ending at once
 
-If the title has not changed since it was last parsed, nothing is asked again. If the server cannot be reached, or refuses the request, nothing happens and the fields stay as they are for the user to fill by hand. There is no message.
+If the title has not changed since it was last parsed, it is not read again.
 
 ### Becoming extended
 
-Each keystroke discards the previous answer and restarts a 300 ms timer. When the user stops typing for 300 ms, the title is sent to the server. Pressing Save before the timer ends sends it at once and waits for the answer before saving, so a title typed and saved quickly still gets its fields.
+Each keystroke discards the previous answer and restarts a 300 ms timer. When the user stops typing for 300 ms, the title is read. Pressing Save before the timer ends reads it at once and waits for the answer before saving, so a title typed and saved quickly still gets its fields. The first read after the app opens waits for the WebAssembly to load.
 
 ### While extended
 
@@ -90,6 +90,25 @@ A clock time without a date schedules the task today and sets no due date. A day
 
 Capture applies the same rules to each line ([unscheduled tasks](inbox.md)). The browser extension and Slack capture use capture too.
 
+### Readings
+
+The same parser also says what else a typed line could be for, as a list of readings, each with a score from 0 to 100, highest first. Close readings are all kept, for the composer to offer as choices. No screen shows them yet; `POST /parse` answers them as `readings`, and the app reads them on the device with `readings` in `clients/app/src/quick_parse.ts`. The code is `crates/aquamarine-core/src/dates/intent.rs`.
+
+| Reading | Read from | Example | Gives |
+|---|---|---|---|
+| Task | Every line; always one of the readings | "call mum tomorow 5pm" | The fields above, one task for each line capture would make |
+| Event | A day, a time or a repeat, ranked higher with words such as lunch, meeting, dentist or class, and higher again with a time range | "lunch with sam friday 12:30" | Title, date, time, length, repeat rule, place, tags, project |
+| Routine | The word "routine" (also misspelt), or three or more steps with lengths | "bedtime rutine on weekdays at 9pm - brush teeth 2 min then read for 20 minutes" | Name, days, time, steps with their minutes |
+| Workflow | A repeat or a time with work for the AI after it; "every 2 hours"; "when a task is completed", "whenever I add a note" and other changes | "evry friday at 4pm send me a recap" | The start in the workflow form's fields, and the rest as instructions |
+| Filter | "show", "find", "list", "what's" and the like followed only by things to filter on, or a line of only those ("overdue tasks") | "shwo me tasks due this week #work" | The task filter's fields: status, tag, project, first and last day, lowest priority, text |
+| Move | "move", "push", "reschedule", "postpone", "bump" and the like, with "all", "everything" or something to filter on, and a day, a project or "by a week" after it | "push everything due today to tomorrow" | The filter, and the day, project or number of days to move by |
+
+- A line that is only one thing to move ("move milk to tomorrow") is a task, not a move.
+- A weekday that is not the written date's ("Fri 19 Nov" when 19 Nov is a Thursday) gives a second task reading on the weekday's date, one point lower.
+- A numeric date such as "4/12" with no date format chosen gives two more task readings, one for each order, the nearer date first.
+- A line over 14 words, or one ending in "?", scores lower as a task, so that prose and questions can go to the journal or to the AI.
+- An "@name" that names a member is taken out before the line is read, as for a task.
+
 ## Modifiers
 
 | Variant | Set at the start | Changed while extended |
@@ -97,8 +116,8 @@ Capture applies the same rules to each line ([unscheduled tasks](inbox.md)). The
 | New task | Every field is open to parsing, except those the control that opened the dialog set. | A field the user edits is protected from then on. |
 | Existing task | Every field is open to parsing, including ones with saved values. | Same. |
 | Project hashtag | Active projects only. An archived project's keyword gives a tag instead. | No effect. |
-| Offline | No parsing; fields are filled by hand. | No effect. |
-| Encrypted workspace | Same; the title goes to the server in plain text ([privacy model](../../privacy-model.md)). | No effect. |
+| Offline | Same; the title is read on the device. | No effect. |
+| Encrypted workspace | Same; the title is read on the device and not sent. | No effect. |
 | Member (not owner) | Same. | No effect. |
 | Token scope | A client using the API needs a scope that reads tasks. | No effect. |
 
@@ -111,7 +130,7 @@ Capture applies the same rules to each line ([unscheduled tasks](inbox.md)). The
 | Navigate away | Cannot happen; the dialog is modal. | Same. |
 | Switch workspace | Cannot happen with the dialog's keyboard focus. Not confirmed. | Not confirmed. |
 | Window hidden or closed | Nothing to keep. | The pending timer and answer are lost. |
-| Server unreachable | No parse; the user fills fields by hand. | An answer that fails is ignored. Saving still works and is queued. |
+| Server unreachable | No effect; the title is read on the device. | Saving still works and is queued. |
 | Signed out | The dialog goes with the session. | Same. |
 | Key unavailable | Cannot happen. Titles of tasks are not encrypted. | Cannot happen. |
 | Changed elsewhere | No effect. | No effect on the typed title. |
@@ -120,11 +139,11 @@ Capture applies the same rules to each line ([unscheduled tasks](inbox.md)). The
 
 ## Interactions with other systems
 
-**Permissions.** Any member can parse. An API client needs the scope that reads tasks, even though the call is a POST.
+**Permissions.** Any member can parse. An API client that calls `POST /parse` needs the scope that reads tasks, even though the call is a POST.
 
-**Encryption.** The title is sent to the server in plain text to be parsed, in an encrypted workspace too. Tasks are not encrypted.
+**Encryption.** The app reads the title on the device, so it is not sent to be parsed, in an encrypted workspace too. Tasks are not encrypted.
 
-**Offline and sync.** Parsing needs the server and is not queued. Everything it fills in is saved like any other field.
+**Offline and sync.** Parsing works offline. Everything it fills in is saved like any other field.
 
 **Other devices and members.** No interaction until the task is saved.
 
@@ -144,7 +163,7 @@ Capture applies the same rules to each line ([unscheduled tasks](inbox.md)). The
 
 **Notifications and webhooks.** No interaction. Parsing creates nothing.
 
-**Preferences.** The workspace time zone decides what "today" and "tomorrow" mean and the zone of a clock time.
+**Preferences.** The workspace time zone decides what "today" and "tomorrow" mean and the zone of a clock time. The date format decides how "4/12" is read.
 
 ## Edge cases
 
@@ -154,12 +173,12 @@ Capture applies the same rules to each line ([unscheduled tasks](inbox.md)). The
 - **A project keyword in capitals** matches; a tag keeps the capitals typed.
 - **Two dates** in one title: the first one written correctly wins and the other stays in the title.
 - **Several clock times:** the one next to the day wins, or else the first one.
-- **Time zone of the clock time.** The server builds the time in the workspace time zone; the editor shows it on the workspace's clock too.
+- **Time zone of the clock time.** The time is built in the workspace time zone, on the device as on the server; the editor shows it on the workspace's clock too.
 - **A line that is only fragments** keeps its text as the title.
 
 ## Open questions and verification
 
 - **Looks like a bug (low): a title that is edited and still holds a day word is parsed.** A user who edits "Monday meeting notes" gets its due date set to the next Monday unless that field was set by hand in the dialog.
-- Kept tests: `clients/app/test/task_editor.test.tsx` "renaming an existing task with a date in the title keeps its due date and offers the new one" (a table of phrasings: "on Saturday", "sat", "next week", "tmrw"); "puts a field back when its fragment is deleted from the title, unless it was set by hand". unit tests in `crates/aquamarine-core/src/dates.rs` (task lines) and `crates/aquamarine-core/src/dates/phrases.rs` (the day and time rules, shared with note suggestions); `a_parse_answers_in_the_workspace_zone_with_project_ids` in `crates/aquamarine-server/src/routes/captures.rs`. Contract case `tasks/parse`. `clients/app/test/task_editor.test.tsx` "fills fields from the parsed title and saves the cleaned title with the placement"; "parses the title before saving when Enter comes inside the debounce"; "keeps a field the person set by hand when the title parses later". The editor tests use a stand-in server that reads only "!high", "#tag", "@ place" and "tomorrow"; no kept test covers "next week", "by 15" or the ISO date.
+- Kept tests: `clients/app/test/task_editor.test.tsx` "renaming an existing task with a date in the title keeps its due date and offers the new one" (a table of phrasings: "on Saturday", "by sat", "next week", "tmrw"); "puts a field back when its fragment is deleted from the title, unless it was set by hand". unit tests in `crates/aquamarine-core/src/dates.rs` (task lines) and `crates/aquamarine-core/src/dates/phrases.rs` (the day and time rules, shared with note suggestions); `a_parse_answers_in_the_workspace_zone_with_project_ids` in `crates/aquamarine-server/src/routes/captures.rs`. Contract case `tasks/parse`. Readings: the table `crates/aquamarine-core/src/dates/intent_cases.json`, read by the core test, by `parse_readings_match_the_shared_table` in `routes/captures.rs` and by `clients/app/test/intent_readings.test.ts` on the WebAssembly build, so the server and the device answer the same. `clients/app/test/task_editor.test.tsx` "fills fields from the parsed title and saves the cleaned title with the placement"; "parses the title before saving when Enter comes inside the debounce"; "keeps a field the person set by hand when the title parses later". The editor tests read titles with the real parser on the WebAssembly build.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

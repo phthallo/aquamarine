@@ -3,11 +3,14 @@
 //! repeat rules for clients/app/src/recurrence.ts, the crash report
 //! scrub for clients/app/src/crash_report.ts, the section writes for
 //! clients/app/src/note_log.ts and the free time for
-//! clients/app/src/today_timeline.ts. Notes are parsed on the
+//! clients/app/src/today_timeline.ts, and the intent readings for
+//! clients/app/src/quick_parse.ts. Notes are parsed on the
 //! device, so their text never goes to the server for this. Offsets in and
 //! out are UTF-16 code units, as JavaScript strings count.
 use aquamarine_core::api::crash;
-use aquamarine_core::dates::{DateOrder, DatePhrase, daily_title_matches, day_patterns, phrases};
+use aquamarine_core::dates::{
+    DateOrder, DatePhrase, daily_title_matches, day_patterns, intent, phrases,
+};
 use aquamarine_core::note_write::log;
 use aquamarine_core::plan;
 use aquamarine_core::recurrence::{Freq, Rule};
@@ -29,6 +32,54 @@ pub fn date_phrases(text: &str, today: &str, order: &str) -> String {
         .map(|p| to_json(p, &units))
         .collect();
     Value::Array(found).to_string()
+}
+
+/// The settings a line is read with (quick_parse.ts): `today` is
+/// YYYY-MM-DD in the member's zone, `order` "mdy", "dmy" or empty, and
+/// `projects` a JSON array of `{id, name, keyword}`.
+fn intent_settings(today: &str, projects: &str) -> Option<(NaiveDate, Vec<intent::Project>)> {
+    Some((
+        day(today)?,
+        serde_json::from_str(projects).unwrap_or_default(),
+    ))
+}
+
+/// What `text` could be for, as the JSON array of readings the server's
+/// `/parse` answers as `readings`.
+#[wasm_bindgen]
+pub fn intent_readings(text: &str, today: &str, order: &str, projects: &str) -> String {
+    let Some((today, projects)) = intent_settings(today, projects) else {
+        return bad_day();
+    };
+    let s = intent::Settings {
+        today,
+        order: DateOrder::of_format(order),
+        projects: &projects,
+    };
+    json!(intent::readings(text, &s)).to_string()
+}
+
+/// One line read as a task, or with `kind` "event" as an event's title
+/// with the repeat it names as `repeat`: the fields of `/parse`, with
+/// `scheduled_at` on the wall clock.
+#[wasm_bindgen]
+pub fn intent_line(text: &str, today: &str, order: &str, projects: &str, kind: &str) -> String {
+    let Some((today, projects)) = intent_settings(today, projects) else {
+        return bad_day();
+    };
+    let s = intent::Settings {
+        today,
+        order: DateOrder::of_format(order),
+        projects: &projects,
+    };
+    if kind == "event" {
+        let (fields, repeat) = intent::event_fields(text, &s);
+        let mut out = json!(fields);
+        out["repeat"] = json!(repeat);
+        out.to_string()
+    } else {
+        json!(intent::task(text, &s)).to_string()
+    }
 }
 
 /// The reading context of `note_write::log` for the note titled `title`:

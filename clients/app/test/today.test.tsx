@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, afterEach } from "vitest";
+import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { Store } from "../src/store";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import { todayScreen } from "../src/screens/today";
@@ -474,6 +474,11 @@ describe("today timeline", () => {
 });
 
 describe("today tray task preview", () => {
+  // The device reads the line against today, as the fake server's day.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-03T10:00:00Z"));
+  });
   const preview = (root: ParentNode) => root.querySelector<HTMLElement>(".tray-preview")!;
   const parses = (server: ReturnType<typeof fakeServer>) => server.state.requests.filter((r: { path: string }) => r.path === "/parse");
   function type(root: ParentNode, value: string, caret = value.length) {
@@ -484,16 +489,16 @@ describe("today tray task preview", () => {
   }
 
   it.each([
-    ["- [ ] call mum tomorrow 3pm #family", "Task · call mum · tomorrow 15:00 · #family", "call mum tomorrow 3pm #family"],
-    ["[ ] buy milk !high", "Task · buy milk · High priority", "buy milk !high"],
-    ["-[] water plants @ the shed", "Task · water plants · @ the shed", "water plants @ the shed"],
-    ["went for a run\n- [ ] book physio tomorrow", "Task · book physio · tomorrow", "book physio tomorrow"]
-  ])("shows what the quick parser read from %j", async (typed, shown, sent) => {
+    ["- [ ] call mum tomorrow 3pm #family", "Task · call mum · tomorrow 15:00 · #family"],
+    ["[ ] buy milk !high", "Task · buy milk · High priority"],
+    ["-[] water plants @ the shed", "Task · water plants · @ the shed"],
+    ["went for a run\n- [ ] book physio tomorrow", "Task · book physio · tomorrow"]
+  ])("shows what the quick parser read from %j, read on the device", async (typed, shown) => {
     const { server, store, screen } = await mount({ preferences: { timezone: "UTC" } });
     type(screen.el, typed);
     await vi.waitFor(() => expect(preview(screen.el).hidden).toBe(false));
     expect(preview(screen.el).textContent).toBe(shown);
-    expect(parses(server).map((r: { body: { text: string } }) => r.body.text)).toEqual([sent]);
+    expect(parses(server)).toEqual([]);
     screen.dispose!();
     store.stop();
   });
@@ -511,25 +516,12 @@ describe("today tray task preview", () => {
     store.stop();
   });
 
-  it("keeps the newest reading when an older answer arrives late, and clears on send", async () => {
+  it("shows the newest line's reading, and clears on send", async () => {
     const server = fakeServer({ preferences: { timezone: "UTC" } });
-    const fetch = server.fetch;
-    let releaseFirst = () => {};
-    const held = new Promise<void>((resolve) => { releaseFirst = resolve; });
-    let first = true;
-    server.fetch = async (url: string, init?: RequestInit) => {
-      const late = String(url).endsWith("/parse") && first;
-      if (String(url).endsWith("/parse")) first = false;
-      const response = await fetch(url, init);
-      if (late) await held;
-      return response;
-    };
     const { store, screen } = await mount(undefined, undefined, server);
     type(screen.el, "- [ ] call mum #family");
-    await vi.waitFor(() => expect(parses(server)).toHaveLength(1));
     type(screen.el, "- [ ] call dad #home");
     await vi.waitFor(() => expect(preview(screen.el).textContent).toBe("Task · call dad · #home"));
-    releaseFirst();
     await wait(50);
     expect(preview(screen.el).textContent).toBe("Task · call dad · #home");
 
@@ -540,19 +532,7 @@ describe("today tray task preview", () => {
     store.stop();
   });
 
-  it("sends no draft to be parsed while the workspace's notes are encrypted", async () => {
-    const server = fakeServer({ preferences: { timezone: "UTC" } });
-    const { store, screen } = await mount(undefined, undefined, server);
-    await encryptPages(server, store, "sealed\n");
-    type(screen.el, "- [ ] call mum tomorrow 3pm");
-    await wait(250);
-    expect(preview(screen.el).hidden).toBe(true);
-    expect(parses(server)).toEqual([]);
-    screen.dispose!();
-    store.stop();
-  });
-
-  it("while notes are encrypted, reads a member's @name on the device and sends nothing to be parsed", async () => {
+  it("while notes are encrypted, reads the line and a member's @name on the device and sends nothing to be parsed", async () => {
     const member = (n: number, name: string) => ({ id: `m${n}`, role: n === 1 ? "owner" : "member", user_id: `u${n}`, name, email_address: `${n}@example.com`, you: n === 1, created_at: `2026-11-0${n}T10:00:00Z` });
     const server = fakeServer({ preferences: { timezone: "UTC" }, members: [member(1, "Ada"), member(2, "Ben Okafor"), member(3, "José Ruiz"), member(4, "Sam Ng"), member(5, "Sam Ito")] });
     const { store, screen } = await mount(undefined, undefined, server);
@@ -560,16 +540,17 @@ describe("today tray task preview", () => {
     await vi.waitFor(() => expect(store.shared).toBe(true));
     const cases: [string, string | null][] = [
       ["- [ ] fix the gate @ben", "Task · fix the gate · For Ben Okafor"],
-      ["- [ ] fix the gate @BEN okafor tomorrow", "Task · fix the gate tomorrow · For Ben Okafor"],
+      ["- [ ] fix the gate @BEN okafor tomorrow", "Task · fix the gate · tomorrow · For Ben Okafor"],
       ["- [ ] pay rent @jose", "Task · pay rent · For José Ruiz"],
       ["- [ ] pay rent @José", "Task · pay rent · For José Ruiz"],
       ["- [ ] lunch @sam ito", "Task · lunch · For Sam Ito"],
-      // Two Sams, a non-member, a place, an email and a line of only the name.
-      ["- [ ] lunch @sam", null],
-      ["- [ ] call @greg", null],
-      ["- [ ] meet @ the office", null],
-      ["- [ ] email ben@example.com", null],
-      ["- [ ] @ben", null]
+      // Two Sams, a non-member, a place, an email and a line of only the
+      // name: no member, so the "@" is a place or stays in the title.
+      ["- [ ] lunch @sam", "Task · lunch · @ sam"],
+      ["- [ ] call @greg", "Task · call · @ greg"],
+      ["- [ ] meet @ the office", "Task · meet · @ the office"],
+      ["- [ ] email ben@example.com", "Task · email ben@example.com"],
+      ["- [ ] @ben", "Task · @ben · @ ben"]
     ];
     for (const [typed, shown] of cases) {
       type(screen.el, typed);
