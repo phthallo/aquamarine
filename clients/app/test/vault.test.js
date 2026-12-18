@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
-import { Vault, NOTICE_ACTIONS, pagePath, pageMarkdown, taskLine } from "../src/vault";
+import { Vault, NOTICE_ACTIONS, pagePath, pageMarkdown, parseTaskLine, taskLine } from "../src/vault";
 import { undoLast } from "../src/notify";
 import { Blob as NodeBlob, File as NodeFile } from "node:buffer";
 
@@ -148,6 +148,17 @@ describe("vault", () => {
     expect(pageMarkdown(pages[1])).toBe(pages[1].body);
     expect(taskLine(tasks[0])).toBe("- [ ] Buy milk #home ⏫ 📅 2026-11-04");
     expect(taskLine(tasks[1])).toBe("- [x] Call mum ✅ 2026-11-01");
+  });
+
+  it("writes snooze and blockers as Obsidian Tasks start dates and dependencies, and reads them back", () => {
+    const wakes = new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10);
+    const task = { id: "t3", title: "Send invitations", status: "inbox", tags: [], snoozed_until: `${wakes}T00:00:00.000Z`, blocked_by: ["t1", "t2"] };
+    const line = taskLine(task, { blocking: true });
+    expect(line).toBe(`- [ ] Send invitations 🆔 t3 ⛔ t1,t2 🛫 ${wakes}`);
+    expect(parseTaskLine(line)).toMatchObject({ title: "Send invitations", snoozed_on: wakes, blocked_by: ["t1", "t2"] });
+    // A snooze that is over is not written.
+    expect(taskLine({ ...task, snoozed_until: "2020-01-01T00:00:00.000Z", blocked_by: [] })).toBe("- [ ] Send invitations");
+    expect(parseTaskLine("- [ ] Call vet")).toMatchObject({ snoozed_on: null, blocked_by: [] });
   });
 
   it("mirrors notes, tasks and workspace settings into the folder", async () => {

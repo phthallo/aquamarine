@@ -265,6 +265,9 @@ async fn tasks_where(
     if let Some(user) = user {
         found.retain(|t| t.f.assignee_id.is_none_or(|a| a == user));
     }
+    // A snoozed task is off the day until it wakes.
+    let now = time::now();
+    found.retain(|t| t.f.snoozed_until.is_none_or(|at| at <= now));
     Ok(found)
 }
 

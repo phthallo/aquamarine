@@ -14,6 +14,11 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Route:** `go tasks`
 - **Proof:** `task_screens.test.tsx`, `task_views.test.tsx`, `views_screen.test.tsx`, `task_filters.test.tsx`, `task_editor.test.tsx`; `node script/drive.mjs go tasks screenshot /tmp/x.png`
 
+### Snooze, blocked by and estimates
+- **Reach:** the task editor's Add row, "Snooze" and "Blocked by"; the estimate shows as "About <length>" in the empty Duration choice. Blocked rows read "Blocked by <title>"; marking one done offers "Done anyway".
+- **Behaviour:** [task editor](behaviour/tasks/task-editor.md#snooze), [autoplan](behaviour/tasks/autoplan.md).
+- **Proof:** `cargo test -p aquamarine-core estimate`; `cargo test -p aquamarine-server --lib a_snoozed_task`; contract cases `tasks/snooze-and-blocked-by`, `tasks/complete-blocked`, `tasks/autoplan-skips-snoozed-and-blocked`, `tasks/autoplan-estimates`, `mcp/tasks-blocked-and-snoozed`; `vault.test.js` "writes snooze and blockers", `undo.test.ts` "finishing a blocked task".
+
 ### Calendar
 - **Reach:** sidebar item Calendar; bottom nav Calendar; Mod+2 / Alt+2.
 - **Route:** `go calendar`

@@ -2,7 +2,7 @@ import { ArrowDown, ArrowUp, Check, Copy, FileText, ListChecks, MessageCircle, P
 import type { Store } from "../store";
 import { isNoteOrCanvas } from "../page_kind";
 import type { CalendarEvent, Task } from "../types";
-import { attempt, deleteNote } from "../notify";
+import { attempt, deleteNote, finishTask } from "../notify";
 import type { Nav } from "../screens/shell";
 import { archivePage, duplicatePage } from "../screens/page_actions";
 import { deletable, deleteEvent } from "../screens/event_series";
@@ -58,7 +58,7 @@ export function recordActions(c: RecordMenuContext, f: RecordFacts): MenuEntry[]
       const done = task.status === "done";
       add(done
         ? { label: "Reopen", glyph: RotateCcw, run: () => attempt(() => store.reopenTask(id)) }
-        : { label: "Mark done", glyph: Check, run: () => attempt(() => store.completeTask(id)) });
+        : { label: "Mark done", glyph: Check, run: () => void finishTask(store, id) });
       if (!done) add({ label: "Start focus", glyph: Timer, run: () => attempt(async () => { await store.startFocus(id); nav.go("focus"); }) });
       if (c.up || c.down) {
         add({ label: "Move up", glyph: ArrowUp, disabled: !c.up, run: () => c.up?.() },

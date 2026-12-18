@@ -43,7 +43,7 @@ Other days: the arrows move one day at a time with no limit. Questions open on c
 
 **The progress line.** "<done> of <total> done" with a bar, shown when the total is above zero. Done is the tasks finished today (by completion time in the workspace's timezone) plus scheduled tasks marked done. Total adds the open scheduled tasks and the open tasks due today with no time. Subtasks are not counted.
 
-**Rows, in time order.**
+**Rows, in time order.** An open task that is snoozed is in no row and in no count until its snooze ends, when it returns within a minute, without a reload ([snooze](../tasks/task-editor.md#snooze)). A task row with an open blocker shows "Blocked by <title>" ("Blocked by <title> +N" for more) after its length, and in the Now row after its time. The free time does not suggest a task with an open blocker, as autoplan does not plan one. A blocked task's "Done" asks first, as everywhere ([complete](../tasks/complete-pause-and-reopen.md#finishing)).
 
 | Row | What it shows |
 |---|---|

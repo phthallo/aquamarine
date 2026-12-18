@@ -45,6 +45,8 @@ In the confirmation, the "Delete" button has the keyboard. The text reads "Delet
 
 ### Finishing
 
+**Complete a blocked task.** When the task has an open task in its Blocked by, the check button, Space or X, "Done" in the editor and "Mark done" do not complete it. They show the note "Blocked by <title>" ("Blocked by <title> +N" for more than one) with a "Done anyway" button, which completes it as below. Dropping it on Done and ticking a subtask complete it without asking ([task editor](task-editor.md#blocked-by)).
+
 **Complete.** The task is marked done on this device at once, with the current time as completed time. One write is queued. When the server accepts it:
 
 - the task is done, its completed time is set, any pause is cleared, and in Kanban it is in the "Done" column;

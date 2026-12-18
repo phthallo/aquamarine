@@ -41,6 +41,10 @@ export interface Task {
   reminder_minutes?: number | null;
   // The user id of the member the task is for; null is anyone's.
   assignee_id?: string | null;
+  // Until then the task stays off Today, the task lists and autoplan.
+  snoozed_until?: string | null;
+  // The ids of the tasks to finish first.
+  blocked_by?: string[];
   completed_at?: string | null;
   paused_at?: string | null;
   created_at?: string;

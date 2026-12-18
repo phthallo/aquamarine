@@ -59,6 +59,12 @@ pub struct Task {
     /// The user id of the member the task is for; none is everyone's.
     #[serde(default)]
     pub assignee_id: Option<String>,
+    /// Until then the task stays out of Today, the task lists and autoplan.
+    #[serde(default)]
+    pub snoozed_until: Option<String>,
+    /// The ids of the tasks to finish before this one.
+    #[serde(default)]
+    pub blocked_by: Vec<String>,
     pub board_column: i64,
     pub location: Option<String>,
     pub category: Option<String>,

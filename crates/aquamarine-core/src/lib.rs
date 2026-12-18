@@ -5,6 +5,7 @@ pub mod crypto;
 #[cfg(feature = "dates")]
 pub mod dates;
 mod error;
+pub mod estimate;
 pub mod keys;
 pub mod labels;
 pub mod markdown;

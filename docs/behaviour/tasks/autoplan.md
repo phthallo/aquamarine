@@ -61,12 +61,12 @@ The server answers with the number of tasks it placed. The device then fetches a
 The rules, per request:
 
 1. The days are the range asked for, cut to 31 days. A day before today is skipped, and so is a day that is not one of the workspace's "Work days". If every day is in the past, nothing is planned and no task is listed as left over. If the range has days but none is a work day, every task is left out with "none of these days is a work day".
-2. The tasks are the open tasks with no scheduled time and no parent, in the order: highest priority, then earliest due date (tasks without one last), then list position. From the Tasks screen, only the tasks the active filter shows are planned; Today and Calendar plan every task. Projects and tags do not narrow them. Paused tasks are included.
-3. Each task takes its length from the task, or else from "Default task length" (30 minutes unless changed).
+2. The tasks are the open tasks with no scheduled time and no parent, in the order: highest priority, then earliest due date (tasks without one last), then list position. From the Tasks screen, only the tasks the active filter shows are planned; Today and Calendar plan every task. Projects and tags do not narrow them. Paused tasks are included. A task with an open blocker is left out, and so is a task snoozed past the last day of the range ([task editor](task-editor.md#snooze)).
+3. Each task takes its length from the task, or else from its estimate from similar done tasks ([estimates](task-editor.md#estimates)), or else from "Default task length" (30 minutes unless changed).
 4. For each task, in that order, the server tries the days from the first and takes the first day with a gap long enough. On a day, the gap is searched from a point that starts at the work start, or today at the current time rounded up to 5 minutes if that is later, and moves forward only. It skips over anything already on that day: scheduled tasks (done ones too) and calendar events that are not linked to a task. Routines do not block.
 5. After a task is placed, the point on that day moves to the end of the task plus 5 minutes. After a clash, it moves to the end of the clashing item plus 5 minutes.
 6. A task that fits on no day is left unscheduled, is not counted, and is listed under "Left for later". Tasks with the same priority, due date and position are taken in a fixed order, so the same data always gives the same plan.
-7. A placed task gets the scheduled time, becomes planned and keeps its due date. Its length is saved on it, so a task without a length now has the default length.
+7. A placed task gets the scheduled time, becomes planned and keeps its due date. Its length is saved on it, so a task without a length now has its estimate or the default length.
 > Technical note: the gap search in steps 4 and 5 is `free_slot` in `crates/aquamarine-core/src/plan.rs`, which Today also uses through WebAssembly for its free time.
 
 8. A task with a due date is never placed on a day after it. An overdue task can only be placed today, when today is in the range. A task that has no gap on those days is left out with "no room before its due date".
@@ -145,6 +145,7 @@ After any of these the user is on the same screen and no task is half-scheduled.
 - **Adding after the next 5 minutes.** A previewed time on today is kept while it is no more than one 5-minute step before the current start: a preview made at 10:04 shows a block at 10:05; pressing Add at 10:08 still saves it at 10:05, and pressing Add at 10:11 plans it again.
 - **Data changed after the preview.** A kept task scheduled elsewhere in the meantime is skipped. A kept block whose time an event or another block now covers is planned again in the free time left; the note says how many moved, or how many were placed when some no longer fit.
 - **The Calendar's range** is whatever days the screen shows; the server never plans more than 31 days.
+- **A task snoozed until a time inside the range** is placed no earlier than that time, on its wake day or later. The search point of that day does not move back for it, so tasks after it can still use the morning.
 - **Recurring tasks** are planned like any other, and their next occurrences too once they exist ([recurrence](recurrence.md)).
 
 ## Open questions and verification

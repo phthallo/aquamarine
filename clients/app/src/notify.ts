@@ -2,6 +2,7 @@
 import type { Store } from "./store";
 import { ApiError, Superseded } from "./api";
 import { NARROW } from "./ui/responsive";
+import { blockedText, openBlockers } from "./views/task_meta";
 
 let noteTimer: ReturnType<typeof setTimeout> | undefined;
 // The change whose Undo the note shows, if any.
@@ -461,10 +462,16 @@ export async function redoLast() {
 }
 
 // Completes a task and offers to reopen it. Resolves true on success.
-export function finishTask(store: Store, id: string) {
+export function finishTask(store: Store, id: string, anyway = false): Promise<boolean> {
+  const task = store.tasks.get(id);
+  const blockers = task && !anyway ? openBlockers(task, (b) => store.tasks.get(b)) : [];
+  if (blockers.length) {
+    note(blockedText(blockers.map((b) => b.title)), "warning", { label: "Done anyway", run: () => void finishTask(store, id, true) });
+    return Promise.resolve(false);
+  }
   return attempt(async () => {
     // Completing a repeating task makes its next occurrence, which a reopen would leave behind.
-    const repeats = !!store.tasks.get(id)?.recurrence;
+    const repeats = !!task?.recurrence;
     await store.completeTask(id);
     if (repeats) note("Task done");
     else undoNote("Task done", () => store.reopenTask(id), () => store.completeTask(id));

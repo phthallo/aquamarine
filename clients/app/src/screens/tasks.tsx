@@ -5,7 +5,7 @@ import type { Task } from "../types";
 import { CheckButton } from "~/ui/check-button";
 import { Button } from "~/ui/button";
 import { isoDate } from "../format";
-import { taskMeta } from "../views/task_meta";
+import { openBlockers, taskMeta } from "../views/task_meta";
 import { attempt, deleteNote, finishTask } from "../notify";
 import { draggable } from "../dnd";
 import { TaskChanges } from "./ai_inline";
@@ -43,7 +43,8 @@ export function TaskRow(props: { store: Store; task: Task; showTime?: boolean; s
   const meta = () => {
     const t = live();
     const parent = props.showParent && t.parent_id ? store().tasks.get(t.parent_id) : undefined;
-    const parts = taskMeta(t, { today: todayDate(store()), project: project() ?? undefined, due: props.showDue });
+    const blockers = openBlockers(t, (id) => store().tasks.get(id)).map((b) => b.title);
+    const parts = taskMeta(t, { today: todayDate(store()), project: project() ?? undefined, due: props.showDue, blockers });
     return parent ? [`in ${parent.title}`, ...parts] : parts;
   };
   const toggle = (e: MouseEvent) => {

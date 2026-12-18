@@ -528,7 +528,8 @@ export class Api {
   // The task with its subtasks.
   task(id: string) { return this.get<Task & { subtasks: Task[] }>(`/tasks/${id}`); }
   createTask(attrs: Partial<Task>, id?: string) { return this.post<Task>("/tasks", id ? { ...attrs, id } : attrs); }
-  completeTask(id: string) { return this.post<Task>(`/tasks/${id}/complete`); }
+  // A task blocked by an open task is refused unless `anyway`.
+  completeTask(id: string, anyway = false) { return this.post<Task>(`/tasks/${id}/complete`, anyway ? { anyway } : {}); }
   reopenTask(id: string) { return this.post<Task>(`/tasks/${id}/reopen`); }
   updateTask(id: string, attrs: Partial<Task>) { return this.patch<Task>(`/tasks/${id}`, attrs); }
   deleteTask(id: string) { return this.delete(`/tasks/${id}`); }

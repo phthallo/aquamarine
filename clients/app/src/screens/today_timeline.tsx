@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createResource, createSignal, For, type JSX, Match, onCleanup, Show, Switch } from "solid-js";
 import { SETTLE_MS } from "../views/task_views";
+import { blockedMeta, isSnoozed, openBlockers } from "../views/task_meta";
 import { CalendarPlus, Flag } from "lucide-solid";
 import { useStore } from "../solid";
 import type { Store } from "../store";
@@ -201,14 +202,15 @@ const DUE_AHEAD_DAYS = 3;
 
 // Open top-level tasks with no time and no pause, due from `date` to
 // `ahead` days after it, or undated. With `undated` false, only dated ones.
-function unscheduledTasks(s: Store, date: string, undated = true, ahead = 0) {
+function unscheduledTasks(s: Store, date: string, undated = true, ahead = 0, now = Date.now()) {
   const last = ahead ? addDays(date, ahead) : date;
-  return dayTasks(s).filter((t) => t.status !== "done" && !t.scheduled_at && !t.paused_at && (t.due_on ? t.due_on >= date && t.due_on <= last : undated));
+  return dayTasks(s, now).filter((t) => t.status !== "done" && !t.scheduled_at && !t.paused_at && (t.due_on ? t.due_on >= date && t.due_on <= last : undated));
 }
 
-// The top-level tasks a day shows: the member's own and those assigned to nobody.
-function dayTasks(s: Store) {
-  return ([...s.tasks.values()] as Task[]).filter((t) => !t.parent_id && s.mine(t));
+// The top-level tasks a day shows: the member's own and those assigned to
+// nobody, less the open ones snoozed at `now`.
+function dayTasks(s: Store, now = Date.now()) {
+  return ([...s.tasks.values()] as Task[]).filter((t) => !t.parent_id && s.mine(t) && (t.status === "done" || !isSnoozed(t, now)));
 }
 
 function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<string>; later: Later; at?: number | undefined }) {
@@ -247,11 +249,13 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
     const s = store();
     const onToday = (iso: string | null | undefined) => !!iso && dayOf(new Date(iso), tz()) === today();
     const scheduled: Task[] = [], doneToday: Task[] = [];
-    for (const t of dayTasks(s)) {
+    // Read every minute, so a snoozed task comes back when it wakes.
+    const at = now();
+    for (const t of dayTasks(s, at)) {
       if (onToday(t.scheduled_at)) scheduled.push(t);
       else if (t.status === "done" && onToday(t.completed_at)) doneToday.push(t);
     }
-    return { scheduled, doneToday, unscheduled: unscheduledTasks(s, today(), true, DUE_AHEAD_DAYS) };
+    return { scheduled, doneToday, unscheduled: unscheduledTasks(s, today(), true, DUE_AHEAD_DAYS, at) };
   });
   // The stale task being asked about stays out of the free time until answered.
   const asking = createMemo(() => questions([], sorted().unscheduled, now(), props.dismissed).map((q) => q.task.id));
@@ -262,7 +266,8 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
     return buildTimeline({
       now: now(), workStart: window.start, workEnd: window.end, dayStart: instant(today(), 0, 0, tz()).getTime(), dayEnd: dayEnd(),
       events: day().events || [], scheduled, doneToday,
-      unscheduled: unscheduled.filter((t) => !asking().includes(t.id)),
+      // As in autoplan, a task waiting for an open task is not suggested.
+      unscheduled: unscheduled.filter((t) => !asking().includes(t.id) && !openBlockers(t, (id) => s.tasks.get(id)).length),
       skipped: props.later.ids(), picked: picked(),
       defaultMinutes: defaultMinutes(s)
     });
@@ -355,6 +360,7 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
                   <div class="tl-meta">
                     <span class="tl-until">{when()}</span>
                     <Show when={r().task.due_on}>{(due) => <span class="tl-due"><Flag size={12} aria-hidden="true" />Due {fmtDay(due(), today())}</span>}</Show>
+                    <Show when={blockedMeta(r().task, (id) => store().tasks.get(id))}>{(text) => <span>{text()}</span>}</Show>
                   </div>
                   <DraftNotice store={props.store} id={r().task.id} />
                   <div class="tl-actions">
@@ -440,6 +446,12 @@ function earlierLabel(rows: Row[], progress: { done: number; total: number }) {
   return `Earlier · ${parts.join(", ")}`;
 }
 
+// The row's length, with "Blocked by X" after it while an open task blocks it.
+function lengthAndBlockers(store: Store, task: Task, minutes: number) {
+  const blocked = blockedMeta(task, (id) => store.tasks.get(id));
+  return blocked ? `${fmtMinutes(minutes)} · ${blocked}` : fmtMinutes(minutes);
+}
+
 // A done, planned or event row, the same on every day.
 function PlainRow(props: { store: Store; nav: Nav; row: Row | { kind: "missed"; at: number; task: Task } }) {
   const store = useStore(props.store);
@@ -470,7 +482,7 @@ function PlainRow(props: { store: Store; nav: Nav; row: Row | { kind: "missed"; 
       <Match when={props.row.kind === "task" && props.row}>{(r) => (
         <li class="tl-row planned" data-ref={`task:${r().task.id}`}><time>{time()}</time><i />
           <button type="button" class="tl-title" onClick={() => props.nav.task(r().task.id)} {...draggable(() => ({ type: "task", task_id: r().task.id }), () => r().task.title)}>{r().task.title}</button>
-          <small>{fmtMinutes(r().minutes)}</small>
+          <small>{lengthAndBlockers(store(), r().task, r().minutes)}</small>
           <DraftNotice store={props.store} id={r().task.id} /></li>
       )}</Match>
       <Match when={props.row.kind === "event" && props.row}>{(r) => (
@@ -499,7 +511,7 @@ function LeftTask(props: { store: Store; nav: Nav; task: Task; date: string; gap
   return (
     <div class="tl-left-row" data-task-id={props.task.id} onContextMenu={(e) => { e.preventDefault(); setOpen(true); }}>
       <button type="button" class="tl-pick" onClick={() => props.nav.task(props.task.id)} {...draggable(() => ({ type: "task", task_id: props.task.id }), () => props.task.title)}>
-        <span>{props.task.title}</span><small>{fmtMinutes(minutes())}</small>
+        <span>{props.task.title}</span><small>{lengthAndBlockers(store(), props.task, minutes())}</small>
       </button>
       <ScheduleMenu store={props.store} task={props.task} date={props.date} gaps={props.gaps} open={open()} setOpen={setOpen} done="Added to the timeline"
         trigger={<PopoverTrigger as={IconButton} class="tl-add" label={`Add ${props.task.title} to the timeline`} title="Add to timeline"><CalendarPlus size={15} /></PopoverTrigger>} />

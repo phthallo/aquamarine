@@ -2,10 +2,11 @@ import { For, Show, children, createMemo, type JSX } from "solid-js";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import { noteTitle } from "../format";
-import type { Page } from "../types";
+import type { Page, Task } from "../types";
 import { tagChipClass } from "../views/task_views";
 import { Button } from "~/ui/button";
 import { ChipCombobox } from "~/ui/chip-combobox";
+import { DateButton } from "./when_field";
 
 // A labelled control. The id ties the label to the input. With an icon the
 // label shows the icon and keeps its text for screen readers.
@@ -105,6 +106,40 @@ export function DateField(props: SharedFieldProps & { label?: string; shown?: st
           {input(true)}
         </span>
       </Show>
+    </Field>
+  );
+}
+
+// The day a task wakes, YYYY-MM-DD; empty when it isn't snoozed.
+export function SnoozeField(props: { id: string; value: string; onChange: (day: string) => void }) {
+  return (
+    <Field id={props.id} label="Snoozed until" class="shown">
+      <DateButton id={props.id} label="Snoozed until" empty="Not snoozed" value={props.value} onPick={props.onChange} onClear={() => props.onChange("")} />
+    </Field>
+  );
+}
+
+// How many open tasks the Blocked by search offers at once.
+const BLOCKER_CHOICES = 8;
+
+// The tasks to finish first, as chips of their titles. Open tasks are
+// offered by title as the person types, leaving out `self` and its subtasks.
+export function BlockedByField(props: { store: Store; id: string; self?: string | undefined; value: string[]; onChange: (ids: string[]) => void; onOpen?: (id: string) => void }) {
+  const store = useStore(props.store);
+  const chip = (id: string) => {
+    const task = store().tasks.get(id);
+    return { label: !task ? "Deleted task" : task.status === "done" ? `${task.title} · done` : task.title };
+  };
+  const search = async (query: string) => {
+    const words = query.trim().toLowerCase();
+    return (store().openTasks as Task[])
+      .filter((t) => t.id !== props.self && t.parent_id !== props.self && !props.value.includes(t.id) && t.title.toLowerCase().includes(words))
+      .slice(0, BLOCKER_CHOICES)
+      .map((t) => ({ value: t.id, label: t.title }));
+  };
+  return (
+    <Field id={props.id} label="Blocked by" class="shown">
+      <ChipCombobox id={props.id} placeholder="Blocked by" search={search} chip={chip} value={props.value} onChange={props.onChange} {...(props.onOpen && { onOpen: props.onOpen })} />
     </Field>
   );
 }

@@ -1,7 +1,7 @@
 import { Index, Show, batch, createEffect, createMemo, createRenderEffect, createRoot, createSignal, on, onCleanup, onMount, untrack, type Accessor, type JSX } from "solid-js";
 import type { Task, Project } from "../types";
 import { dayLabel, fmtMinutes as minutes, isoDate, localDay } from "../format";
-import { taskMeta } from "./task_meta";
+import { openBlockers, taskMeta } from "./task_meta";
 import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
 import { Stepper } from "~/ui/stepper";
@@ -178,7 +178,8 @@ export function TaskView(props: { view: string; tasks: Task[] } & ViewOptions) {
     }
     // One render for the held row and the store's change, not two.
     batch(() => {
-      if (byPointer && !isDone(task)) {
+      // A blocked task is not completed by the tick (finishTask asks first).
+      if (byPointer && !isDone(task) && !openBlockers(task, ctx().task).length) {
         setSettling(new Map(settling()).set(task.id, task));
         clearTimeout(settleTimer);
         settleTimer = setTimeout(settle, SETTLE_MS);
@@ -619,12 +620,14 @@ function drawCard(row: Accessor<CardInput>, compact: boolean) {
 // the journal entry it came from and who made it.
 function metaOf(task: Task, ctx: Ctx, { showDay, compact, groupDay }: { showDay: boolean; compact: boolean; groupDay: string | undefined }) {
   const project = ctx.projects.find((p) => p.id === task.project_id);
-  const parts = taskMeta(task, { today: ctx.today, tz: ctx.tz, timeFormat: ctx.timeFormat, project: compact ? undefined : project, planned: showDay, due: showDay, groupDay });
+  const blockers = openBlockers(task, ctx.task).map((b) => b.title);
+  const parts = taskMeta(task, { today: ctx.today, tz: ctx.tz, timeFormat: ctx.timeFormat, project: compact ? undefined : project, planned: showDay, due: showDay, groupDay, blockers });
   const meta: JSX.Element[] = [];
   for (const part of compact ? parts.filter((p) => p.kind !== "tag") : parts) {
     switch (part.kind) {
       case "planned": meta.push(<span class={part.late ? "vday late" : "vday"}>{part.text}</span>); break;
       case "due": meta.push(<span class={part.late ? "vday due late" : "vday due"}>{part.text}</span>); break;
+      case "blocked": meta.push(<span>{part.text}</span>); break;
       case "minutes": meta.push(<span>{part.text}</span>); break;
       case "subtasks": meta.push(<span title="Subtasks done">{part.text}</span>); break;
       case "project": meta.push(<span class={`chip proj ${part.project.color ? `c-${part.project.color}` : ""}`.trim()} data-project={part.project.id} data-ref={`project:${part.project.id}`} title={part.project.name}>{part.project.name}</span>); break;

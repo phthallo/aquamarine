@@ -22,6 +22,10 @@ pub const CASES: &[Case] = &[
     case("tasks/autoplan-preview", autoplan_preview),
     case("tasks/autoplan-apply-times", autoplan_apply_times),
     case("tasks/autoplan-limits", autoplan_limits),
+    case("tasks/snooze-and-blocked-by", snooze_blocked),
+    case("tasks/complete-blocked", complete_blocked),
+    case("tasks/autoplan-skips-snoozed-and-blocked", autoplan_skips),
+    case("tasks/autoplan-estimates", autoplan_estimates),
     case("tasks/show-and-destroy", show_destroy),
     case("tasks/extension-deletes-its-own", extension_destroy),
     case("tasks/index", index),
@@ -752,6 +756,157 @@ fn autoplan_limits(env: &Env) -> Outcome {
     closed.same("/past", json!(false))?;
     closed.same("/placements", json!([]))?;
     closed.same("/unplaced/0/reason", json!("no_work_days"))
+}
+
+/// Both fields round-trip; a blocker must not wait for the task it blocks,
+/// an id of no task here is dropped, and deleting a blocker frees the task.
+fn snooze_blocked(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let first = ws.create("/tasks", json!({ "title": "Book the venue" }))?;
+    let wake = format!("{}T09:00:00Z", today() + chrono::Days::new(3));
+    let resp = ws.post(
+        "/tasks",
+        json!({ "title": "Send invitations", "snoozed_until": wake,
+            "blocked_by": [first, "00000000-0000-0000-0000-000000000000"] }),
+    )?;
+    env.expect(&resp, "tasks_create")?;
+    let second = resp.at("/id").as_str().unwrap_or_default().to_string();
+    resp.same("/blocked_by", json!([first]))?;
+    resp.same(
+        "/snoozed_until",
+        json!(format!("{}T09:00:00.000Z", today() + chrono::Days::new(3))),
+    )?;
+    ws.patch(
+        &format!("/tasks/{first}"),
+        json!({ "blocked_by": [second] }),
+    )?
+    .refused(422, "Blocked by can't name a task that waits for this one")?;
+    ws.patch(&format!("/tasks/{first}"), json!({ "blocked_by": [first] }))?
+        .refused(422, "A task can't be blocked by itself")?;
+    ws.patch(
+        &format!("/tasks/{second}"),
+        json!({ "blocked_by": ["soon"] }),
+    )?
+    .refused(422, "Blocked by must list task ids")?;
+    let woken = ws.patch(&format!("/tasks/{second}"), json!({ "snoozed_until": "" }))?;
+    woken.same("/snoozed_until", Value::Null)?;
+    ws.delete(&format!("/tasks/{first}"))?.status(204)?;
+    ws.get(&format!("/tasks/{second}"))?
+        .same("/blocked_by", json!([]))
+}
+
+/// Completing a task that waits for an open one is refused until `anyway`;
+/// once the blocker is done it completes as usual.
+fn complete_blocked(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let first = ws.create("/tasks", json!({ "title": "Book the venue" }))?;
+    let second = ws.create(
+        "/tasks",
+        json!({ "title": "Send invitations", "blocked_by": [first] }),
+    )?;
+    let third = ws.create(
+        "/tasks",
+        json!({ "title": "Order flowers", "blocked_by": [first] }),
+    )?;
+    ws.post(&format!("/tasks/{second}/complete"), json!({}))?
+        .refused(422, "Blocked by Book the venue; pass anyway to complete it")?;
+    ws.get(&format!("/tasks/{second}"))?
+        .same("/status", json!("inbox"))?;
+    let done = ws.post(
+        &format!("/tasks/{second}/complete"),
+        json!({ "anyway": true }),
+    )?;
+    env.expect(&done, "tasks_complete")?;
+    done.same("/status", json!("done"))?;
+    ws.post(&format!("/tasks/{first}/complete"), json!({}))?
+        .ok()?;
+    ws.post(&format!("/tasks/{third}/complete"), json!({}))?
+        .same("/status", json!("done"))
+}
+
+/// Autoplan leaves out tasks waiting for an open task and tasks snoozed past
+/// the range, and places a task that wakes inside it no earlier than then.
+fn autoplan_skips(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    work_days(&ws, None)?;
+    let day = today() + chrono::Days::new(2);
+    let blocker = ws.create(
+        "/tasks",
+        json!({ "title": "Book the venue", "duration_minutes": 30, "priority": 3 }),
+    )?;
+    let blocked = ws.create(
+        "/tasks",
+        json!({ "title": "Send invitations", "duration_minutes": 30, "blocked_by": [blocker] }),
+    )?;
+    let asleep = ws.create(
+        "/tasks",
+        json!({ "title": "Renew the lease", "duration_minutes": 30,
+            "snoozed_until": format!("{}T00:00:00Z", day + chrono::Days::new(5)) }),
+    )?;
+    let range = json!({ "from": day.to_string(), "to": day.to_string(), "preview": true });
+    let preview = ws.post("/tasks/autoplan", range.clone())?;
+    env.expect(&preview, "tasks_autoplan_preview")?;
+    let listed: Vec<Value> = preview
+        .pluck("/placements", "id")
+        .into_iter()
+        .chain(preview.pluck("/unplaced", "id"))
+        .collect();
+    if listed != vec![json!(blocker)] {
+        return Err(format!(
+            "planned other than {blocker}, not {blocked} or {asleep}: {}",
+            preview.body
+        ));
+    }
+    let first_slot = time_of(preview.at("/placements/0/scheduled_at"));
+    // Waking later on the day, after the first free slot: placed after it.
+    let wake = first_slot
+        .map(|at| at + chrono::TimeDelta::hours(2))
+        .ok_or("no first slot")?;
+    ws.patch(
+        &format!("/tasks/{asleep}"),
+        json!({ "snoozed_until": wake.to_rfc3339() }),
+    )?
+    .ok()?;
+    let again = ws.post("/tasks/autoplan", range)?;
+    let placed = again
+        .at("/placements")
+        .as_array()
+        .and_then(|list| list.iter().find(|p| p["id"] == json!(asleep)))
+        .ok_or_else(|| format!("not placed: {}", again.body))?;
+    match time_of(&placed["scheduled_at"]) {
+        Some(at) if at >= wake => Ok(()),
+        _ => Err(format!("placed before it wakes: {placed}")),
+    }
+}
+
+/// A task without a duration is planned for as long as similar done tasks
+/// took: here the time from each one's start to done.
+fn autoplan_estimates(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    work_days(&ws, None)?;
+    let started = (chrono::Utc::now() - chrono::TimeDelta::minutes(40)).to_rfc3339();
+    for title in ["Weekly review", "weekly reviews"] {
+        let id = ws.create("/tasks", json!({ "title": title, "scheduled_at": started }))?;
+        ws.post(&format!("/tasks/{id}/complete"), json!({}))?.ok()?;
+    }
+    let open = ws.create("/tasks", json!({ "title": "Do the weekly review" }))?;
+    let other = ws.create("/tasks", json!({ "title": "Plant tomatoes" }))?;
+    let day = (today() + chrono::Days::new(2)).to_string();
+    let preview = ws.post(
+        "/tasks/autoplan",
+        json!({ "from": day, "to": day, "preview": true }),
+    )?;
+    let minutes = |id: &str| {
+        preview
+            .at("/placements")
+            .as_array()
+            .and_then(|list| list.iter().find(|p| p["id"] == json!(id)))
+            .map(|p| p["duration_minutes"].clone())
+    };
+    if minutes(&open) != Some(json!(40)) || minutes(&other) != Some(json!(30)) {
+        return Err(format!("lengths: {}", preview.at("/placements")));
+    }
+    Ok(())
 }
 
 fn time_of(value: &Value) -> Option<chrono::DateTime<chrono::FixedOffset>> {

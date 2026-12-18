@@ -982,6 +982,8 @@ async fn task_attrs(conn: &mut PgConnection, task: &tasks::Stored) -> Result<Val
         "duration_minutes": f.duration_minutes,
         "reminder_minutes": f.reminder_minutes,
         "assignee_id": f.assignee_id.map(|a| a.to_string()),
+        "snoozed_until": f.snoozed_until.map(at_text),
+        "blocked_by": f.blocked_by.iter().map(Uuid::to_string).collect::<Vec<_>>(),
         "project_id": f.project_id.map(|p| p.to_string()),
         "page_id": f.page_id.map(|p| p.to_string()),
         "source_anchor": f.source_anchor,
@@ -1609,6 +1611,16 @@ fn put_task_attrs(f: &mut tasks::Fields, attrs: &Map<String, Value>) {
     // Likewise for an undo saved before assignees.
     if attrs.contains_key("assignee_id") {
         f.assignee_id = id("assignee_id");
+    }
+    // Likewise for an undo saved before snoozes and blockers.
+    if attrs.contains_key("snoozed_until") {
+        f.snoozed_until = at("snoozed_until");
+    }
+    if let Some(ids) = attrs.get("blocked_by").and_then(Value::as_array) {
+        f.blocked_by = ids
+            .iter()
+            .filter_map(|v| v.as_str().and_then(|s| Uuid::parse_str(s).ok()))
+            .collect();
     }
     f.project_id = id("project_id");
     f.page_id = id("page_id");

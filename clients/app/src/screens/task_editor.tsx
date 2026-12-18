@@ -1,4 +1,4 @@
-import { createEffect, createSignal, onCleanup, For, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, onCleanup, For, Show } from "solid-js";
 import { Dynamic } from "solid-js/web";
 import { useStore } from "../solid";
 import { isLocal, type Store } from "../store";
@@ -15,15 +15,16 @@ import { formatRule, parseRule } from "../recurrence";
 import { taskRepeatToRule } from "../repeat";
 import { RepeatField } from "./repeat_field";
 import { unsavedGuard } from "./confirm";
-import { EditorRow, Field, TagsField, CategoryField, LocationField, PageLinkField, linkedPage, splitTags } from "./shared_fields";
-import { Bell, CalendarDays, CalendarX2, Clock, Ellipsis, Flag, Folder, Link2, ListChecks, MapPin, MessageSquare, Pause, Play, Plus, Repeat, Shapes, Tag, Timer, Trash2, UserRound, X } from "lucide-solid";
+import { EditorRow, Field, TagsField, CategoryField, LocationField, PageLinkField, BlockedByField, SnoozeField, linkedPage, splitTags } from "./shared_fields";
+import { estimateMinutes, isSnoozed } from "../views/task_meta";
+import { AlarmClock, Bell, CalendarDays, Hourglass, CalendarX2, Clock, Ellipsis, Flag, Folder, Link2, ListChecks, MapPin, MessageSquare, Pause, Play, Plus, Repeat, Shapes, Tag, Timer, Trash2, UserRound, X } from "lucide-solid";
 import { MemberPicker } from "~/ui/member-picker";
 import { CheckButton } from "~/ui/check-button";
 import { IconButton } from "~/ui/icon-button";
 import { LinkedFrom, RecordLinksField, hashNav, refParts } from "./record_links_field";
 import { coreRef } from "../links";
 import { openRecord } from "./open_reference";
-import { fromInput, toInput } from "../zone";
+import { dayOf, fromInput, instant, toInput } from "../zone";
 import { DateButton, TimeInput } from "./when_field";
 import { askToNotify } from "../platform";
 import { nextTask } from "../next_task";
@@ -126,6 +127,12 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
   const [category, setCategory] = createSignal(task.category || "");
   const [location, setLocation] = createSignal(task.location || "");
   const [refs, setRefs] = createSignal<string[]>(task.record_refs || []);
+  // The day it wakes; a snooze already over reads as none.
+  const [snooze, setSnooze] = createSignal(task.snoozed_until && isSnoozed(task as Task) ? dayOf(new Date(task.snoozed_until), zone) : "");
+  const [blockedBy, setBlockedBy] = createSignal<string[]>(task.blocked_by || []);
+  // What autoplan would give the task without a duration, shown in the
+  // Duration field's empty choice.
+  const estimate = createMemo(() => estimateMinutes(store().tasks.values(), store().focusSessions.values(), title()));
   const [parsed, setParsed] = createSignal<(Parsed & { raw: string }) | null>(null);
   const [subtasks, setSubtasks] = createSignal<Task[]>([]);
   const [pending, setPending] = createSignal<string[]>([]);
@@ -295,6 +302,8 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
       category: category().trim(),
       location: location().trim(),
       record_refs: refs(),
+      snoozed_until: snooze() ? instant(snooze(), 0, 0, zone).toISOString() : null,
+      blocked_by: blockedBy(),
       ...(picked() !== undefined && { assignee_id: picked() || null })
     };
   }
@@ -470,7 +479,9 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
     reminder: () => !!reminder(),
     links: () => !!pageId() || refs().length > 0,
     location: () => !!location().trim(),
-    category: () => !!category().trim()
+    category: () => !!category().trim(),
+    snooze: () => !!snooze(),
+    blocked: () => blockedBy().length > 0
   };
   const [opened, setOpened] = createSignal<Extra[]>([]);
   createEffect(() => {
@@ -619,7 +630,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
             </Field>
             <Field id="task-duration_minutes" label="Duration">
               <select id="task-duration_minutes" value={duration()} onInput={edit("duration_minutes", setDuration)}>
-                <option value="">No duration</option>
+                <option value="">{estimate() ? `About ${fmtMinutes(estimate()!)}` : "No duration"}</option>
                 <For each={durationChoices(Number(duration()))}>{(m) => <option value={String(m)}>{fmtMinutes(m)}</option>}</For>
               </select>
             </Field>
@@ -707,6 +718,16 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
               <LocationField store={props.store} prefix="task" placeholder="Location" value={location()} onInput={typed("location", setLocation)} />
             </EditorRow>
           </Show>
+          <Show when={shows("blocked")}>
+            <EditorRow icon={<Hourglass />}>
+              <BlockedByField store={props.store} id="task-blocked_by" self={id ?? undefined} value={blockedBy()} onChange={setBlockedBy} onOpen={(other) => openRef(coreRef("task", other))} />
+            </EditorRow>
+          </Show>
+          <Show when={shows("snooze")}>
+            <EditorRow icon={<AlarmClock />}>
+              <SnoozeField id="task-snooze" value={snooze()} onChange={typed("snoozed_until", setSnooze)} />
+            </EditorRow>
+          </Show>
           <Show when={EXTRAS.some((x) => !shows(x.key))}>
             <div class="te-add" role="group" aria-label="Add">
               <For each={EXTRAS}>{(x) => (
@@ -744,7 +765,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
   );
 }
 
-type Extra = "subtasks" | "tags" | "recurrence" | "reminder" | "links" | "location" | "category";
+type Extra = "subtasks" | "tags" | "recurrence" | "reminder" | "links" | "location" | "category" | "snooze" | "blocked";
 
 // Minutes before the task's time; 1440 and up read as days.
 const REMINDERS = [0, 5, 10, 15, 30, 60, 120, 1440, 2880];
@@ -770,7 +791,9 @@ const EXTRAS: { key: Extra; label: string; icon: typeof Plus; focus: string }[] 
   { key: "reminder", label: "Reminder", icon: Bell, focus: "task-reminder" },
   { key: "links", label: "Links", icon: Link2, focus: "task-page_id" },
   { key: "location", label: "Location", icon: MapPin, focus: "task-location" },
-  { key: "category", label: "Category", icon: Shapes, focus: "task-category" }
+  { key: "category", label: "Category", icon: Shapes, focus: "task-category" },
+  { key: "blocked", label: "Blocked by", icon: Hourglass, focus: "task-blocked_by" },
+  { key: "snooze", label: "Snooze", icon: AlarmClock, focus: "task-snooze" }
 ];
 
 const PRIORITY_NAMES = ["No priority", "Low", "Medium", "High"];

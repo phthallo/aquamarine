@@ -2,7 +2,8 @@ import type { Task } from "./types";
 
 const RESTORED_FIELDS = [
   "title", "position", "project_id", "page_id", "tags", "notes", "location", "category", "record_refs", "priority",
-  "due_on", "scheduled_at", "duration_minutes", "recurrence", "repeat_from_completion", "reminder_minutes"
+  "due_on", "scheduled_at", "duration_minutes", "recurrence", "repeat_from_completion", "reminder_minutes",
+  "snoozed_until", "blocked_by"
 ] as const satisfies readonly (keyof Task)[];
 
 // The fields a deleted task is made again with. The server gives the new

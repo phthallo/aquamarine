@@ -14,6 +14,7 @@ import { ProjectBar } from "./projects";
 import { DraftNotice } from "./tasks";
 import { VIEWS, SHOWS_DONE, isViewId, planMove, recentlyDone, TaskView, type ViewId, type Patch } from "../views/task_views";
 import { EMPTY_FILTER, normalizeFilter, filterActive, filterCount, filterTasks, ownedTasks, tagNames, taskOwner, FilterBar, type TaskFilter, type TaskOwner } from "../views/task_filters";
+import { isSnoozed } from "../views/task_meta";
 import { Segmented } from "~/ui/segmented";
 import { CalendarClock, ChevronDown, ListFilter, Plus, Repeat, UserRound, Users } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
@@ -131,7 +132,12 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
     const only = filterActive(filter()) ? shown().map((t) => t.id) : undefined;
     try { await autoplanSheet(props.store, undefined, undefined, only); } finally { setPlanning(false); }
   }
-  const shown = createMemo(() => filterTasks(tasks(), filter(), store().pref("timezone")));
+  // Snoozed tasks show only under the All filter until they wake.
+  const [now, setNow] = createSignal(Date.now());
+  const ticker = setInterval(() => setNow(Date.now()), 60_000);
+  onCleanup(() => clearInterval(ticker));
+  const awake = createMemo(() => (filter().status === "all" ? tasks() : tasks().filter((t) => t.status === "done" || !isSnoozed(t, now()))));
+  const shown = createMemo(() => filterTasks(awake(), filter(), store().pref("timezone")));
   // The Open filter hides finished tasks, but a view with a Done group or
   // column still gets the latest ones, so a task finished there stays in sight.
   const drawn = createMemo(() => {

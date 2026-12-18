@@ -1,5 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
-import { deleteNote, note, redoLast, undoLast, undoNote, undoWindow } from "../src/notify";
+import { deleteNote, finishTask, note, redoLast, undoLast, undoNote, undoWindow } from "../src/notify";
+import type { Store } from "../src/store";
+import type { Task } from "../src/types";
 
 const shown = () => document.getElementById("note")!.firstChild!.textContent;
 
@@ -191,5 +193,25 @@ describe("undo list", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("finishing a blocked task", () => {
+  it("names what blocks it and completes only on Done anyway; a done blocker no longer blocks", async () => {
+    const tasks = new Map<string, Task>([
+      ["a", { id: "a", title: "Book the venue", status: "inbox", tags: [] }],
+      ["b", { id: "b", title: "Send invitations", status: "inbox", tags: [], blocked_by: ["a", "gone"] }]
+    ]);
+    const completed: string[] = [];
+    const store = { tasks, completeTask: async (id: string) => { completed.push(id); }, reopenTask: async () => {} } as unknown as Store;
+    expect(await finishTask(store, "b")).toBe(false);
+    expect(completed).toEqual([]);
+    expect(shown()).toBe("Blocked by Book the venue");
+    document.querySelector<HTMLButtonElement>("#note button:not([aria-label])")!.click();
+    await vi.waitFor(() => expect(completed).toEqual(["b"]));
+
+    tasks.set("a", { ...tasks.get("a")!, status: "done" });
+    expect(await finishTask(store, "b")).toBe(true);
+    expect(completed).toEqual(["b", "b"]);
   });
 });

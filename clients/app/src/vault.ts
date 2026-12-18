@@ -33,6 +33,8 @@ import { note, undoNote } from "./notify";
 import type { Page, Task } from "./types";
 import { fileName } from "./note_links";
 import { restoredFields } from "./task_restore";
+import { isSnoozed } from "./views/task_meta";
+import { dayOf, instant } from "./zone";
 import { checkboxLine } from "./quick_parse";
 import { parseCanvas } from "./canvas/model";
 
@@ -219,18 +221,28 @@ export function sectionsFile(pages: Map<string, Page>, written: Record<string, I
   }));
 }
 
-// One task as a line the Obsidian Tasks plugin reads.
-export function taskLine(task: Task) {
+function wakeDay(task: Task, zone?: string) {
+  return task.snoozed_until && isSnoozed(task) ? dayOf(new Date(task.snoozed_until), zone) : null;
+}
+
+// One task as a line the Obsidian Tasks plugin reads. A task that others
+// wait for (`blocking`) carries its id (🆔), so their ⛔ can name it; a
+// snoozed task's wake day is its start date (🛫).
+export function taskLine(task: Task, { blocking = false, zone }: { blocking?: boolean; zone?: string | undefined } = {}) {
   const bits = [checkboxLine(task.title, task.status === "done")];
   for (const t of task.tags || []) bits.push(`#${t}`);
   if (task.priority && PRIORITY[task.priority]) bits.push(PRIORITY[task.priority]);
+  if (blocking) bits.push(`🆔 ${task.id}`);
+  if (task.blocked_by?.length) bits.push(`⛔ ${task.blocked_by.join(",")}`);
+  const wakes = wakeDay(task, zone);
+  if (wakes) bits.push(`🛫 ${wakes}`);
   if (task.scheduled_at) bits.push(`⏳ ${task.scheduled_at.slice(0, 10)}`);
   if (task.due_on) bits.push(`📅 ${task.due_on}`);
   if (task.completed_at) bits.push(`✅ ${task.completed_at.slice(0, 10)}`);
   return bits.join(" ");
 }
 
-export interface TaskLine { title: string; done: boolean; tags: string[]; priority: number; due_on: string | null; scheduled_on: string | null }
+export interface TaskLine { title: string; done: boolean; tags: string[]; priority: number; due_on: string | null; scheduled_on: string | null; snoozed_on: string | null; blocked_by: string[] }
 
 // The reverse of taskLine, for a checkbox line in a task list; null for any
 // other line.
@@ -246,13 +258,19 @@ export function parseTaskLine(line: string): TaskLine | null {
   take(/✅ (\d{4}-\d{2}-\d{2})/);
   const due = take(/📅 (\d{4}-\d{2}-\d{2})/);
   const scheduled = take(/⏳ (\d{4}-\d{2}-\d{2})/);
+  const snoozed = take(/🛫 (\d{4}-\d{2}-\d{2})/);
+  take(/🆔 ([\w-]+)/);
+  const blockedBy = take(/⛔ ([\w-]+(?:,[\w-]+)*)/);
   let priority = 0;
   for (let i = PRIORITY.length - 1; i > 0; i--) if (take(new RegExp(`(${PRIORITY[i]})`))) { priority = i; break; }
   const tags: string[] = [];
   rest = rest.replace(/(^|\s)#([^\s#]+)/g, (_, space, tag) => { tags.push(tag); return space; });
   const title = rest.replace(/\s+/g, " ").trim();
   if (!title) return null;
-  return { title, done: m[1] !== " ", tags, priority, due_on: due || null, scheduled_on: scheduled || null };
+  return {
+    title, done: m[1] !== " ", tags, priority, due_on: due || null, scheduled_on: scheduled || null,
+    snoozed_on: snoozed || null, blocked_by: blockedBy ? blockedBy.split(",") : []
+  };
 }
 
 // The share of non-blank lines two texts have in common, out of the longer.
@@ -946,9 +964,10 @@ export class Vault extends EventTarget {
   private async mirrorTasks(index: Index) {
     const tasks = [...this.store.tasks.values()].sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
     const files = index.taskFiles ??= {};
+    const blocking = new Set(tasks.flatMap((t) => t.blocked_by || []));
     for (const [status, rel] of Object.entries(TASK_FILES)) {
       const head = files[rel]?.head || [];
-      const lines = tasks.filter((t) => t.status === status).map((t) => ({ id: t.id, text: taskLine(t) }));
+      const lines = tasks.filter((t) => t.status === status).map((t) => ({ id: t.id, text: taskLine(t, { blocking: blocking.has(t.id), zone: this.store.timezone }) }));
       const all = [...head, ...lines.map((l) => l.text)];
       const text = all.length ? all.join("\n") + "\n" : "";
       // A list edited in the folder is rewritten even when the result is
@@ -1063,7 +1082,9 @@ export class Vault extends EventTarget {
   async addTask(line: TaskLine) {
     const task = await this.store.createTask({
       title: line.title, tags: line.tags, priority: line.priority, due_on: line.due_on,
-      ...(line.scheduled_on ? { scheduled_at: line.scheduled_on, status: "planned" } : {})
+      ...(line.scheduled_on ? { scheduled_at: line.scheduled_on, status: "planned" } : {}),
+      ...(line.snoozed_on ? { snoozed_until: instant(line.snoozed_on, 0, 0, this.store.timezone).toISOString() } : {}),
+      ...(line.blocked_by.length ? { blocked_by: line.blocked_by } : {})
     });
     if (line.done) await this.store.completeTask(task.id);
     return task.id;
@@ -1106,7 +1127,9 @@ export class Vault extends EventTarget {
       read.push([rel, text, text.split("\n").flatMap((raw) => { const line = parseTaskLine(raw); return line ? [{ raw: raw.trim(), title: line.title, done: line.done }] : []; })]);
     }
     const ids = new Map<{ raw: string }, string | undefined>();
-    for (const [, , lines] of read) for (const line of lines) ids.set(line, take((t) => taskLine(t) === line.raw));
+    const blocking = new Set([...this.store.tasks.values()].flatMap((t) => t.blocked_by || []));
+    const written = (t: Task) => taskLine(t, { blocking: blocking.has(t.id), zone: this.store.timezone });
+    for (const [, , lines] of read) for (const line of lines) ids.set(line, take((t) => written(t) === line.raw));
     for (const [, , lines] of read) for (const line of lines) if (!ids.get(line)) ids.set(line, take((t) => t.title === line.title));
     const matches = (l: { raw: string; done: boolean }) => {
       const task = this.store.tasks.get(ids.get(l) ?? "");
@@ -1287,6 +1310,9 @@ export class Vault extends EventTarget {
     if (line.due_on !== (task.due_on || null)) attrs.due_on = line.due_on;
     const scheduled = task.scheduled_at ? task.scheduled_at.slice(0, 10) : null;
     if (line.scheduled_on && line.scheduled_on !== scheduled) attrs.scheduled_at = line.scheduled_on;
+    const snoozed = wakeDay(task, store.timezone);
+    if (line.snoozed_on !== snoozed) attrs.snoozed_until = line.snoozed_on ? instant(line.snoozed_on, 0, 0, store.timezone).toISOString() : null;
+    if ([...line.blocked_by].sort().join(",") !== [...(task.blocked_by || [])].sort().join(",")) attrs.blocked_by = line.blocked_by;
     if (Object.keys(attrs).length) await store.updateTask(id, attrs);
     if (!line.scheduled_on && scheduled) await store.unscheduleTask(id);
     if (line.done && task.status !== "done") await store.completeTask(id);

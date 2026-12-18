@@ -154,6 +154,8 @@ pub(super) fn tools() -> Vec<Tool> {
         "duration_minutes": { "type": "integer" },
         "reminder_minutes": { "type": ["integer", "null"], "minimum": 0, "maximum": tasks::MAX_REMINDER_MINUTES, "description": "Send a reminder this many minutes before the task's scheduled time, or before 09:00 on its due date; null removes it" },
         "assignee": { "type": ["string", "null"], "description": "The member the task is for: their name (a first name alone will do), user id or \"me\"; null leaves it for anyone. A new task in a shared workspace is yours when this is left out." },
+        "snoozed_until": { "type": ["string", "null"], "description": "ISO 8601 time. Until then the task stays off Today, the task lists and autoplan; null wakes it" },
+        "blocked_by": { "type": "array", "maxItems": tasks::BLOCKER_LIMIT, "items": { "type": "string" }, "description": "Ids of the tasks to finish first; replaces the list. While one is open, tasks_complete needs `anyway` and autoplan skips the task" },
         "project_id": id,
         "page_id": id,
         "source_anchor": { "type": "string", "description": "HH:MM or HH:MM:SS stamp of the journal entry in page_id the task came from" },
@@ -356,9 +358,10 @@ pub(super) fn tools() -> Vec<Tool> {
         tool(
             "tasks_list",
             "read:tasks",
-            "List top-level tasks. `status` is inbox, planned or done; `date` lists the tasks scheduled or due on a day, and with `to` on every day through `to` (a week: date is its first day, to its last). `assignee` picks whose: a member's name or user id, \"me\", \"unassigned\" or \"everyone\"; left out, your tasks and the unassigned ones. `limit` defaults to 50.",
+            "List top-level tasks. `status` is inbox, planned or done; `date` lists the tasks scheduled or due on a day, and with `to` on every day through `to` (a week: date is its first day, to its last). `assignee` picks whose: a member's name or user id, \"me\", \"unassigned\" or \"everyone\"; left out, your tasks and the unassigned ones. Snoozed tasks are left out unless `include_snoozed` is true. `limit` defaults to 50.",
             json!({
                 "status": { "type": "string", "enum": STATUSES },
+                "include_snoozed": { "type": "boolean" },
                 "assignee": { "type": "string" },
                 "date": { "type": "string", "description": "YYYY-MM-DD" },
                 "to": { "type": "string", "description": "YYYY-MM-DD, at most 31 days after date" },
@@ -390,8 +393,8 @@ pub(super) fn tools() -> Vec<Tool> {
         tool(
             "tasks_complete",
             "write:tasks",
-            "Mark a task done.",
-            only_id.clone(),
+            "Mark a task done. A task blocked by an open task is refused; pass `anyway: true` to complete it first.",
+            json!({ "id": id, "anyway": { "type": "boolean" } }),
             &["id"],
         ),
         tool(
@@ -1094,6 +1097,11 @@ fn arg<'a>(args: &'a Map<String, Value>, key: &str) -> Option<&'a Value> {
 
 fn present(args: &Map<String, Value>, key: &str) -> bool {
     args.get(key).is_some_and(params::present)
+}
+
+/// A boolean argument; anything but true is false.
+fn flag(args: &Map<String, Value>, key: &str) -> bool {
+    arg(args, key).and_then(params::boolean).unwrap_or(false)
 }
 
 fn text(args: &Map<String, Value>, key: &str) -> String {
@@ -2146,6 +2154,7 @@ async fn result(
                       WHEN 'of' THEN assignee_id = $8 \
                       WHEN 'unassigned' THEN assignee_id IS NULL \
                       ELSE true END \
+                 AND ($10::timestamp IS NULL OR snoozed_until IS NULL OR snoozed_until <= $10) \
                  ORDER BY position, created_at LIMIT $5",
                 tasks::COLUMNS
             ))
@@ -2158,6 +2167,7 @@ async fn result(
             .bind(days.map(|d| d.1))
             .bind(member)
             .bind(whose)
+            .bind((!flag(args, "include_snoozed")).then(time::now))
             .fetch_all(&mut *conn)
             .await?;
             task_values(conn, ws, &tasks::rows(&rows)?).await?
@@ -2214,6 +2224,9 @@ async fn result(
         "tasks_complete" | "tasks_reopen" => {
             let before = tasks::find_for_update(conn, ws, &id).await?;
             let task = if name == "tasks_complete" {
+                if !before.done() && !flag(args, "anyway") {
+                    tasks::refuse_blocked(conn, account, &before).await?;
+                }
                 tasks::complete_task(conn, &mut writes.changes, ws, &before).await?
             } else {
                 tasks::reopen_task(conn, &mut writes.changes, ws, &before).await?
@@ -2362,10 +2375,18 @@ fn task_params(args: &Map<String, Value>) -> Params {
         "duration_minutes",
         "reminder_minutes",
         "source_anchor",
+        "snoozed_until",
     ] {
         if let Some(value) = args.get(key) {
             attrs.insert(key.into(), value.clone());
         }
+    }
+    if args.contains_key("blocked_by") {
+        let ids = array(args.get("blocked_by"))
+            .iter()
+            .map(|id| Value::String(params::to_s(id)))
+            .collect();
+        attrs.insert("blocked_by".into(), Value::Array(ids));
     }
     for key in ["project_id", "page_id", "parent_id"] {
         if present(args, key) {
@@ -2489,6 +2510,7 @@ const TODAY_TASK_FIELDS: &[&str] = &[
     "duration_minutes",
     "project_id",
     "assignee_id",
+    "blocked_by",
 ];
 /// The fields of an event that `today` lists. A sealed event the reader
 /// cannot open keeps its ciphertext, which the MCP endpoint and the model's

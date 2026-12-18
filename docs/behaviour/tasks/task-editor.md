@@ -57,7 +57,7 @@ The fields, in order:
 | Title | Text that wraps and grows, placeholder "Add title" | Up to 300 characters, on one line: Enter saves and a pasted line break becomes a space. Required. On an existing task, a check box before it marks the task done. |
 | Notes | Text area, placeholder "Notes" | Grows with its text. |
 | Scheduled | A date as text ("No time" while unset) that opens the browser's date picker, then a typed time and a "Clear" button once a date is set | The task's planned start. Picking a day schedules the task at 09:00 until a time is typed; times are typed as in the event sheet ([calendar events](../calendar/calendar-events.md)). Clearing it unschedules the task. |
-| Duration | Drop-down | "No duration", 15 min, 30 min, 45 min, 1 hr, 1 hr 30 min, 2 hr, 3 hr, 4 hr; a task's own length is added to the list when it is none of these. |
+| Duration | Drop-down | "No duration", 15 min, 30 min, 45 min, 1 hr, 1 hr 30 min, 2 hr, 3 hr, 4 hr; a task's own length is added to the list when it is none of these. When two or more done tasks have titles like this one, the empty choice reads "About <length>" instead of "No duration" (see [Estimates](#estimates)). |
 | Due | A date as text ("No date" while unset) that opens the browser's date picker, with a "Clear" button once set | The task's due date. |
 | Priority | Drop-down on a row of its own | "No priority", "Low priority", "Medium priority", "High priority". |
 | Project | Drop-down | "No project" and each active project ([projects](projects.md)). |
@@ -72,6 +72,8 @@ These fields show only once they hold a value or are picked from the "Add" row u
 | Links | Note picker, label "Linked note", then a record picker, label "Linked" | One "Links" item in the Add row shows both. The note picker links a note, and its "New" choice makes a note with the task's title. The record picker links other records; "Linked from" lists records that link here. |
 | Location | Text with suggestions | Placeholder "Location". |
 | Category | Text with suggestions | Placeholder "Category". |
+| Blocked by | Task picker, label "Blocked by" | Searches open tasks, leaving out this task, its subtasks and tasks already picked; up to 8 choices. Each picked task is a chip that opens it; a done one reads "<title> · done" and a deleted one "Deleted task". At most 20. See [Blocked by](#blocked-by). |
+| Snooze | A date as text ("Not snoozed" while unset), label "Snoozed until", with a "Clear" button once set | The day the task comes back. See [Snooze](#snooze). |
 
 Once shown, a field stays for the life of the dialog even if it is cleared.
 
@@ -141,7 +143,7 @@ After any of these the user is back on the screen they were on, with the task as
 
 **Permissions.** Any member can create, edit and delete any task. An API token needs a scope that writes tasks to change tasks and one that reads them to parse a title.
 
-**Encryption.** No interaction. Tasks are plaintext on the server ([privacy model](../../privacy-model.md)).
+**Encryption.** No interaction. Tasks are plaintext on the server, including Snoozed until and Blocked by, so encrypted collections need nothing extra for them ([privacy model](../../privacy-model.md)).
 
 **Offline and sync.** Saves are queued. A task created offline appears at once with a local id and gets its server id when accepted ([records and sync](../foundations/records-and-sync.md)). The title is parsed on this device, offline too; the subtask list of an existing task needs the server.
 
@@ -163,7 +165,45 @@ After any of these the user is back on the screen they were on, with the task as
 
 **Notifications and webhooks.** A new task fires `task.created`, an edit `task.updated`, and finishing a task `task.completed`, once the server accepts the write. Connected Google Calendar, Todoist and Slack accounts are updated from the saved task ([integrations](../external/integrations.md)).
 
-**Preferences.** Default task length ("Default task length") is used wherever a task without a length needs one, such as a focus session or the planner. The Duration field itself stays on "No duration".
+**Preferences.** Default task length ("Default task length") is used wherever a task without a length needs one, such as a focus session; autoplan tries the task's estimate first. The Duration field itself stays on "No duration" or "About <length>".
+
+### Snooze
+
+A snoozed task leaves Today and the Lists views until its day comes, then returns as it was. Under the "All" status filter, Lists still shows it.
+
+- The editor picks a day; the task wakes at midnight on that day in the workspace time zone. The API and MCP take any time (`snoozed_until`).
+- Clearing it, or the day passing, brings the task back. Nothing else changes: status, schedule and due date stay.
+- Autoplan leaves out a task snoozed past the planned days, and places one that wakes during them no earlier than its wake time ([autoplan](autoplan.md)).
+- A repeat made when the task is done does not carry the snooze over.
+- `GET /tasks` and the change feed still list snoozed tasks, so every device has them. MCP `tasks_list` and `today` leave them out; `tasks_list` with `include_snoozed: true` lists them.
+
+### Blocked by
+
+Blocked by names the tasks that must be done first.
+
+- An open task with open blockers shows "Blocked by <title>" on its row, or "Blocked by <title> +N" with more than one.
+- Marking it done from a row, the editor, the command palette or the record menu is refused with the note "Blocked by <title>" and a "Done anyway" button, which completes it. The REST `complete` action answers 422 "Blocked by <titles>; pass anyway to complete it" unless sent `{"anyway": true}`; MCP `tasks_complete` takes `anyway` the same way.
+- An extension's `tasks.complete` is refused the same way, since it sends no `anyway`.
+- Moving a task into a Done board column, ticking it in the workspace folder, and ticking a subtask count as choosing to complete it and are not refused. A completion queued offline is sent with `anyway`, since the user already chose it.
+- A done blocker no longer blocks. Deleting a task removes it from every task's Blocked by.
+- The server refuses the task itself (422 "A task can't be blocked by itself"), a task that already waits for this one, directly or through others (422 "Blocked by can't name a task that waits for this one"), and more than 20 blockers. An id of no task in the workspace is dropped without an error, so restoring an old version whose blocker is gone still saves.
+- Autoplan leaves out a task with open blockers.
+- A repeat made when the task is done does not carry the blockers over.
+
+### Estimates
+
+When a task has no duration, Aquamarine estimates one from done tasks with similar titles.
+
+- Titles are compared by their words, leaving out short common words and numbers, folding a plural "s", and allowing one typo in words of five letters or more. Two titles are similar when more than half the words of the longer one match.
+- Each done task counts as its focus time; without focus sessions, the time from its scheduled start to done when that is 1 minute to 12 hours; otherwise its duration. The 20 most recently done similar tasks are used, and the estimate is their median, once there are two or more.
+- The editor shows it as "About <length>" in the empty Duration choice. Saving does not store it; picking a length does.
+- Autoplan uses it as the task's length when the task has none, before Default task length. The device estimates from the done tasks and focus sessions it holds, which may be fewer than the server's, so the two can differ for a task with old history.
+
+### Design choices
+
+- **Snooze in the Add row, not a menu of presets.** Gmail and Todoist offer snooze presets ("Tomorrow", "Next week") from a menu; Things uses a start date field. Aquamarine's editor already reveals optional fields from the Add row (Reminder, Location), and a date field shows the chosen day afterwards, which a preset menu does not. A day picker kept it to one control.
+- **Blocked by as task chips.** Linear and Jira show blockers as relation chips that open the other issue; GitHub uses a "blocked by" list in the sidebar. Chips reuse the existing combobox and keep the blocker one click away.
+- **Estimate inside the Duration choice.** A separate hint line would add text under every field; placing the estimate in the empty choice shows it where a length is picked, and leaves no stored value the user did not choose.
 
 ## Edge cases
 

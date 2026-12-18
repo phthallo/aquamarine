@@ -373,6 +373,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../migrations/20261218170300_add_local_to_ai_providers.sql"),
     ),
     (
+        "20261218180000",
+        include_str!("../migrations/20261218180000_add_snooze_and_blocked_by_to_tasks.sql"),
+    ),
+    (
         "20261218180100",
         include_str!("../migrations/20261218180100_create_notification_holds.sql"),
     ),

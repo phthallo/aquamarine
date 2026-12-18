@@ -11,6 +11,7 @@ use aquamarine_core::api::crash;
 use aquamarine_core::dates::{
     DateOrder, DatePhrase, daily_title_matches, day_patterns, intent, phrases,
 };
+use aquamarine_core::estimate;
 use aquamarine_core::note_write::log;
 use aquamarine_core::plan;
 use aquamarine_core::recurrence::{Freq, Rule};
@@ -352,6 +353,29 @@ pub fn reader_notes(answer: &str, source: &str) -> Option<String> {
 #[wasm_bindgen]
 pub fn reader_failed() -> String {
     untrusted::READER_FAILED.into()
+}
+
+/// `estimate::task_estimate` for task_meta.ts. `titles` are the done
+/// tasks' titles, one per line, newest first; for each, the minutes of
+/// focus on it, from its scheduled start to done, and its length, in
+/// whole minutes, NaN where it has none. 0 when there is no estimate.
+#[wasm_bindgen]
+pub fn task_estimate(
+    title: &str,
+    titles: &str,
+    focus: &[f64],
+    elapsed: &[f64],
+    lengths: &[f64],
+) -> f64 {
+    let some = |v: f64| (!v.is_nan()).then_some(v as i64);
+    let done = titles
+        .split('\n')
+        .zip(focus.iter().zip(elapsed).zip(lengths))
+        .filter_map(|(title, ((f, e), l))| {
+            let minutes = estimate::actual_minutes(some(*f).unwrap_or(0), some(*e), some(*l))?;
+            Some((title, minutes))
+        });
+    estimate::task_estimate(title, done).unwrap_or(0) as f64
 }
 
 fn day(text: &str) -> Option<NaiveDate> {

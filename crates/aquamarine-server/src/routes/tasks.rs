@@ -67,7 +67,10 @@ pub(crate) const COLUMNS: &str = "id, project_id, parent_id, page_id, title, not
     duration_minutes, due_on, scheduled_at, recurrence, position, board_column, completed_at, \
     paused_at, created_at, updated_at, location, category, duration_before_focus, record_refs, \
     source_anchor, created_by, created_by_kind, repeat_from_completion, repeat_day, extension_id, \
-    reminder_minutes, reminder_user_id, reminded_at, assignee_id";
+    reminder_minutes, reminder_user_id, reminded_at, assignee_id, snoozed_until, blocked_by";
+
+/// The most tasks one task waits for.
+pub(crate) const BLOCKER_LIMIT: usize = 20;
 
 /// Who made a task, when not the person in the app. The kind is kept in
 /// `tasks.created_by_kind`, so that whether a workflow made a task never
@@ -193,6 +196,10 @@ pub(crate) struct Fields {
     pub(crate) reminded_at: Option<NaiveDateTime>,
     /// The user id of the member the task is for; none is everyone's.
     pub(crate) assignee_id: Option<Uuid>,
+    /// Until then the task stays out of Today, the task lists and autoplan.
+    pub(crate) snoozed_until: Option<NaiveDateTime>,
+    /// The tasks to finish first, in this workspace.
+    pub(crate) blocked_by: Vec<Uuid>,
 }
 
 impl Fields {
@@ -223,6 +230,8 @@ impl Fields {
             ),
             ("assignee_id", self.assignee_id != before.assignee_id),
             ("paused_at", self.paused_at != before.paused_at),
+            ("snoozed_until", self.snoozed_until != before.snoozed_until),
+            ("blocked_by", self.blocked_by != before.blocked_by),
         ]
         .into_iter()
         .filter(|(_, changed)| *changed)
@@ -263,6 +272,8 @@ impl Default for Fields {
             reminder_user_id: None,
             reminded_at: None,
             assignee_id: None,
+            snoozed_until: None,
+            blocked_by: Vec::new(),
         }
     }
 }
@@ -323,6 +334,8 @@ impl Stored {
                 reminder_user_id: row.try_get("reminder_user_id")?,
                 reminded_at: row.try_get("reminded_at")?,
                 assignee_id: row.try_get("assignee_id")?,
+                snoozed_until: row.try_get("snoozed_until")?,
+                blocked_by: row.try_get("blocked_by")?,
             },
             resizing_for_focus: false,
         })
@@ -374,6 +387,8 @@ impl Stored {
             repeat_from_completion: f.repeat_from_completion,
             reminder_minutes: f.reminder_minutes,
             assignee_id: id(f.assignee_id),
+            snoozed_until: at(f.snoozed_until),
+            blocked_by: f.blocked_by.iter().map(Uuid::to_string).collect(),
             board_column: f.board_column.unwrap_or(0),
             location: f.location.clone(),
             category: f.category.clone(),
@@ -440,6 +455,14 @@ impl Stored {
         }
         if f.source_anchor.as_deref().is_some_and(|a| !valid_anchor(a)) {
             errors.push("Source anchor must be a time as HH:MM or HH:MM:SS".to_string());
+        }
+        if f.blocked_by.len() > BLOCKER_LIMIT {
+            errors.push(format!(
+                "Blocked by must name at most {BLOCKER_LIMIT} tasks"
+            ));
+        }
+        if f.blocked_by.contains(&self.id) {
+            errors.push("A task can't be blocked by itself".to_string());
         }
         if errors.is_empty() {
             Ok(())
@@ -517,7 +540,24 @@ impl Stored {
             Some(Some(id)) => Some(Some(member_of(conn, ws, &id).await?)),
             cleared => cleared.map(|_| None),
         };
+        let blocked_by = match &p.blocked_by {
+            Some(sent) => Some(blockers_of(conn, ws, sent).await?),
+            None => None,
+        };
         let f = &mut self.f;
+        if let Some(ids) = blocked_by {
+            f.blocked_by = ids;
+        }
+        // A blank value wakes the task; one that does not parse is refused.
+        if let Some(at) = p.snoozed_until.sent() {
+            f.snoozed_until = match params::filled(at) {
+                Some(at) => Some(
+                    time::parse_time(&at, ws.zone)
+                        .ok_or_else(|| params::invalid(&["Snoozed until is not a time".into()]))?,
+                ),
+                None => None,
+            };
+        }
         if let Some(id) = assignee_id {
             f.assignee_id = id;
         }
@@ -603,6 +643,8 @@ struct TaskPatch {
     repeat_from_completion: Patch<bool>,
     reminder_minutes: Patch<i64>,
     assignee_id: Patch<String>,
+    snoozed_until: Patch<String>,
+    blocked_by: Option<Vec<String>>,
     board_column: Patch<i64>,
     location: Patch<String>,
     category: Patch<String>,
@@ -687,6 +729,80 @@ async fn member_of(conn: &mut PgConnection, ws: &Ws, id: &str) -> Result<Uuid, A
         .fetch_optional(&mut *conn)
         .await?
         .ok_or_else(refused)
+}
+
+/// The task ids `sent` names, in the order sent, blanks and repeats
+/// dropped. An id of no task in this workspace is dropped too, so a
+/// blocker deleted on another device does not refuse the write.
+async fn blockers_of(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    sent: &[String],
+) -> Result<Vec<Uuid>, ApiError> {
+    let mut ids: Vec<Uuid> = Vec::new();
+    for text in sent
+        .iter()
+        .map(|s| params::strip(s))
+        .filter(|s| !s.is_empty())
+    {
+        let id = Uuid::parse_str(text)
+            .map_err(|_| params::invalid(&["Blocked by must list task ids".into()]))?;
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    if ids.is_empty() {
+        return Ok(ids);
+    }
+    let found: Vec<Uuid> =
+        sqlx::query_scalar("SELECT id FROM tasks WHERE account_id = $1 AND id = ANY($2)")
+            .bind(ws.account_id)
+            .bind(&ids)
+            .fetch_all(&mut *conn)
+            .await?;
+    ids.retain(|id| found.contains(id));
+    Ok(ids)
+}
+
+/// Whether `task` is among the tasks `blockers` wait for, however far
+/// down: blocking one of them would make tasks that wait for each other.
+async fn waits_on(
+    conn: &mut PgConnection,
+    task: Uuid,
+    blockers: &[Uuid],
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "WITH RECURSIVE up(id) AS ( \
+           SELECT unnest($1::uuid[]) \
+           UNION SELECT b FROM tasks t JOIN up ON t.id = up.id, unnest(t.blocked_by) AS b) \
+         SELECT EXISTS (SELECT 1 FROM up WHERE id = $2)",
+    )
+    .bind(blockers)
+    .bind(task)
+    .fetch_one(&mut *conn)
+    .await
+}
+
+/// The titles of the open tasks among `ids`, in the order given.
+pub(crate) async fn open_blockers(
+    conn: &mut PgConnection,
+    account_id: Uuid,
+    ids: &[Uuid],
+) -> Result<Vec<String>, sqlx::Error> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let open: Vec<(Uuid, String)> = sqlx::query_as(
+        "SELECT id, title FROM tasks WHERE account_id = $1 AND id = ANY($2) AND status <> 'done'",
+    )
+    .bind(account_id)
+    .bind(ids)
+    .fetch_all(&mut *conn)
+    .await?;
+    Ok(ids
+        .iter()
+        .filter_map(|id| open.iter().find(|(o, _)| o == id).map(|(_, t)| t.clone()))
+        .collect())
 }
 
 /// A member a task can be assigned to.
@@ -827,8 +943,8 @@ pub(crate) async fn insert(
          duration_minutes, due_on, scheduled_at, recurrence, position, board_column, completed_at, \
          paused_at, location, category, duration_before_focus, record_refs, source_anchor, \
          created_by, repeat_from_completion, repeat_day, created_at, updated_at, created_by_kind, \
-         extension_id, reminder_minutes, reminder_user_id, assignee_id) \
-         VALUES (COALESCE($26, gen_random_uuid()), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $25, $27, $28, $29, $30, $31) \
+         extension_id, reminder_minutes, reminder_user_id, assignee_id, snoozed_until, blocked_by) \
+         VALUES (COALESCE($26, gen_random_uuid()), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $25, $27, $28, $29, $30, $31, $32, $33) \
          RETURNING {COLUMNS}"
     ))
     .bind(ws.account_id)
@@ -862,6 +978,8 @@ pub(crate) async fn insert(
     .bind(int4(f.reminder_minutes))
     .bind(f.reminder_user_id)
     .bind(f.assignee_id)
+    .bind(f.snoozed_until)
+    .bind(&f.blocked_by)
     .fetch_one(&mut *conn)
     .await?;
     let saved = Stored::from(&row)?;
@@ -949,6 +1067,14 @@ pub(crate) async fn save(
             ]));
         }
     }
+    if task.f.blocked_by != before.f.blocked_by
+        && !task.f.blocked_by.is_empty()
+        && waits_on(conn, task.id, &task.f.blocked_by).await?
+    {
+        return Err(params::invalid(&[
+            "Blocked by can't name a task that waits for this one".to_string(),
+        ]));
+    }
     task.before_save(Some(&before.f));
     if task.done() && task.f.status != before.f.status {
         changes.finished("Task", task.id);
@@ -973,7 +1099,8 @@ pub(crate) async fn save(
          recurrence = $12, position = $13, board_column = $14, completed_at = $15, paused_at = $16, \
          location = $17, category = $18, duration_before_focus = $19, record_refs = $20, \
          source_anchor = $21, updated_at = $22, repeat_from_completion = $23, repeat_day = $24, \
-         reminder_minutes = $25, reminder_user_id = $26, reminded_at = $27, assignee_id = $28 \
+         reminder_minutes = $25, reminder_user_id = $26, reminded_at = $27, assignee_id = $28, \
+         snoozed_until = $29, blocked_by = $30 \
          WHERE id = $1 RETURNING {COLUMNS}"
     ))
     .bind(task.id)
@@ -1004,6 +1131,8 @@ pub(crate) async fn save(
     .bind(f.reminder_user_id)
     .bind(f.reminded_at)
     .bind(f.assignee_id)
+    .bind(f.snoozed_until)
+    .bind(&f.blocked_by)
     .fetch_one(&mut *conn)
     .await?;
     Ok(Stored::from(&row)?)
@@ -1289,6 +1418,17 @@ pub(crate) async fn destroy_task(
             .execute(&mut *conn)
             .await?;
         changes.deleted("Task", task);
+        let waiting: Vec<Uuid> = sqlx::query_scalar(
+            "UPDATE tasks SET blocked_by = array_remove(blocked_by, $1), updated_at = $2 \
+             WHERE $1 = ANY(blocked_by) RETURNING id",
+        )
+        .bind(task)
+        .bind(time::now())
+        .fetch_all(&mut *conn)
+        .await?;
+        for id in waiting {
+            changes.updated("Task", id);
+        }
     }
     Ok(())
 }
@@ -1602,12 +1742,43 @@ async fn act(
     Ok(Json(body))
 }
 
+/// `POST /tasks/:id/complete`. A task waiting for open tasks is refused
+/// unless `anyway` is true.
 async fn complete(
     ctx: Ctx<TasksController>,
     State(state): State<AppState>,
     Path(id): Path<String>,
+    params: Params,
 ) -> Result<Json<Task>, ApiError> {
+    if !params
+        .get("anyway")
+        .and_then(params::boolean)
+        .unwrap_or(false)
+    {
+        let ws = Ws::of(&ctx);
+        let mut conn = state.pool.acquire().await?;
+        let task = find(&mut conn, &ws, &id).await?;
+        if !task.done() {
+            refuse_blocked(&mut conn, ws.account_id, &task).await?;
+        }
+    }
     act(ctx, state, id, Action::Complete).await
+}
+
+/// Refuses to complete `task` while a task it waits for is open.
+pub(crate) async fn refuse_blocked(
+    conn: &mut PgConnection,
+    account_id: Uuid,
+    task: &Stored,
+) -> Result<(), ApiError> {
+    let open = open_blockers(conn, account_id, &task.f.blocked_by).await?;
+    if open.is_empty() {
+        return Ok(());
+    }
+    Err(params::invalid(&[format!(
+        "Blocked by {}; pass anyway to complete it",
+        open.join(", ")
+    )]))
 }
 
 async fn reopen(
@@ -1799,7 +1970,7 @@ async fn autoplan(
         for (before, slot) in &proposal.placed {
             let mut task = before.clone();
             task.f.scheduled_at = Some(*slot);
-            task.f.duration_minutes = Some(before.effective_duration(&ws));
+            task.f.duration_minutes = Some(proposal.minutes(before, &ws));
             save(&mut tx, &mut changes, &ws, before, task, None).await?;
         }
         let events = changes.save(&mut tx).await?;
@@ -1815,7 +1986,7 @@ async fn autoplan(
                 "id": task.id.to_string(),
                 "title": title(task),
                 "scheduled_at": time::json(*slot, ws.zone),
-                "duration_minutes": task.effective_duration(&ws),
+                "duration_minutes": proposal.minutes(task, &ws),
             })
         })
         .collect();
@@ -1826,7 +1997,7 @@ async fn autoplan(
             json!({
                 "id": task.id.to_string(),
                 "title": title(task),
-                "duration_minutes": task.effective_duration(&ws),
+                "duration_minutes": proposal.minutes(task, &ws),
                 "reason": reason.code(),
             })
         })
@@ -1900,6 +2071,69 @@ struct Proposal {
     unplaced: Vec<(Stored, Unplaced)>,
     /// Tasks sent with a time that was no longer free.
     moved: Vec<Uuid>,
+    /// Each candidate's length in minutes: its own, else its estimate,
+    /// else the workspace default.
+    lengths: HashMap<Uuid, i64>,
+}
+
+impl Proposal {
+    fn minutes(&self, task: &Stored, ws: &Ws) -> i64 {
+        self.lengths
+            .get(&task.id)
+            .copied()
+            .unwrap_or_else(|| task.effective_duration(ws))
+    }
+}
+
+/// Recent done tasks, for estimates: each title and the minutes it took,
+/// newest first.
+struct Past(Vec<(String, i64)>);
+
+/// A done task's title, focus minutes, minutes from start to done, and length.
+type DoneRow = (String, Option<i64>, Option<i64>, Option<i32>);
+
+impl Past {
+    /// How many done tasks an estimate looks through.
+    const LIMIT: i64 = 500;
+
+    async fn load(conn: &mut PgConnection, account_id: Uuid) -> Result<Self, sqlx::Error> {
+        let rows: Vec<DoneRow> = sqlx::query_as(
+            "SELECT t.title, \
+               (SELECT (sum(extract(epoch FROM f.ended_at - f.started_at)) / 60)::bigint \
+                  FROM focus_sessions f WHERE f.task_id = t.id AND f.ended_at IS NOT NULL), \
+               (extract(epoch FROM t.completed_at - t.scheduled_at) / 60)::bigint, \
+               t.duration_minutes \
+             FROM tasks t WHERE t.account_id = $1 AND t.status = 'done' \
+             ORDER BY t.completed_at DESC NULLS LAST LIMIT $2",
+        )
+        .bind(account_id)
+        .bind(Self::LIMIT)
+        .fetch_all(&mut *conn)
+        .await?;
+        Ok(Self(
+            rows.into_iter()
+                .filter_map(|(title, focus, elapsed, length)| {
+                    let minutes = aquamarine_core::estimate::actual_minutes(
+                        focus.unwrap_or(0),
+                        elapsed,
+                        length.map(i64::from),
+                    )?;
+                    Some((title, minutes))
+                })
+                .collect(),
+        ))
+    }
+
+    /// The length autoplan gives `task`.
+    fn planned_minutes(&self, task: &Stored, ws: &Ws) -> i64 {
+        task.f.duration_minutes.unwrap_or_else(|| {
+            aquamarine_core::estimate::task_estimate(
+                task.f.title.as_deref().unwrap_or(""),
+                self.0.iter().map(|(t, m)| (t.as_str(), *m)),
+            )
+            .map_or(ws.default_minutes, |m| m.clamp(1, 1440))
+        })
+    }
 }
 
 /// `Planner#plan!` without the writes: highest priority first, nearest due
@@ -1935,20 +2169,32 @@ async fn plan(
         placed: vec![],
         unplaced: vec![],
         moved: vec![],
+        lengths: HashMap::new(),
     };
     if proposal.past {
         return Ok(proposal);
     }
-    // `id` last so ties come out in the same order on every run.
+    // Left out: tasks waiting for an open task, and tasks snoozed past the
+    // last day. `id` last so ties come out in the same order on every run.
     let candidates = sqlx::query(&format!(
         "SELECT {COLUMNS} FROM tasks WHERE account_id = $1 AND parent_id IS NULL \
          AND status <> 'done' AND scheduled_at IS NULL \
+         AND (snoozed_until IS NULL OR snoozed_until < $2) \
+         AND NOT EXISTS (SELECT 1 FROM tasks b WHERE b.id = ANY(tasks.blocked_by) \
+           AND b.status <> 'done') \
          ORDER BY priority DESC, due_on ASC NULLS LAST, position ASC, id ASC"
     ))
     .bind(ws.account_id)
+    .bind(day_range(to, ws.zone).1)
     .fetch_all(&mut *conn)
     .await?;
     let mut tasks = rows(&candidates)?;
+    let past = Past::load(conn, ws.account_id).await?;
+    for task in &tasks {
+        proposal
+            .lengths
+            .insert(task.id, past.planned_minutes(task, ws));
+    }
     if let Some(only) = only {
         tasks.retain(|task| only.contains(&task.id));
     }
@@ -1957,10 +2203,13 @@ async fn plan(
         tasks.retain(|task| wanted(task).is_some());
         let mut rest = Vec::new();
         for task in tasks {
-            let minutes = TimeDelta::minutes(task.effective_duration(ws));
+            let minutes = TimeDelta::minutes(proposal.minutes(&task, ws));
             let latest = latest_day(&task, today);
             match wanted(&task) {
-                Some(slot) if pin(&mut days, slot, minutes, latest) => {
+                Some(slot)
+                    if task.f.snoozed_until.is_none_or(|s| s <= slot)
+                        && pin(&mut days, slot, minutes, latest) =>
+                {
                     proposal.placed.push((task, slot))
                 }
                 _ => {
@@ -1972,8 +2221,13 @@ async fn plan(
         tasks = rest;
     }
     for task in tasks {
-        let minutes = TimeDelta::minutes(task.effective_duration(ws));
-        match place(&mut days, minutes, latest_day(&task, today)) {
+        let minutes = TimeDelta::minutes(proposal.minutes(&task, ws));
+        match place(
+            &mut days,
+            minutes,
+            latest_day(&task, today),
+            task.f.snoozed_until,
+        ) {
             Ok(slot) => proposal.placed.push((task, slot)),
             Err(reason) => proposal.unplaced.push((task, reason)),
         }
@@ -2009,20 +2263,22 @@ fn pin(
     true
 }
 
-/// Takes the first free gap of `minutes` across the `days` up to `latest`
-/// and marks it busy.
+/// Takes the first free gap of `minutes` across the `days` up to `latest`,
+/// from `earliest` (a snoozed task's wake time) on, and marks it busy.
 fn place(
     days: &mut [OpenDay],
     minutes: TimeDelta,
     latest: Option<NaiveDate>,
+    earliest: Option<NaiveDateTime>,
 ) -> Result<NaiveDateTime, Unplaced> {
     if days.is_empty() {
         return Err(Unplaced::NoWorkDays);
     }
     let allowed = |d: &OpenDay| latest.is_none_or(|last| d.date <= last);
+    let from = |d: &OpenDay| earliest.map_or(d.cursor, |e| d.cursor.max(e));
     let found = days.iter().enumerate().find_map(|(i, d)| {
         allowed(d)
-            .then(|| free_slot(d.cursor, d.end, &d.busy, minutes))
+            .then(|| free_slot(from(d), d.end, &d.busy, minutes))
             .flatten()
             .map(|slot| (i, slot))
     });
@@ -2040,7 +2296,11 @@ fn place(
     };
     let day = &mut days[index];
     day.busy.push((slot, slot + minutes));
-    day.cursor = slot + minutes + GAP;
+    // A task placed after its wake time leaves the gaps before it to the
+    // tasks that come next.
+    if earliest.is_none_or(|e| e <= day.cursor) {
+        day.cursor = slot + minutes + GAP;
+    }
     Ok(slot)
 }
 
@@ -2287,16 +2547,16 @@ mod tests {
         let thirty = TimeDelta::minutes(30);
         let evening = || [day("2026-11-12 18:49", vec![])];
         assert_eq!(
-            place(&mut evening(), thirty, None),
+            place(&mut evening(), thirty, None, None),
             Err(Unplaced::HoursOver)
         );
         let full = vec![(work, end)];
         assert_eq!(
-            place(&mut [day("2026-11-12 10:00", full)], thirty, None),
+            place(&mut [day("2026-11-12 10:00", full)], thirty, None, None),
             Err(Unplaced::NoRoom)
         );
         assert_eq!(
-            place(&mut evening(), TimeDelta::hours(9), None),
+            place(&mut evening(), TimeDelta::hours(9), None, None),
             Err(Unplaced::TooLong)
         );
     }
@@ -2324,25 +2584,54 @@ mod tests {
             day("2026-11-14", false),
         ];
         assert_eq!(
-            place(&mut days, thirty, Some(date("2026-11-13"))),
+            place(&mut days, thirty, Some(date("2026-11-13")), None),
             Ok(at("2026-11-13 09:00"))
         );
         assert_eq!(
-            place(&mut days, thirty, Some(date("2026-11-12"))),
+            place(&mut days, thirty, Some(date("2026-11-12")), None),
             Err(Unplaced::DueDate)
         );
         let overdue = Some(today);
-        assert_eq!(place(&mut days, thirty, overdue), Err(Unplaced::DueDate));
+        assert_eq!(
+            place(&mut days, thirty, overdue, None),
+            Err(Unplaced::DueDate)
+        );
         let mut free_today = [day("2026-11-12", false), day("2026-11-13", false)];
         assert_eq!(
-            place(&mut free_today, thirty, overdue),
+            place(&mut free_today, thirty, overdue, None),
             Ok(at("2026-11-12 09:00"))
         );
         assert_eq!(
-            place(&mut [day("2026-11-13", false)], thirty, overdue),
+            place(&mut [day("2026-11-13", false)], thirty, overdue, None),
             Err(Unplaced::DueDate),
             "today is not in the range"
         );
+    }
+
+    #[test]
+    fn a_snoozed_task_is_placed_after_it_wakes_and_leaves_the_morning_free() {
+        let start = at("2026-11-12 09:00");
+        let end = at("2026-11-12 17:00");
+        let mut days = [OpenDay {
+            date: start.date(),
+            open: start,
+            cursor: start,
+            end,
+            window: end - start,
+            busy: vec![],
+        }];
+        let thirty = TimeDelta::minutes(30);
+        let wake = Some(at("2026-11-12 13:10"));
+        assert_eq!(
+            place(&mut days, thirty, None, wake),
+            Ok(at("2026-11-12 13:10"))
+        );
+        assert_eq!(
+            place(&mut days, thirty, None, None),
+            Ok(at("2026-11-12 09:00"))
+        );
+        let late = Some(at("2026-11-12 16:50"));
+        assert_eq!(place(&mut days, thirty, None, late), Err(Unplaced::NoRoom));
     }
 
     #[test]

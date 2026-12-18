@@ -43,7 +43,7 @@ The parts and their choices:
 | Part | Control | Choices | Matches |
 |---|---|---|---|
 | Text | "Search" field ("Search tasks") | Any text | Title, notes, location, category or a tag name contains the text, ignoring case and spaces at the ends |
-| Status | "Status" | "Open", "All", "Unscheduled", "Planned", "Done" | "Open" is every task that is not done; "Unscheduled" (status `inbox`) is not done and not scheduled; "Planned" is scheduled and not done |
+| Status | "Status" | "Open", "All", "Unscheduled", "Planned", "Done" | A snoozed open task shows only under "All" until its snooze ends, and the counts on the "Unscheduled" and project chips leave it out ([snooze](task-editor.md#snooze)). "Open" is every task that is not done; "Unscheduled" (status `inbox`) is not done and not scheduled; "Planned" is scheduled and not done |
 | Tag | "Tag" | "Any tag" and every tag on any task, shown as `#name` | The task has exactly that tag |
 | Project | "Project" | "Any project" and each active project | The task is in that project |
 | Priority | "Priority" | "Any priority", "Low and up", "Medium and up", "High" | The task's priority is at least the choice |

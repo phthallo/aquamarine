@@ -187,6 +187,7 @@ enum Col {
     /// A `time` column: a time on 2000-01-01, in the workspace's zone.
     Clock,
     Texts,
+    Ids,
 }
 
 fn columns(row: &PgRow, spec: &[(&str, Col)], zone: Tz) -> Result<Map<String, Value>, sqlx::Error> {
@@ -213,6 +214,12 @@ fn columns(row: &PgRow, spec: &[(&str, Col)], zone: Tz) -> Result<Map<String, Va
                     .map(|t| time::json(finish_by_date().and_time(t), zone))
             ),
             Col::Texts => json!(row.try_get::<Vec<String>, _>(name)?),
+            Col::Ids => json!(
+                row.try_get::<Vec<Uuid>, _>(name)?
+                    .iter()
+                    .map(Uuid::to_string)
+                    .collect::<Vec<_>>()
+            ),
         };
         out.insert(name.to_string(), value);
     }
@@ -351,6 +358,8 @@ async fn export_json_value(
         ("recurrence", Text),
         ("reminder_minutes", Int),
         ("assignee_id", Id),
+        ("snoozed_until", At),
+        ("blocked_by", Ids),
         ("completed_at", At),
         ("created_at", At),
     ];

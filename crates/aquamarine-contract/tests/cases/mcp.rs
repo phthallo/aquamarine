@@ -25,6 +25,7 @@ pub const CASES: &[Case] = &[
     case("mcp/tasks-list-limit", tasks_list_limit),
     case("mcp/tasks-list-days", tasks_list_days),
     case("mcp/tasks-assignee", tasks_assignee),
+    case("mcp/tasks-blocked-and-snoozed", tasks_blocked_snoozed),
     case("mcp/members-list", members_list),
     case("mcp/starred-notes", starred_notes),
     case("mcp/notifications", notifications),
@@ -903,6 +904,58 @@ fn tasks_list_limit(env: &Env) -> Outcome {
 /// In a shared workspace `tasks_create` makes a task the caller's unless
 /// `assignee` names a member, "me" or nobody, and `tasks_list` lists the
 /// caller's and unassigned tasks unless asked for others'.
+/// `blocked_by` and `snoozed_until` are set through `tasks_update`;
+/// `tasks_complete` refuses a blocked task until `anyway`, and `tasks_list`
+/// leaves snoozed tasks out unless asked.
+fn tasks_blocked_snoozed(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let made = |title: &str| -> Result<String, String> {
+        let task = structured(&call_tool(&ws, "tasks_create", json!({ "title": title }))?)?;
+        Ok(task["id"].as_str().unwrap_or_default().to_string())
+    };
+    let venue = made("Book the venue")?;
+    let invites = made("Send invitations")?;
+    let wake = format!("{}T09:00:00Z", super::today() + chrono::Days::new(3));
+    let updated = structured(&call_tool(
+        &ws,
+        "tasks_update",
+        json!({ "id": invites, "blocked_by": [venue], "snoozed_until": wake }),
+    )?)?;
+    if updated["blocked_by"] != json!([venue]) || updated["snoozed_until"].is_null() {
+        return Err(format!("tasks_update answered {}", excerpt(&updated)));
+    }
+    let titles = |arguments: Value| -> Result<Vec<String>, String> {
+        let items = structured(&call_tool(&ws, "tasks_list", arguments)?)?;
+        let mut titles: Vec<String> = items["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|t| t["title"].as_str().map(str::to_string))
+            .collect();
+        titles.sort_unstable();
+        Ok(titles)
+    };
+    if titles(json!({}))? != ["Book the venue"] {
+        return Err("tasks_list listed a snoozed task".into());
+    }
+    if titles(json!({ "include_snoozed": true }))? != ["Book the venue", "Send invitations"] {
+        return Err("tasks_list with include_snoozed left a task out".into());
+    }
+    tool_error(
+        &call_tool(&ws, "tasks_complete", json!({ "id": invites }))?,
+        "Blocked by Book the venue; pass anyway to complete it",
+    )?;
+    let done = structured(&call_tool(
+        &ws,
+        "tasks_complete",
+        json!({ "id": invites, "anyway": true }),
+    )?)?;
+    if done["status"] != json!("done") {
+        return Err(format!("tasks_complete answered {}", excerpt(&done)));
+    }
+    Ok(())
+}
+
 fn tasks_assignee(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     let (_, ben, _, _) = env.identity("ben", Some("Ben Okafor"))?;

@@ -544,7 +544,8 @@ export abstract class StoreOutbox extends StoreSync {
       }
       case "task.complete":
       case "task.reopen": {
-        const task = await (entry.kind === "task.complete" ? api.completeTask(entry.id) : api.reopenTask(entry.id));
+        // The app asked about blockers before it queued the complete.
+        const task = await (entry.kind === "task.complete" ? api.completeTask(entry.id, true) : api.reopenTask(entry.id));
         this.acceptTask(task);
         break;
       }
