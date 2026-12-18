@@ -1267,9 +1267,11 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
    with its main action (with none, the first task that fits a gap, with Do
    now), and the next two rows on one line each. The tray goes. Scoped to
    .tl-main: the Routine widget reuses .tl rows. `< 341px` matches the
-   code's whole-pixel checks for a fractional width such as 340.4px. */
+   code's whole-pixel checks for a fractional width such as 340.4px.
+   The header and time-zone rules apply at any window size; the rules that
+   hide rows only outside the phone layout (NARROW in responsive.ts), where
+   the pane is the whole screen and scrolls, such as a 360px phone. */
 @container pane (width < 341px) {
-  .today-timeline > .today-tray, .tl-main > .tl-extras, .page > header.tl-head :is(.sub, .q-chip) { display: none; }
   /* The menu and the day arrows wrap rather than run past the tile. The
      .leaf-body prefix outranks the compact-tile nowrap header rule further down. */
   .leaf-body .page > header.tl-head:has(> .tl-head-menu) { flex-wrap: wrap; gap: 4px; }
@@ -1281,6 +1283,10 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
      a theme with wider buttons (tui's brackets) still fits the tile. */
   .page > .zone-notice > .tl-actions { flex: 1 1 100%; min-width: 0; margin-left: -6px; }
   .page > .zone-notice .zn-use { max-width: 100%; height: auto; white-space: normal; text-align: left; }
+}
+@media (min-width: 768px) and (min-height: 500.02px), (min-width: 768px) and (pointer: fine), (min-width: 768px) and (pointer: none) {
+@container pane (width < 341px) {
+  .today-timeline > .today-tray, .tl-main > .tl-extras, .page > header.tl-head :is(.sub, .q-chip) { display: none; }
   .tl-main > .tl-progress { display: flex; white-space: nowrap; }
   .tl-main > .tl-progress .meter { flex: 1 1 auto; min-width: 24px; }
   .tl-done-word { display: none; }
@@ -1303,6 +1309,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
     .tl-main > .tl > .tl-row:not(.now) { align-items: center; padding: 0; }
     .tl-main > .tl > .tl-row .tl-title, .tl-main .tl-now-title, .tl-main > .tl > .gap :is(.tl-pick, .tl-do-now) { min-height: 44px; }
   }
+}
 }
 .tl-routines .routine-pill { width: auto; margin: 0; padding: 6px 12px; border-radius: 999px; background: var(--surface); font-size: var(--text-sm); }
 .tl-progress { display: flex; align-items: center; gap: 10px; color: var(--ink-2); font-size: var(--text-sm); }
@@ -1705,7 +1712,9 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
    Today and Lists): projects are picked in the Filter bar, and each task is
    its checkbox, title and day. viewsScreen (screens/views.tsx) sets
    .lists-page; a :has() test for the project bar here would restyle the
-   whole document on every insert (see .gate.with-band). */
+   whole document on every insert (see .gate.with-band). Not in the phone
+   layout, as for Today above. */
+@media (min-width: 768px) and (min-height: 500.02px), (min-width: 768px) and (pointer: fine), (min-width: 768px) and (pointer: none) {
 @container pane (width < 341px) {
   .page > .project-bar { display: none; }
   .page.lists-page .vcard .vbody { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 6px; }
@@ -1720,6 +1729,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
   @media (pointer: coarse) {
     .page.lists-page > header .actions button { min-width: 44px; }
   }
+}
 }
 
 /* Tag screen */

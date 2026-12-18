@@ -19,7 +19,7 @@ import { CalendarClock, ChevronDown, ListFilter, Plus, Repeat, UserRound, Users 
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { ViewPicker } from "~/ui/view-picker";
 import { EmptyState } from "~/ui/empty-state";
-import { COMPACT_SCREEN_WIDTH, atMost, useBox, useTileSize } from "~/ui/responsive";
+import { COMPACT_SCREEN_WIDTH, NARROW, atMost, useBox, useMedia, useTileSize } from "~/ui/responsive";
 
 // Every task in one of the views. The chosen view is a workspace
 // preference, so the web app opens the same one.
@@ -141,11 +141,13 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
   const projects = () => store().projectList;
   // The width of the pane holding the page, read again whenever the page
   // resizes; app.css keys the same narrow pane off the `pane` container.
-  // A pane that narrow shows the list.
+  // A pane that narrow shows the list, except in the phone layout, where
+  // the pane is the whole screen.
   let head: HTMLElement | undefined;
   const page = useBox(() => head?.parentElement ?? undefined);
+  const phone = useMedia(NARROW);
   const narrow = createMemo(() => {
-    if (!page().width) return false;
+    if (phone() || !page().width) return false;
     const pane = Math.floor(head?.closest(".leaf-body")?.getBoundingClientRect().width ?? 0);
     return pane > 0 && pane <= COMPACT_SCREEN_WIDTH;
   });
