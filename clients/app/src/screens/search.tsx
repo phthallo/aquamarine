@@ -13,6 +13,7 @@ import { FAMILIES, UPDATED, anyFilter, familyWords, filterWords, flipped, update
 import { RecordRow } from "~/ui/record-row";
 import { EmptyState } from "~/ui/empty-state";
 import { TaskRow } from "./tasks";
+import { createListSelection, SelectionSlot } from "../views/selection";
 import { LoadState } from "./load_state";
 import { draggable } from "../dnd";
 import { editedAt, fmtDate, fmtRelative, noteTitle } from "../format";
@@ -73,6 +74,8 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
   const [asking, setAsking] = createSignal(false);
   const [filters, setFilters] = createSignal<SearchFilters>({});
   const store = useStore(props.store);
+  // Notes and tasks found can be selected several at a time.
+  const selection = createListSelection();
   // Fetched again when the server is back after being offline.
   const [askSettings, { refetch: refetchAsk }] = createResource(() => !store().offline || null, () => props.store.api.askSettings().catch(() => null));
   const canAsk = () => !!askSettings()?.ai_enabled && !!askSettings()?.answering;
@@ -280,7 +283,7 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
         const r = () => results()!;
         return (
           // A result opened from here makes its query one of the recent searches.
-          <div class="search-results" onClick={() => noteSearched(props.store, r().query)}>
+          <div class="search-results" ref={selection.attach} onClick={() => noteSearched(props.store, r().query)}>
             <Show when={total() === 0 && !searching()}><EmptyState title={r().query ? `Nothing matches “${r().query}”` : "Nothing matches these filters"} /></Show>
             <Show when={r().pages.length}>
               <section class="section">
@@ -296,7 +299,8 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
                 <h2>Tasks <span class="count">{r().tasks.length}</span></h2>
                 <For each={r().tasks}>{(t) => (
                   <>
-                    <TaskRow store={props.store} task={t} showDue showParent />
+                    {/* The task's record menu, with its Select, for a right-click or a finger's hold. */}
+                    <div style={{ display: "contents" }} data-ref={`task:${t.id}`}><TaskRow store={props.store} task={t} showDue showParent /></div>
                     <Show when={t.snippet}>{(line) => <p class="task-snippet"><Snippet text={line()} query={r().query} /></p>}</Show>
                   </>
                 )}</For>
@@ -340,6 +344,7 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
           </div>
         );
       }}</Show>
+      <SelectionSlot list={selection} store={props.store} />
     </>
   );
 }

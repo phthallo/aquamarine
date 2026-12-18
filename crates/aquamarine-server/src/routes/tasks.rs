@@ -1952,13 +1952,17 @@ async fn autoplan(
             .filter_map(|id| Uuid::parse_str(id).ok())
             .collect()
     });
+    let replan = params
+        .get("replan")
+        .and_then(params::boolean)
+        .unwrap_or(false);
     let mut proposal = plan(
         &mut tx,
         &ws,
         &ctx.account.preferences,
         from,
         to,
-        only.as_deref(),
+        only.as_deref().map(|ids| Only { ids, replan }),
         &fixed,
     )
     .await?;
@@ -2136,6 +2140,14 @@ impl Past {
     }
 }
 
+/// The tasks a plan may place, named by the caller. With `replan`, an open
+/// task whose time has already passed ("Reset my day") is planned again too.
+#[derive(Clone, Copy)]
+struct Only<'a> {
+    ids: &'a [Uuid],
+    replan: bool,
+}
+
 /// `Planner#plan!` without the writes: highest priority first, nearest due
 /// date first, undated last; each task takes the earliest work day it fits,
 /// days already past skipped. A dated task is never placed after its due
@@ -2148,7 +2160,7 @@ async fn plan(
     preferences: &Value,
     from: NaiveDate,
     to: NaiveDate,
-    only: Option<&[Uuid]>,
+    only: Option<Only<'_>>,
     fixed: &[(Uuid, NaiveDateTime)],
 ) -> Result<Proposal, ApiError> {
     let today = time::today(ws.zone);
@@ -2175,10 +2187,12 @@ async fn plan(
         return Ok(proposal);
     }
     // Left out: tasks waiting for an open task, and tasks snoozed past the
-    // last day. `id` last so ties come out in the same order on every run.
+    // last day. With `replan`, a task whose time has passed is in too.
+    // `id` last so ties come out in the same order on every run.
+    let replan = only.is_some_and(|o| o.replan);
     let candidates = sqlx::query(&format!(
         "SELECT {COLUMNS} FROM tasks WHERE account_id = $1 AND parent_id IS NULL \
-         AND status <> 'done' AND scheduled_at IS NULL \
+         AND status <> 'done' AND (scheduled_at IS NULL OR ($3 AND scheduled_at < $4)) \
          AND (snoozed_until IS NULL OR snoozed_until < $2) \
          AND NOT EXISTS (SELECT 1 FROM tasks b WHERE b.id = ANY(tasks.blocked_by) \
            AND b.status <> 'done') \
@@ -2186,6 +2200,8 @@ async fn plan(
     ))
     .bind(ws.account_id)
     .bind(day_range(to, ws.zone).1)
+    .bind(replan)
+    .bind(time::now())
     .fetch_all(&mut *conn)
     .await?;
     let mut tasks = rows(&candidates)?;
@@ -2196,7 +2212,7 @@ async fn plan(
             .insert(task.id, past.planned_minutes(task, ws));
     }
     if let Some(only) = only {
-        tasks.retain(|task| only.contains(&task.id));
+        tasks.retain(|task| only.ids.contains(&task.id));
     }
     if !fixed.is_empty() {
         let wanted = |task: &Stored| fixed.iter().find(|(id, _)| *id == task.id).map(|f| f.1);

@@ -58,6 +58,8 @@ export interface ViewOptions {
   // Filters are narrowing the tasks, so an empty List says so instead of
   // offering a place to add one.
   filtered?: boolean;
+  // The view's element, such as for a selection (views/selection.tsx).
+  ref?: (el: HTMLElement) => void;
 }
 
 // The classes for a tag chip, tinted when the workspace gave the tag a colour.
@@ -209,7 +211,7 @@ export function TaskView(props: { view: string; tasks: Task[] } & ViewOptions) {
     if (kept && had instanceof HTMLElement) queueMicrotask(() => { if (had.isConnected && (!document.activeElement || document.activeElement === document.body)) had.focus({ preventScroll: true }); });
     return out;
   };
-  return <div class={`view view-${id()}`} onPointerLeave={settle}>{draw()}</div>;
+  return <div ref={(el) => props.ref?.(el)} class={`view view-${id()}`} onPointerLeave={settle}>{draw()}</div>;
 }
 
 // Views -------------------------------------------------------------------

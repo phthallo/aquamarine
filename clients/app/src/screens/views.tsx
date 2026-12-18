@@ -9,14 +9,15 @@ import type { Task } from "../types";
 import { attempt, finishTask, undoNote } from "../notify";
 import { openJournalEntry } from "../journal_link";
 import { PendingTasks, TaskChanges } from "./ai_inline";
-import { autoplanSheet } from "./autoplan";
+import { autoplanSheet, resetMyDay } from "./autoplan";
+import { createListSelection, SelectionSlot } from "../views/selection";
 import { ProjectBar } from "./projects";
 import { DraftNotice } from "./tasks";
 import { VIEWS, SHOWS_DONE, isViewId, planMove, recentlyDone, TaskView, type ViewId, type Patch } from "../views/task_views";
 import { EMPTY_FILTER, normalizeFilter, filterActive, filterCount, filterTasks, ownedTasks, tagNames, taskOwner, FilterBar, type TaskFilter, type TaskOwner } from "../views/task_filters";
 import { isSnoozed } from "../views/task_meta";
 import { Segmented } from "~/ui/segmented";
-import { CalendarClock, ChevronDown, ListFilter, Plus, Repeat, UserRound, Users } from "lucide-solid";
+import { CalendarClock, ChevronDown, ListFilter, Plus, Repeat, RotateCcw, UserRound, Users } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { ViewPicker } from "~/ui/view-picker";
 import { EmptyState } from "~/ui/empty-state";
@@ -127,11 +128,11 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
   const setOwner = (next: TaskOwner) => attempt(() => props.store.updatePreferences({ task_owner: next }));
   // The preview takes a moment to arrive; a second click would ask twice.
   const [planning, setPlanning] = createSignal(false);
-  async function plan() {
+  async function plan(run = () => autoplanSheet(props.store, undefined, undefined, filterActive(filter()) ? shown().map((t) => t.id) : undefined)) {
     setPlanning(true);
-    const only = filterActive(filter()) ? shown().map((t) => t.id) : undefined;
-    try { await autoplanSheet(props.store, undefined, undefined, only); } finally { setPlanning(false); }
+    try { await run(); } finally { setPlanning(false); }
   }
+  const selection = createListSelection();
   // Snoozed tasks show only under the All filter until they wake.
   const [now, setNow] = createSignal(Date.now());
   const ticker = setInterval(() => setNow(Date.now()), 60_000);
@@ -179,7 +180,8 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
               <Show when={filterCount(filter())}><span class="badge" aria-hidden="true">{filterCount(filter())}</span></Show>
             </Button>
             <OverflowMenu actions={[
-              { label: "Autoplan", icon: CalendarClock, collapse: "medium", title: store().offline ? "Needs a connection" : "Schedule unscheduled tasks into today's free time", disabled: store().offline || planning(), run: plan },
+              { label: "Autoplan", icon: CalendarClock, collapse: "medium", title: store().offline ? "Needs a connection" : "Schedule unscheduled tasks into today's free time", disabled: store().offline || planning(), run: () => plan() },
+              { label: "Reset my day", icon: RotateCcw, collapse: "full", ...(store().offline && { title: "Needs a connection" }), disabled: store().offline || planning(), run: () => plan(() => resetMyDay(props.store)) },
               { label: "Routines", icon: Repeat, collapse: "full", run: () => props.nav.open("routines") },
               ...(ownerInMenu() ? [owner() === "mine"
                 ? { label: "Show everyone's tasks", icon: Users, collapse: "full" as const, run: () => setOwner("everyone") }
@@ -219,6 +221,7 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
         </EmptyState>
       }>
       <TaskView
+        ref={selection.attach}
         view={shownView()}
         tasks={drawn()}
         filtered={filterActive(filter())}
@@ -240,6 +243,7 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
         pageTitle={(id) => store().pages.get(id)?.title}
         onSource={(task) => openJournalEntry((route) => props.nav.go(route), task.page_id!, task.source_anchor)}
       />
+      <SelectionSlot list={selection} store={props.store} />
       </Show>
     </>
   );

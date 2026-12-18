@@ -102,7 +102,7 @@ Clicking a tag chip on a card opens that tag's screen. Clicking a project chip o
 
 | Variant | Set at the start | Changed while extended |
 |---|---|---|
-| Ctrl, Cmd, Shift or Alt on a click that opens a screen | Not applicable to cards: a card click opens the task editor at once. | No effect. |
+| Ctrl, Cmd, Shift or Alt on a click that opens a screen | Ctrl or Cmd and Shift select the card instead of opening it ([multi-select](multi-select.md)). Alt does nothing more: a card click opens the task editor at once. | No effect. |
 | "Task view" preference (per member) | Decides the view when the route names none. | Changing it elsewhere does not change a screen already open. |
 | "Week starts" preference | Decides where the week ends in List and Skyline, and the first column of Calendar. | Takes effect on the next draw. |
 | "Clock" and workspace time zone | Decide the clock times and the day of a scheduled task. | Take effect on the next draw. |

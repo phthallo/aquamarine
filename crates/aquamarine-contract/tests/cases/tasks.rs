@@ -20,6 +20,7 @@ pub const CASES: &[Case] = &[
     case("tasks/reorder", reorder),
     case("tasks/autoplan", autoplan),
     case("tasks/autoplan-preview", autoplan_preview),
+    case("tasks/autoplan-replan", autoplan_replan),
     case("tasks/autoplan-apply-times", autoplan_apply_times),
     case("tasks/autoplan-limits", autoplan_limits),
     case("tasks/snooze-and-blocked-by", snooze_blocked),
@@ -654,6 +655,31 @@ fn autoplan_preview(env: &Env) -> Outcome {
     over.same("/placements", json!([]))?;
     over.same("/unplaced", json!([]))?;
     preview.same("/past", json!(false))
+}
+
+/// A task whose time has passed is left out of a plan, unless it is named
+/// in `task_ids` with `replan` ("Reset my day").
+fn autoplan_replan(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    work_days(&ws, None)?;
+    let missed = ws.create(
+        "/tasks",
+        json!({ "title": "Call the bank", "duration_minutes": 30,
+                "scheduled_at": format!("{}T09:00:00Z", today() - chrono::Days::new(3)) }),
+    )?;
+    let day = (today() + chrono::Days::new(2)).to_string();
+    let ask = |replan: bool| {
+        ws.post(
+            "/tasks/autoplan",
+            json!({ "from": day, "to": day, "preview": true, "task_ids": [missed], "replan": replan }),
+        )
+    };
+    let plain = ask(false)?;
+    env.expect(&plain, "tasks_autoplan_preview")?;
+    plain.same("/placements", json!([]))?;
+    let again = ask(true)?;
+    env.expect(&again, "tasks_autoplan_preview")?;
+    again.same("/placements/0/id", json!(missed))
 }
 
 /// Applying with the preview's placements saves them at the previewed

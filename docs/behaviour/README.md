@@ -189,7 +189,8 @@ Documents are grouped by how the user meets them. Each line is one planned docum
 - tasks/recurrence.md: repeating tasks.
 - tasks/inbox.md: the status `inbox`, the Unscheduled count and the Unscheduled filter of Lists.
 - tasks/projects.md: creating, ordering, archiving and restoring projects in the project row of Lists.
-- tasks/autoplan.md: planning the day's tasks into the calendar.
+- tasks/autoplan.md: planning the day's tasks into the calendar, and "Reset my day".
+- tasks/multi-select.md: selecting several tasks or notes and acting on them at once.
 
 ### Calendar
 
@@ -351,6 +352,7 @@ Each kept test in the [test purge](../rewrite/test-purge.md) is linked from the 
 | tasks/inbox | drafted |
 | tasks/projects | drafted |
 | tasks/autoplan | drafted |
+| tasks/multi-select | drafted |
 | calendar/calendar-views | drafted |
 | calendar/calendar-events | drafted |
 | calendar/feeds | drafted |

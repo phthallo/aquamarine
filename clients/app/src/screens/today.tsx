@@ -1,9 +1,9 @@
 import { createSignal, Show, type JSX } from "solid-js";
-import { CalendarClock } from "lucide-solid";
+import { CalendarClock, RotateCcw } from "lucide-solid";
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
-import { autoplanSheet } from "./autoplan";
+import { autoplanSheet, resetMyDay } from "./autoplan";
 import { TimelineScreen } from "./today_timeline";
 
 export function Section(props: { title: string; count?: number; children: JSX.Element }) {
@@ -19,15 +19,16 @@ export function Today(props: { store: Store; nav: Nav }) {
   const store = useStore(props.store);
   // The preview takes a moment to arrive; a second click would ask twice.
   const [planning, setPlanning] = createSignal(false);
-  async function plan() {
+  async function plan(run = () => autoplanSheet(props.store, store().today?.date)) {
     setPlanning(true);
-    try { await autoplanSheet(props.store, store().today?.date); } finally { setPlanning(false); }
+    try { await run(); } finally { setPlanning(false); }
   }
 
   return (
     <TimelineScreen store={props.store} nav={props.nav} actions={(_, isToday) => isToday ? [
       // Autoplan fills today's free time; other days have none to fill from here.
-      { label: "Autoplan", icon: CalendarClock, collapse: "medium" as const, title: store().offline ? "Needs a connection" : "Schedule unscheduled tasks into today's free time", disabled: store().offline || planning(), run: plan }
+      { label: "Autoplan", icon: CalendarClock, collapse: "medium" as const, title: store().offline ? "Needs a connection" : "Schedule unscheduled tasks into today's free time", disabled: store().offline || planning(), run: () => plan() },
+      { label: "Reset my day", icon: RotateCcw, collapse: "full" as const, ...(store().offline && { title: "Needs a connection" }), disabled: store().offline || planning(), run: () => plan(() => resetMyDay(props.store)) }
     ] : []} />
   );
 }

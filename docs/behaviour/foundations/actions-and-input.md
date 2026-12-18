@@ -81,7 +81,7 @@ A new click anywhere ends the previous click's waiting window, so the earlier op
 
 | Variant | Set at the start | Changed while extended |
 |---|---|---|
-| Ctrl or Cmd, Shift, Alt held on a click that opens | Opens at once in the current tab, with no double-click wait. Features may give the modified click its own meaning. | No effect: the click has already happened. |
+| Ctrl or Cmd, Shift, Alt held on a click that opens | Opens at once in the current tab, with no double-click wait. Features may give the modified click its own meaning: on a row of a task view, the note tree or search results, Ctrl or Cmd and Shift select it instead ([multi-select](../tasks/multi-select.md)). | No effect: the click has already happened. |
 | Middle click | On a tab, closes it. Elsewhere follows the browser or system default. | No effect. |
 | Right click | Opens the row's context menu. Never starts a drag. | No effect. |
 | Finger or pen hold and lift on any row with a menu | Opens the same menu: a sheet with the record's title on a phone, under the lifted row on a tablet ([hold menu](drag-and-drop.md#the-hold-menu)). | No effect. |

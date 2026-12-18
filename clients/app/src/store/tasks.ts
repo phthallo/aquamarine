@@ -92,9 +92,10 @@ export abstract class StoreTasks extends StoreCalendar {
   }
 
   // What Autoplan would place in the days from `from` to `to`, saving
-  // nothing. With `taskIds`, only those tasks are considered.
-  autoplanPreview(from?: string, to?: string, taskIds?: string[]) {
-    return this.api.autoplan(from, to, { preview: true, ...(taskIds && { task_ids: taskIds }) });
+  // nothing. With `taskIds`, only those tasks are considered; with
+  // `replan`, also those of them whose time has passed.
+  autoplanPreview(from?: string, to?: string, taskIds?: string[], { replan = false } = {}) {
+    return this.api.autoplan(from, to, { preview: true, ...(taskIds && { task_ids: taskIds }), ...(replan && { replan }) });
   }
 
   // Schedules unscheduled open tasks into the free time of the days from

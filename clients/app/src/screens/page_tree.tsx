@@ -1,5 +1,6 @@
 import { createMemo, createSignal, onCleanup, onMount, For, Show } from "solid-js";
-import { Archive, ChevronRight, Copy, Ellipsis, FilePlus, FileText, Folder, FolderInput, FolderOpen, FolderPlus, LayoutDashboard, LayoutTemplate, PanelTop, Pencil, Smile, Star, Trash2 } from "lucide-solid";
+import { Dynamic } from "solid-js/web";
+import { Archive, CheckSquare, ChevronRight, Copy, Ellipsis, FilePlus, FileText, Folder, FolderInput, FolderOpen, FolderPlus, LayoutDashboard, LayoutTemplate, PanelTop, Pencil, Smile, Star, Trash2 } from "lucide-solid";
 import { setTemplate } from "./templates";
 import { useStore } from "../solid";
 import type { Store } from "../store";
@@ -16,6 +17,8 @@ import { pickIcon } from "./icon_picker";
 import { EmptyState } from "~/ui/empty-state";
 import { archivePage, duplicatePage } from "./page_actions";
 import { renameNote, skippedLinksNote } from "../note_rename";
+import { SEPARATOR, isGroup, type Action, type MenuEntry } from "../actions/action";
+import { createListSelection, SelectionSlot } from "../views/selection";
 import {
   ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuSub, ContextMenuSubContent, ContextMenuSubTrigger, ContextMenuTrigger
 } from "~/ui/context-menu";
@@ -78,8 +81,10 @@ export function movePage(store: Store, id: string, parentId: string | null) {
 // Pages, folders and sections. Loose folders and pages come first, then
 // each section with what it holds. Pages and folders drag onto a folder or
 // section to move into it, or onto empty tree space to move to the top.
+// Notes and folders can be selected several at a time (views/selection.tsx).
 export function PageTree(props: TreeProps) {
   const store = useStore(props.store);
+  const selection = createListSelection({ skip: ".tree-section-head" });
   const [open, setOpen] = createSignal(loadOpen());
   const [renamingId, setRenamingId] = createSignal<string | null>(null);
   // A new folder's or section's row is replaced when its create is answered and it takes
@@ -327,10 +332,21 @@ export function PageTree(props: TreeProps) {
     );
   }
 
+  // A right-click on one of several selected rows acts on all of them.
+  const bulk = (p: Page) => {
+    const ref = { kind: "page", id: p.id };
+    return selection.count() > 1 && selection.has(ref) ? selection.menu() : null;
+  };
+
   function Menu(p: { page: Page }) {
     const noteRow = () => isNoteOrCanvas(p.page);
+    const focusRow = (e: Event) => { const el = menuRow()?.el; if (el?.isConnected) { e.preventDefault(); el.focus(); } };
     return (
-      <ContextMenuContent sheet={noteTitle(p.page)} onCloseAutoFocus={(e: Event) => { const el = menuRow()?.el; if (el?.isConnected) { e.preventDefault(); el.focus(); } }}>
+      <Show when={bulk(p.page)} fallback={
+      <ContextMenuContent sheet={noteTitle(p.page)} onCloseAutoFocus={focusRow}>
+        <Show when={p.page.kind !== "section" && !selection.has({ kind: "page", id: p.page.id })}>
+          <ContextMenuItem onSelect={() => selection.toggle({ kind: "page", id: p.page.id })}><CheckSquare size={14} />Select</ContextMenuItem>
+        </Show>
         <Show when={noteRow()} fallback={
           <>
             <ContextMenuItem onSelect={() => newPage(p.page)}><FilePlus size={14} />New note</ContextMenuItem>
@@ -385,6 +401,11 @@ export function PageTree(props: TreeProps) {
           <Show when={noteRow()} fallback={<><Trash2 size={14} />Delete</>}><Archive size={14} />Archive</Show>
         </ContextMenuItem>
       </ContextMenuContent>
+      }>{(entries) => (
+        <ContextMenuContent sheet={`${selection.count()} selected`} onCloseAutoFocus={focusRow}>
+          <BulkItems entries={entries()()} />
+        </ContextMenuContent>
+      )}</Show>
     );
   }
 
@@ -492,14 +513,16 @@ export function PageTree(props: TreeProps) {
   }
 
   return (
+    <>
     <ContextMenu onOpenChange={menuOpenChange}>
     <ContextMenuTrigger
       as="div"
       class="page-tree"
       role={top().length || starred().length ? "tree" : undefined}
       aria-label="Notes"
+      aria-multiselectable={top().length || starred().length ? "true" : undefined}
       classList={{ detail: !!props.detail }}
-      ref={(el: HTMLElement) => { treeEl = el; target(el, () => null); }}
+      ref={(el: HTMLElement) => { treeEl = el; target(el, () => null); selection.attach(el); }}
       disabled={!menuRow()}
       onContextMenu={aim}
       onPointerDown={aim}
@@ -545,6 +568,29 @@ export function PageTree(props: TreeProps) {
     </ContextMenuTrigger>
     <Show when={menuRow()?.page} keyed>{(page) => <Menu page={page} />}</Show>
     </ContextMenu>
+    <SelectionSlot list={selection} store={props.store} />
+    </>
+  );
+}
+
+// The selection's actions (actions/bulk.ts) as rows of the tree's own context menu.
+function BulkItems(props: { entries: MenuEntry[] }) {
+  const icon = (glyph: Action["glyph"]) => (glyph && typeof glyph !== "string" ? <Dynamic component={glyph} size={14} /> : null);
+  return (
+    <For each={props.entries}>{(entry) => (
+      entry === SEPARATOR ? <ContextMenuSeparator />
+        : isGroup(entry) ? (
+          <Show when={entry.items.length}>
+            <ContextMenuSub overlap gutter={4}>
+              <ContextMenuSubTrigger>{icon(entry.glyph)}{entry.label}</ContextMenuSubTrigger>
+              <ContextMenuSubContent>
+                <For each={entry.items}>{(item) => <ContextMenuItem onSelect={() => item.run()}>{item.label}</ContextMenuItem>}</For>
+              </ContextMenuSubContent>
+            </ContextMenuSub>
+          </Show>
+        )
+        : <ContextMenuItem onSelect={() => entry.run()}>{icon(entry.glyph)}{entry.label}</ContextMenuItem>
+    )}</For>
   );
 }
 

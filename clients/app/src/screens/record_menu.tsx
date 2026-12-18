@@ -11,6 +11,7 @@ import { wasmLoaded } from "../wasm";
 import { frameRecordMenus } from "../extensions/menu";
 import { recordActions } from "../actions/record";
 import { ActionMenuItems } from "../actions/menu";
+import { listAt } from "../views/selection";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 
 import type { MenuAt } from "../menu_target";
@@ -51,6 +52,7 @@ export function RecordMenu(props: { store: Store; nav: Nav; at: MenuAt; onClose:
     const found = findEvent(store(), id, starts);
     return found && (starts || !found.recurrence || (wasmLoaded() && !parseRule(found.recurrence))) ? found : undefined;
   };
+  const list = listAt(t.el);
   const context = {
     store: props.store,
     nav: props.nav,
@@ -63,12 +65,15 @@ export function RecordMenu(props: { store: Store; nav: Nav; at: MenuAt; onClose:
     up: t.kind === "task" ? rowMove(t.el, -1) : null,
     down: t.kind === "task" ? rowMove(t.el, 1) : null,
     openEvent: () => openEvent(t.el),
-    onTag: props.onTag
+    onTag: props.onTag,
+    select: list && !list.selection.has(list.ref) ? () => list.selection.toggle(list.ref) : null
   };
-  const entries = createMemo(() => recordActions(context, { task: task(), page: page(), event: event(), routine: routine(), aiEnabled: store().aiEnabled }));
+  // A right-click on one of several selected rows acts on all of them.
+  const bulk = () => (list && list.selection.count() > 1 && list.selection.has(list.ref) ? list.selection.menu() : null);
+  const entries = createMemo(() => bulk()?.() ?? recordActions(context, { task: task(), page: page(), event: event(), routine: routine(), aiEnabled: store().aiEnabled }));
 
   // On top of the menu where it is a sheet (phones).
-  const title = () => (task()?.title ?? (page() && noteTitle(page())) ?? event()?.title ?? routine()?.name
+  const title = () => (bulk() ? `${list!.selection.count()} selected` : undefined) ?? (task()?.title ?? (page() && noteTitle(page())) ?? event()?.title ?? routine()?.name
     ?? (t.kind === "project" ? store().project(id)?.name : undefined) ?? (t.el.dataset.refLabel || t.el.textContent?.trim()));
 
   return (

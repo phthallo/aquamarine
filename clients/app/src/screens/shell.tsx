@@ -6,7 +6,8 @@ import { useStore } from "../solid";
 import { QUIET_CHANGE, type Store } from "../store";
 import type { Page, Project, Routine, Task } from "../types";
 import { DayTray } from "./today_tray";
-import { createPicks, pointedRef, pointTargets, recordAt, trackPointer, type Pointed } from "../point_context";
+import { MAX_PICKED, createPicks, pointedRef, pointTargets, recordAt, trackPointer, type Pointed } from "../point_context";
+import { selectedRefs } from "../views/selection";
 import { hasContent, mergeContext } from "../ai_session";
 import { ProposalBar, ReviewBar } from "./ai_inline";
 import { effectiveAiLayout, savedAiLayout } from "../ai_layout";
@@ -270,6 +271,8 @@ export function Shell(props: { store: Store }) {
   const pickable = (e: MouseEvent) => {
     const target = e.target as Element;
     if (!s.aiEnabled || e.button !== 0 || !e.shiftKey || e.ctrlKey || e.metaKey || e.altKey || isTyping(target)) return null;
+    // A list that selects several rows takes Shift+click for a range; Ctrl+J asks about what it selected.
+    if (target.closest("[data-select-list]")) return null;
     return recordAt(target);
   };
   const onPickPress = (e: PointerEvent) => {
@@ -562,7 +565,8 @@ export function Shell(props: { store: Store }) {
       const fromAi = inAi(e.target);
       const active = document.activeElement;
       const drafting = fromAi && active instanceof HTMLTextAreaElement && !!active.value.trim();
-      const picked = picks.pointed(route());
+      const marked = picks.pointed(route());
+      const picked = marked.length ? marked : selectedRefs().slice(0, MAX_PICKED).flatMap((ref) => pointedRef(ref, "", route()) ?? []);
       const targets = picked.length || (pointAi() && !drafting) ? pointTargets({ picked, under: pointer.element(), focused: fromAi ? null : active, route: route() }) : [];
       picks.clear();
       // Pressed again over the record an empty card is about, the key closes that card.

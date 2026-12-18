@@ -1,0 +1,9 @@
+/* "Reset my day" (views/reset_day.tsx): the change set's rows read as
+   Autoplan's preview does. */
+.reset-day .uc-items { padding-left: 0; }
+.reset-day .uc-items > li > label { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
+.reset-day .uc-items .t { flex: none; min-width: 7.5em; color: var(--ink-2); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
+.reset-day .uc-items .n { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reset-day .uc-items .due { flex: none; margin-left: auto; color: var(--ink-3); font-size: var(--text-sm); }
+.reset-day .uc-items label.dropped .n { color: var(--ink-3); text-decoration: line-through; }
+.reset-day .uc-scroll, .reset-day .uc-items { max-height: min(420px, 60vh); overflow-y: auto; }

@@ -148,7 +148,19 @@ After any of these the user is on the same screen and no task is half-scheduled.
 - **A task snoozed until a time inside the range** is placed no earlier than that time, on its wake day or later. The search point of that day does not move back for it, so tasks after it can still use the morning.
 - **Recurring tasks** are planned like any other, and their next occurrences too once they exist ([recurrence](recurrence.md)).
 
+### Reset my day
+
+"Reset my day" sits under "Autoplan" in the header menu of Today and Lists. It plans again the open tasks the day has left behind: tasks due before today, tasks scheduled on an earlier day, and today's blocks that ended before now. Subtasks, snoozed tasks and tasks still blocked by an open task are left out. With none, the note "Nothing is overdue." shows and nothing opens.
+
+Otherwise a dialog titled "Reset my day" lists every such task as a change to tick: its new time today, or "Tomorrow" for one that does not fit in what is left of today's work window, then its title and "was <day>". "Change all" saves every change. With some unticked, the button reads "Accept N" and saves only those. "Dismiss all" or Escape saves nothing. The server proposes the times the same way as Autoplan, with today as the only day. A placed task with a due date before today is also due today, so it no longer counts as overdue. Tasks it cannot place today get tomorrow as their due date and lose their time.
+
+After saving, the note "Rescheduled N overdue tasks" carries "Undo", which puts every saved task back to its old date, time and length in one step. The writes go through the outbox; the proposal itself needs the server, so the item is disabled offline with the title "Needs a connection".
+
+> Technical note: the proposal is `POST /tasks/autoplan` with `preview: true`, `task_ids` and `replan: true`; without `replan`, a task that already has a time is never a candidate.
+
 ## Open questions and verification
+
+- Reset my day kept tests: contract case `tasks/autoplan-replan`; `multi_select.test.tsx` "plans the overdue tasks again, skipping snoozed and blocked ones, sends the ones that don't fit to tomorrow, and undoes them together".
 
 - Kept tests: contract cases `tasks/autoplan`, `tasks/autoplan-preview`, `tasks/autoplan-apply-times` and `tasks/autoplan-limits`. No kept test covers the client buttons, the offline state or the notes.
 

@@ -1234,7 +1234,8 @@ export function fakeServer(options = {}) {
       return json(null, 204);
     }
     // A stand-in planner: open inbox tasks by priority, one after another
-    // from 09:00 on `from` with a 5 minute gap, up to 17:00.
+    // from 09:00 on `from` with a 5 minute gap, up to 17:00. Only `task_ids`
+    // when given; with `replan` those with a time are planned again too.
     if (path === "/tasks/autoplan") {
       const from = body.from || "2026-11-03";
       const [y, m, d] = from.split("-").map(Number);
@@ -1244,7 +1245,8 @@ export function fakeServer(options = {}) {
       const unplaced = [];
       const past = (body.to || from) < "2026-11-03";
       const candidates = past ? [] : state.tasks
-        .filter((t) => t.status === "inbox" && !t.scheduled_at && !t.parent_id)
+        .filter((t) => !t.parent_id && ((t.status === "inbox" && !t.scheduled_at) || (body.replan && body.task_ids && t.status !== "done")))
+        .filter((t) => !body.task_ids || body.task_ids.includes(t.id))
         .sort((a, b) => (b.priority || 0) - (a.priority || 0) || (a.position || 0) - (b.position || 0));
       for (const t of candidates) {
         const minutes = t.duration_minutes || 30;

@@ -422,16 +422,21 @@ describe("AI layouts", () => {
     store.stop();
   });
 
-  it("beside changes: at most 20 records are picked", async () => {
+  // In a list, Shift+click selects rows (views/selection.tsx) instead of picking them.
+  it("beside changes: Ctrl+J asks about at most 20 of the rows a list selected", async () => {
     const tasks = Array.from({ length: 21 }, (_, i) => ({ id: `t${i + 1}`, title: `Task ${i + 1}`, status: "inbox", position: i, tags: [] }));
     const { store } = await open("anchored", "inbox", { tasks });
     const rows = [...content().querySelectorAll<HTMLElement>('[data-ref^="task:"]')].filter((el) => !el.parentElement?.closest("[data-ref]"));
     expect(rows).toHaveLength(21);
-    for (const row of rows) {
-      fireEvent.pointerDown(row, { button: 0, shiftKey: true, pointerId: 1 });
-      fireEvent.click(row, { button: 0, shiftKey: true });
-    }
-    expect(document.querySelectorAll(".ai-picked")).toHaveLength(20);
+    fireEvent.click(rows[0]!, { button: 0, ctrlKey: true });
+    fireEvent.click(rows[20]!, { button: 0, shiftKey: true });
+    await wait();
+    expect(content().querySelectorAll("[data-selected]")).toHaveLength(21);
+    expect(document.querySelectorAll(".ai-picked")).toHaveLength(0);
+    fireEvent.keyDown(document, { key: "j", ctrlKey: true });
+    await wait();
+    expect(document.querySelectorAll(".ai-card")).toHaveLength(1);
+    expect(store.ai.thread.also).toHaveLength(19);
     store.stop();
   });
 

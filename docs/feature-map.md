@@ -13,6 +13,8 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Reach:** sidebar item Lists; bottom nav Lists; Mod+3 / Alt+3. `tasks/<id>` opens one list; `inbox` (Unscheduled) is an optional sidebar item.
 - **Route:** `go tasks`
 - **Proof:** `task_screens.test.tsx`, `task_views.test.tsx`, `views_screen.test.tsx`, `task_filters.test.tsx`, `task_editor.test.tsx`; `node script/drive.mjs go tasks screenshot /tmp/x.png`
+- **Multi-select:** Ctrl/Cmd+click or Shift+click rows, or "Select" in a row's record menu (right-click or hold); the bar at the foot has the bulk actions. Also in the note tree and search. Proof: `multi_select.test.tsx`.
+- **Reset my day:** header menu ⋯ › "Reset my day" on Lists and Today. Proof: `multi_select.test.tsx` ("reset my day"); contract case `tasks/autoplan-replan`.
 
 ### Snooze, blocked by and estimates
 - **Reach:** the task editor's Add row, "Snooze" and "Blocked by"; the estimate shows as "About <length>" in the empty Duration choice. Blocked rows read "Blocked by <title>"; marking one done offers "Done anyway".

@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, Check, Copy, FileText, ListChecks, MessageCircle, Palette, PanelTop, Play, Plus, RotateCcw, Star, Timer, Trash2 } from "lucide-solid";
+import { ArrowDown, ArrowUp, Check, CheckSquare, Copy, FileText, ListChecks, MessageCircle, Palette, PanelTop, Play, Plus, RotateCcw, Star, Timer, Trash2 } from "lucide-solid";
 import type { Store } from "../store";
 import { isNoteOrCanvas } from "../page_kind";
 import type { CalendarEvent, Task } from "../types";
@@ -37,6 +37,8 @@ export interface RecordMenuContext {
   down: (() => void) | null;
   openEvent: () => void;
   onTag: (name: string) => void;
+  // Starts selecting with this row, in a list that can select several.
+  select?: (() => void) | null;
 }
 
 function frameAction(menu: NonNullable<RecordMenuContext["frameMenu"]>, item: FrameMenuItem): Action {
@@ -51,8 +53,10 @@ export function recordActions(c: RecordMenuContext, f: RecordFacts): MenuEntry[]
   const out: MenuEntry[] = [];
   const add = (...entries: MenuEntry[]) => out.push(...entries);
 
+  const select = c.select;
+  const selectAction: Action[] = select ? [{ label: "Select", glyph: CheckSquare, run: select }] : [];
   if (t.kind === "task") {
-    add({ label: "Open", glyph: FileText, run: () => nav.task(id) });
+    add({ label: "Open", glyph: FileText, run: () => nav.task(id) }, ...selectAction);
     const task = f.task;
     if (task) {
       const done = task.status === "done";
@@ -68,7 +72,7 @@ export function recordActions(c: RecordMenuContext, f: RecordFacts): MenuEntry[]
     }
   } else if (t.kind === "page") {
     add({ label: "Open", glyph: FileText, run: () => nav.page(id) },
-      { label: "Open in new tab", glyph: PanelTop, run: () => nav.openTab(`page/${id}`) });
+      { label: "Open in new tab", glyph: PanelTop, run: () => nav.openTab(`page/${id}`) }, ...selectAction);
     const page = f.page;
     if (page) {
       if (isNoteOrCanvas(page)) {
@@ -95,7 +99,7 @@ export function recordActions(c: RecordMenuContext, f: RecordFacts): MenuEntry[]
     }
   } else if (t.kind === "route") {
     add({ label: "Open", glyph: FileText, run: () => nav.go(t.path) },
-      { label: "Open in new tab", glyph: PanelTop, run: () => nav.openTab(t.path) });
+      { label: "Open in new tab", glyph: PanelTop, run: () => nav.openTab(t.path) }, ...selectAction);
   } else if (t.kind === "day") {
     add({ label: "New task due this day", glyph: Plus, run: () => nav.newTask({ due_on: t.date }) });
   } else if (t.kind === "link") {

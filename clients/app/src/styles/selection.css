@@ -1,0 +1,61 @@
+/* Multi-select in the task views, the note tree and search
+   (views/selection.tsx). Loaded with the bar, the first time something is
+   selected. A theme can set the --sel-* tokens. */
+
+/* A selected row: the app's selected tint. Only the focused row gets a ring.
+   Doubled to outrank the views' own row backgrounds (.view-list .vlist .vcard). */
+[data-select-list][data-select-list] [data-selected][data-selected] {
+  position: relative;
+  background: var(--sel-row, var(--accent-soft));
+  border-color: transparent;
+  border-radius: var(--radius);
+}
+/* In the note tree the open note has the same tint, so a selected row also
+   gets a dot in its left padding. */
+[data-select-list] .tree-row[data-selected]::after {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: calc(50% - 3px);
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--sel-dot, var(--accent));
+  pointer-events: none;
+}
+[data-select-list] [data-selected]:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+/* While selecting, a tap picks rows: no text selection, and no browser tap
+   flash over the title, as the row's tint already answers the tap. */
+[data-select-list][data-selecting] :is([data-lift], [data-task-id], [data-page-id]),
+[data-select-list][data-selecting] :is([data-lift], [data-task-id], [data-page-id]) * { -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+
+.sel-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: var(--z-sticky);
+  display: flex;
+  align-items: center;
+  gap: var(--sel-gap, 8px);
+  min-width: 0;
+  margin-top: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--sel-line, var(--line));
+  border-radius: var(--radius);
+  background: var(--sel-bg, var(--bg));
+  box-shadow: var(--sel-shadow, var(--shadow));
+}
+.sel-count { flex: none; color: var(--sel-count, var(--ink)); font-weight: 500; white-space: nowrap; }
+/* Too narrow for one line (the sidebar's note tree), the actions and Done
+   go under the count together. */
+.sel-bar { flex-wrap: wrap; }
+.sel-actions { display: flex; align-items: center; gap: 4px; min-width: 0; margin-left: auto; }
+.sel-bar .sel-done { flex: none; margin-left: 4px; }
+.sel-menu { max-height: min(360px, 60vh); overflow-y: auto; }
+
+/* Above the phone's bottom navigation and the keyboard. */
+:root[data-phone="on"] .sel-bar { bottom: calc(var(--kb-inset) + 8px); }
+
+/* E-ink has no tints: an underline instead, and an ink dot in the tree. */
+:root[data-eink="on"] [data-select-list][data-select-list] [data-selected][data-selected] { background: none; text-decoration: underline 2px; text-underline-offset: 3px; }
+:root[data-eink="on"] [data-select-list] .tree-row[data-selected]::after { width: 8px; height: 8px; top: calc(50% - 4px); background: var(--ink); }
+:root[data-eink="on"] .sel-bar { box-shadow: none; border: 2px solid var(--ink); }

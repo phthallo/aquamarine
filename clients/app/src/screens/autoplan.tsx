@@ -93,6 +93,13 @@ export function LeftForLater(props: { unplaced: AutoplanUnplaced[] }) {
   );
 }
 
+// "Reset my day": the overdue tasks planned again as one set of changes
+// (views/reset_day.tsx, loaded when asked for).
+export async function resetMyDay(store: Store) {
+  const { resetDaySheet } = await import("../views/reset_day");
+  await resetDaySheet(store);
+}
+
 // Autoplan from a screen without a calendar grid: previews the plan for
 // `from`..`to` (today when unset) as a list where each block can be
 // dropped, then saves the ones kept. With `taskIds`, only those tasks.

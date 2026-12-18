@@ -268,7 +268,7 @@ describe("page tree", () => {
     const item = (label: string) => [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((i) => i.textContent?.startsWith(label));
     await vi.waitFor(() => expect(item("Unstar")).toBeDefined(), { timeout: 2000 });
     const top = document.querySelector("[role=menu]")!;
-    expect([...top.querySelectorAll(":scope > [role=menuitem], :scope > [role=group] > [role=menuitem]")].map((m) => m.textContent)).toEqual(["Open", "Rename", "Unstar", "More", "Archive"]);
+    expect([...top.querySelectorAll(":scope > [role=menuitem], :scope > [role=group] > [role=menuitem]")].map((m) => m.textContent)).toEqual(["Select", "Open", "Rename", "Unstar", "More", "Archive"]);
     // The note is listed twice; renaming opens one field, in the starred row.
     item("Rename")!.focus();
     item("Rename")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));

@@ -1,5 +1,5 @@
 import { createMemo } from "solid-js";
-import { CalendarClock } from "lucide-solid";
+import { CalendarClock, RotateCcw } from "lucide-solid";
 import type { Store } from "../store";
 import type { CalendarEvent, Me, Page, Task, Today } from "../types";
 import type { Nav } from "../screens/shell";
@@ -61,7 +61,8 @@ export const NOOP_NAV: Nav = {
 };
 
 export const timelineActions = () => [
-  { label: "Autoplan", icon: CalendarClock, collapse: "medium" as const, run: () => {} }
+  { label: "Autoplan", icon: CalendarClock, collapse: "medium" as const, run: () => {} },
+  { label: "Reset my day", icon: RotateCcw, collapse: "full" as const, run: () => {} }
 ];
 
 const minutesOf = (hm: string) => {
