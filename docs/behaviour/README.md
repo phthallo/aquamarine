@@ -234,6 +234,7 @@ Documents are grouped by how the user meets them. Each line is one planned docum
 - notes/import-and-export.md: importing an Obsidian vault or zip; exporting the workspace.
 - notes/sums.md: the calculator in note lines, the answer after "=", and totals per section.
 - notes/handwriting.md: writing with a pen on a note in read mode and on a task's notes; how the ink follows the words.
+- notes/files.md: opening a PDF or an image from a note or a canvas; PDF highlights; new versions of a file and its history; annotating an image on a canvas.
 
 ### Search and AI
 
@@ -371,6 +372,7 @@ Each kept test in the [test purge](../rewrite/test-purge.md) is linked from the 
 | notes/delete-and-restore-a-page | drafted |
 | notes/page-actions | drafted |
 | notes/note-history | drafted |
+| notes/files | drafted |
 | notes/page-editor | drafted |
 | notes/page-properties | drafted |
 | notes/links-and-backlinks | drafted |

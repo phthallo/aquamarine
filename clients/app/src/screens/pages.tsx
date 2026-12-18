@@ -593,21 +593,28 @@ function PageEditor(props: PageViewProps) {
   createEffect(() => document.documentElement.toggleAttribute("data-writing", writing()));
   onCleanup(() => document.documentElement.removeAttribute("data-writing"));
 
-  function openWiki(name: string): void {
+  // `file` for an embedded file, which is never a note to make.
+  function openWiki(name: string, file = false): void {
     // A note still loading is not one to make.
     if (props.store.notesMissing && !props.store.linkTarget(name)) {
-      void props.store.allNotes().then(() => openWiki(name));
+      void props.store.allNotes().then(() => openWiki(name, file));
       return;
     }
     const target = props.store.linkTarget(name);
     if (target) props.nav.page(target.id);
-    else if (props.store.attachments.find(name)) void props.store.attachments.download(name);
+    else if (props.store.attachments.find(name)) openFile(name);
+    else if (file) return;
     else if (canvasLinkTitle(name)) props.nav.page(props.store.createPage(canvasLinkTitle(name)!, "", null, "canvas").id);
     else props.nav.newPage(name);
   }
 
-  function openLink(link: { wiki?: string; href?: string; text?: string }) {
-    if (link.wiki != null) openWiki(link.wiki);
+  // A PDF or an image opens in the file viewer, loaded with it; other files download.
+  function openFile(name: string) {
+    void import("./file_view").then((m) => m.openFile(props.store, name, props.nav));
+  }
+
+  function openLink(link: { wiki?: string; href?: string; text?: string; file?: boolean }) {
+    if (link.wiki != null) openWiki(link.wiki, !!link.file);
     else if (link.href && parseAnyRef(link.href)) openReference(props.store, props.nav, link.href, link.text || "");
     else if (link.href) void attempt(() => openExternal(link.href!));
   }
@@ -1006,7 +1013,7 @@ function PageEditor(props: PageViewProps) {
       <Show when={!proposed() && !merging()}><Show
         when={mode() !== "read" && !page()?.locked && !waitingForKeys()}
         fallback={
-          <Reader store={props.store} body={body()} backlinks={backlinks()} onEdit={edit} openLink={openLink} ink={inkTarget() ? { target: inkTarget()!, tool: inkTool, setTool: setInkTool } : null} />
+          <Reader store={props.store} body={body()} backlinks={backlinks()} onEdit={edit} openLink={openLink} openFile={openFile} ink={inkTarget() ? { target: inkTarget()!, tool: inkTool, setTool: setInkTool } : null} />
         }
       >
         <Editor
@@ -1188,7 +1195,7 @@ const VERDICT: Record<SuggestionVerdict, string> = { accepted: "Added", dismisse
 // Edit and source modes: the frontmatter fields above the editor. Tags,
 // category and date live in the frontmatter, so an edit in either place
 // shows in the other.
-function Editor(props: { store: Store; nav: Pick<Nav, "go" | "task" | "ai">; title: string; pageId: string | null; noteId: string | null; onUnplaced: (upload: Upload) => void; source: boolean; body: string; onBody: (body: string) => void; onOpen: (link: { wiki?: string; href?: string; text?: string }) => void; opened: NoteProperty[]; ref: (focus: () => void) => void; suggestRef: (openAtCaret: () => void) => void }) {
+function Editor(props: { store: Store; nav: Pick<Nav, "go" | "task" | "ai">; title: string; pageId: string | null; noteId: string | null; onUnplaced: (upload: Upload) => void; source: boolean; body: string; onBody: (body: string) => void; onOpen: (link: { wiki?: string; href?: string; text?: string; file?: boolean }) => void; opened: NoteProperty[]; ref: (focus: () => void) => void; suggestRef: (openAtCaret: () => void) => void }) {
   const store = useStore(props.store);
   const linkTarget = createMemo(() => store().linkResolver());
   const host = () => hostFor(props.store);
@@ -1347,7 +1354,7 @@ function propDate(value: string) {
   return d.getFullYear() === new Date().getFullYear() ? fmtDate(d) : fmtFullDate(d);
 }
 
-function Reader(props: { store: Store; body: string; backlinks: Page[]; onEdit: () => void; openLink: (link: { wiki?: string; href?: string; text?: string }) => void; ink: { target: Target; tool: () => MouseTool; setTool: (tool: MouseTool) => void } | null }) {
+function Reader(props: { store: Store; body: string; backlinks: Page[]; onEdit: () => void; openLink: (link: { wiki?: string; href?: string; text?: string }) => void; openFile: (name: string) => void; ink: { target: Target; tool: () => MouseTool; setTool: (tool: MouseTool) => void } | null }) {
   const store = useStore(props.store);
   const props_ = () => Object.entries(properties(props.body)).filter(([k, v]) => v.trim() && k !== "untrusted");
   const html = () => { const target = store().linkResolver(); return render(withSums(props.body), { exists: (t: string) => target(t) != null, attachment: store().attachments.lookup }); };
@@ -1355,6 +1362,8 @@ function Reader(props: { store: Store; body: string; backlinks: Page[]; onEdit: 
   let prose: HTMLDivElement | undefined;
 
   function click(e: MouseEvent) {
+    const image = (e.target as HTMLElement).closest<HTMLElement>("img[data-attachment]");
+    if (image && !image.closest("a")) return props.openFile(image.dataset.attachment!);
     const link = (e.target as HTMLElement).closest("a");
     if (!link) return;
     e.preventDefault();
@@ -1363,7 +1372,7 @@ function Reader(props: { store: Store; body: string; backlinks: Page[]; onEdit: 
     if (/^#fn(ref)?-/.test(hash)) {
       const to = prose?.querySelector(`[id="${CSS.escape(hash.slice(1))}"]`);
       if (to) glideTo(to);
-    } else if (link.dataset.attachment != null) void props.store.attachments.download(link.dataset.attachment);
+    } else if (link.dataset.attachment != null) props.openFile(link.dataset.attachment);
     else if (link.dataset.wiki != null) props.openLink({ wiki: link.dataset.wiki });
     else if (link.dataset.ref != null) props.openLink({ href: `aquamarine:${link.dataset.ref}`, text: link.dataset.label ?? link.textContent ?? "" });
     else if (/^(https?|mailto):/.test(link.getAttribute("href") || "")) openExternal(link.href);

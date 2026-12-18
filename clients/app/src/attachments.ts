@@ -26,6 +26,20 @@ export interface Attachment {
   sha256?: string;
 }
 
+// Earlier bytes of an attachment, opened on this device.
+export interface AttachmentVersion {
+  id: string;
+  content_type: string;
+  size: number;
+  sealed: boolean;
+  key?: string;
+  sha256?: string;
+  created_by: string | null;
+  // When these bytes became the file's, and when newer ones replaced them.
+  saved_at: string;
+  replaced_at: string;
+}
+
 // The pages key, as the store holds it.
 export interface AttachmentKeys {
   encrypted(): Promise<boolean>;
@@ -245,7 +259,8 @@ export class Attachments {
     this.complete = list.length === rows.filter((r) => r.sealed || r.name).length;
     const same = list.length === this.byId.size && list.every((a) => {
       const known = this.byId.get(a.id);
-      return known?.name === a.name && known.key === a.key && known.content_type === a.content_type;
+      // A new version keeps the id and name but not the bytes.
+      return known?.name === a.name && known.key === a.key && known.content_type === a.content_type && known.sha256 === a.sha256 && known.size === a.size;
     });
     this.plainLeft = this.host.keys().sealing() ? rows.filter((r) => !r.sealed && r.name).length : 0;
     // An earlier run on any device that stopped part way is finished here.
@@ -394,6 +409,81 @@ export class Attachments {
     if (!account || !attachment.key) throw new Error("no key for this file");
     return decryptFile(decode(attachment.key), raw, aad(account, attachment.id));
   }
+
+  // Uploads `file` as a new version of `attachment`, under the same id and
+  // name; the bytes it held become the earlier version `kept`. A sealed
+  // file's new bytes get a key of their own, sealed for its id like the first.
+  async replace(attachment: Attachment, file: Blob): Promise<{ attachment: Attachment; kept: string }> {
+    const api = this.host.api();
+    const keys = this.host.keys();
+    const account = this.host.account();
+    const version = crypto.randomUUID();
+    const type = file.type || attachment.content_type || "application/octet-stream";
+    let row: StoredAttachment;
+    if (!attachment.sealed) {
+      row = await api.replaceAttachment(attachment.id, version, {}, file, type);
+    } else {
+      if (!account) throw new Error("No workspace is open.");
+      const raw = randomBytes(KEY_BYTES);
+      const plain = new Uint8Array(await file.arrayBuffer());
+      const sha256 = await digest(plain);
+      const body = await encryptFile(raw, plain, aad(account, attachment.id));
+      const sealed = await keys.seal(attachment.id, { name: attachment.name, content_type: type, key: encode(raw), sha256 });
+      row = await api.replaceAttachment(attachment.id, version, { ciphertext: sealed.ciphertext, key_version: String(sealed.key_version) }, body, "application/octet-stream");
+    }
+    const [made] = await this.opened([row], keys);
+    if (!made) throw new Error("could not open the uploaded file's details");
+    this.put(made);
+    this.changed();
+    return { attachment: made, kept: version };
+  }
+
+  // The file's earlier versions, newest first. A sealed version whose key
+  // this device cannot open is left out.
+  async versions(attachment: Attachment): Promise<AttachmentVersion[]> {
+    const rows = await this.host.api().attachmentVersions(attachment.id);
+    const sealed = rows.filter((r) => r.sealed);
+    const keys = this.host.keys();
+    // Sealed for the attachment's id, as its own details are.
+    const data = sealed.length
+      ? await keys.open(sealed.map((r) => ({ id: attachment.id, name: null, content_type: r.content_type, size: r.size, sha256: r.sha256, sealed: true, ciphertext: r.ciphertext!, key_version: r.key_version!, created_at: r.created_at }))).catch(() => sealed.map(() => null))
+      : [];
+    const open = new Map(sealed.map((r, i) => [r.id, data[i]]));
+    const out: AttachmentVersion[] = [];
+    for (const r of rows) {
+      const base = { id: r.id, size: r.size, saved_at: r.saved_at, replaced_at: r.created_at, created_by: r.created_by };
+      if (!r.sealed) { out.push({ ...base, content_type: r.content_type, sealed: false, sha256: r.sha256 }); continue; }
+      const d = open.get(r.id);
+      if (d && typeof d.key === "string") {
+        out.push({ ...base, content_type: typeof d.content_type === "string" ? d.content_type : "application/octet-stream", sealed: true, key: d.key, ...(typeof d.sha256 === "string" ? { sha256: d.sha256 } : {}) });
+      }
+    }
+    return out;
+  }
+
+  // An earlier version's bytes as they were added.
+  async versionBytes(attachment: Attachment, version: AttachmentVersion): Promise<Uint8Array> {
+    const blob = await this.host.api().attachmentVersionBytes(attachment.id, version.id);
+    const raw = new Uint8Array(await blob.arrayBuffer());
+    if (!version.sealed) return raw;
+    const account = this.host.account();
+    if (!account || !version.key) throw new Error("no key for this version");
+    return decryptFile(decode(version.key), raw, aad(account, attachment.id));
+  }
+
+  // Makes `version` the file's bytes again. Answers the id of the version
+  // the replaced bytes became, which restoring undoes this.
+  async restore(attachment: Attachment, version: string): Promise<{ attachment: Attachment; kept: string }> {
+    const kept = crypto.randomUUID();
+    const row = await this.host.api().restoreAttachmentVersion(attachment.id, version, kept);
+    const [made] = await this.opened([row]);
+    if (!made) throw new Error("could not open the restored file's details");
+    this.put(made);
+    this.changed();
+    return { attachment: made, kept };
+  }
+
+  get(id: string): Attachment | null { return this.byId.get(id) ?? null; }
 
   // For the Markdown renderer: the file `name` names, with its blob URL
   // once loaded. Asking starts the load; the store changes when it ends.

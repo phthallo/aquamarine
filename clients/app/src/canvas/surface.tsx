@@ -27,7 +27,7 @@ import { colourStyle, customLine } from "./colour";
 import { COLOURS, ConnectBar, PointMenu, SelectionBar, ZoomPill, type MenuEntry } from "./controls";
 import { anchor, arrowPoints, Edges, facingSides, labelAt, snapEnd, type Point } from "./edges";
 import { allArrows, freeArrows, isFree, moveEnd, putArrow, writeArrows } from "./arrows";
-import { backgroundOf, BACKGROUNDS, baseName, fileNoteTitle, nodeField, parseCanvas, presetVar, serializeCanvas, shapeOf, type Arrow, type ArrowEnd, type Canvas, type CanvasNode, type Side } from "./model";
+import { backgroundOf, BACKGROUNDS, baseName, fileNoteTitle, imageOf, nodeField, parseCanvas, presetVar, serializeCanvas, shapeOf, type Arrow, type ArrowEnd, type Canvas, type CanvasNode, type Side } from "./model";
 import { pressTool, type Tool } from "./pen_input";
 import { palm, PEN_NEAR_MS, TouchGestures, type Gesture } from "./touch";
 import { tick } from "../ui/haptics";
@@ -104,6 +104,9 @@ export interface SurfaceProps {
   // The canvas the view is kept for: a surface opened again with the same
   // key, such as after the list view, shows the last view, not the opening fit.
   viewKey?: string | null | undefined;
+  // The address of the attachment the canvas is drawn over (IMAGE_FIELD),
+  // or null while it loads or is missing.
+  imageUrl?: ((file: string) => string | null) | undefined;
 }
 
 // The last view of each canvas, for this session.
@@ -190,6 +193,9 @@ export default function Surface(props: SurfaceProps) {
   const empty: Canvas = { nodes: [], edges: [] };
   let sent = props.body;
   const [canvas, setCanvas] = createSignal<Canvas>(parseCanvas(props.body) ?? empty);
+  const image = createMemo(() => imageOf(canvas()));
+  // Fits take in the image the canvas is drawn over.
+  const imageBoxes = (): Box[] => { const i = image(); return i ? [{ x: 0, y: 0, width: i.width, height: i.height }] : []; };
   const [size, setSize] = createSignal({ width: 0, height: 0 });
   // Surface px from the top that the page's floating title and actions
   // (.canvas-head, screens/pages.tsx) cover, plus a gap; the selection bar stays below.
@@ -371,7 +377,7 @@ export default function Surface(props: SurfaceProps) {
       fitted = true;
       const nodes = canvas().nodes;
       const kept = props.viewKey ? keptViews.get(props.viewKey) : undefined;
-      setFittedView(kept ?? openingView(nodes, nodes.filter((n) => n.type !== "group"), r.width, r.height, narrow(), 16, FIT_PAD));
+      setFittedView(kept ?? openingView([...nodes, ...imageBoxes()], nodes.filter((n) => n.type !== "group"), r.width, r.height, narrow(), 16, FIT_PAD));
     }
   };
   createEffect(() => {
@@ -1241,7 +1247,7 @@ export default function Surface(props: SurfaceProps) {
     setSelected(new Set(nodes.map((n) => n.id)));
   }
 
-  const fitView = (boxes: readonly Box[] = canvas().nodes) => fit(boxes, size().width, size().height, FIT_PAD);
+  const fitView = (boxes: readonly Box[] = [...canvas().nodes, ...imageBoxes()]) => fit(boxes, size().width, size().height, FIT_PAD);
   function zoomToSelection() {
     const sel = itemBoxes(canvas(), selectedItems());
     if (sel.length) setView(fitView(sel));
@@ -1602,6 +1608,11 @@ export default function Surface(props: SurfaceProps) {
         <canvas ref={setRectsEl} class="canvas-rects" style={{ width: `${size().width}px`, height: `${size().height}px` }} />
       </Show>
       <div class="canvas-world" data-level={level()} style={{ transform: transformCss(view()), "--canvas-zoom": String(settledZoom()) }}>
+        <Show when={image()}>{(img) => (
+          <Show when={props.imageUrl?.(img().file)} fallback={<div class="canvas-image canvas-image-missing" style={{ width: `${img().width}px`, height: `${img().height}px` }} />}>{(url) => (
+            <img class="canvas-image" src={url()} alt="" draggable={false} style={{ width: `${img().width}px`, height: `${img().height}px` }} />
+          )}</Show>
+        )}</Show>
         {/* By id, so a moved or edited card keeps its element and what is in it. */}
         <For each={domIdList()}>
           {(id) => {
@@ -1662,7 +1673,7 @@ export default function Surface(props: SurfaceProps) {
         </For>
         {props.ink?.(inkSlot)}
       </div>
-      <Show when={!canvas().nodes.length}>
+      <Show when={!canvas().nodes.length && !image()}>
         <EmptyState
           size="line"
           class="canvas-empty"

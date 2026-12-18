@@ -17,6 +17,10 @@ pub const CASES: &[Case] = &[
     case("sealed/calendar-events-from-a-device", calendar_events),
     case("sealed/attachments-from-a-device", attachments),
     case("sealed/attachments-move-to-a-new-key", attachments_rekey),
+    case(
+        "sealed/pdf-versions-and-highlights-stay-sealed",
+        pdf_and_highlights,
+    ),
     case("sealed/ai-event-accepted-in-the-app", ai_event),
     case("sealed/key-token-create", key_token_create),
     case("sealed/key-token-opens-and-seals", key_token_ring),
@@ -432,6 +436,133 @@ fn attachments(env: &Env) -> Outcome {
         Body::Raw("application/octet-stream", &bytes),
     )?
     .refused(422, "Key version must be 1, the current key")
+}
+
+/// A sealed PDF, its versions and its highlights reach the server only as
+/// the device sealed them: a plain version or a plain highlight is
+/// refused, and nothing the server stores holds the file's name, its text
+/// or a highlighted passage.
+fn pdf_and_highlights(env: &Env) -> Outcome {
+    const QUOTE: &str = "Quarterly figures fell short";
+    let sealed = sealed_workspace(env)?;
+    let ws = &sealed.ws;
+    let id = Uuid::new_v4().to_string();
+    let meta = |key: &str| {
+        seal(
+            &sealed.pages,
+            ws,
+            "pages",
+            &id,
+            json!({ "name": "report.pdf", "content_type": "application/pdf", "key": key }),
+        )
+    };
+    // The bytes as the device encrypts them, never "%PDF-".
+    let first = crypto::random::<96>().to_vec();
+    ws.call(
+        "POST",
+        &format!(
+            "/attachments?id={id}&key_version=1&ciphertext={}",
+            meta("a")?
+        ),
+        Body::Raw("application/octet-stream", &first),
+    )?
+    .status(201)?;
+    let plain = format!("%PDF-1.7 {QUOTE}");
+    ws.call(
+        "PUT",
+        &format!("/attachments/{id}?version={}", Uuid::new_v4()),
+        Body::Raw("application/pdf", plain.as_bytes()),
+    )?
+    .refused(
+        422,
+        "This file is end-to-end encrypted, so a new version must be encrypted on the device",
+    )?;
+    let second = crypto::random::<96>().to_vec();
+    let version = Uuid::new_v4().to_string();
+    let made = ws.call(
+        "PUT",
+        &format!(
+            "/attachments/{id}?version={version}&key_version=1&ciphertext={}",
+            meta("b")?
+        ),
+        Body::Raw("application/octet-stream", &second),
+    )?;
+    made.status(200)?;
+    made.same("/name", Value::Null)?;
+    made.same("/content_type", json!("application/octet-stream"))?;
+    let list = ws.get(&format!("/attachments/{id}/versions"))?;
+    list.same("/versions/0/id", json!(version))?;
+    list.same("/versions/0/sealed", json!(true))?;
+    expect_open(
+        &sealed.pages,
+        ws,
+        (CORE, "pages"),
+        &json!({ "id": id, "ciphertext": list.at("/versions/0/ciphertext") }),
+        "key",
+        json!("a"),
+    )?;
+    if ws
+        .get(&format!("/attachments/{id}/versions/{version}"))?
+        .bytes
+        != first
+    {
+        return Err("the earlier version's bytes are not the ones sent".into());
+    }
+
+    extensions::install(ws, "highlights")?;
+    env.exec(
+        sqlx::query(
+            "UPDATE extension_installs SET encrypted_collections = '{\"highlights\": 1}' \
+             WHERE account_id = $1 AND extension_id = 'highlights'",
+        )
+        .bind(ws.account_id),
+    )?;
+    let highlights = "/extensions/highlights/records/highlights";
+    ws.post(
+        highlights,
+        json!({ "data": { "file": id, "page": 1, "quote": QUOTE, "rects": [[0.1, 0.1, 0.5, 0.02]] } }),
+    )?
+    .refused(
+        403,
+        "highlights's highlights are end-to-end encrypted, and this token does not carry their key",
+    )?;
+    let highlight = Uuid::new_v4().to_string();
+    let record_aad = aad(ws, "highlights", "highlights", &highlight);
+    let ciphertext = crypto::encrypt(
+        &crypto::random::<32>()[..],
+        json!({ "file": id, "page": 1, "quote": QUOTE, "rects": [[0.1, 0.1, 0.5, 0.02]] })
+            .to_string()
+            .as_bytes(),
+        &record_aad,
+    )
+    .map_err(|e| e.to_string())?;
+    let stored = ws.post(
+        highlights,
+        json!({ "id": highlight, "ciphertext": ciphertext, "key_version": 1 }),
+    )?;
+    stored.status(201)?;
+    stored.same("/data", Value::Null)?;
+
+    // Nothing the server keeps for the workspace names the file or holds
+    // the passage.
+    let leaked: i64 = env.scalar(
+        sqlx::query_scalar(
+            "SELECT (SELECT count(*) FROM attachments WHERE account_id = $1 \
+               AND (name IS NOT NULL OR content_type <> 'application/octet-stream')) \
+             + (SELECT count(*) FROM attachment_versions WHERE account_id = $1 \
+               AND (NOT sealed OR content_type <> 'application/octet-stream')) \
+             + (SELECT count(*) FROM extension_records WHERE account_id = $1 \
+               AND (data LIKE $2 OR (extension_id = 'highlights' AND data IS NOT NULL)))",
+        )
+        .bind(ws.account_id)
+        .bind(format!("%{QUOTE}%")),
+    )?;
+    if leaked != 0 {
+        return Err(format!(
+            "{leaked} stored rows hold the file's details in the clear"
+        ));
+    }
+    Ok(())
 }
 
 /// Moving pages to a new key re-seals each sealed attachment's name, type

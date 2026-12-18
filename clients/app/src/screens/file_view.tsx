@@ -1,0 +1,116 @@
+// An attachment opened from a note or a canvas: a PDF in the reader with
+// its highlights, an image as it is. Both offer a new version and the
+// file's history; an image can be annotated on a canvas. The bytes are
+// read, and a sealed file decrypted, on this device; nothing about the
+// file goes back to the server but what a new version or a highlight
+// stores, sealed as the file is.
+import { createEffect, createMemo, createResource, createSignal, onCleanup, onMount, Show } from "solid-js";
+import { observeTile } from "~/ui/responsive";
+import { Download, History, Highlighter, PenLine, Upload, ZoomIn, ZoomOut } from "lucide-solid";
+import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
+import { OverflowMenu, type Action } from "~/ui/overflow-menu";
+import { EmptyState } from "~/ui/empty-state";
+import type { Store } from "../store";
+import type { Attachment } from "../attachments";
+import { namesImage } from "../markdown";
+import { attempt, note, undoNote } from "../notify";
+import "../styles/files.css";
+
+export const isPdf = (a: Pick<Attachment, "name" | "content_type">) => a.content_type === "application/pdf" || /\.pdf$/i.test(a.name);
+export const isImage = (a: Pick<Attachment, "name" | "content_type">) => a.content_type.startsWith("image/") && namesImage(a.name);
+
+export interface FileViewNav { page: (id: string) => void }
+
+const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2];
+
+// Opens the file `name` names: in the viewer when it is a PDF or an image,
+// else as a download.
+export function openFile(store: Store, name: string, nav: FileViewNav) {
+  const a = store.attachments.find(name);
+  if (!a) return;
+  if (!isPdf(a) && !isImage(a)) return void store.attachments.download(name);
+  return openDialog<void>((close) => <FileView store={store} id={a.id} nav={nav} close={close} />);
+}
+
+function FileView(props: { store: Store; id: string; nav: FileViewNav; close: () => void }) {
+  const attachments = props.store.attachments;
+  const [file, setFile] = createSignal<Attachment | null>(attachments.get(props.id));
+  onCleanup(attachments.watch(() => setFile(attachments.get(props.id))));
+  // Deleted elsewhere while open.
+  createEffect(() => { if (!file()) props.close(); });
+
+  const [bytes] = createResource(() => file() && { a: file()!, sha: file()!.sha256 ?? file()!.size }, ({ a }) => attachments.bytes(a));
+  const [listOpen, setListOpen] = createSignal(matchMedia("(min-width: 900px)").matches);
+  const [zoom, setZoom] = createSignal(1);
+  let picker!: HTMLInputElement;
+  // pdf.js and the reader load only once a PDF opens.
+  const [Reader] = createResource(() => file() && isPdf(file()!), async () => (await import("../pdf/file_reader")).PdfFileReader);
+
+  const imageUrl = createMemo<string | null>((old) => {
+    if (old) URL.revokeObjectURL(old);
+    const b = bytes();
+    const a = file();
+    return b && a && isImage(a) ? URL.createObjectURL(new Blob([new Uint8Array(b)], { type: a.content_type })) : null;
+  });
+  onCleanup(() => { const url = imageUrl(); if (url) URL.revokeObjectURL(url); });
+
+  async function newVersion(chosen: File) {
+    const a = file();
+    if (!a) return;
+    let kept = "";
+    if (!(await attempt(async () => { kept = (await attachments.replace(a, chosen)).kept; }))) return;
+    undoNote(`Added a new version of ${a.name}`, () => attachments.restore(attachments.get(a.id) ?? a, kept));
+  }
+
+  async function annotate() {
+    const a = file();
+    if (!a) return;
+    const { annotateImage } = await import("../canvas/annotate");
+    const page = await annotateImage(props.store, a);
+    if (!page) return note(`Couldn't read ${a.name}. Try again.`, "error");
+    props.close();
+    props.nav.page(page);
+  }
+
+  const actions = (): Action[] => {
+    const a = file();
+    if (!a) return [];
+    const pdf = isPdf(a);
+    return [
+      ...(pdf ? [
+        { label: "Zoom out", icon: ZoomOut, collapse: "medium" as const, disabled: zoom() <= ZOOMS[0]!, run: () => setZoom(ZOOMS[Math.max(0, ZOOMS.indexOf(zoom()) - 1)]!) },
+        { label: "Zoom in", icon: ZoomIn, collapse: "medium" as const, disabled: zoom() >= ZOOMS.at(-1)!, run: () => setZoom(ZOOMS[Math.min(ZOOMS.length - 1, ZOOMS.indexOf(zoom()) + 1)]!) },
+        { label: "Highlights", icon: Highlighter, collapse: "never" as const, pressed: listOpen(), run: () => setListOpen(!listOpen()) }
+      ] : [{ label: "Annotate", icon: PenLine, collapse: "never" as const, run: () => void annotate() }]),
+      { label: "New version", icon: Upload, run: () => picker.click() },
+      { label: "History", icon: History, run: () => void import("./attachment_history").then((m) => m.openAttachmentHistory(props.store, a.id)) },
+      { label: "Download", icon: Download, collapse: "full" as const, run: () => void attachments.download(a.name) }
+    ];
+  };
+
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open) props.close(); }}>
+      <DialogContent class="file-view" closeButton onInteractOutside={(e: Event) => { if ((e.target as Element | null)?.closest?.("#note")) e.preventDefault(); }}>
+        {/* A tile, so the actions move into the menu as the dialog narrows. */}
+        <header class="file-view-head" ref={(el) => onMount(() => onCleanup(observeTile(el)))}>
+          <DialogTitle class="file-view-title">{file()?.name}</DialogTitle>
+          <OverflowMenu actions={actions()} label="More file actions" />
+          <input ref={picker} type="file" hidden aria-label="New version" accept={file() && isPdf(file()!) ? "application/pdf" : "image/*"}
+            onChange={(e) => { const chosen = e.currentTarget.files?.[0]; e.currentTarget.value = ""; if (chosen) void newVersion(chosen); }} />
+        </header>
+        <div class="file-view-body">
+          <Show when={!bytes.error} fallback={<EmptyState title="This file couldn't be opened">Check your connection, or that this device has the workspace's encryption key.</EmptyState>}>
+            <Show when={bytes()} fallback={<p class="file-view-loading" role="status">Opening {file()?.name}</p>}>{(b) => (
+              <Show when={file() && isPdf(file()!)} fallback={<Show when={imageUrl()}>{(url) => <img class="file-view-image" src={url()} alt="" />}</Show>}>
+                <Show when={Reader()} fallback={<p class="file-view-loading" role="status">Opening {file()?.name}</p>}>{(R) => {
+                  const Component = R();
+                  return <Component store={props.store} bytes={b()} file={file()!} listOpen={listOpen()} zoom={zoom()} />;
+                }}</Show>
+              </Show>
+            )}</Show>
+          </Show>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}

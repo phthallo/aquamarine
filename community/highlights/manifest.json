@@ -1,0 +1,45 @@
+{
+  "id": "highlights",
+  "name": "Highlights",
+  "version": "0.1.0",
+  "minAppVersion": "0.1.9",
+  "description": "Highlights you make in PDFs, kept with the passage they mark so they still find it in a new version of the file.",
+  "author": "Aquamarine",
+  "scopes": [],
+  "main": "main.js",
+  "collections": {
+    "highlights": {
+      "description": "A passage highlighted in a PDF attachment.",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["file", "page", "quote", "rects"],
+        "properties": {
+          "file": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "description": "The id of the PDF attachment"
+          },
+          "page": { "type": "integer", "minimum": 1, "maximum": 100000, "description": "The page, counted from 1" },
+          "quote": { "type": "string", "minLength": 1, "maxLength": 4000, "description": "The highlighted text" },
+          "prefix": { "type": "string", "maxLength": 64, "description": "The text just before the quote on its page" },
+          "suffix": { "type": "string", "maxLength": 64, "description": "The text just after the quote on its page" },
+          "rects": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 200,
+            "description": "Where the quote is drawn, as [x, y, width, height] fractions of the page",
+            "items": {
+              "type": "array",
+              "minItems": 4,
+              "maxItems": 4,
+              "items": { "type": "number", "minimum": 0, "maximum": 1 }
+            }
+          },
+          "color": { "enum": ["1", "2", "3", "4", "5", "6"], "description": "A JSON Canvas preset colour; none is yellow" },
+          "note": { "type": "string", "maxLength": 4000, "description": "A note on the highlight" }
+        }
+      }
+    }
+  }
+}

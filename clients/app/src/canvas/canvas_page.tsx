@@ -10,7 +10,7 @@ import { useStore } from "../solid";
 import { CanvasCard, cardLabel, type CardNav } from "./cards";
 import { acceptDrops } from "./cards/drop";
 import { cardPage } from "./cards/resolve";
-import { parseCanvas, type CanvasNode } from "./model";
+import { baseName, parseCanvas, type CanvasNode } from "./model";
 import Surface, { cardTitle, type SurfaceApi, type SurfaceProps } from "./surface";
 import { pointSource } from "../point_context";
 import { canvasPointed } from "./point";
@@ -25,6 +25,7 @@ export default function CanvasPage(props: Omit<SurfaceProps, "card" | "onReady" 
     if (node.type === "file") {
       const page = cardPage(props.store.pages, node);
       if (page) props.nav.page(page.id);
+      else if (props.store.attachments.find(baseName(node.file))) void import("../screens/file_view").then((m) => m.openFile(props.store, baseName(node.file), props.nav));
     } else if (node.type === "link") window.open(node.url, "_blank", "noopener,noreferrer");
   };
   let surface: SurfaceApi | undefined;
@@ -50,6 +51,7 @@ export default function CanvasPage(props: Omit<SurfaceProps, "card" | "onReady" 
       readOnly={props.readOnly}
       ink={props.ink}
       viewKey={props.pageId}
+      imageUrl={(file) => (store(), props.store.attachments.lookup(baseName(file))?.url ?? null)}
       onAddRecord={setAdding}
       onFiles={files}
       onOpen={open}

@@ -43,5 +43,14 @@
     "version": "1.6.0",
     "url": "subscriptions/",
     "sha256": "e50240a94c32bbbce610d3e54b134f67b7f7c9fedcebfb5a65dd33472d75f096"
+  },
+  {
+    "id": "highlights",
+    "name": "Highlights",
+    "description": "Highlights you make in PDFs, kept with the passage they mark so they still find it in a new version of the file.",
+    "author": "Aquamarine",
+    "version": "0.1.0",
+    "url": "highlights/",
+    "sha256": "4e5cca7dfb7cac24a74fc146a5b615bc42721da1f12866ba0818694827d2c337"
   }
 ]

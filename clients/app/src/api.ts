@@ -1,6 +1,6 @@
 import type {
   Answer, AskSettings, Autoplan, Calendar, CalendarEvent, CalendarFeed, Change, Device, FocusSession, FocusThen,ImportResult, Me, Members, Notification, Page, PageKind, Parsed, Passkey, PasskeyOptions, Project, Provider, Report, Routine, RoutineAttrs,
-  SearchResults, SignInMethodList, StoredAttachment, TagUse, Task, Today, Webhook
+  SearchResults, SignInMethodList, StoredAttachment, StoredAttachmentVersion, TagUse, Task, Today, Webhook
 } from "./types";
 import type { PageVersion, PageVersionText } from "./types";
 import type { Access, AdminSignups, AdminStats, CrashGroup, LaunchList } from "./types";
@@ -386,6 +386,22 @@ export class Api {
     return response.blob();
   }
   deleteAttachment(id: string) { return this.delete(`/attachments/${encodeURIComponent(id)}`); }
+  // A new version of the file under the same id; `version` names the
+  // version its current bytes become, so a retry makes no second one.
+  async replaceAttachment(id: string, version: string, query: Query, body: Blob | Uint8Array, contentType: string): Promise<StoredAttachment> {
+    const response = await this.request("PUT", `/attachments/${encodeURIComponent(id)}`, { query: { version, ...query }, body, contentType, timeout: 300000 });
+    return response.json();
+  }
+  attachmentVersions(id: string) {
+    return this.get<{ versions: StoredAttachmentVersion[] }>(`/attachments/${encodeURIComponent(id)}/versions`).then((r) => r.versions);
+  }
+  async attachmentVersionBytes(id: string, version: string): Promise<Blob> {
+    const response = await this.request("GET", `/attachments/${encodeURIComponent(id)}/versions/${encodeURIComponent(version)}`, { timeout: 300000 });
+    return response.blob();
+  }
+  restoreAttachmentVersion(id: string, version: string, kept: string) {
+    return this.post<StoredAttachment>(`/attachments/${encodeURIComponent(id)}/versions/${encodeURIComponent(version)}/restore?version=${encodeURIComponent(kept)}`);
+  }
   // The week holding `date` (YYYY-MM-DD); this week without one.
   report(date?: string) { return this.get<Report>("/report", date ? { date } : undefined); }
   // 403 while Use AI is off or the member has no model of their own.

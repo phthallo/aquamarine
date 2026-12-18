@@ -139,7 +139,7 @@ function FileCard(props: Ctx & { node: () => FileNode }) {
       <Match when={page()}>{(p) => <NoteBody store={props.store} page={p()} />}</Match>
       <Match when={attachment()}>{(a) => (
         <Show when={isImagePath(a().name) && a().url} fallback={
-          <div class="card-title card-file"><a href="#" data-canvas-live onClick={(e) => { e.preventDefault(); void props.store.attachments.download(a().name); }}>{a().name}</a></div>
+          <div class="card-title card-file"><a href="#" data-canvas-live onClick={(e) => { e.preventDefault(); void import("../../screens/file_view").then((m) => m.openFile(props.store, a().name, props.nav)); }}>{a().name}</a></div>
         }>
           {(url) => <img class="card-image" src={url()} alt={a().name} draggable={false} />}
         </Show>

@@ -382,7 +382,8 @@ export interface RichOptions {
   onChange: (doc: Node) => void;
   onSelection: (view: EditorView) => void;
   onLinkKey: (view: EditorView) => void;
-  onOpen: (link: { wiki?: string; href?: string; text?: string }) => void;
+  // `file` marks an embedded file, which is never a note to make.
+  onOpen: (link: { wiki?: string; href?: string; text?: string; file?: boolean }) => void;
   // Runs before the editor's own keys; true when it handled the key.
   onKey?: (event: KeyboardEvent) => boolean;
   // The current name of a referenced record, or null when it cannot be read.
@@ -825,8 +826,8 @@ export function createView(parent: HTMLElement, state: EditorState, options: Ric
       if (!(event.ctrlKey || event.metaKey)) return false;
       const el = (event.target as HTMLElement).closest<HTMLElement>("[data-wiki], [data-ref], a[href]");
       if (!el) return false;
-      // A file such as ![[photo.png]] is not stored, and is not a note to make.
-      if (el.dataset.wiki != null) { if (el.dataset.embed == null || !namesFile(el.dataset.wiki)) options.onOpen({ wiki: el.dataset.wiki }); }
+      // An embedded file such as ![[photo.png]] opens in the file viewer.
+      if (el.dataset.wiki != null) options.onOpen({ wiki: el.dataset.wiki, ...(el.dataset.embed != null && namesFile(el.dataset.wiki) && { file: true }) });
       else if (el.dataset.ref != null) options.onOpen({ href: `aquamarine:${el.dataset.ref}`, text: el.dataset.label || "" });
       else {
         const href = el.getAttribute("href") || "";

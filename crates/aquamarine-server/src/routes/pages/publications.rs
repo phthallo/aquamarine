@@ -724,7 +724,7 @@ impl Publication {
         let Some(id) = self.file_ids().get(&name.to_lowercase()).copied() else {
             return Ok(None);
         };
-        Ok(attachments::public_image(conn, self.row.account_id, id).await?)
+        Ok(attachments::public_image(conn, self.row.account_id, id, self.row.published_at).await?)
     }
 
     /// The owner's `date_format`: daily notes and links to them read as the

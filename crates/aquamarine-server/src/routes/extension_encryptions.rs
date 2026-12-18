@@ -599,6 +599,12 @@ async fn update(
             .await?;
         rewrite_attached(&mut tx, account, version_column, &params).await?;
         rewrite_attachments(&mut tx, account, version_column, &params).await?;
+        // Earlier versions of a file are plain, or sealed under the key
+        // this move drops; their bytes go in the next file sweep.
+        sqlx::query("DELETE FROM attachment_versions WHERE account_id = $1")
+            .bind(account)
+            .execute(&mut *tx)
+            .await?;
     }
     super::workflow_keys::delete_of_collection(
         &mut tx,

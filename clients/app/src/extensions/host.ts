@@ -1716,6 +1716,30 @@ export class ExtensionHost extends EventTarget {
     return row.id;
   }
 
+  // Installs and starts an official extension that asks for no scopes, for
+  // a core feature that keeps its data there (PDF highlights in "highlights").
+  // The person's action that needs it is the consent; there is no prompt.
+  async ensureOfficial(id: string) {
+    if (this.running.has(id)) return;
+    if (!this.installed.has(id)) {
+      if (!this.indexIsOfficial) throw new Error("This needs the server's own extension index");
+      const entry = (await this.index()).find((e) => e.id === id);
+      if (!entry) throw new Error(`The extension index has no ${id}`);
+      const manifest = await this.install(entry);
+      if (manifest.scopes.length) throw new Error(`${manifest.name} asks for access, so it must be turned on in Settings`);
+    }
+    if (!this.running.has(id)) await this.enable(id);
+  }
+
+  // The records of `collection` as the extension reads them, with an
+  // encrypted collection's records opened on the device. Empty while the
+  // extension isn't running.
+  async collectionRecords(extensionId: string, collection: string, opts: { filter?: Record<string, unknown>; limit?: number } = {}): Promise<StoredRecord[]> {
+    const ext = this.running.get(extensionId);
+    if (!ext) return [];
+    return await HANDLERS["records.list"].call(this, ext, [collection, { filter: opts.filter, limit: opts.limit }]) as StoredRecord[];
+  }
+
   async deleteRecord(extensionId: string, collection: string, recordId: string) {
     const ext = this.running.get(extensionId);
     if (!ext) return;

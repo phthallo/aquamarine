@@ -10,7 +10,160 @@ pub const CASES: &[Case] = &[
     case("attachments/scoped-to-the-workspace", scoped),
     case("attachments/size-limit", size_limit),
     case("attachments/workspace-limit", workspace_limit),
+    case("attachments/versions-keep-earlier-bytes", versions),
 ];
+
+/// `PUT /attachments/:id?version=` with `bytes` as a new version.
+pub(super) fn new_version(
+    ws: &Workspace,
+    id: &str,
+    version: &str,
+    content_type: &str,
+    bytes: &[u8],
+) -> Result<Resp, String> {
+    ws.call(
+        "PUT",
+        &format!("/attachments/{id}?version={version}"),
+        Body::Raw(content_type, bytes),
+    )
+}
+
+/// A new version keeps the id and name and the earlier bytes as a version,
+/// which comes back byte for byte and can be restored, and restoring the
+/// version that made undoes it. A retry gets the same version, the
+/// current bytes are checked again on each use, versions count against
+/// the quota and go with the file.
+fn versions(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let id = Uuid::new_v4().to_string();
+    upload(&ws, &id, "sketch.png", "image/png", PNG)?.status(201)?;
+    let first = ws.get(&format!("/attachments/{id}"))?;
+    let tag = header(&first, "etag")?.to_string();
+    expect_header(&first, "cache-control", "private, no-cache")?;
+    let unchanged = env.call_out(
+        "GET",
+        &format!("/api/v1/attachments/{id}"),
+        &[
+            ("Authorization", &format!("Bearer {}", ws.token)),
+            ("X-Aquamarine-Account", &ws.account()),
+            ("If-None-Match", &tag),
+        ],
+        None,
+    )?;
+    unchanged.status(304)?;
+
+    let wip: &[u8] = b"\x89PNG\r\n\x1a\nsecond pass";
+    let version = Uuid::new_v4().to_string();
+    let made = new_version(&ws, &id, &version, "image/png", wip)?;
+    made.status(200)?;
+    made.same("/id", json!(id))?;
+    made.same("/name", json!("sketch.png"))?;
+    made.same("/size", json!(wip.len()))?;
+    if made.at("/replaced_at").is_null() {
+        return Err("replaced_at: expected a time".into());
+    }
+    // A retry after a lost answer makes no second version.
+    new_version(&ws, &id, &version, "image/png", wip)?.status(200)?;
+    new_version(&ws, &id, "nope", "image/png", wip)?.status(400)?;
+    new_version(&ws, &Uuid::new_v4().to_string(), &version, "image/png", wip)?
+        .refused(404, "not found")?;
+
+    let now = ws.get(&format!("/attachments/{id}"))?;
+    if now.bytes != wip {
+        return Err("download after a new version: got the earlier bytes".into());
+    }
+    if header(&now, "etag")? == tag {
+        return Err("a new version kept the earlier ETag".into());
+    }
+    let list = ws.get(&format!("/attachments/{id}/versions"))?;
+    list.status(200)?;
+    if list.pluck("/versions", "id") != [json!(version)] {
+        return Err(format!("versions: {:?}", list.pluck("/versions", "id")));
+    }
+    list.same("/versions/0/size", json!(PNG.len()))?;
+    let earlier = ws.get(&format!("/attachments/{id}/versions/{version}"))?;
+    earlier.status(200)?;
+    if earlier.bytes != PNG {
+        return Err("an earlier version: the bytes differ".into());
+    }
+    expect_header(
+        &earlier,
+        "cache-control",
+        "private, max-age=31536000, immutable",
+    )?;
+    expect_header(&earlier, "x-content-type-options", "nosniff")?;
+
+    // Restoring brings the earlier bytes back and keeps the newer ones as a
+    // version of their own, which restores them in turn.
+    let undo = Uuid::new_v4().to_string();
+    let restored = ws.call(
+        "POST",
+        &format!("/attachments/{id}/versions/{version}/restore?version={undo}"),
+        Body::None,
+    )?;
+    restored.status(200)?;
+    restored.same("/size", json!(PNG.len()))?;
+    if ws.get(&format!("/attachments/{id}"))?.bytes != PNG {
+        return Err("restore: the current bytes are not the earlier ones".into());
+    }
+    let list = ws.get(&format!("/attachments/{id}/versions"))?;
+    if list.pluck("/versions", "id") != [json!(undo), json!(version)] {
+        return Err(format!(
+            "after restore: {:?}",
+            list.pluck("/versions", "id")
+        ));
+    }
+    ws.call(
+        "POST",
+        &format!(
+            "/attachments/{id}/versions/{undo}/restore?version={}",
+            Uuid::new_v4()
+        ),
+        Body::None,
+    )?
+    .status(200)?;
+    if ws.get(&format!("/attachments/{id}"))?.bytes != wip {
+        return Err("undoing the restore: the newer bytes did not come back".into());
+    }
+
+    // Each change reaches other devices as an update of the attachment.
+    let feed = ws.get("/changes?since=0")?;
+    let updates = feed
+        .at("/changes")
+        .as_array()
+        .map(|c| {
+            c.iter()
+                .filter(|c| c["record_id"] == json!(id) && c["action"] == "updated")
+                .count()
+        })
+        .unwrap_or_default();
+    if updates != 3 {
+        return Err(format!("updates in the change feed: {updates}"));
+    }
+
+    // Two distinct earlier byte sets are kept, each stored once.
+    let held: i64 = env.scalar(
+        sqlx::query_scalar(
+            "SELECT count(DISTINCT sha256) FROM attachment_versions WHERE attachment_id = $1",
+        )
+        .bind(Uuid::parse_str(&id).map_err(|e| e.to_string())?),
+    )?;
+    if held != 2 {
+        return Err(format!("distinct earlier bytes kept: {held}"));
+    }
+
+    ws.delete(&format!("/attachments/{id}"))?.status(204)?;
+    ws.get(&format!("/attachments/{id}/versions/{version}"))?
+        .refused(404, "not found")?;
+    let left: i64 = env.scalar(
+        sqlx::query_scalar("SELECT count(*) FROM attachment_versions WHERE attachment_id = $1")
+            .bind(Uuid::parse_str(&id).map_err(|e| e.to_string())?),
+    )?;
+    if left != 0 {
+        return Err(format!("versions left after delete: {left}"));
+    }
+    Ok(())
+}
 
 pub(super) const PNG: &[u8] = b"\x89PNG\r\n\x1a\nnot really an image";
 

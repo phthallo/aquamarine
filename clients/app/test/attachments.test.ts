@@ -7,7 +7,7 @@ import { createSource } from "../src/editor/source";
 import { createState, createView } from "../src/editor/rich";
 import { pastedFiles } from "../src/editor/paste";
 import { fromMarkdown, schema } from "../src/editor/markdown_doc";
-import type { StoredAttachment } from "../src/types";
+import type { StoredAttachment, StoredAttachmentVersion } from "../src/types";
 import { Blob as NodeBlob, File as NodeFile } from "node:buffer";
 
 // jsdom's File cannot be read; the browser's can.
@@ -19,6 +19,7 @@ const ACCOUNT = "acc-1";
 function server() {
   const rows: StoredAttachment[] = [];
   const bytes = new Map<string, Uint8Array>();
+  const versions: { of: string; bytes: Uint8Array; row: StoredAttachmentVersion }[] = [];
   const posts: { query: URLSearchParams; type: string; body: Uint8Array }[] = [];
   let refuse: { status: number; body: Record<string, unknown> } | null = null;
   let loseAnswer = false;
@@ -49,6 +50,24 @@ function server() {
       return json(201, row);
     }
     if (path === "/attachments") return json(200, { attachments: rows });
+    // A new version keeps the replaced bytes and details under `version`.
+    const versioned = path.match(/^\/attachments\/([^/]+)\/versions(?:\/([^/]+))?$/);
+    if (versioned) {
+      const [, of, version] = versioned;
+      if (!version) return json(200, { versions: versions.filter((v) => v.of === of).map((v) => v.row).reverse() });
+      const kept = versions.find((v) => v.of === of && v.row.id === version);
+      return kept ? new Response(new Uint8Array(kept.bytes), { status: 200 }) : json(404, { error: "not found" });
+    }
+    if (init.method === "PUT") {
+      const id = path.split("/").pop()!;
+      const row = rows.find((r) => r.id === id)!;
+      const body = init.body instanceof Uint8Array ? init.body : new Uint8Array(await (init.body as Blob).arrayBuffer());
+      const q = url.searchParams;
+      versions.push({ of: id, bytes: bytes.get(id)!, row: { id: q.get("version")!, content_type: row.content_type, size: row.size, sha256: row.sha256!, sealed: row.sealed, ...(row.sealed ? { ciphertext: row.ciphertext, key_version: row.key_version } : {}), created_by: null, saved_at: row.created_at, created_at: "2026-12-06T10:00:00Z" } });
+      Object.assign(row, { size: body.length, ...(row.sealed ? { ciphertext: q.get("ciphertext")!, key_version: Number(q.get("key_version")) } : { content_type: (init.headers as Record<string, string>)["Content-Type"] }) });
+      bytes.set(id, body);
+      return json(200, row);
+    }
     const id = path.split("/").pop()!;
     if (!bytes.has(id)) return json(404, { error: "not found" });
     if (init.method === "DELETE") {
@@ -215,6 +234,29 @@ describe("attachments", () => {
     const found = other.find("Photo.PNG")!;
     expect(found.content_type).toBe("image/png");
     expect([...(await other.bytes(found))]).toEqual([137, 80, 78, 71, 1, 2, 3]);
+  });
+
+  it("seals a new version of a sealed file under a new key, and another device opens both versions", async () => {
+    const keys = sealedKeys();
+    const { srv, attachments } = setUp(keys);
+    attachments.add(png(), note().edit);
+    await vi.waitFor(() => expect(attachments.uploads).toEqual([]));
+    const first = attachments.find("photo.png")!;
+    const firstKey = srv.rows[0]!.ciphertext;
+
+    const { kept } = await attachments.replace(first, new File([new Uint8Array([9, 8, 7])], "x.png", { type: "image/png" }));
+    expect(srv.rows[0]!.ciphertext).not.toBe(firstKey);
+    expect(srv.bytes.get(first.id)!.length).toBe(3 + 12 + 16);
+
+    const api = new Api({ server: "https://notes.test", token: "t", account: ACCOUNT, fetch: srv.fetch as typeof fetch });
+    const other = new Attachments({ api: () => api, keys: () => keys, account: () => ACCOUNT, generation: () => 0, changed: () => {}, noteId: (id) => id, editNote: () => {} });
+    await other.load();
+    const now = other.find("photo.png")!;
+    expect([...(await other.bytes(now))]).toEqual([9, 8, 7]);
+    const [earlier] = await other.versions(now);
+    expect(earlier!.id).toBe(kept);
+    expect(earlier!.content_type).toBe("image/png");
+    expect([...(await other.versionBytes(now, earlier!))]).toEqual([137, 80, 78, 71, 1, 2, 3]);
   });
 
   it("keeps the file key the server stored when a sealed upload is tried again after a lost answer", async () => {

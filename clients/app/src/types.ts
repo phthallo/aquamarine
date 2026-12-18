@@ -676,6 +676,24 @@ export interface StoredAttachment {
   ciphertext?: string;
   key_version?: number;
   created_at: string;
+  // When a newer version, or an earlier one restored, replaced the bytes.
+  replaced_at?: string | null;
+}
+
+// Earlier bytes of an attachment. A sealed one's ciphertext opens, for the
+// attachment's id, to its type and file key.
+export interface StoredAttachmentVersion {
+  id: string;
+  content_type: string;
+  size: number;
+  sha256: string;
+  sealed: boolean;
+  ciphertext?: string;
+  key_version?: number;
+  created_by: string | null;
+  // When these bytes became the file's, and when newer ones replaced them.
+  saved_at: string;
+  created_at: string;
 }
 
 export interface Change {

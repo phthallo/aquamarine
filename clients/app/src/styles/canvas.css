@@ -161,6 +161,9 @@
 .canvas-surface:is(.panning, [data-ink-tool="hand"]) { cursor: grab; }
 .canvas-rects { position: absolute; inset: 0; pointer-events: none; }
 .canvas-world { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; }
+/* The image an annotation canvas is drawn over: locked under everything. */
+.canvas-image { position: absolute; left: 0; top: 0; max-width: none; pointer-events: none; user-select: none; -webkit-user-drag: none; }
+.canvas-image-missing { border: 1px dashed var(--line-strong); }
 
 .canvas-card {
   position: absolute;

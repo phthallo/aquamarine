@@ -23,6 +23,19 @@ export const BACKGROUNDS = ["dots", "grid", "lines", "none"] as const;
 export type Background = (typeof BACKGROUNDS)[number];
 export const backgroundOf = (canvas: Canvas): Background =>
   (BACKGROUNDS as readonly string[]).includes(canvas[BACKGROUND_FIELD] as string) ? canvas[BACKGROUND_FIELD] as Background : "dots";
+// An image the canvas is drawn over, to annotate it: an attachment by
+// name, at (0, 0) and the given size in canvas units. It is locked: it
+// cannot be selected, moved or erased, and cards and ink go on top.
+// Obsidian keeps the field and shows the canvas without it.
+export const IMAGE_FIELD = "x_aquamarine_image";
+export interface CanvasImage { file: string; width: number; height: number }
+const IMAGE_LIMIT = 20000;
+export const imageOf = (canvas: Canvas): CanvasImage | null => {
+  const v = canvas[IMAGE_FIELD] as Partial<CanvasImage> | undefined;
+  if (!v || typeof v !== "object" || typeof v.file !== "string" || !v.file) return null;
+  const size = (n: unknown) => typeof n === "number" && Number.isFinite(n) && n > 0 && n <= IMAGE_LIMIT;
+  return size(v.width) && size(v.height) ? { file: v.file, width: v.width!, height: v.height! } : null;
+};
 // A card made from a note carries the note's id in PAGE_FIELD, so it
 // still finds the note when the path no longer matches.
 export const PAGE_FIELD = "x_aquamarine_page";

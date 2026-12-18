@@ -15,6 +15,10 @@ pub const CASES: &[Case] = &[
     case("published/page", shown),
     case("published/canvas", canvas),
     case("published/attached-images", attached_images),
+    case(
+        "published/image-keeps-its-published-version",
+        image_versions,
+    ),
     case("published/password", password),
     case("published/password-tries-are-limited", tries_limited),
     case("published/body-is-escaped", escaped),
@@ -239,6 +243,40 @@ fn publish(
         .ok_or("publish: no slug")?
         .to_string();
     Ok((id, slug))
+}
+
+/// A new version of an image a published note shows reaches visitors only
+/// once the note is published again; until then they get the bytes it
+/// was published with.
+fn image_versions(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let sketch = Uuid::new_v4().to_string();
+    upload(&ws, &sketch, "sketch.png", "image/png", PNG)?.status(201)?;
+    let (id, slug) = publish(
+        &ws,
+        "Sketch",
+        "![[sketch.png]]\n",
+        json!({ "confirm": true }),
+    )?;
+    let wip: &[u8] = b"\x89PNG\r\n\x1a\nwork in progress";
+    super::attachments::new_version(&ws, &sketch, &Uuid::new_v4().to_string(), "image/png", wip)?
+        .status(200)?;
+    let mut visitor = Visitor::new(env);
+    let image = format!("/p/{slug}/files/sketch.png");
+    let shown = visitor.get(&image)?;
+    status(&shown, 200)?;
+    if shown.bytes != PNG {
+        return Err("a new version reached visitors before publishing again".into());
+    }
+    ws.made(
+        "PUT",
+        &format!("/pages/{id}/publication"),
+        json!({ "confirm": true }),
+    )?;
+    if visitor.get(&image)?.bytes != wip {
+        return Err("publishing again does not show the new version".into());
+    }
+    Ok(())
 }
 
 /// An image the note embeds is shown from the page's own address while the
