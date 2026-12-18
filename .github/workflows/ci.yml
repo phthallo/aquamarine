@@ -105,6 +105,11 @@ jobs:
           printf '%s\n' '<!doctype html>' '<html lang="en">' '  <head>' \
             '    <script type="module" crossorigin src="./assets/index-00000000.js"></script>' \
             '  </head>' '  <body><div id="app"></div></body>' '</html>' >clients/app/dist/index.html
+          mkdir -p clients/app/dist/demo-assets
+          echo 'export {};' >clients/app/dist/demo-assets/demo-00000000.js
+          printf '%s\n' '<!doctype html>' '<html lang="en">' '  <head>' \
+            '    <script type="module" crossorigin src="./demo-assets/demo-00000000.js"></script>' \
+            '  </head>' '  <body><div id="app"></div></body>' '</html>' >clients/app/dist/demo.html
 
       # Fresh at-rest keys each run.
       - name: Generate encryption keys
