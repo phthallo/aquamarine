@@ -6,6 +6,9 @@ import { todayScreen } from "../src/screens/today";
 import type { Nav } from "../src/screens/shell";
 import { encryptPages } from "./account_key_fixture";
 import { watchFocus } from "../src/focus_return";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { declarations, repoRoot } from "./css_rules";
 
 const wait = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 const button = (root: ParentNode, text: string) => [...root.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === text || b.getAttribute("aria-label") === text)!;
@@ -257,6 +260,15 @@ describe("today timeline", () => {
       vi.unstubAllGlobals();
       vi.restoreAllMocks();
     }
+  });
+
+  // A 360px phone with rounded panels leaves a 338px pane, which is the whole
+  // screen: the compact tile must not hide its tray or rows there.
+  it("hides rows only in a compact tile outside the phone layout", () => {
+    const hidden = declarations(readFileSync(join(repoRoot, "clients/app/src/styles/app.css"), "utf8"))
+      .filter(({ selector, declaration }) => /@container pane \(width < 341px\)/.test(selector) && /^display\s*:\s*none/.test(declaration));
+    expect(hidden.some(({ selector }) => selector.includes(".today-tray"))).toBe(true);
+    expect(hidden.filter(({ selector }) => !/@media[^{]*min-width: 768px/.test(selector)).map((d) => d.selector)).toEqual([]);
   });
 
   it("pages to yesterday with its note, and writes there", async () => {
