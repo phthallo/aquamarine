@@ -2,7 +2,7 @@
 import { describe, it, expect, vi, afterEach, beforeAll } from "vitest";
 import { render } from "solid-js/web";
 import { Store } from "../src/store";
-import { fakeServer, memoryStorage } from "./fake_server.js";
+import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import { Shell } from "../src/screens/shell";
 import { screen } from "./screen_media";
 import { watchKeyboardInset } from "../src/ui/keyboard-inset";
@@ -80,6 +80,25 @@ describe("the phone shell", () => {
     });
     expect(rows).not.toContain("People");
     expect([...root.querySelectorAll(".side a")].some((a) => a.textContent?.includes("People"))).toBe(true);
+    dispose();
+  });
+
+  it("docks the changes to review in the row above the bottom bar while none of their rows is in view", async () => {
+    screen(360, 780, "coarse");
+    const server = fakeServer({});
+    server.me.user.ai_enabled = true;
+    const add = (id: string, title: string) => ({ id, tool: "tasks_create", summary: `Add task “${title}”`, arguments: { title } });
+    const ai = fakeAi(server, [add("a1", "Call the dentist"), add("a2", "Book a haircut")], { saved: true });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: ai.fetch });
+    await store.refresh();
+    location.hash = "#/settings";
+    const root = document.createElement("div");
+    document.body.append(root);
+    const dispose = render(() => <Shell store={store} />, root);
+    const strip = await vi.waitFor(() => root.querySelector<HTMLElement>(".app > .ai-review-bar") ?? Promise.reject(new Error("no strip")));
+    expect(strip.textContent).toBe("2 changes to review" + "Review");
+    // The strip comes before the bottom bar, as a row of the shell, not inside the content.
+    expect(strip.nextElementSibling?.matches(".bottom-nav")).toBe(true);
     dispose();
   });
 

@@ -160,9 +160,10 @@ export function ProposalBar(props: { store: Store; bulkKey: string; actions: AiA
   );
 }
 
-// On a phone: "2 to review" above the bottom bar while no waiting change's
-// row is in view. It scrolls to the first change's row, going to the screen
-// that shows it, or opens the AI when no screen does.
+// On a phone: "2 changes to review" in its own row above the bottom bar, so
+// it covers nothing, while no waiting change's row is in view. It scrolls to
+// the first change's row, going to the screen that shows it, or opens the AI
+// when no screen does.
 export function ReviewBar(props: { store: Store; nav: Pick<Nav, "go" | "task" | "page">; openAi: () => void }) {
   const store = useStore(props.store);
   const [rowsInView, setRowsInView] = createSignal(false);
@@ -190,7 +191,9 @@ export function ReviewBar(props: { store: Store; nav: Pick<Nav, "go" | "task" | 
   };
   return (
     <Show when={count() && !rowsInView()}>
-      <button type="button" class="ai-review-bar" data-ai-ui onClick={go}>{count()} to review</button>
+      <button type="button" class="ai-review-bar" data-ai-ui onClick={go}>
+        <span>{count() === 1 ? "1 change" : `${count()} changes`} to review</span><span class="ai-review-go" aria-hidden="true">Review</span>
+      </button>
     </Show>
   );
 }
