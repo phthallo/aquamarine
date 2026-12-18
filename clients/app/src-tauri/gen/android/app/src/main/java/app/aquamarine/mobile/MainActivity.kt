@@ -34,6 +34,17 @@ class MainActivity : TauriActivity() {
     webView.addJavascriptInterface(Host(), "aquamarineAndroid")
   }
 
+  override fun onPause() {
+    FirmwareInk.pause(this)
+    super.onPause()
+  }
+
+  // A dialog or the file picker takes focus without pausing the activity.
+  override fun onWindowFocusChanged(hasFocus: Boolean) {
+    super.onWindowFocusChanged(hasFocus)
+    if (hasFocus) FirmwareInk.resume(this) else FirmwareInk.pause(this)
+  }
+
   // What src/android.ts asks of the activity.
   inner class Host {
     // Android 15 ignores status bar colours: the page draws behind the
@@ -53,6 +64,21 @@ class MainActivity : TauriActivity() {
     @JavascriptInterface
     fun leave() {
       runOnUiThread { moveTaskToBack(true) }
+    }
+
+    // The Supernote's own live pen ink (FirmwareInk.kt), for the canvas.
+    @JavascriptInterface
+    fun firmwareInk(): Boolean = FirmwareInk.exists()
+
+    // `width` is the line's width in device pixels; `shade` 0 to 3 is black to light grey.
+    @JavascriptInterface
+    fun setFirmwareInk(on: Boolean, width: Double, shade: Int) {
+      FirmwareInk.set(this@MainActivity, on, width.toFloat(), shade)
+    }
+
+    @JavascriptInterface
+    fun clearFirmwareInk() {
+      FirmwareInk.clear()
     }
 
     // For the device probe in Settings > About > Diagnostics. "eink" is the

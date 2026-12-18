@@ -3,6 +3,7 @@ import { boldText, einkOn, motionSettingOff, onDisplayChange, saveBoldText, save
 import { hapticsExist, hapticsOn, saveHaptics } from "~/ui/haptics";
 import { useMedia } from "~/ui/responsive";
 import { SwitchRow } from "./row";
+import { firmwareInkExists, firmwareInkWanted, saveFirmwareInk } from "../../canvas/firmware_ink";
 
 // eink.ts has no signals; this reads its settings again after each change.
 export function useDisplay() {
@@ -20,6 +21,7 @@ export function EinkDisplay() {
   const display = useDisplay();
   const systemStill = useMedia("(prefers-reduced-motion: reduce)");
   const [vibrate, setVibrate] = createSignal(hapticsOn());
+  const [fastInk, setFastInk] = createSignal(firmwareInkWanted());
   return (
     <div class="group">
       <p class="group-hint">Set per device.</p>
@@ -35,6 +37,9 @@ export function EinkDisplay() {
         <SwitchRow label="Vibrate when picking things up" checked={vibrate()} onChange={(on) => { saveHaptics(on); setVibrate(on); }} />
       </Show>
       <SwitchRow label="Bold text" checked={display.bold()} onChange={saveBoldText} />
+      <Show when={firmwareInkExists()}>
+        <SwitchRow label="Fast pen ink" hint="The Supernote's own pen drawing shows the line as you write, before the app draws it." checked={fastInk()} onChange={(on) => { saveFirmwareInk(on); setFastInk(on); }} />
+      </Show>
     </div>
   );
 }
