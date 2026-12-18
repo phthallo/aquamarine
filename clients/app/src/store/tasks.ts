@@ -1,0 +1,125 @@
+import type { JournalSource, Task } from "../types";
+import type { AutoplanPlacement } from "../types";
+import { isLocal, localId, captureLines, headingContext } from "./shared";
+import { StoreCalendar } from "./calendar";
+
+export abstract class StoreTasks extends StoreCalendar {
+  // One task per line the server will make, so an unsent capture of a list
+  // shows as that list. The server's answer replaces them in order.
+  async capture(text: string, from?: JournalSource) {
+    const lines = captureLines(text);
+    const made: Task[] = (lines.length ? lines : [{ text, heading: null }]).map(({ text: title, heading }) => {
+      const context = headingContext(heading, this.projects.values());
+      return {
+        id: localId(), title, status: "inbox", position: 1e9, created_at: new Date().toISOString(), page_id: from?.pageId ?? null, source_anchor: from?.anchor ?? null,
+        tags: context && "tag" in context ? [context.tag] : [],
+        ...(context && "project_id" in context && { project_id: context.project_id })
+      };
+    });
+    for (const task of made) this.tasks.set(task.id, task);
+    const more = made.slice(1).map((t) => t.id);
+    this.enqueue({ kind: "capture", id: made[0].id, uid: crypto.randomUUID(), text, ...(from && { from }), ...(more.length && { more }) });
+    return made;
+  }
+
+  async createTask(attrs: Partial<Task>) {
+    const task: Task = { status: "inbox", position: 1e9, tags: [], ...attrs, id: localId(), created_at: new Date().toISOString() } as Task;
+    // Subtasks stay out of the map, as in the change feed; their parent's
+    // editor loads them from the server.
+    if (task.parent_id == null) this.tasks.set(task.id, task);
+    else if (isLocal(task.parent_id)) this.subtasks.set(task.parent_id, [...(this.subtasks.get(task.parent_id) ?? []), task]);
+    else this.keepSubtask(task);
+    this.enqueue({ kind: "task.create", id: task.id, uid: crypto.randomUUID(), attrs });
+    return task;
+  }
+
+  async updateTask(id: string, attrs: Partial<Task>) {
+    const task = this.patchTask(id, attrs);
+    this.enqueue({ kind: "task.update", id, attrs });
+    return task;
+  }
+
+  async completeTask(id: string) {
+    const task = this.patchTask(id, { status: "done", completed_at: new Date().toISOString() });
+    this.enqueue({ kind: "task.complete", id });
+    this.syncTaskLines(id, true);
+    return task;
+  }
+
+  async reopenTask(id: string) {
+    // As the server decides: a task with a time is planned again.
+    const known = this.tasks.get(id) ?? [...this.subtasks.values()].flat().find((t) => t.id === id);
+    const task = this.patchTask(id, { status: known?.scheduled_at ? "planned" : "inbox", completed_at: null });
+    this.enqueue({ kind: "task.reopen", id });
+    this.syncTaskLines(id, false);
+    return task;
+  }
+
+  // Imported late: task_lines reaches the store through links. A failed
+  // sync leaves the note as it was.
+  protected syncTaskLines(id: string, done: boolean) {
+    void import("../task_lines").then((m) => m.syncTaskLines(this.store, id, done)).catch(() => {});
+  }
+
+  async deleteTask(id: string) {
+    this.tasks.delete(id);
+    this.dropSubtask(id);
+    this.enqueueDelete({ kind: "task.delete", id });
+  }
+
+  async pauseTask(id: string) {
+    const task = this.patchTask(id, { paused_at: new Date().toISOString() });
+    this.enqueue({ kind: "task.pause", id });
+    return task;
+  }
+
+  async resumeTask(id: string) {
+    const task = this.patchTask(id, { paused_at: null });
+    this.enqueue({ kind: "task.resume", id });
+    return task;
+  }
+
+  async unscheduleTask(id: string) {
+    const task = this.patchTask(id, { scheduled_at: null, status: "inbox" });
+    this.enqueue({ kind: "task.unschedule", id });
+    return task;
+  }
+
+  // Puts the tasks in the order of `ids`.
+  async reorderTasks(ids: string[]) {
+    ids.forEach((id, index) => { this.patchTask(id, { position: index }); });
+    this.enqueue({ kind: "task.reorder", ids });
+  }
+
+  // What Autoplan would place in the days from `from` to `to`, saving
+  // nothing. With `taskIds`, only those tasks are considered.
+  autoplanPreview(from?: string, to?: string, taskIds?: string[]) {
+    return this.api.autoplan(from, to, { preview: true, ...(taskIds && { task_ids: taskIds }) });
+  }
+
+  // Schedules unscheduled open tasks into the free time of the days from
+  // `from` to `to` on the server and takes the result; answers how many
+  // were placed and how many of `placements` had to move. With
+  // `placements` from a preview, only those tasks are placed, at those
+  // times while they are still free.
+  async autoplan(from?: string, to?: string, placements?: AutoplanPlacement[]) {
+    const sent = placements?.map(({ id, scheduled_at }) => ({ id, scheduled_at }));
+    const result = await this.api.autoplan(from, to, sent ? { placements: sent } : {});
+    const [tasks, today] = await Promise.all([this.api.tasks(), this.api.today()]);
+    this.replaceRecords(this.tasks, tasks);
+    this.today = today;
+    this.snapshot();
+    this.changed();
+    return { planned: result.planned, moved: result.moved };
+  }
+
+  protected patchTask(id: string, attrs: Partial<Task>): Task {
+    const known = this.tasks.get(id);
+    let sub: Task | undefined;
+    if (!known) for (const list of this.subtasks.values()) if ((sub = list.find((t) => t.id === id))) break;
+    const task = { ...(known || sub || { id, title: "", status: "inbox", tags: [] }), ...attrs, id } as Task;
+    if (known) this.tasks.set(id, task);
+    else if (sub) this.keepSubtask(task);
+    return task;
+  }
+}

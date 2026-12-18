@@ -1,0 +1,112 @@
+import type { AiContext, Page, SearchResults, Task } from "../types";
+import { dailyNotesOn, dateOrder } from "../date_phrases";
+import { CORE, keysFor } from "../collection_keys";
+import { anyFilter, passes, typedFilters, type SearchFilters } from "../search_filters";
+import { isNote } from "../page_kind";
+import { MEMORY_LIMIT, byMatch } from "./shared";
+import { StoreNotifications } from "./notifications";
+
+export abstract class StoreSearch extends StoreNotifications {
+  // Asks the AI. Where notes are end-to-end encrypted the server can't read
+  // the note titled "memory", so its text goes with the request; the server
+  // reads it only in a one-member workspace and keeps it until the run ends.
+  async aiRun(prompt: string, context: AiContext, conversationId?: string) {
+    const memory = await this.sealedMemory().catch(() => undefined);
+    return this.api.aiRun(prompt, memory ? { ...context, memory } : context, conversationId);
+  }
+  get shared() { return this.members.length > 1; }
+  // Whether a task is for the signed-in member: theirs, or nobody's. Without
+  // a member list the workspace counts as one member's, so every task is.
+  mine(task: Pick<Task, "assignee_id">) { return !this.shared || !task.assignee_id || task.assignee_id === this.me?.user.id; }
+  memberName(userId: string | null | undefined) { return this.members.find((m) => m.user_id === userId)?.name ?? null; }
+  protected loadMembers(generation: number) {
+    void this.api.members().then((list) => {
+      if (this.stale(generation)) return;
+      const was = this.shared;
+      const same = JSON.stringify(list.members) === JSON.stringify(this.members);
+      this.members = list.members;
+      if (!same && (was || this.shared)) this.changed();
+    }, () => {});
+  }
+  alone() {
+    if (this.aloneIn?.account !== this.accountId) {
+      this.aloneIn = { account: this.accountId, alone: this.api.members().then((m) => m.members.length === 1, () => false) };
+    }
+    return this.aloneIn.alone;
+  }
+
+  // The memory note's text, only where the server can't read it itself.
+  async sealedMemory() {
+    if (!(await this.encryptsPages()) || !(await this.alone())) return undefined;
+    // A sealed page not opened yet has no title.
+    let page = this.pageList.find((p) => (p.title || "").trim().toLowerCase() === "memory");
+    if (page && page.body == null && !page.locked) page = await this.loadPage(page.id);
+    const body = page?.locked ? null : page?.body;
+    if (!body?.trim()) return undefined;
+    return [...body].slice(0, MEMORY_LIMIT).join("");
+  }
+
+  // The server's search, with the encrypted bodies it cannot read searched
+  // here. The server still matches their titles.
+  async search(typed: string, chosen: SearchFilters = {}): Promise<SearchResults> {
+    const { query, filters } = typedFilters(typed, chosen);
+    const answer = await this.api.search(query, filters);
+    // A server from before events and records were searched leaves them out.
+    const results = { ...answer, events: answer.events || [], records: answer.records || [] };
+    // The server cannot read a sealed event, so this device's copy is searched.
+    const shown = new Set(results.events.map((e) => e.id));
+    const sealed = this.localSearch(query, filters).events.filter((e) => this._sealedEvents.has(e.id) && !shown.has(e.id));
+    if (sealed.length) results.events = [...results.events, ...sealed].sort(byMatch(query.trim().toLowerCase()));
+    if (!(await this.encryptsPages())) return results;
+    const found = new Set(results.pages.map((p) => p.id));
+    const pages = [...results.pages, ...this.localSearch(query, filters).pages.filter((p) => !found.has(p.id))];
+    return { ...results, pages: pages.sort(byMatch(query.trim().toLowerCase(), this.dailyNotesOn(query, pages))) };
+  }
+
+  // The ids of the `pages` that are daily notes on the date `query` names,
+  // as views.rs `daily_notes_on` finds them. Only a date format the user
+  // chose says how they write 3/4; the default does not.
+  protected dailyNotesOn(query: string, pages: Page[]): Set<string> {
+    const order = dateOrder(this.me?.account?.preferences?.date_format as string | undefined);
+    return new Set(dailyNotesOn(query.trim(), pages.map((p) => p.title || ""), order).map((i) => pages[i].id));
+  }
+
+  // Every encrypted page body, decrypted onto this device so search and the
+  // workspace folder have them. The page list leaves bodies out.
+  protected async loadEncryptedBodies(generation: number) {
+    const keys = keysFor(this);
+    if (!(await this.encryptsPages()) || !keys.holds(CORE, "pages")) return;
+    const rows = await keys.openAll(await keys.readAll(this.api, CORE, "pages"));
+    if (this.stale(generation)) return;
+    for (const row of rows) {
+      const page = this.pages.get(row.id);
+      if (!page || this.outbox.some((e) => "id" in e && e.id === row.id)) continue;
+      // An edit saved while the bodies were loading is newer than this row.
+      if (page.updated_at && row.updated_at && Date.parse(page.updated_at) > Date.parse(row.updated_at)) continue;
+      const title = typeof row.data?.title === "string" ? { title: row.data.title } : {};
+      this.pages.set(row.id, { ...page, ...title, body: typeof row.data?.body === "string" ? row.data.body : "", locked: false });
+    }
+    this.snapshot();
+    this.changed();
+  }
+
+  // What the server's search answers, in its order, from the records on
+  // this device: events of the days it last fetched, and no extension records.
+  localSearch(typed: string, chosen: SearchFilters = {}): SearchResults {
+    const { query, filters } = typedFilters(typed, chosen);
+    const q = query.trim().toLowerCase();
+    const open = q === "" && anyFilter(filters);
+    const hit = (...fields: (string | null | undefined)[]) => open || (q !== "" && fields.some((f) => f?.toLowerCase().includes(q)));
+    const notes = [...this.pageList, ...this.archivedPages.filter(isNote)].filter((p) => passes(filters, "pages", p));
+    const days = this.dailyNotesOn(q, notes);
+    return {
+      query: query.trim(),
+      pages: notes.filter((p) => hit(p.title, p.body) || days.has(p.id)).sort(byMatch(q, days)),
+      tasks: [...this.tasks.values()].filter((t) => hit(t.title, t.notes) && passes(filters, "tasks", t)).sort(byMatch(q)),
+      projects: [...this.projectList, ...this.archivedProjects].filter((p) => hit(p.name) && passes(filters, "projects", p)),
+      routines: [...this.routineList, ...this.archivedRoutines].filter((r) => hit(r.name) && passes(filters, "routines", r)),
+      events: this.cachedEvents().filter((e) => !e.locked && hit(e.title, e.location) && passes(filters, "events", e)).sort(byMatch(q)),
+      records: []
+    };
+  }
+}

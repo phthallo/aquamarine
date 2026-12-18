@@ -101,12 +101,12 @@ Each row also has a **Status** against main at commit 0bae97d3, checked by readi
 
 ## 1. Switching workspace discards queued writes
 
-- **Status:** fixed on main 0bae97d3. ed60b93b and 4b11e578 keep unsent writes on the device in IndexedDB (`clients/app/src/outbox_db.ts`). `store.ts` `switchWorkspace` saves the outbox with `keepWrites` before `chooseWorkspace`, `signOut` and a 401 call `holdWrites`, and `dropSession` leaves the outbox in place. The writes are sent when the same person opens the same workspace again, not at once. Deleting a workspace still drops its waiting writes (`store.ts` `deleteWorkspace` clears the stored outbox), which is expected because the workspace is gone.
+- **Status:** fixed on main 0bae97d3. ed60b93b and 4b11e578 keep unsent writes on the device in IndexedDB (`clients/app/src/outbox_db.ts`). `store/session.ts` `switchWorkspace` saves the outbox with `keepWrites` before `chooseWorkspace`, `signOut` and a 401 call `holdWrites`, and `dropSession` leaves the outbox in place. The writes are sent when the same person opens the same workspace again, not at once. Deleting a workspace still drops its waiting writes (`store/session.ts` `deleteWorkspace` clears the stored outbox), which is expected because the workspace is gone.
 - **Where the user meets it:** they make changes offline (or while writes are waiting), then switch workspace from the sidebar switcher, Settings, or the palette. Deleting a workspace and signing out do the same; the sign-out confirmation does not mention waiting writes, and the "Sign out" buttons on the profile, workspace and workspace folder gates skip the confirmation altogether (`clients/app/src/screens/gate.tsx` Profile and Workspaces; `clients/app/src/screens/onboarding.tsx` WorkspaceFolder).
 - **What happens:** every queued write for the old workspace is dropped. The changes are gone from this device and never reach the server. No warning.
 - **Expected:** the old workspace's writes are kept and sent, or the user is warned with the number of waiting writes before switching or signing out.
 - **Reproduction:** go offline; rename a page; switch workspace; switch back and go online. The rename is gone.
-- **Cause:** `clients/app/src/store.ts` `clearRecords()` empties `outbox`; it is called from `chooseWorkspace` (used by `switchWorkspace` and by `createWorkspace`, so making a new workspace from the shell drops the queue too), `deleteWorkspace` and `dropSession`.
+- **Cause:** `clients/app/src/store/saved.ts` `clearRecords()` empties `outbox`; it is called from `chooseWorkspace` (used by `switchWorkspace` and by `createWorkspace`, so making a new workspace from the shell drops the queue too), `deleteWorkspace` and `dropSession`.
 - **Note:** discarding on a 401 is covered by a kept test ("a 401 on a write signs out and forgets the workspace data") and may be intended; switching is not.
 - **Raised by:** [records and sync](foundations/records-and-sync.md#open-questions-and-verification), [rename a page](notes/rename-a-page.md#cancel-and-interrupt), [sign out](start/sign-out.md), [workspaces](start/workspaces.md), [profile and onboarding](start/profile-and-onboarding.md), [choose a workspace folder](start/choose-a-workspace-folder.md).
 
@@ -166,10 +166,10 @@ Each row also has a **Status** against main at commit 0bae97d3, checked by readi
 
 ## 8. A change from another device is overwritten with no conflict copy
 
-- **Status:** fixed on main 0bae97d3. 907a3819: `clients/app/src/store.ts` `settleConflict` compares the server's body with the edit's `base_body` and with the body being sent, and keeps a conflict copy when both differ.
+- **Status:** fixed on main 0bae97d3. 907a3819: `clients/app/src/store/outbox.ts` `settleConflict` compares the server's body with the edit's `base_body` and with the body being sent, and keeps a conflict copy when both differ.
 - **Where the user meets it:** a note is open and dirty while a body change from another device arrives through the change feed.
 - **What happens:** the feed replaces this device's copy and its "updated" time, so the next save is based on the newer time and overwrites the other device's body with no conflict copy.
-- **Cause:** `clients/app/src/store.ts:847-856` (the check compares `updated_at` with the saved base), `rebase` near line 962.
+- **Cause:** `clients/app/src/store/outbox.ts` `settleConflict` (the check compares `updated_at` with the saved base) and `rebase`.
 - **Drafting status:** not confirmed.
 - **Raised by:** [conflict copies](notes/conflict-copies.md#open-questions-and-verification).
 
@@ -191,10 +191,10 @@ Each row also has a **Status** against main at commit 0bae97d3, checked by readi
 
 ## 11. Web app sign-out leaves the browser signed in
 
-- **Status:** fixed on main 0bae97d3. 907a3819: `store.ts` `signOut` ends with `endBrowserSession`, which sends `DELETE /session`; the route is in `crates/aquamarine-server/src/routes/sign_in.rs`.
+- **Status:** fixed on main 0bae97d3. 907a3819: `store/session.ts` `signOut` ends with `endBrowserSession`, which sends `DELETE /session`; the route is in `crates/aquamarine-server/src/routes/sign_in.rs`.
 - **Where the user meets it:** signing out of the web app, then reloading.
 - **What happens:** sign-out ends only the device token. The browser's sign-in cookie stays, so the reload issues a new token and the user is signed in again. The reload also clears the sidebar data kept in browser storage.
-- **Cause:** `app/controllers/api/v1/sessions_controller.rb:69-72` destroys the token's session only; `app/controllers/app_controller.rb:32` makes a "Web app" token for the cookie's identity on every load; `clients/app/src/store.ts:342` `signOut`.
+- **Cause:** `app/controllers/api/v1/sessions_controller.rb:69-72` destroys the token's session only; `app/controllers/app_controller.rb:32` makes a "Web app" token for the cookie's identity on every load; `clients/app/src/store/session.ts` `signOut`.
 - **Drafting status:** cause read in code.
 - **Raised by:** [sign out](start/sign-out.md).
 
@@ -241,7 +241,7 @@ Each row also has a **Status** against main at commit 0bae97d3, checked by readi
 
 ## 17. The "Focus length" preference is ignored
 
-- **Status:** fixed on main 0bae97d3. f008e3ad: `clients/app/src/store.ts` `focusMinutes` reads the `focus_minutes` preference and falls back to `FOCUS_MINUTES` (25) only when it is unset.
+- **Status:** fixed on main 0bae97d3. f008e3ad: `clients/app/src/store/state.ts` `focusMinutes` reads the `focus_minutes` preference and falls back to `FOCUS_MINUTES` (25) only when it is unset.
 - **What happens:** a focus session with no calendar block and no task length always plans 25 minutes.
 - **Cause:** `FOCUS_MINUTES = 25` in `clients/app/src/store.ts:20`, used at line 1485; the server fallback that reads the preference (`app/controllers/api/v1/focus_sessions_controller.rb:17`) never runs.
 - **Drafting status:** cause read in code.
@@ -289,7 +289,7 @@ Each row also has a **Status** against main at commit 0bae97d3, checked by readi
 
 ## 23. Autoplan ignores work days, the filter and due dates
 
-- **Status:** fixed on branch fix/known-issues-2. a999e8eb: in `crates/aquamarine-server/src/routes/tasks.rs`, `plan` only builds a day when `preferences::work_day` is true (and returns `Unplaced::NoWorkDays` when none remain). The Tasks filter is honored: `store.ts` sends the filtered ids as `task_ids` to the preview and `plan` keeps only those tasks. Due dates, per the owner's answer (owner-questions.md): the commit "fix(tasks): keep autoplan placements on or before the due date" makes `place` and `pin` skip days after `latest_day` (the due date, or today for an overdue task). A task with no gap on those days is answered as unplaced with `due_date`, and the client shows "N tasks didn't fit before their due date".
+- **Status:** fixed on branch fix/known-issues-2. a999e8eb: in `crates/aquamarine-server/src/routes/tasks.rs`, `plan` only builds a day when `preferences::work_day` is true (and returns `Unplaced::NoWorkDays` when none remain). The Tasks filter is honored: `store/tasks.ts` sends the filtered ids as `task_ids` to the preview and `plan` keeps only those tasks. Due dates, per the owner's answer (owner-questions.md): the commit "fix(tasks): keep autoplan placements on or before the due date" makes `place` and `pin` skip days after `latest_day` (the due date, or today for an overdue task). A task with no gap on those days is answered as unplaced with `due_date`, and the client shows "N tasks didn't fit before their due date".
 - **What happens:** tasks are planned on days outside "Work days", without regard to the Tasks filter, and possibly after they are due.
 - **Cause:** `app/models/planner.rb:15-25` walks every day in range; `Account#work_day?` exists but the planner does not call it.
 - **Drafting status:** cause read in code (work days); filter and due date not confirmed.
@@ -337,7 +337,7 @@ Each row also has a **Status** against main at commit 0bae97d3, checked by readi
 
 ## 29. A refused key drops a whole folded preference write; an emptied number sends 0
 
-- **Status:** partly fixed on main 0bae97d3. The emptied number is fixed: `clients/app/src/screens/preference_control.tsx` `setNumber` saves nothing for an empty value and clamps to min and max. The folded write remains: `store.ts` `updatePreferences` merges queued preference writes into one entry, and `PATCH /me` (`routes.rs` `update_me`) drops keys of an unpermitted shape one by one but then validates the whole result in `onboarding::save`. Not confirmed: which values reach that validation.
+- **Status:** partly fixed on main 0bae97d3. The emptied number is fixed: `clients/app/src/screens/preference_control.tsx` `setNumber` saves nothing for an empty value and clamps to min and max. The folded write remains: `store/preferences.ts` `updatePreferences` merges queued preference writes into one entry, and `PATCH /me` (`routes.rs` `update_me`) drops keys of an unpermitted shape one by one but then validates the whole result in `onboarding::save`. Not confirmed: which values reach that validation.
 - **Cause:** `app/controllers/api/v1/me_controller.rb`; `clients/app/src/store.ts:1444`; `clients/app/src/screens/preference_control.tsx`.
 - **Drafting status:** not confirmed.
 - **Raised by:** [preferences](settings/preferences.md).
@@ -352,7 +352,7 @@ Each row also has a **Status** against main at commit 0bae97d3, checked by readi
 
 ## 31. Auto-extend runs only while the Focus screen is open
 
-- **Status:** fixed on main 0bae97d3. 6283c3f5: `clients/app/src/store.ts` runs the extension from a timer in the store (`stretchFocus`, 15 minutes at a time up to 240 planned), so it runs with the Focus screen closed while the app is open. Open item: two devices signed in to the same session can each add 15 minutes.
+- **Status:** fixed on main 0bae97d3. 6283c3f5: `clients/app/src/store/focus.ts` runs the extension from a timer in the store (`stretchFocus`, 15 minutes at a time up to 240 planned), so it runs with the Focus screen closed while the app is open. Open item: two devices signed in to the same session can each add 15 minutes.
 - **Cause:** `clients/app/src/screens/focus.tsx:78-82`. With the screen closed, a session with auto-extend on runs past its end.
 - **Drafting status:** not confirmed.
 - **Raised by:** [focus sessions](focus/focus-sessions.md).
@@ -395,8 +395,8 @@ Each row also has a **Status** against main at commit 0bae97d3, checked by readi
 
 ## 37. Search may match a locked note by its empty title
 
-- **Status:** not a bug on main 0bae97d3. `clients/app/src/store.ts` search `hit` matches only when the query is not empty (`q !== ""`), so an empty title is not matched by `includes`. The check was added in 685a760a, before the draft's commit.
-- **Cause:** `clients/app/src/store.ts` local search.
+- **Status:** not a bug on main 0bae97d3. `clients/app/src/store/search.ts` search `hit` matches only when the query is not empty (`q !== ""`), so an empty title is not matched by `includes`. The check was added in 685a760a, before the draft's commit.
+- **Cause:** `clients/app/src/store/search.ts` local search.
 - **Drafting status:** not confirmed.
 - **Raised by:** [locked records](encryption/locked-records.md).
 
@@ -454,8 +454,8 @@ Each row also has a **Status** against main at commit 0bae97d3, checked by readi
 
 ## 45. Pages cannot be ordered by hand
 
-- **Status:** still present on main 0bae97d3 (deferred by the owner). `clients/app/src/store.ts` sorts the tree by title (`localeCompare`), and the page tree's drag only moves a page into a folder or section.
-- **Cause:** the server stores a position, but the client never sets it, so rows are in title order (`clients/app/src/store.ts` `movePage`).
+- **Status:** still present on main 0bae97d3 (deferred by the owner). `clients/app/src/store/shared.ts` `byTreeOrder` sorts the tree by title (`localeCompare`), and the page tree's drag only moves a page into a folder or section.
+- **Cause:** the server stores a position, but the client never sets it, so rows are in title order (`clients/app/src/store/pages.ts` `movePage`).
 - **Drafting status:** not confirmed.
 - **Raised by:** [move a page](notes/move-a-page.md).
 
@@ -468,15 +468,15 @@ Each row also has a **Status** against main at commit 0bae97d3, checked by readi
 
 ## 47. A refused create removes the typed text
 
-- **Status:** fixed on branch `feat/triage-decide-client` (owner decision 2026-12-05). In `clients/app/src/store.ts` `runFlush`, a refused note, folder, section, task, subtask or capture create keeps its record as a draft (`refused` on the queued create, `draftError`), marked "Not saved" with the reason in the notes tree, the subtask list, task rows and the note and task editors; `retryDraft` sends it again as it now reads and `discardDraft` (or deleting it) drops it. Drafts stay in the outbox, so an encrypted workspace keeps them sealed. A new project refused on create (#69's path) keeps its form open with the typed values (`projects.tsx` `ProjectEditor`, `store.refusalOf`). Routines and events refused on create still disappear. Before: `revert` deleted the local record, text included.
+- **Status:** fixed on branch `feat/triage-decide-client` (owner decision 2026-12-05). In `clients/app/src/store/outbox.ts` `runFlush`, a refused note, folder, section, task, subtask or capture create keeps its record as a draft (`refused` on the queued create, `draftError`), marked "Not saved" with the reason in the notes tree, the subtask list, task rows and the note and task editors; `retryDraft` sends it again as it now reads and `discardDraft` (or deleting it) drops it. Drafts stay in the outbox, so an encrypted workspace keeps them sealed. A new project refused on create (#69's path) keeps its form open with the typed values (`projects.tsx` `ProjectEditor`, `store.refusalOf`). Routines and events refused on create still disappear. Before: `revert` deleted the local record, text included.
 - **What happens:** a note, folder or section the server refuses disappears with the user's text; only an error note shows.
 - **Drafting status:** not confirmed.
 - **Raised by:** [create a page](notes/create-a-page.md).
 
 ## 48. "Sync failed" stays after a successful refresh
 
-- **Status:** not a bug on main 0bae97d3. `clients/app/src/store.ts` `refresh` sets `this.error = null` when it starts; the line is already in ba92538.
-- **Cause:** a refused write sets the error; `refresh` does not clear it, only a later incremental sync does (`clients/app/src/store.ts` `refresh` and `fail`).
+- **Status:** not a bug on main 0bae97d3. `clients/app/src/store/sync.ts` `refresh` sets `this.error = null` when it starts; the line is already in ba92538.
+- **Cause:** a refused write sets the error; `refresh` does not clear it, only a later incremental sync does (`clients/app/src/store/sync.ts` `refresh` and `fail`).
 - **Drafting status:** not confirmed.
 - **Raised by:** [sync status](shell/sync-status.md).
 
@@ -496,7 +496,7 @@ Each row also has a **Status** against main at commit 0bae97d3, checked by readi
 
 ## 51. Archive dialogs close when the write fails
 
-- **Status:** changed on main 0bae97d3. Archive is a queued write in `clients/app/src/store.ts`; a later refusal reverts the row and shows an error. Project Archive still asks nothing first (`projects.tsx` `archive`).
+- **Status:** changed on main 0bae97d3. Archive is a queued write in `clients/app/src/store/projects.ts`; a later refusal reverts the row and shows an error. Project Archive still asks nothing first (`projects.tsx` `archive`).
 - **What happens:** the routine editor and the project editor close on Archive even when the server refuses it; the item stays in the list with no sign why. Project Archive also asks nothing.
 - **Cause:** `clients/app/src/screens/routines.tsx:170-173`; `clients/app/src/screens/projects.tsx:164-167`.
 - **Drafting status:** not confirmed.
@@ -504,17 +504,17 @@ Each row also has a **Status** against main at commit 0bae97d3, checked by readi
 
 ## 52. Template placeholders: replaced in any duplicate, two clocks
 
-- **Status:** still present on main 0bae97d3. The server duplicate fills `{{date}}` and `{{title}}` in any page body (`routes/pages.rs` `rendered_body`), and the client's encrypted path uses `renderTemplate` with the device date (`store.ts`).
+- **Status:** still present on main 0bae97d3. The server duplicate fills `{{date}}` and `{{title}}` in any page body (`routes/pages.rs` `rendered_body`), and the client's encrypted path uses `renderTemplate` with the device date (`store/shared.ts`).
 - **What happens:** `{{date}}` and `{{title}}` are replaced in every duplicated note, not only templates, including inside code. The server fills `{{date}}` in the workspace time zone; the encrypted path uses the device clock.
-- **Cause:** `app/models/page.rb:212` `rendered_body`; `app/controllers/api/v1/pages_controller.rb` duplicate; `clients/app/src/store.ts:87` `renderTemplate`.
+- **Cause:** `app/models/page.rb:212` `rendered_body`; `app/controllers/api/v1/pages_controller.rb` duplicate; `clients/app/src/store/shared.ts` `renderTemplate`.
 - **Drafting status:** not confirmed.
 - **Raised by:** [templates](notes/templates.md).
 
 ## 53. Duplicate daily notes; the folder lookup matches a note
 
-- **Status:** still present on main 0bae97d3. `store.ts` `makeDailyPage` takes any top-level page titled "Daily notes" that is not a section, and `routes/pages.rs` `daily` finds then creates in one transaction with no lock and accepts `kind IN ('page', 'folder')` for the folder.
+- **Status:** still present on main 0bae97d3. `store/daily.ts` `makeDailyPage` takes any top-level page titled "Daily notes" that is not a section, and `routes/pages.rs` `daily` finds then creates in one transaction with no lock and accepts `kind IN ('page', 'folder')` for the folder.
 - **What happens:** two devices or two quick clicks can each make today's note. On the device path, a top-level note titled "Daily notes" is taken as the folder.
-- **Cause:** `app/models/page.rb:85` `daily_note` finds then creates with no lock; `clients/app/src/store.ts` `makeDailyPage` (about line 1279) accepts any top-level page that is not a section.
+- **Cause:** `app/models/page.rb:85` `daily_note` finds then creates with no lock; `clients/app/src/store/daily.ts` `makeDailyPage` accepts any top-level page that is not a section.
 - **Drafting status:** folder lookup read in code; the duplicate race not confirmed.
 - **Raised by:** [daily note](notes/daily-note.md).
 
@@ -522,7 +522,7 @@ Each row also has a **Status** against main at commit 0bae97d3, checked by readi
 
 - **Status:** partly fixed. 9f800d48: `clients/app/src/vault_import.ts` lists files that are not valid UTF-8 or have no title as rejected, and the import preview shows what will change. 2e97fc84 and 8558bf1f: unchanged notes are not counted as updated, and unreadable files count as skipped. 28f9c45a: an encrypted import is sent with `POST /pages/batch` (`crates/aquamarine-server/src/routes/pages/batch.rs`), which writes each batch of up to 200 sealed pages in one transaction; a refusal after earlier batches shows "N of M notes imported" with Retry. Still present: files other than `.md` are not exported or imported. Notes have no file storage to keep them in (the only stored files are an extension's own, `/extensions/:id/files`, 1 MB, images only), so keeping attachments needs a new table, upload route and rendering in the editor and on published pages.
 - **What happens:** an unchanged note counts as "updated"; files that are not valid UTF-8 are skipped with no count or message; a refusal part way through an encrypted import leaves a partial import (the server path is all or nothing); export writes only `.md` files and import ignores everything else.
-- **Cause:** `app/models/vault_import.rb:44-48`; `clients/app/src/vault_import.ts` (about line 36); `clients/app/src/store.ts` `importNotes` (about 1289-1336).
+- **Cause:** `app/models/vault_import.rb:44-48`; `clients/app/src/vault_import.ts` (about line 36); `clients/app/src/store/imports.ts` `importNotes`.
 - **Drafting status:** not confirmed.
 - **Raised by:** [import and export](notes/import-and-export.md).
 
@@ -545,7 +545,7 @@ Each row also has a **Status** against main at commit 0bae97d3, checked by readi
 ## 57. Task reordering by drag has no UI
 
 - **Status:** fixed on main 0bae97d3. 72a25e45: `clients/app/src/screens/views.tsx` passes `onReorder` to the task views, which calls `store.reorderTasks` for Kanban and list groups.
-- **Cause:** `reorderTarget` in `clients/app/src/screens/tasks.tsx:22-40` and `reorderTasks` in `clients/app/src/store.ts` have no caller in a screen.
+- **Cause:** `reorderTarget` in `clients/app/src/screens/tasks.tsx:22-40` and `reorderTasks` in `clients/app/src/store/tasks.ts` have no caller in a screen.
 - **Drafting status:** not confirmed.
 - **Raised by:** [drag tasks](tasks/drag-tasks.md).
 
@@ -566,14 +566,14 @@ Each row also has a **Status** against main at commit 0bae97d3, checked by readi
 
 ## 60. Capture drops a heading line; an offline multi-line capture shows as one task
 
-- **Status:** fixed. The offline path in `clients/app/src/store.ts` `capture` shows one local task per line the server will make (`captureLines`), fixed before the 2026-12-05 sweep. On branch `feat/triage-decide-client` (owner decision 2026-12-05), the plain line above a bulleted list is its heading: `crates/aquamarine-server/src/routes/captures.rs` `candidates` and `parse_candidate` put the tasks under it in the project it names (by name or keyword) or else tag them with its words, and `store.ts` shows the same on the local tasks. A heading with no list under it is dropped as before.
+- **Status:** fixed. The offline path in `clients/app/src/store/tasks.ts` `capture` shows one local task per line the server will make (`captureLines`), fixed before the 2026-12-05 sweep. On branch `feat/triage-decide-client` (owner decision 2026-12-05), the plain line above a bulleted list is its heading: `crates/aquamarine-server/src/routes/captures.rs` `candidates` and `parse_candidate` put the tasks under it in the project it names (by name or keyword) or else tag them with its words, and `store/tasks.ts` shows the same on the local tasks. A heading with no list under it is dropped as before.
 - **Cause:** `app/models/capture.rb:23` keeps only bulleted lines when there are any; `clients/app/src/store.ts:999-1003` shows the whole text as one title until the server splits it.
 - **Drafting status:** heading drop read in code; offline display not confirmed.
 - **Raised by:** [inbox](tasks/inbox.md).
 
 ## 61. Reopening a repeating task keeps its new occurrence; a reopened task shows as inbox briefly
 
-- **Status:** still present on main 0bae97d3. `routes/tasks.rs` `reopen_task` does not remove the occurrence made on completion, and `store.ts` `reopenTask` sets `status: "inbox"` locally until the server answers.
+- **Status:** still present on main 0bae97d3. `routes/tasks.rs` `reopen_task` does not remove the occurrence made on completion, and `store/tasks.ts` `reopenTask` sets `status: "inbox"` locally until the server answers.
 - **Cause:** `app/models/task.rb` `reopen!` (about line 79) does not remove the occurrence made on completion; `clients/app/src/store.ts:1027-1031` counts a reopened scheduled task as inbox until the server answers.
 - **Drafting status:** `reopen!` read in code; the inbox flash not confirmed.
 - **Raised by:** [complete, pause and reopen](tasks/complete-pause-and-reopen.md).
@@ -714,7 +714,7 @@ Each is low and not confirmed.
 
 ## 79. A workspace deleted elsewhere leaves the user on it with "Sync failed"
 
-- **Status:** still present on main 0bae97d3. `clients/app/src/store.ts` `fail` handles only an unreachable server and a 401, and the 404 case in the outbox loop treats the answer as a deleted record. No path moves the user off a deleted workspace.
+- **Status:** still present on main 0bae97d3. `clients/app/src/store/sync.ts` `fail` handles only an unreachable server and a 401, and the 404 case in the outbox loop treats the answer as a deleted record. No path moves the user off a deleted workspace.
 - **Where the user meets it:** another member or device deletes the workspace while this client has it open.
 - **What happens:** the client stays on the workspace. Every request answers "not found" and the footer bar shows "Sync failed"; the user is not moved to another workspace or told it was deleted.
 - **Cause:** `clients/app/src/store.ts` treats a 404 as a deleted record (about lines 769-771), not as a deleted workspace.
@@ -802,7 +802,7 @@ Each is low and not confirmed.
 
 ## 90. Auto-extend can add 15 minutes twice from two devices
 
-- **Status:** still present on main 0bae97d3. 6283c3f5 runs auto-extend from each device's store (`clients/app/src/store.ts`, `stretchFocus`), and nothing makes the second device skip an extension the first one made.
+- **Status:** still present on main 0bae97d3. 6283c3f5 runs auto-extend from each device's store (`clients/app/src/store/focus.ts`, `stretchFocus`), and nothing makes the second device skip an extension the first one made.
 - **Where the user meets it:** a focus session with auto-extend on, with the app open on two devices.
 - **What happens:** each device adds 15 minutes when the time runs out, so one expiry can add 30.
 - **Raised by:** [focus sessions](focus/focus-sessions.md#open-questions-and-verification).

@@ -1,0 +1,654 @@
+import { Api, ApiError, SERVER_ADDRESS_FORMAT, serverAddress, type SignInResult } from "../api";
+import type { Account, Me } from "../types";
+import type { WebSignInProvider } from "../types";
+import { forgetKeyAnswers, forgetKeys } from "../collection_keys";
+import { forgetLinkIndex } from "../link_index";
+import { inTauri } from "../platform";
+import { forgetOfflinePages } from "../offline_shell";
+import { clearNote, clearUndo } from "../notify";
+import { SYNC_EVERY, FOCUSED_SYNC_EVERY, REFRESH_EVERY, RECENT_WORKSPACES, COPY, COPY_FORGOTTEN, type CopyForgotten, TAB_LOCK, baseOf, UNKNOWN_PERSON, lastPerson, webLocks, keptEntries, type Leave, HOLD_WAIT, SEND_WAIT, KEYCHAIN_TRIES, KEYCHAIN_LOCKED, within, keychain } from "./shared";
+import { StoreSaved } from "./saved";
+
+export abstract class StoreSession extends StoreSaved {
+  // Another tab signed out, or in as someone else: this tab signs out too,
+  // keeping its unsent writes for the same person's next sign-in. Another
+  // tab's switch of workspace changes nothing here.
+  protected tokenChanged(e: StorageEvent) {
+    if (e.storageArea !== this.storage || (e.key !== "token" && e.key !== null) || this._keychainToken !== undefined) return;
+    if (!this._token || this.read("token") === this._token) return;
+    void this.leave("token", () => {
+      this.dropSession();
+      this.changed();
+    });
+  }
+
+  protected begin() {
+    this.restore();
+    // Signed out, possibly in a tab that no longer held storage's session:
+    // no token stored. A keychain that could not be read says nothing.
+    if (inTauri() ? this._keychainToken === null : !this.signedIn) forgetKeyAnswers(this);
+    if (this.signedIn && this.hasWorkspace) {
+      if (this._snapshot) void this.openSaved();
+      this.start();
+    }
+  }
+
+  // Unsent changes are kept, however old, while their workspace is still
+  // this person's. Once the server's workspace list for the person leaves
+  // one out (they left or were removed, or it was deleted), the outboxes
+  // and capture lists kept for it on this device go, and the loss is said
+  // once per workspace. Other people's and other servers' are left alone.
+  protected dropLeftWorkspaces(me: Me, known: Account[]) {
+    const server = this.server;
+    const user = me.user?.id;
+    if (!server || !user) return;
+    const mine = new Set(me.accounts.map((a) => a.id));
+    // The open workspace's own are left to leaveIfGone, which also stops
+    // the writes still in memory.
+    if (this.accountId) mine.add(this.accountId);
+    // Another person's on this server have no session here any more: their
+    // sign-out ran in a tab that no longer held storage's session, so it
+    // left them.
+    const current = this.sessionCurrent;
+    forgetKeyAnswers(this, (slot) => {
+      const [s, account, person] = slot.split("|");
+      return s === server && (person === user ? !mine.has(account) : current);
+    });
+    // In the outbox chain, so two answers close together, or a leave that
+    // already dropped them, do not drop and report the same writes twice.
+    this._outboxWrites = this._outboxWrites.then(async () => {
+      const lost = new Map<string, number>();
+      const names = new Map(known.map((a) => [a.id, a.name]));
+      const held = this.held;
+      const heldAccount = held?.key.split("|")[1];
+      if (held && heldAccount && !names.get(heldAccount)) names.set(heldAccount, held.workspace);
+      // Another open tab's own outbox is left to that tab, whose list may be newer.
+      const open = new Set(((await webLocks()?.query())?.held ?? []).map((l) => l.name));
+      open.delete(TAB_LOCK + this._tab);
+      const keys = await this._outboxDb.keys();
+      for (const key of keys) {
+        const [s, account, person, tab] = key.split("|");
+        const theirs = person === user || (person === UNKNOWN_PERSON && this.unknownIsMine(`${server}|${account}|${user}`));
+        if (s !== server || !theirs || !account || mine.has(account)) continue;
+        if (tab?.startsWith("tab-") && open.has(TAB_LOCK + tab.slice("tab-".length))) continue;
+        let kept: { outbox?: unknown[]; captures?: unknown[]; count?: unknown } | null = null;
+        try { kept = JSON.parse((await this._outboxDb.read(key)) || "null"); } catch { /* unreadable: nothing to count */ }
+        const count = Array.isArray(kept?.outbox) ? kept.outbox.length : Array.isArray(kept?.captures) ? kept.captures.length : Number(kept?.count) || 0;
+        lost.set(account, (lost.get(account) ?? 0) + count);
+        await this.dropOutboxes(key, true);
+      }
+      for (const [account, count] of lost) {
+        if (this.unknownIsMine(`${server}|${account}|${user}`)) this.write(lastPerson(server, account), null);
+        if (count > 0) this.saidDropped(count, names.get(account) ?? "");
+      }
+    }).catch((e) => {
+      console.warn("Unsent changes for a workspace you left could not be cleared", e);
+    });
+  }
+
+  protected saidDropped(count: number, name: string) {
+    const changes = count === 1 ? "1 unsent change" : `${count} unsent changes`;
+    this.dispatchEvent(new CustomEvent("refused", { detail: `${changes} for ${name || "a workspace"} ${count === 1 ? "was" : "were"} dropped because you no longer have access.` }));
+  }
+
+  // Drops the kept outboxes whose key starts with `prefix`: one person's, or
+  // with `server|workspace|`, every person's for a workspace. `exact` drops
+  // only the key `prefix`.
+  protected async dropOutboxes(prefix: string, exact = false) {
+    const matches = (key: string) => (exact ? key === prefix : key.startsWith(prefix));
+    const held = this.held;
+    if (held && (matches(held.key) || held.key === baseOf(prefix))) this.write("held_writes", null);
+    for (const key of this._unkept.keys()) if (matches(key)) this._unkept.delete(key);
+    for (const key of await this._outboxDb.keys()) if (matches(key)) await this._outboxDb.write(key, null);
+  }
+
+  // The writes a session that ended left unsent, and the workspace they go
+  // to once the same person opens it again.
+  protected get held(): { count: number; key: string; workspace: string } | null {
+    try {
+      const held = JSON.parse(this.read("held_writes") || "null");
+      return held && typeof held.key === "string" ? held : null;
+    } catch {
+      return null;
+    }
+  }
+  // Writes kept before the person was known count only while a sign-in can
+  // still take them (`unknownIsMine`): a person is on record, or the
+  // session that kept them is. Its mark goes with the session.
+  get heldWrites() {
+    const held = this.held;
+    if (!held) return 0;
+    const [server, account, person] = held.key.split("|");
+    if (person !== UNKNOWN_PERSON) return held.count;
+    const last = this.read(lastPerson(server, account));
+    const takeable = last != null && (!last.startsWith(`${UNKNOWN_PERSON}:`) || last === `${UNKNOWN_PERSON}:${this.read("session_mark")}`);
+    return takeable ? held.count : 0;
+  }
+  get leaving() { return this._leaving != null; }
+  get heldWorkspace() { return this.held?.workspace ?? ""; }
+
+  // Every way off a workspace runs this, before anything of the next
+  // workspace or session starts. While the server can still be reached the
+  // write being sent gets its answer, so it is not kept and sent twice, and
+  // capture messages being written to the note land. Then, in one step,
+  // open editors queue their drafts, held deletes are queued, the outbox is
+  // kept under this workspace's own key, and the generation changes. A
+  // sealed save that takes too long is not waited for; it finishes for this
+  // outbox after the change. A workspace that is gone keeps nothing.
+  // `after` runs before another leave can start. Answers how many writes
+  // were left unsent.
+  protected leave(reason: Leave, after?: () => void): Promise<number> {
+    if (this._leaving) return this._leaving.then(() => this.leave(reason, after));
+    const run = this.runLeave(reason).then((unsent) => {
+      after?.();
+      return unsent;
+    });
+    const leaving: Promise<number> = run.finally(() => { if (this._leaving === leaving) this._leaving = null; });
+    this._leaving = leaving;
+    return leaving;
+  }
+
+  protected async runLeave(reason: Leave): Promise<number> {
+    this.stop();
+    const online = reason === "switch" || reason === "signout";
+    const keep = reason !== "gone";
+    let sent: Promise<unknown> = Promise.resolve();
+    let saved: Promise<void> | null = null;
+    let key = this._outboxKey;
+    let unsent = this.outbox.length;
+    // A failure here must still end the workspace, or sync stays halted.
+    try {
+      this._flushHalted = true;
+      // After a 401 the write being sent has its answer already; with the
+      // token gone it may never get one.
+      if (reason !== "token" && this._flushing) await within(this._flushing, online ? SEND_WAIT : HOLD_WAIT);
+      const chat = this.captureChat;
+      if (chat.keepsPending) {
+        if (online) await within(chat.settled, HOLD_WAIT);
+        chat.abandonWrites();
+        if (chat.keepsPending) await within(chat.keeping, HOLD_WAIT);
+      }
+      // Read in first, so the save covers what was kept before. Without `me`
+      // that needs the server, and there is nothing to keep yet.
+      if (keep && (this.me || this.outbox.length)) await within(this.loadOutbox(), HOLD_WAIT);
+      if (keep) {
+        this.dispatchEvent(new Event("save-drafts"));
+        sent = this.commitHolds(false, reason === "token" || reason === "unauthenticated");
+      }
+      unsent = this.outbox.length;
+      // Not read in (the read timed out, or the person is unknown offline):
+      // the writes go under a key no outbox has yet. No tab holds its lock,
+      // so the next load of an outbox for the workspace takes it over.
+      if (keep && this._outboxKey == null && unsent && this.server && this.accountId) {
+        this._outboxKey = `${this.server}|${this.accountId}|${this.me?.user?.id ?? UNKNOWN_PERSON}|tab-${this._tab}-${crypto.randomUUID()}`;
+        // No one used the workspace here before: the writes are whoever's
+        // session this is.
+        const last = lastPerson(this.server, this.accountId);
+        if (!this.me && this.read(last) == null) this.write(last, `${UNKNOWN_PERSON}:${this.sessionMark()}`);
+      }
+      key = this._outboxKey;
+      saved = keep && unsent ? this.snapshot() : null;
+    } catch (e) {
+      console.error("Leaving the workspace", e);
+    }
+    this._leftAt = this._saveSeq;
+    this.nextGeneration();
+    // A workspace that is gone: the holds end without sending anything.
+    if (!keep) this.commitHolds();
+    this.clearRecords();
+    await within(Promise.all([saved, online ? sent : null]), HOLD_WAIT);
+    if (keep && reason !== "switch" && key != null) await this.holdWrites(baseOf(key), key, unsent - (this._unkept.get(key)?.length ?? 0));
+    return unsent;
+  }
+
+  // Counts the writes a session that ended left on this device for the
+  // workspace and person `base`, in every tab's outbox, for the next
+  // sign-in. `unsent` and `own`: this tab's, when its save may still be
+  // running. Not over another person's session.
+  protected async holdWrites(base: string, own?: string, unsent = 0) {
+    let count = unsent;
+    const held = this.held;
+    const workspace = held?.key === base ? held.workspace : this.workspaceName;
+    try {
+      for (const k of await this._outboxDb.keys()) {
+        if (k !== own && (k === base || k.startsWith(`${base}|tab-`))) count += keptEntries(await this._outboxDb.read(k))?.length ?? 0;
+      }
+    } catch { /* counted from this tab's alone */ }
+    if (this.read("token") != null && !this.sessionCurrent) return;
+    try {
+      this.write("held_writes", count > 0 ? JSON.stringify({ count, key: base, workspace }) : null);
+    } catch (e) {
+      console.warn("The count of unsent changes could not be saved", e);
+    }
+  }
+
+  // Text kept beside the outbox for the open workspace and person under
+  // `name`, which a reload must not lose but which is not a write to send.
+  // It is dropped with the outbox (dropLeftWorkspaces, forgetWorkspace),
+  // which counts `captures`, or `count` where they are sealed. The key names
+  // the workspace open now; callers fix it before any await, so a write
+  // after a switch still lands in the workspace it belongs to.
+  keptKey(name: string) {
+    const user = this.me?.user?.id;
+    return user && this.hasWorkspace ? `${this.server}|${this.accountId}|${user}|${name}` : null;
+  }
+  readKept(key: string): Promise<string | null> { return this._outboxDb.read(key); }
+  writeKept(key: string, text: string | null): Promise<void> { return this._outboxDb.write(key, text); }
+
+  // Resolves once a sign-out in progress, if any, has finished.
+  whenSignedOut() { return this._signingOut ?? Promise.resolve(); }
+
+  // Reads the token from the keychain, moving one an earlier version kept
+  // in localStorage there. A keychain that cannot be used leaves the token
+  // in localStorage. A locked one is asked again before giving up.
+  protected async takeKeychainToken(tries = KEYCHAIN_TRIES) {
+    const legacy = this.read("token");
+    for (let attempt = 1; ; attempt++) {
+      try {
+        let token = await keychain<string | null>("session_token_get");
+        if (token == null && legacy) {
+          await keychain("session_token_set", { token: legacy });
+          token = legacy;
+        }
+        this._keychainToken = token;
+        this.storage.removeItem("token");
+        if (this.keychainLocked) {
+          this.keychainLocked = false;
+          this._api = null;
+          if (this.error === KEYCHAIN_LOCKED) this.error = null;
+        }
+        return;
+      } catch (e) {
+        if ((e as { kind?: string } | null)?.kind !== "locked") {
+          this._keychainToken = undefined;
+          return;
+        }
+        if (attempt >= tries) break;
+      }
+    }
+    // An earlier version's token in localStorage still serves.
+    if (legacy) {
+      this._keychainToken = undefined;
+      return;
+    }
+    this._keychainToken = null;
+    this.keychainLocked = true;
+    this.error = KEYCHAIN_LOCKED;
+  }
+
+  // False while the keychain stays locked; each call asks it once more.
+  protected async unlocked() {
+    if (!this.keychainLocked) return true;
+    await this.takeKeychainToken(1);
+    if (this.keychainLocked) this.changed();
+    return !this.keychainLocked;
+  }
+
+  // Desktop: kept in the keychain. A keychain that fails to store it keeps
+  // it in memory, so the next launch asks to sign in again.
+  protected async setToken(token: string | null) {
+    if (this._keychainToken === undefined) {
+      this._token = token;
+      this.write("token", token);
+      return;
+    }
+    this._keychainToken = token;
+    await keychain("session_token_set", { token }).catch(() => {});
+  }
+
+  // Connection and sign-in -------------------------------------------------
+
+  // Checks the address is an Aquamarine server and records which sign-in
+  // methods it offers. Throws ApiError when it is not reachable.
+  async setServer(url: string) {
+    const clean = url.trim().replace(/\/+$/, "");
+    if (!serverAddress(clean)) throw new ApiError(0, SERVER_ADDRESS_FORMAT);
+    const info = await new Api({ server: clean, fetch: this.fetchFn }).serverInfo();
+    if (info?.name !== "Aquamarine") throw new ApiError(0, "That address is not an Aquamarine server.");
+    const methods = info.sign_in || {};
+    this.write("signin_github", methods.github === true);
+    this.write("signin_email", methods.email === true);
+    this.write("signin_google", methods.google === true);
+    this.write("signups_closed", info.sign_up === "closed");
+    this.write("hosted_server", info.hosted === true);
+    this.write("server", clean);
+    this._api = null;
+    this.changed();
+  }
+
+  // The server screen opens on the address left here.
+  clearServer() {
+    if (this.server) this.write("last_server", this.server);
+    for (const key of ["server", "signin_github", "signin_email", "signin_google", "signups_closed", "hosted_server"]) this.write(key, null);
+    this._api = null;
+    this.changed();
+  }
+
+  requestCode(email: string) { return this.api.requestCode(email); }
+
+  async redeemCode(email: string, code: string, pending: string) {
+    await this.finishSignIn(await this.api.redeemCode(email, code, pending, this.deviceName));
+  }
+
+  githubDeviceCode() { return this.api.githubDeviceCode(); }
+
+  // One poll of GitHub's device flow. Signed in when the result is `done`;
+  // `slow_down` means wait 5 more seconds before the next poll.
+  async githubPoll(deviceCode: string) {
+    return this.takeSignIn(await this.api.githubToken(deviceCode, this.deviceName));
+  }
+
+  // GitHub or Google in the system browser. Returns the page to open and the code to poll with.
+  webSignInStart(provider: WebSignInProvider) { return this.api.webSignInStart(provider, this.deviceName); }
+
+  // One poll of the browser sign-in. Signed in when the result is `done`.
+  async webSignInPoll(provider: WebSignInProvider, code: string) {
+    return this.takeSignIn(await this.api.webSignInToken(provider, code));
+  }
+
+  protected async takeSignIn(result: SignInResult) {
+    if (!result.token) return result.status || "pending";
+    await this.finishSignIn(result);
+    return "done";
+  }
+
+  async finishSignIn(result: SignInResult) {
+    await this.setToken(result.token ?? null);
+    this.write("needs_profile", result.user == null);
+    this._api = null;
+    this.takeAccounts(result);
+  }
+
+  // First sign-in: name and timezone make the user and their first
+  // workspace, named `workspace` or after them.
+  async createProfile(name: string, workspace = "") {
+    const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+    const result = await this.api.createProfile(name, timezone, workspace);
+    this.write("needs_profile", false);
+    this.takeAccounts(result);
+    // The server puts a workspace the person was invited to first.
+    const first = result.accounts?.[0];
+    if (first && this.accounts.length > 1) this.chooseWorkspace(first.id);
+  }
+
+  async acceptInvitation(id: string) {
+    const account = await this.api.acceptInvitation(id);
+    this.accounts = [...this.accounts, account];
+    await this.switchWorkspace(account.id);
+  }
+
+  async declineInvitation(id: string) {
+    await this.api.declineInvitation(id);
+    if (this.me) this.me = { ...this.me, invitations: (this.me.invitations || []).filter((i) => i.id !== id) };
+    this.changed();
+  }
+
+  // In this device's time zone, not the one the person's profile was made in.
+  async createWorkspace(name: string) {
+    const account = await this.api.createWorkspace(name, Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
+    this.accounts = [...this.accounts, account];
+    await this.switchWorkspace(account.id);
+  }
+
+  async renameWorkspace(name: string) {
+    const id = this.accountId;
+    if (!id) return;
+    const account = await this.api.renameWorkspace(id, name);
+    const named = <T extends { id: string }>(a: T) => (a.id === id ? { ...a, name: account.name } : a);
+    this.accounts = this.accounts.map(named);
+    if (this.me) this.me = { ...this.me, account: named(this.me.account), accounts: this.me.accounts.map(named) };
+    this.changed();
+  }
+
+  // Deletes the current workspace and moves to another, or to the
+  // workspace chooser when none is left.
+  async deleteWorkspace(confirmTakedown = false) {
+    const id = this.accountId;
+    if (!id) return;
+    await this.api.deleteWorkspace(id, confirmTakedown);
+    await this.leaveWorkspace(id, this.accounts.filter((a) => a.id !== id));
+  }
+
+  // Leaving drops what is still unsent for the workspace, so it is sent
+  // first and the leave refused while any is left.
+  protected async sendAllFirst() {
+    await this.flush();
+    if (this.pending) throw new Error(`${this.pending === 1 ? "1 change hasn't" : `${this.pending} changes haven't`} synced yet. Try again once ${this.pending === 1 ? "it has" : "they have"}.`);
+  }
+
+  // The person leaves the open workspace, as a member other than its owner
+  // may, and moves to another or to the workspace chooser.
+  async leaveMembership(confirmUnopened = false) {
+    const id = this.accountId;
+    if (!id) return;
+    await this.sendAllFirst();
+    await this.api.leaveMembership(confirmUnopened);
+    await this.leaveWorkspace(id, this.accounts.filter((a) => a.id !== id));
+  }
+
+  // Deletes the person's account, then signs this device out.
+  async deleteAccount(code: string, pending: string, confirm: { takedown?: boolean; unopenedKeys?: boolean } = {}) {
+    await this.sendAllFirst();
+    await this.api.deleteProfile(code, pending, confirm);
+    await this.signOut();
+  }
+
+  // Moves off a workspace that is gone, to the only one left or to the
+  // workspace chooser. Answers how many writes for it were dropped.
+  protected async leaveWorkspace(id: string, accounts: Me["accounts"]) {
+    this.forgetWorkspace(id);
+    const unsent = await this.leave("gone");
+    this.accounts = accounts;
+    this.me = null;
+    this.error = null;
+    this._account = null;
+    this.remember("account", null);
+    if (this.sessionCurrent) {
+      if (this.read("account") === id) this.write("account", null);
+      this.forgetCopy(id);
+    }
+    this._api = null;
+    if (this.accounts.length === 1) this.chooseWorkspace(this.accounts[0].id);
+    else this.changed();
+    return unsent;
+  }
+
+  takeAccounts(result: SignInResult) {
+    this.accounts = result.accounts || [];
+    if (this.accounts.length === 1) this.chooseWorkspace(this.accounts[0].id);
+    else this.changed();
+  }
+
+  protected get recentKey() { return `recent_workspaces:${this.server}`; }
+
+  // Workspace ids on this server, last opened on this device first.
+  recentWorkspaces(): string[] {
+    try {
+      const ids = JSON.parse(this.read(this.recentKey) || "[]");
+      return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : [];
+    } catch { return []; }
+  }
+
+  // Opens `id` in this tab; other tabs stay where they are. The next tab
+  // or start opens it too.
+  chooseWorkspace(id: string) {
+    this.write(this.recentKey, JSON.stringify([id, ...this.recentWorkspaces().filter((r) => r !== id)].slice(0, RECENT_WORKSPACES)));
+    this._account = id;
+    this.remember("account", id);
+    if (this.sessionCurrent) this.write("account", id);
+    this._cursor = 0;
+    this._api = null;
+    this.nextGeneration();
+    clearNote();
+    const me = this.me;
+    const accounts = this.accounts;
+    this.clearRecords();
+    // The copy on this device shows until the refresh lands, and a save
+    // before then keeps it rather than an empty one. Only the same person's:
+    // another person's would key this tab's outbox with their id.
+    if (me) {
+      this.restore();
+      if (this.me?.user?.id !== me.user?.id) {
+        this.clearRecords();
+        this._cursor = 0;
+        this.me = me;
+        this.accounts = accounts;
+      }
+    }
+    // With no copy here yet, the person stays known, but not the last
+    // workspace's settings.
+    // A workspace created a moment ago is only in `accounts`, with its name
+    // and onboarded false from the create response.
+    if (this.me && this.me.account.id !== id) this.me = { ...this.me, account: [...this.me.accounts, ...accounts].find((a) => a.id === id) ?? { id, name: "" } };
+    if (this._snapshot) void this.openSaved();
+    this.start();
+  }
+
+  // `_signingOut` is set before the first change goes out, so the web
+  // app's redirect waits for the browser session to end.
+  signOut(): Promise<void> {
+    if (this._signingOut) return this._signingOut;
+    let finish!: () => void;
+    this._signingOut = new Promise((resolve) => { finish = resolve; });
+    const run = (async () => {
+      const api = this.api;
+      const server = this.server;
+      await this.leave("signout");
+      this.dropSession();
+      this.changed();
+      try {
+        await api.signOut();
+      } catch {
+        // The token is dropped locally either way.
+      }
+      await this._tokenDropped;
+      await this.endBrowserSession(server);
+    })();
+    const end = () => { this._signingOut = null; finish(); };
+    run.then(end, end);
+    return run;
+  }
+
+  // The web build is opened from the server's own pages, inside a browser
+  // session that would sign the app straight back in; that session ends
+  // too. The page carries the CSRF token the server wants for it.
+  protected async endBrowserSession(server: string | null) {
+    const csrf = typeof document === "undefined" ? null : document.querySelector<HTMLMetaElement>('meta[name="csrf-token"]')?.content;
+    if (!csrf || !server || inTauri()) return;
+    await forgetOfflinePages().catch(() => {});
+    try {
+      await (this.fetchFn ?? fetch)(`${server}/session`, {
+        method: "DELETE",
+        headers: { "X-CSRF-Token": csrf, Accept: "application/json" },
+        credentials: "same-origin",
+        redirect: "manual"
+      });
+    } catch {
+      // Unreachable: the session ends when it expires.
+    }
+  }
+
+  // Forgets the token and every workspace's copy on this device. The
+  // outbox stays, for the same person's next sign-in. Storage that holds
+  // another tab's newer session is left to it.
+  dropSession() {
+    if (this.sessionCurrent) {
+      for (const key of ["account", "needs_profile", "session_mark"]) this.write(key, null);
+      for (const key of this.storedKeys()) if (COPY.some((p) => key === p || key.startsWith(`${p}:`))) this.write(key, null);
+      this.dispatchEvent(new CustomEvent<CopyForgotten>(COPY_FORGOTTEN, { detail: null }));
+      forgetKeyAnswers(this);
+      if (this._keychainToken !== undefined) this._tokenDropped = this.setToken(null);
+      else this.write("token", null);
+    }
+    this._token = null;
+    this._account = null;
+    this.remember("account", null);
+    this.keychainLocked = false;
+    this._api = null;
+    this.nextGeneration();
+    this.me = null;
+    this.accounts = [];
+    this.clearRecords();
+    forgetKeys(this)?.catch(() => {});
+    forgetLinkIndex(this.store);
+  }
+
+  async switchWorkspace(id: string) {
+    const from = this.accountId;
+    if (from && from !== id) this.switchedFrom = { id: from, name: this.workspaceName, preferences: this.preferences };
+    await this.leave("switch");
+    this.chooseWorkspace(id);
+  }
+
+  // Sync -------------------------------------------------------------------
+
+  start() {
+    this.stop();
+    if (typeof navigator !== "undefined" && navigator.onLine === false) this.offline = true;
+    const refreshedAt = Number(this.read(this.copyKey("refreshed_at")) || 0);
+    if (this.me && this.cursor > 0 && Date.now() - refreshedAt < REFRESH_EVERY) this.sync({ resume: true });
+    else this.refresh();
+    let last = Date.now();
+    this._timer = setInterval(() => {
+      const focused = typeof document !== "undefined" && document.visibilityState === "visible" && document.hasFocus();
+      if (!focused && Date.now() - last < SYNC_EVERY) return;
+      last = Date.now();
+      this.sync();
+    }, FOCUSED_SYNC_EVERY);
+    globalThis.addEventListener?.("online", this._onOnline);
+    globalThis.addEventListener?.("offline", this._onOffline);
+  }
+
+  // A workspace or session change: work started before it is thrown away.
+  protected nextGeneration() {
+    // The waiting copy is the workspace being left's, with its records.
+    this.writeRecords();
+    this._generation++;
+    // The records are cleared next: until a sync loads them again nothing,
+    // such as a workspace folder run, may take them for the workspace's.
+    this.syncedAt = null;
+    // Whatever waited for the last workspace's notes waits on, unanswered:
+    // it would find this one's missing.
+    this._notesMissing = false;
+    this._notesIn = Promise.resolve();
+    this._notesArrived = null;
+    this.stopSyncing();
+    this._flushHalted = false;
+    // Undo would queue writes with the last workspace's ids.
+    clearUndo();
+    const again = this._refreshAgain;
+    this._refreshAgain = null;
+    again?.done();
+  }
+
+  // The workspace was deleted on this device or this person lost access to
+  // it: its kept writes, everyone's, have nowhere to go. A save for it
+  // still running writes nothing.
+  protected forgetWorkspace(id: string) {
+    const prefix = `${this.server}|${id}|`;
+    this._forgotten.add(prefix);
+    if (this.server) this.write(lastPerson(this.server, id), null);
+    forgetKeyAnswers(this, (slot) => slot.startsWith(prefix));
+    this._outboxWrites = this._outboxWrites.then(() => this.dropOutboxes(prefix)).catch((e) => {
+      console.warn("Unsent changes for a removed workspace could not be cleared", e);
+    });
+  }
+
+  // Changes with every workspace or session change.
+  get generation() { return this._generation; }
+  // True when the workspace or session changed since `generation` was read.
+  stale(generation: number) { return generation !== this._generation; }
+
+  stop() {
+    this.writeRecords();
+    if (this._timer) clearInterval(this._timer);
+    this._timer = null;
+    if (this._retryTimer) clearTimeout(this._retryTimer.id);
+    this._retryTimer = null;
+    if (this._extendTimer) clearTimeout(this._extendTimer);
+    this._extendTimer = null;
+    this._extendAt = 0;
+    globalThis.removeEventListener?.("online", this._onOnline);
+    globalThis.removeEventListener?.("offline", this._onOffline);
+  }
+}

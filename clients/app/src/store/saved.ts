@@ -1,0 +1,725 @@
+import type { Calendar, CalendarDay, CalendarEvent, Page, Task, Today } from "../types";
+import { CORE, keysFor, loadedKeys, type Sealer } from "../collection_keys";
+import { EVENT_FIELDS, PAGE_FIELDS } from "../sealing";
+import { inTauri } from "../platform";
+import { storageOutbox } from "../outbox_db";
+import { nextTask } from "../next_task";
+import { COPY, type CopyPart, TAB_LOCK, baseOf, UNKNOWN_PERSON, lastPerson, webLocks, byAge, relink, keptEntries, type SavedSeal, type Sealable, HOLD_WAIT, RECORDS_DELAY, RECORDS_IDLE_WAIT, SAVE_PASSES, WITHHELD, KEY_WAIT, type Entry, isLocal, isCreate, LOCAL_IDS, madeIds, within, pick, withoutText, splitEntry, joinEntry } from "./shared";
+import { StoreViews } from "./views";
+
+export abstract class StoreSaved extends StoreViews {
+  // Holds this tab's lock for as long as the page lives. A duplicated tab
+  // starts with this one's session storage, id included, and takes another.
+  protected holdTab(): Promise<void> {
+    this._tabHeld ??= (async () => {
+      const locks = webLocks();
+      if (!locks) return;
+      for (;;) {
+        const got = await new Promise<boolean>((resolve) => {
+          locks.request(TAB_LOCK + this._tab, { ifAvailable: true }, (lock) => {
+            resolve(lock != null);
+            return lock == null ? Promise.resolve() : new Promise(() => {});
+          }).catch(() => resolve(true));
+        });
+        if (got) return;
+        this._tabKept = false;
+        this._tab = this.newTab();
+      }
+    })();
+    return this._tabHeld;
+  }
+
+  // Reads this tab's kept outbox, after taking over those of closed tabs
+  // for the same workspace and person, merged in the order the writes were
+  // made. Without the Web Locks API no tab can tell another is closed, so
+  // only an earlier version's outbox and those this tab left are taken.
+  // `taken` is the writes taken over, in the order they were made.
+  // `takeOnly`: this tab's own is read only when there is something to take.
+  protected async readOutbox(key: string, takeOnly = false): Promise<{ text: string | null; taken: unknown[] }> {
+    const base = baseOf(key);
+    const unknown = `${base.slice(0, base.lastIndexOf("|"))}|${UNKNOWN_PERSON}`;
+    const run = async () => {
+      const all = await this._outboxDb.keys();
+      const unknownOurs = this.unknownIsMine(base);
+      const ours = (k: string) => k !== key && (k === base || k.startsWith(`${base}|tab-`) || (unknownOurs && k.startsWith(`${unknown}|tab-`)));
+      let left = all.filter(ours);
+      const locks = webLocks();
+      if (this._secondCopy) left = left.filter((k) => k.startsWith(`${key}-`) || k.startsWith(`${unknown}|tab-${this._tab}-`));
+      else if (!locks) left = left.filter((k) => k === base || k.startsWith(`${key}-`) || k.startsWith(`${unknown}|tab-${this._tab}-`));
+      else if (left.length) {
+        const held = new Set(((await locks.query()).held ?? []).map((l) => l.name));
+        left = left.filter((k) => k === base || !held.has(TAB_LOCK + k.slice(k.indexOf("|tab-") + "|tab-".length)));
+      }
+      const taken: string[] = [];
+      const lists: unknown[][] = [];
+      for (const k of left) {
+        const list = keptEntries(await this._outboxDb.read(k));
+        // Unreadable: left where it is.
+        if (!list) continue;
+        taken.push(k);
+        lists.push(list);
+      }
+      if (!taken.length) return { text: takeOnly ? null : await this._outboxDb.read(key), taken: [] };
+      const own = await this._outboxDb.read(key);
+      const text = JSON.stringify({ outbox: byAge([...lists, keptEntries(own) ?? []]) });
+      await this._outboxDb.write(key, text, taken);
+      if (this.held?.key === unknown && taken.some((k) => k.startsWith(`${unknown}|`))) this.write("held_writes", null);
+      return { text, taken: byAge(lists) };
+    };
+    const locks = webLocks();
+    return locks ? ((await locks.request(`aquamarine:outbox:${base}`, {}, run)) as Awaited<ReturnType<typeof run>>) : run();
+  }
+
+  // Takes over the outboxes of tabs closed since this one loaded its own, so
+  // their writes are sent now, merged with this tab's in the order they were
+  // made, rather than at the next page load. Not in the desktop app: it has
+  // one window, and a second copy's Web Locks are not seen by the first.
+  protected async takeClosedTabs() {
+    const key = this._outboxKey;
+    if (key == null || !webLocks() || inTauri() || this._secondCopy || this._outboxUnread) return;
+    const generation = this._generation;
+    // A save in flight would write this tab's outbox back without the
+    // writes taken over, after their tab's copy is gone.
+    await within(this.savesDone(), HOLD_WAIT);
+    if (this.stale(generation) || key !== this._outboxKey) return;
+    const { text, taken } = await this.readOutbox(key, true);
+    if (!taken.length || this.stale(generation) || key !== this._outboxKey) return;
+    this._outboxText = text;
+    // Queued in the closed tab against a record this tab has since sent.
+    for (const [local, id] of this.adopted) relink(taken as Entry[], local, id);
+    this.outbox = byAge([taken, this.outbox]) as Entry[];
+    this.changed();
+    void this.snapshot();
+  }
+
+  // Whether the outboxes kept for workspace and person `base` before the
+  // person was known (person "?") are this person's: they were the last
+  // person to use the workspace on this device. With no record of who that
+  // was, they are no one's.
+  protected unknownIsMine(base: string) {
+    const [server, account, user] = base.split("|");
+    const last = this.read(lastPerson(server, account));
+    return last === user || last === `${UNKNOWN_PERSON}:${this.read("session_mark")}`;
+  }
+
+  // Changes with every sign-in: writes kept in a session whose person was
+  // never known are that session's.
+  protected sessionMark() {
+    let mark = this.read("session_mark");
+    if (!mark) this.write("session_mark", (mark = crypto.randomUUID()));
+    return mark;
+  }
+
+  // Persistence ------------------------------------------------------------
+
+  // Writes the workspace's records and outbox to storage. Page and event
+  // text is sealed with the workspace's key while it encrypts them, which
+  // makes the write asynchronous; the promise settles once it is stored.
+  // Text this device has no key for yet stays as it was restored. An
+  // unchanged snapshot is not written again.
+  snapshot(): Promise<void> {
+    const seq = ++this._saveSeq;
+    const generation = this._generation;
+    // Only the events kept here, or still to send, are restored with their mark.
+    const kept = new Set([...this.cachedEvents().map((e) => e.id), ...this.outbox.flatMap((e) => ("id" in e ? [e.id] : []))]);
+    const data = {
+      me: this.me,
+      members: this.members,
+      today: this.today,
+      ...this.withHeld(),
+      pages: [...this.pages.values()],
+      focusSessions: [...this.focusSessions.values()],
+      notifications: [...this.notifications.values()],
+      calendars: [...this.calendars],
+      adopted: [...this.adopted],
+      sealedEvents: [...this._sealedEvents].filter((id) => kept.has(id))
+    };
+    const outbox = [...this.outbox];
+    // Where to keep it, fixed now: a switch or sign-out may come before a
+    // sealed save ends, and the save still has to land here.
+    const key = this._outboxKey;
+    const account = this.accountId;
+    // The open workspace's keys, which still seal this save after a switch.
+    // Until they load, the collections this device pinned as encrypted for
+    // this workspace say what has to be sealed.
+    const keys = keysFor(this);
+    let sealer = keys.loaded && account ? keys.sealer() : null;
+    const encrypts = (s: Sealer | null) => ({ pages: (s ?? keys).encrypted(CORE, "pages"), calendar_events: (s ?? keys).encrypted(CORE, "calendar_events") });
+    // The feed's place is kept with the records it brought, never ahead of
+    // them; a copy that could not be saved makes the next start refresh.
+    const cursor = this._cursor;
+    const store = (text: string) => {
+      if (!account) return;
+      if (text === this._snapshot || this.saveCopy(account, text)) this.writeCopy("cursor", cursor, account);
+      else this.writeCopy("refreshed_at", null, account);
+    };
+    // Which text to seal is not known: a workspace this device has never
+    // seen online. The last snapshot stays as it was, and queued writes that
+    // carry note or event text are held in memory (see keepOutbox), never
+    // kept plain.
+    const unknown = () => !!account && keys.stateUnknown;
+    // Until the workspace's keys load it is not known which text to seal;
+    // a workspace with sealed text here, one pinned encrypted, or an
+    // unknown one, waits for them.
+    const waiting = !sealer && (this.sealedHere || unknown() || encrypts(null).pages || encrypts(null).calendar_events);
+    if (!waiting && !encrypts(sealer).pages && !encrypts(sealer).calendar_events) {
+      this.keepOutbox(key, outbox, new Map());
+      // The records copy costs the most and is only a cache: the outbox
+      // just kept holds the change. It is written once for a run of
+      // changes, after the last, or at once by writeRecords (saveNow,
+      // leaving the workspace, stop).
+      this._recordsDue = () => store(this.savedText(data, new Map()));
+      this.recordsLater();
+      this._savedSeq = seq;
+      return this._outboxWrites;
+    }
+    // This save writes newer records; a plain one still waiting is older.
+    this._recordsDue = null;
+    this._saving = this._saving.then(async () => {
+      if (waiting) {
+        await keysFor(this).ready().catch(() => {});
+        const loaded = loadedKeys(this);
+        if (!this.stale(generation) && loaded?.loaded) sealer = loaded.sealer();
+      }
+      if ((!this.stale(generation) && seq !== this._saveSeq) || seq < this._leftAt) return;
+      if (!sealer && !this.stale(generation) && unknown()) {
+        return this.keepOutbox(key, outbox, new Map(outbox.flatMap((e) => (!e.sealed && splitEntry(e) ? [[e, WITHHELD] as const] : []))));
+      }
+      // Keys that never loaded: text the snapshot held sealed is not written plain.
+      const sealing = sealer ? encrypts(sealer) : { pages: true, calendar_events: true };
+      // After a switch or sign-out only the outbox is still kept.
+      const records = this.stale(generation) ? { pages: [], today: null, calendars: [] } : data;
+      const swaps = await this.sealedRecords({ ...records, outbox }, sealing, sealer, account);
+      if (this.stale(generation)) return this.keepOutbox(key, outbox, swaps);
+      if (seq !== this._saveSeq) return;
+      store(this.savedText(data, swaps));
+      this.keepOutbox(key, outbox, swaps);
+    }).catch(() => {
+      // Nothing is written; the snapshot before stays until the next save.
+    }).then(() => {
+      if (seq === this._saveSeq) this._savedSeq = seq;
+    });
+    return this._saving.then(() => this._outboxWrites);
+  }
+
+  // Keeps `account`'s snapshot. A storage too full for it loses the copies
+  // of the other workspaces but the one refreshed last, and is tried once
+  // more; a failure leaves the copy before, and never stops a write.
+  protected saveCopy(account: string, text: string) {
+    if (!this.sessionCurrent) return false;
+    const key = this.copyKey("snapshot", account);
+    try {
+      this.write(key, text);
+    } catch {
+      const refreshed = (a: string) => Number(this.read(this.copyKey("refreshed_at", a)) || 0);
+      const others = this.copies().filter((a) => a !== account).sort((a, b) => refreshed(b) - refreshed(a));
+      for (const other of others.slice(1)) this.forgetCopy(other);
+      try {
+        this.write(key, text);
+      } catch (e) {
+        console.warn("The offline copy could not be saved", e);
+        return false;
+      }
+    }
+    if (account === this.accountId) this._snapshot = text;
+    return true;
+  }
+
+  // This workspace's text is sealed or locked on this device.
+  protected get sealedHere() {
+    return this._unopened.size > 0 || this.outbox.some((e) => e.sealed) || [...this.pages.values()].some((p) => p.locked) || this.cachedEvents().some((e) => e.locked);
+  }
+
+  // Writes the outbox where it is kept, apart from the snapshot. A failed
+  // write is reported once, as the changes not yet sent would not survive
+  // a restart.
+  // A write that had to be sealed and could not be stays in memory with
+  // every write after it, so the kept ones still go in order.
+  protected keepOutbox(key: string | null, outbox: Entry[], swaps: Map<object, unknown>) {
+    const cut = outbox.findIndex((e) => swaps.get(e) === WITHHELD);
+    // Nowhere to keep the outbox yet: the writes stay in memory, and only
+    // the ones that could not be sealed need saying.
+    if (key == null) {
+      if (cut >= 0) this.atRisk();
+      return;
+    }
+    if ([...this._forgotten].some((prefix) => key.startsWith(prefix))) return;
+    if (cut >= 0) {
+      this._unkept.set(key, outbox.slice(cut));
+      outbox = outbox.slice(0, cut);
+      this.atRisk();
+    } else if (this._unkept.delete(key)) {
+      if (this._unkept.size === 0 && !this._outboxUnread) this.outboxAtRisk = false;
+      this.changed();
+    }
+    const value = outbox.length ? this.savedText({ outbox }, swaps) : null;
+    const current = key === this._outboxKey;
+    if (current && value === this._outboxText) return;
+    if (current) this._outboxText = value;
+    const db = this._outboxDb;
+    this._outboxWrites = this._outboxWrites
+      .then(() => db.write(key, value))
+      // A save that lands after the session ended changes what it left.
+      .then(() => (this.held?.key === baseOf(key) ? this.holdWrites(baseOf(key)) : undefined))
+      .then(() => {
+        // Kept writes that could not be read stay at risk all session, and
+        // writes that could not be sealed until they are sent.
+        if (!this.outboxAtRisk || this._outboxUnread || this._unkept.size > 0) return;
+        this.outboxAtRisk = false;
+        this.changed();
+      }, (e) => {
+        console.warn("The unsent changes could not be saved", e);
+        // Written again by the next save.
+        if (this._outboxKey === key) this._outboxText = undefined;
+        this.atRisk();
+      });
+  }
+
+  // Says once that unsent changes exist only in memory.
+  protected atRisk() {
+    if (this.outboxAtRisk) return;
+    this.outboxAtRisk = true;
+    this.dispatchEvent(new Event("outbox-at-risk"));
+    this.changed();
+  }
+
+  // Reads the outbox kept for this workspace and person into memory, in
+  // front of any writes queued since the store started. Nothing is sent or
+  // kept before it has been read.
+  // While the keychain is locked the person is the one the snapshot names.
+  loadOutbox(knownUser?: string): Promise<void> {
+    if (this._outboxKey != null || !this.signedIn || !this.hasWorkspace) return Promise.resolve();
+    if (this._outboxLoad) return this._outboxLoad;
+    const generation = this._generation;
+    const load: Promise<void> = (async () => {
+      // Unreachable, the read waits for the next sync.
+      const user = knownUser ?? this.me?.user?.id ?? (this.keychainLocked ? null : (await this.api.me().catch(() => null))?.user?.id);
+      if (this.stale(generation) || !user) return;
+      // A duplicated tab takes its own id here, before its key is fixed.
+      await this.holdTab();
+      if (this.stale(generation)) return;
+      const base = `${this.server}|${this.accountId}|${user}`;
+      const key = `${base}|tab-${this._tab}`;
+      // A save started before a switch away and back may still be writing
+      // it. One that hangs (keys that never load) is not waited for.
+      await within(this.savesDone(), HOLD_WAIT);
+      if (this.stale(generation)) return;
+      let text: string | null;
+      try {
+        text = (await this.readOutbox(key)).text;
+      } catch (e) {
+        // What IndexedDB holds stays there for a later session; this one
+        // keeps its writes in localStorage, which that session reads too.
+        console.warn("The unsent changes could not be read", e);
+        this._outboxUnread = true;
+        this._outboxDb = storageOutbox(this.storage);
+        text = await this._outboxDb.read(key).catch(() => null);
+        this.atRisk();
+      }
+      if (this.stale(generation)) return;
+      // Writes kept before the person was known that are not this person's
+      // are no one's once this person is on record: dropped, or the next
+      // load would take them and send them as this person.
+      const unknown = `${this.server}|${this.accountId}|${UNKNOWN_PERSON}`;
+      let cleared = true;
+      if (!this.unknownIsMine(base)) {
+        // IndexedDB unread: what it holds stays there.
+        if (this._outboxUnread) cleared = false;
+        try {
+          for (const k of await this._outboxDb.keys()) if (k.startsWith(`${unknown}|`)) await this._outboxDb.write(k, null);
+          if (this.held?.key === unknown) this.write("held_writes", null);
+        } catch (e) {
+          cleared = false;
+          console.warn("Unsent changes kept before the person was known could not be cleared", e);
+        }
+        if (this.stale(generation)) return;
+      }
+      this._outboxKey = key;
+      this._outboxText = text;
+      // Set once the earlier person's writes kept before they were known
+      // were left to them, for the next start that does not know who it is.
+      // Not while some are still kept: they would become this person's.
+      if (cleared) this.write(lastPerson(this.server!, this.accountId!), user);
+      this._forgotten.delete(`${this.server}|${this.accountId}|`);
+      if (this.held?.key === base) this.write("held_writes", null);
+      let kept: Entry[] = [];
+      try {
+        kept = JSON.parse(text || "null")?.outbox ?? [];
+      } catch {
+        // Unreadable: the next save replaces it.
+      }
+      // Writes an earlier session here could not keep sealed come after them,
+      // also those it left under a key of their own (runLeave).
+      const left = `${this.server}|${this.accountId}|${UNKNOWN_PERSON}|tab-${this._tab}-`;
+      const unkept = [...this._unkept].flatMap(([k, list]) => (k === key || k.startsWith(`${key}-`) || k.startsWith(left) ? (this._unkept.delete(k), list) : []));
+      if (kept.length || unkept.length) {
+        this.outbox = [...kept, ...unkept, ...this.outbox];
+        this.replayKept([...kept, ...unkept]);
+        this.changed();
+      }
+      const dropped = await this.dropUnqueued(base).catch((e) => {
+        console.warn("The unsent changes of other tabs could not be read", e);
+        return false;
+      });
+      if (this.stale(generation)) return;
+      if (this.outbox.length || dropped) void this.snapshot();
+    })().finally(() => { if (this._outboxLoad === load) this._outboxLoad = null; });
+    this._outboxLoad = load;
+    return load;
+  }
+
+  // Drops the records made on this device whose create no outbox for
+  // `base` holds: the app ended after the offline copy was saved but before
+  // the outbox was. Never kept, the write is gone; if it reached the server
+  // anyway, the change feed brings the server's record.
+  protected async dropUnqueued(base: string): Promise<boolean> {
+    if (this._outboxUnread) return false;
+    const queued = new Set<string>();
+    const note = (text: string | null) => { for (const [id] of (text ?? "").matchAll(LOCAL_IDS)) queued.add(id); };
+    for (const key of await this._outboxDb.keys()) if (key === base || key.startsWith(`${base}|`)) note(await this._outboxDb.read(key));
+    // After the reads, so a record made meanwhile counts as queued.
+    note(JSON.stringify(this.outbox));
+    for (const list of this._unkept.values()) note(JSON.stringify(list));
+    let dropped = false;
+    for (const map of [this.tasks, this.pages, this.projects, this.routines] as Map<string, unknown>[]) {
+      for (const id of map.keys()) if (isLocal(id) && !queued.has(id)) dropped = map.delete(id) || dropped;
+    }
+    for (const [parent, list] of this.subtasks) {
+      const left = list.filter((t) => !isLocal(t.id) || queued.has(t.id));
+      if (left.length === list.length) continue;
+      dropped = true;
+      if (left.length) this.subtasks.set(parent, left);
+      else this.subtasks.delete(parent);
+    }
+    if (dropped) this.changed();
+    return dropped;
+  }
+
+  // Writes held only in memory, as this device could not seal them for
+  // keeping: they are lost if the app closes before they are sent.
+  get withheld() { return this._unkept.size > 0; }
+
+  // A sealed save is still running, so closing now would lose the latest
+  // changes. An outbox write already started finishes after the page goes.
+  // Writes queued with nowhere yet to keep them count too, as do writes
+  // that could not be sealed for keeping, and capture messages held only in
+  // memory (CaptureChat.unkept).
+  get unsaved() { return this._savedSeq !== this._saveSeq || (this._outboxKey == null && this.outbox.length > 0) || this._unkept.size > 0 || this.captureChat.unkept; }
+
+  // Every save started so far has written. A save that a newer one replaces
+  // while it seals writes nothing, so the newer one is waited for too, up to
+  // SAVE_PASSES times: saves that keep starting would otherwise never let
+  // this return.
+  protected async savesDone() {
+    this.writeRecords();
+    for (let pass = 0; pass < SAVE_PASSES; pass++) {
+      const saving = this._saving;
+      const writes = this._outboxWrites;
+      await saving;
+      await writes;
+      if (saving === this._saving && writes === this._outboxWrites) return;
+    }
+  }
+
+  // Asks open editors for drafts still waiting on their timers ("save-drafts"
+  // event), then resolves once the newest state is in storage.
+  // `closing`: the page or window is going, so the Undo window ends and
+  // held deletes are queued or sent. A hidden page may come back to Undo.
+  saveNow(closing = false): Promise<void> {
+    this.writeRecords();
+    this.dispatchEvent(new Event("save-drafts"));
+    if (closing) this.commitHolds(true);
+    // A capture message being written queues its note write first. A load
+    // of the kept outbox in progress saves it with the queued writes.
+    return (this.captureChat.keepsPending ? within(this.captureChat.settled, HOLD_WAIT) : Promise.resolve())
+      .then(() => this._outboxLoad)
+      .then(() => this.savesDone())
+      .then(() => (this.captureChat.keepsPending ? within(this.captureChat.keeping, HOLD_WAIT) : undefined));
+  }
+
+  // Waits RECORDS_DELAY from this change, then for an idle moment, to write
+  // the records copy; a newer change starts the wait again. A crash before
+  // then loses nothing: the kept outbox is replayed at start.
+  protected recordsLater() {
+    this._recordsWait?.();
+    let idle: number | null = null;
+    const timer = setTimeout(() => {
+      if (typeof requestIdleCallback === "function") idle = requestIdleCallback(() => this.writeRecords(), { timeout: RECORDS_IDLE_WAIT });
+      else nextTask(() => this.writeRecords());
+    }, RECORDS_DELAY);
+    this._recordsWait = () => {
+      clearTimeout(timer);
+      if (idle != null) cancelIdleCallback(idle);
+    };
+  }
+
+  // Writes the records copy a plain save left waiting, if any.
+  protected writeRecords() {
+    this._recordsWait?.();
+    this._recordsWait = null;
+    const due = this._recordsDue;
+    this._recordsDue = null;
+    due?.();
+  }
+
+  // The snapshot's JSON with each record in `swaps` written as its sealed
+  // form, and each record still unopened as the form it was restored from.
+  protected savedText(data: object, swaps: Map<object, unknown>) {
+    if (!swaps.size && !this._unopened.size) return JSON.stringify(data);
+    return JSON.stringify(data, (_key, value) => {
+      if (value && typeof value === "object") {
+        const swap = swaps.get(value);
+        if (swap) return swap;
+        const unopened = this._unopened.get(value);
+        if (unopened) return { ...value, sealed: unopened };
+      }
+      return value;
+    });
+  }
+
+  // The sealed form of every page, event and queued write whose text the
+  // workspace encrypts.
+  protected async sealedRecords(data: { pages: Page[]; today: Today | null; calendars: [string, Calendar][]; outbox: Entry[] }, sealing: Record<Sealable, boolean>, sealer: Sealer | null, account: string | null) {
+    const swaps = new Map<object, unknown>();
+    const work: Promise<void>[] = [];
+    // `unsealed`: what to save when sealing fails. `account`: for a queued
+    // write, the workspace it is kept sealed to the device key for then.
+    const add = (record: object, collection: Sealable, id: string | null, text: Record<string, unknown>, saved: (form: SavedSeal) => unknown, unsealed: unknown, account?: string) => {
+      if (!sealing[collection] || this._unopened.has(record) || swaps.has(record)) return;
+      swaps.set(record, null);
+      work.push(this.sealText(record, collection, id, text, sealer)
+        .catch((e) => (account ? this.sealHeld(record, account, collection, text) : Promise.reject(e)))
+        .then(
+          (form) => { swaps.set(record, saved(form)); },
+          () => { swaps.set(record, unsealed); }
+        ));
+    };
+    // A page or event whose text fails to seal is saved without it, marked
+    // to be left out on restore; the server still has it.
+    // A note with a write held for this device's key keeps its text sealed
+    // to the device key, so it shows that text again after a restart.
+    const held = new Set(data.outbox.flatMap((e) => (e.refused === KEY_WAIT && "id" in e ? [e.id] : [])));
+    for (const page of data.pages) {
+      if (page.locked) continue;
+      const loaded = page.body != null;
+      add(page, "pages", page.id, { title: page.title, body: page.body ?? "" }, (form) => ({ ...withoutText(page, PAGE_FIELDS), sealed: { ...form, loaded } }), { ...withoutText(page, PAGE_FIELDS), text_dropped: true }, held.has(page.id) ? account ?? undefined : undefined);
+    }
+    const days = [...(data.today ? [{ events: data.today.events }] : []), ...data.calendars.flatMap(([, c]) => c.days)];
+    for (const event of days.flatMap((d) => d.events)) {
+      if (event.locked || this.plainEvent(event)) continue;
+      add(event, "calendar_events", event.id, pick(event, EVENT_FIELDS), (form) => ({ ...withoutText(event, EVENT_FIELDS), sealed: form }), { ...withoutText(event, EVENT_FIELDS), text_dropped: true });
+    }
+    // A queued write that fails to seal with the collection key is kept
+    // sealed to the device key, or else not kept at all (see keepOutbox).
+    for (const entry of data.outbox) {
+      if (entry.sealed) continue;
+      const split = splitEntry(entry);
+      if (split) add(entry, split.collection, null, split.text, (form) => ({ ...split.rest, sealed: form }), WITHHELD, account ?? undefined);
+    }
+    await Promise.all(work);
+    return swaps;
+  }
+
+  // Seals `text` for `record`, under `id` or, for a queued write, an id of
+  // its own. The last form is reused while the text and key are unchanged.
+  protected async sealText(record: object, collection: Sealable, id: string | null, text: Record<string, unknown>, sealer: Sealer | null): Promise<SavedSeal> {
+    if (!sealer) throw new Error("Couldn't encrypt this. Reload the app, then try again.");
+    const plain = JSON.stringify([collection, id, sealer.version(CORE, collection), text]);
+    const cached = this._sealCache.get(record);
+    if (cached?.plain === plain) return cached.form;
+    const sealed = await sealer.seal(CORE, collection, id ?? `outbox-${crypto.randomUUID()}`, text);
+    const form = { id: sealed.id, ciphertext: sealed.ciphertext, key_version: sealed.key_version };
+    this._sealCache.set(record, { plain, form });
+    return form;
+  }
+
+  // Seals a queued write's text to this device's key, bound to `account`
+  // and an id of its own. The last form is reused while the text is unchanged.
+  protected async sealHeld(record: object, account: string, collection: Sealable, text: Record<string, unknown>): Promise<SavedSeal> {
+    const plain = JSON.stringify(["held", account, collection, text]);
+    const cached = this._sealCache.get(record);
+    if (cached?.plain === plain) return cached.form;
+    const id = `held-${crypto.randomUUID()}`;
+    const held = await keysFor(this).sealHeld(account, collection, id, JSON.stringify(text));
+    const form = { id, ciphertext: held.ciphertext, key_version: 0, device: held.device, ephemeral_public_key: held.ephemeral_public_key };
+    this._sealCache.set(record, { plain, form });
+    return form;
+  }
+
+  // Versions before kept one copy, of the workspace last opened in any tab,
+  // and a link index, which is built again. The old copy goes once the new
+  // one is written; one that does not fit stays where it is and is read
+  // from there.
+  protected adoptOldCopy() {
+    const account = this.read("account");
+    if (!this.sessionCurrent) return;
+    if (this.read("snapshot") != null && account && this.server && this.read(this.copyKey("snapshot", account)) == null) {
+      try {
+        for (const part of ["snapshot", "cursor", "refreshed_at"] as const) this.write(this.copyKey(part, account), this.read(part));
+      } catch (e) {
+        console.warn("The offline copy could not be moved", e);
+        return;
+      }
+    }
+    for (const part of COPY) this.storage.removeItem(part);
+  }
+
+  restore() {
+    this.adoptOldCopy();
+    const old = this.read("account") === this.accountId && this.read(this.copyKey("snapshot")) == null;
+    const part = (name: CopyPart) => this.read(old ? name : this.copyKey(name));
+    const raw = this.accountId ? part("snapshot") : null;
+    this._snapshot = old ? null : raw;
+    this._cursor = raw ? Number(part("cursor") || 0) : 0;
+    this.members = [];
+    if (!raw) return;
+    try {
+      const data = JSON.parse(raw);
+      this.me = data.me;
+      this.members = Array.isArray(data.members) ? data.members : [];
+      this._sealedEvents = new Set(Array.isArray(data.sealedEvents) ? data.sealedEvents : []);
+      // Saved without its text; the next sync fetches everything again.
+      const kept = (r: object) => {
+        const dropped = "text_dropped" in r;
+        if (dropped) this.writeCopy("refreshed_at", null);
+        return !dropped;
+      };
+      const events = (list: CalendarEvent[]) => list.filter(kept).map((e) => {
+        if ("sealed" in e) this._sealedEvents.add(e.id);
+        return this.unopened(e, EVENT_FIELDS);
+      });
+      const days = (list: CalendarDay[]) => list.map((d) => ({ ...d, events: events(d.events) }));
+      this.today = data.today && { ...data.today, events: events(data.today.events || []) };
+      this.replaceRecords(this.tasks, data.tasks || []);
+      this.subtasks = new Map(Array.isArray(data.subtasks) ? data.subtasks : []);
+      this.replaceRecords(this.projects, data.projects || []);
+      this.replaceRecords(this.pages, (data.pages || []).filter(kept).map((p: Page) => this.unopened(p, PAGE_FIELDS)));
+      this.replaceRecords(this.routines, data.routines || []);
+      this.replaceRecords(this.focusSessions, data.focusSessions || []);
+      this.replaceRecords(this.notifications, data.notifications || []);
+      this.calendars = new Map(Array.isArray(data.calendars) ? data.calendars.map(([k, c]: [string, Calendar]) => [k, { ...c, days: days(c.days) }]) : []);
+      this.adopted = new Map(Array.isArray(data.adopted) ? data.adopted : []);
+      this.accounts = this.me?.accounts || [];
+    } catch {
+      this.writeCopy("snapshot", null);
+    }
+  }
+
+  // The records copy is written a moment after a change (see snapshot), so
+  // one kept from before a crash can lack writes the kept outbox holds. They
+  // are made again, in order, so what is shown is what will be sent: an edit
+  // on top of an older body would otherwise replace the lost one.
+  protected replayKept(entries: Entry[]) {
+    for (const e of entries) {
+      if (e.sealed) continue;
+      if (e.kind === "page.create" && !this.pages.has(e.id)) {
+        this.pages.set(e.id, { id: e.id, kind: e.page_kind ?? "page", title: e.title, body: e.body, parent_id: e.parent_id ?? null, tags: [], links: [], updated_at: new Date(e.at ?? Date.now()).toISOString() });
+      } else if (e.kind === "page.update" && this.pages.has(e.id)) {
+        this.pages.set(e.id, { ...this.pages.get(e.id)!, ...e.attrs });
+      } else if (e.kind === "task.create" && e.attrs.parent_id == null && !this.tasks.has(e.id)) {
+        this.tasks.set(e.id, { status: "inbox", position: 1e9, tags: [], ...e.attrs, id: e.id } as Task);
+      } else if (e.kind === "task.update" && this.tasks.has(e.id)) {
+        this.tasks.set(e.id, { ...this.tasks.get(e.id)!, ...e.attrs });
+      }
+    }
+  }
+
+  // A record restored with its text sealed: locked, with blank text, until
+  // openSaved opens it.
+  protected unopened<T extends object>(record: T, fields: readonly string[]): T {
+    const { sealed, ...rest } = record as T & { sealed?: SavedSeal };
+    if (!sealed) return record;
+    const blank = Object.fromEntries(fields.map((f) => [f, f === "title" ? "" : f === "record_refs" ? [] : undefined]));
+    const placeholder = { ...rest, ...blank, locked: true } as unknown as T;
+    this._unopened.set(placeholder, sealed);
+    return placeholder;
+  }
+
+  // Opens the text the snapshot kept sealed, once this device has the
+  // workspace's keys, and saves again: sealed, if the snapshot was plain.
+  openSaved(): Promise<void> {
+    this._opening ??= this.runOpenSaved().finally(() => { this._opening = null; });
+    return this._opening;
+  }
+
+  protected async runOpenSaved() {
+    const generation = this._generation;
+    const keys = keysFor(this);
+    const account = this.accountId;
+    // Writes kept sealed to the device key open without the workspace's keys.
+    const ready = await keys.ready().then(() => true, () => false);
+    if (this.stale(generation) || !account) return;
+    const days = () => [...(this.today ? [{ events: this.today.events }] : []), ...[...this.calendars.values()].flatMap((c) => c.days)];
+    const pages = [...this.pages.values()].filter((p) => this._unopened.has(p) && (ready || this._unopened.get(p)!.device));
+    const events = ready ? [...new Set(days().flatMap((d) => d.events).filter((e) => this._unopened.has(e)))] : [];
+    const entries = this.outbox.filter((e) => e.sealed && (ready || e.sealed.device));
+    if (!ready && !entries.length) return;
+    const sealed: [object, Sealable, SavedSeal][] = [
+      ...pages.map((p): [object, Sealable, SavedSeal] => [p, "pages", this._unopened.get(p)!]),
+      ...events.map((e): [object, Sealable, SavedSeal] => [e, "calendar_events", this._unopened.get(e)!]),
+      ...entries.map((e): [object, Sealable, SavedSeal] => [e, e.kind.startsWith("page.") ? "pages" : "calendar_events", e.sealed!])
+    ];
+    const opened = await Promise.all(sealed.map(([, collection, form]) => (form.device && form.ephemeral_public_key
+      ? keys.openHeld(account, collection, form.id, { device: form.device, ephemeral_public_key: form.ephemeral_public_key, ciphertext: form.ciphertext })
+        .then((json) => JSON.parse(json) as Record<string, unknown>)
+      : keys.open({ id: form.id, extension_id: CORE, collection, created_at: "", updated_at: "", ciphertext: form.ciphertext, key_version: form.key_version })
+        .then((row) => row.data ?? null)
+    ).catch(() => null)));
+    if (this.stale(generation)) return;
+    const openedEvents = new Map<object, CalendarEvent>();
+    sealed.forEach(([record, , form], i) => {
+      const text = opened[i];
+      if (!text) return;
+      this._unopened.delete(record);
+      if (pages.includes(record as Page)) {
+        const page = record as Page;
+        if (this.pages.get(page.id) !== page) return;
+        const { locked: _locked, body: _body, ...rest } = page;
+        this.pages.set(page.id, { ...rest, title: String(text.title ?? ""), ...(form.loaded && { body: String(text.body ?? "") }) });
+      } else if (entries.includes(record as Entry)) {
+        joinEntry(record as Entry, text);
+      } else {
+        const { locked: _locked, ...rest } = record as CalendarEvent;
+        openedEvents.set(record, { ...rest, ...text } as CalendarEvent);
+      }
+    });
+    if (openedEvents.size) {
+      const swap = (list: CalendarEvent[]) => list.map((e) => openedEvents.get(e) ?? e);
+      if (this.today) this.today = { ...this.today, events: swap(this.today.events) };
+      for (const calendar of this.calendars.values()) for (const day of calendar.days) day.events = swap(day.events);
+    }
+    this.changed();
+    await this.snapshot();
+  }
+
+  // Empties the records. The workspace's copy on this device and its kept
+  // outbox stay where they are.
+  clearRecords() {
+    this.attachments.clear();
+    this.ai.clear();
+    this.captureChat.clear();
+    this.heldTags.clear();
+    this.today = null;
+    this.outbox = [];
+    this._outboxKey = null;
+    this._outboxText = null;
+    this._outboxLoad = null;
+    this.adopted.clear();
+    this.subtasks.clear();
+    this.calendars.clear();
+    this._unopened = new Map();
+    this._sealedEvents.clear();
+    this._savedSeq = ++this._saveSeq;
+    for (const map of [this.tasks, this.projects, this.pages, this.routines, this.focusSessions, this.notifications, this.notices] as Map<string, unknown>[]) map.clear();
+    this._snapshot = null;
+  }
+
+  // Replaces a map with the server's list, keeping records that are still
+  // waiting to be sent.
+  protected replaceRecords<T extends { id: string }>(map: Map<string, T>, records: T[]) {
+    const waiting = new Map([...map].filter(([id]) => this.outbox.some((e) => (isCreate(e) ? madeIds(e).includes(id) : "id" in e && e.id === id))));
+    map.clear();
+    for (const record of records) if (!this.heldBack(record.id)) map.set(record.id, record);
+    for (const [id, record] of waiting) map.set(id, record);
+  }
+}

@@ -1,0 +1,576 @@
+import type { Calendar, CalendarEvent, FocusThen, JournalSource, Notification, Page, PageKind, Project, Routine, RoutineAttrs, RoutineStep, Task } from "../types";
+import { isoDate } from "../format";
+import { EVENT_FIELDS, PAGE_FIELDS } from "../sealing";
+import { occurrencesIn } from "../recurrence";
+import { derivedFields, linkTargets } from "../markdown";
+import { referencesIn } from "../references";
+import { canvasTexts, fileNotes, parseCanvas } from "../canvas/model";
+
+export const SYNC_EVERY = 30000;
+// While the window is visible and focused, so another member's or device's
+// change shows within seconds. Only one tab of a browser has focus, so
+// several open tabs add one fast poller at most.
+export const FOCUSED_SYNC_EVERY = 5000;
+// A snapshot older than this is refetched in full on start; the server
+// prunes the change feed after 90 days, and the page list is capped.
+export const REFRESH_EVERY = 24 * 60 * 60 * 1000;
+export const CALENDARS_KEPT = 12;
+export const RECENT_WORKSPACES = 5;
+export const CONFLICT_COPY = " (conflict copy)";
+// Preferences whose writes do not draw screens again: the pane layout is
+// saved on every change of route, and only the workspace reads it, from
+// its own copy. useStore does not hear QUIET_CHANGE; subscribe does.
+export const QUIET_PREFS = new Set(["layout"]);
+export const QUIET_CHANGE = "quiet-change";
+export const UNSENT_NOTE = "Not added: this note has edits that haven't synced yet.";
+
+export function editingText() {
+  const el = typeof document === "undefined" ? null : document.activeElement;
+  return el instanceof HTMLElement && (el.isContentEditable || el.tagName === "TEXTAREA" || el.tagName === "INPUT");
+}
+// A focus session started without a task or a length.
+export const FOCUS_MINUTES = 25;
+// The notification this device adds while crash reports are unanswered.
+export const CRASH_NOTICE_ID = "crash-reports-notice";
+export const CRASH_NOTICE_KEY = "aquamarine.crash-notice";
+// Notifications that only inform, which the bell's count leaves out. Every
+// other kind, including ones the server adds later, counts.
+export const isRoutineNotification = (n: Notification) => n.kind === "extension_updated";
+// A scheduled task without a length, as the calendar draws it.
+const BLOCK_MINUTES = 30;
+// The server's `MEMORY_LIMIT`, in code points.
+export const MEMORY_LIMIT = 2000;
+
+// Without its own length a task takes the workspace default, which the
+// server's `scheduled_end` reflects.
+export function blockMinutes(task: Task) {
+  if (task.duration_minutes) return Number(task.duration_minutes);
+  if (task.scheduled_at && typeof task.scheduled_end === "string") return Math.round((Date.parse(task.scheduled_end) - Date.parse(task.scheduled_at)) / 60000);
+  return BLOCK_MINUTES;
+}
+
+// A task's calendar block in epoch milliseconds, when it is scheduled.
+export function taskBlock(task: Task): { start: number; end: number } | null {
+  if (!task.scheduled_at) return null;
+  const start = Date.parse(task.scheduled_at);
+  return { start, end: start + blockMinutes(task) * 60000 };
+}
+// The server keeps daily notes under this page and starts them from this
+// template; a note made offline follows the same layout.
+export const DAILY_FOLDER = "Daily notes";
+export const DAILY_TEMPLATE = "Daily note";
+// Weekly notes are made only here, the same way.
+export const WEEKLY_FOLDER = "Weekly notes";
+export const WEEKLY_TEMPLATE = "Weekly note";
+// The top-level folder for the notes the app, the assistant and extensions
+// keep for themselves, such as the memory note (pages.rs SYSTEM_FOLDER).
+export const SYSTEM_FOLDER = "System";
+export const MEMORY_TITLE = "Memory";
+
+export interface Storage {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+  key?(index: number): string | null;
+  readonly length?: number;
+}
+
+export function memoryStorage(): Storage {
+  const map = new Map<string, string>();
+  return { getItem: (k) => map.get(k) ?? null, setItem: (k, v) => void map.set(k, v), removeItem: (k) => void map.delete(k) };
+}
+
+// This device's copy of one workspace, kept per server and workspace: its
+// records, where its change feed stands, and its encrypted link index.
+export const COPY = ["snapshot", "cursor", "refreshed_at", "link_index"] as const;
+// Sent when a workspace's copy is forgotten, null when every copy is, so
+// copies kept elsewhere (extensions/record_copy.ts) go with it.
+export const COPY_FORGOTTEN = "copy-forgotten";
+export type CopyForgotten = { server: string | null; account: string } | null;
+export type CopyPart = (typeof COPY)[number];
+
+// Each tab keeps its outbox under `server|workspace|person|tab-<id>` and
+// holds the lock TAB_LOCK + id while it is open. An outbox whose tab holds
+// no lock is left over from a closed tab; the next tab for the same
+// workspace and person takes it over. One without a tab part is from a
+// version before.
+export const TAB_LOCK = "aquamarine:tab:";
+export const baseOf = (key: string) => key.replace(/\|tab-[^|]*$/, "");
+// The person part of an outbox kept on leaving before the person was known;
+// the next tab to load an outbox for that workspace takes it over.
+export const UNKNOWN_PERSON = "?";
+// The person who last used a workspace on this device. It stays through a
+// sign-out, and goes with that person's kept writes for the workspace.
+export const lastPerson = (server: string, account: string) => `last_person:${server}|${account}`;
+interface Locks {
+  request(name: string, options: { ifAvailable?: boolean }, run: (lock: unknown) => Promise<unknown>): Promise<unknown>;
+  query(): Promise<{ held?: { name?: string }[] }>;
+}
+// Without the Web Locks API this is taken to be the only tab.
+export function webLocks(): Locks | null {
+  return (typeof navigator !== "undefined" && (navigator as { locks?: Locks }).locks) || null;
+}
+// Joins outboxes in the order their writes were queued (`at`), keeping each
+// outbox's own order. Writes kept before `at` was recorded go first.
+export function byAge(lists: unknown[][]): unknown[] {
+  const at = (e: unknown) => (e as { at?: number }).at ?? 0;
+  const next = lists.map(() => 0);
+  const out: unknown[] = [];
+  for (;;) {
+    let pick = -1;
+    lists.forEach((list, i) => {
+      if (next[i] < list.length && (pick < 0 || at(list[next[i]]) < at(lists[pick][next[pick]]))) pick = i;
+    });
+    if (pick < 0) return out;
+    out.push(lists[pick][next[pick]++]);
+  }
+}
+
+// Points queued writes at the server's id for a record made on this device.
+export function relink(entries: Entry[], local: string, id: string) {
+  for (const entry of entries) {
+    if ("id" in entry && entry.id === local) entry.id = id;
+    if ("ids" in entry) entry.ids = entry.ids.map((i) => (i === local ? id : i));
+    if ("task_id" in entry && entry.task_id === local) entry.task_id = id;
+    if ("parent_id" in entry && entry.parent_id === local) entry.parent_id = id;
+    if (entry.kind === "capture" && entry.from?.pageId === local) entry.from.pageId = id;
+    if ("attrs" in entry) {
+      const attrs = entry.attrs as Record<string, unknown>;
+      for (const key of ["parent_id", "project_id", "page_id", "series_id"]) if (attrs[key] === local) attrs[key] = id;
+      if (entry.kind === "routine.create" || entry.kind === "routine.update") {
+        for (const step of entry.attrs.steps_attributes || []) if (step.page_id === local) step.page_id = id;
+      }
+    }
+  }
+}
+
+export function keptEntries(text: string | null): unknown[] | null {
+  try {
+    const list = JSON.parse(text || "null")?.outbox;
+    return Array.isArray(list) ? list : null;
+  } catch {
+    return null;
+  }
+}
+
+// Why a tab leaves its workspace. Only a switch and a sign-out can still
+// reach the server for it.
+export type Leave = "switch" | "signout" | "unauthenticated" | "gone" | "token";
+
+// The note ids a page links to and the page ids that link to it.
+export interface LinkEdges { out: Set<string>; in: Set<string> }
+
+export interface StoreOptions {
+  fetch?: typeof globalThis.fetch | undefined;
+  deviceName?: string;
+  // This tab's own storage (sessionStorage), which a reload keeps.
+  session?: Storage | undefined;
+  // The workspace the page was opened for, ahead of the one this tab had.
+  account?: string | null;
+  // A window beside the desktop app's main one (the launcher): it takes
+  // over no outbox but its own, as a second copy of the app does.
+  ownOutbox?: boolean;
+}
+
+// Text kept in the snapshot sealed with the workspace's key for pages or
+// events, bound to `id`. `loaded`: a page's body is its own, not a blank
+// stand-in for one never fetched.
+// A queued write this device had no collection key to seal is kept sealed
+// to the device key instead: `device` and `ephemeral_public_key` are set,
+// and `key_version` is 0.
+export interface SavedSeal { id: string; ciphertext: string; key_version: number; loaded?: boolean; device?: string; ephemeral_public_key?: string }
+// The records a held delete took out or changed (Store.holds), as they were.
+// `under`: the subtask lists it was taken out of, and where. `projectTasks`:
+// the tasks a held project's delete took out of it.
+export interface Held { tasks: Task[]; children: [string, Task[]][]; under: { parent: string; at: number; sub: Task }[]; projects: Project[]; projectTasks: string[]; routines: Routine[] }
+export type Sealable = "pages" | "calendar_events";
+
+// How long leaving a workspace waits for a sealed save of the outbox, a
+// capture message being kept, or the kept outbox being read.
+export const HOLD_WAIT = 3000;
+// How long a plain save's records copy waits after the last change, so a
+// run of changes writes it once and after the interaction (see snapshot).
+// It then waits for an idle moment, at most RECORDS_IDLE_WAIT.
+export const RECORDS_DELAY = 500;
+export const RECORDS_IDLE_WAIT = 1000;
+// How many newer saves `savesDone` waits for after the one in flight.
+export const SAVE_PASSES = 4;
+// How long a switch or sign-out waits for the answer to the write being
+// sent. A write still unanswered then is kept and sent again later, which
+// repeats a stretch or a completion the server did take.
+export const SEND_WAIT = 10000;
+// Marks a queued write that had to be sealed to be kept and could not be.
+export const WITHHELD = Symbol("withheld");
+export const SWITCHED = "Not saved: the workspace changed.";
+// Why a write is held: this device cannot seal it yet. It is sent once the key arrives.
+export const KEY_WAIT = "waiting for this device's key";
+export const KEY_LOST = "this device no longer has the key this edit was kept for";
+export const DROPPED = "dropped_notes";
+export const DROPPED_KEPT = 200;
+// How many times a locked keychain is asked for the session token at launch.
+export const KEYCHAIN_TRIES = 3;
+export const KEYCHAIN_LOCKED = "Unlock your keychain to sync.";
+
+// A write waiting for the server. Entries flush in order; an id that
+// starts with `local-` is a record made on this device and is replaced by
+// the server's id once its create flushes. `sealed`: the entry's text, as
+// restored from the snapshot and not yet opened on this device. `uid`: the
+// id a create sends on every attempt, so a retry makes no duplicate.
+// `tried`: sent at least once, so the server may have it. `refused`: why
+// the server refused a create; its record stays on this device as a draft,
+// and the create waits until the person tries again or discards it.
+// `at`: when it was queued, which orders the outboxes of several tabs.
+// `retryAt`: a write the server refused for now, with `retries` so far, is
+// not sent again before then.
+export type Entry = { sealed?: SavedSeal; tried?: boolean; refused?: string; at?: number; retries?: number; retryAt?: number } & (
+  | { kind: "task.create"; id: string; uid: string; attrs: Partial<Task> }
+  | { kind: "task.update"; id: string; attrs: Partial<Task> }
+  | { kind: "task.complete" | "task.reopen" | "task.delete" | "task.pause" | "task.resume" | "task.unschedule"; id: string }
+  | { kind: "task.reorder"; ids: string[] }
+  // `more`: the local tasks shown for the second and later lines, in order.
+  | { kind: "capture"; id: string; uid: string; text: string; from?: JournalSource; more?: string[] }
+  | { kind: "page.create"; id: string; uid: string; title: string; body: string; parent_id?: string | null; page_kind?: PageKind }
+  // `base_body`: the body the edit started from, for a body edit, and
+  // `base_updated_at` the server's updated_at for it, when known.
+  // `copy_uid`: the id of the conflict copy being made.
+  | { kind: "page.update"; id: string; attrs: Partial<Page>; base_body?: string; base_updated_at?: string | undefined; copy_uid?: string }
+  | { kind: "page.archive"; id: string; confirm_takedown?: boolean }
+  | { kind: "page.restore" | "page.favorite"; id: string }
+  | { kind: "project.create"; id: string; uid: string; attrs: Partial<Project> }
+  | { kind: "project.update"; id: string; attrs: Partial<Project> }
+  | { kind: "project.archive" | "project.restore" | "project.delete"; id: string }
+  | { kind: "project.reorder"; ids: string[] }
+  | { kind: "routine.create"; id: string; uid: string; attrs: RoutineAttrs }
+  | { kind: "routine.update"; id: string; attrs: RoutineAttrs }
+  | { kind: "routine.archive" | "routine.restore" | "routine.delete"; id: string }
+  | { kind: "focus.start"; id: string; task_id: string | null; planned_minutes: number; started_at: string }
+  | { kind: "focus.stretch"; id: string; delta: number; if_planned?: number }
+  | { kind: "focus.auto_extend"; id: string; on: boolean }
+  | { kind: "focus.finish"; id: string; outcome: "finished" | "stopped"; then?: FocusThen | undefined; ended_at: string }
+  | { kind: "notification.read"; id: string; read: boolean }
+  | { kind: "notification.read_all" }
+  | { kind: "event.create"; id: string; uid: string; attrs: Partial<CalendarEvent> }
+  // `external`: from a connected calendar, so its text is never encrypted.
+  | { kind: "event.update"; id: string; attrs: Partial<CalendarEvent>; external?: boolean }
+  | { kind: "event.delete"; id: string }
+  | { kind: "prefs"; prefs: Record<string, unknown> }
+  // Changes to the `extensions` preference by id: an approval, or null to remove it.
+  | { kind: "ext_approvals"; approvals: Record<string, unknown> }
+  | ({ kind: "ext_record" } & ExtensionRecordWrite));
+
+// A write to one of an extension's records, or to a task (collection
+// "#tasks"), sent with that extension's own session. `body`: the request
+// body as it goes to the server, already sealed for an end-to-end encrypted
+// collection.
+export interface ExtensionRecordWrite {
+  ext: string;
+  collection: string;
+  record: string;
+  op: "create" | "update" | "delete";
+  body?: Record<string, unknown>;
+  // For an update to an end-to-end encrypted record: the fields it changes,
+  // sealed, which are merged into the record as the server has it when sent.
+  changes?: { ciphertext: string; key_version: number };
+}
+
+// Sends queued extension record writes: the extension host, once it runs.
+export interface ExtensionRecordSender {
+  // Whether this device can send `ext`'s writes now: it runs here.
+  ready(ext: string): boolean;
+  send(write: ExtensionRecordWrite): Promise<void>;
+  // The server refused the write and it was dropped.
+  refused(write: ExtensionRecordWrite): void;
+}
+
+// Thrown by ExtensionRecordSender.send when the extension stopped meanwhile,
+// once ready() answers false for it: its writes stay queued and the others
+// go on.
+export class ExtensionNotReady extends Error {}
+
+export const isLocal = (id: unknown): id is string => typeof id === "string" && id.startsWith("local-");
+export const isCreate = (e: Entry): e is Extract<Entry, { uid: string }> => "uid" in e;
+export const localId = () => `local-${crypto.randomUUID()}`;
+export const LOCAL_IDS = /local-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
+// Every local id a create stands for: a capture of several lines has one per line.
+export const madeIds = (e: Extract<Entry, { uid: string }>) => [e.id, ...(e.kind === "capture" ? e.more ?? [] : [])];
+// The records an entry names, which the server must have before it is sent.
+export function names(e: Entry): unknown[] {
+  const attrs = ("attrs" in e ? e.attrs : {}) as Record<string, unknown>;
+  return ["id" in e ? e.id : null, "task_id" in e ? e.task_id : null, "parent_id" in e ? e.parent_id : null, attrs.parent_id, attrs.project_id, attrs.page_id, e.kind === "capture" ? e.from?.pageId : null];
+}
+// Whether two writes are to the same record: a task's, or one of an
+// extension's records.
+export function sameRecord(a: Entry, b: Entry) {
+  if (a.kind === "ext_record" || b.kind === "ext_record") {
+    return a.kind === "ext_record" && b.kind === "ext_record" && a.ext === b.ext && a.collection === b.collection && a.record === b.record;
+  }
+  return a.kind.startsWith("task.") && b.kind.startsWith("task.") && "id" in a && "id" in b && a.id === b.id;
+}
+// Writes that change a record already on the server, so a 404 says another
+// member deleted it.
+const TASK_EDITS = new Set(["task.update", "task.complete", "task.reopen", "task.pause", "task.resume", "task.unschedule"]);
+export const editsRecord = (e: Entry) => TASK_EDITS.has(e.kind) || (e.kind === "ext_record" && e.op === "update");
+export const DELETES = new Set(["task.delete", "project.delete", "routine.delete", "event.delete"]);
+// How long a write the server refused for now waits before it is sent
+// again, doubling each time up to the most.
+export const RETRY_FIRST = 5000;
+export const RETRY_MOST = 5 * 60 * 1000;
+// The kinds of create whose record stays as a draft when refused.
+export const DRAFTS = new Set(["task.create", "capture", "page.create"]);
+const CAPTURE_BULLET = /^\s*(?:(?:[-*•]|\d+[.)])\s+(?:\[[ x]\]\s+)?|\[[ x]\]\s+)+/i;
+// The server's `candidates` (routes/captures.rs): the lines a capture makes
+// tasks of, the bulleted ones when any line has a bullet, each with the
+// plain line directly above its list as its heading.
+export function captureLines(text: string): { text: string; heading: string | null }[] {
+  const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
+  if (!lines.some((l) => CAPTURE_BULLET.test(l))) return lines.map((l) => ({ text: l, heading: null }));
+  const picked: { text: string; heading: string | null }[] = [];
+  let heading: string | null = null;
+  lines.forEach((line, i) => {
+    if (CAPTURE_BULLET.test(line)) picked.push({ text: line.replace(CAPTURE_BULLET, ""), heading });
+    else if (CAPTURE_BULLET.test(lines[i + 1] ?? "")) heading = line.replace(/^#+/, "").replace(/[:：]+$/, "").trim() || null;
+  });
+  return picked;
+}
+// The server's `tag_slug`.
+const tagSlug = (text: string) =>
+  [...(text.toLowerCase().match(/[\p{Alphabetic}\p{N}_]+/gu) ?? []).join("-")].slice(0, 40).join("").replace(/-+$/, "");
+// The server's `heading_context`: the project a heading names, or its tag.
+export function headingContext(heading: string | null, projects: Iterable<Project>): { project_id: string } | { tag: string } | null {
+  if (!heading) return null;
+  const slug = tagSlug(heading);
+  const lower = heading.toLowerCase();
+  for (const p of projects) {
+    if (p.archived_at) continue;
+    if (p.name.toLowerCase() === lower || (slug && (p.keyword === slug || tagSlug(p.name) === slug))) return { project_id: p.id };
+  }
+  return slug ? { tag: slug } : null;
+}
+// The `extensions` preference with approvals set, or removed where null.
+export const withApprovals = (current: unknown, changes: Record<string, unknown>) => {
+  const next: Record<string, unknown> = current && typeof current === "object" && !Array.isArray(current) ? { ...current } : {};
+  for (const [id, approval] of Object.entries(changes)) {
+    if (approval) next[id] = approval;
+    else delete next[id];
+  }
+  return next;
+};
+// Page#rendered_body on the server.
+export const renderTemplate = (body: string, title: string, date = isoDate(new Date())) => body.replaceAll("{{date}}", date).replaceAll("{{title}}", title);
+
+// Accepting a device run's change after its note or record changed, as the
+// server's actions.rs refuses it.
+export const NOTE_READ_STALE = "This note changed after the update read it.";
+export const RECORD_READ_STALE = "This record changed after the update read it.";
+
+// Whether two of the server's times are the same instant: it sends milliseconds.
+export const sameInstant = (a: string | null | undefined, b: string | null | undefined) => !!a && !!b && Date.parse(a) === Date.parse(b);
+
+// What `theirs` has after `text`, when it is `text`, less the white space
+// at its end, followed by lines of its own. Null otherwise.
+function linesAfter(text: string, theirs: string) {
+  const kept = text.trimEnd();
+  if (!theirs.startsWith(kept)) return null;
+  const added = theirs.slice(kept.length);
+  return /^\r?\n/.test(added) && added.trim() ? added : null;
+}
+
+// `mine` with the lines `theirs` added after `base`, when that is all
+// `theirs` changed. Null for any other change.
+export function withAddedLines(base: string, theirs: string, mine: string) {
+  const sent = mine.trimEnd();
+  // `mine` already reached the server (the answer was lost) and the lines
+  // were added to it there. Text cut from the end of `base` is not that.
+  if (sent && !base.trimEnd().startsWith(sent) && linesAfter(mine, theirs) != null) return theirs;
+  // Where the text of a note that was blank goes among other text is a guess.
+  if (!base.trim()) return sent ? null : theirs;
+  const added = linesAfter(base, theirs);
+  if (added == null) return null;
+  return sent ? `${sent}${added}` : added.replace(/^(\r?\n)+/, "");
+}
+
+
+// Resolves when `promise` settles or after `ms`, whichever comes first.
+export function within(promise: Promise<unknown>, ms: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<void>((resolve) => { timer = setTimeout(resolve, ms); });
+  return Promise.race([promise.then(() => {}, () => {}), timeout]).finally(() => clearTimeout(timer));
+}
+
+// Whether a saved snapshot holds notes or events sealed, locked, or saved
+// without text that failed to seal. Nothing else in it counts.
+export function copyKind(text: string): "sealed" | "plain" | null {
+  try {
+    const data = JSON.parse(text);
+    const days = [...(data.today ? [data.today] : []), ...(data.calendars ?? []).flatMap(([, c]: [string, Calendar]) => c.days ?? [])];
+    const records = [...(data.pages ?? []), ...days.flatMap((d: { events?: unknown[] }) => d.events ?? [])] as Record<string, unknown>[];
+    return records.some((r) => r.sealed || r.locked || r.text_dropped) ? "sealed" : "plain";
+  } catch {
+    return null;
+  }
+}
+
+// Adds an event to each day it overlaps, in start order; a repeating one
+// once for each of its occurrences in the days.
+export function placeEvent(days: { date: string; events: CalendarEvent[] }[], event: CalendarEvent) {
+  if (!days.length) return;
+  const dates = days.map((d) => d.date).sort();
+  for (const one of occurrencesIn(event, dates[0], dates[dates.length - 1])) {
+    const start = new Date(one.starts_at).getTime();
+    const end = new Date(one.ends_at).getTime();
+    for (const day of days) {
+      const [y, m, d] = day.date.split("-").map(Number);
+      const dayStart = new Date(y, m - 1, d).getTime();
+      const dayEnd = new Date(y, m - 1, d + 1).getTime();
+      if (start < dayEnd && (end > dayStart || start >= dayStart)) {
+        day.events = [...day.events, one].sort((a, b) => new Date(a.starts_at).getTime() - new Date(b.starts_at).getTime());
+      }
+    }
+  }
+}
+
+// A command of the desktop app's Rust side (src-tauri/src/session_token.rs,
+// lib.rs).
+export async function keychain<T = void>(command: string, args?: Record<string, unknown>): Promise<T> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<T>(command, args);
+}
+
+export function pick(record: object, fields: readonly string[]) {
+  return Object.fromEntries(fields.filter((f) => f in record).map((f) => [f, (record as Record<string, unknown>)[f]]));
+}
+
+export function withoutText<T extends object>(record: T, fields: readonly string[]) {
+  const rest = { ...record } as Record<string, unknown>;
+  for (const f of fields) delete rest[f];
+  delete rest.locked;
+  return rest;
+}
+
+// The text a queued write carries, which is kept sealed at rest while its
+// collection is encrypted, and the entry without it. Null for a write
+// with no text, or with text that is never encrypted.
+export function splitEntry(entry: Entry): { collection: Sealable; text: Record<string, unknown>; rest: object } | null {
+  if (entry.kind === "page.create") {
+    const { title, body, ...rest } = entry;
+    return { collection: "pages", text: { title, body }, rest };
+  }
+  if (entry.kind !== "page.update" && entry.kind !== "event.create" && !(entry.kind === "event.update" && !entry.external)) return null;
+  const page = entry.kind === "page.update";
+  const attrs = pick(entry.attrs, page ? PAGE_FIELDS : EVENT_FIELDS);
+  const base = page && entry.base_body != null ? { base_body: entry.base_body } : {};
+  if (!Object.keys(attrs).length && !("base_body" in base)) return null;
+  const { base_body: _base, ...rest } = entry as Entry & { base_body?: string };
+  return { collection: page ? "pages" : "calendar_events", text: { attrs, ...base }, rest: { ...rest, attrs: withoutText(entry.attrs, page ? PAGE_FIELDS : EVENT_FIELDS) } };
+}
+
+// Puts back the text splitEntry took out of `entry`.
+export function joinEntry(entry: Entry, text: Record<string, unknown>) {
+  if (entry.kind === "page.create") Object.assign(entry, text);
+  else if ("attrs" in entry) {
+    entry.attrs = { ...entry.attrs, ...(text.attrs as object) };
+    if (entry.kind === "page.update" && typeof text.base_body === "string") entry.base_body = text.base_body;
+  }
+  delete entry.sealed;
+}
+
+export function byPosition(a: { position?: number; created_at?: string }, b: { position?: number; created_at?: string }) {
+  const p = (a.position || 0) - (b.position || 0);
+  return p !== 0 ? p : (a.created_at || "").localeCompare(b.created_at || "");
+}
+
+export function byRecent(a: { updated_at?: string }, b: { updated_at?: string }) {
+  return (b.updated_at || "").localeCompare(a.updated_at || "");
+}
+
+// Search's order, as views.rs `title_rank`: the title is the query, then
+// starts with it, then holds it, then only the body matched.
+function titleRank(title: string | null | undefined, q: string) {
+  const t = (title || "").toLowerCase();
+  if (t === q) return 0;
+  if (t.startsWith(q)) return 1;
+  if (t.includes(q)) return 2;
+  return 3;
+}
+
+// Best match first, then open tasks before done ones, then newest first. A
+// daily note in `days` (ids), on the date the query names, ranks as a title
+// that starts with the query, as views.rs `page_rank`.
+export function byMatch(q: string, days: Set<string> = new Set()) {
+  const rank = (x: { id?: string; title?: string }) => Math.min(titleRank(x.title, q), x.id && days.has(x.id) ? 1 : 3);
+  return (a: { id?: string; title?: string; status?: string; updated_at?: string }, b: typeof a) =>
+    rank(a) - rank(b) || Number(a.status === "done") - Number(b.status === "done") || byRecent(a, b);
+}
+
+// The lowercased names a page links to and its aliases: from the body once
+// it is on this device, else from the server's columns, which an encrypted
+// note leaves empty. Page objects are replaced, never changed, on update.
+const NAMES = new WeakMap<Page, { links: Set<string>; aliases: string[]; refs: string[]; ids?: string[] }>();
+
+// The links and references of one canvas text card, kept by its text: a
+// canvas saved after a card moved or a stroke was drawn reads only the
+// cards whose text changed.
+const CARD_NAMES = new Map<string, { links: Set<string>; refs: string[] }>();
+const CARD_NAMES_KEPT = 5000;
+function cardNames(text: string) {
+  let names = CARD_NAMES.get(text);
+  if (!names) {
+    if (CARD_NAMES.size >= CARD_NAMES_KEPT) CARD_NAMES.clear();
+    CARD_NAMES.set(text, (names = { links: linkTargets(text), refs: referencesIn(text) }));
+  }
+  return names;
+}
+export function namesOf(page: Page) {
+  let names = NAMES.get(page);
+  if (!names && page.kind === "canvas" && page.body != null) {
+    // A canvas links the notes on its file cards and those its text cards link.
+    const canvas = parseCanvas(page.body);
+    const files = canvas ? fileNotes(canvas) : { ids: [], titles: [] };
+    const links = new Set(files.titles.map((t) => t.toLowerCase()));
+    const refs = new Set<string>();
+    for (const text of canvas ? canvasTexts(canvas) : []) {
+      const card = cardNames(text);
+      for (const l of card.links) links.add(l);
+      for (const r of card.refs) refs.add(r);
+    }
+    names = { links, aliases: [], refs: [...refs], ids: files.ids };
+    NAMES.set(page, names);
+  }
+  if (!names) {
+    const loaded = page.body != null;
+    const aliases = loaded ? derivedFields(page.body!).aliases : page.aliases ?? [];
+    names = {
+      links: loaded ? linkTargets(page.body!) : new Set((page.links || []).map((t) => t.trim().toLowerCase())),
+      aliases: aliases.map((a) => a.trim().toLowerCase()).filter(Boolean),
+      refs: loaded ? referencesIn(page.body!) : []
+    };
+    NAMES.set(page, names);
+  }
+  return names;
+}
+
+const KIND_ORDER: Record<string, number> = { section: 0, folder: 1, page: 2, canvas: 2 };
+
+export function byTreeOrder(a: Page, b: Page) {
+  return KIND_ORDER[a.kind || "page"] - KIND_ORDER[b.kind || "page"]
+    || (a.position ?? 0) - (b.position ?? 0)
+    || a.title.localeCompare(b.title);
+}
+
+// The routine fields as the local record shows them until the server
+// answers: `steps_attributes` becomes the steps list, keeping each known
+// step's learned prediction.
+export function localRoutine(attrs: RoutineAttrs, known: RoutineStep[]): Partial<Routine> {
+  const { steps_attributes: sent, ...rest } = attrs;
+  if (!sent) return rest;
+  const steps: RoutineStep[] = sent.filter((s) => !s._destroy).map((s, position) => {
+    const was = known.find((k) => k.id != null && k.id === s.id);
+    const estimated = s.estimated_seconds ?? was?.estimated_seconds ?? 300;
+    const predicted = was && was.estimated_seconds === estimated ? was.predicted_seconds : estimated;
+    return {
+      ...(s.id !== undefined && { id: s.id }), name: s.name ?? was?.name ?? "", icon: s.icon ?? was?.icon ?? null, estimated_seconds: estimated, optional: s.optional ?? was?.optional ?? false,
+      position, ...(predicted !== undefined && { predicted_seconds: predicted })
+    };
+  });
+  return { ...rest, steps, predicted_seconds: steps.reduce((sum, s) => sum + (s.predicted_seconds || 0), 0) };
+}
