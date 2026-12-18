@@ -4,7 +4,7 @@
 //
 // Pointers: a capture listener on the surface root takes a pen, or a mouse
 // while the pen or eraser tool is on, before the surface sees it (see
-// ./pen_input.ts); touch always goes on to the surface. One stroke is one
+// ../ink/capture.ts); touch always goes on to the surface. One stroke is one
 // undo step, and so is one eraser press, however many strokes it removes.
 // While Ctrl (Cmd) is held, the Select tool is on and shown in the toolbar
 // until the key lifts.
@@ -20,14 +20,16 @@ import { Popover, PopoverContent, PopoverTrigger } from "~/ui/popover";
 import { NARROW, useMedia } from "~/ui/responsive";
 import { Segmented } from "~/ui/segmented";
 import { presetVar } from "./model";
-import { erasedBy, INK_SIZES, makeStroke, readInk, strokeBox, writeInk, type InkPoint, type Sample, type Stroke } from "./ink";
+import { erasedBy, INK_SIZES, makeStroke, strokeBox, type InkPoint, type Sample, type Stroke } from "~/ink/stroke";
+import { loadFreehand, strokePath } from "~/ink/path";
+import { InkCapture } from "~/ink/capture";
+import { selectModifier, type Ended, type Tool } from "~/ink/pen_input";
+import { readInk, writeInk } from "./ink";
 import { drawnRect, MARGIN, overlaps, toCanvas, type Box } from "./viewport";
-import { loadFreehand, strokePath } from "./ink_path";
 import { LiveInk } from "./live_ink";
 import { FirmwareInk, firmwareInkExists, firmwareInkOnly, firmwareInkWanted, REST_MS, type Shade } from "./firmware_ink";
 import { MASKED, watchMask } from "./firmware_mask";
-import { PenInput, selectModifier, type Ended, type Tool } from "./pen_input";
-import { logEnd, logPress, type PenEnd, type PenPress } from "./pen_log";
+import type { PenEnd } from "./pen_log";
 import { PenCrosshair, penCrosshairOn } from "./pen_crosshair";
 import type { InkSlot } from "./surface";
 import { activeScheme } from "../theme";
@@ -106,16 +108,24 @@ export function InkLayer(props: { slot: InkSlot }) {
   const [mounted, setMounted] = createSignal(false);
   const crosshair = penCrosshairOn();
   const strokes = createMemo(() => readInk(slot.canvas));
-  // The surface's box is read once per press, as reading it forces a
-  // layout; the view is read for every sample, so a pan while the pen is
-  // down still leaves the rest of the stroke under the pen.
-  let pressed: { left: number; top: number } | null = null;
-  const input = new PenInput((x, y) => (pressed ? toCanvas(slot.view(), x - pressed.left, y - pressed.top) : slot.toCanvas(x, y)));
+  // The eraser's last sample in this press.
   let last: Sample | null = null;
-  // The last pointerdown drew or erased.
-  let took = false;
-  // The pointer drawing or erasing now, or last.
-  let active: { id: number; type: string; press: PenPress | null } = { id: -1, type: "", press: null };
+  const capture = new InkCapture({
+    root: slot.root,
+    tool,
+    // The surface's box is read once per press, as reading it forces a
+    // layout; the view is read for every sample, so a pan while the pen is
+    // down still leaves the rest of the stroke under the pen.
+    toPoint: (x, y, box) => (box ? toCanvas(slot.view(), x - box.left, y - box.top) : slot.toCanvas(x, y)),
+    press: pressed,
+    refuse,
+    where: (e) => ({ onCard: e.target instanceof Element && !!e.target.closest(SURFACE_TARGETS), panning: slot.root.classList.contains("panning") }),
+    setDrawing: (on) => slot.setDrawing(on),
+    start,
+    samples,
+    end: complete,
+    dropped: () => { reset(); live?.clear(); }
+  });
 
   // On a Supernote the firmware draws the live stroke (./firmware_ink.ts).
   // It is claimed once while the pen tool is out, and masked off the
@@ -147,12 +157,12 @@ export function InkLayer(props: { slot: InkSlot }) {
       const now = new Set(all.map(keyOf));
       const changed = [...had].some((k) => !now.has(k));
       had = now;
-      if (changed && !input.drawing) firmware.clear();
+      if (changed && !capture.drawing) firmware.clear();
     }, { defer: true }));
-    createEffect(on(slot.view, () => { if (!input.drawing) firmware.clear(); }, { defer: true }));
+    createEffect(on(slot.view, () => { if (!capture.drawing) firmware.clear(); }, { defer: true }));
   }
   const hover = (e: PointerEvent) => {
-    if (e.pointerType !== "pen" || input.drawing) return;
+    if (e.pointerType !== "pen" || capture.drawing) return;
     const t = e.target;
     if (!(t instanceof Element) || slot.root.contains(t) || t.closest(MASKED)) return setExposed(false);
     // Outside the canvas, the mask's bands cover it already.
@@ -221,11 +231,8 @@ export function InkLayer(props: { slot: InkSlot }) {
   const inTools = (e: Event) => e.target instanceof Element && !!e.target.closest(TOOLS);
   const inChrome = (e: Event) => e.target instanceof Element && !!e.target.closest(CHROME);
 
-  function finish(pointerId: number) {
-    slot.root.releasePointerCapture?.(pointerId);
-    slot.setDrawing(false);
+  function reset() {
     inking = false;
-    pressed = null;
     setErasing(new Set<string>());
     last = null;
   }
@@ -237,48 +244,36 @@ export function InkLayer(props: { slot: InkSlot }) {
     if (hit.length) setErasing(new Set([...erasing(), ...hit]));
   }
 
-  function down(e: PointerEvent) {
-    // The last stroke's pointerup never came: it ends here, kept.
-    if (input.drawing && e.pointerType === active.type) complete(input.end()!, "no pointerup");
+  // The firmware drew the press under way.
+  let firmwareOn = false;
+  function pressed(e: PointerEvent): boolean | null {
     // Read before setExposed, which may turn it on: the firmware draws only
     // presses that begin while it is on.
-    const firmwareOn = !!firmware?.on;
-    const press = e.pointerType === "pen" ? logPress(firmware && tool() === "pen" ? !firmwareOn : null) : null;
-    took = false;
+    firmwareOn = !!firmware?.on;
+    const off = firmware && tool() === "pen" ? !firmwareOn : null;
     setHeld(selectModifier(e));
     // A press also says where the pen is, in case its hover never arrived;
     // such a press still gets the page's live path.
     if (firmware && e.pointerType === "pen") setExposed(false);
+    return off;
+  }
+
+  function refuse(e: PointerEvent): PenEnd | null {
     if (inTools(e)) {
       // The tools' own buttons; the surface must not pan or select from them.
       e.stopPropagation();
-      logEnd(press, "toolbar");
-      return;
+      return "toolbar";
     }
-    if (slot.readOnly || inChrome(e)) {
-      logEnd(press, slot.readOnly ? "read-only" : "toolbar");
-      return;
-    }
-    const onCard = e.target instanceof Element && !!e.target.closest(SURFACE_TARGETS);
-    const box = slot.root.getBoundingClientRect();
-    pressed = { left: box.left, top: box.top };
-    const what = input.down(e, tool(), { onCard, panning: slot.root.classList.contains("panning") });
-    took = what !== "pass";
-    if (!took) {
-      pressed = null;
-      logEnd(press, "passed");
-      return;
-    }
-    active = { id: e.pointerId, type: e.pointerType, press };
-    e.stopPropagation();
-    e.preventDefault();
-    slot.root.setPointerCapture?.(e.pointerId);
-    slot.setDrawing(true);
+    if (slot.readOnly || inChrome(e)) return slot.readOnly ? "read-only" : "toolbar";
+    return null;
+  }
+
+  function start(what: "draw" | "erase", sofar: readonly Sample[], e: PointerEvent) {
     // The eraser end may leave the firmware's ink too; it is cleared at the lift.
     fast = firmwareOn && e.pointerType === "pen";
     if (what === "erase") {
       last = null;
-      for (const s of input.samplesSoFar) erase(s);
+      for (const s of sofar) erase(s);
     } else {
       load();
       inking = true;
@@ -290,16 +285,11 @@ export function InkLayer(props: { slot: InkSlot }) {
       }
       // Drawn under the firmware's ink too, in case the firmware draws nothing.
       live ??= new LiveInk(liveEl);
-      live.begin(input.samplesSoFar[0], { color: inkFill(color()), width: size() });
+      live.begin(sofar[0], { color: inkFill(color()), width: size() });
     }
   }
 
-  function move(e: PointerEvent) {
-    if (!input.drawing) return;
-    const added = input.move(e);
-    if (active.press && e.pointerId === active.id) active.press.moves++;
-    if (!added.length) return;
-    e.stopPropagation();
+  function samples(added: Sample[]) {
     if (inking) { if (!quiet) live?.add(added); }
     else for (const s of added) erase(s);
   }
@@ -315,41 +305,23 @@ export function InkLayer(props: { slot: InkSlot }) {
 
   // Saves a stroke or an eraser press however it ended: a pointercancel or a
   // lost pointerup keeps what was drawn, as the firmware has drawn it already.
-  function complete(done: Ended, end: PenEnd) {
+  function complete(done: Ended, end: PenEnd): PenEnd {
     const gone = erasing();
     const drew = inking;
     const wasFast = fast;
-    finish(active.id);
+    reset();
     if (done.erase) {
       if (gone.size) slot.commit(writeInk(slot.canvas, strokes().filter((s) => !gone.has(s.id))));
       if (wasFast) firmware?.clear();
-      logEnd(active.press, "erased", done.samples.length);
-      return;
+      return "erased";
     }
     const stroke = makeStroke(done.samples, { size: size(), color: color(), pen: done.pen });
     if (stroke) slot.commit(writeInk(slot.canvas, [...strokes(), stroke]));
-    logEnd(active.press, stroke ? end : "empty", done.samples.length);
     if (quiet) {
       quiet = false;
       rest = setTimeout(() => setResting(true), REST_MS);
     } else if (drew) clearLive();
-  }
-
-  function up(e: PointerEvent) {
-    const done = input.up(e);
-    if (!done) return;
-    e.stopPropagation();
-    complete(done, "drawn");
-  }
-
-  function cancel(e: PointerEvent) {
-    const done = input.cancel(e);
-    if (!done) return;
-    e.stopPropagation();
-    // Only a pen's: the firmware has drawn it. A mouse's is dropped.
-    if (done.pen) return complete(done, "cancelled");
-    finish(active.id);
-    live?.clear();
+    return stroke ? end : "empty";
   }
 
   function key(e: KeyboardEvent) {
@@ -376,7 +348,7 @@ export function InkLayer(props: { slot: InkSlot }) {
   // A double-click whose presses drew or erased is not the surface's: on
   // empty space it would start a text card.
   function dblclick(e: MouseEvent) {
-    if (!took) return;
+    if (!capture.took) return;
     e.stopPropagation();
     e.preventDefault();
   }
@@ -392,10 +364,7 @@ export function InkLayer(props: { slot: InkSlot }) {
     window.addEventListener("keydown", modifier, true);
     window.addEventListener("keyup", modifier, true);
     window.addEventListener("blur", release);
-    root.addEventListener("pointerdown", down, true);
-    root.addEventListener("pointermove", move, true);
-    root.addEventListener("pointerup", up, true);
-    root.addEventListener("pointercancel", cancel, true);
+    const detach = capture.attach();
     root.addEventListener("keydown", key, true);
     root.addEventListener("dblclick", dblclick, true);
     if (firmware) for (const [type, f] of PEN_EVENTS) document.addEventListener(type, f, true);
@@ -411,18 +380,12 @@ export function InkLayer(props: { slot: InkSlot }) {
       window.removeEventListener("keydown", modifier, true);
       window.removeEventListener("keyup", modifier, true);
       window.removeEventListener("blur", release);
-      root.removeEventListener("pointerdown", down, true);
-      root.removeEventListener("pointermove", move, true);
-      root.removeEventListener("pointerup", up, true);
-      root.removeEventListener("pointercancel", cancel, true);
+      detach();
       root.removeEventListener("keydown", key, true);
       root.removeEventListener("dblclick", dblclick, true);
       for (const [type, f] of PEN_EVENTS) document.removeEventListener(type, f, true);
       firmware?.dispose();
-      if (input.drop()) {
-        slot.setDrawing(false);
-        logEnd(active.press, "canvas closed");
-      }
+      capture.drop();
       live?.clear();
       delete root.dataset.inkTool;
     });
