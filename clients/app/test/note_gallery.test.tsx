@@ -130,6 +130,33 @@ describe("the Notes gallery", () => {
     expect([count(), cardTitles(el)[0]]).toEqual(["Page 3 of 5", "Note 16"]);
   });
 
+  it("stretches the cards under the folders to the foot of the first page", async () => {
+    saveEink(true);
+    const resized: (() => void)[] = [];
+    vi.stubGlobal("ResizeObserver", class { constructor(fn: () => void) { resized.push(fn); } observe() {} unobserve() {} disconnect() {} });
+    const notes = Array.from({ length: 12 }, (_, i) => ({ id: `n${i}`, kind: "page", title: `Note ${i}`, updated_at: edited(59 - i) }));
+    const folders = ["Daily", "Other", "Projects", "System", "Writing"].map((title) => ({ id: title, kind: "folder", title, parent_id: null, updated_at: edited(0) }));
+    const { el } = await mount([...folders, ...notes]);
+    const gallery = await vi.waitFor(() => el.querySelector<HTMLElement>(".note-gallery") ?? Promise.reject(new Error("no gallery")));
+    // The Notes screen on a Supernote Nomad held upright, with Rounded panels.
+    Object.defineProperty(gallery, "clientWidth", { configurable: true, value: 669 });
+    Object.defineProperty(gallery.parentElement!, "clientHeight", { configurable: true, value: 731 });
+    for (const fn of resized) fn();
+    await wait(0);
+    const rowHeight = () => parseFloat(el.querySelector<HTMLElement>(".note-cards")!.style.gridAutoRows);
+    // 731 less the 88px page bar leaves 643: two rows of three folders take
+    // 168 of it, two rows of cards and the gap between them the rest.
+    expect(cardTitles(el)).toHaveLength(4);
+    const left = 643 - 168 - (2 * rowHeight() + 16);
+    expect(left).toBeGreaterThanOrEqual(0);
+    expect(left).toBeLessThan(2);
+
+    [...el.querySelectorAll<HTMLButtonElement>(".page-bar button")].find((b) => b.textContent === "Next")!.click();
+    await wait(0);
+    expect(cardTitles(el)).toHaveLength(6);
+    expect(643 - (3 * rowHeight() + 32)).toBeLessThan(3);
+  });
+
   it("fills the first page once the heading above it settles, though only the heading changed size", async () => {
     saveEink(true);
     const observers: { fn: () => void; targets: Element[] }[] = [];
