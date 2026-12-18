@@ -972,20 +972,31 @@ describe("canvas surface", () => {
     expect(world()).not.toBe(before);
   });
 
-  it("ignores a contact too big for a fingertip", () => {
+  it("pans with a contact too big for a fingertip until a pen has been used, then ignores it", () => {
     const { surface } = mount({ nodes: [card("A", 0)], edges: [] });
-    finger(surface);
+    const f = finger(surface);
     const world = () => surface.querySelector<HTMLElement>(".canvas-world")!.style.transform;
-    const before = world();
     const send = (type: string, x: number, y: number) => {
       const e = new MouseEvent(type, { bubbles: true, clientX: x, clientY: y, button: 0 });
       Object.defineProperties(e, { pointerType: { value: "touch" }, pointerId: { value: 8 }, width: { value: 60 }, height: { value: 30 } });
       surface.dispatchEvent(e);
     };
-    send("pointerdown", 100, 100);
-    send("pointermove", 200, 200);
-    send("pointerup", 200, 200);
-    expect(world()).toBe(before);
+    const drag = () => {
+      send("pointerdown", 100, 100);
+      send("pointermove", 200, 200);
+      send("pointerup", 200, 200);
+    };
+    // A flat thumb on a phone with no pen.
+    const start = world();
+    drag();
+    expect(world()).not.toBe(start);
+    const pen = new MouseEvent("pointermove", { bubbles: true, clientX: 700, clientY: 500 });
+    Object.defineProperties(pen, { pointerType: { value: "pen" }, pointerId: { value: 3 } });
+    surface.dispatchEvent(pen);
+    f.at(PEN_NEAR_MS + 100);
+    const after = world();
+    drag();
+    expect(world()).toBe(after);
   });
 
   it("lets a finger use the zoom controls while a pen hovers", () => {

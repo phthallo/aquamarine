@@ -51,11 +51,14 @@ export const PEN_NEAR_MS = 500;
 export const PALM_PX = 40;
 
 // Whether a finger landing now is a palm: a pen is near (`penAt` is the
-// time of its last event, `penDown` whether one is pressed), or the contact
-// is too big for a fingertip. Rejecting touch near a hovering or just-lifted
-// pen is the rule philips/inkread's PalmFilter uses.
+// time of its last event, -Infinity before any, `penDown` whether one is
+// pressed), or, once a pen has been used, the contact is too big for a
+// fingertip. Without a pen, a flat thumb panning on a phone is no palm.
+// Rejecting touch near a hovering or just-lifted pen is the rule
+// philips/inkread's PalmFilter uses.
 export function palm(e: { width?: number; height?: number }, now: number, penAt: number, penDown: boolean) {
-  return penDown || now - penAt < PEN_NEAR_MS || (e.width ?? 0) > PALM_PX || (e.height ?? 0) > PALM_PX;
+  if (penDown || now - penAt < PEN_NEAR_MS) return true;
+  return penAt > -Infinity && ((e.width ?? 0) > PALM_PX || (e.height ?? 0) > PALM_PX);
 }
 
 const pointOf = (e: Touch): Point => ({ x: e.clientX, y: e.clientY });
