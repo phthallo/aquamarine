@@ -12,19 +12,24 @@ import { embedMarkdown } from "../attachments";
 import { fmtDate, fmtDay, noteTitle } from "../format";
 import { movePage, moveDestinations } from "./page_tree";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
-import { attempt } from "../notify";
+import { attempt, silentUndo } from "../notify";
 import { CaptureConsent } from "./capture_consent";
 import { Button } from "../ui/button";
 import { Chip } from "../ui/chip";
 import { Composer } from "../ui/composer";
 import { IconButton } from "../ui/icon-button";
+import { ReadingChips } from "../ui/reading-chips";
 import { journalAuthor, journalEntries, journalEntry, entryAnchor, withJournalEntry, linesOutsideJournal } from "../journal";
-import { describeParsed, parseLine, taskAtCaret } from "../quick_parse";
+import { wasmLoaded, wasmReady } from "../wasm";
+import { composerReadings, eventAttrs, readTasks, taskAttrs, type ReadingId, type Readings } from "../composer_readings";
 import { clock } from "../onboarding_plan";
+import type { Landed } from "./landed";
 
 // Imported when an answer shows: the home page draws this tray, and must not
 // load the AI bar with it.
 const Answer = lazy(() => import("./ai_bar").then((m) => ({ default: m.Answer })));
+// Imported with the first record the box makes.
+const LandedSheet = lazy(() => import("./landed").then((m) => ({ default: m.LandedSheet })));
 
 const noon = (date: string) => new Date(`${date}T12:00:00`);
 
@@ -43,6 +48,8 @@ export function DayTray(props: {
   // they are written and any AI reply to them has ended (the launcher
   // closes then).
   onSent?: (settled: Promise<unknown>) => void;
+  // A task or event the box made, in place of the sheet it opens in.
+  onMade?: (made: Landed) => void;
   // Turns the box to answering a question: its words go to `send`, which
   // resolves false to keep them in the box.
   answer?: TrayAnswer | null | undefined;
@@ -149,10 +156,45 @@ export function DayTray(props: {
   let input!: HTMLTextAreaElement;
   let log!: HTMLDivElement;
   const answering = () => props.answer ?? null;
-  const preview = taskPreview(props.store, () => isToday() && !answering());
+  // How the box's words will be read: the person's pick, else the one
+  // composerReadings picks. A pick holds until the box is emptied.
+  const [draft, setDraft] = createSignal("");
+  const [picked, setPicked] = createSignal<ReadingId | null>(null);
+  const [wasm, setWasm] = createSignal(wasmLoaded());
+  if (!wasm()) void wasmReady.then(() => setWasm(true), () => {});
+  const read = createMemo((): Readings | null => {
+    if (answering() || !draft().trim()) return null;
+    wasm();
+    return composerReadings(props.store, draft(), { ai: store().aiEnabled && !!props.nav.ai, day: isToday() ? null : props.date });
+  });
+  const reading = (): ReadingId => {
+    const r = read();
+    const p = picked();
+    return r && p && r.list.some((x) => x.id === p) ? p : r?.fallback ?? "journal";
+  };
+  const shown = () => read()?.list.find((r) => r.id === reading()) ?? null;
+  // The box empties before its words are handed over, so the reading they
+  // had is kept as it empties.
+  let sending: { text: string; id: ReadingId; read: Readings | null } | null = null;
+  const change = (text: string) => {
+    if (!text.trim()) sending = { text: draft(), id: reading(), read: read() };
+    setDraft(text);
+    if (!text.trim()) setPicked(null);
+  };
+  // Tab and Shift+Tab step through the readings; past either end the key
+  // moves focus as usual, so the box never holds the keyboard.
+  const cycle = (back: boolean) => {
+    const list = read()?.list ?? [];
+    const next = list[list.findIndex((r) => r.id === reading()) + (back ? -1 : 1)];
+    if (!next) return false;
+    setPicked(next.id);
+    return true;
+  };
   // Focus moves within the Answer press, or a phone keeps its keyboard closed.
-  createEffect(on(answering, (a) => { preview.change("", 0); if (a) input?.focus(); }, { defer: true }));
-  createEffect(on(() => props.date, () => preview.change("", 0), { defer: true }));
+  createEffect(on(answering, (a) => { change(""); if (a) input?.focus(); }, { defer: true }));
+  createEffect(on(() => props.date, () => change(""), { defer: true }));
+  const [landed, setLanded] = createSignal<Landed | null>(null);
+  const land = (made: Landed) => { if (props.onMade) props.onMade(made); else setLanded(made); };
   // The newest entry is at the bottom. One taller than the log shows from
   // its first line.
   const toNewest = () => {
@@ -201,6 +243,46 @@ export function DayTray(props: {
     const settled = isToday() ? props.store.captureChat.send(text) : writeTo(text);
     props.onSent?.(settled);
   }
+  // Enter: the words go where their reading says (plan U3). A send that
+  // resolves false puts them back in the box.
+  async function run(text: string): Promise<boolean> {
+    const kept = sending?.text.trim() === text.trim() ? sending : null;
+    sending = null;
+    const id = kept?.id ?? "journal";
+    const r = kept?.read;
+    if (id === "task" && r?.task) return makeTasks(r);
+    if (id === "event" && r?.event) return makeEvent(r);
+    if (id === "ask") return ask(text);
+    send(text);
+    return true;
+  }
+  async function makeTasks(r: Readings) {
+    const ids: string[] = [];
+    const ok = await attempt(async () => {
+      for (const f of readTasks(props.store, r, isToday() ? null : props.date)) ids.push((await props.store.createTask(taskAttrs(f))).id);
+    });
+    if (!ok) return false;
+    const label = ids.length === 1 ? `Added task ${props.store.tasks.get(ids[0])?.title ?? ""}`.trim() : `Added ${ids.length} tasks`;
+    const undo = silentUndo(label, async () => { for (const id of ids) await props.store.deleteTask(props.store.serverId(id)); });
+    land({ kind: "task", ids, undo });
+    return true;
+  }
+  async function makeEvent(r: Readings) {
+    const attrs = eventAttrs(props.store, r.event!);
+    let id = "";
+    if (!(await attempt(() => { id = props.store.createEvent(attrs); }))) return false;
+    const undo = silentUndo(`Added event ${attrs.title}`, () => props.store.deleteEvent(props.store.serverId(id)));
+    land({ kind: "event", id, attrs, undo });
+    return true;
+  }
+  // Asked in the AI's current conversation, which the AI's own surface shows.
+  async function ask(text: string) {
+    const { collectContext } = await import("../ai_refs");
+    const route = props.route?.() ?? "today";
+    const sent = await props.store.ai.ask(text, collectContext(route, true), props.store.ai.thread.id);
+    if (sent) props.nav.ai?.();
+    return sent;
+  }
   function sendFiles(files: File[], text: string) {
     const settled = props.store.captureChat.sendFiles(files, text);
     props.onSent?.(settled);
@@ -245,8 +327,14 @@ export function DayTray(props: {
       <Show when={isToday()}><CaptureConsent store={props.store} /></Show>
       <Show when={!archived()} fallback={<p class="tray-archived muted">This note is archived.</p>}>
         <Composer placeholder={answering()?.placeholder ?? placeholder()} label={answering()?.label ?? (isToday() ? "Write to today's note" : `Write to ${heading().toLowerCase()}`)}
-          ref={(el) => (input = el)} onSend={(text) => answering()?.send(text) ?? send(text)} onChange={preview.change}
-          onEscape={answering()?.cancel} onFiles={isToday() && !answering() ? sendFiles : undefined} attach={(send) => (attach = send)}
+          ref={(el) => (input = el)} onSend={(text) => answering()?.send(text) ?? run(text)} onChange={change} onTab={cycle}
+          below={<Show when={read()}>{(r) => (<>
+            <ReadingChips readings={r().list} value={reading()} onChange={setPicked} onRun={() => input.form?.requestSubmit()} />
+            <Show when={shown()?.preview}>{(p) => (
+              <p class="tray-preview" aria-live="polite"><strong>{p().head}</strong><Show when={p().parts.length}><span>{p().parts.join(" · ")}</span></Show></p>
+            )}</Show>
+          </>)}</Show>}
+          onEscape={landed() ? () => setLanded(null) : answering()?.cancel} onFiles={isToday() && !answering() ? sendFiles : undefined} attach={(send) => (attach = send)}
           context={answering() && (<>
             <p>{answering()!.question}</p>
             <IconButton label="Stop answering" size="sm" onClick={() => { answering()?.cancel(); input.focus(); }}><X size={16} /></IconButton>
@@ -259,7 +347,9 @@ export function DayTray(props: {
             )}</Show>
           </>} />
       </Show>
-      <p class="tray-preview" aria-live="polite" hidden={!preview.parts()}>{preview.parts()?.join(" · ")}</p>
+      <Show when={landed()}>
+        <LandedSheet store={props.store} nav={props.nav} landed={landed()} onClose={() => setLanded(null)} avoid={() => input?.closest(".composer") ?? undefined} />
+      </Show>
     </section>
   );
 }
@@ -287,33 +377,6 @@ function FileTools(props: { attach: (files: File[]) => void }) {
         onChange={(e) => { const files = [...(e.currentTarget.files ?? [])]; e.currentTarget.value = ""; props.attach(files); }} />
     )}</For>
   </>);
-}
-
-const PREVIEW_DELAY = 150;
-
-// The rule-based parser's reading of the task line the caret is on, read on
-// the device, so a draft is never sent to be read. Only today's messages
-// become tasks.
-function taskPreview(store: Store, enabled: () => boolean) {
-  const [parts, setParts] = createSignal<string[] | null>(null);
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let asked = 0;
-  let last: string | null = null;
-  onCleanup(() => clearTimeout(timer));
-  function change(text: string, caret: number) {
-    const line = enabled() ? taskAtCaret(text, caret) : null;
-    if (line === last) return;
-    last = line;
-    const ask = ++asked;
-    clearTimeout(timer);
-    if (!line) { setParts(null); return; }
-    timer = setTimeout(async () => {
-      let shown: string[] | null = null;
-      try { shown = describeParsed(store, await parseLine(store, line)); } catch { /* the WebAssembly did not load: no preview */ }
-      if (ask === asked) setParts(shown);
-    }, PREVIEW_DELAY);
-  }
-  return { parts, change };
 }
 
 // Where an entry held unfiled would go.

@@ -8,6 +8,8 @@ One paragraph per term. Every document uses these words with these meanings. A w
 
 **Starting, ending at once, becoming extended, while extended, finishing.** The five phases of an action. *Starting* is the input that begins it. *Ending at once* is the short path where the user stops before anything is changed (a click without a drag, leaving a field untouched). *Becoming extended* is the moment the action crosses from a click or a look into a change in progress (the pointer passes the drag threshold, the first keystroke makes a field dirty). *While extended* is everything between that and the end. *Finishing* is the end that settles the result: a drop, a commit, a confirmation, a server answer.
 
+**Reading.** How the [composer](shell/composer.md) will treat the words in it: a task, an event, a journal entry or a question for the AI, shown as chips under the box, one of them picked.
+
 **Commit.** To make the result of an action stick on this device, so it is then written to the server (see *queued*). In a field: Enter, or leaving the field when leaving commits.
 
 **Discard.** To end an action so that nothing it changed stays. Opposite of commit.

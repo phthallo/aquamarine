@@ -1486,8 +1486,9 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
     .tray-entry > .tray-meta:has(> *) { margin-block: calc(var(--space) * -1); }
   }
 }
-.tray-preview { margin: -4px 0 0; padding: 0 12px; color: var(--ink-3); font-size: var(--text-sm); overflow-wrap: anywhere; }
-.tray-preview[hidden] { display: none; }
+.composer > .reading-chips { padding: 8px 4px 0; }
+.tray-preview { display: flex; flex-direction: column; gap: 2px; margin: 8px 4px 0; padding: 8px 12px; border-radius: var(--radius-sm); background: var(--surface-2); color: var(--ink-2); font-size: var(--text-sm); overflow-wrap: anywhere; }
+.tray-preview > strong { color: var(--ink); font-weight: 600; }
 /* ui/composer.tsx */
 /* One box: tools, text and Send sit inside it on the last line, with the
    same 6px inset all round. */

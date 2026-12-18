@@ -111,12 +111,51 @@ function announce(text: string) {
   liveTimer = setTimeout(() => { region.textContent = text; }, LIVE_DELAY);
 }
 
+// One notice system for the whole app (plan U11). Every status line goes
+// through `notice`:
+// - done: what was done, in the past tense; 2.5 s, 8 s with a button.
+// - failed: what went wrong and the one next step; 6 s.
+// - warning: something to know that is not a failure, such as offline; 6 s.
+// One shows at a time; a new one replaces the old. Offline and sync state
+// live in the status bar, and what needs a decision in Needs you, not here.
+export type NoticeKind = "done" | "failed" | "warning";
+type Action = { label: string; run: () => void };
+export interface Notice {
+  kind?: NoticeKind;
+  text: string;
+  action?: Action | undefined;
+  // Undo for the change the notice reports, also reached with Ctrl+Z. Done
+  // notices with the same `merge` key within MERGE_MS of each other become
+  // one, worded by `merge.text` with their count, whose Undo undoes them all.
+  undo?: { run: () => unknown; redo?: (() => unknown) | undefined; until?: Promise<unknown> | undefined; gone?: string } | undefined;
+  merge?: { key: string; text: (count: number) => string } | undefined;
+  // Stays until one of its buttons is pressed or another notice replaces it.
+  stay?: boolean;
+  onDone?: () => void;
+  primary?: boolean;
+}
+
+const MERGE_MS = 2000;
+let merging: { key: string; at: number; count: number; change: Change; parts: Change[] } | null = null;
+
+export function notice(n: Notice): () => void {
+  const kind = n.kind ?? "done";
+  if (n.undo) return noticeUndo(n);
+  merging = null;
+  return show(n.text, kind === "done" ? "" : kind === "failed" ? "error" : "warning", n.action, { stay: n.stay, onDone: n.onDone, primary: n.primary });
+}
+
+// The older call: `kind` "error" or "warning", anything else is done.
+export function note(text: string, kind = "", action?: Action, opts: { stay?: boolean; onDone?: () => void; primary?: boolean } = {}) {
+  return notice({ kind: kind === "error" ? "failed" : kind === "warning" ? "warning" : "done", text, action, ...opts });
+}
+
 // `action` adds a button, such as Undo, and a close button; the line then
 // stays up longer. Closing only hides the line: it does not run the action
 // or end an Undo window. `stay` keeps the line until one of its buttons is
 // pressed or another note takes its place, and `onDone` runs when a button
 // is pressed. Returns a function that hides this note if it is still shown.
-export function note(text: string, kind = "", action?: { label: string; run: () => void }, opts: { stay?: boolean; onDone?: () => void; primary?: boolean } = {}) {
+function show(text: string, kind = "", action?: Action, opts: { stay?: boolean | undefined; onDone?: (() => void) | undefined; primary?: boolean | undefined } = {}) {
   announce(text);
   let el = noteBox?.isConnected ? noteBox : null;
   if (!el) {
@@ -372,13 +411,21 @@ const redos: Change[] = [];
 export function clearUndo() {
   undos.length = 0;
   redos.length = 0;
+  merging = null;
 }
 
 // The note's Undo button undoes the change it was shown for, which may no
 // longer be the newest by the time it is pressed.
-function offerUndo(text: string, change: Change) {
-  note(text, "", { label: "Undo", run: () => { void undoChange(change); } });
+function offerUndo(text: string, change: Change, label = "Undo") {
+  const hide = show(text, "", { label, run: () => { void undoChange(change); } });
   noteChange = change;
+  return hide;
+}
+
+function remember(change: Change) {
+  undos.push(change);
+  if (undos.length > UNDO_KEPT) undos.shift();
+  redos.length = 0;
 }
 
 // Records a change and shows it with an Undo button. A failed undo shows as
@@ -386,11 +433,46 @@ function offerUndo(text: string, change: Change) {
 // change can no longer be undone: it leaves the list, and its note goes if
 // still shown. `gone` is what Undo says after that.
 export function undoNote(text: string, undo: () => unknown, redo?: () => unknown, until?: Promise<unknown>, gone = "That can no longer be undone.") {
-  const change: Change = { text, undo, redo, gone };
-  undos.push(change);
-  if (undos.length > UNDO_KEPT) undos.shift();
-  redos.length = 0;
-  offerUndo(text, change);
+  notice({ text, undo: { run: undo, redo, until, gone } });
+}
+
+// A change whose Undo is shown somewhere other than a notice, such as the
+// sheet a new record opens in: Ctrl+Z still undoes it. Answers the undo to
+// run from that button, which resolves true once the change is undone.
+export function silentUndo(text: string, undo: () => unknown, redo?: () => unknown) {
+  const change: Change = { text, undo, redo, gone: "That can no longer be undone." };
+  remember(change);
+  return () => undoChange(change);
+}
+
+function noticeUndo(n: Notice) {
+  const u = n.undo!;
+  const at = Date.now();
+  const last = merging;
+  const shown = noteBox?.isConnected && !noteBox.hidden;
+  // Only changes that stay undoable for good merge: one with an end would
+  // take the others with it.
+  if (n.merge && !u.until && last && last.key === n.merge.key && at - last.at < MERGE_MS && shown && noteChange === last.change && undos.includes(last.change)) {
+    const part: Change = { text: n.text, undo: u.run, redo: u.redo, gone: last.change.gone };
+    last.parts.push(part);
+    last.count++;
+    last.at = at;
+    last.change.text = n.merge.text(last.count);
+    if (!part.redo) last.change.redo = undefined;
+    return offerUndo(last.change.text, last.change, "Undo all");
+  }
+  const change: Change = { text: n.text, undo: u.run, redo: u.redo, gone: u.gone ?? "That can no longer be undone." };
+  remember(change);
+  const hide = offerUndo(n.text, change);
+  merging = null;
+  if (n.merge && !u.until) {
+    const parts = [{ ...change }];
+    // The merged change undoes its parts newest first, and redoes them in order.
+    change.undo = async () => { for (const p of [...parts].reverse()) await p.undo(); };
+    if (change.redo) change.redo = async () => { for (const p of parts) await p.redo?.(); };
+    merging = { key: n.merge.key, at, count: 1, change, parts };
+  }
+  const until = u.until;
   void until?.then(() => {
     for (const list of [undos, redos]) {
       const at = list.indexOf(change);
@@ -402,6 +484,7 @@ export function undoNote(text: string, undo: () => unknown, redo?: () => unknown
     const el = noteBox?.isConnected ? noteBox : null;
     if (el) hideNote(el);
   });
+  return hide;
 }
 
 // A delete the store holds back until its Undo window ends (Store.holdDelete).
@@ -438,23 +521,24 @@ export function holdDelete(text: string, step: { hide: () => void; show: () => v
 
 export async function undoLast() {
   const change = undos.at(-1);
-  if (!change) { note("Nothing to undo"); return false; }
+  if (!change) { notice({ text: "Nothing to undo" }); return false; }
   return undoChange(change);
 }
 
 async function undoChange(change: Change) {
   const at = undos.indexOf(change);
-  if (at < 0) { note(change.gone); return false; }
+  if (at < 0) { notice({ text: change.gone }); return false; }
   undos.splice(at, 1);
+  if (merging?.change === change) merging = null;
   if (!(await attempt(change.undo))) { undos.splice(Math.min(at, undos.length), 0, change); return false; }
   if (change.redo) redos.push(change);
-  note(`Undone: ${change.text}`, "", change.redo ? { label: "Redo", run: () => { void redoLast(); } } : undefined);
+  notice({ text: `Undone: ${change.text}`, action: change.redo ? { label: "Redo", run: () => { void redoLast(); } } : undefined });
   return true;
 }
 
 export async function redoLast() {
   const change = redos.pop();
-  if (!change?.redo) { note("Nothing to redo"); return false; }
+  if (!change?.redo) { notice({ text: "Nothing to redo" }); return false; }
   if (!(await attempt(change.redo))) { redos.push(change); return false; }
   undos.push(change);
   offerUndo(`Redone: ${change.text}`, change);
@@ -466,15 +550,15 @@ export function finishTask(store: Store, id: string, anyway = false): Promise<bo
   const task = store.tasks.get(id);
   const blockers = task && !anyway ? openBlockers(task, (b) => store.tasks.get(b)) : [];
   if (blockers.length) {
-    note(blockedText(blockers.map((b) => b.title)), "warning", { label: "Done anyway", run: () => void finishTask(store, id, true) });
+    notice({ kind: "warning", text: blockedText(blockers.map((b) => b.title)), action: { label: "Done anyway", run: () => void finishTask(store, id, true) } });
     return Promise.resolve(false);
   }
   return attempt(async () => {
     // Completing a repeating task makes its next occurrence, which a reopen would leave behind.
     const repeats = !!task?.recurrence;
     await store.completeTask(id);
-    if (repeats) note("Task done");
-    else undoNote("Task done", () => store.reopenTask(id), () => store.completeTask(id));
+    if (repeats) notice({ text: "Task done" });
+    else notice({ text: "Task done", undo: { run: () => store.reopenTask(id), redo: () => store.completeTask(id) }, merge: { key: "task.done", text: (n) => `${n} tasks done` } });
   });
 }
 
@@ -493,8 +577,8 @@ export async function attempt(action: () => unknown) {
     await action();
     return true;
   } catch (e) {
-    if (e instanceof ApiError && e.retryable) note(errorText(e), "error", { label: "Try again", run: () => void attempt(action) });
-    else if (!(e instanceof Superseded)) note(errorText(e), "error");
+    if (e instanceof ApiError && e.retryable) notice({ kind: "failed", text: errorText(e), action: { label: "Try again", run: () => void attempt(action) } });
+    else if (!(e instanceof Superseded)) notice({ kind: "failed", text: errorText(e) });
     return false;
   }
 }

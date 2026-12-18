@@ -195,9 +195,14 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 ## Parsers
 
 ### Title parsing and readings
-- **Reach:** typing a title in the task editor or the event editor, a task line in the Today tray (all read on the device), quick capture, and `POST /parse`, which answers the ranked `readings` (task, event, routine, workflow, filter, move) too. No screen shows the readings yet.
-- **Behaviour:** [title parsing](behaviour/tasks/title-parsing.md), section Readings.
-- **Proof:** `cargo test -p aquamarine-core --lib dates::`; `cargo test -p aquamarine-server --lib captures`; `intent_readings.test.ts` (the same case table on the WebAssembly build), `task_editor.test.tsx`, `today.test.tsx` "today tray task preview"; contract case `tasks/parse`.
+- **Reach:** typing a title in the task editor or the event editor, the composer's reading chips (all read on the device), quick capture, and `POST /parse`, which answers the ranked `readings` (task, event, routine, workflow, filter, move) too.
+- **Behaviour:** [title parsing](behaviour/tasks/title-parsing.md), section Readings; [composer](behaviour/shell/composer.md).
+- **Proof:** `cargo test -p aquamarine-core --lib dates::`; `cargo test -p aquamarine-server --lib captures`; `intent_readings.test.ts` (the same case table on the WebAssembly build), `task_editor.test.tsx`, `today.test.tsx` "today tray readings"; contract case `tasks/parse`.
+
+### Composer readings and the landing sheet
+- **Reach:** the write box of Today's tray, wherever it shows (Today, Ctrl+N or Alt+N docked, the launcher's Write tab, phones, the Android share sheet and widget). Chips Task, Event, Journal and Ask AI; Tab and Shift+Tab pick; Enter makes the task or event and opens it in a sheet with Undo.
+- **Behaviour:** [composer](behaviour/shell/composer.md).
+- **Proof:** `today.test.tsx` "today tray readings"; `undo.test.ts` (merged done notices).
 
 ## Server commands
 

@@ -171,6 +171,7 @@ Documents are grouped by how the user meets them. Each line is one planned docum
 - shell/sidebar.md: navigation entries, the page tree in the sidebar, the workspace switcher, collapse.
 - shell/command-palette.md: opening it, matching, server results, running an entry.
 - shell/quick-capture.md: capture (Ctrl+N on the desktop, Alt+N on the web), which docks Today's tray under the current page and writes to the daily note's journal.
+- shell/composer.md: the tray's write box, its reading chips (task, event, journal, Ask AI) and the sheet a new task or event opens in.
 - shell/sync-status.md: the sync label, offline and back-online notes, manual refresh.
 - shell/notifications.md: the notifications popover, read and read all.
 - shell/tabs.md: opening, switching, closing, reordering and restoring tabs.
@@ -336,6 +337,7 @@ Each kept test in the [test purge](../rewrite/test-purge.md) is linked from the 
 | shell/sidebar | drafted |
 | shell/command-palette | drafted |
 | shell/quick-capture | drafted |
+| shell/composer | drafted |
 | shell/sync-status | drafted |
 | shell/notifications | drafted |
 | shell/tabs | drafted |

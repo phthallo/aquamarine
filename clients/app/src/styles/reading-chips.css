@@ -1,0 +1,9 @@
+/* How a composer's words will be read (ui/reading-chips.tsx). A theme or an
+   extension may set --uc-gap, --uc-chip-bg, --uc-chip-ink, --uc-chip-on-bg
+   and --uc-chip-on-ink; each falls back to the app's tokens. */
+.reading-chips { display: flex; flex-wrap: wrap; gap: var(--uc-gap, 6px); min-width: 0; }
+.reading-chip { border: 1px solid transparent; background: var(--uc-chip-bg, var(--surface-2)); color: var(--uc-chip-ink, var(--ink-2)); cursor: pointer; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.reading-chip:hover { color: var(--ink); }
+.reading-chip[aria-checked="true"] { border-color: currentColor; background: var(--uc-chip-on-bg, var(--accent-soft)); color: var(--uc-chip-on-ink, var(--ink)); font-weight: 600; }
+.reading-chip:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (pointer: coarse) { .reading-chip { min-height: 44px; padding-inline: 12px; } }

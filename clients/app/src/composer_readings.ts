@@ -1,0 +1,177 @@
+import type { Store } from "./store";
+import type { CalendarEvent, Parsed, Task } from "./types";
+import { fmtDay } from "./format";
+import { describeParsed, readContext, readingsOf, takeMember, TASK_LINE, type IntentTask, type Reading } from "./quick_parse";
+import { instant } from "./zone";
+import { parseRule, shiftDay, withRule } from "./recurrence";
+
+// What the composer can do with the words in it. Task and Event come from
+// the core's readings (quick_parse.ts); Journal and Ask AI are the app's
+// own. The chips show them in this order whatever their scores.
+export type ReadingId = "task" | "event" | "journal" | "ask";
+
+export interface ComposerReading {
+  id: ReadingId;
+  // The chip: "Task · Fri 15:00".
+  label: string;
+  // The line under the chips naming what will be made, and its fields.
+  preview: { head: string; parts: string[] } | null;
+}
+
+export type TaskReading = Extract<Reading, { kind: "task" }>;
+export type EventReading = Extract<Reading, { kind: "event" }>;
+
+export interface Readings {
+  list: ComposerReading[];
+  // Picked when the person has not picked one.
+  fallback: ReadingId;
+  task: TaskReading | null;
+  event: EventReading | null;
+  // The member an "@name" on a single task line names, by user id.
+  assignee: string | null;
+}
+
+// A core reading at or above this is what the line most likely is. Below
+// it, a plain line such as "buy milk" scores 60 as a task and stays prose.
+const SURE = 70;
+
+const ORDER: ReadingId[] = ["task", "event", "journal", "ask"];
+
+export interface ReadOptions {
+  // Ask AI is offered (the person turned the AI on).
+  ai: boolean;
+  // The day a journal line goes to, and a task without a day is due on;
+  // null for today.
+  day: string | null;
+  // The AI answer is open, so a follow-up goes to it.
+  asking?: boolean;
+}
+
+const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+// The readings of `text` for the chips, and the one picked when the person
+// picks none: a single line the core is sure is a task or an event becomes
+// one; a question, or a line the core reads as a search, a bulk move, a
+// routine or a workflow, goes to the AI; the rest, and any text of several
+// lines that are not all task boxes, is journal. Task boxes ("- [ ] ") are
+// read without the box, and a member's "@name" on one line assigns the task
+// to them, as /parse does.
+export function composerReadings(store: Store, text: string, opts: ReadOptions): Readings {
+  const trimmed = text.trim();
+  if (!trimmed) return { list: [], fallback: "journal", task: null, event: null, assignee: null };
+  const lines = trimmed.split("\n").filter((l) => l.trim());
+  const boxes = lines.every((l) => TASK_LINE.test(l));
+  const body = boxes ? lines.map((l) => l.match(TASK_LINE)![1].trim()).join("\n") : trimmed;
+  const named = lines.length === 1 ? takeMember(body, store.members) : null;
+  const core = readingsOf(named?.title ?? body, readContext(store));
+  const task = (core.find((r) => r.kind === "task") as TaskReading | undefined) ?? null;
+  const event = (core.find((r) => r.kind === "event") as EventReading | undefined) ?? null;
+  const assignee = named?.member.user_id ?? null;
+  const other = Math.max(0, ...core.filter((r) => r.kind !== "task" && r.kind !== "event").map((r) => r.score));
+
+  let fallback: ReadingId = "journal";
+  if (opts.asking && opts.ai) fallback = "ask";
+  else if (boxes) fallback = "task";
+  else if (lines.length === 1) {
+    const best = [task, event].filter((r): r is TaskReading | EventReading => !!r && r.score >= SURE).sort((a, b) => b.score - a.score)[0];
+    if (best) fallback = best.kind;
+    else if (opts.ai && (trimmed.endsWith("?") || other >= 80)) fallback = "ask";
+  }
+
+  const list: ComposerReading[] = [];
+  const today = store.today?.date || undefined;
+  if (task?.tasks.length) list.push({ id: "task", label: taskLabel(store, task, today), preview: taskPreview(store, task, opts.day, assignee) });
+  if (event && lines.length === 1) list.push({ id: "event", label: eventLabel(store, event, today), preview: eventPreview(store, event) });
+  list.push({ id: "journal", label: "Journal", preview: null });
+  if (opts.ai) list.push({ id: "ask", label: "Ask AI", preview: null });
+  list.sort((a, b) => ORDER.indexOf(a.id) - ORDER.indexOf(b.id));
+  if (!list.some((r) => r.id === fallback)) fallback = "journal";
+  return { list, fallback, task, event, assignee };
+}
+
+// The fields of each task the task reading makes.
+export function readTasks(store: Store, r: Readings, day: string | null): Parsed[] {
+  return (r.task?.tasks ?? []).map((t) => ({ ...asParsed(store, t, day), assignee_id: r.assignee }));
+}
+
+function taskLabel(store: Store, reading: TaskReading, today?: string) {
+  if (reading.tasks.length > 1) return `${reading.tasks.length} tasks`;
+  const t = reading.tasks[0];
+  const day = t.scheduled_at?.slice(0, 10) ?? t.due_on;
+  if (!day) return "Task";
+  const time = t.scheduled_at ? ` ${wallTime(store, t.scheduled_at)}` : "";
+  return `Task · ${capital(fmtDay(day, today))}${time}`;
+}
+
+function eventLabel(store: Store, e: EventReading, today?: string) {
+  if (!e.date) return "Event";
+  const span = e.time ? ` ${eventSpan(store, e)}` : "";
+  return `Event · ${capital(fmtDay(e.date, today))}${span}`;
+}
+
+function eventSpan(store: Store, e: EventReading) {
+  const { starts_at, ends_at } = eventTimes(store, e);
+  return `${store.clock(starts_at)}–${store.clock(ends_at)}`;
+}
+
+function wallTime(store: Store, wall: string) {
+  return store.clock(wallInstant(store, wall));
+}
+
+function wallInstant(store: Store, wall: string) {
+  const [day, time] = wall.split("T");
+  const [hour, minute] = time.split(":").map(Number);
+  return instant(day, hour, minute, store.timezone).toISOString();
+}
+
+function taskPreview(store: Store, reading: TaskReading, day: string | null, assignee: string | null) {
+  if (reading.tasks.length > 1) return { head: `Adds ${reading.tasks.length} tasks`, parts: reading.tasks.map((t) => t.title) };
+  const parsed = { ...asParsed(store, reading.tasks[0], day), assignee_id: assignee };
+  const [, title, ...parts] = describeParsed(store, parsed);
+  return { head: `Adds a task: ${title}`, parts };
+}
+
+function eventPreview(store: Store, e: EventReading) {
+  const parts: string[] = [];
+  const today = store.today?.date || undefined;
+  if (e.date) parts.push(e.time ? `${fmtDay(e.date, today)} ${eventSpan(store, e)}` : fmtDay(e.date, today));
+  if (e.location) parts.push(`@ ${e.location}`);
+  parts.push(...e.tags.map((t) => `#${t}`));
+  return { head: `Adds an event: ${e.title}`, parts };
+}
+
+// A core task as the fields a new task is made with. A task without a day
+// written on another day's note is due that day.
+export function asParsed(store: Store, t: IntentTask, day: string | null): Parsed {
+  return {
+    title: t.title, due_on: t.due_on ?? (t.scheduled_at ? t.scheduled_at.slice(0, 10) : day), scheduled_at: t.scheduled_at ? wallInstant(store, t.scheduled_at) : null,
+    duration_minutes: t.duration_minutes, priority: t.priority, tags: t.tags, project_id: t.project_id, recurrence: t.recurrence, location: t.location, assignee_id: null
+  } as Parsed;
+}
+
+export function taskAttrs(parsed: Parsed): Partial<Task> {
+  const attrs: Partial<Task> = { title: parsed.title, tags: parsed.tags, priority: parsed.priority };
+  if (parsed.scheduled_at) Object.assign(attrs, { scheduled_at: parsed.scheduled_at, status: "planned" });
+  if (parsed.due_on) attrs.due_on = parsed.due_on;
+  if (parsed.duration_minutes) attrs.duration_minutes = parsed.duration_minutes;
+  if (parsed.project_id) attrs.project_id = parsed.project_id;
+  if (parsed.recurrence) attrs.recurrence = parsed.recurrence;
+  if (parsed.location) attrs.location = parsed.location;
+  if (parsed.assignee_id) attrs.assignee_id = parsed.assignee_id;
+  return attrs;
+}
+
+function eventTimes(store: Store, e: EventReading) {
+  const zone = store.timezone;
+  const day = e.date ?? store.today?.date ?? new Date().toISOString().slice(0, 10);
+  if (!e.time) return { all_day: true, starts_at: instant(day, 0, 0, zone).toISOString(), ends_at: instant(shiftDay(day, 1), 0, 0, zone).toISOString() };
+  const [hour, minute] = e.time.split(":").map(Number);
+  const start = instant(day, hour, minute, zone);
+  const minutes = e.duration_minutes && e.duration_minutes > 0 ? e.duration_minutes : 60;
+  return { all_day: false, starts_at: start.toISOString(), ends_at: new Date(start.getTime() + minutes * 60000).toISOString() };
+}
+
+export function eventAttrs(store: Store, e: EventReading): Partial<CalendarEvent> {
+  const attrs: Partial<CalendarEvent> = { title: e.title, tags: e.tags, location: e.location, ...eventTimes(store, e) };
+  return e.repeat ? withRule(attrs, parseRule(e.repeat)) : attrs;
+}

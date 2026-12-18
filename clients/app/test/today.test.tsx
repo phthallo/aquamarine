@@ -303,6 +303,7 @@ describe("today timeline", () => {
     const box = screen.el.querySelector<HTMLTextAreaElement>(".today-tray textarea")!;
     box.value = "dentist at 9";
     box.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    await vi.waitFor(() => button(screen.el, "Journal").click());
     box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     await vi.waitFor(() => expect(server.state.pages.find((p: { title: string }) => p.title === "2026-11-04")?.body).toMatch(/\*\*\d\d:\d\d\*\* dentist at 9/));
     await vi.waitFor(() => expect(screen.el.querySelector(".tray-entry")?.textContent).toContain("dentist at 9"));
@@ -349,6 +350,7 @@ describe("today timeline", () => {
     const box = screen.el.querySelector<HTMLTextAreaElement>(".today-tray textarea")!;
     box.value = "check prod deploy around 9:30 tmrw";
     box.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    await vi.waitFor(() => button(screen.el, "Journal").click());
     box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
 
     const row = () => screen.el.querySelector<HTMLElement>('.tray-reply [data-ai-action="x1"], .tray-reply .ai-item');
@@ -379,6 +381,7 @@ describe("today timeline", () => {
     const box = screen.el.querySelector<HTMLTextAreaElement>(".today-tray textarea")!;
     box.value = "plan tomorrow: pots and pans";
     box.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    await vi.waitFor(() => button(screen.el, "Journal").click());
     box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
 
     const entry = () => [...screen.el.querySelectorAll(".tray-entry")].find((e) => e.textContent?.includes("pots and pans"));
@@ -524,13 +527,12 @@ describe("today timeline", () => {
   });
 });
 
-describe("today tray task preview", () => {
+describe("today tray readings", () => {
   // The device reads the line against today, as the fake server's day.
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-11-03T10:00:00Z"));
   });
-  const preview = (root: ParentNode) => root.querySelector<HTMLElement>(".tray-preview")!;
   const parses = (server: ReturnType<typeof fakeServer>) => server.state.requests.filter((r: { path: string }) => r.path === "/parse");
   function type(root: ParentNode, value: string, caret = value.length) {
     const box = root.querySelector<HTMLTextAreaElement>(".today-tray textarea")!;
@@ -539,46 +541,87 @@ describe("today tray task preview", () => {
     box.dispatchEvent(new InputEvent("input", { bubbles: true }));
   }
 
+  // The checked chip, and the preview's head and fields, or null for none.
+  const reading = (root: ParentNode) => {
+    const p = root.querySelector<HTMLElement>(".tray-preview");
+    return [root.querySelector('.reading-chips [aria-checked="true"]')?.textContent ?? null, p ? [p.querySelector("strong")!.textContent, p.querySelector("span")?.textContent ?? ""] : null];
+  };
+  const box = (root: ParentNode) => root.querySelector<HTMLTextAreaElement>(".today-tray textarea")!;
+  const key = (root: ParentNode, k: string, shiftKey = false) => box(root).dispatchEvent(new KeyboardEvent("keydown", { key: k, shiftKey, bubbles: true, cancelable: true }));
+
+  // Typed the way people type: boxes, typos, slang, prose, questions.
   it.each([
-    ["- [ ] call mum tomorrow 3pm #family", "Task · call mum · tomorrow 15:00 · #family"],
-    ["[ ] buy milk !high", "Task · buy milk · High priority"],
-    ["-[] water plants @ the shed", "Task · water plants · @ the shed"],
-    ["went for a run\n- [ ] book physio tomorrow", "Task · book physio · tomorrow"]
-  ])("shows what the quick parser read from %j, read on the device", async (typed, shown) => {
+    ["- [ ] call mum tomorrow 3pm #family", "Task · Tomorrow 15:00", ["Adds a task: call mum", "tomorrow 15:00 · #family"]],
+    ["[ ] buy milk !high", "Task", ["Adds a task: buy milk", "High priority"]],
+    ["-[] water plants @ the shed", "Task", ["Adds a task: water plants", "@ the shed"]],
+    ["call mum tomorow 5pm", "Task · Tomorrow 17:00", ["Adds a task: call mum", "tomorrow 17:00"]],
+    ["gotta ring the landlord fri", "Task · Fri 6", ["Adds a task: gotta ring the landlord", "Fri 6"]],
+    ["lunch with sam friday 12:30", "Event · Fri 6 12:30–13:30", ["Adds an event: lunch with sam", "Fri 6 12:30–13:30"]],
+    ["buy milk", "Journal", null],
+    ["slept badly, coffee helped", "Journal", null],
+    ["went for a run\n- [ ] book physio tomorrow", "Journal", null],
+    ["what is the capital of france?", "Journal", null]
+  ])("reads %j on the device", async (typed, checked, preview) => {
     const { server, store, screen } = await mount({ preferences: { timezone: "UTC" } });
     type(screen.el, typed);
-    await vi.waitFor(() => expect(preview(screen.el).hidden).toBe(false));
-    expect(preview(screen.el).textContent).toBe(shown);
+    await vi.waitFor(() => expect(reading(screen.el)).toEqual([checked, preview]));
     expect(parses(server)).toEqual([]);
     screen.dispose!();
     store.stop();
   });
 
-  it.each([
-    ["a plain line", "call mum tomorrow 3pm"],
-    ["the caret on a plain line under a task line", "- [ ] call mum\nhad a nap"]
-  ])("shows nothing and parses nothing for %s", async (_name, typed) => {
-    const { server, store, screen } = await mount({ preferences: { timezone: "UTC" } });
-    type(screen.el, typed);
-    await wait(250);
-    expect(preview(screen.el).hidden).toBe(true);
-    expect(parses(server)).toEqual([]);
-    screen.dispose!();
-    store.stop();
-  });
-
-  it("shows the newest line's reading, and clears on send", async () => {
+  it("offers Ask AI only with the AI on, and picks it for a question", async () => {
     const server = fakeServer({ preferences: { timezone: "UTC" } });
-    const { store, screen } = await mount(undefined, undefined, server);
-    type(screen.el, "- [ ] call mum #family");
-    type(screen.el, "- [ ] call dad #home");
-    await vi.waitFor(() => expect(preview(screen.el).textContent).toBe("Task · call dad · #home"));
-    await wait(50);
-    expect(preview(screen.el).textContent).toBe("Task · call dad · #home");
+    server.me.user.ai_enabled = true;
+    const store = new Store(signedIn(), { fetch: server.fetch });
+    await store.refresh();
+    const screen = todayScreen(store, { openTab: vi.fn(), go: vi.fn(), open: vi.fn(), ai: vi.fn() } as unknown as Nav);
+    document.body.append(screen.el);
+    type(screen.el, "what is the capital of france?");
+    await vi.waitFor(() => expect(reading(screen.el)[0]).toBe("Ask AI"));
+    expect([...screen.el.querySelectorAll(".reading-chips [role=radio]")].map((c) => c.textContent)).toEqual(["Task", "Journal", "Ask AI"]);
+    screen.dispose!();
+    store.stop();
+  });
 
-    screen.el.querySelector<HTMLTextAreaElement>(".today-tray textarea")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-    await wait();
-    expect(preview(screen.el).hidden).toBe(true);
+  it("makes the task a line reads as, opens it beside the box with Undo, and writes nothing to the journal", async () => {
+    const { server, store, screen } = await mount({ preferences: { timezone: "UTC" }, projects: [{ id: "pr1", name: "Spring hackathon", keyword: "hackathon" }] });
+    type(screen.el, "venue walkthrough fri 3pm #hackathon");
+    await vi.waitFor(() => expect(reading(screen.el)[0]).toBe("Task · Fri 6 15:00"));
+    box(screen.el).focus();
+    key(screen.el, "Enter");
+
+    const sheet = () => document.querySelector<HTMLElement>(".landed");
+    await vi.waitFor(() => expect(sheet()?.querySelector(".landed-saved")?.textContent).toContain("Saved to Fri 6"));
+    expect([...sheet()!.querySelectorAll(".landed-fields dd")].map((d) => d.textContent)).toEqual([`Fri 6, ${store.clock("2026-11-06T15:00:00Z")}`, "Spring hackathon"]);
+    expect(document.activeElement).toBe(box(screen.el));
+    await vi.waitFor(() => expect(server.state.tasks.map((t: { title: string }) => t.title)).toContain("venue walkthrough"));
+    expect(server.state.pages.some((p: { body?: string }) => p.body?.includes("venue walkthrough"))).toBe(false);
+    expect(screen.el.querySelector(".tray-entry")).toBeNull();
+
+    button(sheet()!, "Undo").click();
+    await vi.waitFor(() => expect(server.state.tasks.map((t: { title: string }) => t.title)).not.toContain("venue walkthrough"));
+    await vi.waitFor(() => expect(sheet()).toBeNull());
+    screen.dispose!();
+    store.stop();
+  });
+
+  it("steps through the readings with Tab and Shift+Tab, lets the key leave the box past either end, and writes a line picked as Journal to the note", async () => {
+    const { server, store, screen } = await mount({ preferences: { timezone: "UTC" } });
+    type(screen.el, "dentist at 9");
+    await vi.waitFor(() => expect(reading(screen.el)[0]).toBe("Event · Today 09:00–10:00"));
+    // dispatchEvent answers false when the key was used by the box.
+    expect(key(screen.el, "Tab", true)).toBe(false);
+    expect(reading(screen.el)[0]).toBe("Task · Today 09:00");
+    expect(key(screen.el, "Tab", true)).toBe(true);
+    expect(key(screen.el, "Tab")).toBe(false);
+    expect(key(screen.el, "Tab")).toBe(false);
+    expect(reading(screen.el)[0]).toBe("Journal");
+    expect(key(screen.el, "Tab")).toBe(true);
+    key(screen.el, "Enter");
+    await vi.waitFor(() => expect(server.state.pages.find((p: { title: string }) => p.title === "2026-11-03")?.body).toMatch(/\*\*\d\d:\d\d\*\* dentist at 9/));
+    expect(server.state.events ?? []).toEqual([]);
+    expect(screen.el.querySelector(".reading-chips")).toBeNull();
     screen.dispose!();
     store.stop();
   });
@@ -589,24 +632,24 @@ describe("today tray task preview", () => {
     const { store, screen } = await mount(undefined, undefined, server);
     await encryptPages(server, store, "sealed\n");
     await vi.waitFor(() => expect(store.shared).toBe(true));
-    const cases: [string, string | null][] = [
-      ["- [ ] fix the gate @ben", "Task · fix the gate · For Ben Okafor"],
-      ["- [ ] fix the gate @BEN okafor tomorrow", "Task · fix the gate · tomorrow · For Ben Okafor"],
-      ["- [ ] pay rent @jose", "Task · pay rent · For José Ruiz"],
-      ["- [ ] pay rent @José", "Task · pay rent · For José Ruiz"],
-      ["- [ ] lunch @sam ito", "Task · lunch · For Sam Ito"],
+    const cases: [string, [string, string]][] = [
+      ["- [ ] fix the gate @ben", ["Adds a task: fix the gate", "For Ben Okafor"]],
+      ["- [ ] fix the gate @BEN okafor tomorrow", ["Adds a task: fix the gate", "tomorrow · For Ben Okafor"]],
+      ["- [ ] pay rent @jose", ["Adds a task: pay rent", "For José Ruiz"]],
+      ["- [ ] pay rent @José", ["Adds a task: pay rent", "For José Ruiz"]],
+      ["- [ ] lunch @sam ito", ["Adds a task: lunch", "For Sam Ito"]],
       // Two Sams, a non-member, a place, an email and a line of only the
       // name: no member, so the "@" is a place or stays in the title.
-      ["- [ ] lunch @sam", "Task · lunch · @ sam"],
-      ["- [ ] call @greg", "Task · call · @ greg"],
-      ["- [ ] meet @ the office", "Task · meet · @ the office"],
-      ["- [ ] email ben@example.com", "Task · email ben@example.com"],
-      ["- [ ] @ben", "Task · @ben · @ ben"]
+      ["- [ ] lunch @sam", ["Adds a task: lunch", "@ sam"]],
+      ["- [ ] call @greg", ["Adds a task: call", "@ greg"]],
+      ["- [ ] meet @ the office", ["Adds a task: meet", "@ the office"]],
+      ["- [ ] email ben@example.com", ["Adds a task: email ben@example.com", ""]],
+      ["- [ ] @ben", ["Adds a task: @ben", "@ ben"]]
     ];
     for (const [typed, shown] of cases) {
       type(screen.el, typed);
-      await wait(250);
-      expect([typed, preview(screen.el).hidden ? null : preview(screen.el).textContent]).toEqual([typed, shown]);
+      await wait();
+      expect([typed, reading(screen.el)[1]]).toEqual([typed, shown]);
     }
     expect(parses(server)).toEqual([]);
     screen.dispose!();

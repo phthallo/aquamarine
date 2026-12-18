@@ -45,6 +45,11 @@ export function Composer(props: {
   end?: JSX.Element
   // A line above the box, such as the question being answered.
   context?: JSX.Element
+  // Under the box, such as how its words will be read.
+  below?: JSX.Element
+  // Tab in the box, with `back` for Shift+Tab. Answers true when it used
+  // the key, which then does not move focus.
+  onTab?: ((back: boolean) => boolean) | undefined
   // Files pasted or dropped into the box, or handed to `attach`, sent with
   // the words typed so far, which leave the box.
   onFiles?: ((files: File[], text: string) => void) | undefined
@@ -68,7 +73,10 @@ export function Composer(props: {
     setText("")
     props.onChange?.("", 0)
     input.focus()
-    if ((await props.onSend(value)) === false && !text()) setText(value)
+    if ((await props.onSend(value)) === false && !text()) {
+      setText(value)
+      props.onChange?.(value, value.length)
+    }
   }
   function sendFiles(files: File[]) {
     if (!files.length || !props.onFiles) return
@@ -112,6 +120,8 @@ export function Composer(props: {
             if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
               e.preventDefault()
               if (!e.repeat) void send()
+            } else if (e.key === "Tab" && !e.altKey && !e.ctrlKey && !e.metaKey && !e.isComposing && props.onTab?.(e.shiftKey)) {
+              e.preventDefault()
             } else if (e.key === "Escape" && e.isComposing) {
               e.stopPropagation()
             } else if (e.key === "Escape" && props.onEscape) {
@@ -128,6 +138,7 @@ export function Composer(props: {
           <button type="button" class="composer-send composer-talk" aria-label="Talk" title="Talk" onClick={() => record()()}><Mic size={18} aria-hidden="true" /></button>
         )}</Show>
       </div>
+      {props.below}
     </form>
   )
 }

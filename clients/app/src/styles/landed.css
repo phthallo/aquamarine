@@ -1,0 +1,11 @@
+/* The record the composer just made (screens/landed.tsx), in a sheet. */
+.landed-title { margin: 0; font-size: var(--text-lg); font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+.landed-kind { margin-right: 4px; font-size: var(--text-sm); font-weight: 400; color: var(--ink-3); }
+.landed-saved { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; margin: 2px 0 0; font-size: var(--text-sm); color: var(--ink-2); }
+.landed-saved > .landed-undo { height: auto; padding: 0; color: inherit; font-size: inherit; }
+@media (pointer: coarse) { .landed-saved > .landed-undo { min-height: 44px; } }
+.landed-fields { display: grid; grid-template-columns: max-content 1fr; gap: 8px 24px; margin: 0; }
+.landed-fields > dt { color: var(--ink-3); }
+.landed-fields > dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.landed-list { margin: 0; padding-left: 18px; }
+.landed-list > li { padding: 4px 0; overflow-wrap: anywhere; }

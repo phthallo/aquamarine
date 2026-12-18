@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { deleteNote, finishTask, note, redoLast, undoLast, undoNote, undoWindow } from "../src/notify";
+import { deleteNote, finishTask, note, notice, redoLast, undoLast, undoNote, undoWindow } from "../src/notify";
 import type { Store } from "../src/store";
 import type { Task } from "../src/types";
 
@@ -190,6 +190,32 @@ describe("undo list", () => {
       const hideNext = note("Send crash reports?", "", { label: "Open settings", run: () => {} }, { stay: true });
       hideNext();
       expect(document.getElementById("note")!.hidden).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("merges done notices of one kind within 2 seconds into one whose Undo all undoes each, and starts over after", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const open = new Set(["a", "b", "c", "d"]);
+      const done = (id: string) => notice({ text: "Task done", undo: { run: () => open.add(id), redo: () => open.delete(id) }, merge: { key: "task.done", text: (n) => `${n} tasks done` } });
+      for (const id of ["a", "b", "c"]) { open.delete(id); done(id); vi.advanceTimersByTime(1500); }
+      expect(shown()).toBe("3 tasks done");
+      expect(document.querySelector("#note button")!.textContent).toBe("Undo all");
+
+      vi.advanceTimersByTime(1000);
+      open.delete("d");
+      done("d");
+      expect(shown()).toBe("Task done");
+
+      await undoLast();
+      expect(open).toEqual(new Set(["d"]));
+      await undoLast();
+      expect(shown()).toBe("Undone: 3 tasks done");
+      expect(open).toEqual(new Set(["a", "b", "c", "d"]));
+      await redoLast();
+      expect(open).toEqual(new Set(["d"]));
     } finally {
       vi.useRealTimers();
     }

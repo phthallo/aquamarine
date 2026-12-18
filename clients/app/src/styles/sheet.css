@@ -1,0 +1,19 @@
+/* A sheet beside the screen (ui/sheet.tsx). A theme or an extension may set
+   --uc-sheet-width, --uc-sheet-bg, --uc-sheet-line and --uc-sheet-pad; each
+   falls back to the app's tokens. --uc-sheet-lift is set by the sheet. */
+.uc-sheet-panel { position: fixed; z-index: var(--z-drawer); display: flex; flex-direction: column; gap: 12px; min-height: 0; padding: var(--uc-sheet-pad, 20px); background: var(--uc-sheet-bg, var(--surface)); color: var(--ink); box-shadow: var(--shadow); }
+.uc-sheet-panel[data-side="right"] { top: 0; right: 0; bottom: var(--uc-sheet-lift, 0px); width: min(var(--uc-sheet-width, 420px), 100vw); border-left: 1px solid var(--uc-sheet-line, var(--line)); }
+.uc-sheet-panel[data-side="bottom"] { left: 0; right: 0; bottom: var(--uc-sheet-lift, 0px); max-height: min(60dvh, calc(100dvh - var(--uc-sheet-lift, 0px) - 48px)); border-top: 1px solid var(--uc-sheet-line, var(--line)); border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
+.uc-sheet-head { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+.uc-sheet-head > :first-child { flex: 1; min-width: 0; }
+.uc-sheet-title { margin: 0; font-size: var(--text-lg); font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+.uc-sheet-close { flex: none; }
+/* Only the record or the answer scrolls; the head and the actions stay. */
+.uc-sheet-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+.uc-sheet-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+@media (prefers-reduced-motion: no-preference) {
+  .uc-sheet-panel[data-side="right"][data-expanded] { animation: uc-sheet-in-right 180ms var(--ease-out); }
+  .uc-sheet-panel[data-side="bottom"][data-expanded] { animation: uc-sheet-in-bottom 180ms var(--ease-out); }
+}
+@keyframes uc-sheet-in-right { from { transform: translateX(16px); opacity: 0; } }
+@keyframes uc-sheet-in-bottom { from { transform: translateY(16px); opacity: 0; } }

@@ -4,7 +4,7 @@ import { isoDate } from "./format";
 import { TASK_LINE } from "./quick_parse";
 import type { AiBlock, AiRun, JournalSource } from "./types";
 import { aiNote, entryAnchor, journalAuthor, journalEntries, journalEntry, withAddition, withJournalEntry, withoutJournalEntry } from "./journal";
-import { errorText, note, undoNote } from "./notify";
+import { errorText, notice } from "./notify";
 import type { Upload } from "./attachments";
 import { CORE, keysFor } from "./collection_keys";
 import { RUN_POLL_MS } from "./ai_session";
@@ -95,11 +95,11 @@ type ToFileList = { items: FileFound[]; removed: string[] };
 // added to a note was edited since.
 function notUnfiled(store: Store, filed: Filed, verb: "remove" | "move", openNote?: (pageId: string) => void) {
   if (filed.recipe) {
-    note(`Couldn't ${verb} the recipe while Recipes is off.`, "error");
+    notice({ kind: "failed", text: `Couldn't ${verb} the recipe while Recipes is off.` });
     return;
   }
   const pageId = store.serverId(filed.pageId!);
-  note(`Couldn't ${verb} it because it was edited.`, "error", openNote && { label: "Open note", run: () => openNote(pageId) });
+  notice({ kind: "failed", text: `Couldn't ${verb} it because it was edited.`, action: openNote && { label: "Open note", run: () => openNote(pageId) } });
 }
 
 function underLock<T>(key: string, work: () => Promise<T>): Promise<T> {
@@ -538,13 +538,13 @@ export class CaptureChat {
     this.messages = this.messages.filter((m) => m.id !== id);
     this.store.changed();
     void this.persist();
-    undoNote("Entry discarded", () => {
+    notice({ text: "Entry discarded", undo: { run: () => {
       if (this.store.stale(generation) || this.live.has(id)) return;
       this.live.set(id, message);
       this.messages = [...this.messages, { ...message }].sort((a, b) => a.sent.getTime() - b.sent.getTime());
       this.store.changed();
       return this.persist();
-    });
+    } } });
   }
 
   // Run when the chat opens, from the hour the workspace chose, or the next
@@ -625,7 +625,7 @@ export class CaptureChat {
     try {
       const filed = await fileEntry(this.store, item.block, item.entry);
       if (!filed) {
-        note("Couldn't file it: that place is gone.", "error");
+        notice({ kind: "failed", text: "Couldn't file it: that place is gone." });
         return;
       }
       this.toFile = this.toFile.map((f) => (f.key === key ? { ...f, filed: { ...filed, guess: false } } : f));
@@ -808,7 +808,7 @@ export class CaptureChat {
     for (const line of lines) ids.push((await this.store.capture(line, from))[0].id);
     message.tasks += ids.length;
     this.update(message);
-    undoNote(ids.length === 1 ? "Added 1 task" : `Added ${ids.length} tasks`, () => this.removeQuick(message, ids));
+    notice({ text: ids.length === 1 ? "Added 1 task" : `Added ${ids.length} tasks`, undo: { run: () => this.removeQuick(message, ids) } });
     return ids;
   }
 
@@ -831,7 +831,7 @@ export class CaptureChat {
     const body = await this.body(pageId);
     const next = body == null ? null : withoutJournalEntry(body, message.written);
     if (next == null) {
-      note("Couldn't remove it because it was edited in today's note.", "error", openNote && { label: "Open note", run: () => openNote(pageId) });
+      notice({ kind: "failed", text: "Couldn't remove it because it was edited in today's note.", action: openNote && { label: "Open note", run: () => openNote(pageId) } });
       return;
     }
     await this.store.updatePage(pageId, { body: next });
@@ -1033,11 +1033,11 @@ export class CaptureChat {
     this.countUndone(message, filed);
     if (filed.pageId && filed.appended == null) {
       const pageId = this.store.serverId(filed.pageId);
-      undoNote(`Archived ${filed.title}`, async () => {
+      notice({ text: `Archived ${filed.title}`, undo: { run: async () => {
         await this.store.restorePage(pageId);
         message.filed = filed;
         this.update(message);
-      }, () => this.store.archivePage(pageId));
+      }, redo: () => this.store.archivePage(pageId) } });
     }
   }
 
