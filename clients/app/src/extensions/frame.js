@@ -586,6 +586,19 @@ function shrinkPhoto(file, doc) {
   });
 }
 
+// The chosen file as it is, for `ui.imageInput` with `original`. The app
+// takes a form field this large only when it is such an image.
+var ORIGINAL_MAX = 25 * 1024 * 1024;
+function originalPhoto(file) {
+  if (!/^image\/(png|jpeg|webp|gif)$/.test(file.type) || file.size > ORIGINAL_MAX) return Promise.reject(new Error("not a photo the app keeps"));
+  return new Promise((resolve, reject) => {
+    var reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+}
+
 function enhancePhotoInputs(root) {
   root.querySelectorAll("input[type=file][data-image-input]").forEach((input) => {
     var label = input.parentElement;
@@ -596,7 +609,8 @@ function enhancePhotoInputs(root) {
     input.addEventListener("change", () => {
       var file = input.files && input.files[0];
       if (!file) return;
-      shrinkPhoto(file, doc).then((url) => {
+      var read = input.hasAttribute("data-image-original") ? originalPhoto(file) : shrinkPhoto(file, doc);
+      read.then((url) => {
         hidden.value = url;
         var preview = label.querySelector("img") || doc.createElement("img");
         preview.src = url;

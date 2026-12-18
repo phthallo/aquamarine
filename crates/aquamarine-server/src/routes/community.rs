@@ -203,6 +203,7 @@ fn scope_label(scope: &str, all: &[Entry]) -> String {
     let named = match scope {
         "read:settings" => Some("Read settings, devices, members and connections"),
         "write:settings" => Some("Change settings, devices, tokens, members and connections"),
+        crate::auth::THEME_SCOPE => Some("Add saved themes"),
         "read:workspace" => Some("Read the workspace's name, layout and open page"),
         "write:workspace" => Some("Change the workspace's name and preferences"),
         _ => None,

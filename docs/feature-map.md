@@ -178,8 +178,9 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 
 ### Extensions
 - **Route:** `go settings/extensions`
-- **Contains:** installed extensions and extension sources; an enabled extension's Details dialog lists its blueprints with "Add". `settings/extensions/<id>?install=<id>` (from the gallery's Install) asks to install that extension.
-- **Proof:** `extensions.test.tsx`, `settings_sections.test.tsx`; `node script/drive.mjs go settings/extensions screenshot /tmp/x.png`
+- **Contains:** installed extensions and extension sources; an enabled extension's Details dialog lists its blueprints with "Add". The permission prompt lists each scope, such as "Add saved themes" for `write:settings:theme` (`theme.save`).
+- **Extension API reach:** `web.read`; `files.put` up to 10 MB, or with `attach` a workspace file a note can show; `ui.imageInput` with `original`; `theme.save` ([API](extensions/api.md)). `settings/extensions/<id>?install=<id>` (from the gallery's Install) asks to install that extension.
+- **Proof:** `extensions.test.tsx` (including "saves a theme from a command…", "keeps an attached image as a workspace file…"), `settings_sections.test.tsx`; contract case `extensions/files`; `cargo test -p aquamarine-server --lib auth`; `node script/drive.mjs go settings/extensions screenshot /tmp/x.png`
 
 ### Data
 - **Route:** `go settings/data`
@@ -225,9 +226,9 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Proof:** `today.test.tsx` "today tray readings"; `undo.test.ts` (merged done notices).
 
 ### Web page reading and clipping
-- **Reach:** `POST /api/v1/web/read` with `as` article, metadata, jsonld or json (`Api.webRead` in `clients/app/src/api.ts`); a workflow's or capture run's `web_fetch` with `as`; Recipes' "Import from a web page" (`POST /web/recipe`); the browser extension popup's "Clip page" (`POST /web/clip`), which saves a note in the Clippings folder.
+- **Reach:** `POST /api/v1/web/read` with `as` article, metadata, jsonld or json (`Api.webRead` in `clients/app/src/api.ts`); a workflow's or capture run's `web_fetch` with `as`; the extension API's `web.read`, which Recipes' "Import from a web page" uses with `jsonld`; the browser extension popup's "Clip page" (`POST /web/clip`), which saves a note in the Clippings folder.
 - **Behaviour:** [web page reading](behaviour/external/web-read.md); [capture from the browser](behaviour/browser-extension/capture-from-the-browser.md), "Clip page".
-- **Proof:** `cargo test -p aquamarine-server --lib web_read a_read_of_a_clip`; contract cases `web/read`, `web/read-refused`, `web/clip`, `extensions/web-recipe`, `ai/workflows-read-clip-is-outside-text`; `extension_popup.test.js` "clips the active tab".
+- **Proof:** `cargo test -p aquamarine-server --lib web_read a_read_of_a_clip`; contract cases `web/read`, `web/read-refused`, `web/clip`, `ai/workflows-read-clip-is-outside-text`; `extension_popup.test.js` "clips the active tab"; `extensions.test.tsx` "fills the new recipe form from a web page…" and "…sending a web address out".
 
 ## Server commands
 

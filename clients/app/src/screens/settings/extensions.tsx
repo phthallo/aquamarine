@@ -18,6 +18,7 @@ import { checkFields } from "../../ui/check_fields";
 const LABELS: Record<string, string> = {
   "read:settings": "Read settings, devices, members and connections",
   "write:settings": "Change settings, devices, tokens, members and connections",
+  "write:settings:theme": "Add saved themes",
   "read:workspace": "Read the workspace's name, layout and open page",
   "write:workspace": "Change the workspace's name and preferences",
   "read:extensions": "Read every extension's records",

@@ -79,10 +79,14 @@ pub const OUTSIDE_SCOPES: &[&str] = &["run:workflows", "propose:workflows"];
 /// extension as `<scope>:<extension id>`.
 const EXTENSION_SCOPES: &[&str] = &["read:extensions", "write:extensions"];
 
-/// A scope in `ALL_SCOPES`, or `read:extensions:<id>` or
+/// An extension's `theme.save`, which the app runs itself: no route takes
+/// it, so a token holding it can change nothing on the server.
+pub const THEME_SCOPE: &str = "write:settings:theme";
+
+/// A scope in `ALL_SCOPES`, `THEME_SCOPE`, or `read:extensions:<id>` or
 /// `write:extensions:<id>` for one extension's records.
 pub fn known_scope(scope: &str) -> bool {
-    ALL_SCOPES.contains(&scope) || narrowed(scope).is_some()
+    ALL_SCOPES.contains(&scope) || scope == THEME_SCOPE || narrowed(scope).is_some()
 }
 
 /// The broad scope of a narrow extension scope.
@@ -1424,8 +1428,12 @@ mod tests {
         assert!(!broad.allows("read:extensions:"));
         assert!(!broad.allows("read:extensions:People"));
         assert!(!session(Some(&["read:notes"]), None, None).allows("read:notes:people"));
+        // The theme scope reaches no route's `write:settings`.
+        assert!(!session(Some(&[THEME_SCOPE]), None, None).allows("write:settings"));
 
         for (scope, known) in [
+            (THEME_SCOPE, true),
+            ("write:settings:notes", false),
             ("read:extensions:people", true),
             ("write:extensions:my-ext", true),
             ("read:extensions", true),

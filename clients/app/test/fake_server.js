@@ -920,10 +920,11 @@ export function fakeServer(options = {}) {
       notification.read_at = body.read === false ? null : notification.read_at || new Date().toISOString();
       return json(notification);
     }
-    // `options.webRecipes`: what each page address answers, as the server reads it.
-    if (path === "/web/recipe" && method === "POST") {
-      const found = options.webRecipes?.[body.url];
-      return found ? json(found) : json({ error: "This page has no recipe the app can read." }, 422);
+    // `options.webPages`: each page address's JSON-LD items, as the server reads them.
+    if (path === "/web/read" && method === "POST") {
+      const items = options.webPages?.[body.url];
+      if (!items) return json({ error: "This page could not be read." }, 422);
+      return json({ as: body.as, url: body.url, untrusted: true, items });
     }
     // `options.ai`: the member's AI settings; without it the route is missing.
     if (path === "/ai/settings" && method === "GET" && options.ai) {

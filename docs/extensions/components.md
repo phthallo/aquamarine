@@ -817,6 +817,12 @@ pixels a side and submits it as a JPEG `data:` URL in the field `name`.
 Nothing is submitted when no photo was chosen. `label` is the button's
 text and defaults to "Choose a photo".
 
+With `original: true` the field submits the PNG, JPEG, WebP or GIF as
+chosen, up to 25 MB, for a library that keeps full-size images. Store it
+with `files.put(data.photo, { attach: true, name })` (or without `attach`
+when it is at most 10 MB). A larger file, or another type, is not
+submitted, and the button says "That photo could not be read".
+
 The field gives you a `data:` URL, not a stored file. Store it in the
 action, in this order: put the new file, update the record, and only then
 delete the old file. A failure part-way then leaves the record pointing at

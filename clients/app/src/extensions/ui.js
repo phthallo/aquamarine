@@ -342,8 +342,8 @@ export function image(handle, { alt = "", round = false, size = 0 } = {}) {
   return html`<span class="ext-image${round ? " round" : ""}" data-image="${handle}" data-alt="${alt}"${raw(attr("data-image-size", px > 0 ? px : null))}></span>`;
 }
 
-export function imageInput(name, { label = "Choose a photo" } = {}) {
-  return html`<label class="ext-image-input"><input type="file" accept="image/png,image/jpeg,image/webp,image/gif" data-image-input><input type="hidden" name="${name}"><span class="btn">${label}</span></label>`;
+export function imageInput(name, { label = "Choose a photo", original = false } = {}) {
+  return html`<label class="ext-image-input"><input type="file" accept="image/png,image/jpeg,image/webp,image/gif" data-image-input${raw(original ? " data-image-original" : "")}><input type="hidden" name="${name}"><span class="btn">${label}</span></label>`;
 }
 
 // A row of tabs, each going to a path of the view; `current` is the path

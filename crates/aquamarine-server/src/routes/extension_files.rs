@@ -3,7 +3,7 @@
 //! each one, so the server keeps and returns the ciphertext as sent, in the
 //! `extension_files` table, and never reads it.
 use aquamarine_core::crypto;
-use axum::extract::{FromRequestParts, Path, State};
+use axum::extract::{DefaultBodyLimit, FromRequestParts, Path, State};
 use axum::http::StatusCode;
 use axum::http::request::Parts;
 use axum::routing::{get, post};
@@ -35,14 +35,18 @@ impl Controller for ExtensionFilesController {
 
 pub fn router() -> Router<AppState> {
     Router::new()
-        .route("/extensions/{extension_id}/files", post(create))
+        .route(
+            "/extensions/{extension_id}/files",
+            post(create).layer(DefaultBodyLimit::max(MAX_CIPHERTEXT_BYTES + 4096)),
+        )
         .route(
             "/extensions/{extension_id}/files/{id}",
             get(show).delete(destroy),
         )
 }
 
-const MAX_BYTES: usize = 1024 * 1024;
+/// 10 MB, as `files.put` in `clients/app/src/extensions/host.ts` allows.
+const MAX_BYTES: usize = 10 * 1024 * 1024;
 /// Base64 adds a third, plus the version, IV, tag and the image's type.
 const MAX_CIPHERTEXT_BYTES: usize = MAX_BYTES * 4 / 3 + 256;
 const MAX_PER_EXTENSION: i64 = 5000;
@@ -139,7 +143,7 @@ async fn create(
     }
     let mut errors = Vec::new();
     if ciphertext.len() > MAX_CIPHERTEXT_BYTES {
-        errors.push("Ciphertext is larger than 1 MB".to_string());
+        errors.push("Ciphertext is larger than 10 MB".to_string());
     } else if !crypto::well_formed(&ciphertext) {
         errors.push("Ciphertext is not an encrypted value".to_string());
     }

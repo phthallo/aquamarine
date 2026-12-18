@@ -2,7 +2,7 @@
 
 ## Summary
 
-The server reads one public web page for a client that cannot fetch another site itself. `POST /api/v1/web/read` takes `url` and `as` and answers the page read one of four ways. Recipes' import (`POST /web/recipe`) and the browser extension's "Clip page" (`POST /web/clip`) use the same reader. What a page says is outside text: it is cleaned, labelled, and never treated as instructions.
+The server reads one public web page for a client that cannot fetch another site itself. `POST /api/v1/web/read` takes `url` and `as` and answers the page read one of four ways. Extensions reach it as `web.read`, and Recipes' import reads a page's JSON-LD through it. The browser extension's "Clip page" (`POST /web/clip`) uses the same reader. What a page says is outside text: it is cleaned, labelled, and never treated as instructions.
 
 ## The simple case
 
@@ -37,7 +37,7 @@ Each is a 422 with the sentence as `error`, unless noted.
 
 | Case | Sentence |
 |---|---|
-| Blank `url` | "Paste the address of a page." (Recipes: "Paste the address of a recipe page.") |
+| Blank `url` | "Paste the address of a page." |
 | `as` not one of the four | "As must be article, metadata, jsonld or json." |
 | Not http or https | "The URL must be an http or https URL." |
 | http | "The URL must use https." |
@@ -47,7 +47,7 @@ Each is a 422 with the sentence as `error`, unless noted.
 | Not a text type | "This is not a text page." |
 | `json` on a page that does not parse | "This page is not JSON." |
 | `metadata` or `jsonld` on a page that is not HTML | "This is not an HTML page." |
-| More than 30 pages in 10 minutes for the workspace, counted across read, recipe and clip | 429, "Too many pages read. Try again in a few minutes." |
+| More than 30 pages in 10 minutes for the workspace, counted across read and clip | 429, "Too many pages read. Try again in a few minutes." |
 
 The fetch takes at most 10 seconds and reads at most 1 MB, redirects included ([`web_fetch`](../workflows.md)). `AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS` does not open private addresses here.
 
@@ -101,7 +101,7 @@ The extension's side, the "Clip page" button, is in [capture from the browser](.
 
 **App.** `Api.webRead(url, as)` in `clients/app/src/api.ts` is the client's entry point. Nothing in the app calls it yet; smart paste (B3) and citations (S6) will.
 
-**Extensions.** Extensions have `web.recipe` only; `web.read` is not in the extension API yet.
+**Extensions.** `web.read(url, { as })` sends the request with the extension's own token and answers what the server answered, `untrusted: true` included ([API](../../extensions/api.md#aquamarineweb)). It needs no scope. An extension that holds `read:notes` is refused where notes are end-to-end encrypted, before anything is sent, as it is refused plain task and event writes: the address leaves the device, and could carry note text. Recipes' "Import from a web page" asks for `jsonld` and finds the schema.org `Recipe` itself (`community/recipes/main.js`, `readRecipe`); a page without one leaves the form as it was with "This page has no recipe the app can read."
 
 **Encryption.** The address always reaches the server in plain text. A clip is stored sealed where notes are. See the privacy model.
 
@@ -116,4 +116,4 @@ The extension's side, the "Clip page" button, is in [capture from the browser](.
 ## Open questions and verification
 
 - The server, not the browser, fetches a clipped page, so a page behind the person's own sign-in is clipped as a visitor sees it. Reading the open tab's DOM in the extension would fix that but would need the `scripting` permission.
-- Kept tests: `crates/aquamarine-server/src/routes/web_read.rs` (attributes, metadata, article text, readings, clip body), `routes/web_read/markdown.rs` (structure, escaping, unseen elements, cut), `clients/app/test/pages.test.tsx` "shows a clipped page's site as a link…", `routes/ai/workspace.rs` `a_read_of_a_clip_is_known_whole_cut_or_by_heading`; contract cases `web/read`, `web/read-refused`, `web/clip`, `extensions/web-recipe`, `ai/workflows-read-clip-is-outside-text`.
+- Kept tests: `crates/aquamarine-server/src/routes/web_read.rs` (attributes, metadata, article text, readings, clip body), `routes/web_read/markdown.rs` (structure, escaping, unseen elements, cut), `clients/app/test/pages.test.tsx` "shows a clipped page's site as a link…", `routes/ai/workspace.rs` `a_read_of_a_clip_is_known_whole_cut_or_by_heading`; contract cases `web/read`, `web/read-refused`, `web/clip`, `ai/workflows-read-clip-is-outside-text`; `extensions.test.tsx` "fills the new recipe form from a web page…" (the recipe in each JSON-LD shape) and "keeps an extension that reads encrypted notes from writing plain tasks or sending a web address out".

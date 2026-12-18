@@ -24,6 +24,7 @@ import { importAll } from "./import_all";
 import { sanitizeWidget } from "../src/extensions/widget";
 import { ARRIVING_MS, extensionViewScreen, sanitizeView } from "../src/extensions/view";
 import { viewRoute } from "../src/screens/routes";
+import { undoLast } from "../src/notify";
 import { pageScreen } from "../src/screens/pages";
 import { eventEditor } from "../src/screens/calendar";
 import { SWAP_WAIT_MS, swapScreen, type Nav } from "../src/screens/shell";
@@ -1805,6 +1806,37 @@ describe("the aquamarine object", () => {
     await expect(call("workspace.info")).rejects.toBeInstanceOf(ScopeError);
   });
 
+  it("saves a theme from a command into the saved themes only, without custom CSS, and undoes it", async () => {
+    const code = `
+      const look = { theme: "dark", accent: "teal", tokens: { dark: { bg: "#101820", ink: "url(https://x.example/leak)" } }, css: "body { background: url(https://x.example/a) }", custom_css: "x", layout: "wide" };
+      aquamarine.commands.register({ id: "save", name: "Save", run: () => aquamarine.theme.save("Harbour", look) });
+      aquamarine.commands.register({ id: "replace", name: "Replace", run: () => aquamarine.theme.save("Harbour", { theme: "light" }, { replace: true }) });
+    `;
+    const { call, host, store } = await running(code, ["write:settings:theme"]);
+    await store.updatePreferences({ themes: { Mine: { look: { theme: "light" }, tokens: {}, css: "", style: "" } } });
+    await expect(call("theme.save", "Harbour", {})).rejects.toThrow(/while one of the extension's commands or a view's action runs/);
+    const before = { ...store.preferences };
+
+    await host.runCommand("probe", "save");
+    const { themes, ...rest } = store.preferences;
+    expect(rest).toEqual((({ themes: _, ...r }) => r)(before));
+    expect(themes).toEqual({
+      Mine: { look: { theme: "light", accent: "orange", font: "sans", density: "comfortable", panels: "flush" }, tokens: {}, css: "", style: "" },
+      Harbour: { look: { theme: "dark", accent: "teal", font: "sans", density: "comfortable", panels: "flush" }, tokens: { dark: { bg: "#101820" } }, css: "", style: "" }
+    });
+    await expect(host.runCommand("probe", "save")).rejects.toThrow(/already named "Harbour"/);
+    await host.runCommand("probe", "replace");
+    expect((store.preferences.themes as Record<string, { look: { theme: string } }>).Harbour.look.theme).toBe("light");
+
+    await undoLast();
+    expect((store.preferences.themes as Record<string, { look: { theme: string } }>).Harbour.look.theme).toBe("dark");
+    await undoLast();
+    expect(Object.keys(store.preferences.themes as object)).toEqual(["Mine"]);
+
+    const other = await running(code, []);
+    await expect(other.host.runCommand("probe", "save")).rejects.toThrow(/write:settings:theme/);
+  });
+
   it("sets up a manifest's workflow only from a command, reports its status, and pauses it when the extension is turned off", async () => {
     const brief = { id: "brief", name: "Morning brief", purpose: "write your briefing", instructions: "Write a briefing", trigger: "schedule", days: "daily", run_at: "06:30", runs_on: "device" };
     const code = `
@@ -2179,7 +2211,7 @@ describe("end-to-end encrypted collections", () => {
     expect(await text()).toContain("This tab's extension is off. Turn it on");
   });
 
-  it("keeps an extension that reads encrypted notes from writing plain tasks", async () => {
+  it("keeps an extension that reads encrypted notes from writing plain tasks or sending a web address out", async () => {
     const reader = await running("", ["read:notes", "write:tasks"]);
     const writer = await running("", ["write:tasks"]);
     for (const { server, store } of [reader, writer]) {
@@ -2187,6 +2219,8 @@ describe("end-to-end encrypted collections", () => {
       await keysFor(store).ready(true);
     }
     await expect(reader.call("tasks.create", { title: "Copied" })).rejects.toThrow(/end-to-end encrypted/);
+    await expect(reader.call("web.read", "https://example.com/?q=Diary")).rejects.toThrow(/end-to-end encrypted/);
+    expect(reader.server.state.requests.some((r: { path: string }) => r.path === "/web/read")).toBe(false);
     await expect(writer.call("tasks.create", { title: "Mine" })).resolves.toMatchObject({ title: "Mine" });
   });
 
@@ -2870,10 +2904,26 @@ describe("extension tabs", () => {
       [["3 eggs"], [], [["3 eggs"]]]
     ];
     const page = (n: number) => `https://cook.example/${n}`;
-    const webRecipes = Object.fromEntries(cases.map(([ingredients, steps], n) => [page(n), {
-      name: "Pancakes", description: null, servings: 4, servings_unit: "pancakes", prep_minutes: 5, cook_minutes: null, ingredients, steps, source_url: page(n)
-    }]));
-    const { host, server } = await community("recipes", undefined, { webRecipes });
+    // The page's JSON-LD as `web.read` answers it: the recipe in each shape pages publish it in.
+    const shapes: ((recipe: object) => unknown[])[] = [
+      (r) => [r],
+      (r) => [{ "@type": "WebSite" }, r],
+      (r) => [{ "@graph": [{ "@type": "Person" }, { ...r, "@type": ["Recipe", "NewsArticle"] }] }],
+      (r) => [{ "@type": "WebPage", mainEntity: r }]
+    ];
+    const webPages: Record<string, unknown[]> = Object.fromEntries(cases.map(([recipeIngredient, steps], n) => [page(n), shapes[n % shapes.length]({
+      "@type": "Recipe", name: "Pancakes", recipeYield: ["4", "4 pancakes"], prepTime: "PT5M", recipeIngredient, recipeInstructions: steps.map((text) => ({ "@type": "HowToStep", text }))
+    })]));
+    webPages["https://cook.example/blog"] = [{ "@type": "Article", name: "Not food" }];
+    // Steps, yields, durations and text as pages write them, and what the form gets.
+    const variants: [Record<string, unknown>, (string | string[])[]][] = [
+      [{ name: "Soup &amp; toast", recipeInstructions: "Whisk the eggs.\nFold in flour.", recipeYield: 4, cookTime: "PT1H30M" }, ["Soup & toast", "4", "", "90", ["Whisk the eggs.", "Fold in flour."]]],
+      [{ name: "<b>Bread</b>", recipeInstructions: ["1. Whisk", "Step 2: Bake &amp; cool", "3) Rest 1.5 h", "1½ cups milk, warmed"], recipeYield: "Serves 6 (about 1 cup each)", prepTime: "P0DT0H45M" }, ["Bread", "6", "", "45", ["Whisk", "Bake & cool", "Rest 1.5 h", "1½ cups milk, warmed"]]],
+      [{ name: "Rolls", recipeInstructions: [{ "@type": "HowToSection", name: "Dough", itemListElement: [{ text: "Mix" }, { text: "<p>Knead</p>" }] }, { name: "Bake" }], recipeYield: "4-6 servings", cookTime: "pt90s" }, ["Rolls", "4", "servings", "2", ["Mix", "Knead", "Bake"]]],
+      [{ name: "Biscuits", recipeInstructions: "2 eggs, beaten", recipeYield: "24 cookies", cookTime: "20 minutes" }, ["Biscuits", "24", "cookies", "", ["2 eggs, beaten"]]]
+    ];
+    for (const [n, [recipe]] of variants.entries()) webPages[`https://cook.example/v${n}`] = [{ "@type": "Recipe", ...recipe }];
+    const { host, server } = await community("recipes", undefined, { webPages });
     const lines = (v: unknown) => [v ?? []].flat().map((text) => String(text).split("\n").filter(Boolean));
     // The Import button, or Enter in the address field, which presses the hidden Save.
     const importing = async (url: string, op: string, name = "") => {
@@ -2886,6 +2936,10 @@ describe("extension tabs", () => {
       expect([form.recipe_name, form.servings, form.servings_unit, form.prep_minutes, form.cook_minutes, form.source_url]).toEqual(["Pancakes", "4", "pancakes", "5", "", page(n)]);
       expect([form.step_instruction].flat()).toEqual(steps.length ? steps : [""]);
       expect(lines(form.step_ingredients)).toEqual(want);
+    }
+    for (const [n, [, [name, servings, unit, minutes, steps]]] of variants.entries()) {
+      const form = submitted(await importing(`https://cook.example/v${n}`, "import"), "save");
+      expect([form.recipe_name, form.servings, form.servings_unit, form.prep_minutes || form.cook_minutes, [form.step_instruction].flat()]).toEqual([name, servings, unit, minutes, steps]);
     }
 
     const id = (await host.viewAction("recipes", "recipes", "save", submitted(await importing(page(0), "import"), "save"), "new")).path;
@@ -4506,6 +4560,41 @@ describe("note references", () => {
 
     await call("files.delete", handle);
     expect(server.state.files).toEqual([]);
+  });
+
+  it("keeps an attached image as a workspace file a note can show, which the extension cannot delete", async () => {
+    const { call, server, store } = await running("", []);
+    const bytes = "x".repeat(2 * 1024 * 1024);
+    const photo = `data:image/jpeg;base64,${btoa(bytes)}`;
+    // Node's File and Blob: jsdom's have no arrayBuffer().
+    vi.stubGlobal("File", NodeFile);
+    vi.stubGlobal("Blob", NodeBlob);
+    const stored = await call("files.put", photo, { attach: true, name: "studio/sunset.jpg" }).finally(() => vi.unstubAllGlobals()) as { handle: string; name: string };
+    expect(stored.name).toBe("sunset.jpg");
+    expect(server.state.attachments).toMatchObject([{ id: stored.handle.slice("attachment:".length), name: "sunset.jpg", content_type: "image/jpeg", sealed: false }]);
+    expect(store.attachments.find("sunset.jpg")?.id).toBe(stored.handle.slice("attachment:".length));
+    expect(await call("files.get", stored.handle)).toBe(photo);
+    await expect(call("files.delete", stored.handle)).rejects.toThrow(/a note may show them/);
+    expect(server.state.attachments).toHaveLength(1);
+  });
+
+  // ui.imageInput's `original` sends the photo whole, past the 256 KB a form may
+  // hold otherwise; only images count, and 25 MB is the limit for all of them.
+  it("takes a form with full-size photos up to 25 MB between them, and no other large field", () => {
+    let send: (m: unknown) => void = () => {};
+    const acted: string[] = [];
+    connectFrame({ el: document.createElement("div"), destroy: () => {}, post: () => {}, onMessage: (fn) => { send = fn; } },
+      { note: () => {}, url: () => {}, command: () => {}, suggest: () => [], act: (action) => acted.push(action) });
+    const url = (type: string, chars: number) => `data:${type};base64,${"A".repeat(chars)}`;
+    const kb = 1024;
+    const cases: [string, Record<string, string>][] = [
+      ["page", { name: "Soup", page: url("text/html", 300 * kb) }],
+      ["one", { name: "Soup", photo: url("image/jpeg", 20 * kb * kb) }],
+      ["two", { a: url("image/jpeg", 18 * kb * kb), b: url("image/png", 18 * kb * kb) }],
+      ["five", Object.fromEntries([1, 2, 3, 4, 5].map((i) => [`p${i}`, url("image/webp", 300 * kb)]))]
+    ];
+    for (const [action, data] of cases) send({ t: "act", action, data });
+    expect(acted).toEqual(["one"]);
   });
 
   it("shows a reference whose record cannot be read by its saved label, marked missing", async () => {

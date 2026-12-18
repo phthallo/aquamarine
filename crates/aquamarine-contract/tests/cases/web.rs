@@ -1,5 +1,4 @@
-//! /web: public pages the server reads, and clips saved as notes. Recipes'
-//! reader is in `extensions`.
+//! /web: public pages the server reads, and clips saved as notes.
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 

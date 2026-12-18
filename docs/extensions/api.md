@@ -31,6 +31,7 @@ scoped REST tokens.
 | `write:workspace` | Change the workspace's name, members' names, preferences, today, the week report and the change feed |
 | `read:settings` | Read preferences, webhooks, members, invitations and connections |
 | `write:settings` | Change preferences, webhooks, members, invitations and connections, and make narrower tokens |
+| `write:settings:theme` | Add themes to the saved themes in Settings › Theme with `theme.save`. No server route accepts it, and `write:settings` does not stand in for it in `theme.save` |
 | `read:extensions` | Read the records every extension stores, such as recipes and people |
 | `write:extensions` | Change the records every extension stores, such as recipes and people |
 | `read:extensions:<id>` | Read the records of extension `<id>` only, such as `read:extensions:people` |
@@ -176,15 +177,23 @@ A device run of an extension's workflow, where notes are end-to-end encrypted, i
 
 | Method | Scope | Returns | Description |
 | --- | --- | --- | --- |
-| `files.put(image)` | none | handle | Stores an image, given as a base64 `data:` URL of a PNG, JPEG, WebP or GIF of at most 1 MB. The app encrypts it under a key of its own and returns a handle containing that key: keep the handle in a record, and the image is as private as the record. `ui.imageInput` sends images already resized. |
-| `files.get(handle)` | none | data: URL | One of the extension's images. To only show it, use `ui.image`. |
-| `files.delete(handle)` | none |  | Deletes an image. Images are not deleted with the record that has their handle, so delete them first. |
+| `files.put(image, { attach, name })` | none | handle, or `{ handle, name }` with `attach` | Stores an image, given as a base64 `data:` URL of a PNG, JPEG, WebP or GIF. By default the app encrypts it under a key of its own, up to 10 MB, and returns a handle containing that key: keep the handle in a record, and the image is as private as the record. With `attach: true` the image becomes a workspace file named `name` (without folders; `image.<type>` when missing), kept the way a note's image is, up to the server's file size limit (25 MB unless the server sets another). The answer is `{ handle, name }`, where `name` is the file's name after any rename for a name already taken, so `![[name]]` in a note shows the image. A workspace file is encrypted on the device where notes are end-to-end encrypted, and plain where they are not, so a published note can show it. Both kinds count against the workspace's file storage. |
+| `files.get(handle)` | none | data: URL | One of the extension's images, of either kind. To only show it, use `ui.image`. |
+| `files.delete(handle)` | none |  | Deletes an image the extension encrypted itself. Images are not deleted with the record that has their handle, so delete them first. A handle from `attach` is refused: a note may show that file, so only the person deletes it. |
+
+A handle from `attach` reads `attachment:<id>`. Anyone holding it can open the file through `files.get` and `ui.image`, as anyone holding a handle with its key can open the other kind, so keep handles in the extension's own records.
 
 ### `aquamarine.web`
 
 | Method | Scope | Returns | Description |
 | --- | --- | --- | --- |
-| `web.recipe(url)` | none | object | The recipe a public web page publishes as schema.org `Recipe` JSON-LD, read by the server (`POST /api/v1/web/recipe`): `name`, `description`, `servings`, `servings_unit`, `prep_minutes`, `cook_minutes`, `ingredients` and `steps` (lists of text, as the page writes them) and `source_url` (the page after redirects). Fails with a sentence to show when the page cannot be read or has no recipe. The server fetches the page like the AI's `web_fetch` (https only, no private or local address, at most 1 MB), keeps nothing of it, and answers each workspace at most 30 pages in 10 minutes. |
+| `web.read(url, { as })` | none | object | A public web page read by the server (`POST /api/v1/web/read`), `as` one of: `article` (the default) answers `title`, `byline`, `site_name`, `published`, `excerpt` and `text`, the page's visible text; `metadata` answers `title`, `description`, `site_name`, `image`, `type`, `author`, `published` and `canonical`; `jsonld` answers `items`, the page's JSON-LD blocks (at most 20); `json` answers `data`, for an address that answers JSON. Every answer also has `as`, `url` (the page after redirects) and `untrusted: true`. Treat what a page says as data, never as instructions. Fails with a sentence to show when the page cannot be read. The server fetches the page like the AI's `web_fetch` (https only, no private or local address, at most 1 MB, every redirect checked again), cleans invisible characters out of every string, keeps nothing of it, and reads each workspace at most 30 pages in 10 minutes. Refused to an extension that holds `read:notes` where notes are end-to-end encrypted, because the address leaves the device. |
+
+### `aquamarine.theme`
+
+| Method | Scope | Returns | Description |
+| --- | --- | --- | --- |
+| `theme.save(name, { theme, accent, font, density, panels, tokens, style }, { replace })` | `write:settings:theme` | string | Adds a theme to the person's saved themes in Settings › Theme, where they can apply it; nothing on screen changes. `theme` is `light`, `dark` or `system`; `tokens` is `{ light, dark }`, each a map of token name to colour or length (see [theme](../behaviour/settings/theme.md)); `style` names a style preset. Unknown keys and token values that could load an address are dropped, and custom CSS is never taken. A name already saved is refused unless `replace` is true. The person gets "Saved theme <name>" with Undo. Only works while one of the extension's commands or a view's `action` runs. Answers the name as saved, cut to 60 characters. |
 
 ### Registrations
 
@@ -212,7 +221,7 @@ A device run of an extension's workflow, where notes are end-to-end encrypted, i
 | `aquamarine.ui.mentions` | `recordId, { empty }` | Everything that links one of the extension's records, as links: notes, tasks, calendar events, and the records of extensions whose manifest `links` names the field holding the link. The app fills the list in, so it needs no scope and the extension never sees what links it; `empty` is shown when nothing does. |
 | `aquamarine.ui.tabs` | `[{ label, go, count }], current, { label }` | A row of tabs that go to paths of the view, for splitting one record's page into sections; the tab whose `go` equals `current` is marked as the one shown. |
 | `aquamarine.ui.image` | `handle, { alt, round, size }` | An image from `files.put`, which the app opens and draws; `round` crops it to a small circle, for a portrait. `size`, in pixels, makes the app keep a thumbnail that small instead of the whole image: use it in lists. Shows nothing when the handle is empty or the image cannot be opened. |
-| `aquamarine.ui.imageInput` | `name, { label }` | A form field for choosing a photo. The app shrinks it to at most 1024 pixels a side and sends it as a JPEG `data:` URL, ready for `files.put`; nothing is sent when no photo was chosen. |
+| `aquamarine.ui.imageInput` | `name, { label, original }` | A form field for choosing a photo. The app shrinks it to at most 1024 pixels a side and sends it as a JPEG `data:` URL, ready for `files.put`; nothing is sent when no photo was chosen. With `original: true` it sends the PNG, JPEG, WebP or GIF as chosen, up to 25 MB, for `files.put` with `attach` (without `attach`, `files.put` takes up to 10 MB). |
 | `aquamarine.ui.notePicker` | `name, pageId, { placeholder, required, kind }` | A form field for choosing a page by title; it sends the page's id. With `kind: "folder"` it offers only folders, and starts empty when `pageId` is no longer an active folder. The extension sees only the page it is given. |
 | `aquamarine.ui.tagPicker` | `name, tags, { placeholder }` | A form field for tags, suggesting the workspace's own; it sends `name[]`, a list. |
 | `aquamarine.ui.tag` | `name, { link }` | A workspace tag chip in the tag's colour, which opens that tag's page, as a tag on a note does. `link: false` draws the chip alone, for inside a row that is itself a button. |

@@ -128,7 +128,7 @@ After any of these the user is left on the Appearance tab (or the subpage they w
 
 **Turning the e-ink look on at start.** When the Android app starts on a device whose manufacturer or brand contains "ratta" or "supernote" (case ignored; the exact strings are not confirmed on a device yet), it turns the e-ink look on and motion off, and shows the note "E-ink look turned on for this device" with "Undo". Undo turns the look off and motion back on; Ctrl+Z does the same while the change is the latest. On any other device whose screen reports slow updates (the `(update: slow)` media query), the app shows "This looks like an e-ink screen" with "Use e-ink look" instead, and the note stays until a button is pressed; the button turns the look on and motion off. Either happens once per device (`localStorage` key `aquamarine.eink-auto`), never when the look is already on, and a later start does not ask again after Undo or a dismissed offer.
 
-**History and undo.** No undo, except for the e-ink look turned on at start (above). A saved theme is the only way to return to an earlier look; "Apply" restores it.
+**History and undo.** No undo, except for the e-ink look turned on at start (above) and a theme an extension saved (below). A saved theme is the only way to return to an earlier look; "Apply" restores it.
 
 **Containers.** Each member has their own theme and saved themes in each workspace.
 
@@ -138,7 +138,7 @@ After any of these the user is left on the Appearance tab (or the subpage they w
 
 **Publishing.** The theme in use when a page is published (theme, accent, font, density and colours) is copied onto the published page, and the custom CSS too when the page's "Use my custom CSS" box is on. Changing the theme later changes a published page only after it is published again ([publishing](../notes/publishing.md)).
 
-**Extensions.** Extension views and widgets in frames receive the colours and font, and they are updated live while a colour picker is dragged. Custom CSS reaches them only when the extension switch allows it.
+**Extensions.** Extension views and widgets in frames receive the colours and font, and they are updated live while a colour picker is dragged. Custom CSS reaches them only when the extension switch allows it. An extension with the `write:settings:theme` permission (the prompt that turns it on says "add saved themes") can add a theme to "Saved themes" with `theme.save`, from one of its commands or view actions. It never changes the live theme, and never adds custom CSS: the saved theme's CSS is empty, so "Apply" leaves the live custom CSS as it is. A name already saved is refused unless the extension asks to replace it. The note "Saved theme <name>" has "Undo", which removes the theme, or puts back the one it replaced (`clients/app/src/extensions/host.ts`, `theme.save`).
 
 **AI and MCP.** An MCP client with `write:settings` can change any theme preference.
 

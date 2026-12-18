@@ -574,7 +574,118 @@ function assignIngredients(lines, instructions) {
   return steps.map((s) => (s.ingredients.length ? s : { instruction: s.instruction }));
 }
 
-// The edit form's draft for a recipe `web.recipe` read, to check before saving.
+// Reading a recipe page: the first schema.org Recipe in its JSON-LD, which
+// the server answers cleaned of what a reader would not see. What a page
+// says is only data here.
+const MAX_STEPS = 100;
+const MAX_INGREDIENTS = 200;
+const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'", nbsp: " ", frac12: "½", frac14: "¼", frac34: "¾", deg: "°" };
+
+function findRecipe(value, depth = 0) {
+  if (depth > 6 || !value || typeof value !== "object") return null;
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const found = findRecipe(item, depth + 1);
+      if (found) return found;
+    }
+    return null;
+  }
+  if ([value["@type"]].flat().includes("Recipe")) return value;
+  return findRecipe(value["@graph"] ?? value.mainEntity, depth + 1);
+}
+
+// A JSON-LD string, which may hold HTML and entities, as plain text.
+function plainText(raw) {
+  if (typeof raw !== "string") return "";
+  return raw
+    .replace(/<[^>]*>/g, " ")
+    .replace(/&(#x[0-9a-f]+|#\d+|[a-z]+\d*);/gi, (all, name) => {
+      if (name[0] !== "#") return ENTITIES[name.toLowerCase()] ?? all;
+      const code = name[1] === "x" || name[1] === "X" ? parseInt(name.slice(2), 16) : parseInt(name.slice(1), 10);
+      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : all;
+    })
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+const cut = (text, n) => (text.length > n ? text.slice(0, n).trimEnd() : text);
+
+function textList(value) {
+  return [value].flat().map(plainText).filter(Boolean);
+}
+
+// "1. Whisk" or "Step 2: Bake" without its number.
+function stripNumber(line) {
+  const m = /^(?:[Ss]tep )?\d+[.):]\s+(.+)$/.exec(line);
+  return m ? m[1] : line;
+}
+
+// `recipeInstructions`: one text, a list of texts, HowToSteps, or
+// HowToSections of steps.
+function instructionLines(value, out = [], depth = 0) {
+  if (depth > 4 || value == null) return out;
+  if (typeof value === "string") {
+    for (const line of value.split(/[\r\n]+/)) {
+      const text = plainText(line);
+      if (text) out.push(stripNumber(text));
+    }
+  } else if (Array.isArray(value)) {
+    for (const item of value) instructionLines(item, out, depth + 1);
+  } else if (typeof value === "object") {
+    if (value.itemListElement != null) instructionLines(value.itemListElement, out, depth + 1);
+    else {
+      const step = plainText(value.text) || plainText(value.name);
+      if (step) out.push(step);
+    }
+  }
+  return out;
+}
+
+// `recipeYield`, such as 4, "4", "4 servings" or ["4", "4 servings"]: the
+// first number and the words after it.
+function yieldOf(value) {
+  if (typeof value === "number") return { servings: value > 0 ? value : null, unit: null };
+  let best = { servings: null, unit: null };
+  for (const item of [value].flat()) {
+    const text = typeof item === "number" ? String(item) : plainText(item);
+    const m = /(\d+(?:\.\d+)?)(.*)$/.exec(text);
+    const n = m ? Number(m[1]) : 0;
+    if (!(n > 0)) continue;
+    const unit = m[2].replace(/^[\s\d-]+/, "").split(/[(,;]/)[0].trim();
+    if (best.servings == null || (best.unit == null && unit)) best = { servings: n, unit: unit ? cut(unit, 40) : null };
+  }
+  return best;
+}
+
+// An ISO 8601 duration such as "PT1H30M" in whole minutes.
+function minutesOf(value) {
+  const m = typeof value === "string" ? /^P(?:([\d.]+)D)?(?:T(?:([\d.]+)H)?(?:([\d.]+)M)?(?:([\d.]+)S)?)?$/.exec(value.trim().toUpperCase()) : null;
+  if (!m) return null;
+  const [, d = 0, h = 0, min = 0, s = 0] = m;
+  return Math.round(Number(d) * 1440 + Number(h) * 60 + Number(min) + Number(s) / 60);
+}
+
+// The page's recipe as the import fills the form: steps and ingredients as
+// the page writes them.
+async function readRecipe(url) {
+  const page = await aquamarine.web.read(url, { as: "jsonld" });
+  const recipe = findRecipe(page.items);
+  if (!recipe) throw new Error("This page has no recipe the app can read.");
+  const { servings, unit } = yieldOf(recipe.recipeYield);
+  return {
+    name: cut(plainText(recipe.name), 200),
+    description: cut(plainText(recipe.description), 2000) || null,
+    servings,
+    servings_unit: unit,
+    prep_minutes: minutesOf(recipe.prepTime),
+    cook_minutes: minutesOf(recipe.cookTime),
+    ingredients: textList(recipe.recipeIngredient ?? recipe.ingredients).map((l) => cut(l, 300)).slice(0, MAX_INGREDIENTS),
+    steps: instructionLines(recipe.recipeInstructions).slice(0, MAX_STEPS).map((s) => cut(s, 2000)),
+    source_url: page.url
+  };
+}
+
+// The edit form's draft for a recipe `readRecipe` read, to check before saving.
 function importedDraft(r) {
   return {
     name: r.name || "",
@@ -590,6 +701,11 @@ function importedDraft(r) {
     photo_pending: null,
     remove_photo: false
   };
+}
+
+// The edit form's draft for the recipe on the page at `url`.
+async function importRecipe(url) {
+  return importedDraft(await readRecipe(url));
 }
 
 function formToDraft(f) {
@@ -669,7 +785,7 @@ aquamarine.views.register({
     if (name === "save" && (data.op === "import" || (saving && importUrl && !String(data.recipe_name || "").trim()))) {
       if (!importUrl) { problem = "Paste the address of a recipe page."; drafts.set(path, formToDraft(data)); return; }
       try {
-        drafts.set(path, importedDraft(await aquamarine.web.recipe(importUrl)));
+        drafts.set(path, await importRecipe(importUrl));
       } catch (e) {
         drafts.set(path, { ...formToDraft(data), import_url: importUrl });
         problem = e.message || "That page could not be read.";

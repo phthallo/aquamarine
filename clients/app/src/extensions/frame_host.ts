@@ -248,11 +248,20 @@ const strings = (v: unknown, count: number, max: number) =>
   Array.isArray(v) ? v.slice(0, count).filter((x: unknown): x is string => typeof x === "string" && x.length <= max) : [];
 const SUGGEST_LIMIT = 20;
 const SUGGEST_WINDOW_MS = 5000;
-// A form's fields: what a person could type, not an unbounded object.
+// A form's fields: what a person could type, not an unbounded object. A
+// photo chosen with `ui.imageInput`'s `original` may be larger: up to
+// MAX_PHOTOS top-level fields that are each one image `data:` URL are left
+// out of the count, 25 MB (the attachment limit) between them.
 const MAX_ACT_BYTES = 256 * 1024;
+const MAX_PHOTOS = 4;
+const PHOTO_FIELD = /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/;
+const MAX_PHOTO_CHARS = Math.ceil((25 * 1024 * 1024) / 3) * 4 + 64;
 function actData(v: unknown) {
   if (!v || typeof v !== "object" || Array.isArray(v)) return null;
-  try { return JSON.stringify(v).length <= MAX_ACT_BYTES ? v as Record<string, unknown> : null; } catch { return null; }
+  const photos = Object.entries(v).filter(([, f]) => typeof f === "string" && f.length > MAX_ACT_BYTES && f.length <= MAX_PHOTO_CHARS && PHOTO_FIELD.test(f));
+  if (photos.length > MAX_PHOTOS || photos.reduce((n, [, f]) => n + (f as string).length, 0) > MAX_PHOTO_CHARS) return null;
+  const rest = photos.length ? { ...v, ...Object.fromEntries(photos.map(([k]) => [k, ""])) } : v;
+  try { return JSON.stringify(rest).length <= MAX_ACT_BYTES ? v as Record<string, unknown> : null; } catch { return null; }
 }
 
 // The app acts on a frame's request to navigate, open a link, run a command,

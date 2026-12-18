@@ -41,6 +41,8 @@ import { keptView, keptViews, keptViewsKey } from "./kept_views";
 import { parseRule } from "../recurrence";
 import { wasmLoaded, wasmReady } from "../wasm";
 import { workspaceCurrency } from "../currency";
+import { cleanSaved, LOOK_KEYS } from "../theme";
+import { undoNote } from "../notify";
 
 const CODE_LIMIT = 512 * 1024;
 // How often a running app looks for new versions of official extensions.
@@ -196,9 +198,10 @@ export interface HostOptions {
 type Handler = (this: any, ext: Running, args: unknown[]) => unknown;
 
 const METHOD_SCOPES: Record<string, string | null> = Object.fromEntries(spec.methods.map((m) => [m.name, m.scope]));
-// Methods that send text to a store the server keeps in the clear. Deletes
+// Methods that send text to a store the server keeps in the clear, and
+// `web.read`, whose address the server and the page's site see. Deletes
 // carry no text; records check their own collection on the server.
-const PLAIN_WRITES = new Set(spec.methods.filter((m) => ["write:tasks", "write:calendar", "write:routines"].includes(m.scope ?? "") && !m.name.endsWith(".delete")).map((m) => m.name));
+const PLAIN_WRITES = new Set([...spec.methods.filter((m) => ["write:tasks", "write:calendar", "write:routines"].includes(m.scope ?? "") && !m.name.endsWith(".delete")).map((m) => m.name), "web.read"]);
 const RECORD_WRITES = new Set(["records.create", "records.update", "records.delete"]);
 // The most records the server lists at once (extension_records.rs).
 const LIST_LIMIT = 500;
@@ -1797,12 +1800,44 @@ export class ExtensionHost extends EventTarget {
     if (hit) return hit;
     let full = cached(extensionId, handle);
     if (!full) {
-      const row = await this.store.api.get<{ ciphertext: string }>(`/extensions/${extensionId}/files/${fileHandle(handle).fileId}`);
-      full = await openImage(extensionId, handle, row.ciphertext);
+      full = await this.openFile(extensionId, handle);
       if (!size) return remember(extensionId, handle, full);
     }
     const thumb = await thumbnail(full, size!);
     return thumb === full ? full : keep(THUMB_CACHE, THUMB_CACHE_SIZE, thumbKey, thumb);
+  }
+
+  // An image `files.put` stored, opened on this device: one of the
+  // extension's own files, or a workspace file it attached.
+  private async openFile(extensionId: string, handle: string): Promise<string> {
+    const attached = ATTACHMENT_HANDLE.exec(handle);
+    if (!attached) {
+      const row = await this.store.api.get<{ ciphertext: string }>(`/extensions/${extensionId}/files/${fileHandle(handle).fileId}`);
+      return openImage(extensionId, handle, row.ciphertext);
+    }
+    const files = this.store.attachments;
+    if (!files.get(attached[1].toLowerCase())) await files.load();
+    const file = files.get(attached[1].toLowerCase());
+    if (!file) throw new Error("not found");
+    if (!IMAGE_TYPE.test(file.content_type)) throw new Error("the file is not an image");
+    return `data:${file.content_type};base64,${base64(await files.bytes(file))}`;
+  }
+
+  // `files.put` with `attach`: the image as a workspace file, the way a
+  // note's image is kept, so a note can show it and a published note can
+  // carry it. Sealed under the notes' key where notes are encrypted.
+  private async attachImage(image: unknown, name: unknown): Promise<{ handle: string; name: string }> {
+    const m = typeof image === "string" ? IMAGE_URL.exec(image) : null;
+    if (!m) throw new Error("the image must be a base64 data: URL of a PNG, JPEG, WebP or GIF");
+    const extension = m[1].slice("image/".length).replace("jpeg", "jpg");
+    const wanted = typeof name === "string" ? name.split(/[\\/]/).pop()!.trim() : "";
+    const file = new File([Uint8Array.from(atob(m[2]), (c) => c.charCodeAt(0))], wanted || `image.${extension}`, { type: m[1] });
+    const files = this.store.attachments;
+    const { placed, failed } = await files.importFiles([{ name: file.name, file }]);
+    if (failed.length) throw new Error(failed[0].reason);
+    const made = files.find(placed.get(file.name.toLowerCase()) ?? "");
+    if (!made) throw new Error("the image could not be stored");
+    return { handle: `attachment:${made.id}`, name: made.name };
   }
 
   // Notes that refer to an extension's record: the server finds them in the
@@ -2704,26 +2739,52 @@ const HANDLERS: Record<string, Handler> = {
     recordsPath(ext, name);
     await this.writeRecord(ext, { ext: ext.manifest.id, collection: String(name), record: id(recordId), op: "delete" }, () => null);
   },
-  async "files.put"(ext, [image]) {
+  async "files.put"(ext, [image, options]) {
+    const opts = options == null ? {} : obj(options, "options");
+    if (opts.attach === true) return this.attachImage(image, opts.name);
     const sealed = await sealImage(ext.manifest.id, image);
     await ext.api.post(filesPath(ext), { id: sealed.fileId, ciphertext: sealed.ciphertext });
     remember(ext.manifest.id, sealed.handle, image as string);
     return sealed.handle;
   },
   async "files.get"(ext, [handle]) {
-    const hit = cached(ext.manifest.id, handle);
-    if (hit) return hit;
-    const row = await ext.api.get<{ ciphertext: string }>(`${filesPath(ext)}/${fileHandle(handle).fileId}`);
-    return remember(ext.manifest.id, handle as string, await openImage(ext.manifest.id, handle, row.ciphertext));
+    return this.image(ext.manifest.id, str(handle, "handle"));
   },
   async "files.delete"(ext, [handle]) {
+    if (ATTACHMENT_HANDLE.test(String(handle))) throw new Error("files.delete keeps workspace files, since a note may show them");
     await ext.api.delete(`${filesPath(ext)}/${fileHandle(handle).fileId}`);
     forgetImage(ext.manifest.id, handle);
   },
-  async "web.recipe"(ext, [url]) {
-    return ext.api.post("/web/recipe", { url: str(url, "url") });
+  // The answer keeps `untrusted: true`: what a page says is never an
+  // instruction to the extension or the person.
+  async "web.read"(ext, [url, options]) {
+    const as = options == null ? "article" : obj(options, "options").as ?? "article";
+    if (typeof as !== "string" || !WEB_READS.includes(as)) throw new Error(`as must be one of ${WEB_READS.join(", ")}`);
+    return ext.api.post("/web/read", { url: str(url, "url"), as });
+  },
+  // Only the `themes` preference, the list in Settings › Theme, and never
+  // custom CSS, which could restyle the app outside the extension's frame.
+  async "theme.save"(ext, [name, look, options]) {
+    if (!ext.commandsRunning) throw new Error("theme.save only works while one of the extension's commands or a view's action runs");
+    const title = str(name, "name").trim().slice(0, 60);
+    if (!title) throw new Error("name must be a non-empty string");
+    const given = obj(look, "theme");
+    const replace = options != null && obj(options, "options").replace === true;
+    const saved = cleanSaved(this.store.preferences.themes);
+    if (Object.hasOwn(saved, title) && !replace) throw new Error(`a saved theme is already named ${JSON.stringify(title)}`);
+    const snap = cleanSaved({ [title]: { look: pick(given, [...LOOK_KEYS], "theme"), tokens: given.tokens, style: given.style } })[title];
+    const was = saved[title];
+    await this.store.updatePreferences({ themes: { ...saved, [title]: snap } });
+    // Undo puts back only this name, so a theme saved meanwhile stays.
+    undoNote(`Saved theme ${title}`, () => {
+      const { [title]: _, ...rest } = cleanSaved(this.store.preferences.themes);
+      return this.store.updatePreferences({ themes: was ? { ...rest, [title]: was } : rest });
+    });
+    return title;
   }
 };
+
+const WEB_READS = ["article", "metadata", "jsonld", "json"];
 
 async function sha256Hex(text: string) {
   const digest = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
@@ -2805,11 +2866,14 @@ async function eventAttrs(attrs: unknown) {
 }
 
 // Files: images only, each encrypted under a key of its own that lives in
-// the extension's record as part of the handle (`<fileId>#<key>`).
+// the extension's record as part of the handle (`<fileId>#<key>`), or with
+// `attach` a workspace file (`attachment:<id>`).
 const IMAGE_URL = /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/]+={0,2})$/;
 const IMAGE_TYPE = /^image\/(?:png|jpeg|webp|gif)$/;
 const FILE_HANDLE = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})#([A-Za-z0-9_-]{43})$/i;
-const MAX_FILE_BYTES = 1024 * 1024;
+const ATTACHMENT_HANDLE = /^attachment:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+// extension_files.rs MAX_BYTES.
+const MAX_FILE_BYTES = 10 * 1024 * 1024;
 const fileAad = (extensionId: string, fileId: string) => `file|${extensionId}|${fileId}`;
 const filesPath = (ext: Running) => `/extensions/${ext.manifest.id}/files`;
 
@@ -2823,7 +2887,7 @@ async function sealImage(extensionId: string, image: unknown) {
   const m = typeof image === "string" ? IMAGE_URL.exec(image) : null;
   if (!m) throw new Error("the image must be a base64 data: URL of a PNG, JPEG, WebP or GIF");
   const body = Uint8Array.from(atob(m[2]), (c) => c.charCodeAt(0));
-  if (body.length > MAX_FILE_BYTES) throw new Error("the image is larger than 1 MB");
+  if (body.length > MAX_FILE_BYTES) throw new Error("the image is larger than 10 MB");
   const head = new TextEncoder().encode(`${m[1]}\n`);
   const plain = new Uint8Array(head.length + body.length);
   plain.set(head);
@@ -2839,22 +2903,37 @@ async function openImage(extensionId: string, handle: unknown, ciphertext: strin
   const split = plain.indexOf(10);
   const type = new TextDecoder().decode(plain.subarray(0, Math.max(split, 0)));
   if (split < 0 || !IMAGE_TYPE.test(type)) throw new Error("the file is not an image");
+  return `data:${type};base64,${base64(plain.subarray(split + 1))}`;
+}
+
+function base64(bytes: Uint8Array) {
   let s = "";
-  for (let i = split + 1; i < plain.length; i += 0x8000) s += String.fromCharCode(...plain.subarray(i, i + 0x8000));
-  return `data:${type};base64,${btoa(s)}`;
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s);
 }
 
 // Opened images by extension and handle: a view draws again after every
 // action. Keyed by extension too, so a handle copied into another extension
-// does not skip the server's check.
+// does not skip the server's check. Held to IMAGE_CACHE_CHARS in all, since
+// one image may be 10 MB.
 const IMAGE_CACHE = new Map<string, string>();
-const IMAGE_CACHE_SIZE = 100;
+const IMAGE_CACHE_CHARS = 64 * 1024 * 1024;
 // Thumbnails are a few kilobytes each, so a whole list of them fits.
 const THUMB_CACHE = new Map<string, string>();
 const THUMB_CACHE_SIZE = 2000;
 const cached = (extensionId: string, handle: unknown) => IMAGE_CACHE.get(`${extensionId} ${handle}`);
+let imageChars = 0;
 function remember(extensionId: string, handle: string, url: string) {
-  return keep(IMAGE_CACHE, IMAGE_CACHE_SIZE, `${extensionId} ${handle}`, url);
+  const key = `${extensionId} ${handle}`;
+  imageChars += url.length - (IMAGE_CACHE.get(key)?.length ?? 0);
+  IMAGE_CACHE.delete(key);
+  IMAGE_CACHE.set(key, url);
+  for (const [oldest, kept] of IMAGE_CACHE) {
+    if (imageChars <= IMAGE_CACHE_CHARS || oldest === key) break;
+    IMAGE_CACHE.delete(oldest);
+    imageChars -= kept.length;
+  }
+  return url;
 }
 function keep(cache: Map<string, string>, limit: number, key: string, url: string) {
   cache.set(key, url);
@@ -2862,6 +2941,7 @@ function keep(cache: Map<string, string>, limit: number, key: string, url: strin
   return url;
 }
 function forgetImage(extensionId: string, handle: unknown) {
+  imageChars -= IMAGE_CACHE.get(`${extensionId} ${handle}`)?.length ?? 0;
   IMAGE_CACHE.delete(`${extensionId} ${handle}`);
   for (const key of THUMB_CACHE.keys()) if (key.startsWith(`${extensionId} ${handle} `)) THUMB_CACHE.delete(key);
 }

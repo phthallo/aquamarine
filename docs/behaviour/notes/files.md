@@ -40,6 +40,10 @@ The header holds the file name and the actions. For a PDF: "Zoom out" and "Zoom 
 
 Highlights are records of the Highlights extension (`community/highlights`, collection `highlights`). The first highlight installs and turns on the extension by itself, with no prompt, because it asks for no access (`clients/app/src/extensions/host.ts`, `ensureOfficial`). It then shows in Settings › Extensions like any other extension. A server whose extension index is not its own can't turn it on, and the highlight is not saved.
 
+## Files from extensions
+
+An extension can store an image as a workspace file with `files.put(image, { attach: true, name })` (`clients/app/src/extensions/host.ts`, `attachImage`). It goes up as an image added to a note does: under its own name, renamed when the name is taken, plain where notes are plain and encrypted on the device under the notes' key where they are encrypted. It then opens in the viewer, gets new versions and history, and shows in a note that embeds it, like any other file. The extension can't delete it, since a note may show it. Its own images, stored without `attach`, are encrypted under a key in its record, up to 10 MB each, and never appear among the workspace's files. Both count against the workspace's file storage. See the [extension API](../../extensions/api.md#aquamarinefiles).
+
 Highlights are not References records. WP 5.3 builds References as its own extension (`community/refs`) and links to highlights; it does not take this extension over.
 
 ## Encrypted workspaces

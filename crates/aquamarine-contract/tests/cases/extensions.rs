@@ -22,7 +22,6 @@ pub const CASES: &[Case] = &[
     case("extensions/plain-copy-refused", plain_copy_refused),
     case("extensions/records-search", records_search),
     case("extensions/records-sealed", records_sealed),
-    case("extensions/web-recipe", web_recipe),
     case("extensions/records-tags", records_tags),
     case("extensions/records-sealed-tags", records_sealed_tags),
     case("extensions/files", files),
@@ -49,76 +48,6 @@ pub fn manifest(id: &str) -> Result<Value, String> {
     Ok(
         json!({ "name": full["name"], "version": full["version"], "collections": full["collections"], "tools": full["tools"] }),
     )
-}
-
-/// Any token may have the server read a page's recipe data; a page without
-/// any, and a blank address, are refused with a sentence to show.
-fn web_recipe(env: &Env) -> Outcome {
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::{Arc, Mutex};
-
-    const PAGE: &str = r#"<html><head><title>Soup</title><script type="application/ld+json">
-{"@context":"https://schema.org","@graph":[{"@type":"WebSite","name":"Blog"},
- {"@type":"Recipe","name":"Tomato soup &amp; toast","recipeYield":["4","4 bowls"],"prepTime":"PT10M","cookTime":"PT1H5M",
-  "recipeIngredient":["2 tbsp olive oil","1 onion, diced"],
-  "recipeInstructions":[{"@type":"HowToSection","name":"Soup","itemListElement":[
-   {"@type":"HowToStep","text":"Warm the oil."},{"@type":"HowToStep","text":"<p>Add the onion.</p>"}]}]}]}
-</script></head><body>Soup</body></html>"#;
-    let stop = Arc::new(AtomicBool::new(false));
-    let port = super::ai::free_port()?;
-    let listener = super::ai::listen_raw(
-        port,
-        Arc::new(Mutex::new(Vec::new())),
-        stop.clone(),
-        |request, _| {
-            let body = if request.head.starts_with("GET /soup ") {
-                PAGE
-            } else {
-                "<p>No recipe here.</p>"
-            };
-            format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            )
-        },
-    )?;
-    let result = (|| {
-        let ws = env.workspace()?;
-        let token = ws.scoped(&["read:notes"])?;
-        let ask = |url: &str| {
-            env.call(
-                "POST",
-                "/web/recipe",
-                Some(token.as_str()),
-                Some(&ws.account()),
-                Body::Json(&json!({ "url": url })),
-            )
-        };
-        let soup = format!("http://127.0.0.1:{port}/soup");
-        let read = ask(&soup)?;
-        read.status(200)?;
-        for (pointer, want) in [
-            ("/name", json!("Tomato soup & toast")),
-            ("/servings", json!(4.0)),
-            ("/servings_unit", json!("bowls")),
-            ("/prep_minutes", json!(10)),
-            ("/cook_minutes", json!(65)),
-            (
-                "/ingredients",
-                json!(["2 tbsp olive oil", "1 onion, diced"]),
-            ),
-            ("/steps", json!(["Warm the oil.", "Add the onion."])),
-            ("/source_url", json!(soup)),
-        ] {
-            read.same(pointer, want)?;
-        }
-        ask(&format!("http://127.0.0.1:{port}/plain"))?
-            .refused(422, "This page has no recipe the app can read.")?;
-        ask(" ")?.refused(422, "Paste the address of a recipe page.")
-    })();
-    stop.store(true, Ordering::Relaxed);
-    let _ = listener.join();
-    result
 }
 
 pub fn install(ws: &Workspace, id: &str) -> Outcome {
@@ -859,6 +788,20 @@ fn files(env: &Env) -> Outcome {
         json!({ "id": uuid::Uuid::new_v4().to_string(), "ciphertext": "v1.AAAA.AAAA" }),
     )?
     .refused(422, "Ciphertext is not an encrypted value")?;
+    // A large image is kept whole; past 10 MB it is refused with a sentence.
+    let sized = |chars: usize| format!("v1.AAAAAAAAAAAAAAAA.{}", "A".repeat(chars));
+    let large = sized(5 * 1024 * 1024);
+    let kept = ws.post(
+        FILES,
+        json!({ "id": uuid::Uuid::new_v4().to_string(), "ciphertext": large }),
+    )?;
+    kept.status(201)?;
+    kept.same("/byte_size", json!(large.len()))?;
+    ws.post(
+        FILES,
+        json!({ "id": uuid::Uuid::new_v4().to_string(), "ciphertext": sized(10 * 1024 * 1024 * 4 / 3 + 300) }),
+    )?
+    .refused(422, "Ciphertext is larger than 10 MB")?;
 
     let path = format!("{FILES}/{id}");
     let show = ws.get(&path)?;
