@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Aquamarine",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Send pages, links and notes to your Aquamarine inbox and see today's plan.",
   "icons": { "48": "icons/icon-48.png", "128": "icons/icon-128.png" },
   "action": {
