@@ -64,7 +64,12 @@ export default function InkSurface(props: InkSurfaceProps) {
   let mirror: HTMLDivElement | undefined;
   let liveEl!: SVGPathElement;
   const cache = inkCache(props.store);
-  const groups = createMemo(() => (props.target ? cache.groups(props.target)() : []));
+  // A target with a field (an event's description) shows that field's groups only.
+  const groups = createMemo(() => {
+    const target = props.target;
+    if (!target) return [];
+    return cache.groups(target)().filter((g) => !target.field || g.field === target.field);
+  });
   const mouseTool = () => props.tool?.() ?? null;
 
   const [freehand, setFreehand] = createSignal<Freehand | null>(null);

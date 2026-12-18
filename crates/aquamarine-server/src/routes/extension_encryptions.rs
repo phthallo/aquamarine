@@ -45,8 +45,8 @@ impl Controller for ExtensionEncryptionsController {
 pub fn router() -> Router<AppState> {
     Router::new()
         .route(
-            "/extensions/aquamarine/encryption/pages/attached",
-            get(core_attached),
+            "/extensions/{extension_id}/encryption/{collection}/attached",
+            get(attached),
         )
         .route(
             "/extensions/aquamarine/encryption/{collection}/records",
@@ -581,6 +581,15 @@ async fn update(
     if version == 1 {
         redact_ai_history(&mut tx, account, &install, &collection).await?;
     }
+    rewrite_attached(
+        &mut tx,
+        account,
+        &extension_id,
+        &collection,
+        version_column,
+        &params,
+    )
+    .await?;
     if install.core() && collection == PAGES.table {
         // An earlier ciphertext kept for the Undo of an AI change is under
         // the key this move drops.
@@ -597,7 +606,6 @@ async fn update(
             .bind(account)
             .execute(&mut *tx)
             .await?;
-        rewrite_attached(&mut tx, account, version_column, &params).await?;
         rewrite_attachments(&mut tx, account, version_column, &params).await?;
         // Earlier versions of a file are plain, or sealed under the key
         // this move drops; their bytes go in the next file sweep.
@@ -786,10 +794,32 @@ async fn rewrite_records(
     Ok(())
 }
 
-/// Rows sealed under the pages key beside the pages themselves: what each
-/// member did with a note suggestion, the answers kept on notes, and the
-/// handwriting on notes and tasks.
-const ATTACHED: &[&str] = &["suggestion_decisions", "page_ai_comments", "ink"];
+/// Rows sealed under a collection's key beside its records, each a table
+/// and the condition that narrows it to the collection, with `$1` the
+/// account, `$2` the extension and `$3` the collection. Beside the pages:
+/// what each member did with a note suggestion, the answers kept on notes,
+/// and the handwriting on notes and tasks. Beside calendar events: the
+/// handwriting on events and days. Beside an extension collection: the
+/// handwriting on its records.
+fn attached_sources(
+    extension_id: &str,
+    collection: &str,
+) -> &'static [(&'static str, &'static str)] {
+    match (extension_id, collection) {
+        (CORE, "pages") => &[
+            ("suggestion_decisions", ""),
+            ("page_ai_comments", ""),
+            ("ink", " AND target_kind IN ('page', 'task')"),
+        ],
+        (CORE, "calendar_events") => &[("ink", " AND target_kind IN ('event', 'day')")],
+        (CORE, _) => &[],
+        _ => &[(
+            "ink",
+            " AND target_kind = 'record' AND target_id IN (SELECT id FROM extension_records \
+             WHERE account_id = $1 AND extension_id = $2 AND collection = $3)",
+        )],
+    }
+}
 const ATTACHED_MAX_CIPHERTEXT_BYTES: usize = 128 * 1024;
 
 fn attached_ciphertext(ciphertext: &str) -> Result<(), ApiError> {
@@ -801,18 +831,24 @@ fn attached_ciphertext(ciphertext: &str) -> Result<(), ApiError> {
     Ok(())
 }
 
-fn attached_union(columns: &str) -> String {
-    ATTACHED
-        .iter()
-        .map(|t| format!("SELECT {columns} FROM {t} WHERE account_id = $1"))
-        .collect::<Vec<_>>()
-        .join(" UNION ALL ")
+/// One query over every source of `attached_sources`, or `None` when the
+/// collection has none.
+fn attached_union(extension_id: &str, collection: &str, columns: &str) -> Option<String> {
+    let sources = attached_sources(extension_id, collection);
+    (!sources.is_empty()).then(|| {
+        sources
+            .iter()
+            .map(|(t, scope)| format!("SELECT {columns} FROM {t} WHERE account_id = $1{scope}"))
+            .collect::<Vec<_>>()
+            .join(" UNION ALL ")
+    })
 }
 
-/// `GET /extensions/aquamarine/encryption/pages/attached`: every member's
-/// rows of `ATTACHED`, as `core_records` answers pages, for the device
-/// moving pages to a new key to re-seal them too.
-async fn core_attached(
+/// `GET /extensions/:extension_id/encryption/:collection/attached`: every
+/// member's rows of `attached_sources`, as `core_records` answers pages,
+/// for the device moving the collection to a new key to re-seal them too.
+async fn attached(
+    target: Target,
     ctx: Ctx<ExtensionEncryptionsController>,
     State(state): State<AppState>,
     params: Params,
@@ -820,12 +856,20 @@ async fn core_attached(
     if ctx.session.runner() {
         return Err(ApiError::forbidden(RUNNER_REFUSED));
     }
+    let Some(union) = attached_union(
+        &target.extension_id,
+        &target.collection,
+        "id, updated_at, data, ciphertext, key_version",
+    ) else {
+        return Ok(Json(json!([])));
+    };
     let offset = params.get("offset").map_or(0, records::to_i).max(0);
     let rows = sqlx::query(&format!(
-        "SELECT * FROM ({}) a ORDER BY id LIMIT {PAGE} OFFSET $2",
-        attached_union("id, updated_at, data, ciphertext, key_version")
+        "SELECT * FROM ({union}) a ORDER BY id LIMIT {PAGE} OFFSET $4"
     ))
     .bind(ctx.account.id)
+    .bind(&target.extension_id)
+    .bind(&target.collection)
     .bind(offset)
     .fetch_all(&state.pool)
     .await?;
@@ -848,31 +892,44 @@ async fn core_attached(
     Ok(Json(Value::Array(out)))
 }
 
-/// The `attached` rows of a pages re-key, each sealed under the new key:
-/// refused, like the pages, unless they are exactly the rows stored now
+/// The `attached` rows of a re-key, each sealed under the new key:
+/// refused, like the records, unless they are exactly the rows stored now
 /// with the `updated_at` the device read.
 async fn rewrite_attached(
     tx: &mut PgConnection,
     account: Uuid,
+    extension_id: &str,
+    collection: &str,
     version: i32,
     params: &Params,
 ) -> Result<(), ApiError> {
     let sent = sent_by_id(params.get("attached"))?;
-    for table in ATTACHED {
+    let sources = attached_sources(extension_id, collection);
+    for (table, scope) in sources {
         sqlx::query(&format!(
-            "SELECT id FROM {table} WHERE account_id = $1 ORDER BY id FOR UPDATE"
+            "SELECT id FROM {table} WHERE account_id = $1{scope} ORDER BY id FOR UPDATE"
         ))
         .bind(account)
+        .bind(extension_id)
+        .bind(collection)
         .execute(&mut *tx)
         .await?;
     }
-    let rows: Vec<(Uuid, NaiveDateTime, String)> = sqlx::query_as(&format!(
-        "SELECT * FROM ({}) a ORDER BY id",
-        attached_union("id, updated_at, tableoid::regclass::text AS source")
-    ))
-    .bind(account)
-    .fetch_all(&mut *tx)
-    .await?;
+    let rows: Vec<(Uuid, NaiveDateTime, String)> = match attached_union(
+        extension_id,
+        collection,
+        "id, updated_at, tableoid::regclass::text AS source",
+    ) {
+        Some(union) => {
+            sqlx::query_as(&format!("SELECT * FROM ({union}) a ORDER BY id"))
+                .bind(account)
+                .bind(extension_id)
+                .bind(collection)
+                .fetch_all(&mut *tx)
+                .await?
+        }
+        None => Vec::new(),
+    };
     if rows.len() != sent.len() {
         return Err(conflict());
     }
@@ -882,8 +939,9 @@ async fn rewrite_attached(
         read_at(raw, at)?;
         let ciphertext = text(raw, "ciphertext");
         attached_ciphertext(&ciphertext)?;
-        let table = ATTACHED
+        let table = sources
             .iter()
+            .map(|(t, _)| t)
             .find(|t| **t == source)
             .ok_or_else(conflict)?;
         sqlx::query(&format!(

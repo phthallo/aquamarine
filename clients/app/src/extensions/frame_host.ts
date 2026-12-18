@@ -136,6 +136,9 @@ export function sandboxedFrame(kind: FrameKind, ownCss: () => string = () => "")
   let toHost: ((m: any) => void) | null = null;
   let channel: MessageChannel | null = null;
   let lastRender: unknown = null;
+  // Handwriting's state and paths, sent again after a reload like the render.
+  let lastInk: unknown = null;
+  let lastPaths: unknown = null;
   let fresh = true;
   iframe.srcdoc = doc;
   const send = (m: unknown) => channel?.port1.postMessage(m);
@@ -164,6 +167,8 @@ export function sandboxedFrame(kind: FrameKind, ownCss: () => string = () => "")
     if (style) send(style);
     retile();
     if (lastRender) send(lastRender);
+    if (lastInk) send(lastInk);
+    if (lastPaths) send(lastPaths);
   });
   document.addEventListener("tilechange", retile);
   phoneQuery?.addEventListener("change", retile);
@@ -173,6 +178,8 @@ export function sandboxedFrame(kind: FrameKind, ownCss: () => string = () => "")
       const message = m as { t?: string };
       if (message.t === "restyle") { const style = styleMessage(kind, ownCss()); if (style) send(style); return; }
       if (message.t === "render") lastRender = m;
+      else if (message.t === "ink") lastInk = m;
+      else if (message.t === "ink-paths") lastPaths = m;
       send(m);
     },
     onMessage: (fn) => { toHost = fn; },
@@ -230,6 +237,32 @@ export interface FrameHandlers {
   unsaved?(dirty: boolean): void;
   // The frame has put a render on its page.
   drawn?(): void;
+  // Handwriting in a view registered with `ink: true` (frame.js frameInk).
+  ink?(m: FrameInk): void;
+}
+
+export interface FrameInkBox { key: string; x: number; y: number; w: number; h: number; em: number; text: string }
+export type FrameInk =
+  | { t: "ink-boxes"; boxes: FrameInkBox[] }
+  | { t: "ink-down" }
+  | { t: "ink-stroke"; points: number[]; pen: boolean }
+  | { t: "ink-erase"; points: number[] }
+  | { t: "ink-erased" }
+  | { t: "ink-undo" };
+
+// A key as ui.* helpers write it: "<collection>/<record id>", then "/" and
+// the part of the record when it has several.
+export const INK_KEY = /^([a-z][a-z0-9_]{0,30})\/([\w-]{1,64})(?:\/([\w.:-]{1,64}))?$/;
+// Points of one stroke, as x, y and pressure.
+const MAX_INK_NUMBERS = 30_000;
+const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+const numbers = (v: unknown, max: number) => (Array.isArray(v) && v.length <= max && v.every(finite) ? v as number[] : null);
+function inkBoxes(v: unknown): FrameInkBox[] {
+  return (Array.isArray(v) ? v.slice(0, 500) : []).flatMap((b) => {
+    const key = str(b?.key, 200);
+    if (!key || !INK_KEY.test(key) || ![b.x, b.y, b.w, b.h, b.em].every(finite) || b.w <= 0 || b.h <= 0) return [];
+    return [{ key, x: b.x, y: b.y, w: b.w, h: b.h, em: Math.min(Math.max(b.em, 4), 200), text: str(b.text, 64) ?? "" }];
+  });
 }
 
 export interface FrameMenuItem { label: string; icon: string; danger: boolean }
@@ -380,6 +413,18 @@ export function connectFrame(frame: Frame, handlers: FrameHandlers) {
         if (OWN_RECORD.test(ref) && Number.isFinite(m.x) && Number.isFinite(m.y) && activated()) {
           handlers.menu?.(ref, str(m.label, 200) ?? "", m.x, m.y, menuItems(m.items), (index) => frame.post({ t: "pick", index }));
         }
+        break;
+      }
+      case "ink-boxes": handlers.ink?.({ t: "ink-boxes", boxes: inkBoxes(m.boxes) }); break;
+      case "ink-down": case "ink-erased": case "ink-undo": handlers.ink?.({ t: m.t }); break;
+      case "ink-stroke": {
+        const points = numbers(m.points, MAX_INK_NUMBERS);
+        if (points && points.length >= 3 && points.length % 3 === 0) handlers.ink?.({ t: "ink-stroke", points, pen: m.pen === true });
+        break;
+      }
+      case "ink-erase": {
+        const points = numbers(m.points, MAX_INK_NUMBERS);
+        if (points && points.length % 2 === 0) handlers.ink?.({ t: "ink-erase", points });
         break;
       }
       case "keys": keys = strings(m.keys, 200, 20); break;

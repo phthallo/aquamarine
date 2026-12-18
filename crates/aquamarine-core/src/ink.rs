@@ -410,6 +410,114 @@ pub fn place(strokes: &[Vec<TextPoint>], boxes: &[CharBox], drawn_len: usize) ->
     out
 }
 
+/// How a group anchored to a box (an event's block, a day's column, an
+/// extension's keyed element) follows the box when its size changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BoxScale {
+    /// Stretched with the box: each point keeps its share of the width and
+    /// height, at 1/(64 × `BOX_UNIT`) of the box.
+    Box,
+    /// Kept in em from the box's top-left corner, so handwriting keeps its
+    /// size; shrunk to fit when the box gets too small for it.
+    Em,
+}
+
+/// A box-scaled point's share of its box, times this, so it is kept at the
+/// same 1/64 steps as em: 1/4096 of the box.
+const BOX_UNIT: f64 = 64.0;
+/// The most a box shrinks an em-scaled group to keep it inside.
+const MIN_FIT: f64 = 0.25;
+
+/// Pixel strokes, from the box's top-left corner, kept relative to a box
+/// `width` × `height` pixels whose font size is `em`. Every point is on
+/// character 0, so `encode` keeps them as text-space points are kept.
+pub fn to_box(
+    strokes: &[Vec<Point>],
+    width: f64,
+    height: f64,
+    em: f64,
+    scale: BoxScale,
+) -> Vec<Vec<TextPoint>> {
+    let em = if em > 0.0 { em } else { 16.0 };
+    let (sx, sy) = match scale {
+        BoxScale::Box if width > 0.0 && height > 0.0 => (BOX_UNIT / width, BOX_UNIT / height),
+        _ => (1.0 / em, 1.0 / em),
+    };
+    strokes
+        .iter()
+        .map(|stroke| {
+            let fixed: Vec<bool> = (0..stroke.len())
+                .map(|i| i == 0 || i + 1 == stroke.len())
+                .collect();
+            simplify(stroke, SIMPLIFY_PX, &fixed)
+                .into_iter()
+                .map(|k| {
+                    let p = stroke[k];
+                    TextPoint {
+                        char: 0,
+                        dx: quantise(p.x * sx),
+                        dy: quantise(p.y * sy),
+                        pressure: p
+                            .pressure
+                            .map(|v| (v.clamp(0.0, 1.0) * 255.0).round() / 255.0),
+                    }
+                })
+                .collect()
+        })
+        .filter(|s: &Vec<TextPoint>| !s.is_empty())
+        .collect()
+}
+
+/// Where box-anchored strokes land in a box measured now: `left` and `top`
+/// its corner, `width` × `height` its size and `em` its font size. Answers
+/// the points and the factor an em-scaled group was shrunk by to fit (1
+/// when it fits, or for a box-scaled group).
+pub fn place_box(
+    strokes: &[Vec<TextPoint>],
+    left: f64,
+    top: f64,
+    width: f64,
+    height: f64,
+    em: f64,
+    scale: BoxScale,
+) -> (Vec<Vec<Point>>, f64) {
+    let em = if em > 0.0 { em } else { 16.0 };
+    let (sx, sy, fit) = match scale {
+        BoxScale::Box => (width / BOX_UNIT, height / BOX_UNIT, 1.0),
+        BoxScale::Em => {
+            let (mut right, mut bottom) = (0.0f64, 0.0f64);
+            for p in strokes.iter().flatten() {
+                right = right.max(p.dx * em);
+                bottom = bottom.max(p.dy * em);
+            }
+            let mut fit = 1.0f64;
+            if right > width && width > 0.0 {
+                fit = fit.min(width / right);
+            }
+            if bottom > height && height > 0.0 {
+                fit = fit.min(height / bottom);
+            }
+            let fit = fit.max(MIN_FIT);
+            (em * fit, em * fit, fit)
+        }
+    };
+    let out = strokes
+        .iter()
+        .map(|stroke| {
+            stroke
+                .iter()
+                .map(|p| Point {
+                    x: left + p.dx * sx,
+                    y: top + p.dy * sy,
+                    pressure: p.pressure,
+                })
+                .collect()
+        })
+        .filter(|s: &Vec<Point>| !s.is_empty())
+        .collect();
+    (out, fit)
+}
+
 /// The indexes of the points Ramer-Douglas-Peucker keeps, with every `fixed`
 /// one kept.
 fn simplify(points: &[Point], tolerance: f64, fixed: &[bool]) -> Vec<usize> {
@@ -817,5 +925,47 @@ mod tests {
             .collect();
         let boxes = grid(10, 100);
         assert_eq!(to_text(&[line], &boxes, false)[0].len(), 2);
+    }
+
+    fn cross() -> Vec<Vec<Point>> {
+        let p = |x: f64, y: f64| Point {
+            x,
+            y,
+            pressure: Some(0.5),
+        };
+        vec![
+            vec![p(10.0, 10.0), p(90.0, 40.0)],
+            vec![p(90.0, 10.0), p(10.0, 40.0)],
+        ]
+    }
+
+    #[test]
+    fn box_scaled_ink_stretches_with_its_box() {
+        // Drawn on a 100 × 50 block, which then doubles in width and height.
+        let kept = decode(&encode(&to_box(&cross(), 100.0, 50.0, 16.0, BoxScale::Box))).unwrap();
+        let (placed, fit) = place_box(&kept, 5.0, 7.0, 200.0, 100.0, 16.0, BoxScale::Box);
+        assert_eq!(fit, 1.0);
+        let first = placed[0][0];
+        let end = placed[0][1];
+        assert!((first.x - 25.0).abs() < 0.1 && (first.y - 27.0).abs() < 0.1);
+        assert!((end.x - 185.0).abs() < 0.1 && (end.y - 87.0).abs() < 0.1);
+    }
+
+    #[test]
+    fn em_scaled_ink_keeps_its_size_and_shrinks_only_to_fit() {
+        let kept = to_box(&cross(), 100.0, 50.0, 16.0, BoxScale::Em);
+        // A wider box leaves the writing as it was.
+        let (wide, fit) = place_box(&kept, 0.0, 0.0, 400.0, 200.0, 16.0, BoxScale::Em);
+        assert_eq!(fit, 1.0);
+        assert!((wide[0][1].x - 90.0).abs() < 0.1);
+        // Half as wide: shrunk to fit, keeping its shape.
+        let (narrow, fit) = place_box(&kept, 0.0, 0.0, 45.0, 200.0, 16.0, BoxScale::Em);
+        assert!((fit - 0.5).abs() < 0.01);
+        assert!((narrow[0][1].x - 45.0).abs() < 0.1 && (narrow[0][1].y - 20.0).abs() < 0.1);
+        // Never smaller than a quarter.
+        assert_eq!(
+            place_box(&kept, 0.0, 0.0, 1.0, 1.0, 16.0, BoxScale::Em).1,
+            MIN_FIT
+        );
     }
 }

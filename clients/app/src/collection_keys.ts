@@ -498,10 +498,10 @@ export class CollectionKeys {
     }
   }
 
-  private async readAttached(): Promise<StoredRecord[]> {
+  private async readAttached(extensionId: string, collection: string): Promise<StoredRecord[]> {
     const rows: StoredRecord[] = [];
     for (let offset = 0; ; offset += PAGE) {
-      const page = await this.api.get<StoredRecord[]>(`/extensions/${CORE}/encryption/pages/attached`, { limit: String(PAGE), offset: String(offset) });
+      const page = await this.api.get<StoredRecord[]>(`/extensions/${extensionId}/encryption/${collection}/attached`, { limit: String(PAGE), offset: String(offset) });
       rows.push(...page);
       if (page.length < PAGE) return rows;
     }
@@ -534,10 +534,11 @@ export class CollectionKeys {
     ];
     const row = (r: StoredRecord) => ({ id: r.id, updated_at: r.updated_at, data: r.data, ciphertext: r.ciphertext, key_version: r.key_version });
     const records = (await this.readAll(this.api, extensionId, collection)).map(row);
-    // Suggestion decisions and note answers are sealed under the pages key
-    // too, and move with the pages.
+    // Rows sealed under the collection's key beside its records move with
+    // it: suggestion decisions and note answers with the pages, and ink
+    // with whatever it is on.
     const pages = extensionId === CORE && collection === "pages";
-    const attached = pages ? (await this.readAttached()).map(row) : [];
+    const attached = (await this.readAttached(extensionId, collection)).map(row);
     // So are the names and file keys of attachments; the bytes stay under
     // each file's own key.
     const files = pages

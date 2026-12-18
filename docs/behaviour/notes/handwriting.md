@@ -1,8 +1,8 @@
-# Handwriting on notes and tasks
+# Handwriting on notes, tasks, the calendar and extension views
 
 ## Summary
 
-With Handwriting on (Settings › AI › While writing; set per device, off by default), a pen writes on a note in read mode and on a task's notes in the task editor. Ink is kept as groups of strokes, and each group is tied to the words it was written on. When the text is edited or laid out at another width, each group is drawn again over the same words: an underline under a phrase stays under that phrase, and a note in the margin stays beside its line. A group whose words are gone is kept and listed under Loose ink. In an end-to-end encrypted workspace ink is sealed like the note it is on.
+With Handwriting on (Settings › AI › While writing; set per device, off by default), a pen writes on a note in read mode, on a task's notes in the task editor and on an event's description. On the calendar and in extension views that opt in, ink is written on boxes (an event, a day, a record) rather than on words; see [Ink on boxes](#ink-on-boxes). Ink is kept as groups of strokes, and each group is tied to the words it was written on. When the text is edited or laid out at another width, each group is drawn again over the same words: an underline under a phrase stays under that phrase, and a note in the margin stays beside its line. A group whose words are gone is kept and listed under Loose ink. In an end-to-end encrypted workspace ink is sealed like the note it is on.
 
 ## The simple case
 
@@ -53,6 +53,33 @@ If none is found, the group is loose. A group whose words grew or shrank is spre
 - Groups whose words are gone are listed under the text, under "Loose ink" with their count, each drawn small with an Erase button. They are never deleted for the user. Writing the words back brings the group back to its place.
 - Groups sealed under a key this device does not hold are counted there as "1 group can't be opened on this device".
 
+### Event descriptions
+
+A saved event's description field in the event editor takes ink as a task's notes do, tied to its words. A repeating event's description ink is on the one occurrence it was written on. A connected calendar's or a feed's event takes none, since its description is not kept here.
+
+## Ink on boxes
+
+On the calendar and in extension views, ink is tied to a box rather than to words: an event's block, a day's column, or a record that a view marks.
+
+### The calendar
+
+- With Handwriting on, the calendar header has a Pen icon button. Ink shows whenever Handwriting is on. Writing needs Pen pressed, for a pen as for a mouse, because a pen drag on the calendar otherwise makes, moves and resizes events. With Pen pressed, Eraser and Undo show in a small toolbar pinned to the bottom right of the grid, and a press that writes or erases does not open the event under it. They are kept out of the header so that on a phone the week's dates in the header title are not cut short. A finger scrolls as before.
+- A group is saved to the box under its middle: the smallest one, so an event wins over its day, and the nearest one when it is outside every box.
+- An event's ink moves with the event to another time or day. A repeating event's ink is on one occurrence, kept on the series with that occurrence's date, so it stays when that occurrence alone is changed. A day's ink is placed on the whole day, so it stays at its hour when the hours shown change or are paged on e-ink.
+- Deleting an event deletes its ink. A day's ink stays.
+
+### Extension views
+
+- A view registered with `ink: true` takes ink on each element it marks with `data-ink-key="<collection>/<record id>"`, optionally with `/<part>` for one part of the record. With Handwriting on, a Pen button shows above the view; a pen writes whether it is pressed or not, except on a link, button or field, and a mouse writes with Pen pressed. Ctrl+Z in the view takes back the last group.
+- The view runs in a sandboxed frame. The frame reports where the marked elements are and the strokes drawn over them; the app anchors and saves the groups and sends back the paths to draw. Neither the extension's code nor the frame gets access to the app, and the extension's code never sees the ink.
+- Only records in the extension's own collections take ink, and the server checks that the record is in the collection named. Deleting the record deletes its ink.
+
+### How a box keeps its ink
+
+- A group as wide as most of its box (60% or more) stretches with the box, so a line through an event stays across it when the event is resized. A smaller group keeps its size, at its place relative to the box's top-left corner, and shrinks only to fit when the box becomes smaller than it, never below a quarter of its size.
+- When the box's key no longer shows (a record's key changed in the view), a box of the same target whose text starts with the first 64 characters of the box's text at writing time is used.
+- Pen pressure, grouping (600 ms), erasing and the Undo notice are as for notes. Supernote's Fast pen ink is not used on boxes, so the app draws the live stroke there.
+
 ## Modifiers
 
 | Variant | Behaviour |
@@ -61,9 +88,10 @@ If none is found, the group is loose. A group whose words grew or shrank is spre
 | Narrow window or phone | Ink tied to text is drawn over the words where they now wrap; pinned ink keeps its shape and moves left to stay inside the width. |
 | E-ink display | Ink is drawn in the ink colour with no fade; erased groups hide at once. |
 | End-to-end encrypted workspace | Each group is sealed under the pages key with the words it is tied to; the server holds no strokes and no quote. A device that cannot open it lists it under Loose ink as one it can't open. |
-| Token scopes | Reading ink on a note needs read:notes and writing it write:notes; on a task, read:tasks and write:tasks. |
+| End-to-end encrypted calendar or extension collection | Ink on an event or a day is sealed under the calendar key and ink on a record under its collection's key, each apart from the pages key: a sealed calendar's ink is sealed while notes stay plain, and the reverse. Moving a collection to a new key seals its ink again. The device copy keeps sealed rows sealed. |
+| Token scopes | Reading ink on a note needs read:notes and writing it write:notes; on a task, read:tasks and write:tasks; on an event or a day, read:calendar and write:calendar; on a record, read:extensions and write:extensions. |
 | Archived note or task | Its ink is kept, and comes back with it. Deleting it for good deletes its ink. |
-| Workspace folder | With Handwriting on, `.aquamarine/ink/<page or task>-<id>.json` holds each note's or task's groups, written from the server only. The note's Markdown file is unchanged, so Obsidian opens it as before, and a note edited in the folder keeps its ink tied to the words. |
+| Workspace folder | With Handwriting on, `.aquamarine/ink/<page or task>-<id>.json` holds each note's or task's groups, written from the server only. Calendar and record ink is not written to the folder. The note's Markdown file is unchanged, so Obsidian opens it as before, and a note edited in the folder keeps its ink tied to the words. |
 
 ## Cancel and interrupt
 
@@ -80,7 +108,7 @@ If none is found, the group is loose. A group whose words grew or shrank is spre
 
 ## Edge cases
 
-- A note or task keeps at most 2,000 groups; the server refuses more with "A page keeps at most 2000 groups of ink; erase some first". A group is at most 64 KB.
+- A note, task, event, record or day keeps at most 2,000 groups; the server refuses more with "A page keeps at most 2000 groups of ink; erase some first". A group is at most 64 KB.
 - Strokes are kept at 1/64 em and simplified to 0.3 px, keeping every point where the nearest character changes.
 - A group written on another device shows here when the change arrives.
 - Ink is tied to the text as rendered, so a change of font or size moves it with the words.

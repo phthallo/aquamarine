@@ -1,4 +1,4 @@
-import { createSignal, createEffect, createMemo, lazy, on, onCleanup, For, Show } from "solid-js";
+import { createSignal, createEffect, createMemo, lazy, on, onCleanup, For, Show, Suspense } from "solid-js";
 import { Dynamic } from "solid-js/web";
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
@@ -15,7 +15,7 @@ import { Segmented } from "~/ui/segmented";
 import { draggable, dropTarget, type Payload } from "../dnd";
 import { blockTouchScroll, edgeScroll, edgeStep, holdScroll, press } from "~/ui/press";
 import { nextTask } from "../next_task";
-import { blockMinutes, SWITCHED } from "../store";
+import { blockMinutes, isLocal, SWITCHED } from "../store";
 import { attempt, finishTask, note, undoNote } from "../notify";
 import { CheckButton } from "~/ui/check-button";
 import { moveTask } from "../task_drop";
@@ -29,7 +29,12 @@ import { LoadState } from "./load_state";
 import { PAST, UnplacedList, addLabel, applyPlan, placementEnd, previewPlan } from "./autoplan";
 import { CalendarSources } from "./settings/connections";
 import { CalendarFeeds } from "./settings/calendar_feeds";
-import { CalendarClock, CalendarCog, CalendarRange, ChevronDown, ChevronRight, Clock, Ellipsis, Globe, Link2, MapPin, MessageSquare, NotebookPen, Plus, Repeat, SlidersHorizontal, Tag, TextAlignStart, Timer, Trash2, Video } from "lucide-solid";
+import { CalendarClock, CalendarCog, CalendarRange, ChevronDown, ChevronRight, Clock, Ellipsis, Eraser, Globe, Link2, MapPin, MessageSquare, NotebookPen, PenTool, Plus, Repeat, SlidersHorizontal, Tag, TextAlignStart, Timer, Trash2, Undo2, Video } from "lucide-solid";
+import { IconButton } from "~/ui/icon-button";
+import { handwritingOn } from "../ink/setting";
+import type { MouseTool } from "../ink/surface";
+import type { InkGroup, Scope, Target } from "../ink/cache";
+import type { Rect } from "../ink/box";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "~/ui/popover";
 import { LinkedFrom, RecordLinksField, hashNav, refParts } from "./record_links_field";
@@ -50,6 +55,20 @@ import { parseLine } from "../quick_parse";
 
 // Only an e-ink display pages the hours.
 const PageBar = lazy(() => import("./note_gallery").then((m) => ({ default: m.PageBar })));
+const InkBoxes = lazy(() => import("../ink/boxes"));
+const InkSurface = lazy(() => import("../ink/surface"));
+
+// Handwriting on the calendar (ink/boxes.tsx): on an event's block, and on
+// a day's column. A repeating event's ink is on one occurrence, kept on the
+// series with that day's date, so it stays when the occurrence is changed
+// on its own.
+const INK_SCOPES: Scope[] = [{ kind: "event" }, { kind: "day" }];
+function eventInkKey(event: CalendarEvent) {
+  if (event.series_id && event.original_date) return `event:${event.series_id}:block@${event.original_date}`;
+  if (event.recurrence) return `event:${event.id}:block@${occurrenceDate(event)}`;
+  return `event:${event.id}:block`;
+}
+const inkKeyOf = (g: InkGroup) => (g.target_kind === "event" ? `event:${g.target_id}:${g.field ?? "block"}` : g.target_kind === "day" ? `day:${g.field}` : null);
 
 type Mode = "day" | "three" | "week";
 const DAYS: Record<Mode, number> = { day: 1, three: 3, week: 7 };
@@ -474,6 +493,26 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
   // The event tapped last. On a touch screen only its end can be dragged,
   // so a swipe over the others scrolls.
   const [chosen, setChosen] = createSignal<string | null>(null);
+
+  // Handwriting writes only while Pen is pressed: a pen drag on the
+  // calendar otherwise makes, moves and resizes events.
+  const inkOn = () => handwritingOn() && !!props.store.accountId;
+  const [inkTool, setInkTool] = createSignal<MouseTool>(null);
+  const [inkControls, setInkControls] = createSignal<{ undo: () => void; canUndo: () => boolean } | null>(null);
+  createEffect(() => { if (!inkOn()) setInkTool(null); });
+  const inkTarget = (key: string): { target: Target; scope: Scope } | null => {
+    const [kind, id, field] = key.split(":");
+    if (kind === "event" && id && field) return { target: { kind: "event", id, field }, scope: INK_SCOPES[0] };
+    if (kind === "day" && id && props.store.accountId) return { target: { kind: "day", id: props.store.accountId, field: id }, scope: INK_SCOPES[1] };
+    return null;
+  };
+  // A day's ink is placed on the whole day, so it stays at its hour when
+  // the hours shown change.
+  const inkRect = (el: HTMLElement, rect: Rect): Rect => {
+    if (!el.dataset.inkKey?.startsWith("day:")) return rect;
+    const first = shownHours()[0] ?? 0;
+    return { ...rect, top: rect.top - first * hourHeight(), height: 24 * hourHeight() };
+  };
   const [selection, setSelection] = createSignal<Selection | null>(null);
   const selectedRange = (sel: Selection) => slotRange(sel.date, sel.from * hourHeight(), sel.to * hourHeight(), firstHour(), hourHeight(), zone());
   const selectionStyle = (sel: Selection) => style({ ...selectedRange(sel), item: null, lane: 0, lanes: 1 });
@@ -721,6 +760,9 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
               <DropdownMenuItem onSelect={() => setZoneOpen(true)}><Globe size={14} aria-hidden="true" />Timezone: {zone()}</DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
+          <Show when={inkOn()}>
+            <IconButton size="sm" class="ink-toggle" label="Pen" pressed={!!inkTool()} onClick={() => setInkTool(inkTool() ? null : "pen")}><PenTool size={14} /></IconButton>
+          </Show>
           <OverflowMenu actions={[
             { label: "Autoplan", icon: CalendarClock, collapse: "full", title: store().offline ? "Needs a connection" : "Schedule unscheduled tasks into the free time of the days shown", disabled: store().offline || planning(), run: planRange },
             { label: "Focus", icon: Timer, collapse: "full", title: "Focus on the task scheduled now", run: focusNow },
@@ -816,7 +858,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
               const [moreOpen, setMoreOpen] = createSignal(false);
               const items = (list: { events: CalendarEvent[]; proposals: ReturnType<typeof proposals>; due: Task[] }) => (<>
                 <For each={list.events}>{(event) => (
-                  <button type="button" class={`block event${eventClass(event, store().tagColors)}${struck(event.id) ? " ai-struck" : ""}${notSent(event) ? " not-sent" : ""}`} data-tag-menu={menuTag(event.tags, store().tagColors)} data-ref={`event:${event.id}`} data-starts={event.starts_at} title={event.title + feedTitle(event) + (notSent(event) ? `, not saved yet: ${notSent(event)}` : "")} onClick={() => { setMoreOpen(false); open({ kind: "event", event }); }}>
+                  <button type="button" class={`block event${eventClass(event, store().tagColors)}${struck(event.id) ? " ai-struck" : ""}${notSent(event) ? " not-sent" : ""}`} data-tag-menu={menuTag(event.tags, store().tagColors)} data-ref={`event:${event.id}`} data-ink-key={inkOn() ? eventInkKey(event) : undefined} data-starts={event.starts_at} title={event.title + feedTitle(event) + (notSent(event) ? `, not saved yet: ${notSent(event)}` : "")} onClick={() => { setMoreOpen(false); open({ kind: "event", event }); }}>
                     <Show when={event.feed}><Link2 class="feed-mark" size={10} aria-hidden="true" /></Show>{event.title}
                   </button>
                 )}</For>
@@ -856,6 +898,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
               <div
                 class="col"
                 data-date={date}
+                data-ink-key={inkOn() ? `day:${date}` : undefined}
                 classList={{ paged: hourPages() > 1 }}
                 style={{ height: `${shownHours().length * hourHeight()}px` }}
                 onPointerDown={(e) => onColumnDown(e, date)}
@@ -930,6 +973,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
                       style={blockBox(block)}
                       title={`${event.title}${feedTitle(event)}, ${timeOf(block.start)}${notSent(event) ? `, not saved yet: ${notSent(event)}` : ""}`}
                       data-ref={`event:${event.id}`}
+                      data-ink-key={inkOn() ? eventInkKey(event) : undefined}
                       data-starts={event.starts_at}
                       data-chosen={chosen() === event.id ? "" : undefined}
                       onClick={() => { setChosen(event.id); open(block.item); }}
@@ -949,7 +993,20 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
                 <For each={moreOf(date)}>{(more) => <MoreBlocks more={more} date={date} top={style({ ...more.hidden[0], start: more.start, lane: 0, lanes: 1 }).top} />}</For>
               </div>
             )}</For>
+            <Show when={inkOn()}>
+              <InkBoxes store={props.store} scopes={INK_SCOPES} tool={inkTool} keyOf={inkKeyOf} targetOf={inkTarget} rectOf={inkRect}
+                version={() => [dates(), shownHours(), hourHeight()]} controls={setInkControls} />
+            </Show>
           </div>
+          {/* The pen's tools stay at the corner of the grid while it scrolls. */}
+          <Show when={inkOn() && inkTool()}>
+            <div class="calendar-ink-corner">
+              <div class="ink-tools" role="toolbar" aria-label="Handwriting">
+                <IconButton size="sm" label="Eraser" pressed={inkTool() === "eraser"} onClick={() => setInkTool(inkTool() === "eraser" ? "pen" : "eraser")}><Eraser size={14} /></IconButton>
+                <IconButton size="sm" label="Undo" disabled={!inkControls()?.canUndo()} onClick={() => inkControls()?.undo()}><Undo2 size={14} /></IconButton>
+              </div>
+            </div>
+          </Show>
         </div>
         <Show when={hourPages() > 1}>
           <PageBar page={shownHourPage()} pages={hourPages()} onPage={setHourPage} label="Hours"
@@ -1047,6 +1104,25 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
   const [location, setLocation] = createSignal(existing?.location || "");
   const [meetingUrl, setMeetingUrl] = createSignal(existing?.meeting_url || "");
   const [description, setDescription] = createSignal(existing?.description || "");
+  // Handwriting over a saved event's description; a repeating event's is
+  // kept per occurrence, as on its block.
+  const [descriptionField, setDescriptionField] = createSignal<HTMLTextAreaElement>();
+  const descriptionInk = (): Target | null => {
+    if (!handwritingOn() || !existing || readOnly || external || isLocal(existing.id)) return null;
+    const [, id, field] = eventInkKey(existing).split(":");
+    return { kind: "event", id, field: field.replace("block", "description") };
+  };
+  const descriptionInput = () => (
+    <textarea
+      id="event-description"
+      rows="2"
+      placeholder="Description"
+      data-ink-field
+      value={description()}
+      ref={(el) => { setDescriptionField(el); queueMicrotask(() => grow(el)); }}
+      onInput={(e) => { grow(e.currentTarget); setDescription(e.currentTarget.value); }}
+    />
+  );
   const [refs, setRefs] = createSignal<string[]>(existing?.record_refs || props.options.recordRefs || []);
   const [tags, setTags] = createSignal((existing?.tags || []).join(", "));
   const [status, setStatus] = createSignal("");
@@ -1312,14 +1388,13 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
       <Show when={shows("description")}>
         <EditorRow icon={<TextAlignStart />}>
           <Field id="event-description" label="Description" class="notes">
-            <textarea
-              id="event-description"
-              rows="2"
-              placeholder="Description"
-              value={description()}
-              ref={(el) => queueMicrotask(() => grow(el))}
-              onInput={(e) => { grow(e.currentTarget); setDescription(e.currentTarget.value); }}
-            />
+            <Show when={descriptionInk()} fallback={descriptionInput()}>
+              {(target) => (
+                <Suspense fallback={descriptionInput()}>
+                  <InkSurface store={props.store} target={target()} field={descriptionField} version={description}>{descriptionInput()}</InkSurface>
+                </Suspense>
+              )}
+            </Show>
           </Field>
         </EditorRow>
       </Show>

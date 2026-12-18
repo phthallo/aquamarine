@@ -84,7 +84,8 @@ export interface Installed {
 
 export interface WidgetEntry { extensionId: string; kind: string; name: string }
 export interface CommandEntry { extensionId: string; extensionName: string; id: string; name: string }
-export interface ViewEntry { extensionId: string; id: string; name: string; icon: string; wide: boolean }
+// `ink`: the view takes handwriting on its records (frame_ink.ts).
+export interface ViewEntry { extensionId: string; id: string; name: string; icon: string; wide: boolean; ink?: boolean }
 export type ReferenceEntry = Manifest["references"][number] & { extensionId: string; extensionName: string };
 // `saved` is the name written into the note when it must not be the title.
 export interface ReferenceMatch { id: string; title: string; subtitle: string | null; saved?: string }
@@ -1304,7 +1305,7 @@ export class ExtensionHost extends EventTarget {
         if (!KIND.test(id)) throw new Error("view id must be lowercase letters, digits and dashes");
         if (ext.views.size >= 5) throw new Error("an extension may register at most 5 views");
         const icon = VIEW_ICONS.includes(String(d.icon)) ? String(d.icon) : "box";
-        ext.views.set(id, { extensionId: ext.manifest.id, id, name, icon, wide: d.wide === true });
+        ext.views.set(id, { extensionId: ext.manifest.id, id, name, icon, wide: d.wide === true, ...(d.ink === true && { ink: true }) });
         if (ext.ready) this.keepViews();
       } else if (what === "command") {
         const id = str(d.id, "command id");
@@ -1585,6 +1586,11 @@ export class ExtensionHost extends EventTarget {
     return [...this.installed.keys()].map((id, i) => ({ id, k: key(id, i) }))
       .sort((x, y) => x.k[0] - y.k[0] || (x.k[1] < y.k[1] ? -1 : x.k[1] > y.k[1] ? 1 : 0))
       .map(({ id }) => id);
+  }
+
+  // The collections of a running extension, which its views' ink can be on.
+  collectionsOf(extensionId: string): string[] {
+    return Object.keys(this.running.get(extensionId)?.manifest.collections ?? {});
   }
 
   viewEntry(extensionId: string, viewId: string): ViewEntry | null {

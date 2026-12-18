@@ -15,6 +15,21 @@
 .ink-live { fill: none; stroke: var(--ink); stroke-linecap: round; stroke-linejoin: round; }
 :root[data-eink="on"] .ink-group.erasing { visibility: hidden; }
 
+/* Handwriting over boxes (ink/boxes.tsx), above the calendar's blocks and its
+   Now line. Nothing writes until the screen's Pen button is pressed. */
+.ink-boxes-host { position: relative; }
+.ink-boxes-host.ink-tool { cursor: crosshair; }
+.ink-boxes-host.inking { touch-action: none; }
+.ink-boxes-layer { z-index: calc(var(--z-raised) + 2); }
+/* No height of its own, so the hours keep their space. */
+.calendar-ink-corner { position: sticky; bottom: 0; flex: none; height: 0; z-index: calc(var(--z-raised) + 3); }
+.calendar-ink-corner .ink-tools { position: absolute; top: auto; right: 12px; bottom: 12px; float: none; margin: 0; }
+:is(.ink-toggle, .ink-tools button)[aria-pressed="true"] { background: var(--surface-2); color: var(--accent-text); }
+:root[data-eink="on"] :is(.ink-toggle, .ink-tools button)[aria-pressed="true"] { background: none; outline: 2px solid var(--ink); outline-offset: -2px; }
+
+/* An extension view's tools sit on their own line above the frame. */
+.ext-ink-tools { float: none; width: fit-content; margin: 0 0 4px auto; }
+
 /* The copy a textarea's text is measured through. */
 .ink-mirror { position: absolute; visibility: hidden; pointer-events: none; white-space: pre-wrap; overflow-wrap: break-word; border-color: transparent; }
 

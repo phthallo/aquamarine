@@ -61,6 +61,9 @@ function wrapsData(row: Row) { return "decision" in row || ("data" in row && ("t
 function collectionOf(row: Row): "pages" | "calendar_events" | null {
   if (typeof row.ciphertext !== "string" || typeof row.key_version !== "number" || "collection" in row) return null;
   if ("starts_at" in row) return "calendar_events";
+  // Ink on an event or a day is sealed with the calendar; ink on a record
+  // carries its collection, and is opened by the ink cache.
+  if ("target_kind" in row && (row.target_kind === "event" || row.target_kind === "day")) return "calendar_events";
   if (wrapsData(row)) return "pages";
   if ("links" in row || "kind" in row) return "pages";
   return null;
@@ -255,9 +258,9 @@ export class Sealing {
     return { id, ciphertext, key_version, category: parsed.category, date: parsed.date, tag_names: [...new Set([...tags, ...parsed.tags])] };
   }
 
-  // The body of a suggestion decision's or note answer's write.
-  async wrapped(id: string, data: unknown) {
-    return this.seal("pages", id, { data });
+  // The body of a suggestion decision's, note answer's or ink group's write.
+  async wrapped(id: string, data: unknown, collection: "pages" | "calendar_events" = "pages") {
+    return this.seal(collection, id, { data });
   }
 
   // The body of an event write. A sealed event's text is replaced as a

@@ -13,6 +13,10 @@ pub const CASES: &[Case] = &[
     case("ink/changes", changes),
     case("ink/follows-its-target", follows_target),
     case("ink/sealed", sealed),
+    case("ink/boxes", boxes),
+    case("ink/box-fields", box_fields),
+    case("ink/box-scopes", box_scopes),
+    case("ink/calendar-sealed", calendar_sealed),
 ];
 
 /// A group as a device sends it: the anchored words, and strokes encoded
@@ -119,7 +123,12 @@ fn invalid(env: &Env) -> Outcome {
         "/ink",
         json!({ "target_kind": "event", "target_id": note, "data": group("x") }),
     )?
-    .refused(422, "Target kind must be page or task")?;
+    .status(404)?;
+    ws.post(
+        "/ink",
+        json!({ "target_kind": "sticker", "target_id": note, "data": group("x") }),
+    )?
+    .refused(422, "Target kind must be page, task, event, day or record")?;
     ws.post("/ink", json!({ "target_kind": "page", "data": group("x") }))?
         .refused(422, "Target can't be blank")?;
     ws.post("/ink", json!({ "target_kind": "page", "target_id": note }))?
@@ -357,6 +366,320 @@ fn sealed(env: &Env) -> Outcome {
     )?;
     if plain != 0 {
         return Err(format!("{plain} ink rows hold plain quotes or strokes"));
+    }
+    Ok(())
+}
+
+/// A group on a box (an event's block, a day, a record in a view), as a
+/// device sends it.
+fn box_group(quote: &str) -> Value {
+    json!({
+        "v": 1,
+        "mode": "box",
+        "anchor": { "quote": quote },
+        "scale": "box",
+        "strokes": "AQABAgA=",
+        "size": 0.125,
+        "color": null
+    })
+}
+
+fn lunch(ws: &Workspace) -> Result<String, String> {
+    ws.create(
+        "/calendar_events",
+        json!({ "title": "Lunch with Lee", "starts_at": "2026-12-20T01:00:00Z",
+                "ends_at": "2026-12-20T02:00:00Z" }),
+    )
+}
+
+/// Ink on an event's block and description, a day, and an extension's
+/// record: each listed under its target with its field, and deleted with
+/// the event or record.
+fn boxes(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let event = lunch(&ws)?;
+    let day = ws.account_id.to_string();
+    let person = super::extensions::person(&ws)?;
+    let record = person.trim_start_matches("people/").to_string();
+
+    let block = ws.post(
+        "/ink",
+        json!({ "target_kind": "event", "target_id": event, "data": box_group("Lunch") }),
+    )?;
+    block.status(201)?;
+    block.same("/field", json!("block"))?;
+    ws.made(
+        "POST",
+        "/ink",
+        json!({ "target_kind": "event", "target_id": event, "field": "description@2026-12-27", "data": box_group("Lunch") }),
+    )?;
+    let on_day = ws.post(
+        "/ink",
+        json!({ "target_kind": "day", "target_id": day, "field": "2026-12-20", "data": box_group("") }),
+    )?;
+    on_day.status(201)?;
+    on_day.same("/field", json!("2026-12-20"))?;
+    let on_record = ws.post(
+        "/ink",
+        json!({ "target_kind": "record", "target_id": record, "extension_id": "people",
+                "collection": "people", "field": "name", "data": box_group("Lee") }),
+    )?;
+    on_record.status(201)?;
+    on_record.same("/extension_id", json!("people"))?;
+    on_record.same("/collection", json!("people"))?;
+    on_record.same("/field", json!("name"))?;
+
+    let fields = ws
+        .get(&format!("/ink?target_kind=event&target_id={event}"))?
+        .pluck("", "field");
+    if fields.len() != 2
+        || !fields.contains(&json!("block"))
+        || !fields.contains(&json!("description@2026-12-27"))
+    {
+        return Err(format!("event ink fields {fields:?}"));
+    }
+    // Without a target, every group of the kind; a record's by extension.
+    ws.get("/ink?target_kind=day")?
+        .same("/0/field", json!("2026-12-20"))?;
+    ws.get("/ink?target_kind=record&extension_id=people")?
+        .same("/0/target_id", json!(record))?;
+    if ws
+        .get("/ink?target_kind=record&extension_id=recipes")?
+        .body
+        .as_array()
+        .is_none_or(|a| !a.is_empty())
+    {
+        return Err("another extension's filter listed People's ink".into());
+    }
+
+    let count = |id: &str| -> Result<i64, String> {
+        env.scalar(
+            sqlx::query_scalar("SELECT count(*) FROM ink WHERE target_id = $1::uuid")
+                .bind(id.to_string()),
+        )
+    };
+    ws.delete(&format!("/calendar_events/{event}"))?
+        .status(204)?;
+    ws.delete(&format!("/extensions/people/records/people/{record}"))?
+        .ok()?;
+    if count(&event)? != 0 || count(&record)? != 0 {
+        return Err("ink outlived its deleted event or record".into());
+    }
+    if count(&day)? != 1 {
+        return Err("a day's ink went with an event".into());
+    }
+    Ok(())
+}
+
+/// The fields each box takes, and targets that are not the caller's.
+fn box_fields(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let event = lunch(&ws)?;
+    let day = ws.account_id.to_string();
+    let person = super::extensions::person(&ws)?;
+    let record = person.trim_start_matches("people/").to_string();
+    let post = |body: Value| ws.post("/ink", body);
+
+    let occurrence = "Field must be block or description, with @ and a date for one occurrence";
+    for field in ["title", "block@tomorrow", "block@2026-13-01"] {
+        post(json!({ "target_kind": "event", "target_id": event, "field": field, "data": box_group("x") }))?
+            .refused(422, occurrence)?;
+    }
+    post(json!({ "target_kind": "day", "target_id": day, "data": box_group("x") }))?
+        .refused(422, "Field must be the day as YYYY-MM-DD")?;
+    post(
+        json!({ "target_kind": "record", "target_id": record, "extension_id": "people",
+                 "collection": "people", "field": "a b", "data": box_group("x") }),
+    )?
+    .refused(
+        422,
+        "Field must be at most 64 letters, digits and _ . : / -",
+    )?;
+    // A day is only the caller's own workspace.
+    let other = env.workspace()?;
+    post(
+        json!({ "target_kind": "day", "target_id": other.account_id.to_string(),
+                 "field": "2026-12-20", "data": box_group("x") }),
+    )?
+    .status(404)?;
+    // A record's ink names its own extension and collection.
+    for (ext, coll) in [("recipes", "people"), ("people", "gifts")] {
+        post(
+            json!({ "target_kind": "record", "target_id": record, "extension_id": ext,
+                     "collection": coll, "data": box_group("x") }),
+        )?
+        .status(404)?;
+    }
+    let theirs = lunch(&other)?;
+    post(json!({ "target_kind": "event", "target_id": theirs, "data": box_group("x") }))?
+        .status(404)?;
+    Ok(())
+}
+
+/// Event and day ink need the calendar scopes and a record's the
+/// extensions scopes, in requests and in the change feed.
+fn box_scopes(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let event = lunch(&ws)?;
+    let day = ws.account_id.to_string();
+    let person = super::extensions::person(&ws)?;
+    let record = person.trim_start_matches("people/").to_string();
+    let cursor = ws.get("/changes?since=0")?.at("/cursor").clone();
+    let on_event = add(&ws, "event", &event, "Lunch")?;
+    let on_day = ws.create(
+        "/ink",
+        json!({ "target_kind": "day", "target_id": day, "field": "2026-12-20", "data": box_group("") }),
+    )?;
+    let on_record = ws.create(
+        "/ink",
+        json!({ "target_kind": "record", "target_id": record, "extension_id": "people",
+                "collection": "people", "data": box_group("Lee") }),
+    )?;
+    let account = ws.account();
+    let call = |token: &str, method: &str, path: &str, body: Body| {
+        env.call(method, path, Some(token), Some(&account), body)
+    };
+
+    let notes = ws.scoped(&["read:notes", "write:notes"])?;
+    call(
+        &notes,
+        "GET",
+        &format!("/ink?target_kind=event&target_id={event}"),
+        Body::None,
+    )?
+    .refused(403, "this token needs read:calendar for ink on an event")?;
+    call(
+        &notes,
+        "POST",
+        "/ink",
+        Body::Json(
+            &json!({ "target_kind": "record", "target_id": record, "extension_id": "people",
+                            "collection": "people", "data": box_group("x") }),
+        ),
+    )?
+    .refused(403, "this token needs write:extensions for ink on a record")?;
+    let calendar = ws.scoped(&["read:calendar", "write:calendar"])?;
+    call(&calendar, "GET", "/ink?target_kind=day", Body::None)?.status(200)?;
+    call(
+        &calendar,
+        "POST",
+        "/ink",
+        Body::Json(&json!({ "target_kind": "event", "target_id": event, "data": box_group("x") })),
+    )?
+    .status(201)?;
+
+    let types = |token: &str| -> Result<Vec<(Value, Value)>, String> {
+        let feed = call(
+            token,
+            "GET",
+            &format!("/changes?since={cursor}"),
+            Body::None,
+        )?;
+        Ok(feed.body["changes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|c| (c["type"].clone(), c["record_id"].clone()))
+            .collect())
+    };
+    let all = types(&ws.token)?;
+    for want in [
+        (json!("EventInk"), json!(on_event)),
+        (json!("DayInk"), json!(on_day)),
+        (json!("RecordInk"), json!(on_record)),
+    ] {
+        if !all.contains(&want) {
+            return Err(format!("feed lacks {want:?}: {all:?}"));
+        }
+    }
+    if types(&notes)?
+        .iter()
+        .any(|(t, _)| t == "EventInk" || t == "DayInk" || t == "RecordInk")
+    {
+        return Err("a notes-only token was sent calendar or record ink".into());
+    }
+    Ok(())
+}
+
+/// Event and day ink are sealed under the calendar's key, apart from the
+/// pages': a sealed calendar refuses plain event ink while notes still take
+/// it, and the move to the key seals the ink already there. A record's ink
+/// is moved with its own collection.
+fn calendar_sealed(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let note = ws.create(
+        "/pages",
+        json!({ "title": "Garden", "body": "Grow beans in spring" }),
+    )?;
+    let event = lunch(&ws)?;
+    let day = ws.account_id.to_string();
+    let person = super::extensions::person(&ws)?;
+    let record = person.trim_start_matches("people/").to_string();
+    let before = add(&ws, "event", &event, "Lunch")?;
+    let on_day = ws.create(
+        "/ink",
+        json!({ "target_kind": "day", "target_id": day, "field": "2026-12-20", "data": box_group("Lunch") }),
+    )?;
+    let on_record = ws.create(
+        "/ink",
+        json!({ "target_kind": "record", "target_id": record, "extension_id": "people",
+                "collection": "people", "data": box_group("Lee") }),
+    )?;
+    let ids = |path: &str| -> Result<Vec<Value>, String> { Ok(ws.get(path)?.pluck("", "id")) };
+    let pages = ids("/extensions/aquamarine/encryption/pages/attached")?;
+    let calendar = ids("/extensions/aquamarine/encryption/calendar_events/attached")?;
+    let people = ids("/extensions/people/encryption/people/attached")?;
+    if pages.contains(&json!(before)) || !calendar.contains(&json!(before)) {
+        return Err(format!(
+            "event ink moves with pages {pages:?}, calendar {calendar:?}"
+        ));
+    }
+    if !calendar.contains(&json!(on_day)) || !people.contains(&json!(on_record)) {
+        return Err(format!(
+            "day or record ink would stay plain: {calendar:?} {people:?}"
+        ));
+    }
+    keys::encrypt_core(env, &ws, "calendar_events")?;
+
+    ws.post(
+        "/ink",
+        json!({ "target_kind": "event", "target_id": event, "data": box_group("Lunch") }),
+    )?
+    .refused(
+        422,
+        "Data must be sent as a ciphertext while calendar events are end-to-end encrypted",
+    )?;
+    ws.post(
+        "/ink",
+        json!({ "target_kind": "day", "target_id": day, "field": "2026-12-21" }),
+    )?
+    .refused(
+        422,
+        "Ciphertext is required while calendar events are end-to-end encrypted",
+    )?;
+    let id = Uuid::new_v4().to_string();
+    let ciphertext = keys::blob()?;
+    ws.post(
+        "/ink",
+        json!({ "target_kind": "event", "target_id": event, "id": id, "ciphertext": ciphertext, "key_version": 1 }),
+    )?
+    .status(201)?;
+    // Notes are not encrypted, so their ink stays plain.
+    ws.post(
+        "/ink",
+        json!({ "target_kind": "page", "target_id": note, "data": group("beans") }),
+    )?
+    .status(201)?;
+
+    let plain: i64 = env.scalar(
+        sqlx::query_scalar(
+            "SELECT count(*) FROM ink WHERE account_id = $1::uuid AND target_kind IN ('event', 'day') \
+             AND (data IS NOT NULL OR ciphertext IS NULL OR ciphertext LIKE '%Lunch%')",
+        )
+        .bind(ws.account()),
+    )?;
+    if plain != 0 {
+        return Err(format!("{plain} calendar ink rows hold plain quotes"));
     }
     Ok(())
 }

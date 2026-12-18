@@ -694,17 +694,20 @@ export function fakeServer(options = {}) {
       return json(row);
     }
     if (path === "/suggestion_decisions/counts") return json({});
-    // /ink: groups of handwriting on a note or task, listed in id order.
+    // /ink: groups of handwriting, listed in id order.
     if (path === "/ink" && method === "GET") {
       const q = u.searchParams;
-      const rows = state.ink.filter((g) => g.target_kind === q.get("target_kind") && (!q.get("target_id") || g.target_id === q.get("target_id")) && (!q.get("after") || g.id > q.get("after")));
+      const rows = state.ink.filter((g) => g.target_kind === q.get("target_kind") && (!q.get("target_id") || g.target_id === q.get("target_id")) && (!q.get("extension_id") || g.extension_id === q.get("extension_id")) && (!q.get("after") || g.id > q.get("after")));
       return json(rows.sort((a, b) => (a.id < b.id ? -1 : 1)).slice(0, Number(q.get("limit") || 50)));
     }
     if (path === "/ink" && method === "POST") {
-      const row = { id: body.id, user_id: "u1", target_kind: body.target_kind, target_id: body.target_id, field: body.target_kind === "page" ? "body" : "notes", data: body.data ?? null, ciphertext: body.ciphertext ?? null, key_version: body.key_version ?? null };
+      const fields = { page: "body", task: "notes", event: "block", record: "record" };
+      const record = body.target_kind === "record" ? state.records.find((r) => r.id === body.target_id) : null;
+      const row = { id: body.id, user_id: "u1", target_kind: body.target_kind, target_id: body.target_id, field: body.field || fields[body.target_kind] || "", data: body.data ?? null, ciphertext: body.ciphertext ?? null, key_version: body.key_version ?? null, ...(record && { extension_id: record.extension_id, collection: record.collection }) };
       state.ink.push(row);
       return json(row, 201);
     }
+    if (path.match(/^\/extensions\/[^/]+\/encryption\/[^/]+\/attached$/) && method === "GET") return json([]);
     const ink = path.match(/^\/ink\/([^/]+)$/);
     if (ink && method === "DELETE") {
       if (!state.ink.some((g) => g.id === ink[1])) return json({ error: "not found" }, 404);

@@ -710,19 +710,30 @@ pub(super) fn rekey_pages(env: &Env, ws: &Workspace, held: &PagesKey) -> Outcome
 /// Turns on encryption for the workspace's pages as Kim's desktop does,
 /// with Kim the only member.
 pub(super) fn encrypt_pages(env: &Env, ws: &Workspace) -> Result<PagesKey, String> {
+    encrypt_core(env, ws, "pages")
+}
+
+/// Turns on encryption for one of the app's own collections (pages or
+/// calendar_events), with Kim the only member.
+pub(super) fn encrypt_core(
+    env: &Env,
+    ws: &Workspace,
+    collection: &str,
+) -> Result<PagesKey, String> {
+    let path = format!("/extensions/aquamarine/encryption/{collection}");
     let desktop = device(env, ws, ws.token.clone())?;
     let (resp, kim) = create_key(env, ws, &desktop)?;
     resp.status(201)?;
-    let records = sealed(&ws.get(&format!("{ENCRYPT_PAGES}/records"))?)?;
-    let attached = sealed(&ws.get(&format!("{ENCRYPT_PAGES}/attached"))?)?;
-    let grant = key_grant(ws.account_id, &kim.key, &kim, "pages", 1)?;
+    let records = sealed(&ws.get(&format!("{path}/records"))?)?;
+    let attached = sealed(&ws.get(&format!("{path}/attached"))?)?;
+    let grant = key_grant(ws.account_id, &kim.key, &kim, collection, 1)?;
     let put = |attached: &[Value]| {
         call(
             env,
             ws,
             &desktop.token,
             "PUT",
-            ENCRYPT_PAGES,
+            &path,
             json!({ "key_version": 1, "records": records, "attached": attached, "grants": [grant] }),
         )
     };
@@ -732,8 +743,8 @@ pub(super) fn encrypt_pages(env: &Env, ws: &Workspace) -> Result<PagesKey, Strin
             "records changed since they were read; read them again and retry",
         )?;
     }
-    put(&attached)?.same("/encrypted_collections/pages", json!(1))?;
-    let stored = ws.get(&format!("{ENCRYPT_PAGES}/attached"))?;
+    put(&attached)?.same(&format!("/encrypted_collections/{collection}"), json!(1))?;
+    let stored = ws.get(&format!("{path}/attached"))?;
     for (row, sent) in stored.body.as_array().into_iter().flatten().zip(&attached) {
         if row["ciphertext"] != sent["ciphertext"] || row.get("data").is_some() {
             return Err(format!("{}: not sealed as sent", row["id"]));

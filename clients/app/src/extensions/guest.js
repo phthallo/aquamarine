@@ -93,7 +93,7 @@ export function createGuest(port, { manifest, methods, appVersion, apiVersion })
       if (def.action != null && typeof def.action !== "function") throw new Error("a view's action must be a function");
       const id = text(def.id, "view id");
       views.set(id, def);
-      port.post({ t: "register", what: "view", def: { id, name: text(def.name, "view name"), icon: typeof def.icon === "string" ? def.icon : "", wide: def.wide === true } });
+      port.post({ t: "register", what: "view", def: { id, name: text(def.name, "view name"), icon: typeof def.icon === "string" ? def.icon : "", wide: def.wide === true, ink: def.ink === true } });
     }
   };
   namespaces.commands = {

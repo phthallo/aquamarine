@@ -3,7 +3,7 @@
 // sync stays in the startup bundle without it.
 import type { Change } from "../types";
 
-export const INK_TYPES = new Set(["PageInk", "TaskInk"]);
+export const INK_TYPES = new Set(["PageInk", "TaskInk", "EventInk", "DayInk", "RecordInk"]);
 
 type Listener = (change: Change) => void;
 const listeners = new Set<Listener>();

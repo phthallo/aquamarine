@@ -92,10 +92,10 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Proof:** contract cases `published/form`, `published/form-refusals`, `published/form-answers-read-by-ai`; `cargo test -p aquamarine-server --lib form::`.
 
 ### Handwriting
-- **Reach:** Settings › AI › While writing › Handwriting (per device). Then a pen writes on a note in read mode and on a saved task's notes; the note toolbar's Pen button lets a mouse write.
-- **Route:** `go page/<id>` in read mode; a task opened from Lists.
+- **Reach:** Settings › AI › While writing › Handwriting (per device). Then a pen writes on a note in read mode and on a saved task's notes; the note toolbar's Pen button lets a mouse write. On the calendar, the header's Pen button lets a pen or mouse write on events and days, and a saved event's description takes ink as a task's notes do. An extension view registered with `ink: true` takes ink on its records (`data-ink-key`), from a pen or from a mouse with the view's Pen pressed.
+- **Route:** `go page/<id>` in read mode; a task opened from Lists; `go calendar`; an extension view such as `go ext/people/people`, once its view opts in.
 - **Behaviour:** [handwriting](behaviour/notes/handwriting.md).
-- **Proof:** `cargo test -p aquamarine-core ink::`; contract cases `ink/groups`, `ink/invalid`, `ink/scopes`, `ink/changes`, `ink/follows-its-target`, `ink/sealed`; `ink.test.ts`.
+- **Proof:** `cargo test -p aquamarine-core ink::`; contract cases `ink/groups`, `ink/invalid`, `ink/scopes`, `ink/changes`, `ink/follows-its-target`, `ink/sealed`, `ink/boxes`, `ink/box-fields`, `ink/box-scopes`, `ink/calendar-sealed`; `ink.test.ts`, `ink_boxes.test.ts`.
 
 ### File viewer, PDF highlights, file history, image annotation
 - **Reach:** a PDF or image link or embed in a note (click in read mode, Ctrl+click in the editor), or a file card on a canvas. The viewer's header has New version, History, and Highlights (PDF) or Annotate (image).

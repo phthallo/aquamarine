@@ -789,8 +789,162 @@ var EDITING = /^([acvxyz]|arrow(left|right|up|down)|backspace|delete|home|end)$/
 // Runs the frame: `root` holds the extension's HTML, `port` reaches the
 // app, `keys` gets key presses. `own` is true in a real frame, where this
 // script also styles the document and reports its height.
+// Handwriting ------------------------------------------------------------------
+// With Handwriting on, a view registered with `ink: true` gets "ink" from the
+// app. The frame then reports where each element marked data-ink-key is and
+// the strokes drawn over them, and draws the paths the app sends back; the
+// app anchors and keeps the strokes (ink/box_session.ts). The extension's
+// code, in its worker, never sees either. A pen writes except on a link,
+// button or field; a mouse writes only with the app's pen or eraser tool;
+// touch scrolls.
+
+var INK_PASS = "a, button, input, textarea, select, label, summary, [data-go], [data-action], [contenteditable]";
+var INK_BOXES = 500;
+var ERASER_BUTTON = 32;
+
+function frameInk(root, port, doc) {
+  var on = false;
+  var tool = null;
+  var layer = null;
+  var live = null;
+  var stroke = null;
+  var frame = 0;
+
+  function make(tag, cls) {
+    var el = doc.createElementNS(SVG, tag);
+    if (cls) el.setAttribute("class", cls);
+    return el;
+  }
+  // Styled through the object model, which the frame's policy allows.
+  function ensureLayer() {
+    if (layer) return;
+    layer = make("svg", "ink-surface-layer");
+    layer.setAttribute("aria-hidden", "true");
+    // Fixed, as the boxes and strokes are in viewport pixels; a scroll
+    // measures the boxes again and the app sends the paths moved.
+    Object.assign(layer.style, { position: "fixed", left: "0", top: "0", width: "160px", height: "160px", overflow: "visible", pointerEvents: "none", zIndex: "10" });
+    live = make("path", "ink-live");
+    Object.assign(live.style, { fill: "none", stroke: "var(--ink)", strokeWidth: "2.5", strokeLinecap: "round", strokeLinejoin: "round" });
+    layer.append(live);
+    doc.body.append(layer);
+  }
+
+  function boxes() {
+    frame = 0;
+    if (!on) return;
+    var out = [];
+    for (var el of root.querySelectorAll("[data-ink-key]")) {
+      if (out.length >= INK_BOXES) break;
+      var r = el.getBoundingClientRect();
+      if (!r.width || !r.height) continue;
+      out.push({ key: el.dataset.inkKey, x: r.left, y: r.top, w: r.width, h: r.height, em: parseFloat(doc.defaultView.getComputedStyle(el).fontSize) || 16, text: (el.textContent || "").trim().slice(0, 64) });
+    }
+    port.post({ t: "ink-boxes", boxes: out });
+  }
+  var measure = () => { if (on && !frame) frame = requestAnimationFrame(boxes); };
+
+  function paths(m) {
+    ensureLayer();
+    var kept = [];
+    for (var p of Array.isArray(m.paths) ? m.paths : []) {
+      var path = make("path", "ink-group");
+      path.setAttribute("d", String(p.d || ""));
+      path.style.fill = "var(--ink)";
+      if (p.erasing) path.style.opacity = "0.25";
+      kept.push(path);
+    }
+    var pending = make("path", "ink-group");
+    pending.setAttribute("d", String(m.pending || ""));
+    pending.style.fill = "var(--ink)";
+    layer.replaceChildren(...kept, pending, live);
+  }
+
+  function point(e) { return [Math.round(e.clientX * 2) / 2, Math.round(e.clientY * 2) / 2, e.pointerType === "pen" ? e.pressure : -1]; }
+
+  function down(e) {
+    if (!on || stroke || e.pointerType === "touch" || !root.parentElement?.contains(e.target)) return;
+    var pen = e.pointerType === "pen";
+    if (!pen && (!tool || e.button !== 0)) return;
+    var erase = pen ? (e.buttons & ERASER_BUTTON) !== 0 || tool === "eraser" : tool === "eraser";
+    if (!erase && e.target.closest?.(INK_PASS)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    doc.documentElement.setPointerCapture?.(e.pointerId);
+    stroke = { id: e.pointerId, pen, erase, points: point(e), sent: 0 };
+    ensureLayer();
+    if (erase) port.post({ t: "ink-erase", points: stroke.points.slice(0, 2) });
+    else {
+      port.post({ t: "ink-down" });
+      live.setAttribute("d", `M${stroke.points[0]},${stroke.points[1]}`);
+    }
+  }
+
+  function move(e) {
+    if (!stroke || e.pointerId !== stroke.id) return;
+    e.preventDefault();
+    var added = [];
+    for (var c of e.getCoalescedEvents?.() || [e]) added.push(...point(c));
+    stroke.points.push(...added);
+    if (stroke.erase) {
+      var xy = [];
+      for (var i = 0; i < added.length; i += 3) xy.push(added[i], added[i + 1]);
+      port.post({ t: "ink-erase", points: xy });
+      return;
+    }
+    var d = live.getAttribute("d") || "";
+    for (var k = 0; k < added.length; k += 3) d += `L${added[k]},${added[k + 1]}`;
+    live.setAttribute("d", d);
+  }
+
+  // A pen's cancelled stroke is kept, as the pen drew it; a mouse's is dropped.
+  function up(e, cancelled) {
+    if (!stroke || e.pointerId !== stroke.id) return;
+    var done = stroke;
+    stroke = null;
+    doc.documentElement.releasePointerCapture?.(e.pointerId);
+    live.setAttribute("d", "");
+    if (done.erase) port.post({ t: "ink-erased" });
+    else if (!cancelled || done.pen) port.post({ t: "ink-stroke", points: done.points, pen: done.pen });
+  }
+
+  // Listening starts the first time the app turns ink on.
+  var attached = false;
+  function attach() {
+    attached = true;
+    // A pen near the page keeps it from scrolling under the stroke.
+    doc.addEventListener("pointerover", (e) => { if (on && e.pointerType === "pen") doc.documentElement.style.touchAction = "none"; }, true);
+    doc.addEventListener("pointerleave", () => { doc.documentElement.style.touchAction = ""; }, true);
+    doc.addEventListener("pointerdown", down, true);
+    doc.addEventListener("pointermove", move, true);
+    doc.addEventListener("pointerup", (e) => up(e, false), true);
+    doc.addEventListener("pointercancel", (e) => up(e, true), true);
+    doc.addEventListener("keydown", (e) => {
+      if (!on || !tool || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.key.toLowerCase() !== "z" || typing(e.target)) return;
+      e.preventDefault();
+      port.post({ t: "ink-undo" });
+    });
+    doc.addEventListener("scroll", measure, true);
+    if (typeof ResizeObserver === "function") new ResizeObserver(measure).observe(doc.body);
+  }
+
+  return {
+    measure,
+    message(m) {
+      if (m.t === "ink") {
+        on = m.on === true;
+        if (on && !attached) attach();
+        tool = m.tool === "pen" || m.tool === "eraser" ? m.tool : null;
+        doc.documentElement.style.cursor = on && tool ? "crosshair" : "";
+        if (!on) layer?.replaceChildren(live);
+        measure();
+      } else if (m.t === "ink-paths" && on) paths(m);
+    }
+  };
+}
+
 export function runFrame(root, port, keys, own) {
   var doc = root.ownerDocument;
+  var ink = frameInk(root, port, doc);
   var asked = 0;
   var waiting = new Map();
   var observer = null;
@@ -1026,7 +1180,9 @@ export function runFrame(root, port, keys, own) {
       if (failed && failed.path !== shownPath) failed = null;
       root.parentElement?.classList.toggle("ext-wide", m.wide === true);
       render(String(m.html));
+      ink.measure();
     }
+    else if (m.t === "ink" || m.t === "ink-paths") ink.message(m);
     else if (m.t === "idle") { idle(m.error); autosaveDone(true); }
     else if (m.t === "style") { style(m); measure(); }
     else if (m.t === "tile" && own) {

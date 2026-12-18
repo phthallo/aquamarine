@@ -33,7 +33,7 @@ import { saveAutonomy, saveSuggestions } from "../src/suggest_setting";
 import { EditorView } from "@codemirror/view";
 import { fillHostParts, prepareHtml, suggestions } from "../src/extensions/enhance";
 import { installAndEnable } from "../src/screens/settings/extensions";
-import { connectFrame, inlineFrame } from "../src/extensions/frame_host";
+import { connectFrame, inlineFrame, type FrameInk } from "../src/extensions/frame_host";
 import { autosave, chart, tagPicker } from "../src/extensions/ui.js";
 import { back } from "../src/android";
 import { pushRoute, watchHistory } from "../src/history_nav";
@@ -3855,6 +3855,33 @@ describe("extension tabs", () => {
     [...document.querySelectorAll<HTMLButtonElement>("[role=dialog] button, [role=alertdialog] button")].find((b) => b.textContent === "Discard")!.click();
     await vi.waitFor(() => expect(historyBack).toHaveBeenCalledTimes(1));
     historyBack.mockRestore();
+    frame.destroy();
+  });
+
+  it("reports a view's ink boxes and strokes to the app only while ink is on, dropping keys that name no record", async () => {
+    const frame = inlineFrame("view");
+    document.body.append(frame.el);
+    const heard: FrameInk[] = [];
+    connectFrame(frame, { note: () => {}, url: () => {}, command: () => {}, suggest: () => [], ink: (m) => heard.push(m) });
+    const rect = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      return this instanceof HTMLElement && this.dataset.inkKey ? new DOMRect(10, 20, 200, 40) : new DOMRect(0, 0, 0, 0);
+    });
+    frame.post({ t: "render", html: sanitizeView(`<p data-ink-key="people/p1/name">Ada</p><p data-ink-key="../../etc">x</p><button data-action="save">Save</button>`) });
+    await settle();
+    const card = frame.el.querySelector<HTMLElement>("[data-ink-key='people/p1/name']")!;
+    const press = (type: string, x: number, target: Element = card) => target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: 30, button: 0 }));
+    press("pointerdown", 20); press("pointerup", 20);
+    await settle();
+    expect(heard).toEqual([]);
+
+    frame.post({ t: "ink", on: true, tool: "pen" });
+    await vi.waitFor(() => expect(heard.find((m) => m.t === "ink-boxes")).toEqual({ t: "ink-boxes", boxes: [{ key: "people/p1/name", x: 10, y: 20, w: 200, h: 40, em: expect.any(Number), text: "Ada" }] }));
+    press("pointerdown", 20); press("pointermove", 60); press("pointerup", 60);
+    // A press on a button still clicks it.
+    press("pointerdown", 20, frame.el.querySelector("button")!);
+    await settle();
+    expect(heard.filter((m) => m.t !== "ink-boxes")).toEqual([{ t: "ink-down" }, { t: "ink-stroke", points: [20, 30, -1, 60, 30, -1], pen: false }]);
+    rect.mockRestore();
     frame.destroy();
   });
 

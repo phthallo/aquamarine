@@ -85,12 +85,12 @@ pub(crate) fn family(record_type: &str) -> Option<&'static str> {
         "Page" | "Attachment" | super::ink::PAGE_INK => "notes",
         "Project" => "projects",
         "Task" | super::ink::TASK_INK => "tasks",
-        "CalendarEvent" => "calendar",
+        "CalendarEvent" | super::ink::EVENT_INK | super::ink::DAY_INK => "calendar",
         "FocusSession" => "focus",
         "Routine" | "RoutineStep" | "RoutineRun" => "routines",
         "Tag" => "tags",
         "Notification" => "notifications",
-        crate::changes::EXTENSION_RECORD => "extensions",
+        crate::changes::EXTENSION_RECORD | super::ink::RECORD_INK => "extensions",
         _ => return None,
     })
 }

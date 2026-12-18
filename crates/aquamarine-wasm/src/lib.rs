@@ -430,6 +430,54 @@ pub fn ink_place(strokes: &str, boxes: &[f64], drawn_len: u32) -> Vec<f64> {
     out
 }
 
+fn box_scale(stretch: bool) -> ink::BoxScale {
+    if stretch {
+        ink::BoxScale::Box
+    } else {
+        ink::BoxScale::Em
+    }
+}
+
+/// `ink::to_box` and `ink::encode` for pixel strokes from a box's corner
+/// (rows as for `ink_encode`); `stretch` keeps them as shares of the box,
+/// otherwise in em. Empty when no point is left.
+#[wasm_bindgen]
+pub fn ink_encode_box(points: &[f64], width: f64, height: f64, em: f64, stretch: bool) -> String {
+    let kept = ink::to_box(&ink_rows(points), width, height, em, box_scale(stretch));
+    if kept.is_empty() {
+        return String::new();
+    }
+    ink::encode(&kept)
+}
+
+/// `ink::place_box`: the factor the group was shrunk by, then rows as for
+/// `ink_place`; nothing when `strokes` is not what `ink_encode_box` wrote.
+#[wasm_bindgen]
+pub fn ink_place_box(
+    strokes: &str,
+    left: f64,
+    top: f64,
+    width: f64,
+    height: f64,
+    em: f64,
+    stretch: bool,
+) -> Vec<f64> {
+    let Some(kept) = ink::decode(strokes) else {
+        return Vec::new();
+    };
+    let (segments, fit) = ink::place_box(&kept, left, top, width, height, em, box_scale(stretch));
+    let mut out = vec![fit];
+    for (i, segment) in segments.into_iter().enumerate() {
+        if i > 0 {
+            out.extend([f64::NAN, f64::NAN, f64::NAN]);
+        }
+        for p in segment {
+            out.extend([p.x, p.y, p.pressure.unwrap_or(-1.0)]);
+        }
+    }
+    out
+}
+
 /// `estimate::task_estimate` for task_meta.ts. `titles` are the done
 /// tasks' titles, one per line, newest first; for each, the minutes of
 /// focus on it, from its scheduled start to done, and its length, in

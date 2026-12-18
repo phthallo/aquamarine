@@ -13,11 +13,19 @@ export interface InkData {
   v: 1;
   // "text": each point follows its own character, so a mark splits where
   // the words wrap. "pin": every point follows one character, so the group
-  // keeps its shape, as a note in the margin.
-  mode: "text" | "pin";
+  // keeps its shape, as a note in the margin. "box": the group follows a
+  // box (an event's block, a day, an extension's keyed element), see ./box.ts.
+  mode: "text" | "pin" | "box";
+  // For a box, `quote` is the start of the box's text, which finds it again
+  // when its key is gone.
   anchor: Anchor;
-  // aquamarine-core `ink::encode`, counted from the anchor's first character.
+  // aquamarine-core `ink::encode`, counted from the anchor's first character,
+  // or `ink_encode_box` for a box.
   strokes: string;
+  // A box group's scale: "box" stretches with the box, "em" keeps its size
+  // from `at`, its top-left corner as shares of the box's width and height.
+  scale?: "box" | "em";
+  at?: [number, number];
   // Stroke width in em of the first character.
   size: number;
   // A preset "1" to "6" or a hex colour; null draws in the ink colour.

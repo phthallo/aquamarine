@@ -20,6 +20,11 @@ import { openRecord } from "../screens/open_reference";
 import { ExtensionProposals } from "../screens/ai_inline";
 import { tagRoute, viewRoute } from "../screens/routes";
 import { tagName } from "../collection_keys";
+import { handwritingOn } from "../ink/setting";
+import type { MouseTool } from "../ink/surface";
+import type { FrameInkLink } from "./frame_ink";
+import { IconButton } from "~/ui/icon-button";
+import { Eraser, PenTool, Undo2 } from "lucide-solid";
 
 // Attributes the frame reads as names, paths or text, never as a URL.
 // DOMPurify drops an allowed attribute whose value looks like a URL with an
@@ -32,7 +37,7 @@ const DATA_ATTR = [
   "data-command", "data-action", "data-value", "data-go", "data-note", "data-key",
   "data-confirm", "data-confirm-body", "data-confirm-label", "data-confirm-danger", "data-picker", "data-reorder", "data-chart", "data-points",
   "data-icon", "data-icon-only", "data-collapse", "data-mentions", "data-empty", "data-note-action", "data-note-action-label", "data-image", "data-image-size", "data-alt", "data-image-input", "data-image-original", "data-ref", "data-tag",
-  "data-record", "data-ask", "data-guard", "data-save", "data-autosave", "data-refresh", "data-date", "data-relative"
+  "data-record", "data-ask", "data-guard", "data-save", "data-autosave", "data-refresh", "data-date", "data-relative", "data-ink-key"
 ];
 const PURIFY = {
   FORBID_TAGS: ["img", "picture", "source", "video", "audio", "iframe", "object", "embed", "svg", "math", "link", "style", "meta", "base"],
@@ -223,7 +228,8 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
         },
         height: (px) => { if (frame) frame.el.style.height = `${px}px`; },
         drawn: () => props.onPainted?.(),
-        unsaved: (dirty) => { if (frame) host()?.setUnsaved(props.extensionId, frame, dirty); }
+        unsaved: (dirty) => { if (frame) host()?.setUnsaved(props.extensionId, frame, dirty); },
+        ink: (m) => inkLink()?.message(m)
       });
     }
     // The slot is new whenever the view comes back from its fallback.
@@ -234,6 +240,27 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
     const h = host();
     if (markup === null || !h) return;
     ensureFrame(h).post({ t: "render", html: markup, wide: entry()?.wide === true, path: props.path });
+  }));
+
+  // Handwriting, in a view registered with `ink: true`: a pen writes on
+  // the records it shows, and a mouse with the Pen tool pressed.
+  const inkWanted = createMemo(() => handwritingOn() && entry()?.ink === true && html() !== null);
+  const [inkTool, setInkTool] = createSignal<MouseTool>(null);
+  const [inkLink, setInkLink] = createSignal<FrameInkLink | null>(null);
+  createEffect(on(inkWanted, (wanted) => {
+    if (!wanted) { setInkTool(null); return; }
+    let gone = false;
+    void import("./frame_ink").then(({ linkFrameInk }) => {
+      const h = host();
+      if (gone || !frame || !h) return;
+      const link = linkFrameInk(frame, props.store, props.extensionId, h.collectionsOf(props.extensionId), inkTool);
+      setInkLink(link);
+    });
+    onCleanup(() => {
+      gone = true;
+      inkLink()?.dispose();
+      setInkLink(null);
+    });
   }));
   onCleanup(() => {
     if (frame) host()?.setUnsaved(props.extensionId, frame, false);
@@ -297,6 +324,15 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
       }>
         <ExtensionProposals store={props.store} extensionId={props.extensionId} />
         <Show when={html() === null}><p class="empty ext-loading">Loading</p></Show>
+        <Show when={inkLink()}>{(link) => (
+          <div class="ink-tools ext-ink-tools" role="toolbar" aria-label="Handwriting">
+            <IconButton size="sm" label="Pen" pressed={inkTool() === "pen"} onClick={() => setInkTool(inkTool() === "pen" ? null : "pen")}><PenTool size={14} /></IconButton>
+            <Show when={inkTool()}>
+              <IconButton size="sm" label="Eraser" pressed={inkTool() === "eraser"} onClick={() => setInkTool("eraser")}><Eraser size={14} /></IconButton>
+              <IconButton size="sm" label="Undo" disabled={!link().canUndo()} onClick={() => link().undo()}><Undo2 size={14} /></IconButton>
+            </Show>
+          </div>
+        )}</Show>
         <div ref={(el) => { slot = el; if (frame && frame.el.parentElement !== el) el.append(frame.el); }} class="ext-frame-slot" />
       </Show>
     </div>
