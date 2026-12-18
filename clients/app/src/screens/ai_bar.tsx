@@ -18,7 +18,8 @@ import { IconButton } from "~/ui/icon-button";
 import { Decide, heldReason, ProposalRow } from "~/ui/proposal-row";
 import { ChangeSet } from "~/ui/change-set";
 import { todayDate } from "./tasks";
-import { collectContext, type RefKey } from "../ai_refs";
+import type { RefKey } from "../ai_refs";
+import { screenContext } from "../screen_context";
 import { followBottom } from "../follow_bottom";
 import { ActionArgs } from "./ai_args";
 import { Chip } from "~/ui/chip";
@@ -281,7 +282,9 @@ function GroupRow(props: { store: Store; nav: Navigate; group: Group; route: () 
   let groupEl: HTMLDivElement | undefined;
   const measure = (waiting: AiAction[]) => {
     const content = document.querySelector(".content");
-    const rows = content && waiting.length ? waiting.map((a) => content.querySelector(`[data-ai-action="${a.id}"]`)) : [];
+    // The answer card sits inside the page under the composer, so its own
+    // copies of the rows are left out.
+    const rows = content && waiting.length ? waiting.map((a) => [...content.querySelectorAll(`[data-ai-action="${a.id}"]`)].find((r) => !r.closest("[data-ai-ui]"))) : [];
     if (!rows.length || rows.some((r) => !r)) return setInPlace(null);
     const row = rows[0]!.getBoundingClientRect(), own = groupEl?.getBoundingClientRect();
     setInPlace(own && row.top + row.height / 2 < own.top + own.height / 2 ? "above" : "below");
@@ -565,24 +568,12 @@ export function QueuedList(props: { store: Store; thread: Thread }) {
 export function AiBar(props: { store: Store; nav: Pick<Nav, "go" | "task" | "page">; route: () => string; onClose: () => void; register?: (focus: () => void) => void; thread?: string | undefined }) {
   const store = useStore(props.store);
   const ai = () => (store(), props.store.ai.find(props.thread) || props.store.ai.thread);
-  const [context, setContext] = createSignal<AiContext>(collectContext(props.route(), true));
+  // What is selected on the screen; selecting inside an AI surface or the
+  // composer keeps what was there before (screen_context.ts).
+  const context = createMemo(() => screenContext(props.route()));
   let input!: HTMLTextAreaElement;
   let thread: HTMLDivElement | undefined;
   let bar!: HTMLElement;
-
-  // What is selected on the screen, as it changes. Selecting inside the bar
-  // keeps what was there before.
-  const track = () => {
-    if (bar?.contains(document.activeElement)) return;
-    setContext(collectContext(props.route(), true));
-  };
-  document.addEventListener("selectionchange", track);
-  document.addEventListener("focusin", track);
-  createEffect(on(props.route, track, { defer: true }));
-  onCleanup(() => {
-    document.removeEventListener("selectionchange", track);
-    document.removeEventListener("focusin", track);
-  });
 
   const runs = () => ai().runs;
   const follow = followBottom(() => thread);

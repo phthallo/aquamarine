@@ -2162,8 +2162,7 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
    properties and the ask pill are hidden. */
 :root[data-writing] .leaf:has(.writing-exit) { position: fixed; inset: 0; width: auto; height: auto; z-index: calc(var(--z-fixed) + 5); }
 :root[data-writing] .leaf:has(.writing-exit) > :is(.leaf-head, .tabs),
-:root[data-writing] .doc:has(.writing-exit) :is(.toolbar, .props-editor, .doc-status, .linked-records),
-:root[data-writing] :is(.ai-pill-ask, .ai-wires) { display: none; }
+:root[data-writing] .doc:has(.writing-exit) :is(.toolbar, .props-editor, .doc-status, .linked-records) { display: none; }
 /* Hidden rather than covered, so --bnav-h is 0 and the docked toolbar sits at the bottom. */
 :root[data-writing] .bottom-nav { display: none; }
 :root[data-writing] .doc:has(.writing-exit) { padding-top: 12vh; }
@@ -2510,7 +2509,6 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 @media (hover: hover) and (pointer: fine) { .ai-more:hover { color: var(--ink); background: var(--state-hover); } }
 .ai-more .chev { transition: transform var(--t-state) var(--ease-out); }
 .ai-more[aria-expanded="true"] .chev { transform: rotate(90deg); }
-.ai-pill { color: var(--accent-text) !important; }
 .ai-bar .ai-run { max-width: 680px; }
 .ai-question > p { margin: 6px 0 0; font-weight: 600; }
 .ai-chip.other { border: 1px dashed var(--line-strong); background: none; }
@@ -2540,15 +2538,12 @@ button.page-row { width: calc(100% + 16px); border: 0; background: none; font: i
 :is(.ai-bar, .ai-convo) .ai-item { gap: 4px 8px; }
 :is(.ai-bar, .ai-convo) .ai-item:not([data-status="proposed"]):not(:has(> .ai-args)) { flex-wrap: nowrap; }
 :is(.ai-bar, .ai-convo) .ai-item .name { flex: 0 1 auto; }
-/* The card is narrow: each row stays one line, with its status and buttons lined up on the right. */
-.ai-card .ai-item:not(:has(> .ai-args)) { flex-wrap: nowrap; }
-.ai-card .ai-item .name { flex: 1 1 0; }
 .wait-reason { flex: 1 0 100%; min-width: 0; font-size: var(--text-xs); color: var(--ink-3); }
 [data-status]:is(.ai-item, .task):has(> .wait-reason) { flex-wrap: wrap; }
 .ai-kind { flex: none; color: var(--ink-3); }
 /* Never narrower than its text: the date and buttons wrap under it instead. */
 .ai-item .ai-title { flex: none; max-width: calc(100% - 3rem); }
-:is(.ai-card, .ai-bar, .ai-convo, .uc-sheet) .ai-item:has(> .ai-title) { flex-wrap: wrap; }
+:is(.ai-bar, .ai-convo, .uc-sheet) .ai-item:has(> .ai-title) { flex-wrap: wrap; }
 .ai-item:has(> .ai-title) > .ai-decide { margin-left: auto; }
 .ai-title { min-width: 4ch; max-width: 100%; field-sizing: content; height: 24px; padding: 0 4px; margin-left: -4px; border: 1px solid transparent; border-radius: var(--radius-sm); background: none; color: var(--ink); font: inherit; box-shadow: none; }
 .ai-title:focus { border-color: var(--line); background: var(--bg); }
@@ -2559,7 +2554,7 @@ span.ai-due { cursor: default; line-height: 22px; }
 @media (hover: hover) and (pointer: fine) { .ai-due:hover { color: var(--ink); } }
 .ai-date { height: 24px; font: inherit; font-size: var(--text-xs); }
 
-/* AI layouts other than the docked bar. */
+/* The AI's answer above the composer (screens/ai_answer.tsx). */
 .ai-convo { font-size: var(--text-sm); color: var(--ink); }
 .ai-convo .ai-error { color: var(--danger); font-size: var(--text-xs); margin: 4px 0; overflow-wrap: anywhere; }
 .ai-convo .ai-busy { margin: 4px 0; font-size: var(--text-xs); color: var(--ink-3); }
@@ -2572,107 +2567,14 @@ span.ai-due { cursor: default; line-height: 22px; }
 .ai-ask textarea { max-height: 8lh; }
 .ai-ask textarea[aria-busy="true"] { color: var(--ink-3); }
 .ai-ask .composer-tools > svg { margin: calc((var(--send) - 16px) / 2) 2px calc((var(--send) - 16px) / 2) 6px; color: var(--ink-3); }
-.ai-ask .composer-box > .ai-with { line-height: var(--send); }
-.ai-ask .composer-box > .ai-knob { margin-block: calc((var(--send) - 24px) / 2); }
 .ai-earlier { display: block; margin: 0 0 4px; padding: 0; border: 0; background: none; color: var(--ink-3); font: inherit; font-size: var(--text-xs); cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { .ai-earlier:hover { color: var(--ink); } }
 .ai-history:not(.group) { margin-bottom: 6px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
 .ai-history .ai-run { opacity: 0.75; }
-.ai-knob { flex: none; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 1px solid var(--line-strong); border-radius: 50%; background: var(--bg); color: var(--ink-2); font: inherit; font-size: var(--text-md); line-height: 1; cursor: grab; touch-action: none; }
-.ai-knob:focus-visible { background: color-mix(in srgb, var(--ink) 6%, var(--bg)); color: var(--ink); }
-@media (hover: hover) and (pointer: fine) { .ai-knob:hover { background: color-mix(in srgb, var(--ink) 6%, var(--bg)); color: var(--ink); } }
-.ai-knob:active { cursor: grabbing; }
-
-/* Beside changes: the ask pill, cards and lines. */
-.ai-wires { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: var(--z-fixed); pointer-events: none; overflow: visible; }
-.ai-wires path { fill: none; stroke: var(--accent); stroke-width: 1.25; opacity: 0.55; }
-.ai-wires .branch { stroke-dasharray: 4 4; opacity: 0.45; }
-.ai-wires .dot { fill: var(--accent); stroke: none; opacity: 0.8; }
-.ai-wires .ghost { stroke-dasharray: 5 4; stroke-width: 1.5; opacity: 0.9; }
-/* A round button in the bottom-right corner until it has focus or text,
-   then the full field. The textarea stays focusable while folded so
-   Mod+J and Tab still reach it. */
-.ai-pill-ask { --pill-inset: var(--sidebar, 0px); --pill-right: 16px; position: fixed; right: var(--pill-right); bottom: 36px; z-index: var(--z-fixed); box-sizing: border-box; width: min(440px, calc(100vw - var(--pill-inset) - 32px)); }
-.ai-pill-ask .composer-box { box-shadow: var(--shadow); }
-@media (max-width: 767.98px), (pointer: coarse) and (max-height: 500px) { .ai-pill-ask { --pill-inset: 0px; --pill-right: 84px; } }
-/* The pill sits bottom right, over where a note's word count would be. */
-body:has(.ai-pill-ask) .doc .doc-status { justify-content: flex-start; }
-/* Open, it goes above any bar under it (set by AnchoredAi). */
-.ai-pill-ask:is(:focus-within, :has(textarea:not(:placeholder-shown))) { bottom: var(--ai-pill-bottom, 36px); right: var(--ai-pill-right, var(--pill-right)); width: var(--ai-pill-width, min(440px, calc(100vw - var(--pill-inset) - 32px))); }
-.ai-knob-hint { position: absolute; right: 8px; bottom: calc(100% + 6px); margin: 0; padding: 4px 10px; border-radius: var(--radius); background: var(--ink); color: var(--bg); font-size: var(--text-xs); white-space: nowrap; pointer-events: none; }
-.ai-pill-ask:not(:focus-within, :has(textarea:not(:placeholder-shown))) { width: 36px; height: 36px; cursor: pointer; }
-.ai-pill-ask:not(:focus-within, :has(textarea:not(:placeholder-shown))) .composer-box { width: 36px; height: 36px; padding: 0; justify-content: center; align-items: center; border-radius: 50%; }
-@media (hover: hover) and (pointer: fine) { .ai-pill-ask:not(:focus-within, :has(textarea:not(:placeholder-shown))):hover .composer-box { border-color: var(--line-strong); } }
-.ai-pill-ask:not(:focus-within, :has(textarea:not(:placeholder-shown))) textarea { position: absolute; width: 1px; height: 1px; min-height: 0; padding: 0; opacity: 0; pointer-events: none; }
-.ai-pill-ask:not(:focus-within, :has(textarea:not(:placeholder-shown))) :is(.ai-with, .ai-knob, .composer-send) { display: none; }
-.ai-pill-ask:not(:focus-within, :has(textarea:not(:placeholder-shown))) .composer-tools > svg { margin: 0; }
-/* Today's write box and a canvas's top bar hold the ask entry, so the
-   folded button is not drawn over them. Its field stays focusable for Mod+J
-   and their Ask buttons, and opens above any bar under it. */
-body:has(.today-tray .composer, .canvas-page) .ai-pill-ask:not(:focus-within, :has(textarea:not(:placeholder-shown))) { opacity: 0; pointer-events: none; }
-/* Opening reveals the field from the round button at the right edge. A clip
-   repaints; animating width would lay the page out on every frame. */
-.ai-pill-ask:is(:focus-within, :has(textarea:not(:placeholder-shown))) { animation: ai-pill-open 160ms var(--ease-out); }
-@keyframes ai-pill-open { from { clip-path: inset(0 0 0 calc(100% - 36px) round 999px); } to { clip-path: inset(0 round 999px); } }
-@media (prefers-reduced-motion: reduce) { .ai-pill-ask { animation: none; } }
-[data-motion="off"] .ai-pill-ask { animation: none; }
-.ai-pill-ask textarea { max-height: 4lh; }
-.ai-pill-ask .ai-with { flex: 0 1 auto; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-xs); color: var(--ink-3); }
-.ai-card { position: fixed; left: 0; top: 0; z-index: var(--z-fixed); display: flex; flex-direction: column; width: 300px; max-height: min(420px, 60vh); border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--bg); box-shadow: var(--shadow); will-change: transform; animation: ai-card-in 160ms var(--ease-out); }
-.ai-card:focus-within { border-color: color-mix(in srgb, var(--accent) 50%, var(--line)); }
-.ai-card:focus { outline: none; }
-@keyframes ai-card-in { from { opacity: 0; } }
-.ai-card-head { display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 4px 0 10px; border-bottom: 1px solid var(--line); font-size: var(--text-xs); color: var(--ink-3); cursor: grab; user-select: none; touch-action: none; }
-.ai-card-head .ctx { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--ink-2); }
-.ai-card-head .ctx:has(+ .ai-others) { flex: 0 1 auto; }
-.ai-others { position: relative; flex: none; margin-right: auto; border-radius: var(--radius-sm); color: var(--ink-3); white-space: nowrap; cursor: default; }
-.ai-others:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
-.ai-others::after { content: attr(data-tip); position: absolute; left: 0; top: calc(100% + 6px); z-index: var(--z-raised); display: none; width: max-content; max-width: 240px; padding: 4px 8px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); box-shadow: var(--shadow); color: var(--ink-2); font-weight: 400; white-space: pre-line; pointer-events: none; }
-.ai-others:is(:hover, :focus-visible)::after { display: block; }
-.ai-sealed { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 6px; margin: 0; padding: 4px 10px; font-size: var(--text-xs); color: var(--ink-3); }
-.ai-sealed .ai-link { padding: 0; font-size: inherit; }
-.ai-consent { padding: 4px 8px 0; font-size: var(--text-xs); }
 .ai-picked { outline: 2px solid var(--accent) !important; outline-offset: 1px; }
-.ai-card-head .away { display: none; padding: 0; text-decoration: none; color: var(--accent-text); }
-.ai-card[data-away] .ai-card-head .away { display: inline; }
-.ai-card[data-folded] > :not(.ai-card-head) { display: none; }
-.ai-card[data-folded] .ai-card-head { border-bottom: 0; }
-.ai-card-head .x { width: 24px; height: 24px; min-width: 24px; min-height: 24px; padding: 0; border: 0; border-radius: var(--radius-sm); background: none; color: var(--ink-3); font-size: var(--text-lg); line-height: 1; cursor: pointer; }
-@media (hover: hover) and (pointer: fine) { .ai-card-head .x:hover { background: var(--state-hover); color: var(--ink); } }
-.ai-card-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 6px 10px; }
-.ai-card-body:empty { display: none; }
-.ai-card > .ai-ask { width: auto; margin: 0 8px 8px; }
-.ai-card-stack { position: absolute; left: 0; right: 0; bottom: 100%; display: flex; flex-direction: column-reverse; }
-.ai-card-stack .layer { display: block; box-sizing: border-box; height: 20px; margin: 0 calc(10px + var(--i) * 8px) -1px; padding: 0 10px; border: 1px solid var(--line); border-bottom: 0; border-radius: var(--radius) var(--radius) 0 0; background: var(--surface-2); color: var(--ink-3); font: inherit; font-size: var(--text-2xs); line-height: 19px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; opacity: calc(1 - var(--i) * 0.3); }
-.ai-card-stack .layer::before { content: "› "; }
-@media (hover: hover) and (pointer: fine) { .ai-card-stack .layer:hover { color: var(--ink); opacity: 1; } }
-.ai-card > .ai-knob { position: absolute; right: -12px; top: 50%; transform: translateY(-50%); }
-/* A menu or picker open on the screen goes over the cards and their lines. */
-.app:has(.content :is(.tray, .pick ul, .ext-more-items)) :is(.ai-card, .ai-wires) { z-index: var(--z-sticky); }
 
-/* Command box and its notice. */
-.ai-command { position: fixed; left: 50%; top: 12vh; z-index: var(--z-ai); transform: translateX(-50%); display: flex; flex-direction: column; width: min(560px, calc(100vw - 32px)); max-height: 70vh; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--bg); box-shadow: var(--shadow); }
-.ai-command-scrim { position: fixed; inset: 0; z-index: calc(var(--z-ai) - 1); background: var(--scrim); }
-.ai-command > .ai-ask textarea { font-size: var(--text-md); }
-.ai-command-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; margin-top: 8px; }
-.ai-receipt { position: fixed; left: 16px; bottom: 36px; z-index: var(--z-ai); display: flex; align-items: center; gap: 8px; max-width: min(480px, calc(100vw - 32px)); padding: 8px 10px 8px 12px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--bg); box-shadow: var(--shadow); font-size: var(--text-sm); animation: ai-card-in 160ms var(--ease-out); }
-.ai-receipt .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ai-receipt .ai-link { flex: none; padding: 0; text-decoration: none; color: var(--accent-text); }
-
-/* In place: the ask line in the status bar. */
-.app > .status .ai-status-ask { position: relative; display: flex; align-items: center; gap: 6px; min-width: 0; }
-.ai-status-ask .ai-mark { flex: none; color: var(--ink-3); }
-/* One line of the status bar: the box keeps the bar's height. */
-.ai-status-ask .ai-ask { --send: 18px; --composer-inset: 1px; width: 240px; }
-.ai-status-ask .ai-ask:focus-within { width: 360px; }
-.ai-status-ask .composer-send { display: none; }
-.ai-status-ask .ai-ask textarea { min-height: 0; max-height: 18px; padding: 1px 6px; font-size: var(--text-xs); line-height: 16px; field-sizing: fixed; }
-.ai-status-ask .ai-proposal-bar { margin: 0; padding: 0; border: 0; background: none; }
-.ai-status-ask .ai-proposal-bar .label { max-width: 40ch; }
-.ai-status-ask .ai-proposal-list { position: absolute; right: 0; bottom: calc(100% + 6px); z-index: var(--z-fixed); width: min(420px, 90vw); max-height: 50vh; overflow-y: auto; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); box-shadow: var(--shadow); }
-.ai-pop { position: absolute; right: 0; bottom: calc(100% + 8px); z-index: var(--z-ai); width: min(440px, calc(100vw - 24px)); max-height: 55vh; overflow-y: auto; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--bg); box-shadow: var(--shadow); animation: ai-card-in 140ms var(--ease-out); }
-@media (prefers-reduced-motion: reduce) { .ai-card, .ai-command, .ai-receipt, .ai-pop { animation: none; } }
-[data-motion="off"] :is(.ai-card, .ai-command, .ai-receipt, .ai-pop) { animation: none; }
+/* The AI at work, in the status bar. */
+.app > .status .ai-working { color: var(--accent-text) !important; }
 
 /* Changes the AI proposes, shown on the records they change. */
 .ai-decide { display: inline-flex; align-items: center; gap: 4px; flex: none; }
@@ -3711,12 +3613,6 @@ main h1[tabindex="-1"]:focus { outline: none; }
 .ai-link-card:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .ai-link-card .title { font-size: var(--text-sm); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ai-link-card .site { font-size: var(--text-xs); color: var(--ink-3); }
-@media (max-width: 767.98px), (pointer: coarse) and (max-height: 500px) {
-  /* The command box's result line. --bnav-h is the bottom bar's height with
-     its safe-area padding, 0 while it is hidden. */
-  .ai-receipt { bottom: calc(max(var(--bnav-h, 0px), env(safe-area-inset-bottom)) + 16px); }
-}
-
 /* The Notes screen's heading; the gallery's own styles load with it
    (styles/note_gallery.css). */
 .notes-head { align-items: center; flex-wrap: nowrap; }

@@ -25,12 +25,16 @@ import { clock } from "../onboarding_plan";
 import type { Landed } from "./landed";
 import { hostFor } from "../extensions/hosts";
 import type { ExtensionReading } from "../extensions/host";
+import { askMode, setAskMode } from "../ask_mode";
+import { screenContext } from "../screen_context";
 
 // Imported when an answer shows: the home page draws this tray, and must not
 // load the AI bar with it.
 const Answer = lazy(() => import("./ai_bar").then((m) => ({ default: m.Answer })));
 // Imported with the first record the box makes.
 const LandedSheet = lazy(() => import("./landed").then((m) => ({ default: m.LandedSheet })));
+// Imported with the first question the box asks.
+const AnswerCard = lazy(() => import("./ai_answer").then((m) => ({ default: m.AnswerCard })));
 
 const noon = (date: string) => new Date(`${date}T12:00:00`);
 
@@ -45,7 +49,7 @@ export interface TrayAnswer { question: string; label: string; placeholder: stri
 // added to that day's note as written. Docked, it is today's tray opened
 // over the bottom of any page, with a close button.
 export function DayTray(props: {
-  store: Store; nav: Pick<Nav, "go" | "task" | "page" | "ai">; date: string; offset: number;
+  store: Store; nav: Pick<Nav, "go" | "task" | "page" | "ai" | "aiThread">; date: string; offset: number;
   route?: () => string; docked?: boolean; onClose?: () => void; children?: JSX.Element;
   // After the box's words are handed to the note, with what settles once
   // they are written and any AI reply to them has ended (the launcher
@@ -156,6 +160,12 @@ export function DayTray(props: {
   const placeholder = () => props.offset === 0 ? "Add to today's note"
     : props.offset < 0 ? `Add to ${props.offset === -1 ? "yesterday's" : "this day's"} note`
     : `Add to ${props.offset === 1 ? "tomorrow's" : "this day's"} note`;
+  // A thread started about a record says which.
+  const askPlaceholder = () => {
+    const t = store().ai.thread;
+    if (answerShown() && t.runs.length) return t.busy ? "Queue a message" : "Reply";
+    return t.label ? `Ask about ${t.label}` : "Ask AI";
+  };
   let input!: HTMLTextAreaElement;
   let log!: HTMLDivElement;
   const answering = () => props.answer ?? null;
@@ -163,6 +173,11 @@ export function DayTray(props: {
   // composerReadings picks. A pick holds until the box is emptied.
   const [draft, setDraft] = createSignal("");
   const [picked, setPicked] = createSignal<ReadingId | null>(null);
+  const aiOn = () => store().aiEnabled && !!props.nav.ai;
+  // Ctrl+J's ask mode. Only one tray is open to type in at a time.
+  const asking = () => askMode() && aiOn() && !answering();
+  // The answer to the last question asked here, above the box.
+  const [answerShown, setAnswerShown] = createSignal(false);
   const [wasm, setWasm] = createSignal(wasmLoaded());
   if (!wasm()) void wasmReady.then(() => setWasm(true), () => {});
   // Extension readings whose keyword starts the box; only then does the
@@ -176,7 +191,7 @@ export function DayTray(props: {
     if (answering() || !draft().trim()) return null;
     wasm();
     const extensions = named().map((r) => ({ id: readingId(r), label: r.name, preview: previews.latest?.get(readingId(r)) ?? null }));
-    return composerReadings(props.store, draft(), { ai: store().aiEnabled && !!props.nav.ai, day: isToday() ? null : props.date, extensions });
+    return composerReadings(props.store, draft(), { ai: aiOn(), day: isToday() ? null : props.date, extensions, asking: asking() });
   });
   const reading = (): ReadingId => {
     const r = read();
@@ -293,12 +308,16 @@ export function DayTray(props: {
     land({ kind: "event", id, attrs, undo });
     return true;
   }
-  // Asked in the AI's current conversation, which the AI's own surface shows.
+  // Asked in the AI's current conversation, with what was selected on the
+  // screen before the box took focus. The answer shows above the box.
   async function ask(text: string) {
-    const { collectContext } = await import("../ai_refs");
-    const route = props.route?.() ?? "today";
-    const sent = await props.store.ai.ask(text, collectContext(route, true), props.store.ai.thread.id);
-    if (sent) props.nav.ai?.();
+    const sent = await props.store.ai.ask(text, screenContext(props.route?.() ?? "today"), props.store.ai.thread.id);
+    // Ask mode holds while the answer shows, so the next words reply to it.
+    // The answer takes the place of a saved record's sheet, which would cover it.
+    if (sent) {
+      setLanded(null);
+      setAnswerShown(true);
+    }
     return sent;
   }
   function sendFiles(files: File[], text: string) {
@@ -343,7 +362,11 @@ export function DayTray(props: {
       {props.children}
       <Show when={isToday()}><CaptureConsent store={props.store} /></Show>
       <Show when={!archived()} fallback={<p class="tray-archived muted">This note is archived.</p>}>
-        <Composer placeholder={answering()?.placeholder ?? placeholder()} label={answering()?.label ?? (isToday() ? "Write to today's note" : `Write to ${heading().toLowerCase()}`)}
+        {/* Asking about a record shows what it is, and what is sent of it, before the first answer. */}
+        <Show when={aiOn() && (answerShown() || (asking() && !!store().ai.thread.label))}>
+          <AnswerCard store={props.store} nav={props.nav} route={props.route ?? (() => "today")} onClose={() => { setAnswerShown(false); setAskMode(false); }} onOpen={(id) => props.nav.aiThread?.(id)} focusBox={() => input?.focus()} />
+        </Show>
+        <Composer placeholder={answering()?.placeholder ?? (asking() ? askPlaceholder() : placeholder())} label={answering()?.label ?? (isToday() ? "Write to today's note" : `Write to ${heading().toLowerCase()}`)}
           ref={(el) => (input = el)} onSend={(text) => answering()?.send(text) ?? run(text)} onChange={change} onTab={cycle}
           below={<Show when={read()}>{(r) => (<>
             <ReadingChips readings={r().list} value={reading()} onChange={setPicked} onRun={() => input.form?.requestSubmit()} />
@@ -351,7 +374,7 @@ export function DayTray(props: {
               <p class="tray-preview" aria-live="polite"><strong>{p().head}</strong><Show when={p().parts.length}><span>{p().parts.join(" · ")}</span></Show></p>
             )}</Show>
           </>)}</Show>}
-          onEscape={landed() ? () => setLanded(null) : answering()?.cancel} onFiles={isToday() && !answering() ? sendFiles : undefined} attach={(send) => (attach = send)}
+          onEscape={landed() ? () => setLanded(null) : asking() || answerShown() ? () => { setAskMode(false); setAnswerShown(false); } : answering()?.cancel} onFiles={isToday() && !answering() ? sendFiles : undefined} attach={(send) => (attach = send)}
           context={answering() && (<>
             <p>{answering()!.question}</p>
             <IconButton label="Stop answering" size="sm" onClick={() => { answering()?.cancel(); input.focus(); }}><X size={16} /></IconButton>
@@ -359,9 +382,9 @@ export function DayTray(props: {
           tools={<>
             <Show when={isToday() && !answering()}><FileTools attach={(files) => attach?.(files)} /></Show>
             {/* The ask entry, in place of the round button that floated over the box. */}
-            <Show when={store().aiEnabled && props.nav.ai}>{(ai) => (
-              <IconButton label="Ask AI" title={`Ask AI (${keyLabel("Mod+J")})`} class="composer-tool" onClick={() => ai()()}><MessageSquare size={18} aria-hidden="true" /></IconButton>
-            )}</Show>
+            <Show when={aiOn() && !answering()}>
+              <IconButton label="Ask AI" title={`Ask AI (${keyLabel("Mod+J")})`} class="composer-tool" pressed={asking()} onClick={() => { setAskMode(!asking()); input.focus(); }}><MessageSquare size={18} aria-hidden="true" /></IconButton>
+            </Show>
           </>} />
       </Show>
       <Show when={landed()}>

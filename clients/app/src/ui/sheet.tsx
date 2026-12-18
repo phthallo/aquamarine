@@ -55,7 +55,7 @@ export function Sheet(props: {
     <DialogPrimitive.Root open={props.open} onOpenChange={(open) => { if (!open) props.onClose() }} modal={false}>
       <DialogPrimitive.Portal>
         <DialogPrimitive.Content ref={(el) => (content = el)}
-          class={cn("uc-sheet-panel", props.class)} data-side={wide() ? "right" : "bottom"} style={`--uc-sheet-lift: ${lift()}px`}
+          class={cn("uc-sheet-panel", props.class)} data-side={wide() ? "right" : "bottom"} data-nonmodal="" style={`--uc-sheet-lift: ${lift()}px`}
           aria-label={props.title}
           onOpenAutoFocus={(e: Event) => e.preventDefault()}
           onCloseAutoFocus={(e: Event) => e.preventDefault()}

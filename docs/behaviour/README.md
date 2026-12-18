@@ -242,7 +242,7 @@ Documents are grouped by how the user meets them. Each line is one planned docum
 
 - search/search.md: searching pages, tasks and records.
 - search/ask.md: asking a question about the workspace's notes.
-- ai/ai-bar.md: the AI bar (Ctrl+J), a conversation, the answer.
+- ai/ai-bar.md: asking the AI (Ctrl+J), the answer card above the composer, a conversation.
 - ai/proposed-actions.md: actions the AI proposes, applying and undoing them.
 - ai/models-and-servers.md: choosing a provider and model, adding MCP servers for the AI.
 - ai/ai-history.md: past conversations and their records.

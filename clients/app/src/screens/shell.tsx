@@ -10,7 +10,8 @@ import { DayTray } from "./today_tray";
 import { MAX_PICKED, createPicks, pointedRef, pointTargets, recordAt, trackPointer, type Pointed } from "../point_context";
 import { selectedRefs } from "../views/selection";
 import { mergeContext } from "../ai_session";
-import { effectiveAiLayout, savedAiLayout } from "../ai_layout";
+import { askMode, setAskMode } from "../ask_mode";
+import { keepScreenContext, trackScreenContext } from "../screen_context";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 import { setComposeEntry } from "~/ui/composer";
@@ -61,12 +62,8 @@ const prefetchSettings = () => preloadRoutes(["settings"]);
 
 // Loaded apart from the startup scripts (script/bundle-size.mjs): the AI
 // surfaces only with the AI on, the notifications panel once opened.
-const aiLayouts = () => import("./ai_layouts");
 const AiBar = lazy(() => import("./ai_bar").then((m) => ({ default: m.AiBar })));
 const RecordMenu = lazy(() => import("./record_menu").then((m) => ({ default: m.RecordMenu })));
-const AnchoredAi = lazy(() => aiLayouts().then((m) => ({ default: m.AnchoredAi })));
-const CommandAi = lazy(() => aiLayouts().then((m) => ({ default: m.CommandAi })));
-const InPlaceAi = lazy(() => aiLayouts().then((m) => ({ default: m.InPlaceAi })));
 const Notifications = lazy(() => import("./notifications").then((m) => ({ default: m.Notifications })));
 const prefetchNotifications = () => void Notifications.preload();
 
@@ -145,8 +142,10 @@ export interface Nav {
   // Opens a tab's route the way the click in progress asks: in the current
   // tab, or a new tab on a double click. Outside a click, in a new tab.
   open(path: string, extra?: Record<string, unknown>): void;
-  // Shows the AI bar.
+  // Focuses the composer with its words read as a question for the AI.
   ai?(): void;
+  // Shows the whole of one AI conversation.
+  aiThread?(thread: string): void;
 }
 
 // Reached from a task or the palette, and from the sidebar once shown there.
@@ -208,8 +207,7 @@ export function Shell(props: { store: Store }) {
     if (open) void import("../views/generic/screen").then((m) => setViewCommands(m.savedViewCommands(s, nav)));
   }));
   const [keysOpen, setKeysOpen] = createSignal(false);
-  // The docked bar and the command box open and close; the other layouts
-  // are always there and only take focus.
+  // The whole of one conversation, opened from an answer's "Open in AI".
   const [aiOpen, setAiOpen] = createSignal(false);
   // Today's tray docked under the current page. Where the page shows
   // today's tray on screen, its write box takes focus instead; a Today page
@@ -232,32 +230,31 @@ export function Shell(props: { store: Store }) {
   // `:root[data-phone="on"]` rather than repeating the media query.
   createEffect(() => { document.documentElement.dataset.phone = narrow() ? "on" : "off"; });
   onCleanup(() => { delete document.documentElement.dataset.phone; });
-  const aiLayout = createMemo(() => effectiveAiLayout(savedAiLayout(), narrow()));
-  createEffect(on(aiLayout, () => setAiOpen(false), { defer: true }));
-  const opens = () => aiLayout() === "docked" || aiLayout() === "command";
-  let focusAi: (() => void) | undefined;
-  let focusBar: (() => void) | undefined;
-  // Only the layout with cards beside records offers this.
-  let point: ((targets: Pointed[]) => void) | undefined;
-  const pointAi = () => (s.aiEnabled && aiLayout() === "anchored" ? point : undefined);
-  const registerAi = (focus: () => void, given?: (targets: Pointed[]) => void) => { focusAi = focus; point = given; };
-  const openAi = () => {
-    if (aiOpen() && aiLayout() === "anchored") focusBar?.();
-    else if (aiOpen() || !opens()) focusAi?.();
-    else setAiOpen(true);
+  trackScreenContext(route);
+  // Ctrl+J: the composer in ask mode; its answer shows above it.
+  const askIn = () => {
+    if (!inAi(document.activeElement) && !document.activeElement?.closest(".today-tray")) keepScreenContext(route());
+    setAiOpen(false);
+    setAskMode(true);
+    openTray();
   };
-  // Other layouts ask in a new thread of their own about the records.
+  // A question about no record in particular leaves a closed conversation
+  // about one, which stays in the full view and History.
+  const openAi = () => {
+    if (s.ai.thread.label && !askMode()) s.ai.branch();
+    askIn();
+  };
+  // Asks in a new thread of its own about the records.
   const askAbout = (targets: Pointed[]) => {
-    const point = pointAi();
-    if (point) return point(targets);
     const [first, ...rest] = targets;
     if (!first) return;
-    asked = s.ai.branch({ context: rest.reduce((c, p) => mergeContext(c, p.context), first.context), label: first.label, kind: first.kind, route: first.route, spot: first.spot, noteText: targets.some((p) => p.noteText) }).id;
-    openAi();
+    const others = rest.length ? rest.map((p) => p.label) : undefined;
+    asked = s.ai.branch({ context: rest.reduce((c, p) => mergeContext(c, p.context), first.context), label: first.label, kind: first.kind, others, route: first.route, spot: first.spot, noteText: targets.some((p) => p.noteText) }).id;
+    askIn();
   };
   // Closed without a message, that thread goes, so the next one isn't about the record.
   let asked: string | undefined;
-  createEffect(on(aiOpen, (open) => {
+  createEffect(on(askMode, (open) => {
     if (open || !asked) return;
     const thread = s.ai.find(asked);
     asked = undefined;
@@ -313,13 +310,13 @@ export function Shell(props: { store: Store }) {
     document.removeEventListener("keyup", onSpaceUp, true);
     picks.clear();
   });
-  // The thread a card was opened in full on; the bar closes with it.
+  // The thread opened in full; the conversation closes with it.
   const [expanded, setExpanded] = createSignal<string>();
   const expand = (id: string) => { setExpanded(id); setAiOpen(true); };
   createEffect(() => {
     store();
     const id = expanded();
-    if (id && aiOpen() && aiLayout() === "anchored" && !s.ai.find(id)) setAiOpen(false);
+    if (id && aiOpen() && !s.ai.find(id)) setAiOpen(false);
   });
   const [notifOpen, setNotifOpen] = createSignal(false);
   // The sidebar as a drawer over the content, on narrow screens.
@@ -378,7 +375,8 @@ export function Shell(props: { store: Store }) {
     capture: () => openTray(),
     openTab: (path, extra) => ws.openTab(path, extra),
     open: (path, extra) => opener.open({ path, extra }, () => ws.openTab(path, extra)),
-    ai: () => openAi()
+    ai: () => openAi(),
+    aiThread: (thread) => expand(thread)
   };
   followLauncher(nav);
   const [eink, setEink] = createSignal(einkOn());
@@ -552,7 +550,8 @@ export function Shell(props: { store: Store }) {
     const mod = e.ctrlKey || e.metaKey;
     const web = webKey(e);
     const captureKey = web === "n" || (desktopKeys() && mod && e.key === "n");
-    if (document.querySelector("dialog[open], [role=dialog]")) return;
+    // A sheet leaves the page usable, so the app's keys still work beside it.
+    if (document.querySelector("dialog[open], [role=dialog]:not([data-nonmodal])")) return;
     // The key that opened the tray closes it, also from its write box.
     if (captureKey && chatOpen()) {
       e.preventDefault();
@@ -581,20 +580,19 @@ export function Shell(props: { store: Store }) {
     }
     if (mod && e.key.toLowerCase() === "j" && s.aiEnabled) {
       e.preventDefault();
-      // From inside the bar it folds away; from the screen it opens or takes focus.
-      // A card the key opened has focus, so from an empty AI field the
-      // pointer still counts; a frame relays its keys from its iframe.
+      // From the whole conversation it folds away; elsewhere it focuses the
+      // composer in ask mode, about the records picked, selected or under
+      // the pointer, if any.
+      // A frame relays its keys from its iframe.
       const fromAi = inAi(e.target);
       const active = document.activeElement;
-      const drafting = fromAi && active instanceof HTMLTextAreaElement && !!active.value.trim();
+      // From a box with words in it the key asks about them, not what is under the pointer.
+      const drafting = active instanceof HTMLTextAreaElement && !!active.value.trim();
       const marked = picks.pointed(route());
       const picked = marked.length ? marked : selectedRefs().slice(0, MAX_PICKED).flatMap((ref) => pointedRef(ref, "", route()) ?? []);
-      const targets = picked.length || (pointAi() && !drafting) ? pointTargets({ picked, under: pointer.element(), focused: fromAi ? null : active, route: route() }) : [];
+      const targets = picked.length || !drafting ? pointTargets({ picked, under: pointer.element(), focused: fromAi ? null : active, route: route() }) : [];
       picks.clear();
-      // Pressed again over the record an empty card is about, the key closes that card.
-      const current = s.ai.thread;
-      const idle = !current.runs.length && !current.busy && !current.queued.length && !current.error;      if (targets.length === 1 && idle && !drafting && current.anchor && current.anchor === targets[0]!.anchor) s.ai.close(current.id);
-      else if (targets.length) askAbout(targets);
+      if (targets.length) askAbout(targets);
       else if (aiOpen() && fromAi) setAiOpen(false);
       else openAi();
       return;
@@ -911,7 +909,7 @@ export function Shell(props: { store: Store }) {
   // More. Waiting changes are counted once, on Today's Needs you.
   const aiActivity = () => {
     const ai = store().ai;
-    if (!opens() || aiOpen() || !store().aiEnabled || !ai.working) return null;
+    if (aiOpen() || !store().aiEnabled || !ai.working) return null;
     return "Working…";
   };
   const aiBadge = () => (aiActivity() ? { text: "", label: "AI working" } : undefined);
@@ -1067,16 +1065,9 @@ export function Shell(props: { store: Store }) {
       <Show when={chatOpen() && (store().today?.date || isoDate(new Date()))} keyed>{(date) => (
         <DayTray store={s} nav={nav} date={date} offset={0} route={route} docked onClose={() => setChatOpen(false)} />
       )}</Show>
-      {/* Docked, or a card opened in full from the beside-changes layout. */}
-      <Show when={aiOpen() && store().aiEnabled && (aiLayout() === "docked" || aiLayout() === "anchored")}>
-        <AiBar store={s} nav={nav} route={route} onClose={() => setAiOpen(false)} thread={aiLayout() === "anchored" ? expanded() : undefined}
-          register={(focus) => { if (aiLayout() === "docked") registerAi(focus); else focusBar = focus; }} />
-      </Show>
-      <Show when={store().aiEnabled && aiLayout() === "anchored"}>
-        <AnchoredAi store={s} nav={nav} route={route} register={registerAi} onExpand={expand} chatOpen={aiOpen()} />
-      </Show>
-      <Show when={store().aiEnabled && aiLayout() === "command"}>
-        <CommandAi store={s} nav={nav} route={route} open={aiOpen()} onOpen={() => setAiOpen(true)} onClose={() => setAiOpen(false)} register={registerAi} />
+      {/* A conversation opened in full from its answer. */}
+      <Show when={aiOpen() && store().aiEnabled}>
+        <AiBar store={s} nav={nav} route={route} onClose={() => setAiOpen(false)} thread={expanded()} />
       </Show>
       <Show when={!narrow()}>
       <footer class="status">
@@ -1089,15 +1080,8 @@ export function Shell(props: { store: Store }) {
           <button type="button" class="update" title={`Reload to get the latest version. ${versionsTitle()}`} onClick={reloadApp}><span class="dot" aria-hidden="true" />Reload to update</button>
         </Show>
         <span class="spacer" />
-        <Show when={store().aiEnabled && aiLayout() === "inplace"}>
-          <InPlaceAi store={s} nav={nav} route={route} register={registerAi} />
-        </Show>
-        <Show when={aiActivity()} fallback={
-          <Show when={store().aiEnabled && aiLayout() === "docked" && !aiOpen()}>
-            <button type="button" class="ai-pill" title={`Show the AI (${keyLabel("Mod+J")})`} onClick={() => setAiOpen(true)}>Ask AI</button>
-          </Show>
-        }>{(text) => (
-          <button type="button" class="ai-pill" title={`Show the AI (${keyLabel("Mod+J")})`} onClick={() => setAiOpen(true)}>{text()}</button>
+        <Show when={aiActivity()}>{(text) => (
+          <button type="button" class="ai-working" title={`Show the conversation (${keyLabel("Mod+J")})`} onClick={() => setAiOpen(true)}>{text()}</button>
         )}</Show>
         <Show when={store().runningFocus}>{(f) => (
           <a href="#/focus" aria-current={current("focus")} class="running" {...draggable({ type: "route", route: "focus" }, "Focus")}><Timer size={12} />{f().task_title || "Focus"}</a>

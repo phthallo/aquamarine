@@ -15,7 +15,6 @@ import { AddForm, Field, FormActions, LoadState, MoreMenu, NEEDS_AI, Row, Switch
 import { ManagersOnly, PrefRow } from "./prefs";
 import { aiEndpoints, aiEndpointsChanged, endpointsSentence, notesSealed, saveAiSuggestions, saveAutonomy, savedAiHosts, savedAiSuggestions, savedAutonomy, saveSuggestions, suggestionsOn, mistakeChecksOn, saveMistakeChecks, suggestionSaves, aiSuggestionsOn } from "../../suggest_setting";
 import { POLICY_KINDS, type Autonomy, type PolicyKind } from "../../suggest_policy";
-import { AI_LAYOUTS, saveAiLayout, savedAiLayout, type AiLayout } from "../../ai_layout";
 import { saveSums, sumsOn } from "../../line_values/setting";
 import { handwritingOn, saveHandwriting } from "../../ink/setting";
 import { fitText } from "~/lib/fit_text";
@@ -84,11 +83,6 @@ export function AiSettingsPanel(props: { store: Store }) {
         <div class="group">
           <Row label="Use AI" hint={`${keyLabel("Mod+J")} opens the AI.`}>
             <Switch checked={moving() ?? s().ai_enabled} onChange={toggle}><SwitchControl size="sm" label="Use AI"><SwitchThumb /></SwitchControl></Switch>
-          </Row>
-          <Row label="Layout" hint="Set per device.">
-            <select aria-label="AI layout" value={savedAiLayout()} onChange={(e) => saveAiLayout(e.currentTarget.value as AiLayout)}>
-              <For each={AI_LAYOUTS}>{([value, label]) => <option value={value}>{label}</option>}</For>
-            </select>
           </Row>
           <Row label="Instructions" hint="Sent with every request." block>
             <textarea class="instructions" rows={4} aria-label="Instructions" value={s().ai_instructions} placeholder={s().ai_instructions_default} ref={(el) => queueMicrotask(() => fitText(el))}

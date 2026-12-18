@@ -62,12 +62,12 @@ async function preloadEditor(store: Store) {
   import("./screens/rich_editor").catch(() => {});
 }
 
-// The shell loads the notifications panel and the AI bar on first open;
+// The shell loads the notifications panel and the AI answer on first open;
 // fetched while idle, they open at once. A failure is left for the open.
 function preloadPanels(store: Store) {
   if (!store.signedIn || !store.hasWorkspace) return;
   import("./screens/notifications").catch(() => {});
-  if (store.aiEnabled) import("./screens/ai_bar").catch(() => {});
+  if (store.aiEnabled) import("./screens/ai_answer").catch(() => {});
 }
 
 // Runs `then` once the store has lists, from this device's copy or the
@@ -154,9 +154,6 @@ async function bootApp(store: Store) {
 
   if (!inTauri()) adoptPathRoute();
   preloadScreens(store);
-  // With the AI on, the shell draws an AI layout at once; it loads apart
-  // from the startup scripts, so its fetch starts here, not at mount.
-  if (store.aiEnabled) import("./screens/ai_layouts").catch(() => {});
   render(() => <App store={store} />, document.getElementById("app")!);
   if (!inTauri()) showFlash();
   afterFirstLists(store, () => {

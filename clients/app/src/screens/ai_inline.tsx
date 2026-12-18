@@ -34,8 +34,9 @@ export function marks(action: AiAction) {
 // Answers false when neither is on screen.
 export function revealOnScreen(action: AiAction, root: ParentNode = document) {
   const target = targetOf(action);
-  const el = root.querySelector<HTMLElement>(`.content [data-ai-action="${action.id}"]`)
-    || (target ? root.querySelector<HTMLElement>(`.content [data-ref="${target.kind}:${target.id}"]`) : null);
+  // Not the answer card's own copy, which sits inside the page.
+  const onPage = (selector: string) => [...root.querySelectorAll<HTMLElement>(`.content ${selector}`)].find((el) => !el.closest("[data-ai-ui]")) ?? null;
+  const el = onPage(`[data-ai-action="${action.id}"]`) || (target ? onPage(`[data-ref="${target.kind}:${target.id}"]`) : null);
   if (!el) return false;
   el.scrollIntoView?.({ block: "nearest" });
   el.classList.remove("ai-flash");

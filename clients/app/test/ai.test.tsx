@@ -81,11 +81,8 @@ function aiServer(servers: any[] = [], done: Record<string, unknown> = {}, provi
   return { server, ai, fetch, settings };
 }
 
-// These cover the docked bar; the other layouts are in ai_layouts.test.tsx.
-beforeEach(() => localStorage.setItem("aquamarine.ai_layout", "docked"));
 afterEach(() => {
   cleanup();
-  localStorage.removeItem("aquamarine.ai_layout");
   document.getElementById("note")?.remove();
   location.hash = "";
 });
@@ -102,7 +99,7 @@ describe("AI", () => {
     // With AI off the AI key opens search instead (palette.test.tsx); closed again here.
     fireEvent.keyDown(document, { key: "j", ctrlKey: true });
     await wait();
-    expect(document.querySelector(".ai-bar")).toBeNull();
+    expect(document.querySelector(".ai-answer, .ai-bar")).toBeNull();
     expect(ai).toEqual([]);
     fireEvent.keyDown(document.activeElement!, { key: "Escape" });
     await wait();
@@ -118,38 +115,49 @@ describe("AI", () => {
     range.selectNodeContents(row);
     getSelection()!.removeAllRanges();
     getSelection()!.addRange(range);
+    // The composer docks in ask mode; the selection made before it goes with the question.
     fireEvent.keyDown(document, { key: "j", ctrlKey: true });
     await wait();
-    const bar = document.querySelector<HTMLElement>(".ai-bar")!;
-    const chips = () => [...bar.querySelectorAll<HTMLButtonElement>(".ai-chips .chip")];
-    expect(chips().map((c) => [c.textContent, c.getAttribute("aria-pressed")])).toEqual([["Selection: “Buy milk”", "true"], ["1 task", "true"]]);
-
-    const input = bar.querySelector("textarea")!;
+    const input = document.activeElement as HTMLTextAreaElement;
+    expect(input.closest(".today-tray")).not.toBeNull();
+    expect(input.placeholder).toBe("Ask AI");
     fireEvent.input(input, { target: { value: "rename this to oat milk" } });
     fireEvent.keyDown(input, { key: "Enter" });
     await wait();
-    expect(ai.at(-1)).toEqual({ method: "POST", path: "/ai/runs", body: { prompt: "rename this to oat milk", context: { screen: "tasks", selection: "Buy milk", task_ids: ["t1"] } } });
-    expect(bar.querySelector(".ai-stop")).not.toBeNull();
+    expect(ai.at(-1)).toMatchObject({ method: "POST", path: "/ai/runs", body: { prompt: "rename this to oat milk", context: { screen: "tasks", selection: "Buy milk", task_ids: ["t1"] } } });
+    // The answer loads with the first question.
+    const card = await vi.waitFor(() => document.querySelector<HTMLElement>(".today-tray .ai-answer") ?? Promise.reject(new Error("no answer")));
+    expect(card.querySelector(".ai-stop")).not.toBeNull();
     await wait(400);
     expect(ai.at(-1)!.path).toBe("/ai/runs/r1");
-    expect(bar.querySelector(".ai-reply")!.textContent).toContain("Renamed it.");
+    expect(card.querySelector(".ai-reply")!.textContent).toContain("Renamed it.");
 
-    // The list shows the rename on the task's row, so the bar links to it rather than repeating its buttons.
-    await vi.waitFor(() => expect(bar.querySelector(".ai-to-rows")?.textContent).toBe("1 task below ↓"));
-    expect(bar.querySelector(".ai-item")).toBeNull();
+    // The list shows the rename on the task's row, so the answer links to it rather than repeating its buttons.
+    await vi.waitFor(() => expect(card.querySelector(".ai-to-rows")?.textContent).toBe("1 task below ↓"));
+    expect(card.querySelector(".ai-item")).toBeNull();
     fireEvent.click([...document.querySelectorAll('.content [data-ai-action="x1"] button')].find((b) => b.textContent === "Change task")!);
-    // The bar lists the change again a frame after the card stops showing it as waiting.
-    await vi.waitFor(() => expect(bar.querySelector(".ai-item .state")?.textContent).toBe("Changed"));
+    // The answer lists the change again a frame after the row stops showing it as waiting.
+    await vi.waitFor(() => expect(card.querySelector(".ai-item .state")?.textContent).toBe("Changed"));
     expect(ai.at(-1)!.path).toBe("/ai/actions/x1/apply");
 
-    // A reply carries the screen's context too, less the parts switched off.
-    fireEvent.click(chips()[1]);
-    expect(chips()[1].getAttribute("aria-pressed")).toBe("false");
-    fireEvent.input(input, { target: { value: "and the brand" } });
-    fireEvent.keyDown(input, { key: "Enter" });
+    // Open in AI shows the whole conversation, whose chips switch parts of the screen's context off.
+    fireEvent.click(button(card, "Open in AI"));
     await wait();
-    expect(ai.filter((r) => r.path === "/ai/runs").at(-1)!.body).toEqual({ prompt: "and the brand", conversation_id: "r1", context: { screen: "tasks", selection: "Buy milk" } });
-    expect(chips()[1].getAttribute("aria-pressed")).toBe("true");
+    const bar = await vi.waitFor(() => document.querySelector<HTMLElement>(".ai-bar") ?? Promise.reject(new Error("no conversation")));
+    const chips = () => [...bar.querySelectorAll<HTMLButtonElement>(".ai-chips .chip")];
+    const taskChip = () => chips().find((c) => c.textContent === "1 task")!;
+    await vi.waitFor(() => expect(taskChip()).toBeTruthy());
+    // A reply carries the screen's context too, less the parts switched off.
+    fireEvent.click(taskChip());
+    expect(taskChip().getAttribute("aria-pressed")).toBe("false");
+    const reply = bar.querySelector("textarea")!;
+    fireEvent.input(reply, { target: { value: "and the brand" } });
+    fireEvent.keyDown(reply, { key: "Enter" });
+    await wait();
+    const sent = ai.filter((r) => r.path === "/ai/runs").at(-1)!.body;
+    expect(sent).toMatchObject({ prompt: "and the brand", conversation_id: "r1", context: { screen: "tasks", selection: "Buy milk" } });
+    expect(sent.context.task_ids).toBeUndefined();
+    expect(taskChip().getAttribute("aria-pressed")).toBe("true");
     store.stop();
   });
 
@@ -164,12 +172,14 @@ describe("AI", () => {
     await wait();
     fireEvent.keyDown(document, { key: "j", ctrlKey: true });
     await wait();
-    const bar = document.querySelector<HTMLElement>(".ai-bar")!;
-    const input = bar.querySelector("textarea")!;
+    // Ctrl+J docks the composer in ask mode; the answer shows above it.
+    const input = document.activeElement as HTMLTextAreaElement;
+    const bar = { querySelector: (s: string) => document.querySelector(`.ai-answer ${s}`), querySelectorAll: (s: string) => document.querySelectorAll(`.ai-answer ${s}`) };
     fireEvent.input(input, { target: { value: "rename milk" } });
     fireEvent.keyDown(input, { key: "Enter" });
     await wait();
-    fireEvent.click(bar.querySelector<HTMLButtonElement>(".ai-stop")!);
+    // The answer loads with the first question.
+    fireEvent.click(await vi.waitFor(() => (bar.querySelector(".ai-stop") as HTMLButtonElement) ?? Promise.reject(new Error("no Stop"))));
     await wait(400);
     expect(ai.some((r) => r.method === "POST" && r.path === "/ai/runs/r1/cancel")).toBe(true);
     expect(bar.querySelector(".ai-stop")).toBeNull();
@@ -225,8 +235,9 @@ describe("AI", () => {
 
     fireEvent.keyDown(document, { key: "j", ctrlKey: true });
     await wait();
-    const bar = document.querySelector<HTMLElement>(".ai-bar")!;
-    const input = bar.querySelector("textarea")!;
+    // Ctrl+J docks the composer in ask mode; the answer shows above it.
+    const input = document.activeElement as HTMLTextAreaElement;
+    const bar = { querySelector: (s: string) => document.querySelector(`.ai-answer ${s}`), querySelectorAll: (s: string) => document.querySelectorAll(`.ai-answer ${s}`) };
     const type = (text: string) => { fireEvent.input(input, { target: { value: text } }); fireEvent.keyDown(input, { key: "Enter" }); };
     type("rename milk");
     await wait();
@@ -237,7 +248,7 @@ describe("AI", () => {
     expect([...bar.querySelectorAll(".ai-queued .ai-prompt")].map((p) => p.textContent)).toEqual(["and make it high priority", "never mind"]);
     expect(ai.filter((r) => r.path === "/ai/runs")).toHaveLength(1);
 
-    fireEvent.click(bar.querySelectorAll<HTMLButtonElement>(".ai-queued button")[1]);
+    fireEvent.click(bar.querySelectorAll(".ai-queued button")[1] as HTMLButtonElement);
     await wait(400);
     const sent = ai.filter((r) => r.path === "/ai/runs").map((r) => r.body);
     expect(sent.map((b) => b.prompt)).toEqual(["rename milk", "and make it high priority"]);
@@ -260,8 +271,9 @@ describe("AI", () => {
 
     fireEvent.keyDown(document, { key: "j", ctrlKey: true });
     await wait();
-    const bar = document.querySelector<HTMLElement>(".ai-bar")!;
-    const input = bar.querySelector("textarea")!;
+    // Ctrl+J docks the composer in ask mode; the answer shows above it.
+    const input = document.activeElement as HTMLTextAreaElement;
+    const bar = { querySelector: (s: string) => document.querySelector(`.ai-answer ${s}`), querySelectorAll: (s: string) => document.querySelectorAll(`.ai-answer ${s}`) };
     fireEvent.input(input, { target: { value: "add Ben Dixon" } });
     fireEvent.keyDown(input, { key: "Enter" });
     await wait(400);

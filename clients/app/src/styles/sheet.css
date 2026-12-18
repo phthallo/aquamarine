@@ -2,7 +2,8 @@
    --uc-sheet-width, --uc-sheet-bg, --uc-sheet-line and --uc-sheet-pad; each
    falls back to the app's tokens. --uc-sheet-lift is set by the sheet. */
 .uc-sheet-panel { position: fixed; z-index: var(--z-drawer); display: flex; flex-direction: column; gap: 12px; min-height: 0; padding: var(--uc-sheet-pad, 20px); background: var(--uc-sheet-bg, var(--surface)); color: var(--ink); box-shadow: var(--shadow); }
-.uc-sheet-panel[data-side="right"] { top: 0; right: 0; bottom: var(--uc-sheet-lift, 0px); width: min(var(--uc-sheet-width, 420px), 100vw); border-left: 1px solid var(--uc-sheet-line, var(--line)); }
+/* As tall as its content, above the box it lifts over, below the top bar. */
+.uc-sheet-panel[data-side="right"] { right: 0; bottom: var(--uc-sheet-lift, 0px); width: min(var(--uc-sheet-width, 420px), 100vw); max-height: calc(100dvh - var(--uc-sheet-lift, 0px) - 48px); border: 1px solid var(--uc-sheet-line, var(--line)); border-right: 0; border-radius: var(--radius-lg) 0 0 var(--radius-lg); }
 .uc-sheet-panel[data-side="bottom"] { left: 0; right: 0; bottom: var(--uc-sheet-lift, 0px); max-height: min(60dvh, calc(100dvh - var(--uc-sheet-lift, 0px) - 48px)); border-top: 1px solid var(--uc-sheet-line, var(--line)); border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
 .uc-sheet-head { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
 .uc-sheet-head > :first-child { flex: 1; min-width: 0; }

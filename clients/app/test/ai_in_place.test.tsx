@@ -32,8 +32,7 @@ async function ask(route: string, actions: any[], options: { fail?: Record<strin
   await store.refresh();
   await wait();
   fireEvent.keyDown(document, { key: "j", ctrlKey: true });
-  // The bar loads on first open.
-  const input = await waitFor(() => document.querySelector<HTMLTextAreaElement>(".ai-bar textarea") ?? Promise.reject(new Error("no AI bar")));
+  const input = await waitFor(() => askBox() ?? Promise.reject(new Error("no composer in ask mode")));
   fireEvent.input(input, { target: { value: "do it" } });
   fireEvent.keyDown(input, { key: "Enter" });
   // A loaded machine can take longer than one poll to finish the run.
@@ -42,24 +41,23 @@ async function ask(route: string, actions: any[], options: { fail?: Record<strin
   return { server, store, ai, applied: () => ai.requests.filter((r) => r.path.endsWith("/apply")).map((r) => r.path.split("/")[3]) };
 }
 
-// These cover the docked bar; the other layouts are in ai_layouts.test.tsx.
-beforeEach(() => localStorage.setItem("aquamarine.ai_layout", "docked"));
+// Ctrl+J focuses the composer with its words read as a question.
+const askBox = () => [...document.querySelectorAll<HTMLTextAreaElement>(".today-tray textarea")].find((t) => t.placeholder.startsWith("Ask"));
 afterEach(() => {
   cleanup();
-  localStorage.removeItem("aquamarine.ai_layout");
   document.getElementById("note")?.remove();
   location.hash = "";
 });
 
 describe("AI changes in place", () => {
-  it("shows a proposed task in the inbox after the bar is hidden, adds it on Add task and takes it back on Undo", async () => {
+  it("shows a proposed task in the inbox after the answer is closed, adds it on Add task and takes it back on Undo", async () => {
     const { server, store } = await ask("inbox", [task("a1", { title: "Call the dentist" })]);
 
-    fireEvent.keyDown(document.querySelector(".ai-bar textarea")!, { key: "Escape" });
+    fireEvent.keyDown(document.querySelector(".today-tray textarea")!, { key: "Escape" });
     await wait();
-    expect(document.querySelector(".ai-bar")).toBeNull();
+    expect(document.querySelector(".ai-answer")).toBeNull();
     // The waiting change is counted on Today's Needs you, not on the status bar.
-    expect(button(document, "Ask AI")).toBeTruthy();
+    expect(document.querySelector(".status .ai-proposal-bar")).toBeNull();
     const pending = content().querySelector<HTMLElement>(".task.ai-pending")!;
     expect(pending.textContent).toContain("Call the dentist");
     expect(server.state.tasks.map((t: any) => t.title)).toEqual(["Buy milk"]);
@@ -68,8 +66,6 @@ describe("AI changes in place", () => {
     await wait(60);
     expect(content().querySelector(".ai-pending")).toBeNull();
     expect(content().querySelector('[data-ref="task:t-a1"]')!.textContent).toContain("Call the dentist");
-    // Nothing waits any more, so the status bar only offers to show the AI.
-    expect(document.querySelector(".ai-pill")?.textContent).toBe("Ask AI");
 
     fireEvent.click(button(content().querySelector('[data-ref="task:t-a1"]')!, "Undo"));
     await wait(60);
@@ -148,8 +144,9 @@ describe("AI changes in place", () => {
       { type: "actions", items: [{ label: "Plan next week", prompt: "Plan my next week" }] },
       { type: "chart", text: "A chart this app can't draw" }
     ];
-    const { server, store, ai } = await ask("today", [task("a1", { title: "Pay rent" }), task("a2", { title: "Call landlord" })], { blocks });
-    const bar = document.querySelector<HTMLElement>(".ai-bar")!;
+    // On a screen that doesn't list the tasks, so the answer shows the change set itself.
+    const { server, store, ai } = await ask("settings", [task("a1", { title: "Pay rent" }), task("a2", { title: "Call landlord" })], { blocks });
+    const bar = document.querySelector<HTMLElement>(".ai-answer")!;
     expect([...bar.querySelectorAll(".ai-reply")].map((r) => r.textContent)).toEqual([expect.stringContaining("Nothing next week yet."), expect.stringContaining("A chart this app can't draw")]);
     expect(bar.querySelector(".ai-records-empty")!.textContent).toBe("Nothing scheduled");
     expect(bar.querySelector(".ai-records.chips .ai-ref")!.textContent).toBe("Home");
@@ -165,19 +162,20 @@ describe("AI changes in place", () => {
     expect(button(card, "Undo all")).toBeTruthy();
     expect([...card.querySelectorAll(".ai-item .state")].map((s) => s.textContent)).not.toContain("Added");
 
-    const input = bar.querySelector<HTMLTextAreaElement>("textarea")!;
+    // The composer under the answer keeps a half-typed message when a next step is clicked.
+    const input = document.querySelector<HTMLTextAreaElement>(".today-tray textarea")!;
     fireEvent.input(input, { target: { value: "half-typed" } });
     fireEvent.click(button(bar, "Plan next week"));
     await wait();
-    expect(ai.requests.filter((r: any) => r.path === "/ai/runs").at(-1)!.body).toEqual({ prompt: "Plan my next week", conversation_id: "r1", context: { screen: "today" } });
+    expect(ai.requests.filter((r: any) => r.path === "/ai/runs").at(-1)!.body).toEqual({ prompt: "Plan my next week", conversation_id: "r1", context: { screen: "settings" } });
     expect(input.value).toBe("half-typed");
     store.stop();
   });
 
   it("accepts only a set's ticked changes, and unticking a change unticks the ones that use it", async () => {
     const actions = [task("a1", { title: "Pack bags" }), task("a2", { title: "Book taxi" }), { ...task("a3", { title: "Tip driver" }), depends_on: ["a2"] }];
-    const { server, store, ai } = await ask("today", actions);
-    const card = document.querySelector<HTMLElement>(".ai-bar .ai-group")!;
+    const { server, store, ai } = await ask("settings", actions);
+    const card = document.querySelector<HTMLElement>(".ai-answer .ai-group")!;
     const tick = (title: string) => card.querySelector<HTMLInputElement>(`input[aria-label="Include Add task “${title}”"]`)!;
 
     fireEvent.click(tick("Book taxi"));
@@ -196,7 +194,7 @@ describe("AI changes in place", () => {
     const adds = Array.from({ length: 11 }, (_, n) => task(`a${n}`, { title: `Step ${n}` }));
     const rename = { id: "b1", tool: "tasks_update", summary: "Change task “Buy milk”", arguments: { id: "t1", title: "Buy oat milk" } };
     const { store } = await ask("today", [...adds, rename]);
-    const card = document.querySelector<HTMLElement>(".ai-bar .ai-group")!;
+    const card = document.querySelector<HTMLElement>(".ai-answer .ai-group")!;
     expect(card.querySelector(".uc-label")!.textContent).toBe("Add 11 tasks · change 1 task");
     expect(card.querySelector(".ai-item")).toBeNull();
 
@@ -216,7 +214,7 @@ describe("AI changes in place", () => {
     expect(content().querySelector(".ai-proposal-bar .label")!.textContent).toBe("Add 3 tasks");
     // The inbox list shows them, so the bar is one link to them, with no buttons of its own.
     await wait();
-    const group = document.querySelector<HTMLElement>(".ai-bar .ai-group")!;
+    const group = document.querySelector<HTMLElement>(".ai-answer .ai-group")!;
     expect(group.querySelector(".ai-to-rows")!.textContent).toBe("3 tasks below ↓");
     expect(group.querySelector(".ai-items, .ai-decide")).toBeNull();
     fireEvent.click(button(content(), "Add all"));

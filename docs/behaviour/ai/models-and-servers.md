@@ -2,7 +2,7 @@
 
 ## Summary
 
-The "AI" group of Settings has four tabs. "Behaviour" is where the user turns the assistant on ("Use AI"), picks its layout per device, writes instructions and sets the suggestions shown while writing. "Workflows" lists the user's workflows ([workflows](../workflows.md)). "History" lists past conversations ([AI history](ai-history.md)). "Models and tools" shows only rows that each open a subpage: "Models" (which model answers), "Decision model" (which model sorts paragraphs for suggestions, [note suggestions](note-suggestions.md)), "Web search" (which web search it may use), "MCP servers" (which remote tool servers it may call) and "Search answers" ([search answers](../settings/search-answers.md)), where the user picks which of their models answers questions typed on the Search page. The AI settings belong to the user, not the workspace: another member cannot see or change them. API keys are write-only: once saved they never come back to the screen. The AI bar and proposed actions use this setup ([AI bar](ai-bar.md), [proposed actions](proposed-actions.md)). The Search page's Ask answers on the same models, so no separate key exists for it ([ask](../search/ask.md), [search answers](../settings/search-answers.md)).
+The "AI" group of Settings has four tabs. "Behaviour" is where the user turns the assistant on ("Use AI"), writes instructions and sets the suggestions shown while writing. "Workflows" lists the user's workflows ([workflows](../workflows.md)). "History" lists past conversations ([AI history](ai-history.md)). "Models and tools" shows only rows that each open a subpage: "Models" (which model answers), "Decision model" (which model sorts paragraphs for suggestions, [note suggestions](note-suggestions.md)), "Web search" (which web search it may use), "MCP servers" (which remote tool servers it may call) and "Search answers" ([search answers](../settings/search-answers.md)), where the user picks which of their models answers questions typed on the Search page. The AI settings belong to the user, not the workspace: another member cannot see or change them. API keys are write-only: once saved they never come back to the screen. The AI bar and proposed actions use this setup ([AI bar](ai-bar.md), [proposed actions](proposed-actions.md)). The Search page's Ask answers on the same models, so no separate key exists for it ([ask](../search/ask.md), [search answers](../settings/search-answers.md)).
 
 ## The simple case
 
@@ -22,7 +22,7 @@ stateDiagram-v2
 
 ### Starting
 
-- **"Use AI"** switches the assistant on for this user. Nothing is sent to any provider while it is off. It sits on the Behaviour tab with "Layout" ("Beside changes", "Status bar", "Command box", "Docked panel"; saved on this device only), "Instructions" and "About me" (at most 2,000 characters; see [AI bar](ai-bar.md) for what each request carries). Under "About me", "Open the Memory note" opens the note titled "Memory", in any case, and moves it into the top-level folder "System" when it is at the top level; with no such note it reads "Make the Memory note" and makes an empty one titled "Memory" in that folder, then opens it. The folder is made when missing.
+- **"Use AI"** switches the assistant on for this user. Nothing is sent to any provider while it is off. It sits on the Behaviour tab with "Instructions" and "About me" (at most 2,000 characters; see [AI bar](ai-bar.md) for what each request carries). Under "About me", "Open the Memory note" opens the note titled "Memory", in any case, and moves it into the top-level folder "System" when it is at the top level; with no such note it reads "Make the Memory note" and makes an empty one titled "Memory" in that folder, then opens it. The folder is made when missing.
 - **"Add model"** (Models and tools, "Models" subpage): choose "Anthropic" or "OpenAI-compatible", then "Name", "Model", "Base URL, optional" and "API key". An empty list reads "No models yet. Add one to use AI."
 - **Web search** (its own subpage): the line "Lets models whose provider has no search built in look things up on the web. Any API in the same format works with its base URL.", then "Add web search" with a service (Brave Search, Tavily, Exa, "Serper (Google)", "SearXNG"), a "Base URL" (required for SearXNG) and an "API key". A saved one shows "In use" on its row.
 - **MCP servers** (its own subpage): "Add MCP server", hinted "A connector URL from a service such as Slack, Notion, Linear or GitHub. Each of its tools asks before every call until you allow it with "Tools" on the server's row.", with "Name", "Server URL" and "Sign-in" ("OAuth sign-in", "Header or token", "None"); for a header, "Header name" and "Header value". An empty list reads "No MCP servers".
@@ -68,7 +68,7 @@ The row shows its state: "Ready", "Needs sign-in" or "Error". A saved key shows 
 | Escape | Not confirmed. | Not confirmed. |
 | Click outside | No effect. | No effect. |
 | Navigate away | A form's text is lost. | Same. |
-| Switch workspace | Settings belong to the user and carry over; the layout is stored on the device. | Open form lost. |
+| Switch workspace | Settings belong to the user and carry over. | Open form lost. |
 | Window hidden or closed | No effect. | A browser sign-in can finish later. |
 | Server unreachable | Saves and tests fail. | Same. |
 | Signed out | Returns to sign-in. | Same. |
@@ -103,7 +103,7 @@ The row shows its state: "Ready", "Needs sign-in" or "Error". A saved key shows 
 
 **Notifications and webhooks.** No interaction.
 
-**Preferences.** "Use AI", "Instructions" and "About me" are saved on the server for the user; "Layout" is saved on this device.
+**Preferences.** "Use AI", "Instructions" and "About me" are saved on the server for the user.
 
 ## Edge cases
 
