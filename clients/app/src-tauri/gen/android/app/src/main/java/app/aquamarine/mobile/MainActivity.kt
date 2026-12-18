@@ -109,6 +109,16 @@ class MainActivity : TauriActivity() {
       FirmwareInk.clear()
     }
 
+    // Comma-separated left, top, right, bottom of the writing area, then of
+    // each control over it, in device pixels from the WebView's corner.
+    @JavascriptInterface
+    fun setFirmwareInkAreas(areas: String) {
+      val at = IntArray(2)
+      web?.get()?.getLocationOnScreen(at)
+      val flat = areas.split(',').mapNotNull { it.trim().toIntOrNull() }.mapIndexed { i, v -> v + at[i % 2] }
+      FirmwareInk.setAreas(FirmwareInk.areasFor(flat.toIntArray()))
+    }
+
     // For the Pen check view: the last stylus event in screen pixels, where
     // the WebView sits, the insets around it, and how the firmware calls went.
     @JavascriptInterface

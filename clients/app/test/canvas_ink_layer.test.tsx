@@ -8,10 +8,10 @@ import { readInk, type Stroke } from "../src/canvas/ink";
 import { INK } from "../src/canvas/merge";
 import { moveNodes } from "../src/canvas/edit";
 import type { Canvas } from "../src/canvas/model";
-import { REST_MS, saveFirmwareInk, saveFirmwareInkOnly, SETTLE_MS } from "../src/canvas/firmware_ink";
+import { OFF_DELAY_MS, REST_MS, saveFirmwareInk, saveFirmwareInkOnly, SETTLE_MS } from "../src/canvas/firmware_ink";
 import { loadFreehand } from "../src/canvas/ink_path";
 import { savePenCrosshair } from "../src/canvas/pen_crosshair";
-import { clearPenLog, penLog } from "../src/canvas/pen_log";
+import { clearPenLog, penLog, penSummary } from "../src/canvas/pen_log";
 
 // jsdom has no PointerEvent; without it the events lose their pointer fields.
 class FakePointer extends MouseEvent {
@@ -333,13 +333,16 @@ describe("the canvas ink layer", () => {
   });
 
   // What MainActivity.kt's Host hears, with Fast pen ink on or off in Settings.
+  let areas: string[] = [];
   function supernote(record: (on: boolean, width: number, shade: number) => string, wanted = true) {
     const calls: string[] = [];
+    areas = [];
     window.aquamarineAndroid = {
       setDarkBars() {}, leave() {},
       firmwareInk: () => true,
       setFirmwareInk: (on, width, shade) => calls.push(record(on, width, shade)),
-      clearFirmwareInk: () => calls.push("clear")
+      clearFirmwareInk: () => calls.push("clear"),
+      setFirmwareInkAreas: (a) => areas.push(a)
     };
     saveFirmwareInk(wanted);
     cleanups.push(() => { delete window.aquamarineAndroid; saveFirmwareInk(true); });
@@ -354,9 +357,9 @@ describe("the canvas ink layer", () => {
     expect(calls).toEqual([]);
   });
 
-  it("lets a Supernote's firmware draw the live stroke only while the pen tool hovers the canvas", async () => {
+  it("claims a Supernote's firmware ink once while the pen tool is out, masked off the toolbar rather than turned off over it", async () => {
     const calls = supernote((on, width, shade) => (on ? `on ${width} ${shade}` : "off"));
-    const { root, commits, send, press, setView } = mount({ nodes: [], edges: [] });
+    const { root, commits, send, press, setView } = mount({ nodes: [], edges: [] }, { width: 400, height: 300 });
     const tools = root.querySelector(".canvas-ink-tools")!;
     send("pointerover", { pointerType: "pen" });
     expect(calls).toEqual([]);
@@ -364,7 +367,17 @@ describe("the canvas ink layer", () => {
     expect(calls).toEqual(["on 8 0"]);
     send("pointerover", { pointerType: "pen" }, tools);
     send("pointerover", { pointerType: "pen" });
-    expect(calls).toEqual(["on 8 0", "off", "on 8 0"]);
+    expect(calls).toEqual(["on 8 0"]);
+    // The toolbar laid out, then moved: each time the firmware hears where it is.
+    expect(areas).toEqual(["0,0,400,300"]);
+    let at = 250;
+    tools.getBoundingClientRect = () => new DOMRect(100, at, 200, 40);
+    window.dispatchEvent(new Event("resize"));
+    await new Promise(requestAnimationFrame);
+    at = 200;
+    window.dispatchEvent(new Event("resize"));
+    await new Promise(requestAnimationFrame);
+    expect(areas).toEqual(["0,0,400,300", "0,0,400,300,96,246,304,294", "0,0,400,300,96,196,304,244"]);
 
     send("pointerdown", { pointerType: "pen", pointerId: 7, clientX: 10, clientY: 10, pressure: 0.5, button: 0, buttons: 1 });
     send("pointermove", { pointerType: "pen", pointerId: 7, clientX: 30, clientY: 10, pressure: 0.5, buttons: 1 });
@@ -373,13 +386,48 @@ describe("the canvas ink layer", () => {
     expect(root.querySelector(".canvas-ink-live")!.getAttribute("d")).toBeTruthy();
     send("pointerup", { pointerType: "pen", pointerId: 7, clientX: 30, clientY: 10 });
     expect(readInk(commits[0])).toHaveLength(1);
-    expect(calls).toHaveLength(3);
+    expect(calls).toHaveLength(1);
 
     // The firmware's ink stays on the screen, so a pan clears it.
     setView({ x: 0, y: -100, zoom: 2 });
-    expect(calls.slice(3)).toEqual(["clear"]);
+    expect(calls.slice(1)).toEqual(["clear"]);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    cleanups.push(() => vi.useRealTimers());
     press("p");
-    expect(calls.slice(4)).toEqual(["off"]);
+    vi.advanceTimersByTime(OFF_DELAY_MS);
+    expect(calls.slice(2)).toEqual(["off"]);
+  });
+
+  it("turns the firmware's ink off a moment after the pen moves over something unmasked on the canvas, and says so for a press it missed", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    cleanups.push(() => vi.useRealTimers());
+    const calls = supernote((on) => (on ? "on" : "off"));
+    const { send, press } = mount({ nodes: [], edges: [] }, { width: 400, height: 300 });
+    // A panel over the canvas that marks itself as nothing the mask knows.
+    const panel = document.createElement("aside");
+    document.body.append(panel);
+    cleanups.push(() => panel.remove());
+    press("p");
+    clearPenLog();
+    // Over the panel and back within the delay: the claim holds.
+    send("pointerover", { pointerType: "pen", clientX: 50, clientY: 50 }, panel);
+    vi.advanceTimersByTime(OFF_DELAY_MS - 10);
+    send("pointerover", { pointerType: "pen", clientX: 60, clientY: 50 });
+    vi.advanceTimersByTime(OFF_DELAY_MS);
+    expect(calls).toEqual(["on"]);
+    // Off the canvas the mask covers it, so it stays on.
+    send("pointerover", { pointerType: "pen", clientX: 500, clientY: 50 }, panel);
+    vi.advanceTimersByTime(OFF_DELAY_MS);
+    expect(calls).toEqual(["on"]);
+
+    send("pointerover", { pointerType: "pen", clientX: 50, clientY: 50 }, panel);
+    vi.advanceTimersByTime(OFF_DELAY_MS);
+    expect(calls).toEqual(["on", "off"]);
+    // A press on the canvas whose hover never came: on again, but too late for this stroke.
+    send("pointerdown", { pointerType: "pen", pointerId: 7, clientX: 10, clientY: 10, pressure: 0.5, button: 0, buttons: 1 });
+    send("pointerup", { pointerType: "pen", pointerId: 7, clientX: 10, clientY: 10 });
+    expect(calls).toEqual(["on", "off", "on"]);
+    expect(penSummary()).toContain("1 firmware off at press");
   });
 
   it("clears the firmware's marks from a pen tap on the toolbar once the pen rests", () => {
@@ -392,9 +440,9 @@ describe("the canvas ink layer", () => {
     send("pointerover", { pointerType: "pen" });
     send("pointerdown", { pointerType: "pen", pointerId: 7, button: 0, buttons: 1 }, tools);
     send("pointerup", { pointerType: "pen", pointerId: 7 }, tools);
-    expect(calls).toEqual(["on", "off"]);
+    expect(calls).toEqual(["on"]);
     vi.advanceTimersByTime(SETTLE_MS);
-    expect(calls).toEqual(["on", "off", "clear"]);
+    expect(calls).toEqual(["on", "clear"]);
   });
 
   it("leaves the firmware's marks while strokes only arrive, and clears them when one is removed, not while the pen is down", () => {

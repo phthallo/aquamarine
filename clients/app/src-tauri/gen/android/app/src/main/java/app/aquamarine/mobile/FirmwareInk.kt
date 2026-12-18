@@ -44,6 +44,7 @@ object FirmwareInk {
   private var live = false
   private var widthPx = 4f
   private var shade = 0
+  private var areas = IntArray(0)
   // The outcome of each call's last attempt, for the Pen check view.
   private val outcomes = linkedMapOf<String, String>()
 
@@ -61,7 +62,21 @@ object FirmwareInk {
     wanted = on
     widthPx = width
     shade = shadeIndex.coerceIn(0, SHADES.size - 1)
-    if (on) start(context) else stop(context)
+    when {
+      !on -> { stop(context); areas = IntArray(0) }
+      // Claimed already: a new width or shade needs only the pen.
+      live -> pen()
+      else -> start(context)
+    }
+  }
+
+  // Where the firmware must not ink, from areasFor. Empty inks everywhere.
+  @Synchronized
+  fun setAreas(rects: IntArray) {
+    if (rects.size % 4 != 0 || rects.contentEquals(areas)) return
+    areas = rects
+    outcomes["areas"] = "${rects.size / 4} rects"
+    if (live) disabled()
   }
 
   @Synchronized
@@ -90,9 +105,46 @@ object FirmwareInk {
     // another window takes focus.
     send(APP_INFO) { it.writeInt(0); it.writeInt(0) }
     fullUiAuto(context, true)
-    send(PEN) { it.writeInt(NEEDLE); it.writeInt(size(widthPx)); it.writeInt(SHADES[shade]) }
-    area(EDGE_ON)
+    pen()
+    disabled()
     live = true
+  }
+
+  private fun pen() = send(PEN) { it.writeInt(NEEDLE); it.writeInt(size(widthPx)); it.writeInt(SHADES[shade]) }
+
+  // The list replaces the last one. Each rect is left, top, width, height,
+  // as supernote_draw and inkread write it.
+  private fun disabled() {
+    if (areas.isEmpty()) return area(EDGE_ON)
+    send(DISABLED_AREAS) {
+      it.writeInt(areas.size / 4)
+      for (i in areas.indices step 4) {
+        it.writeInt(areas[i]); it.writeInt(areas[i + 1]); it.writeInt(areas[i + 2]); it.writeInt(areas[i + 3]); it.writeInt(0)
+      }
+    }
+  }
+
+  // `flat` is the writing area's left, top, right, bottom, then the same for
+  // each control inside it, all in screen pixels. Returns rects as left, top,
+  // width, height: four bands around the area, then the controls. eink-unistroke
+  // reports that some firmware reads the last two fields as right and bottom;
+  // each band reaches past the area's far side, so read that way it only grows
+  // over parts that are already disabled or off the screen.
+  fun areasFor(flat: IntArray): IntArray {
+    if (flat.size < 4 || flat.size % 4 != 0) return IntArray(0)
+    val far = EDGE_OFF
+    val (l, t, r, b) = flat.take(4).map { it.coerceIn(0, far) }
+    val out = mutableListOf<Int>()
+    if (t > 0) out += listOf(0, 0, far, t)
+    out += listOf(0, b, far, far)
+    if (l > 0) out += listOf(0, t, l, b)
+    out += listOf(r, t, far, b)
+    for (i in 4 until flat.size step 4) {
+      val w = flat[i + 2] - flat[i]
+      val h = flat[i + 3] - flat[i + 1]
+      if (w > 0 && h > 0) out += listOf(flat[i], flat[i + 1], w, h)
+    }
+    return out.toIntArray()
   }
 
   private fun stop(context: Context) {

@@ -14,12 +14,18 @@
 const PREF = "aquamarine.firmware-ink";
 // How long the pen rests before the firmware's ink gives way to the page's.
 export const SETTLE_MS = 1500;
+// How long a turn-off waits, so a pen passing over something unmasked and
+// back does not lose the start of its next stroke (eink-unistroke waits 80 ms).
+export const OFF_DELAY_MS = 80;
 
 export interface FirmwareBridge {
   firmwareInk?(): boolean;
   setFirmwareInk?(on: boolean, width: number, shade: number): void;
   clearFirmwareInk?(): void;
+  setFirmwareInkAreas?(areas: string): void;
 }
+
+export interface Box { left: number; top: number; right: number; bottom: number }
 
 // 0 black, 1 dark grey, 2 grey, 3 light grey.
 export type Shade = 0 | 1 | 2 | 3;
@@ -75,22 +81,62 @@ export class FirmwareInk {
   // The firmware's layer may hold ink.
   private inked = false;
   private settle: ReturnType<typeof setTimeout> | undefined;
+  private pendingOff: ReturnType<typeof setTimeout> | undefined;
+  // The areas this canvas wants, and the last sent; the app forgets them
+  // when the ink goes off.
+  private wanted = "";
+  private masked = "";
 
   constructor(private b: FirmwareBridge) {}
 
   // Whether the firmware draws a pen pressed now.
   get on() { return this.sent !== "off" && owner === this; }
 
-  // `width` is the line's width in device pixels.
+  // `width` is the line's width in device pixels. Turning off waits
+  // OFF_DELAY_MS, and turning on again within it keeps the claim.
   set(on: boolean, width = 0, shade: Shade = 0) {
+    clearTimeout(this.pendingOff);
+    if (on) return this.send(true, width, shade);
+    if (this.sent === "off") return;
+    this.pendingOff = setTimeout(() => this.send(false), OFF_DELAY_MS);
+  }
+
+  // Where the firmware may ink: `area` in CSS pixels from the viewport's
+  // corner, less each of `controls`. Before turning on, so the first claim
+  // already has them.
+  mask(area: Box, controls: Box[]) {
+    const r = devicePixelRatio;
+    // The area shrinks to whole pixels and the controls grow, so a control's
+    // edge is never inked.
+    const flat = [
+      Math.ceil(area.left * r), Math.ceil(area.top * r), Math.floor(area.right * r), Math.floor(area.bottom * r),
+      ...controls.flatMap((c) => [Math.floor(c.left * r), Math.floor(c.top * r), Math.ceil(c.right * r), Math.ceil(c.bottom * r)])
+    ].join(",");
+    this.wanted = flat;
+    if (!owner || owner === this) this.pushMask();
+  }
+
+  private pushMask() {
+    if (!this.wanted || this.wanted === this.masked) return;
+    this.masked = this.wanted;
+    try { this.b.setFirmwareInkAreas?.(this.wanted); } catch { /* the hover fallback stays */ }
+  }
+
+  private send(on: boolean, width = 0, shade: Shade = 0) {
     const next = on ? `${Math.round(width * 2) / 2}:${shade}` : "off";
     if (next === this.sent && (!on || owner === this)) return;
     // A press already under way when it turns on may be drawn from here on.
     if (on && this.sent === "off") this.inked = true;
     this.sent = next;
-    if (on) owner = this;
-    else if (owner === this) owner = null;
-    else return;
+    if (on) {
+      // Taken from another canvas: the app holds that one's areas.
+      if (owner && owner !== this) this.masked = "";
+      owner = this;
+      this.pushMask();
+    } else if (owner === this) {
+      owner = null;
+      this.masked = "";
+    } else return;
     try { this.b.setFirmwareInk?.(on, Math.round(width * 2) / 2, shade); } catch { /* the page's live path stays */ }
   }
 
@@ -120,6 +166,7 @@ export class FirmwareInk {
   // Cleared first: the firmware clears its layer only while its ink is on.
   dispose() {
     this.clear();
-    this.set(false);
+    clearTimeout(this.pendingOff);
+    this.send(false);
   }
 }

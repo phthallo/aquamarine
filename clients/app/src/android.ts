@@ -17,6 +17,7 @@ declare global {
       firmwareInk?(): boolean;
       setFirmwareInk?(on: boolean, width: number, shade: number): void;
       clearFirmwareInk?(): void;
+      setFirmwareInkAreas?(areas: string): void;
       // JSON for src/canvas/pen_check.tsx: MainActivity.kt `Host.penDiagnostics`.
       penDiagnostics?(): string;
     };

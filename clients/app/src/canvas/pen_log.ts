@@ -24,14 +24,17 @@ export interface PenPress {
   moves: number;
   samples: number;
   ms: number;
+  // On a Supernote: the firmware's ink was off when the pen went down, so it
+  // drew none of this stroke. Null where there is no firmware ink.
+  firmwareOff: boolean | null;
 }
 
 const KEEP = 60;
 const presses: PenPress[] = [];
 const listeners = new Set<() => void>();
 
-export function logPress(): PenPress {
-  const p: PenPress = { at: performance.now(), end: null, moves: 0, samples: 0, ms: 0 };
+export function logPress(firmwareOff: boolean | null = null): PenPress {
+  const p: PenPress = { at: performance.now(), end: null, moves: 0, samples: 0, ms: 0, firmwareOff };
   presses.push(p);
   if (presses.length > KEEP) presses.shift();
   changed();
@@ -60,10 +63,12 @@ export function clearPenLog() {
   changed();
 }
 
-// "12 presses, 10 drawn, 1 cancelled, 1 passed".
+// "12 presses, 10 drawn, 1 cancelled, 1 passed, 2 firmware off at press".
 export function penSummary(list: readonly PenPress[] = presses): string {
   const counts = new Map<string, number>();
   for (const p of list) counts.set(p.end ?? "drawing", (counts.get(p.end ?? "drawing") ?? 0) + 1);
+  const off = list.filter((p) => p.firmwareOff).length;
+  if (off) counts.set("firmware off at press", off);
   return [`${list.length} presses`, ...[...counts].map(([k, n]) => `${n} ${k}`)].join(", ");
 }
 

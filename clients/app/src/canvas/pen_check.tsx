@@ -67,7 +67,7 @@ function canvasRows(list: readonly PenPress[]): Row[] {
     ["Canvas pen presses", penSummary(list)],
     ...list.slice(-SHOWN_PRESSES).reverse().map((p, i): Row => [
       i ? "" : "Latest first",
-      `${p.end ?? "drawing"} · ${p.samples} points from ${p.moves} moves · ${p.ms} ms`
+      `${p.end ?? "drawing"} · ${p.samples} points from ${p.moves} moves · ${p.ms} ms${p.firmwareOff ? " · firmware off" : ""}`
     ])
   ];
 }

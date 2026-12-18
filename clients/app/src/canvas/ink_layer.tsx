@@ -25,6 +25,7 @@ import { drawnRect, MARGIN, overlaps, toCanvas, type Box } from "./viewport";
 import { loadFreehand, strokePath } from "./ink_path";
 import { LiveInk } from "./live_ink";
 import { FirmwareInk, firmwareInkExists, firmwareInkOnly, firmwareInkWanted, REST_MS, type Shade } from "./firmware_ink";
+import { MASKED, watchMask } from "./firmware_mask";
 import { PenInput, selectModifier, type Ended, type Tool } from "./pen_input";
 import { logEnd, logPress, type PenEnd, type PenPress } from "./pen_log";
 import { PenCrosshair, penCrosshairOn } from "./pen_crosshair";
@@ -117,11 +118,12 @@ export function InkLayer(props: { slot: InkSlot }) {
   let active: { id: number; type: string; press: PenPress | null } = { id: -1, type: "", press: null };
 
   // On a Supernote the firmware draws the live stroke (./firmware_ink.ts).
-  // It is on only while the pen hovers over the canvas with the pen tool,
-  // so it never draws on the controls, a dialog or another screen.
+  // It is claimed once while the pen tool is out, and masked off the
+  // controls, menus and dialogs over the canvas (./firmware_mask.ts). A pen
+  // over anything else that covers the canvas turns it off, a moment later.
   const bridge = typeof window === "undefined" ? undefined : window.aquamarineAndroid;
   const firmware = bridge && !slot.readOnly && firmwareInkWanted() && firmwareInkExists(bridge) ? new FirmwareInk(bridge) : null;
-  const [over, setOver] = createSignal(false);
+  const [exposed, setExposed] = createSignal(false);
   // The firmware's ink drew this stroke too.
   let fast = false;
   // The firmware alone draws this stroke while it is written (firmwareInkOnly).
@@ -132,7 +134,7 @@ export function InkLayer(props: { slot: InkSlot }) {
   onCleanup(() => clearTimeout(rest));
   if (firmware) {
     createEffect(() => {
-      const on = mounted() && tool() === "pen" && over();
+      const on = mounted() && tool() === "pen" && !exposed();
       firmware.set(on, size() * slot.view().zoom * devicePixelRatio, shadeOf(color()));
     });
     // The firmware's marks stay right while every stroke is where it was:
@@ -152,7 +154,10 @@ export function InkLayer(props: { slot: InkSlot }) {
   const hover = (e: PointerEvent) => {
     if (e.pointerType !== "pen" || input.drawing) return;
     const t = e.target;
-    setOver(t instanceof Element && slot.root.contains(t) && !t.closest(TOOLS) && !t.closest(CHROME));
+    if (!(t instanceof Element) || slot.root.contains(t) || t.closest(MASKED)) return setExposed(false);
+    // Outside the canvas, the mask's bands cover it already.
+    const r = slot.root.getBoundingClientRect();
+    setExposed(e.clientX >= r.left && e.clientX < r.right && e.clientY >= r.top && e.clientY < r.bottom);
   };
   // On the document, so a pen press anywhere while the firmware draws, the
   // controls included, has its marks cleared.
@@ -235,16 +240,15 @@ export function InkLayer(props: { slot: InkSlot }) {
   function down(e: PointerEvent) {
     // The last stroke's pointerup never came: it ends here, kept.
     if (input.drawing && e.pointerType === active.type) complete(input.end()!, "no pointerup");
-    const press = e.pointerType === "pen" ? logPress() : null;
-    took = false;
-    setHeld(selectModifier(e));
-    const controls = inTools(e) || inChrome(e);
-    // Read before setOver, which may turn it on: the firmware draws only
+    // Read before setExposed, which may turn it on: the firmware draws only
     // presses that begin while it is on.
     const firmwareOn = !!firmware?.on;
+    const press = e.pointerType === "pen" ? logPress(firmware && tool() === "pen" ? !firmwareOn : null) : null;
+    took = false;
+    setHeld(selectModifier(e));
     // A press also says where the pen is, in case its hover never arrived;
     // such a press still gets the page's live path.
-    if (firmware && e.pointerType === "pen") setOver(!controls);
+    if (firmware && e.pointerType === "pen") setExposed(false);
     if (inTools(e)) {
       // The tools' own buttons; the surface must not pan or select from them.
       e.stopPropagation();
@@ -399,9 +403,11 @@ export function InkLayer(props: { slot: InkSlot }) {
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(root);
+    const unmask = firmware ? watchMask(root, (m) => firmware.mask(m.area, m.controls)) : undefined;
     setMounted(true);
     onCleanup(() => {
       ro.disconnect();
+      unmask?.();
       window.removeEventListener("keydown", modifier, true);
       window.removeEventListener("keyup", modifier, true);
       window.removeEventListener("blur", release);
