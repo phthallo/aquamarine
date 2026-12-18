@@ -14,7 +14,7 @@
 ARG BIN_SOURCE=server
 
 # The toolchain from rust-toolchain.toml.
-FROM docker.io/library/rust:1.95.0-slim-trixie@sha256:e14e87345b4d5964ddcc3491d27ee046a0f23820f340c3c1e24da6880141f7c0 AS toolchain
+FROM docker.io/library/rust:1.100.1-slim-trixie@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99f327706f918a578 AS toolchain
 WORKDIR /src
 RUN apt-get update -qq && \
     apt-get install --no-install-recommends -y ca-certificates curl pkg-config && \
