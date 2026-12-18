@@ -219,6 +219,10 @@ export function Shell(props: { store: Store }) {
   const onNarrow = () => setNarrow(!!narrowQuery?.matches);
   narrowQuery?.addEventListener("change", onNarrow);
   onCleanup(() => narrowQuery?.removeEventListener("change", onNarrow));
+  // The phone layout as one root attribute, so that CSS for phones keys off
+  // `:root[data-phone="on"]` rather than repeating the media query.
+  createEffect(() => { document.documentElement.dataset.phone = narrow() ? "on" : "off"; });
+  onCleanup(() => { delete document.documentElement.dataset.phone; });
   const aiLayout = createMemo(() => effectiveAiLayout(savedAiLayout(), narrow()));
   createEffect(on(aiLayout, () => setAiOpen(false), { defer: true }));
   const opens = () => aiLayout() === "docked" || aiLayout() === "command";

@@ -24,6 +24,16 @@ async function mount(options = {}) {
 }
 
 describe("the phone shell", () => {
+  it("marks the root as the phone layout on a phone and on the Nomad, and not on a desktop", async () => {
+    for (const [width, height, pointer, phone] of [[360, 780, "coarse", "on"], [749, 998, "coarse", "on"], [1280, 800, "fine", "off"]] as const) {
+      screen(width, height, pointer);
+      const { dispose } = await mount();
+      expect(document.documentElement.dataset.phone).toBe(phone);
+      dispose();
+      expect(document.documentElement.dataset.phone).toBeUndefined();
+    }
+  });
+
   it("goes to Lists and Notes from the bottom bar and marks each current, Notes also on an open note", async () => {
     screen(390, 844, "coarse");
     const { root, dispose } = await mount();
