@@ -1,7 +1,7 @@
 import { createSignal, createEffect, createMemo, ErrorBoundary, lazy, on, onCleanup, onMount, For, Show, Suspense, type JSX } from "solid-js";
 import type { AttachmentSource } from "./page_editor_common";
 import { canvasLinkTitle } from "../note_links";
-import { Copy, Archive, ArchiveRestore, BookOpen, Calculator, CalendarDays, ChevronRight, Ellipsis, Network, NotebookPen, FileCode, FilePlus, FileText, Focus, Folder, FolderPlus, Globe, History, ImageDown, LayoutDashboard, LayoutGrid, LayoutTemplate, Link, List, MessageSquare, Minimize2, Pencil, Plus, Rows3, Star, Tag, Trash2, Underline } from "lucide-solid";
+import { Copy, Archive, ArchiveRestore, BookOpen, Calculator, CalendarDays, ChevronRight, Ellipsis, Network, NotebookPen, FileCode, FilePlus, FileText, Focus, Folder, FolderPlus, Globe, History, ImageDown, LayoutDashboard, LayoutGrid, LayoutTemplate, Link, List, MessageSquare, Minimize2, Pencil, Plus, Rows3, Scissors, Star, Tag, Trash2, Underline } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { mountScreen, useStore } from "../solid";
 import { isLocal, type Store } from "../store";
@@ -1235,8 +1235,12 @@ function Editor(props: { store: Store; nav: Pick<Nav, "go" | "task" | "ai">; tit
     setDate(next.date || "");
     props.onBody(text);
   }
+  // Where a clipped or imported page came from, which the editor shows but
+  // does not change.
+  const origin = createMemo(() => Object.entries(properties(props.body)).filter(([k, v]) => (k === "source" || k === "clipped") && v.trim()));
   return (
     <>
+      <PropertyList store={props.store} entries={origin()} />
       <Show when={shows("tags", tags()) || shows("category", category()) || shows("date", date())}>
         <div class="props-editor">
           <Show when={shows("tags", tags())}><TagsField store={props.store} prefix="page" icon={<Tag />} placeholder="Add tags" value={tags()} onInput={(v) => { setTags(v); setProps({ tags: splitTags(v) }); }} /></Show>
@@ -1265,12 +1269,56 @@ const PROPERTY_MENU: Record<NoteProperty, [string, typeof Tag]> = { tags: ["Tags
 const PROPERTY_ICONS: Record<string, [string, () => JSX.Element]> = {
   tags: ["Tags", () => <Tag />],
   category: ["Category", () => <Folder />],
-  date: ["Date", () => <CalendarDays />]
+  date: ["Date", () => <CalendarDays />],
+  source: ["Source", () => <Link />],
+  clipped: ["Clipped", () => <Scissors />]
 };
+
+// Frontmatter properties as read-only items, each known key by its icon.
+function PropertyList(props: { store: Store; entries: [string, string][] }) {
+  const store = useStore(props.store);
+  return (
+    <Show when={props.entries.length}>
+      <dl class="properties">
+        <For each={props.entries}>{([k, v]) => {
+          const known = PROPERTY_ICONS[k];
+          return (
+            <div>
+              <dt title={known?.[0]}>{known ? <>{known[1]()}<span class="sr-only">{known[0]}</span></> : k}</dt>
+              <dd>
+                {k === "tags"
+                  ? <For each={splitTags(v)}>{(t) => <span class={tagChipClass(store().tagColors[t])} data-tag-menu={t}>{t}</span>}</For>
+                  : k === "date" || k === "clipped" ? propDate(v) : k === "source" ? <SourceLink value={v} /> : v}
+              </dd>
+            </div>
+          );
+        }}</For>
+      </dl>
+    </Show>
+  );
+}
+
+// A web address as its site's name, opening the page; other text as written.
+function SourceLink(props: { value: string }) {
+  const url = () => props.value.trim().replace(/^["']|["']$/g, "");
+  const site = () => {
+    try {
+      const u = new URL(url());
+      return /^https?:$/.test(u.protocol) ? u.host.replace(/^www\./, "") : null;
+    } catch {
+      return null;
+    }
+  };
+  return (
+    <Show when={site()} fallback={url()}>
+      {(name) => <a class="property-link" href={url()} title={url()} onClick={(e) => { e.preventDefault(); void attempt(() => openExternal(url())); }}>{name()}</a>}
+    </Show>
+  );
+}
 
 // A frontmatter date as the app shows dates elsewhere; any other text as written.
 function propDate(value: string) {
-  const ymd = value.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  const ymd = value.trim().replace(/^["']|["']$/g, "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (!ymd) return value;
   const d = new Date(+ymd[1], +ymd[2] - 1, +ymd[3]);
   return d.getFullYear() === new Date().getFullYear() ? fmtDate(d) : fmtFullDate(d);
@@ -1278,7 +1326,7 @@ function propDate(value: string) {
 
 function Reader(props: { store: Store; body: string; backlinks: Page[]; onEdit: () => void; openLink: (link: { wiki?: string; href?: string; text?: string }) => void }) {
   const store = useStore(props.store);
-  const props_ = () => Object.entries(properties(props.body)).filter(([, v]) => v.trim());
+  const props_ = () => Object.entries(properties(props.body)).filter(([k, v]) => v.trim() && k !== "untrusted");
   const html = () => { const target = store().linkResolver(); return render(withSums(props.body), { exists: (t: string) => target(t) != null, attachment: store().attachments.lookup }); };
   const heads = () => outline(props.body) as { level: number; text: string }[];
   let prose: HTMLDivElement | undefined;
@@ -1317,23 +1365,7 @@ function Reader(props: { store: Store; body: string; backlinks: Page[]; onEdit: 
   }
   return (
     <>
-      <Show when={props_().length}>
-        <dl class="properties">
-          <For each={props_()}>{([k, v]) => {
-            const known = PROPERTY_ICONS[k];
-            return (
-              <div>
-                <dt title={known?.[0]}>{known ? <>{known[1]()}<span class="sr-only">{known[0]}</span></> : k}</dt>
-                <dd>
-                  {k === "tags"
-                    ? <For each={splitTags(v)}>{(t) => <span class={tagChipClass(store().tagColors[t])} data-tag-menu={t}>{t}</span>}</For>
-                    : k === "date" ? propDate(v) : v}
-                </dd>
-              </div>
-            );
-          }}</For>
-        </dl>
-      </Show>
+      <PropertyList store={props.store} entries={props_()} />
       <Show when={props.body.trim()} fallback={<button type="button" class="empty-body" onClick={props.onEdit}>Empty note</button>}>
         <div class="prose" innerHTML={html()} onClick={click} ref={prose} />
       </Show>

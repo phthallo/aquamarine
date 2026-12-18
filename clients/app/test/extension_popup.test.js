@@ -12,6 +12,8 @@ const on = (name) => ({ addListener: (fn) => { listeners[name] = fn; } });
 let inbox = 1;
 let status = 200;
 let popup = [];
+let clipStatus = 201;
+const clips = [];
 const wait = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 
 beforeAll(async () => {
@@ -38,6 +40,11 @@ beforeAll(async () => {
     const path = new URL(url).pathname;
     if (path === "/api/v1/me") return Response.json({ account: { id: "a1", preferences: {} } });
     if (path === "/api/v1/today") return Response.json({ overdue: [], scheduled: [], due: [], inbox_count: inbox });
+    if (path === "/api/v1/web/clip") {
+      clips.push(JSON.parse(init.body));
+      if (clipStatus === 403) return Response.json({ error: "This token lacks write:notes" }, { status: 403 });
+      return Response.json({ id: "p1", title: "An article", untrusted: true }, { status: clipStatus });
+    }
     if (init?.method === "POST") {
       inbox += 1;
       return Response.json({ id: "t2", tasks: [{ id: "t2" }] }, { status: 201 });
@@ -64,6 +71,24 @@ describe("browser extension badge", () => {
     document.getElementById("capture").dispatchEvent(new Event("submit", { cancelable: true }));
     await wait();
     expect(badge.text).toBe("2");
+  });
+
+  it("clips the active tab, and asks for a new sign-in when the token cannot write notes", async () => {
+    const status = document.getElementById("status");
+    document.getElementById("clip-page").click();
+    await wait();
+    expect(clips.at(-1)).toMatchObject({ url: "https://example.com/a" });
+    expect(clips.at(-1).id).toEqual(expect.any(String));
+    expect(status.textContent).toBe("Saved to Clippings");
+    expect(document.getElementById("sign-in").hidden).toBe(true);
+
+    clipStatus = 403;
+    document.getElementById("clip-page").click();
+    await wait();
+    expect(status.textContent).toBe("This sign-in can't clip pages.");
+    expect(document.getElementById("sign-in").hidden).toBe(false);
+    expect(stored.outbox ?? []).toHaveLength(0);
+    clipStatus = 201;
   });
 
   it("signs out on a rejected token, keeps captures, links to sign in again and sends them after sign-in", async () => {

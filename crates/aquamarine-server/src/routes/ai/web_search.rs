@@ -461,7 +461,7 @@ fn clean(text: &str) -> String {
 }
 
 /// `text` with its HTML entities decoded.
-pub(super) fn decoded(text: &str) -> String {
+pub(crate) fn decoded(text: &str) -> String {
     let mut decoded = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(at) = rest.find('&') {

@@ -23,6 +23,7 @@ use crate::changes::Maker;
 use crate::key_ring::KeySource;
 use crate::routes::pages::publications::Publisher;
 use crate::routes::tasks::Ws;
+use crate::routes::web_read;
 use crate::routes::{extensions, sealed, workflow_keys};
 use crate::{ApiError, params, time};
 
@@ -1206,6 +1207,7 @@ impl Toolbox {
                 "type": "object",
                 "properties": {
                     "url": { "type": "string", "description": "The full address, starting with https://" },
+                    "as": { "type": "string", "enum": ["article", "metadata", "jsonld", "json"], "description": "article (the default): the page's text. metadata: its title, description, image and site. jsonld: its schema.org data. json: a JSON document." },
                 },
                 "required": ["url"],
             }),
@@ -1473,9 +1475,16 @@ async fn fetch(args: &Map<String, Value>) -> Result<(String, bool), ApiError> {
     if url.is_empty() {
         return Ok(("Give a URL to fetch.".into(), true));
     }
-    let fetched = tokio::task::spawn_blocking(move || web_fetch::run(&url, RESULT_LIMIT))
-        .await
-        .map_err(|_| internal("the web fetch panicked"))?;
+    let mode = args.get("as").map(params::to_s).unwrap_or_default();
+    let Some(mode) = web_read::As::parse(&mode) else {
+        return Ok(("As must be article, metadata, jsonld or json.".into(), true));
+    };
+    let fetched = tokio::task::spawn_blocking(move || match mode {
+        web_read::As::Article => web_fetch::run(&url, RESULT_LIMIT),
+        mode => web_read::for_model(&url, mode, RESULT_LIMIT),
+    })
+    .await
+    .map_err(|_| internal("the web fetch panicked"))?;
     Ok(match fetched {
         Ok(text) => (text, false),
         Err(message) => (message, true),

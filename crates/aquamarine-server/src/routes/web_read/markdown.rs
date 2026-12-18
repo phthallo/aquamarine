@@ -1,0 +1,625 @@
+//! A page's main part as the Markdown a clipped note holds: paragraphs,
+//! headings, lists, quotes, code and links, nothing else. Text is escaped so
+//! that the page cannot add tags, links to notes, highlights, comments or
+//! formatting the page did not have; code keeps its text as written, since
+//! the workspace reads no tags or links in code.
+use aquamarine_core::untrusted;
+
+use super::{absolute, attr};
+use crate::routes::ai::web_fetch::{VOID, hidden};
+use crate::routes::ai::web_search::decoded;
+
+/// Elements whose text is not markup, read through to their close.
+const RAW: &[&str] = &["script", "style"];
+/// Elements a reader does not see.
+const UNSEEN: &[&str] = &["noscript", "template", "head", "title", "img", "svg"];
+/// Elements that start a paragraph and end one.
+const BLOCK: &[&str] = &[
+    "p",
+    "div",
+    "section",
+    "article",
+    "main",
+    "header",
+    "footer",
+    "figure",
+    "figcaption",
+    "table",
+    "thead",
+    "tbody",
+    "tr",
+    "dl",
+    "dt",
+    "dd",
+    "address",
+    "details",
+    "summary",
+    "li",
+    "br",
+    "hr",
+];
+/// Elements an opening tag of the same name ends when left open.
+const SELF_ENDING: &[&str] = &["p", "li", "dt", "dd"];
+
+enum Node {
+    Text(String),
+    Element {
+        name: String,
+        tag: String,
+        children: Vec<Node>,
+    },
+}
+
+/// `html` as Markdown, read against `base`. A first heading that says
+/// `title`, which the note shows already, is left out; past `limit`
+/// characters the rest is left out after `cut_note`.
+pub(super) fn markdown(
+    html: &str,
+    base: &str,
+    title: Option<&str>,
+    limit: usize,
+    cut_note: &str,
+) -> String {
+    let mut md = Md {
+        base,
+        title: title.map(str::trim),
+        ..Md::default()
+    };
+    md.nodes(&tree(html));
+    md.flush();
+    let mut out = String::new();
+    for block in md.blocks {
+        if out.chars().count() + block.chars().count() > limit {
+            if out.is_empty() {
+                out = block.chars().take(limit).collect();
+            }
+            out.push_str("\n\n");
+            out.push_str(cut_note);
+            break;
+        }
+        if !out.is_empty() {
+            out.push_str("\n\n");
+        }
+        out.push_str(&block);
+    }
+    untrusted::clean(&out)
+}
+
+/// Plain text as Markdown, a paragraph for each line.
+pub(super) fn text_markdown(text: &str) -> String {
+    let blocks: Vec<String> = text
+        .lines()
+        .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|line| !line.is_empty())
+        .map(|line| paragraph(&escaped(&line)))
+        .collect();
+    untrusted::clean(&blocks.join("\n\n"))
+}
+
+/// `html` as a tree, read leniently: a closing tag ends the nearest open
+/// element of its name and those inside it, one with no open element of its
+/// name is passed over, and what never closes ends with the page.
+fn tree(html: &str) -> Vec<Node> {
+    // Same byte offsets as `html`: only ASCII letters change case.
+    let lower = html.to_ascii_lowercase();
+    let mut open: Vec<(String, String, Vec<Node>)> = vec![(String::new(), String::new(), vec![])];
+    let close = |open: &mut Vec<(String, String, Vec<Node>)>| {
+        if let Some((name, tag, children)) = open.pop() {
+            let parent = &mut open.last_mut().expect("the root stays open").2;
+            parent.push(Node::Element {
+                name,
+                tag,
+                children,
+            });
+        }
+    };
+    let mut at = 0;
+    while let Some(lt) = lower[at..].find('<').map(|found| at + found) {
+        if lt > at {
+            push_text(&mut open.last_mut().expect("root").2, &html[at..lt]);
+        }
+        let rest = &lower[lt..];
+        if rest.starts_with("<!--") {
+            at = rest.find("-->").map_or(html.len(), |end| lt + end + 3);
+            continue;
+        }
+        let closing = rest.starts_with("</");
+        let name: String = rest[if closing { 2 } else { 1 }..]
+            .chars()
+            .take_while(char::is_ascii_alphanumeric)
+            .collect();
+        if name.is_empty() && !rest.starts_with("<!") && !rest.starts_with("<?") && !closing {
+            // A "<" in the text, as in "a < b".
+            push_text(&mut open.last_mut().expect("root").2, "<");
+            at = lt + 1;
+            continue;
+        }
+        let Some(tag_end) = rest.find('>').map(|end| lt + end + 1) else {
+            break;
+        };
+        at = tag_end;
+        if name.is_empty() {
+            continue;
+        }
+        if closing {
+            if let Some(depth) = open.iter().rposition(|(n, ..)| *n == name)
+                && depth > 0
+            {
+                while open.len() > depth {
+                    close(&mut open);
+                }
+            }
+            continue;
+        }
+        let tag = html[lt..tag_end].to_string();
+        if RAW.contains(&name.as_str()) {
+            let end = format!("</{name}");
+            at = lower[at..]
+                .find(&end)
+                .and_then(|found| Some(at + found + lower[at + found..].find('>')? + 1))
+                .unwrap_or(html.len());
+            continue;
+        }
+        if SELF_ENDING.contains(&name.as_str()) && open.last().is_some_and(|(n, ..)| *n == name) {
+            close(&mut open);
+        }
+        if VOID.contains(&name.as_str()) || tag.ends_with("/>") {
+            open.last_mut().expect("root").2.push(Node::Element {
+                name,
+                tag,
+                children: vec![],
+            });
+        } else {
+            open.push((name, tag, vec![]));
+        }
+    }
+    if at < html.len() {
+        push_text(&mut open.last_mut().expect("root").2, &html[at..]);
+    }
+    while open.len() > 1 {
+        close(&mut open);
+    }
+    open.pop()
+        .map(|(.., children)| children)
+        .unwrap_or_default()
+}
+
+fn push_text(nodes: &mut Vec<Node>, raw: &str) {
+    if let Some(Node::Text(text)) = nodes.last_mut() {
+        text.push_str(raw);
+    } else {
+        nodes.push(Node::Text(raw.to_string()));
+    }
+}
+
+#[derive(Default)]
+struct Md<'a> {
+    base: &'a str,
+    /// The note's title, until a block is written.
+    title: Option<&'a str>,
+    blocks: Vec<String>,
+    line: String,
+}
+
+impl<'a> Md<'a> {
+    fn nested(&self) -> Md<'a> {
+        Md {
+            base: self.base,
+            ..Md::default()
+        }
+    }
+
+    /// The paragraph so far as a block.
+    fn flush(&mut self) {
+        let line = self.line.trim();
+        if !line.is_empty() {
+            self.blocks.push(paragraph(line));
+            self.title = None;
+        }
+        self.line.clear();
+    }
+
+    fn block(&mut self, block: String) {
+        self.flush();
+        if !block.trim().is_empty() {
+            self.blocks.push(block);
+            self.title = None;
+        }
+    }
+
+    fn nodes(&mut self, nodes: &[Node]) {
+        for node in nodes {
+            self.node(node);
+        }
+    }
+
+    /// `nodes` as one line of Markdown.
+    fn inline(&self, nodes: &[Node]) -> String {
+        let mut md = self.nested();
+        md.nodes(nodes);
+        md.flush();
+        md.blocks.join(" ")
+    }
+
+    fn text(&mut self, raw: &str) {
+        let text = decoded(raw);
+        let mut words = text.split_whitespace().peekable();
+        if words.peek().is_none() {
+            if !text.is_empty() && !self.line.is_empty() && !self.line.ends_with(' ') {
+                self.line.push(' ');
+            }
+            return;
+        }
+        if text.starts_with(char::is_whitespace) && !self.line.ends_with(' ') {
+            self.line.push(' ');
+        }
+        self.line
+            .push_str(&escaped(&words.collect::<Vec<_>>().join(" ")));
+        if text.ends_with(char::is_whitespace) {
+            self.line.push(' ');
+        }
+    }
+
+    fn node(&mut self, node: &Node) {
+        let Node::Element {
+            name,
+            tag,
+            children,
+        } = node
+        else {
+            if let Node::Text(raw) = node {
+                self.text(raw);
+            }
+            return;
+        };
+        if UNSEEN.contains(&name.as_str()) || hidden(tag) {
+            return;
+        }
+        match name.as_str() {
+            "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
+                self.flush();
+                let text = self.inline(children);
+                let first = self.blocks.is_empty();
+                if first && self.title.is_some_and(|t| plain(children) == t) {
+                    self.title = None;
+                    return;
+                }
+                let level = name[1..].parse::<usize>().unwrap_or(4).min(4);
+                if !text.is_empty() {
+                    self.block(format!("{} {text}", "#".repeat(level)));
+                }
+            }
+            "ul" | "ol" => {
+                let ordered = name == "ol";
+                let mut items = Vec::new();
+                for child in children {
+                    let Node::Element { name, children, .. } = child else {
+                        continue;
+                    };
+                    if name != "li" {
+                        continue;
+                    }
+                    let mut md = self.nested();
+                    md.nodes(children);
+                    md.flush();
+                    if md.blocks.is_empty() {
+                        continue;
+                    }
+                    let marker = if ordered {
+                        format!("{}. ", items.len() + 1)
+                    } else {
+                        "- ".to_string()
+                    };
+                    let indent = " ".repeat(marker.len());
+                    let body = md.blocks.join("\n");
+                    let mut lines = body.lines();
+                    let mut item = format!("{marker}{}", lines.next().unwrap_or_default());
+                    for line in lines {
+                        item.push('\n');
+                        if !line.is_empty() {
+                            item.push_str(&indent);
+                            item.push_str(line);
+                        }
+                    }
+                    items.push(item);
+                }
+                self.block(items.join("\n"));
+            }
+            "blockquote" => {
+                let mut md = self.nested();
+                md.nodes(children);
+                md.flush();
+                let quoted: Vec<String> = md
+                    .blocks
+                    .join("\n\n")
+                    .lines()
+                    .map(|line| {
+                        if line.is_empty() {
+                            ">".into()
+                        } else {
+                            format!("> {line}")
+                        }
+                    })
+                    .collect();
+                self.block(quoted.join("\n"));
+            }
+            "pre" => {
+                let mut code = String::new();
+                raw_text(children, &mut code);
+                let code = decoded(&code);
+                let code = code.strip_prefix('\n').unwrap_or(&code).trim_end();
+                if code.trim().is_empty() {
+                    return;
+                }
+                let fence = "`".repeat(longest_run(code, '`').max(2) + 1);
+                let lang = language(tag)
+                    .or_else(|| first_code_tag(children).and_then(language))
+                    .unwrap_or_default();
+                self.block(format!("{fence}{lang}\n{code}\n{fence}"));
+            }
+            "code" | "kbd" | "samp" => {
+                let mut code = String::new();
+                raw_text(children, &mut code);
+                let code = decoded(&code)
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                if code.is_empty() {
+                    return;
+                }
+                let ticks = "`".repeat(longest_run(&code, '`') + 1);
+                let pad = if code.starts_with('`') || code.ends_with('`') {
+                    " "
+                } else {
+                    ""
+                };
+                self.line
+                    .push_str(&format!("{ticks}{pad}{code}{pad}{ticks}"));
+            }
+            "a" => {
+                let label = self.inline(children);
+                if label.is_empty() {
+                    return;
+                }
+                match attr(tag, "href").and_then(|href| absolute(self.base, &href)) {
+                    Some(url) => {
+                        let url = url
+                            .replace(' ', "%20")
+                            .replace('(', "%28")
+                            .replace(')', "%29")
+                            .replace('<', "%3C")
+                            .replace('>', "%3E");
+                        self.line.push_str(&format!("[{label}]({url})"));
+                    }
+                    None => self.line.push_str(&label),
+                }
+            }
+            "td" | "th" => {
+                if !self.line.is_empty() && !self.line.ends_with(' ') {
+                    self.line.push(' ');
+                }
+                self.nodes(children);
+                self.line.push(' ');
+            }
+            block if BLOCK.contains(&block) => {
+                self.flush();
+                self.nodes(children);
+                self.flush();
+            }
+            _ => self.nodes(children),
+        }
+    }
+}
+
+/// The text of `nodes` as written, for code: no whitespace collapsed, a
+/// line break for each `<br>`.
+fn raw_text(nodes: &[Node], out: &mut String) {
+    for node in nodes {
+        match node {
+            Node::Text(text) => out.push_str(text),
+            Node::Element { name, .. } if name == "br" => out.push('\n'),
+            Node::Element { children, .. } => raw_text(children, out),
+        }
+    }
+}
+
+/// What `nodes` say, whitespace collapsed, for comparing with the title.
+fn plain(nodes: &[Node]) -> String {
+    let mut text = String::new();
+    raw_text(nodes, &mut text);
+    decoded(&text)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn first_code_tag(nodes: &[Node]) -> Option<&str> {
+    nodes.iter().find_map(|node| match node {
+        Node::Element { name, tag, .. } if name == "code" => Some(tag.as_str()),
+        _ => None,
+    })
+}
+
+/// The language a `language-x` or `lang-x` class names.
+fn language(tag: &str) -> Option<String> {
+    attr(tag, "class")?
+        .split_whitespace()
+        .find_map(|class| {
+            class
+                .strip_prefix("language-")
+                .or_else(|| class.strip_prefix("lang-"))
+        })
+        .map(|lang| {
+            lang.chars()
+                .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '_' | '#'))
+                .take(20)
+                .collect::<String>()
+        })
+        .filter(|lang| !lang.is_empty())
+}
+
+fn longest_run(text: &str, c: char) -> usize {
+    let (mut longest, mut run) = (0, 0);
+    for ch in text.chars() {
+        run = if ch == c { run + 1 } else { 0 };
+        longest = longest.max(run);
+    }
+    longest
+}
+
+/// `text` as Markdown that shows it as written. A `#` that would start a
+/// tag, and the first character of `%%` and `==`, are written as entities,
+/// since the workspace reads tags, comments and highlights before Markdown
+/// escapes; Markdown's own marks are escaped with a backslash, which also
+/// keeps `[[` from being a link to a note.
+fn escaped(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut before: Option<char> = None;
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        let next = chars.peek().copied();
+        let tag = c == '#'
+            && !before
+                .is_some_and(|b| b.is_ascii_alphanumeric() || matches!(b, '_' | '/' | '&' | '#'))
+            && next.is_some_and(|n| n.is_alphanumeric() || n == '_');
+        match c {
+            '#' if tag => out.push_str("&#35;"),
+            '%' if next == Some('%') => out.push_str("&#37;"),
+            '=' if next == Some('=') => out.push_str("&#61;"),
+            '\\' | '`' | '*' | '[' | ']' | '<' | '>' | '~' | '|' => {
+                out.push('\\');
+                out.push(c);
+            }
+            _ => out.push(c),
+        }
+        before = Some(c);
+    }
+    out
+}
+
+/// `line` as a paragraph: a start that Markdown would read as a heading,
+/// list item or rule is escaped.
+fn paragraph(line: &str) -> String {
+    let ends_marker = |after: &str| after.is_empty() || after.starts_with(' ');
+    let first = line.chars().next().unwrap_or_default();
+    let after = &line[first.len_utf8()..];
+    if matches!(first, '#' | '-' | '+') && (ends_marker(after) || after.starts_with(first)) {
+        return format!("\\{line}");
+    }
+    let digits = line.chars().take_while(char::is_ascii_digit).count();
+    if (1..=9).contains(&digits)
+        && line[digits..].starts_with(['.', ')'])
+        && ends_marker(&line[digits + 1..])
+    {
+        return format!("{}\\{}", &line[..digits], &line[digits..]);
+    }
+    line.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_article_keeps_its_headings_lists_quotes_code_and_links() {
+        let html = "\
+            <h1>Tide tables</h1>\
+            <p>Two <a href=\"/tides?day=1\">high tides</a> a day, see <a href=\"javascript:alert(1)\">this</a>.</p>\
+            <h2>A worked example</h2>\
+            <ul><li>Check the <em>swell</em><li>Leave by <b>20:05</b>\
+              <ol><li>Pack</li><li>Go</li></ol></li></ul>\
+            <blockquote><p>Never turn your back on the sea.</p><p>Old saying</p></blockquote>\
+            <h3>Script</h3>\
+            <pre><code class=\"language-sh\">tide --at 09:40 &amp;&amp; echo ok\n# not a tag [[nor a link]]\n</code></pre>\
+            <p>Run <code>tide</code> first. #walks [[Secret]] ==loud== %%hidden%% *bold*</p>\
+            <h5>Small</h5><p>1. not a list</p><p>- nor this</p>";
+        let want = "\
+## A worked example
+
+- Check the swell
+- Leave by 20:05
+  1. Pack
+  2. Go
+
+> Never turn your back on the sea.
+>
+> Old saying
+
+### Script
+
+```sh
+tide --at 09:40 && echo ok
+# not a tag [[nor a link]]
+```
+
+Run `tide` first. &#35;walks \\[\\[Secret\\]\\] &#61;=loud&#61;= &#37;%hidden&#37;% \\*bold\\*
+
+#### Small
+
+1\\. not a list
+
+\\- nor this";
+        let got = markdown(
+            html,
+            "https://example.com/a/",
+            Some("Tide tables"),
+            10_000,
+            "CUT",
+        );
+        let first = "Two [high tides](https://example.com/tides?day=1) a day, see this.\n\n";
+        assert_eq!(got, format!("{first}{want}"));
+    }
+
+    #[test]
+    fn a_heading_that_is_not_the_first_block_stays_and_long_pages_are_cut() {
+        let html = "<p>Intro</p><h1>Tide tables</h1><p>One</p><p>Two</p>";
+        assert_eq!(
+            markdown(
+                html,
+                "https://example.com/",
+                Some("Tide tables"),
+                100,
+                "CUT"
+            ),
+            "Intro\n\n# Tide tables\n\nOne\n\nTwo"
+        );
+        assert_eq!(
+            markdown(html, "https://example.com/", None, 20, "CUT"),
+            "Intro\n\n# Tide tables\n\nCUT"
+        );
+    }
+
+    #[test]
+    fn unseen_and_unclosed_elements_leave_the_text_a_reader_sees() {
+        let html = "<div><p>Open<p hidden>Hidden</p><noscript>No script</noscript>\
+                    <script>if (a<b) { x = \"</div>\" }</script><p>Shut</div><p>After";
+        assert_eq!(
+            markdown(html, "https://example.com/", None, 1000, "CUT"),
+            "Open\n\nShut\n\nAfter"
+        );
+    }
+
+    #[test]
+    fn text_cannot_add_tags_links_highlights_or_comments() {
+        let cases = [
+            (
+                "See #news and [[Secret]]",
+                "See &#35;news and \\[\\[Secret\\]\\]",
+            ),
+            ("C# and a#b, #1st", "C# and a#b, &#35;1st"),
+            ("&#35; stays, ## two", "&#35; stays, ## two"),
+            ("==loud== %%gone%%", "&#61;=loud&#61;= &#37;%gone&#37;%"),
+        ];
+        for (text, want) in cases {
+            assert_eq!(escaped(text), want, "{text}");
+        }
+    }
+
+    #[test]
+    fn plain_text_is_one_paragraph_a_line_and_cannot_add_tags() {
+        assert_eq!(
+            text_markdown("# Notes\n\n  see   #news\n- item"),
+            "\\# Notes\n\nsee &#35;news\n\n\\- item"
+        );
+    }
+}

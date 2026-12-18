@@ -62,7 +62,7 @@ The extension holds only optional access to web addresses, and the browser's per
 
 ### Finishing
 
-**Signing in.** When GitHub approves, the server returns a token limited to the scopes `read:workspace`, `read:tasks`, `write:tasks`, `read:calendar` and `read:routines`, and valid in one workspace: the one the page asked for, or the person's oldest. The extension stores the token, then asks the server for the person's profile and stores that workspace's id.
+**Signing in.** When GitHub approves, the server returns a token limited to the scopes `read:workspace`, `read:tasks`, `write:tasks`, `read:calendar`, `read:routines` and `write:notes` (for "Clip page"), and valid in one workspace: the one the page asked for, or the person's oldest. The extension stores the token, then asks the server for the person's profile and stores that workspace's id.
 
 - If the profile is complete, the page reads "Signed in as <name>", the extension starts its background refresh, and the toolbar badge fills in.
 - If the person has no profile yet, the page reads "Finish setting up your profile at <server> first." and the extension is not usable until they have done that in the app ([profile and onboarding](../start/profile-and-onboarding.md)).

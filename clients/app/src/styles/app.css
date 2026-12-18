@@ -2086,6 +2086,9 @@ button.sg-chip { cursor: pointer; }
 .doc :is(.properties dt, .props-editor .field > label) svg { width: 14px; height: 14px; }
 .doc .properties dd { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; min-height: 24px; margin: 0; overflow-wrap: anywhere; }
 .doc :is(.properties, .props-editor) .chip { line-height: 18px; padding: 0 6px; }
+.doc .properties a.property-link { color: inherit; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); text-underline-offset: 2px; }
+@media (hover: hover) and (pointer: fine) { .doc .properties a.property-link:hover { text-decoration-color: currentColor; } }
+.doc .properties:has(+ .props-editor) { margin-bottom: 4px; }
 .doc .props-editor .pick { min-width: 0; max-width: 100%; }
 .doc .props-editor .pick .box { min-height: 24px; max-width: 100%; padding: 0 2px; gap: 4px; border-color: transparent; background: none; }
 .doc .props-editor .pick .chip { padding-right: 2px; }

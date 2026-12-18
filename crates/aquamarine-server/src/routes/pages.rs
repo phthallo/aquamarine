@@ -1585,14 +1585,51 @@ pub(crate) async fn system_folder(
     keys: Option<&Keys>,
     changes: &mut Changes,
 ) -> Result<Uuid, ApiError> {
-    client_ids::xact_lock(conn, &format!("system-folder:{account}")).await?;
+    top_folder(conn, account, keys, changes, SYSTEM_FOLDER).await
+}
+
+/// The id of the top-level folder titled `title`, made when missing.
+pub(crate) async fn top_folder(
+    conn: &mut PgConnection,
+    account: Uuid,
+    keys: Option<&Keys>,
+    changes: &mut Changes,
+    title: &str,
+) -> Result<Uuid, ApiError> {
+    client_ids::xact_lock(conn, &format!("top-folder:{account}:{title}")).await?;
     let filter = "AND parent_id IS NULL AND template = false AND kind = 'folder'";
-    if let Some(folder) = titled(conn, account, keys, filter, SYSTEM_FOLDER).await? {
+    if let Some(folder) = titled(conn, account, keys, filter, title).await? {
         return Ok(folder.id);
     }
     let mut page = PageRow::new();
-    page.title = SYSTEM_FOLDER.into();
+    page.title = title.into();
     page.kind = "folder".into();
+    Ok(Save::create(page)
+        .run(conn, account, changes, keys)
+        .await?
+        .id)
+}
+
+/// A note the server writes for a request, under `parent` and with the
+/// id the device picked, sealed with `keys` when notes are encrypted.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn create_note(
+    conn: &mut PgConnection,
+    account: Uuid,
+    changes: &mut Changes,
+    keys: Option<&Keys>,
+    id: Option<Uuid>,
+    parent: Uuid,
+    title: &str,
+    body: &str,
+) -> Result<Uuid, ApiError> {
+    let mut page = PageRow::new();
+    if let Some(id) = id {
+        page.id = id;
+    }
+    page.parent_id = Some(parent);
+    page.title = title.into();
+    page.body = body.into();
     Ok(Save::create(page)
         .run(conn, account, changes, keys)
         .await?

@@ -24,6 +24,7 @@ mod signin;
 mod site;
 mod sync;
 mod tasks;
+mod web;
 mod workspace;
 
 use aquamarine_contract::{Env, Outcome};
@@ -64,6 +65,7 @@ pub fn all() -> Vec<Case> {
         sync::CASES,
         diagnostics::CASES,
         notifications::CASES,
+        web::CASES,
     ]
     .into_iter()
     .flat_map(|cases| cases.iter().copied())

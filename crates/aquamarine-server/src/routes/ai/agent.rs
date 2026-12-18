@@ -2103,6 +2103,9 @@ async fn handle(
         let (text, error) = tools.call(conn, ws, tool, &input).await?;
         if !error && tool.server.is_none() && tool.name == "notes_get" {
             seen.notes.read(&input);
+            if workspace::reads_clip(&text) {
+                tools.read_outside();
+            }
         }
         if !error && tool.server.is_none() && tool.name == toolbox::WEB_FETCH {
             seen.fetched = true;

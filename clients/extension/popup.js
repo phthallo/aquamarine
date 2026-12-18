@@ -42,6 +42,22 @@ async function init() {
     });
     refresh();
   });
+
+  // The server reads the page and saves its article as a note in Clippings.
+  $("clip-page").addEventListener("click", async () => {
+    const [ tab ] = await ext.tabs.query({ active: true, currentWindow: true });
+    if (!tab?.url) return;
+    await withStatus("Clipping", async () => {
+      try {
+        const clipped = await AquamarineApi.clip(tab.url);
+        return clipped ? "Saved to Clippings" : queued();
+      } catch (e) {
+        // A token from before clipping has no write:notes.
+        if (e.status !== 403) throw e;
+        throw Object.assign(new Error("This sign-in can't clip pages."), { signIn: true });
+      }
+    });
+  });
 }
 
 async function queued() {
@@ -114,14 +130,14 @@ async function withStatus(working, fn) {
   try {
     setStatus(await fn(), "ok");
   } catch (e) {
-    setStatus(describe(e), "error");
+    setStatus(describe(e), "error", e.signIn);
   }
 }
 
-function setStatus(text, kind) {
+function setStatus(text, kind, signIn = false) {
   $("status").textContent = text;
   $("status").className = kind;
-  AquamarineApi.settings().then(({ signedOut }) => { $("sign-in").hidden = !signedOut; });
+  AquamarineApi.settings().then(({ signedOut }) => { $("sign-in").hidden = !(signedOut || signIn); });
 }
 
 const describe = (error) => AquamarineApi.describe(error);

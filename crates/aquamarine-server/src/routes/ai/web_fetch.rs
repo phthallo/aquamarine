@@ -206,14 +206,14 @@ const BLOCKS: &[&str] = &[
 ];
 
 /// Elements that have no content and no closing tag.
-const VOID: &[&str] = &[
+pub(crate) const VOID: &[&str] = &[
     "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track",
     "wbr",
 ];
 
 /// Whether the opening tag `tag` (from `<` through `>`) has a `hidden`
 /// attribute. `class="hidden"`, `aria-hidden` and `type=hidden` are not it.
-fn hidden(tag: &str) -> bool {
+pub(crate) fn hidden(tag: &str) -> bool {
     let space = |c: char| c.is_ascii_whitespace() || c == '/';
     let inside = tag.trim_start_matches('<').trim_end_matches('>');
     let mut rest = inside.trim_start_matches(|c: char| !space(c));

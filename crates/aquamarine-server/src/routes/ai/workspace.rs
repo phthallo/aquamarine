@@ -1553,6 +1553,13 @@ pub(super) fn fit_canvas(canvas: &mut Value, limit: usize) {
     fields.insert("cards_left_out".into(), json!(left_out));
 }
 
+/// Whether what `notes_get` answered the model is a clip, whose text is
+/// from outside the workspace: the answer's `untrusted` field, or the
+/// body's frontmatter line, which stays in a read cut to its first part.
+pub(super) fn reads_clip(answered: &str) -> bool {
+    answered.contains(r#""untrusted":true"#) || answered.contains(r"\nuntrusted: true\n")
+}
+
 /// What `notes_get` answers for `page`. With `heading`, the section under
 /// it replaces the body, named apart from it so a new body is not taken
 /// for the whole note. A note too long for one read gets `all_headings`,
@@ -1575,6 +1582,11 @@ fn note_answer(page: Value, heading: &str) -> Result<Value, ApiError> {
         }
         _ => return Ok(Value::Object(fields)),
     };
+    // A clip's text is from outside the workspace; the run that reads it is
+    // labelled so (`agent.rs`).
+    if crate::routes::web_read::marked_untrusted(&body) {
+        fields.insert("untrusted".into(), json!(true));
+    }
     if !heading.is_empty() {
         let text = section(&body, heading).map_err(|no| {
             let all = outline(&body);
@@ -2787,6 +2799,24 @@ mod tests {
             .unwrap();
         assert!(headings < read.find("\"body\"").unwrap());
         assert!(read.chars().count() > RESULT_LIMIT);
+    }
+
+    #[test]
+    fn a_read_of_a_clip_is_known_whole_cut_or_by_heading() {
+        let body = format!(
+            "---\nsource: \"https://example.com/\"\nuntrusted: true\n---\n\n## Part\n{}\n",
+            "word ".repeat(RESULT_LIMIT)
+        );
+        let clip = json!({ "id": "p", "title": "Page", "body": body });
+        let whole = compact(&note_answer(clip.clone(), "").unwrap());
+        let cut: String = whole.chars().take(RESULT_LIMIT).collect();
+        let part = compact(&note_answer(clip, "Part").unwrap());
+        for read in [&whole, &cut, &part] {
+            assert!(reads_clip(read), "{}", &read[..200]);
+        }
+        let plain =
+            json!({ "id": "p", "body": "Notes on \"untrusted\":true and untrusted: true." });
+        assert!(!reads_clip(&compact(&note_answer(plain, "").unwrap())));
     }
 
     #[test]

@@ -857,6 +857,10 @@ impl Publication {
             let mut out = Map::new();
             if let Some(Yaml::Map(pairs)) = text::properties(&row.body) {
                 for (key, value) in pairs {
+                    // A clipping's mark for the AI, not a property its reader set.
+                    if key.to_ruby_s() == "untrusted" {
+                        continue;
+                    }
                     let value = match value {
                         Yaml::Seq(items) => {
                             json!(

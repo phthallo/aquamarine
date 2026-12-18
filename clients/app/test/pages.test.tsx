@@ -361,6 +361,25 @@ describe("page", () => {
     expect(server.state.requests.filter((r: { method: string }) => r.method === "PATCH")).toEqual([]);
   });
 
+  it("shows a clipped page's site as a link and the day it was clipped in the workspace's date format, never its untrusted mark", async () => {
+    onTestFinished(() => setDateFormat("day_month"));
+    const body = "---\nsource: \"https://www.harbour.example/tides?day=1\"\nclipped: 2025-12-18\nuntrusted: true\n---\n\nHigh water at noon.\n";
+    const server = fakeServer({ pages: [{ id: "p1", title: "Tides", body, updated_at: "2026-11-01T10:00:00Z" }], preferences: { date_format: "mdy" } });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const screen = pageScreen(store, nav, "p1");
+    document.body.append(screen.el);
+    for (const mode of ["Edit", "Read"] as const) {
+      await showMode(screen, mode);
+      const row = q<HTMLElement>(screen.el, ".properties");
+      const link = q<HTMLAnchorElement>(row, "a.property-link");
+      expect([link.textContent, link.getAttribute("href")]).toEqual(["harbour.example", "https://www.harbour.example/tides?day=1"]);
+      expect([...row.querySelectorAll("dd")].map((d) => d.textContent)).toEqual(["harbour.example", "Thu 12/18/2025"]);
+      expect(screen.el.textContent).not.toContain("untrusted");
+    }
+    screen.dispose!();
+  });
+
   it("shows a link to a daily note in the workspace's date format", async () => {
     onTestFinished(() => setDateFormat("day_month"));
     const server = fakeServer({ pages: [{ id: "p1", title: "Home", body: "Moved in [[2026-11-21]]\n", updated_at: "2026-11-01T10:00:00Z" }], preferences: { date_format: "mdy" } });

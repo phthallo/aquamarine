@@ -148,6 +148,17 @@ export interface SignInResult {
 // lowercased [[link]] to the note it goes to.
 export interface PublishedText { title: string; body: string; link_targets: Record<string, string> }
 
+// What POST /web/read answers for each `as`; `url` is the page after redirects.
+export type WebReadAs = "article" | "metadata" | "jsonld" | "json";
+interface WebReadBase { url: string; untrusted: true }
+type PageText = string | null;
+export interface WebReading {
+  article: WebReadBase & { as: "article"; title: PageText; byline: PageText; site_name: PageText; published: PageText; excerpt: PageText; text: string };
+  metadata: WebReadBase & { as: "metadata"; title: PageText; description: PageText; site_name: PageText; image: PageText; type: PageText; author: PageText; published: PageText; canonical: PageText };
+  jsonld: WebReadBase & { as: "jsonld"; items: unknown[] };
+  json: WebReadBase & { as: "json"; data: unknown };
+}
+
 // JSON client for /api/v1. Device tokens come from the sign-in flow; the
 // workspace goes in a header so one token serves every workspace.
 export class Api {
@@ -640,6 +651,9 @@ export class Api {
   }
   syncConnection(provider: string) { return this.post(`/settings/connections/${provider}/sync`); }
   disconnect(provider: string) { return this.delete(`/settings/connections/${provider}`); }
+
+  // A public page read by the server (POST /web/read). Its text is outside text.
+  webRead<A extends WebReadAs>(url: string, as: A) { return this.post<WebReading[A]>("/web/read", { url, as }); }
 
   // AI, per user
   aiSettings() { return this.get<AiSettings>("/ai/settings"); }

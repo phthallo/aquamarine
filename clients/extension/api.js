@@ -4,8 +4,9 @@
 // `signedOut` marks a token the server rejected and the extension cleared.
 const ext = globalThis.browser ?? globalThis.chrome;
 
-// Today, tasks, captures (which write:tasks covers) and reading preferences.
-const SCOPES = [ "read:workspace", "read:tasks", "write:tasks", "read:calendar", "read:routines" ];
+// Today, tasks, captures (which write:tasks covers), reading preferences
+// and clipped pages (write:notes).
+const SCOPES = [ "read:workspace", "read:tasks", "write:tasks", "read:calendar", "read:routines", "write:notes" ];
 
 const AquamarineApi = {
   async settings() {
@@ -71,6 +72,9 @@ const AquamarineApi = {
   today() { return this.request("GET", "/today"); },
   capture(text, source = "extension") { return this.send("/captures", { text, source }); },
   createTask(attrs) { return this.send("/tasks", attrs); },
+  // The server reads the page (POST /web/clip) and saves its article as a
+  // note in Clippings, marked untrusted, with the address it came from.
+  clip(url) { return this.send("/web/clip", { url }); },
 
   // A capture made while the server is unreachable or failing, or while
   // signed out after a rejected token, waits in `outbox` and answers null. `flush` sends the waiting ones, oldest first.

@@ -2,7 +2,7 @@
 
 ## Summary
 
-The browser extension (`clients/extension`, Manifest V3, Chrome and Firefox) sends text and pages from the browser to the workspace as unscheduled tasks. There are four ways in: the popup's text box ("Add"), the popup's "Save this page", the right-click item "Send to Aquamarine", and the shortcut Alt+Shift+A. The popup also lists today's tasks and lets the user tick them off.
+The browser extension (`clients/extension`, Manifest V3, Chrome and Firefox) sends text and pages from the browser to the workspace as unscheduled tasks. There are four ways in: the popup's text box ("Add"), the popup's "Save this page", the right-click item "Send to Aquamarine", and the shortcut Alt+Shift+A. The popup's "Clip page" saves the page's article as a note instead (see Clip page). The popup also lists today's tasks and lets the user tick them off.
 
 The extension is a separate small client. It is not the desktop app and does not use the app's local store, outbox or sync ([records and sync](../foundations/records-and-sync.md)): every action is one request to the server, made at once. A capture or saved page made while the server is unreachable waits in the extension's storage and is sent with the next background refresh; other failures are not kept. Connecting the extension to a server is covered in [extension sign-in and options](extension-sign-in-and-options.md).
 
@@ -67,6 +67,8 @@ There is no extended state for the menu item and the shortcut. For the popup, th
 - On success the badge shows a green "+1" and, 1.5 seconds later, the extension refreshes the unscheduled count. When the server could not be reached, or the extension is signed out after a rejected token, the capture waits in the extension and the "+1" is grey.
 - On failure the badge shows a red "!", and the toolbar button's tooltip names the cause, such as "Aquamarine: Signed out" or "Aquamarine: Not connected". The tooltip goes back to "Aquamarine" with the next successful refresh.
 
+**Clip page** sends the active tab's address to the server (`POST /web/clip`), which reads the page itself and saves its article as a note in the top-level "Clippings" folder, with the address, the day and `untrusted: true` in its frontmatter ([web page reading](../external/web-read.md#clip-page)). The status reads "Clipping", then "Saved to Clippings". A tab without an address does nothing. While the server is unreachable or the extension is signed out, the clip waits like a capture and the page is read when it is sent. A token made before clipping existed has no `write:notes`: the server refuses it with a 403, the status reads "This sign-in can't clip pages." and the "Sign in again" link shows; the clip is not kept. Any other refusal, such as a page the server cannot reach, shows the server's sentence.
+
 After "Add", "Save this page" or ticking a task in the popup, the badge shows the new unscheduled count as soon as the server answers.
 
 A task made by any of these ways is an unscheduled task with no date, like any other captured task ([unscheduled tasks](../tasks/inbox.md)). It shows up in the app within 30 seconds, or when the app's window becomes visible ([records and sync](../foundations/records-and-sync.md#the-change-feed)).
@@ -110,9 +112,9 @@ Other status messages: "Not connected" (no server or token stored), "Can't reach
 
 ## Interactions with other systems
 
-**Permissions.** The extension acts as the signed-in person with the token it holds. A device token made in the app is full access; a scoped token needs `write:tasks` to capture and complete tasks, and `read:workspace` and `read:tasks` for the popup ([API tokens](../external/api-tokens.md)). A token without them gets a refusal, shown as the server's message. Any workspace member can capture.
+**Permissions.** The extension acts as the signed-in person with the token it holds. A device token made in the app is full access; a scoped token needs `write:tasks` to capture and complete tasks, `write:notes` to clip, and `read:workspace` and `read:tasks` for the popup ([API tokens](../external/api-tokens.md)). A token without them gets a refusal, shown as the server's message. Any workspace member can capture.
 
-**Encryption.** The extension cannot read or write encrypted content. Tasks are not part of an encrypted collection, so captures are unaffected. A token with keys is a separate kind and is not used here.
+**Encryption.** The extension cannot read or write encrypted content. Tasks are not part of an encrypted collection, so captures are unaffected. A token with keys is a separate kind and is not used here, so where notes are end-to-end encrypted the server refuses a clip and the status shows its sentence.
 
 **Offline and sync.** Captures and saved pages made while the server is unreachable or failing wait in `chrome.storage` and go out oldest first on the next background refresh (the alarm, a capture, or opening the popup once the server answers). Each waits for the server and workspace it was made for: after the user changes either in the options, it stays until they are chosen again, and is never sent elsewhere. A waiting capture the server then refuses (a 4xx other than 401 and 429) is dropped; a 401 signs the extension out and the capture keeps waiting. Each capture carries an id made in the extension, so one the server got before its answer was lost is not made twice when it is sent again. Ticking tasks off is not kept. The badge count comes from the server and is only as fresh as the last background refresh.
 
@@ -149,6 +151,6 @@ Other status messages: "Not connected" (no server or token stored), "Can't reach
 
 - **Not confirmed:** private windows, a popup closed during a request, Firefox popup sizing, and ticking a task of an archived project.
 - **Text captured from the browser never reaches the journal.** The popup's "Add" posts to the server's capture endpoint with source "extension", which makes tasks. The app's own capture writes the raw words to the daily note ([capture chat](../shell/quick-capture.md)). The two clients differ on purpose or by omission; Not confirmed which.
-- Kept tests: `clients/app/test/extension_outbox.test.js` covers the waiting captures in `api.js`; `clients/app/test/extension_popup.test.js` covers the badge after a popup "Add", and a rejected token: sign-out, waiting captures, the "Sign in again" link and sending after sign-in. The server side of a capture is covered by the task and title-parsing documents' tests.
+- Kept tests: `clients/app/test/extension_outbox.test.js` covers the waiting captures in `api.js`; `clients/app/test/extension_popup.test.js` covers the badge after a popup "Add", "Clip page" and its refusal for a token without `write:notes`, and a rejected token: sign-out, waiting captures, the "Sign in again" link and sending after sign-in. The server side of a capture is covered by the task and title-parsing documents' tests.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.
