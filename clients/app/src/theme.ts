@@ -300,11 +300,12 @@ function setSheets(doc: Document, css: [id: string, text: string][]) {
 // get the custom CSS only when the person turned that on. This device's
 // e-ink look (eink.ts) replaces the synced theme's scheme, tokens and preset
 // CSS, which would otherwise recolour regions it can't reach; custom CSS
-// still wins.
+// still wins. `data-motion` is off for the system's reduced motion as well
+// as this device's Motion setting, so motion rules key off one attribute.
 export function themeLook(prefs: Record<string, unknown>, custom = true) {
   const device = einkLook();
   const eink = device.dataset.eink === "on";
-  const dataset: Record<string, string> = { ...Object.fromEntries(LOOK_KEYS.map((key) => [key, String(prefs[key] || LOOK_DEFAULTS[key])])), ...(eink && { theme: "light" }), ...device.dataset };
+  const dataset: Record<string, string> = { ...Object.fromEntries(LOOK_KEYS.map((key) => [key, String(prefs[key] || LOOK_DEFAULTS[key])])), ...(eink && { theme: "light" }), ...device.dataset, motion: motionOff() ? "off" : "on" };
   const sheets: [id: string, text: string][] = [
     ["theme-tokens", eink ? "" : tokenCss(cleanSchemeTokens(prefs.theme_tokens))],
     ["preset-css", eink ? "" : presetCss(prefs.theme_style)],
@@ -332,6 +333,14 @@ export function applyTheme(doc: Document, prefs: Record<string, unknown>) {
   const changed = before != null && before !== look;
   if (changed && !motionOff() && typeof doc.startViewTransition === "function") doc.startViewTransition(apply);
   else apply();
+}
+
+// The system's reduced motion can change while the window is open, with no
+// change of preferences to apply the theme again.
+if (typeof matchMedia === "function" && typeof document !== "undefined") {
+  matchMedia("(prefers-reduced-motion: reduce)").addEventListener?.("change", () => {
+    if (applied.has(document)) document.documentElement.dataset.motion = motionOff() ? "off" : "on";
+  });
 }
 
 // Which scheme the theme preference shows right now.

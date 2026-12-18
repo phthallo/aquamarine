@@ -637,7 +637,18 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
 }
 /* Also undoes the Today list's .event row layout, which matches these blocks. */
 .week .block.event { background: var(--surface-2); color: var(--ink); display: block; margin: 0; min-height: 0; padding: 2px 6px; font-size: var(--text-xs); }
-.week .block.done { opacity: 0.5; }
+/* Done reads through the line-through and a quieter ink that still meets
+   4.5:1; reduced opacity took the title below it. */
+.week .block.done { color: var(--ink-2); }
+.week .block.done .n { color: var(--ink-2); }
+/* A task chip's check takes 24px (WCAG 2.5.8) through an invisible area,
+   which the chip lets out as the coarse pointer rules below do for 44px.
+   The wide title passes on spacing. */
+@media not (pointer: coarse) {
+  .week .block.task { overflow: visible; }
+  .week .block.task .check-btn { position: relative; z-index: 1; }
+  .week .block.task .check-btn::before { content: ""; position: absolute; inset: -5px; }
+}
 .week .block .resize { position: absolute; left: 0; right: 0; bottom: 0; height: 6px; cursor: ns-resize; touch-action: none; }
 .week .block .t { display: block; color: inherit; opacity: 0.75; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .week .block .n { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

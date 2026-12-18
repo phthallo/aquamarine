@@ -36,7 +36,7 @@ import { LinkedFrom, RecordLinksField, hashNav, refParts } from "./record_links_
 import { coreRef } from "../links";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { COARSE, atMost, useMedia, useTileSize } from "~/ui/responsive";
-import { fmtDate, fmtFullDate, fmtRange, fmtShortRange, fmtTime, fmtWeekday, localDay, parseTime } from "../format";
+import { dayLabel, fmtDate, fmtFullDate, fmtRange, fmtShortRange, fmtTime, fmtWeekday, localDay, parseTime } from "../format";
 import { HOUR_HEIGHT, MORE_STRIP, addDays, blockStyle, fitLanes, isShort, lanesThatFit, offsetOf, parsedEventTimes, slotAt, slotRange, visibleHours, weekStart, weekTitle, type More, type Timed } from "../calendar";
 import { allDayDays, allDayRange, dayOf as dayIn, fromInput, instant, showCalendarZone, toInput, validTimezone } from "../zone";
 import { TimezonePicker } from "./timezone_picker";
@@ -607,6 +607,14 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
         }
         if (p.type !== "task" || !p.task_id) return;
         attempt(async () => { await moveTask(props.store, p.task_id!, { kind: "slot", at }); reload(); });
+      },
+      // The keyboard lands on the hours, each at its start.
+      spots: () => {
+        const box = col.getBoundingClientRect();
+        return [...col.querySelectorAll<HTMLElement>(":scope > .hour")].map((hour) => {
+          const top = hour.getBoundingClientRect().top + 1;
+          return { x: box.left + box.width / 2, y: top, label: `${dayLabel(ymd)} ${timeOf(slotAt(ymd, top - box.top, firstHour(), hourHeight(), zone()))}`, el: hour };
+        });
       }
     }));
   };

@@ -203,6 +203,7 @@ describe("command palette", () => {
     expect(rows.map((r) => [r.firstElementChild!.textContent, [...r.querySelectorAll("kbd")].map((k) => k.textContent).join(" ")])).toEqual([
       ["Search and commands", "Alt+K Ctrl+J"],
       ["Insert link (editor)", "Ctrl+Shift+K"],
+      ["Move the focused item", "M"],
       ["Today", "Alt+1"],
       ["Calendar", "Alt+2"],
       ["Lists", "Alt+3"],

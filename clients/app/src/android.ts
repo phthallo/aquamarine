@@ -5,6 +5,12 @@ import { activeScheme } from "./theme";
 import { startEink } from "./eink_auto";
 import { canGoBack, replaceHash } from "./history_nav";
 import { closeLayer, holdUnsaved } from "./ui/history-buttons";
+import { compose } from "./ui/composer";
+import { watchTodayWidget } from "./android_widget";
+import type { Store } from "./store";
+
+// MainActivity.kt `SHARED_EVENT`.
+export const SHARED_EVENT = "aquamarine-shared";
 
 declare global {
   interface Window {
@@ -20,6 +26,12 @@ declare global {
       setFirmwareInkAreas?(areas: string): void;
       // JSON for src/canvas/pen_check.tsx: MainActivity.kt `Host.penDiagnostics`.
       penDiagnostics?(): string;
+      // Text shared to the app from another app, once: "" for the
+      // widget's write button, null when nothing waits.
+      takeShared?(): string | null;
+      // The home-screen widget's day: android_widget.ts.
+      setTodayWidget?(json: string): void;
+      clearTodayWidget?(): void;
     };
   }
 }
@@ -61,8 +73,17 @@ export function einkReader(deviceInfo: string | undefined): boolean {
 // Registering the listener replaces Tauri's own Back handling, which goes
 // back in the webview's history or closes the app. Without the activity's
 // interface the listener steps aside, so the next Back closes the app.
-export function watchAndroid(startRoute: () => string) {
+export function watchAndroid(startRoute: () => string, store: Store) {
   startEink(einkReader(window.aquamarineAndroid?.deviceInfo?.()));
+  // Shared text waits in the activity until the page asks: at start, and on
+  // the event the activity sends when a share reaches the running app.
+  const shared = () => {
+    const text = window.aquamarineAndroid?.takeShared?.();
+    if (text != null) compose(text);
+  };
+  shared();
+  window.addEventListener(SHARED_EVENT, shared);
+  watchTodayWidget(store);
   // A reload drops the canvas that turned the firmware's ink on.
   window.aquamarineAndroid?.setFirmwareInk?.(false, 0, 0);
   const listener = onBackButtonPress(({ canGoBack }) => {

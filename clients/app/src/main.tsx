@@ -129,7 +129,7 @@ async function bootApp(store: Store) {
     body: "Some changes aren't saved on this device yet.",
     action: "Quit anyway", cancel: "Keep open", danger: true
   }));
-  if (inTauriMobile()) void import("./android").then((m) => m.watchAndroid(() => store.pref("start_page") || "today"));
+  if (inTauriMobile()) void import("./android").then((m) => m.watchAndroid(() => store.pref("start_page") || "today", store));
   else startEink(false);
   // The local Markdown mirror follows the store; the settings screen reaches
   // it through the store.

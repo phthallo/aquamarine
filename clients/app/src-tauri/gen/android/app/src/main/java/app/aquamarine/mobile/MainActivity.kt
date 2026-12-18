@@ -1,5 +1,6 @@
 package app.aquamarine.mobile
 
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.view.MotionEvent
@@ -15,9 +16,44 @@ import java.lang.ref.WeakReference
 import org.json.JSONObject
 
 class MainActivity : TauriActivity() {
+  companion object {
+    // The widget's write button: opens the composer with nothing in it.
+    const val ACTION_COMPOSE = "app.aquamarine.mobile.COMPOSE"
+    // src/android.ts `SHARED_EVENT`: tells a running page to ask for the text.
+    private const val SHARED_EVENT = "aquamarine-shared"
+    private const val SHARED_MAX = 20_000
+  }
+
+  // Text shared from another app, held until the page asks for it (a cold
+  // start shares before the page has loaded). Never put into script source.
+  @Volatile private var shared: String? = null
+
+  private fun take(intent: Intent?) {
+    when (intent?.action) {
+      Intent.ACTION_SEND -> {
+        if (intent.type?.startsWith("text/") != true) return
+        val text = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
+        // A browser sends a page's title as the subject and its address as the text.
+        val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)?.trim().orEmpty()
+        val joined = if (subject.isNotEmpty() && !text.contains(subject)) "$subject\n$text".trim() else text
+        if (joined.isNotEmpty()) shared = joined.take(SHARED_MAX)
+      }
+      ACTION_COMPOSE -> shared = ""
+    }
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    take(intent)
+    web?.get()?.let { view -> view.post { view.evaluateJavascript("window.dispatchEvent(new Event('$SHARED_EVENT'))", null) } }
+  }
+
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
+    // A restored activity carries the intent it was first opened with,
+    // whose text was already taken.
+    if (savedInstanceState == null) take(intent)
     // Edge to edge, Android no longer resizes the window for the keyboard
     // (adjustResize), and WebView 109 does not shrink the page for it
     // either: the keyboard covered the page and the page never knew.
@@ -75,6 +111,25 @@ class MainActivity : TauriActivity() {
 
   // What src/android.ts asks of the activity.
   inner class Host {
+    // The shared text, once; null when none waits.
+    @JavascriptInterface
+    fun takeShared(): String? {
+      val text = shared
+      shared = null
+      return text
+    }
+
+    // src/android_widget.ts: the day the home-screen widget shows.
+    @JavascriptInterface
+    fun setTodayWidget(json: String) {
+      TodayWidget.save(this@MainActivity, json)
+    }
+
+    @JavascriptInterface
+    fun clearTodayWidget() {
+      TodayWidget.save(this@MainActivity, null)
+    }
+
     // Android 15 ignores status bar colours: the page draws behind the
     // bars, and only the icons' shade can follow the app's theme.
     @JavascriptInterface

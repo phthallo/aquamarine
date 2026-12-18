@@ -94,6 +94,6 @@ describe("motion", () => {
     reduce(system);
     saveMotionOff(setting);
     expect(motionOff()).toBe(off);
-    expect(themeLook({}).dataset.motion).toBe(setting ? "off" : "on");
+    expect(themeLook({}).dataset.motion).toBe(off ? "off" : "on");
   });
 });

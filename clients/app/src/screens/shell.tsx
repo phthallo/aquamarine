@@ -13,6 +13,7 @@ import { ProposalBar, ReviewBar } from "./ai_inline";
 import { effectiveAiLayout, savedAiLayout } from "../ai_layout";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
+import { setComposeEntry } from "~/ui/composer";
 import { IconButton } from "~/ui/icon-button";
 import { SplitIconButton } from "~/ui/split-icon-button";
 import { Logo } from "~/ui/logo";
@@ -416,6 +417,21 @@ export function Shell(props: { store: Store }) {
     );
   };
   const ws = workspace(s, nav, { onTabChange, restoreTab: !location.hash, lead: () => <>{sidebarToggle()}{historyControls()}</> });
+
+  // Shared text (ui/composer.tsx `compose`) lands in the tray's box, unsent.
+  // Text that waited registers here before the screen is drawn, and a docked
+  // tray draws its box after the signal, so each step waits a frame.
+  onCleanup(setComposeEntry((text) => requestAnimationFrame(() => {
+    openTray();
+    if (text) requestAnimationFrame(() => {
+      const focused = document.activeElement;
+      const box = focused instanceof HTMLTextAreaElement && focused.closest(".today-tray") ? focused : ws.main.ownerDocument.querySelector<HTMLTextAreaElement>(".today-tray textarea");
+      if (!box) return;
+      box.value = box.value.trim() ? `${box.value}\n${text}` : text;
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+      box.focus();
+    });
+  })));
 
   // The active tab moved: show its route, rebuilding when the hash already
   // matches (two tabs can share a route with different filters).
@@ -858,6 +874,7 @@ export function Shell(props: { store: Store }) {
   const shortcuts = (): { label: string; keys: string; also?: string | undefined }[] => [
     { label: "Search and commands", keys: paletteKeys(), also: s.aiEnabled ? undefined : "Mod+J" },
     { label: "Insert link (editor)", keys: "Mod+Shift+K" },
+    { label: "Move the focused item", keys: "M" },
     ...commands().flatMap((c) => (c.keys ? [{ label: c.label, keys: c.keys }] : []))
   ];
   const current = (key: string) => (head() === key ? "page" : undefined);

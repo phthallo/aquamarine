@@ -42,17 +42,35 @@ export interface DropHandlers {
   // The drag has rested on this target for a while (ui/press.ts): a closed
   // folder opens, a tab is switched to.
   rest?(payload: Payload, e: MouseEvent): void;
+  // Where a keyboard drag may land on this target, in window coordinates
+  // read when called (ui/drag-keys.ts). Without it the keyboard offers a
+  // place before each item of the payload's type and after the last, or
+  // else the target's centre.
+  spots?(payload: Payload): Spot[];
+}
+
+export interface Spot {
+  x: number;
+  y: number;
+  // Said by a screen reader and shown beside the dragged item's name.
+  label: string;
+  // Scrolled into view before the drag points at the spot.
+  el?: Element;
 }
 
 interface Drag extends Moving {
   source: Element | null;
   ghost: HTMLElement;
   touch: boolean;
+  // A drag moved by keys rather than a pointer (ui/drag-keys.ts).
+  keys: boolean;
+  // Runs once the drag ends, however it ends.
+  ended?: () => void;
 }
 
 const THRESHOLD = 5;
 
-const targets = new WeakMap<Element, DropHandlers>();
+const targets = new Map<Element, DropHandlers>();
 let drag: Drag | null = null;
 // The element a drag just started from: the click the browser fires on it
 // after pointerup must not open or activate it.
@@ -80,13 +98,34 @@ function refOf(p: Payload) {
   return undefined;
 }
 
+// The keyboard drag, kept out of the startup bundle until M is first pressed
+// on something draggable.
+let keys: Promise<typeof import("./ui/drag-keys")> | undefined;
+const loadKeys = () => (keys ??= import("./ui/drag-keys"));
+
 // Attributes for an element that starts a drag of `payload` (a record or
 // a function returning one) when the pointer moves while pressed on it. A
 // touch holds first (ui/press.ts), unless the element is a drag handle
-// (`handle`, or `touch-action: none`).
+// (`handle`, or `touch-action: none`). With the element focused, M picks
+// it up for the keyboard (WCAG 2.1.1); a handle, which does nothing else
+// on Space or Enter, also takes those.
 export function draggable(payload: Payload | (() => Payload), label: string | (() => string), handle = false) {
   return {
     get "data-ref"() { return refOf(typeof payload === "function" ? payload() : payload); },
+    get "data-drag"() { return (typeof payload === "function" ? payload() : payload).type; },
+    // No aria-keyshortcuts: it would replace the element's own (Delete on
+    // tabs). M is in the Keyboard shortcuts list.
+    "on:keydown": (e: KeyboardEvent) => {
+      const el = e.currentTarget as HTMLElement;
+      const key = e.key.toLowerCase();
+      if (drag || e.ctrlKey || e.metaKey || e.altKey || e.repeat || e.target !== el) return;
+      if (key !== "m" && !(handle && (key === " " || key === "enter"))) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const data = typeof payload === "function" ? payload() : payload;
+      const text = typeof label === "function" ? label() : label;
+      void loadKeys().then((m) => m.pickUp(data, text, el, key));
+    },
     // Routines are not records the AI reads, so they get their own attribute, for the right-click menu.
     get "data-routine"() { const p = typeof payload === "function" ? payload() : payload; return p.type === "routine" ? p.routine_id : undefined; },
     // Links and images start a native drag on their own, which ends the
@@ -136,18 +175,79 @@ const stopMenu = (e: Event) => { e.preventDefault(); e.stopPropagation(); };
 // clears it and `drop(payload, e)` takes the drag. Returns the unregister.
 export function dropTarget(el: Element, handlers: DropHandlers) {
   targets.set(el, handlers);
-  return () => targets.delete(el);
+  return () => { if (targets.get(el) === handlers) targets.delete(el); };
 }
 
 // A drop target that the whole drag lands in, marked with the shared
-// `drop-into` tint while the drag hovers it.
+// `drop-into` tint while the drag hovers it. The keyboard lands at its centre.
 export function dropInto(el: Element, handlers: Pick<DropHandlers, "accepts" | "drop" | "rest">) {
   return dropTarget(el, {
     ...handlers,
     over: () => el.classList.add("drop-into"),
-    leave: () => el.classList.remove("drop-into")
+    leave: () => el.classList.remove("drop-into"),
+    spots: () => [centre(el, "")]
   });
 }
+
+export function centre(el: Element, label: string): Spot {
+  const r = el.getBoundingClientRect();
+  return { x: r.left + r.width / 2, y: r.top + r.height / 2, label, el };
+}
+
+// The registered targets that accept the current drag, in document order,
+// for the keyboard drag. A target whose element left the page is forgotten.
+export function keyTargets(): { el: Element; handlers: DropHandlers }[] {
+  if (!drag) return [];
+  const found: { el: Element; handlers: DropHandlers }[] = [];
+  for (const [el, handlers] of targets) {
+    if (!el.isConnected) { targets.delete(el); continue; }
+    const probe = centre(el, "");
+    if (handlers.accepts(drag.payload, new MouseEvent("pointermove", { clientX: probe.x, clientY: probe.y }))) found.push({ el, handlers });
+  }
+  // Document order, except that a target comes after the ones inside it, so
+  // a list's own places come before the edges of the pane around it.
+  return found.sort((a, b) => {
+    const pos = a.el.compareDocumentPosition(b.el);
+    if (pos & Node.DOCUMENT_POSITION_CONTAINED_BY) return 1;
+    if (pos & Node.DOCUMENT_POSITION_CONTAINS) return -1;
+    return pos & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1;
+  });
+}
+
+// The registered target nearest above `el`, itself included.
+export function targetOf(el: Element) {
+  for (let node: Element | null = el; node; node = node.parentElement) if (targets.has(node)) return node;
+  return null;
+}
+
+// The keyboard drag points at `spot` on `target` (null: nowhere): the same
+// preview and ghost a pointer there would give.
+export function pointAt(target: { el: Element; handlers: DropHandlers } | null, spot: Spot | null) {
+  if (!drag) return;
+  if (drag.target && drag.target.el !== target?.el) drag.target.handlers.leave();
+  drag.target = target;
+  if (!target || !spot) return;
+  const e = new MouseEvent("pointermove", { clientX: spot.x, clientY: spot.y });
+  const { ghost, doc } = drag;
+  ghost.style.transform = `translate(${ghostAt(spot.x, ghost.offsetWidth, doc.documentElement.clientWidth, false)}px, ${ghostAt(spot.y, ghost.offsetHeight, doc.documentElement.clientHeight, false)}px)`;
+  target.handlers.over(drag.payload, e);
+}
+
+// Drops the keyboard drag where it points; false when it points nowhere.
+export function dropAt(spot: Spot | null) {
+  if (!drag) return false;
+  const { target, payload, source } = drag;
+  const dropped = !!(target && spot);
+  if (dropped) target!.handlers.drop(payload, new MouseEvent("pointerup", { clientX: spot!.x, clientY: spot!.y }));
+  if (source) {
+    swallow = source;
+    nextTask(() => { if (swallow === source) swallow = null; });
+  }
+  end();
+  return dropped;
+}
+
+export const dragging = () => drag;
 
 // Move up and Move down in a row's menu, the drag's equivalent (WCAG 2.5.7):
 // `move(row, by)` gives the move of `row` by one place in `list`, or null
@@ -177,14 +277,16 @@ export function markAt(items: Iterable<Element>, at: number | null, mark = "drop
 // `touch`: a finger or a pen, whose ghost goes above the finger. A source
 // with `data-lift` (a list row) sets `--drag-gap` to its height for the gap
 // a list opens where it will land, and on touch follows the finger itself.
-export function begin(payload: Payload, label = "", source: Element | null = null, pointer?: number, touch = false) {
+// `keys`: moved by the keyboard, so the pointer's moves don't steer it and
+// any press ends it with nothing moved.
+export function begin(payload: Payload, label = "", source: Element | null = null, pointer?: number, touch = false, keys = false) {
   if (drag) end();
   const doc = source?.ownerDocument || document;
   const ghost = doc.createElement("div");
   ghost.className = "drag-ghost";
   ghost.textContent = label;
   doc.body.append(ghost);
-  drag = { payload, source, ghost, target: null, doc, pointer, touch };
+  drag = { payload, source, ghost, target: null, doc, pointer, touch, keys };
   doc.documentElement.classList.add("layout-drag", `drag-${payload.type}`);
   const row = source instanceof HTMLElement && source.dataset.lift !== undefined ? source : null;
   if (row) doc.documentElement.style.setProperty("--drag-gap", `${row.offsetHeight}px`);
@@ -193,6 +295,11 @@ export function begin(payload: Payload, label = "", source: Element | null = nul
     ghost.hidden = true;
   } else source?.classList.add("drag-source");
   const win = doc.defaultView!;
+  if (keys) {
+    win.addEventListener("pointerdown", end);
+    win.addEventListener("contextmenu", stopMenu, true);
+    return;
+  }
   win.addEventListener("pointermove", track);
   win.addEventListener("pointerup", finish);
   win.addEventListener("pointercancel", abort);
@@ -278,6 +385,7 @@ export function end() {
   win.removeEventListener("pointerup", finish);
   win.removeEventListener("pointercancel", abort);
   win.removeEventListener("pointerdown", abort);
+  win.removeEventListener("pointerdown", end);
   win.removeEventListener("keydown", escape);
   win.removeEventListener("contextmenu", stopMenu, true);
   target?.handlers.leave();
@@ -285,7 +393,9 @@ export function end() {
   source?.classList.remove("drag-source");
   doc.documentElement.style.removeProperty("--drag-gap");
   doc.documentElement.className = doc.documentElement.className.replace(/\blayout-drag\b|\bdrag-\w+/g, "").trim();
+  const { ended } = drag;
   drag = null;
+  ended?.();
 }
 
 document.addEventListener("click", (e) => {

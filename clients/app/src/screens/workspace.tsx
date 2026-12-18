@@ -614,7 +614,17 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
         overlay.className = `drop-overlay ${zone}${Math.min(rect.width, rect.height) < SMALL ? " line" : ""}`;
       },
       leave: () => { zone = null; overlay.hidden = true; },
-      drop: (p) => { if (zone) drop(node, zone, p); }
+      drop: (p) => { if (zone) drop(node, zone, p); },
+      // The keyboard's places: near each edge the drop may split.
+      spots: (p) => {
+        const r = body.getBoundingClientRect();
+        const name = body.closest("[aria-label]")?.getAttribute("aria-label") || "this pane";
+        const at: [Side, number, number, string][] = [
+          ["left", 0.1, 0.5, `Left of ${name}`], ["right", 0.9, 0.5, `Right of ${name}`],
+          ["top", 0.5, 0.1, `Above ${name}`], ["bottom", 0.5, 0.9, `Below ${name}`]
+        ];
+        return at.filter(([side]) => accepts(node, side, p)).map(([, x, y, label]) => ({ x: r.left + r.width * x, y: r.top + r.height * y, label, el: body }));
+      }
     }));
   }
 

@@ -1,4 +1,10 @@
 <resources>
     <string name="app_name">"Aquamarine"</string>
     <string name="main_activity_title">"Aquamarine"</string>
+    <string name="widget_today_name">Today</string>
+    <string name="widget_today_description">Today\'s events and tasks</string>
+    <string name="widget_write">Write</string>
+    <string name="widget_not_loaded">Open Aquamarine to show today here.</string>
+    <string name="widget_nothing">Nothing planned.</string>
+    <string name="widget_more">%1$d more</string>
 </resources>

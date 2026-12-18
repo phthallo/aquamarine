@@ -76,6 +76,20 @@ The tick at the lift and the bump at a drop play in the Android app and in brows
 
 Every drag that reorders has a menu equivalent. A task card in a List group or Kanban column (both kept in the order set by hand) has "Move up" and "Move down" in its menu, from a right click or a hold. Each moves the task one place, the same write a drag makes. "Move up" is greyed out on the first card and "Move down" on the last. List groups sort by day first, so between two tasks on different days neither item would change anything; when neither can move the task, both are left out. Moving a note or task elsewhere has "Move to…".
 
+### With the keyboard
+
+Anything that can be dragged can also be moved with keys. With it focused, M picks it up. A drag handle with no other use for Space or Enter (the grip on an AI answer's block) takes those too. Buttons and rows keep Enter for opening and Space for ticking, so M is the only key that picks them up.
+
+- A screen reader says "Moving <name>. <n> places: arrow keys pick one, Space drops, Escape cancels." The item's name shows on the drag preview, as it does for a pointer.
+- The arrow keys step through the places it can land on screen, in page order: before each item of its kind in a list and after the last one, the centre of a folder or other target that takes the whole drag, each hour of a calendar day column, and the sides of each pane a widget or tab can split ("Left of Lists", "Below Calendar"). Up and Left step back; Down and Right step on; Home and End jump to the first and last. The first Down goes to the first place, the first Up to the last.
+- Each step scrolls the place into view and draws the target's own preview there (the drop line, the tint, the pane overlay). It also writes the place under the name on the drag preview, such as "Before Venue walkthrough", and says "<place>, <i> of <n>".
+- Space or Enter drops the item there: the same write a pointer drop makes. The screen reader says "Dropped <name>: <place>." Releasing that key does not also open or tick the focused row. Focus stays on the moved item, or on its redrawn row.
+- Escape, Tab or any pointer press puts it back with nothing moved, and the screen reader says "<name> put back. Nothing moved." Tab then moves focus on as usual. Other keys do nothing while an item is picked up.
+- When nothing on screen takes the item, M only says "Nowhere to move <name> on this screen."
+- Resting on a target (opening a folder, switching to a tab) is for pointers only. To move a note into a closed folder, open the folder first or use "Move to…".
+
+> Technical note: the keyboard drag runs the same drop targets as a pointer drag (`src/dnd.ts`), at a point in each place (`src/ui/drag-keys.ts`). A target can name its own places (`spots`); the calendar's day columns and the panes do.
+
 ## Calendar on touch
 
 In a calendar day column a finger works differently from a mouse ([calendar events](../calendar/calendar-events.md)):

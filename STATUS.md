@@ -468,5 +468,11 @@ Out of scope (reason):
 - Review residuals (not rechecked since 2026-11-07): the Scheduled field
   shows the device clock while parsing and the views use the workspace
   timezone, the date-range filter is hidden in task-list panes, boards with
-  fewer than six columns can scroll sideways in a narrow pane, and the
-  Counts widget, the unlabeled date-range inputs and small control targets.
+  fewer than six columns can scroll sideways in a narrow pane.
+- [x] Accessibility residuals rechecked 2026-12-18 with axe (WCAG 2.2 AA) on
+  Today, Lists and Calendar at 1280 and 390, light and dark. The Counts
+  widget is buttons, the date-range inputs are labelled From and To, done
+  calendar chips no longer fall below 4.5:1, and every drag has a keyboard
+  alternative (M). Calendar task chips get a 24px hit area for the check
+  through `::before`; axe still flags them because it measures the
+  button's own box.

@@ -4,6 +4,27 @@ import { ArrowUp, Mic } from "lucide-solid"
 import { fitText } from "~/lib/fit_text"
 import { cn } from "~/lib/utils"
 
+// Where text from outside the app's own boxes goes, such as Android's share
+// sheet: the shell registers the composer it opens, and text that arrives
+// before it registers waits for it. The text is put in the box, not sent.
+let entry: ((text: string) => void) | null = null
+let waiting: string | null = null
+
+export function setComposeEntry(open: (text: string) => void) {
+  entry = open
+  if (waiting !== null) {
+    const text = waiting
+    waiting = null
+    open(text)
+  }
+  return () => { if (entry === open) entry = null }
+}
+
+export function compose(text: string) {
+  if (entry) entry(text)
+  else waiting = text
+}
+
 // A write box that grows with its text: Enter sends, Shift+Enter makes a
 // new line. One box holds everything: the tools at its start, the text, and
 // a round Send at its end, filled only while there is text to send. While

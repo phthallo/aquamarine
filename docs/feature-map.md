@@ -83,6 +83,21 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Route:** `loop <file>` (a driver command; seeds by the file's `@seed` line, needs drive-server)
 - **Proof:** no kept test; `node script/drive.mjs loop script/demos/m4-line-to-task.loop --out /tmp/loops`, then watch `/tmp/loops/m4-line-to-task.mp4`. `m3-plan-week.loop` also writes `plan-hackathon-week.json`, which should match `src/demo/fixtures/plan-hackathon-week.json`.
 
+## Across screens
+
+### Keyboard drag
+- **Reach:** M on any focused draggable item (rows, tabs, widgets, sidebar items, calendar events); listed under `?` Keyboard shortcuts. Behaviour: `behaviour/foundations/drag-and-drop.md#with-the-keyboard`.
+- **Route:** any screen with drop targets, such as `go tasks` or `go calendar`
+- **Proof:** `dnd_keys.test.ts`; `node script/drive.mjs go tasks` then focus a row, press M, ArrowDown and screenshot
+
+### Reduced motion
+- **Reach:** the system's reduced-motion setting, or Settings > Appearance > E-ink display > Motion on this device; both set `data-motion="off"` on the page (`src/theme.ts`).
+- **Proof:** `eink.test.ts` "motion"
+
+### Android share and widget
+- **Reach:** Android share sheet > Aquamarine (text and links); the home-screen widget "Today", whose + button opens the composer. Behaviour: `behaviour/shell/android-share-and-widget.md`.
+- **Proof:** `android_widget.test.ts`; Android compile only (`pnpm tauri android build --debug`); not run on a device here
+
 ## Settings
 
 ### General

@@ -1,0 +1,3 @@
+/* A keyboard drag (drag-keys.ts) writes where it would land under the
+   dragged item's name, for those who see the screen but use the keys. */
+.drag-ghost[data-where]::after { content: attr(data-where); display: block; overflow: hidden; text-overflow: ellipsis; font-weight: 400; }
