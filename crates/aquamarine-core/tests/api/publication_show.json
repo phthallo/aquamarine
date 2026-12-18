@@ -27,6 +27,8 @@
     "expires_at": null,
     "domain_id": null,
     "password": false,
-    "use_custom_css": false
+    "use_custom_css": false,
+    "kind": "page",
+    "options": {}
   }
 }

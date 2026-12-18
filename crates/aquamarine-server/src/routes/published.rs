@@ -2,7 +2,9 @@
 //! on this server's own host, and at the root of a workspace's verified
 //! domains. Also the TLS proxy's check for a domain
 //! (`PublishingDomainsController`).
+mod booking;
 mod canvas;
+mod form;
 mod page;
 
 use std::sync::LazyLock;
@@ -13,7 +15,7 @@ use axum::extract::{Path, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use regex::Regex;
 use serde_json::{Value, json};
 use sqlx::PgConnection;
@@ -24,7 +26,8 @@ use super::home::nonce;
 use super::pages::publications::{self, Publication};
 use crate::browser::{Browser, Visitor, esc, html, redirect};
 use crate::params::{self, Params};
-use crate::{ApiError, AppState, link_preview, site};
+use crate::{ApiError, AppState, link_preview, public_form, site, time};
+use chrono::{NaiveDateTime, TimeDelta};
 
 const UNLOCKED_FOR: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 const NO_PAGE: &str = "There’s no page at this address.";
@@ -36,6 +39,11 @@ pub fn router() -> Router<AppState> {
             get(show_here).post(unlock_here).fallback(super::not_found),
         )
         .route("/p/{slug}/files/{name}", get(file_here))
+        .route("/p/{slug}/book", post(book_here).fallback(super::not_found))
+        .route(
+            "/p/{slug}/form",
+            post(answer_here).fallback(super::not_found),
+        )
         .route("/p/{slug}/preview.png", get(preview_here))
         .route(
             "/domains/tls_allowed",
@@ -56,6 +64,8 @@ static DOMAIN: LazyLock<Router<AppState>> = LazyLock::new(|| {
             get(show_there).post(unlock_there).fallback(missing),
         )
         .route("/{slug}/files/{name}", get(file_there))
+        .route("/{slug}/book", post(book_there).fallback(missing))
+        .route("/{slug}/form", post(answer_there).fallback(missing))
         .route("/{slug}/preview.png", get(preview_there))
         .fallback(missing)
 });
@@ -129,11 +139,12 @@ async fn show_here(
     visitor: Visitor,
     state: State<AppState>,
     Path(segment): Path<String>,
+    Query(query): Query<Vec<(String, String)>>,
 ) -> Response {
     if slug_param(&segment).is_none() {
         return ApiError::not_found().into_response();
     }
-    show(visitor, state, String::new(), segment).await
+    show(visitor, state, String::new(), segment, query).await
 }
 
 /// `GET /:slug` on a domain.
@@ -142,8 +153,326 @@ async fn show_there(
     state: State<AppState>,
     headers: HeaderMap,
     Path(segment): Path<String>,
+    Query(query): Query<Vec<(String, String)>>,
 ) -> Response {
-    show(visitor, state, request_host(&headers), segment).await
+    show(visitor, state, request_host(&headers), segment, query).await
+}
+
+/// `?requested=`: the UTC start of the booking request just sent, which
+/// the page confirms. Anyone can write the address, so it only repeats a
+/// time back.
+fn requested(query: &[(String, String)]) -> Option<NaiveDateTime> {
+    query
+        .iter()
+        .rev()
+        .find(|(key, _)| key == "requested")
+        .and_then(|(_, value)| {
+            NaiveDateTime::parse_from_str(value, public_form::booking::START_FORMAT).ok()
+        })
+}
+
+/// `?sent=1`: a form's answers were just saved.
+fn answered(query: &[(String, String)]) -> bool {
+    query
+        .iter()
+        .any(|(key, value)| key == "sent" && value == "1")
+}
+
+/// `POST /p/:slug/form`.
+async fn answer_here(
+    visitor: Visitor,
+    state: State<AppState>,
+    Path(slug): Path<String>,
+    params: Result<Params, ApiError>,
+) -> Response {
+    answer(visitor, state, String::new(), slug, params).await
+}
+
+/// `POST /:slug/form` on a domain.
+async fn answer_there(
+    visitor: Visitor,
+    state: State<AppState>,
+    headers: HeaderMap,
+    Path(slug): Path<String>,
+    params: Result<Params, ApiError>,
+) -> Response {
+    answer(visitor, state, request_host(&headers), slug, params).await
+}
+
+/// A visitor's answers to a form: a new record of the form's collection,
+/// marked as outside text. A field left wrong or too many answers show the
+/// form again with what to change.
+async fn answer(
+    Visitor(mut b): Visitor,
+    State(state): State<AppState>,
+    host: String,
+    slug: String,
+    params: Result<Params, ApiError>,
+) -> Response {
+    let nonce = nonce();
+    let r = async {
+        let params = params?;
+        if let Some(refused) = b.csrf_refusal(Some(&params)) {
+            return Ok(refused);
+        }
+        let mut conn = state.pool.acquire().await?;
+        let p = open_to(&b, &mut conn, &host, &slug).await?;
+        if p.row().kind != public_form::form::KIND {
+            return Err(ApiError::not_found());
+        }
+        let done = see_other(&format!("{}?sent=1", p.path()));
+        // Answered as if it worked, and nothing is kept.
+        if public_form::caught(&params) {
+            return Ok(done);
+        }
+        let sent = params
+            .get("field")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        let mut answers = form::Answers {
+            values: sent.clone(),
+            ..form::Answers::default()
+        };
+        let limited = public_form::limited(&state, "published_forms", b.ip).is_some()
+            || public_form::limited_on(&state, "published_form_pages", b.ip, p.row().id);
+        if limited {
+            answers.general = Some("Too many answers. Try again in a few minutes.".into());
+            return render(
+                &mut b,
+                &mut conn,
+                &p,
+                &nonce,
+                StatusCode::TOO_MANY_REQUESTS,
+                Visit::Form(answers, None),
+            )
+            .await;
+        }
+        let options = public_form::form::Options::of(&p.row().options);
+        let closed = |answers| Visit::Form(answers, Some(form::Notice::Closed));
+        let Ok(install) =
+            public_form::form::collection(&mut conn, p.account_id(), &options).await?
+        else {
+            return render(
+                &mut b,
+                &mut conn,
+                &p,
+                &nonce,
+                StatusCode::SERVICE_UNAVAILABLE,
+                closed(answers),
+            )
+            .await;
+        };
+        let schema = install
+            .schema_for(&options.collection)
+            .unwrap_or(&Value::Null);
+        let fields = public_form::form::fields_of(schema, &options.fields);
+        let data = match public_form::form::read(&fields, &sent) {
+            Ok(data) => data,
+            Err(errors) => {
+                answers.errors = errors;
+                return render(
+                    &mut b,
+                    &mut conn,
+                    &p,
+                    &nonce,
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    Visit::Form(answers, None),
+                )
+                .await;
+            }
+        };
+        drop(conn);
+        let mut tx = state.pool.begin().await?;
+        use public_form::form::Answered;
+        match public_form::form::save(&mut tx, &state, p.account_id(), &options, data).await? {
+            Answered::Saved(events) => {
+                tx.commit().await?;
+                events.send(&state.pool);
+                Ok(done)
+            }
+            Answered::Refused(message) => {
+                tx.rollback().await?;
+                answers.general = Some(message);
+                let mut conn = state.pool.acquire().await?;
+                render(
+                    &mut b,
+                    &mut conn,
+                    &p,
+                    &nonce,
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    Visit::Form(answers, None),
+                )
+                .await
+            }
+            Answered::Closed => {
+                tx.rollback().await?;
+                let mut conn = state.pool.acquire().await?;
+                render(
+                    &mut b,
+                    &mut conn,
+                    &p,
+                    &nonce,
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    closed(answers),
+                )
+                .await
+            }
+        }
+    }
+    .await;
+    respond(&mut b, &nonce, r)
+}
+
+/// `POST /p/:slug/book`.
+async fn book_here(
+    visitor: Visitor,
+    state: State<AppState>,
+    Path(slug): Path<String>,
+    params: Result<Params, ApiError>,
+) -> Response {
+    book(visitor, state, String::new(), slug, params).await
+}
+
+/// `POST /:slug/book` on a domain.
+async fn book_there(
+    visitor: Visitor,
+    state: State<AppState>,
+    headers: HeaderMap,
+    Path(slug): Path<String>,
+    params: Result<Params, ApiError>,
+) -> Response {
+    book(visitor, state, request_host(&headers), slug, params).await
+}
+
+/// A visitor's booking request: it waits for the page's author as a
+/// proposed event, and the page then confirms it. A time taken meanwhile,
+/// a field left wrong, or too many requests show the page again with what
+/// to change.
+async fn book(
+    Visitor(mut b): Visitor,
+    State(state): State<AppState>,
+    host: String,
+    slug: String,
+    params: Result<Params, ApiError>,
+) -> Response {
+    let nonce = nonce();
+    let r = async {
+        let params = params?;
+        if let Some(refused) = b.csrf_refusal(Some(&params)) {
+            return Ok(refused);
+        }
+        let mut conn = state.pool.acquire().await?;
+        let p = open_to(&b, &mut conn, &host, &slug).await?;
+        if p.row().kind != public_form::booking::KIND {
+            return Err(ApiError::not_found());
+        }
+        let back = |start: NaiveDateTime| {
+            see_other(&format!(
+                "{}?requested={}",
+                p.path(),
+                start.format(public_form::booking::START_FORMAT)
+            ))
+        };
+        let parsed = public_form::booking::read(&params);
+        // Answered as if it worked, and nothing is kept.
+        if public_form::caught(&params) {
+            return Ok(match &parsed {
+                Ok(sent) => back(sent.start),
+                Err(_) => see_other(&p.path()),
+            });
+        }
+        let mut entered = booking::Entered {
+            start: params.text("start"),
+            name: params.text("name"),
+            email: params.text("email"),
+            message: params.text("message"),
+            errors: Vec::new(),
+        };
+        let limited = public_form::limited(&state, "published_forms", b.ip).is_some()
+            || public_form::limited_on(&state, "published_form_pages", b.ip, p.row().id);
+        if limited {
+            entered.errors.push((
+                "start",
+                "Too many requests. Try again in a few minutes.".into(),
+            ));
+            return render(
+                &mut b,
+                &mut conn,
+                &p,
+                &nonce,
+                StatusCode::TOO_MANY_REQUESTS,
+                Visit::Booking(entered, None),
+            )
+            .await;
+        }
+        let sent = match parsed {
+            Ok(sent) => sent,
+            Err(errors) => {
+                entered.errors = errors;
+                return render(
+                    &mut b,
+                    &mut conn,
+                    &p,
+                    &nonce,
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    Visit::Booking(entered, None),
+                )
+                .await;
+            }
+        };
+        drop(conn);
+        let url = p.url();
+        let page = public_form::booking::Page {
+            id: p.row().id,
+            account: p.account_id(),
+            author: p.author_id(),
+            title: &p.row().title,
+            url: &url,
+            options: public_form::booking::Options::of(&p.row().options),
+        };
+        let mut tx = state.pool.begin().await?;
+        let outcome = public_form::booking::request(&mut tx, &page, &sent, time::now()).await?;
+        use public_form::booking::Requested;
+        match outcome {
+            Requested::Waiting(start, _) => {
+                tx.commit().await?;
+                Ok(back(start))
+            }
+            Requested::Taken => {
+                tx.rollback().await?;
+                entered.start.clear();
+                entered
+                    .errors
+                    .push(("start", "That time was just taken. Pick another.".into()));
+                let mut conn = state.pool.acquire().await?;
+                render(
+                    &mut b,
+                    &mut conn,
+                    &p,
+                    &nonce,
+                    StatusCode::CONFLICT,
+                    Visit::Booking(entered, None),
+                )
+                .await
+            }
+            Requested::Full | Requested::Closed => {
+                tx.rollback().await?;
+                let mut conn = state.pool.acquire().await?;
+                render(
+                    &mut b,
+                    &mut conn,
+                    &p,
+                    &nonce,
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    Visit::Booking(entered, Some(booking::Notice::Closed)),
+                )
+                .await
+            }
+        }
+    }
+    .await;
+    respond(&mut b, &nonce, r)
 }
 
 /// `POST /p/:slug`.
@@ -304,6 +633,7 @@ async fn show(
     State(state): State<AppState>,
     host: String,
     segment: String,
+    query: Vec<(String, String)>,
 ) -> Response {
     let nonce = nonce();
     let r = async {
@@ -321,28 +651,110 @@ async fn show(
                 None,
             ));
         }
-        let view = p.view(&mut conn).await?;
-        if has_card(&p) {
-            link_preview::prepare(
-                view["title"].as_str().unwrap_or(""),
-                view["author"].as_str(),
-            );
-        }
-        let mut response = page::respond(
-            StatusCode::OK,
-            &meta_tags(&p, &view),
-            &view["look"],
-            &nonce,
-            &page::article(&view),
-            view["canvas"].is_object(),
-        );
-        if p.protected() || p.row().expires_at.is_some() {
-            noindex(&mut response);
-        }
-        Ok(response)
+        let visit = match p.row().kind.as_str() {
+            public_form::booking::KIND => {
+                let minutes = public_form::booking::Options::of(&p.row().options).minutes;
+                let sent = requested(&query)
+                    .map(|start| booking::Notice::Sent(start, start + TimeDelta::minutes(minutes)));
+                Visit::Booking(booking::Entered::default(), sent)
+            }
+            public_form::form::KIND => Visit::Form(
+                form::Answers::default(),
+                answered(&query).then_some(form::Notice::Sent),
+            ),
+            _ => Visit::Read,
+        };
+        render(&mut b, &mut conn, &p, &nonce, StatusCode::OK, visit).await
     }
     .await;
     respond(&mut b, &nonce, r)
+}
+
+/// What a visitor is doing on a page besides reading it.
+enum Visit {
+    Read,
+    /// On a booking page: what they sent last, and what the block says in
+    /// place of the form.
+    Booking(booking::Entered, Option<booking::Notice>),
+    /// On a form: what they sent last, and what the block says in place of
+    /// the form.
+    Form(form::Answers, Option<form::Notice>),
+}
+
+/// The page as `p` shows it now, with the block of its kind under the text.
+async fn render(
+    b: &mut Browser,
+    conn: &mut PgConnection,
+    p: &Publication,
+    nonce: &str,
+    status: StatusCode,
+    visit: Visit,
+) -> Result<Response, ApiError> {
+    let view = p.view(conn).await?;
+    let after = match visit {
+        Visit::Read => String::new(),
+        Visit::Booking(entered, notice) => {
+            let options = public_form::booking::Options::of(&p.row().options);
+            let offer =
+                public_form::booking::offer(conn, p.account_id(), options, time::now()).await?;
+            booking::block(
+                &format!("{}/book", p.path()),
+                &b.csrf_field(),
+                &offer,
+                options.minutes,
+                &entered,
+                notice.as_ref(),
+            )
+        }
+        Visit::Form(answers, notice) => {
+            let options = public_form::form::Options::of(&p.row().options);
+            let fields = match public_form::form::collection(conn, p.account_id(), &options).await?
+            {
+                Ok(install) => public_form::form::fields_of(
+                    install
+                        .schema_for(&options.collection)
+                        .unwrap_or(&Value::Null),
+                    &options.fields,
+                ),
+                Err(_) => Vec::new(),
+            };
+            let notice = match notice {
+                None if fields.is_empty() => Some(form::Notice::Closed),
+                notice => notice,
+            };
+            form::block(
+                &format!("{}/form", p.path()),
+                &b.csrf_field(),
+                &fields,
+                &answers,
+                notice.as_ref(),
+            )
+        }
+    };
+    if has_card(p) {
+        link_preview::prepare(
+            view["title"].as_str().unwrap_or(""),
+            view["author"].as_str(),
+        );
+    }
+    let mut response = page::respond(
+        status,
+        &meta_tags(p, &view),
+        &view["look"],
+        nonce,
+        &page::article(&view, &after),
+        if view["canvas"].is_object() {
+            page::Script::Canvas
+        } else if p.row().kind == public_form::booking::KIND {
+            page::Script::Booking
+        } else {
+            page::Script::None
+        },
+    );
+    if p.protected() || p.row().expires_at.is_some() {
+        noindex(&mut response);
+    }
+    Ok(response)
 }
 
 /// `unlock`: the password the form sent, which leaves a cookie that opens
@@ -636,7 +1048,7 @@ fn password_form(
         &p.row().look,
         nonce,
         &form,
-        false,
+        page::Script::None,
     );
     noindex(&mut response);
     response

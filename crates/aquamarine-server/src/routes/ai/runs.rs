@@ -357,7 +357,9 @@ async fn found(
 }
 
 /// `GET /ai/runs`: the latest conversations, each by its first run, with how
-/// many runs it holds. Workflow runs are listed with their workflow instead.
+/// many runs it holds. Workflow runs are listed with their workflow instead,
+/// and a booking request's run, which only holds its proposed event, not
+/// at all.
 async fn index(
     ctx: Ctx<RunsController>,
     State(state): State<AppState>,
@@ -365,10 +367,12 @@ async fn index(
     let mut conn = state.pool.acquire().await?;
     let roots: Vec<AiRun> = sqlx::query_as(&format!(
         "SELECT {COLUMNS} FROM ai_runs WHERE user_id = $1 AND account_id = $2 \
-         AND id = conversation_id AND workflow_id IS NULL ORDER BY created_at DESC LIMIT 50"
+         AND id = conversation_id AND workflow_id IS NULL AND NOT context ? $3 \
+         ORDER BY created_at DESC LIMIT 50"
     ))
     .bind(ctx.user.id)
     .bind(ctx.account.id)
+    .bind(crate::public_form::booking::RUN_KEY)
     .fetch_all(&mut *conn)
     .await?;
     let ids: Vec<Uuid> = roots.iter().map(|r| r.id).collect();

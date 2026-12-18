@@ -1,7 +1,8 @@
 //! The published page and its password form as HTML, rendered with
-//! aquamarine-core's Markdown renderer. They carry no script: the author's
-//! look is server-rendered CSS variables, and the badge closes with a
-//! checkbox.
+//! aquamarine-core's Markdown renderer. The author's look is
+//! server-rendered CSS variables, and the badge closes with a checkbox.
+//! Only a canvas and a booking page run a script, and each works without
+//! it.
 use std::sync::LazyLock;
 
 use aquamarine_core::markdown::{RenderOptions, render_html};
@@ -74,16 +75,30 @@ pub(super) async fn script() -> Response {
         .into_response()
 }
 
+/// The script a published page runs, if any.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Script {
+    None,
+    /// Pans and zooms a canvas.
+    Canvas,
+    /// Shows a booking page's times in the visitor's zone, one day at a
+    /// time.
+    Booking,
+}
+
+/// The booking page's script, inline under the page's nonce.
+const BOOKING_JS: &str = include_str!("../../../assets/site/booking.js");
+
 /// A page with `meta` at the top of its head, in the look `snapshot` (the
-/// publication's `look`), answered with the published pages' policy. A
-/// canvas page also loads the canvas script.
+/// publication's `look`), answered with the published pages' policy, with
+/// `script`.
 pub(super) fn respond(
     status: StatusCode,
     meta: &str,
     snapshot: &Value,
     nonce: &str,
     main: &str,
-    canvas: bool,
+    script: Script,
 ) -> Response {
     let look = Look::of(snapshot);
     let attrs: String = look
@@ -100,13 +115,16 @@ pub(super) fn respond(
             ));
         }
     }
-    let (script, script_src) = if canvas {
-        (
+    let (script, script_src) = match script {
+        Script::Canvas => (
             format!("<script src=\"{}\" defer></script>\n", *SCRIPT_SRC),
-            "'self'",
-        )
-    } else {
-        (String::new(), "'none'")
+            "'self'".to_string(),
+        ),
+        Script::Booking => (
+            format!("<script nonce=\"{nonce}\" type=\"module\">{BOOKING_JS}</script>\n"),
+            format!("'nonce-{nonce}'"),
+        ),
+        Script::None => (String::new(), "'none'".to_string()),
     };
     let body = format!(
         "<!DOCTYPE html>\n<html lang=\"en\"{attrs}>\n<head>{meta}\n\
@@ -133,8 +151,9 @@ pub(super) fn respond(
 }
 
 /// The page's `main` from `Publication#view`: the title and dates, the
-/// contents, the properties, the rendered body, the counts and the badge.
-pub(super) fn article(view: &Value) -> String {
+/// contents, the properties, the rendered body, `after` (the block a
+/// booking page or form adds), the counts and the badge.
+pub(super) fn article(view: &Value, after: &str) -> String {
     if view["canvas"].is_object() {
         return canvas_article(view);
     }
@@ -176,6 +195,8 @@ pub(super) fn article(view: &Value) -> String {
         out.push_str("</dl>");
     }
     out.push_str(&format!("<div class=\"prose\">{body}</div>"));
+    out.push_str(&gallery(view));
+    out.push_str(after);
     if let Some(counts) = view["counts"].as_object() {
         let n = |key: &str| counts.get(key).and_then(Value::as_u64).unwrap_or(0);
         out.push_str(&format!(
@@ -193,6 +214,30 @@ pub(super) fn article(view: &Value) -> String {
         "published"
     };
     format!("<main class=\"{class}\">{out}</main>")
+}
+
+/// A gallery's images as a grid, each linked to its full size, with its
+/// caption under it. Empty for other pages.
+fn gallery(view: &Value) -> String {
+    let Some(images) = view["gallery"].as_array().filter(|i| !i.is_empty()) else {
+        return String::new();
+    };
+    let mut out = String::from("<ul class=\"published-gallery\" aria-label=\"Images\">");
+    for (n, image) in images.iter().enumerate() {
+        let src = esc(image["src"].as_str().unwrap_or_default());
+        let caption = image["caption"].as_str();
+        // The link needs a name; the caption is it when there is one.
+        let alt = caption.map_or_else(|| format!("Image {}", n + 1), esc);
+        out.push_str(&format!(
+            "<li><figure><a href=\"{src}\"><img src=\"{src}\" alt=\"{alt}\" loading=\"lazy\"></a>"
+        ));
+        if let Some(caption) = caption {
+            out.push_str(&format!("<figcaption>{}</figcaption>", esc(caption)));
+        }
+        out.push_str("</figure></li>");
+    }
+    out.push_str("</ul>");
+    out
 }
 
 /// A canvas's `main`: the title and dates over the canvas, which fills the

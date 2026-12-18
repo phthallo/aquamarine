@@ -27,6 +27,7 @@ use super::{PageRow, canvas, json_response, locked, text};
 use crate::auth::{Controller, Ctx, Rule, Storage};
 use crate::changes::Maker;
 use crate::params::{self, Params, boolean};
+use crate::public_form::{self, VISITOR_KINDS};
 use crate::routes::attachments;
 use crate::webhooks::Events;
 use crate::{ApiError, AppState, preferences, time, token};
@@ -86,7 +87,8 @@ const COLUMNS: &str = "p.id, p.account_id, p.page_id, p.slug, p.author_user_id, 
                        p.title, p.body, p.link_targets, p.linked_page_ids, p.look, p.display, \
                        p.edited_at, p.published_at, p.password_digest, p.password_version, \
                        p.expires_at, p.taken_down_at, p.takedown_reason, p.created_at, \
-                       p.updated_at, p.domain_id, p.use_custom_css, p.files, p.kind, d.host";
+                       p.updated_at, p.domain_id, p.use_custom_css, p.files, p.kind, p.options, \
+                       d.host";
 const FROM: &str = "FROM publications p LEFT JOIN publishing_domains d ON d.id = p.domain_id";
 
 fn display_defaults() -> Map<String, Value> {
@@ -108,8 +110,9 @@ pub(crate) struct Stored {
     pub(crate) title: String,
     body: String,
     /// The kind of page the snapshot was taken from (`canvas::KIND` or
-    /// "page").
-    kind: String,
+    /// "page"), or for a note one of [`VISITOR_KINDS`], which shows it as
+    /// a booking page, a form or a gallery.
+    pub(crate) kind: String,
     link_targets: Value,
     linked_page_ids: Vec<Uuid>,
     pub(crate) look: Value,
@@ -129,6 +132,8 @@ pub(crate) struct Stored {
     /// Each image the snapshot shows, by file name in lower case, and the
     /// id of the attachment that name found when it was taken.
     files: Value,
+    /// The settings of a booking page or a form (`public_form`).
+    pub(crate) options: Value,
     host: Option<String>,
 }
 
@@ -171,6 +176,7 @@ impl Publication {
                 domain_id: None,
                 use_custom_css: false,
                 files: json!({}),
+                options: json!({}),
                 host: None,
             },
             saved: None,
@@ -214,6 +220,11 @@ impl Publication {
         self.row.account_id
     }
 
+    /// The member who published it, while their account exists.
+    pub(crate) fn author_id(&self) -> Option<Uuid> {
+        self.row.author_user_id
+    }
+
     /// `Publication#host`: "" is this server's own host.
     pub(crate) fn host(&self) -> &str {
         self.row.host.as_deref().unwrap_or("")
@@ -254,6 +265,8 @@ impl Publication {
             "domain_id": row.domain_id.map(|id| id.to_string()),
             "password": self.protected(),
             "use_custom_css": row.use_custom_css,
+            "kind": row.kind,
+            "options": row.options,
         })
     }
 
@@ -344,17 +357,17 @@ impl Publication {
             "INSERT INTO publications (account_id, page_id, slug, author_user_id, author_name, \
              title, body, link_targets, linked_page_ids, look, display, edited_at, published_at, \
              password_digest, password_version, expires_at, taken_down_at, takedown_reason, \
-             created_at, updated_at, domain_id, use_custom_css, id, files, kind) \
+             created_at, updated_at, domain_id, use_custom_css, id, files, kind, options) \
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, \
-             $18, $19, $20, $21, $22, $23, $24, $25)"
+             $18, $19, $20, $21, $22, $23, $24, $25, $26)"
         } else {
             "UPDATE publications SET account_id = $1, page_id = $2, slug = $3, \
              author_user_id = $4, author_name = $5, title = $6, body = $7, link_targets = $8, \
              linked_page_ids = $9, look = $10, display = $11, edited_at = $12, \
              published_at = $13, password_digest = $14, password_version = $15, \
              expires_at = $16, taken_down_at = $17, takedown_reason = $18, created_at = $19, \
-             updated_at = $20, domain_id = $21, use_custom_css = $22, files = $24, kind = $25 \
-             WHERE id = $23"
+             updated_at = $20, domain_id = $21, use_custom_css = $22, files = $24, kind = $25, \
+             options = $26 WHERE id = $23"
         };
         let row = &self.row;
         sqlx::query(sql)
@@ -383,6 +396,7 @@ impl Publication {
             .bind(row.id)
             .bind(&row.files)
             .bind(&row.kind)
+            .bind(&row.options)
             .execute(&mut *conn)
             .await?;
         self.saved = Some(self.row.clone());
@@ -573,7 +587,10 @@ impl Publication {
         } = snapshot;
         self.row.title = page.display_title().to_string();
         self.row.body = body;
-        self.row.kind = page.kind.clone();
+        // A note keeps the kind it was published as.
+        if !(page.kind == "page" && self.visitor_kind()) {
+            self.row.kind = page.kind.clone();
+        }
         self.row.files = Value::Object(
             files
                 .into_iter()
@@ -614,6 +631,57 @@ impl Publication {
         } else {
             String::new()
         }
+    }
+
+    /// Whether the note is published as one of [`VISITOR_KINDS`].
+    pub(crate) fn visitor_kind(&self) -> bool {
+        VISITOR_KINDS.contains(&self.row.kind.as_str())
+    }
+
+    /// `kind` and `options` when either is sent, else with `recheck` the
+    /// kind and options the publication has, checked again. A note may be
+    /// published as itself ("page") or as one of [`VISITOR_KINDS`]; a canvas
+    /// only as itself.
+    async fn assign_kind(
+        &mut self,
+        conn: &mut PgConnection,
+        params: &Params,
+        recheck: bool,
+    ) -> Result<(), ApiError> {
+        let sent_kind = params.scalar("kind").map(params::to_s);
+        let sent_options = params.get("options").filter(|v| v.is_object()).cloned();
+        if sent_kind.is_none() && sent_options.is_none() && !(recheck && self.visitor_kind()) {
+            return Ok(());
+        }
+        let kind = sent_kind.unwrap_or_else(|| self.row.kind.clone());
+        let options = sent_options.unwrap_or_else(|| {
+            if kind == self.row.kind {
+                self.row.options.clone()
+            } else {
+                json!({})
+            }
+        });
+        if kind == "page" || (kind == canvas::KIND && self.canvas()) {
+            if !self.canvas() {
+                self.row.kind = "page".into();
+            }
+            self.row.options = json!({});
+            return Ok(());
+        }
+        if !VISITOR_KINDS.contains(&kind.as_str()) {
+            return Err(params::invalid(&[format!(
+                "Kind must be one of page, {}",
+                VISITOR_KINDS.join(", ")
+            )]));
+        }
+        if self.canvas() {
+            return Err(params::invalid(&[
+                "A canvas can only be published as a canvas".to_string(),
+            ]));
+        }
+        self.row.options = public_form::options(conn, self.row.account_id, &kind, &options).await?;
+        self.row.kind = kind;
+        Ok(())
     }
 
     /// `use_custom_css` when it is sent. Whether it changed.
@@ -839,6 +907,31 @@ impl Publication {
                 },
             )
         });
+        // A gallery shows its images in a grid after the text, so their
+        // embeds leave the text.
+        let mut gallery = Vec::new();
+        let mut source = std::borrow::Cow::Borrowed(row.body.as_str());
+        if row.kind == public_form::GALLERY && canvas.is_none() {
+            let mut kept = row.body.clone();
+            for link in publish::checked_links(&row.body).iter().rev() {
+                let name = publish::file_name(&link.title);
+                let image = link.embed
+                    && !row
+                        .link_targets
+                        .get(link.key())
+                        .is_some_and(Value::is_string)
+                    && images.contains(&name.to_lowercase());
+                if image {
+                    gallery.push(json!({
+                        "src": files.clone() + &attachments::path_segment(name),
+                        "caption": caption(link),
+                    }));
+                    kept.replace_range(link.range.clone(), "");
+                }
+            }
+            gallery.reverse();
+            source = std::borrow::Cow::Owned(kept);
+        }
         // A canvas's summary is read from its text cards.
         let body = match &canvas {
             Some(canvas) => canvas["nodes"]
@@ -848,7 +941,7 @@ impl Publication {
                 .filter_map(|node| node["text"].as_str())
                 .collect::<Vec<_>>()
                 .join("\n\n"),
-            None => publish::view_dated(&row.body, resolve, Some(date_format)),
+            None => publish::view_dated(&source, resolve, Some(date_format)),
         };
         let title = self.shown_title(date_format);
         let shows = |key: &str| self.shows(key);
@@ -879,7 +972,10 @@ impl Publication {
         } else {
             Value::Null
         };
-        let counts = if shows("counts") {
+        // A booking page or form ends with its form, not a reading length.
+        let visitor_form =
+            [public_form::booking::KIND, public_form::form::KIND].contains(&row.kind.as_str());
+        let counts = if shows("counts") && !visitor_form {
             // Counted as visitors read it, so a hidden title's length stays
             // hidden.
             let read = link_text(text::without_frontmatter(&row.body));
@@ -914,8 +1010,25 @@ impl Publication {
             "properties": properties,
             "counts": counts,
             "canvas": canvas,
+            "kind": row.kind,
+            "gallery": gallery,
         }))
     }
+}
+
+/// A gallery image's caption: the embed's text after `|`, without a size
+/// (`![[cat.png|Our cat|300]]` reads "Our cat"; `![[cat.png|300]]` none).
+fn caption(link: &aquamarine_core::markdown::WikiLink) -> Option<String> {
+    static SIZE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\d+(x\d+)?$").unwrap());
+    let text = link.text().trim();
+    if text == link.title {
+        return None;
+    }
+    let text = match text.rsplit_once('|') {
+        Some((alt, size)) if SIZE.is_match(size.trim()) => alt.trim(),
+        _ => text,
+    };
+    (!text.is_empty() && !SIZE.is_match(text)).then(|| text.to_string())
 }
 
 impl Publication {
@@ -1590,6 +1703,7 @@ pub(crate) async fn publish(
     Publication::check_publishable(page)?;
     publication.assign_custom_css(params);
     publication.take_snapshot(page, snapshot, by.preferences);
+    publication.assign_kind(conn, params, true).await?;
     let mut display = display_defaults();
     if let Value::Object(old) = &publication.row.display {
         for key in DISPLAY {
@@ -1649,6 +1763,7 @@ async fn update(
     };
     display.extend(clean_display(&params));
     publication.row.display = Value::Object(display);
+    publication.assign_kind(&mut tx, &params, false).await?;
     publication.assign_access(&params, ctx.zone).await?;
     // An expired page's snapshot is cleared, so a new expiry alone can't
     // bring it back.

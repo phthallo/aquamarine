@@ -72,6 +72,24 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Proof:** `pages.test.tsx`, `note_history.test.tsx`, `publish.test.tsx`, `wikilink_rename.test.ts`; `node script/drive.mjs go page/new screenshot /tmp/x.png`
 - **In the editor:** `@` then Tab (or a name) links a person, note or task, and `+` links a project (`reference_picker.tsx`; `editor.test.ts` "shows Tab to link after a record trigger …", `extensions.test.tsx` "lists people, notes and tasks after @ …"). Fenced code in a known language is coloured in edit mode, read mode and on published pages by core's `markdown/highlight.rs` (`cargo test -p aquamarine-core highlight`, `--test markdown fenced_code`; `editor.test.ts` "colours a code block …", `markdown.test.js` "colours fenced code …").
 
+### Booking page
+- **Reach:** the publish panel's "Publish as" › Booking page, on a note.
+- **Route:** visitors open `/p/<slug>` (or `/<slug>` on a custom domain) and send to `<address>/book`.
+- **Behaviour:** [booking pages](behaviour/external/booking-pages.md).
+- **Proof:** contract cases `published/booking`, `published/booking-refusals`; `cargo test -p aquamarine-server --lib booking`.
+
+### Gallery page
+- **Reach:** the publish panel's "Publish as" › Gallery, on a note with embedded images.
+- **Route:** visitors open `/p/<slug>` (or `/<slug>` on a custom domain); images load from `<address>/files/<name>`.
+- **Behaviour:** [publishing](behaviour/notes/publishing.md), the "Publish as" Gallery row.
+- **Proof:** contract case `published/gallery`.
+
+### Public form
+- **Reach:** the publish panel's "Publish as" › Form, on a note, with "Adds to" naming an extension's collection.
+- **Route:** visitors open `/p/<slug>` (or `/<slug>` on a custom domain) and send to `<address>/form`.
+- **Behaviour:** [public forms](behaviour/external/public-forms.md).
+- **Proof:** contract cases `published/form`, `published/form-refusals`, `published/form-answers-read-by-ai`; `cargo test -p aquamarine-server --lib form::`.
+
 ### Handwriting
 - **Reach:** Settings › AI › While writing › Handwriting (per device). Then a pen writes on a note in read mode and on a saved task's notes; the note toolbar's Pen button lets a mouse write.
 - **Route:** `go page/<id>` in read mode; a task opened from Lists.

@@ -1,4 +1,4 @@
-import { createSignal, createResource, For, Show } from "solid-js";
+import { createSignal, createResource, For, lazy, Show, Suspense } from "solid-js";
 import { Check, Copy, ExternalLink, Globe } from "lucide-solid";
 import type { Store } from "../store";
 import { useStore } from "../solid";
@@ -12,6 +12,9 @@ import { ApiError } from "../api";
 import { confirm } from "./confirm";
 import { LoadState } from "./load_state";
 import { publishedLinkers, shortList } from "./takedown";
+// Kept out of the startup bundle.
+const PublishKind = lazy(() => import("./publish_kind").then((m) => ({ default: m.PublishKind })));
+
 const SHOW_LABELS: Record<keyof PublicationDisplay, string> = {
   author: "Author", edited: "Edited date", published: "Publish date", outline: "Contents",
   counts: "Word count", properties: "Properties", badge: "Aquamarine badge"
@@ -128,6 +131,11 @@ function PublishPanel(props: { store: Store; page: Page }) {
   const savedSlug = () => draft().slug ?? full()?.slug ?? "";
   const hasCustomCss = () => String(store().preferences.custom_css ?? "").trim() !== "";
   const useCustomCss = () => draft().use_custom_css ?? full()?.use_custom_css ?? false;
+  const kind = () => {
+    const saved = full()?.kind;
+    return draft().kind ?? (saved && saved !== "canvas" ? saved : "page");
+  };
+  const kindOptions = () => draft().options ?? full()?.options ?? {};
   const [busy, setBusy] = createSignal(false);
 
   async function saveSlug() {
@@ -229,6 +237,10 @@ function PublishPanel(props: { store: Store; page: Page }) {
           </ul>
           <Show when={blocking().length}><p class="publish-check-note">Readers see links and embeds that won't work as grey text.</p></Show>
         </div>
+      </Show>
+
+      <Show when={props.page.kind !== "canvas"}>
+        <Suspense><PublishKind api={props.store.api} kind={kind()} options={kindOptions()} change={change} /></Suspense>
       </Show>
 
       <fieldset class="publish-show">

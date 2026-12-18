@@ -1553,9 +1553,10 @@ pub(super) fn fit_canvas(canvas: &mut Value, limit: usize) {
     fields.insert("cards_left_out".into(), json!(left_out));
 }
 
-/// Whether what `notes_get` answered the model is a clip, whose text is
-/// from outside the workspace: the answer's `untrusted` field, or the
-/// body's frontmatter line, which stays in a read cut to its first part.
+/// Whether what a workspace tool answered the model holds text from
+/// outside the workspace: an `untrusted` field (a clip's, or a record's
+/// that a public form filled in), or a clip's frontmatter line, which
+/// stays in a read cut to its first part.
 pub(super) fn reads_clip(answered: &str) -> bool {
     answered.contains(r#""untrusted":true"#) || answered.contains(r"\nuntrusted: true\n")
 }
@@ -2828,6 +2829,8 @@ mod tests {
         let plain =
             json!({ "id": "p", "body": "Notes on \"untrusted\":true and untrusted: true." });
         assert!(!reads_clip(&compact(&note_answer(plain, "").unwrap())));
+        let records = json!([{ "id": "r", "data": { "name": "Sam" } }, { "id": "s", "data": {}, "untrusted": true }]);
+        assert!(reads_clip(&compact(&records)));
     }
 
     #[test]

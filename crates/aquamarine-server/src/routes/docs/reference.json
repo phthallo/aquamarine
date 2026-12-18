@@ -688,7 +688,7 @@
           "scope": [
             "publish:notes"
           ],
-          "description": "Changes `display`, `password`, `expires_at`, `slug`, `domain_id` or `use_custom_css` without taking a new snapshot. Changing `use_custom_css` adds the caller's custom CSS as it is now, or removes it; the rest of the look stays. The old address redirects to the new one. 422 when the slug is taken."
+          "description": "Changes `display`, `password`, `expires_at`, `slug`, `domain_id`, `use_custom_css`, or `kind` and `options` (as for publishing) without taking a new snapshot. Changing `use_custom_css` adds the caller's custom CSS as it is now, or removes it; the rest of the look stays. The old address redirects to the new one. 422 when the slug is taken."
         },
         {
           "verbs": [
@@ -698,7 +698,7 @@
           "scope": [
             "publish:notes"
           ],
-          "description": "Publishes or republishes the page as it is now. Takes `display` toggles, `password`, `expires_at`, `slug`, `domain_id` and `use_custom_css`, which puts the caller's custom CSS on the page (off for a new publication; left out, the current setting stays). Answers 409 with the check's items when links would go grey, unless `confirm` is true."
+          "description": "Publishes or republishes the page as it is now. Takes `display` toggles, `password`, `expires_at`, `slug`, `domain_id`, `use_custom_css`, which puts the caller's custom CSS on the page (off for a new publication; left out, the current setting stays), and `kind` with its `options`: `page`, `booking` with `minutes` (15, 30, 45, 60 or 90) and `days` (7, 14 or 30), or `form` with `extension_id`, `collection` and optionally `fields` (every required field included); a form over an end-to-end encrypted collection is refused; or `gallery`, which shows the note's embedded images as a grid. Left out, the kind stays. Answers 409 with the check's items when links would go grey, unless `confirm` is true."
         },
         {
           "verbs": [

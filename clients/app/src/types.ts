@@ -217,7 +217,15 @@ export interface Publication extends PagePublication {
   password: boolean;
   domain_id: string | null;
   use_custom_css: boolean;
+  kind?: PublicationKind | "canvas";
+  options?: PublicationOptions;
 }
+
+// What a note is published as: itself, a page that takes booking requests,
+// a form that adds records to an extension's collection, or a gallery of
+// its images.
+export type PublicationKind = "page" | "booking" | "form" | "gallery";
+export interface PublicationOptions { minutes?: number; days?: number; extension_id?: string; collection?: string; fields?: string[] }
 
 // One link the pre-publish check found. `blocking` ones go grey for
 // visitors; the rest are information.
@@ -237,6 +245,8 @@ export interface PublicationSettings {
   slug?: string;
   domain_id?: string;
   use_custom_css?: boolean;
+  kind?: PublicationKind;
+  options?: PublicationOptions;
 }
 
 export interface PublishingDomain {

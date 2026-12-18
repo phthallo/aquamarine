@@ -80,7 +80,8 @@ macro_rules! tag_names {
 pub(crate) const TAG_NAMES: &str = tag_names!();
 
 const COLUMNS: &str = concat!(
-    "id, extension_id, collection, data, ciphertext, key_version, created_at, updated_at, ",
+    "id, extension_id, collection, data, ciphertext, key_version, created_at, updated_at, \
+     untrusted, ",
     tag_names!()
 );
 
@@ -310,6 +311,8 @@ pub(crate) struct Record {
     key_version: Option<i32>,
     created_at: NaiveDateTime,
     pub(crate) updated_at: NaiveDateTime,
+    /// Filled in by a visitor on a public form: outside text.
+    untrusted: bool,
     pub(crate) tags: Vec<String>,
 }
 
@@ -366,14 +369,18 @@ impl Record {
     }
 
     fn base_json(&self, zone: Tz) -> Value {
-        json!({
+        let mut json = json!({
             "id": self.id.to_string(),
             "extension_id": self.extension_id,
             "collection": self.collection,
             "created_at": time::json(self.created_at, zone),
             "updated_at": time::json(self.updated_at, zone),
             "tags": self.tags,
-        })
+        });
+        if self.untrusted {
+            json["untrusted"] = json!(true);
+        }
+        json
     }
 }
 
@@ -797,6 +804,15 @@ pub(crate) async fn create(
         None => (Some(records.at_rest.encrypt(&payload)), None, None),
     };
     insert(conn, records, changes, id, data, ciphertext, key_version).await
+}
+
+/// Marks a record as filled in by a visitor on a public form.
+pub(crate) async fn mark_untrusted(conn: &mut PgConnection, id: Uuid) -> Result<(), ApiError> {
+    sqlx::query("UPDATE extension_records SET untrusted = true WHERE id = $1")
+        .bind(id)
+        .execute(conn)
+        .await?;
+    Ok(())
 }
 
 /// Stores a new record once the collection's key still matches `key_version`.

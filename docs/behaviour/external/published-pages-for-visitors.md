@@ -55,7 +55,7 @@ For a page without a password, the page is shown at once. For one with a passwor
 - The properties (frontmatter), off unless the author turned them on. When shown, links in them are checked like links in the body, and aliased titles do not leak.
 - The body, in the author's theme tokens as they were at publish time, and the author's custom CSS when they chose "Use my custom CSS".
 - "Contents", listing headings of levels 1 to 3, when the author left it on and there are headings.
-- The footer counts and the badge, if on.
+- The footer counts and the badge, if on. A booking page or form never shows the counts: it ends with its form.
 
 **Links.** A link to another note that is published, live and not password-protected is a link to its page; one to anything else is plain text, shown in a muted style. This is decided each time the page is viewed, so it follows what is live now. Embedded pages show a link when live and otherwise "Embedded page not shared". Local image and file embeds show "Image not available" or "File not available". Images from web addresses stay. References to extension records show their label.
 

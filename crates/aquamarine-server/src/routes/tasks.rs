@@ -2304,7 +2304,7 @@ impl Links {
 
 /// The scheduled tasks and the events that are not task blocks, over the
 /// days a plan covers.
-struct Busy {
+pub(crate) struct Busy {
     /// Each task's start and length.
     tasks: Vec<(NaiveDateTime, TimeDelta)>,
     events: Vec<BusyEvent>,
@@ -2319,7 +2319,7 @@ struct BusyEvent {
 }
 
 impl Busy {
-    async fn load(
+    pub(crate) async fn load(
         conn: &mut PgConnection,
         ws: &Ws,
         first: NaiveDate,
@@ -2371,7 +2371,7 @@ impl Busy {
     }
 }
 
-fn open_day(
+pub(crate) fn open_day(
     ws: &Ws,
     preferences: &Value,
     loaded: &Busy,

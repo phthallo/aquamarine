@@ -1236,6 +1236,14 @@ tags and pieces of the rendered HTML. A custom domain is reached with a
   unsealed raster image attachment that the snapshot embeds, while the page
   is live and, if it has a password, unlocked for this visitor; 404
   otherwise. Cached for 5 minutes, so unpublishing reaches visitors soon.
+- [x] POST /p/:slug/book and POST /:slug/book on a verified custom domain
+  (new in Rust, cases `published/booking`, `published/booking-refusals`):
+  a visitor's request for a time on a booking page, saved as a proposed
+  event for the page's author. 404 on any other kind of page.
+- [x] POST /p/:slug/form and POST /:slug/form on a verified custom domain
+  (new in Rust, cases `published/form`, `published/form-refusals`): a
+  visitor's answers on a form page, saved as a record of the form's
+  collection marked `untrusted`. 404 on any other kind of page.
 - [x] ANY /*path on a verified custom domain
 
 `routes/published.rs` holds the routes and the `custom_domain` middleware,

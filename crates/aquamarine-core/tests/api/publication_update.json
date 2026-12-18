@@ -33,6 +33,8 @@
     "expires_at": "2026-12-12T00:00:00.000Z",
     "domain_id": null,
     "password": true,
-    "use_custom_css": false
+    "use_custom_css": false,
+    "kind": "page",
+    "options": {}
   }
 }

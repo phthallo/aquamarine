@@ -599,15 +599,17 @@ async fn require_ai<C: Controller>(
             Err(_) => return require_ai_enabled(&ctx.user),
         }
     }
+    // A booking request from a published page came from no model either.
     let fixed: i64 = sqlx::query_scalar(&format!(
         "SELECT COUNT(*) FROM ai_actions a JOIN ai_runs r ON r.id = a.ai_run_id \
          WHERE a.id = ANY($1) AND a.user_id = $2 AND a.account_id = $3 \
-         AND r.workflow_id IS NOT NULL AND {}",
+         AND ((r.workflow_id IS NOT NULL AND {}) OR r.context ? $4)",
         fixed_step::RUN_IS_FIXED
     ))
     .bind(&named)
     .bind(ctx.user.id)
     .bind(ctx.account.id)
+    .bind(crate::public_form::booking::RUN_KEY)
     .fetch_one(&state.pool)
     .await?;
     if !named.is_empty() && usize::try_from(fixed).ok() == Some(named.len()) {
