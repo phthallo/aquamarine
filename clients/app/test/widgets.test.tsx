@@ -8,6 +8,7 @@ import { widgetByKind } from "../src/screens/widgets";
 import { SCREEN_WIDGET } from "../src/screens/screen_widget";
 import type { Nav } from "../src/screens/shell";
 import { preload } from "./preload";
+import { NARROW } from "../src/ui/responsive";
 
 const wait = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 
@@ -312,9 +313,12 @@ describe("Lists screen in a pane", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it.each([
-    ["compact", 340.6, "list", false],
-    ["full", 341, "kanban", true]
-  ])("in a %s pane (%dpx) shows the %s view, with the view picker: %s", async (_size, width, view, picker) => {
+    ["compact", 340.6, "list", false, false],
+    ["full", 341, "kanban", true, false],
+    // A 360px phone with rounded panels leaves a 338px pane, and it is the whole screen.
+    ["phone's", 338, "kanban", true, true]
+  ])("in a %s pane (%dpx) shows the %s view, with the view picker: %s", async (_size, width, view, picker, phone) => {
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: phone && query === NARROW, addEventListener() {}, removeEventListener() {} }));
     // The page sits inside the pane, less a 12px scrollbar gutter. A browser
     // reports sizes after layout, by when the loaded screen is in the pane.
     vi.stubGlobal("ResizeObserver", class {
