@@ -129,7 +129,7 @@ dependencies = [
 
 [[package]]
 name = "aquamarine-contract"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "aquamarine-core",
  "base64 0.22.1",
@@ -148,7 +148,7 @@ dependencies = [
 
 [[package]]
 name = "aquamarine-core"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "aes-gcm 0.10.3",
  "base64 0.22.1",
@@ -168,7 +168,7 @@ dependencies = [
 
 [[package]]
 name = "aquamarine-runner"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "aquamarine-core",
  "chrono",
@@ -183,7 +183,7 @@ dependencies = [
 
 [[package]]
 name = "aquamarine-server"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "aes-gcm 0.10.3",
  "aquamarine-core",
@@ -234,7 +234,7 @@ dependencies = [
 
 [[package]]
 name = "aquamarine-wasm"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "aquamarine-core",
  "chrono",
