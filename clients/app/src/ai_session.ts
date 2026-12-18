@@ -815,7 +815,7 @@ const CORE: Record<string, [string, string]> = {
   notes_restore: ["Restore", "note"], notes_publish: ["Publish", "note"], notes_unpublish: ["Unpublish", "note"],
   projects_create: ["Add", "project"], projects_update: ["Change", "project"], projects_archive: ["Archive", "project"],
   routines_start: ["Start", "routine"], routines_advance: ["Advance", "routine"], routines_defer: ["Defer", "routine step"],
-  routines_abandon: ["Stop", "routine"]
+  routines_abandon: ["Stop", "routine"], routines_create: ["Add", "routine"], workflows_create: ["Add", "workflow"]
 };
 const VERBS: Record<string, string> = { create: "Add", add: "Add", update: "Change", edit: "Change", delete: "Delete", remove: "Remove" };
 

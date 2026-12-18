@@ -539,6 +539,54 @@ resumes them. A new version rewrites each workflow's name, instructions
 and start, keeps the person's choices, and deletes the ones it no longer
 declares. Deleting the extension's registration deletes them.
 
+## 12. Offer templates
+
+`blueprints` in the manifest hands the person a starting set: note
+templates, folders, projects, tasks, routines and the extension's own
+workflows. Nothing is added until they ask for it.
+
+```json
+"blueprints": [
+  {
+    "id": "reading_log",
+    "name": "Reading log",
+    "description": "A note per book, a weekly summary and a reading routine.",
+    "notes": [
+      { "title": "Book", "body": "# {{title}}\n\nStarted {{date}}\n\n## Notes\n", "folder": "Reading", "template": true }
+    ],
+    "projects": ["Reading"],
+    "tasks": [{ "title": "Pick the next book", "project": "Reading", "checklist": ["Check the library", "Ask a friend"] }],
+    "routines": [{ "name": "Evening reading", "days": ["monday", "wednesday", "friday"], "steps": [{ "name": "Read", "minutes": 30 }] }],
+    "workflows": ["weekly"]
+  }
+]
+```
+
+- At most 10 blueprints. `id`: lowercase letters, digits and underscores,
+  unique in the manifest. `name` (up to 60 characters) is required;
+  `description` (up to 200) is optional.
+- `notes`, `projects`, `tasks` and `routines` hold at most 50 items each,
+  and a blueprint must hold something.
+- A note needs `title`. `body` is up to 64 KB; `{{date}}` and `{{title}}`
+  stay in it and are filled in when the person makes a note from it.
+  `folder` is a path such as `"Reading/Books"`. `template: true` marks it
+  as a template, and `icon` (up to 16 bytes) sets its icon.
+- A task's `project` names one of the blueprint's `projects`. `checklist`
+  holds up to 20 steps, added as subtasks.
+- A routine's `days` are lowercase weekday names, and it has 1 to 20
+  `steps`, each with `name` and `minutes` from 1 to 600.
+- `workflows` names ids from the manifest's `workflows`.
+
+While the extension is enabled, a blueprint is offered in the extension's
+Details dialog in Settings, Extensions, with an "Add" button, and, when it
+holds a template the person does not have yet, in "New note from template"
+under the extension's name. Adding it shows every item as one change set
+the person accepts in whole or in part, and undoes in one step. A note,
+project or task with the same name already in the workspace is left out.
+What it adds belongs to the person, with no link back to the extension:
+they edit it as their own, and it stays when the extension is turned off
+or removed. Undo pauses the workflows rather than deleting them.
+
 ## What the sandbox allows
 
 The code runs in a Web Worker inside a sandboxed frame. Its only binding to

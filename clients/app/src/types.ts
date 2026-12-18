@@ -704,15 +704,6 @@ export interface Change {
   action: "created" | "updated" | "deleted";
 }
 
-export interface ImportResult {
-  created: number;
-  updated: number;
-  skipped: number;
-  // Attachments the import added and those refused; counted on the device.
-  files?: number;
-  failed_files?: number;
-}
-
 // Whether the member can ask on the Search page, and which of their own
 // models answers; null when they have none set up.
 export interface AskSettings {

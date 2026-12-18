@@ -1,5 +1,6 @@
-//! `POST /pages/batch`: pages a device sealed, made or replaced in one
-//! transaction, so an encrypted import writes all of a chunk or none of it.
+//! `POST /pages/batch`: pages made or replaced in one transaction, so an
+//! import writes all of a chunk or none of it. Where notes are end-to-end
+//! encrypted every page must come sealed by the device.
 use axum::Router;
 use axum::extract::{DefaultBodyLimit, State};
 use axum::http::StatusCode;
@@ -24,7 +25,7 @@ pub fn router() -> Router<AppState> {
 }
 
 /// The `pages` list as one set of params per page. Each must carry its
-/// `id` and `ciphertext`: the batch only takes sealed pages.
+/// `id`.
 pub(super) fn items(params: &Params) -> Result<Vec<Params>, ApiError> {
     let list = params
         .get("pages")
@@ -46,7 +47,7 @@ pub(super) fn items(params: &Params) -> Result<Vec<Params>, ApiError> {
                 .0
                 .values()
                 .any(|v| v.as_str().is_some_and(|s| s.contains('\0')));
-            if !item.present("id") || !item.present("ciphertext") || nul {
+            if !item.present("id") || nul {
                 return Err(params::bad_request());
             }
             Ok(item)
@@ -54,9 +55,10 @@ pub(super) fn items(params: &Params) -> Result<Vec<Params>, ApiError> {
         .collect()
 }
 
-/// Each item makes the page with its `id`, or replaces that page's sealed
-/// text and fields when the workspace has it; `kind` counts only for a new
-/// page, and `parent_id` may name a page made earlier in the same batch.
+/// Each item makes the page with its `id`, or replaces that page's text and
+/// fields when the workspace has it; `kind` counts only for a new page, and
+/// `parent_id` may name a page made earlier in the same batch. A plain page
+/// is refused where notes are sealed, so the server never holds its text.
 /// Any refusal rolls the whole batch back. Answers the pages in order.
 async fn batch(
     ctx: PageCtx,
@@ -66,6 +68,12 @@ async fn batch(
     let account = ctx.account.id;
     let items = items(&params)?;
     let mut tx = state.pool.begin().await?;
+    let sealing = super::sealed::current_version(&mut tx, account, super::SEALED)
+        .await?
+        .is_some();
+    if sealing && items.iter().any(|item| !item.present("ciphertext")) {
+        return Err(params::bad_request());
+    }
     let keys = ring(&mut tx, &ctx).await?;
     let mut changes = Changes::new(account);
     let mut saved = Vec::with_capacity(items.len());
@@ -85,6 +93,15 @@ async fn batch(
             save.run(&mut tx, account, &mut changes, keys.as_ref())
                 .await?,
         );
+    }
+    if !sealing {
+        let names: Vec<String> = saved
+            .iter()
+            .flat_map(|page| {
+                std::iter::once(page.title.clone()).chain(page.aliases.iter().cloned())
+            })
+            .collect();
+        super::refresh_links_to(&mut tx, account, &names, crate::time::now()).await?;
     }
     let events = changes.save(&mut tx).await?;
     let mut out = Vec::with_capacity(saved.len());
@@ -113,19 +130,21 @@ mod tests {
     }
 
     #[test]
-    fn takes_only_a_nonempty_list_of_sealed_pages_with_ids() {
+    fn takes_only_a_nonempty_list_of_pages_with_ids() {
         let id = "0f8fad5b-d9cb-469f-a165-70867728950e";
+        let plain = json!({ "id": id, "title": "Plain", "body": "text" });
         assert_eq!(
-            items(&params(json!({ "pages": [sealed(id)] })))
+            items(&params(json!({ "pages": [sealed(id), plain] })))
                 .unwrap()
                 .len(),
-            1
+            2
         );
         let refused = [
             json!({}),
             json!({ "pages": [] }),
-            json!({ "pages": [{ "id": id, "title": "Plain", "body": "text" }] }),
+            json!({ "pages": [{ "title": "Plain", "body": "text" }] }),
             json!({ "pages": [{ "ciphertext": "x", "key_version": 1 }] }),
+            json!({ "pages": [{ "id": id, "body": "a\u{0}b" }] }),
             json!({ "pages": ["not an object"] }),
             json!({ "pages": [{ "id": id, "ciphertext": "x\u{0}", "key_version": 1 }] }),
         ];

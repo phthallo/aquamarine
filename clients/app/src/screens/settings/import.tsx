@@ -1,118 +1,38 @@
-import { createSignal, For, Show } from "solid-js";
+import { createSignal } from "solid-js";
 import type { Store } from "../../store";
-import type { ImportResult } from "../../types";
-import { ImportStopped, type ImportOutcome, type ImportPlanItem } from "../../vault_import";
 import { Button } from "~/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "~/ui/dialog";
 import { attempt, note } from "../../notify";
 import { Row } from "./row";
 
-// `unread`: files the preview listed as not UTF-8 or without a title,
-// which the import passes over without counting.
-function summary(result: ImportResult, unread: number) {
-  const parts = [];
-  const skipped = result.skipped + unread;
-  if (result.created) parts.push(`${result.created} ${result.created === 1 ? "note" : "notes"} added`);
-  if (result.updated) parts.push(`${result.updated} updated`);
-  if (skipped) parts.push(`${skipped} skipped`);
-  if (result.files) parts.push(`${result.files} ${result.files === 1 ? "file" : "files"} added`);
-  if (result.failed_files) parts.push(`${result.failed_files} ${result.failed_files === 1 ? "file" : "files"} not uploaded`);
-  return parts.length ? `${parts.join(", ")}.` : "No Markdown notes found.";
-}
-
-const RESULT: Record<ImportOutcome, string> = {
-  create: "New note",
-  copy: "Imported as a copy beside the existing note",
-  unchanged: "Unchanged",
-  "too-large": "Skipped: over 2 MB",
-  "not-text": "Skipped: not UTF-8 text",
-  "no-title": "Skipped: no title"
-};
-
-// "3 new notes, 1 as a copy, 2 unchanged, 1 skipped."
-function planSummary(items: ImportPlanItem[]) {
-  const count = (outcome: ImportOutcome) => items.filter((i) => i.outcome === outcome).length;
-  const [created, copies, unchanged] = [count("create"), count("copy"), count("unchanged")];
-  const skipped = items.length - created - copies - unchanged;
-  const parts = [
-    created ? `${created} new ${created === 1 ? "note" : "notes"}` : "",
-    copies ? `${copies} as ${copies === 1 ? "a copy" : "copies"}` : "",
-    unchanged ? `${unchanged} unchanged` : "",
-    skipped ? `${skipped} skipped` : ""
-  ].filter(Boolean);
-  return `${parts.join(", ")}.`;
-}
-
+// Reads the chosen export on this device and shows what importing it adds
+// as one change set (importers/). Nothing is written until it is accepted.
 export function Import(props: { store: Store }) {
-  const [busy, setBusy] = createSignal<"" | "Reading" | "Importing">("");
-  const [plan, setPlan] = createSignal<{ files: File[]; items: ImportPlanItem[] } | null>(null);
+  const [busy, setBusy] = createSignal(false);
   let input!: HTMLInputElement;
-  const writes = () => plan()?.items.some((i) => i.outcome === "create" || i.outcome === "copy") ?? false;
 
-  async function chosen() {
+  async function run(files: File[]) {
+    setBusy(true);
+    await attempt(async () => {
+      const { previewFiles, toChangeSet, reviewChangeSet } = await import("../../importers/ui");
+      const preview = await previewFiles(files);
+      if (!preview) { note("No notes or tasks found in those files."); return; }
+      const plan = await toChangeSet(preview, await props.store.importWorkspace());
+      setBusy(false);
+      await reviewChangeSet(props.store, { title: `Import from ${preview.source}`, plan, again: () => void run(files) });
+    });
+    setBusy(false);
+  }
+
+  function chosen() {
     const files = [...(input.files || [])];
     input.value = "";
-    if (!files.length) return;
-    setBusy("Reading");
-    await attempt(async () => {
-      const items = await props.store.previewImport(files);
-      if (items.length) setPlan({ files, items });
-      else note("No Markdown notes found.");
-    });
-    setBusy("");
-  }
-
-  async function apply() {
-    const files = plan()?.files;
-    if (!files) return;
-    const unread = plan()!.items.filter((i) => i.outcome === "not-text" || i.outcome === "no-title").length;
-    setBusy("Importing");
-    await run(files, unread);
-    setPlan(null);
-    setBusy("");
-  }
-
-  // An encrypted import writes in batches. When one is refused after others
-  // were written, those stay, and Retry imports the same files again, which
-  // writes only what is still missing.
-  async function run(files: File[], unread: number) {
-    await attempt(async () => {
-      try {
-        note(summary(await props.store.importNotes(files), unread));
-      } catch (e) {
-        if (!(e instanceof ImportStopped)) throw e;
-        const done = e.result.created + e.result.updated;
-        note(`${done} of ${e.total} notes imported. ${e.message}`, "error", { label: "Retry", run: () => void retry(files, unread) });
-      }
-    });
-  }
-
-  async function retry(files: File[], unread: number) {
-    setBusy("Importing");
-    await run(files, unread);
-    setBusy("");
+    if (files.length) void run(files);
   }
 
   return (
-    <Row label="Markdown zip or files" hint="Same-name notes are imported as copies.">
-      <input ref={input} type="file" accept=".zip,.md,application/zip,text/markdown" multiple hidden onChange={chosen} />
-      <Button size="sm" variant="outline" disabled={!!busy()} onClick={() => input.click()}>{busy() || "Choose files"}</Button>
-      <Dialog open={!!plan()} onOpenChange={(open) => { if (!open && busy() !== "Importing") setPlan(null); }}>
-        <DialogContent class="import-plan max-w-[640px]">
-          <DialogTitle>Import notes</DialogTitle>
-          <DialogDescription>{planSummary(plan()?.items ?? [])}</DialogDescription>
-          <table class="import-plan-table">
-            <thead><tr><th>File</th><th>Result</th></tr></thead>
-            <tbody>
-              <For each={plan()?.items ?? []}>{(item) => <tr><td>{item.path}</td><td>{RESULT[item.outcome]}</td></tr>}</For>
-            </tbody>
-          </table>
-          <div class="form-actions">
-            <Button disabled={!writes() || !!busy()} onClick={apply}>{busy() === "Importing" ? "Importing" : "Import"}</Button>
-            <Button variant="outline" disabled={!!busy()} onClick={() => setPlan(null)}>Cancel</Button>
-          </div>
-        </DialogContent>
-      </Dialog>
+    <Row label="Import" hint="Obsidian, Notion, Logseq, Google Keep or Things.">
+      <input ref={input} type="file" accept=".zip,.md,.json,.txt,application/zip,text/markdown,application/json" multiple hidden onChange={chosen} />
+      <Button size="sm" variant="outline" disabled={busy()} onClick={() => input.click()}>{busy() ? "Reading" : "Choose files"}</Button>
     </Row>
   );
 }

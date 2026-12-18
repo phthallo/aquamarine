@@ -1,5 +1,5 @@
 import type {
-  Answer, AskSettings, Autoplan, Calendar, CalendarEvent, CalendarFeed, Change, Device, FocusSession, FocusThen,ImportResult, Me, Members, Notification, Page, PageKind, Parsed, Passkey, PasskeyOptions, Project, Provider, Report, Routine, RoutineAttrs,
+  Answer, AskSettings, Autoplan, Calendar, CalendarEvent, CalendarFeed, Change, Device, FocusSession, FocusThen, Me, Members, Notification, Page, PageKind, Parsed, Passkey, PasskeyOptions, Project, Provider, Report, Routine, RoutineAttrs,
   SearchResults, SignInMethodList, StoredAttachment, StoredAttachmentVersion, TagUse, Task, Today, Webhook
 } from "./types";
 import type { PageVersion, PageVersionText } from "./types";
@@ -649,14 +649,6 @@ export class Api {
     const filename = response.headers.get("Content-Disposition")?.match(/filename="?([^";]+)"?/)?.[1] || `aquamarine-export.${format}`;
     const type = response.headers.get("Content-Type") || (format === "zip" ? "application/zip" : "application/json");
     return { bytes: new Uint8Array(await response.arrayBuffer()), filename, type };
-  }
-  // A vault zip, or Markdown files.
-  importNotes(files: File[]) {
-    const form = new FormData();
-    const zip = files.find((f) => f.name.toLowerCase().endsWith(".zip"));
-    if (zip) form.append("vault", zip);
-    else for (const file of files) form.append("notes[]", file);
-    return this.send<ImportResult>("POST", "/settings/import", { body: form });
   }
   askSettings() { return this.get<AskSettings>("/settings/ask"); }
   tagUses() { return this.get<TagUse[]>("/settings/tags"); }

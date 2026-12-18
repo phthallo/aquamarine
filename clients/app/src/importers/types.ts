@@ -1,0 +1,72 @@
+// What every importer reads and what it makes. An importer turns another
+// app's export into a preview (notes, projects, tasks...), and the preview
+// becomes one change set (plan.ts) that the person accepts all, some or none
+// of, and undoes as a whole (apply.ts).
+
+// A file of the export, out of its zip. `path` is NFC, with "/" between
+// folders.
+export interface SourceFile { path: string; bytes: Uint8Array }
+
+export type RejectReason = "too-large" | "not-text" | "no-title" | "not-json" | "trashed" | "canceled";
+
+export interface Rejected { path: string; reason: RejectReason }
+
+export interface Source { files: SourceFile[]; rejected: Rejected[] }
+
+export interface PlannedNote {
+  // Where it came from, shown on its row and used to sort.
+  path: string;
+  // Folders above it, top first. A folder named like a note this import makes
+  // in the same place is that note, as Obsidian and Notion nest subpages.
+  folders: string[];
+  title: string;
+  body: string;
+  // A daily note: it goes in the daily notes folder, before `folders`.
+  daily?: boolean;
+  template?: boolean;
+  icon?: string | null;
+}
+
+export interface PlannedProject { key: string; name: string }
+
+export interface PlannedTask {
+  key: string;
+  title: string;
+  notes?: string;
+  due_on?: string;
+  snoozed_until?: string;
+  done?: boolean;
+  tags: string[];
+  // A PlannedProject key.
+  project?: string;
+  // Steps made as its subtasks, each done or not.
+  checklist: { title: string; done: boolean }[];
+}
+
+export interface PlannedRoutine { key: string; name: string; days: string[]; steps: { name: string; estimated_seconds: number }[] }
+
+// A workflow an extension's manifest declares, set up for the member.
+export interface PlannedWorkflow { key: string; extension: string; id: string; name: string }
+
+export interface ImportPreview {
+  // The app it came from, or the blueprint's name.
+  source: string;
+  notes: PlannedNote[];
+  projects: PlannedProject[];
+  tasks: PlannedTask[];
+  routines: PlannedRoutine[];
+  workflows: PlannedWorkflow[];
+  // Files that are not notes, added as attachments before the notes.
+  attachments: SourceFile[];
+  rejected: Rejected[];
+}
+
+export interface Importer {
+  id: "obsidian" | "notion" | "logseq" | "keep" | "things";
+  name: string;
+  // How sure it is that `source` is its export: 0 for not at all.
+  detect(source: Source): number;
+  preview(source: Source): ImportPreview;
+}
+
+export const emptyPreview = (source: string): ImportPreview => ({ source, notes: [], projects: [], tasks: [], routines: [], workflows: [], attachments: [], rejected: [] });

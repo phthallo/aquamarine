@@ -6,6 +6,7 @@ import { Store } from "../src/store";
 import { markdownExport } from "../src/markdown_export";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { encryptPages } from "./account_key_fixture";
+import { importAll } from "./import_all";
 
 describe("Markdown export", () => {
   it("builds the zip of an encrypted workspace on this device, at the paths the server's zip uses", async () => {
@@ -82,13 +83,13 @@ describe("attachments in export and import", () => {
       ".obsidian/app.json": strToU8("{}")
     });
 
-    const result = await store.importNotes([new File([vault], "vault.zip", { type: "application/zip" })]);
+    const result = await importAll(store, [new File([vault], "vault.zip", { type: "application/zip" })]);
 
-    expect(result.files).toBe(2);
+    expect(result?.files).toBe(2);
     expect(server.state.attachments.map((a: { name: string; content_type: string }) => [a.name, a.content_type])).toEqual([
       ["photo.png", "image/png"], ["same.png", "image/png"], ["photo 1.png", "image/png"], ["map.pdf", "application/pdf"]
     ]);
-    expect(server.state.imported).toEqual({ "Trip.md": "![[photo 1.png|300]] and ![[same.png]] and [[map.pdf]]" });
+    expect(store.pageByTitle("Trip")?.body).toBe("![[photo 1.png|300]] and ![[same.png]] and [[map.pdf]]");
   });
 
   it("renames a link in the stored note when the server renamed the file after the note's editor closed", async () => {
@@ -118,9 +119,10 @@ describe("attachments in export and import", () => {
       "Top.md": strToU8("![[photo.png]]")
     });
 
-    await store.importNotes([new File([vault], "vault.zip", { type: "application/zip" })]);
+    await importAll(store, [new File([vault], "vault.zip", { type: "application/zip" })]);
 
-    expect(server.state.imported).toEqual({
+    const bodies = Object.fromEntries([...store.pages.values()].filter((p) => p.kind === "page").map((p) => [`${p.parent_id ? `${store.pages.get(p.parent_id)!.title}/` : ""}${p.title}.md`, p.body]));
+    expect(bodies).toEqual({
       "a/Note.md": `![[photo 1.png]] ![[photo 2.png]] ${code}`,
       "b/Note.md": "![[photo 2.png]] ![[photo 1.png]]",
       "Top.md": "![[photo 1.png]]"

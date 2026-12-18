@@ -18,6 +18,9 @@ import * as cc from "../src/collection_crypto";
 import { person, identityKey, identityIndex, grant, encryptPages } from "./account_key_fixture";
 import { inlineSandbox, workerSource, DENIED_GLOBALS, RELAY } from "../src/extensions/sandbox";
 import { validateManifest, validateIndex } from "../src/extensions/manifest";
+import { newFromTemplate } from "../src/screens/templates";
+import { preload } from "./preload";
+import { importAll } from "./import_all";
 import { sanitizeWidget } from "../src/extensions/widget";
 import { ARRIVING_MS, extensionViewScreen, sanitizeView } from "../src/extensions/view";
 import { viewRoute } from "../src/screens/routes";
@@ -118,6 +121,25 @@ describe("manifest", () => {
     expect(() => validateIndex({ not: "a list" })).toThrow(/list/);
     expect(() => validateIndex([{ id: "x", name: "X" }])).toThrow(/url/);
     expect(() => validateIndex([{ id: "xy", name: "X", url: "xy/", sha256: "not hex" }])).toThrow(/sha256/);
+  });
+
+  it("reads blueprints with their defaults and refuses ones the app could not add", () => {
+    const flow = { id: "brief", name: "Morning brief", purpose: "write your briefing", instructions: "Write a briefing", trigger: "schedule", days: "daily", run_at: "06:30", runs_on: "device" };
+    const base = { ...MANIFEST, workflows: [flow] };
+    const bp = (more: Record<string, unknown>) => ({ ...base, blueprints: [{ id: "starter", name: "Starter", ...more }] });
+    expect(validateManifest(MANIFEST).blueprints).toEqual([]);
+    expect(validateManifest(bp({ notes: [{ title: "Weekly review", body: "## {{date}}", folder: "Reviews/Weekly", template: true }], workflows: ["brief"] })).blueprints).toEqual([{
+      id: "starter", name: "Starter", description: "", projects: [], tasks: [], routines: [], workflows: ["brief"],
+      notes: [{ title: "Weekly review", body: "## {{date}}", folder: "Reviews/Weekly", template: true, icon: null }]
+    }]);
+    expect(() => validateManifest(bp({}))).toThrow(/blueprint starter adds nothing/);
+    expect(() => validateManifest(bp({ notes: [{ title: "A", folder: "Reviews//Weekly" }] }))).toThrow(/empty folder name/);
+    expect(() => validateManifest(bp({ tasks: [{ title: "Book van", project: "Home" }] }))).toThrow(/must name one of its "projects"/);
+    expect(() => validateManifest(bp({ routines: [{ name: "Evening", days: ["Mon"], steps: [{ name: "Tidy", minutes: 10 }] }] }))).toThrow(/weekday names/);
+    expect(() => validateManifest(bp({ routines: [{ name: "Evening", days: [], steps: [{ name: "Tidy", minutes: 0.5 }] }] }))).toThrow(/"minutes" from 1 to 600/);
+    expect(() => validateManifest(bp({ workflows: ["other"] }))).toThrow(/names workflow "other", which the manifest does not declare/);
+    expect(() => validateManifest(bp({ notes: [{ title: "A", body: "x".repeat(64 * 1024 + 1) }] }))).toThrow(/longer than 65536 bytes/);
+    expect(() => validateManifest({ ...base, blueprints: [{ id: "a", name: "A", projects: ["P"] }, { id: "a", name: "B", projects: ["Q"] }] })).toThrow(/one blueprint id twice/);
   });
 
   it("lists each bundled extension with its manifest's name, description and version, and its code's hash", () => {
@@ -1813,6 +1835,49 @@ describe("the aquamarine object", () => {
     expect(server.state.workflows[0].enabled).toBe(false);
   });
 
+  it("offers a blueprint's template in the template picker, adds the ticked parts as one change set and undoes them together", async () => {
+    await preload("importers/ui");
+    const brief = { id: "brief", name: "Morning brief", purpose: "write your briefing", instructions: "Write a briefing", trigger: "schedule", days: "daily", run_at: "06:30", runs_on: "device" };
+    const blueprint = {
+      id: "weekly", name: "Weekly review",
+      notes: [{ title: "Weekly review", body: "## {{date}}", folder: "Reviews", template: true }],
+      projects: ["Home"],
+      tasks: [{ title: "Book van", project: "Home", checklist: ["Get a quote"] }],
+      routines: [{ name: "Evening", days: ["monday"], steps: [{ name: "Tidy", minutes: 10 }] }],
+      workflows: ["brief"]
+    };
+    const { server, store } = await running("", [], { workflows: [brief], blueprints: [blueprint] });
+    const nav = { page: vi.fn() };
+    const done = newFromTemplate(store, nav);
+    const found = <T,>(value: T | null | undefined) => { if (!value) throw new Error("not shown yet"); return value; };
+    const pick = await vi.waitFor(() => found([...document.querySelectorAll<HTMLButtonElement>(".template-group button")].find((b) => b.textContent === "Weekly review")));
+    expect(pick.closest(".template-group")!.querySelector("h3")!.textContent).toBe("Probe");
+    pick.click();
+    const sheet = await vi.waitFor(() => found(document.querySelector<HTMLElement>(".imp-sheet")));
+    // The folder is no row of its own: it comes with the note in it.
+    expect([...sheet.querySelectorAll(".imp-row .n")].map((n) => n.textContent)).toEqual(["Weekly review", "Home", "Book van", "Evening", "Morning brief"]);
+    // Leaving out the project leaves out its task with it.
+    const ticks = [...sheet.querySelectorAll<HTMLInputElement>(".uc-tick")];
+    ticks[1].click();
+    expect(ticks.map((t) => t.checked)).toEqual([true, false, false, true, true]);
+    [...sheet.querySelectorAll("button")].find((b) => b.textContent === "Accept 3")!.click();
+    await done;
+    const template = store.templates.find((t) => t.title === "Weekly review")!;
+    expect(store.pages.get(template.parent_id!)).toMatchObject({ title: "Reviews", kind: "folder" });
+    expect(server.state.projects.map((p: { name: string }) => p.name)).not.toContain("Home");
+    expect(server.state.routines.map((r: { name: string; days: string[] }) => [r.name, r.days])).toEqual([["Evening", ["monday"]]]);
+    expect(server.state.workflows.map((w: { extension?: { id: string; key: string } }) => w.extension && [w.extension.id, w.extension.key])).toEqual([["probe", "brief"]]);
+    // The note opened is made from the template, not the template itself.
+    expect(nav.page).toHaveBeenCalledTimes(1);
+    expect(nav.page.mock.calls[0][0]).not.toBe(template.id);
+
+    [...document.getElementById("note")!.querySelectorAll("button")].find((b) => b.textContent === "Undo")!.click();
+    // The server deletes an extension's workflow only with the extension, so Undo pauses it.
+    await vi.waitFor(() => expect(server.state.workflows.map((w: { enabled: boolean }) => w.enabled)).toEqual([false]));
+    await vi.waitFor(() => expect(server.state.routines).toEqual([]));
+    expect(server.state.pages.find((p: { id: string }) => p.id === template.id).archived_at).toBeTruthy();
+  });
+
   it("runs the extension's code against the same checks", async () => {
     const code = `
       aquamarine.commands.register({ id: "try", name: "Try", async run() {
@@ -2620,7 +2685,7 @@ describe("end-to-end encrypted note bodies", () => {
     const jsdom = { Blob: globalThis.Blob, File: globalThis.File };
     Object.assign(globalThis, { Blob: NodeBlob, File: NodeFile });
     try {
-      expect(await store.importNotes([new NodeFile([zip as Uint8Array<ArrayBuffer>], "vault.zip") as unknown as File])).toEqual({ created: 2, updated: 0, skipped: 0, files: 1 });
+      expect(await importAll(store, [new NodeFile([zip as Uint8Array<ArrayBuffer>], "vault.zip") as unknown as File])).toEqual({ created: 2, skipped: 0, files: 1 });
       const oslo = store.pageByTitle("Oslo")!;
       expect(store.pages.get(oslo.parent_id!)).toMatchObject({ title: "Trips", kind: "folder" });
       // Diary has other text, so it stays and the file comes in as a copy.
@@ -2631,11 +2696,11 @@ describe("end-to-end encrypted note bodies", () => {
       expect(JSON.stringify(sent)).not.toMatch(/Fjords|Oslo|Trips|new text|hidden|photo/);
       expect(server.state.attachments.map((a: { name: string | null; sealed: boolean }) => [a.name, a.sealed])).toEqual([[null, true]]);
       // The same vault again matches the copy, so nothing is written.
-      expect(await store.importNotes([new NodeFile([zip as Uint8Array<ArrayBuffer>], "vault.zip") as unknown as File])).toEqual({ created: 0, updated: 0, skipped: 0, files: 0 });
+      expect(await importAll(store, [new NodeFile([zip as Uint8Array<ArrayBuffer>], "vault.zip") as unknown as File])).toEqual({ created: 0, skipped: 0 });
       expect(server.state.attachments).toHaveLength(1);
       // Other text again makes the next copy.
       const newer = zipSync({ "Diary.md": u8("newer text") });
-      expect(await store.importNotes([new NodeFile([newer as Uint8Array<ArrayBuffer>], "vault.zip") as unknown as File])).toEqual({ created: 1, updated: 0, skipped: 0 });
+      expect(await importAll(store, [new NodeFile([newer as Uint8Array<ArrayBuffer>], "vault.zip") as unknown as File])).toEqual({ created: 1, skipped: 0 });
       expect(store.pageByTitle("Diary (imported 2)")?.body).toBe("newer text");
       expect(store.pages.get(id)!.body).toBe("old text");
     } finally {
@@ -2658,14 +2723,15 @@ describe("end-to-end encrypted note bodies", () => {
       }
       return real(url, init);
     };
-    const stopped = await store.importNotes(vault()).catch((e) => e);
+    const stopped = await importAll(store, vault()).catch((e) => e);
     expect(stopped).toBeInstanceOf(ImportStopped);
-    expect(stopped).toMatchObject({ message: "Title is too long", total: BATCH_PAGES + 1 });
+    // Counted in pages, the folder with the notes.
+    expect(stopped).toMatchObject({ message: "Title is too long", total: BATCH_PAGES + 2 });
     // The folder went in the first batch with the notes that fit beside it.
-    expect(stopped.result).toEqual({ created: BATCH_PAGES - 1, updated: 0, skipped: 0 });
+    expect(stopped.result).toEqual({ created: BATCH_PAGES, updated: 0, skipped: 0 });
     expect(server.state.pages.filter((p: { parent_id?: string }) => p.parent_id).length).toBe(BATCH_PAGES - 1);
 
-    expect(await store.importNotes(vault())).toEqual({ created: 2, updated: 0, skipped: 0 });
+    expect(await importAll(store, vault())).toEqual({ created: 2, skipped: 0 });
     expect(server.state.pages.filter((p: { parent_id?: string }) => p.parent_id).length).toBe(BATCH_PAGES + 1);
   });
 
@@ -2682,9 +2748,9 @@ describe("end-to-end encrypted note bodies", () => {
       lost = true;
       throw new TypeError("network error");
     };
-    await expect(store.importNotes(vault())).rejects.toThrow();
+    await expect(importAll(store, vault())).rejects.toThrow();
     const written = server.state.pages.length;
-    expect(await store.importNotes(vault())).toEqual({ created: 0, updated: 0, skipped: 0 });
+    expect(await importAll(store, vault())).toEqual({ created: 0, skipped: 0 });
     expect(server.state.pages.length).toBe(written);
   });
 

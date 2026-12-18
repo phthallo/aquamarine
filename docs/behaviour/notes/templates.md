@@ -27,7 +27,7 @@ stateDiagram-v2
 
 A template is used in three ways:
 
-- "New note from template", in the Notes screen's New note menu and in the palette, opens a picker that lists the active templates by title, with each one's icon, and says that `{{date}}` and `{{title}}` are filled in. Picking one duplicates it; the copy stays at the top level. With no templates, the picker says "No templates yet" and how to make one. Cancel, Escape or a click outside closes it with nothing made.
+- "New note from template", in the Notes screen's New note menu and in the palette, opens a picker that lists the active templates by title, with each one's icon, and says that `{{date}}` and `{{title}}` are filled in. Below them, each enabled extension that offers templates has a group under its name, listing its blueprints whose template is not yet in the workspace (see [templates from extensions](#templates-from-extensions)). Picking one of the member's templates duplicates it; the copy stays at the top level. With no templates and no offers, the picker says "No templates yet" and how to make one. Cancel, Escape or a click outside closes it with nothing made.
 - On a template's row in the page tree the context menu item reads "New note from template" in place of "Duplicate".
 - "Duplicate note" in the palette while the template is open.
 
@@ -59,6 +59,21 @@ From the tree, the copy is then moved to the original's folder or section (a sec
 The date is today's date in the workspace's time zone, written as year, month and day with dashes (for example 2026-11-11). The user's date format preference is not used. In an encrypted workspace the server cannot read the body, so the copy is made on this device, with today's date in the same time zone; see Encryption.
 
 Only the two placeholders are replaced. Text such as `{{time}}` stays as typed. The match is exact: `{{ date }}` with spaces is not replaced. A note that is not a template is copied as it is, placeholders included.
+
+### Templates from extensions
+
+An extension's manifest may declare `blueprints`: named sets of notes (any of them marked as templates, with a folder and icon), projects, tasks with checklist steps, routines and the extension's own workflows ([extension guide](../../extensions/guide.md)). A blueprint is offered in two places while the extension is enabled:
+
+- In the template picker, under the extension's name, when it holds a template note whose title is not yet among the member's templates. Its row shows a template icon and the blueprint's name.
+- In the extension's Details dialog in Settings › Extensions, as a row with its name, description and an "Add" button, whether or not it holds a template.
+
+Choosing one opens the same change-set dialog as an import ([import and export](import-and-export.md#the-dialog)), titled with the blueprint's name: one ticked row per note, project, task, routine and workflow, matched against the workspace so that a note, project, task, routine or set-up workflow already there is left out. The user accepts all of it or the ticked rows, or dismisses it. Accepting writes them as an import does and sets up each workflow with the extension's scopes, as `aquamarine.workflows.ensure` does. A status note sums up what was added, with "Undo", which archives the notes, deletes the projects, tasks and routines, and pauses the workflows (the server deletes an extension's workflows only when the extension is uninstalled). Adding the blueprint again resumes a paused one. From the picker, once the blueprint is added, a note is made from its template and opened, as for the member's own templates.
+
+What a blueprint adds belongs to the member: its template notes are ordinary notes with the template mark, which they may edit, rename or stop using as templates. Turning the extension off or removing it leaves them. The member's own templates stay pages with the mark; blueprints are only a way for an extension to hand some over.
+
+Saved views are not part of a blueprint yet.
+
+> Design note. The picker had three candidate layouts for blueprints: (A) a group per extension under the member's templates, (B) one "More from extensions" link at the foot of the picker opening a second list, and (C) offers shown only in the empty state. A was picked: it is one list with one focal point, needs no extra step, and groups by source as other note apps' galleries do. B hid offers behind a step and added a second control; C offered nothing once the member had one template.
 
 ## Modifiers
 
@@ -113,7 +128,7 @@ After any of these the user is on the same screen as before, with either no copy
 
 **Publishing.** A template can be published like any note; its placeholders then show as typed. The copy is a new note and is not published.
 
-**Extensions.** Whether extensions can read or set the mark is not confirmed.
+**Extensions.** An extension offers templates through its manifest's `blueprints`; see [templates from extensions](#templates-from-extensions). Whether extensions can read or set the mark through their API is not confirmed.
 
 **AI and MCP.** The page record the API returns carries the `template` field. Whether AI and MCP clients can read or set it is not confirmed.
 
@@ -126,13 +141,14 @@ After any of these the user is on the same screen as before, with either no copy
 - **Two templates named "Daily note".** The server uses the first one it finds by title. Which one is not confirmed.
 - **A template renamed.** Renaming "Daily note" stops it being used for new daily notes; see [rename a page](rename-a-page.md#edge-cases).
 - **Placeholders inside code.** In a template they are replaced in code fences and inline code too.
-- **The mark is a page save.** "Use as template" goes through the outbox like any edit, so it works offline and syncs later. Task, project and routine templates do not exist.
+- **The mark is a page save.** "Use as template" goes through the outbox like any edit, so it works offline and syncs later. A member cannot mark a task, project or routine as a template; only an extension's blueprint adds those.
+- **A blueprint added twice** adds only what is missing: a note, project, task or routine already there is matched and left out, and the picker stops offering a blueprint once its template is in the workspace.
 - **Duplicating a template produces a normal note**, so it can be duplicated again without a mark.
 - **Offline daily note with a template that was never opened.** The body of a template not yet fetched to this device is empty, so the daily note starts blank.
 
 ## Open questions and verification
 
 - **Not confirmed.** Whether AI or MCP can set the mark; what the screen shows if the user navigates away while a duplicate is pending; which "Daily note" template wins if there are several.
-- Kept tests: `crates/aquamarine-contract/tests/cases/pages.rs` `pages/duplicate-template` and `pages/duplicate` (a note that is not a template keeps its placeholders); `clients/app/test/pages.test.tsx` "fills placeholders only when copying an encrypted template, with the workspace's date, and sends the copy sealed". The daily note's use of a template is covered in [daily note](daily-note.md). `clients/app/test/templates.test.tsx` covers the picker: active templates only, by title, and the empty state. No kept test covers duplicating from the tree or palette, or the refusal for a locked note.
+- Kept tests: `crates/aquamarine-contract/tests/cases/pages.rs` `pages/duplicate-template` and `pages/duplicate` (a note that is not a template keeps its placeholders); `clients/app/test/pages.test.tsx` "fills placeholders only when copying an encrypted template, with the workspace's date, and sends the copy sealed". The daily note's use of a template is covered in [daily note](daily-note.md). `clients/app/test/templates.test.tsx` covers the picker: active templates only, by title, and the empty state. `clients/app/test/extensions.test.tsx` "offers a blueprint's template in the template picker, adds the ticked parts as one change set and undoes them together" covers blueprints, and "reads blueprints with their defaults and refuses ones the app could not add" the manifest rules. No kept test covers duplicating from the tree or palette, or the refusal for a locked note.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

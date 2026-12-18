@@ -38,6 +38,98 @@ export interface Manifest {
   // One question the person answers when enabling it, each option adding
   // scopes to `scopes`.
   scopeChoices: ScopeChoices | null;
+  // Sets of notes, projects, tasks, routines and workflows the member can
+  // add in one go and undo as one (importers/blueprint.ts).
+  blueprints: Blueprint[];
+}
+
+// A note goes in `folder` ("Meetings/2026"), made when missing; `template`
+// makes it a note template.
+export interface BlueprintNote { title: string; body: string; folder: string | null; template: boolean; icon: string | null }
+export interface BlueprintTask { title: string; notes: string | null; project: string | null; tags: string[]; checklist: string[] }
+export interface BlueprintRoutine { name: string; days: string[]; steps: { name: string; minutes: number }[] }
+
+export interface Blueprint {
+  id: string;
+  name: string;
+  description: string;
+  notes: BlueprintNote[];
+  projects: string[];
+  tasks: BlueprintTask[];
+  routines: BlueprintRoutine[];
+  // Ids from the manifest's `workflows`.
+  workflows: string[];
+}
+
+const MAX_BLUEPRINTS = 10;
+const MAX_BLUEPRINT_ITEMS = 50;
+const MAX_TEMPLATE_BYTES = 64 * 1024;
+const DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
+
+function validateBlueprints(raw: unknown, workflows: ManifestWorkflow[]): Blueprint[] {
+  if (raw == null) return [];
+  if (!Array.isArray(raw) || raw.length > MAX_BLUEPRINTS) throw new Error(`manifest.json "blueprints" must be a list of at most ${MAX_BLUEPRINTS}`);
+  const blueprints = raw.map((b: Record<string, unknown> | null): Blueprint => {
+    const id = String(b?.id ?? "");
+    if (!NAME.test(id)) throw new Error(`manifest.json blueprint ${JSON.stringify(b?.id)} needs an "id" of lowercase letters, digits and underscores`);
+    const where = `manifest.json blueprint ${id}`;
+    const text = (value: unknown, what: string, max: number, required = true) => {
+      if (value == null || value === "") {
+        if (required) throw new Error(`${where} needs ${what}`);
+        return "";
+      }
+      if (typeof value !== "string") throw new Error(`${where} ${what} must be a string`);
+      if (new TextEncoder().encode(value).length > max) throw new Error(`${where} ${what} is longer than ${max} bytes`);
+      return value;
+    };
+    const list = (key: string) => {
+      const value = b![key] ?? [];
+      if (!Array.isArray(value) || value.length > MAX_BLUEPRINT_ITEMS) throw new Error(`${where} "${key}" must be a list of at most ${MAX_BLUEPRINT_ITEMS}`);
+      return value as Record<string, unknown>[];
+    };
+    const notes = list("notes").map((n) => {
+      const folder = text(n?.folder, '"folder" of a note', 200, false);
+      if (folder.split("/").some((s) => !s.trim()) && folder) throw new Error(`${where} note folder ${JSON.stringify(folder)} has an empty folder name`);
+      const icon = text(n?.icon, '"icon" of a note', 16, false);
+      return { title: text(n?.title, '"title" for each note', 200), body: text(n?.body, '"body" of a note', MAX_TEMPLATE_BYTES, false), folder: folder || null, template: n?.template === true, icon: icon || null };
+    });
+    const projects = list("projects").map((p) => text(p as unknown, "a project name", 100));
+    const tasks = list("tasks").map((t) => {
+      const project = text(t?.project, '"project" of a task', 100, false);
+      if (project && !projects.includes(project)) throw new Error(`${where} task "project" must name one of its "projects"`);
+      const checklist = Array.isArray(t?.checklist) ? (t.checklist as unknown[]) : [];
+      if (checklist.length > 20) throw new Error(`${where} task "checklist" holds at most 20 steps`);
+      const tags = Array.isArray(t?.tags) ? (t.tags as unknown[]) : [];
+      return {
+        title: text(t?.title, '"title" for each task', 200),
+        notes: text(t?.notes, '"notes" of a task', 4000, false) || null,
+        project: project || null,
+        tags: tags.map((tag) => text(tag, "a tag", 50)),
+        checklist: checklist.map((s) => text(s, "a checklist step", 200))
+      };
+    });
+    const routines = list("routines").map((r) => {
+      const days = Array.isArray(r?.days) ? (r.days as unknown[]) : [];
+      if (!days.every((d) => typeof d === "string" && DAYS.includes(d))) throw new Error(`${where} routine "days" must be weekday names such as "monday"`);
+      const steps = Array.isArray(r?.steps) ? (r.steps as Record<string, unknown>[]) : [];
+      if (!steps.length || steps.length > 20) throw new Error(`${where} routine needs "steps", 1 to 20`);
+      return {
+        name: text(r?.name, '"name" for each routine', 100),
+        days: days as string[],
+        steps: steps.map((s) => {
+          const minutes = s?.minutes;
+          if (typeof minutes !== "number" || !Number.isFinite(minutes) || minutes < 1 || minutes > 600) throw new Error(`${where} routine step needs "minutes" from 1 to 600`);
+          return { name: text(s?.name, '"name" for each routine step', 100), minutes };
+        })
+      };
+    });
+    const ids = list("workflows").map((w) => String(w));
+    for (const w of ids) if (!workflows.some((d) => d.id === w)) throw new Error(`${where} names workflow ${JSON.stringify(w)}, which the manifest does not declare`);
+    if (!notes.length && !projects.length && !tasks.length && !routines.length && !ids.length) throw new Error(`${where} adds nothing`);
+    return { id, name: text(b!.name, '"name"', 60), description: text(b!.description, '"description"', 200, false), notes, projects, tasks, routines, workflows: ids };
+  });
+  if (new Set(blueprints.map((b) => b.id)).size < blueprints.length) throw new Error("manifest.json declares one blueprint id twice");
+  return blueprints;
 }
 
 export interface ScopeChoices {
@@ -264,7 +356,8 @@ export function validateManifest(raw: unknown, appVersion = APP_VERSION): Manife
   };
   const description = oneLine("description");
   const capture = oneLine("capture");
-  return { id, name, version, minAppVersion, description, capture, author: text("author", 100, false), scopes: scopes as string[], main, collections, tools, references, links, workflows, scopeChoices };
+  const blueprints = validateBlueprints(m.blueprints, workflows);
+  return { id, name, version, minAppVersion, description, capture, author: text("author", 100, false), scopes: scopes as string[], main, collections, tools, references, links, workflows, scopeChoices, blueprints };
 }
 
 export interface IndexEntry {

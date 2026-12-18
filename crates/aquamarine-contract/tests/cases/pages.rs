@@ -53,6 +53,7 @@ pub const CASES: &[Case] = &[
     ),
     case("pages/ai-comments", ai_comments),
     case("pages/batch-sealed", batch_sealed),
+    case("pages/batch-plain", batch_plain),
     case("pages/canvas-links", canvas_links),
     case("pages/canvas-export-note-ids", canvas_export_note_ids),
     case("pages/canvas-link-targets", canvas_link_targets),
@@ -470,6 +471,41 @@ fn batch_sealed(env: &Env) -> Outcome {
         json!({ "pages": [{ "id": first, "ciphertext": "x\u{0}", "key_version": 1 }] }),
     )?
     .status(400)
+}
+
+/// Where notes are not sealed, a batch takes plain pages with the ids the
+/// device chose: a folder and a template note in it, with tags read from the
+/// text. A repeat makes nothing, and a refused page rolls the batch back.
+fn batch_plain(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let (folder, note) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
+    let batch = json!({ "pages": [
+        { "id": folder, "title": "Meetings", "kind": "folder" },
+        { "id": note, "title": "Standup", "body": "Notes #work", "parent_id": folder, "template": true }
+    ] });
+    let made = ws.post("/pages/batch", batch.clone())?;
+    made.status(200)?;
+    if made.pluck("/pages", "id") != [json!(folder), json!(note)] {
+        return Err(format!("answered in order: {}", made.body));
+    }
+    made.same("/pages/0/kind", json!("folder"))?;
+    made.same("/pages/1/parent_id", json!(folder))?;
+    made.same("/pages/1/template", json!(true))?;
+    made.same("/pages/1/tags", json!(["work"]))?;
+    let before = ws.get("/pages")?.body.as_array().map_or(0, Vec::len);
+    ws.post("/pages/batch", batch)?.status(200)?;
+    let after = ws.get("/pages")?.body.as_array().map_or(0, Vec::len);
+    if before != after {
+        return Err(format!("a repeat made pages: {before} then {after}"));
+    }
+    let first = Uuid::new_v4().to_string();
+    let orphan = json!({ "id": Uuid::new_v4().to_string(), "title": "Lost", "parent_id": Uuid::new_v4().to_string() });
+    ws.post(
+        "/pages/batch",
+        json!({ "pages": [{ "id": first, "title": "First" }, orphan] }),
+    )?
+    .status(404)?;
+    ws.get(&format!("/pages/{first}"))?.status(404)
 }
 
 fn ideas(ws: &Workspace) -> Result<String, String> {

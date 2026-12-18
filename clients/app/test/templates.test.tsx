@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeAll } from "vitest";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { newFromTemplate } from "../src/screens/templates";
+import { preload } from "./preload";
 
-const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+beforeAll(() => preload("importers/ui"), 60_000);
+
 const button = (label: string) => [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === label)!;
 
 async function setup(pages: object[]) {
@@ -24,8 +26,7 @@ describe("templates", () => {
     ]);
     const nav = { page: vi.fn() };
     const done = newFromTemplate(store, nav);
-    await wait(10);
-    expect([...document.querySelectorAll(".template-list button")].map((b) => b.textContent)).toEqual(["Meeting", "Weekly review"]);
+    await vi.waitFor(() => expect([...document.querySelectorAll(".template-list button")].map((b) => b.textContent)).toEqual(["Meeting", "Weekly review"]));
     button("Meeting").click();
     await done;
     expect(server.state.requests.some((r: { method: string; path: string }) => r.method === "POST" && r.path === "/pages/p2/duplicate")).toBe(true);

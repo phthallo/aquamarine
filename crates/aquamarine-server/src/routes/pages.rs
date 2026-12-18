@@ -1038,6 +1038,33 @@ async fn refresh_links(
     Ok(())
 }
 
+/// Links again every plain page whose links name one of `titles`, so a link
+/// written before the note it names, such as in an earlier batch of an
+/// import, now goes to it.
+async fn refresh_links_to(
+    conn: &mut PgConnection,
+    account: Uuid,
+    titles: &[String],
+    stamp: NaiveDateTime,
+) -> Result<(), ApiError> {
+    let names: Vec<String> = titles.iter().map(|t| t.to_lowercase()).collect();
+    if names.is_empty() {
+        return Ok(());
+    }
+    let rows = sqlx::query(&format!(
+        "SELECT {COLUMNS} FROM pages WHERE account_id = $1 AND archived_at IS NULL \
+         AND ciphertext IS NULL AND EXISTS (SELECT 1 FROM unnest(link_titles) l WHERE LOWER(l) = ANY($2))"
+    ))
+    .bind(account)
+    .bind(&names)
+    .fetch_all(&mut *conn)
+    .await?;
+    for row in &rows {
+        refresh_links(conn, account, &PageRow::from_row(row)?, stamp).await?;
+    }
+    Ok(())
+}
+
 /// `Tracked#announce_change`, which a publication's commit sends for its
 /// page after the page's own change row. `maker` is who made the change
 /// that is announced: a row logged as a person's would start the workflows

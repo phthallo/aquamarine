@@ -257,6 +257,15 @@ export function Extensions(props: { store: Store; focus?: string | undefined }) 
         <Show when={state.manifest.description}><DialogDescription>{state.manifest.description}</DialogDescription></Show>
         <p class="muted">{access(state)}</p>
         <Show when={state.manifest.capture}><p class="muted">From capture: {state.manifest.capture}</p></Show>
+        <Show when={state.enabled && state.manifest.blueprints.length}>
+          <div class="group">
+            <For each={state.manifest.blueprints}>{(blueprint) => (
+              <Row label={blueprint.name} hint={blueprint.description}>
+                <Button size="sm" variant="outline" onClick={() => { close(); void attempt(async () => (await import("../../importers/ui")).addBlueprint(props.store, host()!, state.manifest, blueprint)); }}>Add</Button>
+              </Row>
+            )}</For>
+          </div>
+        </Show>
       </DialogContent>
     </Dialog>
   ));

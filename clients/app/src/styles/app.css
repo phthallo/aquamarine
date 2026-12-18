@@ -2701,10 +2701,6 @@ body:has(.today-tray .composer, .canvas-page) .ai-pill-ask:not(:focus-within, :h
 .ai-change.applied { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); padding: 0; margin: 0; visibility: hidden; }
 :is(.task, .vcard):is(:hover, :focus-within) .ai-change.applied { visibility: visible; }
 .ai-field { min-width: 0; overflow-wrap: anywhere; }
-.template-list { margin: 0; padding: 0; list-style: none; max-height: 50vh; overflow-y: auto; }
-.template-list button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 8px; border: 0; background: none; border-radius: var(--radius); text-align: left; }
-.template-list button:focus-visible { background: var(--surface-2); }
-@media (hover: hover) and (pointer: fine) { .template-list button:hover { background: var(--surface-2); } }
 /* A note's earlier versions: the list beside the selected one, compared with the note now. */
 .note-history-panes { display: grid; grid-template-columns: minmax(130px, 180px) minmax(0, 1fr); gap: 12px; min-height: 0; }
 .note-history-list { margin: 0; padding: 0; list-style: none; max-height: 60vh; overflow-y: auto; }
@@ -2877,9 +2873,6 @@ body:has(.today-tray .composer, .canvas-page) .ai-pill-ask:not(:focus-within, :h
 .dns-records th:first-child { width: 56px; }
 .dns-records td { padding: 4px 8px 4px 0; border-top: 1px solid var(--line); vertical-align: top; }
 .dns-records code { overflow-wrap: anywhere; user-select: all; }
-.import-plan-table { width: 100%; border-collapse: collapse; font-size: var(--text-xs); }
-.import-plan-table th { text-align: left; font-weight: 500; color: var(--ink-2); padding: 4px 8px 4px 0; }
-.import-plan-table td { padding: 4px 8px 4px 0; border-top: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
 .publish-check { padding: 8px 10px; border-radius: var(--radius); background: var(--warn-bg); }
 .publish-check p { margin: 0 0 6px; }
 .publish-check .publish-check-note { margin: 6px 0 0; color: var(--ink-2); }

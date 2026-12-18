@@ -1,0 +1,147 @@
+import { describe, it, expect } from "vitest";
+import { File as NodeFile } from "node:buffer";
+import { strToU8, zipSync } from "fflate";
+import { previewFiles, toChangeSet } from "../src/importers";
+import type { ImportPreview } from "../src/importers/types";
+
+// Synthetic exports in each app's shape, messy on purpose: duplicate titles,
+// missing dates, nested pages, nested zips, other encodings.
+
+const ID1 = "0123456789abcdef0123456789abcdef";
+const ID2 = "fedcba9876543210fedcba9876543210";
+const ID3 = "00112233445566778899aabbccddeeff";
+const ID4 = "ffeeddccbbaa99887766554433221100";
+const ID5 = "a1a1a1a1b2b2b2b2c3c3c3c3d4d4d4d4";
+
+type Entries = Record<string, string | Uint8Array>;
+const bytes = (entries: Entries) => Object.fromEntries(Object.entries(entries).map(([k, v]) => [k, typeof v === "string" ? strToU8(v) : v]));
+// jsdom's File has no arrayBuffer().
+const zip = (entries: Entries, name = "export.zip") => new NodeFile([new Uint8Array(zipSync(bytes(entries)))], name, { type: "application/zip" }) as unknown as File;
+const file = (name: string, text: string | Uint8Array) => new NodeFile([typeof text === "string" ? text : new Uint8Array(text)], name) as unknown as File;
+
+async function read(files: File[]): Promise<ImportPreview> {
+  const preview = await previewFiles(files);
+  if (!preview) throw new Error("no importer read the files");
+  return preview;
+}
+const note = (p: ImportPreview, title: string) => {
+  const found = p.notes.filter((n) => n.title === title);
+  expect(found, title).toHaveLength(1);
+  return found[0];
+};
+
+describe("importers", () => {
+  it("reads a Notion export: titles from headings, subpages in their page, links as wikilinks, database rows' properties as frontmatter", async () => {
+    // Notion splits a large export into zips inside the zip.
+    const part = zipSync(bytes({
+      [`Plan ${ID1}.md`]: `# Plan: Q3\n\nSee [the budget](Plan%20${ID1}/Budget%20${ID2}.md) and [site](https://example.com).\n`,
+      [`Plan ${ID1}/Budget ${ID2}.md`]: `# Budget\n\nBack to [Plan](../Plan%20${ID1}.md).\n\n![chart](Budget%20${ID2}/chart.png)\n`,
+      [`Plan ${ID1}/Budget ${ID2}/chart.png`]: new Uint8Array([137, 80, 78, 71]),
+      [`Tasks ${ID3}.csv`]: "Name,Status,Tags\nCall Bo,Done,\"home, big trip\"\n",
+      [`Tasks ${ID3}/Call Bo ${ID4}.md`]: "# Call Bo\n\nStatus: Done\nTags: home, big trip\n\nAsk about the hall.\n",
+      [`Untitled ${ID5}.md`]: "# Untitled\n\nFirst\n",
+      [`Untitled ${ID4}.md`]: "# Untitled\n\nSecond\n"
+    }));
+    const p = await read([zip({ "Export-Part-1.zip": part })]);
+    expect(p.source).toBe("Notion");
+    expect(note(p, "Plan: Q3")).toMatchObject({ folders: [], body: "See [[Budget|the budget]] and [site](https://example.com).\n" });
+    expect(note(p, "Budget")).toMatchObject({ folders: ["Plan: Q3"], body: `Back to [[Plan: Q3|Plan]].\n\n![[Plan ${ID1}/Budget ${ID2}/chart.png]]\n` });
+    expect(p.attachments.map((a) => a.path)).toEqual([`Plan ${ID1}/Budget ${ID2}/chart.png`]);
+    const row = note(p, "Call Bo");
+    expect(row.folders).toEqual(["Tasks"]);
+    expect(row.body).toBe("---\nstatus: Done\ntags: [home, big-trip]\n---\nAsk about the hall.\n");
+    // Two pages titled alike both come in; the change set names the second a copy.
+    expect(p.notes.filter((n) => n.title === "Untitled").map((n) => n.body)).toEqual(["First\n", "Second\n"]);
+  });
+
+  it("reads a Logseq graph: namespaces as folders, journals as daily notes, markers as checkboxes, block references as their text", async () => {
+    const p = await read([zip({
+      "graph/logseq/config.edn": "{}",
+      "graph/pages/Work___Plans.md": "tags:: [[project]], q3\nalias:: Plans 2024\n\n- TODO call Bo\n- DONE book hall\n  id:: 6578a1b2-0000-4000-8000-000000000001\n  collapsed:: true\n- see #[[big trip]] and [[Work/Plans]]\n",
+      "graph/journals/2024_01_15.md": "- met about ((6578a1b2-0000-4000-8000-000000000001))\n- ![photo](../assets/photo.png)\n",
+      "graph/assets/photo.png": new Uint8Array([1, 2, 3])
+    })]);
+    expect(p.source).toBe("Logseq");
+    const plans = note(p, "Plans");
+    expect(plans.folders).toEqual(["Logseq", "Work"]);
+    expect(plans.body).toBe("---\ntags: [project, q3]\naliases: [Plans 2024]\n---\n- [ ] call Bo\n- [x] book hall\n- see #big-trip and [[Plans]]\n");
+    expect(note(p, "2024-01-15")).toMatchObject({ daily: true, folders: [], body: "- met about book hall\n- ![[assets/photo.png]]\n" });
+    expect(p.attachments.map((a) => a.path)).toEqual(["graph/assets/photo.png"]);
+  });
+
+  it("reads Google Keep from Takeout: lists as checkboxes, labels as tags, archived notes apart, trashed ones skipped", async () => {
+    const keep = (n: object) => JSON.stringify({ isTrashed: false, isArchived: false, isPinned: false, ...n });
+    const p = await read([zip({
+      "Takeout/Keep/Groceries.json": keep({ title: "Groceries", listContent: [{ text: "Eggs", isChecked: true }, { text: "Rice", isChecked: false }, { text: " " }], labels: [{ name: "home life" }], createdTimestampUsec: 1718000000000000, userEditedTimestampUsec: 1718000000000000 }),
+      "Takeout/Keep/Untitled.json": keep({ title: "", textContent: "Gate code 4411\nleft door", userEditedTimestampUsec: 1 }),
+      "Takeout/Keep/Old.json": keep({ title: "Old", textContent: "kept", isArchived: true, userEditedTimestampUsec: 1, attachments: [{ filePath: "pic.jpg", mimetype: "image/jpeg" }] }),
+      "Takeout/Keep/Gone.json": keep({ title: "Gone", textContent: "x", isTrashed: true, userEditedTimestampUsec: 1 }),
+      "Takeout/Keep/Groceries.html": "<html></html>",
+      "Takeout/Keep/pic.jpg": new Uint8Array([255, 216])
+    })]);
+    expect(p.source).toBe("Google Keep");
+    expect(note(p, "Groceries")).toMatchObject({ folders: ["Keep"], body: "---\ntags: [home-life]\ncreated: 2024-06-10\n---\n- [x] Eggs\n- [ ] Rice" });
+    // No title: Keep shows the first line, so that becomes the title; no date is left out.
+    expect(note(p, "Gate code 4411").body).toBe("left door");
+    expect(note(p, "Old")).toMatchObject({ folders: ["Keep", "Archive"], body: "kept\n\n![[Takeout/Keep/pic.jpg]]" });
+    expect(p.rejected).toEqual([{ path: "Takeout/Keep/Gone.json", reason: "trashed" }]);
+  });
+
+  it("reads Things JSON, as a file or a saved things:/// link: projects, tasks with steps, due dates and snoozes; canceled to-dos skipped", async () => {
+    const items = [
+      { type: "project", attributes: { title: "Move house", area: "Home", items: [
+        { type: "heading", attributes: { title: "Before" } },
+        { type: "to-do", attributes: { title: "Book van", deadline: "2026-12-20", "checklist-items": [{ type: "checklist-item", attributes: { title: "Quote", completed: true } }, { type: "checklist-item", attributes: { title: "Pay" } }] } },
+        { type: "to-do", attributes: { title: "Old plan", canceled: true } }
+      ] } },
+      { type: "to-do", attributes: { title: "Renew passport", when: "2027-01-05", tags: ["admin"], notes: "Photo\r\nform" } },
+      { type: "to-do", attributes: { title: "Pack books", list: "Move house", completed: true } },
+      { type: "to-do", attributes: { title: "  " } }
+    ];
+    const fromFile = await read([file("things.json", JSON.stringify(items))]);
+    const fromLink = await read([file("things.txt", `things:///json?data=${encodeURIComponent(JSON.stringify(items))}`)]);
+    for (const p of [fromFile, fromLink]) {
+      expect(p.source).toBe("Things");
+      expect(p.projects.map((x) => x.name)).toEqual(["Move house"]);
+      const [project] = p.projects;
+      expect(p.tasks.map(({ key: _k, ...t }) => t)).toEqual([
+        { title: "Book van", due_on: "2026-12-20", tags: ["Home"], project: project.key, checklist: [{ title: "Quote", done: true }, { title: "Pay", done: false }] },
+        { title: "Renew passport", notes: "Photo\nform", snoozed_until: new Date("2027-01-05T00:00:00").toISOString(), tags: ["admin"], checklist: [] },
+        { title: "Pack books", done: true, tags: [], project: project.key, checklist: [] }
+      ]);
+      expect(p.rejected.map((r) => r.reason)).toEqual(["canceled", "no-title"]);
+    }
+  });
+
+  it("reads plain Markdown: UTF-16 and byte order marks, macOS file names made NFC, and what is not text skipped", async () => {
+    const utf16 = new Uint8Array([0xff, 0xfe, ...[..."Café"].flatMap((c) => [c.charCodeAt(0), 0])]);
+    const p = await read([zip({
+      "Notes/Cafe\u0301.md": "\uFEFFDecomposed name",
+      "Notes/Wide.md": utf16,
+      "Notes/Broken.md": new Uint8Array([0xc3, 0x28]),
+      "Notes/ .md": "no title",
+      "Notes/.obsidian/app.json": "{}",
+      "Notes/img.png": new Uint8Array([1])
+    })]);
+    expect(p.source).toBe("Markdown");
+    expect(note(p, "Café")).toMatchObject({ folders: ["Notes"], body: "Decomposed name" });
+    expect(note(p, "Wide").body).toBe("Café");
+    expect(p.rejected).toEqual([{ path: "Notes/ .md", reason: "no-title" }, { path: "Notes/Broken.md", reason: "not-text" }]);
+    expect(p.attachments.map((a) => a.path)).toEqual(["Notes/img.png"]);
+  });
+
+  it("plans a note in a path with no page of its own as depending on every imported note above it", async () => {
+    // "Trip/Days/Monday.md" with a "Trip.md" but no "Days.md": Days is made
+    // as an empty note inside the note Trip, since a folder cannot sit in a note.
+    const p = await read([zip({ "Trip.md": "plan", "Trip/Days/Monday.md": "museum" })]);
+    const plan = await toChangeSet(p, { pages: [], body: async () => undefined, tasks: [], projects: [], routines: [], workflows: [], dailyFolder: "Daily notes" });
+    const rows = new Map(plan.rows.map((r) => [r.arguments.title, r]));
+    expect([...plan.folders.values()].map((f) => [f.title, f.kind])).toEqual([["Days", "page"]]);
+    expect(rows.get("Monday")!.depends_on).toEqual([rows.get("Trip")!.id]);
+  });
+
+  it("reads nothing from files no importer knows", async () => {
+    expect(await previewFiles([file("photo.png", new Uint8Array([1, 2]))])).toBeNull();
+    await expect(previewFiles([file("fake.zip", "not a zip")])).rejects.toThrow("That file is not a zip archive.");
+  });
+});

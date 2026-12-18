@@ -171,13 +171,13 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 
 ### Extensions
 - **Route:** `go settings/extensions`
-- **Contains:** installed extensions and extension sources. `settings/extensions/<id>?install=<id>` (from the gallery's Install) asks to install that extension.
+- **Contains:** installed extensions and extension sources; an enabled extension's Details dialog lists its blueprints with "Add". `settings/extensions/<id>?install=<id>` (from the gallery's Install) asks to install that extension.
 - **Proof:** `extensions.test.tsx`, `settings_sections.test.tsx`; `node script/drive.mjs go settings/extensions screenshot /tmp/x.png`
 
 ### Data
 - **Route:** `go settings/data`
-- **Contains:** export and import.
-- **Proof:** `markdown_export.test.ts`, `settings_sections.test.tsx`; `node script/drive.mjs go settings/data screenshot /tmp/x.png`
+- **Contains:** export, and import from Obsidian or Markdown, Notion, Logseq, Google Keep and Things as one change set.
+- **Proof:** `importers.test.ts`, `markdown_export.test.ts`, `settings_sections.test.tsx`; contract case `pages/batch-plain`; `node script/drive.mjs go settings/data screenshot /tmp/x.png`
 
 ### Sign-in and devices
 - **Route:** `go settings/sign-in-and-devices`

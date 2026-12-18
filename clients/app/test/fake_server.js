@@ -784,27 +784,32 @@ export function fakeServer(options = {}) {
       return json(page, 201);
     }
     if (path === "/pages/batch" && method === "POST") {
-      // Sealed pages only; an id this workspace has replaces that page. Any
-      // refusal writes none of the batch.
-      if (!body.pages.every((p) => p.id && p.ciphertext)) return json({ error: "Bad Request" }, 400);
+      // Sealed pages where notes are sealed, plain ones elsewhere; an id this
+      // workspace has replaces that page. Any refusal writes none of the batch.
+      const sealing = state.encrypted.aquamarine?.pages != null;
+      if (!body.pages.every((p) => p.id && (p.ciphertext || !sealing))) return json({ error: "Bad Request" }, 400);
       const made = [];
       for (const item of body.pages) {
         const known = state.pages.find((p) => p.id === item.id) || made.find((p) => p.id === item.id);
         if (item.parent_id && !state.pages.concat(made).some((p) => p.id === item.parent_id)) return json({ error: "not found" }, 404);
-        if (!known) made.push({ id: item.id, kind: item.kind || "page", parent_id: item.parent_id || null, ciphertext: item.ciphertext, key_version: item.key_version, title: null, body: null, updated_at: stamp() });
+        const text = item.ciphertext ? { ciphertext: item.ciphertext, key_version: item.key_version, title: null, body: null } : { title: item.title ?? "", body: item.body ?? "" };
+        const extra = { ...(item.template && { template: true }), ...(item.icon && { icon: item.icon }) };
+        if (!known) made.push({ id: item.id, kind: item.kind || "page", parent_id: item.parent_id || null, tags: [], links: [], ...text, ...extra, updated_at: stamp() });
       }
       const out = body.pages.map((item) => {
         const known = state.pages.find((p) => p.id === item.id);
         if (known) {
-          delete known.body;
-          Object.assign(known, { ciphertext: item.ciphertext, key_version: item.key_version, updated_at: stamp() });
+          if (item.ciphertext) {
+            delete known.body;
+            Object.assign(known, { ciphertext: item.ciphertext, key_version: item.key_version, updated_at: stamp() });
+          } else Object.assign(known, { title: item.title ?? known.title, body: item.body ?? known.body, updated_at: stamp() });
           return known;
         }
         const page = made.find((p) => p.id === item.id);
         state.pages.push(page);
         return page;
       });
-      return json({ pages: out.map((p) => ({ ...p, body: null })) });
+      return json({ pages: out.map((p) => (p.ciphertext ? { ...p, body: null } : p)) });
     }
     const pageMatch = path.match(/^\/pages\/([^/]+)$/);
     if (pageMatch && method === "GET") {
@@ -1235,6 +1240,7 @@ export function fakeServer(options = {}) {
         return json(answer(Object.assign(workflow, attrs, { key }, cleared, attrs.enabled === false ? { next_run_at: null } : {}, attrs.enabled === true ? { may_loop: null } : {})));
       }
       if (method === "DELETE") {
+        if (workflow.extension) return json({ error: "A workflow an extension set up goes when the extension is uninstalled" }, 422);
         state.workflows = state.workflows.filter((w) => w !== workflow);
         delete state.workflowRuns[workflow.id];
         return json(null, 204);

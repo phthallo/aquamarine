@@ -5,7 +5,7 @@ import { fakeServer, memoryStorage, WORKFLOW_BLOCKS } from "./fake_server.js";
 import { settingsScreen } from "../src/screens/settings";
 import { preload } from "./preload";
 
-beforeAll(() => preload("screens/settings/workflows", "screens/settings/extensions", "screens/settings/import"));
+beforeAll(() => preload("screens/settings/workflows", "screens/settings/extensions", "screens/settings/import", "importers/ui"));
 
 vi.mock("../src/platform.js", async (original) => ({ ...(await original<object>()), openExternal: vi.fn(), localFs: () => null, inTauri: () => false }));
 
@@ -35,7 +35,7 @@ describe("settings sections", () => {
   it("draws a section that loads apart from Settings in the same frame as the click, once Settings is open", async () => {
     const { el } = await open();
     [...el.querySelectorAll<HTMLElement>("[role=tab]")].find((t) => t.textContent === "Data")!.click();
-    expect(el.textContent).toContain("Markdown zip or files");
+    expect(el.textContent).toContain("Obsidian, Notion, Logseq, Google Keep or Things.");
   });
 
   it("shows a new device token once and offers no sign out for the current device", async () => {
@@ -1731,10 +1731,10 @@ describe("settings sections", () => {
     }
   });
 
-  it("shows what an import will do and sends nothing until it is confirmed", async () => {
+  it("shows an import as one change set, writes only the ticked notes and undoes them together", async () => {
     const { el, server, show } = await open();
     await show("Data");
-    const input = rowOf(el, "Markdown zip or files").querySelector<HTMLInputElement>("input[type=file]")!;
+    const input = rowOf(el, "Import").querySelector<HTMLInputElement>("input[type=file]")!;
     // jsdom's File has no arrayBuffer().
     const file = (part: string | Uint8Array<ArrayBuffer>, name: string) => Object.assign(new File([part], name), {
       arrayBuffer: () => Promise.resolve(typeof part === "string" ? new TextEncoder().encode(part).buffer : part.buffer)
@@ -1743,21 +1743,22 @@ describe("settings sections", () => {
     const files = [file("# Hello\n\nSee [[Other]]", "Home.md"), file("new", "Ideas.md"), file("other", "ideas.md"), file(new Uint8Array([0xff]), "Bad.md")];
     Object.defineProperty(input, "files", { value: files, configurable: true });
     input.dispatchEvent(new Event("change", { bubbles: true }));
-    await vi.waitFor(() => expect(document.querySelector(".import-plan")).not.toBeNull());
-    const dialog = document.querySelector<HTMLElement>(".import-plan")!;
-    expect([...dialog.querySelectorAll("tbody tr")].map((r) => [...r.querySelectorAll("td")].map((c) => c.textContent))).toEqual([
-      ["Bad.md", "Skipped: not UTF-8 text"], ["Home.md", "Unchanged"], ["Ideas.md", "New note"], ["ideas.md", "Imported as a copy beside the existing note"]
-    ]);
-    expect(dialog.textContent).toContain("1 new note, 1 as a copy, 1 unchanged, 1 skipped.");
-    expect(server.state.requests.some((r) => r.path === "/settings/import")).toBe(false);
-    expect(server.state.pages.map((p: { title: string }) => p.title)).toEqual(["Home"]);
+    await vi.waitFor(() => expect(document.querySelector(".imp-sheet")).not.toBeNull());
+    const dialog = document.querySelector<HTMLElement>(".imp-sheet")!;
+    expect(dialog.querySelector("h2")?.textContent).toBe("Import from Markdown");
+    expect([...dialog.querySelectorAll(".imp-row .n")].map((n) => n.textContent)).toEqual(["Ideas", "ideas (imported)"]);
+    expect(dialog.querySelector(".imp-meta")?.textContent).toContain("1 already here · 1 skipped");
+    expect(server.state.requests.some((r) => r.path === "/pages/batch")).toBe(false);
 
-    [...dialog.querySelectorAll("button")].find((b) => b.textContent === "Import")!.click();
-    await vi.waitFor(() => expect(server.state.requests.some((r) => r.path === "/settings/import")).toBe(true));
-    const sent = server.state.requests.find((r) => r.path === "/settings/import")!.body as FormData;
-    expect(sent.getAll("notes[]").map((f) => (f as File).name)).toEqual(["Home.md", "Ideas.md", "ideas.md", "Bad.md"]);
-    // The server passes over Bad.md without counting it; the result still does.
-    await vi.waitFor(() => expect(document.getElementById("note")?.textContent).toContain("1 skipped."));
+    dialog.querySelectorAll<HTMLInputElement>(".uc-tick")[1].click();
+    [...dialog.querySelectorAll("button")].find((b) => b.textContent === "Accept 1")!.click();
+    await vi.waitFor(() => expect(document.querySelector(".imp-sheet")).toBeNull());
+    const sent = server.state.requests.find((r) => r.path === "/pages/batch")!.body as { pages: { id: string; title: string; body: string }[] };
+    expect(sent.pages.map((p) => [p.title, p.body])).toEqual([["Ideas", "new"]]);
+    expect(document.getElementById("note")?.textContent).toContain("Added 1 note");
+
+    [...document.getElementById("note")!.querySelectorAll("button")].find((b) => b.textContent === "Undo")!.click();
+    await vi.waitFor(() => expect(server.state.requests.some((r) => r.path === `/pages/${sent.pages[0].id}/archive`)).toBe(true));
   });
 });
 
