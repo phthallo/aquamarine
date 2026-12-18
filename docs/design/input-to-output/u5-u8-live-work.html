@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Live work and a draft being written</title>
+<style>
+body{margin:0}
+a{color:#a8470f}a:hover{color:#7d3409}
+button{font-family:inherit}
+</style>
+</head>
+<body>
+<div style="width: 1280px; height: 800px; display: flex; background: #faf7f2; color: #0a1633; font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; font-size: 14px; overflow: hidden">
+  <nav aria-label="Sidebar" style="width: 220px; flex-shrink: 0; background: #f3efe8; border-right: 1px solid #ddd5c9; padding: 16px 12px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px">
+    <div style="display: flex; align-items: center; gap: 8px; padding: 4px 8px 16px; font-weight: 600"><div style="width: 22px; height: 22px; border-radius: 6px; background: #0a1633"></div>Annabel</div>
+    <a href="#" style="padding: 8px; border-radius: 6px; background: #dfe5ef; color: #0a1633; text-decoration: none; font-weight: 600">Today</a>
+    <a href="#" style="padding: 8px; color: #45536b; text-decoration: none">Calendar</a>
+    <a href="#" style="padding: 8px; color: #45536b; text-decoration: none">Lists</a>
+    <a href="#" style="padding: 8px; color: #45536b; text-decoration: none">Notes</a>
+    <a href="#" style="padding: 8px; color: #45536b; text-decoration: none">Activity</a>
+  </nav>
+
+  <section style="flex: 1; padding: 32px 40px; box-sizing: border-box; display: flex; flex-direction: column; gap: 14px; min-width: 0">
+    <div style="display: flex; align-items: baseline; gap: 12px"><h1 style="margin: 0; font-size: 30px">Today</h1><span style="color: #45536b">Thu 18 Dec</span></div>
+    <div role="tablist" aria-label="Today" style="display: flex; gap: 4px; border-bottom: 1px solid #ddd5c9">
+      <button role="tab" aria-selected="true" style="border: 0; border-bottom: 2px solid #0a1633; background: none; padding: 8px 12px; cursor: pointer; font-weight: 600; color: #0a1633; min-height: 40px">Timeline</button>
+      <button role="tab" aria-selected="false" style="border: 0; background: none; padding: 8px 12px; cursor: pointer; color: #45536b; min-height: 40px; display: flex; gap: 6px; align-items: center">Needs you<span style="background: #c4520f; color: #fff; border-radius: 10px; padding: 0 7px; font-size: 12px; line-height: 18px">4</span></button>
+    </div>
+
+    <div style="font-size: 12px; font-weight: 600; color: #5a6578">Working now</div>
+    <div style="border: 1px solid #6243c9; background: #fff; border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px">
+      <div style="display: flex; align-items: center; gap: 8px">
+        <span style="width: 8px; height: 8px; border-radius: 4px; background: #6243c9"></span>
+        <span style="font-weight: 600">Claude</span><span style="color: #45536b">· Plan the hackathon schedule</span>
+        <span style="margin-left: auto; font-size: 12px; color: #45536b">step 3 of 6 · 2 min</span>
+        <button style="border: 1px solid #737d8f; background: #fff; border-radius: 6px; padding: 4px 10px; cursor: pointer; min-height: 30px">Stop</button>
+      </div>
+      <div role="progressbar" aria-label="Progress" aria-valuemin="0" aria-valuemax="6" aria-valuenow="3" style="height: 4px; background: #ebe6de; border-radius: 2px"><div style="width: 50%; height: 4px; background: #6243c9; border-radius: 2px"></div></div>
+      <ol style="margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; color: #45536b; font-size: 13px">
+        <li>Read 4 notes and 11 tasks in Spring hackathon</li>
+        <li>Found free time on 13–14 Feb</li>
+        <li style="color: #0a1633; font-weight: 600">Writing Run of show · draft open on the right</li>
+      </ol>
+    </div>
+
+    <div style="border: 1px solid #ddd5c9; background: #fff; border-radius: 12px; padding: 12px 16px; display: flex; align-items: center; gap: 8px">
+      <span style="width: 8px; height: 8px; border-radius: 4px; background: #0f7f82"></span>
+      <span style="font-weight: 600; white-space: nowrap">Lecture recap</span><span style="color: #45536b; flex: 1; min-width: 0">· on this laptop</span>
+      <span style="font-size: 12px; color: #45536b; white-space: nowrap">starts 16:00</span>
+    </div>
+
+    <div style="display: flex; gap: 16px; align-items: center"><span style="width: 48px; color: #5a6578">13:30</span><span>Send sponsor packets</span></div>
+    <div style="display: flex; gap: 16px; align-items: center">
+      <span style="width: 48px; color: #5a6578">15:00</span><span>Book catering quotes</span>
+      <span style="font-size: 12px; color: #6243c9; border: 1px solid #6243c9; border-radius: 999px; padding: 1px 8px">Claude is on it</span>
+    </div>
+    <div style="display: flex; gap: 16px; align-items: center"><span style="width: 48px; color: #5a6578">16:00</span><span>Lecture · COMP2310 Week 12</span></div>
+  </section>
+
+  <aside aria-label="Draft note" style="width: 460px; flex-shrink: 0; background: #fff; border-left: 1px solid #ddd5c9; padding: 24px 28px; box-sizing: border-box; display: flex; flex-direction: column; gap: 12px">
+    <div style="display: flex; align-items: center; gap: 8px">
+      <span style="font-size: 12px; font-weight: 600; color: #8a5a00; background: #f8ecd6; border-radius: 999px; padding: 2px 10px">Draft · being written</span>
+      <span style="margin-left: auto; font-size: 12px; color: #5a6578">Spring hackathon</span>
+    </div>
+    <h2 style="margin: 0; font-size: 24px">Run of show</h2>
+    <div style="font-size: 14px; line-height: 1.7; display: flex; flex-direction: column; gap: 6px">
+      <div style="font-weight: 600">Saturday 14 Feb</div>
+      <div>09:00 · Doors, check-in, breakfast</div>
+      <div>10:00 · Opening talk and team forming</div>
+      <div>10:45 · Hacking starts</div>
+      <div>13:00 · Lunch</div>
+      <div style="font-weight: 600; margin-top: 6px">Sunday 15 Feb</div>
+      <div>10:00 · Submissions close</div>
+      <div style="display: flex; align-items: center; gap: 4px">10:30 · Judging in the<span style="display: inline-block; width: 2px; height: 18px; background: #6243c9" aria-hidden="true"></span></div>
+    </div>
+    <div style="flex: 1"></div>
+    <div style="display: flex; gap: 8px">
+      <button style="border: 0; background: #c4520f; color: #fff; border-radius: 6px; padding: 10px 14px; cursor: pointer; font-weight: 600">Keep</button>
+      <button style="border: 1px solid #737d8f; background: #fff; border-radius: 6px; padding: 10px 14px; cursor: pointer">Discard</button>
+    </div>
+  </aside>
+</div>
+</body>
+</html>

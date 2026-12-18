@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Activity: a receipt for every action</title>
+<style>
+body{margin:0}
+a{color:#a8470f}a:hover{color:#7d3409}
+button{font-family:inherit}
+</style>
+</head>
+<body>
+<div style="width: 1280px; height: 800px; display: flex; background: #faf7f2; color: #0a1633; font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; font-size: 14px; overflow: hidden">
+  <nav aria-label="Sidebar" style="width: 220px; flex-shrink: 0; background: #f3efe8; border-right: 1px solid #ddd5c9; padding: 16px 12px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px">
+    <div style="display: flex; align-items: center; gap: 8px; padding: 4px 8px 16px; font-weight: 600"><div style="width: 22px; height: 22px; border-radius: 6px; background: #0a1633"></div>Annabel</div>
+    <a href="#" style="padding: 8px; color: #45536b; text-decoration: none">Today</a>
+    <a href="#" style="padding: 8px; color: #45536b; text-decoration: none">Calendar</a>
+    <a href="#" style="padding: 8px; color: #45536b; text-decoration: none">Lists</a>
+    <a href="#" style="padding: 8px; color: #45536b; text-decoration: none">Notes</a>
+    <a href="#" style="padding: 8px; border-radius: 6px; background: #dfe5ef; color: #0a1633; text-decoration: none; font-weight: 600">Activity</a>
+  </nav>
+
+  <section style="flex: 1; padding: 32px 48px; box-sizing: border-box; display: flex; flex-direction: column; gap: 16px; min-width: 0">
+    <div style="display: flex; align-items: baseline; gap: 12px">
+      <h1 style="margin: 0; font-size: 30px">Activity</h1>
+    </div>
+    <div role="group" aria-label="Filter by who" style="display: flex; gap: 6px; flex-wrap: wrap">
+      <button aria-pressed="true" style="border: 1px solid #0a1633; background: #0a1633; color: #fff; border-radius: 999px; padding: 6px 12px; cursor: pointer">Everyone</button>
+      <button aria-pressed="false" style="border: 1px solid #ddd5c9; background: #fff; color: #45536b; border-radius: 999px; padding: 6px 12px; cursor: pointer">You</button>
+      <button aria-pressed="false" style="border: 1px solid #ddd5c9; background: #fff; color: #45536b; border-radius: 999px; padding: 6px 12px; cursor: pointer">AI</button>
+      <button aria-pressed="false" style="border: 1px solid #ddd5c9; background: #fff; color: #45536b; border-radius: 999px; padding: 6px 12px; cursor: pointer">Workflows</button>
+      <button aria-pressed="false" style="border: 1px solid #ddd5c9; background: #fff; color: #45536b; border-radius: 999px; padding: 6px 12px; cursor: pointer">Agents</button>
+      <button aria-pressed="false" style="border: 1px solid #ddd5c9; background: #fff; color: #45536b; border-radius: 999px; padding: 6px 12px; cursor: pointer">MCP clients</button>
+      <button aria-pressed="false" style="border: 1px solid #ddd5c9; background: #fff; color: #45536b; border-radius: 999px; padding: 6px 12px; cursor: pointer">Extensions</button>
+    </div>
+
+    <div style="font-size: 12px; font-weight: 600; color: #5a6578; margin-top: 8px">Today</div>
+    <div style="display: flex; flex-direction: column; border: 1px solid #ddd5c9; border-radius: 12px; background: #fff; overflow: hidden">
+      
+        <div style="display: grid; grid-template-columns: 56px 132px minmax(0, 1fr) 96px; gap: 16px; align-items: center; padding: 14px 18px; border-bottom: 1px solid #ebe6de">
+          <span style="color: #5a6578">13:42</span>
+          <span style="display: flex; align-items: center; gap: 8px"><span style="width: 8px; height: 8px; border-radius: 4px; background: #0a1633"></span><span style="font-weight: 600">You</span></span>
+          <span style="display: flex; flex-direction: column; gap: 2px; min-width: 0">
+            <span>Added task <a href="#">Venue walkthrough</a></span>
+            <span style="font-size: 12px; color: #5a6578">From the composer · Fri 15:00</span>
+          </span>
+          
+            <button style="justify-self: end; border: 1px solid #737d8f; background: #fff; border-radius: 6px; padding: 6px 12px; cursor: pointer; min-height: 32px">Undo</button>
+          
+          
+        </div>
+      
+        <div style="display: grid; grid-template-columns: 56px 132px minmax(0, 1fr) 96px; gap: 16px; align-items: center; padding: 14px 18px; border-bottom: 1px solid #ebe6de">
+          <span style="color: #5a6578">13:20</span>
+          <span style="display: flex; align-items: center; gap: 8px"><span style="width: 8px; height: 8px; border-radius: 4px; background: #6243c9"></span><span style="font-weight: 600">Claude</span></span>
+          <span style="display: flex; flex-direction: column; gap: 2px; min-width: 0">
+            <span>Drafted note <a href="#">Run of show</a></span>
+            <span style="font-size: 12px; color: #5a6578">You kept the draft · 14 lines</span>
+          </span>
+          
+            <button style="justify-self: end; border: 1px solid #737d8f; background: #fff; border-radius: 6px; padding: 6px 12px; cursor: pointer; min-height: 32px">Undo</button>
+          
+          
+        </div>
+      
+        <div style="display: grid; grid-template-columns: 56px 132px minmax(0, 1fr) 96px; gap: 16px; align-items: center; padding: 14px 18px; border-bottom: 1px solid #ebe6de">
+          <span style="color: #5a6578">13:05</span>
+          <span style="display: flex; align-items: center; gap: 8px"><span style="width: 8px; height: 8px; border-radius: 4px; background: #0f7f82"></span><span style="font-weight: 600">Friday review</span></span>
+          <span style="display: flex; flex-direction: column; gap: 2px; min-width: 0">
+            <span>Updated <a href="#">2026-W51</a></span>
+            <span style="font-size: 12px; color: #5a6578">Workflow · saved at once · 3 lines added</span>
+          </span>
+          
+            <button style="justify-self: end; border: 1px solid #737d8f; background: #fff; border-radius: 6px; padding: 6px 12px; cursor: pointer; min-height: 32px">Undo</button>
+          
+          
+        </div>
+      
+        <div style="display: grid; grid-template-columns: 56px 132px minmax(0, 1fr) 96px; gap: 16px; align-items: center; padding: 14px 18px; border-bottom: 1px solid #ebe6de">
+          <span style="color: #5a6578">12:48</span>
+          <span style="display: flex; align-items: center; gap: 8px"><span style="width: 8px; height: 8px; border-radius: 4px; background: #2f5fd0"></span><span style="font-weight: 600">Claude Code</span></span>
+          <span style="display: flex; flex-direction: column; gap: 2px; min-width: 0">
+            <span>Appended to <a href="#">Hackathon API notes</a></span>
+            <span style="font-size: 12px; color: #5a6578">MCP client · token “laptop”</span>
+          </span>
+          
+            <button style="justify-self: end; border: 1px solid #737d8f; background: #fff; border-radius: 6px; padding: 6px 12px; cursor: pointer; min-height: 32px">Undo</button>
+          
+          
+        </div>
+      
+        <div style="display: grid; grid-template-columns: 56px 132px minmax(0, 1fr) 96px; gap: 16px; align-items: center; padding: 14px 18px; border-bottom: 1px solid #ebe6de">
+          <span style="color: #5a6578">11:40</span>
+          <span style="display: flex; align-items: center; gap: 8px"><span style="width: 8px; height: 8px; border-radius: 4px; background: #0a1633"></span><span style="font-weight: 600">You</span></span>
+          <span style="display: flex; flex-direction: column; gap: 2px; min-width: 0">
+            <span>Wrote in <a href="#">Today’s note</a></span>
+            <span style="font-size: 12px; color: #5a6578">Journal · became 1 task</span>
+          </span>
+          
+            <button style="justify-self: end; border: 1px solid #737d8f; background: #fff; border-radius: 6px; padding: 6px 12px; cursor: pointer; min-height: 32px">Undo</button>
+          
+          
+        </div>
+      
+        <div style="display: grid; grid-template-columns: 56px 132px minmax(0, 1fr) 96px; gap: 16px; align-items: center; padding: 14px 18px; border-bottom: 1px solid #ebe6de">
+          <span style="color: #5a6578">09:30</span>
+          <span style="display: flex; align-items: center; gap: 8px"><span style="width: 8px; height: 8px; border-radius: 4px; background: #a35f07"></span><span style="font-weight: 600">Recipes</span></span>
+          <span style="display: flex; flex-direction: column; gap: 2px; min-width: 0">
+            <span>Imported <a href="#">Miso soup</a></span>
+            <span style="font-size: 12px; color: #5a6578">Extension · from a web page</span>
+          </span>
+          
+          
+            <span style="justify-self: end; font-size: 12px; color: #5a6578">Delete to undo</span>
+          
+        </div>
+      
+    </div>
+  </section>
+
+  <aside aria-label="Receipt detail" style="width: 360px; flex-shrink: 0; border-left: 1px solid #ddd5c9; padding: 32px 24px; box-sizing: border-box; display: flex; flex-direction: column; gap: 14px; background: #f3efe8">
+    <div style="font-size: 12px; font-weight: 600; color: #5a6578">Receipt</div>
+    <div style="font-weight: 600; font-size: 18px">Friday review updated your weekly note</div>
+    <div style="display: grid; grid-template-columns: 72px minmax(0, 1fr); row-gap: 8px">
+      <span style="color: #5a6578">Who</span><span>Workflow · Friday review</span>
+      <span style="color: #5a6578">When</span><span>Today, 13:05</span>
+      <span style="color: #5a6578">Read</span><span>7 notes, 12 tasks</span>
+      <span style="color: #5a6578">Sent out</span><span>Nothing</span>
+    </div>
+    <div style="background: #fff; border: 1px solid #ddd5c9; border-radius: 8px; padding: 12px; font-family: ui-monospace, Menlo, monospace; font-size: 12px; line-height: 1.6">
+      <div style="color: #5a6578">2026-W51 · Shipped</div>
+      <div style="background: #e3f0e6; color: #1b6e45">+ Sponsor packets sent (4 of 6)</div>
+      <div style="background: #e3f0e6; color: #1b6e45">+ Lab 5 handed in</div>
+      <div style="background: #fbe6e4; color: #b4232c">− Venue: still waiting</div>
+    </div>
+    <div style="display: flex; gap: 8px">
+      <button style="border: 1px solid #737d8f; background: #fff; border-radius: 6px; padding: 8px 12px; cursor: pointer">Open note</button>
+      <button style="border: 1px solid #737d8f; background: #fff; border-radius: 6px; padding: 8px 12px; cursor: pointer">Undo</button>
+    </div>
+  </aside>
+</div>
+</body>
+</html>

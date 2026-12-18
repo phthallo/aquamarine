@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Land and peek after a send</title>
+<style>
+body{margin:0}
+a{color:#a8470f}a:hover{color:#7d3409}
+button{font-family:inherit}
+</style>
+</head>
+<body>
+<div style="width: 1280px; height: 800px; display: flex; background: #faf7f2; color: #0a1633; font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; font-size: 14px; overflow: hidden; position: relative">
+  <nav aria-label="Sidebar" style="width: 220px; flex-shrink: 0; background: #f3efe8; border-right: 1px solid #ddd5c9; padding: 16px 12px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px">
+    <div style="display: flex; align-items: center; gap: 8px; padding: 4px 8px 16px; font-weight: 600"><div style="width: 22px; height: 22px; border-radius: 6px; background: #0a1633"></div>Annabel</div>
+    <a href="#" style="padding: 8px; border-radius: 6px; background: #dfe5ef; color: #0a1633; text-decoration: none; font-weight: 600">Today</a>
+    <a href="#" style="padding: 8px; color: #45536b; text-decoration: none">Calendar</a>
+    <a href="#" style="padding: 8px; color: #45536b; text-decoration: none">Lists</a>
+    <a href="#" style="padding: 8px; color: #45536b; text-decoration: none">Notes</a>
+    <a href="#" style="padding: 8px; color: #45536b; text-decoration: none">Activity</a>
+  </nav>
+
+  <section style="flex: 1; padding: 32px 40px; box-sizing: border-box; display: flex; flex-direction: column; gap: 16px; min-width: 0">
+    <div style="display: flex; align-items: baseline; gap: 12px"><h1 style="margin: 0; font-size: 30px">Friday</h1><span style="color: #45536b">19 Dec</span></div>
+    <div style="display: flex; gap: 16px"><span style="width: 48px; color: #5a6578">10:00</span><span>Sponsor call · Northside Robotics</span><span style="margin-left: auto; color: #5a6578; font-size: 12px">event</span></div>
+    <div style="display: flex; gap: 16px; align-items: center">
+      <span style="width: 48px; color: #a8470f; font-weight: 600">15:00</span>
+      <div style="flex: 1; border: 2px solid #c4520f; background: #fff; border-radius: 10px; padding: 12px 14px; display: flex; justify-content: space-between; align-items: center">
+        <span style="font-weight: 600">Venue walkthrough</span>
+        <span style="font-size: 12px; color: #fff; background: #c4520f; border-radius: 999px; padding: 2px 8px">Just added</span>
+      </div>
+    </div>
+    <div style="display: flex; gap: 16px"><span style="width: 48px; color: #5a6578">16:00</span><span>Lab 6 · COMP2310</span><span style="margin-left: auto; color: #5a6578; font-size: 12px">2 h</span></div>
+
+    <div style="margin-top: auto; display: flex; flex-direction: column; gap: 10px">
+      <div style="border: 1px solid #ddd5c9; background: #fff; border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; max-width: 560px">
+        <div style="font-size: 13px; color: #45536b">From: “draft a run of show for the hackathon and book the AV check for the 13th”</div>
+        <div style="display: flex; flex-direction: column; gap: 6px">
+          <div style="display: flex; gap: 8px"><span style="color: #1b6e45; font-weight: 600">Added</span><span>Note · Run of show (draft)</span></div>
+          <div style="display: flex; gap: 8px"><span style="color: #1b6e45; font-weight: 600">Added</span><span>Task · AV check · Fri 13 Feb, 11:00</span></div>
+          <div style="display: flex; gap: 8px"><span style="color: #1b6e45; font-weight: 600">Linked</span><span>Both to project Spring hackathon</span></div>
+        </div>
+        <div style="display: flex; gap: 8px">
+          <button style="border: 1px solid #737d8f; background: #fff; border-radius: 6px; padding: 8px 12px; cursor: pointer">View all 3</button>
+          <button style="border: 1px solid #737d8f; background: #fff; border-radius: 6px; padding: 8px 12px; cursor: pointer">Undo all</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <aside aria-label="Peek: the task just added" style="width: 420px; flex-shrink: 0; background: #fff; border-left: 1px solid #ddd5c9; box-shadow: -8px 0 24px rgba(10,22,51,.08); padding: 24px; box-sizing: border-box; display: flex; flex-direction: column; gap: 16px">
+    <div style="display: flex; align-items: center; gap: 8px; background: #e3f0e6; color: #1b6e45; border-radius: 8px; padding: 10px 12px">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg>
+      <span style="font-weight: 600">Saved to Friday</span>
+      <button style="margin-left: auto; border: 0; background: none; color: #1b6e45; text-decoration: underline; cursor: pointer; font-size: 14px; min-height: 32px">Undo</button>
+    </div>
+    <label for="peek-title" style="font-size: 12px; color: #5a6578">Task</label>
+    <input id="peek-title" value="Venue walkthrough" style="font: inherit; font-size: 20px; font-weight: 600; border: 0; border-bottom: 1px solid #ddd5c9; padding: 4px 0; color: #0a1633; outline: none; background: transparent">
+    <div style="display: grid; grid-template-columns: 96px minmax(0, 1fr); row-gap: 12px; font-size: 14px">
+      <span style="color: #5a6578">When</span><span>Fri 19 Dec, 15:00</span>
+      <span style="color: #5a6578">Length</span><span>30 min (learned from similar tasks)</span>
+      <span style="color: #5a6578">Project</span><span>Spring hackathon</span>
+      <span style="color: #5a6578">Tags</span><span>#hackathon</span>
+      <span style="color: #5a6578">From</span><a href="#">Journal, 13:42</a>
+    </div>
+    <div style="flex: 1"></div>
+    <div style="display: flex; gap: 8px">
+      <button style="border: 0; background: #c4520f; color: #fff; border-radius: 6px; padding: 10px 14px; cursor: pointer; font-weight: 600">Open task</button>
+      <button style="border: 1px solid #737d8f; background: #fff; border-radius: 6px; padding: 10px 14px; cursor: pointer">Close</button>
+    </div>
+  </aside>
+</div>
+</body>
+</html>

@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>One composer with a live reading line</title>
+<style>
+body{margin:0}
+a{color:#a8470f}a:hover{color:#7d3409}
+button{font-family:inherit}
+</style>
+</head>
+<body>
+<div style="width: 1280px; height: 800px; display: flex; background: #faf7f2; color: #0a1633; font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; font-size: 14px; overflow: hidden">
+  <nav aria-label="Sidebar" style="width: 220px; flex-shrink: 0; background: #f3efe8; border-right: 1px solid #ddd5c9; padding: 16px 12px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px">
+    <div style="display: flex; align-items: center; gap: 8px; padding: 4px 8px 16px; font-weight: 600">
+      <div style="width: 22px; height: 22px; border-radius: 6px; background: #0a1633"></div>Annabel
+    </div>
+    <a href="#" style="display: flex; justify-content: space-between; padding: 8px; border-radius: 6px; background: #dfe5ef; color: #0a1633; text-decoration: none; font-weight: 600">Today<span style="background: #c4520f; color: #fff; border-radius: 10px; padding: 0 7px; font-size: 12px; line-height: 18px">4</span></a>
+    <a href="#" style="padding: 8px; color: #45536b; text-decoration: none">Calendar</a>
+    <a href="#" style="padding: 8px; color: #45536b; text-decoration: none">Lists</a>
+    <a href="#" style="padding: 8px; color: #45536b; text-decoration: none">Notes</a>
+    <a href="#" style="padding: 8px; color: #45536b; text-decoration: none">Activity</a>
+    <div style="margin-top: 16px; padding: 0 8px; font-size: 12px; font-weight: 600; color: #5a6578">Notes</div>
+    <a href="#" style="padding: 6px 8px; color: #45536b; text-decoration: none">Spring hackathon</a>
+    <a href="#" style="padding: 6px 8px; color: #45536b; text-decoration: none">COMP2310 · Systems</a>
+    <a href="#" style="padding: 6px 8px; color: #45536b; text-decoration: none">Daily notes</a>
+  </nav>
+
+  <main style="flex: 1; display: flex; min-width: 0">
+    <section style="flex: 1; padding: 32px 40px; box-sizing: border-box; display: flex; flex-direction: column; gap: 16px; min-width: 0">
+      <div style="display: flex; align-items: baseline; gap: 12px">
+        <h1 style="margin: 0; font-size: 30px">Today</h1>
+        <span style="color: #45536b">Thu 18 Dec</span>
+      </div>
+      <div role="tablist" aria-label="Today" style="display: flex; gap: 4px; border-bottom: 1px solid #ddd5c9">
+        <button role="tab" aria-selected="true" style="border: 0; border-bottom: 2px solid #0a1633; background: none; padding: 8px 12px; cursor: pointer; font-weight: 600; color: #0a1633; min-height: 40px">Timeline</button>
+        <button role="tab" aria-selected="false" style="border: 0; background: none; padding: 8px 12px; cursor: pointer; color: #45536b; min-height: 40px; display: flex; gap: 6px; align-items: center">Needs you<span style="background: #c4520f; color: #fff; border-radius: 10px; padding: 0 7px; font-size: 12px; line-height: 18px">4</span></button>
+      </div>
+      <div style="display: flex; gap: 16px; align-items: flex-start">
+        <span style="width: 48px; color: #5a6578">13:30</span>
+        <div style="flex: 1; border: 1px solid #c4520f; background: #dfe5ef; border-radius: 10px; padding: 14px 16px">
+          <div style="font-size: 12px; color: #45536b">Now · 1 h · done by 14:30</div>
+          <div style="font-weight: 600; font-size: 16px; margin-top: 4px">Send sponsor packets</div>
+        </div>
+      </div>
+      <div style="display: flex; gap: 16px"><span style="width: 48px; color: #5a6578">15:00</span><span>Lecture · COMP2310 Week 12</span><span style="margin-left: auto; color: #5a6578; font-size: 12px">event</span></div>
+      <div style="display: flex; gap: 16px"><span style="width: 48px; color: #5a6578">16:30</span><span>Draft judging rubric</span><span style="margin-left: auto; color: #5a6578; font-size: 12px">45 min</span></div>
+      <div style="display: flex; gap: 16px"><span style="width: 48px; color: #5a6578">17:30</span><span>Read ch. 9, Operating Systems</span><span style="margin-left: auto; color: #5a6578; font-size: 12px">30 min</span></div>
+    </section>
+
+    <aside aria-label="Today's note and composer" style="width: 440px; flex-shrink: 0; border-left: 1px solid #ddd5c9; padding: 32px 24px 24px; box-sizing: border-box; display: flex; flex-direction: column; gap: 12px">
+      <div style="display: flex; justify-content: space-between; font-weight: 600"><span>Today's note</span><a href="#" style="font-weight: 400">Open</a></div>
+      <div style="display: flex; gap: 12px"><span style="color: #5a6578; width: 40px">09:12</span><span>Venue confirmed for 14 Feb, 120 seats.</span></div>
+      <div style="display: flex; gap: 12px"><span style="color: #5a6578; width: 40px">11:40</span><span>Lab 6 due Monday, start tonight.</span></div>
+      <div style="flex: 1"></div>
+
+      <div style="border: 1px solid #737d8f; border-radius: 14px; background: #fff; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; box-shadow: 0 1px 2px rgba(10,22,51,.06)">
+        <label for="composer" style="position: absolute; left: -9999px">Type anything</label>
+        <div style="display: flex; gap: 8px; align-items: flex-end">
+          <textarea id="composer" rows="2" style="flex: 1; border: 0; resize: none; font: inherit; font-size: 15px; color: #0a1633; outline: none; background: transparent">venue walkthrough fri 3pm #hackathon</textarea>
+          <button aria-label="Send" style="width: 36px; height: 36px; border-radius: 18px; border: 0; background: #c4520f; color: #fff; cursor: pointer; display: flex; align-items: center; justify-content: center">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+          </button>
+        </div>
+        <div role="radiogroup" aria-label="How this is read" style="display: flex; flex-wrap: wrap; gap: 6px">
+          
+            
+              <button role="radio" aria-checked="true" style="border: 1px solid #0a1633; background: #0a1633; color: #fff; border-radius: 999px; padding: 4px 10px; font-size: 13px; cursor: pointer; min-height: 30px">Task · Fri 15:00</button>
+            
+            
+          
+            
+            
+              <button role="radio" aria-checked="false" style="border: 1px solid #ddd5c9; background: #faf7f2; color: #45536b; border-radius: 999px; padding: 4px 10px; font-size: 13px; cursor: pointer; min-height: 30px">Event · Fri 3–4pm</button>
+            
+          
+            
+            
+              <button role="radio" aria-checked="false" style="border: 1px solid #ddd5c9; background: #faf7f2; color: #45536b; border-radius: 999px; padding: 4px 10px; font-size: 13px; cursor: pointer; min-height: 30px">Journal</button>
+            
+          
+            
+            
+              <button role="radio" aria-checked="false" style="border: 1px solid #ddd5c9; background: #faf7f2; color: #45536b; border-radius: 999px; padding: 4px 10px; font-size: 13px; cursor: pointer; min-height: 30px">Ask AI</button>
+            
+          
+        </div>
+        <div style="background: #f3efe8; border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px">
+          <div style="font-weight: 600">Adds a task: Venue walkthrough</div>
+          <div style="font-size: 13px; color: #45536b">Fri 19 Dec, 15:00 · 30 min · #hackathon · shows on Today</div>
+        </div>
+      </div>
+    </aside>
+  </main>
+</div>
+</body>
+</html>
