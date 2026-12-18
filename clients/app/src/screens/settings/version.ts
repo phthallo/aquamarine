@@ -2,7 +2,7 @@
 // report. Apart from about.tsx so the shell loads it without the About screen.
 import { createSignal } from "solid-js";
 import type { Store } from "../../store";
-import { attempt, note } from "../../notify";
+import { attempt, notice } from "../../notify";
 import { inTauri, inTauriMobile } from "../../platform";
 import { CLIENT_VERSION, diagnosticsReport, staleClient, versionLine, type ServerVersion } from "../../diagnostics";
 import { checkOfflineShell } from "../../offline_shell";
@@ -48,6 +48,6 @@ export async function copyDiagnostics(store: Store, server?: ServerVersion | nul
   const version = server !== undefined ? server : await store.api.serverVersion().catch(() => null);
   await attempt(async () => {
     await navigator.clipboard.writeText(reportFor(store, version));
-    note("Diagnostics copied");
+    notice({ text: "Diagnostics copied" });
   });
 }

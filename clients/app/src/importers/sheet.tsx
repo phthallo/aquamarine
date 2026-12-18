@@ -5,7 +5,7 @@ import type { Store } from "../store";
 import type { AiAction } from "../types";
 import { ChangeSet } from "~/ui/change-set";
 import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
-import { attempt, note, undoNote } from "../notify";
+import { attempt, notice, undoNote } from "../notify";
 import { ImportStopped } from "../vault_import";
 import { applyPlan, undoApplied, type Applied, type EnsureWorkflow } from "./apply";
 import type { ChangeSetPlan, Parent, Write } from "./plan";
@@ -76,7 +76,7 @@ const label = (write: Write) =>
 export function reviewChangeSet(store: Store, opts: ReviewOptions): Promise<Applied | null> {
   const { plan } = opts;
   if (!plan.rows.length) {
-    note(plan.unchanged ? `Nothing new. ${plan.unchanged} already here.` : "Nothing to add.");
+    notice({ text: plan.unchanged ? `Nothing new. ${plan.unchanged} already here.` : "Nothing to add." });
     return Promise.resolve(null);
   }
   return openDialog<Applied | null>((close) => {
@@ -95,7 +95,7 @@ export function reviewChangeSet(store: Store, opts: ReviewOptions): Promise<Appl
         } catch (e) {
           if (!(e instanceof ImportStopped)) throw e;
           close(null);
-          note(`${e.result.created} of ${e.total} pages written. ${e.message}`, "error", opts.again && { label: "Retry", run: opts.again });
+          notice({ kind: "failed", text: `${e.result.created} of ${e.total} pages written. ${e.message}`, action: opts.again ? { label: "Retry", run: opts.again } : undefined });
         }
       });
       setBusy(false);

@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use super::home::{NoticeKind, notice};
 use super::sessions::{self, Provider, github};
 use super::{accounts, workspace_picker};
 use crate::browser::{self, Browser, esc, html, redirect};
@@ -325,7 +326,7 @@ fn note_field(note: &str) -> String {
 
 fn error_line(error: Option<&str>) -> String {
     error
-        .map(|e| format!(r#"<p class="flash alert" role="alert">{}</p>"#, esc(e)))
+        .map(|e| notice(NoticeKind::Failed, &esc(e)))
         .unwrap_or_default()
 }
 
@@ -1237,9 +1238,9 @@ fn handoff(b: &mut Browser, error: Option<&str>) -> String {
     let body = match error.filter(|e| !params::blank(e)) {
         Some(error) => format!(
             r#"<h1>Sign-in failed</h1>
-<p class="flash alert">{}</p>
+{}
 <p class="muted">Go back to Aquamarine and try again. You can close this tab.</p>"#,
-            esc(error)
+            notice(NoticeKind::Failed, &esc(error))
         ),
         None => "<h1>You're signed in</h1>\n<p class=\"muted\">Go back to Aquamarine; it picks the sign-in up on its own. You can close this tab.</p>".into(),
     };
@@ -1423,10 +1424,7 @@ fn profile_page(b: &mut Browser, name: &str, timezone: &str, errors: &[String]) 
     let errors = if errors.is_empty() {
         String::new()
     } else {
-        format!(
-            r#"<p class="flash alert">{}</p>"#,
-            esc(&params::sentence(errors))
-        )
+        notice(NoticeKind::Failed, &esc(&params::sentence(errors)))
     };
     let options: String = zones::options()
         .iter()
@@ -1564,10 +1562,7 @@ fn account_page(b: &mut Browser, name: Option<&str>, errors: &[String]) -> Strin
     let errors = if errors.is_empty() {
         String::new()
     } else {
-        format!(
-            r#"<p class="flash alert">{}</p>"#,
-            esc(&params::sentence(errors))
-        )
+        notice(NoticeKind::Failed, &esc(&params::sentence(errors)))
     };
     let value = name
         .map(|name| format!(r#" value="{}""#, esc(name)))

@@ -464,7 +464,9 @@ async action(name, data) {
 ```
 
 The button says Undo; pass `{ label }` for other text. Only the last 20
-toasts' Undo can still run.
+toasts' Undo can still run. An Undo with the usual label is also on the
+app's Undo list, so Ctrl+Z (⌘Z) outside a text field runs it, until the
+view closes.
 
 ## ui.confirm
 

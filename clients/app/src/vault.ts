@@ -36,7 +36,7 @@ import { onInkChange } from "./ink/feed";
 import { handwritingOn } from "./ink/setting";
 import type { InkGroup } from "./ink/cache";
 import type { DirEntry, LocalFs } from "./platform";
-import { note, undoNote } from "./notify";
+import { notice, undoNote } from "./notify";
 import type { Page, Task } from "./types";
 import { fileName } from "./note_links";
 import { restoredFields } from "./task_restore";
@@ -587,7 +587,7 @@ export class Vault extends EventTarget {
       this.error = (e as Error)?.message || String(e);
       if (!this.failing) {
         this.failing = true;
-        note(`Couldn't write to the workspace folder: ${this.error}`, "error", { label: "Try again", run: () => { void this.run(); } });
+        notice({ kind: "failed", text: `Couldn't write to the workspace folder: ${this.error}`, action: { label: "Try again", run: () => { void this.run(); } } });
       }
     } finally {
       this.busy = false;
@@ -736,7 +736,7 @@ export class Vault extends EventTarget {
   private alert(index: Index) {
     if (this.alerted || !index.notices?.length) return;
     this.alerted = true;
-    note("Some files in the workspace folder weren't synced.", "warning", { label: "Show", run: () => { location.hash = "#/settings/workspace"; } });
+    notice({ kind: "warning", text: "Some files in the workspace folder weren't synced.", action: { label: "Show", run: () => { location.hash = "#/settings/workspace"; } } });
   }
 
   async act(kind: NoticeKind) {
@@ -1278,7 +1278,7 @@ export class Vault extends EventTarget {
     // to another list was emptied on purpose.
     const lost = cutOff.filter((rel) => before.some((b) => !b.used && b.rel === rel));
     this.notice = lost.length ? `${lost.join(", ")} ${lost.length > 1 ? "look" : "looks"} cut off. No tasks were deleted from ${lost.length > 1 ? "them" : "it"}.` : null;
-    if (this.notice) note(this.notice, "warning");
+    if (this.notice) notice({ kind: "warning", text: this.notice });
     for (const [n, id] of changed) {
       this.stopIfSwitched();
       await this.updateTask(this.store.serverId(id), n.line);
@@ -1633,14 +1633,14 @@ export class Vault extends EventTarget {
       if (!canvas && before != null && cutOff(before, body)) {
         const copy = `${page.title || "Untitled"}${EARLIER_VERSION}`;
         store.createPage(copy, before);
-        note(`${e.path} in the workspace folder looks cut off. The note's earlier text was kept as "${copy}".`, "warning");
+        notice({ kind: "warning", text: `${e.path} in the workspace folder looks cut off. The note's earlier text was kept as "${copy}".` });
       }
       await store.updatePage(id, { body }, { base: base ?? page.body });
       Object.assign(e, { hash: hash(text), plain: true });
       this.setBase(id, e, body);
     }
     if (fromFolder) {
-      note(`${fromFolder === 1 ? "1 file" : `${fromFolder} files`} in the workspace folder differed from ${fromFolder === 1 ? "its note" : "their notes"} and ${fromFolder === 1 ? "was" : "were"} kept as ${fromFolder === 1 ? "a new note" : "new notes"} ending in "${FROM_FOLDER.trim()}".`, "warning");
+      notice({ kind: "warning", text: `${fromFolder === 1 ? "1 file" : `${fromFolder} files`} in the workspace folder differed from ${fromFolder === 1 ? "its note" : "their notes"} and ${fromFolder === 1 ? "was" : "were"} kept as ${fromFolder === 1 ? "a new note" : "new notes"} ending in "${FROM_FOLDER.trim()}".` });
     }
     await this.pullSections(index);
     return true;

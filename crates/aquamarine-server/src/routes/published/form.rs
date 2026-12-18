@@ -4,6 +4,7 @@
 use crate::browser::esc;
 use crate::public_form::HONEYPOT_FIELD;
 use crate::public_form::form::{Field, Input};
+use crate::routes::home::{NoticeKind, notice as notice_line};
 
 use super::booking::{field_error, input, textarea};
 
@@ -47,14 +48,14 @@ pub(super) fn block(
     answers: &Answers,
     notice: Option<&Notice>,
 ) -> String {
-    let said = |text: &str| {
-        format!(
-            "<section class=\"published-form\" aria-label=\"Form\"><p role=\"status\">{text}</p></section>"
-        )
+    let said = |line: String| {
+        format!("<section class=\"published-form\" aria-label=\"Form\">{line}</section>")
     };
     match notice {
-        Some(Notice::Sent) => return said("Answers sent."),
-        Some(Notice::Closed) => return said("This form isn't taking answers right now."),
+        Some(Notice::Sent) => return said(notice_line(NoticeKind::Done, "Answers sent.")),
+        Some(Notice::Closed) => {
+            return said("<p role=\"status\">This form isn't taking answers right now.</p>".into());
+        }
         None => {}
     }
     let mut out = String::new();

@@ -20,7 +20,7 @@ import { SplitIconButton } from "~/ui/split-icon-button";
 import { Logo } from "~/ui/logo";
 import { NARROW, TOUCH_PHONE } from "~/ui/responsive";
 import { fmtRelative, isoDate, noteTitle } from "../format";
-import { attempt, note, redoLast, undoLast } from "../notify";
+import { attempt, notice, redoLast, undoLast } from "../notify";
 import { PageTree } from "./page_tree";
 import { WorkspaceList } from "./workspace_list";
 import { Popover, PopoverTrigger, PopoverContent } from "~/ui/popover";
@@ -192,10 +192,10 @@ export function Shell(props: { store: Store }) {
   const offline = createMemo(() => store().offline);
   createEffect(on(offline, (now, before) => {
     // One note: while writes are held only in memory, the usual promise is false.
-    if (now) note(s.withheld || s.outboxAtRisk
+    if (now) notice({ kind: "warning", text: s.withheld || s.outboxAtRisk
       ? "Can't reach the server. Some changes aren't saved on this device yet. Keep the app open until you're back online."
-      : "Can't reach the server. Changes are saved on this device and sync once you're back online.", "warning");
-    else if (before) note("Back online.");
+      : "Can't reach the server. Changes are saved on this device and sync once you're back online." });
+    else if (before) notice({ text: "Back online." });
   }));
   const [route, setRoute] = createSignal("");
   const [menuOpen, setMenuOpen] = createSignal(false);
@@ -653,7 +653,7 @@ export function Shell(props: { store: Store }) {
   }
   // A tag whose delete is held has no page to open (Store.holdTagDelete).
   function openTag(tag: string) {
-    if (s.heldTags.has(tag)) note(`#${tag} was deleted.`);
+    if (s.heldTags.has(tag)) notice({ text: `#${tag} was deleted.` });
     else nav.go(tagRoute(tag));
   }
 
@@ -844,7 +844,7 @@ export function Shell(props: { store: Store }) {
       }) },
       { label: "New tab", kind: "Do", glyph: SquarePlus, keys: desktop("Mod+T"), run: () => ws.openTab(s.pref("start_page") || "today") },
       { label: "Close tab", kind: "Do", glyph: SquareX, keys: desktop("Mod+W"), run: () => ws.closeActive() },
-      { label: "Reopen closed tab", kind: "Do", glyph: History, keys: desktop("Mod+Shift+T"), aliases: ["restore tab", "undo close tab"], run: () => { if (!ws.reopenTab()) note("No closed tab to reopen"); } },
+      { label: "Reopen closed tab", kind: "Do", glyph: History, keys: desktop("Mod+Shift+T"), aliases: ["restore tab", "undo close tab"], run: () => { if (!ws.reopenTab()) notice({ text: "No closed tab to reopen" }); } },
       ...(narrow() ? [] : [{ label: "Split right", kind: "Do", glyph: Columns2, aliases: ["side by side", "new pane"], run: () => void ws.splitRight() }]),
       ...(narrow() ? [] : [{ label: sidebar.collapsed() ? "Expand sidebar" : "Collapse sidebar", kind: "Do", glyph: sidebar.collapsed() ? PanelLeftOpen : PanelLeftClose, keys: "Mod+\\", aliases: ["toggle sidebar", "hide sidebar", "show sidebar"], run: sidebar.toggle }]),
       { label: "Undo", kind: "Do", glyph: Undo2, keys: "Mod+Z", run: () => void undoLast() },

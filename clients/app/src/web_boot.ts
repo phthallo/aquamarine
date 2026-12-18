@@ -1,4 +1,4 @@
-import { note } from "./notify";
+import { notice } from "./notify";
 
 // What the server's page tells the web build (routes/web_app.rs): the
 // address may name a screen as /<workspace>/app/<route>, which is where an
@@ -72,7 +72,7 @@ export function showFlash() {
   const next = () => {
     const flash = queue.shift();
     if (!flash) return;
-    note(flash.message, flash.kind);
+    notice({ kind: flash.kind === "error" ? "failed" : "done", text: flash.message });
     setTimeout(next, flash.kind === "error" ? 6000 : 2500);
   };
   next();

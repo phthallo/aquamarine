@@ -5,7 +5,7 @@ import type { Store } from "./store";
 import type { AiAction, AiContext, AiRun, CalendarEvent, DeviceLoopOffer, Task } from "./types";
 import { driveDeviceRun, nowLine } from "./device_loop";
 import type { CanvasSpot } from "./point_context";
-import { note } from "./notify";
+import { notice } from "./notify";
 import { allowedLabels, noteTextAllowed } from "./suggest_setting";
 import type { RunPiece } from "./live";
 import { noteTitle, titleDay } from "./format";
@@ -232,7 +232,7 @@ export class AiSession {
       this.put(thread, stopped);
       return stopped;
     } catch (e) {
-      note((e as Error).message || "That didn't work. Try again.", "error");
+      notice({ kind: "failed", text: (e as Error).message || "That didn't work. Try again." });
       return run;
     }
   }
@@ -384,7 +384,7 @@ export class AiSession {
       if (now && verb === "apply" && (done || NOTE_EDITS.has(action.tool))) await this.reload([action]);
       if (done) return true;
       // This tab left the workspace meanwhile; the change stays proposed there.
-      if (!(e instanceof Superseded)) note((e as Error).message || "That didn't work. Try again.", "error");
+      if (!(e instanceof Superseded)) notice({ kind: "failed", text: (e as Error).message || "That didn't work. Try again." });
       return false;
     }
     if (verb !== "reject" && !action.remote) await this.reload([action]);
@@ -515,7 +515,7 @@ export class AiSession {
       this.set(await this.store.api.editAiAction(action.id, args));
     } catch (e) {
       if (e instanceof ApiError && e.status === 409 && e.data?.action) this.set(e.data.action);
-      note((e as Error).message || "That didn't work. Try again.", "error");
+      notice({ kind: "failed", text: (e as Error).message || "That didn't work. Try again." });
       return false;
     }
     return true;

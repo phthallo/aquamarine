@@ -5,7 +5,7 @@
 import { createSignal, Show } from "solid-js";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
-import { deleteNote, note } from "../notify";
+import { deleteNote, notice } from "../notify";
 import { noteTitle } from "../format";
 import { hostFor } from "../extensions/hosts";
 import { openRecord } from "./open_reference";
@@ -73,7 +73,7 @@ export async function undoReceipt(store: Store, r: Receipt): Promise<Receipt | n
   await store.ai.bulk(`activity:${r.id}`, plan.actions, "undo");
   const actions = r.actions.map((a) => store.ai.latest(a));
   const undone = actions.filter((a) => a.status === "undone").length;
-  if (undone) note(undone === 1 ? "Undone" : `${undone} changes undone`);
+  if (undone) notice({ text: undone === 1 ? "Undone" : `${undone} changes undone` });
   return { ...r, actions };
 }
 

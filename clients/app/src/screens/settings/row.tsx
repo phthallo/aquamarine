@@ -4,7 +4,7 @@ import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
 import { Switch as Toggle, SwitchControl, SwitchThumb } from "~/ui/switch";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "~/ui/dropdown-menu";
-import { attempt, note, undoNote } from "../../notify";
+import { attempt, notice, undoNote } from "../../notify";
 import { confirm } from "../confirm";
 
 export type MenuAction = { label: string; run: () => void; disabled?: boolean; title?: string | undefined };
@@ -62,9 +62,9 @@ export function Secret(props: { value: string }) {
   async function copy() {
     try {
       await navigator.clipboard.writeText(props.value);
-      note("Copied");
+      notice({ text: "Copied" });
     } catch {
-      note("Could not copy. Select the text and copy it by hand.", "error");
+      notice({ kind: "failed", text: "Could not copy. Select the text and copy it by hand." });
     }
   }
   return (
@@ -120,7 +120,7 @@ export function useLoad<T>(read: () => Promise<T>) {
     } catch (e) {
       const message = (e as Error)?.message || "That didn't work. Try again.";
       if (value() === null) setError(message);
-      else note(message, "error");
+      else notice({ kind: "failed", text: message });
     }
   }
   onMount(load);

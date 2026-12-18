@@ -177,9 +177,12 @@ details[open] > summary::before { content: "▾ "; }
 .section { margin-bottom: calc(var(--space) * 4); }
 .section > h2 { margin-bottom: var(--space); display: flex; align-items: baseline; gap: 10px; }
 .section > h2 .count { font-weight: 400; color: var(--ink-3); font-size: 13px; }
-.flash { padding: 10px 14px; border-radius: var(--radius); margin-bottom: 16px; border: 1px solid var(--line); background: var(--surface); }
-.flash.alert { background: var(--danger-bg); border-color: transparent; color: var(--danger); }
-.flash.notice { background: var(--ok-bg); border-color: transparent; color: var(--ok); }
+/* The notice of every server page (home.rs `notice`): one quiet line, its
+   kind in a dot and, when it failed, in its colour. */
+.notice { display: flex; align-items: baseline; gap: 8px; margin: 0 0 16px; color: var(--ink-2); font-size: 14px; }
+.notice::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); transform: translateY(-1px); }
+.notice.failed { color: var(--danger); }
+.notice.failed::before { background: var(--danger); }
 .empty { color: var(--ink-2); padding: calc(var(--space) * 2) 0; }
 .empty strong { color: var(--ink); font-weight: 500; display: block; }
 

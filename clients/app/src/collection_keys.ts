@@ -8,7 +8,7 @@ import * as cc from "./collection_crypto";
 import { deviceKeys, type DeviceKey } from "./device_key";
 import { desktopBackend, openHeldOnDesktop, webBackend, type IdentityIndex, type IdentityKey, type KeyBackend, type KeyStatus, type SignedGrant, type TokenHolder, type WorkflowKeyRequest } from "./account_keys";
 import { inTauri } from "./platform";
-import { note } from "./notify";
+import { notice } from "./notify";
 
 export interface StoredRecord {
   id: string;
@@ -313,7 +313,7 @@ export class CollectionKeys {
     } finally {
       this.rekeying = false;
     }
-    if (moved.length) note(`A member left the workspace, so ${moved.join(", ")} moved to a new key they do not have.`);
+    if (moved.length) notice({ text: `A member left the workspace, so ${moved.join(", ")} moved to a new key they do not have.` });
   }
 
   // With nothing encrypted, a keychain that cannot be read only means there
@@ -555,7 +555,7 @@ export class CollectionKeys {
     };
     await this.api.put(`/extensions/${extensionId}/encryption/${collection}`, { ...sealed, revoke_session_ids: revoke });
     await this.ready(true);
-    if (left.length) note(`${left.length === 1 ? "A token" : `${left.length} tokens`} made before token signatures did not get the new key for ${collection}. Make ${left.length === 1 ? "it" : "them"} again in Settings to keep using ${collection} there.`);
+    if (left.length) notice({ text: `${left.length === 1 ? "A token" : `${left.length} tokens`} made before token signatures did not get the new key for ${collection}. Make ${left.length === 1 ? "it" : "them"} again in Settings to keep using ${collection} there.` });
   }
 
   // Makes a token that carries the keys of `collections` and answers it as

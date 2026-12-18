@@ -7,7 +7,7 @@ import { dayOf, instant, validTimezone, wallClock } from "./zone";
 import { derivedFields, setProperties, withoutFrontmatter } from "./markdown";
 import { referenceMarkdown, referencesIn } from "./references";
 import { noteLinkMarkdown } from "./note_links";
-import { note, undoNote } from "./notify";
+import { notice, undoNote } from "./notify";
 import { checkboxLine } from "./quick_parse";
 
 // Turning a task, event or note into one of the other two kinds, or copying
@@ -292,7 +292,7 @@ export async function convertRecord(store: Store, from: Original, to: RecordKind
   if (asks.length && !(await confirm(`${mode === "convert" ? "Convert to" : "Copy as"} ${to}?`, { body: asks.join(" "), action: `${verb} anyway` }))) return false;
   if (to !== "task") {
     const problem = await store.writeBlocked(to === "note" ? "pages" : "calendar_events");
-    if (problem) { note(problem, "error"); return false; }
+    if (problem) { notice({ kind: "failed", text: problem }); return false; }
   }
 
   const { id, undo: unmake } = await create(store, made);
@@ -308,7 +308,7 @@ export async function convertRecord(store: Store, from: Original, to: RecordKind
       }
     } catch (e) {
       await unmake();
-      note((e as Error)?.message || "That didn't work. Try again.", "error");
+      notice({ kind: "failed", text: (e as Error)?.message || "That didn't work. Try again." });
       return false;
     }
   }

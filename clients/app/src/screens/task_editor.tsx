@@ -7,7 +7,7 @@ import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
 import { COARSE } from "~/ui/responsive";
 import { Button, buttonVariants } from "~/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu";
-import { attempt, deleteNote, finishTask, note } from "../notify";
+import { attempt, deleteNote, finishTask, notice } from "../notify";
 import { convertRecord, type ConvertMode, type RecordKind } from "../convert";
 import { ConvertItems } from "./convert_menu";
 import { fmtDate, fmtMinutes, fmtTime, isoDate } from "../format";
@@ -474,7 +474,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
     if (!task) return;
     const list = await props.store.loadSubtasks(id!).catch(() => null);
     if (!list && (task.subtasks_total ?? 0) > 0) {
-      note("This task's subtasks couldn't be loaded. Try again once the server can be reached.", "error");
+      notice({ kind: "failed", text: "This task's subtasks couldn't be loaded. Try again once the server can be reached." });
       return;
     }
     await convertRecord(props.store, { kind: "task", task, subtasks: list ?? [] }, to, mode);

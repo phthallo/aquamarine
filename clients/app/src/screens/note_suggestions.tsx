@@ -14,7 +14,7 @@ import { localSameAs, MAX_CANDIDATES, pickCandidates, sentenceBounds, sentenceTi
 import { aiSuggestionsOn, mistakeChecksOn, autonomyIn, countSuggestion, noteSuggestMode, notesSealed, suggestionCounts, suggestionSaves, suggestionsOn, syncSuggestionCounts } from "../suggest_setting";
 import { decidedValues, dismissedKeys, noteDecisions, recordDecision, type DecidedValue } from "../suggest_decisions";
 import { askAbout, COMMENT_LIMIT, dismissComment, noteComments } from "../note_comments";
-import { note as notify, undoNote } from "../notify";
+import { notice, undoNote } from "../notify";
 import { contextAt, KINDS, noteContext, OVERRIDDEN, type NoteContext } from "../note_context";
 import { checklistOf, todoLines } from "../todo_lines";
 import { derivedFields, properties } from "../markdown";
@@ -434,7 +434,7 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
       const id = page.pageId();
       if (!watched().aiEnabled || (model.sealed && !model.on) || !id || isLocal(store.serverId(id))) return null;
       return (question: string, text: string) => {
-        void askAbout(store, id, text, question).then((kept) => { if (!kept) notify(`A note keeps at most ${COMMENT_LIMIT} answers. Dismiss one first.`); });
+        void askAbout(store, id, text, question).then((kept) => { if (!kept) notice({ text: `A note keeps at most ${COMMENT_LIMIT} answers. Dismiss one first.` }); });
       };
     },
     comments: () => noteComments(store, page.pageId()),
@@ -1238,7 +1238,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       if (written) src.accepted.save([...src.accepted.load(), { quote: row.item.text, made, written }]);
     }
     edit.refresh();
-    if (failed) notify(`Added ${rows.length - failed} of ${rows.length}. ${failed} couldn't be added.`, "error");
+    if (failed) notice({ kind: "failed", text: `Added ${rows.length - failed} of ${rows.length}. ${failed} couldn't be added.` });
   }
 
   // A task's fields, due on the day the lines above name when its own
@@ -1549,7 +1549,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     // Only tasks and events have a title to read here.
     const title = s.current(first)?.title;
     const what = left.length > 1 ? `${title || "One"} and ${left.length - 1} more are` : `${title || "It"} is`;
-    notify(`Couldn't undo: ${what} still in ${MADE_PLACE[first.type]}.`, "error", { label: "Retry", run: () => { void removeAll(s, left); } });
+    notice({ kind: "failed", text: `Couldn't undo: ${what} still in ${MADE_PLACE[first.type]}.`, action: { label: "Retry", run: () => { void removeAll(s, left); } } });
   }
 
   const hooks: SuggestHooks = {

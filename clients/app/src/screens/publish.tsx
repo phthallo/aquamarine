@@ -6,7 +6,7 @@ import { PUBLICATION_DISPLAY, type Page, type Publication, type PublicationCheck
 import { Popover, PopoverTrigger, PopoverContent } from "~/ui/popover";
 import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
-import { attempt, note, undoNote, undoWindow } from "../notify";
+import { attempt, notice, undoNote, undoWindow } from "../notify";
 import { fmtFullDate, fmtRelative, noteTitle } from "../format";
 import { ApiError } from "../api";
 import { confirm } from "./confirm";
@@ -65,7 +65,7 @@ export async function confirmUnpublish(store: Store, page: Page): Promise<{ conf
 export async function unpublishWithUndo(store: Store, pageId: string, confirmTakedown: boolean, shown?: (p: Publication) => void) {
   const stale = !!store.pages.get(pageId)?.publication?.stale;
   const publication = await store.unpublish(pageId, confirmTakedown);
-  if (stale) note("Unpublished");
+  if (stale) notice({ text: "Unpublished" });
   else undoNote("Unpublished", async () => shown?.(await store.publish(pageId, {}, true)), async () => shown?.(await store.unpublish(pageId, confirmTakedown)), undoWindow());
   return publication;
 }
@@ -73,7 +73,7 @@ export async function unpublishWithUndo(store: Store, pageId: string, confirmTak
 export function copyPublicLink(store: Store, page: Page) {
   const link = page.publication && store.publicUrl(page.publication);
   if (!link) return Promise.resolve(false);
-  return attempt(async () => { await navigator.clipboard.writeText(link); note("Link copied"); });
+  return attempt(async () => { await navigator.clipboard.writeText(link); notice({ text: "Link copied" }); });
 }
 
 // The globe button in the page toolbar and the panel it opens. A dot on the
@@ -141,10 +141,10 @@ function PublishPanel(props: { store: Store; page: Page }) {
   async function saveSlug() {
     const wanted = slug()?.replace(/^-+|-+$/g, "");
     if (wanted === undefined || wanted === savedSlug()) return setSlug(undefined);
-    if (wanted.length < 3) return note("Use at least 3 letters or numbers");
+    if (wanted.length < 3) return notice({ kind: "failed", text: "Use at least 3 letters or numbers" });
     if (await change({ slug: wanted })) {
       setSlug(undefined);
-      if (published()) note("Address changed. The old one redirects here.");
+      if (published()) notice({ text: "Address changed. The old one redirects here." });
     }
   }
 
@@ -181,7 +181,7 @@ function PublishPanel(props: { store: Store; page: Page }) {
       setPassword("");
       setChangingPassword(false);
       recheck();
-      note("Published");
+      notice({ text: "Published" });
     }
   }
 
@@ -198,7 +198,7 @@ function PublishPanel(props: { store: Store; page: Page }) {
     if (await change({ password: password() })) {
       setPassword("");
       setChangingPassword(false);
-      if (published()) note("Password set");
+      if (published()) notice({ text: "Password set" });
     }
   }
 
@@ -270,7 +270,7 @@ function PublishPanel(props: { store: Store; page: Page }) {
           <label for="publish-domain">Domain</label>
           <select id="publish-domain" onChange={async (e) => {
             const value = e.currentTarget.value;
-            if (await change({ domain_id: value }) && published()) note("Moved. The old address redirects here.");
+            if (await change({ domain_id: value }) && published()) notice({ text: "Moved. The old address redirects here." });
           }}>
             <option value="" selected={!domainId()}>Main address</option>
             <For each={domains()}>{(d) => <option value={d.id} selected={d.id === domainId()}>{d.host}</option>}</For>

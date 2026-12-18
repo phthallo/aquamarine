@@ -1,5 +1,5 @@
 import { afterEach, describe, it, expect, vi } from "vitest";
-import { clearNote, note } from "../src/notify";
+import { clearNote, notice } from "../src/notify";
 
 // jsdom lays nothing out, so the note's and the bars' boxes are given here: a 1024x768 window, the note 40px tall ending 24px above its
 // bottom edge.
@@ -21,7 +21,7 @@ afterEach(() => {
 describe("note placement", () => {
   it("lifts a note that stays off a bar that appears, and measures nothing while the page changes elsewhere, such as a list or a pan", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "requestAnimationFrame", "cancelAnimationFrame", "Date"] });
-    note("Send crash reports?", "", { label: "Open settings", run() {} }, { stay: true });
+    notice({ text: "Send crash reports?", action: { label: "Open settings", run() {} }, stay: true });
     const el = document.getElementById("note")!;
     el.style.bottom = "24px";
     el.getBoundingClientRect = () => rect(312, 704 - (Number.parseFloat(el.style.getPropertyValue("--note-lift")) || 0), 400, 40);
@@ -66,7 +66,7 @@ describe("note placement", () => {
     mark(bar);
     bar.getBoundingClientRect = () => rect(312, 700, 400, 44);
     document.body.append(bar);
-    note("Task done", "", { label: "Undo", run() {} }, { stay: true });
+    notice({ text: "Task done", action: { label: "Undo", run() {} }, stay: true });
     const el = document.getElementById("note")!;
     el.style.bottom = "24px";
     el.getBoundingClientRect = () => rect(312, 704 - (Number.parseFloat(el.style.getPropertyValue("--note-lift")) || 0), 400, 40);
@@ -76,7 +76,7 @@ describe("note placement", () => {
   });
 
   const show = (text: string) => {
-    note(text, "", { label: "Undo", run() {} }, { stay: true });
+    notice({ text, action: { label: "Undo", run() {} }, stay: true });
     const el = document.getElementById("note")!;
     el.style.bottom = "24px";
     el.getBoundingClientRect = () => rect(312, 704 - (Number.parseFloat(el.style.getPropertyValue("--note-lift")) || 0), 400, 40);
@@ -142,7 +142,7 @@ describe("note placement", () => {
     const box = rect(530, 700, 170, 44);
     bar.getBoundingClientRect = () => box;
     document.body.append(bar);
-    note("Send crash reports?", "", { label: "Open settings", run() {} }, { stay: true });
+    notice({ text: "Send crash reports?", action: { label: "Open settings", run() {} }, stay: true });
     const el = document.getElementById("note")!;
     el.style.bottom = "24px";
     el.getBoundingClientRect = () => rect(312, 704 - (Number.parseFloat(el.style.getPropertyValue("--note-lift")) || 0), 400, 40);

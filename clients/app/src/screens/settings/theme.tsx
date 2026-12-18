@@ -5,7 +5,7 @@ import { X } from "lucide-solid";
 import { Button } from "~/ui/button";
 import { Segmented } from "~/ui/segmented";
 import { IconButton } from "~/ui/icon-button";
-import { attempt, note } from "../../notify";
+import { attempt, notice } from "../../notify";
 import { saveFile } from "../../platform";
 import { confirm } from "../confirm";
 import { MoreMenu, Row } from "./row";
@@ -130,7 +130,7 @@ export function ThemeEditor(props: { store: Store; part: "presets" | "colours" |
   async function exportSnapshot(n: string, snap: ThemeSnapshot) {
     const file = `${n.replace(/[\\/:*?"<>|]/g, "-")}.theme.json`;
     const bytes = new TextEncoder().encode(exportTheme(n, snap));
-    if (await saveFile(file, bytes, "application/json")) note(`Saved ${file}`);
+    if (await saveFile(file, bytes, "application/json")) notice({ text: `Saved ${file}` });
   }
 
   const replacesCss = (snap: ThemeSnapshot) => {
@@ -151,9 +151,9 @@ export function ThemeEditor(props: { store: Store; part: "presets" | "colours" |
       const replaces = replacesCss(snap) ? " It replaces your custom CSS." : "";
       const body = `Custom CSS can restyle or hide any part of the app, and load images or fonts from the web.${replaces}`;
       if (snap.css.trim() && !(await confirm(`Import "${n}" with its custom CSS?`, { action: "Import", body }))) return;
-      if (await save({ ...snapshotPrefs(snap), themes: { ...saved(), [n]: snap } })) note(`Imported ${n}`);
+      if (await save({ ...snapshotPrefs(snap), themes: { ...saved(), [n]: snap } })) notice({ text: `Imported ${n}` });
     } catch (e) {
-      note((e as Error).message, "error");
+      notice({ kind: "failed", text: (e as Error).message });
     } finally {
       picker.value = "";
     }

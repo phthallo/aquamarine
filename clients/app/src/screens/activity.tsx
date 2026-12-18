@@ -25,7 +25,7 @@ const FILTERS: [WriterFilter, string][] = [
 
 const PAGE = 50;
 
-export function Activity(props: { store: Store; nav: Nav; record?: { type: string; id: string } | undefined }) {
+export function Activity(props: { store: Store; nav: Nav; record?: { type: string; id: string } | undefined; receipt?: string | undefined }) {
   const store = useStore(props.store);
   const [writer, setWriter] = createSignal<WriterFilter>("everyone");
   const [typed, setTyped] = createSignal("");
@@ -34,7 +34,7 @@ export function Activity(props: { store: Store; nav: Nav; record?: { type: strin
   const [next, setNext] = createSignal<string | null>(null);
   const [loading, setLoading] = createSignal(true);
   const [error, setError] = createSignal<string | null>(null);
-  const [selected, setSelected] = createSignal<string | null>(null);
+  const [selected, setSelected] = createSignal<string | null>(props.receipt ?? null);
   let asked = 0;
 
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -58,7 +58,7 @@ export function Activity(props: { store: Store; nav: Nav; record?: { type: strin
   };
   // A workspace switch starts the list again; other store changes don't.
   const workspace = createMemo(() => store().generation);
-  createEffect(on([writer, q, workspace], () => { setSelected(null); void load(null); }));
+  createEffect(on([writer, q, workspace], (_, before) => { if (before) setSelected(null); void load(null); }));
 
   const zone = () => store().timezone;
   const days = createMemo(() => byDay(receipts(), (at) => dayOf(parseTime(at) ?? new Date(at), zone())));
@@ -175,7 +175,9 @@ function Details(props: { store: Store; nav: Nav; receipt: Receipt | null; onClo
 }
 
 export function activityScreen(store: Store, nav: Nav, path: string[] = []): Screen {
-  const type = path[0] ? RECORD_TYPES[path[0]] : undefined;
+  // `receipt/<id>` opens one receipt, as a notice's View does.
+  const receipt = path[0] === "receipt" && path[1] ? decodeURIComponent(path[1]) : undefined;
+  const type = path[0] && !receipt ? RECORD_TYPES[path[0]] : undefined;
   const record = type && path[1] ? { type, id: path[1] } : undefined;
-  return mountScreen(() => <Activity store={store} nav={nav} record={record} />, "page activity-screen");
+  return mountScreen(() => <Activity store={store} nav={nav} record={record} receipt={receipt} />, "page activity-screen");
 }

@@ -16,7 +16,7 @@ import { draggable, dropTarget, type Payload } from "../dnd";
 import { blockTouchScroll, edgeScroll, edgeStep, holdScroll, press } from "~/ui/press";
 import { nextTask } from "../next_task";
 import { blockMinutes, isLocal, SWITCHED } from "../store";
-import { attempt, finishTask, note, undoNote } from "../notify";
+import { attempt, finishTask, notice, undoNote } from "../notify";
 import { CheckButton } from "~/ui/check-button";
 import { moveTask } from "../task_drop";
 import { choose, confirm, unsavedGuard } from "./confirm";
@@ -456,7 +456,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
     if (!start) return;
     const day = dayIn(start, a.all_day ? a.timezone || zone() : zone());
     if (day >= range().from && day <= range().to) return;
-    note(`${made ? "Added to" : "Moved to"} ${fmtDate(localDay(day))}`, "", { label: "Show", run: () => setAnchor(day) });
+    notice({ text: `${made ? "Added to" : "Moved to"} ${fmtDate(localDay(day))}`, action: { label: "Show", run: () => setAnchor(day) } });
   };
   const open = (item: Item) => {
     if (item.kind === "proposed") toggleDrop(item.placement.id);

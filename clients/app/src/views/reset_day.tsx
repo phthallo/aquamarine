@@ -5,7 +5,7 @@ import type { Verb } from "../ai_session";
 import { ChangeSet } from "~/ui/change-set";
 import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
 import { fmtDay, fmtTime } from "../format";
-import { attempt, note, undoNote } from "../notify";
+import { attempt, notice, undoNote } from "../notify";
 import { dayOf, validTimezone } from "../zone";
 import { addDays, taskDay } from "./task_views";
 import { isSnoozed, openBlockers } from "./task_meta";
@@ -74,12 +74,12 @@ export async function resetDaySheet(store: Store) {
   const today = store.today?.date ?? dayOf(new Date(now), tz);
   const tomorrow = addDays(today, 1);
   const overdue = overdueTasks([...store.tasks.values()], today, now, tz, Number(store.pref("default_task_minutes")) || 30);
-  if (!overdue.length) { note("Nothing is overdue."); return; }
+  if (!overdue.length) { notice({ text: "Nothing is overdue." }); return; }
   let placements: AutoplanPlacement[];
   try {
     placements = (await store.autoplanPreview(today, today, overdue.map((t) => t.id), { replan: true })).placements;
   } catch (e) {
-    note((e as Error)?.message || "Couldn't plan the day. Try again.", "error");
+    notice({ kind: "failed", text: (e as Error)?.message || "Couldn't plan the day. Try again." });
     return;
   }
   const changes = resetChanges(overdue, placements, today, tomorrow);

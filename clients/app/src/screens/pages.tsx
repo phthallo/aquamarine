@@ -23,7 +23,7 @@ import { RoutineIcon } from "./routine_icon";
 import { Segmented } from "~/ui/segmented";
 import { NARROW, useMedia } from "~/ui/responsive";
 import { noteMore, setNoteMore, type NoteMore } from "./bottom_nav";
-import { attempt, note, undoNote } from "../notify";
+import { attempt, notice, undoNote } from "../notify";
 import { parseCanvas, type FileNode } from "../canvas/model";
 import { LoadState } from "./load_state";
 import { editedAt, fmtDate, fmtFullDate, fmtRelative, isoDate, noteTitle } from "../format";
@@ -579,7 +579,7 @@ function PageEditor(props: PageViewProps) {
     }
     const others = own != null ? from.linking.filter((id) => id !== self) : from.linking;
     const skipped = await rewriteLinks(props.store, others, from.old, next, self ?? undefined);
-    if (skipped) note(skippedLinksNote(skipped, from.old, next));
+    if (skipped) notice({ text: skippedLinksNote(skipped, from.old, next) });
   }
 
   // Writing mode: this note's pane fills the window and everything else,
@@ -647,7 +647,7 @@ function PageEditor(props: PageViewProps) {
       const canvas = parseCanvas(body()) ?? { nodes: [], edges: [] };
       const store = props.store;
       const missing = (node: FileNode) => !cardPage(store.pages, node) && !(isAttachmentPath(node.file) && store.attachments.lookup(baseName(node.file)));
-      if (await save(canvas, title(), format, { missing })) note(`Exported ${title().trim() || "Canvas"} as ${format.toUpperCase()}`);
+      if (await save(canvas, title(), format, { missing })) notice({ text: `Exported ${title().trim() || "Canvas"} as ${format.toUpperCase()}` });
     });
   }
 
@@ -732,7 +732,7 @@ function PageEditor(props: PageViewProps) {
       }
       if (mod && e.key === "s") {
         e.preventDefault();
-        if (state() === "Editing" || state() === "Not saved") save(); else note("Saved");
+        if (state() === "Editing" || state() === "Not saved") save(); else notice({ text: "Saved" });
         return true;
       }
       return false;

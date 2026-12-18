@@ -1,7 +1,7 @@
 import { createSignal } from "solid-js";
 import type { Store } from "../../store";
 import { Button } from "~/ui/button";
-import { attempt, note } from "../../notify";
+import { attempt, notice } from "../../notify";
 import { saveFile } from "../../platform";
 import { Row } from "./row";
 
@@ -18,7 +18,7 @@ export function Export(props: { store: Store }) {
         n ? (n === 1 ? "1 locked note wasn't included." : `${n} locked notes weren't included.`) : "",
         m ? (m === 1 ? "1 file couldn't be downloaded." : `${m} files couldn't be downloaded.`) : ""
       ].filter(Boolean);
-      note(left.length ? `Saved ${file.filename}. ${left.join(" ")}` : `Saved ${file.filename}`);
+      notice({ text: left.length ? `Saved ${file.filename}. ${left.join(" ")}` : `Saved ${file.filename}` });
     });
     setBusy(null);
   }

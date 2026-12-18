@@ -2,7 +2,7 @@ import { For, Show, Switch, Match, onCleanup } from "solid-js";
 import type { Store } from "../../store";
 import type { ConnectionSetting, Provider } from "../../types";
 import { Button } from "~/ui/button";
-import { attempt, note } from "../../notify";
+import { attempt, notice } from "../../notify";
 import { fmtRelative } from "../../format";
 import { openExternal } from "../../platform";
 import { confirm } from "../confirm";
@@ -28,7 +28,7 @@ function useProviders(store: Store) {
 
 async function syncNow(store: Store, p: Provider) {
   const ok = await attempt(() => store.api.syncConnection(p.provider));
-  if (ok) note("Sync started");
+  if (ok) notice({ text: "Sync started" });
   return ok;
 }
 

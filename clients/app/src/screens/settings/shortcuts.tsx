@@ -2,7 +2,7 @@ import { createSignal, onMount, Show } from "solid-js";
 import "../../styles/launcher.css";
 import { Button } from "~/ui/button";
 import { inTauri } from "../../platform";
-import { attempt, note } from "../../notify";
+import { attempt, notice } from "../../notify";
 import { Row } from "./row";
 
 // The launcher's window title, which the window rules below match
@@ -49,7 +49,7 @@ export function LauncherKey() {
     }
   }
   const problem = () => refused() ?? key()?.error ?? null;
-  const copy = () => attempt(async () => { await navigator.clipboard.writeText(HYPRLAND_LINES); note("Copied"); });
+  const copy = () => attempt(async () => { await navigator.clipboard.writeText(HYPRLAND_LINES); notice({ text: "Copied" }); });
   function capture(e: KeyboardEvent) {
     if (e.key === "Tab" || (e.key === "Escape" && !e.ctrlKey && !e.altKey && !e.metaKey)) return;
     e.preventDefault();

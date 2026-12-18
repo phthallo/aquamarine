@@ -54,6 +54,35 @@ pub(super) enum Section {
     Changelog,
 }
 
+/// What a notice on a server page reports.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum NoticeKind {
+    Done,
+    Failed,
+}
+
+impl NoticeKind {
+    /// A flash's kind as Rails names it: `alert` failed, anything else done.
+    pub fn of_flash(kind: &str) -> Self {
+        if kind == "alert" {
+            Self::Failed
+        } else {
+            Self::Done
+        }
+    }
+}
+
+/// The one notice of every server page (sign-in, accounts, booking, forms,
+/// published pages): a line with a dot before it, read out as it shows.
+/// `html` is already escaped.
+pub fn notice(kind: NoticeKind, html: &str) -> String {
+    let (class, role) = match kind {
+        NoticeKind::Done => ("done", "status"),
+        NoticeKind::Failed => ("failed", "alert"),
+    };
+    format!(r#"<p class="notice {class}" role="{role}">{html}</p>"#)
+}
+
 /// The hero text's font, which the browser would otherwise find only after
 /// app.css. Unversioned, because app.css asks for it at this path.
 pub(super) const FONT_PRELOAD: &str = r#"<link rel="preload" href="/assets/geist-latin.woff2" as="font" type="font/woff2" crossorigin>"#;

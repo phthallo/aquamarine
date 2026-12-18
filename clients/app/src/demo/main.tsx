@@ -12,7 +12,7 @@ import { render } from "solid-js/web";
 import { Store } from "../store";
 import { Vault } from "../vault";
 import { App } from "../app";
-import { note } from "../notify";
+import { notice } from "../notify";
 import { startEink } from "../eink_auto";
 import { fitViewport } from "../web_boot";
 import { watchErrors } from "../diagnostics";
@@ -39,7 +39,7 @@ if (local.getItem("account") !== DEMO_ACCOUNT) {
 }
 const store = await Store.open(local, { fetch: backend.fetch, session, account: DEMO_ACCOUNT, deviceName: "Demo" });
 store.vault = new Vault(store, null);
-store.addEventListener("refused", (e) => note((e as CustomEvent<string>).detail, "error"));
+store.addEventListener("refused", (e) => notice({ kind: "failed", text: (e as CustomEvent<string>).detail }));
 startEink(false);
 render(() => (
   <DemoShell store={store} backend={backend} session={session}>

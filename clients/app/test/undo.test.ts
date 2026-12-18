@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { deleteNote, finishTask, note, notice, redoLast, undoLast, undoNote, undoWindow } from "../src/notify";
+import { deleteNote, finishTask, notice, redoLast, undoLast, undoNote, undoWindow } from "../src/notify";
 import type { Store } from "../src/store";
 import type { Task } from "../src/types";
 
@@ -99,7 +99,7 @@ describe("undo list", () => {
   it.each([
     // The shown delete has 8 seconds left when the hover starts.
     ["the window loses focus", () => { window.dispatchEvent(new Event("blur")); }, 8000],
-    ["another note replaces it", () => { note("Saved"); }, 8000],
+    ["another note replaces it", () => { notice({ text: "Saved" }); }, 8000],
     ["the pointer rests on it for good", () => {}, 30000 + 8000]
   ])("lets the shown delete run on when %s, and never holds another note's delete", async (_case, end, sentAfter) => {
     vi.useFakeTimers();
@@ -147,7 +147,7 @@ describe("undo list", () => {
     vi.useFakeTimers();
     const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
     try {
-      note("Saved");
+      notice({ text: "Saved" });
       vi.advanceTimersByTime(60000);
       expect(document.getElementById("note")!.hidden).toBe(false);
 
@@ -166,7 +166,7 @@ describe("undo list", () => {
   it("closes a note with a button without running its action", () => {
     let ran = false;
     let done = 0;
-    note("Moved Plan", "", { label: "Undo", run: () => { ran = true; } }, { onDone: () => { done += 1; } });
+    notice({ text: "Moved Plan", action: { label: "Undo", run: () => { ran = true; } }, onDone: () => { done += 1; } });
     document.querySelector<HTMLButtonElement>('#note button[aria-label="Dismiss"]')!.click();
     expect(document.getElementById("note")!.hidden).toBe(true);
     expect(ran).toBe(false);
@@ -176,18 +176,18 @@ describe("undo list", () => {
   it("keeps a note that stays until it is hidden, and its hide leaves a later note up", () => {
     vi.useFakeTimers();
     try {
-      const hide = note("Send crash reports?", "", { label: "Open settings", run: () => {} }, { stay: true });
+      const hide = notice({ text: "Send crash reports?", action: { label: "Open settings", run: () => {} }, stay: true });
       vi.advanceTimersByTime(60000);
       document.dispatchEvent(new Event("visibilitychange"));
       vi.advanceTimersByTime(60000);
       expect(document.getElementById("note")!.hidden).toBe(false);
 
-      note("Saved");
+      notice({ text: "Saved" });
       hide();
       expect(shown()).toBe("Saved");
       expect(document.getElementById("note")!.hidden).toBe(false);
 
-      const hideNext = note("Send crash reports?", "", { label: "Open settings", run: () => {} }, { stay: true });
+      const hideNext = notice({ text: "Send crash reports?", action: { label: "Open settings", run: () => {} }, stay: true });
       hideNext();
       expect(document.getElementById("note")!.hidden).toBe(true);
     } finally {

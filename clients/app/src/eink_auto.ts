@@ -1,5 +1,5 @@
 import { einkOn, saveEink, saveMotionOff } from "./eink";
-import { note, undoNote } from "./notify";
+import { notice, undoNote } from "./notify";
 
 // Set once the app has turned the look on or offered it, so a person who
 // undid or dismissed it is not asked again on this device.
@@ -26,6 +26,6 @@ export function startEink(reader: boolean) {
     lookOn(true);
     undoNote("E-ink look turned on for this device", () => lookOn(false), () => lookOn(true));
   } else {
-    note("This looks like an e-ink screen", "", { label: "Use e-ink look", run: () => lookOn(true) }, { stay: true });
+    notice({ text: "This looks like an e-ink screen", action: { label: "Use e-ink look", run: () => lookOn(true) }, stay: true });
   }
 }

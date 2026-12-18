@@ -2,7 +2,7 @@ import { createResource, createSignal, For, Show } from "solid-js";
 import type { Store } from "../store";
 import { Button } from "~/ui/button";
 import { fmtRelative } from "../format";
-import { attempt, note } from "../notify";
+import { attempt, notice } from "../notify";
 import type { AdminStats, CrashGroup } from "../types";
 
 const count = (n: number) => n.toLocaleString();
@@ -23,7 +23,7 @@ function Crash(props: { store: Store; group: CrashGroup }) {
   const g = () => props.group;
   const copy = async () => {
     const s = sample.error ? undefined : sample();
-    if (s && await attempt(() => navigator.clipboard.writeText(JSON.stringify(s, null, 2)))) note("Copied");
+    if (s && await attempt(() => navigator.clipboard.writeText(JSON.stringify(s, null, 2)))) notice({ text: "Copied" });
   };
   return (
     <li>

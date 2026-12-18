@@ -6,7 +6,7 @@ import { Button } from "~/ui/button";
 import { Chip } from "~/ui/chip";
 import { Switch, SwitchControl, SwitchThumb } from "~/ui/switch";
 import { AddRow, derived } from "~/ui/add-row";
-import { attempt, errorText, note } from "../../notify";
+import { attempt, errorText, notice } from "../../notify";
 import { openExternal } from "../../platform";
 import { confirm } from "../confirm";
 import { keyLabel } from "../palette";
@@ -63,10 +63,10 @@ export function AiSettingsPanel(props: { store: Store }) {
     setMoving(null);
   }
   async function saveInstructions(text: string) {
-    if (await attempt(async () => setState(await api().updateAiSettings({ ai_instructions: text })))) note("Instructions saved");
+    if (await attempt(async () => setState(await api().updateAiSettings({ ai_instructions: text })))) notice({ text: "Instructions saved" });
   }
   async function saveAboutMe(text: string) {
-    if (await attempt(async () => setState(await api().updateAiSettings({ ai_about_me: text })))) note("About me saved");
+    if (await attempt(async () => setState(await api().updateAiSettings({ ai_about_me: text })))) notice({ text: "About me saved" });
   }
   const live = useStore(props.store);
   // Every reader finds the note by this title, in any case: notes made
@@ -340,7 +340,7 @@ function Providers(props: { store: Store; providers: AiProvider[]; enabled: bool
     if (await attempt(() => api().updateAiProvider(p.id, { selected: true }))) props.onChange(props.providers.map((x) => ({ ...x, selected: x.id === p.id })));
   }
   async function test(p: AiProvider) {
-    if (await attempt(() => api().testAiProvider(p.id))) note(`${p.name} answered`);
+    if (await attempt(() => api().testAiProvider(p.id))) notice({ text: `${p.name} answered` });
   }
   async function remove(p: AiProvider) {
     if (!(await confirm(`Remove ${p.name}?`, { action: "Remove", danger: true }))) return;
@@ -473,7 +473,7 @@ function DecisionModel(props: { store: Store; settings: AiSettings; enabled: boo
     }
   }
   async function test() {
-    if (await attempt(() => api().testAiDecision())) note("The decision model answered");
+    if (await attempt(() => api().testAiDecision())) notice({ text: "The decision model answered" });
   }
   async function remove() {
     if (!(await confirm("Remove the decision model?", { body: "Your main model's provider classifies paragraphs instead.", action: "Remove", danger: true }))) return;
@@ -556,7 +556,7 @@ function WebSearch(props: { store: Store; search: AiWebSearch | null; enabled: b
   }
   async function test() {
     let count = 0;
-    if (await attempt(async () => { count = (await api().testAiWebSearch()).count; })) note(`Web search answered with ${count} result${count === 1 ? "" : "s"}`);
+    if (await attempt(async () => { count = (await api().testAiWebSearch()).count; })) notice({ text: `Web search answered with ${count} result${count === 1 ? "" : "s"}` });
   }
   async function remove() {
     if (!(await confirm("Remove web search?", { body: "The AI can no longer search the web.", action: "Remove", danger: true }))) return;
@@ -662,9 +662,9 @@ function Servers(props: { store: Store; servers: AiServer[]; enabled: boolean; o
     try {
       const server = await api().refreshAiServer(s.id);
       props.replace(server);
-      if (announce) note(`${server.name} answered with ${server.tools.length} tool${server.tools.length === 1 ? "" : "s"}`);
+      if (announce) notice({ text: `${server.name} answered with ${server.tools.length} tool${server.tools.length === 1 ? "" : "s"}` });
     } catch (e) {
-      note((e as Error).message, "error");
+      notice({ kind: "failed", text: (e as Error).message });
       props.reload();
     }
   }

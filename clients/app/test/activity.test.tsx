@@ -6,6 +6,7 @@ import { activityScreen } from "../src/screens/activity";
 import { currentRoute } from "../src/merged_routes";
 import type { Nav } from "../src/screens/shell";
 import type { Receipt } from "../src/activity";
+import { notice } from "../src/notify";
 
 const now = Date.now();
 const at = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
@@ -79,6 +80,16 @@ describe("Activity", () => {
 
   it("keeps its routes when a tab or link opens them, which unknown routes are not", () => {
     expect(["activity", "activity/task/t1"].map((r) => currentRoute(r).route)).toEqual(["activity", "activity/task/t1"]);
+  });
+
+  it("opens one receipt from its route, which a notice's View links to", async () => {
+    location.hash = "";
+    notice({ text: "Added task Book the venue", receipt: aiRun.id });
+    const view = [...document.querySelectorAll<HTMLButtonElement>("#note button")].find((b) => b.textContent === "View")!;
+    view.click();
+    expect(location.hash).toBe("#/activity/receipt/a%3Ar1");
+    await open([added, aiRun], location.hash.slice(2).split("/").slice(1));
+    await vi.waitFor(() => expect(document.querySelector(".activity-facts")?.textContent).toContain("AI"));
   });
 
   it("shows one record's History from its route", async () => {

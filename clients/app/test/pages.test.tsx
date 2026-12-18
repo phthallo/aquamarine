@@ -4,7 +4,7 @@ import { Store } from "../src/store";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import { askAbout } from "../src/note_comments";
 import { setDateFormat } from "../src/format";
-import { clearNote, note } from "../src/notify";
+import { clearNote, notice } from "../src/notify";
 import { pageScreen, pagesScreen } from "../src/screens/pages";
 import type { Nav } from "../src/screens/shell";
 import { EditorView } from "@codemirror/view";
@@ -234,7 +234,7 @@ describe("page uploads", () => {
     // along its bottom and the message 24px above it.
     const bar = await vi.waitFor(() => q<HTMLElement>(document.body, ".format-menu.docked"));
     bar.getBoundingClientRect = () => new DOMRect(0, 724, 1024, 44);
-    note("Task done", "", { label: "Undo", run() {} }, { stay: true });
+    notice({ text: "Task done", action: { label: "Undo", run() {} }, stay: true });
     const shown = document.getElementById("note")!;
     shown.style.bottom = "24px";
     shown.getBoundingClientRect = () => new DOMRect(312, 704 - (Number.parseFloat(shown.style.getPropertyValue("--note-lift")) || 0), 400, 40);

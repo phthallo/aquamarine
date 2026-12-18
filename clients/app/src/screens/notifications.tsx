@@ -9,7 +9,7 @@ import { confirmFullAccess, scopeKinds, syncedScopes } from "../workflow_access"
 import { ApiError } from "../api";
 import { Button } from "~/ui/button";
 import { EmptyState } from "~/ui/empty-state";
-import { attempt, errorText, note } from "../notify";
+import { attempt, errorText, notice } from "../notify";
 import { fetchActivity } from "../activity";
 import { dayLabel, fmtRelative, parseTime } from "../format";
 import { dayOf } from "../zone";
@@ -163,12 +163,12 @@ export function Notifications(props: { store: Store; nav: Pick<Nav, "go" | "task
     try {
       await (l.provider ? api.setWorkflowIntegration(l.workflow_id, l.provider, access) : api.setWorkflowClient(l.workflow_id, l.client!, access));
     } catch (e) {
-      if (!(e instanceof ApiError && (e.status === 404 || e.status === 422))) return void note(errorText(e), "error");
+      if (!(e instanceof ApiError && (e.status === 404 || e.status === 422))) return void notice({ kind: "failed", text: errorText(e) });
       read(n);
-      return void note("That workflow or client no longer exists.");
+      return void notice({ text: "That workflow or client no longer exists." });
     }
     read(n);
-    if (access === "full") note(`${l.name} has full access to ${workflowName(n, l) ?? "this workflow"}`);
+    if (access === "full") notice({ text: `${l.name} has full access to ${workflowName(n, l) ?? "this workflow"}` });
   }
   const cls = (item: Item, unread: boolean, extra = "") =>
     `notif${extra}${unread ? " unread" : ""}${isRoutineNotification(item.n) ? " routine" : ""}`;

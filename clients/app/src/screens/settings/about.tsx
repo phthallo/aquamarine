@@ -2,7 +2,7 @@ import { createSignal, For, lazy, onCleanup, onMount, Show } from "solid-js";
 import { useStore } from "../../solid";
 import type { Store } from "../../store";
 import { Button } from "~/ui/button";
-import { attempt, note } from "../../notify";
+import { attempt } from "../../notify";
 import { fmtRelative } from "../../format";
 import { inTauri, inTauriMobile, openExternal, reloadApp } from "../../platform";
 import {

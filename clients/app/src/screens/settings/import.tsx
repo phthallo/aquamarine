@@ -1,7 +1,7 @@
 import { createSignal } from "solid-js";
 import type { Store } from "../../store";
 import { Button } from "~/ui/button";
-import { attempt, note } from "../../notify";
+import { attempt, notice } from "../../notify";
 import { Row } from "./row";
 
 // Reads the chosen export on this device and shows what importing it adds
@@ -15,7 +15,7 @@ export function Import(props: { store: Store }) {
     await attempt(async () => {
       const { previewFiles, toChangeSet, reviewChangeSet } = await import("../../importers/ui");
       const preview = await previewFiles(files);
-      if (!preview) { note("No notes or tasks found in those files."); return; }
+      if (!preview) { notice({ text: "No notes or tasks found in those files." }); return; }
       const plan = await toChangeSet(preview, await props.store.importWorkspace());
       setBusy(false);
       await reviewChangeSet(props.store, { title: `Import from ${preview.source}`, plan, again: () => void run(files) });

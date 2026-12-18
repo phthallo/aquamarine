@@ -7,7 +7,7 @@ import type { Store } from "./store";
 import type { Workflow, WorkflowKeyHolder } from "./types";
 import { keysFor, type CollectionKeys, type WorkflowKeyAsk } from "./collection_keys";
 import { KeyError } from "./account_keys";
-import { attempt, errorText, note } from "./notify";
+import { attempt, errorText, notice } from "./notify";
 
 // What a copy made by default is given: the longest time the server allows,
 // no permission to search after reading, and the workflow's own "save after
@@ -138,14 +138,14 @@ async function grant(store: Store, keys: CollectionKeys, group: Ask[]) {
   try {
     grants = await keys.workflowKeys(group.map((a) => a.ask));
   } catch (e) {
-    if (!(e instanceof KeyError && e.kind === "declined")) note(errorText(e), "error");
+    if (!(e instanceof KeyError && e.kind === "declined")) notice({ kind: "failed", text: errorText(e) });
     return;
   }
   for (const [i, { workflow }] of group.entries()) {
     try {
       await store.api.grantWorkflowKey(workflow.id, grants[i]);
     } catch (e) {
-      note(`${workflow.name} has no server key: ${errorText(e)}`, "error");
+      notice({ kind: "failed", text: `${workflow.name} has no server key: ${errorText(e)}` });
     }
   }
 }

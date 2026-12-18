@@ -1,4 +1,4 @@
-import { note } from "../notify";
+import { notice } from "../notify";
 import type { AutoEnable, ExtensionHost } from "./host";
 
 // Lists the extensions that turned on by themselves as one notification,
@@ -23,7 +23,7 @@ export function watchAutoEnable(host: ExtensionHost) {
         return;
       }
       const manifest = host.installed.get(shown[0].id)?.manifest;
-      if (manifest) note(`Turn on ${manifest.name} here too?`, "", { label: "Review", run: () => void import("../screens/settings/extensions").then((m) => m.confirmEnable(host, manifest)) });
+      if (manifest) notice({ text: `Turn on ${manifest.name} here too?`, action: { label: "Review", run: () => void import("../screens/settings/extensions").then((m) => m.confirmEnable(host, manifest)) } });
     }, 300);
   });
 }

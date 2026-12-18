@@ -3,7 +3,7 @@ import { describe, it, expect, vi } from "vitest";
 import { EditorView } from "@codemirror/view";
 import { Store } from "../src/store";
 import { pageScreen } from "../src/screens/pages";
-import { note } from "../src/notify";
+import { notice } from "../src/notify";
 import type { Nav } from "../src/screens/shell";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 
@@ -112,7 +112,7 @@ describe("leaving a workspace", () => {
 
   it.each(paths.slice(0, 3))("on %s, takes down a status note from the workspace left", async (_, leave) => {
     const s = await setup();
-    note("Added to Mon 21 Dec", "", { label: "Show", run: () => {} });
+    notice({ text: "Added to Mon 21 Dec", action: { label: "Show", run: () => {} } });
     expect(document.getElementById("note")!.hidden).toBe(false);
     await leave(s);
     expect(document.getElementById("note")!.hidden).toBe(true);

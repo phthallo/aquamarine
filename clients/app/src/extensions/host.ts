@@ -91,8 +91,8 @@ export type ReferenceEntry = Manifest["references"][number] & { extensionId: str
 export interface ReferenceMatch { id: string; title: string; subtitle: string | null; saved?: string }
 // What a view's action may answer: a path in the same view to open, and a
 // status line, optionally with a button that runs another action.
-export interface ViewResult { go?: string; toast?: string | { text?: string; undo?: { action?: string; value?: unknown; label?: string } } }
-export interface ViewToast { text: string; undo: { action: string; value: string; label: string } | null }
+export interface ViewResult { go?: string; toast?: string | { text?: string; kind?: unknown; undo?: { action?: string; value?: unknown; label?: string } } }
+export interface ViewToast { text: string; failed?: boolean; undo: { action: string; value: string; label: string } | null }
 export interface ViewOutcome { path: string; toast: ViewToast | null }
 const TOAST_LIMIT = 200;
 
@@ -2917,6 +2917,7 @@ function viewToast(toast: ViewResult["toast"]): ViewToast | null {
   const u = t.undo && typeof t.undo === "object" && typeof t.undo.action === "string" && t.undo.action ? t.undo : null;
   return {
     text: t.text.slice(0, TOAST_LIMIT),
+    ...(t.kind === "failed" ? { failed: true } : {}),
     undo: u ? { action: u.action!, value: u.value == null ? "" : String(u.value), label: typeof u.label === "string" && u.label ? u.label.slice(0, 30) : "Undo" } : null
   };
 }

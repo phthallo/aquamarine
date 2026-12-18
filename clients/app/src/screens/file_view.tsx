@@ -14,7 +14,7 @@ import { IconButton } from "~/ui/icon-button";
 import type { Store } from "../store";
 import type { Attachment } from "../attachments";
 import { namesImage } from "../markdown";
-import { attempt, note, undoNote } from "../notify";
+import { attempt, notice, undoNote } from "../notify";
 import "../styles/files.css";
 
 export const isPdf = (a: Pick<Attachment, "name" | "content_type">) => a.content_type === "application/pdf" || /\.pdf$/i.test(a.name);
@@ -68,7 +68,7 @@ function FileView(props: { store: Store; id: string; nav: FileViewNav; close: ()
     if (!a) return;
     const { annotateImage } = await import("../canvas/annotate");
     const page = await annotateImage(props.store, a);
-    if (!page) return note(`Couldn't read ${a.name}. Try again.`, "error");
+    if (!page) return notice({ kind: "failed", text: `Couldn't read ${a.name}. Try again.` });
     props.close();
     props.nav.page(page);
   }

@@ -3,7 +3,7 @@ import type { Store } from "../../store";
 import type { Runner } from "../../types";
 import { Button } from "~/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "~/ui/dialog";
-import { attempt, deleteNote, note, undoWindow } from "../../notify";
+import { attempt, deleteNote, notice, undoWindow } from "../../notify";
 import { fmtRelative } from "../../format";
 import { keysFor } from "../../collection_keys";
 import { confirm } from "../confirm";
@@ -89,7 +89,7 @@ export function Runners(props: { store: Store }) {
       if (latest.approved) {
         show();
         if (whole()) await revoke(latest);
-        else note(`${r.name} was approved meanwhile. Remove it from a desktop that holds your whole account key.`, "error");
+        else notice({ kind: "failed", text: `${r.name} was approved meanwhile. Remove it from a desktop that holds your whole account key.` });
         load();
         return;
       }

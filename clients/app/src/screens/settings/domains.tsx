@@ -3,7 +3,7 @@ import type { Store } from "../../store";
 import type { PublishingDomain } from "../../types";
 import { Button } from "~/ui/button";
 import { AddRow } from "~/ui/add-row";
-import { attempt, errorText, note } from "../../notify";
+import { attempt, errorText, notice } from "../../notify";
 import { fmtRelative } from "../../format";
 import { shortList } from "../takedown";
 import { MoreMenu, removeItem, Row, SettingsList, undoAdd, useLoad } from "./row";
@@ -58,7 +58,7 @@ export function Domains(props: { store: Store }) {
     await attempt(async () => {
       const checked = await api().checkPublishingDomain(d.id);
       replace(checked);
-      if (checked.status === "verified") note(`${checked.host} is verified`);
+      if (checked.status === "verified") notice({ text: `${checked.host} is verified` });
     });
     setChecking(undefined);
   }

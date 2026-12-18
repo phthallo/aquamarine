@@ -9,6 +9,7 @@ use chrono::NaiveDateTime;
 
 use crate::browser::esc;
 use crate::public_form::{HONEYPOT_FIELD, booking};
+use crate::routes::home::{NoticeKind, notice as notice_line};
 
 /// What the visitor sent last, shown again with what was wrong with it.
 #[derive(Default)]
@@ -53,18 +54,24 @@ pub(super) fn block(
     match notice {
         Some(Notice::Sent(start, end)) => {
             let (local_start, local_end) = (offer.local(*start), offer.local(*end));
+            let sent = notice_line(
+                NoticeKind::Done,
+                &format!(
+                    "<time class=\"booking-on\" datetime=\"{start_at}\">{day}</time>, \
+                     <time datetime=\"{start_at}\">{from}</time> to <time datetime=\"{end_at}\">{to}</time>. \
+                     The time is held for you until it's accepted or declined.",
+                    start_at = start.format(booking::START_FORMAT),
+                    end_at = end.format(booking::START_FORMAT),
+                    day = esc(&offer.day(local_start.date())),
+                    from = esc(&offer.clock(local_start)),
+                    to = esc(&offer.clock(local_end)),
+                ),
+            );
             return format!(
                 "<section class=\"published-form published-booking\" aria-labelledby=\"booking-title\">\
                  <h2 id=\"booking-title\">Request sent</h2>\
-                 <p role=\"status\"><time class=\"booking-on\" datetime=\"{start_at}\">{day}</time>, \
-                 <time datetime=\"{start_at}\">{from}</time> to <time datetime=\"{end_at}\">{to}</time>. \
-                 The time is held for you until it's accepted or declined.</p>{zone}\
-                 </section>",
-                start_at = start.format(booking::START_FORMAT),
-                end_at = end.format(booking::START_FORMAT),
-                day = esc(&offer.day(local_start.date())),
-                from = esc(&offer.clock(local_start)),
-                to = esc(&offer.clock(local_end)),
+                 {sent}{zone}\
+                 </section>"
             );
         }
         Some(Notice::Closed) => {

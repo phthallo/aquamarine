@@ -525,11 +525,9 @@ impl Browser {
             .take_flashes()
             .iter()
             .map(|(kind, message)| {
-                let role = if kind == "alert" { "alert" } else { "status" };
-                format!(
-                    r#"<div class="flash {}" role="{role}">{}</div>"#,
-                    esc(kind),
-                    esc(message)
+                crate::routes::home::notice(
+                    crate::routes::home::NoticeKind::of_flash(kind),
+                    &esc(message),
                 )
             })
             .collect();
@@ -736,5 +734,34 @@ mod tests {
         fields[0] = other.split("--").next().unwrap();
         assert_eq!(open_session(&fields.join("--")), None);
         assert_eq!(open_session("not--a--session"), None);
+    }
+
+    #[test]
+    fn a_flash_shows_once_as_the_page_notice() {
+        let mut b = Browser {
+            signed_in: None,
+            ip: None,
+            user_agent: None,
+            data: Map::new(),
+            changed: false,
+            set_cookies: Vec::new(),
+            headers: HeaderMap::new(),
+            method: Method::GET,
+            fullpath: "/".into(),
+        };
+        for (kind, line) in [
+            (
+                "alert",
+                r#"<p class="notice failed" role="alert">No &lt;b&gt;</p>"#,
+            ),
+            (
+                "notice",
+                r#"<p class="notice done" role="status">No &lt;b&gt;</p>"#,
+            ),
+        ] {
+            b.flash(kind, "No <b>");
+            assert!(b.page("Sign in", None, "").contains(line));
+            assert!(!b.page("Sign in", None, "").contains("notice"));
+        }
     }
 }

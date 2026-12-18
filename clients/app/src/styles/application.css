@@ -377,9 +377,6 @@ details[open] > summary::before { content: "▾ "; }
 .row { display: flex; align-items: center; gap: var(--space); flex-wrap: wrap; }
 .row.between { justify-content: space-between; }
 .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: calc(var(--space) * 2); }
-.flash { padding: 10px 14px; border-radius: var(--radius); margin-bottom: 16px; border: 1px solid var(--line); background: var(--surface); }
-.flash.alert { background: var(--danger-bg); border-color: transparent; color: var(--danger); }
-.flash.notice { background: var(--ok-bg); border-color: transparent; color: var(--ok); }
 .empty strong { color: var(--ink); font-weight: 500; display: block; }
 
 /* Buttons */

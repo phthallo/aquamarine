@@ -248,7 +248,8 @@ for a line in the status bar: `{ toast: "Saved" }`, or
 `{ toast: { text: "Deleted Piranesi", undo: aquamarine.ui.undo(putBack) } }`
 for one with an Undo button that runs `putBack` once (see
 [ui.undo](components.md#uiundo)). Deletes happen at once with Undo; they
-don't ask first. Paths are segments of
+don't ask first. `{ toast: { text, kind: "failed" } }` reports a failure:
+the line stays up longer and reads as an error. Paths are segments of
 letters, digits, `-` and `_` separated by `/`, such as `<record id>/edit`.
 
 The same tab, with search, a form built from the schema, editing and

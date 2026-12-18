@@ -124,6 +124,10 @@ export interface Notice {
   kind?: NoticeKind;
   text: string;
   action?: Action | undefined;
+  // The Activity receipt of the write the notice reports (`a:<run>` or
+  // `c:<change>`). A done notice with no other button gets "View", which
+  // opens the receipt in Activity.
+  receipt?: string | null | undefined;
   // Undo for the change the notice reports, also reached with Ctrl+Z. Done
   // notices with the same `merge` key within MERGE_MS of each other become
   // one, worded by `merge.text` with their count, whose Undo undoes them all.
@@ -142,12 +146,9 @@ export function notice(n: Notice): () => void {
   const kind = n.kind ?? "done";
   if (n.undo) return noticeUndo(n);
   merging = null;
-  return show(n.text, kind === "done" ? "" : kind === "failed" ? "error" : "warning", n.action, { stay: n.stay, onDone: n.onDone, primary: n.primary });
-}
-
-// The older call: `kind` "error" or "warning", anything else is done.
-export function note(text: string, kind = "", action?: Action, opts: { stay?: boolean; onDone?: () => void; primary?: boolean } = {}) {
-  return notice({ kind: kind === "error" ? "failed" : kind === "warning" ? "warning" : "done", text, action, ...opts });
+  const receipt = n.receipt;
+  const action = n.action ?? (receipt && kind === "done" ? { label: "View", run: () => { location.hash = `#/activity/receipt/${encodeURIComponent(receipt)}`; } } : undefined);
+  return show(n.text, kind === "done" ? "" : kind === "failed" ? "error" : "warning", action, { stay: n.stay, onDone: n.onDone, primary: n.primary });
 }
 
 // `action` adds a button, such as Undo, and a close button; the line then

@@ -3,7 +3,7 @@ import type { Store } from "../store";
 import { ApiError } from "../api";
 import { Button } from "~/ui/button";
 import { AddRow } from "~/ui/add-row";
-import { attempt, holdDelete, note } from "../notify";
+import { attempt, holdDelete, notice } from "../notify";
 import { saveFile } from "../platform";
 import { Row, SwitchRow } from "./settings/row";
 import type { LaunchList } from "../types";
@@ -36,7 +36,7 @@ export function LaunchListGroup(props: { store: Store }) {
   async function exportCsv() {
     await attempt(async () => {
       const file = await props.store.api.launchListCsv();
-      if (await saveFile(file.filename, file.bytes, file.type)) note(`Saved ${file.filename}`);
+      if (await saveFile(file.filename, file.bytes, file.type)) notice({ text: `Saved ${file.filename}` });
     });
   }
 
@@ -53,8 +53,8 @@ export function LaunchListGroup(props: { store: Store }) {
           await props.store.api.deleteLaunchSignups(email);
           setCount(Math.max(0, (list()?.count ?? 1) - 1));
         } catch (e) {
-          if (e instanceof ApiError && e.status === 404) note(`${email} wasn't on the list`);
-          else note((e as Error)?.message || "That didn't work. Try again.");
+          if (e instanceof ApiError && e.status === 404) notice({ text: `${email} wasn't on the list` });
+          else notice({ kind: "failed", text: (e as Error)?.message || "That didn't work. Try again." });
         } finally {
           setRemoving(removing() - 1);
         }

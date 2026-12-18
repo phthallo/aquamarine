@@ -5,7 +5,7 @@ import { confirmFullAccess, integrationStarters, scopeKinds, scopeWords, syncedS
 import { ToolFields, toolArguments, toolValues, type ToolValues } from "./tool_fields";
 import { Button } from "~/ui/button";
 import { useStore } from "../../solid";
-import { attempt, deleteNote, errorText, note, undoWindow } from "../../notify";
+import { attempt, deleteNote, errorText, notice, undoWindow } from "../../notify";
 import { fmtDay, fmtTime, noteTitle } from "../../format";
 import { dayOf } from "../../zone";
 import { notesSealed } from "../../suggest_setting";
@@ -356,9 +356,9 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
     let step = null;
     if (fixed()) {
       const chosenTool = tool();
-      if (!chosenTool) return note(toolName() ? "Choose another tool." : "Choose a tool.", "error");
+      if (!chosenTool) return notice({ kind: "failed", text: toolName() ? "Choose another tool." : "Choose a tool." });
       const read = toolArguments(chosenTool, values());
-      if ("error" in read) return note(read.error, "error");
+      if ("error" in read) return notice({ kind: "failed", text: read.error });
       step = { tool: chosenTool, arguments: read.arguments };
     }
     const current = editing();
@@ -400,8 +400,8 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
           })) reset();
           return;
         }
-        if (grant === "cancelled") return note("Nothing was saved: you cancelled giving the server the key.");
-        if ("error" in grant) return note(grant.error, "error");
+        if (grant === "cancelled") return notice({ text: "Nothing was saved: you cancelled giving the server the key." });
+        if ("error" in grant) return notice({ kind: "failed", text: grant.error });
         if (await attempt(async () => {
           replace(await api().updateWorkflow(current.id, { ...sent, key: grant }));
           await sendIntegrations(current.id, current);
@@ -409,13 +409,13 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
         return;
       }
       // Asked first, so a server that can't hold a key refuses before anything is made.
-      const holder = await api().workflowKeyHolder().catch((e) => (note(errorText(e), "error"), null));
+      const holder = await api().workflowKeyHolder().catch((e) => (notice({ kind: "failed", text: errorText(e) }), null));
       if (!holder) return;
       let created: Workflow;
       try {
         created = await api().createWorkflow(full);
       } catch (e) {
-        return note(errorText(e), "error");
+        return notice({ kind: "failed", text: errorText(e) });
       }
       setList([...(loaded() ?? []), created]);
       reset();
@@ -423,12 +423,12 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
         ? `Created ${created.name}. It runs only on your devices: ${why}`
         : `Created ${created.name}. It can't read encrypted data: ${why}`;
       const grant = await giveKey(created.id, created.name, created.saves, scope, holder);
-      if (grant === "cancelled") return note(keyless("you cancelled giving the server the key."));
-      if ("error" in grant) return note(keyless(grant.error), "error");
+      if (grant === "cancelled") return notice({ text: keyless("you cancelled giving the server the key.") });
+      if ("error" in grant) return notice({ kind: "failed", text: keyless(grant.error) });
       try {
         replace(await api().grantWorkflowKey(created.id, grant));
       } catch (e) {
-        note(keyless(errorText(e)), "error");
+        notice({ kind: "failed", text: keyless(errorText(e)) });
       }
     } finally {
       asking = false;
@@ -474,14 +474,14 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   }
 
   async function run(w: Workflow) {
-    if (await attempt(() => startWorkflowRun(props.store, w))) note(`Started ${w.name}`);
+    if (await attempt(() => startWorkflowRun(props.store, w))) notice({ text: `Started ${w.name}` });
     // A run that could not start is saved as failed.
     await refresh();
   }
   // The server stops the run before its next request to the model.
   async function stop(w: Workflow) {
     const id = w.last_run?.id;
-    if (id && await attempt(() => api().cancelAiRun(id))) note(`Stopped ${w.name}`);
+    if (id && await attempt(() => api().cancelAiRun(id))) notice({ text: `Stopped ${w.name}` });
     await refresh();
   }
   const setEnabled = (w: Workflow, enabled: boolean) => attempt(async () => replace(await api().updateWorkflow(w.id, { enabled })));
@@ -677,7 +677,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
       }
       if (!(await confirmFullAccess(client.name, !!provider, unreached))) return;
       replace(await (provider ? api().setWorkflowIntegration(w.id, provider.provider, "full") : api().setWorkflowClient(w.id, client.id!, "full")));
-      note(`${client.name} has full access to ${w.name}`);
+      notice({ text: `${client.name} has full access to ${w.name}` });
     });
   }
   // A device workflow whose start has come, which no device has taken and no key copy lets the server run.

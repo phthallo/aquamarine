@@ -12,7 +12,7 @@ import { extensionSettingsRoute, frameRecordMenus } from "./menu";
 import { openExtensionUrl } from "./open_url";
 import { confirm } from "../screens/confirm";
 import { inAi } from "../keys";
-import { note } from "../notify";
+import { notice } from "../notify";
 import { HISTORY_REF, PAGE_ID, fillHostParts, prepareHtml, suggestions } from "./enhance";
 import { connectFrame, type Frame } from "./frame_host";
 import { useTileSize } from "../ui/responsive";
@@ -51,6 +51,18 @@ const PURIFY = {
 // view can never navigate the app's own window.
 export function sanitizeView(html: string) {
   return DOMPurify.sanitize(html, PURIFY) as string;
+}
+
+// A view action's toast as the app's notice. An Undo from `ui.undo` joins
+// the app's Undo list, so Ctrl+Z reaches it, until `closed`: its action runs
+// in the view's frame. `run` answers true once the action went through.
+export function viewNotice(t: ViewToast, run: (() => Promise<unknown>) | null, closed: Promise<void>) {
+  const kind = t.failed ? "failed" : "done";
+  if (!t.undo || !run) return notice({ kind, text: t.text });
+  if (!t.failed && t.undo.label === "Undo") {
+    return notice({ text: t.text, undo: { run: async () => { if ((await run()) !== true) throw new Error("Not undone. Try again."); }, until: closed } });
+  }
+  return notice({ kind, text: t.text, action: { label: t.undo.label, run: () => void run() } });
 }
 
 // Builds the screen for ext/<extension>/<view>/<path>.
@@ -267,14 +279,17 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
       setInkLink(null);
     });
   }));
+  let gone!: () => void;
+  const viewGone = new Promise<void>((done) => (gone = done));
   onCleanup(() => {
     if (frame) host()?.setUnsaved(props.extensionId, frame, false);
     frame?.destroy();
+    gone();
   });
 
   function toast(t: ViewToast) {
     const undo = t.undo;
-    note(t.text, "", undo ? { label: undo.label, run: () => act(undo.action, { value: undo.value }) } : undefined);
+    viewNotice(t, undo ? () => act(undo.action, { value: undo.value }) : null, viewGone);
   }
 
   // True when done. A form's failure answers its message, which the frame

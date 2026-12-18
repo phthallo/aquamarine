@@ -6,7 +6,7 @@ import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 import { fmtDay, fmtMinutes, fmtTime } from "../format";
 import { dayOf } from "../zone";
-import { attempt, note } from "../notify";
+import { attempt, notice } from "../notify";
 
 const REASONS: Record<AutoplanUnplaced["reason"], string> = {
   too_long: "longer than work hours",
@@ -39,15 +39,15 @@ export async function previewPlan(store: Store, from?: string, to?: string, task
   try {
     plan = await store.autoplanPreview(from, to, taskIds);
   } catch (e) {
-    note((e as Error)?.message || "Couldn't plan the day. Try again.", "error");
+    notice({ kind: "failed", text: (e as Error)?.message || "Couldn't plan the day. Try again." });
     return null;
   }
   if (!plan.past && !plan.placements.length && !plan.unplaced.length) {
-    note("Nothing left to plan.");
+    notice({ text: "Nothing left to plan." });
     return null;
   }
   const late = plan.unplaced.filter((u) => u.reason === "due_date").length;
-  if (late) note(late === 1 ? "1 task didn't fit before its due date" : `${late} tasks didn't fit before their due date`, "warning");
+  if (late) notice({ kind: "warning", text: late === 1 ? "1 task didn't fit before its due date" : `${late} tasks didn't fit before their due date` });
   return plan;
 }
 
@@ -60,9 +60,9 @@ export function applyPlan(store: Store, from: string, to: string, kept: Autoplan
     // Only tasks without a time are planned, so undoing takes the time away again.
     const placed = kept.filter((p) => store.tasks.get(p.id)?.scheduled_at);
     const undo = planned ? { label: "Undo", run: () => { void attempt(async () => { for (const p of placed) await store.unscheduleTask(p.id); }); } } : undefined;
-    if (planned < kept.length) note(`Planned ${planned} of ${tasks(kept.length)}. The free time changed since the preview.`, "warning", undo);
-    else if (moved) note(`Planned ${tasks(planned)}. ${moved} moved because the previewed time was taken.`, "warning", undo);
-    else note(planned ? `Planned ${tasks(planned)}` : "Nothing left to plan.", "", undo);
+    if (planned < kept.length) notice({ kind: "warning", text: `Planned ${planned} of ${tasks(kept.length)}. The free time changed since the preview.`, action: undo });
+    else if (moved) notice({ kind: "warning", text: `Planned ${tasks(planned)}. ${moved} moved because the previewed time was taken.`, action: undo });
+    else notice({ text: planned ? `Planned ${tasks(planned)}` : "Nothing left to plan.", action: undo });
   });
 }
 

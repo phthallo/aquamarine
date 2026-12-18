@@ -1,5 +1,5 @@
 import { afterEach, describe, it, expect, vi } from "vitest";
-import { clearNote, note } from "../src/notify";
+import { clearNote, notice } from "../src/notify";
 
 afterEach(() => {
   clearNote();
@@ -10,7 +10,7 @@ describe("the note's element", () => {
   it("uses the one index.html puts first in the body", () => {
     document.body.innerHTML = `<div id="note" role="region" aria-label="Message" hidden></div><div id="app"></div>`;
     const kept = document.getElementById("note");
-    note("Task done", "", { label: "Undo", run() {} });
+    notice({ text: "Task done", action: { label: "Undo", run() {} } });
     expect(document.querySelectorAll("#note")).toHaveLength(1);
     expect(document.body.firstElementChild).toBe(kept);
     expect(kept!.hidden).toBe(false);
@@ -25,7 +25,7 @@ describe("the note's element", () => {
     vi.stubGlobal("matchMedia", () => narrow);
     const height = () => document.documentElement.style.getPropertyValue("--note-h");
 
-    note("Task done", "", { label: "Undo", run() {} });
+    notice({ text: "Task done", action: { label: "Undo", run() {} } });
     const el = document.getElementById("note")!;
     let tall = 40;
     el.getBoundingClientRect = () => ({ height: tall }) as DOMRect;

@@ -22,9 +22,9 @@ import { newFromTemplate } from "../src/screens/templates";
 import { preload } from "./preload";
 import { importAll } from "./import_all";
 import { sanitizeWidget } from "../src/extensions/widget";
-import { ARRIVING_MS, extensionViewScreen, sanitizeView } from "../src/extensions/view";
+import { ARRIVING_MS, extensionViewScreen, sanitizeView, viewNotice } from "../src/extensions/view";
 import { viewRoute } from "../src/screens/routes";
-import { undoLast } from "../src/notify";
+import { clearUndo, undoLast } from "../src/notify";
 import { pageScreen } from "../src/screens/pages";
 import { eventEditor } from "../src/screens/calendar";
 import { SWAP_WAIT_MS, swapScreen, type Nav } from "../src/screens/shell";
@@ -4967,5 +4967,29 @@ describe("ui.style", () => {
       // A refused sheet leaves the last good one in place.
       expect(other.styleOf("probe")).toBe(good);
     }
+  });
+});
+
+describe("a view action's toast", () => {
+  it("puts ui.undo on the app's Undo list until the view closes, and shows a failed toast as a failure", async () => {
+    clearUndo();
+    const note = () => document.getElementById("note")!;
+    let ran = 0;
+    let close!: () => void;
+    const closed = new Promise<void>((done) => (close = done));
+    const undo = { action: "undo", value: "", label: "Undo" };
+    viewNotice({ text: "Deleted book", undo }, async () => { ran++; return true; }, closed);
+    expect(await undoLast()).toBe(true);
+    expect(ran).toBe(1);
+
+    viewNotice({ text: "Deleted book", undo }, async () => { ran++; return true; }, closed);
+    close();
+    await settle();
+    expect(await undoLast()).toBe(false);
+    expect(ran).toBe(1);
+
+    viewNotice({ text: "Couldn't save", failed: true, undo: null }, null, closed);
+    expect(note().className).toBe("note error");
+    expect(note().textContent).toBe("Couldn't save");
   });
 });

@@ -1,5 +1,5 @@
 import { staleClient, type ServerVersion } from "./diagnostics";
-import { note } from "./notify";
+import { notice } from "./notify";
 import { inTauri, reloadApp } from "./platform";
 
 // A deploy replaces the hashed files a page loads later, so a tab opened
@@ -47,7 +47,7 @@ export function reloadWith(reloading: Reloading) {
   app = reloading;
 }
 
-const ask = (text: string) => note(text, "warning", { label: "Reload", run: reloadApp }, { stay: true, primary: true });
+const ask = (text: string) => notice({ kind: "warning", text, action: { label: "Reload", run: reloadApp }, stay: true, primary: true });
 
 let told = false;
 export async function missingChunk() {

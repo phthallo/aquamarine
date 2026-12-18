@@ -7,7 +7,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle, openDialog } fro
 import { useStore } from "../../solid";
 import type { Store } from "../../store";
 import { MoreMenu, Row } from "./row";
-import { attempt, note } from "../../notify";
+import { attempt, notice } from "../../notify";
 import { confirm } from "../confirm";
 import { confirmPause } from "./workflows";
 import { hostFor, manifestChanges, type ExtensionHost, type ExtensionState } from "../../extensions/host";
@@ -124,10 +124,10 @@ export async function installFromAddress(host: ExtensionHost, index: IndexEntry[
   url.searchParams.delete("install");
   history.replaceState(history.state, "", url);
   if (host.installed.has(id)) return;
-  if (!manager) return note(MANAGERS_ONLY, "error");
-  if (!host.indexIsOfficial) return note(`Not installed: this device installs extensions from ${indexHost(host.indexUrl)}`, "error");
+  if (!manager) return notice({ kind: "failed", text: MANAGERS_ONLY });
+  if (!host.indexIsOfficial) return notice({ kind: "failed", text: `Not installed: this device installs extensions from ${indexHost(host.indexUrl)}` });
   const entry = index.find((e) => e.id === id);
-  if (!entry) return note("This server has no such extension", "error");
+  if (!entry) return notice({ kind: "failed", text: "This server has no such extension" });
   await installAndEnable(host, entry, true);
 }
 
@@ -197,7 +197,7 @@ export function Extensions(props: { store: Store; focus?: string | undefined }) 
   const states = () => host()?.states() || [];
   // Fetched once the host is made, which can be after this section opens.
   const [index, { refetch }] = createResource(host, async (h) => {
-    try { return await h.index(); } catch (e) { note((e as Error).message, "error"); return [] as IndexEntry[]; }
+    try { return await h.index(); } catch (e) { notice({ kind: "failed", text: (e as Error).message }); return [] as IndexEntry[]; }
   });
   const installed = (id: string) => states().some((s) => s.id === id);
   // Installed is the one place to manage an extension, so it leaves this list.

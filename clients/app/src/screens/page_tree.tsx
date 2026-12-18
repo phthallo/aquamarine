@@ -10,7 +10,7 @@ import type { Nav } from "./shell";
 import { draggable, dropInto, type Payload } from "../dnd";
 import { doubleClickOpensTab } from "../click_open";
 import { nextTask } from "../next_task";
-import { attempt, note, undoNote } from "../notify";
+import { attempt, notice, undoNote } from "../notify";
 import { editedAt, fmtRelative, noteTitle } from "../format";
 import { tagChipClass } from "../views/task_views";
 import { pickIcon } from "./icon_picker";
@@ -152,7 +152,7 @@ export function PageTree(props: TreeProps) {
     const old = p.title;
     attempt(async () => {
       const skipped = await renameNote(props.store, p, next);
-      if (skipped) note(skippedLinksNote(skipped, old, next));
+      if (skipped) notice({ text: skippedLinksNote(skipped, old, next) });
     });
   }
 

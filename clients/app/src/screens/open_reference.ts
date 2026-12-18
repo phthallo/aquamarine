@@ -3,7 +3,7 @@ import type { CalendarEvent, SearchRecord } from "../types";
 import type { Nav } from "./shell";
 import { hostFor } from "../extensions/hosts";
 import { viewRoute } from "./routes";
-import { attempt, note } from "../notify";
+import { attempt, notice } from "../notify";
 import { parseCoreRef, type CoreKind } from "../links";
 
 // The editors are loaded when used: they import this file themselves.
@@ -27,7 +27,7 @@ export function openRecord(store: Store, nav: Pick<Nav, "go">, extensionId: stri
   const claim = host?.referenceFor(extensionId, label);
   if (claim) return nav.go(viewRoute(extensionId, claim.view, recordId));
   const name = host?.states().find((s) => s.id === extensionId)?.manifest.name;
-  note(name ? `Turn on ${name} under Settings, Extensions to open this.` : `This links to the ${extensionId} extension, which is not installed.`);
+  notice({ text: name ? `Turn on ${name} under Settings, Extensions to open this.` : `This links to the ${extensionId} extension, which is not installed.` });
 }
 
 // A record Search found, in the view its manifest reference names.

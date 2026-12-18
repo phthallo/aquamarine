@@ -1,5 +1,5 @@
 import { Api, ApiError } from "../api";
-import { errorText, note, undoWindow, undoWindowOver } from "../notify";
+import { errorText, notice, undoWindow, undoWindowOver } from "../notify";
 import { type Held, type Entry, isLocal, isCreate, madeIds } from "./shared";
 import { StoreOutbox } from "./outbox";
 
@@ -140,7 +140,7 @@ export abstract class StoreHolds extends StoreOutbox {
         await this.refresh().catch(() => {});
       }
       putBack();
-      if (e != null) note(`#${tag.name} wasn't deleted: ${errorText(e)}`, "error");
+      if (e != null) notice({ kind: "failed", text: `#${tag.name} wasn't deleted: ${errorText(e)}` });
     }, wait);
     this.heldTags.add(tag.name);
     this.changed();
@@ -153,7 +153,7 @@ export abstract class StoreHolds extends StoreOutbox {
     const sent = new Promise<boolean>((done) => (answer = done));
     const handle = this.holdServerDelete(`workflow:${id}`, (api, closing) => api.deleteWorkflow(id, closing), (e) => {
       answer(e === null);
-      if (e != null) note(`The workflow wasn't deleted: ${errorText(e)}`, "error");
+      if (e != null) notice({ kind: "failed", text: `The workflow wasn't deleted: ${errorText(e)}` });
     }, wait);
     return { ...handle, sent, end: handle.end! };
   }

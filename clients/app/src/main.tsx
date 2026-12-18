@@ -10,7 +10,7 @@ import { adoptPathRoute, fitViewport, followAccountPath, pathAccount, showFlash 
 import { App } from "./app";
 import { watchDeviceWorkflows } from "./device_workflows";
 import { watchReminders } from "./reminder_alerts";
-import { note } from "./notify";
+import { notice } from "./notify";
 import { startEink } from "./eink_auto";
 import { saveOnClose } from "./save_on_close";
 import { confirm } from "./screens/confirm";
@@ -115,8 +115,8 @@ async function bootLauncher(store: Store) {
     action: "Quit anyway", cancel: "Keep open", danger: true
   }));
   store.vault = new Vault(store, null);
-  store.addEventListener("refused", (e) => note((e as CustomEvent<string>).detail, "error"));
-  store.addEventListener("outbox-at-risk", () => note("Couldn't save unsent changes on this device. Keep the app open until they sync.", "error"));
+  store.addEventListener("refused", (e) => notice({ kind: "failed", text: (e as CustomEvent<string>).detail }));
+  store.addEventListener("outbox-at-risk", () => notice({ kind: "failed", text: "Couldn't save unsent changes on this device. Keep the app open until they sync." }));
   render(() => <Launcher store={store} bridge={tauriBridge()} tab={launcherTab(location.hash)} />, document.getElementById("app")!);
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden && store.hasWorkspace) store.sync();
@@ -142,11 +142,11 @@ async function bootApp(store: Store) {
   if (store.vault.enabled) store.vault.watch();
   store.subscribe(() => store.vault.schedule());
   // A queued write the server refused is undone locally; say why.
-  store.addEventListener("refused", (e) => note((e as CustomEvent<string>).detail, "error"));
+  store.addEventListener("refused", (e) => notice({ kind: "failed", text: (e as CustomEvent<string>).detail }));
   // Refused for want of an encryption key: point at where the device is approved.
   store.addEventListener("refused-locked", (e) =>
-    note((e as CustomEvent<string>).detail, "error", { label: "Open settings", run: () => { window.location.hash = "#/settings/encryption"; } }));
-  store.addEventListener("outbox-at-risk", () => note("Couldn't save unsent changes on this device. Keep the app open until they sync.", "error"));
+    notice({ kind: "failed", text: (e as CustomEvent<string>).detail, action: { label: "Open settings", run: () => { window.location.hash = "#/settings/encryption"; } } }));
+  store.addEventListener("outbox-at-risk", () => notice({ kind: "failed", text: "Couldn't save unsent changes on this device. Keep the app open until they sync." }));
   watchDeviceWorkflows(store);
   watchReminders(store);
   watchTrayStatus(store);
