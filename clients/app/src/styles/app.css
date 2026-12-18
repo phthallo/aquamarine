@@ -234,6 +234,7 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 :root[data-phone="on"][data-panels="rounded"] .app > .mobile-bar { border-bottom: 1px solid var(--line); background: var(--surface-2); }
 :root[data-phone="on"][data-panels="rounded"] .bottom-nav { background: var(--surface-2); }
 :root[data-phone="on"] :is(.page, .page.wide) { padding: 12px 16px 24px; }
+:root[data-phone="on"] .mobile-bar .pane-title { font-size: var(--text-lg); }
 :root[data-phone="on"][data-eink="on"] :is(.page, .page.wide) { padding-bottom: 16px; }
 
 /* Workspace: a tree of splits around the main view. Every leaf and divider
