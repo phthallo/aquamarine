@@ -4,6 +4,7 @@
   "kind": "team",
   "description": "Other agents' changes before Needs you shows them",
   "tier": "auto",
+  "askable": false,
   "workflows": [
     {
       "id": "review_waiting_changes",

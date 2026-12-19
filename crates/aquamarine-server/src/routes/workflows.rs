@@ -3672,12 +3672,27 @@ pub(crate) async fn hand_off(
 
 /// Whether a row `w` of `workflows` is one a selection can be asked of: an
 /// agent's own instructions, run on the server. An agent with none, such as
-/// one whose workflows are rules or fixed steps, is not offered. Nor are the
-/// Reviewer and Self-tuning: the server runs their instructions itself.
-pub(crate) const ASKABLE: &str = "(w.agent_id IS NOT NULL AND w.tool IS NULL AND w.steps IS NULL \
-     AND w.proposed_by IS NULL AND w.extension_id IS NULL AND w.runs_on = 'server' \
-     AND NOT EXISTS (SELECT 1 FROM users ag WHERE ag.id = w.agent_id \
-     AND ag.agent_slug IN ('reviewer', 'self-tuning')))";
+/// one whose workflows are rules or fixed steps, is not offered. Nor is a
+/// standing agent whose pack says `"askable": false`, such as the Reviewer:
+/// the server runs its instructions itself.
+pub(crate) static ASKABLE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    let slugs: Vec<String> = super::agents::unaskable_slugs()
+        .map(|slug| format!("'{}'", slug.replace('\'', "''")))
+        .collect();
+    let standing = if slugs.is_empty() {
+        String::new()
+    } else {
+        format!(
+            " AND NOT EXISTS (SELECT 1 FROM users ag WHERE ag.id = w.agent_id \
+             AND ag.agent_slug IN ({}))",
+            slugs.join(", ")
+        )
+    };
+    format!(
+        "(w.agent_id IS NOT NULL AND w.tool IS NULL AND w.steps IS NULL \
+         AND w.proposed_by IS NULL AND w.extension_id IS NULL AND w.runs_on = 'server'{standing})"
+    )
+});
 pub(crate) const NOT_ASKABLE: &str = "This agent has no instructions to run on a selection.";
 
 /// Starts agent `agent`'s first askable workflow on the owner's selection
@@ -3692,8 +3707,9 @@ pub(crate) async fn ask_in_place(
 ) -> Result<Uuid, ApiError> {
     let found: Option<(Uuid, String)> = sqlx::query_as(&format!(
         "SELECT w.id, a.name FROM workflows w JOIN users a ON a.id = w.agent_id \
-         WHERE w.account_id = $1 AND w.user_id = $2 AND w.agent_id = $3 AND {ASKABLE} \
-         ORDER BY w.created_at, w.id LIMIT 1"
+         WHERE w.account_id = $1 AND w.user_id = $2 AND w.agent_id = $3 AND {} \
+         ORDER BY w.created_at, w.id LIMIT 1",
+        *ASKABLE
     ))
     .bind(account)
     .bind(owner)

@@ -453,6 +453,22 @@ pub(crate) struct Standing {
     pub(crate) kind: String,
     #[serde(default)]
     pub(crate) description: Option<String>,
+    /// False for an agent whose instructions the server runs itself, so a
+    /// selection cannot be asked of it.
+    #[serde(default = "askable_by_default")]
+    pub(crate) askable: bool,
+}
+
+fn askable_by_default() -> bool {
+    true
+}
+
+/// The slugs of standing agents a selection cannot be asked of.
+pub(crate) fn unaskable_slugs() -> impl Iterator<Item = &'static str> {
+    STANDING
+        .iter()
+        .filter(|s| !s.askable)
+        .map(|s| s.slug.as_str())
 }
 
 /// The standing agents, from the index built in.
@@ -598,7 +614,7 @@ async fn row(
         .collect::<Result<_, sqlx::Error>>()?;
     let askable: bool = sqlx::query_scalar(&format!(
         "SELECT EXISTS (SELECT 1 FROM workflows w WHERE w.agent_id = $1 AND {})",
-        super::workflows::ASKABLE
+        *super::workflows::ASKABLE
     ))
     .bind(id)
     .fetch_one(&mut *conn)
@@ -695,7 +711,7 @@ mod tests {
             let path = line["path"].as_str().unwrap();
             let pack: Value =
                 serde_json::from_str(&std::fs::read_to_string(root.join(path)).unwrap()).unwrap();
-            for key in ["slug", "name", "kind", "description"] {
+            for key in ["slug", "name", "kind", "description", "askable"] {
                 assert_eq!(line[key], pack[key], "{path}: {key}");
             }
             assert!(

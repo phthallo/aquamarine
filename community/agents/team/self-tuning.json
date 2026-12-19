@@ -4,6 +4,7 @@
   "kind": "team",
   "description": "New instructions for agents whose changes you keep dismissing",
   "tier": "ask",
+  "askable": false,
   "workflows": [
     {
       "id": "tune_dismissed_workflows",
