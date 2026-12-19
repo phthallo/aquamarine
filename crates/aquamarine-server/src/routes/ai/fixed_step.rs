@@ -89,6 +89,7 @@ const LABELS: &[(&str, &str)] = &[
     ("tasks_close_out", "Close out the workday"),
     ("tasks_find_commitments", "Find promises in notes"),
     ("tasks_draft_follow_ups", "Draft follow-ups"),
+    ("tasks_best_hours", "Find your best hours"),
 ];
 
 /// Arguments of the workspace's tools that the form leaves out unless the

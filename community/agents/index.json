@@ -19,5 +19,6 @@
   { "slug": "stuck-detector", "name": "Stuck detector", "kind": "tasks", "path": "tasks/stuck-detector.json", "description": "Tasks moved 3 times or 14 days overdue" },
   { "slug": "close-out", "name": "Close-out", "kind": "tasks", "path": "tasks/close-out.json", "description": "Unfinished tasks moved to tomorrow after work" },
   { "slug": "commitment-catcher", "name": "Commitment catcher", "kind": "tasks", "path": "tasks/commitment-catcher.json", "description": "Tasks from promises you write to people" },
-  { "slug": "waiting-on", "name": "Waiting-on", "kind": "tasks", "path": "tasks/waiting-on.json", "description": "Follow-ups for tasks waiting on someone" }
+  { "slug": "waiting-on", "name": "Waiting-on", "kind": "tasks", "path": "tasks/waiting-on.json", "description": "Follow-ups for tasks waiting on someone" },
+  { "slug": "best-hours", "name": "Best hours", "kind": "tasks", "path": "tasks/best-hours.json", "description": "Your best 2 hours of focus, shown on Today" }
 ]

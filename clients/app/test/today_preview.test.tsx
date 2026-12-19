@@ -30,10 +30,15 @@ test.each(["UTC", "Australia/Sydney", "America/Los_Angeles"])("the Today timelin
   const store = new PreviewStore();
   const now = store.fill(SAMPLE_DAY, "2026-12-15");
   const el = document.body.appendChild(document.createElement("div"));
-  dispose = render(() => <TimelineScreen store={strict(store, "store") as unknown as Store} nav={NOOP_NAV} at={now} actions={timelineActions} />, el);
+  dispose = render(() => <TimelineScreen store={strict(store, "store") as unknown as Store} nav={NOOP_NAV} at={now} best={SAMPLE_DAY.best_hours} actions={timelineActions} />, el);
   await new Promise((r) => setTimeout(r, 50));
   expect(el.textContent).toContain("Book train to Montreal");
   expect(el.textContent).toContain("Call with Priya");
+  // The Best hours band runs from its line to the last row before 12:00.
+  const band = [...el.querySelectorAll<HTMLElement>(".tl > [data-band]")];
+  expect(band[0]!.textContent).toBe("10:00Best hours · until 12:00");
+  expect(band.map((r) => r.dataset.band)).toEqual(["first", ...band.slice(1, -1).map(() => "mid"), "last"]);
+  expect(band.some((r) => r.textContent!.includes("Call with Priya"))).toBe(false);
   // Today's note beside the timeline has the sample entries, not only its write box.
   expect([...el.querySelectorAll(".tray-said")].map((e) => e.textContent)).toEqual(SAMPLE_DAY.journal!.map((e) => e.text));
   expect(el.querySelector(".zone-notice")).toBeNull();

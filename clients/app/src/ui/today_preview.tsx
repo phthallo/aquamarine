@@ -7,6 +7,7 @@ import { isoDate } from "../format";
 import { instant } from "../zone";
 import { prefOf, preferencesOf } from "../preferences";
 import { TimelineScreen } from "../screens/today_timeline";
+import type { BestHours } from "../best_hours";
 
 // A sample work day, and the Today timeline drawn from it with no store
 // (the home page's app window). ui/app_preview.tsx draws the whole app
@@ -29,6 +30,8 @@ export interface PreviewDay {
   work_start: string;
   work_end: string;
   time_format?: string;
+  // The Best hours band, "HH:MM" clock times.
+  best_hours?: BestHours;
 }
 
 // A day in a workspace that has been in use for a while, for the screens
@@ -50,7 +53,8 @@ export const SAMPLE_DAY: PreviewDay = {
     { at: "10:05", text: "Ask Sam about the Montreal dates" }
   ],
   work_start: "09:00",
-  work_end: "17:00"
+  work_end: "17:00",
+  best_hours: { start: "10:00", end: "12:00" }
 };
 
 // The preview is a work day whatever today is.
@@ -155,7 +159,7 @@ export function TodayPreview(props: { day: PreviewDay; class?: string }) {
   return (
     <div class={`app-preview is-bare ${props.class ?? ""}`} aria-hidden="true" inert>
       <div class="workspace"><div class="leaf main-leaf"><div class="leaf-body"><div class="main"><div class="page">
-        <TimelineScreen store={store as unknown as Store} nav={NOOP_NAV} at={now()} actions={timelineActions} />
+        <TimelineScreen store={store as unknown as Store} nav={NOOP_NAV} at={now()} best={props.day.best_hours} actions={timelineActions} />
       </div></div></div></div></div>
     </div>
   );

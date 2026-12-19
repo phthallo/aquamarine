@@ -146,7 +146,7 @@ export function AppPreview(props: { day: PreviewDay; highlight?: "workspace" | "
               <div class="leaf-body">
                 <div class="main">
                   <div class="page">
-                    <TimelineScreen store={store} nav={NOOP_NAV} at={now()} actions={timelineActions} />
+                    <TimelineScreen store={store} nav={NOOP_NAV} at={now()} best={props.day.best_hours} actions={timelineActions} />
                   </div>
                 </div>
               </div>

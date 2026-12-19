@@ -1322,7 +1322,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
   .tl-main > .tl-progress { display: flex; white-space: nowrap; }
   .tl-main > .tl-progress .meter { flex: 1 1 auto; min-width: 24px; }
   .tl-done-word { display: none; }
-  .tl-main > .tl::before { display: none; }
+  .tl-main > .tl::before, .tl-main > .tl > .tl-row::after, .tl-main > .tl > .tl-band { display: none; }
   .tl-main > .tl > :is(.ai-pending, .tl-earlier, .done, .missed) { display: none; }
   .tl-main > .tl:has(> .now) > .gap, .tl-main > .tl > .gap:not(:has(.tl-gap-task)), .tl-main > .tl > .gap:has(.tl-gap-task) ~ .gap { display: none; }
   .tl-main > .tl > .gap :is(.tl-meta, .tl-gap-task ~ .tl-gap-task) { display: none; }
@@ -1381,6 +1381,15 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tl-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .tl-row.gap { align-items: start; }
 .tl-row.gap > i { visibility: hidden; }
+/* Best hours (G26): the spine turns green from the band's line to its last row's dot. */
+.tl-band > i { visibility: hidden; }
+.tl-band > .tl-meta { grid-column: 3 / -1; padding-left: 8px; }
+.tl-row:is([data-band="first"], [data-band="mid"], [data-band="last"])::after { content: ""; position: absolute; left: calc(var(--tl-time) + 8px); top: 0; bottom: -1px; width: 3px; background: color-mix(in srgb, var(--ok) 45%, var(--bg)); }
+.tl-row[data-band="first"]::after { top: 50%; }
+.tl-row[data-band="last"]::after { bottom: auto; height: 14px; }
+.tl-row.now[data-band="last"]::after { height: 26px; }
+/* The full-width phone Now card covers the spine, so the band stops at its edges too. */
+@container (width < 560px) { .tl-row.now::after { display: none; } }
 .tl-gap { grid-column: 3 / -1; padding-left: 8px; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; }
 .tl-pick { display: flex; align-items: baseline; gap: 8px; width: 100%; background: none; border: 0; border-radius: var(--radius); padding: 4px 6px; margin-left: -6px; font: inherit; color: var(--ink); text-align: left; cursor: pointer; }
 .tl-pick span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

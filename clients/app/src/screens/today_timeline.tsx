@@ -30,6 +30,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { Progress } from "../ui/progress";
 import { Stepper } from "../ui/stepper";
 import { buildTimeline, endOfWeek, minutesOf as lengthOf, pastDay, questions, tooLateForLater, type Question, type Row } from "../today_timeline";
+import { fetchBestHours, type BestHours } from "../best_hours";
 
 // Loaded when the Needs you tab first shows.
 const NeedsYou = lazy(() => import("./needs_you"));
@@ -92,7 +93,8 @@ type PendingRow = { kind: "ai"; at: number; title: string; action: AiAction };
 // Today's timeline beside the day's note, with arrows to other days. A
 // past day shows what happened; a later day shows what is planned and the
 // free time left. `at` fixes the clock, for the app preview.
-export function TimelineScreen(props: { store: Store; nav: Nav; actions: (date: string, isToday: boolean) => Action[]; at?: number }) {
+// `at` and `best` draw a fixed day, as the home page does.
+export function TimelineScreen(props: { store: Store; nav: Nav; actions: (date: string, isToday: boolean) => Action[]; at?: number; best?: BestHours | undefined }) {
   const store = useStore(props.store);
   const [offset, setOffset] = createSignal(0);
   const today = () => store().today?.date;
@@ -141,7 +143,7 @@ export function TimelineScreen(props: { store: Store; nav: Nav; actions: (date: 
                 {/* The app preview (`at`) has no server to ask. */}
                 <Show when={props.at == null}><Suspense><WelcomeBack store={props.store} nav={props.nav} /></Suspense></Show>
                 <Suspense><WorkingNow store={props.store} nav={props.nav} /></Suspense>
-                <TodayTimeline store={props.store} nav={props.nav} dismissed={dismissed()} later={later} at={props.at} />
+                <TodayTimeline store={props.store} nav={props.nav} dismissed={dismissed()} later={later} at={props.at} best={props.best} />
               </Match>
               <Match when={offset() < 0}><OtherDay store={props.store} nav={props.nav} date={date()} past /></Match>
               <Match when={offset() > 0}><OtherDay store={props.store} nav={props.nav} date={date()} past={false} /></Match>
@@ -246,7 +248,7 @@ function dayTasks(s: Store, now = Date.now()) {
   return ([...s.tasks.values()] as Task[]).filter((t) => !t.parent_id && s.mine(t) && (t.status === "done" || !isSnoozed(t, now)));
 }
 
-function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<string>; later: Later; at?: number | undefined }) {
+function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<string>; later: Later; at?: number | undefined; best?: BestHours | undefined }) {
   const store = useStore(props.store);
   const [now, setNow] = createSignal(props.at ?? Date.now());
   if (props.at == null) {
@@ -342,7 +344,29 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
   // <For> keeps the line (and its focus) across ticks.
   const foldAt = createMemo(() => split().earlier[0]?.at);
   const fold = createMemo(() => { const at = foldAt(); return at == null ? [] : [{ kind: "earlier" as const, at }]; });
-  const rest = () => [...fold(), ...split().rest, ...pending()].sort((a, b) => a.at - b.at);
+  // Best hours (G26): a line at their start, and the spine of the rows in
+  // them turns green, while they are still ahead or running.
+  const [fetchedBest] = createResource(() => props.at == null && store().accountId, () => fetchBestHours(props.store));
+  const band = createMemo(() => {
+    const best = props.best ?? fetchedBest();
+    if (!best) return null;
+    const at = (hm: string) => {
+      const [h = 0, m = 0] = hm.split(":").map(Number);
+      return h >= 24 ? dayEnd() : instant(today(), h, m, tz()).getTime();
+    };
+    const start = at(best.start), end = at(best.end);
+    return end > now() && start < end ? { start, end } : null;
+  });
+  const bandHead = createMemo(() => { const b = band(); return b ? [{ kind: "band" as const, at: b.start }] : []; });
+  const rest = () => [...bandHead(), ...fold(), ...split().rest, ...pending()].sort((a, b) => a.at - b.at);
+  const bandOf = createMemo(() => {
+    const b = band();
+    const marks = new Map<object, "only" | "first" | "mid" | "last">();
+    if (!b) return marks;
+    const inside = rest().filter((r) => r.kind !== "earlier" && r.at >= b.start && r.at < b.end);
+    inside.forEach((r, i) => marks.set(r, inside.length === 1 ? "only" : i === 0 ? "first" : i === inside.length - 1 ? "last" : "mid"));
+    return marks;
+  });
 
   const skip = (id: string) => { props.later.skip(id); if (picked() === id) setPicked(null); };
   // startFocus runs it to the Now row's end, as from every entry point.
@@ -374,13 +398,16 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
               <button type="button" class="tl-fold" aria-expanded={earlierOpen()} onClick={() => setEarlierOpen(!earlierOpen())}>{earlierLabel(split().earlier, progress())}</button></li>
             <Show when={earlierOpen()}><For each={split().earlier}>{(r) => <PlainRow store={props.store} nav={props.nav} row={r} />}</For></Show>
           </>
+        ) : row.kind === "band" ? (
+          <li class="tl-row tl-band" data-band={bandOf().get(row)}><time>{clock(row.at, tf(), tz())}</time><i />
+            <span class="tl-meta">Best hours · until {clock(band()?.end ?? row.at, tf(), tz())}</span></li>
         ) : row.kind === "ai" ? (
-          <li class="tl-row ai-pending" {...marks(row.action)}><time>{clock(row.at, tf(), tz())}</time><i />
+          <li class="tl-row ai-pending" data-band={bandOf().get(row)} {...marks(row.action)}><time>{clock(row.at, tf(), tz())}</time><i />
             <span class="tl-title">{row.title}</span>
             <Decide store={props.store} action={row.action} icons />
           </li>
         ) : (
-          <Switch fallback={<PlainRow store={props.store} nav={props.nav} row={row} />}>
+          <Switch fallback={<PlainRow store={props.store} nav={props.nav} row={row} band={bandOf().get(row)} />}>
             <Match when={row.kind === "now" && row}>{(r) => {
               const end = () => r().at + r().minutes * 60_000;
               // The earliest missed task takes the Now row when nothing runs.
@@ -389,7 +416,7 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
               const when = () => missed() ? `Missed · was ${span()}` : `Until ${clock(end(), tf(), tz())}`;
               const [moving, setMoving] = createSignal(false);
               return (
-              <li class="tl-row now" data-row data-focus-key="now" data-task-id={r().task.id} data-ref={`task:${r().task.id}`}><time>{clock(r().at, tf(), tz())}</time><i />
+              <li class="tl-row now" data-band={bandOf().get(row)} data-row data-focus-key="now" data-task-id={r().task.id} data-ref={`task:${r().task.id}`}><time>{clock(r().at, tf(), tz())}</time><i />
                 <div class="tl-now" role="group" aria-label={missed() ? `Missed, was ${span()}` : `Now, until ${clock(end(), tf(), tz())}`}>
                   <span class="tl-now-when">{missed() ? when() : `Now · until ${clock(end(), tf(), tz())}`}</span>
                   <button type="button" class="tl-now-title" onClick={() => props.nav.task(r().task.id)} {...draggable(() => ({ type: "task", task_id: r().task.id }), () => r().task.title)}>{r().task.title}</button>
@@ -416,7 +443,7 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
               );
             }}</Match>
             <Match when={row.kind === "gap" && row}>{(r) => (
-              <li class="tl-row gap"><time>{clock(r().at, tf(), tz())}</time><i />
+              <li class="tl-row gap" data-band={bandOf().get(row)}><time>{clock(r().at, tf(), tz())}</time><i />
                 <div class="tl-gap">
                   <div class="tl-meta">{!r().minutes ? "Outside work hours" : r().last ? `Free for the rest of the day · ${fmtMinutes(r().minutes)}` : `${fmtMinutes(r().minutes)} free`}</div>
                   <For each={r().tasks}>{(t) => (
@@ -490,7 +517,7 @@ function lengthAndBlockers(store: Store, task: Task, minutes: number) {
 }
 
 // A done, planned or event row, the same on every day.
-function PlainRow(props: { store: Store; nav: Nav; row: Row | { kind: "missed"; at: number; task: Task } }) {
+function PlainRow(props: { store: Store; nav: Nav; row: Row | { kind: "missed"; at: number; task: Task }; band?: string | undefined }) {
   const store = useStore(props.store);
   const tz = () => store().pref("timezone") || undefined;
   const time = () => clock(props.row.at, store().timeFormat, tz());
@@ -507,23 +534,23 @@ function PlainRow(props: { store: Store; nav: Nav; row: Row | { kind: "missed"; 
   return (
     <Switch>
       <Match when={props.row.kind === "done" && props.row}>{(r) => (
-        <li class="tl-row done" data-ref={`task:${r().task.id}`}><time>{time()}</time><i />
+        <li class="tl-row done" data-band={props.band} data-ref={`task:${r().task.id}`}><time>{time()}</time><i />
           <button type="button" class="tl-title" onClick={() => props.nav.task(r().task.id)}>{r().task.title}</button>
           <span class="sr-only">done</span></li>
       )}</Match>
       <Match when={props.row.kind === "missed" && props.row}>{(r) => (
-        <li class="tl-row missed" data-ref={`task:${r().task.id}`}><time>{time()}</time><i />
+        <li class="tl-row missed" data-band={props.band} data-ref={`task:${r().task.id}`}><time>{time()}</time><i />
           <button type="button" class="tl-title" onClick={() => props.nav.task(r().task.id)}>{r().task.title}</button>
           <small>not done</small></li>
       )}</Match>
       <Match when={props.row.kind === "task" && props.row}>{(r) => (
-        <li class="tl-row planned" data-ref={`task:${r().task.id}`}><time>{time()}</time><i />
+        <li class="tl-row planned" data-band={props.band} data-ref={`task:${r().task.id}`}><time>{time()}</time><i />
           <button type="button" class="tl-title" onClick={() => props.nav.task(r().task.id)} {...draggable(() => ({ type: "task", task_id: r().task.id }), () => r().task.title)}>{r().task.title}</button>
           <small>{lengthAndBlockers(store(), r().task, r().minutes)}</small>
           <DraftNotice store={props.store} id={r().task.id} /></li>
       )}</Match>
       <Match when={props.row.kind === "event" && props.row}>{(r) => (
-        <li class={r().event.feed ? `tl-row tl-event from-feed c-${r().event.feed!.colour}` : "tl-row tl-event"} data-ref={`event:${r().event.id}`}><time>{time()}</time><i />
+        <li class={r().event.feed ? `tl-row tl-event from-feed c-${r().event.feed!.colour}` : "tl-row tl-event"} data-band={props.band} data-ref={`event:${r().event.id}`}><time>{time()}</time><i />
           <button type="button" class="tl-title" onClick={() => openEvent(r().event)}>{r().event.title || "Untitled"}</button>
           <Show when={store().eventNotSent(r().event.id)} fallback={<small>{r().event.feed?.name ?? eventLength(r().event)}</small>}>
             {(why) => <small class="tl-not-sent" title={`Not saved yet: ${why()}`}>Not saved yet</small>}

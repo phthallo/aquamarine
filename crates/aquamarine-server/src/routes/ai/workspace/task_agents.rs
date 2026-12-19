@@ -6,7 +6,7 @@
 //! step's `saves`) decides whether they wait. The passes are offered only
 //! to fixed steps: neither the app's AI nor MCP clients see them.
 use aquamarine_core::commitments::{self, Person};
-use chrono::{Datelike, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta};
+use chrono::{Datelike, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta, TimeZone, Timelike};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, PgPool, Row};
@@ -22,9 +22,29 @@ pub(crate) const FIND_STUCK: &str = "tasks_find_stuck";
 pub(crate) const CLOSE_OUT: &str = "tasks_close_out";
 pub(crate) const FIND_COMMITMENTS: &str = "tasks_find_commitments";
 pub(crate) const FOLLOW_UPS: &str = "tasks_draft_follow_ups";
+pub(crate) const BEST_HOURS: &str = "tasks_best_hours";
 
 /// The passes a fixed step runs itself rather than proposing.
-pub(crate) const SCANS: &[&str] = &[FIND_STUCK, CLOSE_OUT, FIND_COMMITMENTS, FOLLOW_UPS];
+pub(crate) const SCANS: &[&str] = &[
+    FIND_STUCK,
+    CLOSE_OUT,
+    FIND_COMMITMENTS,
+    FOLLOW_UPS,
+    BEST_HOURS,
+];
+
+/// Best hours reads this many days back.
+const BEST_DAYS: i64 = 28;
+/// The best hours are this many half-hour slots: 2 hours.
+const BEST_SLOTS: usize = 4;
+/// A done task counts as this many minutes of focus in its half hour.
+const DONE_MINUTES: i64 = 15;
+/// Fewer focus sessions and done tasks than this, or on fewer days, show
+/// no best hours.
+const BEST_MIN_SAMPLES: usize = 8;
+const BEST_MIN_DAYS: usize = 3;
+/// A focus session left running counts for at most this long.
+const FOCUS_MAX_MINUTES: i64 = 180;
 
 /// A paused task linked to a person gets a follow-up after waiting this
 /// long, and another this long after one was marked sent.
@@ -68,6 +88,10 @@ pub(in crate::routes::ai) fn tools() -> Vec<Tool> {
             FOLLOW_UPS,
             "For paused tasks linked to someone in People and waiting 3 days or more, draft a follow-up message for Needs you, to copy and send yourself. Nothing is sent.",
         ),
+        (
+            BEST_HOURS,
+            "Find the 2 hours of the day when you focus and finish most, from the last 4 weeks of focus sessions and done tasks, and show them on Today's timeline.",
+        ),
     ]
     .into_iter()
     .map(|(name, description)| Tool {
@@ -95,6 +119,7 @@ pub(crate) async fn scan(
         CLOSE_OUT => close_out(pool, by, saves, ws, time::now()).await,
         FIND_COMMITMENTS => find_commitments(pool, by, saves, ws).await,
         FOLLOW_UPS => draft_follow_ups(pool, by).await,
+        BEST_HOURS => best_hours(pool, by, ws).await,
         _ => Ok(Err(format!("{name} is not a task agent's pass."))),
     }
 }
@@ -623,6 +648,122 @@ async fn draft_follow_ups(
     }))
 }
 
+/// The member's best 2 hours of the day as minutes after midnight, from
+/// focus sessions (start, end) and done tasks' times, all on the
+/// workspace's clock: the 2 hours holding the most focus minutes, a done
+/// task counting `DONE_MINUTES`. The earliest wins a tie. None with too
+/// little to go on.
+fn best_window(
+    focus: &[(NaiveDateTime, NaiveDateTime)],
+    done: &[NaiveDateTime],
+) -> Option<(i32, i32)> {
+    let days: std::collections::HashSet<NaiveDate> = focus
+        .iter()
+        .map(|(start, _)| start.date())
+        .chain(done.iter().map(NaiveDateTime::date))
+        .collect();
+    if focus.len() + done.len() < BEST_MIN_SAMPLES || days.len() < BEST_MIN_DAYS {
+        return None;
+    }
+    let mut slots = [0i64; 48];
+    let minute = |t: &NaiveDateTime| i64::from(t.time().num_seconds_from_midnight() / 60);
+    for (start, end) in focus {
+        let end = (*end).min(*start + TimeDelta::minutes(FOCUS_MAX_MINUTES));
+        let mut at = *start;
+        while at < end {
+            // Minute by minute up to the next half hour or the end.
+            let slot_end = minute(&at) / 30 * 30 + 30;
+            let step = (slot_end - minute(&at)).min((end - at).num_minutes().max(1));
+            slots[(minute(&at) / 30) as usize % 48] += step;
+            at += TimeDelta::minutes(step);
+        }
+    }
+    for t in done {
+        slots[(minute(t) / 30) as usize] += DONE_MINUTES;
+    }
+    let (first, total) = (0..=48 - BEST_SLOTS)
+        .map(|first| (first, slots[first..first + BEST_SLOTS].iter().sum::<i64>()))
+        .fold(
+            (0, 0),
+            |best, next| if next.1 > best.1 { next } else { best },
+        );
+    (total > 0).then(|| (first as i32 * 30, (first + BEST_SLOTS) as i32 * 30))
+}
+
+/// G26: works out the member's best hours (`best_window`) from the last
+/// 28 days into `best_hours`, which Today's timeline shows as a band. Too
+/// little to go on clears them.
+async fn best_hours(
+    pool: &PgPool,
+    by: (Uuid, Uuid, Uuid),
+    ws: &Ws,
+) -> Result<Result<String, String>, ApiError> {
+    let (_, user, account) = by;
+    let now = time::now();
+    let since = now - TimeDelta::days(BEST_DAYS);
+    let mut conn = pool.acquire().await?;
+    // Sessions from before focus_sessions.user_id, and every session in a
+    // workspace of one, have no member: they count as the member's there.
+    let focus: Vec<(NaiveDateTime, NaiveDateTime)> = sqlx::query_as(
+        "SELECT started_at, LEAST(COALESCE(ended_at, started_at + planned_minutes * interval '1 minute'), $4) \
+         FROM focus_sessions WHERE account_id = $1 AND started_at >= $3 \
+         AND (user_id = $2 OR (user_id IS NULL \
+           AND (SELECT count(*) FROM memberships WHERE account_id = $1) = 1))",
+    )
+    .bind(account)
+    .bind(user)
+    .bind(since)
+    .bind(now)
+    .fetch_all(&mut *conn)
+    .await?;
+    let done: Vec<NaiveDateTime> = sqlx::query_scalar(
+        "SELECT completed_at FROM tasks WHERE account_id = $1 AND completed_at >= $3 \
+         AND (assignee_id = $2 OR assignee_id IS NULL)",
+    )
+    .bind(account)
+    .bind(user)
+    .bind(since)
+    .fetch_all(&mut *conn)
+    .await?;
+    let local = |t: &NaiveDateTime| ws.zone.from_utc_datetime(t).naive_local();
+    let focus: Vec<_> = focus.iter().map(|(a, b)| (local(a), local(b))).collect();
+    let done: Vec<_> = done.iter().map(local).collect();
+    let Some((start, end)) = best_window(&focus, &done) else {
+        sqlx::query("DELETE FROM best_hours WHERE account_id = $1 AND user_id = $2")
+            .bind(account)
+            .bind(user)
+            .execute(&mut *conn)
+            .await?;
+        return Ok(Ok(
+            "Not enough focus sessions or done tasks in the last 4 weeks yet.".to_string(),
+        ));
+    };
+    sqlx::query(
+        "INSERT INTO best_hours (account_id, user_id, start_minute, end_minute, samples, computed_at) \
+         VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (account_id, user_id) DO UPDATE SET \
+         start_minute = EXCLUDED.start_minute, end_minute = EXCLUDED.end_minute, \
+         samples = EXCLUDED.samples, computed_at = EXCLUDED.computed_at",
+    )
+    .bind(account)
+    .bind(user)
+    .bind(start)
+    .bind(end)
+    .bind((focus.len() + done.len()) as i32)
+    .bind(now)
+    .execute(&mut *conn)
+    .await?;
+    Ok(Ok(format!(
+        "Best hours: {} to {}.",
+        clock_of(start),
+        clock_of(end)
+    )))
+}
+
+/// "09:30" for 570 minutes after midnight.
+pub(crate) fn clock_of(minutes: i32) -> String {
+    format!("{:02}:{:02}", minutes / 60, minutes % 60)
+}
+
 const SPLIT_SYSTEM: &str = "Split a task the person keeps putting off into 2 to 5 smaller \
     subtasks that together finish it. The first is a step of about 15 minutes that can be \
     started right away. Each title starts with a verb and is under 80 characters. The task's \
@@ -794,6 +935,44 @@ mod tests {
 
     fn at(text: &str) -> NaiveDateTime {
         NaiveDateTime::parse_from_str(text, "%Y-%m-%dT%H:%M").unwrap()
+    }
+
+    #[test]
+    fn best_hours_are_the_2_hours_with_the_most_focus() {
+        let session = |day: u32, from: &str, to: &str| {
+            (
+                at(&format!("2026-12-{day:02}T{from}")),
+                at(&format!("2026-12-{day:02}T{to}")),
+            )
+        };
+        // Mornings of focus on four days beat a late evening of done tasks.
+        let focus = [
+            session(1, "09:10", "10:40"),
+            session(2, "09:00", "10:30"),
+            session(3, "09:30", "11:00"),
+            session(4, "10:00", "11:00"),
+            session(5, "15:00", "15:25"),
+        ];
+        let done = [
+            at("2026-12-01T21:05"),
+            at("2026-12-02T21:40"),
+            at("2026-12-03T22:10"),
+        ];
+        assert_eq!(best_window(&focus, &done), Some((9 * 60, 11 * 60)));
+        // Too little to go on: under 8 sessions and done tasks, or under 3 days.
+        assert_eq!(best_window(&focus[..4], &done[..3]), None);
+        let one_day = [session(1, "09:00", "10:00"); 8];
+        assert_eq!(best_window(&one_day, &[]), None);
+        // Mornings and afternoons alike: the earlier 2 hours win.
+        let even: Vec<_> = (1..=4)
+            .flat_map(|day| {
+                [
+                    session(day, "15:00", "17:00"),
+                    session(day, "09:00", "11:00"),
+                ]
+            })
+            .collect();
+        assert_eq!(best_window(&even, &[]), Some((9 * 60, 11 * 60)));
     }
 
     #[test]

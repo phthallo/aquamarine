@@ -8,6 +8,7 @@
 //! - `GET /follow_ups`: Waiting-on's drafted follow-ups (G24) of tasks
 //!   still paused, each with the person's name where it can be read.
 //! - `POST /follow_ups/:id/sent`: the member sent it themselves.
+//! - `GET /best_hours`: the member's best hours (G26), for Today's band.
 //!
 //! Like Needs you, only the member's own full session reads these.
 use axum::extract::{Path, State};
@@ -42,8 +43,17 @@ impl Controller for FollowUpsController {
 
 type FollowUpsCtx = Ctx<FollowUpsController>;
 
+pub struct BestHoursController;
+
+impl Controller for BestHoursController {
+    const PATH: &'static str = "best_hours";
+    const READ: Rule = Rule::Refused;
+    const WRITE: Rule = Rule::Refused;
+}
+
 pub fn router() -> Router<AppState> {
     Router::new()
+        .route("/best_hours", get(best_hours))
         .route("/stuck_tasks", get(stuck))
         .route("/stuck_tasks/{task_id}/keep", post(keep))
         .route("/stuck_tasks/{task_id}/split", post(split))
@@ -129,6 +139,28 @@ async fn split(
 }
 
 /// The follow-ups waiting to be sent, of tasks still paused, oldest first.
+/// The member's best hours (G26) on the workspace's clock, or null until
+/// Best hours has found them: `{best_hours: {start: "09:00", end: "11:00"}}`.
+async fn best_hours(
+    ctx: Ctx<BestHoursController>,
+    State(state): State<AppState>,
+) -> Result<Json<Value>, ApiError> {
+    let mut conn = state.pool.acquire().await?;
+    let row: Option<(i32, i32)> = sqlx::query_as(
+        "SELECT start_minute, end_minute FROM best_hours WHERE account_id = $1 AND user_id = $2",
+    )
+    .bind(ctx.account.id)
+    .bind(ctx.user.id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    Ok(Json(json!({
+        "best_hours": row.map(|(start, end)| json!({
+            "start": task_agents::clock_of(start),
+            "end": task_agents::clock_of(end),
+        })),
+    })))
+}
+
 async fn follow_ups(
     ctx: FollowUpsCtx,
     State(state): State<AppState>,

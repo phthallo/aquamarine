@@ -12,6 +12,7 @@ pub const CASES: &[Case] = &[
     case("task-agents/close-out", close_out),
     case("task-agents/commitments", commitments),
     case("task-agents/follow-ups", follow_ups),
+    case("task-agents/best-hours", best_hours),
 ];
 
 fn uuid(text: &str) -> Result<Uuid, String> {
@@ -421,5 +422,71 @@ fn follow_ups(env: &Env) -> Outcome {
         .status(404)?;
     run(&ws, &workflow)?;
     ws.get("/follow_ups")?.same("/follow_ups", json!([]))?;
+    Ok(())
+}
+
+/// Best hours, with AI off: none until there are 8 focus sessions and done
+/// tasks over 3 days; then the 2 hours holding the most focus, on the
+/// workspace's clock. Sessions are made through the API, as the app makes
+/// them, and only moved back in time here.
+fn best_hours(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    ws.patch(
+        "/me",
+        json!({ "preferences": { "timezone": "Australia/Sydney" } }),
+    )?
+    .ok()?;
+    let workflow = ws.create(
+        "/workflows",
+        json!({ "name": "Best hours", "instructions": null, "saves": false,
+            "tool": "tasks_best_hours", "tool_arguments": {} }),
+    )?;
+    ws.get("/best_hours")?.same("/best_hours", Value::Null)?;
+    // 09:00 to 11:00 in Sydney (UTC+11) is 22:00 to 00:00 UTC.
+    for days_ago in 1..=4 {
+        let id = ws.create("/focus_sessions", json!({ "planned_minutes": 90 }))?;
+        ws.post(
+            &format!("/focus_sessions/{id}/finish"),
+            json!({ "outcome": "finished" }),
+        )?
+        .ok()?;
+        env.exec(
+            sqlx::query(
+                "UPDATE focus_sessions SET started_at = date_trunc('day', now() AT TIME ZONE 'UTC') \
+                   - make_interval(days => $2) - interval '2 hours', \
+                 ended_at = date_trunc('day', now() AT TIME ZONE 'UTC') \
+                   - make_interval(days => $2) WHERE id = $1",
+            )
+            .bind(uuid(&id)?)
+            .bind(days_ago),
+        )?;
+    }
+    // An afternoon of done tasks counts less than the mornings of focus.
+    for days_ago in 1..=3 {
+        let task = ws.create("/tasks", json!({ "title": "Expenses" }))?;
+        ws.post(&format!("/tasks/{task}/complete"), json!({}))?
+            .ok()?;
+        env.exec(
+            sqlx::query(
+                "UPDATE tasks SET completed_at = date_trunc('day', now() AT TIME ZONE 'UTC') \
+                   - make_interval(days => $2) + interval '4 hours' WHERE id = $1",
+            )
+            .bind(uuid(&task)?)
+            .bind(days_ago),
+        )?;
+    }
+    run(&ws, &workflow)?;
+    ws.get("/best_hours")?.same("/best_hours", Value::Null)?;
+
+    let task = ws.create("/tasks", json!({ "title": "Expenses" }))?;
+    ws.post(&format!("/tasks/{task}/complete"), json!({}))?
+        .ok()?;
+    let ran = run(&ws, &workflow)?;
+    if ran["status"] != json!("done") {
+        return Err(format!("the pass ended as {ran}"));
+    }
+    ws.get("/best_hours")?
+        .same("/best_hours", json!({ "start": "09:00", "end": "11:00" }))?;
+    ws.get("/needs")?.same("/count", json!(0))?;
     Ok(())
 }

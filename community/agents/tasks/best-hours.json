@@ -1,0 +1,24 @@
+{
+  "slug": "best-hours",
+  "name": "Best hours",
+  "kind": "tasks",
+  "description": "Your best 2 hours of focus, shown on Today",
+  "tier": "suggest",
+  "workflows": [
+    {
+      "id": "best_hours",
+      "name": "Best hours",
+      "purpose": "find the hours you focus and finish most",
+      "tool": "tasks_best_hours",
+      "tool_arguments": {},
+      "saves": false,
+      "fetches": false,
+      "runs_on": "server",
+      "trigger": "schedule",
+      "days": "SU",
+      "run_at": "18:00",
+      "starts": [{ "kind": "schedule", "days": "SU", "run_at": "18:00" }],
+      "conditions": null
+    }
+  ]
+}
