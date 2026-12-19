@@ -18,7 +18,7 @@ use super::views::family;
 use crate::auth::{Controller, Ctx, Rule};
 use crate::changes::EXTENSION_RECORD;
 use crate::params::Params;
-use crate::{ApiError, AppState, time};
+use crate::{ApiError, AppState, at_rest, time};
 
 pub struct ActivityController;
 
@@ -77,6 +77,8 @@ pub(crate) struct Reader<'a> {
     pub(crate) full: bool,
     /// The record types the session can read, from [`readable`].
     pub(crate) types: Vec<&'a str>,
+    /// Opens an extension record's data, kept encrypted at rest, for its title.
+    pub(crate) at_rest: &'a at_rest::Key,
 }
 
 /// The record types Activity lists that a session reading with `allows`
@@ -159,6 +161,7 @@ async fn index(
         zone: ctx.zone,
         full: ctx.session.full(),
         types: readable(|scope| ctx.session.allows(scope)),
+        at_rest: &state.at_rest,
     };
     let mut conn = state.pool.acquire().await?;
     Ok(Json(list(&mut conn, &reader, &sent, limit).await?))
@@ -234,7 +237,8 @@ pub(crate) async fn list(
              CASE WHEN g.origin = 'agent' THEN 'ai' \
                WHEN g.origin = 'mcp' THEN 'mcp' \
                WHEN g.origin = 'sync' THEN 'sync' \
-               WHEN s.extension_id IS NOT NULL OR s.kind = 'extension' THEN 'extension' \
+               WHEN s.extension_id IS NOT NULL OR s.kind = 'extension' \
+                 OR (g.origin IS NULL AND g.client IS NOT NULL) THEN 'extension' \
                WHEN g.writer_identity_id IS NULL THEN 'server' \
                WHEN g.scoped THEN 'client' \
                WHEN g.writer_identity_id = $4 THEN 'you' \
@@ -242,9 +246,10 @@ pub(crate) async fn list(
              CASE WHEN g.origin IN ('mcp', 'sync') THEN g.client \
                WHEN g.origin = 'agent' THEN NULL \
                WHEN s.extension_id IS NOT NULL OR s.kind = 'extension' THEN s.extension_id \
+               WHEN g.origin IS NULL AND g.client IS NOT NULL THEN g.client \
                WHEN g.scoped THEN COALESCE(s.name, 'API client') \
                ELSE u.name END AS name, \
-             s.extension_id \
+             COALESCE(s.extension_id, CASE WHEN g.origin IS NULL THEN g.client END) AS extension_id \
            FROM c_groups g \
            LEFT JOIN sessions s ON s.id = g.writer_id \
            LEFT JOIN users u ON u.identity_id = g.writer_identity_id \
@@ -364,7 +369,7 @@ async fn receipts(
             },
         );
     }
-    let names = names(conn, reader.account_id, items.values()).await?;
+    let names = names(conn, reader.account_id, reader.at_rest, items.values()).await?;
     let mut by_action: HashMap<String, Value> = HashMap::new();
     for action in actions::json_of(conn, reader.user_id, &action_ids, reader.zone).await? {
         if let Some(id) = action["id"].as_str() {
@@ -479,6 +484,7 @@ fn item_json(item: &Item, named: Option<&Named>) -> Value {
 async fn names<'a>(
     conn: &mut PgConnection,
     account: Uuid,
+    key: &at_rest::Key,
     items: impl Iterator<Item = &'a Item>,
 ) -> Result<HashMap<(String, Uuid), Named>, ApiError> {
     let mut by_type: HashMap<&str, Vec<Uuid>> = HashMap::new();
@@ -531,7 +537,10 @@ async fn names<'a>(
             let sealed: bool = row.try_get("sealed")?;
             let mut title: Option<String> = row.try_get("title")?;
             if record_type == EXTENSION_RECORD {
-                title = title.as_deref().and_then(record_title);
+                title = title
+                    .and_then(|stored| key.decrypt(&stored).ok())
+                    .as_deref()
+                    .and_then(record_title);
             }
             out.insert(
                 (record_type.to_string(), row.try_get("id")?),

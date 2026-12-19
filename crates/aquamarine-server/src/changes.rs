@@ -47,9 +47,29 @@ tokio::task_local! {
     static WRITER: std::cell::RefCell<Option<Writer>>;
 }
 
+tokio::task_local! {
+    /// The extension whose code made the request through the member's own
+    /// session (`X-Aquamarine-Extension`), as the app sends a calendar write
+    /// an extension asked for. Kept as `changes.client` with no origin.
+    static MADE_FOR: std::cell::RefCell<Option<String>>;
+}
+
 /// Runs a request with room for its writer, which `authenticate` fills in.
 pub async fn with_writer_slot<F: std::future::Future>(request: F) -> F::Output {
+    let request = MADE_FOR.scope(std::cell::RefCell::new(None), request);
     WRITER.scope(std::cell::RefCell::new(None), request).await
+}
+
+/// Sets the extension the request being served writes for.
+pub fn set_made_for(extension_id: String) {
+    let _ = MADE_FOR.try_with(|slot| *slot.borrow_mut() = Some(extension_id));
+}
+
+fn current_made_for() -> Option<String> {
+    MADE_FOR
+        .try_with(|slot| slot.borrow().clone())
+        .ok()
+        .flatten()
 }
 
 /// Runs `work` with `writer` as the writer of the changes it saves, for
@@ -267,6 +287,10 @@ impl Changes {
         let writer = (self.origin != Some("agent"))
             .then(current_writer)
             .flatten();
+        let client = match (&self.client, self.origin, &writer) {
+            (None, None, Some(_)) => current_made_for(),
+            _ => self.client.clone(),
+        };
         for entry in self.entries {
             let (extension_id, collection) = entry.collection.unzip();
             sqlx::query(
@@ -283,7 +307,7 @@ impl Changes {
             .bind(entry.action)
             .bind(now)
             .bind(self.origin)
-            .bind(&self.client)
+            .bind(&client)
             .bind(entry.finished && entry.action == "updated")
             .bind(extension_id)
             .bind(collection)

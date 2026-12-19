@@ -52,6 +52,25 @@ describe("a saved view of tasks", () => {
     screen.dispose();
   });
 
+  it.each([
+    ["the workspace's zone", { timezone: "Australia/Sydney" }],
+    ["no zone set", {}]
+  ])("lists a table with no sort by day and time, tasks with no day last, with %s", async (_name, zone) => {
+    const server = fakeServer({ tasks: [
+      { id: "a", title: "Thu", status: "planned", position: 1, tags: [], due_on: "2026-12-24" },
+      { id: "b", title: "None", status: "inbox", position: 2, tags: [] },
+      { id: "c", title: "Mon late", status: "planned", position: 3, tags: [], scheduled_at: "2026-12-21T06:00:00Z" },
+      { id: "d", title: "Mon early", status: "planned", position: 4, tags: [], scheduled_at: "2026-12-20T22:00:00Z" }
+    ], preferences: zone });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const view = createView(store, { name: "Week", source: { kind: "tasks" }, kind: "table", columns: ["day"] })!;
+    await settle();
+    const screen = savedViewScreen(store, nav, view.id);
+    expect(texts(screen.el, ".gview-table tbody tr .gview-open")).toEqual(["Mon early", "Mon late", "Thu", "None"]);
+    screen.dispose();
+  });
+
   it("is deleted, and Undo puts it back with its settings", async () => {
     const store = await setUp();
     const view = createView(store, { name: "Later", source: { kind: "tasks" }, kind: "board", group: "priority" })!;

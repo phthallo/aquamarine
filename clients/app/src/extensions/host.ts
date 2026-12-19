@@ -2504,8 +2504,9 @@ const HANDLERS: Record<string, Handler> = {
     });
   },
   // Calendar events go through the app's own session, which seals their
-  // text when the workspace encrypts its calendar; the host keeps each
-  // extension to its own events. While the server cannot be reached, writes
+  // text when the workspace encrypts its calendar, naming the extension so
+  // Activity credits it; the host keeps each extension to its own events.
+  // While the server cannot be reached, writes
   // queue in the outbox, and a list is answered only for what this device
   // has read, so an extension never takes "none" for an event it can't see.
   async "calendar.list"(ext, [options]) {
@@ -2532,7 +2533,7 @@ const HANDLERS: Record<string, Handler> = {
     const rows = this.eventCopy(ext.manifest.id).rows;
     // Picked here, so a create sent twice makes one event.
     const eventId = crypto.randomUUID();
-    const made = await this.writeEvent(() => this.store.api.createEvent(body, eventId), () => {
+    const made = await this.writeEvent(() => this.store.api.forExtension(ext.manifest.id).createEvent(body, eventId), () => {
       this.store.createEvent(body, eventId);
       return { source: "aquamarine", ...body, id: eventId } as CalendarEvent;
     });
@@ -2546,7 +2547,7 @@ const HANDLERS: Record<string, Handler> = {
       ? { title: current.title, location: current.location ?? "", meeting_url: current.meeting_url ?? "", description: current.description ?? "", record_refs: current.record_refs ?? [] }
       : {};
     const changes = { ...text, ...a };
-    const event = await this.writeEvent(() => this.store.api.updateEvent(current.id, changes), () => {
+    const event = await this.writeEvent(() => this.store.api.forExtension(ext.manifest.id).updateEvent(current.id, changes), () => {
       this.store.updateEvent(current.id, changes);
       return { ...current, ...changes } as CalendarEvent;
     });
@@ -2555,7 +2556,7 @@ const HANDLERS: Record<string, Handler> = {
   },
   async "calendar.delete"(ext, [eventId]) {
     const current = await this.ownEvent(ext, eventId);
-    await this.writeEvent(async () => { await this.store.api.deleteEvent(current.id); return null; }, () => { this.store.deleteEvent(current.id); return null; });
+    await this.writeEvent(async () => { await this.store.api.forExtension(ext.manifest.id).deleteEvent(current.id); return null; }, () => { this.store.deleteEvent(current.id); return null; });
     this.eventCopy(ext.manifest.id).rows.delete(current.id);
   },
   "routines.list"() { return this.store.routineList; },

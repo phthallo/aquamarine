@@ -4555,6 +4555,8 @@ describe("note references", () => {
     const r1 = crypto.randomUUID();
     const made = await call("calendar.create", { title: "Anna's birthday", starts_at: "2000-03-14T00:00:00Z", ends_at: "2000-03-15T00:00:00Z", all_day: true, recurrence: "yearly", record_id: r1 }) as CalendarEvent;
     expect(server.state.events.at(-1)).toMatchObject({ extension_id: "probe", record_id: r1, recurrence: "yearly" });
+    // Activity credits the write to the extension, not the member.
+    expect(server.state.requests.find((r) => r.method === "POST" && r.path === "/calendar_events")?.headers["X-Aquamarine-Extension"]).toBe("probe");
     expect((await call("calendar.list", { record_id: r1 }) as CalendarEvent[]).map((e) => e.id)).toEqual([made.id]);
 
     await call("calendar.update", made.id, { location: "Park" });

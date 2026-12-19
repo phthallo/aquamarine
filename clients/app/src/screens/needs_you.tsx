@@ -141,8 +141,42 @@ function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[] }) {
         <p class="needs-why">{reply.loading ? "" : reply() || (first().workflow_name ? `The workflow ${first().workflow_name} proposed these.` : "The AI didn't say why.")}</p>
       </Show>
       <ChangeSet label={kindSummary(actions())} actions={actions()} busy={busy()} decide={decide}
-        item={(a, tick) => <li class="needs-change" data-status={a.status}>{tick}<span>{summaryText(a)}</span></li>} />
+        item={(a, tick) => (
+          <li class="needs-change" data-status={a.status}>{tick}
+            <span class="needs-change-text">{summaryText(a)}
+              <Show when={first().booking && bookingMessage(a)}>{(text) => <VisitorMessage text={text()} />}</Show>
+            </span>
+          </li>
+        )} />
     </section>
+  );
+}
+
+// The message a booking page's visitor wrote, which the request keeps as
+// the quoted lines that end the event's description.
+function bookingMessage(action: AiAction): string | null {
+  const description = action.arguments?.description;
+  if (typeof description !== "string") return null;
+  const lines = description.replace(/\n+$/, "").split("\n");
+  let start = lines.length;
+  while (start > 0 && lines[start - 1].startsWith("> ")) start--;
+  const quoted = lines.slice(start).map((line) => line.slice(2));
+  return start > 0 && lines[start - 1] === "" && quoted.join("").trim() ? quoted.join("\n") : null;
+}
+
+// Outside text, so shown as text only: two lines, the rest on More.
+function VisitorMessage(props: { text: string }) {
+  const [open, setOpen] = createSignal(false);
+  const [long, setLong] = createSignal(false);
+  let line!: HTMLSpanElement;
+  onMount(() => setLong(line.scrollHeight > line.clientHeight + 1));
+  return (
+    <span class="needs-message" data-untrusted="true">
+      <span ref={line} class="needs-message-text" data-open={open() ? "true" : undefined}>{props.text}</span>
+      <Show when={long() || open()}>
+        <Button variant="link" size="sm" tone="quiet" class="h-auto p-0" aria-expanded={open()} onClick={() => setOpen(!open())}>{open() ? "Less" : "More"}</Button>
+      </Show>
+    </span>
   );
 }
 

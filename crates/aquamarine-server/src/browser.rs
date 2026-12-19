@@ -752,11 +752,11 @@ mod tests {
         for (kind, line) in [
             (
                 "alert",
-                r#"<p class="notice failed" role="alert">No &lt;b&gt;</p>"#,
+                r#"<p class="notice failed" role="alert"><span>No &lt;b&gt;</span></p>"#,
             ),
             (
                 "notice",
-                r#"<p class="notice done" role="status">No &lt;b&gt;</p>"#,
+                r#"<p class="notice done" role="status"><span>No &lt;b&gt;</span></p>"#,
             ),
         ] {
             b.flash(kind, "No <b>");

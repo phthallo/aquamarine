@@ -170,6 +170,9 @@ export class Api {
   // Opens encrypted pages and events in every response and seals what
   // page and event writes send; the store's own Api has one.
   sealing: Sealing | null = null;
+  // The extension whose code asked for these writes, which Activity
+  // credits; set only on a copy from `forExtension`.
+  madeFor: string | null = null;
 
   constructor({ server, token = null, account = null, fetch: fetchFn = globalThis.fetch.bind(globalThis), onUnauthenticated = null }: ApiOptions) {
     this.server = server;
@@ -177,6 +180,11 @@ export class Api {
     this.account = account;
     this.fetch = fetchFn;
     this.onUnauthenticated = onUnauthenticated;
+  }
+
+  // This session, sealing included, writing for an extension's code.
+  forExtension(extensionId: string): Api {
+    return Object.assign(Object.create(Object.getPrototypeOf(this) as object) as Api, this, { madeFor: extensionId });
   }
 
   // The response, with network failures and 4xx/5xx turned into ApiErrors.
@@ -194,6 +202,7 @@ export class Api {
     if (this.token) headers.Authorization = `Bearer ${this.token}`;
     if (this.account) headers["X-Aquamarine-Account"] = this.account;
     headers["X-Aquamarine-Client"] = clientKind();
+    if (this.madeFor) headers["X-Aquamarine-Extension"] = this.madeFor;
 
     let response: Response;
     const started = performance.now();

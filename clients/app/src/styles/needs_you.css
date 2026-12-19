@@ -15,6 +15,11 @@
 .needs-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .needs-change { display: flex; align-items: baseline; gap: 8px; font-size: var(--text-sm); }
 .needs-change[data-status="rejected"] { color: var(--ink-3); text-decoration: line-through; }
+.needs-change-text { min-width: 0; }
+/* A booking visitor's message: outside text, quiet, two lines until More. */
+.needs-message { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; margin-top: 2px; color: var(--ink-2); }
+.needs-message-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
+.needs-message-text[data-open] { display: block; }
 .needs-set .uc-set { border: 0; padding: 0; background: none; }
 .needs-group { display: flex; flex-direction: column; gap: 6px; }
 .needs-group-head { display: flex; align-items: center; gap: 4px; }

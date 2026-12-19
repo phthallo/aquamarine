@@ -803,6 +803,19 @@ fn trusted_proxy(ip: &IpAddr) -> bool {
     }
 }
 
+/// `X-Aquamarine-Extension`: the id of the extension whose code asked the
+/// app for this write, credited in Activity. Only the member's own session
+/// may say so, since it could write the same itself.
+fn made_for(headers: &axum::http::HeaderMap) -> Option<String> {
+    let id = headers.get("x-aquamarine-extension")?.to_str().ok()?.trim();
+    let valid = !id.is_empty()
+        && id.len() <= 64
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'));
+    valid.then(|| id.to_string())
+}
+
 pub(crate) async fn authenticate(
     parts: &Parts,
     state: &AppState,
@@ -817,6 +830,11 @@ pub(crate) async fn authenticate(
             .await?
             .ok_or_else(ApiError::unauthenticated)?;
         crate::changes::set_writer(session.writer());
+        if session.members_own()
+            && let Some(extension) = made_for(&parts.headers)
+        {
+            crate::changes::set_made_for(extension);
+        }
         return Ok(session);
     }
     if state.throttle.blocked(ip) {

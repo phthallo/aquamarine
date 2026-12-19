@@ -839,6 +839,7 @@ async fn activity_of(
         zone: caller.zone,
         full: caller.session.full(),
         types: activity::readable(|scope| caller.session.allows(scope)),
+        at_rest: &caller.state.at_rest,
     };
     activity::list(conn, &reader, &sent, limit).await
 }

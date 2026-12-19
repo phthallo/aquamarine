@@ -148,8 +148,8 @@ fn card(node: &Value) -> String {
             out
         }
         "text" => {
-            let text = node["text"].as_str().unwrap_or("");
-            let html = render_html(text, &RenderOptions::default());
+            let text = with_line_breaks(node["text"].as_str().unwrap_or(""));
+            let html = render_html(&text, &RenderOptions::default());
             let class = if shape == "rectangle" {
                 "pc-card".to_string()
             } else {
@@ -505,10 +505,43 @@ pub(super) fn svg(canvas: &Value, labelled_by: &str) -> String {
     out + "</svg>"
 }
 
+/// A text card's single line breaks made hard ones, as Obsidian draws a
+/// canvas card; code fences are left as they are.
+fn with_line_breaks(text: &str) -> String {
+    let lines: Vec<&str> = text.split('\n').collect();
+    let mut out = String::with_capacity(text.len() + lines.len() * 2);
+    let mut in_code = false;
+    for (i, line) in lines.iter().enumerate() {
+        let trimmed = line.trim_start();
+        let fence = trimmed.starts_with("```") || trimmed.starts_with("~~~");
+        if fence {
+            in_code = !in_code;
+        }
+        out.push_str(line);
+        if let Some(next) = lines.get(i + 1) {
+            if !fence && !in_code && !line.trim().is_empty() && !next.trim().is_empty() {
+                out.push_str("  ");
+            }
+            out.push('\n');
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn keeps_a_text_cards_single_line_breaks_but_not_in_code() {
+        let canvas = json!({
+            "nodes": [{ "id": "a", "type": "text", "text": "a\nb\n\n```\nx\ny\n```", "x": 0, "y": 0, "width": 200, "height": 100 }],
+        });
+        let svg = svg(&canvas, "title");
+        assert!(svg.contains("<p>a<br />\nb</p>"), "{svg}");
+        assert!(svg.contains("x\ny\n</code>"), "{svg}");
+    }
 
     #[test]
     fn draws_cards_arrows_shapes_and_ink_in_svg_with_escaped_text() {

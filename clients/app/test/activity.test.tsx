@@ -5,7 +5,7 @@ import { fakeServer, memoryStorage } from "./fake_server.js";
 import { activityScreen } from "../src/screens/activity";
 import { currentRoute } from "../src/merged_routes";
 import type { Nav } from "../src/screens/shell";
-import type { Receipt } from "../src/activity";
+import { named, type Receipt } from "../src/activity";
 import { notice } from "../src/notify";
 
 const now = Date.now();
@@ -38,6 +38,20 @@ async function open(activity: Receipt[], path: string[] = []) {
 
 const words = (row: HTMLElement) => row.querySelector(".name")!.textContent!.replace(/\s+/g, " ").trim();
 const buttons = (row: HTMLElement) => [...row.querySelectorAll(".uc-act button")].map((b) => b.textContent);
+
+describe("a receipt's record with no title to show", () => {
+  const one = (item: Partial<Receipt["items"][0]>): Receipt => ({
+    id: "c:9", at: at(0), writer: { kind: "extension", name: "subscriptions", extension_id: "subscriptions" }, count: 1, actions: [],
+    items: [{ record_type: "ExtensionRecord", record_id: "x", action: "updated", fields: [], title: null, present: true, extension_id: "subscriptions", collection: "subscriptions", ...item }]
+  });
+  it.each([
+    ["is encrypted only when it is sealed", { sealed: true }, "an encrypted subscription"],
+    ["is a plain one otherwise", {}, "a subscription"],
+    ["takes 'an' before a vowel", { collection: "items" }, "an item"]
+  ])("%s", (_, item, want) => {
+    expect(named(one(item), () => null)).toBe(want);
+  });
+});
 
 describe("Activity", () => {
   it("names each writer and record, offers Undo only where it can work, and loads the next page", async () => {

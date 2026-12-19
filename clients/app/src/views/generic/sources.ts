@@ -78,9 +78,17 @@ function taskSource(store: Store, nav: Nav, s: Accessor<Store>, view: Accessor<S
   const projects = () => s().projectList.map((p) => ({ value: p.id, label: p.name }));
   const fields = OWN_FIELDS.tasks.map((f): ViewField => (f.id === "project" ? { ...f, get options() { return projects(); } } : f));
   const items = createMemo(() => {
-    const tz = s().pref("timezone");
+    const tz = s().timezone;
     const all = ownedTasks(s(), [...s().tasks.values()] as Task[]).filter((t) => !t.parent_id);
-    return filterTasks(all, view().filter, tz).map((t): ViewItem => ({
+    const shown = filterTasks(all, view().filter, tz);
+    // A table with no sort chosen lists by day and time, then as the Tasks
+    // list orders them, tasks with no day last. A board or gallery keeps
+    // position order, which dragging sets.
+    const at = (t: Task) => { const ms = t.scheduled_at ? Date.parse(t.scheduled_at) : NaN; return Number.isNaN(ms) ? "~" : new Date(ms).toISOString(); };
+    const ordered = view().kind !== "table" ? shown : shown.map((t) => ({ t, k: `${taskDay(t, tz) ?? "~"} ${at(t)}` }))
+      .sort((a, b) => (a.k < b.k ? -1 : a.k > b.k ? 1 : (a.t.position ?? 0) - (b.t.position ?? 0)))
+      .map(({ t }) => t);
+    return ordered.map((t): ViewItem => ({
       id: t.id,
       title: t.title,
       done: t.status === "done",

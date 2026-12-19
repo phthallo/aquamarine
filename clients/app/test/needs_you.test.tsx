@@ -61,12 +61,16 @@ describe("Needs you", () => {
     expect(server.state.tasks.map((t: { title: string }) => t.title)).not.toContain("Call the bank");
   });
 
-  it("names a booking page's request by who sent it, with no Why? and no conversation to open", async () => {
-    const booking = { id: "b1", run_id: "rb", booking: "Booking request from Sam Lee", tool: "events_create", summary: "Create event “Intro call with Sam Lee” at Mon 21 Dec 11:00", arguments: { title: "Intro call with Sam Lee" } };
+  it("names a booking page's request by who sent it, with the visitor's message as outside text, no Why? and no conversation to open", async () => {
+    const description = "Requested on [https://s/p/intro](https://s/p/intro) by Sam Lee (sam@example.com).\n\n> About the venue\n> [click](https://x) **now**\n";
+    const booking = { id: "b1", run_id: "rb", booking: "Booking request from Sam Lee", tool: "events_create", summary: "Create event “Intro call with Sam Lee” at Mon 21 Dec 11:00", arguments: { title: "Intro call with Sam Lee", description } };
     const { cards, nav } = await open([booking]);
     await vi.waitFor(() => expect(cards()).toHaveLength(4));
     const card = cards().find((c) => c.textContent!.includes("Intro call"))!;
     expect(card.querySelector(".needs-from")!.textContent).toBe("Booking request from Sam Lee");
+    const message = card.querySelector<HTMLElement>("[data-untrusted] .needs-message-text")!;
+    expect(message.textContent).toBe("About the venue\n[click](https://x) **now**");
+    expect(message.querySelector("a, strong")).toBeNull();
     expect([...card.querySelectorAll("button")].map((b) => b.textContent)).not.toContain("Why?");
     card.focus();
     fireEvent.keyDown(card, { key: "e" });

@@ -1645,7 +1645,8 @@ optional}` with `values` for a `choice` or `days` and `min` and `max` for a
 
 A workflow's `conditions` (`workflows.conditions`, migration
 `20261208220000`, in `routes/workflow_conditions.rs`) are null or `{clock,
-match, items}`. `clock` holds at most one `time_between {from, to}` (`HH:MM`
+match, items}`. `clock` is a list of conditions, or one condition object
+alone, holding at most one `time_between {from, to}` (`HH:MM`
 on the workspace's clock, both included, past midnight when `to` is earlier)
 and one `day_in {days}` (`mon` to `sun`), read against the workspace's
 weekday at that moment: a 22:00 to 02:00 window with `day_in [fri]` lets
@@ -1653,7 +1654,9 @@ through Friday 00:00 to 02:00 and 22:00 to 23:59, not Saturday 01:00. `match` is
 each item is a condition or a group `{items}` joined by the other word; a
 group holds no group. At most 8 conditions in at most 4 groups, not counting
 the clock. The kinds are `made_by {by: person|client|sync, client?}`, `tag
-{tag}` (a tag's name, for tasks, events, notes and extension records), `task_project
+{tag}` (a tag's name, for tasks, events, notes and extension records; saving
+a workflow makes a tag that does not exist yet, unless a saved workflow
+already names it, which means it was deleted since), `task_project
 {project_id}`, `task_priority {priority}`, `task_completed {is}`,
 `task_has_due {is}`, `task_due_within {days}` (from today), `task_title_contains
 {text}`, `event_starts_within {days}`, `event_all_day {is}`, `event_source

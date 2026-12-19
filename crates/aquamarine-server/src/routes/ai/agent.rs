@@ -2156,9 +2156,17 @@ async fn handle(
             seen.searched_after_read = true;
             workflow_keys::searched_after_read(conn, run.id).await?;
         }
-        let (text, error) = tools.call(conn, ws, tool, &input).await?;
+        let (mut text, error) = tools.call(conn, ws, tool, &input).await?;
         if !error && tool.server.is_none() && tool.name == "notes_get" {
             seen.notes.read(&input);
+            // Only a run that may read or make tasks is shown them.
+            if tools
+                .find("tasks_list")
+                .or(tools.find("tasks_create"))
+                .is_some()
+            {
+                text = with_open_tasks(conn, run.account_id, &input, text).await?;
+            }
         }
         // A clip, or a record a public form filled in, holds outside text.
         if !error && tool.server.is_none() && workspace::reads_clip(&text) {
@@ -2242,6 +2250,17 @@ async fn handle(
                 None => return Ok(result(&call.id, QUICK_GONE, true)),
             },
         }
+        if tool.action_tool() == "tasks_create"
+            && let Some(id) = linked_twin(conn, run.account_id, &args).await?
+        {
+            return Ok(result(
+                &call.id,
+                format!(
+                    "Task {id} with this title is already open for that note. Nothing changed; don't make it again."
+                ),
+                false,
+            ));
+        }
     }
     if let Err(message) = keep_day(tool, &mut args, ws.zone) {
         return Ok(result(&call.id, message, true));
@@ -2267,6 +2286,18 @@ async fn handle(
         toolbox::duplicate_note(conn, run.account_id, tool, unattended, &args).await?
     {
         return Ok(result(&call.id, refused, true));
+    }
+    if tool.server.is_none()
+        && tool.action_tool().ends_with("_create")
+        && let Some(id) = same_in_run(conn, run.id, tool, &args).await?
+    {
+        return Ok(result(
+            &call.id,
+            format!(
+                "Change {id} of this run makes this already. Nothing changed; don't make it again."
+            ),
+            false,
+        ));
     }
     if on_device
         && !merges_when_applied(tool)
@@ -2817,6 +2848,88 @@ async fn markdown_link_folders(
         }
     }
     Ok(Some(folders))
+}
+
+/// A change of the same run that makes the same thing with the same
+/// arguments, waiting or saved: a model that calls a tool twice proposes it
+/// once.
+async fn same_in_run(
+    conn: &mut PgConnection,
+    run: Uuid,
+    tool: &toolbox::Tool,
+    args: &Map<String, Value>,
+) -> Result<Option<Uuid>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT id FROM ai_actions WHERE ai_run_id = $1 AND tool = $2 \
+         AND status IN ('proposed', 'applied') AND arguments - $4 = $3 \
+         ORDER BY created_at LIMIT 1",
+    )
+    .bind(run)
+    .bind(tool.action_tool())
+    .bind(Value::Object(args.clone()))
+    .bind(DRAFT)
+    .fetch_optional(conn)
+    .await
+}
+
+/// An open task linked to the note `page_id` names, with the same title
+/// up to case and outer spaces.
+async fn linked_twin(
+    conn: &mut PgConnection,
+    account: Uuid,
+    args: &Map<String, Value>,
+) -> Result<Option<Uuid>, sqlx::Error> {
+    let page = args
+        .get("page_id")
+        .and_then(|id| Uuid::parse_str(params::to_s(id).trim()).ok());
+    let title = args.get("title").map(params::to_s).unwrap_or_default();
+    let (Some(page), false) = (page, title.trim().is_empty()) else {
+        return Ok(None);
+    };
+    sqlx::query_scalar(
+        "SELECT id FROM tasks WHERE account_id = $1 AND page_id = $2 AND status <> 'done' \
+         AND lower(btrim(title)) = lower(btrim($3)) LIMIT 1",
+    )
+    .bind(account)
+    .bind(page)
+    .bind(title)
+    .fetch_optional(conn)
+    .await
+}
+
+/// A note's read, with the open tasks already linked to it after the note,
+/// so a run asked to make its tasks leaves those out.
+async fn with_open_tasks(
+    conn: &mut PgConnection,
+    account: Uuid,
+    input: &Value,
+    text: String,
+) -> Result<String, sqlx::Error> {
+    let Some(page) = input
+        .get("id")
+        .and_then(|id| Uuid::parse_str(params::to_s(id).trim()).ok())
+    else {
+        return Ok(text);
+    };
+    let open: Vec<(Uuid, String)> = sqlx::query_as(
+        "SELECT id, title FROM tasks WHERE account_id = $1 AND page_id = $2 \
+         AND status <> 'done' ORDER BY position, created_at LIMIT 50",
+    )
+    .bind(account)
+    .bind(page)
+    .fetch_all(conn)
+    .await?;
+    if open.is_empty() {
+        return Ok(text);
+    }
+    let list: Vec<String> = open
+        .iter()
+        .map(|(id, title)| format!("- {title} (task {id})"))
+        .collect();
+    Ok(format!(
+        "{text}\n\nOpen tasks already made from this note, not to make again:\n{}",
+        list.join("\n")
+    ))
 }
 
 /// The plain body of the note a tool that sends lines back names, if the

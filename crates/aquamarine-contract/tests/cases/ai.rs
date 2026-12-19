@@ -234,7 +234,92 @@ pub const CASES: &[Case] = &[
     case("ai/workflows-proposed", workflow_proposed),
     case("ai/workflows-proposed-refused", workflow_proposed_refused),
     case("ai/workflows-device-loop", workflow_device_loop),
+    case("ai/tasks-proposed-once", tasks_proposed_once),
 ];
+
+/// A run that makes the same task twice proposes it once, and a task a
+/// note already has open is not proposed again; reading the note lists
+/// those tasks.
+fn tasks_proposed_once(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    ws.create(
+        "/ai/providers",
+        json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:9/v1", "model": "llama3", "api_key": "sk-x" }),
+    )?;
+    let note = ws.create(
+        "/pages",
+        json!({ "title": "Party", "body": "- book the venue\n- call the caterer" }),
+    )?;
+    let open = ws.create(
+        "/tasks",
+        json!({ "title": "Book the venue", "page_id": note }),
+    )?;
+    let workflow = ws.create(
+        "/workflows",
+        json!({ "name": "Actions", "instructions": "Turn the actions into tasks.", "runs_on": "device" }),
+    )?;
+    let uuid = |text: &str| Uuid::parse_str(text).map_err(|e| e.to_string());
+    ws.patch(
+        &format!("/workflows/{workflow}"),
+        json!({ "starts": [interval_start(1)] }),
+    )?
+    .ok()?;
+    env.exec(
+        sqlx::query(
+            "UPDATE workflow_starts SET next_run_at = now() AT TIME ZONE 'UTC' - interval '1 minute' \
+             WHERE workflow_id = $1",
+        )
+        .bind(uuid(&workflow)?),
+    )?;
+    ws.post(&format!("/workflows/{workflow}/claim"), json!({}))?
+        .status(200)?;
+    let started = ws.post(
+        &format!("/workflows/{workflow}/run"),
+        json!({ "loop": "device" }),
+    )?;
+    started.status(201)?;
+    let run = started
+        .at("/run_id")
+        .as_str()
+        .ok_or("the answer has no run_id")?
+        .to_string();
+    let calls = format!("/ai/runs/{run}/tool_calls");
+    let read = ws.post(
+        &calls,
+        json!({ "calls": [{ "id": "r", "name": "notes_get", "arguments": { "id": note } }] }),
+    )?;
+    let text = read.at("/results/0/content").as_str().unwrap_or_default();
+    if !text.contains(&format!("- Book the venue (task {open})")) {
+        return Err(format!("the note's open tasks are not listed: {text}"));
+    }
+    let caterer = json!({ "title": "Call the caterer", "page_id": note });
+    let answered = ws.post(
+        &calls,
+        json!({ "calls": [
+            { "id": "a", "name": "tasks_create", "arguments": caterer },
+            { "id": "b", "name": "tasks_create", "arguments": caterer },
+            { "id": "c", "name": "tasks_create", "arguments": { "title": " book the VENUE ", "page_id": note } },
+        ] }),
+    )?;
+    answered.status(200)?;
+    for (at, wanted) in [(1, "already"), (2, "already open for that note")] {
+        let said = answered
+            .at(&format!("/results/{at}/content"))
+            .as_str()
+            .unwrap_or_default();
+        if !said.contains(wanted) {
+            return Err(format!("call {at} answered {said:?}"));
+        }
+    }
+    let made: i64 = env.scalar(
+        sqlx::query_scalar("SELECT count(*) FROM ai_actions WHERE ai_run_id = $1")
+            .bind(uuid(&run)?),
+    )?;
+    if made != 1 {
+        return Err(format!("{made} changes were made, not 1"));
+    }
+    Ok(())
+}
 
 /// A device that claimed a workflow runs its loop itself: the server makes
 /// the run, offers its tools, answers its tool calls as it does a server
@@ -10982,10 +11067,37 @@ fn workflow_conditions_refused(env: &Env) -> Outcome {
         answer.status(422)?;
         answer.same("/error", json!(error))
     };
-    refused(
-        json!({ "items": [{ "kind": "tag", "tag": "nowhere" }] }),
-        "There is no tag named nowhere in this workspace",
+    // A tag no record has yet is made; one written other than as tags are
+    // kept is refused.
+    let waiting = with(json!({ "items": [{ "kind": "tag", "tag": "waiting" }] }))?;
+    waiting.status(201)?;
+    waiting.same("/conditions_gone", json!([]))?;
+    if !ws
+        .get("/settings/tags")?
+        .body
+        .as_array()
+        .is_some_and(|tags| tags.iter().any(|t| t["name"] == json!("waiting")))
+    {
+        return Err("naming a new tag did not make it".into());
+    }
+    ws.delete(&format!(
+        "/workflows/{}",
+        aquamarine_contract::id_of(&waiting.body)?
+    ))?
+    .status(204)?;
+    // One condition alone in `clock`, as well as a list of them.
+    let alone =
+        with(json!({ "clock": { "kind": "time_between", "from": "22:00", "to": "06:00" } }))?;
+    alone.status(201)?;
+    alone.same(
+        "/conditions/clock",
+        json!([{ "kind": "time_between", "from": "22:00", "to": "06:00" }]),
     )?;
+    ws.delete(&format!(
+        "/workflows/{}",
+        aquamarine_contract::id_of(&alone.body)?
+    ))?
+    .status(204)?;
     refused(
         json!({ "items": [{ "kind": "task_project", "project_id": Uuid::new_v4().to_string() }] }),
         PROJECT_GONE,

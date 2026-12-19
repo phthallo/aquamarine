@@ -152,7 +152,7 @@ function FileCard(props: Ctx & { node: () => FileNode }) {
 // attachment that the last render asked about changes. The store signals
 // every change as one event, and a drag sends a new node per move, so the
 // render must not follow either.
-function useMarkdown(store: Store, text: () => string) {
+function useMarkdown(store: Store, text: () => string, breaks = false) {
   const changes = useStore(store);
   // What the last render asked, as "e:<title>" and "a:<file name>".
   let asked: string[] = [];
@@ -171,6 +171,7 @@ function useMarkdown(store: Store, text: () => string) {
     links();
     const seen = new Set<string>();
     const html = render(text(), {
+      breaks,
       exists: (t) => { seen.add(`e:${t}`); return store.linkResolver()(t) != null; },
       attachment: (name) => { seen.add(`a:${name}`); return store.attachments.lookup(name); }
     });
@@ -218,7 +219,8 @@ function TextCard(props: Ctx & { node: () => TextNode }) {
 
 function Prose(props: { store: Store; text: string }) {
   const coarse = useMedia(COARSE);
-  const html = useMarkdown(props.store, () => props.text);
+  // Obsidian keeps a text card's single line breaks.
+  const html = useMarkdown(props.store, () => props.text, true);
   return (
     <Show when={props.text.trim()} fallback={<div class="card-placeholder">{coarse() ? "Tap to write" : "Double-click to write"}</div>}>
       <div class="prose card-prose" innerHTML={html()} />

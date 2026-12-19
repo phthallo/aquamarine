@@ -372,7 +372,12 @@ pub(crate) fn parse(sent: &Value) -> Result<Option<Conditions>, Vec<String>> {
         }
     };
     let mut out = Conditions::default();
-    for value in list(object.get("clock"), "Clock", &mut add) {
+    // One clock condition may be sent alone, not in a list.
+    let clock = match object.get("clock") {
+        Some(one @ Value::Object(_)) => std::slice::from_ref(one),
+        other => list(other, "Clock", &mut add),
+    };
+    for value in clock {
         match condition(value, &mut add) {
             Some(Parsed::Clock(clock)) => {
                 let same =
@@ -1028,7 +1033,40 @@ pub(crate) async fn problems(
                 .bind(tag)
                 .fetch_one(&mut *conn)
                 .await?;
-                (!found).then(|| format!("There is no tag named {tag} in this workspace"))
+                // A tag no record has yet is made, so a workflow can wait
+                // for its first use. One a saved workflow already names was
+                // deleted since. Made inside the caller's transaction, so a
+                // refused save leaves no tag.
+                let named: bool = if found {
+                    false
+                } else {
+                    sqlx::query_scalar(
+                        "SELECT EXISTS (SELECT 1 FROM workflows WHERE account_id = $1 \
+                         AND jsonb_path_exists(conditions, \
+                           '$.** ? (@.kind == \"tag\" && @.tag == $t)', jsonb_build_object('t', $2::text)))",
+                    )
+                    .bind(account)
+                    .bind(tag)
+                    .fetch_one(&mut *conn)
+                    .await?
+                };
+                if found {
+                    None
+                } else if !named {
+                    let mut changes = crate::changes::Changes::new(account);
+                    crate::tags::find_or_create(
+                        conn,
+                        &mut changes,
+                        account,
+                        std::slice::from_ref(tag),
+                    )
+                    .await?;
+                    // A tag's change starts no webhook or provider push.
+                    let _ = changes.save(&mut *conn).await?;
+                    None
+                } else {
+                    Some(format!("There is no tag named {tag} in this workspace"))
+                }
             }
             Condition::TaskProject(id) => {
                 let found: bool = sqlx::query_scalar(

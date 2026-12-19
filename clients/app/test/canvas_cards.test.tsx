@@ -84,6 +84,15 @@ describe("canvas cards", () => {
     done();
   });
 
+  it("keeps a text card's single line breaks, as Obsidian does, but not a note card's", async () => {
+    const text = await mount({ id: "t", type: "text", text: "a\nb", x: 0, y: 0, width: 240, height: 120 });
+    expect(text.container.querySelector(".card-prose")?.innerHTML).toBe("<p>a<br>b</p>\n");
+    text.done();
+    const note = await mount(file("Plan.md", { [PAGE_FIELD]: "p1" }), { pages: [{ id: "p1", title: "Plan", body: "a\nb", tags: [], links: [] }] });
+    expect(note.container.querySelector(".card-prose br")).toBeNull();
+    note.done();
+  });
+
   it("shows a card whose note is gone in the missing style, under the name it had", async () => {
     const { container, done } = await mount(file("Notes/Gone.md", { [PAGE_FIELD]: "nope" }));
     expect(container.querySelector(".card-missing")?.textContent).toBe("Gone");

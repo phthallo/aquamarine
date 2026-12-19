@@ -658,11 +658,12 @@ const FORBID_ATTR = ["style", "srcset", "sizes", "poster", "background", "ping"]
 // Safe HTML for a page body. `exists(title)` says whether a wikilink target
 // is a page in this workspace, so missing ones can be styled.
 // `dates`: show bare ISO days in the text in the workspace's date format,
-// for prose the AI wrote.
-export function render(source: string, { exists = () => true, remoteImages = "link", attachment, dates = false }: { exists?: (title: string) => boolean; remoteImages?: RemoteImages; attachment?: AttachmentLookup | undefined; dates?: boolean } = {}) {
+// for prose the AI wrote. `breaks`: a single line break shows as one, as
+// Obsidian draws a canvas text card.
+export function render(source: string, { exists = () => true, remoteImages = "link", attachment, dates = false, breaks = false }: { exists?: (title: string) => boolean; remoteImages?: RemoteImages; attachment?: AttachmentLookup | undefined; dates?: boolean; breaks?: boolean } = {}) {
   const lines = withoutFrontmatter(source).replaceAll(MARK, String.fromCharCode(0xfffd)).split("\n");
   const layout = markColumns(lines);
-  const parse = (body: string[]) => { const s = settle(body.join("\n")); return { html: marked.parse(s.text) as string, links: s.links }; };
+  const parse = (body: string[]) => { const s = settle(body.join("\n")); return { html: marked.parse(s.text, { breaks }) as string, links: s.links }; };
   let out = layout.marks ? parse(layout.lines) : null;
   const columns = out && columnsHtml(out.html, layout.marks);
   if (out && columns != null) out.html = columns;

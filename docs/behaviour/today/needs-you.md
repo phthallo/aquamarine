@@ -102,7 +102,7 @@ The count and the cards follow the store: a proposal decided in the AI bar, a qu
 
 **Offline and sync.** The count and cards come from this device. Deciding a change set or answering a question needs the server and is not queued ([proposed actions](../ai/proposed-actions.md)). Adding a found task and filing an entry go through the usual writes.
 
-**Other devices and members.** The proposals and questions are the member's across devices. Questions fetched from `GET /needs` are fetched when Today shows, so a sidebar count on a device that has not shown Today yet leaves out questions from workflows and agents.
+**Other devices and members.** The proposals and questions are the member's across devices. Questions from `GET /needs` are fetched when Today shows. With the live stream open and AI on, a run that no thread on this device follows (a workflow run, an agent run or a booking request) asks for the waiting proposals and `GET /needs` again when it ends, as does a stream that may have missed notices, so the count and the cards change without a reload. Without the stream, questions change when Today shows and proposals on the next workspace load.
 
 **History and undo.** A change set's "Undo all" shows for two or more applied changes. A single applied change has no Undo on the card. The People card shows its own Undo. A found task added or an entry filed keeps a line with "Undo" in its group. "Dismiss" on a question or a row has no Undo.
 

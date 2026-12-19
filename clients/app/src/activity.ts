@@ -104,8 +104,13 @@ export function verbLine(r: Receipt): { text: string; named: boolean } {
 // resolves a sealed or extension record on this device.
 export function named(r: Receipt, title: (item: ReceiptItem) => string | null): string | null {
   if (r.actions.length === 1) return itemLabel(r.actions[0]);
-  if (r.items.length === 1 && r.count === 1) return title(r.items[0]) ?? r.items[0].title ?? `an encrypted ${noun(r.items[0])}`;
-  return null;
+  if (r.items.length !== 1 || r.count !== 1) return null;
+  const item = r.items[0];
+  const found = title(item) ?? item.title;
+  if (found) return found;
+  if (item.sealed) return `an encrypted ${noun(item)}`;
+  const word = noun(item);
+  return `${/^[aeiou]/.test(word) ? "an" : "a"} ${word}`;
 }
 
 export function writerLabel(kind: WriterKind) {

@@ -5,6 +5,7 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { Store } from "../src/store";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
+import { needsCount } from "../src/needs";
 
 const signedIn = { server: "https://s", token: "tok", account: "a1" };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -86,6 +87,26 @@ describe("live stream", () => {
     live.send("run", { id: "r1", status: "done", error: null, actions: 0, at: 5, text: "" });
     await vi.waitFor(() => expect(store.ai.runs.at(-1)?.status).toBe("done"));
     expect(polled).toBe(1);
+    store.stop();
+  });
+
+  it("counts what a run no thread here follows left for Needs you once it ends", async () => {
+    vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    const server = fakeServer({ aiEnabled: true });
+    const ai = fakeAi(server, [], { saved: true });
+    const live = liveStream();
+    const store = await Store.open(memoryStorage(signedIn), { fetch: (url: RequestInfo | URL, init?: RequestInit) => (pathOf(url) === "/live" ? Promise.resolve(live.response()) : ai.fetch(url, init)), session: memoryStorage() });
+    await store.refresh();
+    store.start();
+    live.send("ready", {});
+    await vi.waitFor(() => expect(store.live.up).toBe(true));
+    await vi.waitFor(() => expect(store.syncing).toBe(false));
+    expect(needsCount(store)).toBe(0);
+
+    ai.propose({ id: "w1", run_id: "wf-run", tool: "tasks_create", arguments: { title: "Follow up: invoice" }, summary: "Create task “Follow up: invoice”" });
+    server.state.needs.push({ kind: "question", id: "wf-run-2", at: "2026-12-19T09:00:00Z", workflow_name: "Waiting", question: { text: "Which project?", options: [] }, conversation_id: "c2" });
+    live.send("run", { id: "wf-run", status: "done", error: null, actions: 1, at: 0, text: "" });
+    await vi.waitFor(() => expect(needsCount(store)).toBe(2));
     store.stop();
   });
 

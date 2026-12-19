@@ -7,6 +7,8 @@ import { editingText, withApprovals } from "./shared";
 import { StoreSession } from "./session";
 import { Live } from "../live";
 import { INK_TYPES, inkChanged } from "../ink/feed";
+import { nextTask } from "../next_task";
+import type { Store } from "../store";
 
 export abstract class StoreSync extends StoreSession {
   // The server's live stream. A change notice syncs at once, so the 5 s
@@ -21,12 +23,29 @@ export abstract class StoreSync extends StoreSession {
     changes: (cursor) => {
       if (cursor > this.cursor) this.syncSoon();
     },
-    run: (piece) => this.ai.piece(piece),
+    // A workflow run or a booking request ended with no thread here that
+    // follows it: what Needs you counts may have changed.
+    run: (piece) => {
+      if (!this.ai.piece(piece) && piece.status !== "running") this.needsChanged();
+    },
     missed: () => {
       this.syncSoon();
       this.ai.heard();
+      this.needsChanged();
     }
   });
+  private needsAsked = false;
+
+  // Proposals and `GET /needs` asked again, once for a burst of run ends.
+  private needsChanged() {
+    if (this.needsAsked || !this.aiEnabled) return;
+    this.needsAsked = true;
+    nextTask(() => {
+      this.needsAsked = false;
+      void this.ai.loadProposals(true);
+      void import("../needs").then((m) => m.refreshNeeds(this as unknown as Store));
+    });
+  }
   // A notice came during a sync, which may have read the feed before it.
   private _syncAgain = false;
 

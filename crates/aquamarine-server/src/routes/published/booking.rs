@@ -301,4 +301,39 @@ mod tests {
             html.contains(">10:30</time> to <time datetime=\"2026-12-21T00:00Z\">11:00</time>")
         );
     }
+
+    #[test]
+    fn the_sent_line_is_one_run_of_text() {
+        let at = |text| NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M").unwrap();
+        let sent = Notice::Sent(at("2026-12-21 05:00"), at("2026-12-21 05:30"));
+        let html = block(
+            "/p/meet/book",
+            "",
+            &offer(vec![]),
+            30,
+            &Entered::default(),
+            Some(&sent),
+        );
+        // The notice is a flex row: its times and the text between them sit
+        // in one span, or each would be spaced from the next.
+        let line = html
+            .split("role=\"status\"><span>")
+            .nth(1)
+            .and_then(|rest| rest.split("</span></p>").next())
+            .unwrap_or_else(|| panic!("no single span in {html}"));
+        let mut text = String::new();
+        let mut in_tag = false;
+        for c in line.chars() {
+            match c {
+                '<' => in_tag = true,
+                '>' => in_tag = false,
+                c if !in_tag => text.push(c),
+                _ => {}
+            }
+        }
+        assert_eq!(
+            text,
+            "Mon 21 Dec, 16:00 to 16:30. The time is held for you until it's accepted or declined."
+        );
+    }
 }

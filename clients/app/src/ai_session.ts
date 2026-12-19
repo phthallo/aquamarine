@@ -342,18 +342,20 @@ export class AiSession {
 
   // A run's text from the live stream. Only the reply is taken from it;
   // an end, a new change or text that doesn't follow on asks for the run.
-  piece(piece: RunPiece) {
+  // Answers whether a thread on this device follows the run.
+  piece(piece: RunPiece): boolean {
     const waiting = this.waiting.get(piece.id);
     const run = waiting?.thread.runs.find((r) => r.id === piece.id);
-    if (!waiting || !run) return;
+    if (!waiting || !run) return false;
     const reply = run.reply ?? "";
     if (piece.status !== "running" || piece.actions !== run.actions.length || piece.at > reply.length) {
       waiting.wake("ask");
-      return;
+      return true;
     }
     const next = reply.slice(0, piece.at) + piece.text;
     if (next !== reply) this.put(waiting.thread, { ...run, reply: next });
     waiting.wake("text");
+    return true;
   }
 
   // The live stream opened or may have dropped notices: every followed run
@@ -552,9 +554,10 @@ export class AiSession {
 
   // The proposals still waiting from before the app started, and the
   // changes of the last day that can still be undone, once per workspace;
-  // ones this session already has keep their newer state.
-  async loadProposals() {
-    if (this.loaded) return;
+  // ones this session already has keep their newer state. `again`: asked
+  // once more, after a run this device does not follow ended.
+  async loadProposals(again = false) {
+    if (this.loaded && !again) return;
     this.loaded = true;
     const generation = this.store.generation;
     let saved: AiAction[];

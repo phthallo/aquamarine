@@ -74,13 +74,14 @@ impl NoticeKind {
 
 /// The one notice of every server page (sign-in, accounts, booking, forms,
 /// published pages): a line with a dot before it, read out as it shows.
-/// `html` is already escaped.
+/// `html` is already escaped. It sits in one span: the line is a flex row,
+/// which would space out each of its elements and the text between them.
 pub fn notice(kind: NoticeKind, html: &str) -> String {
     let (class, role) = match kind {
         NoticeKind::Done => ("done", "status"),
         NoticeKind::Failed => ("failed", "alert"),
     };
-    format!(r#"<p class="notice {class}" role="{role}">{html}</p>"#)
+    format!(r#"<p class="notice {class}" role="{role}"><span>{html}</span></p>"#)
 }
 
 /// The hero text's font, which the browser would otherwise find only after

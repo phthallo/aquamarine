@@ -13,7 +13,97 @@ pub const CASES: &[Case] = &[
     case("activity/scoped-token-sees-what-it-reads", scoped),
     case("needs/proposals-and-questions", needs),
     case("activity/mcp-writes-answer-their-receipt", mcp_receipts),
+    case("activity/extension-records-are-named", extension_records),
+    case("activity/writes-for-an-extension", writes_for_extension),
 ];
+
+/// A write the app makes for an extension's code through the member's own
+/// session names the extension; an extension's token can't claim another.
+fn writes_for_extension(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let bearer = format!("Bearer {}", ws.token);
+    let account = ws.account();
+    let body = json!({ "title": "Renews: Music", "starts_at": "2026-12-24T09:00:00+11:00", "ends_at": "2026-12-24T09:30:00+11:00" }).to_string();
+    let made = env.call_out(
+        "POST",
+        "/api/v1/calendar_events",
+        &[
+            ("Authorization", &bearer),
+            ("X-Aquamarine-Account", &account),
+            ("Content-Type", "application/json"),
+            ("X-Aquamarine-Extension", "subscriptions"),
+        ],
+        Some(body.as_bytes()),
+    )?;
+    made.status(201)?;
+    let id = aquamarine_contract::id_of(&made.body)?;
+    let resp = ws.get(&format!(
+        "/activity?record_type=CalendarEvent&record_id={id}"
+    ))?;
+    resp.same("/receipts/0/writer/kind", json!("extension"))?;
+    resp.same("/receipts/0/writer/name", json!("subscriptions"))?;
+    resp.same("/receipts/0/writer/extension_id", json!("subscriptions"))?;
+    // Without the header the same session, sending its client kind as the
+    // app does, is the member.
+    let lunch = json!({ "title": "Lunch", "starts_at": "2026-12-24T12:00:00+11:00", "ends_at": "2026-12-24T13:00:00+11:00" }).to_string();
+    let own = env.call_out(
+        "POST",
+        "/api/v1/calendar_events",
+        &[
+            ("Authorization", &bearer),
+            ("X-Aquamarine-Account", &account),
+            ("Content-Type", "application/json"),
+            ("X-Aquamarine-Client", "web"),
+        ],
+        Some(lunch.as_bytes()),
+    )?;
+    own.status(201)?;
+    let own = aquamarine_contract::id_of(&own.body)?;
+    ws.get(&format!(
+        "/activity?record_type=CalendarEvent&record_id={own}"
+    ))?
+    .same("/receipts/0/writer/kind", json!("you"))?;
+    // Each is listed under its own writer chip.
+    let listed = |writer: &str| -> Result<Vec<String>, String> {
+        let body = ws.get(&format!("/activity?writer={writer}"))?.body;
+        Ok(body["receipts"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .flat_map(|r| r["items"].as_array().cloned().unwrap_or_default())
+            .filter_map(|i| i["record_id"].as_str().map(str::to_string))
+            .collect())
+    };
+    let extensions = listed("extensions")?;
+    let you = listed("you")?;
+    if !extensions.contains(&id) || extensions.contains(&own) {
+        return Err(format!("writer=extensions listed {extensions:?}"));
+    }
+    if !you.contains(&own) || you.contains(&id) {
+        return Err(format!("writer=you listed {you:?}"));
+    }
+    Ok(())
+}
+
+/// An extension record held in plain is named by its `name`, though the
+/// server keeps its data encrypted at rest.
+fn extension_records(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    super::extensions::install(&ws, "people")?;
+    let id = ws.create(
+        "/extensions/people/records/people",
+        json!({ "data": { "name": "Sam Okafor" } }),
+    )?;
+    let resp = ws.get(&format!(
+        "/activity?record_type=ExtensionRecord&record_id={id}"
+    ))?;
+    resp.same("/receipts/0/items/0/title", json!("Sam Okafor"))?;
+    resp.same("/receipts/0/items/0/collection", json!("people"))?;
+    if resp.body["receipts"][0]["items"][0].get("sealed").is_some() {
+        return Err(format!("marked sealed: {}", resp.body));
+    }
+    Ok(())
+}
 
 /// An MCP write answers the id of its receipt, which `activity_list` and
 /// `aquamarine://activity` list with the change.
