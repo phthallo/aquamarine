@@ -53,8 +53,11 @@ async function cards(body: string) {
 
 const at = (time: string) => vi.setSystemTime(new Date(time));
 
-afterEach(() => {
+afterEach(async () => {
   vi.useRealTimers();
+  // A view that read a note body renders again 50 ms later (BODIES_SETTLE in
+  // host.ts); that timer must fire before jsdom is torn down.
+  await new Promise((r) => setTimeout(r, 60));
 });
 
 describe("flashcards extension", () => {
