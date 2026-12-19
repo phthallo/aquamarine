@@ -42,6 +42,17 @@ const DEVICE_PERSON: &str = "Only for the people inside <device_context>, which 
     this run can read of them. Their records are end-to-end encrypted: a change waits for one \
     of the person's devices, which encrypts it.";
 
+const DEVICE_RECORD: &str = "Only for the records inside <device_context> of this \
+    collection. They are end-to-end encrypted: a change waits for one of the person's devices, \
+    which encrypts it.";
+
+/// At most this many records of end-to-end encrypted extension collections
+/// besides People's, which a device sends by id and `updated_at` only.
+const MAX_RECORDS: usize = 200;
+
+pub(crate) const CONTEXT_RECORDS_REFUSED: &str =
+    "Only a run its device drives is sent records: send them with loop: device";
+
 /// Whether the workspace keeps People's records end-to-end encrypted.
 pub(crate) async fn people_sealed(
     conn: &mut PgConnection,
@@ -66,10 +77,14 @@ fn is_people(declared: &Declared) -> bool {
 /// cut, updated_at }], people: [{ id, name, close, updated_at }] }`. Either
 /// may be left out. `updated_at` is the record's as the device decrypted it.
 /// A run its device drives sends the same without any text (`parse_ids`):
-/// `{ notes: [{ id, cut, updated_at }], people: [{ id, updated_at }] }`.
+/// `{ notes: [{ id, cut, updated_at }], people: [{ id, updated_at }],
+/// records: [{ extension, collection, id, updated_at }] }`, `records` being
+/// those of other end-to-end encrypted extension collections, which only
+/// such a run is sent.
 pub(crate) struct Context {
     notes: Vec<Note>,
     people: Option<Vec<Person>>,
+    records: Vec<Record>,
     /// False for a run its device drives: the server has ids and times
     /// only, and the device answers reads itself.
     text: bool,
@@ -90,6 +105,13 @@ struct Person {
     id: Uuid,
     name: String,
     close: Value,
+    updated_at: NaiveDateTime,
+}
+
+struct Record {
+    extension: String,
+    collection: String,
+    id: Uuid,
     updated_at: NaiveDateTime,
 }
 
@@ -137,12 +159,17 @@ impl Context {
             .as_object()
             .ok_or_else(|| refused("Context must be an object"))?;
         let has_text = |item: &Value| {
-            ["title", "body", "name", "close"]
+            ["title", "body", "name", "close", "data", "record"]
                 .iter()
                 .any(|key| item.get(*key).is_some_and(|v| !v.is_null()))
         };
+        // The server's own prompt for a run sent text has no place for them,
+        // nor does `read_encrypted` count them.
+        if with_text && sent.get("records").is_some_and(|v| !v.is_null()) {
+            return Err(refused(CONTEXT_RECORDS_REFUSED));
+        }
         if !with_text {
-            for key in ["notes", "people"] {
+            for key in ["notes", "people", "records"] {
                 if let Some(Value::Array(items)) = sent.get(key)
                     && items.iter().any(has_text)
                 {
@@ -221,6 +248,28 @@ impl Context {
                 Some(people)
             }
         };
+        let mut records = Vec::new();
+        if let Some(items) = list("records")? {
+            if items.len() > MAX_RECORDS {
+                return Err(refused(&format!(
+                    "Send at most {MAX_RECORDS} context records in one run"
+                )));
+            }
+            for item in items {
+                let (extension, collection) = (text(item, "extension"), text(item, "collection"));
+                if extension.trim().is_empty() || collection.trim().is_empty() {
+                    return Err(refused(
+                        "Each context record needs its extension and collection",
+                    ));
+                }
+                records.push(Record {
+                    extension,
+                    collection,
+                    id: id(item)?,
+                    updated_at: updated_at(item)?,
+                });
+            }
+        }
         if total > CONTEXT_CHARS {
             return Err(ApiError::new(
                 StatusCode::PAYLOAD_TOO_LARGE,
@@ -230,6 +279,7 @@ impl Context {
         Ok(Some(Self {
             notes,
             people,
+            records,
             text: with_text,
         }))
     }
@@ -242,10 +292,16 @@ impl Context {
         if !reach.people {
             self.people = None;
         }
+        self.records.retain(|r| {
+            reach
+                .records
+                .iter()
+                .any(|(e, c)| *e == r.extension && *c == r.collection)
+        });
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.notes.is_empty() && self.people.is_none()
+        self.notes.is_empty() && self.people.is_none() && self.records.is_empty()
     }
 
     /// What follows the changed notes in the run's prompt.
@@ -309,7 +365,17 @@ impl Context {
                 })
                 .collect::<Vec<Value>>()
         });
-        json!({ "notes": notes, "people": people, "text": self.text })
+        let records: Vec<Value> = self
+            .records
+            .iter()
+            .map(|r| {
+                json!({
+                    "extension": r.extension, "collection": r.collection,
+                    "id": r.id.to_string(), "updated_at": stamp(r.updated_at),
+                })
+            })
+            .collect();
+        json!({ "notes": notes, "people": people, "records": records, "text": self.text })
     }
 }
 
@@ -336,6 +402,10 @@ pub(crate) struct Reach {
     /// The `(extension, collection)` pairs the workflow's tools read or
     /// write, which a key copy for it needs no more than.
     pub(crate) collections: Vec<(String, String)>,
+    /// The end-to-end encrypted extension collections but People's whose
+    /// records the workflow's tools read or update, which a run its device
+    /// drives may be sent.
+    pub(crate) records: Vec<(String, String)>,
 }
 
 /// A toolbox of `tools` for working out what a workflow reaches.
@@ -395,6 +465,7 @@ pub(crate) async fn reach(
             changed_notes: true,
             people_sealed: false,
             collections: Vec::new(),
+            records: Vec::new(),
         });
     }
     let declared = extension_tools::declared(conn, account).await?;
@@ -428,7 +499,18 @@ pub(crate) async fn reach(
     let mut all = bare(every, pool, user);
     all.for_extension_workflow(conn, workflow).await?;
     let mut collections: Vec<(String, String)> = Vec::new();
+    let mut records: Vec<(String, String)> = Vec::new();
     for tool in &all.tools {
+        if let Some(d) = &tool.extension
+            && d.encrypted()
+            && (d.reads() || d.updates())
+            && !is_people(d)
+        {
+            let pair = (d.install.extension_id.clone(), d.collection());
+            if !records.contains(&pair) {
+                records.push(pair);
+            }
+        }
         let pair = match &tool.extension {
             Some(d) => (d.install.extension_id.clone(), d.collection()),
             // `search` reads plain columns only, so it needs no key.
@@ -452,13 +534,14 @@ pub(crate) async fn reach(
             .iter()
             .any(|t| t.extension.as_ref().is_some_and(|d| d.encrypted())),
         collections,
+        records,
     })
 }
 
 /// Whether a run of `workflow` that a device drives, or that was sent what
 /// a device decrypted, counts as having read encrypted data from its start:
 /// notes are end-to-end encrypted, or the workflow reaches People's people
-/// and they are.
+/// or another extension collection's records and they are.
 pub(crate) async fn reads_sealed(
     conn: &mut PgConnection,
     pool: &PgPool,
@@ -474,9 +557,8 @@ pub(crate) async fn reads_sealed(
     }
     Ok(match workflow {
         Some(workflow) => {
-            reach(conn, pool, account, user, workflow)
-                .await?
-                .people_sealed
+            let reach = reach(conn, pool, account, user, workflow).await?;
+            reach.people_sealed || !reach.records.is_empty()
         }
         None => false,
     })
@@ -487,6 +569,8 @@ pub(crate) struct Sent {
     notes: Vec<SentNote>,
     /// As the read tool answers them, without `updated_at`.
     people: Option<Vec<Value>>,
+    /// Each record's extension, collection and lowercase id.
+    records: Vec<(String, String, String)>,
     /// By lowercase id, the `updated_at` of each note and person as sent.
     read_at: HashMap<String, NaiveDateTime>,
     /// The tools `on_device` added, which `check` applies to.
@@ -554,9 +638,24 @@ impl Sent {
                     })
                     .collect()
             });
+        let records = stored
+            .get("records")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|r| {
+                let text = |key: &str| r.get(key).and_then(Value::as_str).map(str::to_string);
+                let id = text("id")?.to_lowercase();
+                if let Some(at) = unstamp(r.get("updated_at")) {
+                    read_at.insert(id.clone(), at);
+                }
+                Some((text("extension")?, text("collection")?, id))
+            })
+            .collect();
         Some(Self {
             notes,
             people,
+            records,
             read_at,
             added: Vec::new(),
             text,
@@ -566,6 +665,13 @@ impl Sent {
     fn note(&self, id: &str) -> Option<&SentNote> {
         let id = id.trim().to_lowercase();
         self.notes.iter().find(|note| note.id == id)
+    }
+
+    fn has_record(&self, extension: &str, collection: &str, id: &str) -> bool {
+        let id = id.trim().to_lowercase();
+        self.records
+            .iter()
+            .any(|(e, c, known)| e == extension && c == collection && *known == id)
     }
 
     fn person(&self, id: &str) -> Option<&Value> {
@@ -622,18 +728,35 @@ impl Toolbox {
                 self.tools.push(tool);
             }
         }
-        if sent.people.is_some() {
+        if sent.people.is_some() || !sent.records.is_empty() {
             for declared in extension_tools::declared(conn, account).await? {
-                // Without the text, the device answers reads itself.
-                if !is_people(&declared)
-                    || !declared.encrypted()
-                    || !(declared.updates() || (sent.text && declared.reads()))
-                    || self.tools.iter().any(|t| t.name == declared.name)
-                {
+                let note = if is_people(&declared) {
+                    // Without the text, the device answers reads itself.
+                    if sent.people.is_none()
+                        || !(declared.updates() || (sent.text && declared.reads()))
+                    {
+                        continue;
+                    }
+                    DEVICE_PERSON
+                } else {
+                    // The records are in the prompt, so only updates are added.
+                    let (extension, collection) =
+                        (&declared.install.extension_id, declared.collection());
+                    if !declared.updates()
+                        || !sent
+                            .records
+                            .iter()
+                            .any(|(e, c, _)| e == extension && *c == collection)
+                    {
+                        continue;
+                    }
+                    DEVICE_RECORD
+                };
+                if !declared.encrypted() || self.tools.iter().any(|t| t.name == declared.name) {
                     continue;
                 }
                 let mut tool = Tool::of_extension(declared);
-                tool.description = format!("{} {DEVICE_PERSON}", tool.description)
+                tool.description = format!("{} {note}", tool.description)
                     .chars()
                     .take(1_200)
                     .collect();
@@ -661,7 +784,17 @@ impl Toolbox {
             return Check::Other;
         };
         let id = args.get("id").map(params::to_s).unwrap_or_default();
-        if tool.extension.is_some() {
+        if let Some(declared) = &tool.extension {
+            if !is_people(declared) {
+                let collection = declared.collection();
+                return if sent.has_record(&declared.install.extension_id, &collection, &id) {
+                    Check::Sealed
+                } else {
+                    Check::Refused(format!(
+                        "You can change only the {collection} records inside <device_context>."
+                    ))
+                };
+            }
             return match sent.person(&id) {
                 Some(_) => Check::Sealed,
                 None => Check::Refused(
@@ -830,6 +963,71 @@ mod tests {
             parse(&large).err().unwrap().status(),
             StatusCode::PAYLOAD_TOO_LARGE
         );
+    }
+
+    #[test]
+    fn records_come_by_id_only_with_a_run_its_device_drives_and_only_of_collections_it_reaches() {
+        let (post, palette) = (Uuid::new_v4(), Uuid::new_v4());
+        let record = |id: Uuid, collection: &str| {
+            json!({
+                "extension": "studio", "collection": collection, "id": id.to_string(),
+                "updated_at": "2026-12-18T08:00:00.250Z",
+            })
+        };
+        let sent = json!({ "records": [record(post, "posts"), record(palette, "palettes")] });
+        let mut context = Context::parse_ids(Some(&sent), Tz::UTC).unwrap().unwrap();
+        context.narrow(&Reach {
+            notes: false,
+            people: false,
+            changed_notes: false,
+            people_sealed: false,
+            collections: vec![("studio".into(), "posts".into())],
+            records: vec![("studio".into(), "posts".into())],
+        });
+        assert!(!context.is_empty());
+        let kept = Sent::from_context(
+            json!({ "device_context": context.stored() })
+                .as_object()
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(kept.has_record("studio", "posts", &post.to_string().to_uppercase()));
+        assert!(!kept.has_record("studio", "palettes", &palette.to_string()));
+        assert!(!kept.has_record("other", "posts", &post.to_string()));
+        assert_eq!(
+            kept.read_at[&post.to_string()].to_string(),
+            "2026-12-18 08:00:00.250"
+        );
+
+        let mut with_data = record(post, "posts");
+        with_data["data"] = json!({ "caption": "POST-TEXT" });
+        let refused = |sent: Value, ids: bool| {
+            let parsed = if ids {
+                Context::parse_ids(Some(&sent), Tz::UTC)
+            } else {
+                Context::parse(Some(&sent), Tz::UTC)
+            };
+            match parsed {
+                Err(e) => e.status(),
+                Ok(_) => StatusCode::OK,
+            }
+        };
+        assert_eq!(
+            refused(json!({ "records": [with_data] }), true),
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+        assert_eq!(
+            refused(json!({ "records": [record(post, "posts")] }), false),
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+        let mut nameless = record(post, "posts");
+        nameless["collection"] = json!(" ");
+        let many: Vec<Value> = (0..=MAX_RECORDS)
+            .map(|_| record(Uuid::new_v4(), "posts"))
+            .collect();
+        for sent in [json!({ "records": [nameless] }), json!({ "records": many })] {
+            assert_eq!(refused(sent, true), StatusCode::UNPROCESSABLE_ENTITY);
+        }
     }
 
     #[tokio::test]

@@ -87,18 +87,30 @@ pub async fn approval(api: &Api, device: &SecretKey) -> Result<Approval, String>
     }
 }
 
+/// One collection's keys by version.
+pub type Versions = HashMap<u32, Zeroizing<Vec<u8>>>;
+
 /// The notes keys by version, and the workspace they belong to.
 pub struct Keys {
     pub account_id: String,
-    pub pages: HashMap<u32, Zeroizing<Vec<u8>>>,
-    /// People's people, when they are end-to-end encrypted.
-    pub people: HashMap<u32, Zeroizing<Vec<u8>>>,
+    pub pages: Versions,
+    /// Each end-to-end encrypted extension collection's keys, by
+    /// `(extension, collection)`.
+    pub records: HashMap<(String, String), Versions>,
 }
 
 impl Keys {
     /// Notes are end-to-end encrypted in this workspace.
     pub fn sealed(&self) -> bool {
         !self.pages.is_empty()
+    }
+
+    /// This runner holds a key for the extension's collection, which is
+    /// then end-to-end encrypted.
+    pub fn holds(&self, extension: &str, collection: &str) -> bool {
+        self.records
+            .get(&(extension.to_string(), collection.to_string()))
+            .is_some_and(|held| !held.is_empty())
     }
 
     /// A sealed page's `{ title, body }`, or `None` when it does not open.
@@ -118,8 +130,10 @@ impl Keys {
     ) -> Option<Zeroizing<Vec<u8>>> {
         let held = match (extension, collection) {
             (CORE, PAGES) => &self.pages,
-            (PEOPLE, PEOPLE) => &self.people,
-            _ => return None,
+            (CORE, _) => return None,
+            _ => self
+                .records
+                .get(&(extension.to_string(), collection.to_string()))?,
         };
         let key = held.get(&version)?;
         let aad = messages::record_aad(&self.account_id, extension, collection, id, version);
@@ -193,7 +207,7 @@ pub async fn load(api: &Api, device: &SecretKey, pin: &Pin) -> Result<Keys, Stri
         .collect();
     let mut account_id = String::new();
     let mut pages = HashMap::new();
-    let mut people = HashMap::new();
+    let mut records: HashMap<(String, String), Versions> = HashMap::new();
     for g in identity
         .get("collection_keys")
         .and_then(Value::as_array)
@@ -201,11 +215,9 @@ pub async fn load(api: &Api, device: &SecretKey, pin: &Pin) -> Result<Keys, Stri
         .flatten()
     {
         let (extension, collection) = (text(g, "extension_id"), text(g, "collection"));
-        let held = match (extension, collection) {
-            (CORE, PAGES) => &mut pages,
-            (PEOPLE, PEOPLE) => &mut people,
-            _ => continue,
-        };
+        if extension == CORE && collection != PAGES {
+            continue;
+        }
         if !ids.contains(&text(g, "id")) || text(g, "identity_key_id") != current.id {
             continue;
         }
@@ -251,12 +263,19 @@ pub async fn load(api: &Api, device: &SecretKey, pin: &Pin) -> Result<Keys, Stri
         };
         if key.len() == crypto::KEY_BYTES {
             account_id = account.to_string();
+            let held = if extension == CORE {
+                &mut pages
+            } else {
+                records
+                    .entry((extension.to_string(), collection.to_string()))
+                    .or_default()
+            };
             held.insert(version, key);
         }
     }
     Ok(Keys {
         account_id,
         pages,
-        people,
+        records,
     })
 }

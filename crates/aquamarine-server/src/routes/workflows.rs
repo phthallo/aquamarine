@@ -1064,11 +1064,12 @@ async fn index(
 }
 
 /// What a device sends when it runs an extension's workflow:
-/// `{ extension, notes, people, changed_notes, collections }`, whether the
-/// run may be offered tools for the notes tagged with the extension's id and
-/// for People, whether it is sent the changed notes, and the
+/// `{ extension, notes, people, changed_notes, collections, records }`,
+/// whether the run may be offered tools for the notes tagged with the
+/// extension's id and for People, whether it is sent the changed notes, the
 /// `[extension, collection]` pairs its tools reach, which a key copy needs no
-/// more than. Null for any other workflow, which is sent the changed notes.
+/// more than, and those of them end-to-end encrypted whose records the
+/// device sends. Null for any other workflow, which is sent the changed notes.
 async fn device_context<C>(
     conn: &mut PgConnection,
     pool: &PgPool,
@@ -1088,6 +1089,7 @@ async fn device_context<C>(
         "people": reach.people,
         "changed_notes": reach.changed_notes,
         "collections": reach.collections,
+        "records": reach.records,
     }))
 }
 

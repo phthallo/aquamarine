@@ -10,6 +10,18 @@ const desktop = vi.hoisted(() => ({ on: false }));
 vi.mock("../src/platform.js", async (original) => ({ ...(await original<object>()), inTauri: () => desktop.on }));
 const nativeFetch = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/plugin-http", () => ({ fetch: nativeFetch }));
+// What a running extension decrypts, by "extension/collection": the host's
+// own reading is covered with its keys elsewhere.
+const opened = vi.hoisted(() => ({ records: null as Record<string, { id: string; data: Record<string, unknown>; updated_at: string }[]> | null }));
+vi.mock("../src/extensions/hosts.js", async (original) => {
+  const real = await original<typeof import("../src/extensions/hosts")>();
+  return {
+    ...real,
+    hostFor: (store: Parameters<typeof real.hostFor>[0]) => opened.records
+      ? { sealedPeople: async () => null, sealedRecords: async (e: string, c: string) => opened.records![`${e}/${c}`] ?? null }
+      : real.hostFor(store)
+  };
+});
 
 const due = { enabled: true, failures: 0, last_run: null, next_run_at: null, starts: [{ id: "s1", kind: "schedule", days: "daily", run_at: "06:00", every_hours: null, on_record: null, on_action: null }], conditions: null, runs_on: "device", due: true };
 const provider = (kind: string, endpoint: string) => ({ id: "p1", name: "Model", kind, base_url: null, endpoint, model: "m", selected: true, key_set: true, key_hint: "cret" });
@@ -278,5 +290,52 @@ describe("device workflows", () => {
 
     const later = await notesSince(store, at(50), now);
     expect(later.notes.map((n) => n.id)).toEqual(["n1"]);
+  });
+
+  it("sends the provider the encrypted records of the collections the server names, newest first and leaving out one too long to send whole, and the server their ids only", async () => {
+    const server = fakeServer({
+      workflows: [{
+        ...due, id: "d1", name: "Get posts ready", instructions: "Caption", since: null,
+        device_context: { extension: "studio", notes: false, people: false, changed_notes: false, collections: [["studio", "posts"], ["studio", "palettes"]], records: [["studio", "posts"]] }
+      }],
+      providerKey: { kind: "openai", base_url: "https://api.openai.com/v1", model: "m", api_key: "sk-test-secret" }
+    });
+    const ai = fakeAi(server, [], { saved: true, aiProviders: [provider("openai", "https://api.openai.com/v1")] });
+    const toProvider: any[] = [];
+    const fetch: typeof ai.fetch = (input: unknown, init?: any) => {
+      if (String(input).startsWith("https://s/")) return ai.fetch(input, init);
+      toProvider.push(JSON.parse(init.body));
+      return Promise.resolve(Response.json(formats[1].answers[1]));
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    server.me.user.ai_enabled = true;
+    await store.refresh();
+    opened.records = {
+      "studio/posts": [
+        { id: "older", data: { title: "Older POST-TEXT", caption: "" }, updated_at: "2026-12-17T08:00:00Z" },
+        { id: "long", data: { title: "x".repeat(4_000) }, updated_at: "2026-12-19T08:00:00Z" },
+        { id: "newer", data: { title: "Launch", where: "Bluesky" }, updated_at: "2026-12-18T08:00:00Z" }
+      ],
+      "studio/palettes": [{ id: "unreached", data: { name: "PALETTE-TEXT" }, updated_at: "2026-12-18T08:00:00Z" }]
+    };
+    try {
+      await runDueWorkflows(store);
+    } finally {
+      opened.records = null;
+    }
+
+    const started = server.state.requests.filter((r: { method: string; path: string }) => r.method === "POST" && r.path === "/workflows/d1/run").map((r: { body: any }) => r.body);
+    expect(started.map((b: any) => b.context)).toEqual([{ records: [
+      { extension: "studio", collection: "posts", id: "newer", updated_at: "2026-12-18T08:00:00Z" },
+      { extension: "studio", collection: "posts", id: "older", updated_at: "2026-12-17T08:00:00Z" }
+    ] }]);
+    expect(toProvider[0].messages[1].content).toContain([
+      "<record extension=\"studio\" collection=\"posts\" id=\"newer\">{\"title\":\"Launch\",\"where\":\"Bluesky\"}</record>",
+      "<record extension=\"studio\" collection=\"posts\" id=\"older\">{\"title\":\"Older POST-TEXT\",\"caption\":\"\"}</record>",
+      "</device_context>"
+    ].join("\n"));
+    expect(JSON.stringify(toProvider)).not.toContain("PALETTE-TEXT");
+    expect(JSON.stringify([server.state.requests, ai.requests])).not.toContain("POST-TEXT");
+    store.stop();
   });
 });

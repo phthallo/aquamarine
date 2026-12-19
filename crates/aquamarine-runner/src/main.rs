@@ -8,6 +8,7 @@ mod keys;
 mod notes;
 mod people;
 mod provider;
+mod records;
 mod store;
 mod waiting;
 

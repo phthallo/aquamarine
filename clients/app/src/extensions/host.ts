@@ -2392,6 +2392,17 @@ export class ExtensionHost extends EventTarget {
     });
   }
 
+  // An extension collection's records as a device workflow run is sent them,
+  // decrypted here. Null unless the extension runs here and the collection is
+  // end-to-end encrypted, which is when the server cannot read them.
+  async sealedRecords(extension: string, collection: string) {
+    const ext = this.running.get(extension);
+    const keys = ext && await this.collectionKeys(ext, collection);
+    if (!ext || !keys) return null;
+    const rows = await keys.openAll(await keys.readAll(ext.api, extension, collection));
+    return rows.map((row) => ({ id: row.id, data: (row.data ?? {}) as Record<string, unknown>, updated_at: row.updated_at }));
+  }
+
   // Storage helpers ----------------------------------------------------------
 
   private list(key: string): string[] {

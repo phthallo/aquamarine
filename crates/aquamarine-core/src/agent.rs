@@ -444,11 +444,23 @@ pub struct ContextPerson {
     pub person: String,
 }
 
+/// A record of an end-to-end encrypted extension collection in the run's
+/// `<device_context>`. `record` is its data as the client's `JSON.stringify`
+/// writes it, as for [`ContextPerson`].
+pub struct ContextRecord {
+    pub extension: String,
+    pub collection: String,
+    pub id: String,
+    pub record: String,
+}
+
 /// The records a device sends with a run besides the changed notes. Sent
-/// when it has notes or People was read, even when that found nobody.
+/// when it has notes or records, or People was read, even when that found
+/// nobody.
 pub struct DeviceContext {
     pub notes: Vec<ContextNote>,
     pub people: Option<Vec<ContextPerson>>,
+    pub records: Vec<ContextRecord>,
 }
 
 /// What follows the instructions in a device-driven run's first user
@@ -518,6 +530,12 @@ pub fn device_run_text(
         for p in context.people.iter().flatten() {
             parts.push(format!("<person id=\"{}\">{}</person>", p.id, p.person));
         }
+        for r in &context.records {
+            parts.push(format!(
+                "<record extension=\"{}\" collection=\"{}\" id=\"{}\">{}</record>",
+                r.extension, r.collection, r.id, r.record
+            ));
+        }
         parts.push("</device_context>".to_string());
         text.push_str(&parts.join("\n"));
     }
@@ -530,6 +548,69 @@ pub fn device_run_text(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The fixture `device_workflows.test.ts` checks `deviceRunText` against
+    /// too, so the device's and the runner's first message stay the same.
+    #[test]
+    fn a_device_run_text_matches_the_fixture_the_app_shares() {
+        let f: Value =
+            serde_json::from_str(include_str!("../tests/fixtures/device_run_text.json")).unwrap();
+        let s = |v: &Value, key: &str| v[key].as_str().unwrap().to_string();
+        let list = |v: &Value| v.as_array().unwrap().clone();
+        let notes: Vec<DeviceNote> = list(&f["notes"])
+            .iter()
+            .map(|n| DeviceNote {
+                id: s(n, "id"),
+                title: s(n, "title"),
+                body: s(n, "body"),
+                updated_at: Some(s(n, "updated_at")),
+            })
+            .collect();
+        let c = &f["context"];
+        let context = DeviceContext {
+            notes: list(&c["notes"])
+                .iter()
+                .map(|n| ContextNote {
+                    id: s(n, "id"),
+                    title: s(n, "title"),
+                    body: s(n, "body"),
+                    cut: n["cut"].as_bool().unwrap(),
+                })
+                .collect(),
+            people: Some(
+                list(&c["people"])
+                    .iter()
+                    .map(|p| ContextPerson {
+                        id: s(p, "id"),
+                        person: s(p, "person"),
+                    })
+                    .collect(),
+            ),
+            records: list(&c["records"])
+                .iter()
+                .map(|r| ContextRecord {
+                    extension: s(r, "extension"),
+                    collection: s(r, "collection"),
+                    id: s(r, "id"),
+                    record: s(r, "record"),
+                })
+                .collect(),
+        };
+        let zone: Tz = s(&f, "time_zone").parse().unwrap();
+        let now = chrono::DateTime::parse_from_rfc3339(&s(&f, "now"))
+            .unwrap()
+            .naive_utc();
+        let text = device_run_text(
+            &s(&f, "instructions"),
+            f["since"].as_str(),
+            f["more"].as_bool().unwrap(),
+            &notes,
+            Some(&context),
+            f["memory"].as_str(),
+            &now_line(zone, now),
+        );
+        assert_eq!(text, s(&f, "expected"));
+    }
 
     #[test]
     fn openai_arguments_that_are_not_json_are_kept_unparsed() {

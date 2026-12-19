@@ -1196,7 +1196,9 @@ export interface WorkflowWriter { id: string; name: string; scopes: string; full
 // and People's people, as far as the extension's scopes reach; the notes
 // changed since its last run, which only `read:notes` allows; and the
 // `[extension_id, collection]` pairs the workflow's tools reach.
-export interface DeviceContextReach { extension: string; notes: boolean; people: boolean; changed_notes: boolean; collections?: [string, string][] }
+// `records`: the end-to-end encrypted extension collections, People's aside,
+// whose records a run this device drives is sent.
+export interface DeviceContextReach { extension: string; notes: boolean; people: boolean; changed_notes: boolean; collections?: [string, string][]; records?: [string, string][] }
 
 // A tool as the server offers it, in Anthropic's format.
 export interface DeviceTool { name: string; description: string; input_schema: Record<string, unknown> }
@@ -1252,12 +1254,14 @@ export interface DeviceNote { id: string; title: string; body: string; updated_a
 export interface DeviceContext {
   notes?: { id: string; title: string; body: string; cut: boolean; updated_at: string }[];
   people?: { id: string; name: string; close: Record<string, unknown> | null; updated_at: string }[];
+  records?: { extension: string; collection: string; id: string; data: Record<string, unknown>; updated_at: string }[];
 }
 
 // A DeviceContext without its text, for a run this device drives.
 export interface DeviceContextIds {
   notes?: { id: string; cut: boolean; updated_at: string }[] | undefined;
   people?: { id: string; updated_at: string }[] | undefined;
+  records?: { extension: string; collection: string; id: string; updated_at: string }[] | undefined;
 }
 
 // `expires_at` is on the workspace's clock with its offset. `expired`: the

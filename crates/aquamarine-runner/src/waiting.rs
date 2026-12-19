@@ -476,7 +476,7 @@ mod tests {
         let keys = Keys {
             account_id: "acct".into(),
             pages: HashMap::from([(1, Zeroizing::new(vec![7u8; 32]))]),
-            people: HashMap::new(),
+            records: HashMap::new(),
         };
         let ws = Workspace {
             listed: Vec::new(),

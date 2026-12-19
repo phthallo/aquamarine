@@ -1,13 +1,15 @@
 //! The notes a run reads, chosen and cut as `notesSince`, `deviceContext`,
 //! `memoryNotes` and `sealedMemory` in `clients/app/src/device_workflows.ts`
 //! and `store.ts` choose them. Lengths count code points, as the server does.
-use aquamarine_core::agent::{ContextNote, ContextPerson, DeviceContext, DeviceNote};
+use aquamarine_core::agent::{
+    ContextNote, ContextPerson, ContextRecord, DeviceContext, DeviceNote,
+};
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 
 use crate::api::{self, Api};
 use crate::keys::Keys;
-use crate::people;
+use crate::{people, records};
 
 pub const MAX_NOTES: usize = 40;
 const NOTE_CHARS: usize = 20_000;
@@ -17,6 +19,8 @@ const CONTEXT_CHARS: usize = 100_000;
 const TITLE_CHARS: usize = 400;
 const MAX_PEOPLE: usize = 500;
 const NAME_CHARS: usize = 200;
+const MAX_RECORDS: usize = 200;
+const RECORD_CHARS: usize = 4_000;
 const MEMORY_LIMIT: usize = 2_000;
 const FIRST_RUN_DAYS: i64 = 30;
 /// `GET /pages` answers this many notes at a time.
@@ -283,16 +287,20 @@ pub struct Context {
     /// Read when the workflow reaches People's people and they are sealed,
     /// even when there are none.
     pub people: Option<Vec<(ContextPerson, String)>>,
+    pub records: Vec<(ContextRecord, String)>,
 }
 
 impl Context {
     /// What goes in the prompt, `None` when nothing does.
     pub fn prompt(self) -> Option<DeviceContext> {
-        (!self.notes.is_empty() || self.people.is_some()).then(|| DeviceContext {
-            notes: self.notes.into_iter().map(|(n, _)| n).collect(),
-            people: self
-                .people
-                .map(|people| people.into_iter().map(|(p, _)| p).collect()),
+        (!self.notes.is_empty() || self.people.is_some() || !self.records.is_empty()).then(|| {
+            DeviceContext {
+                notes: self.notes.into_iter().map(|(n, _)| n).collect(),
+                people: self
+                    .people
+                    .map(|people| people.into_iter().map(|(p, _)| p).collect()),
+                records: self.records.into_iter().map(|(r, _)| r).collect(),
+            }
         })
     }
 
@@ -314,6 +322,20 @@ impl Context {
                 people
                     .iter()
                     .map(|(p, at)| json!({ "id": p.id, "updated_at": at }))
+                    .collect(),
+            );
+        }
+        if !self.records.is_empty() {
+            out.insert(
+                "records".into(),
+                self.records
+                    .iter()
+                    .map(|(r, at)| {
+                        json!({
+                            "extension": r.extension, "collection": r.collection,
+                            "id": r.id, "updated_at": at,
+                        })
+                    })
                     .collect(),
             );
         }
@@ -365,6 +387,51 @@ pub async fn context(
             ));
         }
         out.people = Some(sent);
+    }
+    out.records = context_records(api, keys, reach, &mut total).await?;
+    Ok(out)
+}
+
+/// The records of each end-to-end encrypted extension collection the
+/// workflow's tools reach (`records`), newest first. A record too long to
+/// send whole is left out, as cut JSON would not parse.
+async fn context_records(
+    api: &Api,
+    keys: &Keys,
+    reach: &Value,
+    total: &mut usize,
+) -> api::Result<Vec<(ContextRecord, String)>> {
+    let mut out = Vec::new();
+    let pairs = reach
+        .get("records")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|pair| Some((pair.get(0)?.as_str()?, pair.get(1)?.as_str()?)));
+    for (extension, collection) in pairs {
+        let Some(mut found) = records::opened(api, keys, extension, collection).await? else {
+            continue;
+        };
+        found.sort_by_key(|r| std::cmp::Reverse(millis(&r.updated_at)));
+        for row in found {
+            let size = length(&row.json);
+            if out.len() == MAX_RECORDS {
+                return Ok(out);
+            }
+            if size > RECORD_CHARS || *total + size > CONTEXT_CHARS {
+                continue;
+            }
+            *total += size;
+            out.push((
+                ContextRecord {
+                    extension: extension.to_string(),
+                    collection: collection.to_string(),
+                    id: row.id,
+                    record: row.json,
+                },
+                row.updated_at,
+            ));
+        }
     }
     Ok(out)
 }

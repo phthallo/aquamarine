@@ -8,6 +8,7 @@ mod auth;
 mod authenticator;
 mod calendar;
 mod context;
+mod device_records;
 mod diagnostics;
 mod extensions;
 mod focus;
@@ -86,6 +87,7 @@ pub fn all() -> Vec<Case> {
         activity::CASES,
         working::CASES,
         workflow_versions::CASES,
+        device_records::CASES,
     ]
     .into_iter()
     .flat_map(|cases| cases.iter().copied())

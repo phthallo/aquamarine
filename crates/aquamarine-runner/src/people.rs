@@ -5,9 +5,7 @@ use serde_json::Value;
 
 use crate::api::{self, Api};
 use crate::keys::{Keys, PEOPLE};
-
-/// `GET /extensions/people/records/people` answers this many at a time.
-const RECORDS: usize = 500;
+use crate::records;
 
 pub struct Person {
     pub id: String,
@@ -20,52 +18,28 @@ pub struct Person {
 /// Every person, newest first; `None` when People's people are not sealed
 /// or this runner holds no key for them.
 pub async fn read(api: &Api, keys: &Keys) -> api::Result<Option<Vec<Person>>> {
-    if keys.people.is_empty() {
+    let Some(opened) = records::opened(api, keys, PEOPLE, PEOPLE).await? else {
         return Ok(None);
-    }
-    let mut out = Vec::new();
-    for offset in (0..).step_by(RECORDS) {
-        let rows = api
-            .get(&format!(
-                "/extensions/{PEOPLE}/records/{PEOPLE}?limit={RECORDS}&offset={offset}"
-            ))
-            .await?;
-        let rows = rows.as_array().cloned().unwrap_or_default();
-        for row in &rows {
-            let text = |key: &str| row.get(key).and_then(Value::as_str).unwrap_or("");
-            let version = row
-                .get("key_version")
-                .and_then(Value::as_u64)
-                .and_then(|v| u32::try_from(v).ok());
-            let (Some(ciphertext), Some(version)) =
-                (row.get("ciphertext").and_then(Value::as_str), version)
-            else {
-                continue;
-            };
-            let Some(plain) = keys.open(PEOPLE, PEOPLE, text("id"), version, ciphertext) else {
-                continue;
-            };
-            let Ok(json) = std::str::from_utf8(&plain) else {
-                continue;
-            };
-            let parsed: Value = serde_json::from_str(json).unwrap_or(Value::Null);
-            let name = parsed.get("name").and_then(Value::as_str).unwrap_or("");
-            let close = match parsed.get("close") {
-                Some(Value::Object(_)) => member(json, "close").unwrap_or("null"),
-                _ => "null",
-            };
-            out.push(Person {
-                id: text("id").to_string(),
-                name: name.to_string(),
-                close: close.to_string(),
-                updated_at: text("updated_at").to_string(),
-            });
-        }
-        if rows.len() < RECORDS {
-            break;
-        }
-    }
-    Ok(Some(out))
+    };
+    Ok(Some(
+        opened
+            .into_iter()
+            .map(|row| {
+                let parsed: Value = serde_json::from_str(&row.json).unwrap_or(Value::Null);
+                let name = parsed.get("name").and_then(Value::as_str).unwrap_or("");
+                let close = match parsed.get("close") {
+                    Some(Value::Object(_)) => member(&row.json, "close").unwrap_or("null"),
+                    _ => "null",
+                };
+                Person {
+                    id: row.id,
+                    name: name.to_string(),
+                    close: close.to_string(),
+                    updated_at: row.updated_at,
+                }
+            })
+            .collect(),
+    ))
 }
 
 /// The text of the value of `key` in the JSON object `json`, as it was
