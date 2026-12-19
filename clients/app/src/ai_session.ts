@@ -844,6 +844,7 @@ const CORE: Record<string, [string, string]> = {
   tasks_pause: ["Pause", "task"], tasks_resume: ["Resume", "task"], tasks_unschedule: ["Unschedule", "task"], tasks_schedule: ["Plan", "task"],
   events_create: ["Add", "event"], events_update: ["Change", "event"], events_delete: ["Delete", "event"],
   notes_create: ["Add", "note"], notes_update: ["Edit", "note"], notes_append: ["Edit", "note"], notes_upsert: ["Edit", "note"], notes_replace_section: ["Edit", "note"], notes_move: ["Move", "note"], notes_archive: ["Archive", "note"],
+  notes_replace_line: ["Edit", "line"], notes_insert_after: ["Add", "line"],
   notes_restore: ["Restore", "note"], notes_publish: ["Publish", "note"], notes_unpublish: ["Unpublish", "note"],
   projects_create: ["Add", "project"], projects_update: ["Change", "project"], projects_archive: ["Archive", "project"],
   routines_start: ["Start", "routine"], routines_advance: ["Advance", "routine"], routines_defer: ["Defer", "routine step"],

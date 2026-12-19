@@ -74,17 +74,20 @@ describe("Needs you", () => {
     expect(server.state.tasks.map((t: { title: string }) => t.title)).not.toContain("Call the bank");
   });
 
-  it("names merges by their verb, not by the words their summaries quote", async () => {
+  it("names merges and line edits by their verb, not by the words their summaries quote", async () => {
     const merges = [
       { id: "m1", run_id: "rm", workflow_name: "Merge finder", tool: "notes_merge", summary: "Merge “Hall booking” into “Hackathon plan”: 1 line moves, 1 link changes", arguments: { id: "p1", from: "p2" } },
       { id: "m2", run_id: "rm", workflow_name: "Merge finder", tool: "tasks_merge", summary: "Merge task “book venue.” into “Book venue”", arguments: { id: "t1", from: "t2" } },
-      { id: "m3", run_id: "rt", workflow_name: "Homes and tags", tool: "tags_merge", summary: "Merge tag “#meeting” into “#meetings”: 1 record", arguments: { from: "meeting", into: "meetings" } }
+      { id: "m3", run_id: "rt", workflow_name: "Homes and tags", tool: "tags_merge", summary: "Merge tag “#meeting” into “#meetings”: 1 record", arguments: { from: "meeting", into: "meetings" } },
+      { id: "l1", run_id: "rl", workflow_name: "Contradiction check", tool: "notes_replace_line", summary: "Edit “Spring hackathon”: “Venue: Northside Hall.”", arguments: { id: "p1", line: "Venue TBD.", text: "Venue: Northside Hall." } },
+      { id: "l2", run_id: "rl", workflow_name: "Contradiction check", tool: "notes_insert_after", summary: "Add to “Spring hackathon”: “Both halls have lifts.”", arguments: { id: "p1", after: "Venue TBD.", text: "Both halls have lifts." } }
     ];
     const { cards } = await open(merges);
-    await vi.waitFor(() => expect(cards()).toHaveLength(5));
+    await vi.waitFor(() => expect(cards()).toHaveLength(6));
     const card = (text: string) => cards().find((c) => c.textContent!.includes(text))!;
     expect(card("Hall booking").querySelector(".uc-decide .accept")!.textContent).toBe("Merge all");
     expect(card("Hall booking").textContent).toContain("Merge 1 note · merge 1 task");
+    expect(card("Northside Hall").textContent).toContain("Edit 1 line · add 1 line");
     expect(card("#meeting").querySelector(".uc-decide .accept")!.textContent).toBe("Merge");
   });
 
