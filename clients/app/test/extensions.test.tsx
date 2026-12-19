@@ -131,9 +131,11 @@ describe("manifest", () => {
     const bp = (more: Record<string, unknown>) => ({ ...base, blueprints: [{ id: "starter", name: "Starter", ...more }] });
     expect(validateManifest(MANIFEST).blueprints).toEqual([]);
     expect(validateManifest(bp({ notes: [{ title: "Weekly review", body: "## {{date}}", folder: "Reviews/Weekly", template: true }], workflows: ["brief"] })).blueprints).toEqual([{
-      id: "starter", name: "Starter", description: "", projects: [], tasks: [], routines: [], workflows: ["brief"],
+      id: "starter", name: "Starter", description: "", projects: [], tasks: [], routines: [], workflows: ["brief"], views: [],
       notes: [{ title: "Weekly review", body: "## {{date}}", folder: "Reviews/Weekly", template: true, icon: null }]
     }]);
+    // Views are checked when previewed, so a bad one does not refuse the extension.
+    expect(validateManifest(bp({ views: [{ name: "Board", source: { kind: "records", collection: "missing" } }] })).blueprints[0].views).toHaveLength(1);
     expect(() => validateManifest(bp({}))).toThrow(/blueprint starter adds nothing/);
     expect(() => validateManifest(bp({ notes: [{ title: "A", folder: "Reviews//Weekly" }] }))).toThrow(/empty folder name/);
     expect(() => validateManifest(bp({ tasks: [{ title: "Book van", project: "Home" }] }))).toThrow(/must name one of its "projects"/);
@@ -1931,7 +1933,11 @@ describe("the aquamarine object", () => {
       projects: ["Home"],
       tasks: [{ title: "Book van", project: "Home", checklist: ["Get a quote"] }],
       routines: [{ name: "Evening", days: ["monday"], steps: [{ name: "Tidy", minutes: 10 }] }],
-      workflows: ["brief"]
+      workflows: ["brief"],
+      views: [
+        { name: "Home board", source: { kind: "tasks" }, kind: "board", group: "column", filter: { status: "open", tag: "home" } },
+        { name: "Broken", source: { kind: "tasks" }, columns: ["renews"] }
+      ]
     };
     const { server, store } = await running("", [], { workflows: [brief], blueprints: [blueprint] });
     const nav = { page: vi.fn() };
@@ -1942,13 +1948,18 @@ describe("the aquamarine object", () => {
     pick.click();
     const sheet = await vi.waitFor(() => found(document.querySelector<HTMLElement>(".imp-sheet")));
     // The folder is no row of its own: it comes with the note in it.
-    expect([...sheet.querySelectorAll(".imp-row .n")].map((n) => n.textContent)).toEqual(["Weekly review", "Home", "Book van", "Evening", "Morning brief"]);
+    expect([...sheet.querySelectorAll(".imp-row .n")].map((n) => n.textContent)).toEqual(["Weekly review", "Home", "Book van", "Evening", "Morning brief", "Home board"]);
+    expect(sheet.querySelector(".imp-group")!.textContent).toBe("Saved views");
+    // A view the app could not show is left out with a line; the rest still comes.
+    expect(sheet.querySelector(".imp-refused")!.textContent).toBe("Saved view “Broken” left out: unknown field “renews”.");
     // Leaving out the project leaves out its task with it.
     const ticks = [...sheet.querySelectorAll<HTMLInputElement>(".uc-tick")];
     ticks[1].click();
-    expect(ticks.map((t) => t.checked)).toEqual([true, false, false, true, true]);
-    [...sheet.querySelectorAll("button")].find((b) => b.textContent === "Accept 3")!.click();
+    expect(ticks.map((t) => t.checked)).toEqual([true, false, false, true, true, true]);
+    [...sheet.querySelectorAll("button")].find((b) => b.textContent === "Accept 4")!.click();
     await done;
+    const views = () => Object.values((store.preferences.saved_views ?? {}) as Record<string, { name: string }>);
+    expect(views()).toEqual([expect.objectContaining({ name: "Home board", source: { kind: "tasks" }, kind: "board", group: "column", filter: { status: "open", tag: "home" } })]);
     const template = store.templates.find((t) => t.title === "Weekly review")!;
     expect(store.pages.get(template.parent_id!)).toMatchObject({ title: "Reviews", kind: "folder" });
     expect(server.state.projects.map((p: { name: string }) => p.name)).not.toContain("Home");
@@ -1963,6 +1974,7 @@ describe("the aquamarine object", () => {
     await vi.waitFor(() => expect(server.state.workflows.map((w: { enabled: boolean }) => w.enabled)).toEqual([false]));
     await vi.waitFor(() => expect(server.state.routines).toEqual([]));
     expect(server.state.pages.find((p: { id: string }) => p.id === template.id).archived_at).toBeTruthy();
+    expect(views()).toEqual([]);
   });
 
   it("runs the extension's code against the same checks", async () => {

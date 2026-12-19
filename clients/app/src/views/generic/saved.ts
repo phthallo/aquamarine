@@ -69,6 +69,19 @@ export function createView(store: Store, given: ViewPatch & Pick<SavedView, "nam
   return view;
 }
 
+// Saves several views in one write with no notice, for a change set whose
+// own Undo takes them back with removeViews. Answers their ids.
+export async function addViews(store: Store, views: Omit<SavedView, "id" | "created_at">[]): Promise<string[]> {
+  const at = new Date().toISOString();
+  const made = views.map((v) => ({ ...v, id: newId(), created_at: at }));
+  await write(store, (map) => { for (const view of made) map[view.id] = stored(view); });
+  return made.map((v) => v.id);
+}
+
+export async function removeViews(store: Store, ids: string[]) {
+  if (ids.length) await write(store, (map) => { for (const id of ids) delete map[id]; });
+}
+
 // A change to a view's settings; a key set to undefined is cleared.
 export type ViewPatch = { [K in Exclude<keyof SavedView, "id" | "created_at">]?: SavedView[K] | undefined };
 

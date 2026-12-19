@@ -62,7 +62,7 @@ Only the two placeholders are replaced. Text such as `{{time}}` stays as typed. 
 
 ### Templates from extensions
 
-An extension's manifest may declare `blueprints`: named sets of notes (any of them marked as templates, with a folder and icon), projects, tasks with checklist steps, routines and the extension's own workflows ([extension guide](../../extensions/guide.md)). A blueprint is offered in two places while the extension is enabled:
+An extension's manifest may declare `blueprints`: named sets of notes (any of them marked as templates, with a folder and icon), projects, tasks with checklist steps, routines, the extension's own workflows and saved views ([extension guide](../../extensions/guide.md)). A blueprint is offered in two places while the extension is enabled:
 
 - In the template picker, under the extension's name, when it holds a template note whose title is not yet among the member's templates. Its row shows a template icon and the blueprint's name.
 - In the extension's Details dialog in Settings › Extensions, as a row with its name, description and an "Add" button, whether or not it holds a template.
@@ -71,7 +71,7 @@ Choosing one opens the same change-set dialog as an import ([import and export](
 
 What a blueprint adds belongs to the member: its template notes are ordinary notes with the template mark, which they may edit, rename or stop using as templates. Turning the extension off or removing it leaves them. The member's own templates stay pages with the mark; blueprints are only a way for an extension to hand some over.
 
-Saved views are not part of a blueprint yet.
+A blueprint may also hold [saved views](../tasks/saved-views.md), each with a name, a source (tasks, notes, events or one of the extension's own collections), a layout and the settings a saved view keeps: the grouping, dates, columns, picture, card line, value, sort, and a filter for tasks or a tag for events. They come last in the dialog, one ticked row each with its source and layout ("Subscriptions · Table"), under a "Saved views" heading when other rows come before them. A view saved under the same name and source is left out. A view the app cannot show, such as one naming a collection the extension does not declare, a field its source lacks or a text field as a calendar's date, is left out with one muted line under the list that names it and says why, such as "Saved view “Next renewals” left out: unknown field “renews”."; the rest of the blueprint is still offered. When nothing else is new, the notice says so and names the left-out views. Accepting saves the ticked views in one change to the member's saved views, and the blueprint's "Undo" deletes them with everything else. Views past the limit of 100 are left out the same way. Subscriptions ships one such blueprint, "Renewal views": a "Renewal checklist" note in a Subscriptions folder, a table of subscriptions sorted by next renewal and a board by category. The note keeps the manifest valid for an app from before blueprint views, which would refuse a blueprint holding only views.
 
 > Design note. The picker had three candidate layouts for blueprints: (A) a group per extension under the member's templates, (B) one "More from extensions" link at the foot of the picker opening a second list, and (C) offers shown only in the empty state. A was picked: it is one list with one focal point, needs no extra step, and groups by source as other note apps' galleries do. B hid offers behind a step and added a second control; C offered nothing once the member had one template.
 

@@ -2,9 +2,11 @@
 // Attachments go up first so the notes can point at the names a clash gave
 // them; then folders and notes, outer ones first, in batches (sealed on this
 // device where notes are encrypted); then projects, tasks with their
-// subtasks, routines and workflows through the usual writes.
+// subtasks, routines and workflows through the usual writes; saved views
+// last, in one write to the member's preference.
 import { renameLinks } from "../attachments";
 import type { Store } from "../store";
+import { addViews, removeViews } from "../views/generic/saved";
 import type { NewPage } from "../store/imports";
 import { foldersFor, type ChangeSetPlan, type Parent } from "./plan";
 
@@ -16,6 +18,7 @@ export interface Applied {
   tasks: string[];
   routines: string[];
   workflows: string[];
+  views: string[];
   files: { added: number; failed: number };
 }
 
@@ -24,7 +27,7 @@ export type EnsureWorkflow = (extension: string, id: string) => Promise<string>;
 
 export async function applyPlan(store: Store, plan: ChangeSetPlan, ticked: string[], ensure?: EnsureWorkflow): Promise<Applied> {
   const keep = new Set(ticked);
-  const done: Applied = { pages: [], notes: [], projects: [], tasks: [], routines: [], workflows: [], files: { added: 0, failed: 0 } };
+  const done: Applied = { pages: [], notes: [], projects: [], tasks: [], routines: [], workflows: [], views: [], files: { added: 0, failed: 0 } };
   const rows = plan.rows.filter((r) => keep.has(r.id));
   const notes = rows.flatMap((r) => { const w = plan.writes.get(r.id); return w?.kind === "note" ? [w] : []; });
 
@@ -87,6 +90,8 @@ export async function applyPlan(store: Store, plan: ChangeSetPlan, ticked: strin
     if (w?.kind !== "workflow" || !ensure) continue;
     done.workflows.push(await ensure(w.workflow.extension, w.workflow.id));
   }
+  const views = rows.flatMap((r) => { const w = plan.writes.get(r.id); return w?.kind === "view" ? [w.view.view] : []; });
+  if (views.length) done.views = await addViews(store, views);
   return done;
 }
 
@@ -100,4 +105,5 @@ export async function undoApplied(store: Store, done: Applied, pauseWorkflow?: (
   for (const id of done.tasks) await store.deleteTask(store.serverId(id));
   for (const id of done.projects) await store.deleteProject(store.serverId(id));
   for (const id of [...done.pages].reverse()) await store.archivePage(id);
+  await removeViews(store, done.views);
 }

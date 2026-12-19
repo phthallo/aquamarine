@@ -1,5 +1,5 @@
-// A preview as one change set: a row per note, project, task, routine and
-// workflow it would add, matched against the workspace as an import always
+// A preview as one change set: a row per note, project, task, routine,
+// workflow and saved view it would add, matched against the workspace as an import always
 // has been. A note whose title is already in the same place with the same
 // text adds nothing; with other text it comes in as "Title (imported)"
 // beside it. Folders are made only for the notes that are kept, and a note
@@ -7,7 +7,8 @@
 // one unticks the notes inside.
 import type { AiAction, Page, Project, Routine, Task } from "../types";
 import { isNote } from "../page_kind";
-import type { ImportPreview, PlannedNote, PlannedProject, PlannedRoutine, PlannedTask, PlannedWorkflow, Rejected, SourceFile } from "./types";
+import type { SavedView } from "../views/generic/types";
+import type { ImportPreview, PlannedNote, PlannedProject, PlannedRoutine, PlannedTask, PlannedView, PlannedWorkflow, Rejected, SourceFile } from "./types";
 
 // What the import is placed in, as the workspace has it now.
 export interface Workspace {
@@ -21,7 +22,12 @@ export interface Workspace {
   workflows: string[];
   // The folder daily notes are made in.
   dailyFolder: string;
+  // The member's saved views, which a blueprint's views match against.
+  views?: SavedView[];
 }
+
+// Saved views a member may keep (views/generic/saved.ts).
+const MAX_VIEWS = 100;
 
 // Where a new page goes: an existing page, a folder the import makes, or a
 // note the import makes; null for the top level.
@@ -34,7 +40,8 @@ export type Write =
   | { kind: "project"; project: PlannedProject }
   | { kind: "task"; task: PlannedTask; project: { id: string } | { row: string } | null }
   | { kind: "routine"; routine: PlannedRoutine }
-  | { kind: "workflow"; workflow: PlannedWorkflow };
+  | { kind: "workflow"; workflow: PlannedWorkflow }
+  | { kind: "view"; view: PlannedView };
 
 export interface ChangeSetPlan {
   source: string;
@@ -44,6 +51,8 @@ export interface ChangeSetPlan {
   // Notes, tasks and the rest already in the workspace as they are.
   unchanged: number;
   rejected: Rejected[];
+  // A line for each saved view left out, saying why.
+  refused: string[];
   attachments: SourceFile[];
 }
 
@@ -65,7 +74,7 @@ function row(id: string, tool: string, summary: string, title: string, dependsOn
 const parentId = (parent: Parent) => (!parent ? "" : "page" in parent ? parent.page : "folder" in parent ? `f:${parent.folder}` : `n:${parent.note}`);
 
 export async function toChangeSet(preview: ImportPreview, ws: Workspace): Promise<ChangeSetPlan> {
-  const plan: ChangeSetPlan = { source: preview.source, rows: [], writes: new Map(), folders: new Map(), unchanged: 0, rejected: [...preview.rejected], attachments: preview.attachments };
+  const plan: ChangeSetPlan = { source: preview.source, rows: [], writes: new Map(), folders: new Map(), unchanged: 0, rejected: [...preview.rejected], refused: [...preview.refused], attachments: preview.attachments };
   const key = (parent: Parent, title: string) => `${parentId(parent)}\n${title.trim().toLowerCase()}`;
   // What a path segment can be: a folder, section or note, existing or
   // planned, with the rows of the planned notes it sits in.
@@ -154,6 +163,18 @@ export async function toChangeSet(preview: ImportPreview, ws: Workspace): Promis
     const id = rowId("workflow");
     plan.rows.push(row(id, "workflows_create", `Add workflow ${quote(workflow.name)}`, workflow.name));
     plan.writes.set(id, { kind: "workflow", workflow });
+  }
+  // A view already saved under the same name and source is left alone.
+  const views = ws.views ?? [];
+  let room = MAX_VIEWS - views.length;
+  for (const planned of preview.views) {
+    const { name, source } = planned.view;
+    const same = (s: SavedView["source"]) => s.kind === source.kind && (s.kind !== "records" || (source.kind === "records" && s.extension === source.extension && s.collection === source.collection));
+    if (views.some((v) => v.name.trim().toLowerCase() === name.toLowerCase() && same(v.source))) { plan.unchanged++; continue; }
+    if (room-- <= 0) { plan.refused.push(`Saved view ${quote(name)} left out: you have ${MAX_VIEWS} saved views.`); continue; }
+    const id = rowId("view");
+    plan.rows.push(row(id, "views_create", `Add saved view ${quote(name)}`, name));
+    plan.writes.set(id, { kind: "view", view: planned });
   }
   return plan;
 }

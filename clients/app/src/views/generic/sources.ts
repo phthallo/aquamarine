@@ -10,6 +10,7 @@ import { filterTasks, ownedTasks } from "../task_filters";
 import { planMove, taskDay, type Patch } from "../task_views";
 import { isoDate, noteTitle } from "../../format";
 import { fieldsOf } from "./model.js";
+import { OWN_FIELDS } from "./fields";
 import type { SavedView, ViewField, ViewItem, ViewSource } from "./types";
 
 // What a view draws from: the source's fields, its items as the view reads
@@ -27,10 +28,6 @@ export interface Source {
   movable: ReadonlySet<string>;
   move(item: ViewItem, field: ViewField, key: string): void;
 }
-
-const TASK_STATUS = [{ value: "inbox", label: "Unscheduled" }, { value: "planned", label: "Planned" }, { value: "done", label: "Done" }];
-const PRIORITY = [{ value: "0", label: "None" }, { value: "1", label: "Low" }, { value: "2", label: "Medium" }, { value: "3", label: "High" }];
-const COLUMNS = ["Backlog", "Next", "Doing", "Done"].map((label, i) => ({ value: String(i), label }));
 
 // The days an events view reads: the calendar's limit for one request.
 const EVENT_DAYS = 31;
@@ -79,18 +76,7 @@ const none = () => null;
 
 function taskSource(store: Store, nav: Nav, s: Accessor<Store>, view: Accessor<SavedView>): Source {
   const projects = () => s().projectList.map((p) => ({ value: p.id, label: p.name }));
-  const fields: ViewField[] = [
-    { id: "title", label: "Title", type: "text" },
-    { id: "status", label: "Status", type: "choice", options: TASK_STATUS },
-    { id: "priority", label: "Priority", type: "choice", options: PRIORITY },
-    { id: "column", label: "Board column", type: "choice", options: COLUMNS },
-    { id: "project", label: "Project", type: "choice", get options() { return projects(); } } as ViewField,
-    { id: "tags", label: "Tags", type: "tags" },
-    { id: "day", label: "Day", type: "date" },
-    { id: "due_on", label: "Due", type: "date" },
-    { id: "scheduled_at", label: "Scheduled", type: "datetime" },
-    { id: "duration", label: "Minutes", type: "number" }
-  ];
+  const fields = OWN_FIELDS.tasks.map((f): ViewField => (f.id === "project" ? { ...f, get options() { return projects(); } } : f));
   const items = createMemo(() => {
     const tz = s().pref("timezone");
     const all = ownedTasks(s(), [...s().tasks.values()] as Task[]).filter((t) => !t.parent_id);
@@ -146,12 +132,7 @@ function taskSource(store: Store, nav: Nav, s: Accessor<Store>, view: Accessor<S
 
 function noteSource(nav: Nav, s: Accessor<Store>): Source {
   const folders = () => (s().pageList as Page[]).filter((p) => (s().pageList as Page[]).some((c) => c.parent_id === p.id)).map((p) => ({ value: p.id, label: noteTitle(p) }));
-  const fields: ViewField[] = [
-    { id: "title", label: "Title", type: "text" },
-    { id: "folder", label: "Folder", type: "choice", get options() { return folders(); } } as ViewField,
-    { id: "tags", label: "Tags", type: "tags" },
-    { id: "edited", label: "Edited", type: "datetime" }
-  ];
+  const fields = OWN_FIELDS.notes.map((f): ViewField => (f.id === "folder" ? { ...f, get options() { return folders(); } } : f));
   const items = createMemo(() => (s().pageList as Page[])
     .filter((p) => !p.archived_at && !p.template && !/^\d{4}-\d{2}-\d{2}$/.test(p.title))
     .map((p): ViewItem => ({
@@ -168,14 +149,7 @@ function noteSource(nav: Nav, s: Accessor<Store>): Source {
 }
 
 function eventSource(store: Store, nav: Nav, view: Accessor<SavedView>, from: Accessor<string | null>): Source {
-  const fields: ViewField[] = [
-    { id: "title", label: "Title", type: "text" },
-    { id: "starts_at", label: "Starts", type: "datetime" },
-    { id: "ends_at", label: "Ends", type: "datetime" },
-    { id: "all_day", label: "All day", type: "boolean" },
-    { id: "location", label: "Location", type: "text" },
-    { id: "tags", label: "Tags", type: "tags" }
-  ];
+  const fields = OWN_FIELDS.events;
   const range = () => {
     const first = from() || isoDate(new Date());
     const d = new Date(`${first}T00:00:00`);

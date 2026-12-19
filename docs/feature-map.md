@@ -24,11 +24,11 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Autoplan:** header menu ⋯ › "Autoplan" on Lists and Today opens the plan as one set of changes; the Calendar draws it dashed on the grid. The scheduler is `aquamarine-core` `schedule`, called by `POST /tasks/autoplan`. Behaviour: [autoplan](behaviour/tasks/autoplan.md). Proof: `cargo test -p aquamarine-core schedule`; `autoplan.test.tsx`; contract cases `tasks/autoplan*`.
 
 ### Saved views
-- **Reach:** palette "New view", "Saved views" and each view by name; Lists ⋯ › "Save as view" and "Saved views"; the Saved view widget. Not in the sidebar.
+- **Reach:** palette "New view", "Saved views" and each view by name; Lists ⋯ › "Save as view" and "Saved views"; the Saved view widget; an extension blueprint's change set ([templates from extensions](behaviour/notes/templates.md#templates-from-extensions)). Not in the sidebar.
 - **Route:** `go view` (the list), `go view/<id>`
 - **Does:** tasks, notes, events or an extension collection as a table, board, gallery, timeline, calendar or chart; per member; a secret calendar feed for tasks and events views. Extensions get the same table, board and gallery in `ui.crud` (`views`).
 - **Behaviour:** [saved views](behaviour/tasks/saved-views.md)
-- **Proof:** `saved_views.test.tsx`, `view_model.test.ts`, `extension_crud_views.test.ts`, `task_filters.test.tsx`; `cargo test -p aquamarine-core views ics`; `cargo test -p aquamarine-server view_feed`; contract cases `view_feeds/*`
+- **Proof:** `saved_views.test.tsx`, `view_model.test.ts`, `extension_crud_views.test.ts`, `task_filters.test.tsx`, `importers.test.ts` (blueprint views); `cargo test -p aquamarine-core views ics`; `cargo test -p aquamarine-server view_feed`; contract cases `view_feeds/*`
 
 ### Snooze, blocked by and estimates
 - **Reach:** the task editor's Add row, "Snooze" and "Blocked by"; the estimate shows as "About <length>" in the empty Duration choice. Blocked rows read "Blocked by <title>"; marking one done offers "Done anyway".
@@ -215,7 +215,7 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 
 ### Extensions
 - **Route:** `go settings/extensions`
-- **Contains:** installed extensions and extension sources; an enabled extension's Details dialog lists its blueprints with "Add". The permission prompt lists each scope, such as "Add saved themes" for `write:settings:theme` (`theme.save`).
+- **Contains:** installed extensions and extension sources; an enabled extension's Details dialog lists its blueprints with "Add", whose change set can include saved views (Subscriptions' "Renewal views"). The permission prompt lists each scope, such as "Add saved themes" for `write:settings:theme` (`theme.save`).
 - **Extension API reach:** `web.read`; `files.put` up to 10 MB, or with `attach` a workspace file a note can show; `ui.imageInput` with `original`; `theme.save` ([API](extensions/api.md)). `settings/extensions/<id>?install=<id>` (from the gallery's Install) asks to install that extension.
 - **Proof:** `extensions.test.tsx` (including "saves a theme from a command…", "keeps an attached image as a workspace file…"), `settings_sections.test.tsx`; contract case `extensions/files`; `cargo test -p aquamarine-server --lib auth`; `node script/drive.mjs go settings/extensions screenshot /tmp/x.png`
 

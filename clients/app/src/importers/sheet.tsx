@@ -65,20 +65,25 @@ function detail(store: Store, plan: ChangeSetPlan, write: Write, projectName: (r
       return [project, due, steps].filter(Boolean).join(" · ");
     }
     case "routine": return `${write.routine.steps.length} ${write.routine.steps.length === 1 ? "step" : "steps"}`;
+    case "view": return write.view.detail;
     default: return "";
   }
 }
 
 const label = (write: Write) =>
-  write.kind === "note" ? write.title : write.kind === "project" ? write.project.name : write.kind === "task" ? write.task.title : write.kind === "routine" ? write.routine.name : write.workflow.name;
+  write.kind === "note" ? write.title : write.kind === "project" ? write.project.name : write.kind === "task" ? write.task.title : write.kind === "routine" ? write.routine.name : write.kind === "view" ? write.view.view.name : write.workflow.name;
 
 // Opens the review; resolves once it is closed, with what was written.
 export function reviewChangeSet(store: Store, opts: ReviewOptions): Promise<Applied | null> {
   const { plan } = opts;
   if (!plan.rows.length) {
-    notice({ text: plan.unchanged ? `Nothing new. ${plan.unchanged} already here.` : "Nothing to add." });
+    const text = plan.unchanged ? `Nothing new. ${plan.unchanged} already here.` : "Nothing to add.";
+    notice(plan.refused.length ? { kind: "warning", text: [text, ...plan.refused].join(" ") } : { text });
     return Promise.resolve(null);
   }
+  // Saved views come last, under their own heading when other rows come first.
+  const at = plan.rows.findIndex((r) => plan.writes.get(r.id)?.kind === "view");
+  const firstView = at > 0 ? plan.rows[at] : undefined;
   return openDialog<Applied | null>((close) => {
     const [actions, setActions] = createSignal<AiAction[]>(plan.rows);
     const [busy, setBusy] = createSignal(false);
@@ -108,13 +113,16 @@ export function reviewChangeSet(store: Store, opts: ReviewOptions): Promise<Appl
     const item = (action: AiAction, tick: JSX.Element | null) => {
       const write = plan.writes.get(action.id)!;
       return (
-        <li>
-          <label class="imp-row">
-            {tick}
-            <span class="n">{label(write) || "Untitled"}</span>
-            <span class="w">{detail(store, plan, write, projectName)}</span>
-          </label>
-        </li>
+        <>
+          <Show when={action.id === firstView?.id}><li class="imp-group">Saved views</li></Show>
+          <li>
+            <label class="imp-row">
+              {tick}
+              <span class="n">{label(write) || "Untitled"}</span>
+              <span class="w">{detail(store, plan, write, projectName)}</span>
+            </label>
+          </li>
+        </>
       );
     };
     const meta = () => [
@@ -126,6 +134,7 @@ export function reviewChangeSet(store: Store, opts: ReviewOptions): Promise<Appl
         <DialogContent class="imp-sheet">
           <DialogTitle>{opts.title}</DialogTitle>
           <ChangeSet label={kindSummary(plan.rows)} actions={actions()} item={item} decide={decide} busy={busy()} inDialog />
+          <For each={plan.refused}>{(line) => <p class="imp-meta imp-refused">{line}</p>}</For>
           <Show when={meta().length}>
             <p class="imp-meta">
               {meta().join(" · ")}

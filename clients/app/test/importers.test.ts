@@ -2,7 +2,11 @@ import { describe, it, expect } from "vitest";
 import { File as NodeFile } from "node:buffer";
 import { strToU8, zipSync } from "fflate";
 import { previewFiles, toChangeSet } from "../src/importers";
-import type { ImportPreview } from "../src/importers/types";
+import { emptyPreview, type ImportPreview } from "../src/importers/types";
+import { plannedViews } from "../src/importers/blueprint_views";
+import { validateManifest } from "../src/extensions/manifest";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 
 // Synthetic exports in each app's shape, messy on purpose: duplicate titles,
 // missing dates, nested pages, nested zips, other encodings.
@@ -138,6 +142,57 @@ describe("importers", () => {
     const rows = new Map(plan.rows.map((r) => [r.arguments.title, r]));
     expect([...plan.folders.values()].map((f) => [f.title, f.kind])).toEqual([["Days", "page"]]);
     expect(rows.get("Monday")!.depends_on).toEqual([rows.get("Trip")!.id]);
+  });
+
+  it("checks a blueprint's saved views against their source, leaving out each bad one with a line and one already saved", async () => {
+    const manifest = { id: "subs", name: "Subs", collections: { subs: { schema: { properties: { name: { type: "string" }, renews: { type: "string", format: "date" }, amount: { type: "number" }, note: { type: "string" } } } } } };
+    const records = { kind: "records", collection: "subs" };
+    const cases: [string, Record<string, unknown>, string | null][] = [
+      ["calendar of records", { source: records, kind: "calendar", date: "renews", sort: { field: "renews" } }, null],
+      ["tasks board with a filter", { source: { kind: "tasks" }, kind: "board", group: "column", filter: { status: "open" } }, null],
+      ["events with a tag", { source: { kind: "events" }, tag: "work" }, null],
+      ["missing collection", { source: { kind: "records", collection: "gone" } }, "no collection “gone”"],
+      ["another extension's", { source: { kind: "records", extension: "people", collection: "subs" } }, "“people” is another extension"],
+      ["unknown field", { source: records, columns: ["renews", "price"] }, "unknown field “price”"],
+      ["text as a date", { source: records, kind: "calendar", date: "note" }, "“note” is not a date field"],
+      ["filter on records", { source: records, filter: { status: "open" } }, "only a tasks view takes a filter"],
+      ["unknown filter", { source: { kind: "tasks" }, filter: { colour: "red" } }, "unknown filter “colour”"],
+      ["unknown layout", { source: records, kind: "kanban" }, "unknown layout “kanban”"],
+      ["unknown key", { source: records, layout: "table" }, "unknown key “layout”"],
+      ["no name", { name: " ", source: records }, "no name"]
+    ];
+    const { views, refused } = plannedViews(manifest, cases.map(([name, v]) => ({ name, ...v })), "subs/b");
+    expect(views.map((v) => v.view.name)).toEqual(cases.filter((c) => !c[2]).map((c) => c[0]));
+    expect(views[0]).toMatchObject({ view: { source: { kind: "records", extension: "subs", collection: "subs" }, kind: "calendar", date: "renews" }, detail: "Subs · Calendar" });
+    // A view without a name is named by its place in the list.
+    expect(refused).toEqual(cases.filter((c) => c[2]).map(([name, , why]) => `Saved view ${name === "no name" ? "12" : `“${name}”`} left out: ${why}.`));
+
+    const preview = { ...emptyPreview("B"), views };
+    const saved = [{ id: "v1", name: "Calendar of records", source: { kind: "records" as const, extension: "subs", collection: "subs" }, kind: "table" as const, created_at: "" }];
+    const plan = await toChangeSet(preview, { pages: [], body: async () => undefined, tasks: [], projects: [], routines: [], workflows: [], dailyFolder: "Daily notes", views: saved });
+    expect(plan.rows.map((r) => r.summary)).toEqual(["Add saved view “tasks board with a filter”", "Add saved view “events with a tag”"]);
+    expect(plan.unchanged).toBe(1);
+  });
+
+  it("leaves out none of the saved views the bundled extensions' blueprints ship", () => {
+    const root = resolve(__dirname, "../../../community");
+    const index = JSON.parse(readFileSync(resolve(root, "index.json"), "utf8")) as { url: string }[];
+    const shipped = index.flatMap(({ url }) => {
+      const manifest = validateManifest(JSON.parse(readFileSync(resolve(root, url, "manifest.json"), "utf8")));
+      return manifest.blueprints.map((b) => plannedViews(manifest, b.views, b.id));
+    });
+    expect(shipped.flatMap((p) => p.views).length).toBeGreaterThan(0);
+    expect(shipped.flatMap((p) => p.refused)).toEqual([]);
+  });
+
+  it("keeps each bundled manifest valid without its blueprints' views, as an app from before views reads it", () => {
+    const root = resolve(__dirname, "../../../community");
+    const index = JSON.parse(readFileSync(resolve(root, "index.json"), "utf8")) as { url: string }[];
+    for (const { url } of index) {
+      const raw = JSON.parse(readFileSync(resolve(root, url, "manifest.json"), "utf8"));
+      for (const b of raw.blueprints ?? []) delete b.views;
+      expect(() => validateManifest(raw), url).not.toThrow();
+    }
   });
 
   it("reads nothing from files no importer knows", async () => {

@@ -9,6 +9,7 @@
 .imp-row .n { min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .imp-row .w { flex: 0 1 auto; min-width: 0; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); font-size: var(--text-sm); }
 .imp-meta { margin: 8px 0 0; color: var(--ink-2); font-size: var(--text-sm); }
+.uc-items > li.imp-group { margin: 12px 0 2px; font-size: var(--text-sm); font-weight: 500; color: var(--ink-2); }
 .imp-skipped { list-style: none; margin: 4px 0 0; padding: 0; max-height: 160px; overflow-y: auto; font-size: var(--text-sm); }
 .imp-skipped li { display: flex; justify-content: space-between; gap: 8px; padding: 4px 0; border-top: 1px solid var(--line); }
 .imp-skipped .p { min-width: 0; overflow-wrap: anywhere; color: var(--ink-2); }

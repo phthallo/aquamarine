@@ -4,6 +4,8 @@
 import type { Blueprint, Manifest } from "../extensions/manifest";
 import type { ExtensionHost } from "../extensions/host";
 import type { Store } from "../store";
+import { savedViews } from "../views/generic/saved";
+import { plannedViews } from "./blueprint_views";
 import { toChangeSet } from "./plan";
 import { reviewChangeSet } from "./sheet";
 import { emptyPreview, type ImportPreview } from "./types";
@@ -16,7 +18,7 @@ export async function addBlueprint(store: Store, host: ExtensionHost, manifest: 
   const workflows = blueprint.workflows.length
     ? (await store.api.workflows()).flatMap((w) => (w.extension?.id === manifest.id && w.enabled ? [`${manifest.id}/${w.extension.key}`] : []))
     : [];
-  const plan = await toChangeSet(blueprintPreview(manifest, blueprint), await store.importWorkspace(workflows));
+  const plan = await toChangeSet(blueprintPreview(manifest, blueprint), { ...(await store.importWorkspace(workflows)), views: savedViews(store) });
   return reviewChangeSet(store, {
     title: blueprint.name,
     plan,
@@ -25,7 +27,7 @@ export async function addBlueprint(store: Store, host: ExtensionHost, manifest: 
   });
 }
 
-export function blueprintPreview(manifest: Pick<Manifest, "id" | "name" | "workflows">, blueprint: Blueprint): ImportPreview {
+export function blueprintPreview(manifest: Pick<Manifest, "id" | "name" | "workflows" | "collections">, blueprint: Blueprint): ImportPreview {
   const preview = emptyPreview(blueprint.name);
   const at = `${manifest.id}/${blueprint.id}`;
   preview.notes = blueprint.notes.map((n, i) => ({
@@ -52,5 +54,6 @@ export function blueprintPreview(manifest: Pick<Manifest, "id" | "name" | "workf
     steps: r.steps.map((s) => ({ name: s.name, estimated_seconds: Math.round(s.minutes * 60) }))
   }));
   preview.workflows = blueprint.workflows.map((id) => ({ key: `workflow:${id}`, extension: manifest.id, id, name: manifest.workflows.find((w) => w.id === id)?.name ?? id }));
+  ({ views: preview.views, refused: preview.refused } = plannedViews(manifest, blueprint.views, at));
   return preview;
 }

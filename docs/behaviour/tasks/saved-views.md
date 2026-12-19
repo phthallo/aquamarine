@@ -18,6 +18,8 @@ The member is on Lists with the tag `work` filtered and opens ⋯ › "Save as v
 - **Lists:** ⋯ › "Save as view" opens the dialog with the tasks source, the kind closest to the current one (board for Board, calendar for Calendar, table otherwise) and the current filter. ⋯ › "Saved views" opens the list.
 - **Saved view widget:** with no view picked, the widget lists the member's views to pick from, or "No saved views" with "New view". The pick is kept in the widget's layout (`view_id`).
 
+- **Extension blueprints:** an extension's blueprint can add saved views through its change set, undone with the rest of it ([templates from extensions](../notes/templates.md#templates-from-extensions)).
+
 The new view dialog asks for the source ("Shows"), the kind ("As") and a name. The name defaults to the source's name.
 
 ### Ending at once

@@ -587,8 +587,8 @@ declares. Deleting the extension's registration deletes them.
 ## 12. Offer templates
 
 `blueprints` in the manifest hands the person a starting set: note
-templates, folders, projects, tasks, routines and the extension's own
-workflows. Nothing is added until they ask for it.
+templates, folders, projects, tasks, routines, the extension's own
+workflows and saved views. Nothing is added until they ask for it.
 
 ```json
 "blueprints": [
@@ -610,7 +610,7 @@ workflows. Nothing is added until they ask for it.
 - At most 10 blueprints. `id`: lowercase letters, digits and underscores,
   unique in the manifest. `name` (up to 60 characters) is required;
   `description` (up to 200) is optional.
-- `notes`, `projects`, `tasks` and `routines` hold at most 50 items each,
+- `notes`, `projects`, `tasks`, `routines` and `views` hold at most 50 items each,
   and a blueprint must hold something.
 - A note needs `title`. `body` is up to 64 KB; `{{date}}` and `{{title}}`
   stay in it and are filled in when the person makes a note from it.
@@ -621,13 +621,45 @@ workflows. Nothing is added until they ask for it.
 - A routine's `days` are lowercase weekday names, and it has 1 to 20
   `steps`, each with `name` and `minutes` from 1 to 600.
 - `workflows` names ids from the manifest's `workflows`.
+- `views` holds at most 50 [saved views](../behaviour/tasks/saved-views.md),
+  in the shape the app keeps them:
+
+  ```json
+  "views": [
+    { "name": "Next renewals", "source": { "kind": "records", "collection": "subscriptions" },
+      "kind": "table", "columns": ["next_renewal", "amount"], "sort": { "field": "next_renewal" } },
+    { "name": "Reading tasks", "source": { "kind": "tasks" }, "kind": "board",
+      "group": "column", "filter": { "status": "open", "tag": "reading" } }
+  ]
+  ```
+
+  `name` (up to 80 characters) and `source` are required. `source.kind`
+  is `tasks`, `notes`, `events` or `records`; `records` takes
+  `collection`, one of the manifest's own `collections`. `kind` is the
+  layout: `table` (the default), `board`, `gallery`, `timeline`,
+  `calendar` or `chart`. The settings name fields of the source: `group`
+  (a field with choices, tags or text), `date` and `end` (date fields),
+  `image` (an `x-input: image` field), `measure` (a number field),
+  `subtitle`, `columns` (a list) and `sort` (`{ field, desc }`, where
+  `field` may also be `title`). A tasks view's fields are `title`,
+  `status`, `priority`, `column`, `project`, `tags`, `day`, `due_on`,
+  `scheduled_at` and `duration`; a notes view's `title`, `folder`, `tags`
+  and `edited`; an events view's `title`, `starts_at`, `ends_at`,
+  `all_day`, `location` and `tags`. A collection's fields are its schema's
+  properties as views read them, plus `tags`. Only a tasks view takes a
+  `filter`, with the keys of the task filter (`status`, `tag`,
+  `project_id`, `from`, `to`, `priority`, `text`, `made_by`) as text.
+  Only an events view takes a `tag`.
+- A view that breaks these rules is not added: the dialog leaves it out
+  with a line saying why, and offers the rest of the blueprint.
 
 While the extension is enabled, a blueprint is offered in the extension's
 Details dialog in Settings, Extensions, with an "Add" button, and, when it
 holds a template the person does not have yet, in "New note from template"
 under the extension's name. Adding it shows every item as one change set
 the person accepts in whole or in part, and undoes in one step. A note,
-project or task with the same name already in the workspace is left out.
+project or task with the same name already in the workspace is left out,
+and so is a saved view with the same name and source.
 What it adds belongs to the person, with no link back to the extension:
 they edit it as their own, and it stays when the extension is turned off
 or removed. Undo pauses the workflows rather than deleting them.

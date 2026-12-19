@@ -1,3 +1,5 @@
+import type { SavedView } from "../views/generic/types";
+
 // What every importer reads and what it makes. An importer turns another
 // app's export into a preview (notes, projects, tasks...), and the preview
 // becomes one change set (plan.ts) that the person accepts all, some or none
@@ -48,6 +50,13 @@ export interface PlannedRoutine { key: string; name: string; days: string[]; ste
 // A workflow an extension's manifest declares, set up for the member.
 export interface PlannedWorkflow { key: string; extension: string; id: string; name: string }
 
+// A saved view a blueprint adds, as the saved-views store keeps it
+// (views/generic/saved.ts), less the id and time it gets when saved.
+export type NewView = Omit<SavedView, "id" | "created_at">;
+
+// `detail`: its source and layout, "Tasks · Board".
+export interface PlannedView { key: string; view: NewView; detail: string }
+
 export interface ImportPreview {
   // The app it came from, or the blueprint's name.
   source: string;
@@ -56,6 +65,9 @@ export interface ImportPreview {
   tasks: PlannedTask[];
   routines: PlannedRoutine[];
   workflows: PlannedWorkflow[];
+  views: PlannedView[];
+  // A line for each of a blueprint's saved views left out, saying why.
+  refused: string[];
   // Files that are not notes, added as attachments before the notes.
   attachments: SourceFile[];
   rejected: Rejected[];
@@ -69,4 +81,4 @@ export interface Importer {
   preview(source: Source): ImportPreview;
 }
 
-export const emptyPreview = (source: string): ImportPreview => ({ source, notes: [], projects: [], tasks: [], routines: [], workflows: [], attachments: [], rejected: [] });
+export const emptyPreview = (source: string): ImportPreview => ({ source, notes: [], projects: [], tasks: [], routines: [], workflows: [], views: [], refused: [], attachments: [], rejected: [] });

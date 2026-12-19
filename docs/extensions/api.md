@@ -61,6 +61,10 @@ The object also has `aquamarine.apiVersion` (a number), `aquamarine.app.version`
 (the app's version) and `aquamarine.manifest` (the extension's own manifest
 without `collections`).
 
+No method saves a view. An extension offers saved views through its
+manifest's `blueprints`, which the person adds themselves (see the
+[guide](guide.md#12-offer-templates)).
+
 An extension that holds `read:notes` cannot call `tasks.*`, `routines.start` or
 `calendar.*` writes while notes are end-to-end encrypted. The call fails with
 "notes are end-to-end encrypted, so an extension that reads them cannot use

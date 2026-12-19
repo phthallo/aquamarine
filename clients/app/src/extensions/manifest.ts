@@ -41,7 +41,7 @@ export interface Manifest {
   // One question the person answers when enabling it, each option adding
   // scopes to `scopes`.
   scopeChoices: ScopeChoices | null;
-  // Sets of notes, projects, tasks, routines and workflows the member can
+  // Sets of notes, projects, tasks, routines, workflows and saved views the member can
   // add in one go and undo as one (importers/blueprint.ts).
   blueprints: Blueprint[];
 }
@@ -62,6 +62,10 @@ export interface Blueprint {
   routines: BlueprintRoutine[];
   // Ids from the manifest's `workflows`.
   workflows: string[];
+  // Saved views as the author wrote them. Each is checked when the
+  // blueprint is previewed (importers/blueprint_views.ts), so a bad one is
+  // left out there and does not refuse the extension.
+  views: unknown[];
 }
 
 const MAX_BLUEPRINTS = 10;
@@ -128,8 +132,9 @@ function validateBlueprints(raw: unknown, workflows: ManifestWorkflow[]): Bluepr
     });
     const ids = list("workflows").map((w) => String(w));
     for (const w of ids) if (!workflows.some((d) => d.id === w)) throw new Error(`${where} names workflow ${JSON.stringify(w)}, which the manifest does not declare`);
-    if (!notes.length && !projects.length && !tasks.length && !routines.length && !ids.length) throw new Error(`${where} adds nothing`);
-    return { id, name: text(b!.name, '"name"', 60), description: text(b!.description, '"description"', 200, false), notes, projects, tasks, routines, workflows: ids };
+    const views = list("views");
+    if (!notes.length && !projects.length && !tasks.length && !routines.length && !ids.length && !views.length) throw new Error(`${where} adds nothing`);
+    return { id, name: text(b!.name, '"name"', 60), description: text(b!.description, '"description"', 200, false), notes, projects, tasks, routines, workflows: ids, views };
   });
   if (new Set(blueprints.map((b) => b.id)).size < blueprints.length) throw new Error("manifest.json declares one blueprint id twice");
   return blueprints;
