@@ -42,6 +42,9 @@ pub(crate) const TASK_REMINDER: &str = "task_reminder";
 pub(crate) const EVENT_REMINDER: &str = "event_reminder";
 /// The notifications a member's digest bundled ([`release_due`]).
 pub(crate) const DIGEST: &str = "digest";
+/// A hold's reason (`notification_holds.reason`) when quiet hours hold it.
+/// [`DIGEST`] names a hold for the digest.
+const QUIET: &str = "quiet";
 /// Kinds tied to a time, which a digest never waits for.
 const URGENT: &[&str] = &[TASK_REMINDER, EVENT_REMINDER];
 /// An invited person joined; sent to the owner and admins (`accounts`).
@@ -522,21 +525,29 @@ impl Delivery {
     /// end of quiet hours when that falls in them; `at` when nothing holds
     /// it.
     pub(crate) fn release_at(&self, at: NaiveDateTime, kind: &str) -> NaiveDateTime {
+        self.release(at, kind).0
+    }
+
+    /// [`Self::release_at`], with the hold reason that names what moved
+    /// it: `digest` when it waits for one, else `quiet`.
+    fn release(&self, at: NaiveDateTime, kind: &str) -> (NaiveDateTime, &'static str) {
         let made = self.zone.from_utc_datetime(&at).naive_local();
         let mut local = made;
+        let mut reason = QUIET;
         if let Some(digest) = self.digest.filter(|_| !URGENT.contains(&kind)) {
             local = made.date().and_time(digest);
             if local < made {
                 local += TimeDelta::days(1);
             }
+            reason = DIGEST;
         }
         if let Some(until) = self.quiet_end(local) {
             local = until;
         }
         if local == made {
-            at
+            (at, reason)
         } else {
-            time::local(self.zone, local).max(at)
+            (time::local(self.zone, local).max(at), reason)
         }
     }
 
@@ -575,16 +586,17 @@ async fn hold(conn: &mut PgConnection, account: Uuid, id: Uuid) -> Result<(), sq
     .fetch_all(&mut *conn)
     .await?;
     for member in members {
-        let release =
-            Delivery::of(&workspace, &member.try_get("preferences")?).release_at(at, &kind);
+        let (release, reason) =
+            Delivery::of(&workspace, &member.try_get("preferences")?).release(at, &kind);
         if release > at {
             sqlx::query(
-                "INSERT INTO notification_holds (notification_id, user_id, release_at) \
-                 VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
+                "INSERT INTO notification_holds (notification_id, user_id, release_at, reason) \
+                 VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING",
             )
             .bind(id)
             .bind(member.try_get::<Uuid, _>("user_id")?)
             .bind(release)
+            .bind(reason)
             .execute(&mut *conn)
             .await?;
         }
@@ -717,6 +729,51 @@ pub(crate) async fn release_due(pool: &sqlx::PgPool) -> Result<(), sqlx::Error> 
     Ok(())
 }
 
+/// Why notifications made for `user` since `since` were kept from them,
+/// with how many, in this order: held for quiet hours, the digest, focus or
+/// a meeting, released or not, and quietened by the interruption budget
+/// (`data.quiet`, [`interrupt`]). Reasons with none are left out.
+pub(crate) async fn held_since(
+    conn: &mut PgConnection,
+    account: Uuid,
+    user: Uuid,
+    since: NaiveDateTime,
+) -> Result<Vec<(String, i64)>, sqlx::Error> {
+    let rows = sqlx::query(
+        "SELECT reason, count FROM (\
+           SELECT h.reason, COUNT(*) AS count FROM notification_holds h \
+           JOIN notifications n ON n.id = h.notification_id \
+           WHERE n.account_id = $1 AND h.user_id = $2 AND n.created_at >= $3 GROUP BY h.reason \
+           UNION ALL \
+           SELECT 'budget', COUNT(*) FROM notifications n \
+           WHERE n.account_id = $1 AND n.user_id = $2 AND n.created_at >= $3 \
+           AND n.data @> '{\"quiet\": true}'::jsonb) held WHERE count > 0",
+    )
+    .bind(account)
+    .bind(user)
+    .bind(since)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut held: Vec<(String, i64)> = rows
+        .iter()
+        .map(|r| Ok((r.try_get("reason")?, r.try_get("count")?)))
+        .collect::<Result<_, sqlx::Error>>()?;
+    held.sort_by_key(|(reason, _)| {
+        HOLD_REASONS
+            .iter()
+            .position(|r| r == reason)
+            .unwrap_or(HOLD_REASONS.len())
+    });
+    Ok(held)
+}
+
+/// Every hold reason, in the order the welcome-back card lists them.
+pub(crate) const HOLD_REASONS: &[&str] = &[QUIET, DIGEST, FOCUS, MEETING, "budget"];
+
+/// A hold's reason while the member is in a focus session or a meeting.
+pub(crate) const FOCUS: &str = "focus";
+pub(crate) const MEETING: &str = "meeting";
+
 /// A held notification whose time came.
 struct Due {
     id: Uuid,
@@ -830,6 +887,22 @@ mod tests {
             reaches(zone, both, "2026-12-18 12:00", OTHER),
             "2026-12-19 07:00"
         );
+    }
+
+    #[test]
+    fn a_hold_is_named_for_the_digest_when_it_waits_for_one_else_for_quiet_hours() {
+        let zone = json!({ "timezone": "Australia/Sydney" });
+        let reason = |member: Value, made: &str, kind: &str| {
+            let utc = time::local(time::zone("Australia/Sydney"), at(made));
+            Delivery::of(&zone, &member).release(utc, kind).1
+        };
+        let night = json!({ "quiet_hours": true, "quiet_start": "22:00", "quiet_end": "07:00" });
+        let both = json!({ "digest": true, "digest_at": "06:00",
+            "quiet_hours": true, "quiet_start": "22:00", "quiet_end": "07:00" });
+        assert_eq!(reason(night, "2026-12-18 23:30", OTHER), QUIET);
+        assert_eq!(reason(both.clone(), "2026-12-18 12:00", OTHER), DIGEST);
+        // A reminder skips the digest, so only quiet hours hold it.
+        assert_eq!(reason(both, "2026-12-18 23:30", TASK_REMINDER), QUIET);
     }
 
     #[test]

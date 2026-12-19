@@ -25,10 +25,10 @@ const FILTERS: [WriterFilter, string][] = [
 
 const PAGE = 50;
 
-export function Activity(props: { store: Store; nav: Nav; record?: { type: string; id: string } | undefined; receipt?: string | undefined }) {
+export function Activity(props: { store: Store; nav: Nav; record?: { type: string; id: string } | undefined; receipt?: string | undefined; away?: boolean }) {
   const store = useStore(props.store);
   const [writer, setWriter] = createSignal<WriterFilter>("everyone");
-  const [away, setAway] = createSignal(false);
+  const [away, setAway] = createSignal(!!props.away);
   const [typed, setTyped] = createSignal("");
   const [q, setQ] = createSignal("");
   const [receipts, setReceipts] = createSignal<Receipt[]>([]);
@@ -177,9 +177,10 @@ function Details(props: { store: Store; nav: Nav; receipt: Receipt | null; onClo
 }
 
 export function activityScreen(store: Store, nav: Nav, path: string[] = []): Screen {
-  // `receipt/<id>` opens one receipt, as a notice's View does.
+  // `receipt/<id>` opens one receipt, as a notice's View does; `away`
+  // starts on "While you were away", as the welcome-back card's links do.
   const receipt = path[0] === "receipt" && path[1] ? decodeURIComponent(path[1]) : undefined;
   const type = path[0] && !receipt ? RECORD_TYPES[path[0]] : undefined;
   const record = type && path[1] ? { type, id: path[1] } : undefined;
-  return mountScreen(() => <Activity store={store} nav={nav} record={record} receipt={receipt} />, "page activity-screen");
+  return mountScreen(() => <Activity store={store} nav={nav} record={record} receipt={receipt} away={path[0] === "away"} />, "page activity-screen");
 }

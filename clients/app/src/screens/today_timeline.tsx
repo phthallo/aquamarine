@@ -35,6 +35,8 @@ import { buildTimeline, endOfWeek, minutesOf as lengthOf, pastDay, questions, to
 const NeedsYou = lazy(() => import("./needs_you"));
 // Loaded with Today's timeline tab; shows nothing while nothing runs.
 const WorkingNow = lazy(() => import("./working_now").then((m) => ({ default: m.WorkingNow })));
+// Loaded with Today's timeline tab; shows nothing until the member was away.
+const WelcomeBack = lazy(() => import("./welcome_back"));
 // Desktop app only; shows nothing while the activity log is off.
 const TodayActivity = lazy(() => import("../activity_log_view").then((m) => ({ default: m.TodayActivity })));
 
@@ -136,6 +138,8 @@ export function TimelineScreen(props: { store: Store; nav: Nav; actions: (date: 
             <Switch>
               <Match when={isToday() && todayTab() === "needs"}><Suspense><NeedsYou store={props.store} nav={props.nav} /></Suspense></Match>
               <Match when={isToday()}>
+                {/* The app preview (`at`) has no server to ask. */}
+                <Show when={props.at == null}><Suspense><WelcomeBack store={props.store} nav={props.nav} /></Suspense></Show>
                 <Suspense><WorkingNow store={props.store} nav={props.nav} /></Suspense>
                 <TodayTimeline store={props.store} nav={props.nav} dismissed={dismissed()} later={later} at={props.at} />
               </Match>

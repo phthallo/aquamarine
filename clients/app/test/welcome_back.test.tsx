@@ -1,0 +1,79 @@
+// @vitest-environment jsdom
+import { describe, it, expect, vi, onTestFinished } from "vitest";
+import { render } from "solid-js/web";
+import { Store } from "../src/store";
+import { fakeServer, memoryStorage } from "./fake_server.js";
+import { WelcomeBack } from "../src/screens/welcome_back";
+import type { Nav } from "../src/screens/shell";
+
+const hoursAgo = (n: number) => new Date(Date.now() - n * 3_600_000).toISOString();
+const item = (id: string, title: string, action = "updated") => ({ record_type: "Page", record_id: id, action, fields: ["body"], title, present: true });
+const receipt = (id: string, writer: { kind: string; name: string | null }, items: object[]) => ({
+  id, at: hoursAgo(1), writer: { extension_id: null, ...writer }, count: items.length, items, actions: []
+});
+
+async function open(options: { away?: object; activity?: object[]; storage?: Record<string, string> } = {}) {
+  const server = fakeServer({ away: options.away, activity: options.activity ?? [] });
+  const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
+  for (const [k, v] of Object.entries(options.storage ?? {})) storage.setItem(k, v);
+  const store = new Store(storage, { fetch: server.fetch });
+  await store.refresh();
+  const el = document.body.appendChild(document.createElement("div"));
+  const nav = { go: vi.fn(), task: vi.fn(), page: vi.fn() };
+  const dispose = render(() => <WelcomeBack store={store} nav={nav as unknown as Nav} />, el);
+  onTestFinished(() => { dispose(); el.remove(); store.stop(); });
+  const lines = () => [...el.querySelectorAll<HTMLElement>(".wb-line")].map((l) => l.textContent);
+  return { server, el, lines, nav, storage };
+}
+
+const since = hoursAgo(9);
+
+describe("Welcome back", () => {
+  it("shows nothing before the member was first away", async () => {
+    const { el, server } = await open({ activity: [receipt("c:1", { kind: "workflow", name: "Close-out" }, [item("p1", "Plan")])] });
+    await vi.waitFor(() => expect(server.state.requests.some((r: { path: string }) => r.path === "/presence/away")).toBe(true));
+    expect(server.state.requests.some((r: { path: string }) => r.path === "/activity")).toBe(false);
+    expect(el.textContent).toBe("");
+  });
+
+  it("gives each writer one line with one action, then held notices and changes waiting for a device", async () => {
+    const { lines, el, nav } = await open({
+      away: { away_since: since, held: [{ reason: "quiet", count: 3 }, { reason: "focus", count: 1 }], waiting_for_device: 2 },
+      activity: [
+        receipt("c:3", { kind: "agent", name: "Link gardener" }, [item("p1", "Venue"), item("p2", "Budget")]),
+        receipt("c:2", { kind: "workflow", name: "Lecture recap" }, [item("p3", "COMP2310")]),
+        receipt("c:1", { kind: "agent", name: "Link gardener" }, [item("p4", "Sponsors")])
+      ]
+    });
+    await vi.waitFor(() => expect(lines()).toHaveLength(5));
+    expect(lines()).toEqual([
+      "Link gardener updated 3 notesActivity",
+      "Lecture recap updated note COMP2310Open",
+      "Quiet hours held 3 notifications",
+      "Focus held 1 notification",
+      "Waiting for a device: 2 changes to encrypted notes"
+    ]);
+    expect(el.querySelector(".wb-since")!.textContent).toMatch(/^Since (yesterday )?\d\d:\d\d$/);
+    [...el.querySelectorAll("button")].find((b) => b.textContent === "Open")!.click();
+    expect(nav.go).toHaveBeenCalledWith("page/p3");
+    [...el.querySelectorAll("button")].find((b) => b.textContent === "Activity")!.click();
+    expect(nav.go).toHaveBeenCalledWith("activity/away");
+  });
+
+  it("stays collapsed for this time away, and opens again for the next", async () => {
+    const away = { away_since: since, held: [{ reason: "digest", count: 2 }], waiting_for_device: 0 };
+    const first = await open({ away });
+    await vi.waitFor(() => expect(first.lines()).toHaveLength(1));
+    first.el.querySelector<HTMLButtonElement>(".wb-head button")!.click();
+    expect(first.lines()).toHaveLength(0);
+    expect(first.el.querySelector(".wb-head button")!.getAttribute("aria-expanded")).toBe("false");
+    const saved = { "welcome_back:a1": first.storage.getItem("welcome_back:a1")! };
+
+    const again = await open({ away, storage: saved });
+    await vi.waitFor(() => expect(again.el.querySelector(".wb-since")).not.toBeNull());
+    expect(again.lines()).toHaveLength(0);
+
+    const later = await open({ away: { ...away, away_since: hoursAgo(2) }, storage: saved });
+    await vi.waitFor(() => expect(later.lines()).toEqual(["Digest held 2 notifications"]));
+  });
+});

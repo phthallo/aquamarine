@@ -10,7 +10,80 @@ pub const CASES: &[Case] = &[
     case("presence/focus-comes-first", focus),
     case("presence/idle-minutes-is-a-members-own", idle_minutes),
     case("presence/while-you-were-away", while_away),
+    case("presence/away-lists-held-notifications", away_held),
 ];
+
+/// `GET /presence/away`: notifications kept from the member since
+/// `away_since`, counted by reason in the card's order, and nothing before
+/// they were first away.
+fn away_held(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    no_night(&ws)?;
+    let empty = ws.get("/presence/away")?;
+    empty.ok()?;
+    empty.same("/away_since", Value::Null)?;
+    empty.same("/held", json!([]))?;
+    empty.same("/waiting_for_device", json!(0))?;
+    let token = ws.scoped(&["read:notifications"])?;
+    env.call(
+        "GET",
+        "/presence/away",
+        Some(&token),
+        Some(&ws.account()),
+        Body::None,
+    )?
+    .status(403)?;
+    // Last seen three hours ago, then back now.
+    ws.get("/changes?active=1")?.ok()?;
+    env.exec(
+        sqlx::query(
+            "UPDATE member_presence SET last_seen_at = last_seen_at - interval '3 hours' \
+             WHERE account_id = $1",
+        )
+        .bind(ws.account_id),
+    )?;
+    ws.get("/changes?active=1")?.ok()?;
+    // Made an hour ago: two held for the digest, one for focus, one past
+    // the interruption budget; one from before the break is left out.
+    for (title, ago, hold, quiet) in [
+        ("Digest A", 1, Some("digest"), false),
+        ("Digest B", 1, Some("digest"), false),
+        ("Focus", 1, Some("focus"), false),
+        ("Over budget", 1, None, true),
+        ("Before", 5, Some("quiet"), false),
+    ] {
+        env.exec(
+            sqlx::query(
+                "WITH n AS (INSERT INTO notifications (account_id, user_id, kind, title, data, \
+                 created_at, updated_at) SELECT $1, user_id, 'workflow_review', $2, \
+                 CASE WHEN $5 THEN '{\"quiet\": true}'::jsonb END, \
+                 now() - make_interval(hours => $3), now() FROM memberships WHERE account_id = $1 \
+                 RETURNING id, user_id) \
+                 INSERT INTO notification_holds (notification_id, user_id, release_at, \
+                 released_at, reason) SELECT id, user_id, now(), now(), $4 FROM n \
+                 WHERE $4 IS NOT NULL",
+            )
+            .bind(ws.account_id)
+            .bind(title)
+            .bind(ago)
+            .bind(hold)
+            .bind(quiet),
+        )?;
+    }
+    let away = ws.get("/presence/away")?;
+    away.ok()?;
+    if away.body["away_since"].is_null() {
+        return Err(format!("no away_since: {}", away.body));
+    }
+    away.same(
+        "/held",
+        json!([
+            { "reason": "digest", "count": 2 },
+            { "reason": "focus", "count": 1 },
+            { "reason": "budget", "count": 1 }
+        ]),
+    )
+}
 
 /// No night, so a case reads the same at any hour.
 fn no_night(ws: &Workspace) -> Outcome {

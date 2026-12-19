@@ -156,6 +156,8 @@ export function fakeServer(options = {}) {
     timeReportAsks: /** @type {{ from: string | null, to: string | null }[]} */ ([]),
     notifications: options.notifications || [],
     activity: options.activity || [],
+    // GET /presence/away: the welcome-back card's held notices.
+    away: options.away || { away_since: null, held: [], waiting_for_device: 0 },
     needs: options.needs || [],
     agents: options.agents || [],
     // GET /web/watches, the signed-in member's.
@@ -955,6 +957,8 @@ export function fakeServer(options = {}) {
       const limit = Number(q.get("limit") || 50);
       return json({ receipts: list.slice(0, limit), next: list.length > limit ? list[limit - 1].id : null });
     }
+    // routes/presence.rs: what waited while the member was away.
+    if (path === "/presence/away" && method === "GET") return json(state.away);
     if (path === "/needs" && method === "GET") return json({ count: state.needs.length, items: state.needs, next: null });
     // routes/agents.rs: the tier sets the workflows; `restore` puts back an
     // answer's `before`.

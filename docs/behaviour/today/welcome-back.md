@@ -1,0 +1,54 @@
+# Welcome back
+
+## Summary
+
+When the member comes back after time away, Today's Timeline tab shows one card above the timeline: what others changed while they were away, one line per writer, then the notifications that were held back and the changes that wait for one of their devices, then "Needs you N" with Open. The card can be collapsed. It shows nothing until the member has been away once, and nothing when there is nothing to list.
+
+"Away" has one definition, `presence::away_since()` ([presence](../shell/presence.md)): the last use of a device before the member's latest break that lasted their idle time or reached outside work hours.
+
+## The simple case
+
+The member stops at 22:40 and opens the app at 07:40. Overnight, the Link gardener agent updated 11 notes, the Lecture recap workflow updated the note "COMP2310", quiet hours held 3 notifications and a workflow left 2 changes to encrypted notes for a device to save. The card reads:
+
+- **Since yesterday 22:40**, with a collapse button on the right. The card names no length of time away: `away_since` stays set after the member is back, and the moment they came back isn't stored.
+- A violet dot, "Link gardener updated 11 notes", and Activity.
+- A teal dot, "Lecture recap updated note COMP2310", and Open.
+- A grey dot, "Quiet hours held 3 notifications".
+- A grey dot, "Waiting for a device: 2 changes to encrypted notes".
+- Under a hairline, **Needs you 4** and Open, which switches to the Needs you tab.
+
+## Where the lines come from
+
+| Line | Source |
+| --- | --- |
+| Since | `away_since` from `GET /presence/away`, in the workspace's zone. On an earlier day, the day goes before the time: "Since yesterday 22:40". |
+| One line per writer | `GET /activity?away=1&limit=200`: others' receipts since `away_since`, grouped by writer (kind and name), newest writer first. The words come from Activity's receipt line, for all of that writer's receipts at once. |
+| Held notifications | `held` from `GET /presence/away`, by reason, in this order: quiet hours, digest, focus, meetings, past the interruption limit. Held and since released both count. |
+| Waiting for a device | `waiting_for_device` from `GET /presence/away`: changes the member's workflows saved to end-to-end encrypted notes that no device has saved yet. |
+| Needs you | The same count as the Needs you tab. |
+
+Each writer line has one action:
+
+- **Undo**, when the writer made one receipt and Activity could undo it.
+- **Open**, when the line names a single record that is still there.
+- **Activity** otherwise, which opens Activity with "While you were away" on (`#/activity/away`).
+
+At most 5 writer lines show. With more writers, or more than 200 receipts, a grey "More changes" line links to Activity.
+
+## Collapse
+
+The collapse button keeps the card collapsed on this device for this time away. The next time away (a new `away_since`) opens it again. Collapsed, the card shows only the "Since" line.
+
+## Edge cases
+
+- **Never away:** `away_since` is null, so the card isn't shown and Activity isn't asked.
+- **Nothing to list:** no receipts, holds or waiting changes, so the card isn't shown. Needs you alone doesn't show it, because the Needs you tab already carries the count.
+- **The card stays** for as long as `away_since` stays the same, so it can show all day. Collapsing it is the way to put it away.
+- **A read fails** (offline, a server error): the card isn't shown. Activity still has everything.
+- **The app preview on the public site** draws Today with a fixed clock and no server, so it shows no card.
+- **Past the interruption limit:** the interruption budget doesn't hold a notification; it marks it `quiet`, so devices don't pop it up. Those are counted under "Past the interruption limit".
+- **AI off:** the card is the plain list above. No line needs AI.
+
+## Not built
+
+- On phones the plan calls for a system notification instead of the card. The phone shows the same card.

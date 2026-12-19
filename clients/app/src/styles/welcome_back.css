@@ -1,0 +1,14 @@
+/* Today's welcome-back card (screens/welcome_back.tsx): a hairline card
+   above the timeline, one line per writer, held notices in grey. */
+.welcome-back { display: flex; flex-direction: column; gap: 6px; margin-bottom: 4px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--bg); min-width: 0; }
+.wb-head { display: flex; align-items: center; gap: 8px; min-height: 32px; }
+.wb-since { flex: 1; min-width: 0; margin: 0; font-size: var(--text-sm); font-weight: 600; }
+.wb-lines { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.wb-line { display: flex; align-items: center; gap: 10px; min-height: 28px; font-size: var(--text-sm); }
+.wb-line > .uc-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--ink-3); }
+.wb-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.wb-quiet .wb-text { color: var(--ink-2); }
+.wb-needs { display: flex; align-items: baseline; gap: 8px; margin: 2px 0 0; padding-top: 8px; border-top: 1px solid var(--line); font-size: var(--text-sm); }
+@media (pointer: coarse) {
+  .wb-line { min-height: 44px; }
+}

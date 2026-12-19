@@ -21,6 +21,12 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Behaviour:** [working now](behaviour/today/working-now.md).
 - **Proof:** contract cases `working/running-runs-with-steps-and-target` and `working/stop-ends-a-run-and-its-session`; `node script/drive.mjs go today screenshot /tmp/x.png`
 
+### Welcome back
+- **Reach:** Today's Timeline tab, above the timeline, after the member was away and only while there is something to list. One line per writer with Undo, Open or Activity; held notifications; changes waiting for a device; "Needs you N" with Open; a collapse button.
+- **Route:** `go today`. No route of its own; `GET /api/v1/presence/away` (scope `read:workspace`) and `GET /api/v1/activity?away=1`. Its Activity links open `#/activity/away`.
+- **Behaviour:** [welcome back](behaviour/today/welcome-back.md).
+- **Proof:** `welcome_back.test.tsx`; contract case `presence/away-lists-held-notifications`; `node script/drive.mjs go today screenshot /tmp/x.png`
+
 ### Presence
 - **Reach:** Settings, Notifications, the "Away after" row (hint "Without using any of your devices, in work hours."). The app reports use in the background; there is no other screen.
 - **Route:** `go settings`. `GET /api/v1/presence` (scope `read:workspace`); the app adds `active=1` to `GET /api/v1/changes`.
