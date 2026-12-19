@@ -19,6 +19,8 @@ import { isTyping } from "../keys";
 import { agentGroups, dropPaused, dropRemoteQuestion, heldSets, openQuestions, pausedWorkflows, proposalSets, putBack, refreshNeeds, remoteQuestions, setTrayAnswering, todayOf, type AgentGroup, type PausedWorkflow } from "../needs";
 import { failingWatches, refreshWatches } from "../web_watches";
 import { FailingWatches } from "./failing_watch";
+import { followUps, refreshFollowUps, refreshStuck, stuckTasks } from "../task_agents";
+import { FollowUpCard, StuckCard } from "./stuck_tasks";
 import { Button } from "~/ui/button";
 import { ChangeSet } from "~/ui/change-set";
 import { EmptyState } from "~/ui/empty-state";
@@ -35,6 +37,8 @@ export default function NeedsYou(props: { store: Store; nav: Nav }) {
   onMount(() => {
     void refreshNeeds(props.store);
     void refreshWatches(props.store);
+    void refreshStuck(props.store);
+    void refreshFollowUps(props.store);
     document.addEventListener("keydown", onKey);
     onCleanup(() => document.removeEventListener("keydown", onKey));
   });
@@ -42,7 +46,9 @@ export default function NeedsYou(props: { store: Store; nav: Nav }) {
   const today = () => (store(), todayOf(props.store));
   const sets = createMemo(() => (store(), proposalSets(props.store)));
   const held = createMemo(() => (store(), heldSets(props.store)));
-  const groups = createMemo(() => agentGroups(sets(), held()));
+  const stuck = () => (store(), stuckTasks(props.store));
+  const drafts = () => (store(), followUps(props.store));
+  const groups = createMemo(() => agentGroups(sets(), held(), stuck(), drafts()));
   const asked = () => (store(), openQuestions(props.store));
   const remote = () => (store(), remoteQuestions(props.store));
   const paused = () => (store(), pausedWorkflows(props.store));
@@ -61,7 +67,7 @@ export default function NeedsYou(props: { store: Store; nav: Nav }) {
     const page = props.store.pages.get(id) ?? [...props.store.pages.values()].find((p) => props.store.serverId(p.id) === id);
     return page ? noteTitle(page) : "a note";
   };
-  const empty = () => !sets().length && !held().length && !asked().length && !remote().length && !paused().length && !offers().length && !proposing() && !found().length && !toFile().length && !(store(), failingWatches(props.store)).length && !asks().length;
+  const empty = () => !sets().length && !held().length && !asked().length && !remote().length && !paused().length && !offers().length && !proposing() && !found().length && !toFile().length && !(store(), failingWatches(props.store)).length && !asks().length && !stuck().length && !drafts().length;
 
   let list!: HTMLDivElement;
   const cards = () => [...list.querySelectorAll<HTMLElement>("[data-need]")];
@@ -143,10 +149,15 @@ function AgentSets(props: { store: Store; nav: Nav; group: AgentGroup }) {
   const more = () => (all() ? 0 : Math.max(0, props.group.sets.length - SHOWN));
   const shown = () => (more() ? props.group.sets.slice(0, SHOWN) : props.group.sets);
   const card = (set: AiAction[], held = false) => <ProposalCard store={props.store} nav={props.nav} actions={set} held={held} />;
+  const stuck = () => <>
+    <For each={props.group.stuck}>{(item) => <StuckCard store={props.store} item={item} today={todayOf(props.store)} open={(id) => props.nav.task(id)} />}</For>
+    <For each={props.group.followUps}>{(item) => <FollowUpCard store={props.store} item={item} today={todayOf(props.store)} open={(id) => props.nav.task(id)} />}</For>
+  </>;
   return (
-    <Show when={props.group.agent} fallback={<For each={props.group.sets}>{(set) => card(set)}</For>}>{(agent) => (
+    <Show when={props.group.agent} fallback={<>{stuck()}<For each={props.group.sets}>{(set) => card(set)}</For></>}>{(agent) => (
       <section class="needs-group" aria-label={agent().name}>
         <h2 class="needs-agent"><span class="needs-dot" aria-hidden="true" />{agent().name}</h2>
+        {stuck()}
         <For each={shown()}>{(set) => card(set)}</For>
         <Show when={more() || props.group.held.length}>
           <p class="needs-foot">

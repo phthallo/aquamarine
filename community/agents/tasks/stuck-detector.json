@@ -1,0 +1,24 @@
+{
+  "slug": "stuck-detector",
+  "name": "Stuck detector",
+  "kind": "tasks",
+  "description": "Tasks moved 3 times or 14 days overdue",
+  "tier": "ask",
+  "workflows": [
+    {
+      "id": "stuck_detector",
+      "name": "Stuck detector",
+      "purpose": "find tasks that keep getting put off",
+      "tool": "tasks_find_stuck",
+      "tool_arguments": {},
+      "saves": false,
+      "fetches": false,
+      "runs_on": "server",
+      "trigger": "schedule",
+      "days": "daily",
+      "run_at": "06:00",
+      "starts": [{ "kind": "schedule", "days": "daily", "run_at": "06:00" }],
+      "conditions": null
+    }
+  ]
+}

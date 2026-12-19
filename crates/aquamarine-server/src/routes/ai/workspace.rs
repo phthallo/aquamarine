@@ -19,6 +19,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 pub(crate) mod research;
+pub(crate) mod task_agents;
 
 use super::history;
 use super::toolbox::RESULT_LIMIT;

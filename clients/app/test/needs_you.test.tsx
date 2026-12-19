@@ -181,6 +181,52 @@ describe("Needs you with agents and the Reviewer", () => {
     await vi.waitFor(() => expect(needsCount(store)).toBe(9));
     expect(undone).toEqual(["rc1", "rc2"]);
   });
+
+  it("puts the tasks Stuck detector flagged first in its group, where Split asks the model, Keep clears one, and Split goes with AI off", async () => {
+    const flagged = (task_id: string, title: string) => ({ task_id, title, reason: "moved", moves: 4, due_on: "2026-12-12", flagged_at: "2026-12-19T06:00:00Z", agent: { id: stuck.id, name: stuck.name } });
+    const { el, store, server } = await open([agentTask("x1", "Follow up", "s1", stuck)], { needs: [], stuck: [flagged("t1", "Venue walkthrough"), flagged("t2", "Renew passport"), flagged("t3", "Plan offsite")] });
+    const group = () => el.querySelector<HTMLElement>("section.needs-group[aria-label='Stuck detector']")!;
+    const card = (id: string) => group().querySelector<HTMLElement>(`[data-stuck='${id}']`);
+    const buttons = (id: string) => [...card(id)!.querySelectorAll("button")].map((b) => b.textContent);
+    await vi.waitFor(() => expect(card("t1")).not.toBeNull());
+    expect(group().querySelector("[data-need]")).toBe(card("t1"));
+    expect(card("t1")!.querySelector(".needs-why")!.textContent).toMatch(/^Moved 4 times · due /);
+    expect(buttons("t1")).toEqual(["Venue walkthrough", "Split", "Give to agent", "Drop", "Keep"]);
+    // Two runs' sets, the MCP change, and the three stuck tasks.
+    expect(needsCount(store)).toBe(6);
+
+    [...card("t1")!.querySelectorAll("button")].find((b) => b.textContent === "Keep")!.click();
+    await vi.waitFor(() => expect(card("t1")).toBeNull());
+    expect(server.state.stuckKept).toEqual(["t1"]);
+
+    [...card("t2")!.querySelectorAll("button")].find((b) => b.textContent === "Split")!.click();
+    await vi.waitFor(() => expect(card("t2")).toBeNull());
+    expect(server.state.stuckSplit).toEqual(["t2"]);
+
+    server.me.user.ai_enabled = false;
+    await store.refresh();
+    await vi.waitFor(() => expect(buttons("t3")).toEqual(["Plan offsite", "Give to agent", "Drop", "Keep"]));
+  });
+
+  it("shows Waiting-on's drafted follow-up in its group, where Copy copies the words and Mark sent clears it", async () => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    const waiting = { id: "ag4", name: "Waiting-on" };
+    const draft = { id: "f1", task_id: "t9", title: "Contract back from Maya", person_ref: "people/p1", person: "Maya Okafor", text: "Hi Maya, checking in on the contract. Any news?", created_at: "2026-12-19T09:00:00Z", agent: waiting };
+    const { el, store, server } = await open([], { needs: [], followUps: [draft] });
+    const card = () => el.querySelector<HTMLElement>("section.needs-group[aria-label='Waiting-on'] [data-follow-up='f1']");
+    await vi.waitFor(() => expect(card()).not.toBeNull());
+    expect(card()!.querySelector(".needs-why")!.textContent).toBe("Waiting on Maya Okafor");
+    expect(card()!.querySelector(".follow-up-text")!.textContent).toBe(draft.text);
+    expect(needsCount(store)).toBe(3);
+    const button = (label: string) => [...card()!.querySelectorAll("button")].find((b) => b.textContent === label)!;
+    button("Copy").click();
+    await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith(draft.text));
+    expect(server.state.followUpsSent).toEqual([]);
+    button("Mark sent").click();
+    await vi.waitFor(() => expect(card()).toBeNull());
+    expect(server.state.followUpsSent).toEqual(["f1"]);
+  });
 });
 
 describe("countLabel", () => {

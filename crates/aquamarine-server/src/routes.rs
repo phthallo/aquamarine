@@ -74,6 +74,7 @@ pub mod settings_webhooks;
 pub mod sign_in;
 pub mod site_assets;
 pub mod suggestion_decisions;
+pub mod task_agents;
 pub mod tasks;
 pub mod view_feeds;
 pub mod views;

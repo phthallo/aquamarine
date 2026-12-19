@@ -1,0 +1,425 @@
+//! The task agents (WP 7.5): their rule passes run as workflow tool steps
+//! with no model, and what they leave for the member outside change sets.
+use aquamarine_contract::{Env, Outcome, Workspace};
+use chrono::{Datelike, Days, NaiveDate, Utc};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use super::{Case, case};
+
+pub const CASES: &[Case] = &[
+    case("task-agents/stuck", stuck),
+    case("task-agents/close-out", close_out),
+    case("task-agents/commitments", commitments),
+    case("task-agents/follow-ups", follow_ups),
+];
+
+fn uuid(text: &str) -> Result<Uuid, String> {
+    Uuid::parse_str(text).map_err(|e| e.to_string())
+}
+
+fn day(offset: i64) -> NaiveDate {
+    let today = Utc::now().date_naive();
+    if offset >= 0 {
+        today + Days::new(offset as u64)
+    } else {
+        today - Days::new(offset.unsigned_abs())
+    }
+}
+
+/// Runs the workflow and answers its newest run once it ended.
+fn run(ws: &Workspace, workflow: &str) -> Result<Value, String> {
+    ws.post(&format!("/workflows/{workflow}/run"), json!({}))?
+        .status(201)?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        let runs = ws.get(&format!("/workflows/{workflow}/runs"))?;
+        let first = runs.body.get(0).cloned().unwrap_or(Value::Null);
+        if first["status"] != json!("running") && !first.is_null() {
+            return Ok(first);
+        }
+        if std::time::Instant::now() > deadline {
+            return Err("the workflow's run did not end".into());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
+fn move_to(ws: &Workspace, task: &str, offset: i64) -> Outcome {
+    ws.patch(
+        &format!("/tasks/{task}"),
+        json!({ "due_on": day(offset).to_string() }),
+    )?
+    .ok()
+}
+
+/// The flagged tasks as (id, reason, moves), in the route's order.
+fn flagged(ws: &Workspace) -> Result<Vec<(String, String, i64)>, String> {
+    let listed = ws.get("/stuck_tasks")?;
+    listed.ok()?;
+    Ok(listed.body["stuck"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|s| {
+            (
+                s["task_id"].as_str().unwrap_or_default().to_string(),
+                s["reason"].as_str().unwrap_or_default().to_string(),
+                s["moves"].as_i64().unwrap_or_default(),
+            )
+        })
+        .collect())
+}
+
+/// A task moved 3 times, or 14 days past due and untouched, is flagged;
+/// a done one is not. The pass never waits in Needs you, whatever the
+/// tier. A kept task comes back only after 3 more moves.
+fn stuck(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let moved = ws.create(
+        "/tasks",
+        json!({ "title": "Venue walkthrough", "due_on": day(1).to_string() }),
+    )?;
+    for offset in [2, 3, 4] {
+        move_to(&ws, &moved, offset)?;
+    }
+    let idle = ws.create(
+        "/tasks",
+        json!({ "title": "Renew passport", "due_on": day(-20).to_string() }),
+    )?;
+    env.exec(
+        sqlx::query("UPDATE tasks SET updated_at = now() - interval '15 days' WHERE id = $1")
+            .bind(uuid(&idle)?),
+    )?;
+    ws.create(
+        "/tasks",
+        json!({ "title": "Fresh", "due_on": day(1).to_string() }),
+    )?;
+    let done = ws.create(
+        "/tasks",
+        json!({ "title": "Done", "due_on": day(1).to_string() }),
+    )?;
+    for offset in [2, 3, 4] {
+        move_to(&ws, &done, offset)?;
+    }
+    ws.post(&format!("/tasks/{done}/complete"), json!({}))?
+        .ok()?;
+    let workflow = ws.create(
+        "/workflows",
+        json!({ "name": "Stuck", "instructions": null, "saves": false, "tool": "tasks_find_stuck",
+            "tool_arguments": {} }),
+    )?;
+    let ran = run(&ws, &workflow)?;
+    if ran["status"] != json!("done") {
+        return Err(format!("the pass ended as {ran}"));
+    }
+    let mut found = flagged(&ws)?;
+    found.sort();
+    let mut want = vec![
+        (moved.clone(), "moved".to_string(), 3),
+        (idle.clone(), "idle".to_string(), 0),
+    ];
+    want.sort();
+    if found != want {
+        return Err(format!("flagged {found:?}"));
+    }
+    ws.get("/needs")?.same("/count", json!(0))?;
+
+    ws.post(&format!("/stuck_tasks/{moved}/keep"), json!({}))?
+        .status(204)?;
+    run(&ws, &workflow)?;
+    move_to(&ws, &moved, 5)?;
+    move_to(&ws, &moved, 6)?;
+    run(&ws, &workflow)?;
+    if flagged(&ws)?.iter().any(|f| f.0 == moved) {
+        return Err("a kept task came back before 3 more moves".into());
+    }
+    move_to(&ws, &moved, 7)?;
+    run(&ws, &workflow)?;
+    if !flagged(&ws)?.contains(&(moved.clone(), "moved".to_string(), 6)) {
+        return Err(format!("after 3 more moves: {:?}", flagged(&ws)?));
+    }
+
+    ws.post(&format!("/stuck_tasks/{}/keep", Uuid::new_v4()), json!({}))?
+        .status(404)?;
+    ws.post(&format!("/stuck_tasks/{idle}/split"), json!({}))?
+        .status(403)?;
+    Ok(())
+}
+
+/// Close-out waits while the member is here; once they are away after the
+/// workday, it moves today's and overdue unfinished tasks to tomorrow,
+/// keeping a time of day, leaves done, later and repeating ones, and
+/// writes 3 lines in tomorrow's daily note. A second run that day does
+/// nothing.
+fn close_out(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    ws.patch(
+        "/me",
+        json!({ "preferences": { "timezone": "UTC", "work_start": "00:00", "work_end": "00:00",
+            "work_days": ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"] } }),
+    )?
+    .ok()?;
+    let today = ws.create(
+        "/tasks",
+        json!({ "title": "Draft contract", "due_on": day(0).to_string(), "priority": 2 }),
+    )?;
+    let overdue = ws.create(
+        "/tasks",
+        json!({ "title": "Book trains", "due_on": day(-3).to_string() }),
+    )?;
+    let timed = ws.create(
+        "/tasks",
+        json!({ "title": "Call Sam", "due_on": day(0).to_string(), "scheduled_at": format!("{}T00:00:00Z", day(0)) }),
+    )?;
+    let later = ws.create(
+        "/tasks",
+        json!({ "title": "Later", "due_on": day(3).to_string() }),
+    )?;
+    let repeating = ws.create(
+        "/tasks",
+        json!({ "title": "Water plants", "due_on": day(0).to_string(), "recurrence": "daily" }),
+    )?;
+    let done = ws.create(
+        "/tasks",
+        json!({ "title": "Sent invoice", "due_on": day(0).to_string() }),
+    )?;
+    ws.post(&format!("/tasks/{done}/complete"), json!({}))?
+        .ok()?;
+    // Edit etiquette holds an agent's write to a record edited in the last
+    // 5 minutes.
+    env.exec(
+        sqlx::query(
+            "UPDATE changes SET created_at = created_at - interval '10 minutes' WHERE account_id = $1",
+        )
+        .bind(ws.account_id),
+    )?;
+    let workflow = ws.create(
+        "/workflows",
+        json!({ "name": "Close-out", "instructions": null, "saves": true, "tool": "tasks_close_out",
+            "tool_arguments": {} }),
+    )?;
+    let due = |task: &str| -> Result<Value, String> {
+        let got = ws.get(&format!("/tasks/{task}"))?;
+        got.ok()?;
+        Ok(got.body["due_on"].clone())
+    };
+
+    env.exec(
+        sqlx::query(
+            "INSERT INTO member_presence (account_id, user_id, last_seen_at) VALUES ($1, $2, now())",
+        )
+        .bind(ws.account_id)
+        .bind(ws.user_id),
+    )?;
+    run(&ws, &workflow)?;
+    if due(&today)? != json!(day(0).to_string()) {
+        return Err("Close-out moved a task while the member was here".into());
+    }
+
+    env.exec(
+        sqlx::query(
+            "UPDATE member_presence SET last_seen_at = now() - interval '3 hours' \
+             WHERE account_id = $1",
+        )
+        .bind(ws.account_id),
+    )?;
+    run(&ws, &workflow)?;
+    let tomorrow = json!(day(1).to_string());
+    for (task, want) in [
+        (&today, tomorrow.clone()),
+        (&overdue, tomorrow.clone()),
+        (&timed, tomorrow.clone()),
+        (&later, json!(day(3).to_string())),
+        (&repeating, json!(day(0).to_string())),
+    ] {
+        if due(task)? != want {
+            return Err(format!("task {task} is due {}, not {want}", due(task)?));
+        }
+    }
+    let at = ws.get(&format!("/tasks/{timed}"))?;
+    let scheduled = at.body["scheduled_at"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    if !scheduled.starts_with(&format!("{}T00:00", day(1))) {
+        return Err(format!("the timed task is at {scheduled}"));
+    }
+    let note: String = env.scalar(
+        sqlx::query_scalar(
+            "SELECT body FROM pages WHERE account_id = $1 AND body LIKE '%## Close-out%'",
+        )
+        .bind(ws.account_id),
+    )?;
+    let want = "## Close-out\n\nYesterday: 1 task done\nMoved here: Draft contract, Call Sam, Book trains\nFirst up: Draft contract";
+    if !note.contains(want) {
+        return Err(format!("the note reads {note:?}"));
+    }
+
+    run(&ws, &workflow)?;
+    let notes: i64 = env.scalar(
+        sqlx::query_scalar(
+            "SELECT count(*) FROM pages WHERE account_id = $1 AND body LIKE '%## Close-out%Close-out%'",
+        )
+        .bind(ws.account_id),
+    )?;
+    if notes != 0 {
+        return Err("a second run wrote the note again".into());
+    }
+    Ok(())
+}
+
+/// Commitment catcher, with AI off: a promise to one person in People
+/// becomes a task waiting on its line of the note, linked to the person.
+/// Questions, promises to two people and lines with no promise are left,
+/// and a line is read once.
+fn commitments(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    super::extensions::install(&ws, "people")?;
+    let maya = ws.create(
+        "/extensions/people/records/people",
+        json!({ "data": { "name": "Maya Okafor" } }),
+    )?;
+    let sam = ws.create(
+        "/extensions/people/records/people",
+        json!({ "data": { "name": "Sam Chen" } }),
+    )?;
+    let note = ws.create(
+        "/pages",
+        json!({ "title": "Monday", "body": "- ill send maya the budget by friday\n\
+            Will Maya send the budget?\n\
+            I'll email Sam and Maya the notes\n\
+            Lunch with Sam was good\n\
+            i promised to review sam's draft\n" }),
+    )?;
+    // Notes still being written wait; this one was written 10 minutes ago.
+    // In a workspace of one, the server records no editor.
+    env.exec(
+        sqlx::query("UPDATE pages SET updated_at = now() - interval '10 minutes' WHERE id = $1")
+            .bind(uuid(&note)?),
+    )?;
+    let workflow = ws.create(
+        "/workflows",
+        json!({ "name": "Commitment catcher", "instructions": null, "saves": false,
+            "tool": "tasks_find_commitments", "tool_arguments": {} }),
+    )?;
+    run(&ws, &workflow)?;
+
+    let marks = format!("/records/page/{note}/marks");
+    let shown = ws.get(&marks)?;
+    shown.ok()?;
+    let found: Vec<(Value, Value, Value)> = shown.body["marks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|m| {
+            (
+                m["arguments"]["title"].clone(),
+                m["arguments"]["record_refs"].clone(),
+                m["arguments"]["source_text"].clone(),
+            )
+        })
+        .collect();
+    let want = vec![
+        (
+            json!("Send maya the budget"),
+            json!([format!("people/{maya}")]),
+            json!("ill send maya the budget by friday"),
+        ),
+        (
+            json!("Review sam's draft"),
+            json!([format!("people/{sam}")]),
+            json!("i promised to review sam's draft"),
+        ),
+    ];
+    if found != want {
+        return Err(format!("drafted {found:?}"));
+    }
+    shown.same("/marks/0/kind", json!("suggestion"))?;
+    let due = shown.body["marks"][0]["arguments"]["due_on"]
+        .as_str()
+        .and_then(|d| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok())
+        .ok_or("the budget task has no due day")?;
+    if due.weekday() != chrono::Weekday::Fri || due < day(0) || due > day(7) {
+        return Err(format!(
+            "the budget task is due {due}, not the coming Friday"
+        ));
+    }
+    if shown.body["marks"][1]["arguments"].get("due_on").is_some() {
+        return Err("a promise with no day got a due day".into());
+    }
+
+    run(&ws, &workflow)?;
+    let again = ws.get(&marks)?;
+    again.ok()?;
+    if again.body["marks"].as_array().map(Vec::len) != Some(2) {
+        return Err(format!("a second run drafted again: {}", again.body));
+    }
+    Ok(())
+}
+
+/// Waiting-on, with AI off: a paused task linked to a person and waiting
+/// 3 days gets one drafted follow-up, never sent; Mark sent clears it and
+/// no new one comes for 3 more days. Tasks with no person, or paused a day
+/// ago, get none.
+fn follow_ups(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    super::extensions::install(&ws, "people")?;
+    let maya = ws.create(
+        "/extensions/people/records/people",
+        json!({ "data": { "name": "Maya Okafor" } }),
+    )?;
+    let person = format!("people/{maya}");
+    let task = |title: &str, refs: Value| -> Result<String, String> {
+        let id = ws.create("/tasks", json!({ "title": title, "record_refs": refs }))?;
+        ws.post(&format!("/tasks/{id}/pause"), json!({}))?.ok()?;
+        Ok(id)
+    };
+    let waiting = task("Contract back from Maya.", json!([person]))?;
+    let alone = task("Hear back from the bank", json!([]))?;
+    // Paused just now: not waiting long enough.
+    task("Photos from Maya", json!([person]))?;
+    env.exec(
+        sqlx::query(
+            "UPDATE tasks SET paused_at = now() - interval '4 days', updated_at = now() - interval '4 days' \
+             WHERE id = ANY($1)",
+        )
+        .bind(vec![uuid(&waiting)?, uuid(&alone)?]),
+    )?;
+    let workflow = ws.create(
+        "/workflows",
+        json!({ "name": "Waiting-on", "instructions": null, "saves": false,
+            "tool": "tasks_draft_follow_ups", "tool_arguments": {} }),
+    )?;
+    run(&ws, &workflow)?;
+
+    let listed = ws.get("/follow_ups")?;
+    listed.ok()?;
+    let drafts = listed.body["follow_ups"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    if drafts.len() != 1 {
+        return Err(format!("drafted {}", listed.body));
+    }
+    listed.same("/follow_ups/0/task_id", json!(waiting))?;
+    listed.same("/follow_ups/0/person", json!("Maya Okafor"))?;
+    listed.same(
+        "/follow_ups/0/text",
+        json!("Hi Maya, just checking in on \"Contract back from Maya\". Any news?"),
+    )?;
+    let id = drafts[0]["id"].as_str().ok_or("no id")?.to_string();
+
+    run(&ws, &workflow)?;
+    let again = ws.get("/follow_ups")?;
+    if again.body["follow_ups"].as_array().map(Vec::len) != Some(1) {
+        return Err(format!("a second run drafted again: {}", again.body));
+    }
+    ws.post(&format!("/follow_ups/{id}/sent"), json!({}))?
+        .status(204)?;
+    ws.post(&format!("/follow_ups/{id}/sent"), json!({}))?
+        .status(404)?;
+    run(&ws, &workflow)?;
+    ws.get("/follow_ups")?.same("/follow_ups", json!([]))?;
+    Ok(())
+}

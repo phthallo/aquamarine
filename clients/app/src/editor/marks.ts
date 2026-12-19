@@ -122,9 +122,10 @@ export function changedBlocks(before: string, after: string): { text: string; ad
 }
 
 // The text a suggestion is about, read from its arguments where it names
-// one; otherwise the note's last block.
+// one (a task proposed from a line names it in `source_text`); otherwise
+// the note's last block.
 function aboutText(mark: Mark): string | null {
-  for (const key of ["line", "quote", "heading", "text"]) {
+  for (const key of ["line", "quote", "heading", "text", "source_text"]) {
     const value = mark.arguments[key];
     if (typeof value === "string" && value.trim()) return plain(value.split("\n")[0]);
   }

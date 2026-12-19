@@ -108,7 +108,9 @@ async fn index(
         "SELECT a.id, a.status, a.tool, a.summary, a.arguments, a.undo, a.depends_on, \
          a.ai_run_id, COALESCE(a.applied_at, a.created_at) AS at, {WRITER} \
          FROM ai_actions a {WRITER_JOINS} \
-         WHERE {BY_OTHERS} AND a.tool LIKE $3 AND {TARGET_ID} = $4 \
+         WHERE {BY_OTHERS} AND ((a.tool LIKE $3 AND {TARGET_ID} = $4) \
+           OR ($6 AND a.tool = 'tasks_create' AND a.status = 'proposed' \
+               AND a.arguments->>'page_id' = $4::text AND a.arguments ? 'source_text')) \
          AND ((a.status = 'applied' AND ($5::timestamp IS NULL OR a.applied_at > $5)) \
          OR (a.status = 'proposed' AND a.agent_pending IS NULL)) \
          ORDER BY COALESCE(a.applied_at, a.created_at), a.id LIMIT 200"
@@ -118,6 +120,8 @@ async fn index(
     .bind(format!("{family}%"))
     .bind(id)
     .bind(since)
+    // A task waiting to be made from a line of the note shows on the line.
+    .bind(record_type == "Page")
     .fetch_all(&mut *conn)
     .await?;
     let mut marks = Vec::with_capacity(rows.len());

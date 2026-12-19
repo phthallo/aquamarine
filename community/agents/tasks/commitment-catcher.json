@@ -1,0 +1,23 @@
+{
+  "slug": "commitment-catcher",
+  "name": "Commitment catcher",
+  "kind": "tasks",
+  "description": "Tasks from promises you write to people",
+  "tier": "suggest",
+  "workflows": [
+    {
+      "id": "commitment_catcher",
+      "name": "Commitment catcher",
+      "purpose": "turn promises in notes into tasks",
+      "tool": "tasks_find_commitments",
+      "tool_arguments": {},
+      "saves": false,
+      "fetches": false,
+      "runs_on": "server",
+      "trigger": "interval",
+      "every_hours": 1,
+      "starts": [{ "kind": "interval", "every_hours": 1 }],
+      "conditions": null
+    }
+  ]
+}

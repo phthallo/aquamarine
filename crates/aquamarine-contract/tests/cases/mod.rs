@@ -37,6 +37,7 @@ mod settings;
 mod signin;
 mod site;
 mod sync;
+mod task_agents;
 mod tasks;
 mod view_feeds;
 mod web;
@@ -100,6 +101,7 @@ pub fn all() -> Vec<Case> {
         runs_on_auto::CASES,
         device::CASES,
         research::CASES,
+        task_agents::CASES,
     ]
     .into_iter()
     .flat_map(|cases| cases.iter().copied())

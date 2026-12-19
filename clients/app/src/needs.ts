@@ -3,7 +3,8 @@
 // this device already holds, so it shows with no request.
 import { createSignal } from "solid-js";
 import type { Store } from "./store";
-import type { AiAction, AiRun } from "./types";
+import type { AiAction, AiRun, FollowUp, StuckTask } from "./types";
+import { followUps, stuckTasks } from "./task_agents";
 import { hostFor } from "./extensions/hosts";
 import { dayOf } from "./zone";
 import { askLater } from "./ask_later";
@@ -44,20 +45,24 @@ export function heldSets(store: Store): AiAction[][] {
 // first shows; sets of no agent (the AI, MCP clients, plain workflows)
 // come first, under no heading. Each group carries the sets the Reviewer
 // held back from it.
-export interface AgentGroup { agent: { id: string; name: string } | null; sets: AiAction[][]; held: AiAction[][] }
-export function agentGroups(sets: AiAction[][], held: AiAction[][]): AgentGroup[] {
+// The Stuck detector's tasks and Waiting-on's follow-ups (`task_agents.ts`)
+// join their agent's group.
+export interface AgentGroup { agent: { id: string; name: string } | null; sets: AiAction[][]; held: AiAction[][]; stuck: StuckTask[]; followUps: FollowUp[] }
+export function agentGroups(sets: AiAction[][], held: AiAction[][], stuck: StuckTask[] = [], followUps: FollowUp[] = []): AgentGroup[] {
   const groups = new Map<string, AgentGroup>();
-  const none: AgentGroup = { agent: null, sets: [], held: [] };
-  const of = (set: AiAction[]) => {
-    const agent = set[0]?.agent;
+  const empty = (agent: AgentGroup["agent"]): AgentGroup => ({ agent, sets: [], held: [], stuck: [], followUps: [] });
+  const none = empty(null);
+  const of = (agent: { id: string; name: string } | null | undefined) => {
     if (!agent) return none;
     let group = groups.get(agent.id);
-    if (!group) groups.set(agent.id, (group = { agent: { id: agent.id, name: agent.name }, sets: [], held: [] }));
+    if (!group) groups.set(agent.id, (group = empty({ id: agent.id, name: agent.name })));
     return group;
   };
-  for (const set of sets) of(set).sets.push(set);
-  for (const set of held) of(set).held.push(set);
-  return [...(none.sets.length ? [none] : []), ...groups.values()];
+  for (const item of stuck) of(item.agent).stuck.push(item);
+  for (const item of followUps) of(item.agent).followUps.push(item);
+  for (const set of sets) of(set[0]?.agent).sets.push(set);
+  for (const set of held) of(set[0]?.agent).held.push(set);
+  return [...(none.sets.length || none.stuck.length || none.followUps.length ? [none] : []), ...groups.values()];
 }
 
 // Undoes the Reviewer's hold on a set, which then waits in Needs you again.
@@ -142,7 +147,9 @@ export function needsCount(store: Store): number {
     + (host?.peopleProposals(today).length ? 1 : 0)
     + chat.found.filter((f) => !f.added).length
     + chat.toFile.filter((f) => !f.filed).length
-    + askLater(store).length;
+    + askLater(store).length
+    + stuckTasks(store).length
+    + followUps(store).length;
 }
 
 // Which of Today's tabs shows: links to Needs you set it before going to Today.

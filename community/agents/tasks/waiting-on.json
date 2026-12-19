@@ -1,0 +1,24 @@
+{
+  "slug": "waiting-on",
+  "name": "Waiting-on",
+  "kind": "tasks",
+  "description": "Follow-ups for tasks waiting on someone",
+  "tier": "ask",
+  "workflows": [
+    {
+      "id": "waiting_on",
+      "name": "Waiting-on",
+      "purpose": "draft follow-ups for tasks waiting on someone",
+      "tool": "tasks_draft_follow_ups",
+      "tool_arguments": {},
+      "saves": false,
+      "fetches": false,
+      "runs_on": "server",
+      "trigger": "schedule",
+      "days": "daily",
+      "run_at": "09:00",
+      "starts": [{ "kind": "schedule", "days": "daily", "run_at": "09:00" }],
+      "conditions": null
+    }
+  ]
+}

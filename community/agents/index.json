@@ -15,5 +15,9 @@
   { "slug": "distiller", "name": "Distiller", "kind": "notes", "path": "notes/distiller.json" },
   { "slug": "template-spotting", "name": "Template spotting", "kind": "notes", "path": "notes/template-spotting.json" },
   { "slug": "merge-finder", "name": "Merge finder", "kind": "notes", "path": "notes/merge-finder.json" },
-  { "slug": "homes-and-tags", "name": "Homes and tags", "kind": "notes", "path": "notes/homes-and-tags.json" }
+  { "slug": "homes-and-tags", "name": "Homes and tags", "kind": "notes", "path": "notes/homes-and-tags.json" },
+  { "slug": "stuck-detector", "name": "Stuck detector", "kind": "tasks", "path": "tasks/stuck-detector.json" },
+  { "slug": "close-out", "name": "Close-out", "kind": "tasks", "path": "tasks/close-out.json" },
+  { "slug": "commitment-catcher", "name": "Commitment catcher", "kind": "tasks", "path": "tasks/commitment-catcher.json" },
+  { "slug": "waiting-on", "name": "Waiting-on", "kind": "tasks", "path": "tasks/waiting-on.json" }
 ]

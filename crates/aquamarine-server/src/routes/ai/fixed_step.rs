@@ -85,6 +85,10 @@ const LABELS: &[(&str, &str)] = &[
         super::rule_passes::FIND_HOMES,
         "Find homes for notes and merge tags",
     ),
+    ("tasks_find_stuck", "Find stuck tasks"),
+    ("tasks_close_out", "Close out the workday"),
+    ("tasks_find_commitments", "Find promises in notes"),
+    ("tasks_draft_follow_ups", "Draft follow-ups"),
 ];
 
 /// Arguments of the workspace's tools that the form leaves out unless the
@@ -292,6 +296,7 @@ async fn tools(conn: &mut PgConnection, account: Uuid, user: Uuid) -> Result<Vec
     }
     let mut tools: Vec<Tool> = own.into_iter().filter(|tool| tool.write).collect();
     tools.extend(super::rule_passes::tools());
+    tools.extend(super::workspace::task_agents::tools());
     tools.extend(remote);
     Ok(tools)
 }
@@ -580,10 +585,32 @@ pub(super) async fn run(
     }
     let workspace = agent::account(&mut conn, account).await?;
     let ws = Ws::new(&workspace, time::zone_of(&workspace.preferences));
+    // A task agent's rule pass works out its changes itself and records
+    // each one as this step would, so the pass never waits for the member.
+    if super::workspace::task_agents::SCANS.contains(&tool.name.as_str()) {
+        drop(conn);
+        return super::workspace::task_agents::scan(pool, by, &tool.name, step.saves, &ws).await;
+    }
     let mut args = tool.sent_args(&Value::Object(sent));
     if let Err(message) = agent::keep_day(&tool, &mut args, ws.zone) {
         return Ok(Err(format!("The step could not be run: {message}.")));
     }
+    record(pool, conn, by, &tool, args, step.saves, &ws).await
+}
+
+/// Records `tool` with `args` as a change of run `by`, and saves it at once
+/// when `saves` and nothing holds it. Answers what became of it.
+pub(super) async fn record(
+    pool: &PgPool,
+    mut conn: sqlx::pool::PoolConnection<sqlx::Postgres>,
+    by: (Uuid, Uuid, Uuid),
+    tool: &Tool,
+    args: Map<String, Value>,
+    saves: bool,
+    ws: &Ws,
+) -> Result<Result<String, String>, ApiError> {
+    let (_, user, account) = by;
+    let tool = tool.clone();
     let summary = toolbox::summary(&mut conn, &tool, &args, account, ws.zone, None).await?;
     // Only the server can make these writes, and it can't once notes are
     // sealed: nothing is proposed for a device to apply.
@@ -599,7 +626,7 @@ pub(super) async fn run(
         tool.server.is_none() && toolbox::seals_note(&mut conn, account, &tool.name).await?;
     let args = Value::Object(args);
     let action = agent::propose(&mut conn, by, &tool, args, &summary, time::now(), None).await?;
-    if !step.saves || waits(&tool) {
+    if !saves || waits(&tool) {
         return Ok(Ok(format!("Waiting for you: {summary}.")));
     }
     // The server holds no key for the notes, so it never saves this itself.
@@ -607,7 +634,7 @@ pub(super) async fn run(
         return Ok(Ok(format!("Waiting for one of your devices: {summary}.")));
     }
     drop(conn);
-    Ok(match save_now(pool, (user, account), action, &ws).await? {
+    Ok(match save_now(pool, (user, account), action, ws).await? {
         Saved::Done => Ok(format!("Done: {summary}.")),
         Saved::Held(why) => Ok(format!("Waiting: {summary}. {why}")),
         Saved::Failed(error) => Err(error),

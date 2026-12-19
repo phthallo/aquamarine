@@ -31,3 +31,9 @@
 .needs-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 0; font-size: var(--text-xs); color: var(--ink-3); }
 .needs-held { display: inline-flex; align-items: baseline; gap: 6px; }
 .needs-review { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin: 0; font-size: var(--text-xs); color: var(--ink-3); }
+/* A stuck task (screens/stuck_tasks.tsx): its title opens it. */
+.stuck-title { align-self: flex-start; max-width: 100%; padding: 0; border: 0; background: none; font: inherit; font-weight: 600; color: var(--ink); text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+@media (hover: hover) and (pointer: fine) { .stuck-title:hover { text-decoration: underline; } }
+@media (pointer: coarse) { .stuck-title { min-height: 44px; } }
+/* A drafted follow-up: the words to send, kept as written. */
+.follow-up-text { margin: 0; padding: 8px 10px; border-radius: var(--radius-sm); background: var(--surface-2); white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--text-sm); }

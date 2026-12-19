@@ -162,6 +162,13 @@ export function fakeServer(options = {}) {
     agents: options.agents || [],
     // GET /web/watches, the signed-in member's.
     webWatches: /** @type {any[]} */ (options.webWatches || []),
+    // GET /stuck_tasks, and the task ids sent to keep and split.
+    stuck: /** @type {any[]} */ (options.stuck || []),
+    stuckKept: /** @type {string[]} */ ([]),
+    stuckSplit: /** @type {string[]} */ ([]),
+    // GET /follow_ups, and the ids marked sent.
+    followUps: /** @type {any[]} */ (options.followUps || []),
+    followUpsSent: /** @type {string[]} */ ([]),
     watchIds: 0,
     // What POST /agent_questions/discard was sent.
     discardedQuestions: /** @type {{ page_id: string, hash: string }[]} */ ([]),
@@ -971,6 +978,24 @@ export function fakeServer(options = {}) {
       agent.tier = body.restore ? body.restore.tier : body.tier;
       for (const w of agent.workflows) w.enabled = agent.tier !== "off";
       return json({ ...agent, before });
+    }
+    if (path === "/stuck_tasks" && method === "GET") return json({ stuck: state.stuck });
+    const stuckAction = path.match(/^\/stuck_tasks\/([^/]+)\/(keep|split)$/);
+    if (stuckAction && method === "POST") {
+      const [, id, action] = stuckAction;
+      if (!state.stuck.some((/** @type {any} */ s) => s.task_id === id)) return json({ error: "not found" }, 404);
+      state.stuck = state.stuck.filter((/** @type {any} */ s) => s.task_id !== id);
+      if (action === "keep") { state.stuckKept.push(id); return json(null, 204); }
+      state.stuckSplit.push(id);
+      return json({ run_id: "split1", count: 2 });
+    }
+    if (path === "/follow_ups" && method === "GET") return json({ follow_ups: state.followUps });
+    const sent = path.match(/^\/follow_ups\/([^/]+)\/sent$/);
+    if (sent && method === "POST") {
+      if (!state.followUps.some((/** @type {any} */ f) => f.id === sent[1])) return json({ error: "not found" }, 404);
+      state.followUps = state.followUps.filter((/** @type {any} */ f) => f.id !== sent[1]);
+      state.followUpsSent.push(sent[1]);
+      return json(null, 204);
     }
     if (path === "/web/watches" && method === "GET") return json(state.webWatches);
     if (path === "/web/watches" && method === "POST") {

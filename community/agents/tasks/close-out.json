@@ -1,0 +1,27 @@
+{
+  "slug": "close-out",
+  "name": "Close-out",
+  "kind": "tasks",
+  "description": "Unfinished tasks moved to tomorrow after work",
+  "tier": "auto",
+  "workflows": [
+    {
+      "id": "close_out",
+      "name": "Close-out",
+      "purpose": "move today's unfinished tasks to tomorrow and note the day",
+      "tool": "tasks_close_out",
+      "tool_arguments": {},
+      "saves": true,
+      "fetches": false,
+      "runs_on": "server",
+      "trigger": "schedule",
+      "days": "daily",
+      "run_at": "23:00",
+      "starts": [
+        { "kind": "presence", "on_presence": "away" },
+        { "kind": "schedule", "days": "daily", "run_at": "23:00" }
+      ],
+      "conditions": null
+    }
+  ]
+}

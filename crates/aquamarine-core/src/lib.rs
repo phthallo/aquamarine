@@ -1,6 +1,8 @@
 #[cfg(feature = "agent")]
 pub mod agent;
 pub mod api;
+#[cfg(feature = "dates")]
+pub mod commitments;
 pub mod crypto;
 #[cfg(feature = "dates")]
 pub mod dates;

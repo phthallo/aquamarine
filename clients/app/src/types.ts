@@ -1275,6 +1275,31 @@ export interface WebWatch {
   failing: boolean;
 }
 
+// GET /stuck_tasks: a task the Stuck detector flagged, moved `moves` times
+// or 14 days past due and untouched (`reason`).
+export interface StuckTask {
+  task_id: string;
+  title: string;
+  reason: "moved" | "idle";
+  moves: number;
+  due_on: string | null;
+  flagged_at: string;
+  agent: { id: string; name: string } | null;
+}
+
+// GET /follow_ups: a follow-up Waiting-on drafted for a paused task linked
+// to a person. `person` is null when the person's record is sealed.
+export interface FollowUp {
+  id: string;
+  task_id: string;
+  title: string;
+  person_ref: string;
+  person: string | null;
+  text: string;
+  created_at: string;
+  agent: { id: string; name: string } | null;
+}
+
 // GET /workflows/due: a device workflow an open app may claim and run.
 export interface DueWorkflow { id: string; name: string; since: string | null }
 

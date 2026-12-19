@@ -1,0 +1,82 @@
+# Task agents
+
+## Summary
+
+Standing agents in `community/agents/tasks/` that watch the member's tasks and time. Each one is a workflow whose tool step is a rule pass (`ai/workspace/task_agents.rs`): it needs no model, so it runs with AI off and sends nothing to a provider. A pass records each change it makes as a change of its run, with the workspace's own tools, so a run's changes are one set with an Undo for each, and the agent's tier decides whether they wait in Needs you. The passes are offered only to workflow tool steps; the in-app AI and MCP clients never see them.
+
+| Agent | Starts | Tier | Needs AI |
+|---|---|---|---|
+| Stuck detector | Daily at 06:00 | Ask | Only for Split |
+| Close-out | When the member goes away, and daily at 23:00 | Auto | No |
+| Commitment catcher | Every hour | Suggest | No |
+| Waiting-on | Daily at 09:00 | Ask | No |
+
+## Stuck detector
+
+`tasks_find_stuck` flags the member's open tasks (theirs or no one's; not done, paused, snoozed, repeating or an extension's) that are stuck:
+
+- **Moved:** changed 3 or more times in their due day or time. Moves are read from the change log, which keeps 90 days. Close-out's moves count too: a task moved to tomorrow three evenings running is stuck.
+- **Idle:** 14 or more days past due and untouched for 14 days.
+
+A flag whose task is no longer stuck goes. Needs you shows each flagged task in the Stuck detector's group, above its change sets: the title, which opens the task, then "Moved 4 times · due 12 Dec" or "Overdue since 2 Dec", then:
+
+- **Split** (the filled button): asks the member's model for 2 to 5 subtasks, the first a step of about 15 minutes. They wait as one change set of the Stuck detector, which takes the card's place. Hidden while AI is off.
+- **Give to agent**: assigns the task to one of the member's agents.
+- **Drop**: deletes the task, with Undo.
+- **Keep**: the task is not stuck. It comes back after 3 more moves, or 14 days after Keep if it is still overdue and untouched.
+
+Routes, for the member's own full session only:
+
+- `GET /stuck_tasks`: `{stuck: [{task_id, title, reason, moves, due_on, flagged_at, agent}]}`, oldest flag first, at most 50. `reason` is `moved` or `idle`; `agent` is `{id, name}` or null.
+- `POST /stuck_tasks/:task_id/keep`: 204, or 404 for a task not flagged.
+- `POST /stuck_tasks/:task_id/split`: `{run_id, count}`. 403 with AI off; 422 with the reason when the model gave no subtasks or there is no model.
+
+## Close-out
+
+`tasks_close_out` runs once the workday is over: on a work day, at or after "Work ends", while the member is away or asleep. Each workday closes once, however often the member goes away that evening. It:
+
+1. Moves the member's open tasks due today or earlier, and those timed for today, to tomorrow. A task with a time keeps its time of day. Repeating tasks stay where they are. At most 50.
+2. Adds to tomorrow's daily note:
+
+```markdown
+## Close-out
+
+Yesterday: 3 tasks done
+Moved here: Draft contract, Call Sam, Book trains and 2 more
+First up: Draft contract
+```
+
+"First up" is the first task already timed for tomorrow, else the first task moved. Task titles are escaped so nothing in them links, tags or formats.
+
+On the Auto tier both changes are saved, each with its receipt and Undo; on Ask they wait as one set. A task edited in the last 5 minutes is held until it goes idle (edit etiquette). Where notes are end-to-end encrypted, the note waits for one of the member's devices.
+
+## Commitment catcher
+
+`tasks_find_commitments` reads the notes the member edited in the last 25 hours, leaving out those edited in the last 2 minutes, which are still being written. A line that promises something to exactly one person in People becomes a task:
+
+| Line | Task |
+|---|---|
+| `ill send maya the budget by friday` | "Send maya the budget", due Friday, linked to Maya |
+| `Im gonna review Jordan's draft` | "Review Jordan's draft", linked to Jordan |
+| `i promised to review sam's draft` | "Review sam's draft", linked to Sam |
+| `promised sam to review his draft` | "Review his draft", linked to Sam |
+| `told Maya I'd send the photos by fri` | "Send the photos", due Friday, linked to Maya |
+
+The promise can be written "I'll", "ill", "I will", "I'm going to", "gonna", "I promised to", "I need to", "I should", "let me", "imma" and close spellings. The person may come first: "promised Sam to …", "told Sam I'd …" or "told Sam that I would …"; then the rest of the line names no one else. Names match in any case, by full name, first name or nickname, and a name of 5 or more letters with one letter wrong still matches. These lines are left: questions, headings, quotes, code, tables and checklist items; lines naming no one or two people; negations ("I won't"); and lines where someone else promises ("Will Maya send it", "she'll call").
+
+The task names its line, so on the Suggest tier it waits as a suggestion on that line of the note, with Add; on Ask it waits in Needs you. Each line is read once, so a dismissed task does not come back. Notes and People records that are end-to-end encrypted are not read.
+
+## Waiting-on
+
+`tasks_draft_follow_ups` drafts a follow-up for each of the member's paused tasks linked to someone in People, once the task has been paused and untouched for 3 days. It writes from a template, with no model:
+
+> Hi Maya, just checking in on "Contract back from Maya". Any news?
+
+The draft shows in Needs you, in Waiting-on's group: the task, "Waiting on Maya Okafor", the words, then **Copy** (filled) and **Mark sent**. Nothing is ever sent from Aquamarine. Mark sent logs a message with the person in People (sealed on the device where People is encrypted), and a new follow-up comes only after the task waits 3 more days. Resuming or finishing the task drops its draft.
+
+The draft is not written into the person's note: it is a message the member may never send, and People keeps what happened, which Mark sent records.
+
+Routes, for the member's own full session only:
+
+- `GET /follow_ups`: `{follow_ups: [{id, task_id, title, person_ref, person, text, created_at, agent}]}`, oldest first. `person` is the person's name, or null where their record is sealed.
+- `POST /follow_ups/:id/sent`: 204, or 404 for one already sent or not theirs.
