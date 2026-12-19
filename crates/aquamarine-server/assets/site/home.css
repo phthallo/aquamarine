@@ -120,9 +120,7 @@ body.site:has(> .home) svg.logo { display: inline-block; }
 .home .segment button { flex: none; min-height: var(--btn-h-lg); padding: 0 16px; border: 0; background: none; font-size: var(--text-lg); color: var(--ink-2); white-space: nowrap; }
 .home .segment button[aria-selected="true"] { background: var(--accent-soft); color: var(--ink); font-weight: 500; }
 @media (hover: hover) and (pointer: fine) { .home .segment button[aria-selected="false"]:hover { background: var(--state-hover); color: var(--ink); } }
-/* The app's .chip at its md size (application.css .chip[data-size="md"]). */
-.home-tags { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
-.home-tags .chip { min-height: 26px; padding: 2px 10px; font-size: var(--text-sm); }
+.home-tags { font-size: var(--text-sm); color: var(--ink-2); }
 .home-stage { display: grid; justify-items: center; width: 100%; }
 .home-fig { display: grid; justify-items: center; gap: 20px; width: 100%; margin: 0; }
 .home-fig[hidden] { display: none; }
@@ -170,6 +168,7 @@ body.site:has(> .home) svg.logo { display: inline-block; }
 .home-keep-code { font-size: var(--text-sm); line-height: 1.6; white-space: pre-wrap; }
 
 .home-sub { max-width: 34em; font-size: var(--text-lg); color: var(--ink-2); }
+.home-wrap:not(.home-center) > .home-sub { margin: 20px auto 0; text-align: center; }
 
 /* Copies of app views, drawn with the theme's tokens and the app's font. */
 .home-app { margin: 0; display: grid; grid-template-columns: 180px minmax(0, 1fr); background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow); overflow: hidden; font: var(--text-base)/1.5 var(--app-font); text-align: left; }

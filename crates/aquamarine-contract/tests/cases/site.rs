@@ -178,7 +178,7 @@ fn home(env: &Env) -> Outcome {
         return Err("GET / should set no cookie".into());
     }
     contains(&resp, "<title>Aquamarine</title>")?;
-    contains(&resp, r#"<h1 id="home-h1">A second brain on "#)?;
+    contains(&resp, r#"<h1 id="home-h1">A second brain "#)?;
     contains(&resp, r#"href="/session/new">Sign in"#)?;
     contains(
         &resp,

@@ -278,7 +278,7 @@ fn footer(version: &str, sha: Option<&str>, release_tag: Option<&str>) -> String
         <div class="site-foot-cols">
           <div class="site-foot-about">
             <a class="site-wordmark" href="/">{logo}Aquamarine</a>
-            <p>Notes, tasks and calendar on your own server. GPL-3.0-or-later.</p>
+            <p>A second brain in plain Markdown files you own. GPL-3.0-or-later.</p>
           </div>
           <nav aria-labelledby="site-foot-get">
             <h2 id="site-foot-get">Get it</h2>
@@ -407,7 +407,7 @@ async fn show(mut b: Browser, State(state): State<AppState>, Query(back): Query<
         &SitePage {
             title: None,
             description: Some(
-                "A free, open source second brain you host yourself: notes, tasks and calendar, saved as Markdown, with an optional AI model.",
+                "A free, open source second brain in plain Markdown files you own, with the AI model you choose.",
             ),
             head: &head,
             section: Section::Home,

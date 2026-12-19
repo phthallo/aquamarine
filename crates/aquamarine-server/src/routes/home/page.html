@@ -2,8 +2,8 @@
   <section class="home-hero home-dusk" aria-labelledby="home-h1">
     {stars}
     <div class="home-wrap home-hero-top">
-      <h1 id="home-h1">A second brain on <span class="mark-under">your own server<svg viewBox="0 0 300 12" preserveAspectRatio="none" aria-hidden="true"><path d="M2 7.2C40 3.4 96 2 150 3.4c54 1.3 102 2.4 146 .6"/><path d="M24 10.6c52-2.6 122-3.4 214-2.2"/></svg></span></h1>
-      <p class="home-lead">Notes, tasks and your calendar in one place. Connect an AI model and it files what you write.</p>
+      <h1 id="home-h1">A second brain <span class="mark-under">in files you own<svg viewBox="0 0 300 12" preserveAspectRatio="none" aria-hidden="true"><path d="M2 7.2C40 3.4 96 2 150 3.4c54 1.3 102 2.4 146 .6"/><path d="M24 10.6c52-2.6 122-3.4 214-2.2"/></svg></span></h1>
+      <p class="home-lead">Calendar, people, projects and ideas in one place you control, with agents that work alongside you.</p>
       {cta}
     </div>
     <div class="home-hero-app">
@@ -16,7 +16,7 @@
 
   <section class="home-ch" id="for" aria-labelledby="for-h">
     <div class="home-wrap home-center" data-tabs data-cycle>
-      <h2 id="for-h"><span class="home-sr">The second brain for developers, artists, students and everyone</span><span aria-hidden="true">The second brain for <span class="home-words"><span class="is-on">developers</span><span>artists</span><span>students</span><span>everyone</span></span></span></h2>
+      <h2 id="for-h"><span class="home-sr">A knowledge base for developers, artists, students and everyone</span><span aria-hidden="true">A knowledge base for <span class="home-words"><span class="is-on">developers</span><span>artists</span><span>students</span><span>everyone</span></span></span></h2>
       <div class="segment" role="tablist" aria-label="Who it is for">
         <button type="button" role="tab" id="for-t-0" aria-controls="for-p-0" aria-selected="true">Developers</button>
         <button type="button" role="tab" id="for-t-1" aria-controls="for-p-1" aria-selected="false" tabindex="-1">Artists</button>
@@ -62,12 +62,13 @@
 
   <section class="home-ch" id="links" aria-labelledby="links-h">
     <div class="home-wrap">
-      <h2 id="links-h">Build a <span class="mark">knowledge base</span> that works for you</h2>
+      <h2 id="links-h">Shape how your <span class="mark">knowledge looks</span></h2>
+      <p class="home-sub">Your way of thinking is unique. Make your workspace look and work the way you visualise, with a note format you control.</p>
       <div class="home-kb">
         <div class="note"><p>Type [[ to link another note</p><svg viewBox="0 0 86 68" aria-hidden="true"><path d="M3 4c13-2.6 27-1.2 39 5.4 11.6 6.4 19.6 16.8 25.4 28.2 4.6 9 7.4 17.6 9.4 26.6"/><path d="M68.2 55.4c3 3.3 5.6 6.4 8.6 10.6 2.1-5.1 4.6-9.3 7.8-13.6"/></svg></div>
         <div class="home-tile">
           <div class="home-replica is-kb" data-replica="links" role="img" aria-label="A note where typing [[Rest lists the notes whose titles match, to link one"></div>
-          <h3>Linked notes</h3><p>Automatically create tasks, links and to-dos from your notes and journals.</p>
+          <h3>Linked notes</h3><p>Link a note by picking its title. Each note's Links graph shows what connects to it.</p>
         </div>
         <div class="home-tile">
           <div class="home-replica is-kb" data-replica="ask" role="img" aria-label="Search answering a question from two notes, with the notes it used"></div>
@@ -78,7 +79,7 @@
 Stay near [[Alfama]], two nights.
 - [x] Book the tram tour
 - [ ] Travel adapter</pre>
-          <h3>Plain Markdown</h3><p>The desktop app keeps a folder of .md files that Obsidian can open.</p>
+          <h3>Plain Markdown</h3><p>The desktop app keeps a folder of .md files that Obsidian can open. Import from Notion, Logseq, Google Keep or Things.</p>
         </div>
       </div>
     </div>
@@ -106,7 +107,7 @@ Stay near [[Alfama]], two nights.
         <div class="home-tile">
           <pre class="home-keep-code" aria-hidden="true">$ docker compose up -d
 aquamarine  Started</pre>
-          <h3>Your server</h3><p>Docker and Postgres. GPL-3.0-or-later. <a href="/docs/self-hosting">Self-hosting docs</a></p>
+          <h3>Your server</h3><p>Open source, GPL-3.0-or-later. Runs on Docker and Postgres. <a href="https://github.com/phthallo/aquamarine">Source on GitHub</a> · <a href="/docs/self-hosting">Self-hosting docs</a></p>
         </div>
       </div>
     </div>
@@ -114,9 +115,10 @@ aquamarine  Started</pre>
 
   <section class="home-ch" id="ai" aria-labelledby="ai-h">
     <div class="home-wrap home-center">
-      <h2 id="ai-h">Bring your own AI</h2>
-      <p class="home-sub">Anthropic with your own key, a local model through Ollama, or none at all.</p>
-      <p class="home-tags"><span class="chip">Anthropic</span><span class="chip">Ollama</span><span class="chip">OpenAI-compatible</span><span class="chip">MCP</span></p>
+      <h2 id="ai-h">Bring your own model</h2>
+      <p class="home-sub">Pick the model: your own API key, Ollama on your machine, or any OpenAI-compatible server.</p>
+      <p class="home-sub">Agents read and write your notes, tasks, and calendar alongside humans. Give them the context and tools they need through the Aquamarine MCP, API and extension toolkit.</p>
+      <p class="home-tags">Anthropic · Ollama · OpenAI-compatible · MCP</p>
       <p><a href="/docs/mcp#connecting">Connect an MCP client</a></p>
     </div>
   </section>
@@ -124,7 +126,7 @@ aquamarine  Started</pre>
   <section class="home-ch is-close home-dusk" id="start" aria-labelledby="start-h">
     {stars}
     <div class="home-wrap home-center">
-      <h2 id="start-h">Start your second brain</h2>
+      <h2 id="start-h">Own your knowledge</h2>
       {close_cta}
     </div>
   </section>
