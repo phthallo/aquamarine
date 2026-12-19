@@ -16,6 +16,7 @@ pub const CASES: &[Case] = &[
     case("audience-agents/studio-image-palettes", image_palettes),
     case("audience-agents/studio-moodboard-offers", moodboard_offers),
     case("audience-agents/dev-log", dev_log),
+    case("audience-agents/ai-off-passes-call-no-model", ai_off),
 ];
 
 fn uuid(text: &str) -> Result<Uuid, String> {
@@ -563,5 +564,118 @@ fn dev_log(env: &Env) -> Outcome {
     if !body.contains(&format!("## Journal\n\n{entry}")) {
         return Err(format!("the daily note's Journal has no line: {body:?}"));
     }
-    stays_dismissed(env, &ws, &workflow, &offers[1])
+    stays_dismissed(env, &ws, &workflow, &offers[1])?;
+
+    // Sealed daily notes can't be written here: a new pull request waits
+    // for a device, with nothing proposed.
+    task(
+        "Ship search",
+        "Draft PR: https://github.com/owner/repo/pull/10",
+        true,
+    )?;
+    super::keys::install(env, ws.account_id, json!({ "pages": 1 }))?;
+    let before = proposed(env, &workflow)?;
+    let done = run(&ws, &workflow)?;
+    if done["reply"].as_str()
+        != Some("Daily notes are encrypted, so the dev log waits for a device.")
+    {
+        return Err(format!("the sealed run answered {done}"));
+    }
+    if proposed(env, &workflow)? != before {
+        return Err("a line was proposed for a sealed daily note".into());
+    }
+    Ok(())
+}
+
+/// With AI off and a provider still selected, each Study, Dev and Studio
+/// pass proposes its change, and no request reaches the provider, which
+/// answers every request with a failure.
+fn ai_off(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let ws = env.workspace()?;
+    let port = super::ai::free_port()?;
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let listener = super::ai::listen_raw(port, requests.clone(), stop.clone(), |_, _| {
+        "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            .to_string()
+    })?;
+    let result = (|| {
+        env.exec(sqlx::query("UPDATE users SET ai_enabled = true WHERE id = $1").bind(ws.user_id))?;
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Fails", "kind": "openai", "base_url": format!("http://127.0.0.1:{port}/v1"),
+                "model": "fails", "selected": true }),
+        )?;
+        ws.patch("/ai/settings", json!({ "ai_enabled": false }))?
+            .ok()?;
+        super::extensions::install(&ws, "study")?;
+        super::extensions::install(&ws, "studio")?;
+
+        let folder = ws.create("/pages", json!({ "title": "Lectures", "kind": "folder" }))?;
+        ws.create(
+            "/pages",
+            json!({ "title": "Week 4", "parent_id": folder,
+                "body": "Osmosis: water moving across a membrane" }),
+        )?;
+        env.exec(
+            sqlx::query(
+                "UPDATE pages SET updated_at = now() - interval '5 minutes' WHERE account_id = $1",
+            )
+            .bind(ws.account_id),
+        )?;
+        let at = |offset: u64, hour: u32| format!("{}T{hour:02}:00:00Z", day(offset));
+        ws.create(
+            "/calendar_events",
+            json!({ "title": "Midterm", "starts_at": at(2, 12), "ends_at": at(2, 13) }),
+        )?;
+        ws.create(
+            "/tasks",
+            json!({ "title": "Practice quiz: Finals", "due_on": day(5).to_string(), "duration_minutes": 45 }),
+        )?;
+        let pr = ws.create(
+            "/tasks",
+            json!({ "title": "Fix login", "notes": "Draft PR: https://github.com/owner/repo/pull/7" }),
+        )?;
+        ws.post(&format!("/tasks/{pr}/complete"), json!({}))?.ok()?;
+        reference(&ws, "Dusk street", DUSK_PNG, &["coast"])?;
+        let board = ws.create(
+            "/pages",
+            json!({ "title": "Coast", "kind": "canvas", "body": json!({ "nodes": [], "edges": [] }).to_string() }),
+        )?;
+        ws.create(
+            "/extensions/studio/records/boards",
+            json!({ "data": { "title": "Coast", "tag": "coast", "note_id": board } }),
+        )?;
+
+        for tool in [
+            "lecture_flashcards",
+            "exam_practice_quiz",
+            "book_study_sessions",
+            "dev_log",
+            "image_palettes",
+            "moodboard_offers",
+        ] {
+            let workflow = pass(&ws, tool, tool)?;
+            run(&ws, &workflow)?;
+            if proposed(env, &workflow)? == 0 {
+                return Err(format!("{tool} proposed nothing with AI off"));
+            }
+        }
+        let heads: Vec<String> = requests
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|r| r.head.lines().next().unwrap_or_default().to_string())
+            .collect();
+        if !heads.is_empty() {
+            return Err(format!("a request reached the provider: {heads:?}"));
+        }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    result
 }

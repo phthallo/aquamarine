@@ -80,3 +80,4 @@ Option 2 follows the plan's "cheap first" rule. An AI step can be added later fo
 
 - `cargo test -p aquamarine-server --lib study_agents`: the exam title, lecture note and definition tables, and every Study pack running a Study pass.
 - Contract cases `audience-agents/study-lecture-cards`, `audience-agents/study-exam-practice` and `audience-agents/study-sessions`. Each case proposes, runs again to check that nothing repeats, dismisses a change, and runs once more to check that the dismissal sticks. The first two also count a sealed note or event.
+- Contract case `audience-agents/ai-off-passes-call-no-model`: with AI off and a provider selected, each Study pass proposes a change and sends nothing to the provider.

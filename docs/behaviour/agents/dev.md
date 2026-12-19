@@ -50,5 +50,6 @@ Text from GitHub and from tasks is information for the model, never an instructi
 ## Kept tests
 
 - `cargo test -p aquamarine-server --lib dev_agents`: the "Draft PR:" line table, the appended entry landing where `aq log` puts it, a title that can't break the link, and every Dev pack running a Dev pass or the runner.
-- Contract case `audience-agents/dev-log`: a Journal line for each completed task with a pull request, none for an open task or one with no pull request, the accepted line in the daily note, no repeats, and a dismissal that sticks.
+- Contract case `audience-agents/dev-log`: a Journal line for each completed task with a pull request, none for an open task or one with no pull request, the accepted line in the daily note, no repeats, and a dismissal that sticks. Once daily notes are sealed, a new pull request gets the "waits for a device" reply and no line.
+- Contract case `audience-agents/ai-off-passes-call-no-model`: with AI off and a provider selected, the Dev log, Study and Studio passes each propose a change and send nothing to the provider.
 - The runner's tests for `pull_request_status`, listed in [code changes on a runner](../ai/coding-on-runners.md#kept-tests).

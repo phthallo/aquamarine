@@ -64,3 +64,4 @@ Option 2 follows the plan's "cheap first" rule. Together the passes chain: a tag
 - `cargo test -p aquamarine-server --lib studio_agents`: tables for colour counting, palette distance and colour names, colours read from a PNG, and every Studio pack running a Studio pass.
 - Contract case `audience-agents/studio-image-palettes`: a palette tag for an image close to a saved palette, kept with the image's other tags once accepted; a new palette for an image no palette matches; a sealed reference counted; no repeats, and a dismissal that sticks.
 - Contract case `audience-agents/studio-moodboard-offers`: offers on the boards with the image's tag only, none where the canvas shows the file, a sealed canvas counted, the accepted card on the canvas, a missing file refused, and a dismissal that sticks.
+- Contract case `audience-agents/ai-off-passes-call-no-model`: with AI off and a provider selected, each Studio pass proposes a change and sends nothing to the provider.
