@@ -72,6 +72,8 @@ export const PREFERENCE_GROUPS = [
       { key: "ai_after_outside_send", label: "After reading outside text, sending out", type: "select", hint: "Outside text: web pages, search results and other services' answers.", options: [["ask", "Ask"], ["allow", "Allow"], ["block", "Block"]] },
       { key: "ai_after_sealed_send", label: "After reading encrypted notes, sending out", type: "select", options: [["block", "Block"], ["ask", "Ask"], ["allow", "Allow"]] },
       { key: "workflow_token_cap", label: "Monthly token limit", type: "number", min: 0, max: 1000000000, unit: "tokens", hint: "For workflows that use AI. 0 is no limit." },
+      { key: "workflow_daily_runs", label: "Runs a day", type: "number", min: 0, max: 1000, unit: "runs", hint: "Of workflows that use AI, not counting ones you start. 0 is no limit." },
+      { key: "background_paused", label: "Pause all", type: "check" },
       { key: "ai_price_input", label: "Price per million input tokens", type: "text", hint: "Shows an estimated cost on each run." },
       { key: "ai_price_output", label: "Price per million output tokens", type: "text" }
     ]

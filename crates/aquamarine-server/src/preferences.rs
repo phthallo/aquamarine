@@ -57,6 +57,8 @@ const MEMBER_KEYS: &[&str] = &[
     "saved_views",
     "idle_minutes",
     "workflow_token_cap",
+    "workflow_daily_runs",
+    "background_paused",
     "ai_price_input",
     "ai_price_output",
 ];
@@ -104,6 +106,7 @@ const BOOLEANS: &[&str] = &[
     "custom_css_in_extensions",
     "quiet_hours",
     "digest",
+    "background_paused",
 ];
 const INTEGERS: &[&str] = &[
     "focus_minutes",
@@ -112,6 +115,7 @@ const INTEGERS: &[&str] = &[
     "double_click_ms",
     "idle_minutes",
     "workflow_token_cap",
+    "workflow_daily_runs",
 ];
 const LISTS: &[&str] = &["work_days"];
 /// Hash preferences; only the task filter has a fixed set of keys.
@@ -147,7 +151,7 @@ const JOURNAL_SWEEP: &[&str] = &["off", "17:00", "18:00", "19:00", "20:00", "21:
 pub(crate) const EVENT_REMINDER: &[&str] = &["off", "0", "5", "10", "15", "30", "60"];
 
 /// `Account::Preferences::DEFAULTS`, in its order.
-fn defaults() -> [(&'static str, Value); 52] {
+fn defaults() -> [(&'static str, Value); 54] {
     [
         ("theme", json!("system")),
         ("accent", json!("orange")),
@@ -233,6 +237,12 @@ fn defaults() -> [(&'static str, Value); 52] {
         // month on their own AI key; 0 is no limit. Tool-only workflows
         // use none and keep running.
         ("workflow_token_cap", json!(0)),
+        // The most runs a day the member's workflows that use AI may start
+        // without being asked; 0 is no limit.
+        ("workflow_daily_runs", json!(0)),
+        // While true, nothing starts the member's workflows but the member
+        // (`routes/workflows.rs`, `begin`).
+        ("background_paused", json!(false)),
         // What the member's provider charges for a million input and output
         // tokens, as a decimal, for the estimated cost on each run. Blank
         // shows tokens only.
@@ -417,6 +427,7 @@ pub(crate) fn errors(stored: &Value) -> Vec<String> {
         ("double_click_ms", 150, 800),
         ("idle_minutes", 10, 720),
         ("workflow_token_cap", 0, 1_000_000_000),
+        ("workflow_daily_runs", 0, 1000),
     ] {
         if !(min..=max).contains(&int(key)) {
             add(key, &format!("must be in {min}..{max}"));
@@ -562,7 +573,7 @@ mod tests {
             "custom_css": null
         });
         let prefs = all(&stored);
-        assert_eq!(prefs.len(), 52);
+        assert_eq!(prefs.len(), 54);
         assert_eq!(prefs["saved_views"], json!({}));
         assert_eq!(prefs["ai_after_sealed_send"], "block");
         assert_eq!(prefs["link_style"], "wikilink");

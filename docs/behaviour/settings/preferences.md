@@ -15,7 +15,7 @@ This document also owns the Settings screen itself: its fourteen tabs and how th
 
 Preferences come in two kinds, and the server decides which kind a key is (`MEMBER_KEYS` in `crates/aquamarine-server/src/preferences.rs`).
 
-- **Each member's own**, which follow that member to every device and change nothing for anyone else: theme, accent, font, density, panels, widgets, start page, task view, custom CSS and its extension switch, the two double-click settings, the Tasks filter, the pane layout, the Today dashboard, the sidebar's link order, hidden links and width, the theme colours, the theme style, saved themes, the two report emails, the model that answers on the Search page (`ask_model`), and the "Notifications" group: event reminders, quiet hours and the daily digest.
+- **Each member's own**, which follow that member to every device and change nothing for anyone else: theme, accent, font, density, panels, widgets, start page, task view, custom CSS and its extension switch, the two double-click settings, the Tasks filter, the pane layout, the Today dashboard, the sidebar's link order, hidden links and width, the theme colours, the theme style, saved themes, the two report emails, the model that answers on the Search page (`ask_model`), the "Notifications" group: event reminders, quiet hours and the daily digest, and the workflow limits and "Pause all".
 - **The workspace's**, which every member sees with the same value: the workday fields (Start, End, Days, Time zone, Clock, Dates, Week starts, Link style, Focus length, Default task length), "Tasks from the journal" and the integration sync interval.
 
 Every member can change their own. Only the owner and admins can change the workspace's; a plain member sees those controls greyed out under "Only the workspace owner and admins can change these." ([members](members.md) for roles).
@@ -137,6 +137,8 @@ Under the heading "Theme" are the theme presets ([theme](theme.md)). There is no
 | Notifications: Quiet from | Two times, "From" and "Until", with "to" between | any times | 22:00 to 07:00 | Shown only while "Quiet hours" is on. An "Until" earlier than "From" ends the next day; two equal times hold nothing. |
 | Notifications: Daily digest | Switch | on or off | off | Each member's own choice. Holds notifications that are not reminders for one digest a day. |
 | Notifications: Digest at | Time | any time | 08:00 | Shown only while "Daily digest" is on. |
+| Models and tools: Runs a day | Number, "runs" | 0 to 1000 | 0 | Each member's own choice, under "Workflow usage". 0 is no limit. The hint ends with today's use, such as "Today: 3 runs, 12,400 tokens." ([workflows](../workflows.md)). |
+| Workflows header: Pause all | Switch | on or off | off | Each member's own choice. Stops everything but the member from starting their workflows ([workflows](../workflows.md)). |
 | Email: Today's summary at the end of the workday | Switch | on or off | off | Each member's own choice. |
 | Email: Weekly report on Sunday | Switch | on or off | off | Each member's own choice. |
 

@@ -57,6 +57,7 @@ Leaving the screen, or closing the sheet, changes nothing. Opening and reading a
 ### Becoming extended
 
 - **A chip.** Pressing a chip sets the filter and requests the list again from the start. "You" keeps your own writes, "AI" the app AI's, "Workflows" a workflow's, "Agents" an agent's, "Clients" an MCP client's and an API token's, "Extensions" an extension's, "Everyone" all. The server also accepts "members" (other people) and "sync" (connected providers), which have no chip.
+- **While you were away.** A chip of its own after the writer chips, pressed and unpressed on its own, keeps only others' changes since you were last away (`?away=1`, from `away_since` in `GET /presence`; see "Time away" in [presence](presence.md)). It combines with a writer chip and the search. Before your first use, or before you were first away, the list is empty.
 - **Search.** Typing in "Search" requests the list again 250 ms after the last key. At most 200 characters. The words match the current title of a task, note, event or project that a change touched, and the summary of an AI or MCP change, ignoring case. They do not match a routine's or an extension record's name. An encrypted note's title is not matched, because the server holds it sealed. Not confirmed for a title sealed before titles were sealed.
 - **"Show more".** A link under the last day, shown while the server has another page. It adds the next 50 receipts below. It also loads the next page by itself once it scrolls within one screen height of view.
 - **A verb.** Clicking the verb opens the details sheet.
@@ -81,6 +82,7 @@ The **details sheet** has the verb line as its title and the buttons "Open" (for
 | Variant | Set at the start | Changed while extended |
 |---|---|---|
 | A chip other than "Everyone" | Only that writer's receipts. | Pressing another chip replaces it; the list reloads. |
+| "While you were away" pressed | Only others' receipts since you were last away. | Pressing it again shows every time; the list reloads. |
 | Search text | Only receipts of records whose title has the words. | Editing the text reloads after 250 ms. |
 | A record's History | Only that record's receipts; no chips or search. | "All activity" opens the full list. |
 | Encrypted workspace | Same list. Records this device can open are named; the others read "an encrypted <kind>". | No effect. |

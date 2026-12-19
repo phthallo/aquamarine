@@ -2,7 +2,7 @@
 
 ## Summary
 
-Presence is a member's state in a workspace: active, idle, away, asleep, in focus or in a meeting. The API values are `active`, `idle`, `away`, `asleep`, `in_focus` and `in_meeting`. The server works it out when something asks for it, from the member's last use of a device, their running focus session, the workspace's calendar, and their work hours and quiet hours. The server stores when the member last used a device, the use before their last break of 5 minutes or more, and the screen of their latest report (see [context now](../ai/context-now.md)).
+Presence is a member's state in a workspace: active, idle, away, asleep, in focus or in a meeting. The API values are `active`, `idle`, `away`, `asleep`, `in_focus` and `in_meeting`. The server works it out when something asks for it, from the member's last use of a device, their running focus session, the workspace's calendar, and their work hours and quiet hours. The server stores when the member last used a device, their last use before their latest time away (see "Time away" below), and the screen of their latest report (see [context now](../ai/context-now.md)).
 
 Presence has almost no screen of its own. The one setting is "Away after" in Settings, "Notifications". The app reports use in the background, and `GET /api/v1/presence` answers a member's own state. No route lists other members yet. The `context_now` tool calls the same function, and so do workflows that start when the owner comes back, goes away, falls asleep, or starts or ends a focus session (see "Presence starts" in [workflows](../workflows.md)).
 
@@ -61,7 +61,15 @@ The idle time is the member's "Away after" setting: a number from 10 to 720 minu
 
 ### Finishing
 
-`GET /api/v1/presence` (token scope `read:workspace`) answers `{state, last_seen_at, idle_minutes}` for the signed-in member. `last_seen_at` is null before the first use. Nothing is cached: each call works out the state again.
+`GET /api/v1/presence` (token scope `read:workspace`) answers `{state, last_seen_at, idle_minutes, away_since}` for the signed-in member. `last_seen_at` is null before the first use. Nothing is cached: each call works out the state again.
+
+### Time away
+
+A break in use counts as time away when presence turned away or asleep during it: the break lasted the idle time, or part of it fell outside work hours, where 5 minutes are enough. A 20-minute coffee break in work hours is not time away. A 10-minute break at 18:00 is. When use starts again after time away, the server keeps the last use before the break as `away_seen_at`.
+
+`away_since` is since when the member was away. While they are away, it is their last use. While they are back, it is the last use before their latest time away. It is null before the first use, and for a member who has not been away since they first used a device.
+
+This is the one definition of "while you were away". The Activity filter "While you were away", `context_now`'s `missed.since`, and the `since` that a presence start gives its run all use it.
 
 When a member leaves the workspace, their last-use row is deleted with the membership.
 

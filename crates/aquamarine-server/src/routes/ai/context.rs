@@ -103,7 +103,7 @@ pub(super) async fn context_now(
     } else {
         Value::Null
     };
-    let since = presence::missed_since(&me, now);
+    let since = me.away_since;
     let mut sent = activity::Sent::default();
     sent.since = since;
     sent.not_yours = true;

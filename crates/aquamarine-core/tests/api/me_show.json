@@ -75,6 +75,8 @@
         "event_reminder": "10",
         "idle_minutes": 120,
         "workflow_token_cap": 0,
+        "workflow_daily_runs": 0,
+        "background_paused": false,
         "ai_price_input": "",
         "ai_price_output": ""
       }

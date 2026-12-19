@@ -12,7 +12,7 @@ import { confirm } from "../confirm";
 import { keyLabel } from "../palette";
 import { Segmented, type SegmentOption } from "~/ui/segmented";
 import { AddForm, Field, FormActions, LoadState, MoreMenu, NEEDS_AI, Row, SwitchRow, undoAdd, useLoad } from "./row";
-import { ManagersOnly, PrefRow } from "./prefs";
+import { ManagersOnly, PrefRow, prefField } from "./prefs";
 import { aiEndpoints, aiEndpointsChanged, endpointsSentence, notesSealed, saveAiSuggestions, saveAutonomy, savedAiHosts, savedAiSuggestions, savedAutonomy, saveSuggestions, suggestionsOn, mistakeChecksOn, saveMistakeChecks, suggestionSaves, aiSuggestionsOn } from "../../suggest_setting";
 import { POLICY_KINDS, type Autonomy, type PolicyKind } from "../../suggest_policy";
 import { saveSums, sumsOn } from "../../line_values/setting";
@@ -138,6 +138,8 @@ export function ModelsPanel(props: { store: Store; part: ModelsPart; workflow?: 
           <div class="group">
             <h2>Workflow usage</h2>
             <PrefRow store={props.store} name="workflow_token_cap" />
+            <PrefRow store={props.store} name="workflow_daily_runs"
+              hint={`${prefField("workflow_daily_runs").hint} Today: ${usedToday(s().workflow_usage_today)}.`} />
             <PrefRow store={props.store} name="ai_price_input" />
             <PrefRow store={props.store} name="ai_price_output" />
           </div>
@@ -240,6 +242,13 @@ function MistakeChecks(props: { store: Store; enabled: boolean }) {
 }
 
 const KIND_LABEL: Record<PolicyKind, string> = { link: "Links", task: "Tasks", event: "Events", note: "Notes", person: "People", file: "Filing journal entries" };
+// "3 runs, 12,400 tokens", or "none".
+function usedToday(used: AiSettings["workflow_usage_today"]) {
+  if (!used || (!used.runs && !used.tokens)) return "none";
+  const runs = `${used.runs} ${used.runs === 1 ? "run" : "runs"}`;
+  return `${runs}, ${used.tokens.toLocaleString("en-US")} tokens`;
+}
+
 const AUTONOMY: SegmentOption<Autonomy>[] = [["off", "Off"], ["suggest", "Suggest"], ["auto", "Auto", undefined, "Applies these without asking"]];
 
 function SuggestionKinds(props: { store: Store }) {

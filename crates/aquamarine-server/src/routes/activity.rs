@@ -18,7 +18,7 @@ use super::views::family;
 use crate::auth::{Controller, Ctx, Rule};
 use crate::changes::EXTENSION_RECORD;
 use crate::params::Params;
-use crate::{ApiError, AppState, at_rest, time};
+use crate::{ApiError, AppState, at_rest, presence, time};
 
 pub struct ActivityController;
 
@@ -158,8 +158,28 @@ async fn index(
     State(state): State<AppState>,
     params: Params,
 ) -> Result<Json<Value>, ApiError> {
-    let sent: Sent = params.parse()?;
+    let mut sent: Sent = params.parse()?;
     let limit = limit_of(params.get("limit"))?;
+    let mut conn = state.pool.acquire().await?;
+    // "While you were away": since the member was last seen before now,
+    // without their own writes. Nothing while they have not been away.
+    if params.get("away").and_then(crate::params::boolean) == Some(true) {
+        // The cutoff tells when the member was last seen, which only
+        // `/presence`'s scope reads.
+        if !ctx.session.allows("read:workspace") {
+            return Err(ApiError::with(
+                StatusCode::FORBIDDEN,
+                json!({ "error": "scope read:workspace required", "scopes": ["read:workspace"] }),
+            ));
+        }
+        let now = time::now();
+        let me = presence::of(&mut conn, ctx.account.id, ctx.user.id, now).await?;
+        let Some(since) = me.away_since else {
+            return Ok(Json(json!({ "receipts": [], "next": null })));
+        };
+        sent.since = Some(since);
+        sent.not_yours = true;
+    }
     let reader = Reader {
         account_id: ctx.account.id,
         user_id: ctx.user.id,
@@ -169,7 +189,6 @@ async fn index(
         types: readable(|scope| ctx.session.allows(scope)),
         at_rest: &state.at_rest,
     };
-    let mut conn = state.pool.acquire().await?;
     Ok(Json(list(&mut conn, &reader, &sent, limit).await?))
 }
 

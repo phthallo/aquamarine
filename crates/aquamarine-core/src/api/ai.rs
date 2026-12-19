@@ -129,6 +129,18 @@ pub struct AiSettings {
     /// conditions may name on this server.
     #[serde(default)]
     pub workflow_blocks: WorkflowBlocks,
+    /// The member's workflow runs today that the daily run limit counts
+    /// (reached a model, not started by the member), and the tokens all of
+    /// today's workflow runs used, beside the limits in Settings.
+    #[serde(default)]
+    pub workflow_usage_today: WorkflowUsage,
+}
+
+/// `workflow_usage_today` of `GET /ai/settings`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+pub struct WorkflowUsage {
+    pub runs: i64,
+    pub tokens: i64,
 }
 
 /// `workflow_blocks` of `GET /ai/settings`.

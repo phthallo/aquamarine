@@ -9,6 +9,7 @@ pub const CASES: &[Case] = &[
     case("presence/a-token-does-not-count-as-use", token_use),
     case("presence/focus-comes-first", focus),
     case("presence/idle-minutes-is-a-members-own", idle_minutes),
+    case("presence/while-you-were-away", while_away),
 ];
 
 /// No night, so a case reads the same at any hour.
@@ -71,6 +72,72 @@ fn focus(env: &Env) -> Outcome {
             .bind(ws.account_id),
     )?;
     ws.get("/presence")?.same("/state", json!("active"))
+}
+
+/// `away_since` and Activity's `away=1`: others' changes since the member
+/// last used a device before their latest time away.
+fn while_away(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    no_night(&ws)?;
+    ws.get("/presence")?.same("/away_since", Value::Null)?;
+    ws.get("/activity?away=1")?.same("/receipts", json!([]))?;
+    ws.create("/tasks", json!({ "title": "Mine" }))?;
+    let token = ws.scoped(&["read:tasks", "write:tasks"])?;
+    // The cutoff tells when the member was last seen.
+    env.call(
+        "GET",
+        "/activity?away=1",
+        Some(&token),
+        Some(&ws.account()),
+        Body::None,
+    )?
+    .refused(403, "scope read:workspace required")?;
+    env.call(
+        "POST",
+        "/tasks",
+        Some(&token),
+        Some(&ws.account()),
+        Body::Json(&json!({ "title": "Filed while away" })),
+    )?
+    .status(201)?;
+    // Last seen three hours ago, then back now.
+    ws.get("/changes?active=1")?.ok()?;
+    env.exec(
+        sqlx::query(
+            "UPDATE member_presence SET last_seen_at = last_seen_at - interval '3 hours' \
+             WHERE account_id = $1",
+        )
+        .bind(ws.account_id),
+    )?;
+    ws.get("/changes?active=1")?.ok()?;
+    let presence = ws.get("/presence")?;
+    let (Some(since), Some(seen)) = (
+        presence.body["away_since"].as_str(),
+        presence.body["last_seen_at"].as_str(),
+    ) else {
+        return Err(format!("no away_since or last_seen_at: {}", presence.body));
+    };
+    let hours = |text: &str| {
+        chrono::DateTime::parse_from_rfc3339(text).map_err(|e| format!("{text:?}: {e}"))
+    };
+    if hours(seen)? - hours(since)? < chrono::TimeDelta::hours(2) {
+        return Err(format!(
+            "away_since {since} is not before the break, last seen {seen}"
+        ));
+    }
+    let titles: Vec<Value> = ws.get("/activity?away=1")?.body["receipts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|r| r["items"].as_array().cloned().unwrap_or_default())
+        .map(|item| item["title"].clone())
+        .collect();
+    if titles != vec![json!("Filed while away")] {
+        return Err(format!(
+            "away=1 did not keep only others' changes: {titles:?}"
+        ));
+    }
+    Ok(())
 }
 
 fn idle_minutes(env: &Env) -> Outcome {

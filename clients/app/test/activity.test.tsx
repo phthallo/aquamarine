@@ -79,7 +79,9 @@ describe("Activity", () => {
     search.value = "bank";
     search.dispatchEvent(new Event("input", { bubbles: true }));
     await vi.waitFor(() => expect(el.textContent).toContain("No changes match"));
-    expect(asked().slice(1)).toEqual(["?writer=ai&limit=50", "?writer=ai&q=bank&limit=50"]);
+    [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "While you were away")!.click();
+    await vi.waitFor(() => expect(asked()).toHaveLength(4));
+    expect(asked().slice(1)).toEqual(["?writer=ai&limit=50", "?writer=ai&q=bank&limit=50", "?writer=ai&q=bank&limit=50&away=1"]);
   });
 
   it("undoes a task the person added by deleting it, and the row loses its Undo", async () => {

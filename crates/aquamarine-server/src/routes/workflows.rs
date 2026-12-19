@@ -146,6 +146,12 @@ const COLUMNS: &str = "w.id, w.name, w.instructions, w.saves, w.enabled, w.remot
     w.extension_key, w.runs_on, w.save_after_read, w.conditions, w.proposed_by, \
     w.proposed_session_id, w.proposed_saves, w.proposed_fetches, w.send_rules, w.agent_id";
 
+/// Whether the owner of the workflow `w` turned on "Pause all background
+/// work" (`background_paused`).
+const PAUSED_ALL: &str = "COALESCE((SELECT (m.preferences ->> 'background_paused')::boolean \
+     FROM memberships m WHERE m.account_id = w.account_id AND m.user_id = w.user_id), false)";
+const PAUSED_ALL_ERROR: &str = "Its owner paused all background work.";
+
 /// Whether the workflow `w` runs on one of its owner's devices. With a live
 /// key copy the server also runs it, when no device took it ([`fallback`]).
 const ON_DEVICE: &str = "(w.runs_on = 'device')";
@@ -202,7 +208,7 @@ fn select() -> String {
          ei.name AS extension_name, (SELECT e->>'purpose' FROM \
           jsonb_array_elements(COALESCE(ei.declaration->'workflows', '[]'::jsonb)) e \
           WHERE e->>'id' = w.extension_key LIMIT 1) AS purpose, \
-         (w.enabled AND {ANY_DUE} AND {ON_DEVICE}) AS due \
+         (w.enabled AND {ANY_DUE} AND {ON_DEVICE} AND NOT {PAUSED_ALL}) AS due \
          FROM workflows w LEFT JOIN LATERAL (SELECT id, status, created_at, error FROM ai_runs \
          WHERE workflow_id = w.id AND NOT context ? 'replay' \
          ORDER BY created_at DESC, id DESC LIMIT 1) r ON true \
@@ -2656,8 +2662,13 @@ async fn due(
     .bind(now)
     .fetch_all(&mut *conn)
     .await?;
+    let paused = paused_all(&mut conn, ctx.account.id, ctx.user.id).await?;
     let mut out = Vec::with_capacity(rows.len());
     for (id, name, conditions) in rows {
+        if paused {
+            skip_due(&state.pool, id, now).await?;
+            continue;
+        }
         let clock = match workflow_conditions::stored(conditions) {
             Ok(conditions) => conditions.map_or_else(Vec::new, |c| c.clock),
             Err(_) => {
@@ -2675,6 +2686,22 @@ async fn due(
         out.push(json!({ "id": id.to_string(), "name": name, "since": since }));
     }
     Ok(Json(out))
+}
+
+/// Whether the member turned on "Pause all background work".
+async fn paused_all(
+    conn: &mut PgConnection,
+    account: Uuid,
+    user: Uuid,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(&format!(
+        "SELECT {} FROM (SELECT $1::uuid AS account_id, $2::uuid AS user_id) w",
+        PAUSED_ALL
+    ))
+    .bind(account)
+    .bind(user)
+    .fetch_one(&mut *conn)
+    .await
 }
 
 /// Moves a device workflow's due starts on without a run, holding its row
@@ -2707,6 +2734,13 @@ async fn claim(
     let (workflow, _) = find(&mut tx, &ctx, &id).await?;
     let now = time::now();
     let times = due_times(&mut tx, workflow.id, now).await?;
+    if paused_all(&mut tx, ctx.account.id, ctx.user.id).await? {
+        if !times.is_empty() {
+            workflow_starts::move_on(&mut tx, workflow.id, now, minute(now)).await?;
+        }
+        tx.commit().await?;
+        return Err(ApiError::new(StatusCode::CONFLICT, PAUSED_ALL_ERROR));
+    }
     // Not yet due: the claim below answers that.
     if !times.is_empty() && !allows_any(workflow.clock(), &times, ctx.zone) {
         // Skipped, as the job skips a server workflow's start.
@@ -3545,9 +3579,11 @@ async fn begin(
          {CALLABLE} AS callable, \
          EXISTS (SELECT 1 FROM workflow_keys k WHERE k.workflow_id = workflows.id \
          AND k.wrapped_key IS NOT NULL) AS key_copy, extension_id IS NOT NULL AS extension_owned, \
-         proposed_by IS NOT NULL AS proposed, session_id, session_next_at \
+         proposed_by IS NOT NULL AS proposed, session_id, session_next_at, \
+         {} AS background_paused \
          FROM workflows WHERE id = $1 FOR UPDATE",
-        MODEL_FREE.replace("w.", "workflows.")
+        MODEL_FREE.replace("w.", "workflows."),
+        PAUSED_ALL.replace("w.", "workflows.")
     ))
     .bind(workflow_id)
     .fetch_optional(&mut *conn)
@@ -3577,6 +3613,29 @@ async fn begin(
             }
             Trigger::Called(_) => Err(not_callable()),
         };
+    }
+    // While the owner paused all background work, only the owner starts
+    // it: a due time is skipped, and changes, records reached and changes
+    // of presence go unread for good, so that nothing piled up runs when it
+    // resumes. An
+    // outside client's ask is refused below, once it is known to be one
+    // the workflow takes.
+    let paused_all = row.try_get::<bool, _>("background_paused")?;
+    if paused_all {
+        match trigger {
+            Trigger::Due | Trigger::Fallback => {
+                if !due_at.is_empty() {
+                    workflow_starts::move_on(conn, workflow_id, now, minute(now)).await?;
+                }
+                return Ok(None);
+            }
+            Trigger::Changed => {
+                read_from_now(conn, workflow_id).await?;
+                return Ok(None);
+            }
+            Trigger::Reached(_) | Trigger::Presence(_) => return Ok(None),
+            Trigger::Asked | Trigger::Tried(_) | Trigger::Called(_) => {}
+        }
     }
     if timed && due_at.is_empty() {
         return Ok(None);
@@ -3626,6 +3685,9 @@ async fn begin(
     if let Some(call) = call {
         if !row.try_get::<bool, _>("callable")? {
             return Err(not_callable());
+        }
+        if paused_all {
+            return Err(ApiError::new(StatusCode::CONFLICT, PAUSED_ALL_ERROR));
         }
         let fixed = row.try_get::<bool, _>("model_free")?;
         if call.input.is_some() && (fixed || row.try_get::<bool, _>("key_copy")?) {
@@ -3906,6 +3968,10 @@ async fn begin(
             "since": change.since,
         });
     }
+    // The member's own "Run now", which the daily run limit leaves out.
+    if matches!(trigger, Trigger::Asked) {
+        context["asked"] = json!(true);
+    }
     // `agent::propose` saves a try's changes as `tried`, and with `saves`
     // off nothing is applied first.
     if tried {
@@ -4157,8 +4223,16 @@ async fn begin(
         (Some(true), Some(provider), false) => Ok(Some(provider)),
     };
     let capped = !model_free && over_token_cap(conn, account, user, now, zone).await?;
+    // Runs the member starts neither count toward the daily run limit nor
+    // are held to it.
+    let by_hand = matches!(trigger, Trigger::Asked | Trigger::Tried(_));
+    let run_capped = !model_free
+        && !by_hand
+        && !capped
+        && over_daily_runs(conn, account, user, now, zone).await?;
     let provider = provider
         .and_then(|p| if capped { Err(TOKEN_CAP) } else { Ok(p) })
+        .and_then(|p| if run_capped { Err(RUN_CAP) } else { Ok(p) })
         .map_err(String::from)
         .and_then(|p| keyed.map(|()| p));
     let run = Uuid::new_v4();
@@ -5372,6 +5446,96 @@ fn limit_of(now: NaiveDateTime, starts: &[(NaiveDateTime, bool)], budget: Budget
 pub(crate) const TOKEN_CAP: &str = "This month's AI token limit for workflows is used up. \
     Raise it in Settings > Models and tools, or wait for next month.";
 
+/// The error of a workflow run that the member's daily run limit stopped,
+/// which, like [`TOKEN_CAP`], pauses nothing.
+pub(crate) const RUN_CAP: &str = "Today's limit of workflow runs that use AI is used up. \
+    Raise it in Settings > Models and tools, or wait for tomorrow.";
+
+/// One of the member's limits (`workflow_token_cap`,
+/// `workflow_daily_runs`), 0 when off or the member has left.
+async fn member_limit(
+    conn: &mut PgConnection,
+    account: Uuid,
+    user: Uuid,
+    key: &str,
+) -> Result<i64, sqlx::Error> {
+    let stored: Option<(Value, Value)> = sqlx::query_as(
+        "SELECT a.preferences, m.preferences FROM memberships m JOIN accounts a \
+         ON a.id = m.account_id WHERE m.account_id = $1 AND m.user_id = $2",
+    )
+    .bind(account)
+    .bind(user)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some((workspace, member)) = stored else {
+        return Ok(0);
+    };
+    let merged = crate::preferences::merge(&workspace, &member);
+    Ok(crate::preferences::get(&merged, key).as_i64().unwrap_or(0))
+}
+
+/// The start of today on the workspace's clock.
+fn start_of_day(now: NaiveDateTime, zone: Tz) -> NaiveDateTime {
+    time::local(
+        zone,
+        time::date_in(now, zone).and_time(chrono::NaiveTime::MIN),
+    )
+}
+
+/// The runs the daily run limit counts, of `ai_runs`: workflow runs that
+/// reached a model and that the member did not start ("Run now", a try).
+const COUNTED_RUN: &str = "workflow_id IS NOT NULL AND ai_provider_id IS NOT NULL \
+     AND NOT context ?| array['asked', 'replay']";
+
+/// Whether the member's workflows have started their daily limit of runs
+/// that use AI (`workflow_daily_runs`, off at 0) today on the workspace's
+/// clock.
+async fn over_daily_runs(
+    conn: &mut PgConnection,
+    account: Uuid,
+    user: Uuid,
+    now: NaiveDateTime,
+    zone: Tz,
+) -> Result<bool, sqlx::Error> {
+    let cap = member_limit(conn, account, user, "workflow_daily_runs").await?;
+    if cap <= 0 {
+        return Ok(false);
+    }
+    let started: i64 = sqlx::query_scalar(&format!(
+        "SELECT count(*) FROM ai_runs WHERE account_id = $1 AND user_id = $2 \
+         AND {COUNTED_RUN} AND created_at >= $3"
+    ))
+    .bind(account)
+    .bind(user)
+    .bind(start_of_day(now, zone))
+    .fetch_one(&mut *conn)
+    .await?;
+    Ok(started >= cap)
+}
+
+/// The member's workflow runs today that the daily run limit counts, and
+/// the tokens all of today's workflow runs used, for the limits in Settings.
+pub(crate) async fn used_today(
+    conn: &mut PgConnection,
+    account: Uuid,
+    user: Uuid,
+    now: NaiveDateTime,
+    zone: Tz,
+) -> Result<(i64, i64), sqlx::Error> {
+    sqlx::query_as(&format!(
+        "SELECT count(*) FILTER (WHERE {COUNTED_RUN}), \
+         COALESCE(sum(COALESCE((usage ->> 'input_tokens')::bigint, 0) \
+         + COALESCE((usage ->> 'output_tokens')::bigint, 0)), 0)::bigint FROM ai_runs \
+         WHERE account_id = $1 AND user_id = $2 AND workflow_id IS NOT NULL \
+         AND created_at >= $3"
+    ))
+    .bind(account)
+    .bind(user)
+    .bind(start_of_day(now, zone))
+    .fetch_one(&mut *conn)
+    .await
+}
+
 /// Whether the member's workflow runs have used their monthly token limit
 /// (`workflow_token_cap`, off at 0) in this calendar month on the
 /// workspace's clock. A try counts: it calls the provider too.
@@ -5382,21 +5546,7 @@ async fn over_token_cap(
     now: NaiveDateTime,
     zone: Tz,
 ) -> Result<bool, sqlx::Error> {
-    let stored: Option<(Value, Value)> = sqlx::query_as(
-        "SELECT a.preferences, m.preferences FROM memberships m JOIN accounts a \
-         ON a.id = m.account_id WHERE m.account_id = $1 AND m.user_id = $2",
-    )
-    .bind(account)
-    .bind(user)
-    .fetch_optional(&mut *conn)
-    .await?;
-    let Some((workspace, member)) = stored else {
-        return Ok(false);
-    };
-    let merged = crate::preferences::merge(&workspace, &member);
-    let cap = crate::preferences::get(&merged, "workflow_token_cap")
-        .as_i64()
-        .unwrap_or(0);
+    let cap = member_limit(conn, account, user, "workflow_token_cap").await?;
     if cap <= 0 {
         return Ok(false);
     }
@@ -6283,12 +6433,16 @@ async fn count_and_notify(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx
             .await?;
             ("workflow_review", title, Some(summaries.join(" · ")))
         }
-        // The monthly token limit is the member's own setting, not a
-        // failure: it pauses nothing, and the member is told once, when the
-        // run before was not stopped by it too.
+        // The monthly token limit and the daily run limit are the member's
+        // own settings, not failures: they pause nothing, and the member is
+        // told once, when the run before was not stopped by the same one.
         RunStatus::Failed
-            if row.try_get::<Option<String>, _>("error")?.as_deref() == Some(TOKEN_CAP) =>
+            if matches!(
+                row.try_get::<Option<String>, _>("error")?.as_deref(),
+                Some(TOKEN_CAP | RUN_CAP)
+            ) =>
         {
+            let error: String = row.try_get("error")?;
             let told: bool = sqlx::query_scalar(
                 "SELECT COALESCE((SELECT error = $3 FROM ai_runs WHERE workflow_id = $1 \
                  AND id <> $2 AND NOT context ? 'replay' ORDER BY created_at DESC, id DESC \
@@ -6296,17 +6450,13 @@ async fn count_and_notify(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx
             )
             .bind(workflow)
             .bind(run)
-            .bind(TOKEN_CAP)
+            .bind(&error)
             .fetch_one(&mut *conn)
             .await?;
             if told {
                 return Ok(());
             }
-            (
-                "workflow_failed",
-                format!("{name} didn't run"),
-                Some(TOKEN_CAP.to_string()),
-            )
+            ("workflow_failed", format!("{name} didn't run"), Some(error))
         }
         RunStatus::Failed => {
             // `paused`: this failure paused it. "Run now" also fails a

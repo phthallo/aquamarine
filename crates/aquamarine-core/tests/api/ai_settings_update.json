@@ -26,6 +26,7 @@
         { "record": "Page", "label": "note", "actions": ["created", "updated", "deleted"], "sealed": false }
       ],
       "conditions": []
-    }
+    },
+    "workflow_usage_today": { "runs": 0, "tokens": 0 }
   }
 }

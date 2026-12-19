@@ -150,6 +150,10 @@ pub const CASES: &[Case] = &[
     case("ai/workflows-relative-starts", workflow_relative_starts),
     case("ai/workflows-presence-starts", workflow_presence_starts),
     case("ai/workflows-token-cap", workflow_token_cap),
+    case(
+        "ai/workflows-daily-runs-and-pause",
+        workflow_daily_runs_and_pause,
+    ),
     case("ai/workflows-schedule", workflow_schedule),
     case("ai/workflows-due", workflow_due),
     case("ai/workflows-on-change", workflow_on_change),
@@ -9040,6 +9044,21 @@ fn workflow_presence_starts(env: &Env) -> Outcome {
     if run["status"] != json!("done") {
         return Err(format!("the run on coming back: {run}"));
     }
+    // The run is told since when the owner was away: their use before the
+    // three hours.
+    let since_away: bool = env.scalar(
+        sqlx::query_scalar(
+            "SELECT date_trunc('second', (r.context -> 'presence' ->> 'since')::timestamptz) \
+             = date_trunc('second', p.away_seen_at AT TIME ZONE 'UTC') \
+             AND p.away_seen_at < (now() AT TIME ZONE 'UTC') - interval '2 hours' \
+             FROM ai_runs r JOIN member_presence p ON p.user_id = r.user_id \
+             WHERE r.workflow_id = $1",
+        )
+        .bind(Uuid::parse_str(&id).map_err(|e| e.to_string())?),
+    )?;
+    if !since_away {
+        return Err("the run is not told since when the owner was away".into());
+    }
     workflows_job(env)?;
     runs(1)
 }
@@ -9107,6 +9126,134 @@ fn workflow_token_cap(env: &Env) -> Outcome {
     if step_run(&ws, &tools, 1)?["status"] != json!("done") {
         return Err("the workflow of tools only stopped at the limit".into());
     }
+    Ok(())
+}
+
+/// "Runs a day" stops runs that use AI that the member did not start, and
+/// "Pause all" refuses an outside ask; "Run now" goes on through both.
+fn workflow_daily_runs_and_pause(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    let provider = ws.create(
+        "/ai/providers",
+        json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:9/v1", "model": "llama3" }),
+    )?;
+    let brief = ws.create(
+        "/workflows",
+        json!({ "name": "Brief", "instructions": "Write the brief.", "starts": [{ "kind": "call" }] }),
+    )?;
+    let client = ws.scoped(&["run:workflows"])?;
+    let ask = || {
+        env.call(
+            "POST",
+            &format!("/workflows/{brief}/run"),
+            Some(&client),
+            Some(&ws.account()),
+            Body::Json(&json!({})),
+        )
+    };
+    ws.patch(
+        "/me",
+        json!({ "preferences": { "workflow_daily_runs": 1001 } }),
+    )?
+    .status(422)?;
+    ws.patch(
+        "/me",
+        json!({ "preferences": { "workflow_daily_runs": 1 } }),
+    )?
+    .status(200)?;
+    // One run today already reached the model.
+    let earlier = Uuid::new_v4();
+    env.exec(
+        sqlx::query(
+            "INSERT INTO ai_runs (id, user_id, account_id, ai_provider_id, prompt, context, \
+             conversation_id, workflow_id, status, transcript, created_at, updated_at, usage) \
+             VALUES ($1, $2, $3, $4, 'Go', '{\"unattended\": true}', $1, $5, 'done', '[]', \
+             now() AT TIME ZONE 'UTC', now() AT TIME ZONE 'UTC', \
+             '{\"input_tokens\": 300, \"output_tokens\": 40}')",
+        )
+        .bind(earlier)
+        .bind(ws.user_id)
+        .bind(ws.account_id)
+        .bind(Uuid::parse_str(&provider).map_err(|e| e.to_string())?)
+        .bind(Uuid::parse_str(&brief).map_err(|e| e.to_string())?),
+    )?;
+    ws.get("/ai/settings")?
+        .same("/workflow_usage_today", json!({ "runs": 1, "tokens": 340 }))?;
+    let capped = ask()?;
+    capped.status(422)?;
+    let run = capped
+        .at("/run_id")
+        .as_str()
+        .ok_or("no run_id")?
+        .to_string();
+    finished(&ws, &run)?.same(
+        "/error",
+        json!("Today's limit of workflow runs that use AI is used up. Raise it in Settings > Models and tools, or wait for tomorrow."),
+    )?;
+    if ws.get("/workflows")?.pluck("", "failures") != vec![json!(0)] {
+        return Err("the daily limit counted as a failure".into());
+    }
+    // The member's own "Run now" is not held to it.
+    let own = ws.post(&format!("/workflows/{brief}/run"), json!({}))?;
+    own.status(201)?;
+    finished(&ws, own.at("/run_id").as_str().ok_or("no run_id")?)?;
+    ws.get("/ai/settings")?
+        .same("/workflow_usage_today/runs", json!(1))?;
+
+    ws.patch(
+        "/me",
+        json!({ "preferences": { "workflow_daily_runs": 0, "background_paused": true } }),
+    )?
+    .status(200)?;
+    ask()?.refused(409, "Its owner paused all background work.")?;
+    // While paused, a due time moves on and a change goes unread for good.
+    let watch = ws.create(
+        "/workflows",
+        json!({ "name": "Watch", "instructions": "File it.", "starts": [change_start("Task", "created")] }),
+    )?;
+    let daily = ws.create(
+        "/workflows",
+        json!({ "name": "Daily", "instructions": "Plan.", "starts": [schedule_start("daily", "08:00")] }),
+    )?;
+    env.exec(
+        sqlx::query(
+            "UPDATE workflow_starts SET next_run_at = now() AT TIME ZONE 'UTC' - interval '1 minute' \
+             WHERE workflow_id = $1",
+        )
+        .bind(Uuid::parse_str(&daily).map_err(|e| e.to_string())?),
+    )?;
+    ws.create("/tasks", json!({ "title": "While paused" }))?;
+    workflows_job(env)?;
+    ws.patch(
+        "/me",
+        json!({ "preferences": { "background_paused": false } }),
+    )?
+    .status(200)?;
+    workflows_job(env)?;
+    if !workflow_runs(&ws, &watch)?.is_empty() || !workflow_runs(&ws, &daily)?.is_empty() {
+        return Err("work held back by the pause ran when it was lifted".into());
+    }
+    let listed = ws.get("/workflows")?;
+    let moved = listed
+        .body
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|w| w["id"] == json!(daily))
+        .ok_or("the daily workflow is not listed")?;
+    if next_start(moved)? <= chrono::Utc::now() {
+        return Err(format!(
+            "the due time did not move on: {}",
+            moved["next_run_at"]
+        ));
+    }
+    ws.create("/tasks", json!({ "title": "After" }))?;
+    workflows_job(env)?;
+    if workflow_runs(&ws, &watch)?.len() != 1 {
+        return Err("a change after the pause started nothing".into());
+    }
+    let own = ws.post(&format!("/workflows/{brief}/run"), json!({}))?;
+    own.status(201)?;
     Ok(())
 }
 

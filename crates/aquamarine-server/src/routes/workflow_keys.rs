@@ -469,6 +469,7 @@ const RUN_CONTEXT: &[&str] = &[
     "read_encrypted",
     "notes_through",
     "presence",
+    "asked",
 ];
 
 /// The row of a keyed run, as `drive` read it.

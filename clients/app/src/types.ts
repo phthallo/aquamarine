@@ -798,6 +798,10 @@ export interface AiSettings {
   // The record kinds a change start may watch and the kinds of condition
   // the server checks. An older server leaves it out.
   workflow_blocks?: WorkflowBlocks;
+  // The member's workflow runs today that "Runs a day" counts (reached a
+  // model, not started by the member), and the tokens all of today's
+  // workflow runs used. An older server leaves it out.
+  workflow_usage_today?: { runs: number; tokens: number };
 }
 
 export interface WorkflowBlocks {

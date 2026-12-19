@@ -1,6 +1,6 @@
 //! `/ai/settings` (`Api::V1::Ai::SettingsController`): whether the user
 //! turned AI on, and their providers, MCP servers and web search.
-use aquamarine_core::api::ai::{AiSettings, McpServer, McpTool, TestResult};
+use aquamarine_core::api::ai::{AiSettings, McpServer, McpTool, TestResult, WorkflowUsage};
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -98,6 +98,12 @@ async fn payload(
             .map(|kind| (*kind).to_string())
             .collect(),
         workflow_blocks: workflow_starts::blocks(conn, account).await?,
+        workflow_usage_today: {
+            let (runs, tokens) =
+                crate::routes::workflows::used_today(conn, account, user, time::now(), zone)
+                    .await?;
+            WorkflowUsage { runs, tokens }
+        },
     })
 }
 

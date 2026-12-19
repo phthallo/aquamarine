@@ -44,7 +44,7 @@ When the tool is called, the server builds each part:
 2. **Screen:** the latest report, or null when there is none or it is older than 30 minutes. The record's title (a project's or routine's name) is read only when the caller reads that family. A note in an end-to-end encrypted workspace that the caller holds no key for gives `title: null` and `sealed: true`. A run opens it with the run's keys, an MCP client with its token's key copies.
 3. **Now and next** (`read:tasks` or `read:calendar`): Today's Now task as the timeline picks it, without a task picked or skipped on a device: the scheduled task running now, else the earliest whose time has passed, else the most urgent unscheduled task due today or overdue (due soonest, then higher priority, then the oldest). `next` holds up to two scheduled tasks or timed events that start later today, soonest first. An event the caller cannot open keeps only its id and times, with `sealed: true`.
 4. **Focus** (`read:focus`): the running focus session, with its task's title when the caller reads tasks; else null.
-5. **Missed:** up to 10 receipts of changes by others since the member was last around, newest first, with `more` when there are others. "Last around" is the member's last use when they have been away 5 minutes or more; while they are active it is the use before their latest break, so a member back from lunch sees what happened over lunch. The member's own changes are left out. Only record kinds the caller reads are listed, as `activity_list` lists them.
+5. **Missed:** up to 10 receipts of changes by others since the member was last around, newest first, with `more` when there are others. "Last around" is `away_since` (see "Time away" in [presence](../shell/presence.md)): while the member is away, their last use; once they are back, the last use before their latest time away, so a member back from the weekend sees what happened over the weekend, and a coffee break in work hours does not reset it. The member's own changes are left out. Only record kinds the caller reads are listed, as `activity_list` lists them.
 6. **Needs you:** the count of proposals and questions waiting for the member, as `/needs` counts them. Null for a caller without full access.
 
 ### Finishing
@@ -89,13 +89,13 @@ The tool answers the object above. An MCP client whose token has the switch off 
 ## Edge cases
 
 - The server's Now task can differ from the one on the member's screen when they picked or skipped a task on that device; picks are kept on the device only.
-- A member who has never used a device has no `missed.since` and an empty list.
+- A member who has never used a device, or has not been away since they first did, has no `missed.since` and an empty list.
 - Two devices report in turn: the latest report wins.
 
 ## Open questions and verification
 
 - **Not confirmed:** whether OAuth MCP clients should get `read:workspace` so they can use the switch.
-- Server unit tests: `keeps_a_screen_only_as_routes_and_record_ids` and `tells_what_was_missed_since_the_last_break` in `src/presence.rs`; `picks_now_as_the_timeline_does` in `src/routes/ai/context.rs`.
+- Server unit tests: `keeps_a_screen_only_as_routes_and_record_ids` and `counts_a_break_as_away_by_the_idle_time_and_work_hours` and `tells_since_when_the_member_was_away` in `src/presence.rs`; `picks_now_as_the_timeline_does` in `src/routes/ai/context.rs`.
 - Contract cases: `context/now-in-a-workflow-run`, `context/mcp-needs-share-context`, `context/sealed-note-gives-no-title`.
 - Client tests: `clients/app/test/screen_report.test.ts`, `clients/app/test/presence_heartbeat.test.ts`.
 

@@ -66,8 +66,10 @@ describe("settings", () => {
         el.querySelector<HTMLElement>(".settings-crumb")!.click();
       }
     }
-    // The presets and colour overrides on the Theme tab set these.
-    const missing = PREFERENCE_GROUPS.flatMap((g) => g.fields.map((f) => f.key)).filter((key) => key !== "theme" && key !== "accent" && !shown.has(key));
+    // The presets and colour overrides on the Theme tab set theme and
+    // accent; the Workflows screen's header has "Pause all".
+    const elsewhere = ["theme", "accent", "background_paused"];
+    const missing = PREFERENCE_GROUPS.flatMap((g) => g.fields.map((f) => f.key)).filter((key) => !elsewhere.includes(key) && !shown.has(key));
     expect(missing, "preferences with no control").toEqual([]);
   });
 

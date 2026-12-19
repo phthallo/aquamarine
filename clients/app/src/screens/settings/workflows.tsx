@@ -15,6 +15,7 @@ import { KeyError, type WorkflowKeyGrant } from "../../account_keys";
 import { AiRunView } from "../ai_bar";
 import { WorkflowTry } from "./workflow_try";
 import { Field, FormActions, MoreMenu, NEEDS_AI, Row, SettingsList, useLoad } from "./row";
+import { Pref } from "./prefs";
 import { IconButton } from "~/ui/icon-button";
 import { X } from "lucide-solid";
 import { keyHint, keyLabels, removeWorkflowKey } from "./workflow_keys";
@@ -876,6 +877,10 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
     <div class="workflows" ref={group}>
       <header class="workflows-head">
         <h1>Workflows</h1>
+        <div class="workflows-pause">
+          <label for="pref-background_paused">Pause all</label>
+          <Pref store={props.store} name="background_paused" label="Pause all background work" />
+        </div>
         <Show when={loaded()}><Button onClick={add}>New workflow</Button></Show>
         {/* After "New workflow", which a closed form gives the focus back to. */}
         <Show when={loaded()}><Button variant="outline" onClick={() => void import("./workflow_history").then((m) => m.importWorkflows(props.store, load))}>Import</Button></Show>

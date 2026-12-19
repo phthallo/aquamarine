@@ -28,6 +28,7 @@ const PAGE = 50;
 export function Activity(props: { store: Store; nav: Nav; record?: { type: string; id: string } | undefined; receipt?: string | undefined }) {
   const store = useStore(props.store);
   const [writer, setWriter] = createSignal<WriterFilter>("everyone");
+  const [away, setAway] = createSignal(false);
   const [typed, setTyped] = createSignal("");
   const [q, setQ] = createSignal("");
   const [receipts, setReceipts] = createSignal<Receipt[]>([]);
@@ -46,7 +47,7 @@ export function Activity(props: { store: Store; nav: Nav; record?: { type: strin
     setLoading(true);
     setError(null);
     try {
-      const page = await fetchActivity(props.store.api, { writer: writer(), q: q(), record: props.record, after, limit: PAGE });
+      const page = await fetchActivity(props.store.api, { writer: writer(), q: q(), record: props.record, after, limit: PAGE, away: away() });
       if (ask !== asked) return;
       setReceipts((had) => (after ? [...had, ...page.receipts] : page.receipts));
       setNext(page.next);
@@ -58,7 +59,7 @@ export function Activity(props: { store: Store; nav: Nav; record?: { type: strin
   };
   // A workspace switch starts the list again; other store changes don't.
   const workspace = createMemo(() => store().generation);
-  createEffect(on([writer, q, workspace], (_, before) => { if (before) setSelected(null); void load(null); }));
+  createEffect(on([writer, q, away, workspace], (_, before) => { if (before) setSelected(null); void load(null); }));
 
   const zone = () => store().timezone;
   const days = createMemo(() => byDay(receipts(), (at) => dayOf(parseTime(at) ?? new Date(at), zone())));
@@ -70,7 +71,7 @@ export function Activity(props: { store: Store; nav: Nav; record?: { type: strin
     const first = receipts()[0]?.items.find((i) => i.record_id === props.record?.id);
     return first ? itemTitle(props.store, first) : null;
   });
-  const filtered = () => writer() !== "everyone" || q().trim() !== "";
+  const filtered = () => writer() !== "everyone" || q().trim() !== "" || away();
 
   return (
     <>
@@ -87,6 +88,7 @@ export function Activity(props: { store: Store; nav: Nav; record?: { type: strin
           <div class="activity-chips" role="group" aria-label="Changes by">
             <For each={FILTERS}>{([id, label]) => <Chip pressed={writer() === id} onClick={() => setWriter(id)}>{label}</Chip>}</For>
           </div>
+          <Chip pressed={away()} onClick={() => setAway(!away())}>While you were away</Chip>
         </div>
       </Show>
       <Show when={!error()} fallback={<LoadState error={error()} retry={() => load(null)} />}>

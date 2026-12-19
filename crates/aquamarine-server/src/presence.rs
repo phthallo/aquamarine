@@ -83,8 +83,8 @@ const SCREEN_FOR: TimeDelta = TimeDelta::minutes(30);
 pub(crate) struct Presence {
     pub(crate) state: State,
     pub(crate) last_seen_at: Option<NaiveDateTime>,
-    /// The last use before the latest break of five minutes or more.
-    pub(crate) previous_seen_at: Option<NaiveDateTime>,
+    /// See [`away_since`].
+    pub(crate) away_since: Option<NaiveDateTime>,
     pub(crate) idle_minutes: i64,
     /// The screen the app last reported, while it counts.
     pub(crate) screen: Option<Screen>,
@@ -133,29 +133,91 @@ impl Screen {
 }
 
 /// Records that member `user` used a device in workspace `account` at `at`.
-/// A row written less than a minute ago is left as it is. Use after a break
-/// of five minutes or more keeps the use before it as `previous_seen_at`.
+/// A row written less than a minute ago is left as it is. Use after time
+/// away ([`was_away`]) keeps the use before it as `away_seen_at`.
 pub(crate) async fn seen(
     conn: &mut PgConnection,
     account: Uuid,
     user: Uuid,
     at: NaiveDateTime,
 ) -> Result<(), sqlx::Error> {
+    let last: Option<NaiveDateTime> = sqlx::query_scalar(
+        "SELECT last_seen_at FROM member_presence WHERE account_id = $1 AND user_id = $2",
+    )
+    .bind(account)
+    .bind(user)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let away = match last {
+        Some(last) if at - last < WRITE_EVERY => return Ok(()),
+        Some(last) if at - last >= ACTIVE => {
+            was_away(&stored(conn, account, user).await?, last, at)
+        }
+        _ => false,
+    };
     sqlx::query(
         "INSERT INTO member_presence (account_id, user_id, last_seen_at) VALUES ($1, $2, $3) \
          ON CONFLICT (account_id, user_id) DO UPDATE SET last_seen_at = EXCLUDED.last_seen_at, \
-         previous_seen_at = CASE WHEN member_presence.last_seen_at < $5 \
-           THEN member_presence.last_seen_at ELSE member_presence.previous_seen_at END \
+         away_seen_at = CASE WHEN $5 THEN member_presence.last_seen_at \
+           ELSE member_presence.away_seen_at END \
          WHERE member_presence.last_seen_at < $4",
     )
     .bind(account)
     .bind(user)
     .bind(at)
     .bind(at - WRITE_EVERY)
-    .bind(at - ACTIVE)
+    .bind(away)
     .execute(conn)
     .await?;
     Ok(())
+}
+
+/// Whether a break in use from `from` to `to` was time away: presence turned
+/// away or asleep during it, because it lasted the idle time or reached
+/// outside work hours, where five minutes are enough.
+fn was_away(stored: &Value, from: NaiveDateTime, to: NaiveDateTime) -> bool {
+    let zone = time::zone_of(stored);
+    let idle = TimeDelta::minutes(preferences::integer(&preferences::get(
+        stored,
+        "idle_minutes",
+    )));
+    to - from >= ACTIVE
+        && (to - from >= idle
+            || !working(stored, zone, from + ACTIVE)
+            || !working(stored, zone, to))
+}
+
+/// Since when the member was away: while they are away, since they were
+/// last seen; else since the use before their latest time away. `None` for
+/// a member never seen, or never away since they first were. The one
+/// definition that "While you were away", `context_now`'s `missed` and
+/// presence starts use.
+fn away_since(
+    stored: &Value,
+    last_seen_at: Option<NaiveDateTime>,
+    away_seen_at: Option<NaiveDateTime>,
+    now: NaiveDateTime,
+) -> Option<NaiveDateTime> {
+    match last_seen_at {
+        Some(at) if was_away(stored, at, now) => Some(at),
+        _ => away_seen_at,
+    }
+}
+
+/// The workspace's preferences with member `user`'s own over them.
+async fn stored(conn: &mut PgConnection, account: Uuid, user: Uuid) -> Result<Value, sqlx::Error> {
+    let workspace = preferences::of_account(conn, account).await?;
+    let member: Option<Value> = sqlx::query_scalar(
+        "SELECT preferences FROM memberships WHERE account_id = $1 AND user_id = $2",
+    )
+    .bind(account)
+    .bind(user)
+    .fetch_optional(&mut *conn)
+    .await?;
+    Ok(preferences::merge(
+        &workspace,
+        &member.unwrap_or(Value::Null),
+    ))
 }
 
 /// Keeps `screen` as the one member `user` shows now, in place of the last;
@@ -187,15 +249,6 @@ pub(crate) async fn showing(
     Ok(())
 }
 
-/// Since when a run tells the member what happened: while they use a device,
-/// since the use before their latest break; else since they were last seen.
-pub(crate) fn missed_since(p: &Presence, now: NaiveDateTime) -> Option<NaiveDateTime> {
-    match p.last_seen_at {
-        Some(at) if now - at < ACTIVE => p.previous_seen_at.or(Some(at)),
-        other => other,
-    }
-}
-
 /// The presence of member `user` in workspace `account` at `now`. The
 /// function later work (`context_now`, presence starts) calls.
 pub(crate) async fn of(
@@ -204,17 +257,9 @@ pub(crate) async fn of(
     user: Uuid,
     now: NaiveDateTime,
 ) -> Result<Presence, sqlx::Error> {
-    let workspace = preferences::of_account(conn, account).await?;
-    let member: Option<Value> = sqlx::query_scalar(
-        "SELECT preferences FROM memberships WHERE account_id = $1 AND user_id = $2",
-    )
-    .bind(account)
-    .bind(user)
-    .fetch_optional(&mut *conn)
-    .await?;
-    let stored = preferences::merge(&workspace, &member.unwrap_or(Value::Null));
+    let stored = stored(conn, account, user).await?;
     let row = sqlx::query(
-        "SELECT last_seen_at, previous_seen_at, screen, record_type, record_id, screen_at \
+        "SELECT last_seen_at, away_seen_at, screen, record_type, record_id, screen_at \
          FROM member_presence WHERE account_id = $1 AND user_id = $2",
     )
     .bind(account)
@@ -225,8 +270,8 @@ pub(crate) async fn of(
         .as_ref()
         .map(|r| r.try_get("last_seen_at"))
         .transpose()?;
-    let previous_seen_at: Option<NaiveDateTime> = match &row {
-        Some(r) => r.try_get("previous_seen_at")?,
+    let away_seen_at: Option<NaiveDateTime> = match &row {
+        Some(r) => r.try_get("away_seen_at")?,
         None => None,
     };
     let screen = match &row {
@@ -273,7 +318,7 @@ pub(crate) async fn of(
     Ok(Presence {
         state,
         last_seen_at,
-        previous_seen_at,
+        away_since: away_since(&stored, last_seen_at, away_seen_at, now),
         idle_minutes,
         screen,
     })
@@ -513,25 +558,53 @@ mod tests {
     }
 
     #[test]
-    fn tells_what_was_missed_since_the_last_break() {
-        let p = |seen: Option<NaiveDateTime>, previous: Option<NaiveDateTime>| Presence {
-            state: State::Active,
-            last_seen_at: seen,
-            previous_seen_at: previous,
-            idle_minutes: 120,
-            screen: None,
-        };
+    fn counts_a_break_as_away_by_the_idle_time_and_work_hours() {
+        // Work hours 09:00 to 17:00 on Monday 21 December, idle time two hours.
+        let stored = serde_json::json!({});
+        let cases = [
+            ("ten minutes in work hours", at(10, 0), at(10, 10), false),
+            ("an hour in work hours", at(10, 0), at(11, 0), false),
+            ("two hours in work hours", at(10, 0), at(12, 0), true),
+            ("ten minutes after work", at(18, 0), at(18, 10), true),
+            (
+                "ten minutes across the end of work",
+                at(16, 55),
+                at(17, 5),
+                true,
+            ),
+            (
+                "ten minutes across the start of work",
+                at(8, 52),
+                at(9, 2),
+                true,
+            ),
+            ("four minutes after work", at(18, 0), at(18, 4), false),
+        ];
+        for (name, from, to, away) in cases {
+            assert_eq!(was_away(&stored, from, to), away, "{name}");
+        }
+    }
+
+    #[test]
+    fn tells_since_when_the_member_was_away() {
+        let stored = serde_json::json!({});
         // Back a minute ago after three hours away: the three hours count.
         assert_eq!(
-            missed_since(&p(Some(at(13, 0)), Some(at(10, 0))), at(13, 1)),
+            away_since(&stored, Some(at(13, 0)), Some(at(10, 0)), at(13, 1)),
+            Some(at(10, 0))
+        );
+        // A short pause in work hours keeps the time away before it.
+        assert_eq!(
+            away_since(&stored, Some(at(13, 0)), Some(at(10, 0)), at(13, 30)),
             Some(at(10, 0))
         );
         // Away now: since they were last seen.
         assert_eq!(
-            missed_since(&p(Some(at(10, 0)), Some(at(8, 0))), at(13, 0)),
+            away_since(&stored, Some(at(10, 0)), Some(at(8, 0)), at(13, 0)),
             Some(at(10, 0))
         );
-        assert_eq!(missed_since(&p(None, None), at(13, 0)), None);
+        assert_eq!(away_since(&stored, Some(at(10, 0)), None, at(10, 1)), None);
+        assert_eq!(away_since(&stored, None, None, at(13, 0)), None);
     }
 
     #[test]

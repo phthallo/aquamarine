@@ -932,7 +932,7 @@ pub(crate) struct PresenceChange {
     pub(crate) on: String,
     pub(crate) from: presence::State,
     pub(crate) to: presence::State,
-    /// Since when the owner was not around ([`presence::missed_since`]), in
+    /// Since when the owner was away ([`presence::Presence::away_since`]), in
     /// the workspace's zone as [`time::json`] gives it.
     pub(crate) since: Option<String>,
 }
@@ -989,7 +989,7 @@ pub(crate) async fn presence_changes(
             on,
             from: before,
             to: person.state,
-            since: presence::missed_since(&person, now).map(|at| time::json(at, zone)),
+            since: person.away_since.map(|at| time::json(at, zone)),
         };
         let workflow: Uuid = row.try_get("workflow_id")?;
         match fired.iter_mut().find(|(id, _)| *id == workflow) {

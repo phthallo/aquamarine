@@ -2,6 +2,7 @@
    screens/settings/workflows.tsx, styled in app.css under .workflows. */
 .workflows-head { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
 .workflows-head h1 { flex: 1; min-width: 0; }
+.workflows-pause { display: flex; align-items: center; gap: 8px; font-size: var(--text-sm); color: var(--ink-2); }
 /* A row's actions sit at its end, under "New workflow", as they did in Settings. */
 .workflows-screen .workflows .row:not(.block):has(> .row) { justify-content: space-between; flex-wrap: nowrap; }
 .workflows-screen .workflows h3 { margin: 20px 0 4px; font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); }

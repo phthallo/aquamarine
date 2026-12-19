@@ -26,10 +26,12 @@ async fn show(
     State(state): State<AppState>,
 ) -> Result<Json<Value>, ApiError> {
     let mut conn = state.pool.acquire().await?;
-    let p = presence::of(&mut conn, ctx.account.id, ctx.user.id, time::now()).await?;
+    let now = time::now();
+    let p = presence::of(&mut conn, ctx.account.id, ctx.user.id, now).await?;
     Ok(Json(json!({
         "state": p.state.as_str(),
         "last_seen_at": p.last_seen_at.map(|at| time::json(at, ctx.zone)),
         "idle_minutes": p.idle_minutes,
+        "away_since": p.away_since.map(|at| time::json(at, ctx.zone)),
     })))
 }

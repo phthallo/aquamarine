@@ -45,6 +45,8 @@ export interface ActivityQuery {
   q?: string;
   after?: string | null;
   limit?: number;
+  // Only changes by others since the member was last away.
+  away?: boolean;
 }
 
 export function fetchActivity(api: Api, query: ActivityQuery = {}): Promise<ActivityPage> {
@@ -54,6 +56,7 @@ export function fetchActivity(api: Api, query: ActivityQuery = {}): Promise<Acti
   if (query.q?.trim()) sent.q = query.q.trim();
   if (query.after) sent.after = query.after;
   if (query.limit) sent.limit = String(query.limit);
+  if (query.away) sent.away = "1";
   return api.get<ActivityPage>("/activity", sent);
 }
 
