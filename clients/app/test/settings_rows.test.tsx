@@ -87,6 +87,43 @@ describe("settings rows", () => {
     expect(repeated).toEqual([]);
   });
 
+  // A narrow pane wraps a row whose hint is long. A number field then fell
+  // on a line of its own under the hint, unlike the rows around it.
+  it("keep a number field on its label's line in a narrow pane", async () => {
+    // The narrow-pane rules that set flex-wrap, in source order: the last
+    // one that matches a row wins, as each later rule is also as specific.
+    // declarations() blanks quoted values, so any tile size stands in.
+    const narrow = cssFiles(join(repoRoot, "clients/app/src/styles"))
+      .flatMap((file) => declarations(readFileSync(file, "utf8")))
+      .filter(({ selector, declaration }) => !selector.startsWith("@") && selector.includes("[data-tile=") && /^flex-wrap\s*:/.test(declaration))
+      .flatMap(({ selector, declaration }) => selectors(selector.replaceAll('[data-tile=""]', "[data-tile]")).map((s) => ({ s, nowrap: /nowrap/.test(declaration) })));
+    const wraps = (row: Element) => narrow.filter(({ s }) => row.matches(s)).at(-1)?.nowrap === false;
+    const server = fakeServer();
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const pane = document.createElement("div");
+    pane.dataset.tile = "compact";
+    const el = settingsScreen(store).el;
+    pane.append(el);
+    document.body.append(pane);
+    await tick();
+    const wrapped: string[] = [];
+    let checked = 0;
+    for (const tab of SETTINGS_TABS) {
+      [...el.querySelectorAll<HTMLElement>("[role=tab]")].find((t) => t.textContent === tab)!.click();
+      await tick();
+      await tick();
+      for (const row of el.querySelectorAll<HTMLElement>(".row:not(.block)")) {
+        if (![...row.children].some((c) => c.matches(".unit"))) continue;
+        checked++;
+        if (wraps(row)) wrapped.push(`${tab}: ${row.querySelector("label")?.textContent}`);
+      }
+    }
+    pane.remove();
+    expect(checked).toBeGreaterThan(0);
+    expect(wrapped).toEqual([]);
+  });
+
   it("underline every link inside running text, so it reads as a link without its colour", async () => {
     const underlined = cssFiles(join(repoRoot, "clients/app/src/styles"))
       .flatMap((file) => declarations(readFileSync(file, "utf8")))

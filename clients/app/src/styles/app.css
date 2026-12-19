@@ -3478,8 +3478,8 @@ button.ext-more { display: flex; margin: 12px auto 0; }
 /* Wrapped, a column's line is as wide as its widest item, so the device-name
    field and its Add button would run past the pane. */
 :is([data-tile="medium"], [data-tile="compact"]) .settings .row.add-row { flex-wrap: nowrap; }
-/* A checkbox or switch stays on its label's line, however long the hint. */
-:is([data-tile="medium"], [data-tile="compact"]) .settings .row:has(> input[type="checkbox"], > .switch-cell, > .pref-switch) { flex-wrap: nowrap; }
+/* A checkbox, switch or number field stays on its label's line, however long the hint. */
+:is([data-tile="medium"], [data-tile="compact"]) .settings .row:has(> input[type="checkbox"], > .switch-cell, > .pref-switch, > .unit) { flex-wrap: nowrap; }
 [data-tile="medium"] :is(.page, .page.wide) { padding: 20px 16px 48px; }
 [data-tile="medium"] .page > header h1 { font-size: var(--text-3xl); }
 [data-tile="compact"] :is(.page, .page.wide) { padding: 16px 12px 40px; }
