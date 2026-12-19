@@ -1580,6 +1580,17 @@ export class ExtensionHost extends EventTarget {
     return false;
   }
 
+  // The kind of record `ui.marks` lists the changes of, or null when the
+  // extension's scopes don't read that kind. Without `kind`, a note or task
+  // is found by its id and anything else is taken as an event.
+  marksKind(extensionId: string, recordId: string, kind = ""): "page" | "task" | "event" | null {
+    if (!this.running.has(extensionId) || !RECORD_ID.test(recordId)) return null;
+    const found = kind === "note" ? "page" : kind === "task" || kind === "event" ? kind : kind ? null
+      : this.store.pages.has(recordId) ? "page" : this.store.tasks.has(recordId) ? "task" : "event";
+    const scope = { page: "read:notes", task: "read:tasks", event: "read:calendar" } as const;
+    return found && this.scopesOf(extensionId).includes(scope[found]) ? found : null;
+  }
+
   async runCommand(extensionId: string, command: string) {
     const ext = this.running.get(extensionId);
     if (!ext) throw new Error(NOT_RUNNING);

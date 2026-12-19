@@ -128,6 +128,8 @@ pub(super) const MCP_TOOLS: &[&str] = &[
     "workflows_list",
     "workflows_run",
     "workflows_propose",
+    "agents_list",
+    "ask_agent",
     "notifications_list",
     "notifications_read",
 ];
@@ -576,6 +578,23 @@ pub(super) fn tools() -> Vec<Tool> {
                 "fetches": { "type": "boolean", "description": "Asks for \"Fetch web pages\"" },
             }),
             &["name"],
+        ),
+        tool(
+            "agents_list",
+            ANY_WRITE,
+            "List the owner's agents, in name order: each one's `id`, `name`, `kind` (notes, tasks, people, research or team for an agent added from the built-in packs, null for one the owner made), `tier` (off, suggest, ask or auto: what the agent may do without asking; null when its workflows disagree) and `can_ask`, true when you may ask it with `ask_agent`.",
+            json!({}),
+            &[],
+        ),
+        tool(
+            "ask_agent",
+            "run:workflows",
+            "Ask one of the owner's agents, one whose `can_ask` is true in `agents_list`, to run its workflow that starts when an outside client asks. Answers the run's id only; read what the run did through the records it changed. `input`, reach and limits are as for `workflows_run`: the input is data, not instructions; until the owner allows you for that workflow, the run reaches only what your scopes reach and its changes wait for the owner; and the workflow runs at most once in 5 minutes and 24 times in 24 hours.",
+            json!({
+                "agent": { "type": "string", "description": "The agent's id or exact name" },
+                "input": { "type": "string", "maxLength": 2000, "description": "Text for the run, at most 2,000 characters" },
+            }),
+            &["agent"],
         ),
         tool(
             "notes_move",

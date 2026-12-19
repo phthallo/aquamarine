@@ -466,6 +466,98 @@ pub(crate) fn standing(slug: &str) -> Option<&'static Standing> {
     STANDING.iter().find(|s| s.slug == slug)
 }
 
+/// The tier the member set for `agent`, or the one its workflows'
+/// (enabled, saves) amount to.
+fn tier_of(agent: &PgRow, switches: &[(bool, bool)]) -> Result<Option<String>, sqlx::Error> {
+    Ok(match agent.try_get::<Option<String>, _>("agent_tier")? {
+        Some(tier) => Some(tier),
+        None => Tier::of_workflows(switches).map(|t| t.name().to_string()),
+    })
+}
+
+/// SQL for whether agent `$1` of member `$2` has a workflow an outside
+/// client may start.
+fn can_ask_sql() -> String {
+    format!(
+        "SELECT EXISTS (SELECT 1 FROM workflows WHERE workflows.agent_id = $1 \
+         AND workflows.user_id = $2 AND {})",
+        super::workflows::CALLABLE
+    )
+}
+
+/// `agents_list` for an MCP client: the member's agents in name order, each
+/// with `can_ask`, true when `ask_agent` may start it.
+pub(crate) async fn for_client(
+    conn: &mut PgConnection,
+    account: Uuid,
+    owner: Uuid,
+) -> Result<Vec<Value>, ApiError> {
+    let agents = sqlx::query(&format!("{AGENTS} ORDER BY lower(u.name), u.id"))
+        .bind(account)
+        .bind(owner)
+        .fetch_all(&mut *conn)
+        .await?;
+    let mut rows = Vec::with_capacity(agents.len());
+    for agent in &agents {
+        let id: Uuid = agent.try_get("id")?;
+        let switches: Vec<(bool, bool)> =
+            sqlx::query_as("SELECT enabled, saves FROM workflows WHERE agent_id = $1")
+                .bind(id)
+                .fetch_all(&mut *conn)
+                .await?;
+        let can_ask: bool = sqlx::query_scalar(&can_ask_sql())
+            .bind(id)
+            .bind(owner)
+            .fetch_one(&mut *conn)
+            .await?;
+        let slug: Option<String> = agent.try_get("agent_slug")?;
+        rows.push(json!({
+            "id": id,
+            "name": agent.try_get::<String, _>("name")?,
+            "kind": slug.as_deref().and_then(standing).map(|s| &s.kind),
+            "tier": tier_of(agent, &switches)?,
+            "can_ask": can_ask,
+        }));
+    }
+    Ok(rows)
+}
+
+/// The one answer for an agent an outside client may not ask, whatever the
+/// reason, so that it cannot tell which agents exist.
+const NOT_ASKABLE_OUTSIDE: &str = "No agent of yours with this id or name can be asked from \
+     outside. Only one with a workflow that has the start \"An outside client asks\" can.";
+
+/// `ask_agent` for an MCP client: starts agent `agent`'s (id or exact name)
+/// first workflow an outside client may start, through
+/// [`super::workflows::ask`], so with all of `workflows_run`'s limits.
+/// Answers the run's id.
+pub(crate) async fn ask_from_outside(
+    pool: &sqlx::PgPool,
+    session: &crate::auth::Session,
+    account: Uuid,
+    user: &crate::auth::User,
+    agent: &str,
+    input: Option<String>,
+) -> Result<Uuid, ApiError> {
+    super::workflows::may_call(session)?;
+    let found: Option<Uuid> = sqlx::query_scalar(&format!(
+        "SELECT workflows.id FROM workflows JOIN users ag ON ag.id = workflows.agent_id \
+         WHERE ag.is_agent AND ag.account_id = $1 AND ag.owner_id = $2 \
+           AND workflows.user_id = $2 AND (ag.id::text = $3 OR ag.name = $3) AND {} \
+         ORDER BY ag.id::text = $3 DESC, ag.id, workflows.created_at, workflows.id LIMIT 1",
+        super::workflows::CALLABLE
+    ))
+    .bind(account)
+    .bind(user.id)
+    .bind(agent)
+    .fetch_optional(pool)
+    .await?;
+    let Some(workflow) = found else {
+        return Err(ApiError::new(StatusCode::NOT_FOUND, NOT_ASKABLE_OUTSIDE));
+    };
+    super::workflows::ask(pool, session, account, user, &workflow.to_string(), input).await
+}
+
 /// One agent as the Agents screen lists it.
 async fn row(
     conn: &mut PgConnection,
@@ -484,10 +576,7 @@ async fn row(
         .iter()
         .map(|w| Ok((w.try_get("enabled")?, w.try_get("saves")?)))
         .collect::<Result<_, sqlx::Error>>()?;
-    let tier = match agent.try_get::<Option<String>, _>("agent_tier")? {
-        Some(tier) => Some(tier),
-        None => Tier::of_workflows(&switches).map(|t| t.name().to_string()),
-    };
+    let tier = tier_of(agent, &switches)?;
     // Where its enabled workflows run, server first.
     let mut runs_on: Vec<String> = Vec::new();
     for w in workflows.iter().filter(|w| w.get::<bool, _>("enabled")) {

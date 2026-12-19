@@ -360,6 +360,13 @@ export function history(recordId, { label = "History" } = {}) {
   return html`<span class="ext-history" data-history="${recordId}">${label}</span>`;
 }
 
+// The changes agents, workflows and MCP clients made to a note, task or
+// event, and the ones waiting. The app fills the list in only when the
+// extension may read that kind of record, and the extension never sees it.
+export function marks(recordId, { kind = "", empty = "" } = {}) {
+  return html`<div class="ext-marks" data-marks="${recordId}"${raw(attr("data-marks-kind", kind || null))} data-empty="${empty}"></div>`;
+}
+
 export function image(handle, { alt = "", round = false, size = 0 } = {}) {
   if (!handle) return html``;
   const px = Math.round(Number(size));
@@ -1020,7 +1027,7 @@ export function createUi({ call, collections = {}, registerView, registerStyle =
     html, raw, escape: escapeHtml, list, table, crud, form, readForm: read, undo,
     back: backLink, empty: emptyState,
     confirm: confirmButton, date: formatDate, stats, progress, checklist,
-    note: noteLink, notePicker, tag, tagPicker, choicesPicker, recordPicker, recordLink, sortable, chart, overflowMenu, rowMenu, adaptiveButton, mentions, history, image, imageInput, tabs,
+    note: noteLink, notePicker, tag, tagPicker, choicesPicker, recordPicker, recordLink, sortable, chart, overflowMenu, rowMenu, adaptiveButton, mentions, history, marks, image, imageInput, tabs,
     recordHeader, formPage, field: labelledField, fieldRow, repeatRow, section, inlineForm, autosave, writingField, avatar,
     // The extension's own CSS for its own classes; the host checks it.
     style(css) {

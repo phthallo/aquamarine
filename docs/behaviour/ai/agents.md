@@ -162,6 +162,24 @@ Asks share the member's AI rate limit with other runs.
 
 Where notes are end-to-end encrypted, the server can't read the selection. Running the ask on the device would need a device run that drives the agent's workflow for one selection, which no device does yet. The ask is refused instead, and the assistant's own "Ask about this" in the selection toolbar still works there.
 
+## From MCP clients and extensions
+
+### MCP
+
+An MCP client sees the member's agents with `agents_list`: each one's id, name, kind, tier and `can_ask`. `can_ask` is true for an agent with a workflow that has the start "An outside client asks". That is a different list from the `@` list of ask in place.
+
+`ask_agent {agent, input}` needs `run:workflows`, which the member ticks at sign-in. It starts the agent's first workflow with that start, as `workflows_run` would: `input` is data for the run, not instructions, a workflow that runs one tool takes none, and the workflow runs at most once in 5 minutes and 24 times in 24 hours. It answers `run_id`. Until the member allows the client for that workflow, the run reaches only what the client's scopes reach and its changes wait for the member, even on Auto. An agent with no such workflow, another member's agent and an id that is no agent all get the same refusal, so a client can't tell them apart. An extension's token and a token that carries keys are refused.
+
+No MCP tool changes an agent's tier or accepts a change. Neither tool is offered to the app's own runs, so an agent can't ask another agent this way.
+
+### Share what I'm working on
+
+The OAuth consent page has a fourth box, "Share what I'm working on", unticked by default. Ticked, the token gets `read:workspace` and Share context is on for it, so `context_now` answers at once. Unticked, the client gets neither: `context_now` is refused for the missing scope and REST answers 403 on `/presence`. Turning Share context on later in Settings doesn't add the scope, so `context_now` stays refused for that token; the member signs the client in again instead.
+
+### ui.marks in extension views
+
+`ui.marks(recordId, { kind, empty })` shows a note's, task's or event's marks in an extension view: who made each change, its summary, "Saved" or "Waiting", and when. The app fills the list in, and only for an extension whose scopes read that kind of record. The extension never sees the list, nor a change's arguments or the text it replaced. Rows have no buttons; the member decides on the record itself. Extension records have no marks yet, so the list is empty for them.
+
 ## Not built
 
 The extension manifest `agents` key, for packs that ship agents, is not built. It is planned for a later work package.
@@ -171,3 +189,5 @@ Handoffs were checked in the running product on 2026-12-20 (contract case `agent
 Main code: `crates/aquamarine-server/src/routes/ai/workspace/handoff.rs`, `routes/workflows.rs` (`hand_off`, `Trigger::HandedOff`), `routes/working.rs`, `clients/app/src/ui/work-row.tsx`.
 
 Ask in place: `crates/aquamarine-server/src/routes/ai/workspace/in_place.rs`, `routes/agents.rs` (`POST /agents/{id}/asks`), `routes/workflows.rs` (`ask_in_place`, `Trigger::AskedInPlace`), `clients/app/src/screens/reference_picker.tsx`, `clients/app/src/agent_tasks.ts`, `clients/app/src/screens/note_marks.tsx`. Contract case `agents/ask-in-place`.
+
+MCP and extensions: `routes/agents.rs` (`for_client`, `ask_from_outside`), `routes/ai/endpoint.rs`, `routes/mcp_oauth.rs` (the fourth box), `clients/app/src/extensions/enhance.ts` and `host.ts` (`marksKind`). Contract cases `agents/asked-from-outside` and `mcp/oauth-sign-in`.

@@ -903,6 +903,27 @@ record page's header or menu row. The app checks that the record is one of
 the extension's own and leaves the button out otherwise, so it needs no
 scope and the extension never sees the changes.
 
+## ui.marks
+
+```js
+aquamarine.ui.marks(task.id, { kind: "task", empty: "No changes yet." })
+```
+
+The changes the person's agents, workflows and MCP clients made to a note,
+task or event since the person last looked at its marks, and the ones still
+waiting. Each row shows who made it, its summary, "Saved" or "Waiting", and
+when. Rows have no buttons: the person accepts, dismisses and undoes
+changes on the record itself.
+
+- `kind` is `"note"`, `"task"` or `"event"`. Left out, the app finds a note
+  or task by its id and takes anything else as an event.
+- The app fills the list in only when the extension's scopes read that kind
+  (`read:notes`, `read:tasks` or `read:calendar`), and leaves it out
+  otherwise. The extension never sees the list, the text a change replaced,
+  or a change's arguments.
+- An extension's own records have no marks, so the list stays empty for
+  them.
+
 ## Keyboard shortcuts
 
 Any button with `data-key` is clicked when the person presses that key

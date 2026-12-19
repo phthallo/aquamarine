@@ -32,8 +32,8 @@ use crate::verifier::Verifier;
 use crate::{ApiError, AppState, auth, site, time, token};
 
 /// What a token made here may do: every scope an MCP tool checks.
-/// `publish:notes`, `run:workflows` and `propose:workflows` are added only
-/// when the user ticks them.
+/// `publish:notes`, `run:workflows`, `propose:workflows` and
+/// `read:workspace` are added only when the user ticks them.
 const MCP_SCOPES: &[&str] = &[
     "read:notes",
     "write:notes",
@@ -51,6 +51,8 @@ const PUBLISH_SCOPE: &str = "publish:notes";
 /// Like `publish:notes`, each added only when the user ticks it.
 const RUN_SCOPE: &str = "run:workflows";
 const PROPOSE_SCOPE: &str = "propose:workflows";
+/// Also turns on Share context for the token, so `context_now` answers.
+const CONTEXT_SCOPE: &str = "read:workspace";
 const CLIENT_PURPOSE: &str = "mcp_oauth_client";
 /// A client id carries no real expiry; the verifier needs one.
 const CLIENT_LIFETIME: Duration = Duration::from_secs(50 * 365 * 24 * 3600);
@@ -105,7 +107,7 @@ pub(crate) fn challenge(headers: &HeaderMap, error: ApiError) -> Response {
 
 fn scopes_supported() -> Vec<&'static str> {
     let mut scopes = MCP_SCOPES.to_vec();
-    scopes.extend([PUBLISH_SCOPE, RUN_SCOPE, PROPOSE_SCOPE]);
+    scopes.extend([PUBLISH_SCOPE, RUN_SCOPE, PROPOSE_SCOPE, CONTEXT_SCOPE]);
     scopes
 }
 
@@ -568,6 +570,7 @@ fn consent_page(b: &mut Browser, request: &Request, workspaces: &[(Uuid, String)
   <label><input type="checkbox" name="publish" value="1" /> Also let it publish and unpublish notes</label>
   <label><input type="checkbox" name="run_workflows" value="1" /> Start workflows that allow it</label>
   <label><input type="checkbox" name="propose_workflows" value="1" /> Propose workflows for you to review</label>
+  <label><input type="checkbox" name="share_context" value="1" /> Share what I'm working on</label>
   <button name="decision" value="allow" type="submit" class="btn-primary">Allow</button>
   <button name="decision" value="deny" type="submit" class="btn">Cancel</button>
 </form>
@@ -636,6 +639,7 @@ async fn decide(
             ("publish", PUBLISH_SCOPE),
             ("run_workflows", RUN_SCOPE),
             ("propose_workflows", PROPOSE_SCOPE),
+            ("share_context", CONTEXT_SCOPE),
         ] {
             if params.text(field) == "1" {
                 scopes.push(scope.into());
@@ -731,8 +735,8 @@ async fn create_token(state: &AppState, grant: &Grant) -> Result<Option<String>,
     let now = time::now();
     let made = sqlx::query(
         "INSERT INTO sessions (identity_id, token, kind, name, user_agent, ip_address, scopes, \
-         account_id, created_at, updated_at) \
-         SELECT $1, $2, 'device', $3, $4, $5, $6, $7, $8, $8 WHERE EXISTS ( \
+         account_id, created_at, updated_at, share_context) \
+         SELECT $1, $2, 'device', $3, $4, $5, $6, $7, $8, $8, $9 WHERE EXISTS ( \
          SELECT 1 FROM memberships m JOIN users u ON u.id = m.user_id \
          WHERE u.identity_id = $1 AND m.account_id = $7)",
     )
@@ -744,6 +748,7 @@ async fn create_token(state: &AppState, grant: &Grant) -> Result<Option<String>,
     .bind(&grant.scopes)
     .bind(grant.account_id)
     .bind(now)
+    .bind(grant.scopes.iter().any(|s| s == CONTEXT_SCOPE))
     .execute(&state.pool)
     .await?;
     Ok((made.rows_affected() > 0).then_some(token))

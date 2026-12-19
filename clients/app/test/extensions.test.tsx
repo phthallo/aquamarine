@@ -1928,6 +1928,31 @@ describe("the aquamarine object", () => {
     expect([await host.ownsRecord("probe", mine.id), await host.ownsRecord("probe", "someone-elses"), await host.ownsRecord("probe", "../x")]).toEqual([true, false, false]);
   });
 
+  it("lists a task's agent changes only for an extension that reads tasks, without their arguments or the text before", async () => {
+    const mark = {
+      id: "m1", run_id: "r1", kind: "change", status: "applied", tool: "tasks_update", summary: "Moved to tomorrow",
+      arguments: { id: "t1", notes: "ARGUMENT TEXT" }, before: "BEFORE TEXT", depends_on: [], at: "2026-11-02T09:30:00Z",
+      seen: false, writer: { kind: "agent", name: "Close-out" }
+    };
+    const shown = async (scopes: string[]) => {
+      const { host, store, server } = await running(`
+        aquamarine.views.register({ id: "v", name: "V", render: ({ path }) => aquamarine.ui.marks(path) });
+      `, scopes);
+      server.state.marks["task/t1"] = [mark];
+      const el = document.createElement("div");
+      el.innerHTML = await fillHostParts(prepareHtml(sanitizeView(await host.renderView("probe", "v", "t1")), store), store, "probe");
+      return { el, asked: server.state.marksAsked };
+    };
+    const refused = await shown(["read:notes"]);
+    expect(refused.el.innerHTML).toBe("");
+    expect(refused.asked).toEqual([]);
+    const allowed = await shown(["read:tasks"]);
+    expect(allowed.asked).toEqual(["/records/task/t1/marks"]);
+    const row = allowed.el.querySelector("li")?.textContent ?? "";
+    expect(row).toMatch(/^Close-out Moved to tomorrowSaved · /);
+    expect(allowed.el.innerHTML).not.toMatch(/ARGUMENT TEXT|BEFORE TEXT/);
+  });
+
   it("sets up a manifest's workflow only from a command, reports its status, and pauses it when the extension is turned off", async () => {
     const brief = { id: "brief", name: "Morning brief", purpose: "write your briefing", instructions: "Write a briefing", trigger: "schedule", days: "daily", run_at: "06:30", runs_on: "device" };
     const code = `

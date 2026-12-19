@@ -46,7 +46,7 @@ use crate::key_ring::KeySource;
 use crate::routes::pages::publications::Publisher;
 use crate::routes::sealed;
 use crate::routes::tasks::Ws;
-use crate::routes::{activity, extensions, mcp_oauth, notifications, workflows};
+use crate::routes::{activity, agents, extensions, mcp_oauth, notifications, workflows};
 use crate::{ApiError, AppState, params, preferences, time};
 
 const URI_PREFIX: &str = "aquamarine://";
@@ -1163,6 +1163,29 @@ async fn call(
                     ws.account_id,
                     &caller.user,
                     &workflow,
+                    input,
+                )
+                .await?;
+                Ok(json!({ "run_id": run.to_string() }))
+            };
+            return workspace::reply(asked.await).map(alone);
+        }
+        "agents_list" => {
+            let mut conn = pool.acquire().await?;
+            let listed = agents::for_client(&mut conn, ws.account_id, caller.user.id).await;
+            return workspace::reply(listed.map(Value::Array)).map(alone);
+        }
+        "ask_agent" => {
+            let asked = async {
+                let input = workflows::call_input(args.get("input"))?;
+                let agent = args.get("agent").map(params::to_s).unwrap_or_default();
+                runs::rate_limited(&caller.state, caller.user.id)?;
+                let run = agents::ask_from_outside(
+                    pool,
+                    &caller.session,
+                    ws.account_id,
+                    &caller.user,
+                    &agent,
                     input,
                 )
                 .await?;

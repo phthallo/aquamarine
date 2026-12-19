@@ -882,6 +882,7 @@ fn workflow_fixed_step(env: &Env) -> Outcome {
             "web_fetch",
             "workflows_list",
             "workflows_run",
+            "ask_agent",
         ] {
             if listed(absent).is_some() {
                 return Err(format!("{absent} is listed for a fixed step"));
@@ -13360,6 +13361,11 @@ fn workflow_call_refused(env: &Env) -> Outcome {
         (
             "workflows_run",
             json!({ "workflow": brief }),
+            "An extension's token or a token that carries keys cannot start workflows.",
+        ),
+        (
+            "ask_agent",
+            json!({ "agent": brief }),
             "An extension's token or a token that carries keys cannot start workflows.",
         ),
         (

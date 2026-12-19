@@ -126,6 +126,11 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Behaviour:** [agents working together](behaviour/ai/agents.md#ask-in-place).
 - **Proof:** `ask_in_place.test.ts`; contract case `agents/ask-in-place`.
 
+### Agents from MCP and extensions
+- **Reach:** MCP `agents_list` and `ask_agent`; the "Share what I'm working on" box on the OAuth consent page; `ui.marks(recordId)` in an extension view.
+- **Behaviour:** [agents working together](behaviour/ai/agents.md#from-mcp-clients-and-extensions).
+- **Proof:** `extensions.test.tsx`; contract cases `agents/asked-from-outside`, `mcp/oauth-sign-in`.
+
 ### Self-tuning
 - **Reach:** Today, the Needs you tab: a card "<workflow> · dismissed N times in 14 days" with the instructions diff, from the Self-tuning agent (agents gallery, team).
 - **Route:** `go today`

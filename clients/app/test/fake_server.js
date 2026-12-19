@@ -159,6 +159,9 @@ export function fakeServer(options = {}) {
     // GET /presence/away: the welcome-back card's held notices.
     away: options.away || { away_since: null, held: [], waiting_for_device: 0 },
     needs: options.needs || [],
+    // GET /records/:kind/:id/marks, by "<kind>/<id>", and each path asked.
+    marks: /** @type {Record<string, any[]>} */ (options.marks || {}),
+    marksAsked: /** @type {string[]} */ ([]),
     agents: options.agents || [],
     // GET /web/watches, the signed-in member's.
     webWatches: /** @type {any[]} */ (options.webWatches || []),
@@ -972,6 +975,12 @@ export function fakeServer(options = {}) {
     // routes/presence.rs: what waited while the member was away.
     if (path === "/presence/away" && method === "GET") return json(state.away);
     if (path === "/needs" && method === "GET") return json({ count: state.needs.length, items: state.needs, next: null });
+    const marksOf = /^\/records\/(page|task|event)\/([\w-]+)\/marks$/.exec(path);
+    if (marksOf && method === "GET") {
+      state.marksAsked.push(path);
+      const marks = state.marks[`${marksOf[1]}/${marksOf[2]}`] || [];
+      return json({ seen_at: null, unseen: marks.length, marks });
+    }
     // routes/agents.rs: the tier sets the workflows; `restore` puts back an
     // answer's `before`.
     if (path === "/agents" && method === "GET") return json({ agents: state.agents, next: null });

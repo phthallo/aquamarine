@@ -78,6 +78,8 @@ const ALL_TOOLS: &[&str] = &[
     "workflows_list",
     "workflows_run",
     "workflows_propose",
+    "agents_list",
+    "ask_agent",
     "notes_move",
     "notes_restore",
     "projects_list",
@@ -1885,6 +1887,7 @@ fn oauth_sign_in(env: &Env) -> Outcome {
         "Connect Contract client?",
         r#"<input type="checkbox" name="run_workflows" value="1" /> Start workflows that allow it"#,
         r#"<input type="checkbox" name="propose_workflows" value="1" /> Propose workflows for you to review"#,
+        r#"<input type="checkbox" name="share_context" value="1" /> Share what I'm working on"#,
     ] {
         if !consent.contains(text) {
             return Err(format!("the consent page does not show {text:?}"));
@@ -1934,11 +1937,12 @@ fn oauth_sign_in(env: &Env) -> Outcome {
     let bound: Option<Uuid> = env.scalar(
         sqlx::query_scalar("SELECT account_id FROM sessions WHERE token = $1").bind(digest.clone()),
     )?;
-    // Nothing the user did not tick: no publishing and no workflows.
+    // Nothing the user did not tick: no publishing, no workflows and no
+    // context.
     let unticked: bool = env.scalar(
         sqlx::query_scalar(
-            "SELECT scopes::text[] && ARRAY['publish:notes', 'run:workflows', 'propose:workflows'] \
-             FROM sessions WHERE token = $1",
+            "SELECT scopes::text[] && ARRAY['publish:notes', 'run:workflows', 'propose:workflows', \
+             'read:workspace'] OR share_context FROM sessions WHERE token = $1",
         )
         .bind(digest),
     )?;
@@ -1987,10 +1991,20 @@ fn oauth_sign_in(env: &Env) -> Outcome {
         .refused(403, "scope run:workflows required")?;
     call(&token, "workflows_propose", proposal.clone())?
         .refused(403, "scope propose:workflows required")?;
+    // Without "Share what I'm working on", no context and no presence.
+    call(&token, "context_now", json!({}))?.refused(403, "scope read:workspace required")?;
+    env.call(
+        "GET",
+        "/presence",
+        Some(&token),
+        Some(&account.to_string()),
+        Body::None,
+    )?
+    .status(403)?;
 
     let back = location(&allow(
         &mut browser,
-        "&run_workflows=1&propose_workflows=1",
+        "&run_workflows=1&propose_workflows=1&share_context=1",
     )?)?
     .to_string();
     let code = query_param(&back, "code").ok_or("a code")?;
@@ -2006,8 +2020,16 @@ fn oauth_sign_in(env: &Env) -> Outcome {
         .ok_or("an access_token")?
         .to_string();
     let names = tool_names(&ticked)?;
-    if !names.contains(&json!("workflows_run")) || !names.contains(&json!("workflows_propose")) {
-        return Err(format!("a grant with both boxes ticked lists {names:?}"));
+    if ["workflows_run", "workflows_propose", "context_now"]
+        .iter()
+        .any(|n| !names.contains(&json!(n)))
+    {
+        return Err(format!("a grant with every box ticked lists {names:?}"));
+    }
+    let context = call(&ticked, "context_now", json!({}))?;
+    context.same("/result/isError", json!(false))?;
+    if !context.at("/result/structuredContent/presence").is_object() {
+        return Err(format!("context_now answered {}", context.at("/result")));
     }
     let ran = call(&ticked, "workflows_run", json!({ "workflow": workflow }))?;
     ran.same("/result/isError", json!(false))?;

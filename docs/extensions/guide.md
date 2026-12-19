@@ -378,6 +378,11 @@ It opens the record's History in Activity, with Undo where it works. The
 app only shows the button for the extension's own records, and the
 extension never sees the changes.
 
+For a note, task or event the extension shows, `ui.marks(id, { kind })`
+lists what the person's agents changed in it and what they propose. It
+shows only for an extension that can read that kind of record; see
+[`ui.marks`](components.md#uimarks).
+
 **Readings.** A reading lets the person start Today's box with a keyword to
 hand the rest of the text to the extension. Declare the keyword and the
 chip's name in the manifest:

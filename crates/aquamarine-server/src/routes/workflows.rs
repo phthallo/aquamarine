@@ -3559,7 +3559,7 @@ const NOT_CALLABLE: &str = "No workflow of yours with this id or name can be sta
     waits for review, one that an extension made or one that runs on a device.";
 
 /// Whether a row of `workflows` is one an outside client may start.
-const CALLABLE: &str = "(EXISTS (SELECT 1 FROM workflow_starts s WHERE s.workflow_id = \
+pub(crate) const CALLABLE: &str = "(EXISTS (SELECT 1 FROM workflow_starts s WHERE s.workflow_id = \
     workflows.id AND s.kind = 'call') AND workflows.extension_id IS NULL AND workflows.runs_on = \
     'server' AND workflows.proposed_by IS NULL)";
 
@@ -3725,6 +3725,16 @@ pub(crate) async fn ask_in_place(
     }
 }
 
+/// Refuses a token that may not start workflows from outside.
+pub(crate) fn may_call(session: &crate::auth::Session) -> Result<(), ApiError> {
+    if session.extension_id().is_some() || session.key_token() {
+        return Err(ApiError::forbidden(
+            "An extension's token or a token that carries keys cannot start workflows.",
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) async fn ask(
     pool: &PgPool,
     session: &crate::auth::Session,
@@ -3733,11 +3743,7 @@ pub(crate) async fn ask(
     workflow: &str,
     input: Option<String>,
 ) -> Result<Uuid, ApiError> {
-    if session.extension_id().is_some() || session.key_token() {
-        return Err(ApiError::forbidden(
-            "An extension's token or a token that carries keys cannot start workflows.",
-        ));
-    }
+    may_call(session)?;
     let mut tx = pool.begin().await?;
     let rows: Vec<(Uuid, bool)> = sqlx::query_as(&format!(
         "SELECT id, {} FROM workflows WHERE account_id = $1 AND user_id = $2 \

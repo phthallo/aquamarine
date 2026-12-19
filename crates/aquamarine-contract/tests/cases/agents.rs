@@ -13,6 +13,7 @@ pub const CASES: &[Case] = &[
     case("agents/tiers", tiers),
     case("agents/handoffs", handoffs),
     case("agents/ask-in-place", ask_in_place),
+    case("agents/asked-from-outside", asked_from_outside),
     case("agents/self-tuning", self_tuning),
 ];
 
@@ -637,6 +638,78 @@ fn with_model(env: &Env) -> Result<(Workspace<'_>, String), String> {
         json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:9/v1", "model": "llama3" }),
     )?;
     Ok((ws, provider))
+}
+
+/// An MCP client with `run:workflows` lists the member's agents and asks
+/// one that has a workflow with the start "An outside client asks". An
+/// agent without one, and an id that is no agent, get the same refusal;
+/// the asked workflow keeps `workflows_run`'s input check and gap.
+fn asked_from_outside(env: &Env) -> Outcome {
+    let (ws, _) = with_model(env)?;
+    let writer = add_agent(&ws, json!({ "name": "Writer", "instructions": "Write." }))?;
+    let clerk = add_agent(&ws, json!({ "name": "Clerk", "instructions": "File." }))?;
+    ws.create(
+        "/workflows",
+        json!({ "name": "Take a request", "tool": "tasks_create",
+                "tool_arguments": { "title": "Asked for" }, "starts": [{ "kind": "call" }],
+                "agent_id": clerk }),
+    )?;
+    ws.put(&format!("/agents/{clerk}/tiers"), json!({ "tier": "auto" }))?
+        .ok()?;
+    let client = ws.scoped(&["run:workflows"])?;
+    let tool = |name: &str, arguments: Value| {
+        super::mcp::rpc(
+            &ws,
+            &client,
+            "tools/call",
+            json!({ "name": name, "arguments": arguments }),
+        )
+    };
+    let tier = |agent: &str| -> Result<Value, String> {
+        Ok(ws.get(&format!("/agents/{agent}"))?.body["tier"].clone())
+    };
+    tool("agents_list", json!({}))?.same(
+        "/result/structuredContent/items",
+        json!([
+            { "id": clerk, "name": "Clerk", "kind": null, "tier": tier(&clerk)?, "can_ask": true },
+            { "id": writer, "name": "Writer", "kind": null, "tier": tier(&writer)?, "can_ask": false },
+        ]),
+    )?;
+
+    let refusal = "No agent of yours with this id or name can be asked from outside. Only one \
+        with a workflow that has the start \"An outside client asks\" can.";
+    for agent in ["Writer", &Uuid::new_v4().to_string()] {
+        let refused = tool("ask_agent", json!({ "agent": agent }))?;
+        refused.same("/result/isError", json!(true))?;
+        refused.same("/result/content/0/text", json!(refusal))?;
+    }
+    let with_input = tool("ask_agent", json!({ "agent": "Clerk", "input": "Today." }))?;
+    with_input.same("/result/isError", json!(true))?;
+    with_input.same(
+        "/result/content/0/text",
+        json!("This workflow takes no input: it holds a key copy or runs one tool."),
+    )?;
+
+    let asked = tool("ask_agent", json!({ "agent": clerk }))?;
+    asked.same("/result/isError", json!(false))?;
+    let run = asked
+        .at("/result/structuredContent/run_id")
+        .as_str()
+        .ok_or_else(|| format!("no run id: {}", asked.body))?
+        .to_string();
+    // Clerk is on Auto, but a run a client asked for with limited access
+    // waits for the member, as with workflows_run.
+    let ran = super::ai::finished(&ws, &run)?;
+    ran.same("/status", json!("done"))?;
+    ran.same("/actions/0/tool", json!("tasks_create"))?;
+    ran.same("/actions/0/agent/name", json!("Clerk"))?;
+    ran.same("/actions/0/status", json!("proposed"))?;
+    let again = tool("ask_agent", json!({ "agent": "Clerk" }))?;
+    again.same("/result/isError", json!(true))?;
+    again.same(
+        "/result/content/0/text",
+        json!("This workflow started less than 5 minutes ago. Ask again later."),
+    )
 }
 
 /// Adds an agent and answers its user id.

@@ -34,7 +34,7 @@
     },
     {
       "family": "workspace",
-      "covers": "the workspace's name, members' names, preferences, today, the week report and the change feed"
+      "covers": "the workspace's name, members' names, preferences, today, the week report and the change feed. An MCP client that signs in with OAuth gets `read:workspace` only when the member ticks \"Share what I'm working on\", which also lets it call `context_now`"
     },
     {
       "family": "settings",
@@ -52,7 +52,7 @@
     },
     {
       "scope": "run:workflows",
-      "covers": "Ask the member's workflows that have the start \"An outside client asks\" to run. An extension cannot hold it; an MCP client holds it only when the member ticks it at sign-in."
+      "covers": "Ask the member's workflows that have the start \"An outside client asks\" to run, and over MCP the agents that have one (`ask_agent`). An extension cannot hold it; an MCP client holds it only when the member ticks it at sign-in."
     },
     {
       "scope": "propose:workflows",
@@ -1220,6 +1220,14 @@
           "path": "/agents/{id}/tiers",
           "scope": "full",
           "description": "Sets one of the person's agents to `tier` (`off`, `suggest`, `ask` or `auto`) and its workflows to match: off disables them, auto saves without asking, the others ask. Answers the agent as `GET /agents` lists it, with `before`; sending that as `restore` puts the tier and workflows back. 422 for another tier, 404 for an agent that isn't the person's. A full session only."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/agents/{id}/asks",
+          "scope": "full",
+          "description": "Asks one of the person's agents about blocks `block_from` to `block_to` of note `page_id`, with the person's optional `ask` (at most 500 characters). The server reads the lines from the saved note. The agent's first instructions workflow runs on them, also when paused, and every change it makes waits as a proposal in the note's marks, never in Needs you. Answers 201 with `run_id`. 403 with AI off, 404 for an agent with no such workflow (the Reviewer and Self-tuning have none) or that isn't the person's, 409 when notes are end-to-end encrypted or the workflow is already running, 422 for blocks not in the note or over 8,000 characters. A full session only."
         },
         {
           "verbs": [

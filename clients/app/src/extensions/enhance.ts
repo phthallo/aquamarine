@@ -7,6 +7,7 @@ import { hostFor } from "./hosts";
 import { fmtDayLabel, fmtDayMonth, fmtFullDate, fmtTime, isoDate, noteTitle } from "../format";
 import { coreSuggestions, linkPill, linkedFrom, parseCoreRef, type Backlink, type Pill } from "../links";
 import { tagName } from "../collection_keys";
+import { markSummary, writerName, type MarksPage } from "../editor/marks";
 
 export const PAGE_ID = /^[\w-]+$/;
 const RECORD_REF = /^([a-z0-9][a-z0-9-]{1,63})\/([\w-]{1,64})$/;
@@ -104,7 +105,7 @@ function backlinkItem(store: Store, link: Backlink, noteAction: { action: string
 // that mention a record. The extension never sees what goes in.
 export async function fillHostParts(html: string, store: Store | null, extensionId: string) {
   const host = store && hostFor(store);
-  if (!host || !/data-mentions|data-history|data-image|data-ref|data-picker="records"/.test(html)) return html;
+  if (!host || !/data-mentions|data-history|data-marks|data-image|data-ref|data-picker="records"/.test(html)) return html;
   const root = document.createElement("div");
   root.innerHTML = html;
   // Another extension's record is named here and in the picker's chips, never
@@ -154,6 +155,25 @@ export async function fillHostParts(html: string, store: Store | null, extension
     const recordId = el.dataset.history || "";
     if (!(await host.ownsRecord(extensionId, recordId))) return el.remove();
     el.outerHTML = `<button type="button" class="ext-ref ext-history" data-ref="${HISTORY_REF}${escapeText(recordId)}">${escapeText(el.textContent || "History")}</button>`;
+  }));
+  // Only what the list shows: never a note's text before a change, nor a
+  // change's arguments.
+  const formats = { date: store.pref("date_format") || "day_month", time: store.pref("time_format") || "24h" };
+  await Promise.all(parts("[data-marks]").map(async (el) => {
+    const recordId = el.dataset.marks || "";
+    const kind = host.marksKind(extensionId, recordId, el.dataset.marksKind);
+    if (!kind) return el.remove();
+    const shown = await store.api.get<MarksPage>(`/records/${kind}/${encodeURIComponent(recordId)}/marks`).catch(() => null);
+    if (!shown) return el.remove();
+    if (!shown.marks.length) {
+      el.innerHTML = el.dataset.empty ? `<p class="ext-empty">${escapeText(el.dataset.empty)}</p>` : "";
+      return;
+    }
+    el.innerHTML = `<ul class="ext-mention-list">${shown.marks.map((mark) => {
+      const at = timeText("time", mark.at, formats);
+      const when = mark.kind === "change" ? "Saved" : "Waiting";
+      return `<li><strong>${escapeText(writerName(mark))}</strong> ${escapeText(markSummary(mark))}<span class="ext-link-kind">${when}${at ? ` · <time datetime="${escapeText(mark.at)}" title="${escapeText(at.full)}">${escapeText(at.text)}</time>` : ""}</span></li>`;
+    }).join("")}</ul>`;
   }));
   return root.innerHTML;
 }
