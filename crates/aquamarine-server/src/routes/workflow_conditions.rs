@@ -155,6 +155,13 @@ const SPECS: &[Spec] = &[
         &[("source", Type::Choice(&["google", "aquamarine"]), false)],
     ),
     text("event_title_contains", EVENT),
+    Spec {
+        kind: "event_has_link",
+        group: Group::Record,
+        records: EVENT,
+        reads_text: true,
+        fields: IS,
+    },
     spec(
         "note_folder",
         Group::Record,
@@ -274,6 +281,9 @@ pub(crate) enum Condition {
     EventAllDay(bool),
     EventSource(String),
     EventTitleContains(String),
+    /// The event has a meeting link, or a web address in its description.
+    /// Never true of an end-to-end encrypted event.
+    EventHasLink(bool),
     NoteFolder(Uuid),
     NoteDaily(bool),
     NoteFavorite(bool),
@@ -565,6 +575,7 @@ fn condition(value: &Value, add: &mut impl FnMut(String)) -> Option<Parsed> {
         "event_all_day" => Condition::EventAllDay(is),
         "event_source" => Condition::EventSource(text("source")),
         "event_title_contains" => Condition::EventTitleContains(text("text")),
+        "event_has_link" => Condition::EventHasLink(is),
         "note_folder" => Condition::NoteFolder(id("page_id")),
         "note_daily" => Condition::NoteDaily(is),
         "note_favorite" => Condition::NoteFavorite(is),
@@ -686,6 +697,7 @@ impl Condition {
             Condition::EventAllDay(_) => "event_all_day",
             Condition::EventSource(_) => "event_source",
             Condition::EventTitleContains(_) => "event_title_contains",
+            Condition::EventHasLink(_) => "event_has_link",
             Condition::NoteFolder(_) => "note_folder",
             Condition::NoteDaily(_) => "note_daily",
             Condition::NoteFavorite(_) => "note_favorite",
@@ -733,6 +745,7 @@ impl Condition {
             Condition::TaskCompleted(is)
             | Condition::TaskHasDue(is)
             | Condition::EventAllDay(is)
+            | Condition::EventHasLink(is)
             | Condition::NoteDaily(is)
             | Condition::NoteFavorite(is) => json!({ "kind": kind, "is": is }),
             Condition::EventSource(source) => json!({ "kind": kind, "source": source }),
@@ -817,6 +830,9 @@ impl Condition {
             }
             (Condition::EventAllDay(is), Fields::Event { all_day, .. }) => all_day == is,
             (Condition::EventSource(want), Fields::Event { source, .. }) => source == want,
+            (Condition::EventHasLink(is), Fields::Event { link, .. }) => {
+                link.is_some_and(|link| link == *is)
+            }
             (Condition::NoteFolder(id), Fields::Note { parent_id, .. }) => *parent_id == Some(*id),
             (Condition::NoteDaily(is), Fields::Note { daily, .. }) => daily == is,
             (Condition::NoteFavorite(is), Fields::Note { favorite, .. }) => favorite == is,
@@ -1135,7 +1151,9 @@ pub(crate) async fn problems(
                 .await?;
                 (!found).then(|| FOLDER_GONE.to_string())
             }
-            Condition::EventTitleContains(_) | Condition::NoteTitleContains(_) => {
+            Condition::EventTitleContains(_)
+            | Condition::NoteTitleContains(_)
+            | Condition::EventHasLink(_) => {
                 let spec = condition.spec();
                 let mut problem = None;
                 for record in spec.records {
@@ -1285,6 +1303,9 @@ pub(crate) enum Fields {
         source: String,
         /// `None` while the events collection is end-to-end encrypted.
         title: Option<String>,
+        /// Whether it has a meeting link or a web address in its
+        /// description; `None` while the collection is encrypted.
+        link: Option<bool>,
     },
     Note {
         parent_id: Option<Uuid>,
@@ -1453,6 +1474,9 @@ pub(crate) fn columns(record: &str, sealed: bool) -> Vec<&'static str> {
     };
     if !sealed {
         columns.push("title");
+        if record == "CalendarEvent" {
+            columns.extend(["meeting_url", "description"]);
+        }
     }
     columns
 }
@@ -1505,6 +1529,18 @@ pub(crate) async fn load(
                 starts_at: row.try_get("starts_at")?,
                 all_day: row.try_get("all_day")?,
                 source: row.try_get("source")?,
+                link: if columns.contains(&"meeting_url") {
+                    let url: Option<String> = row.try_get("meeting_url")?;
+                    let about: Option<String> = row.try_get("description")?;
+                    Some(
+                        url.is_some_and(|url| !url.trim().is_empty())
+                            || about.is_some_and(|about| {
+                                about.contains("https://") || about.contains("http://")
+                            }),
+                    )
+                } else {
+                    None
+                },
                 title,
             },
             _ => Fields::Note {
@@ -1624,6 +1660,7 @@ mod tests {
                 all_day: false,
                 source: "google".into(),
                 title: Some("Dentist".into()),
+                link: Some(false),
             },
         }
     }
@@ -1992,7 +2029,9 @@ mod tests {
             let open = columns(kind, false);
             assert!(open.contains(&"title"), "{kind}");
             assert!(
-                open.iter().all(|c| *c == "title" || allowed.contains(c)),
+                open.iter().all(|c| *c == "title"
+                    || (kind == "CalendarEvent" && ["meeting_url", "description"].contains(c))
+                    || allowed.contains(c)),
                 "{kind}"
             );
         }

@@ -44,6 +44,9 @@ export function RecordMenu(props: { store: Store; nav: Nav; at: MenuAt; onClose:
   const id = "id" in t ? t.id : "";
   const task = () => (t.kind === "task" ? findTask(store(), id) : undefined);
   const page = () => (t.kind === "page" ? store().pages.get(id) : undefined);
+  // The note list leaves bodies out, and Watch page reads a web clip's from its body.
+  const listed = t.kind === "page" ? props.store.pages.get(id) : undefined;
+  if (listed && listed.body == null && !listed.locked && (listed.kind ?? "page") === "page") props.store.loadPage(id).catch(() => {});
   const routine = () => (t.kind === "routine" ? store().routines.get(id) : undefined);
   // A repeating event's block must say which occurrence it is before Delete can ask which to delete.
   const event = () => {

@@ -27,5 +27,11 @@ export function calloutType(kind: string) {
   return kind.split("|")[0].replace(EDGES, "").toLowerCase().split(RUNS).filter(Boolean).join("-");
 }
 
+// The question hash a draft answer carries as `|q-<hash>` metadata, or null.
+export function draftHash(kind: string): string | null {
+  const meta = kind.split("|").slice(1).map((m) => m.trim()).find((m) => m.startsWith("q-"));
+  return meta ? meta.slice(2) || null : null;
+}
+
 // Whether `kind` can be written back between `[!` and `]`.
 export const isCalloutKind = (kind: string) => /^[^\]\n]+$/.test(kind);

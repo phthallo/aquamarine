@@ -194,6 +194,15 @@ pub(crate) fn for_model(url: &str, mode: As, limit: usize) -> Result<String, Str
     Ok(opening + &kept + &note)
 }
 
+/// A watched page's title and article text, cleaned as `POST /web/read`
+/// answers them. Blocks on DNS and HTTP.
+pub(crate) fn watched_text(url: &str) -> Result<(String, String), String> {
+    let page = web_fetch::fetch(url)?;
+    let read = article(&page);
+    let field = |key: &str| read.get(key).and_then(Value::as_str).unwrap_or_default();
+    Ok((field("title").to_string(), field("text").to_string()))
+}
+
 /// `page` read as `mode`, with `as`, `url` and `untrusted` added.
 fn reading(page: &Page, mode: As) -> Result<Value, String> {
     let mut out = match mode {

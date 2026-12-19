@@ -16,6 +16,8 @@ import { kindSummary, summaryText, type Verb } from "../ai_session";
 import { noteTitle } from "../format";
 import { isTyping } from "../keys";
 import { agentGroups, dropPaused, dropRemoteQuestion, heldSets, openQuestions, pausedWorkflows, proposalSets, putBack, refreshNeeds, remoteQuestions, setTrayAnswering, todayOf, type AgentGroup, type PausedWorkflow } from "../needs";
+import { failingWatches, refreshWatches } from "../web_watches";
+import { FailingWatches } from "./failing_watch";
 import { Button } from "~/ui/button";
 import { ChangeSet } from "~/ui/change-set";
 import { EmptyState } from "~/ui/empty-state";
@@ -31,6 +33,7 @@ export default function NeedsYou(props: { store: Store; nav: Nav }) {
   const store = useStore(props.store);
   onMount(() => {
     void refreshNeeds(props.store);
+    void refreshWatches(props.store);
     document.addEventListener("keydown", onKey);
     onCleanup(() => document.removeEventListener("keydown", onKey));
   });
@@ -52,7 +55,7 @@ export default function NeedsYou(props: { store: Store; nav: Nav }) {
   const found = () => chat().found;
   const toFile = () => chat().toFile;
   const PeopleProposals = lazy(() => (hostFor(props.store) as ExtensionHost).peopleProposalView());
-  const empty = () => !sets().length && !held().length && !asked().length && !remote().length && !paused().length && !offers().length && !proposing() && !found().length && !toFile().length;
+  const empty = () => !sets().length && !held().length && !asked().length && !remote().length && !paused().length && !offers().length && !proposing() && !found().length && !toFile().length && !(store(), failingWatches(props.store)).length;
 
   let list!: HTMLDivElement;
   const cards = () => [...list.querySelectorAll<HTMLElement>("[data-need]")];
@@ -99,6 +102,7 @@ export default function NeedsYou(props: { store: Store; nav: Nav }) {
             }} />
         )}</For>
         <For each={paused()}>{(w) => <Paused store={props.store} nav={props.nav} workflow={w} />}</For>
+        <FailingWatches store={props.store} />
         <For each={offers()}>{(offer) => <Offer store={props.store} offer={offer} today={today()} />}</For>
         <Show when={proposing() ? host() : null}>{(h) => (
           <section class="needs-card" data-need tabindex="-1" aria-label="People to add">

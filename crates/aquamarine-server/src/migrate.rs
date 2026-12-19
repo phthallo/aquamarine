@@ -457,6 +457,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../migrations/20261219180000_add_agent_tier_to_users.sql"),
     ),
     (
+        "20261219190000",
+        include_str!("../migrations/20261219190000_create_web_watches.sql"),
+    ),
+    (
         "20261219200000",
         include_str!("../migrations/20261219200000_create_review_holds.sql"),
     ),

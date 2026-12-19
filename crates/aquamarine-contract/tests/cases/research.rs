@@ -1,0 +1,214 @@
+//! The research agents (WP 7.6): watched pages, discarded and drafted
+//! questions, and the weekly reading digest.
+use aquamarine_contract::{Env, Outcome, Workspace};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+use super::{Case, case};
+
+pub const CASES: &[Case] = &[
+    case("research/watches", watches),
+    case("research/draft-answer-and-discard", questions),
+    case("research/reading-digest", digest),
+];
+
+/// A member watches https pages only, each once, read at most every 6
+/// hours, and at most 50 of them.
+fn watches(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let made = ws.post(
+        "/web/watches",
+        json!({ "url": "https://www.example.com/changelog" }),
+    )?;
+    made.status(201)?;
+    made.same("/site", json!("example.com"))?;
+    made.same("/every_hours", json!(24))?;
+    made.same("/failing", json!(false))?;
+    let id = made.body["id"].as_str().unwrap_or_default().to_string();
+    ws.post(
+        "/web/watches",
+        json!({ "url": "https://www.example.com/changelog" }),
+    )?
+    .status(200)?;
+    ws.post("/web/watches", json!({ "url": "http://example.com/" }))?
+        .status(422)?;
+    ws.post(
+        "/web/watches",
+        json!({ "url": "https://example.com/a", "every_hours": 2 }),
+    )?
+    .status(422)?;
+    ws.get("/web/watches")?
+        .same("/0/url", json!("https://www.example.com/changelog"))?;
+
+    env.exec(
+        sqlx::query(
+            "INSERT INTO web_watches (account_id, user_id, url, site, created_at) \
+             SELECT $1, $2, 'https://example.org/' || n, 'example.org', now() \
+             FROM generate_series(1, 49) n",
+        )
+        .bind(ws.account_id)
+        .bind(ws.user_id),
+    )?;
+    let full = ws.post("/web/watches", json!({ "url": "https://example.net/" }))?;
+    full.status(422)?;
+    full.same("/error", json!("You can watch at most 50 pages"))?;
+
+    ws.delete(&format!("/web/watches/{id}"))?.status(204)?;
+    ws.delete(&format!("/web/watches/{id}"))?.status(404)?;
+    ws.post("/web/watches", json!({ "url": "https://example.net/" }))?
+        .status(201)?;
+    Ok(())
+}
+
+fn hash(question: &str) -> String {
+    Sha256::digest(question.as_bytes())
+        .iter()
+        .take(8)
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+fn age_edits(env: &Env, ws: &Workspace) -> Outcome {
+    env.exec(
+        sqlx::query(
+            "UPDATE changes SET created_at = created_at - interval '10 minutes' \
+             WHERE account_id = $1",
+        )
+        .bind(ws.account_id),
+    )?;
+    Ok(())
+}
+
+/// Runs the workflow and answers its newest run once it ended.
+fn run(ws: &Workspace, workflow: &str) -> Result<Value, String> {
+    ws.post(&format!("/workflows/{workflow}/run"), json!({}))?
+        .status(201)?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        let runs = ws.get(&format!("/workflows/{workflow}/runs"))?;
+        let first = runs.body.get(0).cloned().unwrap_or(Value::Null);
+        if first["status"] != json!("running") && !first.is_null() {
+            return Ok(first);
+        }
+        if std::time::Instant::now() > deadline {
+            return Err("the workflow's run did not end".into());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
+fn body(ws: &Workspace, note: &str) -> Result<String, String> {
+    let page = ws.get(&format!("/pages/{note}"))?;
+    page.ok()?;
+    Ok(page.body["body"].as_str().unwrap_or_default().to_string())
+}
+
+/// A draft answer goes under its question as a draft callout whose text
+/// cannot link or tag, and its question is kept as drafted. Discarding
+/// keeps a question as discarded; a hash that is not 16 hex digits is
+/// refused.
+fn questions(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let note = ws.create(
+        "/pages",
+        json!({ "title": "Garden", "body": "Beds\n? when do tomatoes ripen\nMore" }),
+    )?;
+    age_edits(env, &ws)?;
+    let q = hash("? when do tomatoes ripen");
+    let workflow = ws.create(
+        "/workflows",
+        json!({ "name": "Answer", "instructions": null, "saves": true, "tool": "notes_draft_answer",
+            "tool_arguments": { "page_id": note, "hash": q,
+                "answer": "Late summer [[Sneaky]]\nAbout 60 days #tag", "sources": ["https://example.com/t"] } }),
+    )?;
+    run(&ws, &workflow)?;
+    let text = body(&ws, &note)?;
+    let want = format!(
+        "Beds\n? when do tomatoes ripen\n\n> [!draft|q-{q}] Late summer \\[\\[Sneaky\\]\\]\n> About 60 days \\#tag\n>\n> Sources: <https://example.com/t>\n\nMore"
+    );
+    if text != want {
+        return Err(format!("the note reads {text:?}"));
+    }
+    let status: String = env.scalar(
+        sqlx::query_scalar(
+            "SELECT status FROM agent_questions WHERE account_id = $1 AND hash = $2",
+        )
+        .bind(ws.account_id)
+        .bind(&q),
+    )?;
+    if status != "drafted" {
+        return Err(format!("the question is {status}"));
+    }
+
+    ws.post(
+        "/agent_questions/discard",
+        json!({ "page_id": note, "hash": q }),
+    )?
+    .status(204)?;
+    let status: String = env.scalar(
+        sqlx::query_scalar(
+            "SELECT status FROM agent_questions WHERE account_id = $1 AND hash = $2",
+        )
+        .bind(ws.account_id)
+        .bind(&q),
+    )?;
+    if status != "discarded" {
+        return Err(format!("the discarded question is {status}"));
+    }
+    ws.post(
+        "/agent_questions/discard",
+        json!({ "page_id": note, "hash": "nope" }),
+    )?
+    .status(422)?;
+    ws.post(
+        "/agent_questions/discard",
+        json!({ "page_id": uuid::Uuid::new_v4().to_string(), "hash": q }),
+    )?
+    .status(404)?;
+    Ok(())
+}
+
+/// The digest lists the week's clips under the project each names, then
+/// the rest, in "Reading digests"; a clip older than a week is left out.
+fn digest(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    ws.create("/projects", json!({ "name": "Garden" }))?;
+    let folder = ws.create("/pages", json!({ "title": "Clippings", "kind": "folder" }))?;
+    ws.create(
+        "/pages",
+        json!({ "title": "Tomato care", "parent_id": folder, "body": "Water the garden beds." }),
+    )?;
+    ws.create(
+        "/pages",
+        json!({ "title": "Rust news", "parent_id": folder, "body": "A release." }),
+    )?;
+    let old = ws.create(
+        "/pages",
+        json!({ "title": "Old clip", "parent_id": folder, "body": "garden" }),
+    )?;
+    env.exec(
+        sqlx::query("UPDATE pages SET created_at = created_at - interval '8 days' WHERE id = $1")
+            .bind(uuid::Uuid::parse_str(&old).map_err(|e| e.to_string())?),
+    )?;
+    let workflow = ws.create(
+        "/workflows",
+        json!({ "name": "Digest", "instructions": null, "saves": true, "tool": "notes_reading_digest",
+            "tool_arguments": {} }),
+    )?;
+    let ran = run(&ws, &workflow)?;
+    let note: String = env
+        .scalar(
+            sqlx::query_scalar(
+                "SELECT c.id::text FROM pages c JOIN pages f ON f.id = c.parent_id \
+             WHERE c.account_id = $1 AND f.title = 'Reading digests' AND c.title LIKE 'Week of %'",
+            )
+            .bind(ws.account_id),
+        )
+        .map_err(|e| format!("{e}; the run was {ran}"))?;
+    let text = body(&ws, &note)?;
+    let want = "## Garden\n\n- [[Tomato care]]\n\n## Other reading\n\n- [[Rust news]]\n";
+    if text != want {
+        return Err(format!("the digest reads {text:?}"));
+    }
+    Ok(())
+}

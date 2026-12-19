@@ -637,7 +637,12 @@ async fn run_workspace(
     };
     let made_daily = dated.as_ref().is_some_and(|(_, created)| *created);
     let args = dated.as_ref().map_or(args, |(args, _)| args);
-    let id = args.get("id").map(params::to_s).unwrap_or_default();
+    let id_key = if name == "notes_draft_answer" {
+        "page_id"
+    } else {
+        "id"
+    };
+    let id = args.get(id_key).map(params::to_s).unwrap_or_default();
     let before = match &tool.extension {
         Some(declared) => {
             let keys_from = session.map(KeySource::Token);
@@ -888,7 +893,8 @@ async fn snapshot(
         | "notes_replace_section"
         | "notes_move"
         | "notes_add_card"
-        | "notes_edit_canvas" => {
+        | "notes_edit_canvas"
+        | "notes_draft_answer" => {
             let page = workspace::find_id(conn, "pages", account, id).await?;
             json!({ "kind": "page", "id": page.to_string(), "attrs": page_attrs(conn, page).await? })
         }

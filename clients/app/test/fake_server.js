@@ -158,6 +158,11 @@ export function fakeServer(options = {}) {
     activity: options.activity || [],
     needs: options.needs || [],
     agents: options.agents || [],
+    // GET /web/watches, the signed-in member's.
+    webWatches: /** @type {any[]} */ (options.webWatches || []),
+    watchIds: 0,
+    // What POST /agent_questions/discard was sent.
+    discardedQuestions: /** @type {{ page_id: string, hash: string }[]} */ ([]),
     // GET /working's rows, newest first.
     working: options.working || [],
     // Workflows as GET /workflows answers them, and each one's runs by its
@@ -962,6 +967,26 @@ export function fakeServer(options = {}) {
       agent.tier = body.restore ? body.restore.tier : body.tier;
       for (const w of agent.workflows) w.enabled = agent.tier !== "off";
       return json({ ...agent, before });
+    }
+    if (path === "/web/watches" && method === "GET") return json(state.webWatches);
+    if (path === "/web/watches" && method === "POST") {
+      const url = String(body.url || "");
+      if (!url.startsWith("https://")) return json({ error: "Only https pages can be watched" }, 422);
+      const known = state.webWatches.find((/** @type {any} */ w) => w.url === url);
+      if (known) return json(known);
+      if (state.webWatches.length >= 50) return json({ error: "You can watch at most 50 pages" }, 422);
+      const watch = { id: `w${++state.watchIds}`, url, site: new URL(url).host.replace(/^www\./, ""), page_id: null, every_hours: 24, checked_at: null, changed_at: null, failures: 0, failing: false };
+      state.webWatches.push(watch);
+      return json(watch, 201);
+    }
+    const webWatch = path.match(/^\/web\/watches\/([^/]+)$/);
+    if (webWatch && method === "DELETE") {
+      state.webWatches = state.webWatches.filter((/** @type {any} */ w) => w.id !== webWatch[1]);
+      return json(null, 204);
+    }
+    if (path === "/agent_questions/discard" && method === "POST") {
+      state.discardedQuestions.push({ page_id: body.page_id, hash: body.hash });
+      return json(null, 204);
     }
     if (path === "/working" && method === "GET") return json({ count: state.working.length, items: state.working.slice(0, Number(u.searchParams.get("limit") || 50)), next: null });
     const stopping = path.match(/^\/working\/([^/]+)\/stop$/);

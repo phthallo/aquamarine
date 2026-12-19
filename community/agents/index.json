@@ -4,5 +4,10 @@
   { "slug": "meeting-prep", "name": "Meeting prep", "kind": "people", "path": "standing/meeting-prep.json" },
   { "slug": "clip-summariser", "name": "Clip summariser", "kind": "research", "path": "standing/clip-summariser.json" },
   { "slug": "deadline-watcher", "name": "Deadline watcher", "kind": "tasks", "path": "standing/deadline-watcher.json" },
-  { "slug": "reviewer", "name": "Reviewer", "kind": "team", "path": "standing/reviewer.json" }
+  { "slug": "reviewer", "name": "Reviewer", "kind": "team", "path": "standing/reviewer.json" },
+  { "slug": "question-queue", "name": "Question queue", "kind": "research", "path": "research/question-queue.json" },
+  { "slug": "pre-reading", "name": "Pre-reading", "kind": "research", "path": "research/pre-reading.json" },
+  { "slug": "page-watchers", "name": "Page watchers", "kind": "research", "path": "research/page-watchers.json" },
+  { "slug": "kickoff", "name": "Kickoff", "kind": "research", "path": "research/kickoff.json" },
+  { "slug": "reading-digest", "name": "Reading digest", "kind": "research", "path": "research/reading-digest.json" }
 ]

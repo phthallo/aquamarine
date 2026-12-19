@@ -31,6 +31,7 @@ import { noteTitle } from "~/format";
 import { signalPer } from "../signal_per";
 import "prosemirror-view/style/prosemirror.css";
 import "../styles/docked_toolbar.css";
+import "../styles/draft-card.css";
 
 const KEY_LABEL = Object.fromEntries(Object.entries(KEYS).map(([key, format]) => [format, key]));
 // A scheme, "www." or a dotted host: what the Link form treats as an address.
@@ -108,7 +109,7 @@ function scrollParent(el: HTMLElement): HTMLElement | null {
 
 // Edit mode: the page formatted as it reads, edited in place. The
 // frontmatter is not part of the editor; the property fields above edit it.
-export function RichEditor(props: { body: string; onBody: (body: string) => void; exists: (title: string) => boolean; onOpen: Open; references?: ReferenceSource | null; suggest?: SuggestSource | null; paste?: PasteHost | null; attachments?: AttachmentSource | null; suggestRef?: (openAtCaret: () => void) => void; ref?: (focus: () => void) => void; scroller?: () => HTMLElement | null | undefined }) {
+export function RichEditor(props: { body: string; onBody: (body: string) => void; exists: (title: string) => boolean; onOpen: Open; references?: ReferenceSource | null; suggest?: SuggestSource | null; paste?: PasteHost | null; attachments?: AttachmentSource | null; suggestRef?: (openAtCaret: () => void) => void; ref?: (focus: () => void) => void; scroller?: () => HTMLElement | null | undefined; onDraftDiscard?: (hash: string) => void }) {
   let host!: HTMLDivElement;
   let view: RichView | undefined;
   let parsed: Parsed;
@@ -601,6 +602,7 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
       watchFiles: props.attachments ? (fn) => props.attachments!.watch(fn) : undefined,
       uploadState: props.attachments?.uploadState,
       scroller: props.scroller,
+      onDraftDiscard: (hash) => props.onDraftDiscard?.(hash),
       onChange(doc) {
         rest = afterFrontmatter(front, toMarkdown(doc, parsed));
         props.onBody(front + rest);

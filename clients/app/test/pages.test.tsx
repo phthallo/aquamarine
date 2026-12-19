@@ -94,6 +94,18 @@ describe("tasks under a note", () => {
   });
 });
 
+describe("a draft answer in a note", () => {
+  it("tells the server which question's answer was discarded", async () => {
+    const body = "Which tent?\n\n> [!draft|q-0123456789abcdef] The small one\n> It packs smaller.\n";
+    const { server, screen, el } = await open([{ id: "p1", title: "Trip", body, updated_at: "2026-11-01T10:00:00Z" }], "p1");
+    await showMode(screen, "Edit");
+    const discard = await vi.waitFor(() => [...el.querySelectorAll<HTMLButtonElement>(".rich-host .callout-draft button")].find((b) => b.textContent === "Discard") ?? Promise.reject(new Error("no Discard")));
+    discard.click();
+    await vi.waitFor(() => expect(server.state.discardedQuestions).toEqual([{ page_id: "p1", hash: "0123456789abcdef" }]));
+    screen.dispose!();
+  });
+});
+
 describe("page uploads", () => {
   it("shows a refused upload only on the note it was added to", async () => {
     const pages = [{ id: "p1", title: "Trip", body: "", updated_at: "2026-11-01T10:00:00Z" }, { id: "p2", title: "Kit", body: "", updated_at: "2026-11-01T10:00:00Z" }];

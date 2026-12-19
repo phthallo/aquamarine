@@ -463,6 +463,58 @@ describe("rich editor feedback", () => {
     view.destroy();
   });
 
+  describe("a draft answer", () => {
+    const DRAFT = "Which tent?\n\n> [!draft|q-0123456789abcdef] Take the [two-person](https://a.example/t) tent\n> It packs smaller.\n>\n> Sources: https://a.example/x\n\nAfter\n";
+    function draftView() {
+      const parsed = fromMarkdown(DRAFT);
+      const discarded: string[] = [];
+      const view = createView(document.createElement("div"), createState(parsed.doc, { placeholder: "" }), {
+        placeholder: "", renderRaw: (s) => s, onChange: () => {}, onSelection: () => {}, onLinkKey: () => {}, onOpen: () => {}, onDraftDiscard: (hash) => discarded.push(hash)
+      });
+      onTestFinished(() => view.destroy());
+      const button = (label: string) => [...view.dom.querySelectorAll<HTMLButtonElement>(".callout-draft button")].find((b) => b.textContent === label)!;
+      return { view, parsed, discarded, button, body: () => view.dom.querySelector<HTMLElement>(".callout-draft-body")! };
+    }
+
+    it("shows Draft, the answer's first line, Keep and Discard, with the rest folded until the title is clicked", () => {
+      const { view, parsed, button, body } = draftView();
+      const head = view.dom.querySelector(".callout-draft-head")!;
+      expect([...head.querySelectorAll(".uc-draft-label, button")].map((el) => el.textContent)).toEqual(["Draft", "Take the two-person tent", "Keep", "Discard"]);
+      expect(button("Keep").className).toContain("btn-primary");
+      expect(body().hidden).toBe(true);
+      const title = head.querySelector<HTMLButtonElement>(".uc-draft-open")!;
+      title.click();
+      expect(body().hidden).toBe(false);
+      expect(title.getAttribute("aria-expanded")).toBe("true");
+      expect(body().textContent).toContain("It packs smaller.");
+      title.click();
+      expect(body().hidden).toBe(true);
+      expect(toMarkdown(view.state.doc, parsed)).toBe(DRAFT);
+      // A caret moved into the folded body, as the arrow keys can, unfolds it.
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, find(view.state, "It packs").from)));
+      expect(body().hidden).toBe(false);
+    });
+
+    it("leaves the answer as plain text on Keep, which undo puts back", () => {
+      const { view, parsed, discarded, button } = draftView();
+      button("Keep").click();
+      expect(toMarkdown(view.state.doc, parsed)).toBe("Which tent?\n\nTake the [two-person](https://a.example/t) tent\n\nIt packs smaller.\n\nSources: https://a.example/x\n\nAfter\n");
+      expect(view.dom.querySelector(".callout")).toBeNull();
+      expect(discarded).toEqual([]);
+      undo(view.state, view.dispatch);
+      expect(toMarkdown(view.state.doc, parsed)).toBe(DRAFT);
+    });
+
+    it("removes the answer on Discard and reports its question's hash, and undo puts it back", () => {
+      const { view, parsed, discarded, button } = draftView();
+      button("Discard").click();
+      expect(toMarkdown(view.state.doc, parsed)).toBe("Which tent?\n\nAfter\n");
+      expect(discarded).toEqual(["0123456789abcdef"]);
+      undo(view.state, view.dispatch);
+      expect(toMarkdown(view.state.doc, parsed)).toBe(DRAFT);
+    });
+  });
+
   const blocks = (doc: Node) => doc.children.map((b) => b.type.name);
 
   // Typed into an empty note, so the note's first and last lines are dividers.

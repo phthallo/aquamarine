@@ -98,6 +98,17 @@ describe("Needs you", () => {
     expect(server.state.requests.filter((r: { method: string; path: string }) => r.method === "PATCH" && r.path === "/workflows/w1").map((r: { body: unknown }) => r.body)).toEqual([{ enabled: true }]);
     expect(needsCount(store)).toBe(count - 1);
   });
+
+  it("shows a quiet line for each watched page that can't be read, whose Stop watching stops it", async () => {
+    const watch = (id: string, site: string, failing: boolean) => ({ id, url: `https://${site}/news`, site, page_id: null, every_hours: 24, checked_at: null, changed_at: null, failures: failing ? 3 : 0, failing });
+    const { server, el } = await open([], { needs: [], webWatches: [watch("w1", "gone.example", true), watch("w2", "fine.example", false)] });
+    const line = () => el.querySelector<HTMLElement>("[data-watch]");
+    await vi.waitFor(() => expect(line()?.textContent).toBe("Can't read gone.example to check it for changesStop watching"));
+    expect(el.querySelectorAll("[data-watch]")).toHaveLength(1);
+    [...line()!.querySelectorAll("button")].find((b) => b.textContent === "Stop watching")!.click();
+    await vi.waitFor(() => expect(server.state.webWatches.map((w: { id: string }) => w.id)).toEqual(["w2"]));
+    await vi.waitFor(() => expect(line()).toBeNull());
+  });
 });
 
 describe("Needs you with agents and the Reviewer", () => {

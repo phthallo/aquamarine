@@ -1,0 +1,23 @@
+{
+  "slug": "page-watchers",
+  "name": "Page watchers",
+  "kind": "research",
+  "description": "Changes on watched pages, noted in Watching",
+  "tier": "auto",
+  "workflows": [
+    {
+      "id": "page_watchers",
+      "name": "Page watchers",
+      "purpose": "note what changed on the pages you watch",
+      "tool": "notes_check_watches",
+      "tool_arguments": {},
+      "saves": true,
+      "fetches": false,
+      "runs_on": "server",
+      "trigger": "interval",
+      "every_hours": 1,
+      "starts": [{ "kind": "interval", "every_hours": 1 }],
+      "conditions": null
+    }
+  ]
+}

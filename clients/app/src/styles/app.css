@@ -2077,6 +2077,12 @@ button.sg-chip { cursor: pointer; }
 .doc .rich .callout-title:has(.callout-kind:focus-visible)::before { outline: 2px solid var(--focus); outline-offset: 2px; }
 .doc .rich .callout-name { display: block; width: 100%; min-height: 0; border: 0; border-radius: 0; padding: 0; background: none; color: inherit; font: inherit; font-weight: 600; outline: none; }
 .doc .rich .callout-name::placeholder { color: inherit; opacity: 1; }
+/* Rich editor: a draft answer looks like the kit's DraftCard, its body
+   shown under it once the title is clicked. */
+.doc .rich .callout-draft { --callout-bg: var(--bg); border-color: var(--line); padding: 10px 12px; }
+.doc .rich .callout-draft .uc-draft-head { margin: 0; }
+.doc .rich .callout-draft.open .callout-draft-head { padding-bottom: 8px; margin-bottom: 8px; border-bottom: 1px solid var(--line); border-radius: 0; }
+:root[data-eink="on"] .doc .rich .callout-draft { border-color: var(--ink); }
 /* Rich editor: the handle that drags a block, the line that shows where it
    will land and the boundary that resizes two columns. */
 .doc .rich-host { position: relative; }

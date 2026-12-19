@@ -79,6 +79,7 @@ pub mod view_feeds;
 pub mod views;
 pub mod web_app;
 pub mod web_read;
+pub mod web_watches;
 pub mod workflow_conditions;
 pub mod workflow_keys;
 pub mod workflow_sessions;

@@ -1685,6 +1685,12 @@ pub(super) async fn summary(
             "Make tasks from the action items in {}",
             page(conn, account, &arg("page_id")).await?
         ),
+        "notes_draft_answer" => format!(
+            "Draft an answer to a question in {}",
+            page(conn, account, &arg("page_id")).await?
+        ),
+        "notes_check_watches" => "Check the pages you watch for changes".to_string(),
+        "notes_reading_digest" => "Write this week's reading digest".to_string(),
         "tasks_create" => format!(
             "Create task {}{}",
             quoted(&arg("title")),

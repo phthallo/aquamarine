@@ -1,0 +1,24 @@
+{
+  "slug": "reading-digest",
+  "name": "Reading digest",
+  "kind": "research",
+  "description": "The week's clips grouped by project, in one note",
+  "tier": "auto",
+  "workflows": [
+    {
+      "id": "reading_digest",
+      "name": "Reading digest",
+      "purpose": "group the week's clips by project in one note",
+      "tool": "notes_reading_digest",
+      "tool_arguments": {},
+      "saves": true,
+      "fetches": false,
+      "runs_on": "server",
+      "trigger": "schedule",
+      "days": "SU",
+      "run_at": "18:00",
+      "starts": [{ "kind": "schedule", "days": "SU", "run_at": "18:00" }],
+      "conditions": null
+    }
+  ]
+}

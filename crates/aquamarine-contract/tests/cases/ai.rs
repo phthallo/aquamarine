@@ -9350,7 +9350,14 @@ fn condition_kinds() -> Value {
             false,
             json!([{ "field": "source", "type": "choice", "optional": false, "values": ["google", "aquamarine"] }]),
         ),
-        kind("event_title_contains", "record", event, true, text()),
+        kind(
+            "event_title_contains",
+            "record",
+            event.clone(),
+            true,
+            text()
+        ),
+        kind("event_has_link", "record", event, true, is()),
         kind(
             "note_folder",
             "record",

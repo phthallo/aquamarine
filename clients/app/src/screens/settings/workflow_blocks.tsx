@@ -193,6 +193,7 @@ const KINDS: Kind[] = [
   { kind: "event_all_day", label: "All-day event", record: "CalendarEvent", key: "is", value: "bool", compare: "Is", initial: { is: true }, phrase: (c) => (yes(c) ? "all day" : "not all day") },
   { kind: "event_source", label: "Event source", record: "CalendarEvent", key: "source", value: "source", compare: "Is", initial: { source: "google" }, phrase: (c) => `from ${c.source === "aquamarine" ? "Aquamarine" : "Google"}` },
   { kind: "event_title_contains", label: "Event title", record: "CalendarEvent", key: "text", value: "text", compare: "Contains", initial: { text: "" }, phrase: quoted },
+  { kind: "event_has_link", label: "Has a link", record: "CalendarEvent", key: "is", value: "bool", compare: "Is", initial: { is: true }, phrase: (c) => (yes(c) ? "with a link" : "without a link") },
   { kind: "note_folder", label: "Folder", record: "Page", key: "page_id", value: "note", compare: "Is", initial: { page_id: "" }, phrase: (c, n) => `in ${n.note(String(c.page_id)) ?? "a deleted folder"}` },
   { kind: "note_daily", label: "Daily note", record: "Page", key: "is", value: "bool", compare: "Is", initial: { is: true }, phrase: (c) => (yes(c) ? "a daily note" : "not a daily note") },
   { kind: "note_favorite", label: "Favorite", record: "Page", key: "is", value: "bool", compare: "Is", initial: { is: true }, phrase: (c) => (yes(c) ? "a favorite" : "not a favorite") },

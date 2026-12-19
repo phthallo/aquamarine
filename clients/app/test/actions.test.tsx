@@ -5,6 +5,7 @@ import { render } from "solid-js/web";
 import { createSelection } from "../src/actions/selection";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
+import { undoLast } from "../src/notify";
 import { RecordMenu } from "../src/screens/record_menu";
 import { ConvertItems } from "../src/screens/convert_menu";
 import { ExtensionMenu, frameRecordMenus } from "../src/extensions/menu";
@@ -178,6 +179,51 @@ describe("record menu items", () => {
   it("gives an extension record with no frame items only Extension settings", async () => {
     const store = await storeWith();
     expect(await openRecordMenu(store, { kind: "record", extensionId: "books", ref: "books/b1", el: element() })).toEqual(["Extension settings · puzzle"]);
+  });
+});
+
+describe("watching a web clip", () => {
+  const clip = { id: "c1", title: "Tents", body: "---\nsource: \"https://www.example.com/tents\"\n---\nTwo-person tents\n", kind: "page", parent_id: null, tags: [] };
+  async function clipStore(webWatches: object[] = []) {
+    const server = fakeServer({ pages: [clip, { id: "n1", title: "Plans", body: "---\nsource: \"http://example.com/old\"\n---\n", kind: "page", parent_id: null, tags: [] }], webWatches });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    return { server, store };
+  }
+  const pick = async (label: string) => {
+    const item = await vi.waitFor(() => [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((i) => i.textContent?.trim() === label) ?? Promise.reject(new Error(`no ${label}`)));
+    item.focus();
+    item.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    item.dispatchEvent(new KeyboardEvent("keyup", { key: "Enter", bubbles: true }));
+  };
+
+  it("offers Watch page on a clip of an https page, which starts watching it until Undo", async () => {
+    const { server, store } = await clipStore();
+    await openRecordMenu(store, { kind: "page", id: "c1", el: element() });
+    await vi.waitFor(() => expect(listed()).toContain("Watch page · eye"));
+    await pick("Watch page");
+    await vi.waitFor(() => expect(server.state.webWatches.map((w: { url: string }) => w.url)).toEqual(["https://www.example.com/tents"]));
+    expect(document.body.textContent).toContain("Watching example.com");
+    await undoLast();
+    await vi.waitFor(() => expect(server.state.webWatches).toEqual([]));
+  });
+
+  it("offers Stop watching on a watched clip, which stops watching it", async () => {
+    const watch = { id: "w1", url: "https://www.example.com/tents", site: "example.com", page_id: "c1", every_hours: 24, checked_at: null, changed_at: null, failures: 0, failing: false };
+    const { server, store } = await clipStore([watch]);
+    await openRecordMenu(store, { kind: "page", id: "c1", el: element() });
+    await vi.waitFor(() => expect(listed()).toEqual([
+      "Open · file-text", "Open in new tab · panel-top", "Add to favorites · star", "Duplicate · copy", "Stop watching · eye-off", "Automate… · workflow", "---", "!Archive · trash-2"
+    ]));
+    await pick("Stop watching");
+    await vi.waitFor(() => expect(server.state.webWatches).toEqual([]));
+  });
+
+  it("leaves Watch page off a note whose source is not https", async () => {
+    const { store } = await clipStore();
+    await openRecordMenu(store, { kind: "page", id: "n1", el: element() });
+    await vi.waitFor(() => expect(store.pages.get("n1")!.body).toContain("source:"));
+    expect(listed()).not.toContain("Watch page · eye");
   });
 });
 

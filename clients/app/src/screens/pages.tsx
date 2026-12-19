@@ -1288,6 +1288,11 @@ function Editor(props: { store: Store; nav: Pick<Nav, "go" | "task" | "ai">; tit
     setDate(next.date || "");
     props.onBody(text);
   }
+  // So the question queue does not answer the question again.
+  const discardDraft = (hash: string) => {
+    const id = props.pageId;
+    if (id) void attempt(() => props.store.api.discardAgentQuestion(id, hash));
+  };
   // Where a clipped or imported page came from, which the editor shows but
   // does not change.
   const origin = createMemo(() => Object.entries(properties(props.body)).filter(([k, v]) => (k === "source" || k === "clipped") && v.trim()));
@@ -1305,7 +1310,7 @@ function Editor(props: { store: Store; nav: Pick<Nav, "go" | "task" | "ai">; tit
         <Suspense>
           <Show
             when={props.source}
-            fallback={<RichEditor body={props.body} onBody={typed} exists={(t) => linkTarget()(t) != null} onOpen={props.onOpen} references={references} suggest={suggest} paste={paste} attachments={attachments} suggestRef={props.suggestRef} ref={props.ref} />}
+            fallback={<RichEditor body={props.body} onBody={typed} exists={(t) => linkTarget()(t) != null} onOpen={props.onOpen} references={references} suggest={suggest} paste={paste} attachments={attachments} suggestRef={props.suggestRef} ref={props.ref} onDraftDiscard={discardDraft} />}
           >
             <SourceEditor body={props.body} onBody={typed} references={references} suggest={suggest} paste={paste} attachments={attachments} suggestRef={props.suggestRef} ref={props.ref} />
           </Show>

@@ -20,7 +20,7 @@ import type { Pill } from "../links";
 import { isRawLabel, urlLabel } from "../link_label";
 import { namesFile, namesImage } from "../markdown";
 import { linkText, pathLinkName } from "../note_links";
-import { calloutType } from "../callout";
+import { calloutType, draftHash } from "../callout";
 
 // Commands, keys and input rules of the rich editor. Every command maps to
 // Markdown the serializer can write.
@@ -393,6 +393,8 @@ export interface RichOptions {
   // A right click in a table cell: where, and what can be done to its row
   // and column.
   onTableMenu?: (at: { left: number; top: number }, actions: TableAction[]) => void;
+  // A draft answer was discarded; `hash` is its question's.
+  onDraftDiscard?: ((hash: string) => void) | undefined;
   // Files pasted or dropped in; `at` is where a drop landed.
   onFiles?: ((files: File[], at: number | null) => void) | undefined;
   // Where an embedded image's bytes are, or null when there is no such file.
@@ -597,7 +599,7 @@ class CalloutView implements NodeView {
     if (this.title.value !== node.attrs.title) this.title.value = node.attrs.title;
   }
   update(node: Node) {
-    if (node.type !== n.callout) return false;
+    if (node.type !== n.callout || isDraft(node)) return false;
     this.node = node;
     this.render(node);
     return true;
@@ -605,6 +607,122 @@ class CalloutView implements NodeView {
   stopEvent(event: Event) { return this.head.contains(event.target as globalThis.Node); }
   ignoreMutation(mutation: MutationRecord | { type: "selection"; target: globalThis.Node }) {
     return this.head.contains(mutation.target);
+  }
+}
+
+const isDraft = (node: Node) => calloutType(String(node.attrs.kind)) === "draft";
+let draftBodies = 0;
+const draftViews = new WeakMap<globalThis.Node, DraftCalloutView>();
+
+// A caret moved into a folded draft's hidden body, as the arrow keys can,
+// unfolds it, so nothing is typed out of sight.
+function openDraftAtCaret(view: EditorView) {
+  const { $from } = view.state.selection;
+  for (let depth = $from.depth; depth > 0; depth--) {
+    if ($from.node(depth).type !== n.callout) continue;
+    const dom = view.nodeDOM($from.before(depth));
+    const draft = dom ? draftViews.get(dom) : undefined;
+    if (draft && !draft.open) {
+      draft.open = true;
+      draft.render();
+    }
+  }
+}
+
+// The blocks Keep leaves in place of a draft: its title as a paragraph,
+// then its body.
+function keptDraft(node: Node): Node[] {
+  const title = String(node.attrs.title).trim();
+  const first = title ? fromMarkdown(title).doc.firstChild : null;
+  const lead = first?.type === n.paragraph ? first : title ? n.paragraph.create(null, schema.text(title)) : null;
+  const body: Node[] = [];
+  node.content.forEach((block) => body.push(block));
+  return lead ? [lead, ...body] : body;
+}
+
+// A draft answer the question queue wrote under a question, as
+// `> [!draft|q-<hash>] First line`: shown as the kit's DraftCard
+// (ui/draft-card.tsx), its title folding the rest of the answer in and out.
+// Being open is this view's state, never written to the note.
+class DraftCalloutView implements NodeView {
+  dom: HTMLDivElement;
+  contentDOM: HTMLDivElement;
+  head: HTMLDivElement;
+  toggle: HTMLButtonElement;
+  open = false;
+  constructor(private node: Node, view: EditorView, getPos: () => number | undefined, onDiscard?: (hash: string) => void) {
+    this.dom = document.createElement("div");
+    this.dom.className = "callout callout-draft";
+    this.dom.dataset.callout = "draft";
+    this.head = document.createElement("div");
+    this.head.className = "uc-draft uc-draft-bare callout-draft-head";
+    this.head.contentEditable = "false";
+    this.head.setAttribute("role", "group");
+    const text = document.createElement("div");
+    text.className = "uc-draft-text";
+    const line = document.createElement("p");
+    line.className = "uc-draft-head";
+    const label = document.createElement("span");
+    label.className = "uc-draft-label";
+    label.textContent = "Draft";
+    this.toggle = document.createElement("button");
+    this.toggle.type = "button";
+    this.toggle.className = "uc-draft-title uc-draft-open";
+    line.append(label, this.toggle);
+    text.append(line);
+    const actions = document.createElement("div");
+    actions.className = "uc-draft-actions";
+    const keep = document.createElement("button");
+    keep.type = "button";
+    keep.className = "btn-primary small";
+    keep.textContent = "Keep";
+    const discard = document.createElement("button");
+    discard.type = "button";
+    discard.className = "btn small";
+    discard.textContent = "Discard";
+    actions.append(keep, discard);
+    this.head.append(text, actions);
+    this.contentDOM = document.createElement("div");
+    this.contentDOM.className = "callout-draft-body";
+    this.contentDOM.id = `draft-body-${++draftBodies}`;
+    this.toggle.setAttribute("aria-controls", this.contentDOM.id);
+    this.dom.append(this.head, this.contentDOM);
+    draftViews.set(this.dom, this);
+
+    this.toggle.addEventListener("click", () => { this.open = !this.open; this.render(); });
+    keep.addEventListener("click", () => {
+      const pos = getPos();
+      if (pos == null) return;
+      view.dispatch(view.state.tr.replaceWith(pos, pos + this.node.nodeSize, keptDraft(this.node)));
+      view.focus();
+    });
+    discard.addEventListener("click", () => {
+      const pos = getPos();
+      if (pos == null) return;
+      const hash = draftHash(String(this.node.attrs.kind));
+      view.dispatch(view.state.tr.delete(pos, pos + this.node.nodeSize));
+      view.focus();
+      if (hash) onDiscard?.(hash);
+    });
+    this.render();
+  }
+  render() {
+    const title = fromMarkdown(String(this.node.attrs.title).trim()).doc.textContent.trim() || "Untitled";
+    this.toggle.textContent = title;
+    this.toggle.setAttribute("aria-expanded", String(this.open));
+    this.head.setAttribute("aria-label", `Draft: ${title}`);
+    this.contentDOM.hidden = !this.open;
+    this.dom.classList.toggle("open", this.open);
+  }
+  update(node: Node) {
+    if (node.type !== n.callout || !isDraft(node)) return false;
+    this.node = node;
+    this.render();
+    return true;
+  }
+  stopEvent(event: Event) { return this.head.contains(event.target as globalThis.Node); }
+  ignoreMutation(mutation: MutationRecord | { type: "selection"; target: globalThis.Node }) {
+    return this.head.contains(mutation.target) || (mutation.type === "attributes" && (mutation.target === this.dom || mutation.target === this.contentDOM));
   }
 }
 
@@ -741,7 +859,7 @@ export function createView(parent: HTMLElement, state: EditorState, options: Ric
       list_item: (node, v, getPos) => new TaskView(node, v, getPos),
       raw: (node) => new RawView(node, options.renderRaw),
       table: (_node, v, getPos) => new TableView(v, getPos),
-      callout: (node, v, getPos) => new CalloutView(node, v, getPos),
+      callout: (node, v, getPos) => (isDraft(node) ? new DraftCalloutView(node, v, getPos, options.onDraftDiscard) : new CalloutView(node, v, getPos)),
       reference: (node) => new ReferenceView(node, options.referenceLabel, options.referenceSaved),
       image: (node, v, getPos) => new ImageView(node, v, getPos),
       ...(options.imageUrl ? {
@@ -839,6 +957,7 @@ export function createView(parent: HTMLElement, state: EditorState, options: Ric
     dispatchTransaction(tr) {
       const next = view.state.apply(tr);
       view.updateState(next);
+      if (tr.selectionSet) openDraftAtCaret(view);
       if (tr.docChanged) options.onChange(next.doc);
       options.onSelection(view);
     }

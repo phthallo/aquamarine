@@ -18,6 +18,8 @@ use serde_json::{Map, Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+pub(crate) mod research;
+
 use super::history;
 use super::toolbox::RESULT_LIMIT;
 use crate::changes::Changes;
@@ -128,6 +130,10 @@ pub(super) const AI_TOOLS: &[&str] = &[
     "routines_abandon",
     history::RECORDS_HISTORY,
     NOTIFY_ME,
+    "notes_questions",
+    "notes_draft_answer",
+    "notes_check_watches",
+    "notes_reading_digest",
 ];
 /// Tells the member a run works for something, as a notification; it
 /// changes nothing in the workspace.
@@ -749,6 +755,39 @@ pub(super) fn tools() -> Vec<Tool> {
                 "body": { "type": "string", "maxLength": 200, "description": "One line of detail" },
             }),
             &["title"],
+        ),
+        tool(
+            "notes_questions",
+            "read:notes",
+            "The questions waiting in notes changed this week: lines that start with `?` or \"look up\", with no draft answer under them and none answered or discarded before. At most 10, each with `page_id`, the note's `title`, the `question` as written and its `hash`. Where notes are end-to-end encrypted it lists none and answers `waiting`.",
+            json!({}),
+            &[],
+        ),
+        tool(
+            "notes_draft_answer",
+            "write:notes",
+            "Put a draft answer under a question line that notes_questions listed, as a callout the person keeps or discards. The first line of `answer` is what shows until it is opened. `sources`: the https addresses the answer came from. The question is then never listed again.",
+            json!({
+                "page_id": id,
+                "hash": { "type": "string", "description": "The question's hash from notes_questions" },
+                "answer": { "type": "string", "maxLength": 4000, "description": "Plain text; a short first line, then any detail" },
+                "sources": { "type": "array", "maxItems": 5, "items": { "type": "string" } },
+            }),
+            &["page_id", "hash", "answer"],
+        ),
+        tool(
+            "notes_check_watches",
+            "write:notes",
+            "Read the pages the person watches that are due a read, at most 3, and add what changed on each to its note in the Watching folder. Nothing is written for a page that did not change.",
+            json!({}),
+            &[],
+        ),
+        tool(
+            "notes_reading_digest",
+            "write:notes",
+            "Write this week's reading digest: the notes clipped in the last 7 days, grouped by the project each one names, as the note \"Week of <Monday>\" in the Reading digests folder. A week with no clips writes nothing.",
+            json!({}),
+            &[],
         ),
     ]
 }
@@ -2428,6 +2467,10 @@ async fn result(
             crate::routes::reports::json(&report)
         }
         "meetings_tasks" => meetings_tasks(conn, ws, keys, writes, &text(args, "page_id")).await?,
+        "notes_questions" => research::notes_questions(conn, ws).await?,
+        "notes_draft_answer" => research::notes_draft_answer(conn, ws, keys, writes, args).await?,
+        "notes_check_watches" => research::notes_check_watches(conn, ws, keys, writes).await?,
+        "notes_reading_digest" => research::notes_reading_digest(conn, ws, keys, writes).await?,
         "today" => {
             let date = if present(args, "date") {
                 time::parse_date(&text(args, "date")).ok_or_else(|| refused("invalid date"))?

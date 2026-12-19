@@ -1261,6 +1261,20 @@ export interface UndoLastResult {
   failed: { note_id: string | null; title: string; reason: string }[];
 }
 
+// A web page the server checks for changes for the signed-in member, from
+// GET /web/watches. `failing` turns true after 3 failed fetches in a row.
+export interface WebWatch {
+  id: string;
+  url: string;
+  site: string;
+  page_id: string | null;
+  every_hours: number;
+  checked_at: string | null;
+  changed_at: string | null;
+  failures: number;
+  failing: boolean;
+}
+
 // GET /workflows/due: a device workflow an open app may claim and run.
 export interface DueWorkflow { id: string; name: string; since: string | null }
 

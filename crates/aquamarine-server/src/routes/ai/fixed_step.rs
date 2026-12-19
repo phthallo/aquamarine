@@ -67,6 +67,9 @@ const LABELS: &[(&str, &str)] = &[
     ("projects_create", "Create a project"),
     ("projects_update", "Change a project"),
     ("projects_archive", "Archive a project"),
+    ("notes_draft_answer", "Draft an answer to a question"),
+    ("notes_check_watches", "Check watched pages"),
+    ("notes_reading_digest", "Write the reading digest"),
 ];
 
 /// Arguments of the workspace's tools that the form leaves out unless the
@@ -559,6 +562,16 @@ pub(super) async fn run(
         return Ok(Err(format!("The step could not be run: {message}.")));
     }
     let summary = toolbox::summary(&mut conn, &tool, &args, account, ws.zone, None).await?;
+    // Only the server can make these writes, and it can't once notes are
+    // sealed: nothing is proposed for a device to apply.
+    if tool.server.is_none()
+        && super::workspace::research::SERVER_NOTE_WRITES.contains(&tool.name.as_str())
+        && crate::routes::sealed::current_version(&mut conn, account, "pages")
+            .await?
+            .is_some()
+    {
+        return Ok(Ok(super::workspace::research::SEALED_WAIT.to_string()));
+    }
     let sealed_note =
         tool.server.is_none() && toolbox::seals_note(&mut conn, account, &tool.name).await?;
     let args = Value::Object(args);

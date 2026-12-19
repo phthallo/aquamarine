@@ -1662,7 +1662,8 @@ already names it, which means it was deleted since), `task_project
 {project_id}`, `task_priority {priority}`, `task_completed {is}`,
 `task_has_due {is}`, `task_due_within {days}` (from today), `task_title_contains
 {text}`, `event_starts_within {days}`, `event_all_day {is}`, `event_source
-{source: google|aquamarine}`, `event_title_contains {text}`, `note_folder
+{source: google|aquamarine}`, `event_title_contains {text}`, `event_has_link
+{is}`, `note_folder
 {page_id}`, `note_daily {is}`, `note_favorite {is}`, `note_category
 {category}`, `note_title_contains {text}` and, for extension records,
 `record_field {field, op, value}`. `op` is `is` (text, case aside, a number

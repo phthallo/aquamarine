@@ -1,5 +1,5 @@
 import { RECORD_TYPES } from "../record_types";
-import { ArrowDown, ArrowUp, Check, CheckSquare, Copy, FileText, History, ListChecks, MessageCircle, Palette, PanelTop, Play, Plus, RotateCcw, Star, Timer, Trash2, Workflow } from "lucide-solid";
+import { ArrowDown, ArrowUp, Check, CheckSquare, Copy, Eye, EyeOff, FileText, History, ListChecks, MessageCircle, Palette, PanelTop, Play, Plus, RotateCcw, Star, Timer, Trash2, Workflow } from "lucide-solid";
 import type { Store } from "../store";
 import { isNoteOrCanvas } from "../page_kind";
 import type { CalendarEvent, Task } from "../types";
@@ -11,6 +11,7 @@ import { openRecord } from "../screens/open_reference";
 import type { MenuTarget } from "../menu_target";
 import { EXTENSION_ICONS } from "../extensions/icons";
 import type { FrameMenuItem } from "../extensions/frame_host";
+import { clipSource, stopWatching, watchPage, webWatches } from "../web_watches";
 import { extensionSettings } from "./extension";
 import { SEPARATOR, type Action, type MenuEntry } from "./action";
 
@@ -79,6 +80,14 @@ export function recordActions(c: RecordMenuContext, f: RecordFacts): MenuEntry[]
       if (isNoteOrCanvas(page)) {
         add({ label: page.favorite ? "Remove from favorites" : "Add to favorites", glyph: Star, run: () => attempt(() => store.favoritePage(id)) },
           { label: page.template ? "New note from template" : "Duplicate", glyph: Copy, run: () => duplicatePage(store, page, nav.page) });
+        // Only once the note's body is on this device: the note list leaves bodies out.
+        const source = clipSource(page);
+        if (source) {
+          const watched = webWatches(store)?.find((w) => w.url === source);
+          add(watched
+            ? { label: "Stop watching", glyph: EyeOff, run: () => void stopWatching(store, watched) }
+            : { label: "Watch page", glyph: Eye, run: () => void watchPage(store, source) });
+        }
       }
       add(SEPARATOR, { label: isNoteOrCanvas(page) ? "Archive" : "Delete", glyph: Trash2, danger: true, run: () => archivePage(store, page) });
     }
