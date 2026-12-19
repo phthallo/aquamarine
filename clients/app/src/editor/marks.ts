@@ -211,6 +211,11 @@ export function rangesOf(el: Element, runs: string[]): Range[] {
   return out;
 }
 
+// The least right margin, beside the text, that has room for marks.
+export const MARGIN = 48;
+// From the text's right edge to the middle of a mark, whose button is 24px.
+export const MARK_X = 18;
+
 // Sent to the rich editor's element with the blocks that have a mark and
 // each mark's element id, for the editor to point the block at its mark
 // with aria-describedby (rich.ts describedBlocks). Its own DOM is redrawn

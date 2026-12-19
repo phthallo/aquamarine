@@ -11,7 +11,7 @@ import { keyLabel } from "./palette";
 import { motionOff } from "../eink";
 import { setUnseen, unseen as unseenNotes } from "./page_tree";
 import { DraftCard } from "~/ui/draft-card";
-import { DESCRIBE_EVENT, findBlock, INSERT_AFTER, type Described, markBlocks, markHue, markSummary, proposedText, rangesOf, suggestionActions, suggestionReason, suggestionWhat, writerName, type Mark, type MarkedBlock, type MarksPage } from "../editor/marks";
+import { DESCRIBE_EVENT, findBlock, INSERT_AFTER, MARGIN, MARK_X, type Described, markBlocks, markHue, markSummary, proposedText, rangesOf, suggestionActions, suggestionReason, suggestionWhat, writerName, type Mark, type MarkedBlock, type MarksPage } from "../editor/marks";
 import "../styles/marks.css";
 
 // Change marks (G9) and the changes button (G10) on a note. At rest each
@@ -23,10 +23,6 @@ import "../styles/marks.css";
 // The anchored AI cards (ai_anchored.tsx) step down past an open popover
 // and end their lines at a block's mark.
 
-// The least right margin, beside the text, that has room for marks.
-export const MARGIN = 48;
-// From the text's right edge to the middle of a mark.
-const MARK_X = 18;
 const POP_GAP = 12;
 const POP_WIDTH = 248;
 const FLASH_MS = 1200;

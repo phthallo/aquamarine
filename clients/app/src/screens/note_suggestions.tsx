@@ -28,6 +28,7 @@ import { knownTags } from "./shared_fields";
 import type { Nav } from "./shell";
 import type { SuggestHooks } from "../editor/suggest";
 import type { AiLines, AiLineValue } from "../editor/line_values";
+import { MARGIN, MARK_X } from "../editor/marks";
 import { deviceLocale, editableNumber, typedValue, type Rates } from "../line_values/calc";
 import { forgetRemembered, lineKey, readValuesSpec, rememberedValue, rememberValue, valueLines, ValueSuggester, valueText, type Estimate, type RememberScope, type ValueLine, type ValuesSpec } from "../line_values/ai_values";
 import { currencyRates, wantRates } from "../line_values/rates";
@@ -515,6 +516,8 @@ const ROW_WIDTH = 220;
 // give the pane a horizontal scrollbar.
 const DOT_WIDTH = 16;
 const DOT_EDGE = 4;
+// A margin wide enough for change marks puts the dots past the marks' lane.
+const dotLeft = (free: number) => Math.min(free >= MARGIN ? MARK_X + 12 : 6, free - DOT_WIDTH - DOT_EDGE);
 const SHEET_BELOW = 640;
 
 // An AI proposal on screen, or an accepted one whose words changed since.
@@ -2290,7 +2293,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     <>
       <Show when={hostEl()}>{(host) => (
         <Portal mount={host()}>
-          <div class="sg-rows" data-mode={mode()} style={{ left: `${mode() === "rows" ? geom().left + ROW_GAP : geom().left + Math.min(6, geom().free - DOT_WIDTH - DOT_EDGE)}px`, width: `${mode() === "rows" ? Math.min(ROW_WIDTH, geom().free - ROW_GAP - 16) : DOT_WIDTH}px` }}>
+          <div class="sg-rows" data-mode={mode()} style={{ left: `${mode() === "rows" ? geom().left + ROW_GAP : geom().left + dotLeft(geom().free)}px`, width: `${mode() === "rows" ? Math.min(ROW_WIDTH, geom().free - ROW_GAP - 16) : DOT_WIDTH}px` }}>
             <For each={rows()}>{(r) => (
               <SuggestRow label={r.label} top={r.top} icon={iconFor(r.kind)} question={r.question} quiet={r.quiet} compact={mode() === "dots"} open={open()?.key === r.key}
                 onPick={() => hooks.onPick(r.key, edit.anchor(r.from))} />
