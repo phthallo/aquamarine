@@ -36,8 +36,9 @@ async function workspace(options: Record<string, unknown> = {}, fail: Record<str
   return {
     server, store, ai, id,
     propose: (action: Proposed) => ai.propose({ summary: "Add to a note", created_at: "2026-12-07T06:00:00Z", ...action }),
-    // Turns AI on and fetches, as the app does when it opens.
-    start: async () => { server.me.user.ai_enabled = true; await store.refresh(); },
+    // Turns AI on and fetches the changes proposed since the store's first
+    // load, as a run's end notice has the app do.
+    start: async () => { server.me.user.ai_enabled = true; await store.refresh(); await store.ai.loadProposals(true); },
     // What another device does just before the first accept is decided,
     // or with `always` before each one.
     race: (play: (stored: Map<string, AiAction>) => void, always = false) => {

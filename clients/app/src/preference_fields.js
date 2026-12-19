@@ -48,6 +48,7 @@ export const PREFERENCE_GROUPS = [
       { key: "week_start", label: "Week starts", type: "segment", options: [["monday", "Monday"], ["sunday", "Sunday"]] },
       { key: "focus_minutes", label: "Focus length", type: "number", min: 5, max: 240, unit: "min" },
       { key: "default_task_minutes", label: "Default task length", type: "number", min: 5, max: 240, unit: "min" },
+      { key: "focus_floor_hours", label: "Focus time a week", type: "number", min: 0, max: 40, unit: "h", hint: "Week defender proposes Focus blocks up to this. 0 is off." },
       { key: "journal_sweep", label: "Tasks from the journal", type: "select", hint: "Needs a model.", options: [["off", "Off"], ["17:00", "17:00"], ["18:00", "18:00"], ["19:00", "19:00"], ["20:00", "20:00"], ["21:00", "21:00"], ["22:00", "22:00"]] }
     ]
   },

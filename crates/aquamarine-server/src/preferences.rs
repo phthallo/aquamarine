@@ -64,6 +64,7 @@ const MEMBER_KEYS: &[&str] = &[
     "ai_price_output",
     "suggest_tiers",
     "trust_after",
+    "focus_floor_hours",
 ];
 
 pub(crate) fn member_key(key: &str) -> bool {
@@ -121,6 +122,7 @@ const INTEGERS: &[&str] = &[
     "workflow_daily_runs",
     "interruption_budget",
     "trust_after",
+    "focus_floor_hours",
 ];
 const LISTS: &[&str] = &["work_days"];
 /// Hash preferences; only the task filter has a fixed set of keys.
@@ -172,7 +174,7 @@ const JOURNAL_SWEEP: &[&str] = &["off", "17:00", "18:00", "19:00", "20:00", "21:
 pub(crate) const EVENT_REMINDER: &[&str] = &["off", "0", "5", "10", "15", "30", "60"];
 
 /// `Account::Preferences::DEFAULTS`, in its order.
-fn defaults() -> [(&'static str, Value); 57] {
+fn defaults() -> [(&'static str, Value); 58] {
     [
         ("theme", json!("system")),
         ("accent", json!("orange")),
@@ -278,6 +280,9 @@ fn defaults() -> [(&'static str, Value); 57] {
         // After this many accepts of a kind in a row, "Do this without
         // asking" is offered once; 0 never offers it.
         ("trust_after", json!(10)),
+        // The hours of Focus blocks a week Week defender keeps on the
+        // member's calendar; 0 is off.
+        ("focus_floor_hours", json!(6)),
     ]
 }
 
@@ -467,6 +472,7 @@ pub(crate) fn errors(stored: &Value) -> Vec<String> {
         ("workflow_daily_runs", 0, 1000),
         ("interruption_budget", 0, 20),
         ("trust_after", 0, 100),
+        ("focus_floor_hours", 0, 40),
     ] {
         if !(min..=max).contains(&int(key)) {
             add(key, &format!("must be in {min}..{max}"));
@@ -619,7 +625,7 @@ mod tests {
             "custom_css": null
         });
         let prefs = all(&stored);
-        assert_eq!(prefs.len(), 57);
+        assert_eq!(prefs.len(), 58);
         assert_eq!(prefs["saved_views"], json!({}));
         assert_eq!(prefs["ai_after_sealed_send"], "block");
         assert_eq!(prefs["link_style"], "wikilink");

@@ -244,7 +244,7 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 
 ### Workday
 - **Route:** `go settings/workday`
-- **Contains:** work hours and days, focus length, default task length, the activity log (desktop app only), notifications (event reminders, quiet hours, daily digest), email.
+- **Contains:** work hours and days, focus length, default task length, focus time a week (Week defender's, each member's own), the activity log (desktop app only), notifications (event reminders, quiet hours, daily digest), email.
 - **Proof:** `settings.test.tsx`, `reminder_alerts.test.ts`, contract `notifications/*`; `node script/drive.mjs go settings/workday screenshot /tmp/x.png`
 
 ### Behaviour
@@ -355,6 +355,11 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Reach:** "Watch page" or "Stop watching" on a web clip's ⋯ menu, its row menu in the sidebar and the Notes list, and its record menu; Needs you's "Can't read <site>" line; a draft answer's Keep and Discard in the editor; the agent packs in `community/agents/research/`.
 - **Behaviour:** [research agents](behaviour/agents/research.md).
 - **Proof:** contract cases `research/watches`, `research/draft-answer-and-discard`, `research/reading-digest`, `research/kickoff-once`; `page_tree.test.tsx` "offers Watch page in a listed web clip's row menu…"; `pages.test.tsx` "offers Stop watching while…"; `actions.test.tsx` "watching a web clip"; `needs_you.test.tsx` "shows a quiet line for each watched page…"; `editor.test.ts` "a draft answer".
+
+### Task agents
+- **Reach:** the agent packs in `community/agents/tasks/` (Stuck detector, Close-out, Commitment catcher, Waiting-on, Best hours, Week defender); their changes in Needs you; the Best hours band on Today's timeline; Settings › Workday › "Focus time a week".
+- **Behaviour:** [task agents](behaviour/agents/tasks.md).
+- **Proof:** contract cases `task-agents/*`; `cargo test -p aquamarine-server --lib task_agents`; `today_preview.test.tsx` (the band); `node script/drive.mjs go today screenshot /tmp/x.png`
 
 ## Server commands
 

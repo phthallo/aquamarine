@@ -103,7 +103,8 @@ describe("AI", () => {
     fireEvent.keyDown(document, { key: "j", ctrlKey: true });
     await wait();
     expect(document.querySelector(".ai-answer, .ai-bar")).toBeNull();
-    expect(ai).toEqual([]);
+    // Only the waiting changes are read, which needs no model.
+    expect(ai.filter((r: { method: string; path: string }) => !(r.method === "GET" && r.path === "/ai/actions"))).toEqual([]);
     fireEvent.keyDown(document.activeElement!, { key: "Escape" });
     await wait();
 

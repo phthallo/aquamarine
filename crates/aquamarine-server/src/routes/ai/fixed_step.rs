@@ -90,6 +90,7 @@ const LABELS: &[(&str, &str)] = &[
     ("tasks_find_commitments", "Find promises in notes"),
     ("tasks_draft_follow_ups", "Draft follow-ups"),
     ("tasks_best_hours", "Find your best hours"),
+    ("events_defend_focus", "Keep focus time on the calendar"),
 ];
 
 /// Arguments of the workspace's tools that the form leaves out unless the

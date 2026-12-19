@@ -35,6 +35,17 @@ async function open(more: object[] = [], options: Record<string, unknown> = { ne
 }
 
 describe("Needs you", () => {
+  // A task agent's pass needs no model, so its Ask changes wait with AI off.
+  it("loads the waiting changes with AI off", async () => {
+    const server = fakeServer({ needs: [] });
+    server.me.user.ai_enabled = false;
+    const ai = fakeAi(server, [task("a1", "Focus", "r1")], { saved: true });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: ai.fetch });
+    onTestFinished(() => store.stop());
+    await store.refresh();
+    await vi.waitFor(() => expect(needsCount(store)).toBe(1));
+  });
+
   it("shows one card per run's changes and per question, as many as the count says", async () => {
     const { store, cards } = await open();
     await vi.waitFor(() => expect(cards()).toHaveLength(3));

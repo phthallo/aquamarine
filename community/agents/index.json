@@ -22,5 +22,6 @@
   { "slug": "waiting-on", "name": "Waiting-on", "kind": "tasks", "path": "tasks/waiting-on.json", "description": "Follow-ups for tasks waiting on someone" },
   { "slug": "best-hours", "name": "Best hours", "kind": "tasks", "path": "tasks/best-hours.json", "description": "Your best 2 hours of focus, shown on Today" },
   { "slug": "self-tuning", "name": "Self-tuning", "kind": "team", "path": "team/self-tuning.json", "description": "New instructions for agents whose changes you keep dismissing" },
-  { "slug": "resurfacing", "name": "Resurfacing", "kind": "notes", "path": "people/resurfacing.json", "description": "Related notes on Now and in meeting prep" }
+  { "slug": "resurfacing", "name": "Resurfacing", "kind": "notes", "path": "people/resurfacing.json", "description": "Related notes on Now and in meeting prep" },
+  { "slug": "week-defender", "name": "Week defender", "kind": "tasks", "path": "tasks/week-defender.json", "description": "Focus blocks until the week has your focus time" }
 ]

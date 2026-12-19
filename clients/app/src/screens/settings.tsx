@@ -188,6 +188,8 @@ function Workday(props: { store: Store }) {
         <PrefRow store={props.store} name="focus_minutes" label="Focus length" />
         <PrefRow store={props.store} name="default_task_minutes" />
       </ManagersOnly>
+      {/* Each member's own: outside the managers' fieldset. */}
+      <PrefRow store={props.store} name="focus_floor_hours" />
     </div>
   );
 }

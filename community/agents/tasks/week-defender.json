@@ -1,0 +1,29 @@
+{
+  "slug": "week-defender",
+  "name": "Week defender",
+  "kind": "tasks",
+  "description": "Focus blocks until the week has your focus time",
+  "tier": "ask",
+  "workflows": [
+    {
+      "id": "week_defender",
+      "name": "Week defender",
+      "purpose": "keep the week's focus time on the calendar",
+      "tool": "events_defend_focus",
+      "tool_arguments": {},
+      "saves": false,
+      "fetches": false,
+      "runs_on": "server",
+      "trigger": "change",
+      "on_record": "CalendarEvent",
+      "on_action": "created",
+      "starts": [
+        { "kind": "change", "on_record": "CalendarEvent", "on_action": "created" },
+        { "kind": "change", "on_record": "CalendarEvent", "on_action": "updated" },
+        { "kind": "change", "on_record": "CalendarEvent", "on_action": "deleted" },
+        { "kind": "schedule", "days": "daily", "run_at": "07:00" }
+      ],
+      "conditions": null
+    }
+  ]
+}

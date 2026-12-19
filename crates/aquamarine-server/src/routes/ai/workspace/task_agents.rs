@@ -6,6 +6,7 @@
 //! step's `saves`) decides whether they wait. The passes are offered only
 //! to fixed steps: neither the app's AI nor MCP clients see them.
 use aquamarine_core::commitments::{self, Person};
+use aquamarine_core::plan;
 use chrono::{Datelike, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta, TimeZone, Timelike};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -15,14 +16,15 @@ use uuid::Uuid;
 use super::super::fixed_step;
 use super::super::toolbox::{self, Tool};
 use crate::routes::sealed;
-use crate::routes::tasks::Ws;
-use crate::{ApiError, encryption, preferences, presence, time};
+use crate::routes::tasks::{self, Ws};
+use crate::{ApiError, encryption, preferences, presence, recurrence, time};
 
 pub(crate) const FIND_STUCK: &str = "tasks_find_stuck";
 pub(crate) const CLOSE_OUT: &str = "tasks_close_out";
 pub(crate) const FIND_COMMITMENTS: &str = "tasks_find_commitments";
 pub(crate) const FOLLOW_UPS: &str = "tasks_draft_follow_ups";
 pub(crate) const BEST_HOURS: &str = "tasks_best_hours";
+pub(crate) const DEFEND_FOCUS: &str = "events_defend_focus";
 
 /// The passes a fixed step runs itself rather than proposing.
 pub(crate) const SCANS: &[&str] = &[
@@ -31,7 +33,14 @@ pub(crate) const SCANS: &[&str] = &[
     FIND_COMMITMENTS,
     FOLLOW_UPS,
     BEST_HOURS,
+    DEFEND_FOCUS,
 ];
+
+/// Week defender's blocks: the title it gives them and counts, the shortest
+/// gap it fills and the longest block.
+const FOCUS_TITLE: &str = "Focus";
+const FOCUS_MIN_GAP: TimeDelta = TimeDelta::minutes(60);
+const FOCUS_MAX_BLOCK: TimeDelta = TimeDelta::minutes(120);
 
 /// Best hours reads this many days back.
 const BEST_DAYS: i64 = 28;
@@ -92,6 +101,10 @@ pub(in crate::routes::ai) fn tools() -> Vec<Tool> {
             BEST_HOURS,
             "Find the 2 hours of the day when you focus and finish most, from the last 4 weeks of focus sessions and done tasks, and show them on Today's timeline.",
         ),
+        (
+            DEFEND_FOCUS,
+            "While this week's calendar has fewer hours of Focus blocks than your weekly focus time, add a Focus block of up to 2 hours in the first free hour or more of your work hours. One at a time.",
+        ),
     ]
     .into_iter()
     .map(|(name, description)| Tool {
@@ -120,6 +133,7 @@ pub(crate) async fn scan(
         FIND_COMMITMENTS => find_commitments(pool, by, saves, ws).await,
         FOLLOW_UPS => draft_follow_ups(pool, by).await,
         BEST_HOURS => best_hours(pool, by, ws).await,
+        DEFEND_FOCUS => defend_focus(pool, by, saves, ws).await,
         _ => Ok(Err(format!("{name} is not a task agent's pass."))),
     }
 }
@@ -764,6 +778,179 @@ pub(crate) fn clock_of(minutes: i32) -> String {
     format!("{:02}:{:02}", minutes / 60, minutes % 60)
 }
 
+/// The Focus block Week defender proposes, as (start, length): none once
+/// `have` reaches `floor`; else in the first of the free `gaps` (start,
+/// length, in time order) of `FOCUS_MIN_GAP` or more, as long as the floor
+/// still needs but at least `FOCUS_MIN_GAP`, at most `FOCUS_MAX_BLOCK` and
+/// the gap.
+fn focus_block(
+    floor: TimeDelta,
+    have: TimeDelta,
+    gaps: &[(NaiveDateTime, TimeDelta)],
+) -> Option<(NaiveDateTime, TimeDelta)> {
+    if have >= floor {
+        return None;
+    }
+    let need = (floor - have).max(FOCUS_MIN_GAP);
+    gaps.iter()
+        .find(|(_, length)| *length >= FOCUS_MIN_GAP)
+        .map(|&(at, length)| (at, length.min(FOCUS_MAX_BLOCK).min(need)))
+}
+
+/// An event's starts_at, ends_at, recurrence, excluded_dates and timezone.
+type EventRow = (
+    NaiveDateTime,
+    NaiveDateTime,
+    Option<String>,
+    String,
+    Option<String>,
+);
+
+/// "6 h" or "4 h 30 min".
+fn hours_text(length: TimeDelta) -> String {
+    match (length.num_hours(), length.num_minutes() % 60) {
+        (h, 0) => format!("{h} h"),
+        (0, m) => format!("{m} min"),
+        (h, m) => format!("{h} h {m} min"),
+    }
+}
+
+/// G27: while this week's Focus blocks (events titled "Focus", repeats
+/// included) come to less than the member's `focus_floor_hours`, proposes
+/// one more in the first free hour of their work hours from now to the
+/// week's end. Nothing while a block this workflow proposed still waits,
+/// and nothing on a day where the member declined or undid one of its
+/// blocks. An accepted block is the AI's change, which starts no workflow.
+async fn defend_focus(
+    pool: &PgPool,
+    by: (Uuid, Uuid, Uuid),
+    saves: bool,
+    ws: &Ws,
+) -> Result<Result<String, String>, ApiError> {
+    let (run, user, account) = by;
+    let mut conn = pool.acquire().await?;
+    if sealed::current_version(&mut conn, account, "calendar_events")
+        .await?
+        .is_some()
+    {
+        return Ok(Ok(
+            "Calendar events are end-to-end encrypted, so they can't be read here.".to_string(),
+        ));
+    }
+    let prefs = member_preferences(&mut conn, account, user).await?;
+    let floor = TimeDelta::hours(preferences::integer(&preferences::get(
+        &prefs,
+        "focus_floor_hours",
+    )));
+    if floor <= TimeDelta::zero() {
+        return Ok(Ok("Weekly focus time is off.".to_string()));
+    }
+    let today = time::today(ws.zone);
+    let back = if preferences::get(&prefs, "week_start").as_str() == Some("sunday") {
+        today.weekday().num_days_from_sunday()
+    } else {
+        today.weekday().num_days_from_monday()
+    };
+    let first = today - TimeDelta::days(back.into());
+    let last = first + TimeDelta::days(6);
+    let (from, _) = tasks::day_range(first, ws.zone);
+    let (_, to) = tasks::day_range(last, ws.zone);
+
+    let workflow: Option<Uuid> =
+        sqlx::query_scalar("SELECT workflow_id FROM ai_runs WHERE id = $1")
+            .bind(run)
+            .fetch_optional(&mut *conn)
+            .await?
+            .flatten();
+    let blocks: Vec<(String, String)> = sqlx::query_as(
+        "SELECT a.status::text, COALESCE(a.arguments->>'starts_at', '') FROM ai_actions a \
+         JOIN ai_runs r ON r.id = a.ai_run_id WHERE a.account_id = $1 AND a.user_id = $2 \
+         AND a.tool = 'events_create' AND r.workflow_id = $3 \
+         AND a.status IN ('proposed', 'rejected', 'undone')",
+    )
+    .bind(account)
+    .bind(user)
+    .bind(workflow)
+    .fetch_all(&mut *conn)
+    .await?;
+    if blocks.iter().any(|(status, _)| status == "proposed") {
+        return Ok(Ok("A Focus block is waiting for you.".to_string()));
+    }
+    let declined: std::collections::HashSet<NaiveDate> = blocks
+        .iter()
+        .filter_map(|(_, starts)| NaiveDate::parse_from_str(starts.get(..10)?, "%Y-%m-%d").ok())
+        .collect();
+
+    let focus: Vec<EventRow> = sqlx::query_as(
+        "SELECT starts_at, ends_at, recurrence, excluded_dates, timezone FROM calendar_events \
+         WHERE account_id = $1 AND task_id IS NULL AND NOT all_day \
+         AND lower(btrim(title)) = lower($4) AND starts_at < $3 \
+         AND (recurrence IS NOT NULL OR ends_at > $2)",
+    )
+    .bind(account)
+    .bind(from)
+    .bind(to)
+    .bind(FOCUS_TITLE)
+    .fetch_all(&mut *conn)
+    .await?;
+    let have = focus
+        .iter()
+        .flat_map(|(starts, ends, rule, excluded, zone)| {
+            recurrence::occurrences(
+                rule.as_deref(),
+                excluded,
+                (*starts, *ends),
+                (from, to),
+                recurrence::zone(zone.as_deref(), ws.zone),
+            )
+        })
+        .map(|(start, end)| end.min(to) - start.max(from))
+        .fold(TimeDelta::zero(), |sum, length| sum + length);
+
+    let busy = tasks::Busy::load(&mut conn, ws, today, last).await?;
+    let micros = |at: i64| {
+        chrono::DateTime::from_timestamp_micros(at)
+            .map(|at| at.naive_utc())
+            .unwrap_or_default()
+    };
+    let mut gaps = Vec::new();
+    for date in today.iter_days().take_while(|date| *date <= last) {
+        if !preferences::work_day(&prefs, date) || declined.contains(&date) {
+            continue;
+        }
+        let day = tasks::open_day(ws, &prefs, &busy, date, today);
+        let min_gap = FOCUS_MIN_GAP.num_microseconds().unwrap_or(i64::MAX);
+        gaps.extend(
+            plan::free_gaps(day.cursor, day.end, &day.busy, 0, min_gap)
+                .into_iter()
+                .map(|gap| (micros(gap.at), TimeDelta::microseconds(gap.length))),
+        );
+    }
+    let Some((at, length)) = focus_block(floor, have, &gaps) else {
+        return Ok(Ok(if have >= floor {
+            format!("This week has {} of Focus blocks.", hours_text(have))
+        } else {
+            "No free hour left in this week's work hours.".to_string()
+        }));
+    };
+    let Some(create) = own_tool(&mut conn, account, "events_create").await? else {
+        return Ok(Err("Events can't be added here.".to_string()));
+    };
+    drop(conn);
+    // With the offset, so a device in another zone reads the same instant.
+    let local = |t: NaiveDateTime| {
+        ws.zone
+            .from_utc_datetime(&t)
+            .format("%Y-%m-%dT%H:%M%:z")
+            .to_string()
+    };
+    let mut args = Map::new();
+    args.insert("title".into(), json!(FOCUS_TITLE));
+    args.insert("starts_at".into(), json!(local(at)));
+    args.insert("ends_at".into(), json!(local(at + length)));
+    fixed_step::record(pool, pool.acquire().await?, by, &create, args, saves, ws).await
+}
+
 const SPLIT_SYSTEM: &str = "Split a task the person keeps putting off into 2 to 5 smaller \
     subtasks that together finish it. The first is a step of about 15 minutes that can be \
     started right away. Each title starts with a verb and is under 80 characters. The task's \
@@ -973,6 +1160,41 @@ mod tests {
             })
             .collect();
         assert_eq!(best_window(&even, &[]), Some((9 * 60, 11 * 60)));
+    }
+
+    #[test]
+    fn a_focus_block_fills_the_first_free_hour_up_to_2_hours() {
+        let h = TimeDelta::hours;
+        let m = TimeDelta::minutes;
+        let gaps = [
+            (at("2026-12-14T09:00"), m(45)),
+            (at("2026-12-14T13:00"), h(3)),
+            (at("2026-12-15T09:00"), h(8)),
+        ];
+        // The 45 minutes are too short; 2 hours of the 3.
+        assert_eq!(
+            focus_block(h(6), h(1), &gaps),
+            Some((at("2026-12-14T13:00"), h(2)))
+        );
+        // Only what the floor still needs, but never under an hour.
+        assert_eq!(
+            focus_block(h(6), m(270), &gaps),
+            Some((at("2026-12-14T13:00"), m(90)))
+        );
+        assert_eq!(
+            focus_block(h(6), m(330), &gaps),
+            Some((at("2026-12-14T13:00"), h(1)))
+        );
+        // A gap of exactly an hour is filled.
+        let hour = [(at("2026-12-14T16:00"), h(1))];
+        assert_eq!(
+            focus_block(h(6), h(0), &hour),
+            Some((at("2026-12-14T16:00"), h(1)))
+        );
+        // The floor met, or off, or no free hour: nothing.
+        assert_eq!(focus_block(h(6), h(6), &gaps), None);
+        assert_eq!(focus_block(h(0), h(0), &gaps), None);
+        assert_eq!(focus_block(h(6), h(0), &gaps[..1]), None);
     }
 
     #[test]

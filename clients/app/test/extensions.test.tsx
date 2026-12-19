@@ -2592,6 +2592,8 @@ describe("end-to-end encrypted collections", () => {
   it("encrypts a record the assistant proposed for an encrypted collection when it is accepted", async () => {
     const applied: { path: string; body: any }[] = [];
     const { server, store } = await community("people", (path, body: any) => {
+      // The waiting changes the store loads at start: none.
+      if (!path.endsWith("/apply")) return [];
       applied.push({ path, body });
       return { id: path.split("/")[3], status: "applied" };
     });
@@ -2614,6 +2616,8 @@ describe("end-to-end encrypted collections", () => {
   it("encrypts a proposed update into the record as this device reads it, against the time it read", async () => {
     const applied: { path: string; body: any }[] = [];
     const { server, store } = await community("people", (path, body: any) => {
+      // The waiting changes the store loads at start: none.
+      if (!path.endsWith("/apply")) return [];
       applied.push({ path, body });
       return { id: path.split("/")[3], status: "applied" };
     });

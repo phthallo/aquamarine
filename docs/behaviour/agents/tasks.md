@@ -11,6 +11,7 @@ Standing agents in `community/agents/tasks/` that watch the member's tasks and t
 | Commitment catcher | Every hour | Suggest | No |
 | Waiting-on | Daily at 09:00 | Ask | No |
 | Best hours | Sundays at 18:00 | Suggest | No |
+| Week defender | When an event is added, changed or deleted, and daily at 07:00 | Ask | No |
 
 ## Stuck detector
 
@@ -89,3 +90,18 @@ Routes, for the member's own full session only:
 Today's timeline shows them while they are ahead or running: a line at their start, "Best hours · until 11:00", and the timeline's line turns green from there to the last row that starts before they end. The home page's Today shows a sample band. Nothing is changed or proposed, and the scheduler does not use them yet.
 
 - `GET /best_hours`: `{best_hours: {start: "09:00", end: "11:00"}}`, or `{best_hours: null}` before any are found. For the member's own full session only.
+
+## Week defender
+
+`events_defend_focus` keeps the member's weekly focus time on the calendar. The member sets it in Settings, Workday, "Focus time a week" (`focus_floor_hours`, 0 to 40 hours, default 6, 0 is off). It is each member's own setting, so a plain member can change it.
+
+Each run adds up this week's Focus blocks: events titled "Focus" (any case), with each occurrence of a repeating one, from the start of the week (`week_start`) to its end. Blocks the member made count the same as the agent's. While they come to less than the weekly focus time, the run proposes one `events_create` named "Focus":
+
+- It goes in the first free stretch of 60 minutes or more in the member's work hours on a work day, from now to the end of the week. Events and scheduled tasks are busy time. All-day events are not.
+- It lasts what the week still needs, at least 1 hour and at most 2 hours, and never longer than the free stretch.
+- One at a time: while a block this agent proposed still waits in Needs you, a run proposes nothing.
+- A block the member declined or undid keeps the agent off that day for the rest of the week.
+
+The pack's tier is Ask, so the block waits in Needs you. Accepting it adds the event as a change by the AI, and the AI's changes start no workflow, so an accepted block does not start Week defender again. The next run comes on the member's next calendar change or at 07:00.
+
+Where calendar events are end-to-end encrypted, their titles can't be read, and the run proposes nothing.

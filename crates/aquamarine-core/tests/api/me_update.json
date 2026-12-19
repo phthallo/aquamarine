@@ -97,7 +97,8 @@
           "person": "suggest",
           "file": "auto"
         },
-        "trust_after": 10
+        "trust_after": 10,
+        "focus_floor_hours": 6
       }
     },
     "accounts": [

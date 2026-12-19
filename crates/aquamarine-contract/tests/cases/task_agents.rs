@@ -13,6 +13,7 @@ pub const CASES: &[Case] = &[
     case("task-agents/commitments", commitments),
     case("task-agents/follow-ups", follow_ups),
     case("task-agents/best-hours", best_hours),
+    case("task-agents/week-defender", week_defender),
 ];
 
 fn uuid(text: &str) -> Result<Uuid, String> {
@@ -488,5 +489,145 @@ fn best_hours(env: &Env) -> Outcome {
     ws.get("/best_hours")?
         .same("/best_hours", json!({ "start": "09:00", "end": "11:00" }))?;
     ws.get("/needs")?.same("/count", json!(0))?;
+    Ok(())
+}
+
+/// Week defender, with AI off, started by calendar changes: a Focus block
+/// already on the calendar counts toward the 6 hours, so the one proposed is
+/// the hour still needed. While it waits a new change proposes nothing.
+/// Accepting it is a calendar change too, and starts no run; the next
+/// change of the member's finds the week's 6 hours.
+fn week_defender(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    // Every day is a work day of 00:00 to 23:59, and the week starts today
+    // when today is a Sunday, so the week always has a free hour ahead.
+    let sunday = day(0).weekday() == chrono::Weekday::Sun;
+    ws.patch(
+        "/me",
+        json!({ "preferences": {
+            "work_start": "00:00", "work_end": "23:59",
+            "work_days": ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"],
+            "week_start": if sunday { "sunday" } else { "monday" } } }),
+    )?
+    .ok()?;
+    let first = day(-i64::from(if sunday {
+        0
+    } else {
+        day(0).weekday().num_days_from_monday()
+    }));
+    let workflow = ws.create(
+        "/workflows",
+        json!({ "name": "Week defender", "instructions": null, "saves": false,
+            "tool": "events_defend_focus", "tool_arguments": {},
+            "starts": [
+                { "kind": "change", "on_record": "CalendarEvent", "on_action": "created" },
+                { "kind": "change", "on_record": "CalendarEvent", "on_action": "updated" },
+            ] }),
+    )?;
+    // Starts the change-started runs due; answers the newest once it ended.
+    let runs = |want: usize, when: &str| -> Result<Value, String> {
+        super::run_job(env, "WorkflowsDueJob", json!({}))?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let newest = loop {
+            let found = ws.get(&format!("/workflows/{workflow}/runs"))?.body;
+            let count = found.as_array().map_or(0, Vec::len);
+            if count != want {
+                return Err(format!("{when}: the workflow has {count} runs, not {want}"));
+            }
+            let newest = found.get(0).cloned().unwrap_or(Value::Null);
+            if newest["status"] != json!("running") {
+                break newest;
+            }
+            if std::time::Instant::now() > deadline {
+                return Err(format!("{when}: the run did not end"));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        };
+        // Past the wait between two change-started runs of one workflow.
+        env.exec(
+            sqlx::query(
+                "UPDATE ai_runs SET created_at = created_at - interval '6 minutes' \
+                 WHERE workflow_id = $1",
+            )
+            .bind(uuid(&workflow)?),
+        )?;
+        Ok(newest)
+    };
+
+    ws.create(
+        "/calendar_events",
+        json!({ "title": "Focus", "starts_at": format!("{first}T00:00:00Z"),
+            "ends_at": format!("{first}T05:00:00Z") }),
+    )?;
+    let asked = runs(1, "after a Focus block was added")?;
+    let action = &asked["actions"][0];
+    let minutes = |key: &str| {
+        chrono::DateTime::parse_from_str(
+            action["arguments"][key].as_str().unwrap_or(""),
+            "%Y-%m-%dT%H:%M%:z",
+        )
+        .map(|at| at.naive_local())
+        .map_err(|e| format!("{key} of {action}: {e}"))
+    };
+    if asked["status"] != json!("done")
+        || action["tool"] != json!("events_create")
+        || action["status"] != json!("proposed")
+        || action["arguments"]["title"] != json!("Focus")
+        || (minutes("ends_at")? - minutes("starts_at")?).num_minutes() != 60
+        || !asked["actions"][1].is_null()
+    {
+        return Err(format!("the first run: {asked}"));
+    }
+    let block_day = minutes("starts_at")?.date();
+    let action = action["id"]
+        .as_str()
+        .ok_or("the block has no id")?
+        .to_string();
+
+    let dentist = ws.create(
+        "/calendar_events",
+        json!({ "title": "Dentist", "starts_at": format!("{}T10:00:00Z", day(1)),
+            "ends_at": format!("{}T11:00:00Z", day(1)) }),
+    )?;
+    let waiting = runs(2, "after another event while the block waits")?;
+    if waiting["reply"] != json!("A Focus block is waiting for you.")
+        || waiting["actions"] != json!([])
+    {
+        return Err(format!("the run while the block waits: {waiting}"));
+    }
+
+    ws.post(&format!("/ai/actions/{action}/apply"), json!({}))?
+        .same("/status", json!("applied"))?;
+    runs(2, "after the block was accepted")?;
+
+    ws.patch(
+        &format!("/calendar_events/{dentist}"),
+        json!({ "title": "Dentist, Dr Lee" }),
+    )?
+    .ok()?;
+    let met = runs(3, "after the member's next change")?;
+    if met["reply"] != json!("This week has 6 h of Focus blocks.") || met["actions"] != json!([]) {
+        return Err(format!("the run once the week has 6 hours: {met}"));
+    }
+
+    // An undone block keeps the agent off its day.
+    ws.post(&format!("/ai/actions/{action}/undo"), json!({}))?
+        .ok()?;
+    ws.patch(
+        &format!("/calendar_events/{dentist}"),
+        json!({ "title": "Dentist" }),
+    )?
+    .ok()?;
+    let again = runs(4, "after the block was undone")?;
+    let starts = again["actions"][0]["arguments"]["starts_at"].as_str();
+    let elsewhere = match starts {
+        Some(starts) => !starts.starts_with(&block_day.to_string()),
+        None => again["reply"] == json!("No free hour left in this week's work hours."),
+    };
+    if !elsewhere {
+        return Err(format!(
+            "the run after the undo, block on {block_day}: {again}"
+        ));
+    }
     Ok(())
 }

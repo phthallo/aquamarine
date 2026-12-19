@@ -55,8 +55,9 @@ export abstract class StoreSync extends StoreSession {
   private needsAsked = false;
 
   // Proposals and `GET /needs` asked again, once for a burst of run ends.
+  // With AI off too: workflow tool steps and task agents need no model.
   private needsChanged() {
-    if (this.needsAsked || !this.aiEnabled) return;
+    if (this.needsAsked) return;
     this.needsAsked = true;
     nextTask(() => {
       this.needsAsked = false;
@@ -380,7 +381,7 @@ export abstract class StoreSync extends StoreSession {
     }
     this.me = !preferences || preferences === me.account.preferences ? me : { ...me, account: { ...me.account, preferences } };
     if (me.account.onboarded && !me.account.setup_pending && !this.setUpBefore) this.write("set_up", "true");
-    if (this.aiEnabled) void this.ai.loadProposals();
+    void this.ai.loadProposals();
   }
 
   apply(change: Change): boolean {

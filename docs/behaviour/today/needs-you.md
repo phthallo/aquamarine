@@ -6,6 +6,8 @@
 
 The count is the number of cards: the people an answer named share one card and count once. The same count shows beside "Today" in the sidebar, beside "Today" in the phone's bottom navigation bar (as "Today 4", read out "Today, 4 need you") and in the "Needs you" widget, and nowhere else: Today's tray has no count of its own, a phone has no "changes to review" row above its bottom bar, and the More button carries no count. The count and the cards are built from what this device already holds, so they show with no request, except for questions that a workflow or agent run asked, which come from the server's `GET /needs`.
 
+The proposed changes show with AI off too: a workflow tool step and a task agent's pass need no model, and reading what they proposed calls none.
+
 Nothing here decides by itself. A card with no answer stays, and the count stays with it.
 
 ## The simple case
