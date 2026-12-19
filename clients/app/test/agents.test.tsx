@@ -68,6 +68,13 @@ describe("Agents", () => {
     expect(server.state.requests.filter((r: { path: string; body?: { tier?: string } }) => r.path === "/agents/agent-2/tiers").map((r: { body?: { tier?: string } }) => r.body?.tier)).toEqual(["ask"]);
   });
 
+  it("with no agents, lists the packs to add and no empty state pointing elsewhere", async () => {
+    const { el } = await open([]);
+    await vi.waitFor(() => expect(el.querySelectorAll(".agents-pack")).toHaveLength(index.length));
+    expect(el.textContent).not.toContain("No agents yet");
+    expect(el.textContent).not.toContain("Workspace settings");
+  });
+
   it("opens an agent in a sheet that stays open while the budget changes", async () => {
     const { rows, el, server } = await open([agent({ name: "Distiller", tier: "ask", week: { ...week, done: 5, undone: 1, dismissed: 3, kept: 50, waiting: 2 } })]);
     await vi.waitFor(() => expect(rows()).toHaveLength(1));

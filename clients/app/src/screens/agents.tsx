@@ -105,7 +105,9 @@ export function Agents(props: { store: Store; nav: Nav }) {
       </header>
       <Show when={agents()} fallback={<LoadState error={error()} retry={load} />}>{(list) => (
         <Show when={list().length} fallback={
-          <EmptyState title="No agents yet" action={<Button variant="link" onClick={() => props.nav.go("settings/workspace")}>Add one in Workspace settings</Button>} />
+          <Show when={!uninstalled().length}>
+            <EmptyState title="No agents yet" action={<Button variant="link" onClick={() => props.nav.go("settings/workspace")}>Add one in Workspace settings</Button>} />
+          </Show>
         }>
           <For each={groups(list())}>{([kind, members]) => (
             <section class="agents-group" aria-label={kind ?? "Agents"}>
