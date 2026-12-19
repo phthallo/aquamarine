@@ -62,6 +62,28 @@ describe("changes on a narrow note", () => {
     expect(sent).toContainEqual(expect.objectContaining({ method: "POST", path: "/records/page/p1/seen" }));
   });
 
+  it("names a line change without the note or line it sits in, so a row says each once", async () => {
+    const lines = [
+      mark("a", "Link a line of “Trip” to “Pebblebed”", "Book the room at Pebblebed\n\nBudget is 400", { tool: "notes_replace_line" }),
+      mark("b", "Edit “Trip”: “Budget is 400”", "Book the room at Pebblebed\n\nBudget is 300", { tool: "notes_replace_line" }),
+      mark("c", "Add to “Trip”: “Ask about the deposit”", body, { kind: "suggestion", status: "proposed", tool: "notes_insert_after",
+        arguments: { id: "p1", line: "Budget is 400", text: "Ask about the deposit" }, writer: { kind: "agent", name: "Question queue" } }),
+      // An append is worded like an insert but is no line edit.
+      mark("d", "Add to “Trip”: “Ask about the deposit”", "Book the room at Pebblebed", { tool: "notes_append" })
+    ];
+    const { slot } = setup({ seen_at: null, unseen: 4, marks: lines }, body);
+    fireEvent.click(slot.querySelector("button")!);
+    const dialog = await vi.waitFor(() => { const d = document.querySelector("[role=dialog]"); expect(d).not.toBeNull(); return d!; });
+    const rows = [...dialog.querySelectorAll(".marks-row")].map((r) => [r.querySelector(".marks-row-text > span")!.textContent,r.querySelector(".marks-row-where")!.textContent]);
+    expect(rows.map(([what]) => what).sort()).toEqual([
+      "Link gardener Added to “Trip”: “Ask about the deposit”",
+      "Link gardener Edited a line",
+      "Link gardener Linked a line to “Pebblebed”",
+      "Question queue Add a line"
+    ]);
+    expect(rows).toContainEqual(["Question queue Add a line", "Ask about the deposit"]);
+  });
+
   it("undoes every change, newest first, from the list", async () => {
     const { sent, slot, changed } = setup({ seen_at: null, unseen: 2, marks }, body);
     fireEvent.click(slot.querySelector("button")!);

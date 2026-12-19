@@ -234,13 +234,25 @@ const PAST: Record<string, string> = {
   Link: "Linked", Move: "Moved", Rename: "Renamed", Reopen: "Reopened", Replace: "Replaced", Update: "Updated"
 };
 
-// What a change did, in the past tense: "Add to “Trip”" reads "Added to
-// “Trip”". A suggestion has not happened, so it keeps its wording.
+// A line change's summary without the note it is shown in, nor the line,
+// which the mark sits beside: "Edit “Trip”: “Budget is 450”" reads "Edit a
+// line" (toolbox.rs words these).
+function inNote(mark: Mark) {
+  if (mark.tool === INSERT_AFTER) return mark.summary.replace(/^Add to “[^”]*”: “.*”$/s, "Add a line");
+  if (mark.tool !== "notes_replace_line") return mark.summary;
+  return mark.summary
+    .replace(/^Link a line of “[^”]*” to /, "Link a line to ")
+    .replace(/^Edit “[^”]*”: “.*”$/s, "Edit a line");
+}
+
+// What a change did, in the past tense: "Add a line" reads "Added a
+// line". A suggestion has not happened, so it keeps its wording.
 export function markSummary(mark: Mark) {
-  if (mark.kind !== "change") return mark.summary;
-  const [verb = "", ...rest] = mark.summary.split(" ");
+  const summary = inNote(mark);
+  if (mark.kind !== "change") return summary;
+  const [verb = "", ...rest] = summary.split(" ");
   const past = PAST[verb];
-  return past ? [past, ...rest].join(" ") : mark.summary;
+  return past ? [past, ...rest].join(" ") : summary;
 }
 
 // For a suggestion, the text it would add or write.
