@@ -30,8 +30,9 @@
 // browser. --mcp adds a second session named <client>, for `mcp` steps.
 // --long adds a long note and 300 tasks. --set finishes onboarding with that
 // starter set (onboarding.rs STARTER_SETS). --agents-night (implies --ai)
-// adds four agents and the Reviewer and runs a night of their changes
-// against the stand-in model (seedAgentsNight). --video records the run as a
+// adds four task agents, four notes agents and the Reviewer and runs a night
+// of their changes against the stand-in model (seedAgentsNight); the notes
+// agents leave marks on the note "Spring hackathon". --video records the run as a
 // WebM in <dir>. --dpr sets the device pixel ratio, and --touch makes the
 // page a touch screen (hover: none, pointer: coarse), as on a phone or a
 // Supernote.
@@ -214,10 +215,10 @@ async function seed(options) {
   }
   mkdirSync(state, { recursive: true });
   writeFileSync(sessionFile, JSON.stringify(session, null, 2), { mode: 0o600 });
-  console.log(`seeded ${email}, workspace ${account}${session.ai ? `, AI on${real ? ` (${real.model})` : ""}` : ""}${sealed ? ", device workflow" : ""}${mcp ? `, MCP client ${mcp}` : ""}${options.includes("--long") ? ", long note and 300 tasks" : ""}${set ? `, ${set} starter set` : ""}${agentsNight ? ", four agents, the Reviewer and a night of their changes" : ""}`);
+  console.log(`seeded ${email}, workspace ${account}${session.ai ? `, AI on${real ? ` (${real.model})` : ""}` : ""}${sealed ? ", device workflow" : ""}${mcp ? `, MCP client ${mcp}` : ""}${options.includes("--long") ? ", long note and 300 tasks" : ""}${set ? `, ${set} starter set` : ""}${agentsNight ? ", eight agents, the Reviewer and a night of their changes" : ""}`);
 }
 
-// `seed --agents-night`: four agents on Ask and the Reviewer on Auto, then
+// `seed --agents-night`: four task agents on Ask and the Reviewer on Auto, then
 // a night of their runs against the stand-in model, so Needs you has agent
 // groups, "+N more" and sets the Reviewer held back (stale, duplicate and,
 // from its model, merged). Each run is waited for, in order, so the
@@ -246,7 +247,18 @@ async function seedAgentsNight(session) {
       flows[letter] = await workflowOf(id, `${name}: tonight`, `DRIVE-NIGHT-${letter} Propose today's changes.`);
       await api(session, "PUT", `/agents/${id}/tiers`, { tier: "ask" });
     }
-    for (const letter of ["A", "B", "C", "D", "A", "A", "A"]) {
+    // Notes agents writing to one note, for its marks: two on Auto change
+    // lines, two on Ask suggest. The note's own edit is aged past the 5
+    // minutes edit etiquette waits for (ai/etiquette.rs).
+    for (const title of ["Pebblebed", "Hackathon budget"]) await api(session, "POST", "/pages", { title, body: "" });
+    night.records.note = (await api(session, "POST", "/pages", { title: "Spring hackathon", body: NIGHT_NOTE })).id;
+    psql(`UPDATE changes SET created_at = created_at - interval '10 minutes' WHERE account_id = '${session.account}';`);
+    for (const [letter, name, tier] of [["E", "Link gardener", "auto"], ["F", "Distiller", "auto"], ["G", "Contradiction check", "ask"], ["H", "Question queue", "ask"]]) {
+      const id = await agentOf(name);
+      flows[letter] = await workflowOf(id, `${name}: tonight`, `DRIVE-NIGHT-${letter} Tend the notes.`);
+      await api(session, "PUT", `/agents/${id}/tiers`, { tier });
+    }
+    for (const letter of ["A", "B", "C", "D", "A", "A", "A", "E", "F", "G", "H"]) {
       const { run_id } = await api(session, "POST", `/workflows/${flows[letter]}/run`);
       for (let i = 0; i < 60; i++) {
         const run = await api(session, "GET", `/ai/runs/${run_id}`);
@@ -256,6 +268,8 @@ async function seedAgentsNight(session) {
     }
     // The Reviewer's overlap check is a queued job: give it a moment.
     await new Promise((r) => setTimeout(r, 3000));
+    const marks = await api(session, "GET", `/records/page/${night.records.note}/marks`);
+    if (marks.marks.length < 4) fail(`"Spring hackathon" has ${marks.marks.length} marks, not 4: ${JSON.stringify(marks.marks.map((m) => [m.writer.name, m.status]))}`);
   } finally {
     model.close();
   }
@@ -335,8 +349,21 @@ function nightCalls(agent) {
   if (agent === "B") return [["tasks_create", { title: "Walk the venue with Sam" }]];
   if (agent === "C") return [["tasks_update", { id: packets, priority: 3 }]];
   if (agent === "D") return [["tasks_update", { id: walkthrough, due_on: "2026-12-23" }], ["tasks_create", { title: "Book the caterer" }]];
+  const id = night.records.note;
+  if (agent === "E") return [["notes_replace_line", { id, line: NIGHT_LINES.sponsors, text: NIGHT_LINES.sponsors.replace("Pebblebed", "[[Pebblebed]]").replace("Hackathon budget", "[[Hackathon budget]]"), link: "Pebblebed" }]];
+  if (agent === "F") return [["notes_replace_line", { id, line: NIGHT_LINES.catering, text: `${NIGHT_LINES.catering.slice(0, -1)} ($14 a head).` }]];
+  if (agent === "G") return [["notes_replace_line", { id, line: NIGHT_LINES.venue, text: "Venue: Northside Hall, walkthrough Friday.", reason: "Newer: Venue confirmed (12 Dec)" }]];
+  if (agent === "H") return [["notes_insert_after", { id, after: NIGHT_LINES.question, text: "Both Northside Hall and the Innovation Hub have lifts to every floor; the Old Mill has none." }]];
   return [];
 }
+
+const NIGHT_LINES = {
+  sponsors: "Sponsors: Northside Robotics confirmed, Pebblebed still deciding. Budget sits in Hackathon budget.",
+  venue: "Venue TBD, walkthrough Friday.",
+  catering: "Catering: 2 quotes in, cheapest is Rosa's.",
+  question: "? Which venues have step-free access"
+};
+const NIGHT_NOTE = [NIGHT_LINES.sponsors, NIGHT_LINES.venue, "I'll send Maya the budget by Tuesday.", NIGHT_LINES.catering, "Need 4 more judges.", NIGHT_LINES.question, "Floor plan and run of show: see linked notes."].join("\n\n");
 
 async function standInModel() {
   const { createServer } = await import("node:http");

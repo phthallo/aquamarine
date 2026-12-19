@@ -116,7 +116,7 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Reach:** Today, the Needs you tab: "Reviewer held back N" and Show at the end of an agent's group; Settings, Models and tools, Agents.
 - **Route:** `go today`
 - **Behaviour:** [reviewer](behaviour/ai/reviewer.md).
-- **Proof:** `needs_you.test.tsx`; contract case `reviewer/holds-repeated-and-stale-sets`; `node script/drive.mjs seed --agents-night`, then `go today click 'Needs you 4' click Show screenshot /tmp/x.png`
+- **Proof:** `needs_you.test.tsx`; contract case `reviewer/holds-repeated-and-stale-sets`; `node script/drive.mjs seed --agents-night`, then `go today click 'Needs you 5' click Show screenshot /tmp/x.png`
 
 ### Agent handoffs
 - **Behaviour:** [agents working together](behaviour/ai/agents.md).
