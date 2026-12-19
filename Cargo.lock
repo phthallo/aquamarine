@@ -171,6 +171,7 @@ name = "aquamarine-runner"
 version = "0.1.9"
 dependencies = [
  "aquamarine-core",
+ "base64 0.22.1",
  "chrono",
  "chrono-tz",
  "reqwest",

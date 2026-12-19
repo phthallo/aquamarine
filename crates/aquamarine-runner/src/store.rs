@@ -23,12 +23,37 @@ pub struct State {
     /// The account key whose pairing code the member compared; `None`
     /// until a desktop approved this runner.
     pub pin: Option<Pin>,
+    /// Code changes, when turned on with `aquamarine-runner coding`. Kept
+    /// here only: the server never sees the token or the allowlist, so it
+    /// cannot point the token at another repository.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coding: Option<Coding>,
 }
 
 impl Drop for State {
     fn drop(&mut self) {
         self.token.zeroize();
         self.device_key.zeroize();
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct Coding {
+    /// `owner/name` of each repository it may change, in lower case.
+    pub repos: Vec<String>,
+    /// A GitHub token that can push to those repositories and open pull
+    /// requests in them.
+    pub github_token: String,
+    /// The container image commands run in.
+    pub image: String,
+    /// `podman` or `docker`; the first found on `PATH` when `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime: Option<String>,
+}
+
+impl Drop for Coding {
+    fn drop(&mut self) {
+        self.github_token.zeroize();
     }
 }
 
@@ -143,6 +168,7 @@ mod tests {
             token: "token".into(),
             device_key: "key".into(),
             pin: None,
+            coding: None,
         }
     }
 

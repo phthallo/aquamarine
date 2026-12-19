@@ -109,3 +109,20 @@ the folder too and the server makes both with the change.
 
 With People installed and end-to-end encrypted, a run that reaches People
 gets the people's names and closeness in its prompt, as on a desktop.
+
+## Code changes
+
+The runner can make the code change a task asks for in a GitHub repository
+and open a draft pull request. It is off until you turn it on, with the
+repositories it may change and a GitHub token on standard input:
+
+```sh
+aquamarine-runner coding --repo owner/name --image docker.io/library/rust:1
+```
+
+Commands run in podman or docker containers with no network, so the image
+needs whatever the project builds with. Coding does not work in the
+container image or under the systemd unit above, because neither can start
+containers: run the runner as a normal user instead. `aquamarine-runner
+coding --off` turns it off. See
+[coding on runners](../../docs/behaviour/ai/coding-on-runners.md).

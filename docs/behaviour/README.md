@@ -251,6 +251,7 @@ Documents are grouped by how the user meets them. Each line is one planned docum
 - ai/models-and-servers.md: choosing a provider and model, adding MCP servers for the AI.
 - ai/ai-history.md: past conversations and their records.
 - ai/note-suggestions.md: records the AI proposes from note paragraphs, with blanks for what the text does not say.
+- ai/coding-on-runners.md: a runner making the code change a task asks for in an allowlisted GitHub repository, as a pull request.
 - workflows.md: jobs a member sets up to start at a time, every few hours or when a record changes, with instructions for the AI or one tool; their runs, waiting changes, failures and encrypted notes.
 
 ### Settings
@@ -401,6 +402,7 @@ Each kept test in the [test purge](../rewrite/test-purge.md) is linked from the 
 | ai/drafts | drafted |
 | ai/models-and-servers | drafted |
 | ai/ai-history | drafted |
+| ai/coding-on-runners | drafted |
 | workflows | drafted |
 | settings/preferences | drafted |
 | settings/theme | drafted |

@@ -3,6 +3,7 @@
 //! decrypting half of their account key, calls their AI provider itself and
 //! sends each tool call to the server's run-bound endpoint.
 mod api;
+mod coding;
 mod keys;
 mod notes;
 mod people;
@@ -26,7 +27,10 @@ use provider::{ProviderKey, Runner};
 
 const USAGE: &str = "usage:
   aquamarine-runner init --server <url>   reads the runner token from standard input
-  aquamarine-runner run";
+  aquamarine-runner run
+  aquamarine-runner coding --repo <owner/name>... --image <image> [--runtime podman|docker]
+                                          reads a GitHub token from standard input
+  aquamarine-runner coding --off";
 const CHECK_EVERY: Duration = Duration::from_secs(60);
 const APPROVAL_EVERY: Duration = Duration::from_secs(5);
 
@@ -39,6 +43,7 @@ fn main() -> ExitCode {
     let done = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["init", "--server", server] => runtime.block_on(init(server)),
         ["run"] => runtime.block_on(run()),
+        ["coding", ref rest @ ..] => set_coding(rest),
         _ => Err(USAGE.to_string()),
     };
     match done {
@@ -140,6 +145,7 @@ async fn init(server: &str) -> Result<(), String> {
         token,
         device_key: crypto::encode(&crypto::pkcs8(&device)),
         pin: None,
+        coding: None,
     };
     store::create(&place.path, &state)
         .map_err(|e| format!("could not write {}: {e}", place.path.display()))?;
@@ -149,6 +155,55 @@ async fn init(server: &str) -> Result<(), String> {
     store::replace(&place.path, &state).map_err(|e| e.to_string())?;
     println!("Start it with: aquamarine-runner run");
     Ok(())
+}
+
+/// `coding --repo <owner/name>... --image <image> [--runtime <name>]`, with
+/// the GitHub token on standard input, or `coding --off`. Takes effect when
+/// `run` next starts.
+fn set_coding(args: &[&str]) -> Result<(), String> {
+    let place = store::place();
+    if !place.writable {
+        return Err(
+            "the runner file comes from systemd credentials; change it where it is made".into(),
+        );
+    }
+    let mut state = store::read(&place.path).map_err(|e| {
+        format!(
+            "could not read {}: {e}; run init first",
+            place.path.display()
+        )
+    })?;
+    if args == ["--off"] {
+        state.coding = None;
+        store::replace(&place.path, &state).map_err(|e| e.to_string())?;
+        println!("Code changes are off. Restart the runner.");
+        return Ok(());
+    }
+    let (mut repos, mut image, mut runtime) = (Vec::new(), None, None);
+    let mut rest = args.iter();
+    while let Some(flag) = rest.next() {
+        let value = rest
+            .next()
+            .ok_or_else(|| format!("{flag} needs a value\n{USAGE}"))?;
+        match *flag {
+            "--repo" => repos.push((*value).to_string()),
+            "--image" => image = Some(*value),
+            "--runtime" => runtime = Some(*value),
+            _ => return Err(USAGE.to_string()),
+        }
+    }
+    let mut token = zeroize::Zeroizing::new(String::new());
+    io::stdin()
+        .lock()
+        .read_line(&mut token)
+        .map_err(|e| e.to_string())?;
+    let coding = coding::configure(&repos, image.unwrap_or(""), runtime, &token)?;
+    println!(
+        "Code changes are on for {}. Restart the runner.",
+        coding.repos.join(", ")
+    );
+    state.coding = Some(coding);
+    store::replace(&place.path, &state).map_err(|e| e.to_string())
 }
 
 async fn run() -> Result<(), String> {
@@ -198,7 +253,7 @@ async fn run() -> Result<(), String> {
             }
         }
         if let Ok(keys) = &keys {
-            if let Err(e) = run_due(&client, &api, keys).await {
+            if let Err(e) = run_due(&client, &api, keys, state.coding.as_ref()).await {
                 eprintln!("aquamarine-runner: {e}");
             }
             if let Err(e) = waiting::apply(&api, keys, &mut parked).await {
@@ -211,7 +266,12 @@ async fn run() -> Result<(), String> {
 
 /// Claims and runs each due workflow, one at a time. One another device
 /// claimed first is skipped; a claim that fails lapses on the server.
-async fn run_due(client: &reqwest::Client, api: &Api, keys: &Keys) -> Result<(), String> {
+async fn run_due(
+    client: &reqwest::Client,
+    api: &Api,
+    keys: &Keys,
+    coding: Option<&store::Coding>,
+) -> Result<(), String> {
     let due = api.get("/workflows/due").await.map_err(|e| e.to_string())?;
     for workflow in due.as_array().into_iter().flatten() {
         let Some(id) = workflow.get("id").and_then(Value::as_str) else {
@@ -233,7 +293,7 @@ async fn run_due(client: &reqwest::Client, api: &Api, keys: &Keys) -> Result<(),
             Err(e) if e.status == Some(reqwest::StatusCode::CONFLICT) => continue,
             Err(e) => return Err(e.to_string()),
         };
-        run_claimed(client, api, keys, id, &claim, &listed)
+        run_claimed(client, api, keys, coding, id, &claim, &listed)
             .await
             .map_err(|e| format!("workflow {id}: {e}"))?;
     }
@@ -244,6 +304,7 @@ async fn run_claimed(
     client: &reqwest::Client,
     api: &Api,
     keys: &Keys,
+    coding: Option<&store::Coding>,
     id: &str,
     claim: &Value,
     listed: &[notes::Listed],
@@ -294,11 +355,15 @@ async fn run_claimed(
         memory.as_deref(),
         &agent::now_line(zone, Utc::now().naive_utc()),
     );
-    let tools: Vec<Value> = offer
+    let mut tools: Vec<Value> = offer
         .get("tools")
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
+    let coding = coding.and_then(|c| coding::tool(c, &tools).map(|tool| (c, tool)));
+    if let Some((_, tool)) = &coding {
+        tools.push(tool.clone());
+    }
     let failed = |message: String| End {
         reply: None,
         failed: true,
@@ -313,21 +378,43 @@ async fn run_claimed(
             Err(e) => Some(failed(e.message)),
             Ok(answer) => {
                 let key = ProviderKey::from(answer);
-                let mut runner = Runner {
+                let runner = Runner {
                     client,
                     api,
                     run_id,
                     key: &key,
                 };
-                agent::drive(
-                    &mut runner,
-                    &key.kind,
-                    &key.model,
-                    text("system_prompt"),
-                    &tools,
-                    user_text,
-                )
-                .await
+                let system = text("system_prompt");
+                match coding {
+                    Some((coding, _)) => {
+                        let mut device = coding::WithCoding {
+                            runner,
+                            coding,
+                            requests: 0,
+                        };
+                        agent::drive(
+                            &mut device,
+                            &key.kind,
+                            &key.model,
+                            system,
+                            &tools,
+                            user_text,
+                        )
+                        .await
+                    }
+                    None => {
+                        let mut runner = runner;
+                        agent::drive(
+                            &mut runner,
+                            &key.kind,
+                            &key.model,
+                            system,
+                            &tools,
+                            user_text,
+                        )
+                        .await
+                    }
+                }
             }
         },
     };
