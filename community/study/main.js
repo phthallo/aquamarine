@@ -1,0 +1,578 @@
+// Study: courses, their assessments, the grade so far and study sessions.
+// Paths: "" (courses and what is coming up), "new", "<course>",
+// "<course>/edit", "<course>/new" (an assessment), "<course>/outline",
+// "<course>/<assessment>", "<course>/<assessment>/edit" and
+// "<course>/<assessment>/sessions".
+//
+// An assessment with a due date and a time is one calendar event; one with
+// a due date and no time is one task due that day, done once it has a
+// score. `reconcile` keeps both in line with the records, so an assessment
+// added over MCP or by the outline workflow gets them too. Study sessions
+// are tasks linked to the assessment and due before it, with no time: the
+// person's Autoplan places them.
+const COURSES = "courses";
+const ASSESSMENTS = "assessments";
+const SYLLABI = "syllabi";
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+const PAGE = 500;
+const DEFAULT_MINUTES = 60;
+const SOON_DAYS = 14;
+const MAX_SESSIONS = 10;
+const KIND_LABELS = { exam: "Exam", assignment: "Assignment", quiz: "Quiz", lab: "Lab", presentation: "Presentation", other: "Other" };
+
+const { html } = aquamarine.ui;
+
+// Field errors of the last save of a form, by path; shown once.
+const problems = new Map();
+// Shown once, on the next render.
+let notice = "";
+
+// Records ------------------------------------------------------------------
+
+async function listAll(collection) {
+  const out = [];
+  for (let offset = 0; ; offset += PAGE) {
+    const page = await aquamarine.records.list(collection, { limit: PAGE, offset });
+    out.push(...page);
+    if (page.length < PAGE) return out;
+  }
+}
+
+async function getOrNull(collection, id) {
+  return aquamarine.records.get(collection, id).catch((e) => {
+    if (e.message === "not found") return null;
+    throw e;
+  });
+}
+
+const withoutNulls = (data) => Object.fromEntries(Object.entries(data).filter(([, v]) => v != null));
+const courseName = (c) => c.data.code ? `${c.data.code} ${c.data.name}` : c.data.name;
+const shortName = (c) => c?.data.code || c?.data.name || "";
+
+// Dates --------------------------------------------------------------------
+
+function localDay(date) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
+function zoneParts(at, zone) {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: zone, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric"
+  }).formatToParts(at);
+  return Object.fromEntries(parts.map((p) => [p.type, Number(p.value)]));
+}
+
+function dayIn(date, zone) {
+  if (!zone) return localDay(date);
+  const p = zoneParts(date, zone);
+  return `${p.year}-${String(p.month).padStart(2, "0")}-${String(p.day).padStart(2, "0")}`;
+}
+
+// The instant the clocks in `zone` read `ymd` `hhmm`.
+function wallIn(ymd, hhmm, zone) {
+  const [y, m, d] = ymd.split("-").map(Number);
+  const [h, min] = hhmm.split(":").map(Number);
+  if (!zone) return new Date(y, m - 1, d, h, min);
+  const wall = Date.UTC(y, m - 1, d, h, min);
+  const offset = (at) => {
+    const p = zoneParts(new Date(at), zone);
+    return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - at;
+  };
+  return new Date(wall - offset(wall - offset(wall)));
+}
+
+async function workspaceInfo() {
+  const info = await aquamarine.workspace.info().catch(() => null);
+  let zone = info?.timezone || null;
+  try {
+    if (zone) new Intl.DateTimeFormat("en-US", { timeZone: zone });
+  } catch {
+    zone = null;
+  }
+  return { zone, aiOff: info ? info.ai_off === true : true };
+}
+
+function addDays(ymd, by) {
+  const [y, m, d] = ymd.split("-").map(Number);
+  return localDay(new Date(y, m - 1, d + by));
+}
+
+function daysBetween(from, to) {
+  const [a, b] = [from, to].map((ymd) => {
+    const [y, m, d] = ymd.split("-").map(Number);
+    return Date.UTC(y, m - 1, d);
+  });
+  return Math.round((b - a) / 86_400_000);
+}
+
+// Grades -------------------------------------------------------------------
+
+const marked = (d) => typeof d.score === "number";
+const fraction = (d) => d.score / (typeof d.out_of === "number" && d.out_of > 0 ? d.out_of : 100);
+
+// The weighted grade of the marked assessments, and what the unmarked rest
+// needs for the course's target. Weight not given to any assessment counts
+// as still to come, so a course whose list is incomplete never reads as
+// finished.
+function grade(course, assessments) {
+  let earned = 0;
+  let markedWeight = 0;
+  for (const a of assessments) {
+    const w = Number(a.data.weight);
+    if (!marked(a.data) || !(w > 0)) continue;
+    earned += w * fraction(a.data);
+    markedWeight += w;
+  }
+  const current = markedWeight > 0 ? (earned / markedWeight) * 100 : null;
+  const rest = Math.max(0, 100 - markedWeight);
+  const target = typeof course.data.target === "number" ? course.data.target : null;
+  const needed = target == null || rest === 0 ? null : ((target - earned) / rest) * 100;
+  return { current, earned, markedWeight, rest, target, needed };
+}
+
+const percent = (n) => `${(Math.round(n * 10) / 10).toLocaleString()}%`;
+
+function gradeBlock(g) {
+  if (g.current == null && g.target == null) return "";
+  const main = g.current == null
+    ? html`<p class="muted">Nothing marked yet</p>`
+    : html`<p><strong class="ext-figure">${percent(g.current)}</strong> <span class="muted">of ${percent(g.markedWeight)} marked</span></p>`;
+  let aim = "";
+  if (g.target != null && g.current != null) {
+    aim = g.earned >= g.target ? `${percent(g.target)} reached`
+      : g.needed == null ? `${percent(g.target)} not reached`
+        : g.needed > 100 ? `${percent(g.target)} is out of reach`
+          : `Needs ${percent(Math.max(0, g.needed))} on the rest for ${percent(g.target)}`;
+  }
+  return html`<div class="ext-figures">${main}${aim && html`<p class="muted">${aim}</p>`}</div>`;
+}
+
+// Tasks and events -------------------------------------------------------------
+
+function taskTitle(a, course) {
+  return course ? `${a.data.title} · ${shortName(course)}` : a.data.title;
+}
+
+function wantedEvent(a, course, zone) {
+  const d = a.data;
+  if (!DAY.test(d.due || "") || !TIME.test(d.at || "")) return null;
+  const start = wallIn(d.due, d.at, zone);
+  const minutes = Number.isInteger(d.minutes) ? d.minutes : DEFAULT_MINUTES;
+  return {
+    title: taskTitle(a, course),
+    starts_at: start.toISOString(),
+    ends_at: new Date(start.getTime() + minutes * 60_000).toISOString(),
+    all_day: false,
+    location: d.location || null,
+    record_id: a.id
+  };
+}
+
+function wantedTask(a, course) {
+  const d = a.data;
+  if (!DAY.test(d.due || "") || TIME.test(d.at || "")) return null;
+  return { title: taskTitle(a, course), due_on: d.due, record_id: a.id, done: marked(d) };
+}
+
+const sameEvent = (e, w) => e.title === w.title && Date.parse(e.starts_at) === Date.parse(w.starts_at) &&
+  Date.parse(e.ends_at) === Date.parse(w.ends_at) && !e.all_day && (e.location || null) === w.location;
+
+async function taskOrNull(id) {
+  if (!id) return null;
+  return aquamarine.tasks.get(id).catch(() => null);
+}
+
+async function syncTask(a, wanted) {
+  const task = await taskOrNull(a.data.task_id);
+  if (!wanted) {
+    if (task && task.status !== "done") await aquamarine.tasks.delete(task.id).catch(() => {});
+    return task ? { task_id: null } : {};
+  }
+  if (!task) {
+    const made = await aquamarine.tasks.create({ title: wanted.title, due_on: wanted.due_on, record_id: wanted.record_id });
+    if (wanted.done) await aquamarine.tasks.complete(made.id);
+    return { task_id: made.id };
+  }
+  // The title is left alone: the person may have retitled the task.
+  if (task.due_on !== wanted.due_on) await aquamarine.tasks.update(task.id, { due_on: wanted.due_on });
+  if (wanted.done && task.status !== "done") await aquamarine.tasks.complete(task.id);
+  if (!wanted.done && task.status === "done") await aquamarine.tasks.reopen(task.id);
+  return {};
+}
+
+async function syncEvent(a, wanted) {
+  const events = await aquamarine.calendar.list({ record_id: a.id }).catch(() => []);
+  const mine = events.find((e) => e.id === a.data.event_id) || events[0] || null;
+  for (const extra of events) if (extra !== mine) await aquamarine.calendar.delete(extra.id).catch(() => {});
+  if (!wanted) {
+    if (mine) await aquamarine.calendar.delete(mine.id).catch(() => {});
+    return a.data.event_id ? { event_id: null } : {};
+  }
+  if (!mine) return { event_id: (await aquamarine.calendar.create(wanted)).id };
+  if (!sameEvent(mine, wanted)) await aquamarine.calendar.update(mine.id, wanted);
+  return mine.id === a.data.event_id ? {} : { event_id: mine.id };
+}
+
+let running = null;
+let again = false;
+
+// One pass at a time; a call during a pass runs one more after it.
+function reconcile() {
+  if (running) {
+    again = true;
+    return running;
+  }
+  running = (async () => {
+    try {
+      do {
+        again = false;
+        await reconcileAll();
+      } while (again);
+    } finally {
+      running = null;
+    }
+  })();
+  return running;
+}
+
+async function reconcileAll() {
+  const [courses, assessments, { zone }] = await Promise.all([listAll(COURSES), listAll(ASSESSMENTS), workspaceInfo()]);
+  const byId = new Map(courses.map((c) => [c.id, c]));
+  for (const a of assessments) {
+    const course = byId.get(a.data.course_id);
+    const patch = { ...(await syncTask(a, wantedTask(a, course))), ...(await syncEvent(a, wantedEvent(a, course, zone))) };
+    if (Object.keys(patch).length) await aquamarine.records.update(ASSESSMENTS, a.id, patch);
+  }
+}
+
+// Study sessions -------------------------------------------------------------
+
+function suggestedSessions(d) {
+  const w = Number(d.weight);
+  return w > 0 ? Math.min(MAX_SESSIONS, Math.max(1, Math.round(w / 5))) : 3;
+}
+
+// Due days for `count` sessions from `today` to the day before `due`, spread
+// evenly so each has its own deadline.
+function sessionDays(today, due, count) {
+  const span = daysBetween(today, addDays(due, -1));
+  if (span < 0) return null;
+  return Array.from({ length: count }, (_, i) => addDays(today, Math.floor(((i + 1) * span) / count)));
+}
+
+async function openSessions(d) {
+  const tasks = await Promise.all((d.session_ids || []).map(taskOrNull));
+  return tasks.filter((t) => t && t.status !== "done");
+}
+
+async function makeSessions(a, plans) {
+  const ids = [];
+  for (const p of plans) ids.push((await aquamarine.tasks.create({ title: p.title, due_on: p.due_on, duration_minutes: p.duration_minutes ?? null, record_id: a.id })).id);
+  return ids;
+}
+
+const sessionPlan = (t) => ({ title: t.title, due_on: t.due_on, duration_minutes: t.duration_minutes ?? null });
+
+// Replaces the open sessions with `count` new ones. Undo puts the old ones
+// back.
+async function planSessions(a, count, minutes, today) {
+  const days = sessionDays(today, a.data.due, count);
+  if (!days) return null;
+  const before = await openSessions(a.data);
+  for (const t of before) await aquamarine.tasks.delete(t.id).catch(() => {});
+  const ids = await makeSessions(a, days.map((due_on, i) => ({ title: `Study for ${a.data.title} (${i + 1}/${count})`, due_on, duration_minutes: minutes })));
+  const kept = (a.data.session_ids || []).filter((id) => !before.some((t) => t.id === id));
+  await aquamarine.records.update(ASSESSMENTS, a.id, { session_ids: [...kept, ...ids].slice(-20) });
+  return { ids, before, kept };
+}
+
+async function removeSessions(a) {
+  const open = await openSessions(a.data);
+  for (const t of open) await aquamarine.tasks.delete(t.id).catch(() => {});
+  return open;
+}
+
+// Deleting -------------------------------------------------------------------
+
+// Deletes the assessment with its event, open task and open sessions, and
+// returns what Undo needs to put them back.
+async function deleteAssessment(a) {
+  const sessions = await removeSessions(a);
+  for (const e of await aquamarine.calendar.list({ record_id: a.id }).catch(() => [])) await aquamarine.calendar.delete(e.id).catch(() => {});
+  const task = await taskOrNull(a.data.task_id);
+  if (task && task.status !== "done") await aquamarine.tasks.delete(task.id).catch(() => {});
+  await aquamarine.records.delete(ASSESSMENTS, a.id);
+  return { a, sessions };
+}
+
+async function restoreAssessment({ a, sessions }) {
+  // reconcile makes its task and event again.
+  const data = withoutNulls({ ...a.data, task_id: null, event_id: null, session_ids: null });
+  await aquamarine.records.create(ASSESSMENTS, data, { id: a.id, tags: a.tags || [] });
+  if (sessions.length) {
+    const ids = await makeSessions(a, sessions.map(sessionPlan));
+    await aquamarine.records.update(ASSESSMENTS, a.id, { session_ids: ids });
+  }
+}
+
+// Pages ----------------------------------------------------------------------
+
+function shownNotice() {
+  const out = notice ? html`<p class="ext-notice" role="status">${notice}</p>` : "";
+  notice = "";
+  return out;
+}
+
+function dueText(d) {
+  if (!DAY.test(d.due || "")) return "";
+  return TIME.test(d.at || "") ? html`${aquamarine.ui.date(d.due)} ${d.at}` : aquamarine.ui.date(d.due);
+}
+
+function scoreText(d) {
+  return `${d.score.toLocaleString()}/${(typeof d.out_of === "number" ? d.out_of : 100).toLocaleString()}`;
+}
+
+function assessmentRow(a, course, { withCourse = false } = {}) {
+  const d = a.data;
+  const parts = [d.weight > 0 ? percent(d.weight) : "", marked(d) ? scoreText(d) : dueText(d)].filter(Boolean);
+  const aside = parts.length ? html`<span class="ext-aside">${parts.map((p, i) => html`${i ? " · " : ""}${p}`)}</span>` : "";
+  const second = withCourse ? shortName(course) : d.kind ? KIND_LABELS[d.kind] : "";
+  return html`<li data-record="${ASSESSMENTS}/${a.id}"><button type="button" class="ext-item" data-go="${d.course_id}/${a.id}"><span class="ext-item-text"><strong>${d.title}</strong>${second && html`<span class="muted">${second}</span>`}</span>${aside}</button></li>`;
+}
+
+const byDue = (a, b) => (a.data.due || "9999").localeCompare(b.data.due || "9999") || (a.data.at || "").localeCompare(b.data.at || "") || a.data.title.localeCompare(b.data.title);
+
+async function homePage() {
+  const [courses, assessments, { zone }] = await Promise.all([listAll(COURSES), listAll(ASSESSMENTS), workspaceInfo()]);
+  if (!courses.length) return html`<header><h1>Study</h1></header>${shownNotice()}${aquamarine.ui.empty("No courses yet", { label: "New course", go: "new" })}`;
+  const today = dayIn(new Date(), zone);
+  const until = addDays(today, SOON_DAYS - 1);
+  const byId = new Map(courses.map((c) => [c.id, c]));
+  const soon = assessments.filter((a) => !marked(a.data) && byId.has(a.data.course_id) && DAY.test(a.data.due || "") && a.data.due >= today && a.data.due <= until).sort(byDue);
+  const sorted = [...courses].sort((a, b) => courseName(a).localeCompare(courseName(b)));
+  const courseRow = (c) => {
+    const g = grade(c, assessments.filter((a) => a.data.course_id === c.id));
+    return html`<li data-record="${COURSES}/${c.id}"><button type="button" class="ext-item" data-go="${c.id}"><span class="ext-item-text"><strong>${c.data.name}</strong>${(c.data.code || c.data.term) && html`<span class="muted">${[c.data.code, c.data.term].filter(Boolean).join(" · ")}</span>`}</span>${g.current != null && html`<span class="ext-aside">${percent(g.current)}</span>`}</button></li>`;
+  };
+  return html`<header><h1>Study</h1><div class="actions">${aquamarine.ui.overflowMenu([{ label: "New course", icon: "plus", go: "new", key: "n", primary: true }])}</div></header>` +
+    shownNotice() +
+    (soon.length ? aquamarine.ui.section("Next two weeks", html`<ul class="ext-rows">${soon.map((a) => assessmentRow(a, byId.get(a.data.course_id), { withCourse: true }))}</ul>`, { count: soon.length }) : "") +
+    aquamarine.ui.section("Courses", html`<ul class="ext-rows">${sorted.map(courseRow)}</ul>`);
+}
+
+async function coursePage(course) {
+  // Filtered here, not by the server, which refuses a filter on an
+  // encrypted collection.
+  const [assessments, { aiOff }] = await Promise.all([listAll(ASSESSMENTS), workspaceInfo()]);
+  const mine = assessments.filter((a) => a.data.course_id === course.id).sort(byDue);
+  const upcoming = mine.filter((a) => !marked(a.data));
+  const done = mine.filter((a) => marked(a.data));
+  const actions = [
+    { label: "New assessment", icon: "plus", go: `${course.id}/new`, key: "n", primary: true },
+    { label: "Edit", icon: "pencil", go: `${course.id}/edit`, key: "e" },
+    ...(aiOff ? [] : [{ label: "Read an outline", go: `${course.id}/outline` }]),
+    { label: "Delete course", action: "delete_course", value: course.id, danger: true }
+  ];
+  const list = (rows) => html`<ul class="ext-rows">${rows.map((a) => assessmentRow(a, course))}</ul>`;
+  return aquamarine.ui.recordHeader({
+    back: { label: "Study", go: "" },
+    title: course.data.name,
+    subtitle: [course.data.code, course.data.term].filter(Boolean).join(" · ") || undefined,
+    record: `${COURSES}/${course.id}`,
+    actions
+  }) +
+    shownNotice() +
+    gradeBlock(grade(course, mine)) +
+    (mine.length ? "" : aquamarine.ui.empty("No assessments yet", { label: "New assessment", go: `${course.id}/new` })) +
+    (upcoming.length ? aquamarine.ui.section("Upcoming", list(upcoming), { count: upcoming.length }) : "") +
+    (done.length ? aquamarine.ui.section("Marked", list(done), { count: done.length }) : "") +
+    (course.data.notes ? html`<p class="ext-lede">${course.data.notes}</p>` : "") +
+    html`<section class="section"><h2>Linked from</h2>${aquamarine.ui.mentions(course.id, { empty: "Nothing links this course yet" })}</section>`;
+}
+
+async function assessmentPage(course, a) {
+  const d = a.data;
+  const sessions = await Promise.all((d.session_ids || []).map(taskOrNull));
+  const live = sessions.filter(Boolean);
+  const fact = (label, value) => (value ? html`<dt>${label}</dt><dd>${value}</dd>` : "");
+  const canPlan = !marked(d) && DAY.test(d.due || "");
+  return aquamarine.ui.recordHeader({
+    back: { label: course.data.name, go: course.id },
+    title: d.title,
+    record: `${ASSESSMENTS}/${a.id}`,
+    actions: [
+      { label: "Edit", icon: "pencil", go: `${course.id}/${a.id}/edit`, key: "e", primary: true },
+      ...(canPlan ? [{ label: "Plan study sessions", go: `${course.id}/${a.id}/sessions`, collapse: "never" }] : []),
+      { label: "Delete assessment", action: "delete_assessment", value: a.id, danger: true }
+    ]
+  }) +
+    shownNotice() +
+    html`<dl class="ext-facts-list ext-facts-aligned">` +
+    fact("Kind", d.kind ? KIND_LABELS[d.kind] : "") +
+    fact("Due", dueText(d)) +
+    fact("Length", TIME.test(d.at || "") ? `${Number.isInteger(d.minutes) ? d.minutes : DEFAULT_MINUTES} min` : "") +
+    fact("Location", d.location) +
+    fact("Weight", d.weight > 0 ? percent(d.weight) : "") +
+    fact("Score", marked(d) ? html`${scoreText(d)} <span class="muted">${percent(fraction(d) * 100)}</span>` : "") +
+    html`</dl>` +
+    (d.notes ? html`<p class="ext-lede">${d.notes}</p>` : "") +
+    (live.length ? aquamarine.ui.section("Study sessions", html`<ul class="ext-rows ext-rows-no-dividers">${live.map((t) => html`<li><span class="ext-item-text"><span>${t.status === "done" ? html`<s>${t.title}</s>` : t.title}</span></span><span class="ext-aside">${t.scheduled_at ? aquamarine.ui.date(t.scheduled_at) : t.due_on ? html`by ${aquamarine.ui.date(t.due_on)}` : ""}</span></li>`)}</ul>`, { count: live.length }) : "");
+}
+
+function sessionsPage(course, a, today) {
+  const d = a.data;
+  const days = DAY.test(d.due || "") ? daysBetween(today, d.due) : -1;
+  const back = { label: d.title, go: `${course.id}/${a.id}` };
+  if (days < 1) return html`${aquamarine.ui.back(back)}${aquamarine.ui.empty("No days left before it is due")}`;
+  const most = Math.min(MAX_SESSIONS, days);
+  const count = Math.min(most, suggestedSessions(d));
+  const options = Array.from({ length: most }, (_, i) => i + 1).map((n) => html`<option value="${n}"${n === count ? aquamarine.ui.raw(" selected") : ""}>${n}</option>`);
+  return aquamarine.ui.formPage({
+    back,
+    title: "Plan study sessions",
+    action: "plan_sessions",
+    submit: "Plan",
+    fields: [
+      { html: aquamarine.ui.field("Sessions", html`<select name="count">${options}</select>`) },
+      { html: aquamarine.ui.field("Minutes each", html`<input name="minutes" type="number" min="15" max="240" step="5" value="60" required>`) }
+    ]
+  });
+}
+
+function outlinePage(course) {
+  const problem = problems.get(`${course.id}/outline`);
+  problems.delete(`${course.id}/outline`);
+  return aquamarine.ui.formPage({
+    back: { label: course.data.name, go: course.id },
+    title: "Read an outline",
+    action: "outline",
+    submit: "Read",
+    fields: [{ html: aquamarine.ui.field("Outline", html`<textarea name="text" rows="14" maxlength="60000" required></textarea>`, { error: problem }) }]
+  });
+}
+
+function formFor(collection, path, values, { title, back, cancel }) {
+  const errors = problems.get(path) || {};
+  problems.delete(path);
+  return aquamarine.ui.form(collection, values, { action: "save", title, back, cancel, errors });
+}
+
+// The view ---------------------------------------------------------------------
+
+aquamarine.views.register({
+  id: "study",
+  name: "Study",
+  icon: "book",
+  async render({ path }) {
+    const [cid, second = "", third = ""] = path.split("/");
+    if (!cid) {
+      reconcile().catch(() => {});
+      return homePage();
+    }
+    if (cid === "new") return formFor(COURSES, path, null, { title: "New course", back: { label: "Study", go: "" } });
+    const course = await getOrNull(COURSES, cid);
+    if (!course) return html`${aquamarine.ui.back({ label: "Study", go: "" })}${aquamarine.ui.empty("This course was deleted")}`;
+    if (!second) return coursePage(course);
+    if (second === "edit") return formFor(COURSES, path, course.data, { title: `Edit ${course.data.name}`, back: { label: course.data.name, go: cid } });
+    if (second === "new") return formFor(ASSESSMENTS, path, { course_id: cid }, { title: "New assessment", back: { label: course.data.name, go: cid } });
+    if (second === "outline") return outlinePage(course);
+    const a = await getOrNull(ASSESSMENTS, second);
+    if (!a) return html`${aquamarine.ui.back({ label: course.data.name, go: cid })}${aquamarine.ui.empty("This assessment was deleted")}`;
+    if (third === "edit") return formFor(ASSESSMENTS, path, a.data, { title: `Edit ${a.data.title}`, back: { label: a.data.title, go: `${cid}/${a.id}` } });
+    if (third === "sessions") return sessionsPage(course, a, dayIn(new Date(), (await workspaceInfo()).zone));
+    return assessmentPage(course, a);
+  },
+  async action(name, data, { path }) {
+    const [cid, second = "", third = ""] = path.split("/");
+    if (name === "save") {
+      const collection = second === "new" || third === "edit" ? ASSESSMENTS : COURSES;
+      const { data: values, errors, ok } = aquamarine.ui.readForm(collection, data);
+      if (!ok) {
+        problems.set(path, errors);
+        return;
+      }
+      if (collection === COURSES) {
+        if (cid === "new") return { go: (await aquamarine.records.create(COURSES, withoutNulls(values))).id };
+        await aquamarine.records.update(COURSES, cid, values);
+        return { go: cid };
+      }
+      values.course_id = cid;
+      if (second === "new") {
+        const made = await aquamarine.records.create(ASSESSMENTS, withoutNulls(values));
+        reconcile().catch(() => {});
+        return { go: `${cid}/${made.id}` };
+      }
+      await aquamarine.records.update(ASSESSMENTS, second, values);
+      reconcile().catch(() => {});
+      return { go: `${cid}/${second}` };
+    }
+    if (name === "plan_sessions") {
+      const a = await aquamarine.records.get(ASSESSMENTS, second);
+      const count = Math.min(MAX_SESSIONS, Math.max(1, parseInt(data.count, 10) || 1));
+      const minutes = Math.min(240, Math.max(15, parseInt(data.minutes, 10) || 60));
+      const planned = await planSessions(a, count, minutes, dayIn(new Date(), (await workspaceInfo()).zone));
+      if (!planned) return { go: `${cid}/${second}`, toast: { text: `${a.data.title} is due today or has passed`, kind: "failed" } };
+      const undo = aquamarine.ui.undo(async () => {
+        for (const id of planned.ids) await aquamarine.tasks.delete(id).catch(() => {});
+        const back = await makeSessions(a, planned.before.map(sessionPlan));
+        await aquamarine.records.update(ASSESSMENTS, a.id, { session_ids: [...planned.kept, ...back].length ? [...planned.kept, ...back] : null });
+      });
+      return { go: `${cid}/${second}`, toast: { text: `Added ${count} study ${count === 1 ? "session" : "sessions"} for ${a.data.title}`, undo } };
+    }
+    if (name === "outline") {
+      const text = String(data.text ?? "").trim().slice(0, 60000);
+      if (!text) {
+        problems.set(path, "Paste the course outline.");
+        return;
+      }
+      const course = await aquamarine.records.get(COURSES, cid);
+      const made = await aquamarine.records.create(SYLLABI, { course_id: cid, text, status: "new" });
+      try {
+        await aquamarine.workflows.ensure("syllabus");
+        await aquamarine.workflows.run("syllabus");
+      } catch (e) {
+        await aquamarine.records.delete(SYLLABI, made.id).catch(() => {});
+        return { toast: { text: `Couldn't read the outline: ${e.message}`, kind: "failed" } };
+      }
+      return { go: cid, toast: { text: `Reading the outline of ${course.data.name}` } };
+    }
+    if (name === "delete_assessment") {
+      const a = await aquamarine.records.get(ASSESSMENTS, String(data.value));
+      const gone = await deleteAssessment(a);
+      const undo = aquamarine.ui.undo(async () => {
+        await restoreAssessment(gone);
+        await reconcile().catch(() => {});
+        return { go: `${a.data.course_id}/${a.id}` };
+      });
+      return { go: a.data.course_id, toast: { text: `Deleted ${a.data.title}`, undo } };
+    }
+    if (name === "delete_course") {
+      const course = await aquamarine.records.get(COURSES, String(data.value));
+      const assessments = (await listAll(ASSESSMENTS)).filter((a) => a.data.course_id === course.id);
+      const gone = [];
+      for (const a of assessments) gone.push(await deleteAssessment(a));
+      await aquamarine.records.delete(COURSES, course.id);
+      const undo = aquamarine.ui.undo(async () => {
+        await aquamarine.records.create(COURSES, course.data, { id: course.id, tags: course.tags || [] });
+        for (const g of gone) await restoreAssessment(g);
+        await reconcile().catch(() => {});
+        return { go: course.id };
+      });
+      return { go: "", toast: { text: `Deleted ${course.data.name}`, undo } };
+    }
+  }
+});
+
+aquamarine.widgets.register({
+  kind: "coming-up",
+  name: "Coming up",
+  async render() {
+    const [courses, assessments, { zone }] = await Promise.all([listAll(COURSES), listAll(ASSESSMENTS), workspaceInfo()]);
+    const today = dayIn(new Date(), zone);
+    const byId = new Map(courses.map((c) => [c.id, c]));
+    const soon = assessments.filter((a) => !marked(a.data) && byId.has(a.data.course_id) && DAY.test(a.data.due || "") && a.data.due >= today).sort(byDue).slice(0, 5);
+    if (!soon.length) return aquamarine.ui.empty("Nothing due");
+    return html`<ul class="ext-rows ext-rows-no-dividers">${soon.map((a) => html`<li><span class="ext-item-text"><strong>${a.data.title}</strong><span class="muted">${shortName(byId.get(a.data.course_id))}</span></span><span class="ext-aside">${aquamarine.ui.date(a.data.due, { relative: true })}</span></li>`)}</ul>`;
+  }
+});

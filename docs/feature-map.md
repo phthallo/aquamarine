@@ -149,6 +149,12 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Route:** `go ext/<extension>/<view>` (path after the view is optional)
 - **Proof:** `extensions.test.tsx`, `extensions/people.test.ts`, `extensions/subscriptions.test.ts`; `node script/drive.mjs go ext/people/people screenshot /tmp/x.png`
 
+### Study pack: Study, Flashcards, References
+- **Reach:** sidebar items "Study", "Flashcards" and "References" once installed from Settings, Extensions; `^`/`course:`, `~`/`cite:` in a note; the "Coming up" and "Flashcards due" widgets; the "Review flashcards" command.
+- **Route:** `go ext/study/study`, `go ext/flashcards/flashcards/review`, `go ext/citations/citations/new`
+- **Behaviour:** [study](behaviour/extensions/study.md), [flashcards](behaviour/extensions/flashcards.md), [references](behaviour/extensions/citations.md); options drawn in `docs/design/study-pack/`.
+- **Proof:** `extensions/study.test.ts`, `extensions/flashcards.test.ts`, `extensions/citations.test.ts`; contract case `extensions/study-pack`.
+
 ### Demo
 - **Reach:** `/demo` on the server, signed in or not; the whole app on sample data kept in the browser. Its bar's questions replay scripted AI answers.
 - **Route:** `demo` (a driver step, then `go <route>` opens routes inside it; needs no seed or drive-server)

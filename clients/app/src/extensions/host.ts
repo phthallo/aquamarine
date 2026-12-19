@@ -2936,7 +2936,7 @@ function tagOption(options: unknown): { tags?: string[] } {
   return { tags };
 }
 
-const TASK_FIELDS = ["title", "notes", "due_on", "scheduled_at", "priority", "project_id", "tags", "record_id"];
+const TASK_FIELDS = ["title", "notes", "due_on", "scheduled_at", "duration_minutes", "priority", "project_id", "tags", "record_id"];
 // A task's `record_id` links it to one of the extension's own records, as
 // the "<extension>/<record id>" ref the task's links hold; null removes it.
 function taskAttrs(ext: Running, a: Record<string, unknown>) {

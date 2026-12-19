@@ -1,0 +1,48 @@
+{
+  "id": "citations",
+  "name": "References",
+  "version": "0.1.0",
+  "minAppVersion": "0.1.9",
+  "description": "A References tab for the papers, books and pages you cite: look one up by DOI, ISBN or address, cite it in a note with cite: or ~, see which notes cite it, and export BibTeX.",
+  "capture": "A paper, book or web page the user wants to cite or read: add it with citations_add, with its DOI, ISBN or address when known.",
+  "author": "Aquamarine",
+  "scopes": [],
+  "main": "main.js",
+  "collections": {
+    "refs": {
+      "description": "One work to cite: an article, book, chapter or web page.",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["title"],
+        "properties": {
+          "type": { "enum": ["article", "book", "chapter", "web", "other"], "title": "Type", "x-labels": { "article": "Journal article", "book": "Book", "chapter": "Book chapter", "web": "Web page", "other": "Other" } },
+          "title": { "type": "string", "minLength": 1, "maxLength": 500, "title": "Title" },
+          "authors": { "type": "array", "maxItems": 50, "items": { "type": "string", "minLength": 1, "maxLength": 120 }, "title": "Authors", "description": "One a line, as Family, Given" },
+          "year": { "type": "integer", "minimum": 0, "maximum": 3000, "title": "Year" },
+          "container": { "type": "string", "maxLength": 300, "title": "Journal or book", "description": "The journal, the book a chapter is in, or the website" },
+          "publisher": { "type": "string", "maxLength": 200, "title": "Publisher" },
+          "volume": { "type": "string", "maxLength": 30, "title": "Volume" },
+          "issue": { "type": "string", "maxLength": 30, "title": "Issue" },
+          "pages": { "type": "string", "maxLength": 30, "title": "Pages", "description": "Such as 737-738" },
+          "doi": { "type": "string", "maxLength": 200, "pattern": "^10\\.\\d{4,9}/\\S+$", "title": "DOI", "description": "Such as 10.1038/171737a0" },
+          "isbn": { "type": "string", "maxLength": 20, "pattern": "^(\\d{9}[\\dX]|\\d{13})$", "title": "ISBN", "description": "10 or 13 digits, no dashes" },
+          "url": { "type": "string", "maxLength": 2000, "format": "uri", "title": "Address" },
+          "accessed": { "type": "string", "format": "date", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "title": "Accessed", "description": "YYYY-MM-DD, for a web page" },
+          "key": { "type": "string", "maxLength": 80, "pattern": "^[A-Za-z0-9_:-]+$", "title": "Cite key", "description": "The BibTeX key, such as watson1953molecular. Made from the first author, year and title when left empty" },
+          "notes": { "type": "string", "maxLength": 5000, "title": "Notes", "x-input": "textarea" },
+          "label": { "type": "string", "maxLength": 200, "readOnly": true, "description": "Kept by the app: how notes show the citation, such as Watson and Crick 1953. Leave unset." }
+        }
+      }
+    }
+  },
+  "tools": [
+    { "name": "add", "collection": "refs", "action": "create", "description": "Add a work to cite. `authors` lists names as \"Family, Given\"; `year` is a number; give `doi`, `isbn` (digits only) or `url` when known. Leave `key` and `label` unset: the app makes them." },
+    { "name": "list", "collection": "refs", "action": "list", "description": "List references, newest first; `query` matches a title, author, journal or key." },
+    { "name": "get", "collection": "refs", "action": "get", "description": "One reference." },
+    { "name": "update", "collection": "refs", "action": "update", "description": "Change fields of a reference." }
+  ],
+  "references": [
+    { "prefix": "~", "keyword": "cite", "icon": "book", "collection": "refs", "title": "label", "subtitle": "title", "view": "citations" }
+  ]
+}

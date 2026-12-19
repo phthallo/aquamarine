@@ -26,6 +26,7 @@ pub const CASES: &[Case] = &[
     case("extensions/records-sealed-tags", records_sealed_tags),
     case("extensions/files", files),
     case("extensions/community-index", community_index),
+    case("extensions/study-pack", study_pack),
 ];
 
 /// Free-form record data and per-collection maps.
@@ -891,4 +892,78 @@ fn community_index(env: &Env) -> Outcome {
     // community/../Cargo.toml exists, so these fail only at the traversal guard.
     fetch("/extensions/%2e%2e/Cargo.toml")?.status(404)?;
     fetch("/extensions/..%2fCargo.toml")?.status(404)
+}
+
+/// The study pack's three manifests register, their schemas keep what the
+/// extensions store and refuse what they must not, and their manifest tools
+/// answer over MCP.
+fn study_pack(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    for id in ["study", "flashcards", "citations"] {
+        install(&ws, id)?;
+    }
+    let course = ws.create(
+        "/extensions/study/records/courses",
+        json!({ "data": { "name": "Cell biology", "code": "BIOL1001", "target": 75 } }),
+    )?;
+    let assessments = "/extensions/study/records/assessments";
+    ws.post(
+        assessments,
+        json!({ "data": { "course_id": course, "title": "Midterm", "kind": "exam", "due": "2027-03-12", "at": "09:30", "minutes": 90, "weight": 25, "score": 18, "out_of": 25, "session_ids": [] } }),
+    )?
+    .status(201)?;
+    ws.post(
+        assessments,
+        json!({ "data": { "course_id": course, "title": "Quiz", "weight": 120 } }),
+    )?
+    .status(422)?;
+    ws.post(
+        assessments,
+        json!({ "data": { "course_id": course, "title": "Quiz", "at": "9:30" } }),
+    )?
+    .status(422)?;
+    ws.post(
+        "/extensions/flashcards/records/cards",
+        json!({ "data": { "front": "The {{c1::mitochondria}} makes ATP.", "cloze": 1, "deck": "Cell biology", "state": "review", "stability": 8.3, "difficulty": 1.0, "due": "2027-03-09T09:00:00.000Z", "introduced": "2027-03-01", "reps": 1, "lapses": 0 } }),
+    )?
+    .status(201)?;
+    ws.post(
+        "/extensions/citations/records/refs",
+        json!({ "data": { "title": "Piranesi", "isbn": "978-1-5266" } }),
+    )?
+    .status(422)?;
+
+    let call = |name: &str, arguments: Value| {
+        super::mcp::rpc(
+            &ws,
+            &ws.token,
+            "tools/call",
+            json!({ "name": name, "arguments": arguments }),
+        )
+    };
+    call(
+        "study_assessments_add",
+        json!({ "course_id": course, "title": "Lab report", "due": "2027-03-10", "weight": 15 }),
+    )?
+    .same("/result/isError", json!(false))?;
+    call(
+        "flashcards_add",
+        json!({ "front": "Which enzyme unwinds DNA?", "back": "Helicase" }),
+    )?
+    .same("/result/isError", json!(false))?;
+    call(
+        "citations_add",
+        json!({ "type": "article", "title": "Molecular Structure of Nucleic Acids", "authors": ["Watson, J. D.", "Crick, F. H. C."], "year": 1953, "doi": "10.1038/171737a0" }),
+    )?
+    .same("/result/isError", json!(false))?;
+    let listed = ws.get(&format!(
+        "{assessments}?filter=%7B%22course_id%22%3A%22{course}%22%7D"
+    ))?;
+    let mut titles = listed.pluck("", "data");
+    titles.sort_by_key(|d| d["title"].to_string());
+    let titles: Vec<Value> = titles.iter().map(|d| d["title"].clone()).collect();
+    if titles != vec![json!("Lab report"), json!("Midterm")] {
+        return Err(format!("the course lists {titles:?}"));
+    }
+    Ok(())
 }

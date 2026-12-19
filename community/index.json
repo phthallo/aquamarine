@@ -52,5 +52,32 @@
     "version": "0.1.0",
     "url": "highlights/",
     "sha256": "4e5cca7dfb7cac24a74fc146a5b615bc42721da1f12866ba0818694827d2c337"
+  },
+  {
+    "id": "study",
+    "name": "Study",
+    "description": "A Study tab with your courses and their assessments: each deadline as a task and each timed exam on your calendar, your grade so far, the score you need on the rest, and study sessions for Autoplan to place.",
+    "author": "Aquamarine",
+    "version": "0.1.0",
+    "url": "study/",
+    "sha256": "306bdfc495e733e235ebc00ffa8038225e0f6965246a504726e8728944b4374e"
+  },
+  {
+    "id": "flashcards",
+    "name": "Flashcards",
+    "description": "Flashcards from your notes: a line written as question :: answer, or with cloze deletions such as {{c1::answer}}, becomes a card reviewed on a spaced schedule (FSRS). Also takes cards pasted from an Anki text export.",
+    "author": "Aquamarine",
+    "version": "0.1.0",
+    "url": "flashcards/",
+    "sha256": "56a60d17f14fab3196a0ca79e16f355f3f8a1cf5bb2b82f12e4204776bee4ce3"
+  },
+  {
+    "id": "citations",
+    "name": "References",
+    "description": "A References tab for the papers, books and pages you cite: look one up by DOI, ISBN or address, cite it in a note with cite: or ~, see which notes cite it, and export BibTeX.",
+    "author": "Aquamarine",
+    "version": "0.1.0",
+    "url": "citations/",
+    "sha256": "cb22e91fe724930ccf2d94908f1fced919d0fc30bae69d1cccf1a3d2a998a087"
   }
 ]

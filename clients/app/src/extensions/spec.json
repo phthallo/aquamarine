@@ -24,7 +24,7 @@
     { "name": "notes.systemFolder", "scope": "write:notes", "args": "", "returns": "string", "description": "The id of the top-level folder \"System\", for notes the assistant or an extension keeps for itself, such as the memory note. Made when missing." },
     { "name": "tasks.list", "scope": "read:tasks", "args": "", "returns": "Task[]", "description": "The tasks the app has synced, open ones first." },
     { "name": "tasks.get", "scope": "read:tasks", "args": "id", "returns": "Task", "description": "One task." },
-    { "name": "tasks.create", "scope": "write:tasks", "args": "{ title, notes, due_on, scheduled_at, priority, project_id, tags, record_id }", "returns": "Task", "description": "Makes a task on the server." },
+    { "name": "tasks.create", "scope": "write:tasks", "args": "{ title, notes, due_on, scheduled_at, duration_minutes, priority, project_id, tags, record_id }", "returns": "Task", "description": "Makes a task on the server." },
     { "name": "tasks.update", "scope": "write:tasks", "args": "id, attrs", "returns": "Task", "description": "Changes a task on the server." },
     { "name": "tasks.complete", "scope": "write:tasks", "args": "id", "returns": "Task", "description": "Marks a task done." },
     { "name": "tasks.reopen", "scope": "write:tasks", "args": "id", "returns": "Task", "description": "Reopens a done task." },

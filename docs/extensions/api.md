@@ -89,7 +89,7 @@ server refuses the same writes to a plain collection.
 | --- | --- | --- | --- |
 | `tasks.list()` | `read:tasks` | Task[] | The tasks the app has synced, open ones first. |
 | `tasks.get(id)` | `read:tasks` | Task | One task. |
-| `tasks.create({ title, notes, due_on, scheduled_at, priority, project_id, tags, record_id })` | `write:tasks` | Task | Makes a task on the server. `record_id` links the task to one of the extension's own records, so the task opens it; write dates in `notes` as words, since `aquamarine.ui.date` gives markup for a view. |
+| `tasks.create({ title, notes, due_on, scheduled_at, duration_minutes, priority, project_id, tags, record_id })` | `write:tasks` | Task | Makes a task on the server. `duration_minutes` is how long Autoplan blocks out for it. `record_id` links the task to one of the extension's own records, so the task opens it; write dates in `notes` as words, since `aquamarine.ui.date` gives markup for a view. |
 | `tasks.update(id, attrs)` | `write:tasks` | Task | Changes a task on the server. `record_id: null` removes the link. |
 | `tasks.complete(id)` | `write:tasks` | Task | Marks a task done. |
 | `tasks.reopen(id)` | `write:tasks` | Task | Reopens a done task. |

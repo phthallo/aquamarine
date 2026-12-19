@@ -1,0 +1,44 @@
+{
+  "id": "flashcards",
+  "name": "Flashcards",
+  "version": "0.1.0",
+  "minAppVersion": "0.1.9",
+  "description": "Flashcards from your notes: a line written as question :: answer, or with cloze deletions such as {{c1::answer}}, becomes a card reviewed on a spaced schedule (FSRS). Also takes cards pasted from an Anki text export.",
+  "capture": "A fact to remember as a question and its answer: add it with flashcards_add, with the question in front and the answer in back.",
+  "author": "Aquamarine",
+  "scopes": ["read:notes", "write:notes"],
+  "main": "main.js",
+  "collections": {
+    "cards": {
+      "description": "One flashcard with its review schedule.",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["front"],
+        "properties": {
+          "front": { "type": "string", "minLength": 1, "maxLength": 4000, "description": "The question, or for a cloze card the whole sentence with its deletions written as {{c1::answer}} or {{c1::answer::hint}}" },
+          "back": { "type": "string", "maxLength": 4000, "description": "The answer. Leave unset for a cloze card" },
+          "cloze": { "type": "integer", "minimum": 1, "maximum": 99, "description": "For a cloze card, the number of the deletion this card asks for: 1 for {{c1::...}}" },
+          "deck": { "type": "string", "maxLength": 200, "description": "The deck it belongs to, such as a course or topic. Cards from a note take the note's title" },
+          "note_id": { "type": "string", "maxLength": 64, "description": "Kept by the app: the note the card was read from. Leave unset." },
+          "key": { "type": "string", "maxLength": 64, "description": "Kept by the app. Leave unset." },
+          "state": { "enum": ["learning", "review", "relearning"], "description": "Kept by the app. Unset for a card never reviewed." },
+          "step": { "type": "integer", "minimum": 0, "maximum": 10, "description": "Kept by the app." },
+          "stability": { "type": "number", "minimum": 0, "description": "Kept by the app: FSRS stability in days." },
+          "difficulty": { "type": "number", "minimum": 1, "maximum": 10, "description": "Kept by the app: FSRS difficulty." },
+          "due": { "type": "string", "maxLength": 40, "description": "Kept by the app: when the card is next due, as an ISO time." },
+          "last_review": { "type": "string", "maxLength": 40, "description": "Kept by the app." },
+          "introduced": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "description": "Kept by the app: the day of its first review." },
+          "reps": { "type": "integer", "minimum": 0, "description": "Kept by the app." },
+          "lapses": { "type": "integer", "minimum": 0, "description": "Kept by the app." }
+        }
+      }
+    }
+  },
+  "tools": [
+    { "name": "add", "collection": "cards", "action": "create", "description": "Add a flashcard: the question in `front` and the answer in `back`, or for a cloze card the whole sentence in `front` with deletions such as {{c1::mitochondria}} and the deletion number in `cloze`. `deck` names its deck. Leave every review field unset: a new card is due at once." },
+    { "name": "list", "collection": "cards", "action": "list", "description": "List flashcards, newest first. `query` matches the text; `filter` such as {\"deck\": \"Cell biology\"} keeps one deck. `due` is when a card is next due; `lapses` counts the times it was forgotten, so a high one marks a weak card." },
+    { "name": "get", "collection": "cards", "action": "get", "description": "One flashcard." },
+    { "name": "update", "collection": "cards", "action": "update", "description": "Change a flashcard's front, back or deck. Leave the review fields alone." }
+  ]
+}

@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Study pack options</title>
+<style>
+:root { --bg:#faf7f2; --surface:#f3efe8; --surface-2:#ebe6de; --line:#ddd5c9; --ink:#0a1633; --ink-2:#45536b; --ink-3:#5a6578; --accent:#c4520f; --accent-ink:#fff; --ok:#1b6e45; --radius:6px; --radius-lg:10px; }
+body { margin:0; padding:24px; background:#e9e4dc; font:14px/1.45 system-ui, sans-serif; color:var(--ink); }
+h1.page { font-size:18px; margin:0 0 4px; }
+h2.screen { font-size:15px; margin:28px 0 10px; }
+.row { display:flex; gap:16px; align-items:flex-start; }
+.opt { width:400px; background:var(--bg); border:1px solid var(--line); border-radius:var(--radius-lg); padding:20px; box-sizing:border-box; min-height:330px; }
+.opt > .tag { font-size:12px; color:var(--ink-3); margin-bottom:10px; }
+.opt.pick { outline:2px solid var(--ink); }
+h3 { font-size:17px; margin:0 0 12px; }
+.muted { color:var(--ink-3); }
+.btn { display:inline-block; border:1px solid var(--line); background:var(--bg); border-radius:var(--radius); padding:6px 12px; font-size:13px; }
+.btn-primary { background:var(--accent); color:var(--accent-ink); border-color:var(--accent); }
+.card { border:1px solid var(--line); border-radius:var(--radius-lg); padding:24px 16px; text-align:center; margin:12px 0; }
+.card .q { font-size:17px; }
+.card .a { font-size:17px; border-top:1px solid var(--line); margin-top:16px; padding-top:16px; }
+.grades { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; }
+.grades .btn { text-align:center; padding:6px 4px; }
+.grades small { display:block; color:var(--ink-3); font-size:11px; }
+.rows { list-style:none; padding:0; margin:0; }
+.rows li { display:flex; justify-content:space-between; padding:8px 0; border-bottom:1px solid var(--line); }
+.figure { font-size:26px; font-weight:600; }
+table { border-collapse:collapse; width:100%; font-size:13px; }
+td, th { border-bottom:1px solid var(--line); padding:6px 4px; text-align:left; }
+input, textarea { width:100%; box-sizing:border-box; border:1px solid var(--line); border-radius:var(--radius); padding:6px 8px; font:inherit; background:#fff; }
+.field { margin-bottom:10px; } .field span { display:block; font-size:12px; color:var(--ink-2); margin-bottom:3px; }
+.tile { display:inline-block; border:1px solid var(--line); border-radius:var(--radius); padding:8px; width:110px; margin:4px; vertical-align:top; font-size:12px; }
+</style>
+</head>
+<body>
+<h1 class="page">Study pack: options for screens with no reference</h1>
+<p class="muted">Outlined option is the pick. Each option is drawn at a 1/3 tile width (400 px).</p>
+
+<h2 class="screen">1. Flashcard review (cards)</h2>
+<div class="row">
+  <div class="opt pick"><div class="tag">A: one card, reveal, four grades with the next interval (Anki, Mochi)</div>
+    <h3>Review <span class="muted">· 12 due</span></h3>
+    <div class="card"><div class="q">Which enzyme unwinds DNA?</div><div class="a">Helicase</div></div>
+    <div class="grades"><span class="btn">Again<small>1m</small></span><span class="btn">Hard<small>6m</small></span><span class="btn btn-primary">Good<small>2d</small></span><span class="btn">Easy<small>8d</small></span></div>
+    <p class="muted" style="font-size:12px">Biology week 3</p>
+  </div>
+  <div class="opt"><div class="tag">B: type the answer, then compare (Quizlet write mode)</div>
+    <h3>Review</h3>
+    <div class="card"><div class="q">Which enzyme unwinds DNA?</div></div>
+    <div class="field"><input value="helicase"></div>
+    <span class="btn btn-primary">Check</span>
+  </div>
+  <div class="opt"><div class="tag">C: the due list with answers revealed in place (RemNote queue)</div>
+    <h3>Due today</h3>
+    <ul class="rows"><li>Which enzyme unwinds DNA? <span class="btn">Show</span></li><li>Okazaki fragments form on… <span class="btn">Show</span></li><li>DNA polymerase reads… <span class="btn">Show</span></li></ul>
+  </div>
+</div>
+
+<h2 class="screen">2. Course page with grades (study)</h2>
+<div class="row">
+  <div class="opt pick"><div class="tag">A: grade figure, then assessments by Upcoming and Graded (MyStudyLife)</div>
+    <h3>BIOL1001 Cell biology</h3>
+    <p><span class="figure">72.4%</span> <span class="muted">from 45% graded · 81% needed on the rest for 75%</span></p>
+    <p class="muted" style="font-size:12px;margin:14px 0 4px">Upcoming</p>
+    <ul class="rows"><li>Mid-semester exam <span class="muted">25% · 3 Mar</span></li><li>Lab report 2 <span class="muted">15% · 10 Mar</span></li></ul>
+    <p class="muted" style="font-size:12px;margin:14px 0 4px">Graded</p>
+    <ul class="rows"><li>Quiz 1 <span class="muted">10% · 8/10</span></li><li>Lab report 1 <span class="muted">15% · 11/15</span></li></ul>
+  </div>
+  <div class="opt"><div class="tag">B: gradebook table (Canvas, Blackboard)</div>
+    <h3>BIOL1001</h3>
+    <table><tr><th>Assessment</th><th>Weight</th><th>Due</th><th>Score</th></tr>
+    <tr><td>Quiz 1</td><td>10%</td><td>10 Feb</td><td>8/10</td></tr><tr><td>Lab report 1</td><td>15%</td><td>17 Feb</td><td>11/15</td></tr><tr><td>Mid-sem</td><td>25%</td><td>3 Mar</td><td></td></tr></table>
+  </div>
+  <div class="opt"><div class="tag">C: a tile per assessment</div>
+    <h3>BIOL1001</h3>
+    <span class="tile"><b>Quiz 1</b><br>10% · 80%</span><span class="tile"><b>Lab 1</b><br>15% · 73%</span><span class="tile"><b>Mid-sem</b><br>25% · 3 Mar</span>
+  </div>
+</div>
+
+<h2 class="screen">3. Add a citation (refs)</h2>
+<div class="row">
+  <div class="opt pick"><div class="tag">A: one field for a DOI, ISBN or address, then the filled form (Zotero's magic wand)</div>
+    <h3>New reference</h3>
+    <div class="field"><span>DOI, ISBN or address</span><input value="10.1038/171737a0"></div>
+    <span class="btn btn-primary">Look up</span> <span class="btn">Enter by hand</span>
+  </div>
+  <div class="opt"><div class="tag">B: the full form, type first (Mendeley)</div>
+    <h3>New reference</h3>
+    <div class="field"><span>Type</span><input value="Journal article"></div>
+    <div class="field"><span>Title</span><input></div><div class="field"><span>Authors</span><input></div><div class="field"><span>Year</span><input></div>
+  </div>
+  <div class="opt"><div class="tag">C: paste BibTeX</div>
+    <h3>New reference</h3>
+    <div class="field"><textarea rows="7">@article{watson1953, ...}</textarea></div>
+    <span class="btn btn-primary">Add</span>
+  </div>
+</div>
+</body>
+</html>
