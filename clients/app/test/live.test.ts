@@ -189,3 +189,35 @@ describe("live stream", () => {
     store.stop();
   });
 });
+
+// A change notice makes the store ask for /me, which carries preferences. A
+// preference written while that answer is on its way must not be put back.
+describe("an older /me", () => {
+  it("keeps a preference the server answered after the /me was asked for", async () => {
+    const server = fakeServer({ preferences: { layout: { tabs: [{ route: "today" }], active: 0 } } });
+    let holdMe = false;
+    let release: (() => void) | null = null;
+    const fetch = async (url: RequestInfo | URL, init?: RequestInit) => {
+      const answer = await server.fetch(url, init);
+      if (holdMe && pathOf(url) === "/me" && (init?.method ?? "GET") === "GET") {
+        holdMe = false;
+        await new Promise<void>((done) => { release = done; });
+      }
+      return answer;
+    };
+    const store = new Store(memoryStorage(signedIn), { fetch });
+    await store.refresh();
+
+    holdMe = true;
+    const syncing = store.sync({ resume: true });
+    await vi.waitFor(() => expect(release).not.toBeNull());
+    void store.updatePreferences({ layout: { tabs: [{ route: "calendar" }], active: 0 } });
+    await store.flush();
+    expect(store.outbox).toHaveLength(0);
+    release!();
+    await syncing;
+
+    expect(store.preferences.layout).toEqual({ tabs: [{ route: "calendar" }], active: 0 });
+    store.stop();
+  });
+});

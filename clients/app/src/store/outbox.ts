@@ -433,7 +433,7 @@ export abstract class StoreOutbox extends StoreSync {
       } else if (entry.kind.startsWith("notification.")) {
         this.replaceRecords(this.notifications, await api.notifications());
       } else if (entry.kind === "prefs" || entry.kind === "ext_approvals") {
-        this.takeMe(await api.me());
+        this.takeMe(await this.askMe(api));
       } else if (entry.kind === "ext_record") {
         this.extensionSender?.refused(entry);
       } else if (entry.kind.startsWith("event.")) {
@@ -701,6 +701,7 @@ export abstract class StoreOutbox extends StoreSync {
         break;
       case "ext_approvals":
         this.takeMe(await api.updateExtensionApprovals(entry.approvals));
+        this.prefsAnswered++;
         break;
       case "ext_record": {
         const sender = this.extensionSender;
@@ -719,6 +720,7 @@ export abstract class StoreOutbox extends StoreSync {
     const refused = (e: unknown) => e instanceof ApiError && (e.status === 403 || e.status === 422);
     try {
       this.takeMe(await api.updatePreferences(prefs));
+      this.prefsAnswered++;
       return;
     } catch (e) {
       if (!refused(e) || Object.keys(prefs).length < 2) throw e;
@@ -727,6 +729,7 @@ export abstract class StoreOutbox extends StoreSync {
     for (const [key, value] of Object.entries(prefs)) {
       try {
         this.takeMe(await api.updatePreferences({ [key]: value }));
+        this.prefsAnswered++;
       } catch (e) {
         if (!refused(e)) throw e;
         refusal = e;

@@ -49,6 +49,20 @@ export abstract class StoreSync extends StoreSession {
   // A notice came during a sync, which may have read the feed before it.
   private _syncAgain = false;
 
+  // Preference writes the server has answered. A /me asked for before one of
+  // them answered can carry the value that write replaced, and taking it
+  // would put an old layout back (the tab strip a screen behind), so its
+  // preferences are left as they are. A count, not the server's times: the
+  // answers come over separate requests, and only their order here matters.
+  protected prefsAnswered = 0;
+  private meAsked = new WeakMap<Me, number>();
+  protected async askMe(api: Api): Promise<Me> {
+    const asked = this.prefsAnswered;
+    const me = await api.me();
+    this.meAsked.set(me, asked);
+    return me;
+  }
+
   protected override get liveUp() { return this.live.up; }
 
   private liveTarget() {
@@ -95,7 +109,7 @@ export abstract class StoreSync extends StoreSession {
       // writes to read. Its cursor serves below unless writes go out first.
       // The first refresh of a web page starts from the /me the page carries.
       const booted = this.me || this._outboxKey != null ? null : takeBootMe(this.accountId);
-      let me: Me | null = booted ?? (this.me || this._outboxKey != null ? null : await api.me());
+      let me: Me | null = booted ?? (this.me || this._outboxKey != null ? null : await this.askMe(api));
       if (this.stale(generation)) return;
       await this.loadOutbox(me?.user?.id);
       if (this.outbox.length) {
@@ -105,7 +119,7 @@ export abstract class StoreSync extends StoreSession {
       if (this.stale(generation)) return;
       // The cursor is read before the lists, so a change committed while
       // they load comes again from the feed and is not skipped.
-      me ??= await api.me();
+      me ??= await this.askMe(api);
       if (this.stale(generation)) return;
       // With no notes here yet, the screens show the first notes request's
       // notes while the rest load. The refresh goes on until every note is
@@ -148,7 +162,7 @@ export abstract class StoreSync extends StoreSession {
       // The page made its /me when it loaded; ask again once the lists show.
       // The cursor stays the one read before the lists.
       if (booted && me === booted) {
-        void api.me().then((fresh) => {
+        void this.askMe(api).then((fresh) => {
           if (this.stale(generation)) return;
           this.dropLeftWorkspaces(fresh, this.accounts);
           this.takeMe(fresh);
@@ -302,7 +316,7 @@ export abstract class StoreSync extends StoreSession {
       const day = dayOf(new Date(), this.pref("timezone") || undefined);
       const newDay = this._syncedDay != null && this._syncedDay !== day;
       const [me, today] = await Promise.all([
-        meChanged || resume ? this.api.me() : null,
+        meChanged || resume ? this.askMe(this.api) : null,
         touched || resume || newDay || this.today == null ? this.api.today() : null
       ]);
       if (this.stale(generation)) return;
@@ -337,7 +351,9 @@ export abstract class StoreSync extends StoreSession {
   // it, so a change not yet sent does not flicker back to the old value.
   protected takeMe(me: Me) {
     this.serverMeFor = me.account.id;
-    let preferences = me.account.preferences;
+    const asked = this.meAsked.get(me);
+    const older = asked !== undefined && asked < this.prefsAnswered && this.me?.account.id === me.account.id;
+    let preferences = older ? this.me!.account.preferences : me.account.preferences;
     for (const entry of this.outbox) {
       if (entry.kind === "prefs") preferences = { ...preferences, ...entry.prefs };
       if (entry.kind === "ext_approvals") preferences = { ...preferences, extensions: withApprovals(preferences?.extensions, entry.approvals) };
