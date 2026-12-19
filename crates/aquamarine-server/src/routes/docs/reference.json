@@ -297,7 +297,17 @@
           ],
           "path": "/changes",
           "scope": "any_read",
-          "description": "Records changed since the `since` cursor, up to 500 at a time. Deleted records come back with `record` null. `more` is true when another page waits. When `since` names a change that has since been pruned (changes are kept 90 days), the answer is `reset: true` with no changes: reload everything, then read on from `cursor`."
+          "description": "Records changed since the `since` cursor, up to 500 at a time. Deleted records come back with `record` null. `more` is true when another page waits. When `since` names a change that has since been pruned (changes are kept 90 days), the answer is `reset: true` with no changes: reload everything, then read on from `cursor`. With `active=1` from the app's own session, it also records that the member used a device (see `/presence`)."
+        },
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/presence",
+          "scope": [
+            "read:workspace"
+          ],
+          "description": "The person's presence: `{state, last_seen_at, idle_minutes}`, where `state` is `active`, `idle`, `away`, `asleep`, `in_focus` or `in_meeting`, worked out from when they last used a device, the workday, their running focus session and the current event. `last_seen_at` is null before the first use."
         },
         {
           "verbs": [

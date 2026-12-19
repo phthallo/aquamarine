@@ -21,6 +21,12 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Behaviour:** [working now](behaviour/today/working-now.md).
 - **Proof:** contract cases `working/running-runs-with-steps-and-target` and `working/stop-ends-a-run-and-its-session`; `node script/drive.mjs go today screenshot /tmp/x.png`
 
+### Presence
+- **Reach:** Settings, Notifications, the "Away after" row (hint "Without using any of your devices, in work hours."). The app reports use in the background; there is no other screen.
+- **Route:** `go settings`. `GET /api/v1/presence` (scope `read:workspace`); the app adds `active=1` to `GET /api/v1/changes`.
+- **Behaviour:** [presence](behaviour/shell/presence.md).
+- **Proof:** contract cases `presence/app-use-makes-a-member-active`, `presence/a-token-does-not-count-as-use`, `presence/focus-comes-first` and `presence/idle-minutes-is-a-members-own`; `clients/app/test/presence_heartbeat.test.ts`.
+
 ### Draft notes
 - **Reach:** ask the AI bar to make something; the card under the answer ("Draft", "Keep", "Discard"); the "Draft" bar above an open draft note.
 - **Route:** `go today`, then the AI bar. No route of its own; `PATCH /pages/:id` with `draft`.

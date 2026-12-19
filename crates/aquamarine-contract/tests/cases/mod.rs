@@ -17,6 +17,7 @@ mod live;
 mod mcp;
 mod notifications;
 mod pages;
+mod presence;
 mod projects;
 mod published;
 mod routines;
@@ -52,6 +53,7 @@ pub fn all() -> Vec<Case> {
         tasks::CASES,
         view_feeds::CASES,
         pages::CASES,
+        presence::CASES,
         ink::CASES,
         attachments::CASES,
         calendar::CASES,

@@ -55,6 +55,7 @@ const MEMBER_KEYS: &[&str] = &[
     "digest_at",
     "event_reminder",
     "saved_views",
+    "idle_minutes",
 ];
 
 pub(crate) fn member_key(key: &str) -> bool {
@@ -106,6 +107,7 @@ const INTEGERS: &[&str] = &[
     "default_task_minutes",
     "sync_interval_minutes",
     "double_click_ms",
+    "idle_minutes",
 ];
 const LISTS: &[&str] = &["work_days"];
 /// Hash preferences; only the task filter has a fixed set of keys.
@@ -141,7 +143,7 @@ const JOURNAL_SWEEP: &[&str] = &["off", "17:00", "18:00", "19:00", "20:00", "21:
 pub(crate) const EVENT_REMINDER: &[&str] = &["off", "0", "5", "10", "15", "30", "60"];
 
 /// `Account::Preferences::DEFAULTS`, in its order.
-fn defaults() -> [(&'static str, Value); 48] {
+fn defaults() -> [(&'static str, Value); 49] {
     [
         ("theme", json!("system")),
         ("accent", json!("orange")),
@@ -220,6 +222,9 @@ fn defaults() -> [(&'static str, Value); 48] {
         // The member's saved views by id: each one's name, source, kind
         // and settings (`clients/app/src/views/generic/saved.ts`).
         ("saved_views", json!({})),
+        // How long without use of any device before the member counts as
+        // away (`presence.rs`).
+        ("idle_minutes", json!(120)),
     ]
 }
 
@@ -397,6 +402,7 @@ pub(crate) fn errors(stored: &Value) -> Vec<String> {
         ("default_task_minutes", 5, 240),
         ("sync_interval_minutes", 5, 120),
         ("double_click_ms", 150, 800),
+        ("idle_minutes", 10, 720),
     ] {
         if !(min..=max).contains(&int(key)) {
             add(key, &format!("must be in {min}..{max}"));
@@ -532,7 +538,7 @@ mod tests {
             "custom_css": null
         });
         let prefs = all(&stored);
-        assert_eq!(prefs.len(), 48);
+        assert_eq!(prefs.len(), 49);
         assert_eq!(prefs["saved_views"], json!({}));
         assert_eq!(prefs["ai_after_sealed_send"], "block");
         assert_eq!(prefs["link_style"], "wikilink");

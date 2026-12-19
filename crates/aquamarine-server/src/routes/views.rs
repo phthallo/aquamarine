@@ -19,7 +19,7 @@ use super::tasks::{self, Stored, Ws};
 use super::{projects, routines};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::params::{self, Params};
-use crate::{ApiError, AppState, preferences, recurrence, reports, time};
+use crate::{ApiError, AppState, preferences, presence, recurrence, reports, time};
 
 pub struct ChangesController;
 
@@ -136,6 +136,11 @@ async fn changes(
     };
     let ws = Ws::of(&ctx);
     let mut conn = state.pool.acquire().await?;
+    // `active=1`: the app saw the member use this device since its last
+    // sync (presence.rs). Tokens, runners and extensions don't count.
+    if ctx.session.app() && params.get("active").is_some_and(preferences::boolean) {
+        presence::seen(&mut conn, ws.account_id, ctx.user.id, time::now()).await?;
+    }
     // Every cursor this route and `/me` hand out is one of the workspace's
     // change ids. Once that row is gone, older rows were pruned and the
     // deletions in them can no longer be sent, so the device starts over.

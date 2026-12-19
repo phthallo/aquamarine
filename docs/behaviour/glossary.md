@@ -140,6 +140,8 @@ One paragraph per term. Every document uses these words with these meanings. A w
 
 **Focus session.** A timed period of work, usually on one task, that can be paused, extended and finished. See [focus sessions](focus/focus-sessions.md).
 
+**Presence.** A member's state in a workspace: active, idle, away, asleep, in focus or in a meeting. The server works it out when asked from the member's last use of a device, their running focus session, the calendar, and work hours and quiet hours. See [presence](shell/presence.md).
+
 **Unscheduled.** The status of a task that is not scheduled, stored as `inbox`. The Unscheduled count is the number of such tasks. See [unscheduled tasks](tasks/inbox.md).
 
 **Project.** A named group of tasks with a colour and an optional capture keyword. See [projects](tasks/projects.md).

@@ -440,14 +440,15 @@ async fn create(
         .clamp(1, MAX_PLANNED);
     let started_at = client_time(p.started_at, &ws);
     let id: Uuid = sqlx::query_scalar(
-        "INSERT INTO focus_sessions (account_id, task_id, started_at, planned_minutes, created_at, updated_at) \
-         VALUES ($1, $2, $3, $4, $5, $5) RETURNING id",
+        "INSERT INTO focus_sessions (account_id, task_id, started_at, planned_minutes, created_at, updated_at, user_id) \
+         VALUES ($1, $2, $3, $4, $5, $5, $6) RETURNING id",
     )
     .bind(ws.account_id)
     .bind(task.as_ref().map(|t| t.id))
     .bind(started_at)
     .bind(minutes as i32)
     .bind(now)
+    .bind(ctx.user.id)
     .fetch_one(&mut *tx)
     .await?;
     let mut changes = Changes::new(ws.account_id);

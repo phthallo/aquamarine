@@ -380,7 +380,8 @@ export class Api {
     return this.get<CalendarEvent[]>("/calendar_events", query);
   }
   // `reset`: the server no longer keeps the changes after `since`.
-  changes(since: number) { return this.get<{ cursor: number; changes: Change[]; more?: boolean; reset?: boolean }>("/changes", { since: String(since) }); }
+  // `active`: the member used this device since the last report (presence).
+  changes(since: number, active = false) { return this.get<{ cursor: number; changes: Change[]; more?: boolean; reset?: boolean }>("/changes", active ? { since: String(since), active: "1" } : { since: String(since) }); }
   search(q: string, filters: SearchFilters = {}) { return this.get<SearchResults>("/search", { q, ...filterParams(filters) }); }
 
   // Files added to notes. `query` is the name, or a sealed file's

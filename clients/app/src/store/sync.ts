@@ -10,6 +10,23 @@ import { INK_TYPES, inkChanged } from "../ink/feed";
 import { nextTask } from "../next_task";
 import type { Store } from "../store";
 
+// Presence: the first sync after a key or pointer press tells the server the
+// member used this device, at most once a minute. No timer of its own. The
+// listeners go on at the first sync: a module side effect would stop the
+// bundler merging this chunk.
+const REPORT_EVERY = 60_000;
+let usedAt = 0;
+let reportedAt = -1;
+function usedSinceReport() {
+  if (reportedAt < 0) {
+    reportedAt = 0;
+    for (const type of ["pointerdown", "keydown"]) globalThis.addEventListener?.(type, () => { usedAt = Date.now(); }, { capture: true, passive: true });
+  }
+  if (usedAt <= reportedAt || Date.now() - reportedAt < REPORT_EVERY) return false;
+  reportedAt = Date.now();
+  return true;
+}
+
 export abstract class StoreSync extends StoreSession {
   // The server's live stream. A change notice syncs at once, so the 5 s
   // sync while the window has focus is left out while it is open; the 30 s
@@ -293,8 +310,10 @@ export abstract class StoreSync extends StoreSession {
       // Preferences, onboarding and tag colours come from /me, not the feed.
       let meChanged = false;
       let more = true;
+      let active = usedSinceReport();
       while (more) {
-        const feed = await this.api.changes(this.cursor);
+        const feed = await this.api.changes(this.cursor, active);
+        active = false;
         if (this.stale(generation)) return;
         // The server pruned the changes after this cursor, deletions among
         // them: only a full refresh brings this device back in step.

@@ -51,6 +51,7 @@ pub mod notifications;
 pub mod onboarding;
 pub mod page_ai_comments;
 pub mod pages;
+pub mod presence;
 pub mod projects;
 pub mod published;
 pub mod publishing_domains;

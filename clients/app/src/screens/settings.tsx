@@ -220,6 +220,7 @@ function Notifications(props: { store: Store }) {
       <Show when={on("digest")}>
         <PrefRow store={props.store} name="digest_at" />
       </Show>
+      <PrefRow store={props.store} name="idle_minutes" />
     </div>
   );
 }

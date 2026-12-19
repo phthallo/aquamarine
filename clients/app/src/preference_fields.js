@@ -62,6 +62,7 @@ export const PREFERENCE_GROUPS = [
       { key: "quiet_end", label: "Until", type: "time" },
       { key: "digest", label: "Daily digest", type: "check" },
       { key: "digest_at", label: "Digest at", type: "time" },
+      { key: "idle_minutes", label: "Away after", type: "number", min: 10, max: 720, unit: "min", hint: "Without using any of your devices, in work hours." },
       { key: "sync_interval_minutes", label: "Sync integrations every", type: "number", min: 5, max: 120, unit: "min" }
     ]
   },

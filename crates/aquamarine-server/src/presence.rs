@@ -1,0 +1,341 @@
+//! Presence: whether a member is active, idle, away, asleep, in focus or in
+//! a meeting, worked out when asked from when they last used a device
+//! (`member_presence.last_seen_at`), the workday, the running focus session
+//! and the current event. Only the time of last use is stored.
+use chrono::{NaiveDateTime, NaiveTime, TimeDelta, TimeZone};
+use chrono_tz::Tz;
+use serde_json::Value;
+use sqlx::{PgConnection, Row};
+use uuid::Uuid;
+
+use crate::{preferences, recurrence, time};
+
+/// Use within this long counts as active.
+const ACTIVE: TimeDelta = TimeDelta::minutes(5);
+/// A device that is used writes `last_seen_at` at most this often.
+const WRITE_EVERY: TimeDelta = TimeDelta::minutes(1);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum State {
+    Active,
+    Idle,
+    Away,
+    Asleep,
+    InFocus,
+    InMeeting,
+}
+
+impl State {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            State::Active => "active",
+            State::Idle => "idle",
+            State::Away => "away",
+            State::Asleep => "asleep",
+            State::InFocus => "in_focus",
+            State::InMeeting => "in_meeting",
+        }
+    }
+}
+
+/// One member's presence in one workspace.
+#[derive(Clone, Debug)]
+pub(crate) struct Presence {
+    pub(crate) state: State,
+    pub(crate) last_seen_at: Option<NaiveDateTime>,
+    pub(crate) idle_minutes: i64,
+}
+
+/// Records that member `user` used a device in workspace `account` at `at`.
+/// A row written less than a minute ago is left as it is.
+pub(crate) async fn seen(
+    conn: &mut PgConnection,
+    account: Uuid,
+    user: Uuid,
+    at: NaiveDateTime,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO member_presence (account_id, user_id, last_seen_at) VALUES ($1, $2, $3) \
+         ON CONFLICT (account_id, user_id) DO UPDATE SET last_seen_at = EXCLUDED.last_seen_at \
+         WHERE member_presence.last_seen_at < $4",
+    )
+    .bind(account)
+    .bind(user)
+    .bind(at)
+    .bind(at - WRITE_EVERY)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// The presence of member `user` in workspace `account` at `now`. The
+/// function later work (`context_now`, presence starts) calls.
+pub(crate) async fn of(
+    conn: &mut PgConnection,
+    account: Uuid,
+    user: Uuid,
+    now: NaiveDateTime,
+) -> Result<Presence, sqlx::Error> {
+    let workspace = preferences::of_account(conn, account).await?;
+    let member: Option<Value> = sqlx::query_scalar(
+        "SELECT preferences FROM memberships WHERE account_id = $1 AND user_id = $2",
+    )
+    .bind(account)
+    .bind(user)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let stored = preferences::merge(&workspace, &member.unwrap_or(Value::Null));
+    let last_seen_at: Option<NaiveDateTime> = sqlx::query_scalar(
+        "SELECT last_seen_at FROM member_presence WHERE account_id = $1 AND user_id = $2",
+    )
+    .bind(account)
+    .bind(user)
+    .fetch_optional(&mut *conn)
+    .await?;
+    // A session from before sessions had a member counts for everyone. One
+    // left running past its planned end (auto-extend moves the end) no
+    // longer counts.
+    let focus: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM focus_sessions WHERE account_id = $1 \
+         AND ended_at IS NULL AND (user_id = $2 OR user_id IS NULL) \
+         AND started_at + make_interval(mins => planned_minutes) > $3)",
+    )
+    .bind(account)
+    .bind(user)
+    .bind(now)
+    .fetch_one(&mut *conn)
+    .await?;
+    let zone = time::zone_of(&stored);
+    let meeting = in_event(conn, account, zone, now).await?;
+    let idle_minutes = preferences::integer(&preferences::get(&stored, "idle_minutes"));
+    let state = decide(&Inputs {
+        now,
+        zone,
+        last_seen_at,
+        idle: TimeDelta::minutes(idle_minutes),
+        focus,
+        meeting,
+        working: working(&stored, zone, now),
+        night: clock(&stored, "quiet_start").zip(clock(&stored, "quiet_end")),
+    });
+    Ok(Presence {
+        state,
+        last_seen_at,
+        idle_minutes,
+    })
+}
+
+/// Whether a timed event of the workspace is on at `now`. Events have no
+/// attendees, so an event counts for every member.
+async fn in_event(
+    conn: &mut PgConnection,
+    account: Uuid,
+    zone: Tz,
+    now: NaiveDateTime,
+) -> Result<bool, sqlx::Error> {
+    let until = now + TimeDelta::seconds(1);
+    let rows = sqlx::query(
+        "SELECT starts_at, ends_at, recurrence, excluded_dates, timezone FROM calendar_events \
+         WHERE account_id = $1 AND task_id IS NULL AND NOT all_day AND starts_at < $3 \
+         AND (recurrence IS NOT NULL OR ends_at > $2)",
+    )
+    .bind(account)
+    .bind(now)
+    .bind(until)
+    .fetch_all(conn)
+    .await?;
+    for row in rows {
+        let timezone: Option<String> = row.try_get("timezone")?;
+        let recurrence: Option<String> = row.try_get("recurrence")?;
+        let excluded: String = row.try_get("excluded_dates")?;
+        let on = recurrence::occurrences(
+            recurrence.as_deref(),
+            &excluded,
+            (row.try_get("starts_at")?, row.try_get("ends_at")?),
+            (now, until),
+            recurrence::zone(timezone.as_deref(), zone),
+        );
+        if !on.is_empty() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn clock(stored: &Value, key: &str) -> Option<NaiveTime> {
+    NaiveTime::parse_from_str(&preferences::text(&preferences::get(stored, key)), "%H:%M").ok()
+}
+
+/// Whether `now` falls in the workday: a work day, between "Work starts"
+/// and "Work ends", in the workspace's zone.
+fn working(stored: &Value, zone: Tz, now: NaiveDateTime) -> bool {
+    let local = zone.from_utc_datetime(&now).naive_local();
+    let (Some(start), Some(end)) = (clock(stored, "work_start"), clock(stored, "work_end")) else {
+        return false;
+    };
+    preferences::work_day(stored, local.date()) && start <= local.time() && local.time() < end
+}
+
+struct Inputs {
+    now: NaiveDateTime,
+    zone: Tz,
+    last_seen_at: Option<NaiveDateTime>,
+    idle: TimeDelta,
+    focus: bool,
+    meeting: bool,
+    working: bool,
+    /// The member's night, from the quiet hours' times (whether or not
+    /// quiet hours hold notifications); an end before the start is the
+    /// next day's.
+    night: Option<(NaiveTime, NaiveTime)>,
+}
+
+/// Focus comes first, then a meeting for a member who used a device within
+/// the idle time, then use: active within five minutes, idle within the
+/// idle time in work hours, asleep at night, away else.
+fn decide(i: &Inputs) -> State {
+    if i.focus {
+        return State::InFocus;
+    }
+    let since = i.last_seen_at.map(|at| i.now - at);
+    if i.meeting && since.is_some_and(|s| s < i.idle) {
+        return State::InMeeting;
+    }
+    if since.is_some_and(|s| s < ACTIVE) {
+        return State::Active;
+    }
+    let local = i.zone.from_utc_datetime(&i.now).time();
+    let asleep = i.night.is_some_and(|(from, until)| {
+        if from <= until {
+            from <= local && local < until
+        } else {
+            local >= from || local < until
+        }
+    });
+    if asleep {
+        return State::Asleep;
+    }
+    if i.working && since.is_some_and(|s| s < i.idle) {
+        return State::Idle;
+    }
+    State::Away
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::NaiveDate;
+
+    fn at(h: u32, m: u32) -> NaiveDateTime {
+        NaiveDate::from_ymd_opt(2026, 12, 21)
+            .unwrap()
+            .and_hms_opt(h, m, 0)
+            .unwrap()
+    }
+
+    fn inputs(now: NaiveDateTime, seen: Option<NaiveDateTime>) -> Inputs {
+        Inputs {
+            now,
+            zone: chrono_tz::UTC,
+            last_seen_at: seen,
+            idle: TimeDelta::minutes(120),
+            focus: false,
+            meeting: false,
+            working: true,
+            night: Some((
+                NaiveTime::from_hms_opt(22, 0, 0).unwrap(),
+                NaiveTime::from_hms_opt(7, 0, 0).unwrap(),
+            )),
+        }
+    }
+
+    #[test]
+    fn reads_use_against_the_idle_time_and_the_workday() {
+        let cases = [
+            (
+                "used a minute ago",
+                inputs(at(10, 0), Some(at(9, 59))),
+                State::Active,
+            ),
+            (
+                "used an hour ago",
+                inputs(at(10, 0), Some(at(9, 0))),
+                State::Idle,
+            ),
+            (
+                "used three hours ago",
+                inputs(at(13, 0), Some(at(10, 0))),
+                State::Away,
+            ),
+            ("never used", inputs(at(10, 0), None), State::Away),
+            (
+                "an hour ago, after work",
+                Inputs {
+                    working: false,
+                    ..inputs(at(19, 0), Some(at(18, 0)))
+                },
+                State::Away,
+            ),
+            (
+                "at night",
+                inputs(at(23, 30), Some(at(23, 0))),
+                State::Asleep,
+            ),
+            (
+                "at night, past midnight",
+                inputs(at(3, 0), Some(at(1, 0))),
+                State::Asleep,
+            ),
+            (
+                "using it at night",
+                inputs(at(23, 30), Some(at(23, 28))),
+                State::Active,
+            ),
+        ];
+        for (name, i, want) in cases {
+            assert_eq!(decide(&i), want, "{name}");
+        }
+    }
+
+    #[test]
+    fn focus_and_meetings_come_before_use() {
+        let both = Inputs {
+            focus: true,
+            meeting: true,
+            ..inputs(at(10, 0), Some(at(10, 0)))
+        };
+        assert_eq!(decide(&both), State::InFocus);
+        let meeting = Inputs {
+            meeting: true,
+            ..inputs(at(10, 0), Some(at(10, 0)))
+        };
+        assert_eq!(decide(&meeting), State::InMeeting);
+    }
+
+    #[test]
+    fn a_meeting_does_not_count_for_a_member_who_is_away() {
+        let gone = Inputs {
+            meeting: true,
+            ..inputs(at(14, 0), Some(at(9, 0)))
+        };
+        assert_eq!(decide(&gone), State::Away);
+        let never = Inputs {
+            meeting: true,
+            ..inputs(at(14, 0), None)
+        };
+        assert_eq!(decide(&never), State::Away);
+    }
+
+    #[test]
+    fn counts_the_workday_in_the_workspace_zone() {
+        let stored = serde_json::json!({ "timezone": "Australia/Sydney" });
+        let zone = time::zone_of(&stored);
+        // 23:00 UTC on Sunday is 10:00 on Monday in Sydney.
+        let now = NaiveDate::from_ymd_opt(2026, 12, 20)
+            .unwrap()
+            .and_hms_opt(23, 0, 0)
+            .unwrap();
+        assert!(working(&stored, zone, now));
+        assert!(!working(&stored, zone, now + TimeDelta::hours(8)));
+    }
+}
