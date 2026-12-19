@@ -235,10 +235,11 @@ async fn listen(pool: PgPool) {
             tokio::time::sleep(RECONNECT).await;
             continue;
         }
-        HUB.heard.send_replace(true);
         // Whatever was written while nothing listened reaches no stream, so
-        // the open ones sync once.
+        // the open ones sync once. Sent before `heard`, so a stream waiting
+        // to say `ready` does not also get it.
         let _ = HUB.sender.send(Notice::Missed);
+        HUB.heard.send_replace(true);
         loop {
             match listener.try_recv().await {
                 Ok(Some(first)) => {
@@ -392,7 +393,14 @@ fn events(live: Live) -> impl Stream<Item = Result<Event, Infallible>> {
             // on `ready` misses nothing; a stream that waits longer gets a
             // `missed` event when the listener starts.
             let mut heard = HUB.heard.subscribe();
-            let _ = tokio::time::timeout(LISTEN_WAIT, heard.wait_for(|up| *up)).await;
+            let up = tokio::time::timeout(LISTEN_WAIT, heard.wait_for(|up| *up))
+                .await
+                .is_ok_and(|waited| waited.is_ok());
+            // The sync on `ready` covers what was queued before it, such as
+            // the `missed` the listener sent when it started.
+            if up {
+                live.receiver = HUB.sender.subscribe();
+            }
             let event = Event::default().event("ready").data("{}");
             return Some((Ok(event), live));
         }
