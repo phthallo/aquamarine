@@ -23,6 +23,7 @@ pub(crate) mod in_place;
 pub(crate) mod people_pages;
 pub(crate) mod research;
 pub(crate) mod resurfacing;
+pub(crate) mod studio_agents;
 pub(crate) mod study_agents;
 pub(crate) mod task_agents;
 
@@ -688,11 +689,12 @@ pub(super) fn tools() -> Vec<Tool> {
         tool(
             "notes_add_card",
             "write:notes",
-            "Add a card to a canvas (a note that notes_get answers with `canvas`): a text card with `text`, or a card showing a note with `note_id`. The card goes beside the canvas's cards, covering none of them. Answers the canvas as notes_get does; the new card is the last.",
+            "Add a card to a canvas (a note that notes_get answers with `canvas`): a text card with `text`, a card showing a note with `note_id`, or a card showing a workspace file, such as an image, with `file`. The card goes beside the canvas's cards, covering none of them. Answers the canvas as notes_get does; the new card is the last.",
             json!({
                 "id": id,
                 "text": { "type": "string", "description": "Markdown for a text card" },
                 "note_id": { "type": "string", "description": "The note a note card shows" },
+                "file": { "type": "string", "description": "The name of the workspace file a file card shows, such as a Studio reference's `file`" },
             }),
             &["id"],
         ),
@@ -1505,14 +1507,37 @@ fn text_card(text: &str) -> Map<String, Value> {
     card
 }
 
-/// The card a `notes_add_card` call adds: a text card for `text`, or a
-/// card showing the note `note_id`.
+/// The card a `notes_add_card` call adds: a text card for `text`, a card
+/// showing the note `note_id`, or a card showing the workspace file `file`.
 async fn new_card(
     conn: &mut PgConnection,
     ws: &Ws,
     keys: Option<&Keys>,
     args: &Map<String, Value>,
 ) -> Result<Map<String, Value>, ApiError> {
+    if present(args, "file") {
+        if present(args, "text") || present(args, "note_id") {
+            return Err(refused("give one of text, note_id or file"));
+        }
+        // A sealed file's name is sealed too, so only a plain one is found.
+        let name: Option<String> = sqlx::query_scalar(
+            "SELECT name FROM attachments WHERE account_id = $1 AND NOT sealed \
+             AND lower(name) = lower($2)",
+        )
+        .bind(ws.account_id)
+        .bind(text(args, "file"))
+        .fetch_optional(&mut *conn)
+        .await?;
+        let Some(name) = name else {
+            return Err(refused("file names no file in this workspace"));
+        };
+        let mut card = Map::new();
+        card.insert("type".into(), json!("file"));
+        card.insert("file".into(), json!(name));
+        card.insert("width".into(), json!(FILE_CARD));
+        card.insert("height".into(), json!(FILE_CARD));
+        return Ok(card);
+    }
     match (present(args, "text"), present(args, "note_id")) {
         (true, true) => Err(refused("give text or note_id, not both")),
         (false, false) => Err(refused("give text or note_id")),
@@ -1543,6 +1568,9 @@ async fn new_card(
         }
     }
 }
+
+/// A file card's width and height, as Studio's moodboards place images.
+const FILE_CARD: i64 = 320;
 
 /// The smallest card the app's `resizeNode` leaves.
 const MIN_CARD: (i64, i64) = (60, 40);

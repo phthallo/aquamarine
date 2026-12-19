@@ -1,0 +1,23 @@
+{
+  "slug": "moodboard-offers",
+  "name": "Moodboard offers",
+  "kind": "notes",
+  "description": "New library images on the moodboards that share their tag",
+  "tier": "ask",
+  "workflows": [
+    {
+      "id": "moodboard_offers",
+      "name": "Moodboard offers",
+      "purpose": "offer new library images to moodboards",
+      "tool": "moodboard_offers",
+      "tool_arguments": {},
+      "saves": false,
+      "fetches": false,
+      "runs_on": "server",
+      "trigger": "interval",
+      "every_hours": 1,
+      "starts": [{ "kind": "interval", "every_hours": 1 }],
+      "conditions": null
+    }
+  ]
+}

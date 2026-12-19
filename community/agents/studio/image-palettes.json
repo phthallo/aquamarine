@@ -1,0 +1,23 @@
+{
+  "slug": "image-palettes",
+  "name": "Image palettes",
+  "kind": "notes",
+  "description": "A palette or palette tag for each new library image",
+  "tier": "ask",
+  "workflows": [
+    {
+      "id": "image_palettes",
+      "name": "Image palettes",
+      "purpose": "find palettes for new library images",
+      "tool": "image_palettes",
+      "tool_arguments": {},
+      "saves": false,
+      "fetches": false,
+      "runs_on": "server",
+      "trigger": "interval",
+      "every_hours": 1,
+      "starts": [{ "kind": "interval", "every_hours": 1 }],
+      "conditions": null
+    }
+  ]
+}

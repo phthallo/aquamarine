@@ -27,5 +27,7 @@
   { "slug": "people-pages", "name": "People pages", "kind": "people", "path": "people/people-pages.json", "description": "Last talked on People, from the notes that mention them" },
   { "slug": "lecture-flashcards", "name": "Lecture flashcards", "kind": "notes", "path": "study/lecture-flashcards.json", "description": "Draft flashcards from terms defined in lecture notes" },
   { "slug": "exam-practice", "name": "Exam practice", "kind": "tasks", "path": "study/exam-practice.json", "description": "A practice quiz 3 days before each exam" },
-  { "slug": "study-sessions", "name": "Study sessions", "kind": "tasks", "path": "study/study-sessions.json", "description": "Times for study sessions and practice quizzes" }
+  { "slug": "study-sessions", "name": "Study sessions", "kind": "tasks", "path": "study/study-sessions.json", "description": "Times for study sessions and practice quizzes" },
+  { "slug": "image-palettes", "name": "Image palettes", "kind": "notes", "path": "studio/image-palettes.json", "description": "A palette or palette tag for each new library image" },
+  { "slug": "moodboard-offers", "name": "Moodboard offers", "kind": "notes", "path": "studio/moodboard-offers.json", "description": "New library images on the moodboards that share their tag" }
 ]

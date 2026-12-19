@@ -13,6 +13,8 @@ pub const CASES: &[Case] = &[
     case("audience-agents/study-lecture-cards", lecture_cards),
     case("audience-agents/study-exam-practice", exam_practice),
     case("audience-agents/study-sessions", study_sessions),
+    case("audience-agents/studio-image-palettes", image_palettes),
+    case("audience-agents/studio-moodboard-offers", moodboard_offers),
 ];
 
 fn uuid(text: &str) -> Result<Uuid, String> {
@@ -281,5 +283,204 @@ fn study_sessions(env: &Env) -> Outcome {
     }) {
         return Err(format!("a session has no time: {offers:?}"));
     }
+    stays_dismissed(env, &ws, &workflow, &offers[0])
+}
+
+/// 4×4 PNGs: three columns #1d3557 and one #e63946, and two columns
+/// #2a9d8f and two #e9c46a.
+const DUSK_PNG: &[u8] = &[
+    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 4, 0, 0, 0, 4, 8, 2, 0,
+    0, 0, 38, 147, 9, 41, 0, 0, 0, 19, 73, 68, 65, 84, 120, 218, 99, 144, 53, 13, 135, 160, 103,
+    150, 110, 12, 196, 113, 0, 81, 211, 13, 129, 249, 143, 225, 242, 0, 0, 0, 0, 73, 69, 78, 68,
+    174, 66, 96, 130,
+];
+const HARBOUR_PNG: &[u8] = &[
+    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 4, 0, 0, 0, 4, 8, 2, 0,
+    0, 0, 38, 147, 9, 41, 0, 0, 0, 21, 73, 68, 65, 84, 120, 218, 99, 208, 154, 219, 15, 68, 47,
+    143, 100, 1, 17, 3, 113, 28, 0, 183, 154, 27, 105, 17, 164, 124, 55, 0, 0, 0, 0, 73, 69, 78,
+    68, 174, 66, 96, 130,
+];
+
+const REFERENCES: &str = "/extensions/studio/records/references";
+
+/// A library image: the file uploaded, then a reference showing it.
+fn reference(ws: &Workspace, title: &str, png: &[u8], tags: &[&str]) -> Result<String, String> {
+    let made = super::attachments::upload(
+        ws,
+        &Uuid::new_v4().to_string(),
+        &format!("{title}.png"),
+        "image/png",
+        png,
+    )?;
+    made.status(201)?;
+    let file = made.at("/name").clone();
+    ws.create(
+        REFERENCES,
+        json!({ "data": { "title": title, "file": file, "kind": "photo" }, "tags": tags }),
+    )
+}
+
+/// A sealed reference, which the server can't read.
+fn sealed_reference(env: &Env, ws: &Workspace) -> Outcome {
+    env.exec(
+        sqlx::query(
+            "INSERT INTO extension_records (account_id, extension_id, collection, ciphertext, \
+             key_version, created_at, updated_at) \
+             VALUES ($1, 'studio', 'references', 'sealed', 1, now(), now())",
+        )
+        .bind(ws.account_id),
+    )?;
+    Ok(())
+}
+
+/// A new image whose colours match a saved palette is offered that
+/// palette's name as a tag, keeping its other tags once accepted. One no
+/// palette matches is offered its colours as a palette named after it. A
+/// sealed reference is counted.
+fn image_palettes(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    super::extensions::install(&ws, "studio")?;
+    ws.create(
+        "/extensions/studio/records/palettes",
+        json!({ "data": { "name": "Harbour", "colors": ["#2b9e90 Sea", "#e8c36b Sand", "#264653"] } }),
+    )?;
+    let dusk = reference(&ws, "Dusk street", DUSK_PNG, &[])?;
+    let harbour = reference(&ws, "Harbour wall", HARBOUR_PNG, &["photos"])?;
+    sealed_reference(env, &ws)?;
+    let workflow = pass(&ws, "Image palettes", "image_palettes")?;
+    let done = run(&ws, &workflow)?;
+    let want = "1 image tagged with a palette, 1 new palette. 1 encrypted images skipped.";
+    if done["reply"].as_str() != Some(want) {
+        return Err(format!("the run answered {done}"));
+    }
+    let palettes = waiting(&ws, "studio_palettes_add")?;
+    let [palette] = palettes.as_slice() else {
+        return Err(format!("not one palette offer: {palettes:?}"));
+    };
+    let want = json!({ "name": "Dusk street", "colors": ["#1d3557 Dark blue", "#e63946 Red"] });
+    if palette["arguments"] != want {
+        return Err(format!("not the image's colours: {palette} for {dusk}"));
+    }
+    let tags = waiting(&ws, "studio_references_update")?;
+    let [tag] = tags.as_slice() else {
+        return Err(format!("not one tag offer: {tags:?}"));
+    };
+    if tag["arguments"] != json!({ "id": harbour, "tags": ["photos", "Harbour"] }) {
+        return Err(format!("not the palette's tag: {tag}"));
+    }
+    ws.post(
+        "/ai/actions/batch",
+        json!({ "ids": [tag["id"]], "decision": "accept" }),
+    )?
+    .ok()?;
+    ws.get(&format!("{REFERENCES}/{harbour}"))?
+        .same("/tags", json!(["photos", "harbour"]))?;
+    stays_dismissed(env, &ws, &workflow, palette)
+}
+
+/// A new image is offered to each board whose library tag it has, as a
+/// file card on the board's canvas. A board whose canvas shows it already,
+/// a board with another tag, and an untagged image get nothing; a sealed
+/// canvas is counted. A file the workspace doesn't hold is refused.
+fn moodboard_offers(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    super::extensions::install(&ws, "studio")?;
+    let boards = "/extensions/studio/records/boards";
+    let canvas = |title: &str, body: Value| {
+        ws.create(
+            "/pages",
+            json!({ "title": title, "kind": "canvas", "body": body.to_string() }),
+        )
+    };
+    let harbour = reference(&ws, "Harbour wall", HARBOUR_PNG, &["Coast"])?;
+    reference(&ws, "Dusk street", DUSK_PNG, &["coast"])?;
+    reference(&ws, "Untagged", DUSK_PNG, &[])?;
+    let wall_file = ws
+        .get(&format!("{REFERENCES}/{harbour}"))?
+        .at("/data/file")
+        .clone();
+    let open = canvas("Coast", json!({ "nodes": [], "edges": [] }))?;
+    ws.create(
+        boards,
+        json!({ "data": { "title": "Coast", "tag": "coast", "note_id": open } }),
+    )?;
+    let shown = canvas(
+        "Coast again",
+        json!({ "nodes": [{ "id": "a", "type": "file", "file": wall_file, "x": 0, "y": 0,
+            "width": 320, "height": 320 }], "edges": [] }),
+    )?;
+    ws.create(
+        boards,
+        json!({ "data": { "title": "Coast again", "tag": "Coast", "note_id": shown } }),
+    )?;
+    let forest = canvas("Forest", json!({ "nodes": [], "edges": [] }))?;
+    ws.create(
+        boards,
+        json!({ "data": { "title": "Forest", "tag": "forest", "note_id": forest } }),
+    )?;
+    let sealed: Uuid = env.insert(
+        sqlx::query(
+            "INSERT INTO pages (account_id, title, body, kind, ciphertext, key_version, created_at, updated_at) \
+             VALUES ($1, '', '', 'canvas', 'sealed', 1, now(), now()) RETURNING id",
+        )
+        .bind(ws.account_id),
+    )?;
+    ws.create(
+        boards,
+        json!({ "data": { "title": "Sealed", "tag": "coast", "note_id": sealed.to_string() } }),
+    )?;
+    let workflow = pass(&ws, "Moodboard offers", "moodboard_offers")?;
+    let done = run(&ws, &workflow)?;
+    let want = "3 images offered to moodboards. 1 encrypted moodboards skipped.";
+    if done["reply"].as_str() != Some(want) {
+        return Err(format!("the run answered {done}"));
+    }
+    let mut offers = waiting(&ws, "notes_add_card")?;
+    offers.sort_by_key(|o| {
+        (
+            o["arguments"]["id"] == json!(open),
+            o["arguments"]["file"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string(),
+        )
+    });
+    let got: Vec<&Value> = offers.iter().map(|o| &o["arguments"]).collect();
+    let want = [
+        json!({ "id": shown, "file": "Dusk street.png" }),
+        json!({ "id": open, "file": "Dusk street.png" }),
+        json!({ "id": open, "file": "Harbour wall.png" }),
+    ];
+    if got != want.iter().collect::<Vec<_>>() {
+        return Err(format!(
+            "not the tagged images on the coast boards: {got:?}"
+        ));
+    }
+    ws.post(
+        "/ai/actions/batch",
+        json!({ "ids": [offers[2]["id"]], "decision": "accept" }),
+    )?
+    .ok()?;
+    let cards = ws.get(&format!("/pages/{open}"))?;
+    let body: Value =
+        serde_json::from_str(cards.at("/body").as_str().unwrap_or_default()).unwrap_or_default();
+    let card = &body["nodes"][0];
+    if card["type"] != json!("file")
+        || card["file"] != json!("Harbour wall.png")
+        || card["width"] != json!(320)
+    {
+        return Err(format!("not a file card for the image: {body}"));
+    }
+    let refused = super::mcp::rpc(
+        &ws,
+        &ws.token,
+        "tools/call",
+        json!({ "name": "notes_add_card", "arguments": { "id": open, "file": "Missing.png" } }),
+    )?;
+    refused.same("/result/isError", json!(true))?;
+    refused.same(
+        "/result/content/0/text",
+        json!("file names no file in this workspace"),
+    )?;
     stays_dismissed(env, &ws, &workflow, &offers[0])
 }
