@@ -242,12 +242,20 @@ async function providerUsable(store: Store) {
   }
 }
 
-// Whether this device can run a device workflow: AI on, synced, and the
-// notes key held where notes are end-to-end encrypted.
+// Whether this device can run a device workflow whose steps are all tools:
+// synced, and the notes key held where notes are end-to-end encrypted.
 async function ready(store: Store) {
-  if (!store.signedIn || !store.hasWorkspace || !store.aiEnabled || !store.syncedAt) return false;
+  if (!store.signedIn || !store.hasWorkspace || !store.syncedAt) return false;
   return !(await notesSealed(store)) || store.holdsNotesKey;
 }
+
+// Whether this device can also run one that asks a model: AI on and the
+// provider reachable from here.
+const modelUsable = async (store: Store) => store.aiEnabled && (await providerUsable(store));
+
+// A workflow of one tool, or of steps that are all tools, asks no model, so
+// it runs with AI off, as on the server.
+const modelFree = (w: Workflow) => (w.steps?.length ? w.steps.every((s) => s.kind === "tool") : w.tool != null);
 
 // Starts a device workflow's run that this device drives, with this
 // device's notes, and for an extension's workflow the context its tools
@@ -286,7 +294,7 @@ export const onDevice = (w: Workflow) => w.runs_on === "device";
 // the server start the run, which reads only what it can open itself.
 export async function startWorkflowRun(store: Store, w: Workflow) {
   const sealed = await notesSealed(store);
-  if (!onDevice(w) || (sealed && !store.holdsNotesKey) || !(await providerUsable(store))) return (await store.api.runWorkflow(w.id)).run_id;
+  if (!onDevice(w) || (sealed && !store.holdsNotesKey) || !(modelFree(w) || (await providerUsable(store)))) return (await store.api.runWorkflow(w.id)).run_id;
   return (await startDeviceRun(store, w.id, w.last_run?.status === "done" ? w.last_run.at : null, w.device_context)).run_id;
 }
 
@@ -299,10 +307,14 @@ export async function runDueWorkflows(store: Store) {
   checking = true;
   const generation = store.generation;
   try {
-    // Not claimed at all when the provider can't be called from here.
-    if (!(await providerUsable(store))) return;
+    // Without a usable model, only the workflows that ask none are claimed.
+    let free: Set<string> | null = null;
     for (const due of await store.api.dueWorkflows()) {
-      if (store.stale(generation) || !(await providerUsable(store))) return;
+      if (store.stale(generation)) return;
+      if (!(await modelUsable(store))) {
+        free ??= new Set((await store.api.workflows()).filter(modelFree).map((w) => w.id));
+        if (!free.has(due.id)) continue;
+      }
       let claim: Awaited<ReturnType<typeof store.api.claimWorkflow>>;
       try {
         claim = await store.api.claimWorkflow(due.id);
@@ -331,7 +343,9 @@ export function watchDeviceWorkflows(store: Store) {
   // server has no such route.
   async function report() {
     const session = `${store.token}|${store.accountId}`;
-    const runs = (await ready(store)) && (await providerUsable(store));
+    // A workflow that asks no model can't hold a key copy, so the server's
+    // fallback, which this report decides, never runs one.
+    const runs = (await ready(store)) && (await modelUsable(store));
     const state = `${session}|${runs}`;
     if (sent === state) return;
     // Android stops a backgrounded app, so the phone takes runs only while

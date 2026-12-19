@@ -340,13 +340,18 @@ describe("device workflows", () => {
   });
 
   // A due workflow with `steps`, run against the OpenAI format's answers.
-  async function runSteps(steps: unknown[], refusedSteps?: Record<number, string>) {
+  // `aiOff`: the member's AI is off and no provider is set up, and a due
+  // workflow with instructions waits beside it.
+  async function runSteps(steps: unknown[], refusedSteps?: Record<number, string>, aiOff = false) {
     const server = fakeServer({
-      workflows: [{ ...due, id: "d1", name: "Party", instructions: null, steps, since: null }],
+      workflows: [
+        { ...due, id: "d1", name: "Party", instructions: null, steps, since: null },
+        ...(aiOff ? [{ ...due, id: "d2", name: "Brief", instructions: "Summarise" }] : [])
+      ],
       providerKey: { kind: "openai", base_url: "https://api.openai.com/v1", model: "m", api_key: "sk-test-secret" },
       refusedSteps
     });
-    const ai = fakeAi(server, [], { saved: true, aiProviders: [provider("openai", "https://api.openai.com/v1")] });
+    const ai = fakeAi(server, [], { saved: true, aiProviders: aiOff ? [] : [provider("openai", "https://api.openai.com/v1")] });
     const toProvider: any[] = [];
     const fetch: typeof ai.fetch = (input: unknown, init?: any) => {
       if (String(input).startsWith("https://s/")) return ai.fetch(input, init);
@@ -354,12 +359,13 @@ describe("device workflows", () => {
       return Promise.resolve(Response.json(formats[1].answers[1]));
     };
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
-    server.me.user.ai_enabled = true;
+    server.me.user.ai_enabled = !aiOff;
     await store.refresh();
     await runDueWorkflows(store);
     store.stop();
     const sent = (path: string) => server.state.requests.filter((r: { method: string; path: string }) => r.method === "POST" && r.path === path).map((r: { body: unknown }) => r.body);
-    return { toProvider, calls: sent("/ai/runs/wr1/tool_calls"), finished: sent("/ai/runs/wr1/finish") };
+    const claimed = server.state.requests.filter((r: { method: string; path: string }) => r.method === "POST" && r.path.endsWith("/claim")).map((r: { path: string }) => r.path);
+    return { toProvider, claimed, calls: sent("/ai/runs/wr1/tool_calls"), finished: sent("/ai/runs/wr1/finish") };
   }
 
   it("walks a workflow's steps in order: a tool step is one call with its index and the outputs it was filled with, an AI step tells the model its filled instructions, and the reply lists each step", async () => {
@@ -376,11 +382,13 @@ describe("device workflows", () => {
     expect(finished).toEqual([{ reply: "Step 1: tasks_create done\nStep 2: Added a task to call Anna.\nStep 3: notes_append done", failed: false, error: null }]);
   });
 
-  it("fails a run of steps with the server's refusal of a tool step, after the steps before it, asking no model for tool steps alone", async () => {
-    const { toProvider, calls, finished } = await runSteps(
+  it("with AI off and no model, claims only a workflow of tool steps, and fails its run with the server's refusal of a tool step after the steps before it", async () => {
+    const { toProvider, claimed, calls, finished } = await runSteps(
       [{ kind: "tool", tool: "tasks_create", arguments: { title: "Plan" } }, { kind: "tool", tool: "notes_append", arguments: { date: "today", text: "{{step 1}}" } }],
-      { 1: "Step 2's arguments are not the saved ones with the earlier outputs filled in" }
+      { 1: "Step 2's arguments are not the saved ones with the earlier outputs filled in" },
+      true
     );
+    expect(claimed).toEqual(["/workflows/d1/claim"]);
     expect(toProvider).toEqual([]);
     expect(calls).toHaveLength(2);
     expect(finished).toEqual([{ reply: null, failed: true, error: "Step 1: tasks_create done\nStep 2 stopped: Step 2's arguments are not the saved ones with the earlier outputs filled in" }]);
