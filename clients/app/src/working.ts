@@ -17,6 +17,8 @@ export interface WorkItem {
   at: string;
   target: { kind: "task" | "note"; id: string } | null;
   ran_on: RanOn | null;
+  // The agent that handed the task on (G36), with the shared plan note.
+  handed_by?: { name: string; plan_id: string | null };
   run_number?: number;
   next_at?: string;
   // The summaries of the changes the run has made, oldest first.

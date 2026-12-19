@@ -118,6 +118,9 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Behaviour:** [reviewer](behaviour/ai/reviewer.md).
 - **Proof:** `needs_you.test.tsx`; contract case `reviewer/holds-repeated-and-stale-sets`; `node script/drive.mjs seed --agents-night`, then `go today click 'Needs you 4' click Show screenshot /tmp/x.png`
 
+### Agent handoffs
+- **Behaviour:** [agents working together](behaviour/ai/agents.md).
+
 ### Activity
 - **Reach:** optional sidebar item Activity ("Show hidden"); palette "Go" row; the notifications popover's "All activity" link; the Activity widget's "Open Activity"; MCP `activity_list` and the resource `aquamarine://activity`. Receipts of every change by writer, with filter chips, a "While you were away" chip, search, "Show more", Undo where it can work and a details sheet.
 - **Route:** `go activity`

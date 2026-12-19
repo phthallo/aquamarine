@@ -74,6 +74,8 @@ One paragraph per term. Every document uses these words with these meanings. A w
 
 **Weekly agent report.** A draft note "Week to <date>" in System/Agents/Weekly, written on Sunday from 18:00 in the workspace's time zone, with each agent's week in counts and tokens and the agents whose changes were kept under half. A notification "Agents this week" opens it. It needs no AI. See [agents screen](ai/agents-screen.md#the-weekly-agent-report).
 
+**Handoff.** One agent giving a task to another of the same member's agents, with a written plan. Only a run of an agent's workflow can do it, with the tool `tasks_hand_off`. The task is reassigned, the plan goes into a shared note in System/Handoffs, and the receiving agent's assigned-tasks workflow starts at once. A chain has at most 2 handoffs. See [agents](ai/agents.md).
+
 **Receipt.** One line of [Activity](shell/activity.md): the changes one writer made in one save of the change log, or one AI run's or MCP call's changes. It names the writer, the time and the records touched, and carries Undo where that can work. A write made through MCP answers the id of its receipt as `receipt_id`.
 
 **Reviewer.** A standing agent that looks at another agent's set of changes when its run ends. On Auto it holds back a set that is stale or already waiting, and shows a set inside an older one when both change the same records. It never accepts or dismisses a change, and each hold has an Undo in Activity. See [reviewer](ai/reviewer.md).

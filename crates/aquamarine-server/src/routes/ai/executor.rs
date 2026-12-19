@@ -587,6 +587,7 @@ async fn apply_logged(
         session,
         action.workflow_name.as_deref(),
     );
+    writes.run = action.ai_run_id;
     let ran = run_workspace(conn, ws, session, &mut writes, tool, args, sealed).await;
     let (reply, undo) = match ran {
         Ok(Some(done)) => done,
@@ -726,6 +727,16 @@ async fn run_workspace(
     if let Some(Value::Object(fields)) = undo.as_mut() {
         let digest = stamp(conn, ws, &Value::Object(fields.clone())).await?;
         fields.insert("stamp".into(), json!(digest));
+    }
+    // Undo gives the task back and stops the run the handoff started if it
+    // has not begun; one that has begun goes on.
+    if name == workspace::handoff::TOOL
+        && let (Some(Value::Object(fields)), Some(run)) = (
+            undo.as_mut(),
+            reply.structured.as_ref().and_then(|r| r.get("run_id")),
+        )
+    {
+        fields.insert("run".into(), run.clone());
     }
     if name == "meetings_tasks" {
         undo = meeting_links(conn, ws.account_id, writes, args, reply.structured.as_ref()).await?;
@@ -927,8 +938,13 @@ async fn snapshot(
                 },
             })
         }
-        "tasks_update" | "tasks_complete" | "tasks_reopen" | "tasks_pause" | "tasks_resume"
-        | "tasks_unschedule" => {
+        "tasks_update"
+        | "tasks_complete"
+        | "tasks_reopen"
+        | "tasks_pause"
+        | "tasks_resume"
+        | "tasks_unschedule"
+        | workspace::handoff::TOOL => {
             // Locked until the change is saved, so the undo puts back what
             // the change wrote over.
             let task = tasks::find_for_update(conn, ws, id).await?;
@@ -1663,6 +1679,13 @@ async fn revert(
                     .await?;
             for task in spawned {
                 tasks::destroy_task(conn, changes, task).await?;
+            }
+            if let Some(run) = undo
+                .get("run")
+                .and_then(Value::as_str)
+                .and_then(|r| Uuid::parse_str(r).ok())
+            {
+                super::agent::cancel_queued(conn, run).await?;
             }
         }
         Some("destroy_task") => {

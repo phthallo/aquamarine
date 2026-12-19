@@ -78,6 +78,10 @@ function Row(props: { store: Store; nav: Nav; item: WorkItem; compact: boolean; 
       steps={steps()}
       earlierSteps={item().step_count - steps().length}
       compact={props.compact}
+      from={item().handed_by && {
+        name: item().handed_by!.name,
+        onPlan: item().handed_by!.plan_id ? () => props.nav.page(item().handed_by!.plan_id!) : undefined,
+      }}
       stopping={isStopping(item().id)}
       onStop={() => void attempt(() => stopWork(props.store, item()))}
     />

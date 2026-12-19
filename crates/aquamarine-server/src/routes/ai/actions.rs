@@ -98,7 +98,7 @@ text_column! {
 pub(super) struct Action {
     pub(super) id: Uuid,
     /// The run that made the change, which Needs you groups a set by.
-    ai_run_id: Option<Uuid>,
+    pub(super) ai_run_id: Option<Uuid>,
     pub(super) user_id: Uuid,
     pub(super) remote_mcp_server_id: Option<Uuid>,
     pub(super) tool: String,

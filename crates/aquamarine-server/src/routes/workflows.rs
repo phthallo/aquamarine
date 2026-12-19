@@ -20,6 +20,7 @@ use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
 use super::ai::runs::RunStatus;
+use super::ai::workspace::handoff::{self, HandOff};
 use super::ai::{
     DeviceContext, actions, agent, device_reach, fixed_step, providers, require_ai_enabled, runs,
 };
@@ -3462,6 +3463,9 @@ enum Trigger<'a> {
     /// The scheduler found the owner's presence changed as a presence start
     /// waits for ([`workflow_starts::presence_changes`]).
     Presence(&'a [workflow_starts::PresenceChange]),
+    /// Another agent's run handed a task to the workflow's agent
+    /// ([`hand_off`]).
+    HandedOff(&'a HandOff),
 }
 
 /// An outside client's ask to run a workflow.
@@ -3550,6 +3554,61 @@ fn input_prompt(call: &Call, input: &str) -> String {
 /// as if they did not exist, nor a paused or running one, and within the
 /// gap and the daily limit of change starts. Answers the run's id. The
 /// rules hold whatever the session, so a full token over MCP keeps them.
+/// What a handed-on run's `started_by` starts with, then the giver's name.
+const HANDOFF_PREFIX: &str = "handoff:";
+
+/// Starts agent `agent`'s assigned-tasks workflow (the one with a
+/// `task_assignee` condition, as `add_for_agent` makes it) for `handoff`,
+/// in the caller's transaction. `Err` says why it could not start, for the
+/// run that handed the task on.
+pub(crate) async fn hand_off(
+    conn: &mut PgConnection,
+    account: Uuid,
+    owner: Uuid,
+    agent: Uuid,
+    handoff: &HandOff,
+) -> Result<Result<Uuid, String>, ApiError> {
+    let name: String = sqlx::query_scalar("SELECT name FROM users WHERE id = $1")
+        .bind(agent)
+        .fetch_one(&mut *conn)
+        .await?;
+    let workflow: Option<(Uuid, String)> = sqlx::query_as(
+        "SELECT id, runs_on FROM workflows WHERE account_id = $1 AND user_id = $2 \
+         AND agent_id = $3 AND proposed_by IS NULL AND conditions IS NOT NULL \
+         AND jsonb_path_exists(conditions, '$.items[*] ? (@.kind == \"task_assignee\")') \
+         ORDER BY created_at, id LIMIT 1",
+    )
+    .bind(account)
+    .bind(owner)
+    .bind(agent)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some((workflow, runs_on)) = workflow else {
+        return Ok(Err(format!("{name} has no workflow for assigned tasks.")));
+    };
+    if runs_on != "server" {
+        return Ok(Err(format!(
+            "{name} runs on a device, so a handoff cannot start it."
+        )));
+    }
+    let started = begin(
+        conn,
+        workflow,
+        time::now(),
+        Trigger::HandedOff(handoff),
+        FromDevice::Nothing,
+    )
+    .await?;
+    Ok(match started {
+        Some(Started::Run(run)) => Ok(run),
+        Some(Started::AlreadyRunning) => Err(format!(
+            "{name} is working on something else. Try again in a few minutes."
+        )),
+        Some(Started::Failed { .. }) => Err(format!("{name} could not start.")),
+        None => Err(format!("{name} is off or paused.")),
+    })
+}
+
 pub(crate) async fn ask(
     pool: &PgPool,
     session: &crate::auth::Session,
@@ -3704,7 +3763,8 @@ async fn begin(
             | Trigger::Fallback
             | Trigger::Changed
             | Trigger::Reached(_)
-            | Trigger::Presence(_) => Ok(None),
+            | Trigger::Presence(_)
+            | Trigger::HandedOff(_) => Ok(None),
             Trigger::Asked | Trigger::Tried(_) => {
                 Err(ApiError::new(StatusCode::CONFLICT, NOT_REVIEWED))
             }
@@ -3730,7 +3790,9 @@ async fn begin(
                 read_from_now(conn, workflow_id).await?;
                 return Ok(None);
             }
-            Trigger::Reached(_) | Trigger::Presence(_) => return Ok(None),
+            Trigger::Reached(_) | Trigger::Presence(_) | Trigger::HandedOff(_) => {
+                return Ok(None);
+            }
             Trigger::Asked | Trigger::Tried(_) | Trigger::Called(_) => {}
         }
     }
@@ -3761,7 +3823,10 @@ async fn begin(
                 workflow_starts::move_on(conn, workflow_id, now, minute(now)).await?;
                 Ok(None)
             }
-            Trigger::Changed | Trigger::Reached(_) | Trigger::Presence(_) => Ok(None),
+            Trigger::Changed
+            | Trigger::Reached(_)
+            | Trigger::Presence(_)
+            | Trigger::HandedOff(_) => Ok(None),
             Trigger::Asked | Trigger::Called(_) | Trigger::Tried(_) => Err(ApiError::new(
                 StatusCode::CONFLICT,
                 workflow_conditions::UNREADABLE,
@@ -3835,6 +3900,9 @@ async fn begin(
         Trigger::Presence(_) if held || !row.try_get::<bool, _>("enabled")? => {
             return Ok(None);
         }
+        Trigger::HandedOff(_) if held || !row.try_get::<bool, _>("enabled")? => {
+            return Ok(None);
+        }
         _ => None,
     };
     let watched = if trigger == Trigger::Changed {
@@ -3873,6 +3941,17 @@ async fn begin(
         _ => None,
     };
     let mut started_by = None;
+    if let Trigger::HandedOff(handoff) = trigger {
+        let title: Option<Option<String>> =
+            sqlx::query_scalar("SELECT title FROM tasks WHERE id = $1 AND account_id = $2")
+                .bind(handoff.task)
+                .bind(account)
+                .fetch_optional(&mut *conn)
+                .await?;
+        let plan = handoff::plan_text(conn, account, handoff).await?;
+        extra_prompt = Some(handoff.prompt(&title.flatten().unwrap_or_default(), plan.as_deref()));
+        started_by = Some((format!("{HANDOFF_PREFIX}{}", handoff.from), false));
+    }
     let mut reach = Reach::Full;
     let mut started_by_client = None;
     let mut budget = Budget::Full;
@@ -4077,6 +4156,9 @@ async fn begin(
     }
     if let Some(session) = &session {
         session.mark(&mut context);
+    }
+    if let Trigger::HandedOff(handoff) = trigger {
+        context["handoff"] = json!(handoff);
     }
     if let Some(notes) = notes.filter(|_| tool.is_none()) {
         context["device_notes"] = json!(true);

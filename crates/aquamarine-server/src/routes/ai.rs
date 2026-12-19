@@ -42,7 +42,7 @@ mod toolbox;
 mod values;
 pub(crate) mod web_fetch;
 pub mod web_search;
-mod workspace;
+pub(crate) mod workspace;
 pub(crate) use workspace::research;
 pub(crate) use workspace::task_agents;
 

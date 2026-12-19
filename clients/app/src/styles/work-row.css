@@ -32,6 +32,8 @@
 .uc-work-open { border: 0; padding: 0; background: none; font: inherit; cursor: pointer; text-align: left; }
 @media (hover: hover) and (pointer: fine) { .uc-work-open:hover { text-decoration: underline; } }
 .uc-work-stop { flex: none; }
+.uc-work-from { margin: 0; font-size: var(--text-xs); color: var(--ink-2); }
+.uc-work-from .uc-work-open { color: var(--link); }
 .uc-work-earlier { margin: 0; font-size: var(--text-xs); color: var(--ink-3); }
 .uc-work-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 2px; font-size: var(--text-sm); color: var(--ink-2); }
 .uc-work-steps > li { overflow-wrap: anywhere; }

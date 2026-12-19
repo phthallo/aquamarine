@@ -11,7 +11,235 @@ pub const CASES: &[Case] = &[
     case("agents/managed-by-their-owner", managed),
     case("agents/assignment-starts-their-workflow", assignment_starts),
     case("agents/tiers", tiers),
+    case("agents/handoffs", handoffs),
 ];
+
+/// The workflow that acts for `agent` on tasks assigned to it.
+fn agent_workflow(ws: &Workspace, agent: &str) -> Result<Uuid, String> {
+    let listed = ws.get("/workflows")?;
+    let id = listed
+        .body
+        .as_array()
+        .and_then(|all| all.iter().find(|w| w["agent_id"] == json!(agent)))
+        .and_then(|w| w["id"].as_str())
+        .ok_or_else(|| format!("no workflow acts for {agent}: {}", listed.body))?;
+    uuid(id)
+}
+
+/// A finished run of `workflow` with `context`, and a waiting change of it
+/// that calls `tool` with `arguments`; answers the change's id.
+fn run_change(
+    ws: &Workspace,
+    workflow: Uuid,
+    context: Value,
+    tool: &str,
+    arguments: Value,
+) -> Result<Uuid, String> {
+    let run = Uuid::new_v4();
+    ws.env.exec(
+        sqlx::query(
+            "INSERT INTO ai_runs (id, user_id, account_id, conversation_id, prompt, reply, status, \
+             workflow_id, context, created_at, updated_at) \
+             VALUES ($5, $1, $2, $5, 'Work', 'OK', 'done', $3, $4, now(), now())",
+        )
+        .bind(ws.user_id)
+        .bind(ws.account_id)
+        .bind(workflow)
+        .bind(context)
+        .bind(run),
+    )?;
+    ws.env.insert(
+        sqlx::query(
+            "INSERT INTO ai_actions (ai_run_id, user_id, account_id, tool, arguments, summary, \
+             created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $4, now(), now()) RETURNING id",
+        )
+        .bind(run)
+        .bind(ws.user_id)
+        .bind(ws.account_id)
+        .bind(tool)
+        .bind(arguments),
+    )
+}
+
+/// Until dropped, every AI run job the queue gets starts an hour later, so
+/// a run stays queued however fast the worker is.
+struct HeldRuns<'a>(&'a Env);
+
+impl Drop for HeldRuns<'_> {
+    fn drop(&mut self) {
+        let _ = self.0.exec(sqlx::query(
+            "DROP TRIGGER IF EXISTS contract_hold_runs ON queue_jobs",
+        ));
+    }
+}
+
+fn hold_runs(env: &Env) -> Result<HeldRuns<'_>, String> {
+    env.exec(sqlx::query(
+        "CREATE OR REPLACE FUNCTION contract_hold_runs() RETURNS trigger AS $$ BEGIN \
+         IF NEW.kind = 'Ai::RunJob' THEN NEW.run_at := NEW.run_at + interval '1 hour'; END IF; \
+         RETURN NEW; END $$ LANGUAGE plpgsql",
+    ))?;
+    env.exec(sqlx::query(
+        "DROP TRIGGER IF EXISTS contract_hold_runs ON queue_jobs",
+    ))?;
+    env.exec(sqlx::query(
+        "CREATE TRIGGER contract_hold_runs BEFORE INSERT ON queue_jobs \
+         FOR EACH ROW EXECUTE FUNCTION contract_hold_runs()",
+    ))?;
+    Ok(HeldRuns(env))
+}
+
+/// A change's status and error once the member applied it.
+fn applied(ws: &Workspace, change: Uuid) -> Result<(String, Option<String>), String> {
+    ws.post(&format!("/ai/actions/{change}/apply"), json!({}))?;
+    let row: Value = ws.env.scalar(
+        sqlx::query_scalar(
+            "SELECT jsonb_build_object('status', status, 'error', error) FROM ai_actions WHERE id = $1",
+        )
+        .bind(change),
+    )?;
+    Ok((
+        row["status"].as_str().unwrap_or_default().to_string(),
+        row["error"].as_str().map(str::to_string),
+    ))
+}
+
+/// One agent hands a task to another: the task is assigned to it, a plan
+/// note in System/Handoffs holds the plan, and the other agent's workflow
+/// starts at once with the handoff in its context and prompt. A chain stops
+/// after two handoffs and never goes back to an agent in it; an agent's run
+/// can't assign another agent with `tasks_update`; Undo gives the task back
+/// and cancels the run while it waits.
+fn handoffs(env: &Env) -> Outcome {
+    let (ws, _) = with_model(env)?;
+    let researcher = add_agent(
+        &ws,
+        json!({ "name": "Researcher", "instructions": "Find." }),
+    )?;
+    let writer = add_agent(&ws, json!({ "name": "Writer", "instructions": "Write." }))?;
+    let editor = add_agent(&ws, json!({ "name": "Editor", "instructions": "Edit." }))?;
+    let fourth = add_agent(&ws, json!({ "name": "Fourth", "instructions": "More." }))?;
+    let (from, to, third) = (
+        agent_workflow(&ws, &researcher)?,
+        agent_workflow(&ws, &writer)?,
+        agent_workflow(&ws, &editor)?,
+    );
+    let task = ws.create("/tasks", json!({ "title": "Draft venue email" }))?;
+    let unattended = json!({ "unattended": true, "saves": false });
+    let handed = run_change(
+        &ws,
+        from,
+        unattended.clone(),
+        "tasks_hand_off",
+        json!({ "id": task, "agent": "writer", "plan": "Venue picked: Hall B." }),
+    )?;
+    // The queue would otherwise start Writer's run before the Undo below.
+    let held = hold_runs(env)?;
+    let (status, error) = applied(&ws, handed)?;
+    if status != "applied" {
+        return Err(format!("the handoff is {status}: {error:?}"));
+    }
+    let assignee: Option<Uuid> = env.scalar(
+        sqlx::query_scalar("SELECT assignee_id FROM tasks WHERE id = $1").bind(uuid(&task)?),
+    )?;
+    if assignee != Some(uuid(&writer)?) {
+        return Err(format!("the task is assigned to {assignee:?}, not Writer"));
+    }
+    let started: Value = env.scalar(
+        sqlx::query_scalar(
+            "SELECT jsonb_build_object('id', id, 'context', context, 'prompt', prompt) \
+             FROM ai_runs WHERE workflow_id = $1 ORDER BY created_at DESC LIMIT 1",
+        )
+        .bind(to),
+    )?;
+    let run = uuid(started["id"].as_str().unwrap_or_default())?;
+    let prompt = started["prompt"].as_str().unwrap_or_default();
+    let handoff = &started["context"]["handoff"];
+    if handoff["depth"] != json!(1) || handoff["from"] != json!("Researcher") {
+        return Err(format!("Writer's run holds the handoff {handoff}"));
+    }
+    if !prompt.contains("Researcher handed you the task \"Draft venue email\"")
+        || !prompt.contains("Venue picked: Hall B.")
+    {
+        return Err(format!("Writer's prompt: {prompt}"));
+    }
+    let plan: String = env.scalar(
+        sqlx::query_scalar(
+            "SELECT p.body FROM pages p JOIN pages f ON f.id = p.parent_id \
+             WHERE f.title = 'Handoffs' AND p.account_id = $1",
+        )
+        .bind(ws.account_id),
+    )?;
+    if plan != "## Researcher to Writer\n\nVenue picked: Hall B." {
+        return Err(format!("the plan note holds {plan:?}"));
+    }
+    // Working now names who handed the work on.
+    let working = ws.get("/working")?;
+    let row = working.body["items"]
+        .as_array()
+        .and_then(|items| items.iter().find(|i| i["id"] == json!(run.to_string())))
+        .ok_or_else(|| format!("Working now lists no handed-on run: {}", working.body))?;
+    if row["handed_by"]["name"] != json!("Researcher") || row["target"]["id"] != json!(task) {
+        return Err(format!("the Working now row: {row}"));
+    }
+    // Undo gives the task back and cancels the run, which has not begun.
+    ws.post(&format!("/ai/actions/{handed}/undo"), json!({}))?
+        .ok()?;
+    let assignee: Option<Uuid> = env.scalar(
+        sqlx::query_scalar("SELECT assignee_id FROM tasks WHERE id = $1").bind(uuid(&task)?),
+    )?;
+    let run_status: String =
+        env.scalar(sqlx::query_scalar("SELECT status FROM ai_runs WHERE id = $1").bind(run))?;
+    drop(held);
+    if assignee == Some(uuid(&writer)?) || run_status != "cancelled" {
+        return Err(format!(
+            "after Undo the task is {assignee:?}'s and the run is {run_status}"
+        ));
+    }
+
+    // Writer's run, started by Researcher, may not hand back to Researcher.
+    let chain = |depth: i64, agents: &[&str]| -> Result<Value, String> {
+        let chain: Vec<&str> = agents.to_vec();
+        Ok(json!({ "unattended": true, "saves": false, "handoff": {
+            "task": task, "depth": depth, "from": "Researcher", "chain": chain, "plan_id": null,
+        } }))
+    };
+    let back = run_change(
+        &ws,
+        to,
+        chain(1, &[&researcher, &writer])?,
+        "tasks_hand_off",
+        json!({ "id": task, "agent": researcher, "plan": "Back to you." }),
+    )?;
+    match applied(&ws, back)? {
+        (status, Some(error)) if status == "failed" && error.contains("already had this work") => {}
+        other => return Err(format!("handing back to Researcher: {other:?}")),
+    }
+    // A third handoff in a row is refused.
+    let deep = run_change(
+        &ws,
+        third,
+        chain(2, &[&researcher, &writer, &editor])?,
+        "tasks_hand_off",
+        json!({ "id": task, "agent": "Fourth", "plan": "Your turn." }),
+    )?;
+    match applied(&ws, deep)? {
+        (status, Some(error)) if status == "failed" && error.contains("handed on twice") => {}
+        other => return Err(format!("a third handoff: {other:?}")),
+    }
+    // An agent's run can't assign another agent the plain way.
+    let plain = run_change(
+        &ws,
+        from,
+        unattended,
+        "tasks_update",
+        json!({ "id": task, "assignee": fourth }),
+    )?;
+    match applied(&ws, plain)? {
+        (status, Some(error)) if status == "failed" && error.contains("tasks_hand_off") => Ok(()),
+        other => Err(format!("tasks_update assigning another agent: {other:?}")),
+    }
+}
 
 /// A run of `workflow` as the server starts one unattended, with one
 /// proposed task, and answers the change's id.

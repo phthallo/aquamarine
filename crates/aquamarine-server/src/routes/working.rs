@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 use super::activity::limit_of;
 use super::ai::agent;
+use super::ai::workspace::handoff::HandOff;
 use crate::auth::{Controller, Ctx, Rule};
 use crate::params::Params;
 use crate::{ApiError, AppState, time};
@@ -221,6 +222,15 @@ async fn index(
             "target": target_of(&context, &prompt, workflow.is_some()),
             "ran_on": context.get("ran_on").cloned().unwrap_or(Value::Null),
         });
+        // A run another agent's handoff started works on the handed task
+        // and names who handed it on, with the shared plan note.
+        if let Some(handoff) = HandOff::of(&context) {
+            item["target"] = json!({ "kind": "task", "id": handoff.task.to_string() });
+            item["handed_by"] = json!({
+                "name": handoff.from,
+                "plan_id": handoff.plan_id.map(|p| p.to_string()),
+            });
+        }
         if kind == "session" || kind == "waiting" {
             item["run_number"] = json!(row.try_get::<i64, _>("number")?);
         }

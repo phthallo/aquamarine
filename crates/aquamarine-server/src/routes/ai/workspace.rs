@@ -18,6 +18,7 @@ use serde_json::{Map, Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+pub(crate) mod handoff;
 pub(crate) mod research;
 pub(crate) mod task_agents;
 
@@ -59,6 +60,8 @@ pub(super) struct Writes {
     /// The undo of a write that changes several records, which only the
     /// tool knows (`merges.rs`); the executor keeps it with the change.
     pub(super) undo: Option<Value>,
+    /// The run whose change these writes save, when a run made it.
+    pub(super) run: Option<Uuid>,
 }
 
 impl Writes {
@@ -69,6 +72,7 @@ impl Writes {
             author: None,
             user: None,
             undo: None,
+            run: None,
         }
     }
 
@@ -143,6 +147,7 @@ pub(super) const AI_TOOLS: &[&str] = &[
     super::merges::NOTES_MERGE,
     super::merges::TASKS_MERGE,
     super::merges::TAGS_MERGE,
+    handoff::TOOL,
 ];
 /// Tells the member a run works for something, as a notification; it
 /// changes nothing in the workspace.
@@ -787,6 +792,17 @@ pub(super) fn tools() -> Vec<Tool> {
                 "sources": { "type": "array", "maxItems": 5, "items": { "type": "string" } },
             }),
             &["page_id", "hash", "answer"],
+        ),
+        tool(
+            handoff::TOOL,
+            "write:tasks",
+            handoff::DESCRIPTION,
+            json!({
+                "id": id,
+                "agent": { "type": "string", "description": "The agent's name or user id" },
+                "plan": { "type": "string", "maxLength": handoff::PLAN_CHARS, "description": "Markdown: what is done, what is left, what you need from them" },
+            }),
+            &["id", "agent", "plan"],
         ),
         tool(
             "notes_check_watches",
@@ -2432,11 +2448,13 @@ async fn result(
             if let Some(sent) = args.get("assignee") {
                 let id = match sent.as_str().map(str::trim) {
                     None | Some("") => Value::Null,
-                    Some(named) => json!(
-                        assignee_named(conn, ws, writes.user, named)
-                            .await?
-                            .to_string()
-                    ),
+                    Some(named) => {
+                        let user = assignee_named(conn, ws, writes.user, named).await?;
+                        if handoff::assigns_other_agent(conn, writes.run, user).await? {
+                            return Err(refused(handoff::USE_HAND_OFF));
+                        }
+                        json!(user.to_string())
+                    }
                 };
                 params.0.insert("assignee_id".into(), id);
             }
@@ -2559,6 +2577,7 @@ async fn result(
         "notes_questions" => research::notes_questions(conn, ws).await?,
         "notes_draft_answer" => research::notes_draft_answer(conn, ws, keys, writes, args).await?,
         "notes_check_watches" => research::notes_check_watches(conn, ws, keys, writes).await?,
+        handoff::TOOL => handoff::hand_off(conn, ws, writes, args).await?,
         "notes_reading_digest" => research::notes_reading_digest(conn, ws, keys, writes).await?,
         "today" => {
             let date = if present(args, "date") {

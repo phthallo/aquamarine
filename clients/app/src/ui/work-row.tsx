@@ -28,6 +28,8 @@ export type WorkRowProps = {
   // Steps taken before the ones `steps` lists.
   earlierSteps?: number
   onStop: () => void
+  // The agent that handed this work on, and how to open their plan note.
+  from?: { name: string; onPlan?: (() => void) | undefined } | undefined
   stopping?: boolean
   compact?: boolean
   class?: string
@@ -57,6 +59,17 @@ export function WorkRow(props: WorkRowProps) {
         <Show when={!props.compact}><span class="uc-work-meta">{props.meta}</span></Show>
         {stop()}
       </div>
+      <Show when={props.from}>
+        {(from) => (
+          <p class="uc-work-from">
+            From {from().name}
+            <Show when={from().onPlan}>
+              <span class="uc-work-sep"> · </span>
+              <button type="button" class="uc-work-open" onClick={() => from().onPlan?.()}>plan note</button>
+            </Show>
+          </p>
+        )}
+      </Show>
       <Show when={props.live}>
         <div class="meter uc-work-bar" role="progressbar" aria-label={`${name()}, running`}><span class="meter-fill" /></div>
       </Show>

@@ -467,7 +467,8 @@ pub(super) async fn own_tools(
 ) -> Result<Vec<Tool>, ApiError> {
     let mut tools = Vec::new();
     for tool in workspace::tools() {
-        if workspace::MCP_TOOLS.contains(&tool.name) {
+        // Only an agent's run hands work on (`handing_off`).
+        if workspace::MCP_TOOLS.contains(&tool.name) || tool.name == workspace::handoff::TOOL {
             continue;
         }
         let sealed = match SEALED_TEXT_TOOLS.iter().find(|(n, _)| *n == tool.name) {
@@ -1245,6 +1246,19 @@ impl Toolbox {
         });
     }
 
+    /// Adds `tasks_hand_off`, for a run of an agent's workflow.
+    pub(super) fn handing_off(&mut self) {
+        if self.find(workspace::handoff::TOOL).is_some() {
+            return;
+        }
+        if let Some(tool) = workspace::tools()
+            .into_iter()
+            .find(|t| t.name == workspace::handoff::TOOL)
+        {
+            self.tools.push(from_workspace(tool));
+        }
+    }
+
     /// Adds `web_fetch` for a capture run whose message holds links. It
     /// reads those pages only, as a URL the model made up could carry
     /// workspace text to another host.
@@ -1731,6 +1745,11 @@ pub(super) async fn summary(
             "Create task {}{}",
             quoted(&arg("title")),
             task_when(args, zone)
+        ),
+        workspace::handoff::TOOL => format!(
+            "Hand task {} to {}",
+            named(conn, "tasks", "title", account, &arg("id"), "unknown task").await?,
+            arg("agent")
         ),
         "tasks_update" => format!(
             "Change task {}: {}",

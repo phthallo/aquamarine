@@ -482,6 +482,31 @@ pub(crate) async fn enqueue(conn: &mut PgConnection, run: Uuid) -> Result<(), sq
     queue::enqueue(conn, job).await
 }
 
+/// Cancels run `run` if its job has not been taken yet. Answers whether it
+/// did.
+pub(crate) async fn cancel_queued(conn: &mut PgConnection, run: Uuid) -> Result<bool, sqlx::Error> {
+    let cancelled = sqlx::query(
+        "UPDATE ai_runs SET status = 'cancelled', updated_at = $3 WHERE id = $1 \
+         AND status = 'running' AND EXISTS (SELECT 1 FROM queue_jobs j WHERE j.kind = $2 \
+         AND j.args ->> 'run_id' = $1::text AND j.claimed_at IS NULL)",
+    )
+    .bind(run)
+    .bind(jobs::AI_RUN)
+    .bind(time::now())
+    .execute(&mut *conn)
+    .await?;
+    if cancelled.rows_affected() == 0 {
+        return Ok(false);
+    }
+    sqlx::query("DELETE FROM queue_jobs WHERE kind = $1 AND args ->> 'run_id' = $2::text AND claimed_at IS NULL")
+        .bind(jobs::AI_RUN)
+        .bind(run)
+        .execute(&mut *conn)
+        .await?;
+    forget_sealed_text(conn, run).await?;
+    Ok(true)
+}
+
 /// `Ai::RunJob#perform`. It runs once: a run the job could not finish is
 /// failed by [`discarded`].
 pub(crate) async fn perform_job(pool: &PgPool, args: &Value) -> Result<(), Failure> {
@@ -1110,6 +1135,13 @@ async fn prepare(
         && crate::routes::workflow_sessions::refusal(&run.context, read_on_device).is_none()
     {
         tools.continuing();
+    }
+    if unattended
+        && super::workspace::handoff::run_agent(conn, run.id)
+            .await?
+            .is_some()
+    {
+        tools.handing_off();
     }
     // Last, so that nothing above adds a tool that sends data out, and
     // before `opening`, which reads the run's row.
