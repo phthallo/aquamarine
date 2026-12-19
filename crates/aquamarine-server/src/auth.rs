@@ -714,9 +714,13 @@ pub(crate) fn bearer_token(headers: &HeaderMap) -> Option<&str> {
 }
 
 /// A key-carrying token in a URL ends up in proxy and browser logs, so it is
-/// refused before it is checked.
+/// refused before it is checked. Only a parameter whose decoded value starts
+/// with the token prefix counts: a ciphertext may hold `aqm_` by chance.
 pub(crate) fn refuse_token_in_query(parts: &Parts) -> Result<(), ApiError> {
-    if parts.uri.query().is_some_and(|q| q.contains("aqm_")) {
+    let carries_token = parts.uri.query().is_some_and(|q| {
+        form_urlencoded::parse(q.as_bytes()).any(|(_, value)| value.starts_with("aqm_"))
+    });
+    if carries_token {
         return Err(ApiError::new(
             StatusCode::BAD_REQUEST,
             "send the token in the Authorization header, not the URL",
@@ -1203,6 +1207,33 @@ pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn query_refused(uri: &str) -> bool {
+        let (parts, ()) = axum::http::Request::builder()
+            .uri(uri)
+            .body(())
+            .unwrap()
+            .into_parts();
+        refuse_token_in_query(&parts).is_err()
+    }
+
+    #[test]
+    fn only_a_parameter_holding_a_token_is_refused() {
+        for refused in [
+            "/mcp?token=aqm_anything",
+            "/pages?access_token=aqm_x&q=a",
+            "/pages?q=a&t=aqm%5Fencoded",
+        ] {
+            assert!(query_refused(refused), "{refused}");
+        }
+        for allowed in [
+            "/attachments?id=1&ciphertext=v1.ID3aqm_KYj.AAAA&key_version=1",
+            "/pages?q=aqm",
+            "/pages",
+        ] {
+            assert!(!query_refused(allowed), "{allowed}");
+        }
+    }
 
     #[test]
     fn operators_are_matched_by_whole_address_ignoring_case() {
