@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Needs you with agents</title>
+<style>
+body{margin:0}
+a{color:#a8470f}a:hover{color:#7d3409}
+button{font-family:inherit;font-size:13px}
+kbd{font-family:ui-monospace,Menlo,monospace;font-size:11px;border:1px solid #ddd5c9;border-bottom-width:2px;border-radius:4px;padding:1px 5px;background:#fff;color:#45536b}
+.btn{border:1px solid #737d8f;background:#fff;border-radius:6px;padding:5px 11px;cursor:pointer;min-height:30px;color:#0a1633}
+.pri{border:0;background:#c4520f;color:#fff;border-radius:6px;padding:5px 11px;cursor:pointer;font-weight:600;min-height:30px}
+.lnk{border:0;background:none;color:#a8470f;cursor:pointer;text-decoration:underline;padding:4px}
+.dot{display:inline-block;width:8px;height:8px;border-radius:4px;flex-shrink:0}
+.blk{position:relative;padding-left:14px}
+.bar{position:absolute;left:0;top:2px;bottom:2px;width:3px;border-radius:2px;background:#6243c9}
+.gl{text-decoration:underline dotted #6243c9 2px;text-underline-offset:3px}
+.cm{text-decoration:underline dotted #c4520f 2px;text-underline-offset:3px}
+.wv{text-decoration:underline wavy #a35f07 1.5px;text-underline-offset:3px}
+.chip{display:inline-flex;align-items:center;gap:6px;border:1px solid #ddd5c9;background:#fff;border-radius:999px;padding:2px 4px 2px 10px;font-size:12px;color:#45536b;vertical-align:1px}
+.chip button{font-size:12px;min-height:24px;padding:2px 8px}
+.card{border:1px solid #ddd5c9;background:#fff;border-radius:10px;padding:12px 14px;display:flex;flex-direction:column;gap:8px}
+.gh{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:600;color:#5a6578;margin-top:6px}
+.tab{border:0;background:none;padding:8px 12px;cursor:pointer;color:#45536b;min-height:40px;font-size:14px}
+.tab[aria-selected=true]{border-bottom:2px solid #0a1633;font-weight:600;color:#0a1633}
+.badge{background:#c4520f;color:#fff;border-radius:10px;padding:0 7px;font-size:12px;line-height:18px}
+.seg{display:inline-flex;border:1px solid #ddd5c9;border-radius:7px;overflow:hidden;background:#fff}
+.seg button{border:0;background:none;padding:4px 7px;font-size:12px;color:#45536b;cursor:pointer;min-height:28px}
+.seg button[aria-pressed=true]{background:#0a1633;color:#fff}
+</style>
+</head>
+<body>
+<div style="width: 1280px; height: 800px; display: flex; background: #faf7f2; color: #0a1633; font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; font-size: 14px; overflow: hidden; position: relative">
+<nav aria-label="Sidebar" style="width: 220px; flex-shrink: 0; background: #f3efe8; border-right: 1px solid #ddd5c9; padding: 16px 12px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px">
+    <div style="display: flex; align-items: center; gap: 8px; padding: 4px 8px 16px; font-weight: 600"><div style="width: 22px; height: 22px; border-radius: 6px; background: #0a1633"></div>Annabel</div>
+    <a href="#" style="display: flex; justify-content: space-between; padding: 8px; border-radius: 6px; text-decoration: none; background: #dfe5ef; color: #0a1633; font-weight: 600">Today<span class="badge">4</span></a><a href="#" style="display: flex; justify-content: space-between; padding: 8px; border-radius: 6px; text-decoration: none; color: #45536b">Calendar</a><a href="#" style="display: flex; justify-content: space-between; padding: 8px; border-radius: 6px; text-decoration: none; color: #45536b">Lists</a><a href="#" style="display: flex; justify-content: space-between; padding: 8px; border-radius: 6px; text-decoration: none; color: #45536b">Notes</a><a href="#" style="display: flex; justify-content: space-between; padding: 8px; border-radius: 6px; text-decoration: none; color: #45536b">Activity</a><a href="#" style="display: flex; justify-content: space-between; padding: 8px; border-radius: 6px; text-decoration: none; color: #45536b">Agents</a>
+  </nav>
+  <section style="flex: 1; padding: 28px 36px; box-sizing: border-box; display: flex; flex-direction: column; gap: 12px; min-width: 0">
+    <div style="display: flex; align-items: baseline; gap: 12px"><h1 style="margin: 0; font-size: 30px">Today</h1><span style="color: #45536b">Sat 19 Dec</span></div>
+    <div role="tablist" aria-label="Today" style="display: flex; gap: 4px; border-bottom: 1px solid #ddd5c9"><button role="tab" class="tab" aria-selected="false">Timeline</button><button role="tab" class="tab" aria-selected="true" style="display: flex; gap: 6px; align-items: center">Needs you<span class="badge">4</span></button></div>
+    <div class="gh"><span class="dot" style="background: #6243c9"></span>Stuck detector</div>
+    <div class="card" style="border: 2px solid #0a1633">
+      <div style="display: flex; gap: 8px; align-items: baseline"><b>Venue walkthrough</b><span style="color: #45536b">· moved 4 times · due 12 Dec</span></div>
+      <div style="display: flex; gap: 8px"><button class="pri">Split</button><button class="btn">Give to agent</button><button class="btn">Drop</button><button class="btn">Keep</button></div>
+    </div>
+    <div class="gh"><span class="dot" style="background: #6243c9"></span>Merge finder</div>
+    <div class="card">
+      <div><b>Merge “Sponsor list” into “Sponsors”</b></div>
+      <label style="display: flex; gap: 8px; align-items: center"><input type="checkbox" checked style="width: 18px; height: 18px">Move 6 lines into Sponsors</label>
+      <label style="display: flex; gap: 8px; align-items: center"><input type="checkbox" checked style="width: 18px; height: 18px">Point 3 links at Sponsors</label>
+      <label style="display: flex; gap: 8px; align-items: center"><input type="checkbox" checked style="width: 18px; height: 18px">Archive Sponsor list</label>
+      <div style="display: flex; gap: 8px"><button class="pri">Accept 3</button><button class="btn">Dismiss</button><button class="lnk" style="margin-left: auto">Why?</button></div>
+    </div>
+    <div style="font-size: 12px; color: #5a6578; display: flex; gap: 6px; align-items: center">Reviewer held back 3<button class="lnk" style="font-size: 12px">Show</button></div>
+    <div class="gh"><span class="dot" style="background: #6243c9"></span>People pages</div>
+    <div class="card" style="flex-direction: row; align-items: center; padding: 8px 14px"><span style="flex: 1"><b>Maya Chen</b> · last talked about: budget, 18 Dec</span><button class="btn">Add</button><button class="btn" aria-label="Dismiss">✕</button></div>
+    <div style="display: flex; gap: 12px; align-items: center"><button class="lnk">+2 more</button><div style="font-size: 12px; color: #5a6578; display: flex; gap: 6px; align-items: center">Reviewer held back 1<button class="lnk" style="font-size: 12px">Show</button></div></div>
+  </section>
+  <aside style="width: 380px; flex-shrink: 0; border-left: 1px solid #ddd5c9; padding: 24px; box-sizing: border-box; display: flex; flex-direction: column; gap: 10px">
+    <div style="display: flex; justify-content: space-between"><b>Today's note</b><a href="#">Open</a></div>
+    <div style="display: flex; gap: 16px"><span style="color: #5a6578">09:12</span><span>Venue confirmed for 14 Feb, 120 seats.</span></div>
+    <div class="blk"><span class="bar" style="background: #6243c9"></span><div style="font-size: 13px; color: #45536b">Close-out · last night</div><div>Moved 3 to today. Sponsor packets 4 of 6 sent.</div></div>
+  </aside>
+</div>
+</body>
+</html>
