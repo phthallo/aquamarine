@@ -1,0 +1,23 @@
+{
+  "slug": "lecture-flashcards",
+  "name": "Lecture flashcards",
+  "kind": "notes",
+  "description": "Draft flashcards from terms defined in lecture notes",
+  "tier": "ask",
+  "workflows": [
+    {
+      "id": "lecture_flashcards",
+      "name": "Lecture flashcards",
+      "purpose": "draft flashcards from lecture notes",
+      "tool": "lecture_flashcards",
+      "tool_arguments": {},
+      "saves": false,
+      "fetches": false,
+      "runs_on": "server",
+      "trigger": "interval",
+      "every_hours": 1,
+      "starts": [{ "kind": "interval", "every_hours": 1 }],
+      "conditions": null
+    }
+  ]
+}

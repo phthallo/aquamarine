@@ -365,6 +365,11 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 ### Research agents and watched pages
 - **Reach:** "Watch page" or "Stop watching" on a web clip's ⋯ menu, its row menu in the sidebar and the Notes list, and its record menu; Needs you's "Can't read <site>" line; a draft answer's Keep and Discard in the editor; the agent packs in `community/agents/research/`.
 - **Behaviour:** [research agents](behaviour/agents/research.md).
+
+### Study agents
+- **Reach:** the agent packs in `community/agents/study/`, added from the Agents screen: Lecture flashcards, Exam practice and Study sessions. Their changes wait in Needs you: cards in a lecture note's Flashcards section, a "Practice quiz: <exam>" task, and times for Study's session tasks.
+- **Behaviour:** [study agents](behaviour/agents/study.md).
+- **Proof:** `cargo test -p aquamarine-server --lib study_agents`; contract cases `audience-agents/study-lecture-cards`, `audience-agents/study-exam-practice`, `audience-agents/study-sessions`.
 - **Proof:** contract cases `research/watches`, `research/draft-answer-and-discard`, `research/reading-digest`, `research/kickoff-once`; `page_tree.test.tsx` "offers Watch page in a listed web clip's row menu…"; `pages.test.tsx` "offers Stop watching while…"; `actions.test.tsx` "watching a web clip"; `needs_you.test.tsx` "shows a quiet line for each watched page…"; `editor.test.ts` "a draft answer".
 
 ### Task agents

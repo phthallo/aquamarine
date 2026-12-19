@@ -4,6 +4,7 @@ mod activity;
 mod agents;
 mod ai;
 mod attachments;
+mod audience_agents;
 mod auth;
 mod authenticator;
 mod calendar;
@@ -107,6 +108,7 @@ pub fn all() -> Vec<Case> {
         task_agents::CASES,
         resurfacing::CASES,
         people_pages::CASES,
+        audience_agents::CASES,
         search_first::CASES,
     ]
     .into_iter()

@@ -91,6 +91,18 @@ const LABELS: &[(&str, &str)] = &[
     ("tasks_draft_follow_ups", "Draft follow-ups"),
     ("tasks_best_hours", "Find your best hours"),
     ("events_defend_focus", "Keep focus time on the calendar"),
+    (
+        super::workspace::study_agents::LECTURE_CARDS,
+        "Draft flashcards from lecture notes",
+    ),
+    (
+        super::workspace::study_agents::EXAM_PRACTICE,
+        "Add practice quizzes before exams",
+    ),
+    (
+        super::workspace::study_agents::BOOK_SESSIONS,
+        "Book study sessions",
+    ),
 ];
 
 /// Arguments of the workspace's tools that the form leaves out unless the
@@ -301,6 +313,7 @@ async fn tools(conn: &mut PgConnection, account: Uuid, user: Uuid) -> Result<Vec
     tools.extend(super::workspace::task_agents::tools());
     tools.extend(super::workspace::resurfacing::tools());
     tools.extend(super::workspace::people_pages::tools());
+    tools.extend(super::workspace::study_agents::tools());
     tools.extend(remote);
     Ok(tools)
 }
@@ -602,6 +615,10 @@ pub(super) async fn run(
     if super::workspace::people_pages::SCANS.contains(&tool.name.as_str()) {
         drop(conn);
         return super::workspace::people_pages::scan(pool, by, &tool.name, step.saves, &ws).await;
+    }
+    if super::workspace::study_agents::SCANS.contains(&tool.name.as_str()) {
+        drop(conn);
+        return super::workspace::study_agents::scan(pool, by, &tool.name, step.saves, &ws).await;
     }
     let mut args = tool.sent_args(&Value::Object(sent));
     if let Err(message) = agent::keep_day(&tool, &mut args, ws.zone) {

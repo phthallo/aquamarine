@@ -1,0 +1,24 @@
+{
+  "slug": "study-sessions",
+  "name": "Study sessions",
+  "kind": "tasks",
+  "description": "Times for study sessions and practice quizzes",
+  "tier": "ask",
+  "workflows": [
+    {
+      "id": "study_sessions",
+      "name": "Study sessions",
+      "purpose": "find times for study sessions",
+      "tool": "book_study_sessions",
+      "tool_arguments": {},
+      "saves": false,
+      "fetches": false,
+      "runs_on": "server",
+      "trigger": "schedule",
+      "days": "daily",
+      "run_at": "07:30",
+      "starts": [{ "kind": "schedule", "days": "daily", "run_at": "07:30" }],
+      "conditions": null
+    }
+  ]
+}

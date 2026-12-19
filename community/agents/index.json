@@ -24,5 +24,8 @@
   { "slug": "self-tuning", "name": "Self-tuning", "kind": "team", "path": "team/self-tuning.json", "description": "New instructions for agents whose changes you keep dismissing" },
   { "slug": "resurfacing", "name": "Resurfacing", "kind": "notes", "path": "people/resurfacing.json", "description": "Related notes on Now and in meeting prep" },
   { "slug": "week-defender", "name": "Week defender", "kind": "tasks", "path": "tasks/week-defender.json", "description": "Focus blocks until the week has your focus time" },
-  { "slug": "people-pages", "name": "People pages", "kind": "people", "path": "people/people-pages.json", "description": "Last talked on People, from the notes that mention them" }
+  { "slug": "people-pages", "name": "People pages", "kind": "people", "path": "people/people-pages.json", "description": "Last talked on People, from the notes that mention them" },
+  { "slug": "lecture-flashcards", "name": "Lecture flashcards", "kind": "notes", "path": "study/lecture-flashcards.json", "description": "Draft flashcards from terms defined in lecture notes" },
+  { "slug": "exam-practice", "name": "Exam practice", "kind": "tasks", "path": "study/exam-practice.json", "description": "A practice quiz 3 days before each exam" },
+  { "slug": "study-sessions", "name": "Study sessions", "kind": "tasks", "path": "study/study-sessions.json", "description": "Times for study sessions and practice quizzes" }
 ]
