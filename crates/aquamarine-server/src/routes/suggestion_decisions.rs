@@ -390,12 +390,19 @@ async fn destroy(
 }
 
 /// `GET /suggestion_decisions/counts`: per kind, how many of the person's
-/// suggestions in this workspace were taken and how many skipped.
+/// suggestions in this workspace were taken and how many skipped, and the
+/// streak: how many were taken in a row since the last one skipped, which
+/// "Do this without asking" is offered after.
 async fn counts(ctx: DecisionCtx, State(state): State<AppState>) -> Result<Response, ApiError> {
     let mut conn = state.pool.acquire().await?;
     let rows = sqlx::query(
         "SELECT kind, count(*) FILTER (WHERE decision = ANY($3)) AS accepted, \
-         count(*) FILTER (WHERE decision = ANY($4)) AS skipped FROM suggestion_decisions \
+         count(*) FILTER (WHERE decision = ANY($4)) AS skipped, \
+         count(*) FILTER (WHERE decision = ANY($3) AND updated_at > COALESCE(( \
+           SELECT max(s.updated_at) FROM suggestion_decisions s \
+           WHERE s.account_id = $1 AND s.user_id = $2 AND s.kind = d.kind \
+           AND s.decision = ANY($4)), '-infinity')) AS streak \
+         FROM suggestion_decisions d \
          WHERE account_id = $1 AND user_id = $2 AND kind <> $5 GROUP BY kind ORDER BY kind",
     )
     .bind(ctx.account.id)
@@ -409,9 +416,10 @@ async fn counts(ctx: DecisionCtx, State(state): State<AppState>) -> Result<Respo
     for row in rows {
         let accepted: i64 = row.try_get("accepted")?;
         let skipped: i64 = row.try_get("skipped")?;
+        let streak: i64 = row.try_get("streak")?;
         out.insert(
             row.try_get("kind")?,
-            json!({ "accepted": accepted, "skipped": skipped }),
+            json!({ "accepted": accepted, "skipped": skipped, "streak": streak }),
         );
     }
     Ok(json_response(StatusCode::OK, Value::Object(out)))

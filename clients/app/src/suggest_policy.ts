@@ -9,15 +9,19 @@ export type PolicyKind = "link" | "task" | "event" | "note" | "person" | "file";
 export const POLICY_KINDS: PolicyKind[] = ["link", "task", "event", "note", "person", "file"];
 
 // The person's choice per kind in Settings; it always wins over the numbers.
-export type Autonomy = "off" | "suggest" | "auto";
+// "ask" shows like "suggest", and one left unanswered when the note closes
+// waits in Needs you on this device.
+export type Autonomy = "off" | "suggest" | "ask" | "auto";
+export const AUTONOMIES: Autonomy[] = ["off", "suggest", "ask", "auto"];
 
 // "settle": the line or sentence is finished, the person paused, or the
 // match is away from the caret. "typing": the caret is still after the
 // match in an unfinished sentence.
 export type Moment = "settle" | "typing";
 
-// Accepted and skipped suggestions of one kind, on this device.
-export interface Counts { accepted: number; skipped: number }
+// Accepted and skipped suggestions of one kind; `streak`: accepted since
+// the last skip.
+export interface Counts { accepted: number; skipped: number; streak?: number }
 
 const GAIN: Record<PolicyKind, number> = { link: 1, note: 1.1, person: 1.1, task: 1.3, event: 1.3, file: 1 };
 // Rises link < note < person < task < event: a wrong event lands on the

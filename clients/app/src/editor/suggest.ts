@@ -113,22 +113,26 @@ function lineElement(line: Line, hooks: SuggestHooks) {
   el.dataset.line = line.key;
   el.append(line.text);
   if (line.title) el.title = line.title;
-  if (line.action) {
+  const action = (label: string, key: string) => {
     el.append(" · ");
     const button = document.createElement("button");
     button.type = "button";
     button.className = "suggest-line-action";
-    button.textContent = line.action;
+    button.textContent = label;
     button.addEventListener("mousedown", (e) => e.preventDefault());
-    button.addEventListener("click", (e) => { e.preventDefault(); hooks.onLine?.(line.key); });
+    button.addEventListener("click", (e) => { e.preventDefault(); hooks.onLine?.(key); });
     el.append(button);
+  };
+  if (line.action) {
+    action(line.action, line.key);
+    if (line.offer) action(line.offer.label, line.offer.key);
   } else {
     el.setAttribute("role", "status");
   }
   return el;
 }
 
-const lineId = (line: Line) => `${line.key} ${line.text} ${line.action ?? ""} ${line.title ?? ""}`;
+const lineId = (line: Line) => `${line.key} ${line.text} ${line.action ?? ""} ${line.offer?.key ?? ""} ${line.title ?? ""}`;
 
 // The plan label and lines after one paragraph, in one element so that on
 // a wide page they can stand together in the margin beside it.

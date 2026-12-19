@@ -11,7 +11,8 @@ import { isLocal, type Store } from "../store";
 import { hostFor } from "../extensions/host";
 import { CORE, coreRef, savedName } from "../links";
 import { localSameAs, MAX_CANDIDATES, pickCandidates, sentenceBounds, sentenceTitle, titleBounds } from "../suggest_card";
-import { aiSuggestionsOn, mistakeChecksOn, autonomyIn, countSuggestion, noteSuggestMode, notesSealed, suggestionCounts, suggestionSaves, suggestionsOn, syncSuggestionCounts } from "../suggest_setting";
+import { aiSuggestionsOn, mistakeChecksOn, autonomyIn, countSuggestion, dropAutonomy, markTrustOffered, noteSuggestMode, notesSealed, saveAutonomy, suggestionCounts, suggestionSaves, suggestionsOn, syncSuggestionCounts, trustOffer } from "../suggest_setting";
+import { keepAskLater, openAskLater } from "../ask_later";
 import { decidedValues, dismissedKeys, noteDecisions, recordDecision, type DecidedValue } from "../suggest_decisions";
 import { askAbout, COMMENT_LIMIT, dismissComment, noteComments } from "../note_comments";
 import { notice, undoNote } from "../notify";
@@ -44,6 +45,14 @@ interface ValueShown { line: ValueLine; block: Block; value: AiLineValue }
 const QUOTE_SHOWN = 160;
 const ICONS: Record<string, Component<LucideProps>> = { check: SpellCheck, answer: MessageCircle, task: Square, event: CalendarDays, date: CalendarDays, person: UserRound, note: FileText, tag: Hash, link: Link2, record: Link2, outdated: RefreshCw, batch: ListChecks };
 const iconFor = (kind: string) => ICONS[kind] ?? Link2;
+// How a device suggestion held for Needs you is named there.
+const ASK_LABEL: Record<PolicyKind, string> = { link: "Link", task: "Task", event: "Event", note: "Note", person: "Person", file: "File" };
+// An accept and the done line it added come this close together.
+const OFFER_WITHIN_MS = 2000;
+
+// A suggestion the person accepted: its kind, when, and its dismissal key
+// and words.
+interface Accept { kind: PolicyKind; at: number; about: { key: string; text: string } }
 
 // What a note editor needs to offer suggestions while writing: the records
 // to match, and what the menu's actions do outside the editor.
@@ -64,6 +73,14 @@ export interface SuggestSource {
   // Counts the decision and keeps it with the note. `key` is the
   // suggestion's dismissal key.
   count: (kind: PolicyKind, decision: SuggestionVerdict, about: { key: string; text: string }) => void;
+  // The trust ladder: whether "Do this without asking" is offered for the
+  // kind, taking it (the kind becomes Auto), and Auto dropping to Ask after
+  // an Undo of something it applied. `last`: what the person last
+  // accepted, and when.
+  trust?: { offer: (kind: PolicyKind) => boolean; shown: (kind: PolicyKind) => void; take: (kind: PolicyKind) => void; drop: (kind: PolicyKind) => void; last: () => Accept | null };
+  // Keeps the Ask-tier suggestions still unanswered as the note closes, for
+  // Needs you on this device.
+  askLater?: (pageId: string, items: { key: string; kind: PolicyKind; label: string; text: string }[]) => void;
   // The keys of the note's suggestions dismissed on any device.
   dismissed: () => Set<string>;
   open: (ref: SuggestionRef) => void;
@@ -248,7 +265,10 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
   const [sealed, setSealed] = createSignal(true);
   const checksOn = createMemo(() => (suggestionSaves(), mistakeChecksOn(store)));
   let asked = 0;
-  createEffect(on([suggestionSaves, page.pageId, () => watched().aiEnabled], () => {
+  // Tiers changed on another device, or by the trust ladder, arrive with the
+  // member's preferences.
+  const tiers = createMemo(() => JSON.stringify(watched().preferences.suggest_tiers ?? null));
+  createEffect(on([suggestionSaves, page.pageId, () => watched().aiEnabled, tiers], () => {
     const current = ++asked;
     setAutonomy(autonomyIn(store, page.pageId()));
     void Promise.all([suggestionsOn(store), aiSuggestionsOn(store), notesSealed(store)]).then(([local, model, isSealed]) => {
@@ -263,6 +283,9 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
       loaded = null;
     });
   }));
+  // Suggestions held for Needs you show in the note again once it is open.
+  const opened = createMemo(page.pageId);
+  createEffect(on(opened, (id) => { if (id) openAskLater(store, store.serverId(id)); }));
   const notes = createMemo<Names>(() => watched().noteNames().map(({ page: p, aliases }) => ({ id: p.id, title: p.title, aliases })), [], { equals: sameNames });
   const tags = createMemo(() => (watched(), knownTags(store)), [], { equals: sameList });
   const self = createMemo(() => page.self().map((s) => s.trim()).filter(Boolean), [], { equals: sameList });
@@ -295,6 +318,7 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
     const found = notes().find((n) => n.title.toLowerCase() === lower || n.aliases.some((a) => a.toLowerCase() === lower));
     return found ? { id: found.id, title: found.title } : null;
   };
+  let lastAccept: Accept | null = null;
   const made = (onCreated?: (m: Made) => void) => onCreated && ((type: "task" | "event", id: string) => onCreated({ type, id }));
   // Read on every frame, so kept here until the next save.
   let loaded: { id: string; list: Accepted[] } | null = null;
@@ -327,10 +351,19 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
     autonomy,
     counts: () => suggestionCounts(store),
     count(kind, decision, about) {
+      if (decision === "accepted") lastAccept = { kind, at: Date.now(), about };
       countSuggestion(store, kind, decision === "accepted" || decision === "kept");
       const id = page.pageId();
       if (id) recordDecision(store, id, kind, decision, { key: about.key, text: about.text.slice(0, 500) });
     },
+    trust: {
+      offer: (kind) => trustOffer(store, kind),
+      shown: (kind) => markTrustOffered(store, kind),
+      take: (kind) => saveAutonomy(store, kind, "auto"),
+      drop: (kind) => dropAutonomy(store, kind),
+      last: () => lastAccept
+    },
+    askLater: (pageId, items) => keepAskLater(store, store.serverId(pageId), items, sealed()),
     dismissed() {
       const id = page.pageId();
       return id ? dismissedKeys(noteDecisions(store, id)()) : new Set();
@@ -795,6 +828,25 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   // leaves the others alone until they are edited.
   const pasted = new Set<string>();
   let done = 0;
+  // The Ask-tier suggestions on screen in the last frame, kept for Needs you
+  // when the note closes, the editor moves to another note or the window
+  // goes. `keep` is taken from the source then: by the time the editor's
+  // cleanup runs, the source may be gone.
+  let asking: { pageId: string | null; items: { key: string; kind: PolicyKind; label: string; text: string }[]; keep?: SuggestSource["askLater"] } = { pageId: null, items: [] };
+  const keepAsking = () => {
+    if (asking.keep && asking.pageId) asking.keep(asking.pageId, asking.items);
+    asking = { pageId: null, items: [] };
+  };
+  onCleanup(keepAsking);
+  if (typeof window !== "undefined") {
+    window.addEventListener("pagehide", keepAsking);
+    onCleanup(() => window.removeEventListener("pagehide", keepAsking));
+  }
+  // The trust offer on a done line: the line's key and the kind accepted.
+  let offering: { key: string; kind: PolicyKind } | null = null;
+  // When each done line was added, and the kind of the accept it is for.
+  const doneAt = new Map<string, number>();
+  const doneKind = new Map<string, Accept>();
   const timers = new Set<ReturnType<typeof setTimeout>>();
   onCleanup(() => timers.forEach(clearTimeout));
   const [open, setOpen] = createSignal<Open | null>(null);
@@ -1089,6 +1141,20 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     // A day or time under an AI task or event is underlined once, as the AI's.
     visible = visible.filter((v) => !taken.includes(v) && (v.kind !== "date" || !shownAi.some((a) => (a.suggestion.kind === "task" || a.suggestion.kind === "event") && a.from < v.to && v.from < a.to)));
 
+    const pageNow = s.pageId();
+    if (asking.pageId && asking.pageId !== pageNow) keepAsking();
+    asking = {
+      pageId: pageNow,
+      keep: s.askLater,
+      items: [
+        ...shownAi.filter((a) => autonomy[a.suggestion.kind] === "ask").map((a) => ({ key: aiQuote(a), kind: a.suggestion.kind, label: a.suggestion.label, text: a.text })),
+        ...visible.flatMap((v) => {
+          const kind = localKind(v, blockAt(v.from), frame.blocks, places);
+          return autonomy[kind] === "ask" ? [{ key: localQuote(v), kind, label: `${ASK_LABEL[kind]} “${v.text}”`, text: v.text }] : [];
+        })
+      ]
+    };
+
     const distance = (x: { from: number; to: number }) => (caret == null ? x.from : x.to < caret ? caret - x.to : x.from > caret ? x.from - caret : 0);
     const nearest = [...visible.map((v) => ({ at: v, ai: false })), ...shownAi.map((a) => ({ at: a, ai: true }))]
       .sort((a, b) => distance(a.at) - distance(b.at))
@@ -1131,6 +1197,18 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       if (frame.changed && !writing && block && block === caretBlock) { if (a.kind) s.count(a.kind, "kept", { key: a.key, text: block.text }); return false; }
       return true;
     });
+    // The done line of an accept may carry "Do this without asking", once
+    // per run of accepts of its kind.
+    if (offering && !autos.some((a) => a.key === offering!.key)) offering = null;
+    const last = s.trust?.last();
+    const newest = autos.filter((a) => doneAt.has(a.key)).at(-1);
+    if (last && newest && !doneKind.has(newest.key) && Math.abs(last.at - doneAt.get(newest.key)!) < OFFER_WITHIN_MS) {
+      doneKind.set(newest.key, last);
+      if (!offering && s.trust?.offer(last.kind)) {
+        offering = { key: newest.key, kind: last.kind };
+        s.trust.shown(last.kind);
+      }
+    }
     const byShare = new Map<string, Auto[]>();
     for (const a of autos) {
       const k = shareKey(a);
@@ -1147,7 +1225,9 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
         continue;
       }
       const block = frame.blocks[a.block];
-      if (block) lines.push({ at: block.from + block.text.length, key: a.key, text: a.text, action: "Undo" });
+      if (!block) continue;
+      const offer = offering?.key === a.key ? { key: `trust|${offering.kind}`, label: "Do this without asking" } : null;
+      lines.push({ at: block.from + block.text.length, key: a.key, text: a.text, action: "Undo", ...(offer ? { offer } : {}) });
     }
     return { ...input, visible, plan, extra, lines };
   }
@@ -1294,8 +1374,11 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     if (block < 0 || (!undoable?.link && !made)) return undefined;
     const entry: Auto = { key: `done|${++done}`, kind: null, block, made, link: undoable?.link ?? null, ...(undoable?.linked ? { linked: undoable.linked } : {}), text };
     autos.push(entry);
+    doneAt.set(entry.key, Date.now());
     const timer = setTimeout(() => {
       timers.delete(timer);
+      doneAt.delete(entry.key);
+      doneKind.delete(entry.key);
       if (!autos.includes(entry)) return;
       autos = autos.filter((x) => x !== entry);
       edit.refresh();
@@ -1466,6 +1549,13 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     await linkMade(s, made, a.title, a.words, entry);
   }
 
+  // "Do this without asking": the kind becomes Auto and the offer goes.
+  function trust(kind: PolicyKind) {
+    source()?.trust?.take(kind);
+    offering = null;
+    edit.refresh();
+  }
+
   // Undoes the entry `key`, or every entry on one combined line.
   async function undo(key: string) {
     const s = source();
@@ -1475,9 +1565,14 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     for (const a of undone) {
       a.undone = true;
       if (a.kind) s.count(a.kind, "undone", { key: a.key, text: blocks[a.block]?.text ?? "" });
+      // An accept taken back ends the run of accepts too.
+      const accepted = a.kind ? null : doneKind.get(a.key);
+      if (accepted) s.count(accepted.kind, "undone", accepted.about);
       if (a.link) edit.unlink(a.link.markdown, a.link.text);
       if (a.linked?.refs.length) s.removeRefs(a.linked.record, a.linked.refs);
     }
+    // An Undo of what Auto applied sets that kind to Ask, once.
+    for (const kind of new Set(undone.map((a) => a.kind))) if (kind) s.trust?.drop(kind);
     // With the words back, the paragraph reads as before Auto.
     for (const a of undone) if (a.kind && blocks[a.block]) declined.add(blocks[a.block].text);
     await removeAll(s, undone.flatMap((a) => (a.made ? [a.made] : [])));
@@ -1508,6 +1603,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       if (a.kind) s.count(a.kind, "undone", { key: a.key, text: blocks[a.block]?.text ?? "" });
       if (a.kind && blocks[a.block]) declined.add(blocks[a.block].text);
     }
+    for (const kind of new Set(gone.map((a) => a.kind))) if (kind) s.trust?.drop(kind);
     // A task changed since it was made, or not on this device, is kept and
     // only loses the link.
     const remake = await Promise.all(gone.map((a) => s.takeBack(a.made!, a.written ?? null).catch(() => null)));
@@ -1585,7 +1681,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       setOpen({ key, ...placeAt(anchor) });
       actions().find((a) => a.batch || a.card)?.run();
     },
-    onLine: (key) => (key === "status" ? source()?.settings?.() : void undo(key)),
+    onLine: (key) => (key === "status" ? source()?.settings?.() : key.startsWith("trust|") ? trust(key.slice(6) as PolicyKind) : void undo(key)),
     // The plan item of a task or event opens the grouped card of its
     // lead-in, else its own card, with the day or time ready to fill when
     // the item lacks one.

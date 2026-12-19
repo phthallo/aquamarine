@@ -2,7 +2,7 @@ import { createSignal } from "solid-js";
 import { CORE, keysFor } from "./collection_keys";
 import type { Store } from "./store";
 import type { AiSettings } from "./types";
-import { POLICY_KINDS, type Autonomy, type Counts, type PolicyKind } from "./suggest_policy";
+import { AUTONOMIES, POLICY_KINDS, type Autonomy, type Counts, type PolicyKind } from "./suggest_policy";
 
 // Bumped on each save, so open editors pick up a change made in Settings.
 const [saves, setSaves] = createSignal(0);
@@ -207,18 +207,66 @@ export async function aiSuggestionsOn(store: Store): Promise<{ on: boolean; seal
   }
 }
 
+// The tiers per kind are the member's `suggest_tiers` preference. Builds
+// before it kept them on the device under this key, which is moved into
+// the preference once and removed.
 const AUTONOMY_KEY = "aquamarine.suggest-autonomy";
+const isTier = (value: unknown): value is Autonomy => AUTONOMIES.includes(value as Autonomy);
 
 export function savedAutonomy(store: Store): Record<PolicyKind, Autonomy> {
-  const saved = readJson<Record<string, string>>(AUTONOMY_KEY, store, {});
-  return Object.fromEntries(POLICY_KINDS.map((k) => [k, saved[k] === "off" || saved[k] === "auto" || saved[k] === "suggest" ? saved[k] : AUTONOMY_DEFAULT[k]])) as Record<PolicyKind, Autonomy>;
+  const old = store.me ? moveDeviceAutonomy(store) : readJson<Record<string, unknown>>(AUTONOMY_KEY, store, {});
+  const saved = { ...((store.preferences.suggest_tiers ?? {}) as Record<string, unknown>), ...old };
+  return Object.fromEntries(POLICY_KINDS.map((k) => [k, isTier(saved[k]) ? saved[k] : AUTONOMY_DEFAULT[k]])) as Record<PolicyKind, Autonomy>;
 }
 
 const AUTONOMY_DEFAULT: Record<PolicyKind, Autonomy> = { link: "suggest", task: "auto", event: "suggest", note: "suggest", person: "suggest", file: "auto" };
 
 export function saveAutonomy(store: Store, kind: PolicyKind, value: Autonomy) {
-  writeJson(AUTONOMY_KEY, store, { ...savedAutonomy(store), [kind]: value });
+  void store.updatePreferences({ suggest_tiers: { ...savedAutonomy(store), [kind]: value } });
   setSaves((n) => n + 1);
+}
+
+const moved = new Set<string>();
+function moveDeviceAutonomy(store: Store): Record<string, unknown> {
+  const account = store.accountId ?? "";
+  if (moved.has(account)) return {};
+  moved.add(account);
+  const old = readJson<Record<string, unknown>>(AUTONOMY_KEY, store, {});
+  try { localStorage.removeItem(`${AUTONOMY_KEY}.${account}`); } catch { /* storage unavailable */ }
+  const kept = Object.fromEntries(Object.entries(old).filter(([k, v]) => (POLICY_KINDS as string[]).includes(k) && isTier(v)));
+  if (Object.keys(kept).length) void store.updatePreferences({ suggest_tiers: { ...((store.preferences.suggest_tiers ?? {}) as object), ...kept } });
+  return kept;
+}
+
+// The kind's tier one step down from Auto, after an Undo of something
+// applied without asking. Any other tier stays.
+export function dropAutonomy(store: Store, kind: PolicyKind) {
+  if (savedAutonomy(store)[kind] === "auto") saveAutonomy(store, kind, "ask");
+}
+
+// "Do this without asking" is offered once per run of accepts: from the
+// member's `trust_after`th accept in a row (0 never), while the kind is set
+// to Suggest or Ask. The system never raises a tier itself.
+const OFFERED_KEY = "aquamarine.trust-offered";
+
+export function trustOffer(store: Store, kind: PolicyKind): boolean {
+  const after = Number(store.preferences.trust_after ?? 10);
+  const tier = savedAutonomy(store)[kind];
+  if (!(after > 0) || (tier !== "suggest" && tier !== "ask")) return false;
+  // A skip on another device ends the run there too.
+  if ((suggestionCounts(store)[kind]?.streak ?? 0) < after) {
+    markTrustOffered(store, kind, false);
+    return false;
+  }
+  return !readJson<Record<string, boolean>>(OFFERED_KEY, store, {})[kind];
+}
+
+export function markTrustOffered(store: Store, kind: PolicyKind, offered = true) {
+  const all = readJson<Record<string, boolean>>(OFFERED_KEY, store, {});
+  if (!!all[kind] === offered) return;
+  if (offered) all[kind] = true;
+  else delete all[kind];
+  writeJson(OFFERED_KEY, store, all);
 }
 
 // One note's suggestions, from its menu. "auto" follows Settings and keeps
@@ -278,6 +326,8 @@ export function syncSuggestionCounts(store: Store) {
 export function countSuggestion(store: Store, kind: PolicyKind, accepted: boolean, { instead = false } = {}) {
   const all = suggestionCounts(store);
   const c = all[kind] ?? { accepted: 0, skipped: 0 };
-  all[kind] = accepted ? { ...c, accepted: c.accepted + 1 } : { accepted: instead ? Math.max(0, c.accepted - 1) : c.accepted, skipped: c.skipped + 1 };
+  all[kind] = accepted ? { ...c, accepted: c.accepted + 1, streak: (c.streak ?? 0) + 1 } : { accepted: instead ? Math.max(0, c.accepted - 1) : c.accepted, skipped: c.skipped + 1, streak: 0 };
   writeJson(COUNTS_KEY, store, all);
+  // A new run of accepts may be offered again.
+  if (!accepted) markTrustOffered(store, kind, false);
 }

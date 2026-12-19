@@ -1358,7 +1358,7 @@ export interface AiContext {
   journal_page_id?: string;
   journal_anchor?: string;
   // The capture chat's filing setting; "off" leaves filing out of the run.
-  file_autonomy?: "off" | "suggest" | "auto";
+  file_autonomy?: "off" | "suggest" | "ask" | "auto";
   // In a workspace whose notes are encrypted: folder and note titles the
   // capture run may file an entry to.
   destinations?: { id: string; title: string; parent_id: string | null }[];

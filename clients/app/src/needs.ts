@@ -6,6 +6,7 @@ import type { Store } from "./store";
 import type { AiAction, AiRun } from "./types";
 import { hostFor } from "./extensions/hosts";
 import { dayOf } from "./zone";
+import { askLater } from "./ask_later";
 
 // Proposed changes, one set per run; an MCP client's change is a set alone.
 // A Suggest agent's show only where they apply, as change marks. Sets the
@@ -140,7 +141,8 @@ export function needsCount(store: Store): number {
     + (host?.trayRows(today).length ?? 0)
     + (host?.peopleProposals(today).length ? 1 : 0)
     + chat.found.filter((f) => !f.added).length
-    + chat.toFile.filter((f) => !f.filed).length;
+    + chat.toFile.filter((f) => !f.filed).length
+    + askLater(store).length;
 }
 
 // Which of Today's tabs shows: links to Needs you set it before going to Today.

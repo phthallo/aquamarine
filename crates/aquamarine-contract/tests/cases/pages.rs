@@ -1757,11 +1757,12 @@ fn suggestion_decisions(env: &Env) -> Outcome {
     kept.same("/data", json!({ "text": "Water beans" }))?;
 
     // The auto row still waiting to be kept or undone counts as neither.
+    // The streak counts what was taken since the last skip.
     let counts = ws.get("/suggestion_decisions/counts")?;
     counts.status(200)?;
     if counts.body
-        != json!({ "task": { "accepted": 1, "skipped": 1 },
-                   "link": { "accepted": 1, "skipped": 0 } })
+        != json!({ "task": { "accepted": 1, "skipped": 1, "streak": 1 },
+                   "link": { "accepted": 1, "skipped": 0, "streak": 1 } })
     {
         return Err(format!("counts: {}", counts.body));
     }
@@ -1772,7 +1773,17 @@ fn suggestion_decisions(env: &Env) -> Outcome {
         return Err(format!("after the delete the page lists {ids:?}"));
     }
     ws.get("/suggestion_decisions/counts")?
-        .same("/task", json!({ "accepted": 1, "skipped": 0 }))
+        .same("/task", json!({ "accepted": 1, "skipped": 0, "streak": 1 }))?;
+
+    // An Undo ends the streak; the next accept starts a new one.
+    ws.patch(&format!("{path}/{chosen}"), json!({ "decision": "undone" }))?
+        .status(200)?;
+    ws.create(
+        &path,
+        json!({ "kind": "task", "decision": "accepted", "data": { "text": "Sow peas" } }),
+    )?;
+    ws.get("/suggestion_decisions/counts")?
+        .same("/task", json!({ "accepted": 1, "skipped": 1, "streak": 1 }))
 }
 
 /// Turning on pages encryption seals the plain decisions and note answers

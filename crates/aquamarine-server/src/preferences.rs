@@ -62,6 +62,8 @@ const MEMBER_KEYS: &[&str] = &[
     "interruption_budget",
     "ai_price_input",
     "ai_price_output",
+    "suggest_tiers",
+    "trust_after",
 ];
 
 pub(crate) fn member_key(key: &str) -> bool {
@@ -118,6 +120,7 @@ const INTEGERS: &[&str] = &[
     "workflow_token_cap",
     "workflow_daily_runs",
     "interruption_budget",
+    "trust_after",
 ];
 const LISTS: &[&str] = &["work_days"];
 /// Hash preferences; only the task filter has a fixed set of keys.
@@ -144,16 +147,32 @@ const HASHES: &[(&str, Option<&[&str]>)] = &[
     ("extension_state", None),
     ("workflow_fallback", None),
     ("saved_views", None),
+    ("suggest_tiers", Some(SUGGEST_KINDS)),
 ];
 
 const SEND_RULES: &[&str] = &["ask", "allow", "block"];
+
+/// The suggestion kinds `suggest_tiers` keeps a tier for, and the tiers.
+const SUGGEST_KINDS: &[&str] = &["link", "task", "event", "note", "person", "file"];
+pub(crate) const TIERS: &[&str] = &["off", "suggest", "ask", "auto"];
+
+fn default_tiers() -> Value {
+    json!({
+        "link": "suggest",
+        "task": "auto",
+        "event": "suggest",
+        "note": "suggest",
+        "person": "suggest",
+        "file": "auto",
+    })
+}
 const JOURNAL_SWEEP: &[&str] = &["off", "17:00", "18:00", "19:00", "20:00", "21:00", "22:00"];
 
 /// How long before an event starts its reminder comes, in minutes.
 pub(crate) const EVENT_REMINDER: &[&str] = &["off", "0", "5", "10", "15", "30", "60"];
 
 /// `Account::Preferences::DEFAULTS`, in its order.
-fn defaults() -> [(&'static str, Value); 55] {
+fn defaults() -> [(&'static str, Value); 57] {
     [
         ("theme", json!("system")),
         ("accent", json!("orange")),
@@ -253,6 +272,12 @@ fn defaults() -> [(&'static str, Value); 55] {
         // shows tokens only.
         ("ai_price_input", json!("")),
         ("ai_price_output", json!("")),
+        // Per suggestion kind: off, suggest, ask (kept in Needs you when
+        // left unanswered) or auto. A kind not stored keeps its default.
+        ("suggest_tiers", default_tiers()),
+        // After this many accepts of a kind in a row, "Do this without
+        // asking" is offered once; 0 never offers it.
+        ("trust_after", json!(10)),
     ]
 }
 
@@ -326,16 +351,23 @@ fn cast(key: &str, value: Value) -> Value {
         let map = match value {
             Value::Object(map) => map,
             Value::Null if key == "extensions" => return Value::Null,
+            _ if key == "suggest_tiers" => return default_tiers(),
             _ => return json!({}),
+        };
+        let mut out = match (key, default_tiers()) {
+            ("suggest_tiers", Value::Object(defaults)) => defaults,
+            _ => Map::new(),
         };
         match keys {
             None => Value::Object(map),
-            Some(keys) => Value::Object(
-                map.into_iter()
-                    .filter(|(k, _)| keys.contains(&k.as_str()))
-                    .map(|(k, v)| (k, Value::String(text(&v).chars().take(200).collect())))
-                    .collect(),
-            ),
+            Some(keys) => {
+                out.extend(
+                    map.into_iter()
+                        .filter(|(k, _)| keys.contains(&k.as_str()))
+                        .map(|(k, v)| (k, Value::String(text(&v).chars().take(200).collect()))),
+                );
+                Value::Object(out)
+            }
         }
     } else {
         Value::String(text(&value))
@@ -434,6 +466,7 @@ pub(crate) fn errors(stored: &Value) -> Vec<String> {
         ("workflow_token_cap", 0, 1_000_000_000),
         ("workflow_daily_runs", 0, 1000),
         ("interruption_budget", 0, 20),
+        ("trust_after", 0, 100),
     ] {
         if !(min..=max).contains(&int(key)) {
             add(key, &format!("must be in {min}..{max}"));
@@ -448,6 +481,13 @@ pub(crate) fn errors(stored: &Value) -> Vec<String> {
         if !valid {
             add(key, "is invalid");
         }
+    }
+    let tiers = prefs.get("suggest_tiers").and_then(Value::as_object);
+    if tiers.is_some_and(|map| {
+        map.values()
+            .any(|v| !TIERS.contains(&self::text(v).as_str()))
+    }) {
+        add("suggest_tiers", "is not included in the list");
     }
     if text("custom_css").chars().count() > 20_000 {
         add("custom_css", "is too long (maximum is 20000 characters)");
@@ -579,7 +619,7 @@ mod tests {
             "custom_css": null
         });
         let prefs = all(&stored);
-        assert_eq!(prefs.len(), 55);
+        assert_eq!(prefs.len(), 57);
         assert_eq!(prefs["saved_views"], json!({}));
         assert_eq!(prefs["ai_after_sealed_send"], "block");
         assert_eq!(prefs["link_style"], "wikilink");
@@ -597,5 +637,33 @@ mod tests {
         assert_eq!(prefs["layout"], json!({ "panes": [["today"]] }));
         assert_eq!(prefs["custom_css"], "");
         assert_eq!(get(&json!({}), "timezone"), "UTC");
+    }
+
+    #[test]
+    fn suggestion_tiers_keep_the_defaults_for_kinds_not_stored() {
+        let tiers = get(
+            &json!({ "suggest_tiers": { "link": "ask", "colour": "auto" } }),
+            "suggest_tiers",
+        );
+        assert_eq!(
+            tiers,
+            json!({ "link": "ask", "task": "auto", "event": "suggest",
+                    "note": "suggest", "person": "suggest", "file": "auto" })
+        );
+        assert_eq!(
+            get(&json!({ "suggest_tiers": "auto" }), "suggest_tiers"),
+            get(&json!({}), "suggest_tiers")
+        );
+        assert_eq!(
+            errors(&json!({ "suggest_tiers": { "task": "always" } })),
+            ["Suggest tiers is not included in the list"]
+        );
+        assert!(
+            errors(&json!({ "suggest_tiers": { "task": "ask" }, "trust_after": 0 })).is_empty()
+        );
+        assert_eq!(
+            errors(&json!({ "trust_after": 101 })),
+            ["Trust after must be in 0..100"]
+        );
     }
 }

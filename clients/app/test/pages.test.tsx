@@ -13,6 +13,8 @@ import { encryptPages } from "./account_key_fixture";
 import * as cc from "../src/collection_crypto";
 import { CORE } from "../src/collection_keys";
 import { saveAutonomy, saveSuggestions } from "../src/suggest_setting";
+import { askLater, dismissAskLater } from "../src/ask_later";
+import { needsCount } from "../src/needs";
 import type { Autonomy } from "../src/suggest_policy";
 import type { AiSuggestionRequest } from "../src/types";
 
@@ -1085,7 +1087,9 @@ describe("page", () => {
   it("asks the AI about changed paragraphs only, and links words it says are the same as an existing task", async () => {
     const server = fakeServer({
       pages: [{ id: "p1", title: "Trip", body: "Written before today.\n", updated_at: "2026-11-01T10:00:00Z" }],
-      tasks: [{ id: "t9", title: "Weekly review", status: "inbox", position: 1, tags: [] }]
+      tasks: [{ id: "t9", title: "Weekly review", status: "inbox", position: 1, tags: [] }],
+      // The first accept earns the trust offer.
+      preferences: { trust_after: 1 }
     });
     server.me.user.ai_enabled = true;
     const asked: AiSuggestionRequest[] = [];
@@ -1123,11 +1127,20 @@ describe("page", () => {
     expect(q<HTMLButtonElement>(card, ".sg-actions button").textContent).toBe("Link");
     choose("Link");
     expect(source(screen.el).state.doc.toString()).toBe("Written before today.\nPrep slides for the [weekly review](aquamarine:aquamarine/task-t9).\n");
-    // Undo after the paragraph puts the words back.
+    // Undo after the paragraph puts the words back. The same line offers
+    // Auto for links once, which sets the member's tier when taken.
+    const line = await vi.waitFor(() => {
+      const found = [...screen.el.querySelectorAll<HTMLElement>(".source-host .suggest-line")].find((l) => l.textContent?.startsWith("Linked"));
+      expect(found?.textContent).toBe("Linked · Undo · Do this without asking");
+      return found!;
+    });
+    line.querySelectorAll<HTMLButtonElement>(".suggest-line-action")[1].click();
+    await store.flush();
+    expect((server.me.account.preferences as { suggest_tiers?: Record<string, string> }).suggest_tiers?.link).toBe("auto");
     const undo = await vi.waitFor(() => {
-      const line = [...screen.el.querySelectorAll<HTMLElement>(".source-host .suggest-line")].find((l) => l.textContent?.startsWith("Linked"));
-      expect(line).toBeDefined();
-      return q<HTMLButtonElement>(line!, ".suggest-line-action");
+      const found = [...screen.el.querySelectorAll<HTMLElement>(".source-host .suggest-line")].find((l) => l.textContent === "Linked · Undo");
+      expect(found).toBeDefined();
+      return q<HTMLButtonElement>(found!, ".suggest-line-action");
     });
     undo.click();
     await vi.waitFor(() => expect(source(screen.el).state.doc.toString()).toBe("Written before today.\nPrep slides for the weekly review.\n"));
@@ -1164,6 +1177,33 @@ describe("page", () => {
     expect(document.querySelector(".suggest-menu [aria-label='New event']")).not.toBeNull();
     screen.dispose!();
     localStorage.clear();
+  }, 15000);
+
+  it("keeps a suggestion set to Ask that is unanswered when the note closes for Needs you, until dismissed there", async () => {
+    // Its own note: a note's decisions are kept for the session, and the
+    // dismissal would hide the day in later tests of "p1".
+    const server = fakeServer({ pages: [{ id: "ask1", title: "Week", body: "", updated_at: "2026-11-01T10:00:00Z" }], tasks: [] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    saveAutonomy(store, "task", "ask");
+    saveAutonomy(store, "event", "ask");
+    const screen = pageScreen(store, nav, "ask1");
+    onTestFinished(() => localStorage.clear());
+    document.body.append(screen.el);
+    await wait(20);
+    await showMode(screen, "Source");
+    typeSource(screen.el, "Call the landlord on friday\n");
+    await vi.waitFor(() => expect([...screen.el.querySelectorAll<HTMLElement>(".source-host .suggest")].map((s) => s.textContent)).toContain("on friday"));
+    screen.dispose!();
+
+    const [held, ...more] = askLater(store);
+    expect(more).toEqual([]);
+    expect(held).toMatchObject({ pageId: "ask1", text: "on friday" });
+    expect(needsCount(store)).toBe(1);
+    dismissAskLater(store, held);
+    await store.flush();
+    expect(askLater(store)).toEqual([]);
+    expect(server.state.decisions).toEqual([expect.objectContaining({ page_id: "ask1", kind: held.kind, decision: "dismissed" })]);
   }, 15000);
 
   const LEAD_IN_LIST = "Written before today.\nnext week i need to:\n- pay rent\n- call the landlord friday\n- book flights\n";
@@ -1275,6 +1315,8 @@ describe("page", () => {
     q<HTMLButtonElement>(screen.el, ".source-host .suggest-line .suggest-line-action").click();
     const first = said.length > 1 ? 2 : open.length;
     await vi.waitFor(() => expect(server.state.tasks).toHaveLength(open.length - first));
+    // An Undo of what Auto made sets tasks to Ask.
+    expect((store.preferences.suggest_tiers as Record<string, string>).task).toBe("ask");
   }, 60000);
 
   // Source editor where Auto has made and linked "pay rent" and "book flights".

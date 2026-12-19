@@ -105,7 +105,7 @@ const LABELS_LIMIT: usize = 20;
 const LABEL_LIMIT: usize = 48;
 const REFERENCE_LIMIT: usize = 200;
 // `file_autonomy`: the user's setting for filing capture entries.
-const FILE_AUTONOMY: &[&str] = &["off", "suggest", "auto"];
+const FILE_AUTONOMY: &[&str] = &["off", "suggest", "ask", "auto"];
 // `destinations`: in a capture run, the titles of the workspace's folders
 // and notes, `{ id, title, parent_id }`, which the app sends when notes are
 // end-to-end encrypted so the run can choose where to file an entry.

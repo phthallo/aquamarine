@@ -79,7 +79,16 @@
         "background_paused": false,
         "interruption_budget": 3,
         "ai_price_input": "",
-        "ai_price_output": ""
+        "ai_price_output": "",
+        "suggest_tiers": {
+          "link": "suggest",
+          "task": "auto",
+          "event": "suggest",
+          "note": "suggest",
+          "person": "suggest",
+          "file": "auto"
+        },
+        "trust_after": 10
       }
     },
     "accounts": [

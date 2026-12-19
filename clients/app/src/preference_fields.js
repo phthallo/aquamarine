@@ -74,6 +74,7 @@ export const PREFERENCE_GROUPS = [
       { key: "workflow_token_cap", label: "Monthly token limit", type: "number", min: 0, max: 1000000000, unit: "tokens", hint: "For workflows that use AI. 0 is no limit." },
       { key: "workflow_daily_runs", label: "Runs a day", type: "number", min: 0, max: 1000, unit: "runs", hint: "Of workflows that use AI, not counting ones you start. 0 is no limit." },
       { key: "background_paused", label: "Pause all", type: "check" },
+      { key: "trust_after", label: "Offer Auto after", type: "number", min: 0, max: 100, unit: "accepts", hint: "In a row, with no Undo. 0 never offers." },
       { key: "ai_price_input", label: "Price per million input tokens", type: "text", hint: "Shows an estimated cost on each run." },
       { key: "ai_price_output", label: "Price per million output tokens", type: "text" }
     ]

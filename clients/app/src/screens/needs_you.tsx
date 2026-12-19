@@ -14,6 +14,7 @@ import { hostFor } from "../extensions/hosts";
 import { attempt } from "../notify";
 import { kindSummary, summaryText, type Verb } from "../ai_session";
 import { noteTitle } from "../format";
+import { askLater, dismissAskLater } from "../ask_later";
 import { isTyping } from "../keys";
 import { agentGroups, dropPaused, dropRemoteQuestion, heldSets, openQuestions, pausedWorkflows, proposalSets, putBack, refreshNeeds, remoteQuestions, setTrayAnswering, todayOf, type AgentGroup, type PausedWorkflow } from "../needs";
 import { failingWatches, refreshWatches } from "../web_watches";
@@ -55,7 +56,12 @@ export default function NeedsYou(props: { store: Store; nav: Nav }) {
   const found = () => chat().found;
   const toFile = () => chat().toFile;
   const PeopleProposals = lazy(() => (hostFor(props.store) as ExtensionHost).peopleProposalView());
-  const empty = () => !sets().length && !held().length && !asked().length && !remote().length && !paused().length && !offers().length && !proposing() && !found().length && !toFile().length && !(store(), failingWatches(props.store)).length;
+  const asks = () => askLater(props.store);
+  const noteTitleOf = (id: string) => {
+    const page = props.store.pages.get(id) ?? [...props.store.pages.values()].find((p) => props.store.serverId(p.id) === id);
+    return page ? noteTitle(page) : "a note";
+  };
+  const empty = () => !sets().length && !held().length && !asked().length && !remote().length && !paused().length && !offers().length && !proposing() && !found().length && !toFile().length && !(store(), failingWatches(props.store)).length && !asks().length;
 
   let list!: HTMLDivElement;
   const cards = () => [...list.querySelectorAll<HTMLElement>("[data-need]")];
@@ -119,6 +125,10 @@ export default function NeedsYou(props: { store: Store; nav: Nav }) {
           done={(f) => (f.filed ? `Filed “${f.block.title}” in ${filingPlace(props.store, f)}` : null)}
           add={(f) => props.store.captureChat.addFiling(f.key)} dismiss={(f) => props.store.captureChat.dismissFiling(f.key)}
           undo={(f) => props.store.captureChat.dismissFiling(f.key, (id) => props.nav.page(id))} />
+        <Group title="Suggestions to answer" items={asks()} action="Open"
+          label={(a) => `${a.label} in ${noteTitleOf(a.pageId)}`} detail={(a) => a.text} done={() => null}
+          add={async (a) => props.nav.page(a.pageId)} dismiss={async (a) => dismissAskLater(props.store, a)}
+          undo={async () => {}} />
       </Show>
     </div>
   );
@@ -314,6 +324,8 @@ function Group<T>(props: {
   add: (item: T) => Promise<unknown>;
   dismiss: (item: T) => Promise<unknown>;
   undo: (item: T) => Promise<unknown>;
+  // The item's action when it is not Add; such a group has no "all" actions.
+  action?: string;
 }) {
   const [all, setAll] = createSignal(false);
   const shown = () => (all() ? props.items : props.items.slice(0, SHOWN));
@@ -324,7 +336,7 @@ function Group<T>(props: {
       <section class="needs-group" aria-label={props.title}>
         <div class="needs-group-head">
           <h2>{props.title}</h2>
-          <Show when={pending().length > 1}>
+          <Show when={!props.action && pending().length > 1}>
             <Button variant="ghost" size="sm" onClick={() => every(props.add)}>Add all</Button>
             <Button variant="ghost" size="sm" onClick={() => every(props.dismiss)}>Dismiss all</Button>
           </Show>
@@ -333,7 +345,7 @@ function Group<T>(props: {
           <Show when={props.done(item)} fallback={
             <div class="needs-card needs-small" data-need tabindex="-1">
               <span class="needs-text" title={props.detail(item)}>{props.label(item)}</span>
-              <Button variant="outline" size="sm" data-key="a" onClick={() => attempt(() => props.add(item))}>Add</Button>
+              <Button variant="outline" size="sm" data-key="a" onClick={() => attempt(() => props.add(item))}>{props.action ?? "Add"}</Button>
               <IconButton label={`Dismiss ${props.label(item)}`} size="sm" data-key="d" onClick={() => attempt(() => props.dismiss(item))}><X size={14} aria-hidden="true" /></IconButton>
             </div>
           }>{(text) => (

@@ -10,7 +10,7 @@ import { CORE, keysFor } from "./collection_keys";
 import { RUN_POLL_MS } from "./ai_session";
 import type { SweepItem } from "./sweep";
 import { recordDecision } from "./suggest_decisions";
-import { captureAiAgreed, countSuggestion, notesSealed, providerEndpoint, saveCaptureAiHost, savedAutonomy, type AiEndpoint } from "./suggest_setting";
+import { captureAiAgreed, countSuggestion, dropAutonomy, notesSealed, providerEndpoint, saveCaptureAiHost, savedAutonomy, type AiEndpoint } from "./suggest_setting";
 import { destinations, fileAsNote, fileEntry, unfile, type Filed, type FiledEntry, type FilingBlock } from "./filing";
 
 // Loaded when the chat opens: it reaches the note editor's suggestion code,
@@ -993,7 +993,8 @@ export class CaptureChat {
   // daily note, for its link back.
   private async file(filings: Awaited<ReturnType<CaptureChat["filings"]>>) {
     const store = this.store;
-    const suggest = savedAutonomy(store).file === "suggest";
+    const tier = savedAutonomy(store).file;
+    const suggest = tier === "suggest" || tier === "ask";
     for (const { block, target, entry } of filings) {
       const key = `file|${entry.dailyId}|${entry.anchor}`;
       if (suggest) {
@@ -1031,6 +1032,8 @@ export class CaptureChat {
     message.filed = null;
     this.update(message);
     this.countUndone(message, filed);
+    // Filed without asking and taken back: filing asks from now on.
+    dropAutonomy(this.store, "file");
     if (filed.pageId && filed.appended == null) {
       const pageId = this.store.serverId(filed.pageId);
       notice({ text: `Archived ${filed.title}`, undo: { run: async () => {

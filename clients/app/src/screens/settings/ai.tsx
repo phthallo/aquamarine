@@ -249,23 +249,20 @@ function usedToday(used: AiSettings["workflow_usage_today"]) {
   return `${runs}, ${used.tokens.toLocaleString("en-US")} tokens`;
 }
 
-const AUTONOMY: SegmentOption<Autonomy>[] = [["off", "Off"], ["suggest", "Suggest"], ["auto", "Auto", undefined, "Applies these without asking"]];
+const AUTONOMY: SegmentOption<Autonomy>[] = [["off", "Off"], ["suggest", "Suggest"], ["ask", "Ask", undefined, "Keeps unanswered ones in Needs you"], ["auto", "Auto", undefined, "Applies these without asking"]];
 
 function SuggestionKinds(props: { store: Store }) {
-  const [autonomy, setAutonomy] = createSignal(savedAutonomy(props.store));
-  function choose(kind: PolicyKind, value: Autonomy) {
-    saveAutonomy(props.store, kind, value);
-    setAutonomy(savedAutonomy(props.store));
-  }
+  const store = useStore(props.store);
+  const autonomy = () => (store(), suggestionSaves(), savedAutonomy(props.store));
   return (
     <div class="group">
       <h2>Suggestion kinds</h2>
-      <p class="group-hint">Set per device.</p>
       <For each={POLICY_KINDS}>{(kind) => (
         <Row label={KIND_LABEL[kind]}>
-          <Segmented label={`${KIND_LABEL[kind]} suggestions`} options={AUTONOMY} value={autonomy()[kind]} onChange={(value) => choose(kind, value)} />
+          <Segmented label={`${KIND_LABEL[kind]} suggestions`} options={AUTONOMY} value={autonomy()[kind]} onChange={(value) => saveAutonomy(props.store, kind, value)} />
         </Row>
       )}</For>
+      <PrefRow store={props.store} name="trust_after" />
     </div>
   );
 }
