@@ -29,6 +29,7 @@ import { OverflowMenu, type Action } from "../ui/overflow-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { Progress } from "../ui/progress";
 import { Stepper } from "../ui/stepper";
+import { RelatedStrip } from "./related_strip";
 import { buildTimeline, endOfWeek, minutesOf as lengthOf, pastDay, questions, tooLateForLater, type Question, type Row } from "../today_timeline";
 import { fetchBestHours, type BestHours } from "../best_hours";
 
@@ -426,6 +427,7 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
                     <Show when={blockedMeta(r().task, (id) => store().tasks.get(id))}>{(text) => <span>{text()}</span>}</Show>
                     <Show when={workingMeta(r().task.id)}>{(text) => <span>{text()}</span>}</Show>
                   </div>
+                  <RelatedStrip store={props.store} kind="task" id={r().task.id} open={(id) => props.nav.page(id)} />
                   <DraftNotice store={props.store} id={r().task.id} />
                   <div class="tl-actions">
                     <Button size="sm" onClick={() => focus(r())}>Start focus</Button>
@@ -554,6 +556,10 @@ function PlainRow(props: { store: Store; nav: Nav; row: Row | { kind: "missed"; 
           <button type="button" class="tl-title" onClick={() => openEvent(r().event)}>{r().event.title || "Untitled"}</button>
           <Show when={store().eventNotSent(r().event.id)} fallback={<small>{r().event.feed?.name ?? eventLength(r().event)}</small>}>
             {(why) => <small class="tl-not-sent" title={`Not saved yet: ${why()}`}>Not saved yet</small>}
+          </Show>
+          <Show when={!r().event.feed}>
+            <RelatedStrip store={props.store} kind="event" id={r().event.id} open={(id) => props.nav.page(id)}
+              starts={Date.parse(r().event.starts_at)} ends={Date.parse(r().event.ends_at)} />
           </Show></li>
       )}</Match>
     </Switch>

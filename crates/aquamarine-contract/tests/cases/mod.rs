@@ -28,6 +28,7 @@ mod projects;
 mod published;
 mod reports;
 mod research;
+mod resurfacing;
 mod reviewer;
 mod routines;
 mod runner;
@@ -102,6 +103,7 @@ pub fn all() -> Vec<Case> {
         device::CASES,
         research::CASES,
         task_agents::CASES,
+        resurfacing::CASES,
     ]
     .into_iter()
     .flat_map(|cases| cases.iter().copied())

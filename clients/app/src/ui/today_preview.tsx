@@ -135,6 +135,15 @@ export class PreviewStore extends EventTarget {
   async loadPage(_id: string) { return this.daily; }
   // A workspace of one: every task is the visitor's.
   mine(_task: Task) { return true; }
+  serverId(id: string) { return id; }
+  // Resurfacing's strip on the Now task names the first two notes.
+  api = {
+    send: async (_method: string, path: string, options: { query?: { ref?: string } } = {}) => (
+      path === "/related" && options.query?.ref?.startsWith("task:")
+        ? { notes: [...this.pages.values()].slice(0, 2).map((p) => ({ id: p.id, title: p.title })) }
+        : { notes: [] }
+    )
+  };
 
   // The workspace is on the device's zone, so Today shows no zone notice.
   fill(day: PreviewDay, date: string) {

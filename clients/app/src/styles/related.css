@@ -1,0 +1,8 @@
+/* Resurfacing's Related line: a muted label and quiet links, wrapping on
+   narrow screens. */
+.related-strip { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; margin: 4px 0 0; min-width: 0; font-size: var(--text-xs); }
+.related-label { color: var(--ink-3); }
+.related-link { max-width: 16ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: inherit; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); }
+@media (hover: hover) and (pointer: fine) { .related-link:hover { text-decoration-color: currentColor; } }
+.tl-row > .related-strip { grid-column: 3 / -1; }
+@container pane (width < 341px) { .tl-main > .tl > .tl-row > .related-strip { grid-column: 2 / -1; } }

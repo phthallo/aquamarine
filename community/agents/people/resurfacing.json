@@ -1,0 +1,26 @@
+{
+  "slug": "resurfacing",
+  "name": "Resurfacing",
+  "kind": "notes",
+  "description": "Related notes on Now and in meeting prep",
+  "tier": "auto",
+  "workflows": [
+    {
+      "id": "resurfacing",
+      "name": "Resurfacing",
+      "purpose": "name related notes in an event's note before it starts",
+      "tool": "resurface_notes",
+      "tool_arguments": {},
+      "saves": true,
+      "fetches": false,
+      "runs_on": "server",
+      "trigger": "relative",
+      "anchor": "event_start",
+      "offset_minutes": -30,
+      "starts": [
+        { "kind": "relative", "anchor": "event_start", "offset_minutes": -30 }
+      ],
+      "conditions": null
+    }
+  ]
+}

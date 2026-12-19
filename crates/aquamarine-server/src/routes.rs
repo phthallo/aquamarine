@@ -60,6 +60,7 @@ pub mod published;
 pub mod publishing_domains;
 pub mod rates;
 mod records;
+pub mod related;
 pub mod reports;
 pub mod routines;
 pub(crate) mod sealed;

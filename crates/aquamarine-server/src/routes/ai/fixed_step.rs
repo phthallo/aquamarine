@@ -298,6 +298,7 @@ async fn tools(conn: &mut PgConnection, account: Uuid, user: Uuid) -> Result<Vec
     let mut tools: Vec<Tool> = own.into_iter().filter(|tool| tool.write).collect();
     tools.extend(super::rule_passes::tools());
     tools.extend(super::workspace::task_agents::tools());
+    tools.extend(super::workspace::resurfacing::tools());
     tools.extend(remote);
     Ok(tools)
 }
@@ -591,6 +592,10 @@ pub(super) async fn run(
     if super::workspace::task_agents::SCANS.contains(&tool.name.as_str()) {
         drop(conn);
         return super::workspace::task_agents::scan(pool, by, &tool.name, step.saves, &ws).await;
+    }
+    if super::workspace::resurfacing::SCANS.contains(&tool.name.as_str()) {
+        drop(conn);
+        return super::workspace::resurfacing::scan(pool, by, &tool.name, step.saves, &ws).await;
     }
     let mut args = tool.sent_args(&Value::Object(sent));
     if let Err(message) = agent::keep_day(&tool, &mut args, ws.zone) {

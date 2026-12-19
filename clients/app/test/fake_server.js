@@ -162,6 +162,8 @@ export function fakeServer(options = {}) {
     agents: options.agents || [],
     // GET /web/watches, the signed-in member's.
     webWatches: /** @type {any[]} */ (options.webWatches || []),
+    // GET /related: the notes answered for each `task:<id>` or `event:<id>`.
+    related: /** @type {Record<string, any[]>} */ (options.related || {}),
     // GET /stuck_tasks, and the task ids sent to keep and split.
     stuck: /** @type {any[]} */ (options.stuck || []),
     stuckKept: /** @type {string[]} */ ([]),
@@ -981,6 +983,10 @@ export function fakeServer(options = {}) {
       agent.tier = body.restore ? body.restore.tier : body.tier;
       for (const w of agent.workflows) w.enabled = agent.tier !== "off";
       return json({ ...agent, before });
+    }
+    if (path === "/related" && method === "GET") {
+      const notes = state.related[u.searchParams.get("ref") || ""];
+      return json({ on: !!notes, notes: notes || [] });
     }
     if (path === "/stuck_tasks" && method === "GET") return json({ stuck: state.stuck });
     const stuckAction = path.match(/^\/stuck_tasks\/([^/]+)\/(keep|split)$/);

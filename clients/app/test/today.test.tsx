@@ -53,6 +53,34 @@ describe("today timeline", () => {
     screen.dispose!();
   });
 
+  it("shows related notes on the Now task and on an event from 30 minutes before it, and opens them", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 10, 3, 10, 0));
+    const at = (h: number, m = 0) => new Date(2026, 10, 3, h, m).toISOString();
+    const { screen, nav } = await mount({
+      preferences: { work_start: "09:00", work_end: "17:00" },
+      tasks: [{ id: "t1", title: "Venue walkthrough", status: "planned", due_on: "2026-11-03", duration_minutes: 15, tags: [] }],
+      pages: [{ id: "p2", title: "Floor plan", icon: null, updated_at: "2026-11-01T10:00:00Z" }],
+      events: [
+        { id: "e1", title: "Sponsor call", starts_at: at(10, 25), ends_at: at(11), all_day: false, tags: [] },
+        { id: "e2", title: "Budget review", starts_at: at(15), ends_at: at(16), all_day: false, tags: [] }
+      ],
+      related: {
+        "task:t1": [{ id: "p1", title: "Venue options" }, { id: "p2", title: null }],
+        "event:e1": [{ id: "p3", title: "Sponsor list" }],
+        "event:e2": [{ id: "p4", title: "Budget 2027" }]
+      }
+    });
+    (nav as unknown as { page: unknown }).page = vi.fn();
+    const strip = (el: Element | null | undefined) => [...(el?.querySelectorAll(".related-link") ?? [])].map((a) => a.textContent);
+    // An encrypted note's title comes from this device's copy.
+    await vi.waitFor(() => expect(strip(screen.el.querySelector(".tl-now"))).toEqual(["Venue options", "Floor plan"]));
+    await vi.waitFor(() => expect(strip(screen.el.querySelector("[data-ref='event:e1']"))).toEqual(["Sponsor list"]));
+    expect(strip(screen.el.querySelector("[data-ref='event:e2']"))).toEqual([]);
+    screen.el.querySelector<HTMLButtonElement>(".tl-now .related-link")!.click();
+    expect((nav as unknown as { page: ReturnType<typeof vi.fn> }).page).toHaveBeenCalledWith("p1");
+  });
+
   it("leads with one task, suggests others for the free time and asks about a forgotten one", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date(2026, 10, 3, 10, 0));
