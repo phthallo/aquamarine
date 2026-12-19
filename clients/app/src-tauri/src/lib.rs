@@ -1,8 +1,11 @@
 // The app is the web frontend in a system webview. It talks to the
 // Aquamarine server over HTTPS directly, so the Rust side only opens the
-// window, the tray icon and the system browser, gives the workspace folder its access, and
+// window, the tray icon and the system browser, gives the workspace folder its access,
+// keeps the opt-in activity log on a computer (activity.rs), and
 // holds the keys for encrypted collections (the device key and the session
 // token in the OS keychain, the account and collection keys in this process).
+#[cfg(desktop)]
+mod activity;
 #[cfg(target_os = "android")]
 mod android_folder;
 mod crash;
@@ -150,6 +153,7 @@ pub fn run() {
             #[cfg(desktop)]
             {
                 tray::init(app.handle())?;
+                activity::init(app.handle());
                 launcher::init(app.handle());
                 #[cfg(not(debug_assertions))]
                 tray::autostart_default(app.handle());
@@ -217,7 +221,15 @@ pub fn run() {
             #[cfg(desktop)]
             launcher::launcher_clipboard_url,
             #[cfg(desktop)]
-            launcher::launcher_key
+            launcher::launcher_key,
+            #[cfg(desktop)]
+            activity::activity_status,
+            #[cfg(desktop)]
+            activity::activity_set,
+            #[cfg(desktop)]
+            activity::activity_spans,
+            #[cfg(desktop)]
+            activity::activity_clear
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

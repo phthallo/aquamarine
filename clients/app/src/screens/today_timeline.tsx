@@ -12,6 +12,7 @@ import { Decide } from "../ui/proposal-row";
 import { fmtDate, fmtDay, fmtMinutes, fmtSecondsShort, fmtTime, isoDate } from "../format";
 import { dayOf, instant } from "../zone";
 import { draggable } from "../dnd";
+import { desktopKeys } from "../platform";
 import { attempt, deleteNote, finishTask, undoNote } from "../notify";
 import { LoadState } from "./load_state";
 import { ZoneNotice } from "./zone_notice";
@@ -34,6 +35,8 @@ import { buildTimeline, endOfWeek, minutesOf as lengthOf, pastDay, questions, to
 const NeedsYou = lazy(() => import("./needs_you"));
 // Loaded with Today's timeline tab; shows nothing while nothing runs.
 const WorkingNow = lazy(() => import("./working_now").then((m) => ({ default: m.WorkingNow })));
+// Desktop app only; shows nothing while the activity log is off.
+const TodayActivity = lazy(() => import("../activity_log_view").then((m) => ({ default: m.TodayActivity })));
 
 const DAY_NAMES = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -354,6 +357,9 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
         </div>
       </Show>
       <ol class="tl" data-clock={tf()} onPointerLeave={() => { clearTimeout(settleTimer); setSettling(false); }}>
+        <Show when={desktopKeys()}>
+          <Suspense><TodayActivity store={props.store} from={instant(today(), 0, 0, tz()).getTime()} to={now()} clock={(ms) => clock(ms, tf(), tz())} /></Suspense>
+        </Show>
         <For each={rest()} fallback={<li class="tl-empty">
           <EmptyState title="Nothing planned today" action={<Button size="sm" onClick={() => props.nav.newTask({ due_on: store().today?.date ?? null })}>Add a task</Button>}>
             Write a plan in today's note.

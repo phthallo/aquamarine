@@ -1661,6 +1661,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .focus-offer { flex: none; padding: 20px 20px 0; }
 .focus-offer h2 { margin: 4px 0 2px; }
 .focus-offer .muted { font-size: var(--text-base); padding-bottom: 16px; }
+.focus-offer .focus-lengths { align-self: flex-start; flex-wrap: wrap; max-width: 100%; margin: 8px 0 16px; }
 .focus-offer .footer { margin: 0 -20px; }
 .focus-offer .footer > :last-child { margin-left: 0; }
 .focus-offer .footer button { max-width: 100%; }

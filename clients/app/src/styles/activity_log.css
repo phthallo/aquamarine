@@ -1,0 +1,10 @@
+/* Today's "On this computer" line, opened to the time per app. */
+.activity-apps { grid-column: 3 / -1; list-style: none; margin: 4px 0 0 8px; padding: 0; font-size: var(--text-sm); }
+.activity-apps li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; padding: 2px 0; }
+.activity-apps .app { min-width: 0; overflow-wrap: anywhere; color: var(--ink-2); }
+.activity-apps .minutes { color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.activity-apps ul { flex-basis: 100%; list-style: none; margin: 0; padding: 0 0 0 12px; }
+.activity-apps ul .app { color: var(--ink-3); }
+
+/* A finished focus session's apps, under "Done after". */
+.focus-offer .muted.session-activity { margin-top: -12px; font-size: var(--text-sm); }

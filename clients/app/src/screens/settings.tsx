@@ -11,7 +11,7 @@ import { confirm, withUnopenedKeys } from "./confirm";
 import { deleteWorkspace } from "./takedown";
 import { hostFor } from "../extensions/hosts";
 import { DangerRow, Row, SwitchRow } from "./settings/row";
-import { askToNotify, inTauri } from "../platform";
+import { askToNotify, desktopKeys, inTauri } from "../platform";
 import { TOKENS } from "../theme";
 import { ManagersOnly, Pref, PrefRow } from "./settings/prefs";
 import { Members } from "./settings/members";
@@ -368,6 +368,7 @@ function SectionList(props: { pick: (e: MouseEvent, name: SettingsTab) => void }
 const Extensions = lazy(() => import("./settings/extensions").then((m) => ({ default: m.Extensions })));
 const ExtensionSources = lazy(() => import("./settings/extensions").then((m) => ({ default: m.ExtensionSources })));
 const Import = lazy(() => import("./settings/import").then((m) => ({ default: m.Import })));
+const ActivitySetting = lazy(() => import("../activity_log_view").then((m) => ({ default: m.ActivitySetting })));
 
 // `section` is true when the route names a section; otherwise the section
 // list opens first where there is no room for the tabs.
@@ -555,6 +556,7 @@ function SectionBody(props: { store: Store; extension?: string | undefined; work
       </Match>
       <Match when={tab() === "Workday"}>
         <Workday store={props.store} />
+        <Show when={desktopKeys()}><ActivitySetting store={props.store} /></Show>
         <Notifications store={props.store} />
         <Email store={props.store} />
       </Match>

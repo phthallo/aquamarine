@@ -42,6 +42,10 @@ const COMMANDS: &[&str] = &[
     "launcher_open",
     "launcher_clipboard_url",
     "launcher_key",
+    "activity_status",
+    "activity_set",
+    "activity_spans",
+    "activity_clear",
 ];
 
 fn rust_files(dir: &Path, out: &mut Vec<String>) {

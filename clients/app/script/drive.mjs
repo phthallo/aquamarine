@@ -14,6 +14,7 @@
 // as in CI. The browser's /api/v1/live stream is cut unless
 // AQUAMARINE_DRIVE_LIVE=1 (a loop's `@live`). AQUAMARINE_DRIVE_SCHEME=dark
 // makes the browser prefer dark, which the default theme follows.
+// AQUAMARINE_DRIVE_INIT=<file.js> runs that script in each page before the app.
 //
 // seed makes a user with a workspace in drive-server's database and keeps its
 // session. --ai turns AI on and adds a provider that answers from a stand-in
@@ -329,6 +330,9 @@ async function drive(args, loop = null) {
   // without it the app asks for changes instead. AQUAMARINE_DRIVE_LIVE=1 keeps
   // it, for runs that wait only on text or selectors.
   if (process.env.AQUAMARINE_DRIVE_LIVE !== "1") await context.route("**/api/v1/live", (route) => route.abort());
+  // A script run before the app, such as a stand-in for the desktop app's
+  // window.__TAURI_INTERNALS__, to show desktop-only views.
+  if (process.env.AQUAMARINE_DRIVE_INIT) await context.addInitScript({ path: process.env.AQUAMARINE_DRIVE_INIT });
   // The browser calls a provider itself only at these hosts (device_workflows.ts);
   // here the stand-in answers, so nothing leaves the machine.
   if (session?.ai && !session.real) {

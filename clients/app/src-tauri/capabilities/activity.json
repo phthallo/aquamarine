@@ -1,0 +1,9 @@
+{
+  "$schema": "https://schema.tauri.app/config/2/capability",
+  "identifier": "activity",
+  "description": "On a computer, only the main window may read, turn on or off and clear the activity log of which app had the active window, kept on this computer for the person who turned it on.",
+  "windows": ["main"],
+  "local": true,
+  "platforms": ["linux", "macOS", "windows"],
+  "permissions": ["allow-activity-status", "allow-activity-set", "allow-activity-spans", "allow-activity-clear"]
+}

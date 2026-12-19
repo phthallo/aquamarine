@@ -1,4 +1,4 @@
-import { createSignal, createMemo, createEffect, on, onCleanup, onMount, For, Show } from "solid-js";
+import { createSignal, createMemo, createEffect, lazy, on, onCleanup, onMount, For, Show, Suspense } from "solid-js";
 import { mountScreen, useStore } from "../solid";
 import { taskBlock, type Store } from "../store";
 import type { Nav, Screen } from "./shell";
@@ -7,6 +7,8 @@ import { Button, buttonVariants } from "~/ui/button";
 import { Switch, SwitchControl, SwitchLabel, SwitchThumb } from "~/ui/switch";
 import { CheckButton } from "~/ui/check-button";
 import { Progress } from "~/ui/progress";
+import { Segmented } from "~/ui/segmented";
+import { desktopKeys } from "../platform";
 import { RecordRow } from "~/ui/record-row";
 import { Check, Minus } from "lucide-solid";
 import {
@@ -25,6 +27,13 @@ const EXTEND_STEPS = [5, 10, 15, 30, 60, 120];
 const STEP = 15;
 const MAX_MINUTES = 240;
 const keyOwners: object[] = [];
+
+// The lengths offered beside the default one, and "Auto-extend", which starts
+// at "Focus length" with auto-extend on.
+const PRESETS = [15, 25, 50, 90];
+const AUTO_EXTEND = "auto";
+// Desktop app only; shows nothing while the activity log is off.
+const SessionActivity = lazy(() => import("../activity_log_view").then((m) => ({ default: m.SessionActivity })));
 
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 const MOD = isMac ? "⌘" : "Ctrl+";
@@ -165,12 +174,41 @@ export function Focus(props: { store: Store; nav: Pick<Nav, "go">; id?: string |
   };
   // The numbered choices below the start card leave out the task it offers.
   const upNext = () => suggestions().filter((t) => t !== nowTask()).slice(0, 3);
-  const start = (id: string | null) => act(async () => { await props.store.startFocus(id); if (props.id) props.nav.go("focus"); });
-  const startDefault = () => start(nowTask()?.id || null);
+  const offerLength = () => {
+    const t = nowTask();
+    const block = t && taskBlock(t);
+    if (block) return `Until ${fmtTime(new Date(block.end).toISOString(), store().timeFormat, tz())}`;
+    return fmtMinutes(store().focusMinutes);
+  };
+  // The offer card's length: "default" (the block's end or "Focus length"),
+  // a preset's minutes, or AUTO_EXTEND. It applies to every start from the
+  // offer: S, Pick a task and Up next.
+  const [length, setLength] = createSignal("default");
+  const lengths = createMemo(() => {
+    const own = nowTask() && taskBlock(nowTask()!) ? 0 : store().focusMinutes;
+    return [
+      ["default", offerLength()] as const,
+      ...PRESETS.filter((m) => m !== own).map((m) => [String(m), `${m} min`] as const),
+      [AUTO_EXTEND, "Auto-extend"] as const
+    ];
+  });
+  const chosen = () => (lengths().some(([value]) => value === length()) ? length() : "default");
+  const nextLength = () => {
+    const values = lengths().map(([value]) => value);
+    setLength(values[(values.indexOf(chosen()) + 1) % values.length]!);
+  };
+  const start = (id: string | null, choice = "default") => act(async () => {
+    const minutes = choice === AUTO_EXTEND ? store().focusMinutes : Number(choice) || undefined;
+    const s = await props.store.startFocus(id, minutes);
+    if (choice === AUTO_EXTEND && !s.auto_extend) await props.store.autoExtendFocus(s.id, true);
+    if (props.id) props.nav.go("focus");
+  });
+  const startOffered = (id: string | null) => start(id, chosen());
+  const startDefault = () => startOffered(nowTask()?.id || null);
 
   async function pickTask() {
     const picked = await pickRecord(props.store, "task");
-    if (picked?.task_id) start(picked.task_id);
+    if (picked?.task_id) startOffered(picked.task_id);
   }
 
   // Keys while this screen is showing and nothing else has the keyboard.
@@ -187,8 +225,9 @@ export function Focus(props: { store: Store; nav: Pick<Nav, "go">; id?: string |
       if (mod || e.altKey) return;
       const n = Number(e.key);
       let handled = true;
-      if (n >= 1 && n <= upNext().length) start(upNext()[n - 1].id);
+      if (n >= 1 && n <= upNext().length) startOffered(upNext()[n - 1].id);
       else if (key === "s") startDefault();
+      else if (key === "l" && !session()) nextLength();
       else if (key === "p") pickTask();
       else handled = false;
       if (handled) e.preventDefault();
@@ -227,12 +266,6 @@ export function Focus(props: { store: Store; nav: Pick<Nav, "go">; id?: string |
     const id = task()?.project_id;
     return id ? store().projects.get(id) : null;
   };
-  const offerLength = () => {
-    const t = nowTask();
-    const block = t && taskBlock(t);
-    if (block) return `Until ${fmtTime(new Date(block.end).toISOString(), store().timeFormat, tz())}`;
-    return fmtMinutes(store().focusMinutes);
-  };
 
   const finishedLabel = (s: FocusSession) => (s.outcome === "finished" ? "Done" : task()?.paused_at ? "Paused" : "Stopped");
 
@@ -246,7 +279,7 @@ export function Focus(props: { store: Store; nav: Pick<Nav, "go">; id?: string |
             <>
               <div class="focus-card focus-offer">
                 <h2>{nowTask()?.title || "Focus without a task"}</h2>
-                <div class="muted">{offerLength()}</div>
+                <Segmented class="focus-lengths" label="Length (L)" options={lengths()} value={chosen()} onChange={setLength} disabled={busy()} />
                 <div class="footer">
                   <Button size="sm" onClick={startDefault} disabled={busy()}>Start focus <kbd>S</kbd></Button>
                   <Button size="sm" variant="ghost" onClick={pickTask} disabled={busy()}>Pick a task <kbd>P</kbd></Button>
@@ -257,7 +290,7 @@ export function Focus(props: { store: Store; nav: Pick<Nav, "go">; id?: string |
                   <For each={upNext()}>{(t, i) => (
                     <RecordRow
                       data-task-id={t.id}
-                      onClick={() => start(t.id)}
+                      onClick={() => startOffered(t.id)}
                       disabled={busy()}
                       glyph={<kbd>{i() + 1}</kbd>}
                       title={t.title}
@@ -278,6 +311,9 @@ export function Focus(props: { store: Store; nav: Pick<Nav, "go">; id?: string |
                   <div class="focus-card focus-offer">
                     <h2>{s().task_title || "No task"}</h2>
                     <div class="muted">{finishedLabel(s())} after {fmtClock(timing()!.elapsed)}</div>
+                    <Show when={desktopKeys()}>
+                      <Suspense><SessionActivity store={props.store} from={Date.parse(s().started_at)} to={Date.parse(s().ended_at!)} /></Suspense>
+                    </Show>
                     <div class="footer">
                       <Show when={task()?.paused_at && s().task_id}>
                         <Button size="sm" onClick={() => start(s().task_id)} disabled={busy()}>Resume</Button>

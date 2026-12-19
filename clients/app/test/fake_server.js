@@ -911,7 +911,8 @@ export function fakeServer(options = {}) {
         const task = state.tasks.find((t) => t.id === session.task_id);
         if (task && body.then === "done") task.status = "done";
       } else if (method === "PATCH") {
-        session.planned_minutes = Math.min(240, Math.max(1, session.planned_minutes + body.delta));
+        if (body.auto_extend !== undefined) session.auto_extend = !!body.auto_extend;
+        if (body.delta !== undefined) session.planned_minutes = Math.min(240, Math.max(1, session.planned_minutes + body.delta));
       }
       return json(session);
     }

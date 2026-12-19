@@ -217,6 +217,7 @@ Documents are grouped by how the user meets them. Each line is one planned docum
 - routines/routines.md: creating and editing routines and their steps.
 - routines/routine-runs.md: running a routine: advance, defer, abandon, cues.
 - focus/focus-sessions.md: starting, pausing and finishing a focus session.
+- focus/activity-log.md: the desktop app's opt-in log of the active window, kept on the computer, shown on Today and after a focus session.
 
 ### Notes
 
@@ -374,6 +375,7 @@ Each kept test in the [test purge](../rewrite/test-purge.md) is linked from the 
 | routines/routines | drafted |
 | routines/routine-runs | drafted |
 | focus/focus-sessions | drafted |
+| focus/activity-log | drafted |
 | notes/page-tree | drafted |
 | notes/rename-a-page | drafted |
 | notes/create-a-page | drafted |

@@ -8,7 +8,7 @@ Starting, extending, auto-extend, finishing and marking notifications are saved 
 
 ## The simple case
 
-The user opens Focus. The card says "Write report", with "Until 10:30". They press "Start focus" (or S). The card changes to the running session: the task's title, a bar, "24:59 remaining" counting down and the buttons "Done", "Extend", "Auto-extend" and "Actions". Forty minutes later they press "Done" (or E). The session ends, the task is marked done, and the card shows "Done after 40:12" and the next task to start.
+The user opens Focus. The card says "Write report", with the lengths "Until 10:30", "15 min", "25 min", "50 min", "90 min" and "Auto-extend" under it, the first one picked. They press "Start focus" (or S). The card changes to the running session: the task's title, a bar, "24:59 remaining" counting down and the buttons "Done", "Extend", "Auto-extend" and "Actions". Forty minutes later they press "Done" (or E). The session ends, the task is marked done, and the card shows "Done after 40:12" and the next task to start.
 
 ## The interaction, event by event
 
@@ -32,7 +32,7 @@ stateDiagram-v2
 
 A session starts from any of these:
 
-- **Focus screen, no session running.** "Start focus" (S) starts on the task scheduled now, or without a task when none is. "Pick a task" (P) opens a task picker; choosing a task starts on it. The "Up next" list shows up to three more tasks (those scheduled later today, then open unscheduled ones), numbered, and 1, 2 or 3 or a click starts on that task.
+- **Focus screen, no session running.** "Start focus" (S) starts on the task scheduled now, or without a task when none is. "Pick a task" (P) opens a task picker; choosing a task starts on it. The "Up next" list shows up to three more tasks (those scheduled later today, then open unscheduled ones), numbered, and 1, 2 or 3 or a click starts on that task. Each of these starts for the length picked on the card ([lengths](#lengths)).
 - **A task's focus action** (the F key on a focused task in a list, the "Focus" button in the task editor, or the same entry in task menus). It starts a session on that task and opens the Focus screen.
 - **Today's timeline.** "Start focus" on the Now row starts on that task and opens Focus ([Today](../today/today-dashboard.md)).
 - **The palette:** "Start focus session" starts on the task whose block is under way, or without a task, and opens Focus. When a session is running, the entry reads "Stop focus session".
@@ -41,6 +41,18 @@ A session starts from any of these:
 If a session is already running, starting another does nothing and returns the running one: there is never a second one.
 
 From every entry point, a session on a task runs as long as that task's span in Today's Now row would: to the end of its time if that is under way (its own length, else the end time set for it, else "Default task length"), and for a task with no time, its length or "Default task length", cut at midnight. Where that span is not under way (a task planned for later, or one whose time is over), the planned length is the first of: the time left in its calendar block if under way; its own length; the "Focus length" preference (25 minutes unless changed). Without a task it is "Focus length". It is kept between 1 and 240 minutes. If the task was paused, it is no longer paused.
+
+### Lengths
+
+The offer card lists lengths as one row of buttons, labelled "Length (L)" for screen readers, one of them picked:
+
+- The default, picked at first: "Until <time>" when the task's block is under way, otherwise the "Focus length" as a duration. It starts as described above.
+- "15 min", "25 min", "50 min" and "90 min", leaving out the one equal to "Focus length" when that is the default. The session is planned for that many minutes.
+- "Auto-extend": planned for "Focus length", with auto-extend on from the start.
+
+L picks the next length, wrapping round. The pick stays while the screen is open and applies to "Start focus", "Pick a task" and the "Up next" rows; "Resume", "Next: <title>" and starts from elsewhere (Today, a task, the palette) use the default. On a narrow card the row wraps onto a second line.
+
+Three layouts were drawn: the row of lengths in the card, the lengths in a menu on a second button beside "Start focus", and the lengths as rows under the card. The row in the card was picked: the choice shows before the start with no extra click, as in timer apps that put durations beside the start button, "Start focus" stays the only filled button, and a second list under the card would compete with "Up next".
 
 ### Ending at once
 
@@ -52,7 +64,7 @@ The session is running as soon as it starts. The clock counts from the start tim
 
 ### While extended
 
-The offer card (no session running) shows the task scheduled now, or "Focus without a task", and under it "Until <time>" when the task's block is under way, otherwise the "Focus length" as a duration.
+The offer card (no session running) shows the task scheduled now, or "Focus without a task", and under it the lengths to pick from ([lengths](#lengths)).
 
 The running card shows:
 
@@ -69,6 +81,7 @@ The running card shows:
 |---|---|---|
 | S | Start | |
 | P | Pick a task | |
+| L | Pick the next length | |
 | 1, 2, 3 | Start on that "Up next" task | |
 | E | | Done; "Stop" without a task |
 | Ctrl+E or Cmd+E | | Done now |
@@ -108,7 +121,7 @@ If the server refuses a write, the session or task goes back to the server's ver
 | With or without a task | With: project chip, subtasks, Done, Pause, Edit task. Without: "Focus", Stop. | No effect. |
 | Task with a calendar block under way | Planned length is the block's time left; extending resizes the block. | Same. |
 | Task paused | Starting clears the pause. | Pause sets it again. |
-| Auto-extend on or off | Off at the start. | Toggle with the switch or A. |
+| Auto-extend on or off | Off at the start, unless the "Auto-extend" length was picked. | Toggle with the switch or A. |
 | Narrow window or compact pane | Same card in the pane's width. | No effect. |
 | Offline | Everything works from this device; the session is sent later with its own times. | Same. |
 | Web app and desktop app | Same. | No effect. |
@@ -156,7 +169,9 @@ If the server refuses a write, the session or task goes back to the server's ver
 
 **Notifications and webhooks.** Contract cases cover focus notifications (per member) and a "finished" webhook. An accepted write fires the usual task webhooks.
 
-**Preferences.** "Focus length" sets the planned length when there is no block and the task has no length of its own (5 to 240 minutes).
+**Preferences.** "Focus length" sets the planned length when there is no block and the task has no length of its own (5 to 240 minutes), and the starting length when "Auto-extend" is picked.
+
+**Activity log.** On the desktop app with the [activity log](activity-log.md) on, a finished session's card lists the apps used during it.
 
 ## Edge cases
 
@@ -170,6 +185,6 @@ If the server refuses a write, the session or task goes back to the server's ver
 
 - **Not confirmed:** whether a task completed elsewhere ends its running session.
 - **Not confirmed:** whether sessions are per member.
-- Kept tests: `clients/app/test/focus.test.tsx` "starts a session for the picked task and finishes it as done". `clients/app/test/store.test.js` "plans a focus session with no task length for the Focus length preference"; "extends a session with auto-extend each time its time runs out, with no screen open"; "runs a focus session and marks notifications offline, sending the session with its own times once back" (also listed by [records and sync](../foundations/records-and-sync.md#open-questions-and-verification)). Contract cases `focus/create-update-finish`, `focus/show-and-index`, `focus/one-running-and-clamped`, `focus/block-under-way`, `focus/auto-extend-while-closed`, `focus/offline-times`, `focus/notifications`, `focus/notifications-per-member` and `focus/finished-webhook`.
+- Kept tests: `clients/app/test/focus.test.tsx` "starts a session for the picked task and finishes it as done"; "starts for the length picked on the offer card, and Auto-extend starts with auto-extend on". `clients/app/test/store.test.js` "plans a focus session with no task length for the Focus length preference"; "extends a session with auto-extend each time its time runs out, with no screen open"; "runs a focus session and marks notifications offline, sending the session with its own times once back" (also listed by [records and sync](../foundations/records-and-sync.md#open-questions-and-verification)). Contract cases `focus/create-update-finish`, `focus/show-and-index`, `focus/one-running-and-clamped`, `focus/block-under-way`, `focus/auto-extend-while-closed`, `focus/offline-times`, `focus/notifications`, `focus/notifications-per-member` and `focus/finished-webhook`.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

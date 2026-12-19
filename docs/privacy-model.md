@@ -594,6 +594,8 @@ keys.
 
 ## 5. Paths where plaintext reaches the server or a third party
 
+Not a path: the desktop app's activity log (app names, and window titles when the person keeps them) is written to files in the app data folder that only the user can read, and no request, sync entry, export or AI context includes it (`clients/app/src-tauri/src/activity.rs`; [activity log](behaviour/focus/activity-log.md)). Its on/off switch is stored there too, not in the synced preferences.
+
 | Path | What leaves | Evidence |
 | --- | --- | --- |
 | Google sign-in | Google learns that this Google account signed in to this server's OAuth client, and when. The server asks only for `openid email profile`. It keeps `sub`, the address and, on the "Your name" step, the name the person accepts. It drops the access token after the exchange and asks for no refresh token. Nothing else goes to Google. Signing in with Google grants no keys, so a new device still needs another device or the recovery code to read sealed records (section 2) | `src/google_sign_in.rs`; `src/routes/sign_in.rs`, `google_callback` |

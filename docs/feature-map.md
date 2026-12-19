@@ -77,6 +77,12 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Reach:** optional sidebar item Focus; More sheet on phones; the focus action on a task. `focus/<id>` focuses one task.
 - **Route:** `go focus`
 - **Proof:** `focus.test.tsx`; `node script/drive.mjs go focus screenshot /tmp/x.png`
+- **Lengths:** the offer card's row of lengths (default, 15, 25, 50, 90 min, Auto-extend); L picks the next. Behaviour: `behaviour/focus/focus-sessions.md#lengths`.
+
+### Activity log
+- **Reach:** desktop app only. Settings › Workday › Activity log turns it on ("Apps" or "Apps and window titles") and clears it. Shows as the "On this computer" line at the top of Today's timeline and under a finished focus session's card.
+- **Route:** `go settings/workday`
+- **Proof:** `activity_log.test.ts`; `cargo test --lib activity` in `clients/app/src-tauri`; `AQUAMARINE_DRIVE_INIT=script/drive-desktop-stub.js node script/drive.mjs go focus wait 2000 nav today screenshot /tmp/x.png` (made-up log, web build). Behaviour: `behaviour/focus/activity-log.md`.
 
 ### Search
 - **Reach:** palette (search and commands key); optional sidebar item Search; Mod+J when AI is off. `search/<query>` opens a query.
@@ -194,7 +200,7 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 
 ### Workday
 - **Route:** `go settings/workday`
-- **Contains:** work hours and days, focus length, default task length, notifications (event reminders, quiet hours, daily digest), email.
+- **Contains:** work hours and days, focus length, default task length, the activity log (desktop app only), notifications (event reminders, quiet hours, daily digest), email.
 - **Proof:** `settings.test.tsx`, `reminder_alerts.test.ts`, contract `notifications/*`; `node script/drive.mjs go settings/workday screenshot /tmp/x.png`
 
 ### Behaviour
