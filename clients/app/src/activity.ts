@@ -84,7 +84,9 @@ export function noun(item: Pick<ReceiptItem, "record_type" | "collection">, plur
 // the line names no single record.
 export function verbLine(r: Receipt): { text: string; named: boolean } {
   if (r.actions.length === 1) {
-    return { text: kindSummary(r.actions, true).replace(/ 1 /, " "), named: true };
+    // A line is part of the note it names: "Edited a line in Plans".
+    const text = kindSummary(r.actions, true).replace(/ 1 /, " ");
+    return { text: text.replace(/^Added line$/, "Added a line to").replace(/ line$/, " a line in"), named: true };
   }
   if (r.actions.length) return { text: kindSummary(r.actions, true), named: false };
   if (r.items.length === 1 && r.count === 1) {

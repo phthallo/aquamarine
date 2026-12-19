@@ -137,7 +137,7 @@ function Details(props: { store: Store; nav: Nav; receipt: Receipt | null; onClo
   const single = () => { const x = r(); return x && x.items.length === 1 && x.count === 1 ? x.items[0] : null; };
   const open = () => { const item = single(); return item ? opener(props.store, props.nav, item) : null; };
   return (
-    <Sheet open={Boolean(r())} onClose={props.onClose} title={r() ? verbLine(r()!).text : "Change"}
+    <Sheet open={Boolean(r())} onClose={props.onClose} title={r() ? verbLine(r()!).text.replace(/ (in|to)$/, "") : "Change"}
       actions={
         <Show when={r()}>
           <Show when={open()}>{(go) => <Button variant="ghost" size="sm" onClick={() => go()()}>Open</Button>}</Show>

@@ -77,6 +77,20 @@ describe("Welcome back", () => {
     expect(lines()[0]).toBe("Reviewer held back 2 change sets · showed 1 change setActivity");
   });
 
+  it("names the note a one-line edit was made in, not the line", async () => {
+    const edit = (id: string, tool: string, summary: string) => ({ id, run_id: "rd", tool, status: "applied", summary, arguments: {} });
+    const { lines } = await open({
+      away: { away_since: since, held: [], waiting_for_device: 0 },
+      activity: [
+        { ...receipt("c:2", { kind: "agent", name: "Distiller" }, []), actions: [edit("e1", "notes_replace_line", "Edit “Spring hackathon”: “Venue: Northside Hall”")] },
+        { ...receipt("c:1", { kind: "agent", name: "Question queue" }, []), actions: [edit("e2", "notes_insert_after", "Add to “Spring hackathon”: “Which hall?”")] }
+      ]
+    });
+    await vi.waitFor(() => expect(lines()).toHaveLength(2));
+    expect(lines()[0]).toMatch(/^Distiller edited a line in Spring hackathon/);
+    expect(lines()[1]).toMatch(/^Question queue added a line to Spring hackathon/);
+  });
+
   it("puts the Daily brief line above the writers' lines, and shows the card for it alone", async () => {
     const { el } = await open({ away: { away_since: since, held: [], waiting_for_device: 0, brief: "Venue call at 10:00; 2 changes wait for you." } });
     await vi.waitFor(() => expect(el.querySelector(".wb-brief")?.textContent).toBe("Venue call at 10:00; 2 changes wait for you."));
