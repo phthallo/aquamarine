@@ -1,8 +1,9 @@
 import { batch, createEffect, createMemo, createResource, createSignal, For, lazy, on, onCleanup, Show, untrack } from "solid-js";
 import type { Store } from "../../store";
-import type { AiRun, AiServer, AiWebSearch, Device, Provider, RanOn, Workflow, WorkflowAttrs, WorkflowBlocks, WorkflowKey, WorkflowKeyHolder, WorkflowStart, WorkflowTool, WorkflowTrigger, WorkflowWriter } from "../../types";
+import type { AiRun, AiServer, AiWebSearch, Device, Provider, RanOn, Workflow, WorkflowAttrs, WorkflowBlocks, WorkflowKey, WorkflowKeyHolder, WorkflowStart, WorkflowStep, WorkflowTool, WorkflowTrigger, WorkflowWriter } from "../../types";
 import { confirmFullAccess, integrationStarters, scopeKinds, scopeWords, syncedScopes, unreachedKinds, writerReach } from "../../workflow_access";
 import { ToolFields, toolArguments, toolValues, type ToolValues } from "./tool_fields";
+import { moreOf, MoreSteps, readMore, type MoreStep } from "./workflow_steps";
 import { Button } from "~/ui/button";
 import { useStore } from "../../solid";
 import { attempt, deleteNote, errorText, notice, undoWindow } from "../../notify";
@@ -227,6 +228,12 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   // Null until the form's list of tools has arrived.
   const [tools, setTools] = createSignal<WorkflowTool[] | null>(null);
   const tool = () => tools()?.find((t) => t.name === toolName());
+  // The steps after the first.
+  const [more, setMore] = createSignal<MoreStep[]>([]);
+  // A workflow of one tool or of several steps can't hold a key copy or run on a device.
+  const noKey = () => fixed() || more().length > 0;
+  const allTools = () => fixed() && more().every((s) => s.kind === "tool");
+  const usesAi = () => !allTools();
   const [fetches, setFetches] = createSignal(false);
   const [servers, setServers] = createSignal<string[]>([]);
   const [saves, setSaves] = createSignal(false);
@@ -241,7 +248,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   // except one that follows instructions while AI is off, which stays paused.
   const reviewing = () => !!editing()?.proposed_by;
   const reviewedId = () => (reviewing() ? editing()!.id : null);
-  const turnsOn = () => props.enabled || fixed();
+  const turnsOn = () => props.enabled || allTools();
 
   // Encrypted data: the workspace's end-to-end encrypted collections, those
   // this device holds, and whether it can give the server a copy of them.
@@ -270,7 +277,8 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   // The saved arguments for the saved tool, the schema's defaults for another.
   function chooseTool(name: string) {
     const chosen = tools()?.find((t) => t.name === name);
-    const saved = editing()?.tool === name ? editing()!.tool_arguments : null;
+    const first = editing()?.steps?.[0];
+    const saved = editing()?.tool === name ? editing()!.tool_arguments : first?.kind === "tool" && first.tool === name ? first.arguments : null;
     batch(() => {
       setToolName(name);
       setValues(chosen ? toolValues(chosen, saved) : {});
@@ -280,7 +288,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   }
   // Read once for each time the form is open, when "Run one tool" is first chosen.
   createEffect(() => {
-    if (!(adding() || editing()) || !fixed() || untrack(tools)) return;
+    if (!(adding() || editing()) || !(fixed() || more().some((s) => s.kind === "tool")) || untrack(tools)) return;
     let current = true;
     onCleanup(() => (current = false));
     void attempt(async () => {
@@ -288,23 +296,29 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
       if (!current) return;
       setTools(list);
       chooseTool(toolName());
+      const steps = untrack(editing)?.steps;
+      if (steps && steps.length > 1) setMore(moreOf(steps, list));
     });
   });
 
   function fill(w: Workflow | null) {
     batch(() => {
-      setFixed(!!w?.tool);
+      // A workflow of several steps comes as `steps`; the first goes in the
+      // form's first step.
+      const first = w?.steps && w.steps.length > 1 ? w.steps[0] : null;
+      setFixed(first ? first.kind === "tool" : !!w?.tool);
+      setMore(moreOf(first ? w!.steps : null, tools()));
       setName(w?.name ?? ""); setDraft(draftOf(w));
       // A proposal comes with "Save at once" and "Fetch web pages" off and no
       // remote servers, whatever the client asked for.
-      setInstructions(w?.instructions ?? ""); setFetches(!w?.proposed_by && (w?.fetches ?? false));
+      setInstructions(first?.kind === "ai" ? first.instructions : w?.instructions ?? ""); setFetches(!w?.proposed_by && (w?.fetches ?? false));
       setServers(w?.proposed_by ? [] : w?.remote_server_ids ?? []); setSaves(!w?.proposed_by && (w?.saves ?? false));
       setDevice(w?.runs_on === "device");
       setFullAccess(new Set(w?.full_access_clients ?? []));
       setFullIntegrations(new Set(w?.full_access_integrations ?? []));
       setChosenKeys(null); setKeyDays(FALLBACK_DAYS); setKeySearch(false); setRenewing(false);
       setSearchAfter(false); setSaveAfter(!w?.proposed_by && !!w?.save_after_read);
-      chooseTool(w?.tool ?? "");
+      chooseTool(first?.kind === "tool" ? first.tool : w?.tool ?? "");
     });
   }
   let group!: HTMLDivElement;
@@ -384,16 +398,25 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   const toggled = (set: ReadonlySet<string>, value: string, on: boolean) => new Set([...set].filter((x) => x !== value).concat(on ? [value] : []));
 
   // `step`: the tool to run and its arguments, or null to follow the instructions.
-  function attrs(step: { tool: WorkflowTool; arguments: Record<string, unknown> } | null): WorkflowAttrs {
+  // `extra`: the steps after the first, read by `readMore`.
+  function attrs(step: { tool: WorkflowTool; arguments: Record<string, unknown> } | null, extra: { steps: WorkflowStep[]; servers: string[] } | null = null): WorkflowAttrs {
+    // A server removed since the workflow was saved is left out, or the save is refused.
+    const own = outboundLocked() ? [] : servers().filter((id) => props.servers.some((s) => s.id === id));
+    const first: WorkflowStep = step ? { kind: "tool", tool: step.tool.name, arguments: step.arguments } : { kind: "ai", instructions: instructions().trim() };
+    // Several steps go as `steps` alone: the server refuses them sent with
+    // instructions or a tool.
+    const what = extra?.steps.length
+      ? {
+        steps: [first, ...extra.steps],
+        fetches: usesAi() && !outboundLocked() && fetches(),
+        remote_server_ids: [...new Set([...(usesAi() ? own : []), ...(step?.tool.server_id ? [step.tool.server_id] : []), ...extra.servers])]
+      } as unknown as Pick<WorkflowAttrs, "instructions" | "tool" | "tool_arguments" | "fetches" | "remote_server_ids">
+      : step
+        ? { instructions: null, tool: step.tool.name, tool_arguments: step.arguments, fetches: false, remote_server_ids: step.tool.server_id ? [step.tool.server_id] : [] }
+        : { instructions: instructions().trim(), tool: null, tool_arguments: null, fetches: !outboundLocked() && fetches(), remote_server_ids: own };
     return {
       name: name().trim(), saves: saves(),
-      ...(step
-        ? { instructions: null, tool: step.tool.name, tool_arguments: step.arguments, fetches: false, remote_server_ids: step.tool.server_id ? [step.tool.server_id] : [] }
-        : {
-          instructions: instructions().trim(), tool: null, tool_arguments: null, fetches: !outboundLocked() && fetches(),
-          // A server removed since the workflow was saved is left out, or the save is refused.
-          remote_server_ids: outboundLocked() ? [] : servers().filter((id) => props.servers.some((s) => s.id === id))
-        }),
+      ...what,
       starts: startsOf(draft), conditions: conditionsOf(draft),
       runs_on: deviceOffered() && device() ? "device" : "server",
       save_after_read: savesAfterRead()
@@ -414,8 +437,10 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
       if ("error" in read) return notice({ kind: "failed", text: read.error });
       step = { tool: chosenTool, arguments: read.arguments };
     }
+    const extra = readMore(more(), tools());
+    if ("error" in extra) return notice({ kind: "failed", text: extra.error });
     const current = editing();
-    const full = attrs(step);
+    const full = attrs(step, extra);
     // A proposal's save sends every setting, which the server needs to turn it on.
     const sent: Partial<WorkflowAttrs> & { name: string; saves: boolean; enabled?: boolean; full_access_clients?: string[] } = current?.extension
       ? { name: current.name, saves: saves(), starts: startsOf(draft), ...(afterReadOffered() ? { save_after_read: saveAfter() } : {}) }
@@ -577,7 +602,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
 
   // The server runs only timed or hand-started instructions on a device, and
   // a proposal on the server.
-  const deviceOffered = () => !owned() && !reviewing() && !fixed() && draft.starts.every((s) => s.start.kind === "schedule" || s.start.kind === "interval");
+  const deviceOffered = () => !owned() && !reviewing() && !noKey() && draft.starts.every((s) => s.start.kind === "schedule" || s.start.kind === "interval");
   const names: Names = {
     project: (id) => props.store.projects.get(id)?.name,
     note: (id) => { const p = props.store.pages.get(id); return p && noteTitle(p); },
@@ -618,13 +643,13 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
     }
   }
   const keyLive = () => (!!copy() && !copy()!.expired) || granting();
-  const risky = () =>!fixed() && !runsOnDevice() && saves() && fetches() && servers().some((id) => props.servers.some((s) => s.id === id));
+  const risky = () => usesAi() &&!runsOnDevice() && saves() && fetches() && servers().some((id) => props.servers.some((s) => s.id === id));
   // The server's copies for the workflow being edited.
   const copy = () => editing()?.key ?? null;
   // Saving would delete the copy, because what it was given for changed.
   const changesCopy = () => {
     const w = editing();
-    return !!w?.key && (fixed() || instructions().trim() !== (w.instructions ?? "") || saves() !== w.saves || savesAfterRead() !== !!w.save_after_read);
+    return !!w?.key && (noKey() || instructions().trim() !== (w.instructions ?? "") || saves() !== w.saves || savesAfterRead() !== !!w.save_after_read);
   };
   // "Save after read" of a device workflow in a workspace whose notes are
   // encrypted. A copy granted for it is given the same choice.
@@ -633,7 +658,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   // The collection choices show on a desktop that holds keys, for a new
   // grant or a renewal. A device workflow whose edit would delete its copy
   // is offered a new one at once.
-  const choosing = () => !fixed() && grants() && offered().length > 0 && (!copy() || renewing() || (runsOnDevice() && changesCopy()));
+  const choosing = () => !noKey() && grants() && offered().length > 0 && (!copy() || renewing() || (runsOnDevice() && changesCopy()));
   // The held collections whose switch "Run workflows while my devices are
   // off" is on: the only ones a copy may be given for.
   const offered = () => heldKeys().filter(([e, c]) => (store(), fallbackOn(props.store, e, c)));
@@ -659,7 +684,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   // What a run of the grant being given stops doing once it reads encrypted data.
   const stopsAfterRead = () => listed([keySearch() && props.webSearch && "searching the web", saves() && "saving without asking"].filter((s): s is string => !!s));
   // The server refuses a workflow that reads encrypted data, or decrypted notes from a device, and can send it out.
-  const outboundLocked = () => !fixed() && (!!copy() || granting() || runsOnDevice());
+  const outboundLocked = () => !noKey() && (!!copy() || granting() || runsOnDevice());
   const outboundChosen = () => !runsOnDevice() && (fetches() || servers().some((id) => props.servers.some((s) => s.id === id)));
   // Saving without a fresh grant deletes the copies when what they were given for changes.
   const dropsCopy = () => changesCopy() && !granting();
@@ -684,12 +709,24 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   const startedAt = (r: AiRun, w: Workflow) => {
     const text = dayAndTime(r.created_at, store().timeFormat, store().timezone);
     const by = r.asked_by ? `asked by ${r.asked_by}` : r.started_by && `started by ${r.started_by.name}`;
-    return [text.charAt(0).toUpperCase() + text.slice(1), by, ranOnText(r.ran_on, thisSession()), r.keyed && keyedRun(w)].filter(Boolean).join(" · ");
+    return [text.charAt(0).toUpperCase() + text.slice(1), by, ranOnText(r.ran_on, thisSession()), r.keyed && keyedRun(w), r.retry_of && "retry", usageText(r)].filter(Boolean).join(" · ");
+  };
+  // "1,240 tokens, about 0.02" from the member's prices per million tokens.
+  const usageText = (r: AiRun) => {
+    const input = r.usage?.input_tokens ?? 0;
+    const output = r.usage?.output_tokens ?? 0;
+    if (!input && !output) return null;
+    const price = (key: string) => Number.parseFloat(String(store().preferences[key] ?? ""));
+    const [pi, po] = [price("ai_price_input"), price("ai_price_output")];
+    const cost = Number.isFinite(pi) || Number.isFinite(po) ? ((Number.isFinite(pi) ? pi * input : 0) + (Number.isFinite(po) ? po * output : 0)) / 1e6 : null;
+    const tokens = `${(input + output).toLocaleString()} tokens`;
+    return cost === null ? tokens : `${tokens}, about ${cost < 0.01 ? "<0.01" : cost.toFixed(2)}`;
   };
   // How a run stands, in a word or two, and whether its row starts open.
   const runState = (r: AiRun): { text: string; tone?: "warn" | "error"; open?: boolean } => {
     if (r.status === "running") return { text: "Running" };
     if (r.status === "cancelled") return { text: "Stopped" };
+    if (r.status === "failed" && r.retrying) return { text: "Failed, retries in 5 min", tone: "warn", open: true };
     const latest = r.actions.map((a) => store().ai.latest(a));
     if (r.status === "failed" || latest.some((a) => a.status === "failed")) return { text: "Failed", tone: "error", open: true };
     const waiting = latest.filter((a) => a.status === "proposed" && !a.auto_apply).length;
@@ -880,14 +917,15 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
           </Show>
           {/* Made again for each workflow edited: the form reads `owned` and the tags once. */}
           <Show when={editing()?.id ?? "new"} keyed>{(_edited) => (
-            <WorkflowBlocksForm store={props.store} draft={draft} setDraft={setDraft} triggers={props.triggers ?? ["manual"]} blocks={props.blocks} owned={owned()} warning={editing()?.warning} noInput={fixed() ? "tool" : keyLive() ? "key" : null} invalid={invalid()} />
+            <WorkflowBlocksForm store={props.store} draft={draft} setDraft={setDraft} triggers={props.triggers ?? ["manual"]} blocks={props.blocks} owned={owned()} warning={editing()?.warning} noInput={allTools() ? "tool" : keyLive() ? "key" : null} invalid={invalid()} />
           )}</Show>
           <Show when={!owned()}>
-          <div class="checks" role="radiogroup" aria-label="Step">
+          <Show when={more().length}><span class="label" id="workflow-step-1">Step 1</span></Show>
+          <div class="checks" role="radiogroup" aria-label={more().length ? "Step 1 kind" : "Step"}>
             <label class="check" title={instructionsOff() ? NEEDS_AI : undefined}>
               <input type="radio" name="workflow-step" checked={!fixed()} disabled={instructionsOff()} onChange={() => setFixed(false)} />Instructions
             </label>
-            <label class="check"><input type="radio" name="workflow-step" checked={fixed()} onChange={() => setFixed(true)} />Run one tool</label>
+            <label class="check"><input type="radio" name="workflow-step" checked={fixed()} onChange={() => setFixed(true)} />{more().length ? "Tool" : "Run one tool"}</label>
           </div>
           <Show when={fixed()} fallback={
             <textarea class="instructions" aria-label="Instructions" placeholder="What should it do? For example: list today's tasks in today's daily note." rows={5} required maxLength={4000} value={instructions()} onInput={(e) => setInstructions(e.currentTarget.value)} />
@@ -908,6 +946,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
             </div>
             <Show when={tool()}>{(t) => <ToolFields tool={t()} values={values()} onChange={(key, value) => setValues({ ...values(), [key]: value })} />}</Show>
           </Show>
+          <MoreSteps steps={more()} setSteps={setMore} tools={tools()} aiOff={!props.enabled} />
           <Show when={deviceOffered()}>
             <div class="check-list">
               <label class="check"><input type="checkbox" checked={device()} aria-describedby="workflow-device-hint" onChange={(e) => setDevice(e.currentTarget.checked)} />Run on this device when the app is open</label>
@@ -915,13 +954,13 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
             </div>
           </Show>
           </Show>
-          <Show when={sealed() && !runsOnDevice() && !(!fixed() && ((copy() && !copy()!.expired) || granting()))}>
+          <Show when={sealed() && !runsOnDevice() && !(!noKey() && ((copy() && !copy()!.expired) || granting()))}>
             <div class="hint">It can't read encrypted notes.</div>
           </Show>
           <Show when={runsOnDevice() && !keyLive()}>
             <div class="hint">Sends decrypted notes to your AI model.</div>
           </Show>
-          <Show when={!fixed()}>
+          <Show when={usesAi()}>
             <Show when={!owned()}>
             <div class="field" role="group" aria-labelledby="workflow-tools">
               <span class="label" id="workflow-tools">Tools</span>
@@ -939,7 +978,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
             </div>
             </Show>
             {/* The server refuses a key copy for a proposal. */}
-            <Show when={encrypted().length && !reviewing()}>
+            <Show when={encrypted().length && !reviewing() && !noKey()}>
               <div class="field" role="group" aria-labelledby="workflow-encrypted">
                 <span class="label" id="workflow-encrypted">Encrypted data</span>
                 <Show when={runsOnDevice()}>
@@ -1006,7 +1045,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
                 <label class="check sub"><input type="checkbox" checked={saveAfter()} aria-describedby="workflow-after-read" onChange={(e) => setSaveAfter(e.currentTarget.checked)} />Save tasks and events without asking after reading encrypted notes</label>
                 <div class="hint" id="workflow-after-read">Off: saves outside encrypted notes wait for you.</div>
               </Show>
-              <div class="hint">{fixed() ? "Deletes and publishing still ask." : "Deletes, moves and publishing still ask."}</div>
+              <div class="hint">{allTools() ? "Deletes and publishing still ask." : "Deletes, moves and publishing still ask."}</div>
             </div>
             <Show when={risky()}>
               <div class="hint">A fetched page could make it leak data.</div>
@@ -1035,7 +1074,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
           </Show>
           <Show when={dropsCopy()}>
             <div class="hint">
-              Saving removes the server's copy of the key, because {fixed() ? "this workflow would run one tool" : "the instructions or Changes setting changed"}.{!fixed() && grants() && offered().length ? " Renew to keep it." : ""}
+              Saving removes the server's copy of the key, because {more().length ? "this workflow would have more than one step" : fixed() ? "this workflow would run one tool" : "the instructions or Changes setting changed"}.{!noKey() && grants() && offered().length ? " Renew to keep it." : ""}
             </div>
           </Show>
           <Show when={reviewing()} fallback={<FormActions submit={editing() ? "Save" : "Create"} onCancel={reset} />}>

@@ -3,10 +3,10 @@ use serde_json::{Value, json};
 
 use super::{Case, case};
 
-pub const CASES: &[Case] = &[case(
-    "workflow_versions/save-pause-restore",
-    save_pause_restore,
-)];
+pub const CASES: &[Case] = &[
+    case("workflow_versions/save-pause-restore", save_pause_restore),
+    case("workflow_versions/steps-restore", steps_restore),
+];
 
 fn enabled(env: &Env) -> Result<Workspace<'_>, String> {
     let ws = env.workspace()?;
@@ -108,5 +108,63 @@ fn save_pause_restore(env: &Env) -> Outcome {
     .ok()?;
     ws.get(&format!("/workflows/{proposed}/versions"))?
         .same("", json!([]))?;
+    Ok(())
+}
+
+/// A version of a workflow with steps restores those steps, and a version
+/// of one step restores that step alone. A version kept before workflows
+/// had steps has no `steps` key; restoring it clears the steps.
+fn steps_restore(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    let id = ws.create(
+        "/workflows",
+        json!({ "name": "Garden", "instructions": "Check the plants." }),
+    )?;
+    let path = format!("/workflows/{id}");
+    let versions = format!("{path}/versions");
+    let steps = json!([
+        { "kind": "tool", "tool": "tasks_create", "arguments": { "title": "Water the plants" } },
+        { "kind": "ai", "instructions": "Say which plants need water: {{step 1}}" },
+        { "kind": "tool", "tool": "tasks_create", "arguments": { "title": "Buy soil" } },
+    ]);
+    ws.patch(&path, json!({ "steps": steps }))?.ok()?;
+    ws.patch(&path, json!({ "instructions": "Water the plants." }))?
+        .ok()?;
+    let listed = ws.get(&versions)?;
+    listed.same("/0/settings/steps", steps.clone())?;
+    listed.same("/0/settings/instructions", Value::Null)?;
+    listed.same(
+        "/1/settings/steps",
+        json!([{ "kind": "ai", "instructions": "Check the plants." }]),
+    )?;
+
+    let restored = ws.patch(&path, listed.at("/0/settings").clone())?;
+    restored.same("/steps", steps.clone())?;
+    restored.same("/instructions", Value::Null)?;
+
+    let one = ws.patch(&path, listed.at("/1/settings").clone())?;
+    one.same("/instructions", json!("Check the plants."))?;
+    one.same(
+        "/steps",
+        json!([{ "kind": "ai", "instructions": "Check the plants." }]),
+    )?;
+
+    ws.patch(&path, json!({ "steps": steps }))?.ok()?;
+    let mut old = listed.at("/1/settings").clone();
+    old.as_object_mut()
+        .ok_or("settings are not an object")?
+        .remove("steps");
+    let cleared = ws.patch(&path, old)?;
+    cleared.same("/instructions", json!("Check the plants."))?;
+    cleared.same(
+        "/steps",
+        json!([{ "kind": "ai", "instructions": "Check the plants." }]),
+    )?;
+
+    let mismatched = ws.patch(
+        &path,
+        json!({ "instructions": "Something else.", "steps": steps }),
+    )?;
+    mismatched.refused(422, "Send steps, or instructions or a tool, not both")?;
     Ok(())
 }

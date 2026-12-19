@@ -73,7 +73,10 @@
         "digest": false,
         "digest_at": "08:00",
         "event_reminder": "10",
-        "idle_minutes": 120
+        "idle_minutes": 120,
+        "workflow_token_cap": 0,
+        "ai_price_input": "",
+        "ai_price_output": ""
       }
     },
     "accounts": [

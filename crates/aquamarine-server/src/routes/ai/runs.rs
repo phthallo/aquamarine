@@ -234,7 +234,7 @@ pub(crate) async fn of_workflow(
     zone: Tz,
 ) -> Result<Vec<Value>, ApiError> {
     let rows = sqlx::query(&format!(
-        "SELECT {COLUMNS}, started_by FROM ai_runs WHERE workflow_id = $1 \
+        "SELECT {COLUMNS}, started_by, usage FROM ai_runs WHERE workflow_id = $1 \
          AND NOT context ? 'replay' AND ($2::uuid IS NULL OR (created_at, id) < \
            (SELECT created_at, id FROM ai_runs WHERE id = $2 AND workflow_id = $1)) \
          ORDER BY created_at DESC, id DESC LIMIT {RUNS_PAGE}"
@@ -262,6 +262,15 @@ pub(crate) async fn of_workflow(
         let started_by: Option<String> = row.try_get("started_by")?;
         json["asked_by"] = json!(started_by.as_deref().and_then(workflows::asked_by));
         json["ran_on"] = run.context.get("ran_on").cloned().unwrap_or(Value::Null);
+        // `{input_tokens, output_tokens}` its model calls reported; null
+        // for a run that reached no model or ran on a device.
+        json["usage"] = row
+            .try_get::<Option<Value>, _>("usage")?
+            .unwrap_or(Value::Null);
+        // Set on the one retry of a run that failed on a provider error, and
+        // on that failed run while its retry waits.
+        json["retry_of"] = run.context.get("retry_of").cloned().unwrap_or(Value::Null);
+        json["retrying"] = json!(run.context.get("retrying") == Some(&Value::Bool(true)));
     }
     Ok(out)
 }
@@ -1051,6 +1060,7 @@ mod tests {
         let sent = json!({
             "unattended": true, "saves": true, "fetches": true, "fixed": true, "keyed": true,
             "remote_servers": ["3f2b8c1e-6d1a-4c57-9a52-0e3f7b1d2c44"], "capture": true,
+            "steps": [{ "kind": "tool", "tool": "tasks_create" }], "preamble": "x",
         });
         assert_eq!(
             Value::Object(permitted(Some(&sent))),

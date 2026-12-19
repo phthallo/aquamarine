@@ -25,6 +25,7 @@ mod types;
 pub mod typo;
 pub mod untrusted;
 pub mod views;
+pub mod workflow_steps;
 
 pub use error::{Error, Result};
 pub use types::IdentityKey;

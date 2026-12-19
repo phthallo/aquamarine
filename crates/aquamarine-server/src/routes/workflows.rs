@@ -5,6 +5,7 @@
 //! mode as the workflow's owner.
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use aquamarine_core::workflow_steps::{self, Step};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -102,6 +103,12 @@ pub fn router() -> Router<AppState> {
 
 const NAME_LIMIT: usize = 80;
 const INSTRUCTIONS_LIMIT: usize = 4_000;
+/// SQL for whether the workflow `w` reaches no model: one tool, or steps
+/// that are all tools.
+pub(crate) const MODEL_FREE: &str = "(w.tool IS NOT NULL OR (w.steps IS NOT NULL \
+     AND NOT jsonb_path_exists(w.steps, '$[*] ? (@.kind == \"ai\")')))";
+const STEPS_ON_SERVER: &str =
+    "A workflow with more than one step runs on the server for now. Choose Server under Runs on.";
 /// Per member, per workspace.
 const MAX_WORKFLOWS: i64 = 20;
 /// Consecutive failed runs after which a workflow is paused.
@@ -135,7 +142,7 @@ const NOT_STARTED: &str = "This workflow could not be started 3 times in a row. 
 
 /// What [`Workflow::from`] reads, of `workflows w`.
 const COLUMNS: &str = "w.id, w.name, w.instructions, w.saves, w.enabled, w.remote_server_ids, \
-    w.fetches, w.failures, w.may_loop_client, w.tool, w.tool_arguments, w.extension_id, \
+    w.fetches, w.failures, w.may_loop_client, w.tool, w.tool_arguments, w.steps, w.extension_id, \
     w.extension_key, w.runs_on, w.save_after_read, w.conditions, w.proposed_by, \
     w.proposed_session_id, w.proposed_saves, w.proposed_fetches, w.send_rules, w.agent_id";
 
@@ -227,6 +234,8 @@ struct Workflow {
     tool: Option<String>,
     /// The fixed step's arguments, an object.
     tool_arguments: Option<Value>,
+    /// Two or more steps, in place of `instructions` or `tool`.
+    steps: Option<Vec<Step>>,
     saves: bool,
     enabled: bool,
     remote_server_ids: Vec<Uuid>,
@@ -301,6 +310,7 @@ impl Workflow {
             instructions: None,
             tool: None,
             tool_arguments: None,
+            steps: None,
             saves: false,
             enabled: true,
             remote_server_ids: Vec::new(),
@@ -330,6 +340,7 @@ impl Workflow {
             instructions: row.try_get("instructions")?,
             tool: row.try_get("tool")?,
             tool_arguments: row.try_get("tool_arguments")?,
+            steps: steps_of(row.try_get("steps")?),
             saves: row.try_get("saves")?,
             enabled: row.try_get("enabled")?,
             remote_server_ids: row.try_get("remote_server_ids")?,
@@ -368,6 +379,38 @@ impl Workflow {
             .as_ref()
             .map_or(&[], |conditions| conditions.clock.as_slice())
     }
+
+    /// Whether its runs reach no model, so need neither AI turned on nor a
+    /// provider.
+    fn model_free(&self) -> bool {
+        self.tool.is_some()
+            || self
+                .steps
+                .as_ref()
+                .is_some_and(|steps| !workflow_steps::needs_model(steps))
+    }
+
+    /// Its steps, the single one included, as the API answers them.
+    fn steps_json(&self) -> Value {
+        let steps = match (&self.steps, &self.instructions, &self.tool) {
+            (Some(steps), ..) => steps.clone(),
+            (None, Some(instructions), _) => vec![Step::Ai {
+                instructions: instructions.clone(),
+            }],
+            (None, None, Some(tool)) => vec![Step::Tool {
+                tool: tool.clone(),
+                arguments: self.tool_arguments.clone().unwrap_or_else(|| json!({})),
+            }],
+            (None, None, None) => Vec::new(),
+        };
+        json!(steps)
+    }
+}
+
+/// The steps column as stored. Only the server writes it, after
+/// [`workflow_steps::parse`], so a value that does not read is none.
+fn steps_of(stored: Option<Value>) -> Option<Vec<Step>> {
+    stored.and_then(|value| serde_json::from_value(value).ok())
 }
 
 /// `warning` of a workflow's JSON: the time starts its clock conditions never
@@ -487,6 +530,7 @@ fn json(row: &PgRow, starts: Vec<Start>, zone: Tz) -> Result<Value, sqlx::Error>
         "warning": warning(&held, workflow.unreadable),
         "tool": workflow.tool,
         "tool_arguments": workflow.tool_arguments,
+        "steps": workflow.steps_json(),
         "next_run_at": next_run_at.map(|at| time::json(at, zone)),
         "failures": workflow.failures,
         "may_loop": workflow.may_loop.map(|client| json!({ "client": client })),
@@ -662,6 +706,7 @@ struct WorkflowPatch {
     instructions: Patch<String>,
     tool: Patch<String>,
     tool_arguments: Patch<Value>,
+    steps: Patch<Value>,
     saves: Patch<bool>,
     enabled: Patch<bool>,
     fetches: Patch<bool>,
@@ -683,6 +728,7 @@ struct Sent {
     instructions: Option<Value>,
     tool: Patch<Value>,
     tool_arguments: Patch<Value>,
+    steps: Patch<Value>,
     saves: Patch<Value>,
     fetches: Patch<Value>,
     starts: Patch<Value>,
@@ -740,6 +786,13 @@ impl Workflow {
             text.map(|text| params::strip(&text).to_string())
                 .filter(|text| !text.is_empty())
         };
+        let touched = !matches!(p.instructions, Patch::Keep)
+            || !matches!(p.tool, Patch::Keep)
+            || raw(&p.tool_arguments).is_some();
+        // Saved settings (a version, an export) carry the single step's
+        // fields beside `steps`: blank, or the same one step.
+        let single = matches!(&p.instructions, Patch::Set(text) if !text.trim().is_empty())
+            || matches!(&p.tool, Patch::Set(tool) if !tool.trim().is_empty());
         if let Some(instructions) = p.instructions.sent() {
             self.instructions = filled(instructions);
         }
@@ -747,6 +800,61 @@ impl Workflow {
             self.tool = filled(tool);
         }
         p.tool_arguments.set(&mut self.tool_arguments);
+        match raw(&p.steps) {
+            Some(sent) => {
+                let mut steps =
+                    workflow_steps::parse(sent).map_err(|errors| params::invalid(&errors))?;
+                let agrees = match steps.as_slice() {
+                    [Step::Ai { instructions }] => {
+                        self.tool.is_none()
+                            && self.instructions.as_deref() == Some(params::strip(instructions))
+                    }
+                    [Step::Tool { tool, arguments }] => {
+                        self.instructions.is_none()
+                            && self.tool.as_deref() == Some(params::strip(tool))
+                            && self
+                                .tool_arguments
+                                .as_ref()
+                                .is_none_or(|sent| sent == arguments)
+                    }
+                    _ => false,
+                };
+                if single && !agrees {
+                    return Err(params::invalid(&[
+                        "Send steps, or instructions or a tool, not both".to_string(),
+                    ]));
+                }
+                (
+                    self.instructions,
+                    self.tool,
+                    self.tool_arguments,
+                    self.steps,
+                ) = (None, None, None, None);
+                // One step is kept as a workflow always was.
+                match steps.len() {
+                    1 => match steps.remove(0) {
+                        Step::Ai { instructions } => self.instructions = filled(Some(instructions)),
+                        Step::Tool { tool, arguments } => {
+                            self.tool = filled(Some(tool));
+                            self.tool_arguments = Some(arguments);
+                        }
+                    },
+                    _ => {
+                        for step in &mut steps {
+                            match step {
+                                Step::Ai { instructions } => {
+                                    *instructions = params::strip(instructions).to_string();
+                                }
+                                Step::Tool { tool, .. } => *tool = params::strip(tool).to_string(),
+                            }
+                        }
+                        self.steps = Some(steps);
+                    }
+                }
+            }
+            None if touched => self.steps = None,
+            None => {}
+        }
         if self.tool.is_none() {
             self.tool_arguments = None;
         } else if self.tool_arguments.is_none() {
@@ -828,6 +936,19 @@ impl Workflow {
             };
             errors.extend(problem);
         }
+        let step_checked = step;
+        for (index, step) in self.steps.iter().flatten().enumerate() {
+            let Step::Tool { tool, arguments } = step else {
+                continue;
+            };
+            let servers = &self.remote_server_ids;
+            let problem = if step_checked {
+                fixed_step::problem(conn, account, user, tool, arguments, servers).await?
+            } else {
+                fixed_step::shape_problem(arguments)
+            };
+            errors.extend(problem.map(|problem| format!("Step {}: {problem}", index + 1)));
+        }
         if errors.is_empty() {
             Ok(())
         } else {
@@ -846,7 +967,19 @@ impl Workflow {
                 "Name is too long (maximum is {NAME_LIMIT} characters)"
             ));
         }
+        for (index, step) in self.steps.iter().flatten().enumerate() {
+            if let Step::Ai { instructions } = step
+                && instructions.chars().count() > INSTRUCTIONS_LIMIT
+            {
+                errors.push(format!(
+                    "Step {}'s instructions are too long (maximum is {INSTRUCTIONS_LIMIT} \
+                     characters)",
+                    index + 1
+                ));
+            }
+        }
         match (&self.instructions, &self.tool) {
+            (None, None) if self.steps.is_some() => {}
             (None, None) => errors.push("Instructions can't be blank".to_string()),
             (Some(_), Some(_)) => {
                 errors.push("Instructions and a tool can't both be set".to_string());
@@ -863,6 +996,9 @@ impl Workflow {
         let untimed = self.starts.iter().any(|start| !start.kind.timed());
         match self.runs_on {
             Some(RunsOn::Server) => {}
+            Some(RunsOn::Device) if self.steps.is_some() => {
+                errors.push(STEPS_ON_SERVER.to_string())
+            }
             Some(RunsOn::Device) if untimed || self.tool.is_some() => {
                 errors.push(DEVICE_ONLY_TIMED.to_string());
             }
@@ -976,8 +1112,8 @@ async fn create(
     }
     let mut workflow = Workflow::blank();
     workflow.assign(&params)?;
-    // A fixed step reaches no model.
-    if workflow.tool.is_none() {
+    // Tool steps reach no model.
+    if !workflow.model_free() {
         require_ai_enabled(&ctx.user)?;
     }
     let sent: Sent = params.parse()?;
@@ -1234,6 +1370,7 @@ fn reviewed(sent: &Sent, after: &Workflow) -> bool {
         // Decided from the workflow the save leaves, so that the step it
         // ends with was sent by the member and not kept from the proposal.
         && match &after.tool {
+            _ if raw(&sent.steps).is_some() => true,
             Some(_) => raw(&sent.tool).is_some() && raw(&sent.tool_arguments).is_some(),
             None => sent
                 .instructions
@@ -1280,7 +1417,7 @@ pub(crate) async fn propose(
     workflow.saves = false;
     workflow.fetches = false;
     workflow.enabled = false;
-    if workflow.tool.is_none() {
+    if !workflow.model_free() {
         require_ai_enabled(user)?;
     }
     let mut out = add(pool, account, user.id, zone, workflow).await?;
@@ -1452,9 +1589,9 @@ async fn add_in(
         "INSERT INTO workflows (id, account_id, user_id, name, instructions, saves, enabled, \
          remote_server_ids, fetches, created_at, updated_at, tool, tool_arguments, runs_on, \
          conditions, proposed_by, proposed_session_id, proposed_at, proposed_saves, \
-         proposed_fetches, save_after_read, agent_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, \
-         $9, $10, $10, $11, $12, $13, $14, $15, $16, CASE WHEN $15 IS NULL THEN NULL ELSE $10 END, \
-         $17, $18, $19, $20)",
+         proposed_fetches, save_after_read, agent_id, steps) VALUES ($1, $2, $3, $4, $5, $6, $7, \
+         $8, $9, $10, $10, $11, $12, $13, $14, $15, $16, \
+         CASE WHEN $15 IS NULL THEN NULL ELSE $10 END, $17, $18, $19, $20, $21)",
     )
     .bind(workflow.id)
     .bind(account)
@@ -1476,6 +1613,7 @@ async fn add_in(
     .bind(proposal.is_some_and(|p| p.fetches))
     .bind(workflow.save_after_read)
     .bind(workflow.agent_id)
+    .bind(workflow.steps.as_ref().map(|steps| json!(steps)))
     .execute(&mut *tx)
     .await?;
     let clock = workflow.clock().to_vec();
@@ -1608,7 +1746,7 @@ async fn update_once<C>(
     let resumed = workflow.enabled && !before.enabled;
     // A fixed step reaches no model. Other edits need no AI: a run of a
     // workflow with instructions fails when its owner has AI turned off.
-    if resumed && workflow.tool.is_none() {
+    if resumed && !workflow.model_free() {
         require_ai_enabled(&ctx.user)?;
     }
     if resumed {
@@ -1616,6 +1754,7 @@ async fn update_once<C>(
     }
     let step = workflow.tool != before.tool
         || workflow.tool_arguments != before.tool_arguments
+        || workflow.steps != before.steps
         || workflow.remote_server_ids != before.remote_server_ids;
     let restarted = workflow.starts.len() != before.starts.len()
         || workflow
@@ -1658,8 +1797,8 @@ async fn update_once<C>(
          conditions = CASE WHEN $17 THEN conditions ELSE $13 END, proposed_by = $14, \
          proposed_session_id = CASE WHEN $14 IS NULL THEN NULL ELSE proposed_session_id END, \
          proposed_at = CASE WHEN $14 IS NULL THEN NULL ELSE proposed_at END, \
-         proposed_saves = $15, proposed_fetches = $16, save_after_read = $18, agent_id = $19 \
-         WHERE id = $1",
+         proposed_saves = $15, proposed_fetches = $16, save_after_read = $18, agent_id = $19, \
+         steps = $20 WHERE id = $1",
     )
     .bind(workflow.id)
     .bind(&workflow.name)
@@ -1680,6 +1819,7 @@ async fn update_once<C>(
     .bind(workflow.unreadable)
     .bind(workflow.save_after_read)
     .bind(workflow.agent_id)
+    .bind(workflow.steps.as_ref().map(|steps| json!(steps)))
     .execute(&mut *tx)
     .await?;
     // New clock conditions may let through a time they held back before.
@@ -1702,7 +1842,7 @@ async fn update_once<C>(
     let definition = Definition {
         instructions: workflow.instructions.as_deref(),
         saves: workflow.saves,
-        tool: workflow.tool.is_some(),
+        tool: workflow.tool.is_some() || workflow.steps.is_some(),
         fetches: workflow.fetches,
         remote_servers: !workflow.remote_server_ids.is_empty(),
     };
@@ -1718,7 +1858,8 @@ async fn update_once<C>(
         let redefined = workflow.instructions != before.instructions
             || workflow.saves != before.saves
             || workflow.save_after_read != before.save_after_read
-            || workflow.tool.is_some();
+            || workflow.tool.is_some()
+            || workflow.steps.is_some();
         if keyed && redefined {
             workflow_keys::delete_of_workflow(&mut tx, workflow.id).await?;
         } else if keyed && (definition.fetches || definition.remote_servers) {
@@ -1805,6 +1946,7 @@ fn extension_refusal(before: &Workflow, after: &Workflow) -> Option<String> {
         && after.instructions == before.instructions
         && after.tool == before.tool
         && after.tool_arguments == before.tool_arguments
+        && after.steps == before.steps
         && after.fetches == before.fetches
         && after.remote_server_ids == before.remote_server_ids
         && after.starts.len() == before.starts.len()
@@ -2062,8 +2204,11 @@ async fn run_now(
     }
     let mut tx = state.pool.begin().await?;
     let (workflow, _) = find(&mut tx, &ctx, &id).await?;
-    // A fixed step reaches no model.
-    if workflow.tool.is_none() {
+    if workflow.steps.is_some() && (driven.is_some() || notes.is_some()) {
+        return Err(params::invalid(&[STEPS_ON_SERVER.to_string()]));
+    }
+    // Tool steps reach no model.
+    if !workflow.model_free() {
         require_ai_enabled(&ctx.user)?;
     } else if driven.is_some() {
         return Err(params::invalid(&[
@@ -3170,6 +3315,9 @@ enum Trigger<'a> {
     /// The owner's try ([`workflow_tries`]) on the records listed, which may
     /// be none: every change waits as `tried` and is never applied.
     Tried(&'a [(String, String, Uuid)]),
+    /// The scheduler found records whose time a relative start counts from
+    /// has come ([`workflow_starts::reached_records`]).
+    Reached(&'a [workflow_starts::ReachedRecord]),
 }
 
 /// An outside client's ask to run a workflow.
@@ -3273,8 +3421,9 @@ pub(crate) async fn ask(
     }
     let mut tx = pool.begin().await?;
     let rows: Vec<(Uuid, bool)> = sqlx::query_as(&format!(
-        "SELECT id, tool IS NOT NULL FROM workflows WHERE account_id = $1 AND user_id = $2 \
-             AND (id::text = $3 OR name = $3) AND {CALLABLE} ORDER BY id::text = $3 DESC LIMIT 2"
+        "SELECT id, {} FROM workflows WHERE account_id = $1 AND user_id = $2 \
+             AND (id::text = $3 OR name = $3) AND {CALLABLE} ORDER BY id::text = $3 DESC LIMIT 2",
+        MODEL_FREE.replace("w.", "workflows.")
     ))
     .bind(account)
     .bind(user.id)
@@ -3375,8 +3524,8 @@ async fn begin(
     // row and then its workflow's, and the other order could deadlock.
     runs::fail_stale(conn, runs::Stale::Workflow(workflow_id)).await?;
     let row = sqlx::query(&format!(
-        "SELECT account_id, user_id, name, agent_id, instructions, tool, saves, remote_server_ids, \
-         fetches, enabled, last_change_id, last_client_change_id, limit_notified_at, \
+        "SELECT account_id, user_id, name, agent_id, instructions, tool, steps, {} AS model_free, \
+         saves, remote_server_ids, fetches, enabled, last_change_id, last_client_change_id, limit_notified_at, \
          limited_limit_notified_at, conditions, (SELECT a.preferences \
          FROM accounts a WHERE a.id = workflows.account_id) AS preferences, \
          {CALLABLE} AS callable, \
@@ -3384,6 +3533,7 @@ async fn begin(
          AND k.wrapped_key IS NOT NULL) AS key_copy, extension_id IS NOT NULL AS extension_owned, \
          proposed_by IS NOT NULL AS proposed, session_id, session_next_at \
          FROM workflows WHERE id = $1 FOR UPDATE",
+        MODEL_FREE.replace("w.", "workflows.")
     ))
     .bind(workflow_id)
     .fetch_optional(&mut *conn)
@@ -3403,7 +3553,7 @@ async fn begin(
     // Whatever else let it through: a proposal runs only once reviewed.
     if row.try_get::<bool, _>("proposed")? {
         return match trigger {
-            Trigger::Due | Trigger::Fallback | Trigger::Changed => Ok(None),
+            Trigger::Due | Trigger::Fallback | Trigger::Changed | Trigger::Reached(_) => Ok(None),
             Trigger::Asked | Trigger::Tried(_) => {
                 Err(ApiError::new(StatusCode::CONFLICT, NOT_REVIEWED))
             }
@@ -3437,7 +3587,7 @@ async fn begin(
                 workflow_starts::move_on(conn, workflow_id, now, minute(now)).await?;
                 Ok(None)
             }
-            Trigger::Changed => Ok(None),
+            Trigger::Changed | Trigger::Reached(_) => Ok(None),
             Trigger::Asked | Trigger::Called(_) | Trigger::Tried(_) => Err(ApiError::new(
                 StatusCode::CONFLICT,
                 workflow_conditions::UNREADABLE,
@@ -3446,10 +3596,11 @@ async fn begin(
     };
     let zone = time::zone_of(&row.try_get("preferences")?);
     let clock = conditions.as_ref().map_or(&[][..], |c| c.clock.as_slice());
+    let account: Uuid = row.try_get("account_id")?;
     let held = match trigger {
         Trigger::Due | Trigger::Fallback => !allows_any(clock, &due_at, zone),
         _ => !workflow_conditions::allows(clock, now, zone),
-    };
+    } || workflow_conditions::calendar_busy(conn, account, clock, now, zone).await?;
     let call = match trigger {
         Trigger::Called(call) => Some(call),
         _ => None,
@@ -3458,7 +3609,7 @@ async fn begin(
         if !row.try_get::<bool, _>("callable")? {
             return Err(not_callable());
         }
-        let fixed = row.try_get::<Option<String>, _>("tool")?.is_some();
+        let fixed = row.try_get::<bool, _>("model_free")?;
         if call.input.is_some() && (fixed || row.try_get::<bool, _>("key_copy")?) {
             return Err(params::invalid(&[INPUT_REFUSED.to_string()]));
         }
@@ -3480,8 +3631,22 @@ async fn begin(
         workflow_starts::move_on(conn, workflow_id, now, minute(now)).await?;
         return Ok(None);
     }
-    let account: Uuid = row.try_get("account_id")?;
     let user: Uuid = row.try_get("user_id")?;
+    // A relative start's records that pass the record conditions; while the
+    // clock conditions hold it back, or it is paused, it skips them.
+    let reached = match trigger {
+        Trigger::Reached(records) => {
+            if held || !row.try_get::<bool, _>("enabled")? {
+                return Ok(None);
+            }
+            let passing = passing(conn, account, records, conditions.as_ref(), now, zone).await?;
+            if passing.is_empty() {
+                return Ok(None);
+            }
+            Some(passing)
+        }
+        _ => None,
+    };
     let watched = if trigger == Trigger::Changed {
         let starts = workflow_starts::of_one(conn, workflow_id).await?;
         let watched = workflow_starts::watched(&starts);
@@ -3511,8 +3676,9 @@ async fn begin(
         // The changes stay unread and start a run once this one has ended.
         return Ok(Some(Started::AlreadyRunning));
     }
-    let mut extra_prompt = match trigger {
-        Trigger::Tried(records) if !records.is_empty() => Some(changed_prompt(records)),
+    let mut extra_prompt = match (trigger, &reached) {
+        (Trigger::Tried(records), _) if !records.is_empty() => Some(changed_prompt(records)),
+        (_, Some(records)) => Some(changed_prompt(records)),
         _ => None,
     };
     let mut started_by = None;
@@ -3629,12 +3795,26 @@ async fn begin(
     // A fixed step runs with the arguments saved, whatever started it, so
     // its prompt names only the tool.
     let tool: Option<String> = row.try_get("tool")?;
-    // A fixed step runs with the workflow's full reach, so a writer with
+    let steps = steps_of(row.try_get("steps")?);
+    let model_free: bool = row.try_get("model_free")?;
+    let step_tools: Vec<&str> = tool
+        .iter()
+        .map(String::as_str)
+        .chain(steps.iter().flatten().filter_map(|step| match step {
+            Step::Tool { tool, .. } => Some(tool.as_str()),
+            Step::Ai { .. } => None,
+        }))
+        .collect();
+    let mut reaches_out = false;
+    if reach != Reach::Full {
+        for step in &step_tools {
+            reaches_out |= fixed_step::reaches_out(conn, account, step).await?;
+        }
+    }
+    // A tool step runs with the workflow's full reach, so a writer with
     // limited access never starts one that sends something out. Its changes
     // were read on above and start nothing.
-    if let (Some(step), false) = (&tool, reach == Reach::Full)
-        && fixed_step::reaches_out(conn, account, step).await?
-    {
+    if reaches_out {
         if let Some(who) = limiter(&reach, &row)? {
             let name: String = row.try_get("name")?;
             let at = (workflow_id, account, user, now);
@@ -3647,9 +3827,12 @@ async fn begin(
         Some(id) => super::members::AgentRun::load(conn, account, user, id).await?,
         None => None,
     };
-    let prompt = match &tool {
-        Some(tool) => fixed_step::prompt(conn, account, user, tool).await?,
-        None => {
+    let prompt = match (&tool, &steps) {
+        (Some(tool), _) => fixed_step::prompt(conn, account, user, tool).await?,
+        // Each AI step is told its own instructions after this when it runs
+        // (`agent::perform`); the prompt keeps what started the run.
+        (None, Some(_)) => extra_prompt.clone().unwrap_or_default(),
+        (None, None) => {
             let mut prompt = agent.as_ref().map(|a| a.preamble()).unwrap_or_default();
             prompt.push_str(
                 &row.try_get::<Option<String>, _>("instructions")?
@@ -3666,7 +3849,7 @@ async fn begin(
         }
     };
     // A time start that is the session's next run carries the plan over.
-    let session = match (timed, tool.is_none()) {
+    let session = match (timed, tool.is_none() && steps.is_none()) {
         (true, true) => sessions::next(conn, account, &row, now).await?,
         _ => None,
     };
@@ -3764,6 +3947,14 @@ async fn begin(
     if tool.is_some() {
         fixed_step::mark(&mut context);
     }
+    // The steps as they were when the run started: an edit during the run
+    // does not change what it does.
+    if let Some(steps) = &steps {
+        context["steps"] = json!(steps);
+        if let Some(agent) = &agent {
+            context["preamble"] = json!(agent.preamble());
+        }
+    }
     // A run sent outside input reaches only what the token that sent it can,
     // with nothing that sends data out. Kept on the run, so every turn and
     // a resumed run hold to it (`Toolbox::for_caller`).
@@ -3848,7 +4039,7 @@ async fn begin(
     let definition = Definition {
         instructions: instructions.as_deref(),
         saves: row.try_get("saves")?,
-        tool: tool.is_some(),
+        tool: tool.is_some() || steps.is_some(),
         fetches: row.try_get("fetches")?,
         remote_servers: !servers.is_empty(),
     };
@@ -3857,12 +4048,12 @@ async fn begin(
     if trigger == Trigger::Fallback && tool.is_none() {
         context["notes_through"] = json!(time::json(now, zone));
     }
-    // A fixed step reaches no model, so it needs neither AI turned on nor a
-    // provider; its run has none.
-    let chosen = match (&tool, agent.as_ref().and_then(|a| a.provider)) {
-        (Some(_), _) => None,
-        (None, Some(provider)) => Some(provider),
-        (None, None) => providers::chosen(conn, user).await?,
+    // Tool steps reach no model, so they need neither AI turned on nor a
+    // provider; their run has none.
+    let chosen = match (model_free, agent.as_ref().and_then(|a| a.provider)) {
+        (true, _) => None,
+        (false, Some(provider)) => Some(provider),
+        (false, None) => providers::chosen(conn, user).await?,
     };
     let stored = match chosen {
         Some(id) => providers::load(conn, id).await?,
@@ -3914,7 +4105,7 @@ async fn begin(
     .bind(user)
     .fetch_optional(&mut *conn)
     .await?;
-    let provider = match (ai_enabled, chosen, tool.is_some()) {
+    let provider = match (ai_enabled, chosen, model_free) {
         (None, _, _) => Err("The workflow's owner is no longer a member of this workspace."),
         (Some(_), _, true) => Ok(None),
         (Some(false), _, false) => {
@@ -3925,7 +4116,9 @@ async fn begin(
         }
         (Some(true), Some(provider), false) => Ok(Some(provider)),
     };
+    let capped = !model_free && over_token_cap(conn, account, user, now, zone).await?;
     let provider = provider
+        .and_then(|p| if capped { Err(TOKEN_CAP) } else { Ok(p) })
         .map_err(String::from)
         .and_then(|p| keyed.map(|()| p));
     let run = Uuid::new_v4();
@@ -4098,6 +4291,21 @@ pub(crate) async fn run_due(pool: &PgPool) -> Result<(), Failure> {
             tracing::error!(%workflow, %error, "a workflow could not be started by a change");
         }
     }
+    // Each relative start looks once a minute at the records whose time
+    // came since it last looked. Every start looked at moves on, a failed
+    // one too, so that it does not fire again every minute.
+    let (reached, looked) = {
+        let mut conn = pool.acquire().await?;
+        workflow_starts::reached_records(&mut conn, now).await?
+    };
+    for (workflow, records) in &reached {
+        if let Err(error) = start_reached(pool, *workflow, records, now).await {
+            let error = error.body();
+            tracing::error!(%workflow, %error, "a workflow could not be started by a relative start");
+        }
+    }
+    let mut conn = pool.acquire().await?;
+    workflow_starts::checked(&mut conn, &looked, now).await?;
     Ok(())
 }
 
@@ -5106,6 +5314,127 @@ fn limit_of(now: NaiveDateTime, starts: &[(NaiveDateTime, bool)], budget: Budget
 /// more than that in plain for a record that is end-to-end encrypted, and
 /// the run is given the same for every record, so no sealed text and no
 /// text at all comes from here.
+/// The error of a workflow run that the member's monthly token limit
+/// stopped. Such a run does not count toward the failures that pause it.
+pub(crate) const TOKEN_CAP: &str = "This month's AI token limit for workflows is used up. \
+    Raise it in Settings > Models and tools, or wait for next month.";
+
+/// Whether the member's workflow runs have used their monthly token limit
+/// (`workflow_token_cap`, off at 0) in this calendar month on the
+/// workspace's clock. A try counts: it calls the provider too.
+async fn over_token_cap(
+    conn: &mut PgConnection,
+    account: Uuid,
+    user: Uuid,
+    now: NaiveDateTime,
+    zone: Tz,
+) -> Result<bool, sqlx::Error> {
+    let stored: Option<(Value, Value)> = sqlx::query_as(
+        "SELECT a.preferences, m.preferences FROM memberships m JOIN accounts a \
+         ON a.id = m.account_id WHERE m.account_id = $1 AND m.user_id = $2",
+    )
+    .bind(account)
+    .bind(user)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some((workspace, member)) = stored else {
+        return Ok(false);
+    };
+    let merged = crate::preferences::merge(&workspace, &member);
+    let cap = crate::preferences::get(&merged, "workflow_token_cap")
+        .as_i64()
+        .unwrap_or(0);
+    if cap <= 0 {
+        return Ok(false);
+    }
+    let today = time::date_in(now, zone);
+    let first = chrono::Datelike::with_day(&today, 1).unwrap_or(today);
+    let since = time::local(zone, first.and_time(chrono::NaiveTime::MIN));
+    let used: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(sum(COALESCE((usage ->> 'input_tokens')::bigint, 0) \
+         + COALESCE((usage ->> 'output_tokens')::bigint, 0)), 0)::bigint FROM ai_runs \
+         WHERE account_id = $1 AND user_id = $2 AND workflow_id IS NOT NULL \
+         AND created_at >= $3 AND usage IS NOT NULL",
+    )
+    .bind(account)
+    .bind(user)
+    .bind(since)
+    .fetch_one(&mut *conn)
+    .await?;
+    Ok(used >= cap)
+}
+
+/// The records a relative start reached that pass the workflow's record
+/// conditions, read as a change a person made: no change made them, so a
+/// maker condition for a client or a sync never holds.
+async fn passing(
+    conn: &mut PgConnection,
+    account: Uuid,
+    records: &[workflow_starts::ReachedRecord],
+    conditions: Option<&Conditions>,
+    now: NaiveDateTime,
+    zone: Tz,
+) -> Result<Vec<workflow_starts::ReachedRecord>, ApiError> {
+    let mut out = Vec::new();
+    let kinds: BTreeSet<&str> = records.iter().map(|(kind, ..)| kind.as_str()).collect();
+    for kind in kinds {
+        let ids: Vec<Uuid> = records
+            .iter()
+            .filter(|(k, ..)| k == kind)
+            .map(|(.., id)| *id)
+            .collect();
+        let loaded = workflow_conditions::load(conn, account, kind, &ids).await?;
+        let change = workflow_conditions::Changed {
+            kind,
+            origin: None,
+            client: None,
+            assigned: false,
+        };
+        for record in records.iter().filter(|(k, ..)| k == kind) {
+            // A record deleted since it was read starts nothing.
+            let Some(state) = loaded.get(&record.2) else {
+                continue;
+            };
+            if workflow_conditions::passes(conditions, &change, Some(state), now, zone) {
+                out.push(record.clone());
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Starts a workflow for the records its relative starts reached, and marks
+/// its relative starts as looked through `now` in the same transaction.
+async fn start_reached(
+    pool: &PgPool,
+    workflow: Uuid,
+    records: &[workflow_starts::ReachedRecord],
+    now: NaiveDateTime,
+) -> Result<(), ApiError> {
+    let mut tx = pool.begin().await?;
+    match begin(
+        &mut tx,
+        workflow,
+        now,
+        Trigger::Reached(records),
+        FromDevice::Nothing,
+    )
+    .await
+    {
+        Err(error) if error.status() == StatusCode::NOT_FOUND => return Ok(()),
+        other => other?,
+    };
+    let starts: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM workflow_starts WHERE workflow_id = $1 AND kind = 'relative'",
+    )
+    .bind(workflow)
+    .fetch_all(&mut *tx)
+    .await?;
+    workflow_starts::checked(&mut tx, &starts, now).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
 fn changed_prompt<K: AsRef<str>, A: AsRef<str>>(records: &[(K, A, Uuid)]) -> String {
     let lines: Vec<String> = records
         .iter()
@@ -5165,7 +5494,7 @@ pub(crate) fn begun_with(instructions: &str, prompt: &str) -> bool {
             None if record == EXTENSION_RECORD => return false,
             None => record,
         };
-        if !workflow_starts::watchable(kind, action) {
+        if !workflow_starts::watchable(kind, action) && !workflow_starts::reached(kind, action) {
             return false;
         }
         records.push((record, action, id));
@@ -5689,6 +6018,100 @@ pub(crate) async fn ended(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx
     Ok(())
 }
 
+/// How long a workflow run that failed on a provider error that may pass
+/// waits for its one retry.
+const RETRY_AFTER: TimeDelta = TimeDelta::minutes(5);
+
+/// Marks a workflow run that just failed on a provider error that may pass
+/// to run again once, `RETRY_AFTER` from now, and queues that retry. Not a
+/// try, a retry, a keyed run, a run a device read for or drove, nor one that
+/// made any change: a retry must not make a change twice. A marked run is not
+/// counted as a failure ([`count_and_notify`]); its retry is.
+pub(crate) async fn retry_later(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx::Error> {
+    let marked: Option<Uuid> = sqlx::query_scalar(
+        "UPDATE ai_runs r SET context = r.context || '{\"retrying\": true}'::jsonb \
+         WHERE r.id = $1 AND r.workflow_id IS NOT NULL AND r.status = 'failed' \
+         AND NOT r.context ?| array['replay', 'retry_of', 'device_read', 'device_loop', 'keyed'] \
+         AND NOT EXISTS (SELECT 1 FROM ai_actions a WHERE a.ai_run_id = r.id) RETURNING r.id",
+    )
+    .bind(run)
+    .fetch_optional(&mut *conn)
+    .await?;
+    if marked.is_some() {
+        let job = crate::queue::Job::new(crate::jobs::WORKFLOW_RETRY, json!({ "run_id": run }))
+            .at(time::now() + RETRY_AFTER);
+        crate::queue::enqueue(conn, job).await?;
+    }
+    Ok(())
+}
+
+/// The `WORKFLOW_RETRY` job: runs a failed workflow run again as a new run
+/// with its prompt and settings, marked `retry_of`. A workflow that was
+/// paused, deleted or is running again since gives up the retry, and the
+/// failed run then counts as its failure.
+pub(crate) async fn retry(pool: &PgPool, args: &Value) -> Result<(), Failure> {
+    let Some(failed) = args
+        .get("run_id")
+        .and_then(Value::as_str)
+        .and_then(|id| Uuid::parse_str(id).ok())
+    else {
+        return Ok(());
+    };
+    let mut tx = pool.begin().await?;
+    let found: Option<(Uuid, bool)> = sqlx::query_as(
+        "SELECT w.id, w.enabled FROM ai_runs r JOIN workflows w ON w.id = r.workflow_id \
+         WHERE r.id = $1 AND r.context ? 'retrying' FOR UPDATE OF w",
+    )
+    .bind(failed)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((workflow, enabled)) = found else {
+        return Ok(());
+    };
+    let running: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM ai_runs WHERE workflow_id = $1 AND status = 'running' \
+         AND NOT context ? 'replay')",
+    )
+    .bind(workflow)
+    .fetch_one(&mut *tx)
+    .await?;
+    if !enabled || running {
+        sqlx::query("UPDATE ai_runs SET context = context - 'retrying' WHERE id = $1")
+            .bind(failed)
+            .execute(&mut *tx)
+            .await?;
+        count_and_notify(&mut tx, failed).await?;
+        tx.commit().await?;
+        return Ok(());
+    }
+    let run = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO ai_runs (id, user_id, account_id, ai_provider_id, prompt, context, \
+         conversation_id, workflow_id, status, transcript, created_at, updated_at, started_by, \
+         started_soon, session_id) \
+         SELECT $1, user_id, account_id, ai_provider_id, prompt, \
+         (context - 'retrying') || jsonb_build_object('retry_of', $2::text), $1, workflow_id, \
+         'running', '[]'::jsonb, $3, $3, started_by, started_soon, session_id \
+         FROM ai_runs WHERE id = $2",
+    )
+    .bind(run)
+    .bind(failed)
+    .bind(time::now())
+    .execute(&mut *tx)
+    .await?;
+    // Still never counted: its retry stands for it.
+    sqlx::query(
+        "UPDATE ai_runs SET context = (context - 'retrying') || '{\"retried\": true}'::jsonb \
+         WHERE id = $1",
+    )
+    .bind(failed)
+    .execute(&mut *tx)
+    .await?;
+    agent::enqueue(&mut tx, run).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
 async fn count_and_notify(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx::Error> {
     // A change the app applies without asking is not one to review.
     let row = sqlx::query(&format!(
@@ -5696,7 +6119,7 @@ async fn count_and_notify(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx
          (SELECT COUNT(*) FROM ai_actions a WHERE a.ai_run_id = ended.id \
           AND a.status = 'proposed' AND NOT {}) AS waiting \
          FROM ai_runs ended JOIN workflows w ON w.id = ended.workflow_id WHERE ended.id = $1 \
-         AND NOT ended.context ? 'replay'",
+         AND NOT ended.context ?| array['replay', 'retrying']",
         agent::auto_apply_sql()
     ))
     .bind(run)
@@ -5728,6 +6151,31 @@ async fn count_and_notify(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx
             .fetch_all(&mut *conn)
             .await?;
             ("workflow_review", title, Some(summaries.join(" · ")))
+        }
+        // The monthly token limit is the member's own setting, not a
+        // failure: it pauses nothing, and the member is told once, when the
+        // run before was not stopped by it too.
+        RunStatus::Failed
+            if row.try_get::<Option<String>, _>("error")?.as_deref() == Some(TOKEN_CAP) =>
+        {
+            let told: bool = sqlx::query_scalar(
+                "SELECT COALESCE((SELECT error = $3 FROM ai_runs WHERE workflow_id = $1 \
+                 AND id <> $2 AND NOT context ? 'replay' ORDER BY created_at DESC, id DESC \
+                 LIMIT 1), false)",
+            )
+            .bind(workflow)
+            .bind(run)
+            .bind(TOKEN_CAP)
+            .fetch_one(&mut *conn)
+            .await?;
+            if told {
+                return Ok(());
+            }
+            (
+                "workflow_failed",
+                format!("{name} didn't run"),
+                Some(TOKEN_CAP.to_string()),
+            )
         }
         RunStatus::Failed => {
             // `paused`: this failure paused it. "Run now" also fails a

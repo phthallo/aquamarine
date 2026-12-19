@@ -1,6 +1,6 @@
 //! `GET /needs`: what waits for the member, newest first: each AI run's or
-//! workflow's proposed changes as one set, and the questions the AI asked
-//! that nobody has answered. Suggestions an extension or this device makes
+//! workflow's proposed changes as one set, the questions the AI asked
+//! that nobody has answered, and the workflows paused after 3 failures. Suggestions an extension or this device makes
 //! (Today's tray, People proposals, the journal sweep) live on the device
 //! and are counted there.
 use axum::extract::State;
@@ -80,10 +80,14 @@ async fn index(
          AND NOT EXISTS (SELECT 1 FROM ai_runs later WHERE later.conversation_id = r.conversation_id \
            AND later.created_at > r.created_at)"
     );
+    // A workflow its failures paused waits for Resume.
+    let paused = "w.account_id = $1 AND w.user_id = $2 AND NOT w.enabled \
+         AND w.proposed_by IS NULL AND w.failures >= 3";
     let mut conn = state.pool.acquire().await?;
     let count: i64 = sqlx::query_scalar(&format!(
         "SELECT (SELECT count(DISTINCT a.ai_run_id) FROM ai_actions a WHERE {waiting}) \
-         + (SELECT count(*) FROM ai_runs r WHERE {question})"
+         + (SELECT count(*) FROM ai_runs r WHERE {question}) \
+         + (SELECT count(*) FROM workflows w WHERE {paused})"
     ))
     .bind(ctx.account.id)
     .bind(ctx.user.id)
@@ -101,6 +105,12 @@ async fn index(
            UNION ALL \
            SELECT 'question', r.id, r.created_at, 1, NULL, w.name, r.question, r.conversation_id \
            FROM ai_runs r LEFT JOIN workflows w ON w.id = r.workflow_id WHERE {question} \
+           UNION ALL \
+           SELECT 'paused', w.id, COALESCE(last.created_at, w.updated_at), 1, NULL, w.name, \
+             jsonb_build_object('error', last.error), NULL \
+           FROM workflows w LEFT JOIN LATERAL (SELECT created_at, error FROM ai_runs \
+             WHERE workflow_id = w.id AND status = 'failed' AND NOT context ? 'replay' \
+             ORDER BY created_at DESC, id DESC LIMIT 1) last ON true WHERE {paused} \
          ) g WHERE ($3::timestamp IS NULL OR (g.at, g.id) < ($3, $4)) \
          ORDER BY g.at DESC, g.id DESC LIMIT $5"
     ))
@@ -133,6 +143,12 @@ async fn index(
             item["count"] = json!(row.try_get::<i64, _>("n")?);
             item["actions"] =
                 Value::Array(actions::json_of(&mut conn, ctx.user.id, &ids, ctx.zone).await?);
+        } else if kind == "paused" {
+            // `id` is the workflow's.
+            let last: Value = row
+                .try_get::<Option<Value>, _>("question")?
+                .unwrap_or_default();
+            item["error"] = last.get("error").cloned().unwrap_or(Value::Null);
         } else {
             let asked: Value = row
                 .try_get::<Option<Value>, _>("question")?

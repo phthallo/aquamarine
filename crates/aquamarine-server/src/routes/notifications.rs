@@ -49,6 +49,8 @@ pub(crate) const MEMBER_JOINED: &str = "member_joined";
 
 /// An installed extension's new version (`extensions::update`).
 pub(crate) const EXTENSION_UPDATED: &str = "extension_updated";
+/// What a workflow's `notify_me` step tells its owner.
+pub(crate) const WORKFLOW_NOTICE: &str = "workflow_notice";
 
 const KINDS: &[&str] = &[
     MEMBER_JOINED,
@@ -67,6 +69,7 @@ const KINDS: &[&str] = &[
     "workflow_key_search",
     "workflow_limit",
     "workflow_loop",
+    WORKFLOW_NOTICE,
     "workflow_proposed",
     "workflow_review",
     "workflow_waiting",

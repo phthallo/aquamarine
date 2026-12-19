@@ -42,7 +42,7 @@ pub(crate) fn due_at(
 }
 
 /// The workspace's "Work starts" time.
-fn work_start(stored: &serde_json::Value) -> NaiveTime {
+pub(crate) fn work_start(stored: &serde_json::Value) -> NaiveTime {
     let text = preferences::text(&preferences::get(stored, "work_start"));
     NaiveTime::parse_from_str(&text, "%H:%M").unwrap_or(DAY_START)
 }

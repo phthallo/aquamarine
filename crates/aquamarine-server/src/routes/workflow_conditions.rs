@@ -105,6 +105,7 @@ const SPECS: &[Spec] = &[
         &[("from", Type::Time, false), ("to", Type::Time, false)],
     ),
     spec("day_in", Group::Clock, &[], &[("days", Type::Days, false)]),
+    spec("calendar_free", Group::Clock, &[], &[]),
     spec(
         "made_by",
         Group::Maker,
@@ -235,6 +236,10 @@ pub(crate) enum Clock {
     Between { from: NaiveTime, to: NaiveTime },
     /// On the days marked, Monday first.
     Days([bool; 7]),
+    /// No event that is not all day is on at the moment the start comes.
+    /// Only the moment is checked ([`calendar_busy`]), so the scheduler
+    /// does not plan around it.
+    CalendarFree,
 }
 
 /// Who made a change.
@@ -353,8 +358,8 @@ enum Parsed {
     Condition(Condition),
 }
 
-const CLOCK_ONLY: &str = "Clock can hold only time_between and day_in";
-const NOT_IN_CLOCK: &str = "time_between and day_in go in clock, not in items";
+const CLOCK_ONLY: &str = "Clock can hold only time_between, day_in and calendar_free";
+const NOT_IN_CLOCK: &str = "time_between, day_in and calendar_free go in clock, not in items";
 
 /// The conditions a write sends, checked. Null, and conditions with nothing
 /// in them, are none. Read again from `workflows.conditions`, which holds
@@ -383,7 +388,10 @@ pub(crate) fn parse(sent: &Value) -> Result<Option<Conditions>, Vec<String>> {
                 let same =
                     |known: &Clock| std::mem::discriminant(known) == std::mem::discriminant(&clock);
                 if out.clock.iter().any(same) {
-                    add("Clock can have one time_between and one day_in".to_string());
+                    add(
+                        "Clock can have each of time_between, day_in and calendar_free once"
+                            .to_string(),
+                    );
                 }
                 out.clock.push(clock);
             }
@@ -529,6 +537,7 @@ fn condition(value: &Value, add: &mut impl FnMut(String)) -> Option<Parsed> {
             };
             return Some(Parsed::Clock(Clock::Days(*days)));
         }
+        "calendar_free" => return Some(Parsed::Clock(Clock::CalendarFree)),
         "made_by" => {
             let client = fields.contains_key("client").then(|| text("client"));
             match text("by").as_str() {
@@ -862,6 +871,7 @@ impl Conditions {
                         .filter_map(|(name, on)| on.then_some(*name))
                         .collect::<Vec<_>>(),
                 }),
+                Clock::CalendarFree => json!({ "kind": "calendar_free" }),
             })
             .collect();
         let items: Vec<Value> = self
@@ -952,7 +962,35 @@ pub(crate) fn allows(clock: &[Clock], at: NaiveDateTime, zone: Tz) -> bool {
         Clock::Between { from, to } if from <= to => *from <= minute && minute <= *to,
         Clock::Between { from, to } => minute >= *from || minute <= *to,
         Clock::Days(days) => days[local.weekday().num_days_from_monday() as usize],
+        Clock::CalendarFree => true,
     })
+}
+
+/// Whether `clock` asks for a free calendar and the workspace has an event
+/// that is not all day on at `at`. Sealed events count: their times stay
+/// plain.
+pub(crate) async fn calendar_busy(
+    conn: &mut PgConnection,
+    account: Uuid,
+    clock: &[Clock],
+    at: NaiveDateTime,
+    zone: Tz,
+) -> Result<bool, sqlx::Error> {
+    if !clock.contains(&Clock::CalendarFree) {
+        return Ok(false);
+    }
+    let on = super::calendar::occurring_json(
+        conn,
+        account,
+        (at, at + TimeDelta::seconds(1)),
+        zone,
+        50,
+        None,
+    )
+    .await?;
+    Ok(on
+        .iter()
+        .any(|event| event.get("all_day") != Some(&Value::Bool(true))))
 }
 
 /// The places, as [`Conditions::placed`] gives them, of the conditions that

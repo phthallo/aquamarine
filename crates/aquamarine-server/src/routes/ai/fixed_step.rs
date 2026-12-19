@@ -57,6 +57,7 @@ const LABELS: &[(&str, &str)] = &[
     ("tasks_resume", "Resume a task"),
     ("tasks_unschedule", "Unschedule a task"),
     ("routines_start", "Start a routine"),
+    (super::workspace::NOTIFY_ME, "Notify me"),
     ("routines_advance", "Finish a routine's step"),
     ("routines_defer", "Put off a routine's step"),
     ("routines_abandon", "Stop a routine"),
@@ -440,7 +441,13 @@ fn missing_label(name: &str) -> String {
 /// SQL for whether the run `r` was started as a fixed step: `start` in
 /// `routes/workflows.rs` writes the marker, and `POST /ai/runs` drops it
 /// from what a client sends.
-pub(crate) const RUN_IS_FIXED: &str = "r.context @> '{\"fixed\": true}'::jsonb";
+const MARKED: &str = "r.context @> '{\"fixed\": true}'::jsonb";
+
+/// SQL for whether the run `r` reached no model: a fixed step, or steps
+/// that are all tools, so its owner reads and decides it with AI off.
+pub(crate) const RUN_IS_FIXED: &str = "(r.context @> '{\"fixed\": true}'::jsonb \
+     OR (r.context ? 'steps' AND NOT jsonb_path_exists(r.context -> 'steps', \
+     '$[*] ? (@.kind == \"ai\")')))";
 
 /// Whether the fixed step `tool` sends something out of the workspace: a
 /// tool of another service, or publishing a note. A tool that is not the
@@ -472,6 +479,18 @@ pub(super) struct Step {
     servers: Vec<Uuid>,
 }
 
+impl Step {
+    /// One of a workflow's tool steps, its arguments filled in.
+    pub(super) fn new(tool: String, arguments: Value, saves: bool, servers: Vec<Uuid>) -> Self {
+        Self {
+            tool,
+            arguments,
+            saves,
+            servers,
+        }
+    }
+}
+
 const NO_LONGER_A_STEP: &str =
     "This workflow was changed to follow instructions before the run began. Run it again.";
 
@@ -486,9 +505,11 @@ pub(super) async fn of_run(
     run: Uuid,
 ) -> Result<Option<Result<Step, &'static str>>, sqlx::Error> {
     let row = sqlx::query(&format!(
-        "SELECT w.tool, w.tool_arguments, r.context @> '{{\"saves\": true}}'::jsonb AS saves, \
+        "SELECT w.tool, w.tool_arguments, (r.context @> '{{\"saves\": true}}'::jsonb \
+         OR (w.tool = '{notify}' AND NOT r.context ?| array['replay', 'limited_to'])) AS saves, \
          w.remote_server_ids FROM ai_runs r JOIN workflows w ON w.id = r.workflow_id \
-         WHERE r.id = $1 AND {RUN_IS_FIXED}"
+         WHERE r.id = $1 AND {MARKED}",
+        notify = super::workspace::NOTIFY_ME
     ))
     .bind(run)
     .fetch_optional(&mut *conn)

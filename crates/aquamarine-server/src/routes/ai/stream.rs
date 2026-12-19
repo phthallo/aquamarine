@@ -372,6 +372,9 @@ pub(super) struct OpenAi {
     finish_reason: Value,
     done: bool,
     fresh: String,
+    /// The token counts an endpoint sends in a chunk of its own, after the
+    /// last choice, when asked for with `stream_options`.
+    usage: Value,
 }
 
 impl OpenAi {
@@ -383,6 +386,7 @@ impl OpenAi {
             finish_reason: Value::Null,
             done: false,
             fresh: String::new(),
+            usage: Value::Null,
         }
     }
 }
@@ -402,6 +406,9 @@ impl Accumulator for OpenAi {
             .map_err(|_| format!("{} sent an answer that is not JSON.", self.name))?;
         if chunk.get("error").is_some_and(|e| !e.is_null()) {
             return Err(format!("{} returned an error while answering.", self.name));
+        }
+        if let Some(usage) = chunk.get("usage").filter(|u| u.is_object()) {
+            self.usage = usage.clone();
         }
         let Some(choice) = chunk.pointer("/choices/0") else {
             return Ok(false);
@@ -473,9 +480,14 @@ impl Accumulator for OpenAi {
         if !calls.is_empty() {
             message.insert("tool_calls".into(), Value::Array(calls));
         }
-        Ok(json!({
+        let mut answer = json!({
             "choices": [{ "index": 0, "message": message, "finish_reason": self.finish_reason }],
-        }))
+        });
+        // Only a provider asked for it (`stream_options.include_usage`) sends it.
+        if !self.usage.is_null() {
+            answer["usage"] = self.usage;
+        }
+        Ok(answer)
     }
 }
 
@@ -624,6 +636,7 @@ data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ing\"}}]}\n\n\
 data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"search\",\"arguments\":\"{\\\"q\\\":\"}}]}}]}\n\n\
 data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"\\\"milk\\\"}\"}}]}}]}\n\n\
 data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n\
+data: {\"choices\":[],\"usage\":{\"prompt_tokens\":12,\"completion_tokens\":5}}\n\n\
 data: [DONE]\n\n";
         let (answer, said) = rebuild(body, OpenAi::new("Local"));
         assert_eq!(
@@ -639,7 +652,7 @@ data: [DONE]\n\n";
                         "function": { "name": "search", "arguments": "{\"q\":\"milk\"}" },
                     }],
                 },
-            }] })
+            }], "usage": { "prompt_tokens": 12, "completion_tokens": 5 } })
         );
         assert_eq!(said, "Looking");
     }

@@ -1670,6 +1670,7 @@ pub(super) async fn summary(
                 _ => format!("Stop routine {routine}"),
             }
         }
+        super::workspace::NOTIFY_ME => format!("Notify you: {}", quoted(&arg("title"))),
         "notes_publish" => format!(
             "Publish {} on the web",
             page(conn, account, &arg("id")).await?

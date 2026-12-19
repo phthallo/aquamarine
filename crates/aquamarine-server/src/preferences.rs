@@ -56,6 +56,9 @@ const MEMBER_KEYS: &[&str] = &[
     "event_reminder",
     "saved_views",
     "idle_minutes",
+    "workflow_token_cap",
+    "ai_price_input",
+    "ai_price_output",
 ];
 
 pub(crate) fn member_key(key: &str) -> bool {
@@ -108,6 +111,7 @@ const INTEGERS: &[&str] = &[
     "sync_interval_minutes",
     "double_click_ms",
     "idle_minutes",
+    "workflow_token_cap",
 ];
 const LISTS: &[&str] = &["work_days"];
 /// Hash preferences; only the task filter has a fixed set of keys.
@@ -143,7 +147,7 @@ const JOURNAL_SWEEP: &[&str] = &["off", "17:00", "18:00", "19:00", "20:00", "21:
 pub(crate) const EVENT_REMINDER: &[&str] = &["off", "0", "5", "10", "15", "30", "60"];
 
 /// `Account::Preferences::DEFAULTS`, in its order.
-fn defaults() -> [(&'static str, Value); 49] {
+fn defaults() -> [(&'static str, Value); 52] {
     [
         ("theme", json!("system")),
         ("accent", json!("orange")),
@@ -225,6 +229,15 @@ fn defaults() -> [(&'static str, Value); 49] {
         // How long without use of any device before the member counts as
         // away (`presence.rs`).
         ("idle_minutes", json!(120)),
+        // The most tokens the member's workflows may use in a calendar
+        // month on their own AI key; 0 is no limit. Tool-only workflows
+        // use none and keep running.
+        ("workflow_token_cap", json!(0)),
+        // What the member's provider charges for a million input and output
+        // tokens, as a decimal, for the estimated cost on each run. Blank
+        // shows tokens only.
+        ("ai_price_input", json!("")),
+        ("ai_price_output", json!("")),
     ]
 }
 
@@ -403,9 +416,20 @@ pub(crate) fn errors(stored: &Value) -> Vec<String> {
         ("sync_interval_minutes", 5, 120),
         ("double_click_ms", 150, 800),
         ("idle_minutes", 10, 720),
+        ("workflow_token_cap", 0, 1_000_000_000),
     ] {
         if !(min..=max).contains(&int(key)) {
             add(key, &format!("must be in {min}..{max}"));
+        }
+    }
+    for key in ["ai_price_input", "ai_price_output"] {
+        let price = text(key);
+        let valid = price.is_empty()
+            || price
+                .parse::<f64>()
+                .is_ok_and(|p| p.is_finite() && (0.0..=10_000.0).contains(&p));
+        if !valid {
+            add(key, "is invalid");
         }
     }
     if text("custom_css").chars().count() > 20_000 {
@@ -538,7 +562,7 @@ mod tests {
             "custom_css": null
         });
         let prefs = all(&stored);
-        assert_eq!(prefs.len(), 49);
+        assert_eq!(prefs.len(), 52);
         assert_eq!(prefs["saved_views"], json!({}));
         assert_eq!(prefs["ai_after_sealed_send"], "block");
         assert_eq!(prefs["link_style"], "wikilink");

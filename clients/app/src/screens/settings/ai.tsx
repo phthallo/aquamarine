@@ -135,6 +135,12 @@ export function ModelsPanel(props: { store: Store; part: ModelsPart; workflow?: 
         </Show>
         <Show when={props.part === "models"}>
           <Providers store={props.store} providers={s().providers} enabled={s().ai_enabled} onChange={(providers) => setState({ ...state()!, providers })} reload={load} />
+          <div class="group">
+            <h2>Workflow usage</h2>
+            <PrefRow store={props.store} name="workflow_token_cap" />
+            <PrefRow store={props.store} name="ai_price_input" />
+            <PrefRow store={props.store} name="ai_price_output" />
+          </div>
         </Show>
         <Show when={props.part === "web-search"}>
           <WebSearch store={props.store} search={s().web_search} enabled={s().ai_enabled} onChange={(web_search) => setState({ ...state()!, web_search })} />

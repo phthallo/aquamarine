@@ -38,13 +38,18 @@ function workflowBlocks(/** @type {any} */ body, /** @type {{ tags: string[]; se
     if (sent.length > 5) add("A workflow can have at most 5 starts");
     // A start on a collection no longer installed is refused only when the
     // starts or conditions change.
-    const KEYS = ["kind", "days", "run_at", "every_hours", "on_record", "on_action", "extension_id", "collection"];
+    const KEYS = ["kind", "days", "run_at", "every_hours", "on_record", "on_action", "extension_id", "collection", "anchor", "offset_minutes"];
     const unchanged = !!known.starts && JSON.stringify(body.conditions ?? null) === JSON.stringify(known.before ?? null) && sent.length === known.starts.length && sent.every((/** @type {any} */ s, /** @type {number} */ i) => KEYS.every((k) => (s?.[k] ?? null) === (known.starts?.[i]?.[k] ?? null)));
     /** @type {any[]} */
     const starts = [];
     for (const s of sent) {
-      if (!["schedule", "interval", "change", "call"].includes(s?.kind)) { add("Start kind must be schedule, interval, change or call"); continue; }
+      if (!["schedule", "interval", "change", "call", "relative"].includes(s?.kind)) { add("Start kind must be schedule, interval, change, call or relative"); continue; }
       const start = { id: `ws${++startIds}`, kind: s.kind, days: null, run_at: null, every_hours: null, on_record: null, on_action: null, extension_id: null, collection: null };
+      if (s.kind === "relative") {
+        if (!["event_start", "task_due", "task_overdue"].includes(s.anchor)) add("Anchor must be event_start, task_due or task_overdue");
+        if (!(Number.isInteger(s.offset_minutes) && Math.abs(s.offset_minutes) <= 10080)) add("Offset minutes must be a whole number from -10080 to 10080");
+        Object.assign(start, { anchor: s.anchor, offset_minutes: s.offset_minutes });
+      }
       if (s.kind === "schedule") {
         if (/^(daily|weekdays|(MO|TU|WE|TH|FR|SA|SU)(,(MO|TU|WE|TH|FR|SA|SU))*)$/.test(s.days ?? "")) start.days = s.days;
         else add("Days must be daily, weekdays or day codes such as MO,WE");
@@ -77,7 +82,7 @@ function workflowBlocks(/** @type {any} */ body, /** @type {{ tags: string[]; se
     if (clock.some((/** @type {any} */ x, /** @type {number} */ i) => clock.findIndex((/** @type {any} */ y) => y.kind === x.kind) !== i)) add("Clock can have one time_between and one day_in");
     if (clock.some((/** @type {any} */ x) => x.kind === "time_between" && x.from === x.to)) add("time_between needs two different times");
     // Checked again when the conditions or the starts change (`reconditioned`).
-    const KEYS = ["kind", "days", "run_at", "every_hours", "on_record", "on_action", "extension_id", "collection"];
+    const KEYS = ["kind", "days", "run_at", "every_hours", "on_record", "on_action", "extension_id", "collection", "anchor", "offset_minutes"];
     const restarted = "starts" in body && !(known.starts && body.starts?.length === known.starts.length
       && body.starts.every((/** @type {any} */ s, /** @type {number} */ i) => KEYS.every((k) => (s?.[k] ?? null) === (known.starts?.[i]?.[k] ?? null))));
     if (restarted || JSON.stringify(c ?? null) !== JSON.stringify(known.before ?? null)) {
@@ -1033,6 +1038,7 @@ export function fakeServer(options = {}) {
     // must be offered, with its required arguments, and a remote one's
     // server must be among the workflow's servers.
     const stepRefusal = (/** @type {any} */ w) => {
+      if (w.steps?.length > 1) return w.instructions?.trim() || w.tool ? "Send steps, or instructions or a tool, not both" : w.steps.length > 8 ? "A workflow can have at most 8 steps" : null;
       if (w.instructions != null && w.tool != null) return "Instructions and a tool can't both be set";
       if (w.tool == null) return w.instructions?.trim() ? null : "Instructions can't be blank";
       const tool = state.workflowTools.find((t) => t.name === w.tool);
@@ -1278,6 +1284,9 @@ export function fakeServer(options = {}) {
         const blocks = workflowBlocks(sent, review ? known(null) : known(workflow.conditions, workflow.starts));
         if (typeof blocks === "string") return json({ error: blocks }, 422);
         const attrs = { ...sent, ...blocks };
+        // Exactly one of instructions, tool and steps, as the server keeps them.
+        if (sent.steps?.length > 1 && !sent.instructions && !sent.tool) Object.assign(attrs, { instructions: null, tool: null, tool_arguments: null });
+        else if (stepSent(sent)) attrs.steps = null;
         const next = { ...workflow, ...attrs };
         const refusal = (stepSent(attrs) || review) && stepRefusal(next);
         if (refusal) return json({ error: refusal }, 422);

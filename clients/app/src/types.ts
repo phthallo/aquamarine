@@ -989,6 +989,12 @@ export interface AiRun {
   limited_to?: string[] | null;
   // Where a workflow run ran; null for runs made before it was recorded.
   ran_on?: RanOn | null;
+  // The tokens a workflow run's model calls reported; null when none did.
+  usage?: { input_tokens?: number; output_tokens?: number } | null;
+  // A workflow run that failed on a provider error waits for its one retry.
+  retrying?: boolean;
+  // The failed run this one retries.
+  retry_of?: string | null;
   // Only in the answer to starting a run with a local model: this device
   // calls the model and drives the run.
   device_loop?: DeviceLoopOffer;
@@ -1027,14 +1033,24 @@ export type AiBlock =
 export type AiConversation = Omit<AiRun, "actions"> & { runs: number; outcomes?: Partial<Record<AiAction["status"], number>> };
 
 // "manual" is a workflow with no start.
-export type WorkflowTrigger = "manual" | "schedule" | "interval" | "change" | "call";
+export type WorkflowTrigger = "manual" | "schedule" | "interval" | "change" | "call" | "relative";
+
+// One of a workflow's 2 to 8 steps. A step's text and arguments may hold
+// `{{step N}}`, which the run fills with step N's output.
+export type WorkflowStep =
+  | { kind: "tool"; tool: string; arguments: Record<string, unknown> }
+  | { kind: "ai"; instructions: string };
 
 // One of the things that start a workflow; any one of them starts it. The
 // fields its kind does not use are null.
 export interface WorkflowStart {
   // Set by the server; a write does not send it.
   id?: string;
-  kind: "schedule" | "interval" | "change" | "call";
+  kind: "schedule" | "interval" | "change" | "call" | "relative";
+  // relative: what the start counts from, and how many minutes after it
+  // (negative: before). The server checks each minute.
+  anchor?: "event_start" | "task_due" | "task_overdue" | null;
+  offset_minutes?: number | null;
   // schedule: "daily", "weekdays", or day codes such as "MO,WE".
   days: string | null;
   // schedule: HH:MM in the workspace's time zone.
@@ -1072,6 +1088,10 @@ export interface WorkflowAttrs {
   instructions: string | null;
   tool: string | null;
   tool_arguments: Record<string, unknown> | null;
+  // Sent in place of the three above for a workflow of 2 or more steps.
+  // The server answers every workflow's steps, a one-step one's too, and
+  // keeps a one-step workflow as `instructions` or `tool`.
+  steps?: WorkflowStep[] | null;
   // Changes that can be undone save without asking.
   saves: boolean;
   // May fetch web pages.

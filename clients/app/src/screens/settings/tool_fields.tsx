@@ -94,7 +94,8 @@ export function toolArguments(tool: WorkflowTool, values: ToolValues): { argumen
 }
 
 // One input for each argument of `tool`, the required ones first.
-export function ToolFields(props: { tool: WorkflowTool; values: ToolValues; onChange: (key: string, value: string | boolean) => void }) {
+// `ids`: what the inputs' ids start with, unique to each step of the form.
+export function ToolFields(props: { tool: WorkflowTool; values: ToolValues; onChange: (key: string, value: string | boolean) => void; ids?: string }) {
   const text = (key: string) => String(props.values[key] ?? "");
   const fields = () => fieldsOf(props.tool);
   return (
@@ -104,7 +105,7 @@ export function ToolFields(props: { tool: WorkflowTool; values: ToolValues; onCh
           const set = (e: { currentTarget: { value: string } }) => props.onChange(f.key, e.currentTarget.value);
           const placeholder = f.required ? undefined : "Optional";
           // The description sits outside the label, so it is not read as the input's name.
-          const id = `workflow-argument-${i()}`;
+          const id = `${props.ids ?? "workflow-argument"}-${i()}`;
           const described = f.prop.description ? `${id}-hint` : undefined;
           const hint = <Show when={f.prop.description}><span class="hint" id={`${id}-hint`}>{f.prop.description}</span></Show>;
           return (

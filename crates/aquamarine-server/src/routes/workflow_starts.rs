@@ -18,10 +18,13 @@ use crate::{ApiError, time};
 
 /// The kinds of trigger `GET /ai/settings` answers as `workflow_triggers`.
 /// `manual` is a workflow with no start.
-pub(crate) const TRIGGERS: &[&str] = &["manual", "schedule", "interval", "change", "call"];
+pub(crate) const TRIGGERS: &[&str] = &[
+    "manual", "schedule", "interval", "change", "call", "relative",
+];
 
 /// The kinds a start may have. `Call` lets an outside client ask the
-/// workflow to run (`workflows::ask`).
+/// workflow to run (`workflows::ask`). `Relative` starts a set time before
+/// or after a record's date ([`ANCHORS`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Kind {
@@ -29,6 +32,7 @@ pub(crate) enum Kind {
     Interval,
     Change,
     Call,
+    Relative,
 }
 
 impl Kind {
@@ -38,6 +42,7 @@ impl Kind {
             Self::Interval => "interval",
             Self::Change => "change",
             Self::Call => "call",
+            Self::Relative => "relative",
         }
     }
 
@@ -47,6 +52,7 @@ impl Kind {
             "interval" => Some(Self::Interval),
             "change" => Some(Self::Change),
             "call" => Some(Self::Call),
+            "relative" => Some(Self::Relative),
             _ => None,
         }
     }
@@ -97,6 +103,29 @@ pub(crate) const OLD_FIELD_NAMES: [&str; 6] = [
     "on_action",
 ];
 
+/// What a relative start counts from, each with the record kind it fires
+/// for and the action a run's prompt names: an event's start, a task's due
+/// time (its scheduled time, or its due day when work starts), and the
+/// midnight after its due day, on the workspace's clock. Done tasks and
+/// all-day events never fire.
+pub(crate) const ANCHORS: [(&str, &str, &str); 3] = [
+    ("event_start", "CalendarEvent", "starting"),
+    ("task_due", "Task", "due"),
+    ("task_overdue", "Task", "overdue"),
+];
+/// A relative start is at most a week before or after its record's date.
+pub(crate) const MAX_OFFSET_MINUTES: i64 = 7 * 24 * 60;
+/// How far back a relative start looks after the server was down or the
+/// workflow paused: a reminder for something long past is no use.
+const RELATIVE_LOOKBACK: TimeDelta = TimeDelta::hours(1);
+
+/// Whether a relative start fires for `record` with `action`.
+pub(crate) fn reached(record: &str, action: &str) -> bool {
+    ANCHORS
+        .iter()
+        .any(|(_, kind, named)| *kind == record && *named == action)
+}
+
 /// The actions a change start on `record` may watch for.
 pub(crate) fn actions_of(record: &str) -> Vec<&'static str> {
     let mut actions = ACTIONS.to_vec();
@@ -133,6 +162,10 @@ pub(crate) struct Start {
     /// `change` on `ExtensionRecord`: the extension and its collection.
     pub(crate) extension_id: Option<String>,
     pub(crate) collection: Option<String>,
+    /// `relative`: one of [`ANCHORS`], and minutes after it, negative for
+    /// before.
+    pub(crate) anchor: Option<String>,
+    pub(crate) offset_minutes: Option<i64>,
     /// UTC; for a schedule or an interval only. Kept while the workflow is
     /// paused, which the job leaves out, and worked out again on resume.
     pub(crate) next_run_at: Option<NaiveDateTime>,
@@ -154,6 +187,8 @@ impl Start {
             on_action: None,
             extension_id: None,
             collection: None,
+            anchor: None,
+            offset_minutes: None,
             next_run_at: None,
             missing: false,
         }
@@ -169,6 +204,8 @@ impl Start {
             && self.on_action == other.on_action
             && self.extension_id == other.extension_id
             && self.collection == other.collection
+            && self.anchor == other.anchor
+            && self.offset_minutes == other.offset_minutes
     }
 
     /// What a change start watches.
@@ -211,6 +248,8 @@ impl Start {
             "on_action": self.on_action,
             "extension_id": self.extension_id,
             "collection": self.collection,
+            "anchor": self.anchor,
+            "offset_minutes": self.offset_minutes,
             "missing": self.missing,
         })
     }
@@ -234,6 +273,10 @@ struct Sent {
     extension_id: Option<String>,
     #[serde(default)]
     collection: Option<String>,
+    #[serde(default)]
+    anchor: Option<String>,
+    #[serde(default)]
+    offset_minutes: Option<i64>,
 }
 
 /// The starts a write sends as `starts`, checked. The fields a kind does not
@@ -260,7 +303,7 @@ pub(crate) fn parse(sent: &Value) -> Result<Vec<Start>, Vec<String>> {
             continue;
         };
         let Some(kind) = sent.kind.as_deref().and_then(Kind::parse) else {
-            add("Start kind must be schedule, interval, change or call");
+            add("Start kind must be schedule, interval, change, call or relative");
             continue;
         };
         let mut start = Start::of_kind(kind);
@@ -304,6 +347,24 @@ pub(crate) fn parse(sent: &Value) -> Result<Vec<Start>, Vec<String>> {
                 start.on_action = Some(action);
             }
             Kind::Call => {}
+            Kind::Relative => {
+                match sent
+                    .anchor
+                    .filter(|anchor| ANCHORS.iter().any(|(known, ..)| known == anchor))
+                {
+                    Some(anchor) => start.anchor = Some(anchor),
+                    None => add("Anchor must be event_start, task_due or task_overdue"),
+                }
+                match sent.offset_minutes {
+                    Some(minutes) if minutes.abs() <= MAX_OFFSET_MINUTES => {
+                        start.offset_minutes = Some(minutes);
+                    }
+                    _ => add(&format!(
+                        "Offset minutes must be a whole number from -{MAX_OFFSET_MINUTES} to \
+                         {MAX_OFFSET_MINUTES}"
+                    )),
+                }
+            }
         }
         if starts.iter().any(|known| known.same_as(&start)) {
             add("The same start can't be added twice");
@@ -337,7 +398,7 @@ pub(crate) async fn of(
 ) -> Result<HashMap<Uuid, Vec<Start>>, sqlx::Error> {
     let rows = sqlx::query(&format!(
         "SELECT s.id, s.workflow_id, s.kind, s.days, s.run_at, s.every_hours, s.on_record, \
-         s.on_action, s.extension_id, s.collection, s.next_run_at, \
+         s.on_action, s.extension_id, s.collection, s.next_run_at, s.anchor, s.offset_minutes, \
          s.extension_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM extension_installs i \
          WHERE i.account_id = w.account_id AND i.extension_id = s.extension_id \
          AND i.extension_id <> '{CORE}' AND i.declaration -> 'collections' ? s.collection) \
@@ -357,6 +418,10 @@ pub(crate) async fn of(
                 on_action: row.try_get("on_action")?,
                 extension_id: row.try_get("extension_id")?,
                 collection: row.try_get("collection")?,
+                anchor: row.try_get("anchor")?,
+                offset_minutes: row
+                    .try_get::<Option<i32>, _>("offset_minutes")?
+                    .map(i64::from),
                 next_run_at: row.try_get("next_run_at")?,
                 missing: row.try_get("missing")?,
                 ..timed_of(&row)?
@@ -513,9 +578,12 @@ pub(crate) async fn save(
         sqlx::query(
             "INSERT INTO workflow_starts (id, workflow_id, position, kind, days, run_at, \
              every_hours, on_record, on_action, next_run_at, created_at, extension_id, \
-             collection) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) \
+             collection, anchor, offset_minutes, checked_through) VALUES ($1, $2, $3, $4, $5, \
+             $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, \
+             CASE WHEN $14 IS NULL THEN NULL ELSE $11 END) \
              ON CONFLICT (id) DO UPDATE SET position = EXCLUDED.position, \
-             next_run_at = EXCLUDED.next_run_at",
+             next_run_at = EXCLUDED.next_run_at, checked_through = CASE \
+             WHEN $16 THEN EXCLUDED.checked_through ELSE workflow_starts.checked_through END",
         )
         .bind(start.id)
         .bind(workflow)
@@ -530,6 +598,9 @@ pub(crate) async fn save(
         .bind(now)
         .bind(&start.extension_id)
         .bind(&start.collection)
+        .bind(&start.anchor)
+        .bind(start.offset_minutes.and_then(|m| i32::try_from(m).ok()))
+        .bind(recount)
         .execute(&mut *conn)
         .await?;
     }
@@ -688,6 +759,150 @@ pub(crate) async fn blocks(
         records,
         conditions: workflow_conditions::blocks(),
     })
+}
+
+/// A record a relative start fired for: its kind, the action its prompt
+/// names, and its id.
+pub(crate) type ReachedRecord = (String, String, Uuid);
+
+/// The relative starts of enabled workflows that run on the server, each
+/// workflow with the records whose time, the anchor moved by the start's
+/// offset, came after the start last looked and at or before `now`, at most
+/// [`RELATIVE_LOOKBACK`] back. Also the ids of every start looked at, which
+/// the caller marks as looked through `now`. Read without locks.
+pub(crate) async fn reached_records(
+    conn: &mut PgConnection,
+    now: NaiveDateTime,
+) -> Result<(Vec<(Uuid, Vec<ReachedRecord>)>, Vec<Uuid>), sqlx::Error> {
+    let rows = sqlx::query(
+        "SELECT s.id, s.workflow_id, s.anchor, s.offset_minutes, s.checked_through, w.account_id \
+         FROM workflow_starts s JOIN workflows w ON w.id = s.workflow_id \
+         WHERE s.kind = 'relative' AND w.enabled AND w.proposed_by IS NULL \
+         AND w.runs_on = 'server' ORDER BY s.workflow_id, s.position, s.id",
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut zones: HashMap<Uuid, (Tz, NaiveTime)> = HashMap::new();
+    let mut fired: Vec<(Uuid, Vec<ReachedRecord>)> = Vec::new();
+    let mut looked = Vec::new();
+    for row in rows {
+        looked.push(row.try_get::<Uuid, _>("id")?);
+        let workflow: Uuid = row.try_get("workflow_id")?;
+        let account: Uuid = row.try_get("account_id")?;
+        let (Some(anchor), Some(offset)) = (
+            row.try_get::<Option<String>, _>("anchor")?,
+            row.try_get::<Option<i32>, _>("offset_minutes")?,
+        ) else {
+            continue;
+        };
+        let checked: Option<NaiveDateTime> = row.try_get("checked_through")?;
+        let from = checked.unwrap_or(now).max(now - RELATIVE_LOOKBACK);
+        if from >= now {
+            continue;
+        }
+        let (zone, day_start) = match zones.get(&account) {
+            Some(found) => *found,
+            None => {
+                let stored = crate::preferences::of_account(conn, account).await?;
+                let found = (
+                    time::zone_of(&stored),
+                    crate::reminders::work_start(&stored),
+                );
+                zones.insert(account, found);
+                found
+            }
+        };
+        // The record's own date falls in this window when its time does in
+        // `from..=now`.
+        let shift = TimeDelta::minutes(i64::from(offset));
+        let window = (from - shift, now - shift);
+        let records = anchored(conn, account, &anchor, window, zone, day_start).await?;
+        if records.is_empty() {
+            continue;
+        }
+        match fired.iter_mut().find(|(id, _)| *id == workflow) {
+            Some((_, known)) => {
+                for record in records {
+                    if !known.contains(&record) {
+                        known.push(record);
+                    }
+                }
+            }
+            None => fired.push((workflow, records)),
+        }
+    }
+    Ok((fired, looked))
+}
+
+/// The records of `account` whose `anchor` falls after `from` and at or
+/// before `to`.
+async fn anchored(
+    conn: &mut PgConnection,
+    account: Uuid,
+    anchor: &str,
+    (from, to): (NaiveDateTime, NaiveDateTime),
+    zone: Tz,
+    day_start: NaiveTime,
+) -> Result<Vec<ReachedRecord>, sqlx::Error> {
+    let Some((_, kind, action)) = ANCHORS.iter().find(|(known, ..)| *known == anchor) else {
+        return Ok(Vec::new());
+    };
+    let record = |id: Uuid| (kind.to_string(), action.to_string(), id);
+    let within = |at: NaiveDateTime| from < at && at <= to;
+    if anchor == "event_start" {
+        return Ok(super::calendar::starting(conn, account, (from, to), zone)
+            .await?
+            .into_iter()
+            .filter(|event| !event.all_day && within(event.starts_at))
+            .map(|event| record(event.id))
+            .collect());
+    }
+    let days = (
+        time::date_in(from, zone) - TimeDelta::days(1),
+        time::date_in(to, zone) + TimeDelta::days(1),
+    );
+    let rows: Vec<(Uuid, Option<NaiveDateTime>, Option<chrono::NaiveDate>)> = sqlx::query_as(
+        "SELECT id, scheduled_at, due_on FROM tasks WHERE account_id = $1 AND status <> 'done' \
+         AND ((due_on BETWEEN $2 AND $3) OR (scheduled_at > $4 AND scheduled_at <= $5)) \
+         ORDER BY id",
+    )
+    .bind(account)
+    .bind(days.0)
+    .bind(days.1)
+    .bind(from)
+    .bind(to)
+    .fetch_all(&mut *conn)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .filter(|(_, scheduled_at, due_on)| {
+            let at = match anchor {
+                "task_due" => crate::reminders::due_at(*scheduled_at, *due_on, 0, zone, day_start),
+                _ => due_on
+                    .and_then(|day| day.succ_opt())
+                    .map(|next| time::local(zone, next.and_time(NaiveTime::MIN))),
+            };
+            at.is_some_and(within)
+        })
+        .map(|(id, ..)| record(id))
+        .collect())
+}
+
+/// Marks relative starts as looked through `now`.
+pub(crate) async fn checked(
+    conn: &mut PgConnection,
+    starts: &[Uuid],
+    now: NaiveDateTime,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE workflow_starts SET checked_through = $2 WHERE id = ANY($1) \
+         AND (checked_through IS NULL OR checked_through < $2)",
+    )
+    .bind(starts)
+    .bind(now)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
 }
 
 /// When time starts a workflow.

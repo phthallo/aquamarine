@@ -48,7 +48,8 @@ const ENDING_NOTICE: TimeDelta = TimeDelta::days(3);
 
 pub(crate) const NO_OUTBOUND: &str =
     "A workflow that reads encrypted data can't fetch web pages or use remote servers.";
-const NO_TOOL: &str = "A workflow that runs one tool can't read encrypted data.";
+const NO_TOOL: &str =
+    "A workflow that runs a tool or has more than one step can't read encrypted data.";
 const NOT_A_DESKTOP: &str = "Only the app on a desktop that holds the whole account key can give \
     the server a key.";
 const SHARED: &str = "Ask an owner or admin: this gives the server a key to everyone's notes.";
@@ -491,7 +492,8 @@ pub(crate) async fn for_run(
     zone: Tz,
 ) -> Result<Result<Held, String>, ApiError> {
     let row = sqlx::query(
-        "SELECT account_id, user_id, instructions, saves, tool IS NOT NULL AS tool, fetches, \
+        "SELECT account_id, user_id, instructions, saves, \
+         (tool IS NOT NULL OR steps IS NOT NULL) AS tool, fetches, \
          cardinality(remote_server_ids) > 0 AS remote FROM workflows WHERE id = $1",
     )
     .bind(workflow)
@@ -976,7 +978,7 @@ async fn update_once(
     let mut tx = state.pool.begin().await?;
     let workflow = locked_workflow(&mut tx, ctx.account.id, Some(ctx.user.id), id).await?;
     let row = sqlx::query(
-        "SELECT instructions, saves, tool IS NOT NULL AS tool, fetches, \
+        "SELECT instructions, saves, (tool IS NOT NULL OR steps IS NOT NULL) AS tool, fetches, \
          cardinality(remote_server_ids) > 0 AS remote FROM workflows WHERE id = $1",
     )
     .bind(workflow)

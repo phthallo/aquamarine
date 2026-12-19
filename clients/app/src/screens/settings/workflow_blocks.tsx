@@ -30,8 +30,68 @@ const RECORDS: WorkflowBlocks["records"] = [
 const ACTIONS: Record<string, [string, string]> = {
   created: ["is added", "add"], updated: ["is changed", "change"], deleted: ["is deleted", "delete"], completed: ["is completed", "complete"]
 };
-const START_LABELS: Record<string, string> = { schedule: "On days at a time", interval: "Every few hours", call: "An outside client asks" };
-const START_KINDS: string[] = ["schedule", "interval", "change", "call"];
+const START_LABELS: Record<string, string> = { schedule: "On days at a time", interval: "Every few hours", relative: "Before or after an event or due date", call: "An outside client asks" };
+const START_KINDS: string[] = ["schedule", "interval", "relative", "change", "call"];
+// What a relative start counts from, as its card and phrase name it.
+const ANCHORS: [NonNullable<WorkflowStart["anchor"]>, string, string][] = [
+  ["event_start", "An event starts", "an event starts"],
+  ["task_due", "A task is due", "a task is due"],
+  ["task_overdue", "A task becomes overdue", "a task becomes overdue"]
+];
+// The server's limit either way: 7 days.
+const MAX_OFFSET_MINUTES = 10080;
+
+// "15 min", "2 hours", "3 days".
+function minutesText(n: number) {
+  if (n && n % 1440 === 0) return n === 1440 ? "1 day" : `${n / 1440} days`;
+  if (n && n % 60 === 0) return n === 60 ? "1 hour" : `${n / 60} hours`;
+  return `${n} min`;
+}
+
+// A relative start's time, typed in minutes, hours or days and kept in
+// minutes. A saved value shows in the largest unit it is a whole number of.
+export const OFFSET_UNITS = [["minutes", 1], ["hours", 60], ["days", 1440]] as const;
+export type OffsetUnit = (typeof OFFSET_UNITS)[number][0];
+const unitSize = (unit: OffsetUnit) => OFFSET_UNITS.find(([u]) => u === unit)![1];
+
+export function offsetParts(minutes: number): { amount: number; unit: OffsetUnit; before: boolean } {
+  const n = Math.abs(minutes);
+  const unit = [...OFFSET_UNITS].reverse().find(([, size]) => n && n % size === 0)?.[0] ?? "minutes";
+  return { amount: n / unitSize(unit), unit, before: minutes <= 0 };
+}
+
+export function offsetMinutes(amount: number | null, unit: OffsetUnit, before: boolean): number | null {
+  if (amount === null) return null;
+  const n = Math.round(amount * unitSize(unit) * 1000) / 1000;
+  return before && n ? -n : n;
+}
+
+// "How long" and "When" ("minutes before" … "days after") of a relative start.
+export function RelativeTime(props: { minutes: number | null; onChange: (minutes: number | null) => void }) {
+  const [unit, setUnit] = createSignal(offsetParts(props.minutes ?? 0).unit);
+  // 0 and a blank field have no sign, so the side chosen last is kept here.
+  const [side, setSide] = createSignal(offsetParts(props.minutes ?? 0).before);
+  const isBefore = () => (props.minutes === null || props.minutes === 0 ? side() : props.minutes < 0);
+  const amount = () => (props.minutes === null ? "" : Math.abs(props.minutes) / unitSize(unit()));
+  return (
+    <>
+      <Field label="How long">
+        <input type="number" inputMode="decimal" required min={0} max={MAX_OFFSET_MINUTES / unitSize(unit())} value={amount()} onInput={(e) => props.onChange(offsetMinutes(numberIn(e.currentTarget), unit(), isBefore()))} />
+      </Field>
+      <Field label="When">
+        <select value={`${unit()} ${isBefore() ? "before" : "after"}`} onChange={(e) => {
+          const [u, chosen] = e.currentTarget.value.split(" ") as [OffsetUnit, string];
+          const n = props.minutes === null ? null : Math.abs(props.minutes) / unitSize(unit());
+          setUnit(u);
+          setSide(chosen === "before");
+          props.onChange(offsetMinutes(n, u, chosen === "before"));
+        }}>
+          <For each={OFFSET_UNITS.flatMap(([u]) => [`${u} before`, `${u} after`])}>{(v) => <option value={v}>{v}</option>}</For>
+        </select>
+      </Field>
+    </>
+  );
+}
 const NEVER_ON_DELETE = "Deleted records are checked only for Made by.";
 const PRIORITIES = ["No priority", "Low priority", "Medium priority", "High priority"];
 const MAKERS = [["person", "A person or API client"], ["client", "An outside client"], ["sync", "A sync"]] as const;
@@ -103,6 +163,7 @@ const inDays = (n: unknown) => (n === 0 ? "today" : n === 1 ? "within 1 day" : `
 const KINDS: Kind[] = [
   { kind: "time_between", label: "Time of day", record: null, clock: true, initial: { from: "09:00", to: "17:00" }, phrase: () => "" },
   { kind: "day_in", label: "Days of the week", record: null, clock: true, initial: { days: WEEKDAYS }, phrase: () => "" },
+  { kind: "calendar_free", label: "Calendar is free", record: null, clock: true, initial: {}, phrase: () => "only when your calendar is free" },
   {
     kind: "made_by", label: "Made by", record: null, key: "by", value: "maker", compare: "Is", initial: { by: "person" },
     phrase: (c) => (c.by === "client" ? `made by ${c.client ? String(c.client) : "an outside client"}` : c.by === "sync" ? "made by a sync" : "made by a person or API client")
@@ -150,6 +211,11 @@ function startPhrase(s: WorkflowStart, timeFormat?: string, records = RECORDS) {
   if (s.kind === "schedule") return `${daysText(s.days)} at ${fmtTime(`2000-01-01T${s.run_at}`, timeFormat)}`;
   if (s.kind === "interval") return s.every_hours === 1 ? "Every hour" : `Every ${s.every_hours} hours`;
   if (s.kind === "call") return "an outside client asks";
+  if (s.kind === "relative") {
+    const anchor = ANCHORS.find(([a]) => a === s.anchor)?.[2] ?? "a time";
+    const n = s.offset_minutes ?? 0;
+    return n === 0 ? `When ${anchor}` : `${minutesText(Math.abs(n))} ${n < 0 ? "before" : "after"} ${anchor}`;
+  }
   if (s.kind !== "change") return "a start this app version doesn't show";
   const action = ACTIONS[s.on_action ?? ""]?.[0] ?? "changes";
   if (s.on_record === EXTENSION) {
@@ -163,8 +229,9 @@ function startPhrase(s: WorkflowStart, timeFormat?: string, records = RECORDS) {
 // The starts joined by "or", times first: "Every day at 07:00 or when a task is added".
 function startsPhrase(starts: WorkflowStart[], timeFormat?: string, records = RECORDS) {
   if (!starts.length) return "Only when you run it";
-  const timed = starts.filter((s) => s.kind === "schedule" || s.kind === "interval").map((s) => startPhrase(s, timeFormat));
-  const events = starts.filter((s) => s.kind !== "schedule" && s.kind !== "interval").map((s) => startPhrase(s, timeFormat, records));
+  const clocked = (s: WorkflowStart) => s.kind === "schedule" || s.kind === "interval" || s.kind === "relative";
+  const timed = starts.filter(clocked).map((s) => startPhrase(s, timeFormat));
+  const events = starts.filter((s) => !clocked(s)).map((s) => startPhrase(s, timeFormat, records));
   const parts = [...timed, ...(events.length ? [`When ${events.join(" or ")}`] : [])];
   // Day names stay capitalised.
   return parts.map((p, i) => (i && /^(Every|Weekdays|When)\b/.test(p) ? p.charAt(0).toLowerCase() + p.slice(1) : p)).join(" or ");
@@ -249,7 +316,8 @@ export const createBlocksDraft = () => createStore<BlocksDraft>(draftOf(null));
 export function startsOf(draft: BlocksDraft): WorkflowStart[] {
   return unwrap(draft).starts.map(({ start: s }) => (!START_KINDS.includes(s.kind) ? (({ id: _id, missing: _missing, ...rest }) => structuredClone(rest))(s) : {
     kind: s.kind, days: s.days ?? null, run_at: s.run_at ?? null, every_hours: s.every_hours ?? null, on_record: s.on_record ?? null, on_action: s.on_action ?? null,
-    ...(s.extension_id ? { extension_id: s.extension_id, collection: s.collection ?? null } : {})
+    ...(s.extension_id ? { extension_id: s.extension_id, collection: s.collection ?? null } : {}),
+    ...(s.kind === "relative" ? { anchor: s.anchor ?? null, offset_minutes: s.offset_minutes ?? null } : {})
   }));
 }
 
@@ -267,7 +335,8 @@ export function conditionsOf(draft: BlocksDraft): WorkflowConditions | null {
 
 const sameStart = (a: WorkflowStart, b: WorkflowStart) =>
   a.kind === b.kind && (a.days ?? null) === (b.days ?? null) && (a.run_at ?? null) === (b.run_at ?? null) && (a.every_hours ?? null) === (b.every_hours ?? null)
-  && (a.on_record ?? null) === (b.on_record ?? null) && (a.on_action ?? null) === (b.on_action ?? null) && (a.extension_id ?? null) === (b.extension_id ?? null) && (a.collection ?? null) === (b.collection ?? null);
+  && (a.on_record ?? null) === (b.on_record ?? null) && (a.on_action ?? null) === (b.on_action ?? null) && (a.extension_id ?? null) === (b.extension_id ?? null) && (a.collection ?? null) === (b.collection ?? null)
+  && (a.anchor ?? null) === (b.anchor ?? null) && (a.offset_minutes ?? null) === (b.offset_minutes ?? null);
 
 const conditionsIn = (draft: BlocksDraft) => draft.items.flatMap((item) => (isGroup(item) ? item.items : [item]));
 
@@ -295,6 +364,7 @@ export function blocksProblem(draft: BlocksDraft, before?: Pick<Workflow, "start
   const at = (text: string, card: { key: number } | undefined, control?: BlocksProblem["at"]): BlocksProblem | null => (card ? { text, card: card.key, at: control } : null);
   const problem = at("Choose at least one day.", starts.find(({ start: s }) => s.kind === "schedule" && !s.days), "days")
     ?? at("Hours must be a whole number from 1 to 168.", starts.find(({ start: s }) => s.kind === "interval" && !(Number.isInteger(s.every_hours) && s.every_hours! >= 1 && s.every_hours! <= 168)))
+    ?? at("Choose up to 7 days, in whole minutes.", starts.find(({ start: s }) => s.kind === "relative" && !(Number.isInteger(s.offset_minutes) && Math.abs(s.offset_minutes!) <= MAX_OFFSET_MINUTES)))
     ?? at("The same start can't be added twice.", starts.find((s, i) => starts.findIndex((t) => sameStart(s.start, t.start)) !== i))
     ?? at("Choose two different times.", draft.clock.find(({ c }) => c.kind === "time_between" && c.from === c.to))
     ?? at("Choose at least one day.", draft.clock.find(({ c }) => c.kind === "day_in" && !(c.days as unknown[] | undefined)?.length), "days");
@@ -372,6 +442,7 @@ export function WorkflowBlocksForm(props: Props) {
     const blank = { days: null, run_at: null, every_hours: null, on_record: null, on_action: null };
     if (value === "schedule") return { ...blank, kind: "schedule", days: "daily", run_at: "07:00" };
     if (value === "interval") return { ...blank, kind: "interval", every_hours: 6 };
+    if (value === "relative") return { ...blank, kind: "relative", anchor: "event_start", offset_minutes: -15 };
     if (value === "call") return { ...blank, kind: "call" };
     const entry = records().find((r) => `change:${kindKey(r)}` === value);
     const own = entry?.record === EXTENSION ? { ...(entry.extension_id !== undefined && { extension_id: entry.extension_id }), ...(entry.collection !== undefined && { collection: entry.collection }) } : {};
@@ -390,7 +461,7 @@ export function WorkflowBlocksForm(props: Props) {
         }
       }
     }
-    for (const kind of ["schedule", "interval", "call"] as const) if (props.triggers.includes(kind)) list.push([kind, START_LABELS[kind]]);
+    for (const kind of ["schedule", "interval", "relative", "call"] as const) if (props.triggers.includes(kind)) list.push([kind, START_LABELS[kind]]);
     if (current && !list.some(([v]) => v === startValue(current))) {
       const label = current.on_record === EXTENSION ? capital(current.collection ?? "Extension record")
         : current.kind === "change" ? capital(article(entryOf(current)?.label ?? recordLabel(current.on_record))) : START_LABELS[current.kind];
@@ -417,7 +488,7 @@ export function WorkflowBlocksForm(props: Props) {
   const clockText = () => JSON.stringify(draft().clock.map((x) => x.c));
   const savedClock = clockText();
   const touch = (key: number) => { if (!touched().has(key)) setTouched(new Set([...touched(), key])); };
-  const setStart = <K extends "on_action" | "days" | "run_at" | "every_hours">(key: number, field: K, value: WorkflowStart[K]) => {
+  const setStart = <K extends "on_action" | "days" | "run_at" | "every_hours" | "anchor" | "offset_minutes">(key: number, field: K, value: WorkflowStart[K]) => {
     touch(key);
     set("starts", startAt(key), "start", field, value);
   };
@@ -659,6 +730,14 @@ export function WorkflowBlocksForm(props: Props) {
         <Show when={s.start.kind === "interval"}>
           <Field label="Hours">
             <input type="number" inputMode="decimal" required min={1} max={168} value={s.start.every_hours ?? ""} onInput={(e) => setStart(s.key, "every_hours", numberIn(e.currentTarget))} />
+          </Field>
+        </Show>
+        <Show when={s.start.kind === "relative"}>
+          <RelativeTime minutes={s.start.offset_minutes ?? null} onChange={(n) => setStart(s.key, "offset_minutes", n)} />
+          <Field label="From">
+            <select value={s.start.anchor ?? "event_start"} onChange={(e) => setStart(s.key, "anchor", e.currentTarget.value as WorkflowStart["anchor"])}>
+              <For each={ANCHORS}>{([value, label]) => <option value={value} selected={value === s.start.anchor}>{label}</option>}</For>
+            </select>
           </Field>
         </Show>
       </div>

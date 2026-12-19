@@ -357,7 +357,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
   function tabName(given: Tab) {
     const merged = currentRoute(given.route);
     const tab = merged.filter ? { route: merged.route, filter: merged.filter } : { ...given, route: merged.route };
-    const [head, id] = tab.route.split("/");
+    const [head, id] = tab.route.split("?")[0].split("/");
     if (head === "page") { const page = id === "new" ? null : store.pages.get(store.serverId(id)); return id === "new" ? "New note" : page?.title ? noteTitle(page) : "Note"; }
     if (head === "routines" && id) return store.routines.get(id)?.name || "Routine";
     if (head === "tag" && id) return `#${decodeURIComponent(id)}`;

@@ -1114,6 +1114,7 @@ fn created(name: &str, result: Option<&Value>) -> Option<Value> {
         "tasks_create" => "destroy_task",
         "events_create" => "destroy_event",
         "create" => "destroy_extension_record",
+        workspace::NOTIFY_ME => "destroy_notification",
         _ => return None,
     };
     Some(json!({ "kind": kind, "id": id }))
@@ -1490,6 +1491,20 @@ async fn revert(
     match undo.get("kind").and_then(Value::as_str) {
         Some("page") => {
             save_page(conn, account, changes, None, Some(&id), &Params(attrs)).await?;
+        }
+        // A notification already seen can't be unseen; undo takes it out of
+        // the list.
+        Some("destroy_notification") => {
+            let gone: Option<Uuid> = sqlx::query_scalar(
+                "DELETE FROM notifications WHERE account_id = $1 AND id::text = $2 RETURNING id",
+            )
+            .bind(account)
+            .bind(&id)
+            .fetch_optional(&mut *conn)
+            .await?;
+            if let Some(gone) = gone {
+                changes.deleted("Notification", gone);
+            }
         }
         Some("unarchive") => {
             let (page, back_online) = restore_page(conn, account, changes, None, &id).await?;

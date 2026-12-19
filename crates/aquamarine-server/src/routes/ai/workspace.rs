@@ -127,7 +127,11 @@ pub(super) const AI_TOOLS: &[&str] = &[
     "routines_defer",
     "routines_abandon",
     history::RECORDS_HISTORY,
+    NOTIFY_ME,
 ];
+/// Tells the member a run works for something, as a notification; it
+/// changes nothing in the workspace.
+pub(super) const NOTIFY_ME: &str = "notify_me";
 /// Run at once by `publication`, outside the change list.
 pub(super) const PUBLICATION_TOOLS: &[&str] =
     &["notes_publication_get", "notes_publish", "notes_unpublish"];
@@ -712,6 +716,16 @@ pub(super) fn tools() -> Vec<Tool> {
                 "limit": { "type": "integer", "minimum": 1, "maximum": history::HISTORY_LIMIT, "description": "How many changes, 10 if left out" },
             }),
             &["kind", "id"],
+        ),
+        tool(
+            NOTIFY_ME,
+            "write:notifications",
+            "Send the person this run works for a notification, shown in the app and as a system notification: a title and an optional line under it. Use it only to tell them what they asked to hear about. It changes nothing in the workspace.",
+            json!({
+                "title": { "type": "string", "maxLength": 120, "description": "What happened, in a few words" },
+                "body": { "type": "string", "maxLength": 200, "description": "One line of detail" },
+            }),
+            &["title"],
         ),
     ]
 }
@@ -2291,6 +2305,30 @@ async fn result(
                 tasks::reopen_task(conn, &mut writes.changes, ws, &before).await?
             };
             one(conn, ws, "Task", task.id).await?
+        }
+        NOTIFY_ME => {
+            let Some(user) = writes.user else {
+                return Err(refused("Only a run for a member can notify them."));
+            };
+            let title = params::strip(&text(args, "title")).to_string();
+            if title.is_empty() {
+                return Err(refused("A notification needs a title."));
+            }
+            let body =
+                Some(params::strip(&text(args, "body")).to_string()).filter(|b| !b.is_empty());
+            let id = crate::routes::notifications::notify_member(
+                conn,
+                crate::routes::notifications::ForMember {
+                    account,
+                    user,
+                    kind: crate::routes::notifications::WORKFLOW_NOTICE,
+                    title: &title,
+                    body: body.as_deref(),
+                    path: &format!("/{account}/activity"),
+                },
+            )
+            .await?;
+            json!({ "id": id.to_string(), "title": title, "body": body })
         }
         "tasks_pause" | "tasks_resume" | "tasks_unschedule" => {
             let before = tasks::find_for_update(conn, ws, &id).await?;

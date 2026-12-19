@@ -23,6 +23,9 @@ pub(crate) const SESSION_CLEANUP: &str = "SessionCleanupJob";
 pub(crate) const CHECK_PUBLISHING_DOMAIN: &str = "CheckPublishingDomainJob";
 /// Not from Rails: starts the workflows whose time has come.
 pub(crate) const WORKFLOWS_DUE: &str = "WorkflowsDueJob";
+/// Not from Rails: runs a workflow run that failed on a provider error that
+/// may pass once more, 5 minutes later.
+pub(crate) const WORKFLOW_RETRY: &str = "WorkflowRetryJob";
 /// Not from Rails: sends the task reminders whose time has come.
 pub(crate) const REMINDERS_DUE: &str = "RemindersDueJob";
 /// Not from Rails: auto-extends focus sessions whose time ran out.
@@ -66,6 +69,7 @@ pub(crate) async fn perform(pool: &PgPool, kind: &str, args: Value) -> Result<()
         SESSION_CLEANUP => session_cleanup(pool).await,
         CHECK_PUBLISHING_DOMAIN => routes::publishing_domains::perform_check(pool, &args).await,
         WORKFLOWS_DUE => routes::workflows::run_due(pool).await,
+        WORKFLOW_RETRY => routes::workflows::retry(pool, &args).await,
         REMINDERS_DUE => crate::reminders::send_due(pool).await,
         FOCUS_EXTEND_DUE => routes::focus::extend_due(pool).await,
         INSTANCE_STATS => crate::instance_stats::nightly(pool).await,

@@ -11,8 +11,8 @@ import type { Nav } from "../src/screens/shell";
 const task = (id: string, title: string, run_id?: string) => ({ id, run_id, tool: "tasks_create", summary: `Add task “${title}”`, arguments: { title } });
 const question = { kind: "question", id: "r9", at: "2026-11-03T07:00:00Z", workflow_name: "Inbox", question: { text: "Which project?", options: ["Home", "Work"] }, conversation_id: "c9" };
 
-async function open(more: object[] = []) {
-  const server = fakeServer({ needs: [question] });
+async function open(more: object[] = [], options: Record<string, unknown> = { needs: [question] }) {
+  const server = fakeServer(options);
   server.me.user.ai_enabled = true;
   // Two changes from one run, and one an MCP client proposed alone.
   const ai = fakeAi(server, [task("a1", "Call the bank", "r1"), task("a2", "Pay rent", "r1"), task("a3", "Water the plants"), ...more], { saved: true });
@@ -75,6 +75,26 @@ describe("Needs you", () => {
     card.focus();
     fireEvent.keyDown(card, { key: "e" });
     expect(nav.ai).not.toHaveBeenCalled();
+  });
+
+  it("shows a workflow paused after 3 failed runs, which Resume turns back on and Runs opens", async () => {
+    const paused = { kind: "paused", id: "w1", at: "2026-11-03T07:00:00Z", workflow_name: "Morning summary", error: "The model could not be reached." };
+    const workflow = { id: "w1", name: "Morning summary", instructions: "Sum up my day.", enabled: false, failures: 3, starts: [], conditions: null, last_run: null, next_run_at: null };
+    const { server, store, cards, nav } = await open([], { needs: [paused], workflows: [workflow] });
+    const card = () => cards().find((c) => c.textContent!.includes("Morning summary"));
+    await vi.waitFor(() => expect(card()).toBeDefined());
+    expect(card()!.querySelector(".needs-from")!.textContent).toBe("Morning summary paused after 3 failed runs");
+    expect(card()!.querySelector(".needs-why")!.textContent).toBe("The model could not be reached.");
+    const count = needsCount(store);
+    const button = (text: string) => [...card()!.querySelectorAll("button")].find((b) => b.textContent === text)!;
+
+    button("Runs").click();
+    expect(nav.go).toHaveBeenCalledWith("workflows?workflow=w1");
+
+    button("Resume").click();
+    await vi.waitFor(() => expect(card()).toBeUndefined());
+    expect(server.state.requests.filter((r: { method: string; path: string }) => r.method === "PATCH" && r.path === "/workflows/w1").map((r: { body: unknown }) => r.body)).toEqual([{ enabled: true }]);
+    expect(needsCount(store)).toBe(count - 1);
   });
 });
 

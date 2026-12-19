@@ -218,7 +218,7 @@ impl Stored {
         }
     }
 
-    fn endpoint(&self) -> String {
+    pub(super) fn endpoint(&self) -> String {
         self.base_url
             .clone()
             .unwrap_or_else(|| default_base_url(self.kind()).into())

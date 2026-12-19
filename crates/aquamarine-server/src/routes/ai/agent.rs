@@ -14,6 +14,7 @@ use aquamarine_core::agent::{
 };
 use aquamarine_core::labels::{self, Kind, Rule, Sink, Verdict};
 use aquamarine_core::untrusted;
+use aquamarine_core::workflow_steps::{self, Step as WorkflowStep};
 use axum::http::StatusCode;
 use chrono::{NaiveDate, NaiveDateTime};
 use chrono_tz::Tz;
@@ -314,6 +315,16 @@ fn makes_draft(
         )
 }
 
+/// Whether a workflow run sends `notify_me` at once in "Ask me first" too:
+/// it changes nothing in the workspace, so there is nothing to review.
+/// Never in a try or a limited run.
+fn notifies_now(context: &Map<String, Value>, tool: &str) -> bool {
+    tool == workspace::NOTIFY_ME
+        && mode(context).unattended
+        && !context.contains_key("replay")
+        && !context.contains_key("limited_to")
+}
+
 /// Whether an attended run may save drafts, so its tool calls get the pool.
 fn drafts(context: &Map<String, Value>) -> bool {
     let mode = mode(context);
@@ -427,6 +438,7 @@ impl From<sqlx::Error> for Stop {
     }
 }
 
+#[derive(Clone)]
 struct Run {
     id: Uuid,
     user_id: Uuid,
@@ -550,8 +562,15 @@ async fn perform(pool: &PgPool, id: Uuid) -> Result<(), sqlx::Error> {
     let mut transcript = Vec::new();
     let mut loaded = Vec::new();
     let mut shown = Vec::new();
+    let steps: Option<Vec<WorkflowStep>> = run
+        .context
+        .get("steps")
+        .and_then(|steps| serde_json::from_value(steps.clone()).ok());
     // A workflow's fixed step runs its one tool and reaches no model.
     let outcome = match step {
+        None if let Some(steps) = steps => {
+            run_steps(pool, &run, &steps, &mut transcript, &mut loaded, &mut shown).await
+        }
         Some(Err(message)) => Err(Stop::Provider(message.into())),
         Some(Ok(step)) => {
             let by = (run.id, run.user_id, run.account_id);
@@ -570,6 +589,94 @@ async fn perform(pool: &PgPool, id: Uuid) -> Result<(), sqlx::Error> {
     let keyed = mode(&run.context).keyed;
     end(pool, id, keyed, outcome, transcript, &loaded, shown).await?;
     Ok(())
+}
+
+/// A workflow's steps, one after another in the one run, so their changes
+/// make one change set. A later step gets the earlier outputs through
+/// `{{step N}}`: a tool step's output is its line of the reply, an AI step's
+/// its reply. The first step that fails stops the run, with the outputs
+/// before it in the error.
+async fn run_steps(
+    pool: &PgPool,
+    run: &Run,
+    steps: &[WorkflowStep],
+    transcript: &mut Vec<Value>,
+    loaded: &mut Vec<String>,
+    shown: &mut Vec<Value>,
+) -> Result<(String, Option<Value>), Stop> {
+    let saves = run.context.get("saves") == Some(&Value::Bool(true));
+    let servers: Vec<Uuid> = run
+        .context
+        .get("remote_servers")
+        .and_then(Value::as_array)
+        .map(|ids| {
+            ids.iter()
+                .filter_map(|id| id.as_str().and_then(|id| Uuid::parse_str(id).ok()))
+                .collect()
+        })
+        .unwrap_or_default();
+    let preamble = run
+        .context
+        .get("preamble")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let by = (run.id, run.user_id, run.account_id);
+    let mut outputs: Vec<String> = Vec::new();
+    let failed = |outputs: &[String], message: &str| {
+        let mut said: Vec<String> = outputs
+            .iter()
+            .enumerate()
+            .map(|(i, output)| format!("Step {}: {}", i + 1, output.trim()))
+            .collect();
+        said.push(format!("Step {} stopped: {message}", outputs.len() + 1));
+        said.join("\n")
+    };
+    for step in steps {
+        still_running(pool, run.id).await?;
+        let output = match step {
+            WorkflowStep::Tool { tool, arguments } => {
+                let arguments = workflow_steps::fill(arguments, &outputs);
+                let saves = saves || notifies_now(&run.context, tool);
+                let step = fixed_step::Step::new(tool.clone(), arguments, saves, servers.clone());
+                match fixed_step::run(pool, by, step).await {
+                    Ok(Ok(reply)) => reply,
+                    Ok(Err(message)) => return Err(Stop::Provider(failed(&outputs, &message))),
+                    Err(error) => {
+                        let error = error.body();
+                        tracing::error!(id = %run.id, %error, "a workflow's tool step could not be run");
+                        return Err(Stop::Provider(failed(&outputs, fixed_step::BROKEN)));
+                    }
+                }
+            }
+            WorkflowStep::Ai { instructions } => {
+                let mut prompt = preamble.to_string();
+                prompt.push_str(&workflow_steps::fill_text(instructions, &outputs));
+                if !run.prompt.is_empty() {
+                    prompt.push_str("\n\n");
+                    prompt.push_str(&run.prompt);
+                }
+                let step_run = Run {
+                    prompt,
+                    ..run.clone()
+                };
+                let mut turns = Vec::new();
+                let done = drive(pool, &step_run, &mut turns, loaded, shown).await;
+                transcript.extend(turns);
+                match done {
+                    Ok((reply, _)) => reply,
+                    Err(Stop::Provider(message)) => {
+                        return Err(Stop::Provider(failed(&outputs, &message)));
+                    }
+                    Err(Stop::Model(message)) => {
+                        return Err(Stop::Model(failed(&outputs, &message)));
+                    }
+                    Err(stop) => return Err(stop),
+                }
+            }
+        };
+        outputs.push(output);
+    }
+    Ok((workflow_steps::reply(&outputs), None))
 }
 
 /// The error a stopped run is saved with; none for a run the user stopped.
@@ -602,6 +709,7 @@ async fn end(
     if keyed {
         transcript.clear();
     }
+    let passing = matches!(&outcome, Err(Stop::Model(message)) if transient(message));
     let (reply, question, error) = match outcome {
         Ok((reply, question)) => (Some(reply), question, None),
         Err(stop) => match run_error(id, keyed, stop) {
@@ -635,10 +743,31 @@ async fn end(
     forget_sealed_text(&mut tx, id).await?;
     let finished = finished.rows_affected() > 0;
     if finished {
+        if passing {
+            workflows::retry_later(&mut tx, id).await?;
+        }
         workflows::ended(&mut tx, id).await?;
     }
     tx.commit().await?;
     Ok(finished)
+}
+
+/// Whether a provider's error is one that may pass: it could not be
+/// reached, the answer broke off, it is rate limiting or overloaded, or it
+/// failed on its side (5xx). A refused key, an unknown model or an answer
+/// that does not parse fails the same way again.
+fn transient(message: &str) -> bool {
+    // A workflow step's error ends with the provider's own.
+    let message = message.rsplit(" stopped: ").next().unwrap_or(message);
+    message.starts_with("Could not reach ")
+        || [
+            "closed before the answer finished",
+            "is rate limiting requests",
+            "is overloaded",
+            "returned an error (5",
+        ]
+        .iter()
+        .any(|said| message.contains(said))
 }
 
 /// The workspace a run works in.
@@ -1473,6 +1602,42 @@ async fn progress(
     Ok(())
 }
 
+/// The input and output tokens a provider's answer reports, in Anthropic's
+/// or OpenAI's names.
+fn tokens_of(answer: &Value) -> Option<(i64, i64)> {
+    let usage = answer.get("usage").filter(|u| u.is_object())?;
+    let count = |names: [&str; 2]| {
+        names
+            .iter()
+            .find_map(|name| usage.get(*name).and_then(Value::as_i64))
+    };
+    let input = count(["input_tokens", "prompt_tokens"]);
+    let output = count(["output_tokens", "completion_tokens"]);
+    (input.is_some() || output.is_some()).then(|| (input.unwrap_or(0), output.unwrap_or(0)))
+}
+
+/// Whether an OpenAI-compatible endpoint takes `stream_options`.
+fn counts_tokens(endpoint: &str) -> bool {
+    ["https://api.openai.com/", "https://openrouter.ai/"]
+        .iter()
+        .any(|known| endpoint.starts_with(known))
+}
+
+/// Adds a turn's tokens to the run's `usage`.
+async fn add_usage(pool: &PgPool, run: Uuid, input: i64, output: i64) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE ai_runs SET usage = jsonb_build_object( \
+         'input_tokens', COALESCE((usage ->> 'input_tokens')::bigint, 0) + $2, \
+         'output_tokens', COALESCE((usage ->> 'output_tokens')::bigint, 0) + $3) WHERE id = $1",
+    )
+    .bind(run)
+    .bind(input)
+    .bind(output)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 /// One streamed request to the provider, off the async workers. The reply
 /// text is stored on the run as it arrives. If the turn fails, the run's
 /// reply goes back to `before`, so a failed run never ends on half a
@@ -1489,6 +1654,11 @@ async fn turn(
     let anthropic = provider.kind() == "anthropic";
     let mut body = request_body(provider.kind(), provider.model(), system, transcript, tools);
     body["stream"] = json!(true);
+    // Only endpoints known to take it are asked for token counts: another
+    // OpenAI-compatible endpoint may refuse an option it does not know.
+    if !anthropic && counts_tokens(&provider.endpoint()) {
+        body["stream_options"] = json!({ "include_usage": true });
+    }
     let provider = provider.clone();
     let (sender, receiver) = watch::channel(String::new());
     let (ended, end) = oneshot::channel();
@@ -1499,14 +1669,30 @@ async fn turn(
     let answer = tokio::task::spawn_blocking(move || {
         let mut on_text = |piece: &str| sender.send_modify(|text| text.push_str(piece));
         if anthropic {
-            anthropic_messages_streamed(&provider, &body, &mut on_text, &stop)
-                .and_then(anthropic_turn)
+            anthropic_messages_streamed(&provider, &body, &mut on_text, &stop).and_then(|answer| {
+                let used = tokens_of(&answer);
+                anthropic_turn(answer).map(|turn| (turn, used))
+            })
         } else {
-            openai_chat_streamed(&provider, &body, &mut on_text, &stop)
-                .and_then(|answer| openai_turn(provider.name(), &answer))
+            openai_chat_streamed(&provider, &body, &mut on_text, &stop).and_then(|answer| {
+                let used = tokens_of(&answer);
+                openai_turn(provider.name(), &answer).map(|turn| (turn, used))
+            })
         }
     })
     .await;
+    let answer = match answer {
+        Ok(Ok((turn, used))) => {
+            // Counted as the run goes, so a run that stops later still shows
+            // what it used. A failed count is not worth the turn.
+            if let Some((input, output)) = used {
+                let _ = add_usage(pool, run, input, output).await;
+            }
+            Ok(Ok(turn))
+        }
+        Ok(Err(message)) => Ok(Err(message)),
+        Err(panic) => Err(panic),
+    };
     watcher.abort();
     // The writer is awaited, not aborted, so that none of its writes can
     // land after the ones below.
@@ -2203,7 +2389,7 @@ async fn handle(
     let save = if mode(&run.context).saves {
         save
     } else {
-        save.filter(|_| draft)
+        save.filter(|_| draft || notifies_now(&run.context, &tool.action_tool()))
     };
     // A record an earlier change of the conversation proposes is named as
     // `new:<that change's id>`: written in at once when that change is
@@ -3698,6 +3884,32 @@ async fn context_records(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_errors_that_may_pass_are_retried() {
+        for (message, retried) in [
+            ("Could not reach Claude.", true),
+            (
+                "OpenAI is rate limiting requests. Try again in a minute.",
+                true,
+            ),
+            ("Claude is overloaded. Try again in a minute.", true),
+            ("OpenRouter returned an error (502).", true),
+            (
+                "The connection to Claude closed before the answer finished.",
+                true,
+            ),
+            (
+                "Step 1: Done\nStep 2 stopped: Could not reach Claude.",
+                true,
+            ),
+            ("Claude returned an error (401).", false),
+            ("Claude returned an error (invalid_request_error).", false),
+            ("Step 1 stopped: Unknown tool tasks_frob.", false),
+        ] {
+            assert_eq!(transient(message), retried, "{message}");
+        }
+    }
 
     #[test]
     fn a_stopped_run_is_saved_with_the_error_of_its_stop() {

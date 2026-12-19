@@ -15,7 +15,7 @@ import { attempt } from "../notify";
 import { kindSummary, summaryText, type Verb } from "../ai_session";
 import { noteTitle } from "../format";
 import { isTyping } from "../keys";
-import { dropRemoteQuestion, openQuestions, proposalSets, refreshNeeds, remoteQuestions, setTrayAnswering, todayOf } from "../needs";
+import { dropPaused, dropRemoteQuestion, openQuestions, pausedWorkflows, proposalSets, refreshNeeds, remoteQuestions, setTrayAnswering, todayOf, type PausedWorkflow } from "../needs";
 import { Button } from "~/ui/button";
 import { ChangeSet } from "~/ui/change-set";
 import { EmptyState } from "~/ui/empty-state";
@@ -39,6 +39,7 @@ export default function NeedsYou(props: { store: Store; nav: Nav }) {
   const sets = createMemo(() => (store(), proposalSets(props.store)));
   const asked = () => (store(), openQuestions(props.store));
   const remote = () => (store(), remoteQuestions(props.store));
+  const paused = () => (store(), pausedWorkflows(props.store));
   const offers = () => host()?.trayRows(today()) ?? [];
   const people = () => host()?.peopleProposals(today()) ?? [];
   // Mounted from the first proposal on, so the Added line and its Undo
@@ -49,7 +50,7 @@ export default function NeedsYou(props: { store: Store; nav: Nav }) {
   const found = () => chat().found;
   const toFile = () => chat().toFile;
   const PeopleProposals = lazy(() => (hostFor(props.store) as ExtensionHost).peopleProposalView());
-  const empty = () => !sets().length && !asked().length && !remote().length && !offers().length && !proposing() && !found().length && !toFile().length;
+  const empty = () => !sets().length && !asked().length && !remote().length && !paused().length && !offers().length && !proposing() && !found().length && !toFile().length;
 
   let list!: HTMLDivElement;
   const cards = () => [...list.querySelectorAll<HTMLElement>("[data-need]")];
@@ -95,6 +96,7 @@ export default function NeedsYou(props: { store: Store; nav: Nav }) {
               return true;
             }} />
         )}</For>
+        <For each={paused()}>{(w) => <Paused store={props.store} nav={props.nav} workflow={w} />}</For>
         <For each={offers()}>{(offer) => <Offer store={props.store} offer={offer} today={today()} />}</For>
         <Show when={proposing() ? host() : null}>{(h) => (
           <section class="needs-card" data-need tabindex="-1" aria-label="People to add">
@@ -196,6 +198,27 @@ function Asked(props: { title: string; from: string; options: string[]; answer: 
           <Button variant="outline" size="sm" disabled={busy()} data-key={i() === 0 ? "a" : undefined} onClick={() => send(option)}>{option}</Button>
         )}</For>
         <Show when={props.open}><Button variant="ghost" size="sm" data-key="e" onClick={() => props.open?.()}>Reply</Button></Show>
+      </div>
+    </section>
+  );
+}
+
+// A workflow paused after 3 failed runs in a row: Resume turns it back on.
+function Paused(props: { store: Store; nav: Nav; workflow: PausedWorkflow }) {
+  const [busy, setBusy] = createSignal(false);
+  const resume = async () => {
+    setBusy(true);
+    try {
+      if (await attempt(() => props.store.api.updateWorkflow(props.workflow.id, { enabled: true }))) dropPaused(props.workflow.id);
+    } finally { setBusy(false); }
+  };
+  return (
+    <section class="needs-card" data-need tabindex="-1">
+      <p class="needs-from">{props.workflow.workflow_name} paused after 3 failed runs</p>
+      <Show when={props.workflow.error}><p class="needs-why">{props.workflow.error}</p></Show>
+      <div class="needs-actions">
+        <Button variant="outline" size="sm" disabled={busy()} data-key="a" onClick={resume}>Resume</Button>
+        <Button variant="ghost" size="sm" data-key="e" onClick={() => props.nav.go(`workflows?workflow=${props.workflow.id}`)}>Runs</Button>
       </div>
     </section>
   );

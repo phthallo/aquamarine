@@ -146,6 +146,9 @@ pub const CASES: &[Case] = &[
         "ai/workflows-pause-after-failures",
         workflow_pause_after_failures,
     ),
+    case("ai/workflows-steps", workflow_steps),
+    case("ai/workflows-relative-starts", workflow_relative_starts),
+    case("ai/workflows-token-cap", workflow_token_cap),
     case("ai/workflows-schedule", workflow_schedule),
     case("ai/workflows-due", workflow_due),
     case("ai/workflows-on-change", workflow_on_change),
@@ -6197,6 +6200,7 @@ fn workflow_json(id: &str, name: &str, saves: bool, enabled: bool, servers: Valu
         "proposed_saves": false, "proposed_fetches": false, "conditions_gone": [],
         "full_access_clients": [], "full_access_integrations": [], "writers": [],
         "send_rules": {}, "agent_id": null,
+        "steps": [{ "kind": "ai", "instructions": "Summarise the news." }],
     })
 }
 
@@ -6218,7 +6222,7 @@ fn start_json(start: &Value) -> Value {
     let mut out = json!({
         "kind": null, "days": null, "run_at": null, "every_hours": null,
         "on_record": null, "on_action": null, "extension_id": null, "collection": null,
-        "missing": false,
+        "anchor": null, "offset_minutes": null, "missing": false,
     });
     for (key, value) in start.as_object().into_iter().flatten() {
         out[key] = value.clone();
@@ -7643,7 +7647,7 @@ fn workflow_refusals(env: &Env) -> Outcome {
         ),
         (
             json!({ "name": "News", "instructions": "Go", "starts": [{ "kind": "webhook" }] }),
-            "Start kind must be schedule, interval, change or call",
+            "Start kind must be schedule, interval, change, call or relative",
         ),
         (
             json!({ "name": "News", "instructions": "Go", "starts": [{ "kind": "interval", "every_hours": "6" }] }),
@@ -8653,9 +8657,12 @@ fn workflow_daily_note(env: &Env) -> Outcome {
     result
 }
 
-/// Each failed run tells the owner, and the third in a row pauses the
-/// workflow. Starting a paused workflow by hand is still allowed. Resuming
-/// it starts the count again.
+/// A run that fails on a provider error that may pass, such as a model that
+/// can't be reached, is retried once 5 minutes later and is not counted;
+/// its retry is. Each counted failure tells the owner, and the third in a
+/// row pauses the workflow and puts it in Needs you. Starting a paused
+/// workflow by hand is still allowed, and its retry gives way to the pause.
+/// Resuming it starts the count again.
 fn workflow_pause_after_failures(env: &Env) -> Outcome {
     let ws = enabled(env)?;
     let lee = other_member(&ws)?;
@@ -8669,7 +8676,9 @@ fn workflow_pause_after_failures(env: &Env) -> Outcome {
         json!({ "name": "News", "instructions": "Summarise the news.", "starts": [interval_start(1)] }),
     )?;
     let path = format!("/workflows/{id}");
-    for failures in 1..=3 {
+    // Runs it by hand and then its retry, as the queue would 5 minutes on:
+    // the newest run once both ended, and the first run.
+    let fail = |counted: usize| -> Result<(aquamarine_contract::Resp, String), String> {
         let started = ws.post(&format!("{path}/run"), json!({}))?;
         started.status(201)?;
         let run = started
@@ -8677,8 +8686,41 @@ fn workflow_pause_after_failures(env: &Env) -> Outcome {
             .as_str()
             .ok_or("the answer has no run_id")?
             .to_string();
-        let done = finished(&ws, &run)?;
+        finished(&ws, &run)?.same("/status", json!("failed"))?;
+        let first = ws.get(&format!("{path}/runs"))?;
+        first.same("/0/id", json!(run))?;
+        first.same("/0/retrying", json!(true))?;
+        ws.get("/workflows")?
+            .same("/0/failures", json!(counted - 1))?;
+        let queued: i64 = env.scalar(
+            sqlx::query_scalar(
+                "SELECT count(*) FROM queue_jobs WHERE kind = 'WorkflowRetryJob' \
+                 AND args ->> 'run_id' = $1 AND run_at > now() AT TIME ZONE 'UTC' + interval '4 minutes'",
+            )
+            .bind(&run),
+        )?;
+        if queued != 1 {
+            return Err(format!("{queued} retries are queued for 5 minutes on"));
+        }
+        run_job(env, "WorkflowRetryJob", json!({ "run_id": run }))?;
+        let runs = ws.get(&format!("{path}/runs"))?;
+        let newest = runs.at("/0/id").as_str().ok_or("no runs")?.to_string();
+        let done = finished(&ws, &newest)?;
+        if newest != run {
+            let runs = ws.get(&format!("{path}/runs"))?;
+            runs.same("/0/retry_of", json!(run))?;
+            runs.same("/0/retrying", json!(false))?;
+            runs.same("/1/retrying", json!(false))?;
+            runs.same("/1/id", json!(run))?;
+        }
+        Ok((done, run))
+    };
+    for failures in 1..=3 {
+        let (done, first) = fail(failures)?;
         done.same("/status", json!("failed"))?;
+        if done.at("/id") == &json!(first) {
+            return Err("the retry made no run".into());
+        }
         let listed = ws.get("/workflows")?;
         listed.same("/0/failures", json!(failures))?;
         listed.same("/0/enabled", json!(failures < 3))?;
@@ -8742,10 +8784,17 @@ fn workflow_pause_after_failures(env: &Env) -> Outcome {
     if let Some(leaked) = fed(&lee)?.iter().find(|c| !c["record"].is_null()) {
         return Err(format!("another member's feed shows {leaked}"));
     }
-    let again = ws.post(&format!("{path}/run"), json!({}))?;
-    again.status(201)?;
-    let run = again.at("/run_id").as_str().ok_or("no run_id")?.to_string();
-    finished(&ws, &run)?.same("/status", json!("failed"))?;
+    let needs = ws.get("/needs")?;
+    let error = ws.get("/workflows")?.at("/0/last_run/error").clone();
+    needs.same(
+        "/items/0",
+        json!({ "kind": "paused", "id": id, "at": needs.at("/items/0/at"), "workflow_name": "News", "error": error }),
+    )?;
+    // Its retry gives way to the pause, and the run counts.
+    let (again, first) = fail(4)?;
+    if again.at("/id") != &json!(first) {
+        return Err("a paused workflow's run was retried".into());
+    }
     let listed = ws.get("/workflows")?;
     listed.same("/0/failures", json!(4))?;
     listed.same("/0/enabled", json!(false))?;
@@ -8759,6 +8808,243 @@ fn workflow_pause_after_failures(env: &Env) -> Outcome {
     resumed.same("/failures", json!(0))?;
     if resumed.at("/next_run_at").is_null() {
         return Err("a resumed workflow has no next start".into());
+    }
+    ws.get("/needs")?.same("/items", json!([]))
+}
+
+/// A workflow of up to 8 steps, each one tool with fixed arguments or AI
+/// instructions, where a step may use an earlier step's output as
+/// `{{step N}}`. With AI off its owner saves and runs one of tools only: in
+/// "Ask me first" its changes wait as one set, while `notify_me` tells the
+/// owner at once, and undoing that takes the notification away. One step
+/// sent as steps is kept as a plain tool.
+fn workflow_steps(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    env.exec(sqlx::query("UPDATE users SET ai_enabled = false WHERE id = $1").bind(ws.user_id))?;
+    let tool = |tool: &str, arguments: Value| json!({ "kind": "tool", "tool": tool, "arguments": arguments });
+    let steps = json!([
+        tool("tasks_create", json!({ "title": "Water the plants" })),
+        tool("notify_me", json!({ "title": "Watering: {{step 1}}" })),
+        tool("tasks_create", json!({ "title": "Buy soil" })),
+    ]);
+    let nine: Vec<Value> = (0..9)
+        .map(|i| tool("tasks_create", json!({ "title": format!("Task {i}") })))
+        .collect();
+    for (sent, message) in [
+        (
+            json!({ "name": "Garden", "steps": steps, "instructions": "Go" }),
+            "Send steps, or instructions or a tool, not both",
+        ),
+        (
+            json!({ "name": "Garden", "steps": nine }),
+            "A workflow can have at most 8 steps",
+        ),
+        (
+            json!({ "name": "Garden", "steps": [tool("tasks_create", json!({ "title": "{{step 2}}" })), tool("tasks_create", json!({ "title": "B" }))] }),
+            "Step 1 can only use the output of an earlier step",
+        ),
+        (
+            json!({ "name": "Garden", "steps": [tool("tasks_create", json!({})), tool("tasks_create", json!({ "title": "B" }))] }),
+            "Step 1: Title is required",
+        ),
+    ] {
+        ws.post("/workflows", sent)?.refused(422, message)?;
+    }
+    let made = ws.post("/workflows", json!({ "name": "Garden", "steps": steps }))?;
+    made.status(201)?;
+    made.same("/steps", steps.clone())?;
+    made.same("/instructions", Value::Null)?;
+    made.same("/tool", Value::Null)?;
+    let id = made.at("/id").as_str().ok_or("no id")?.to_string();
+    ws.post(&format!("/workflows/{id}/run"), json!({}))?
+        .status(201)?;
+    let run = step_run(&ws, &id, 1)?;
+    let actions = run["actions"].as_array().cloned().unwrap_or_default();
+    let of = |status: &str| -> Vec<String> {
+        actions
+            .iter()
+            .filter(|a| a["status"] == json!(status))
+            .map(|a| a["tool"].as_str().unwrap_or_default().to_string())
+            .collect()
+    };
+    if run["status"] != json!("done")
+        || of("proposed") != ["tasks_create", "tasks_create"]
+        || of("applied") != ["notify_me"]
+        || !run["reply"]
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("Step 1: ")
+    {
+        return Err(format!("the 3-step run: {run}"));
+    }
+    let told = notified(&ws, &ws.token, "workflow_notice")?;
+    if told.len() != 1
+        || !told[0]["title"]
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("Watering: ")
+    {
+        return Err(format!("notify_me told {told:?}"));
+    }
+    let notice = actions
+        .iter()
+        .find(|a| a["tool"] == json!("notify_me"))
+        .and_then(|a| a["id"].as_str())
+        .ok_or("no notify_me change")?;
+    ws.post(&format!("/ai/actions/{notice}/undo"), json!({}))?
+        .same("/status", json!("undone"))?;
+    if !notified(&ws, &ws.token, "workflow_notice")?.is_empty() {
+        return Err("an undone notification is still listed".into());
+    }
+    let one = ws.patch(
+        &format!("/workflows/{id}"),
+        json!({ "steps": [tool("tasks_create", json!({ "title": "Only" }))] }),
+    )?;
+    one.same("/tool", json!("tasks_create"))?;
+    one.same("/tool_arguments", json!({ "title": "Only" }))?;
+    one.same(
+        "/steps",
+        json!([tool("tasks_create", json!({ "title": "Only" }))]),
+    )
+}
+
+/// A start N minutes before or after an event starts or a task is due or
+/// becomes overdue, checked by the minute job: each event or task starts the
+/// workflow once, and a busy calendar holds it under "calendar is free".
+fn workflow_relative_starts(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    env.exec(sqlx::query("UPDATE users SET ai_enabled = false WHERE id = $1").bind(ws.user_id))?;
+    let relative = |anchor: &str, offset: i64| json!({ "kind": "relative", "anchor": anchor, "offset_minutes": offset });
+    let base = |starts: Value| json!({ "name": "Brief", "tool": "tasks_create", "tool_arguments": { "title": "Prepare" }, "starts": starts });
+    for (start, message) in [
+        (
+            relative("lunch", -15),
+            "Anchor must be event_start, task_due or task_overdue",
+        ),
+        (
+            relative("event_start", 20000),
+            "Offset minutes must be a whole number from -10080 to 10080",
+        ),
+    ] {
+        ws.post("/workflows", base(json!([start])))?
+            .refused(422, message)?;
+    }
+    let made = ws.post(
+        "/workflows",
+        json!({ "name": "Brief", "tool": "tasks_create", "tool_arguments": { "title": "Prepare" },
+            "starts": [relative("event_start", -15)], "conditions": { "clock": [{ "kind": "calendar_free" }], "match": "all", "items": [] } }),
+    )?;
+    made.status(201)?;
+    made.same("/starts/0/anchor", json!("event_start"))?;
+    made.same("/starts/0/offset_minutes", json!(-15))?;
+    made.same("/conditions/clock", json!([{ "kind": "calendar_free" }]))?;
+    let id = made.at("/id").as_str().ok_or("no id")?.to_string();
+    let at = |minutes: i64| {
+        (chrono::Utc::now() + chrono::TimeDelta::minutes(minutes))
+            .format("%Y-%m-%dT%H:%M:%SZ")
+            .to_string()
+    };
+    // 15 minutes before it is 5 minutes ago, after the start was last
+    // checked 10 minutes ago.
+    ws.create(
+        "/calendar_events",
+        json!({ "title": "Standup", "starts_at": at(10), "ends_at": at(25) }),
+    )?;
+    let back = || {
+        env.exec(
+            sqlx::query(
+                "UPDATE workflow_starts SET checked_through = checked_through - interval '10 minutes' \
+                 WHERE workflow_id = $1",
+            )
+            .bind(Uuid::parse_str(&id).map_err(|e| e.to_string())?),
+        )
+    };
+    back()?;
+    let busy = ws.create(
+        "/calendar_events",
+        json!({ "title": "Call", "starts_at": at(-5), "ends_at": at(5) }),
+    )?;
+    workflows_job(env)?;
+    if !workflow_runs(&ws, &id)?.is_empty() {
+        return Err("it ran while the calendar was busy".into());
+    }
+    ws.delete(&format!("/calendar_events/{busy}"))?
+        .status(204)?;
+    back()?;
+    workflows_job(env)?;
+    let run = step_run(&ws, &id, 1)?;
+    if run["status"] != json!("done") {
+        return Err(format!("the run 15 minutes before: {run}"));
+    }
+    workflows_job(env)?;
+    if workflow_runs(&ws, &id)?.len() != 1 {
+        return Err("the same event started it twice".into());
+    }
+    Ok(())
+}
+
+/// A member's monthly token limit for workflows, off by default, fails an
+/// AI workflow's run once this month's runs reported that many tokens,
+/// without counting as a failure; a workflow of tools only keeps running.
+/// Each run answers the tokens it used.
+fn workflow_token_cap(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    ws.create(
+        "/ai/providers",
+        json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:9/v1", "model": "llama3" }),
+    )?;
+    let ai = ws.create(
+        "/workflows",
+        json!({ "name": "News", "instructions": "Summarise the news." }),
+    )?;
+    let tools = ws.create(
+        "/workflows",
+        json!({ "name": "Plants", "tool": "tasks_create", "tool_arguments": { "title": "Water" } }),
+    )?;
+    ws.patch(
+        "/me",
+        json!({ "preferences": { "workflow_token_cap": 1000 } }),
+    )?
+    .status(200)?;
+    ws.patch("/me", json!({ "preferences": { "ai_price_input": "abc" } }))?
+        .status(422)?;
+    // An earlier run this month that used 1,200 tokens.
+    let earlier = Uuid::new_v4();
+    env.exec(
+        sqlx::query(
+            "INSERT INTO ai_runs (id, user_id, account_id, prompt, context, conversation_id, workflow_id, \
+             status, transcript, created_at, updated_at, usage) VALUES ($1, $2, $3, 'Go', \
+             '{\"unattended\": true}', $1, $4, 'done', '[]', now() AT TIME ZONE 'UTC', \
+             now() AT TIME ZONE 'UTC', '{\"input_tokens\": 1000, \"output_tokens\": 200}')",
+        )
+        .bind(earlier)
+        .bind(ws.user_id)
+        .bind(ws.account_id)
+        .bind(Uuid::parse_str(&ai).map_err(|e| e.to_string())?),
+    )?;
+    workflow_runs(&ws, &ai)?
+        .first()
+        .filter(|r| r["usage"] == json!({ "input_tokens": 1000, "output_tokens": 200 }))
+        .ok_or("the earlier run does not answer its tokens")?;
+    let capped = "This month's AI token limit for workflows is used up. Raise it in Settings > Models and tools, or wait for next month.";
+    // "Run now" answers the failed run at once.
+    let started = ws.post(&format!("/workflows/{ai}/run"), json!({}))?;
+    started.refused(422, capped)?;
+    let run = started
+        .at("/run_id")
+        .as_str()
+        .ok_or("no run_id")?
+        .to_string();
+    let done = finished(&ws, &run)?;
+    done.same("/status", json!("failed"))?;
+    done.same("/error", json!(capped))?;
+    if ws.get("/workflows")?.pluck("", "failures") != vec![json!(0), json!(0)] {
+        return Err("the limit counted as a failure".into());
+    }
+    ws.post(&format!("/workflows/{tools}/run"), json!({}))?
+        .status(201)?;
+    if step_run(&ws, &tools, 1)?["status"] != json!("done") {
+        return Err("the workflow of tools only stopped at the limit".into());
     }
     Ok(())
 }
@@ -8801,6 +9087,7 @@ fn condition_kinds() -> Value {
             json!([{ "field": "days", "type": "days", "optional": false,
                      "values": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] }]),
         ),
+        kind("calendar_free", "clock", json!([]), false, json!([])),
         kind(
             "made_by",
             "maker",
@@ -8899,7 +9186,9 @@ fn workflow_schedule(env: &Env) -> Outcome {
     let settings = ws.get("/ai/settings")?;
     settings.same(
         "/workflow_triggers",
-        json!(["manual", "schedule", "interval", "change", "call"]),
+        json!([
+            "manual", "schedule", "interval", "change", "call", "relative"
+        ]),
     )?;
     settings.same(
         "/workflow_blocks",
