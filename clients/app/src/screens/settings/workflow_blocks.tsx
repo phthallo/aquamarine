@@ -30,8 +30,21 @@ const RECORDS: WorkflowBlocks["records"] = [
 const ACTIONS: Record<string, [string, string]> = {
   created: ["is added", "add"], updated: ["is changed", "change"], deleted: ["is deleted", "delete"], completed: ["is completed", "complete"]
 };
-const START_LABELS: Record<string, string> = { schedule: "On days at a time", interval: "Every few hours", relative: "Before or after an event or due date", call: "An outside client asks" };
-const START_KINDS: string[] = ["schedule", "interval", "relative", "change", "call"];
+const START_LABELS: Record<string, string> = {
+  schedule: "On days at a time", interval: "Every few hours", before_event: "Before each event", relative: "Before or after a date",
+  presence: "You come or go", call: "An outside client asks"
+};
+const START_KINDS: string[] = ["schedule", "interval", "relative", "change", "call", "presence"];
+// The changes of presence a presence start waits for, as its menu and phrase name them.
+const PRESENCE: [NonNullable<WorkflowStart["on_presence"]>, string, string][] = [
+  ["back", "You come back", "you come back"],
+  ["away", "You go away", "you go away"],
+  ["asleep", "Quiet hours begin", "your quiet hours begin"],
+  ["focus_start", "Focus session starts", "a focus session starts"],
+  ["focus_end", "Focus session ends", "a focus session ends"]
+];
+// "Before each event" saves a plain relative start on an event's start.
+const beforeEvent = (s: WorkflowStart) => s.kind === "relative" && s.anchor === "event_start" && (s.offset_minutes ?? 0) < 0;
 // What a relative start counts from, as its card and phrase name it.
 const ANCHORS: [NonNullable<WorkflowStart["anchor"]>, string, string][] = [
   ["event_start", "An event starts", "an event starts"],
@@ -211,6 +224,7 @@ function startPhrase(s: WorkflowStart, timeFormat?: string, records = RECORDS) {
   if (s.kind === "schedule") return `${daysText(s.days)} at ${fmtTime(`2000-01-01T${s.run_at}`, timeFormat)}`;
   if (s.kind === "interval") return s.every_hours === 1 ? "Every hour" : `Every ${s.every_hours} hours`;
   if (s.kind === "call") return "an outside client asks";
+  if (s.kind === "presence") return PRESENCE.find(([on]) => on === s.on_presence)?.[2] ?? "your presence changes";
   if (s.kind === "relative") {
     const anchor = ANCHORS.find(([a]) => a === s.anchor)?.[2] ?? "a time";
     const n = s.offset_minutes ?? 0;
@@ -317,7 +331,8 @@ export function startsOf(draft: BlocksDraft): WorkflowStart[] {
   return unwrap(draft).starts.map(({ start: s }) => (!START_KINDS.includes(s.kind) ? (({ id: _id, missing: _missing, ...rest }) => structuredClone(rest))(s) : {
     kind: s.kind, days: s.days ?? null, run_at: s.run_at ?? null, every_hours: s.every_hours ?? null, on_record: s.on_record ?? null, on_action: s.on_action ?? null,
     ...(s.extension_id ? { extension_id: s.extension_id, collection: s.collection ?? null } : {}),
-    ...(s.kind === "relative" ? { anchor: s.anchor ?? null, offset_minutes: s.offset_minutes ?? null } : {})
+    ...(s.kind === "relative" ? { anchor: s.anchor ?? null, offset_minutes: s.offset_minutes ?? null } : {}),
+    ...(s.kind === "presence" ? { on_presence: s.on_presence ?? null } : {})
   }));
 }
 
@@ -336,7 +351,7 @@ export function conditionsOf(draft: BlocksDraft): WorkflowConditions | null {
 const sameStart = (a: WorkflowStart, b: WorkflowStart) =>
   a.kind === b.kind && (a.days ?? null) === (b.days ?? null) && (a.run_at ?? null) === (b.run_at ?? null) && (a.every_hours ?? null) === (b.every_hours ?? null)
   && (a.on_record ?? null) === (b.on_record ?? null) && (a.on_action ?? null) === (b.on_action ?? null) && (a.extension_id ?? null) === (b.extension_id ?? null) && (a.collection ?? null) === (b.collection ?? null)
-  && (a.anchor ?? null) === (b.anchor ?? null) && (a.offset_minutes ?? null) === (b.offset_minutes ?? null);
+  && (a.anchor ?? null) === (b.anchor ?? null) && (a.offset_minutes ?? null) === (b.offset_minutes ?? null) && (a.on_presence ?? null) === (b.on_presence ?? null);
 
 const conditionsIn = (draft: BlocksDraft) => draft.items.flatMap((item) => (isGroup(item) ? item.items : [item]));
 
@@ -437,12 +452,22 @@ export function WorkflowBlocksForm(props: Props) {
   const timed = (s: WorkflowStart) => s.kind === "schedule" || s.kind === "interval";
   const changeRecords = createMemo(() => [...new Set(draft().starts.filter((s) => s.start.kind === "change").map((s) => s.start.on_record!))]);
   const entryOf = (s: WorkflowStart) => records().find((r) => kindKey(r) === watchKey(s));
-  const startValue = (s: WorkflowStart) => (s.kind === "change" ? `change:${watchKey(s)}` : s.kind);
+  // The menu entry a relative start's card shows: "Before each event" when
+  // it opens as one, and after that the entry chosen, so editing the time
+  // does not switch the fields under it.
+  const [startModes, setStartModes] = createStore<Record<number, string>>({});
+  const startValue = (s: WorkflowStart, key?: number) => {
+    if (s.kind === "change") return `change:${watchKey(s)}`;
+    if (s.kind === "relative") return (key !== undefined && startModes[key]) || (beforeEvent(s) ? "before_event" : "relative");
+    return s.kind;
+  };
   const fresh = (value: string): WorkflowStart => {
     const blank = { days: null, run_at: null, every_hours: null, on_record: null, on_action: null };
     if (value === "schedule") return { ...blank, kind: "schedule", days: "daily", run_at: "07:00" };
     if (value === "interval") return { ...blank, kind: "interval", every_hours: 6 };
+    if (value === "before_event") return { ...blank, kind: "relative", anchor: "event_start", offset_minutes: -10 };
     if (value === "relative") return { ...blank, kind: "relative", anchor: "event_start", offset_minutes: -15 };
+    if (value === "presence") return { ...blank, kind: "presence", on_presence: "back" };
     if (value === "call") return { ...blank, kind: "call" };
     const entry = records().find((r) => `change:${kindKey(r)}` === value);
     const own = entry?.record === EXTENSION ? { ...(entry.extension_id !== undefined && { extension_id: entry.extension_id }), ...(entry.collection !== undefined && { collection: entry.collection }) } : {};
@@ -461,7 +486,9 @@ export function WorkflowBlocksForm(props: Props) {
         }
       }
     }
-    for (const kind of ["schedule", "interval", "relative", "call"] as const) if (props.triggers.includes(kind)) list.push([kind, START_LABELS[kind]]);
+    for (const [value, kind] of [["schedule", "schedule"], ["interval", "interval"], ["before_event", "relative"], ["relative", "relative"], ["presence", "presence"], ["call", "call"]] as const) {
+      if (props.triggers.includes(kind)) list.push([value, START_LABELS[value]]);
+    }
     if (current && !list.some(([v]) => v === startValue(current))) {
       const label = current.on_record === EXTENSION ? capital(current.collection ?? "Extension record")
         : current.kind === "change" ? capital(article(entryOf(current)?.label ?? recordLabel(current.on_record))) : START_LABELS[current.kind];
@@ -474,6 +501,7 @@ export function WorkflowBlocksForm(props: Props) {
     // The first kind offered that is not already a start.
     const candidates = startOptions().flatMap(([value]) => (value.startsWith("change:")
       ? (records().find((r) => `change:${kindKey(r)}` === value)?.actions ?? []).map((action) => ({ ...fresh(value), on_action: action }))
+      : value === "presence" ? PRESENCE.map(([on]) => ({ ...fresh(value), on_presence: on }))
       : [fresh(value)]));
     const start = candidates.find((c) => !draft().starts.some((s) => sameStart(s.start, c))) ?? candidates[0];
     if (!start) return;
@@ -488,12 +516,15 @@ export function WorkflowBlocksForm(props: Props) {
   const clockText = () => JSON.stringify(draft().clock.map((x) => x.c));
   const savedClock = clockText();
   const touch = (key: number) => { if (!touched().has(key)) setTouched(new Set([...touched(), key])); };
-  const setStart = <K extends "on_action" | "days" | "run_at" | "every_hours" | "anchor" | "offset_minutes">(key: number, field: K, value: WorkflowStart[K]) => {
+  const setStart = <K extends "on_action" | "days" | "run_at" | "every_hours" | "anchor" | "offset_minutes" | "on_presence">(key: number, field: K, value: WorkflowStart[K]) => {
     touch(key);
+    const before = draft().starts[startAt(key)].start;
+    if (before.kind === "relative" && !startModes[key]) setStartModes(key, startValue(before));
     set("starts", startAt(key), "start", field, value);
   };
   function chooseStart(key: number, value: string) {
     touch(key);
+    if (value === "before_event" || value === "relative") setStartModes(key, value);
     const at = startAt(key);
     const before = draft().starts[at].start;
     const next = fresh(value);
@@ -666,6 +697,7 @@ export function WorkflowBlocksForm(props: Props) {
     if (!draft().items.length) return null;
     const parts = draft().starts.map((s) => s.start).filter((s) => timed(s)).map((s) => (s.kind === "schedule" ? `the ${fmtTime(`2000-01-01T${s.run_at}`, props.store.timeFormat)} start` : `the start every ${s.every_hours === 1 ? "hour" : `${s.every_hours} hours`}`));
     if (draft().starts.some((s) => s.start.kind === "call")) parts.push("when an outside client asks");
+    for (const { start } of draft().starts) if (start.kind === "presence") parts.push(`when ${startPhrase(start)}`);
     return parts.length ? `Not checked for ${either(parts)}.` : null;
   };
 
@@ -696,10 +728,10 @@ export function WorkflowBlocksForm(props: Props) {
 
   const startCard = (s: StartCard, i: () => number) => (
     <div class="wf-card" data-card={s.key} role="group" aria-label={`Start ${i() + 1}`}>
-      <div class="wf-fields">
+      <div class="wf-fields wf-start">
         <Field label="Start">
-          <select value={startValue(s.start)} disabled={s.start.missing} onChange={(e) => chooseStart(s.key, e.currentTarget.value)}>
-            <For each={startOptions(s.start).filter(([, , ext]) => !ext)}>{([value, label]) => <option value={value} selected={value === startValue(s.start)}>{label}</option>}</For>
+          <select value={startValue(s.start, s.key)} disabled={s.start.missing} onChange={(e) => chooseStart(s.key, e.currentTarget.value)}>
+            <For each={startOptions(s.start).filter(([, , ext]) => !ext)}>{([value, label]) => <option value={value} selected={value === startValue(s.start, s.key)}>{label}</option>}</For>
             {/* An extension's collections under the extension's name. */}
             <For each={[...new Set(startOptions(s.start).map(([, , ext]) => ext).filter((ext): ext is string => !!ext))]}>{(ext) => (
               <optgroup label={ext}>
@@ -732,7 +764,20 @@ export function WorkflowBlocksForm(props: Props) {
             <input type="number" inputMode="decimal" required min={1} max={168} value={s.start.every_hours ?? ""} onInput={(e) => setStart(s.key, "every_hours", numberIn(e.currentTarget))} />
           </Field>
         </Show>
-        <Show when={s.start.kind === "relative"}>
+        <Show when={startValue(s.start, s.key) === "before_event"}>
+          <Field label="Minutes before">
+            <input type="number" inputMode="numeric" required min={0} max={MAX_OFFSET_MINUTES} value={s.start.offset_minutes === null || s.start.offset_minutes === undefined ? "" : Math.abs(s.start.offset_minutes)}
+              onInput={(e) => { const n = numberIn(e.currentTarget); setStart(s.key, "offset_minutes", n === null ? null : n && -n); }} />
+          </Field>
+        </Show>
+        <Show when={s.start.kind === "presence"}>
+          <Field label="When">
+            <select value={s.start.on_presence ?? "back"} onChange={(e) => setStart(s.key, "on_presence", e.currentTarget.value as WorkflowStart["on_presence"])}>
+              <For each={PRESENCE}>{([value, label]) => <option value={value} selected={value === s.start.on_presence}>{label}</option>}</For>
+            </select>
+          </Field>
+        </Show>
+        <Show when={startValue(s.start, s.key) === "relative"}>
           <RelativeTime minutes={s.start.offset_minutes ?? null} onChange={(n) => setStart(s.key, "offset_minutes", n)} />
           <Field label="From">
             <select value={s.start.anchor ?? "event_start"} onChange={(e) => setStart(s.key, "anchor", e.currentTarget.value as WorkflowStart["anchor"])}>

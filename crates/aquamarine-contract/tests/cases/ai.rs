@@ -148,6 +148,7 @@ pub const CASES: &[Case] = &[
     ),
     case("ai/workflows-steps", workflow_steps),
     case("ai/workflows-relative-starts", workflow_relative_starts),
+    case("ai/workflows-presence-starts", workflow_presence_starts),
     case("ai/workflows-token-cap", workflow_token_cap),
     case("ai/workflows-schedule", workflow_schedule),
     case("ai/workflows-due", workflow_due),
@@ -6222,7 +6223,7 @@ fn start_json(start: &Value) -> Value {
     let mut out = json!({
         "kind": null, "days": null, "run_at": null, "every_hours": null,
         "on_record": null, "on_action": null, "extension_id": null, "collection": null,
-        "anchor": null, "offset_minutes": null, "missing": false,
+        "anchor": null, "offset_minutes": null, "on_presence": null, "missing": false,
     });
     for (key, value) in start.as_object().into_iter().flatten() {
         out[key] = value.clone();
@@ -7647,7 +7648,7 @@ fn workflow_refusals(env: &Env) -> Outcome {
         ),
         (
             json!({ "name": "News", "instructions": "Go", "starts": [{ "kind": "webhook" }] }),
-            "Start kind must be schedule, interval, change, call or relative",
+            "Start kind must be schedule, interval, change, call, relative or presence",
         ),
         (
             json!({ "name": "News", "instructions": "Go", "starts": [{ "kind": "interval", "every_hours": "6" }] }),
@@ -8983,6 +8984,59 @@ fn workflow_relative_starts(env: &Env) -> Outcome {
     Ok(())
 }
 
+/// A start on a change of the owner's presence, checked by the minute job:
+/// its first look only notes the presence, and coming back after being
+/// away starts the workflow once.
+fn workflow_presence_starts(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    env.exec(sqlx::query("UPDATE users SET ai_enabled = false WHERE id = $1").bind(ws.user_id))?;
+    // No quiet hours, so the member is never asleep at the hour this runs.
+    ws.patch(
+        "/me",
+        json!({ "preferences": { "quiet_start": "00:00", "quiet_end": "00:00" } }),
+    )?
+    .status(200)?;
+    let base = |on: &str| json!({ "name": "Welcome back", "tool": "tasks_create", "tool_arguments": { "title": "Catch up" }, "starts": [{ "kind": "presence", "on_presence": on }] });
+    ws.post("/workflows", base("later"))?.refused(
+        422,
+        "On presence must be back, away, asleep, focus_start or focus_end",
+    )?;
+    let made = ws.post("/workflows", base("back"))?;
+    made.status(201)?;
+    made.same("/starts/0/on_presence", json!("back"))?;
+    let id = made.at("/id").as_str().ok_or("no id")?.to_string();
+    let runs = |count: usize| -> Outcome {
+        let found = workflow_runs(&ws, &id)?.len();
+        if found == count {
+            Ok(())
+        } else {
+            Err(format!("the workflow has {found} runs, not {count}"))
+        }
+    };
+    // Active from the start: the first look only notes it.
+    ws.get("/changes?active=1")?.ok()?;
+    workflows_job(env)?;
+    runs(0)?;
+    // Three hours without use is away; the next use is back.
+    env.exec(
+        sqlx::query(
+            "UPDATE member_presence SET last_seen_at = last_seen_at - interval '3 hours' \
+             WHERE user_id = $1",
+        )
+        .bind(ws.user_id),
+    )?;
+    workflows_job(env)?;
+    runs(0)?;
+    ws.get("/changes?active=1")?.ok()?;
+    workflows_job(env)?;
+    let run = step_run(&ws, &id, 1)?;
+    if run["status"] != json!("done") {
+        return Err(format!("the run on coming back: {run}"));
+    }
+    workflows_job(env)?;
+    runs(1)
+}
+
 /// A member's monthly token limit for workflows, off by default, fails an
 /// AI workflow's run once this month's runs reported that many tokens,
 /// without counting as a failure; a workflow of tools only keeps running.
@@ -9187,7 +9241,7 @@ fn workflow_schedule(env: &Env) -> Outcome {
     settings.same(
         "/workflow_triggers",
         json!([
-            "manual", "schedule", "interval", "change", "call", "relative"
+            "manual", "schedule", "interval", "change", "call", "relative", "presence"
         ]),
     )?;
     settings.same(

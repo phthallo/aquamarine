@@ -1,7 +1,8 @@
 //! Presence: whether a member is active, idle, away, asleep, in focus or in
 //! a meeting, worked out when asked from when they last used a device
 //! (`member_presence.last_seen_at`), the workday, the running focus session
-//! and the current event. Only the time of last use is stored.
+//! and the current event. Only times of use and the latest screen are
+//! stored.
 use chrono::{NaiveDateTime, NaiveTime, TimeDelta, TimeZone};
 use chrono_tz::Tz;
 use serde_json::Value;
@@ -35,6 +36,41 @@ impl State {
             State::InFocus => "in_focus",
             State::InMeeting => "in_meeting",
         }
+    }
+
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        [
+            State::Active,
+            State::Idle,
+            State::Away,
+            State::Asleep,
+            State::InFocus,
+            State::InMeeting,
+        ]
+        .into_iter()
+        .find(|state| state.as_str() == text)
+    }
+
+    /// Whether the member is not around at all.
+    fn gone(self) -> bool {
+        matches!(self, State::Away | State::Asleep)
+    }
+}
+
+/// The changes of presence a workflow can start on.
+pub(crate) const CHANGES: [&str; 5] = ["back", "away", "asleep", "focus_start", "focus_end"];
+
+/// Whether going from `before` to `now` is the change `on` ([`CHANGES`]).
+/// Back is only from away or asleep, never from idle, which every short
+/// pause in work hours is; away is only from being around.
+pub(crate) fn changed(on: &str, before: State, now: State) -> bool {
+    match on {
+        "back" => before.gone() && !now.gone() && now != State::Idle,
+        "away" => !before.gone() && now == State::Away,
+        "asleep" => before != State::Asleep && now == State::Asleep,
+        "focus_start" => before != State::InFocus && now == State::InFocus,
+        "focus_end" => before == State::InFocus && now != State::InFocus,
+        _ => false,
     }
 }
 
@@ -496,6 +532,46 @@ mod tests {
             Some(at(10, 0))
         );
         assert_eq!(missed_since(&p(None, None), at(13, 0)), None);
+    }
+
+    #[test]
+    fn starts_only_on_the_change_named() {
+        use State::*;
+        let fires = [
+            ("back", Away, Active),
+            ("back", Asleep, InFocus),
+            ("back", Away, InMeeting),
+            ("away", Active, Away),
+            ("away", Idle, Away),
+            ("away", InFocus, Away),
+            ("asleep", Idle, Asleep),
+            ("asleep", Away, Asleep),
+            ("focus_start", Active, InFocus),
+            ("focus_end", InFocus, Active),
+            ("focus_end", InFocus, Away),
+        ];
+        for (on, before, now) in fires {
+            assert!(changed(on, before, now), "{on} {before:?} -> {now:?}");
+        }
+        let holds = [
+            // A short pause in work hours is not being away.
+            ("back", Idle, Active),
+            ("back", Away, Away),
+            ("back", Away, Asleep),
+            // Morning without use: from asleep to away is no leaving.
+            ("away", Asleep, Away),
+            ("away", Away, Away),
+            ("asleep", Asleep, Asleep),
+            ("focus_start", InFocus, InFocus),
+            ("focus_end", Active, Idle),
+            ("later", Away, Active),
+        ];
+        for (on, before, now) in holds {
+            assert!(!changed(on, before, now), "{on} {before:?} -> {now:?}");
+        }
+        for state in [Active, Idle, Away, Asleep, InFocus, InMeeting] {
+            assert_eq!(State::parse(state.as_str()), Some(state));
+        }
     }
 
     #[test]

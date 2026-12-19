@@ -2723,6 +2723,11 @@ span.ai-due { cursor: default; line-height: 22px; }
 .wf-card :is(input, select):disabled { opacity: 0.6; cursor: not-allowed; }
 .wf-fields .field > :is(input, select) { width: 100%; }
 .wf-fields .field input[type="number"] { width: 80px; }
+/* A start's "Start" select is as wide as its longest option, so no kind is cut off. */
+.wf-fields.wf-start { display: flex; flex-wrap: wrap; }
+.wf-start > .field { flex: 1 1 150px; }
+.wf-start > .field:first-child { flex: 0 1 auto; max-width: 100%; }
+.wf-start > .field:first-child > select { width: auto; max-width: 100%; }
 /* "Conditions that must hold" is wider than one column on a phone. */
 .wf-match .field { grid-column: 1 / -1; justify-self: start; min-width: 150px; }
 .wf-unit { display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-sm); color: var(--ink-3); }

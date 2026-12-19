@@ -1035,7 +1035,7 @@ export type AiBlock =
 export type AiConversation = Omit<AiRun, "actions"> & { runs: number; outcomes?: Partial<Record<AiAction["status"], number>> };
 
 // "manual" is a workflow with no start.
-export type WorkflowTrigger = "manual" | "schedule" | "interval" | "change" | "call" | "relative";
+export type WorkflowTrigger = "manual" | "schedule" | "interval" | "change" | "call" | "relative" | "presence";
 
 // One of a workflow's 2 to 8 steps. A step's text and arguments may hold
 // `{{step N}}`, which the run fills with step N's output.
@@ -1048,11 +1048,14 @@ export type WorkflowStep =
 export interface WorkflowStart {
   // Set by the server; a write does not send it.
   id?: string;
-  kind: "schedule" | "interval" | "change" | "call" | "relative";
+  kind: "schedule" | "interval" | "change" | "call" | "relative" | "presence";
   // relative: what the start counts from, and how many minutes after it
   // (negative: before). The server checks each minute.
   anchor?: "event_start" | "task_due" | "task_overdue" | null;
   offset_minutes?: number | null;
+  // presence: the change of the owner's presence it starts on. The server
+  // checks each minute.
+  on_presence?: "back" | "away" | "asleep" | "focus_start" | "focus_end" | null;
   // schedule: "daily", "weekdays", or day codes such as "MO,WE".
   days: string | null;
   // schedule: HH:MM in the workspace's time zone.

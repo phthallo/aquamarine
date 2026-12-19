@@ -70,10 +70,12 @@ Each row has a "Run now" button, a "Runs" button, which opens the runs list in t
 **The form.** "New workflow" and "Edit" open the same form in the pane, headed "New workflow" or the workflow's name. Top to bottom:
 
 - "Name": required, at most 80 characters.
-- "When": with no start, "Only when you run it" and "Add start". Each start is a card joined to the next by "or", with a "Start" select ("A task", "A calendar event", "A note", an extension's collections under the extension's name, "On days at a time", "Every few hours", "An outside client asks"), a remove button ("Remove start") and the fields of that start:
+- "When": with no start, "Only when you run it" and "Add start". Each start is a card joined to the next by "or", with a "Start" select ("A task", "A calendar event", "A note", an extension's collections under the extension's name, "On days at a time", "Every few hours", "Before each event", "Before or after a date", "You come or go", "An outside client asks"; the select is as wide as its longest option), a remove button ("Remove start") and the fields of that start:
   - "On days at a time": "Days" ("Every day", "Weekdays" or "Chosen days", which shows a checkbox for each day, "Mon" to "Sun") and "Time".
   - "Every few hours": "Hours", a whole number from 1 to 168.
-  - "Before or after an event or due date": "How long", "When" ("minutes before", "minutes after", "hours before", "hours after", "days before" or "days after"; up to 7 days, kept in whole minutes, "Choose up to 7 days, in whole minutes." otherwise) and "From" ("An event starts", "A task is due", "A task becomes overdue"). A saved time opens in the largest unit it is a whole number of: 4,320 minutes as 3 days, 90 as 90 minutes. The row reads "15 min before an event starts", "1 day before a task is due" or "When a task becomes overdue". See "Relative starts".
+  - "Before or after a date": "How long", "When" ("minutes before", "minutes after", "hours before", "hours after", "days before" or "days after"; up to 7 days, kept in whole minutes, "Choose up to 7 days, in whole minutes." otherwise) and "From" ("An event starts", "A task is due", "A task becomes overdue"). A saved time opens in the largest unit it is a whole number of: 4,320 minutes as 3 days, 90 as 90 minutes. The row reads "15 min before an event starts", "1 day before a task is due" or "When a task becomes overdue". See "Relative starts".
+  - "Before each event": "Minutes before", 10 at first. It saves the same relative start on "An event starts", so the row reads "10 min before an event starts". A saved relative start on an event's start with a time before it opens as "Before each event"; once a card's "Start" is chosen, editing the time keeps the fields under it.
+  - "You come or go": "When" ("You come back", "You go away", "Quiet hours begin", "Focus session starts", "Focus session ends"). The row reads "When you come back". See "Presence starts".
   - A task, calendar event, note or extension record: "Change" ("is added", "is changed", "is deleted", and "is completed" for a task).
   - "An outside client asks": no fields.
   "Add start" adds the first kind offered that is not already a start. It is disabled at 5 starts, and "At most 5 starts" shows. The same start twice is refused with "The same start can't be added twice.". A server that does not list a kind of start leaves it out; a workflow being edited keeps its own.
@@ -273,6 +275,19 @@ A change from anyone else starts a limited run. That covers a limited API token,
 ### Relative starts
 
 A start `{ kind: "relative", anchor, offset_minutes }` counts from `event_start` (an event of the workspace's calendar starts, repeats included, all-day events left out), `task_due` (a task that is not done is due: at its scheduled time, or on its due date at the start of the workday) or `task_overdue` (midnight after its due date). `offset_minutes` runs from -10,080 to 10,080, negative for before. The minute job checks each relative start from where it last checked (`checked_through`) to now, looking back at most an hour, so "15 min before" starts within a minute and each event or task starts the workflow once. A start saved or edited counts from then, not from the past. The run is told which events or tasks reached their time, as a change start is told its records, and record conditions apply to them. Errors: "Anchor must be event_start, task_due or task_overdue" and "Offset minutes must be a whole number from -10080 to 10080".
+
+### Presence starts
+
+A start `{ kind: "presence", on_presence }` starts when the owner's [presence](shell/presence.md) in the workflow's workspace changes:
+
+- `back`: from away or asleep to active, in focus or in a meeting. Idle to active is not back: every short pause in work hours is idle.
+- `away`: from active, idle, in focus or in a meeting to away. Asleep to away, as on a morning without use, is not.
+- `asleep`: to asleep, from any other state.
+- `focus_start` and `focus_end`: a focus session starts or ends.
+
+The minute job reads the owner's presence once and compares it with the state each presence start saw the minute before (`last_presence`), so a start fires up to about a minute after the change. A new or edited start's first look only notes the state, and a paused workflow, a proposal and a workflow that runs on a device keep noting it, so resuming, reviewing or moving to the server never fires on an old change. A change while the workflow is paused, held back by its clock conditions or already running is skipped, not kept for later. Record conditions do not apply. Only the server checks presence starts; on a device workflow they start nothing.
+
+The run is told the change: "This run started because your presence changed as listed below." followed by `<change> from <state> to <state>` and, when the owner was not around for a while, `, missed since <time>` in the workspace's time zone. The run's context holds `presence: {from, to, since}`. Error: "On presence must be back, away, asleep, focus_start or focus_end".
 
 ### Outside asks
 

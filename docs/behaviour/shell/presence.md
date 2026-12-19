@@ -4,7 +4,7 @@
 
 Presence is a member's state in a workspace: active, idle, away, asleep, in focus or in a meeting. The API values are `active`, `idle`, `away`, `asleep`, `in_focus` and `in_meeting`. The server works it out when something asks for it, from the member's last use of a device, their running focus session, the workspace's calendar, and their work hours and quiet hours. The server stores when the member last used a device, the use before their last break of 5 minutes or more, and the screen of their latest report (see [context now](../ai/context-now.md)).
 
-Presence has almost no screen of its own. The one setting is "Away after" in Settings, "Notifications". The app reports use in the background, and `GET /api/v1/presence` answers a member's own state. No route lists other members yet. The `context_now` tool calls the same function. Presence-based workflow starts are later work.
+Presence has almost no screen of its own. The one setting is "Away after" in Settings, "Notifications". The app reports use in the background, and `GET /api/v1/presence` answers a member's own state. No route lists other members yet. The `context_now` tool calls the same function, and so do workflows that start when the owner comes back, goes away, falls asleep, or starts or ends a focus session (see "Presence starts" in [workflows](../workflows.md)).
 
 Presence works the same with AI off, and in an encrypted workspace, because no note content is involved.
 
@@ -133,7 +133,7 @@ Presence has no interaction, so every row is "No effect" apart from the rows tha
 
 - **Not confirmed:** whether "asleep" should have its own times instead of the quiet hours times.
 - **Not confirmed:** whether events should get attendees, so that "in a meeting" is per member.
-- Kept tests, server unit tests in `crates/aquamarine-server/src/presence.rs`: `reads_use_against_the_idle_time_and_the_workday`, `focus_and_meetings_come_before_use`, `a_meeting_does_not_count_for_a_member_who_is_away`, `counts_the_workday_in_the_workspace_zone`.
+- Kept tests, server unit tests in `crates/aquamarine-server/src/presence.rs`: `reads_use_against_the_idle_time_and_the_workday`, `focus_and_meetings_come_before_use`, `a_meeting_does_not_count_for_a_member_who_is_away`, `counts_the_workday_in_the_workspace_zone`, `starts_only_on_the_change_named` (the changes a presence start waits for).
 - Kept contract cases: `presence/app-use-makes-a-member-active`, `presence/a-token-does-not-count-as-use`, `presence/focus-comes-first`, `presence/idle-minutes-is-a-members-own`.
 - Kept client test: `clients/app/test/presence_heartbeat.test.ts`.
 

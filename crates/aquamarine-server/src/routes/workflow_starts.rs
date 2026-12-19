@@ -14,17 +14,18 @@ use uuid::Uuid;
 use super::extensions::{self, CORE};
 use super::workflow_conditions::{self, Clock};
 use crate::changes::EXTENSION_RECORD;
-use crate::{ApiError, time};
+use crate::{ApiError, presence, time};
 
 /// The kinds of trigger `GET /ai/settings` answers as `workflow_triggers`.
 /// `manual` is a workflow with no start.
 pub(crate) const TRIGGERS: &[&str] = &[
-    "manual", "schedule", "interval", "change", "call", "relative",
+    "manual", "schedule", "interval", "change", "call", "relative", "presence",
 ];
 
 /// The kinds a start may have. `Call` lets an outside client ask the
 /// workflow to run (`workflows::ask`). `Relative` starts a set time before
-/// or after a record's date ([`ANCHORS`]).
+/// or after a record's date ([`ANCHORS`]). `Presence` starts when the
+/// owner's presence changes ([`presence::CHANGES`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Kind {
@@ -33,6 +34,7 @@ pub(crate) enum Kind {
     Change,
     Call,
     Relative,
+    Presence,
 }
 
 impl Kind {
@@ -43,6 +45,7 @@ impl Kind {
             Self::Change => "change",
             Self::Call => "call",
             Self::Relative => "relative",
+            Self::Presence => "presence",
         }
     }
 
@@ -53,6 +56,7 @@ impl Kind {
             "change" => Some(Self::Change),
             "call" => Some(Self::Call),
             "relative" => Some(Self::Relative),
+            "presence" => Some(Self::Presence),
             _ => None,
         }
     }
@@ -166,6 +170,8 @@ pub(crate) struct Start {
     /// before.
     pub(crate) anchor: Option<String>,
     pub(crate) offset_minutes: Option<i64>,
+    /// `presence`: one of [`presence::CHANGES`].
+    pub(crate) on_presence: Option<String>,
     /// UTC; for a schedule or an interval only. Kept while the workflow is
     /// paused, which the job leaves out, and worked out again on resume.
     pub(crate) next_run_at: Option<NaiveDateTime>,
@@ -189,6 +195,7 @@ impl Start {
             collection: None,
             anchor: None,
             offset_minutes: None,
+            on_presence: None,
             next_run_at: None,
             missing: false,
         }
@@ -206,6 +213,7 @@ impl Start {
             && self.collection == other.collection
             && self.anchor == other.anchor
             && self.offset_minutes == other.offset_minutes
+            && self.on_presence == other.on_presence
     }
 
     /// What a change start watches.
@@ -250,6 +258,7 @@ impl Start {
             "collection": self.collection,
             "anchor": self.anchor,
             "offset_minutes": self.offset_minutes,
+            "on_presence": self.on_presence,
             "missing": self.missing,
         })
     }
@@ -277,6 +286,8 @@ struct Sent {
     anchor: Option<String>,
     #[serde(default)]
     offset_minutes: Option<i64>,
+    #[serde(default)]
+    on_presence: Option<String>,
 }
 
 /// The starts a write sends as `starts`, checked. The fields a kind does not
@@ -303,7 +314,7 @@ pub(crate) fn parse(sent: &Value) -> Result<Vec<Start>, Vec<String>> {
             continue;
         };
         let Some(kind) = sent.kind.as_deref().and_then(Kind::parse) else {
-            add("Start kind must be schedule, interval, change, call or relative");
+            add("Start kind must be schedule, interval, change, call, relative or presence");
             continue;
         };
         let mut start = Start::of_kind(kind);
@@ -365,6 +376,13 @@ pub(crate) fn parse(sent: &Value) -> Result<Vec<Start>, Vec<String>> {
                     )),
                 }
             }
+            Kind::Presence => match sent
+                .on_presence
+                .filter(|on| presence::CHANGES.contains(&on.as_str()))
+            {
+                Some(on) => start.on_presence = Some(on),
+                None => add("On presence must be back, away, asleep, focus_start or focus_end"),
+            },
         }
         if starts.iter().any(|known| known.same_as(&start)) {
             add("The same start can't be added twice");
@@ -399,7 +417,7 @@ pub(crate) async fn of(
     let rows = sqlx::query(&format!(
         "SELECT s.id, s.workflow_id, s.kind, s.days, s.run_at, s.every_hours, s.on_record, \
          s.on_action, s.extension_id, s.collection, s.next_run_at, s.anchor, s.offset_minutes, \
-         s.extension_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM extension_installs i \
+         s.on_presence, s.extension_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM extension_installs i \
          WHERE i.account_id = w.account_id AND i.extension_id = s.extension_id \
          AND i.extension_id <> '{CORE}' AND i.declaration -> 'collections' ? s.collection) \
          AS missing \
@@ -422,6 +440,7 @@ pub(crate) async fn of(
                 offset_minutes: row
                     .try_get::<Option<i32>, _>("offset_minutes")?
                     .map(i64::from),
+                on_presence: row.try_get("on_presence")?,
                 next_run_at: row.try_get("next_run_at")?,
                 missing: row.try_get("missing")?,
                 ..timed_of(&row)?
@@ -578,9 +597,9 @@ pub(crate) async fn save(
         sqlx::query(
             "INSERT INTO workflow_starts (id, workflow_id, position, kind, days, run_at, \
              every_hours, on_record, on_action, next_run_at, created_at, extension_id, \
-             collection, anchor, offset_minutes, checked_through) VALUES ($1, $2, $3, $4, $5, \
-             $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, \
-             CASE WHEN $14 IS NULL THEN NULL ELSE $11 END) \
+             collection, anchor, offset_minutes, checked_through, on_presence) VALUES ($1, $2, \
+             $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, \
+             CASE WHEN $14 IS NULL THEN NULL ELSE $11 END, $17) \
              ON CONFLICT (id) DO UPDATE SET position = EXCLUDED.position, \
              next_run_at = EXCLUDED.next_run_at, checked_through = CASE \
              WHEN $16 THEN EXCLUDED.checked_through ELSE workflow_starts.checked_through END",
@@ -601,6 +620,7 @@ pub(crate) async fn save(
         .bind(&start.anchor)
         .bind(start.offset_minutes.and_then(|m| i32::try_from(m).ok()))
         .bind(recount)
+        .bind(&start.on_presence)
         .execute(&mut *conn)
         .await?;
     }
@@ -900,6 +920,99 @@ pub(crate) async fn checked(
     )
     .bind(starts)
     .bind(now)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+/// A change of the owner's presence that a presence start fired for.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PresenceChange {
+    /// One of [`presence::CHANGES`].
+    pub(crate) on: String,
+    pub(crate) from: presence::State,
+    pub(crate) to: presence::State,
+    /// Since when the owner was not around ([`presence::missed_since`]), in
+    /// the workspace's zone as [`time::json`] gives it.
+    pub(crate) since: Option<String>,
+}
+
+/// Each enabled, reviewed workflow that runs on the server with the
+/// changes of its owner's presence since its presence starts last looked.
+/// Also every presence start looked at with the state seen, which the
+/// caller saves with [`presence_seen`]. A start that has not looked yet
+/// only records the state. Paused workflows, proposals and device
+/// workflows are looked at too, so that a resume, a review or a move to the
+/// server does not fire on a change from before it. Read without locks;
+/// presence is read once per owner.
+pub(crate) async fn presence_changes(
+    conn: &mut PgConnection,
+    now: NaiveDateTime,
+) -> Result<(Vec<(Uuid, Vec<PresenceChange>)>, Vec<(Uuid, &'static str)>), sqlx::Error> {
+    let rows = sqlx::query(
+        "SELECT s.id, s.workflow_id, s.on_presence, s.last_presence, w.account_id, w.user_id, \
+         w.enabled AND w.proposed_by IS NULL AND w.runs_on = 'server' AS live \
+         FROM workflow_starts s JOIN workflows w ON w.id = s.workflow_id \
+         WHERE s.kind = 'presence' ORDER BY s.workflow_id, s.position, s.id",
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut owners: HashMap<(Uuid, Uuid), (presence::Presence, Tz)> = HashMap::new();
+    let mut fired: Vec<(Uuid, Vec<PresenceChange>)> = Vec::new();
+    let mut looked = Vec::new();
+    for row in rows {
+        let account: Uuid = row.try_get("account_id")?;
+        let user: Uuid = row.try_get("user_id")?;
+        let (person, zone) = match owners.get(&(account, user)) {
+            Some(found) => found.clone(),
+            None => {
+                let person = presence::of(conn, account, user, now).await?;
+                let stored = crate::preferences::of_account(conn, account).await?;
+                let found = (person, time::zone_of(&stored));
+                owners.insert((account, user), found.clone());
+                found
+            }
+        };
+        looked.push((row.try_get::<Uuid, _>("id")?, person.state.as_str()));
+        let before = row
+            .try_get::<Option<String>, _>("last_presence")?
+            .as_deref()
+            .and_then(presence::State::parse);
+        let on: Option<String> = row.try_get("on_presence")?;
+        let (Some(before), Some(on), true) = (before, on, row.try_get::<bool, _>("live")?) else {
+            continue;
+        };
+        if !presence::changed(&on, before, person.state) {
+            continue;
+        }
+        let change = PresenceChange {
+            on,
+            from: before,
+            to: person.state,
+            since: presence::missed_since(&person, now).map(|at| time::json(at, zone)),
+        };
+        let workflow: Uuid = row.try_get("workflow_id")?;
+        match fired.iter_mut().find(|(id, _)| *id == workflow) {
+            Some((_, known)) => known.push(change),
+            None => fired.push((workflow, vec![change])),
+        }
+    }
+    Ok((fired, looked))
+}
+
+/// Saves the state each presence start saw.
+pub(crate) async fn presence_seen(
+    conn: &mut PgConnection,
+    looked: &[(Uuid, &'static str)],
+) -> Result<(), sqlx::Error> {
+    let (ids, states): (Vec<Uuid>, Vec<&str>) = looked.iter().copied().unzip();
+    sqlx::query(
+        "UPDATE workflow_starts s SET last_presence = seen.state \
+         FROM UNNEST($1::uuid[], $2::varchar[]) AS seen(id, state) \
+         WHERE s.id = seen.id AND s.last_presence IS DISTINCT FROM seen.state",
+    )
+    .bind(&ids)
+    .bind(&states)
     .execute(&mut *conn)
     .await?;
     Ok(())

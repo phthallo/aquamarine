@@ -12,7 +12,7 @@ afterEach(() => { vi.useRealTimers(); document.body.replaceChildren(); });
 
 vi.mock("../src/platform.js", async (original) => ({ ...(await original<object>()), openExternal: vi.fn(), localFs: () => null, inTauri: () => false }));
 
-const TRIGGERS = ["manual", "schedule", "interval", "change", "call", "relative"];
+const TRIGGERS = ["manual", "schedule", "interval", "change", "call", "relative", "presence"];
 const saved = { saves: false, fetches: false, remote_server_ids: [], enabled: true, failures: 0, last_run: null, next_run_at: null, conditions: null, tool: null, tool_arguments: null };
 const relative = (offset_minutes: number) => ({ id: "st1", kind: "relative", anchor: "task_due", offset_minutes, days: null, run_at: null, every_hours: null, on_record: null, on_action: null });
 
@@ -142,5 +142,42 @@ describe("relative start time", () => {
     await wait(450);
     expect(inCard<HTMLInputElement>("How long").value).toBe("3");
     expect(inCard("When").value).toBe("days before");
+  });
+});
+
+describe("presence and before-event starts", () => {
+  async function newWithStart(value: string) {
+    const opened = await open();
+    const { button, wait, form, type, choose, inCard } = opened;
+    button("New workflow")!.click();
+    await wait();
+    type(form().querySelector<HTMLInputElement>("#workflow-name")!, "Prep");
+    type(form().querySelector<HTMLTextAreaElement>('[aria-label="Instructions"]')!, "List what I need.");
+    button("Add start")!.click();
+    await wait();
+    choose(inCard("Start"), value);
+    await wait();
+    return opened;
+  }
+
+  it("saves Before each event as a plain relative start, and keeps its one field while the minutes change", async () => {
+    const { wait, type, inCard, save, sent } = await newWithStart("before_event");
+    expect(inCard<HTMLInputElement>("Minutes before").value).toBe("10");
+    type(inCard<HTMLInputElement>("Minutes before"), "0");
+    await wait();
+    expect(inCard<HTMLInputElement>("How long")).toBeUndefined();
+    type(inCard<HTMLInputElement>("Minutes before"), "30");
+    await save();
+    expect((sent("POST")[0].starts as object[])[0]).toEqual({
+      kind: "relative", anchor: "event_start", offset_minutes: -30, days: null, run_at: null, every_hours: null, on_record: null, on_action: null
+    });
+  });
+
+  it("sends the change of presence a presence start waits for", async () => {
+    const { wait, choose, inCard, save, sent } = await newWithStart("presence");
+    choose(inCard("When"), "focus_end");
+    await wait();
+    await save();
+    expect((sent("POST")[0].starts as { kind: string; on_presence: string }[])[0]).toMatchObject({ kind: "presence", on_presence: "focus_end" });
   });
 });

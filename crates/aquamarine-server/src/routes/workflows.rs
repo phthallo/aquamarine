@@ -3325,6 +3325,9 @@ enum Trigger<'a> {
     /// The scheduler found records whose time a relative start counts from
     /// has come ([`workflow_starts::reached_records`]).
     Reached(&'a [workflow_starts::ReachedRecord]),
+    /// The scheduler found the owner's presence changed as a presence start
+    /// waits for ([`workflow_starts::presence_changes`]).
+    Presence(&'a [workflow_starts::PresenceChange]),
 }
 
 /// An outside client's ask to run a workflow.
@@ -3562,7 +3565,11 @@ async fn begin(
     // Whatever else let it through: a proposal runs only once reviewed.
     if row.try_get::<bool, _>("proposed")? {
         return match trigger {
-            Trigger::Due | Trigger::Fallback | Trigger::Changed | Trigger::Reached(_) => Ok(None),
+            Trigger::Due
+            | Trigger::Fallback
+            | Trigger::Changed
+            | Trigger::Reached(_)
+            | Trigger::Presence(_) => Ok(None),
             Trigger::Asked | Trigger::Tried(_) => {
                 Err(ApiError::new(StatusCode::CONFLICT, NOT_REVIEWED))
             }
@@ -3596,7 +3603,7 @@ async fn begin(
                 workflow_starts::move_on(conn, workflow_id, now, minute(now)).await?;
                 Ok(None)
             }
-            Trigger::Changed | Trigger::Reached(_) => Ok(None),
+            Trigger::Changed | Trigger::Reached(_) | Trigger::Presence(_) => Ok(None),
             Trigger::Asked | Trigger::Called(_) | Trigger::Tried(_) => Err(ApiError::new(
                 StatusCode::CONFLICT,
                 workflow_conditions::UNREADABLE,
@@ -3662,6 +3669,11 @@ async fn begin(
             }
             Some(passing)
         }
+        // Like a relative start, a change of presence is skipped, not kept
+        // for later, while the workflow is paused or held back.
+        Trigger::Presence(_) if held || !row.try_get::<bool, _>("enabled")? => {
+            return Ok(None);
+        }
         _ => None,
     };
     let watched = if trigger == Trigger::Changed {
@@ -3696,6 +3708,7 @@ async fn begin(
     let mut extra_prompt = match (trigger, &reached) {
         (Trigger::Tried(records), _) if !records.is_empty() => Some(changed_prompt(records)),
         (_, Some(records)) => Some(changed_prompt(records)),
+        (Trigger::Presence(changes), _) => Some(presence_prompt(changes)),
         _ => None,
     };
     let mut started_by = None;
@@ -3882,6 +3895,14 @@ async fn begin(
     });
     if budget == Budget::Limited {
         context["budget"] = json!("limited");
+    }
+    // The changes of one look share the state now; `from` is the first's.
+    if let Trigger::Presence([change, ..]) = trigger {
+        context["presence"] = json!({
+            "from": change.from.as_str(),
+            "to": change.to.as_str(),
+            "since": change.since,
+        });
     }
     // `agent::propose` saves a try's changes as `tried`, and with `saves`
     // off nothing is applied first.
@@ -4323,6 +4344,19 @@ pub(crate) async fn run_due(pool: &PgPool) -> Result<(), Failure> {
     }
     let mut conn = pool.acquire().await?;
     workflow_starts::checked(&mut conn, &looked, now).await?;
+    // Each presence start compares the owner's presence with what it saw
+    // the minute before. What it sees is saved whether the run started or
+    // not, so that one change starts it once.
+    let (changed, seen) = workflow_starts::presence_changes(&mut conn, now).await?;
+    drop(conn);
+    for (workflow, changes) in &changed {
+        if let Err(error) = start_presence(pool, *workflow, changes, now).await {
+            let error = error.body();
+            tracing::error!(%workflow, %error, "a workflow could not be started by a presence start");
+        }
+    }
+    let mut conn = pool.acquire().await?;
+    workflow_starts::presence_seen(&mut conn, &seen).await?;
     Ok(())
 }
 
@@ -5452,6 +5486,81 @@ async fn start_reached(
     Ok(())
 }
 
+/// Starts a workflow for the changes of presence its presence starts saw.
+async fn start_presence(
+    pool: &PgPool,
+    workflow: Uuid,
+    changes: &[workflow_starts::PresenceChange],
+    now: NaiveDateTime,
+) -> Result<(), ApiError> {
+    let mut tx = pool.begin().await?;
+    match begin(
+        &mut tx,
+        workflow,
+        now,
+        Trigger::Presence(changes),
+        FromDevice::Nothing,
+    )
+    .await
+    {
+        Err(error) if error.status() == StatusCode::NOT_FOUND => return Ok(()),
+        other => other?,
+    };
+    tx.commit().await?;
+    Ok(())
+}
+
+/// One line for each change: `<change> from <state> to <state>`, and
+/// `, missed since <time>` when the owner was not around for a while.
+fn presence_prompt(changes: &[workflow_starts::PresenceChange]) -> String {
+    let lines: Vec<String> = changes
+        .iter()
+        .map(|change| {
+            let since = change
+                .since
+                .as_ref()
+                .map(|at| format!(", missed since {at}"))
+                .unwrap_or_default();
+            format!(
+                "{} from {} to {}{since}",
+                change.on,
+                change.from.as_str(),
+                change.to.as_str()
+            )
+        })
+        .collect();
+    format!(
+        "This run started because your presence changed as listed below.\n\
+         <presence>\n{}\n</presence>",
+        lines.join("\n")
+    )
+}
+
+/// Whether `text` is a [`presence_prompt`].
+fn is_presence_prompt(text: &str) -> bool {
+    let Some(list) = text
+        .strip_prefix(
+            "This run started because your presence changed as listed below.\n<presence>\n",
+        )
+        .and_then(|rest| rest.strip_suffix("\n</presence>"))
+    else {
+        return false;
+    };
+    list.split('\n').all(|line| {
+        let (change, since) = match line.split_once(", missed since ") {
+            Some((change, at)) => (change, Some(at)),
+            None => (line, None),
+        };
+        let [on, "from", from, "to", to] = change.split(' ').collect::<Vec<_>>()[..] else {
+            return false;
+        };
+        crate::presence::CHANGES.contains(&on)
+            && crate::presence::State::parse(from).is_some()
+            && crate::presence::State::parse(to).is_some()
+            && since.is_none_or(|at| chrono::DateTime::parse_from_rfc3339(at).is_ok())
+    })
+}
+
 fn changed_prompt<K: AsRef<str>, A: AsRef<str>>(records: &[(K, A, Uuid)]) -> String {
     let lines: Vec<String> = records
         .iter()
@@ -5470,8 +5579,8 @@ fn changed_prompt<K: AsRef<str>, A: AsRef<str>>(records: &[(K, A, Uuid)]) -> Str
 
 /// Whether `prompt` is one [`begin`] makes from `instructions`: the
 /// instructions alone, or followed by [`changed_prompt`] for a list of
-/// records, each of a kind and action a change start may watch. Nothing
-/// else may follow them.
+/// records, each of a kind and action a change start may watch, or by a
+/// [`presence_prompt`]. Nothing else may follow them.
 pub(crate) fn begun_with(instructions: &str, prompt: &str) -> bool {
     if prompt == instructions {
         return true;
@@ -5482,6 +5591,9 @@ pub(crate) fn begun_with(instructions: &str, prompt: &str) -> bool {
     else {
         return false;
     };
+    if is_presence_prompt(rest) {
+        return true;
+    }
     let Some(list) = rest
         .split_once("<changed_records>\n")
         .and_then(|(_, list)| list.strip_suffix("\n</changed_records>"))
