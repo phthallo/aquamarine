@@ -461,6 +461,7 @@ const NOTE_WRITES: &[&str] = &[
     "notes_append",
     "notes_upsert",
     "notes_replace_section",
+    "notes_replace_line",
     "notes_move",
     "notes_restore",
 ];

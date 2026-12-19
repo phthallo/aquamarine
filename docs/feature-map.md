@@ -109,7 +109,7 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 ### Agents
 - **Reach:** the sidebar's More group, Agents; the palette's Agents command.
 - **Route:** `go agents`
-- **Behaviour:** [agents screen](behaviour/ai/agents-screen.md).
+- **Behaviour:** [agents screen](behaviour/ai/agents-screen.md), [notes agents](behaviour/ai/notes-agents.md).
 - **Proof:** `agents.test.tsx`; contract cases `agents/tiers`, `notifications/interruption-budget-quiets-the-rest`; `node script/drive.mjs go agents screenshot /tmp/x.png`
 
 ### Reviewer

@@ -1,0 +1,25 @@
+{
+  "slug": "contradiction-check",
+  "name": "Contradiction check",
+  "kind": "notes",
+  "description": "Lines whose day has passed or that a newer note settles",
+  "tier": "suggest",
+  "workflows": [
+    {
+      "id": "contradiction_check",
+      "purpose": "run “Contradiction check”",
+      "name": "Contradiction check",
+      "instructions": null,
+      "tool": "notes_check_lines",
+      "tool_arguments": {},
+      "saves": false,
+      "fetches": false,
+      "runs_on": "server",
+      "trigger": "schedule",
+      "days": "daily",
+      "run_at": "06:00",
+      "starts": [{ "kind": "schedule", "days": "daily", "run_at": "06:00" }],
+      "conditions": null
+    }
+  ]
+}

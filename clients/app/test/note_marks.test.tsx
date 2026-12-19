@@ -69,9 +69,33 @@ describe("changes on a narrow note", () => {
     expect(sent.find((s) => s.path === "/ai/actions/batch")!.body).toMatchObject({ ids: ["b", "a"], decision: "undo" });
   });
 
-  it("shows no button when only a seen suggestion is left", () => {
+  it("decides a notes agent's line suggestion from its row, in its own words", async () => {
+    const line = (id: string, args: Record<string, unknown>, summary: string) =>
+      mark(id, summary, body, { kind: "suggestion", status: "proposed", tool: "notes_replace_line", arguments: { id: "p1", line: "Budget is 400", ...args }, writer: { kind: "agent", name: "Notes" } });
+    const cases = [
+      { args: { text: "[[Budget]] is 400", link: "Budget", reason: "Close to “Budget”" }, accept: "Link", decision: "accept", notice: "Linked" },
+      { args: { text: "Budget is 450", reason: "Newer: Budget agreed (12 Dec)" }, accept: "Update line", decision: "skip", notice: "Ignored" }
+    ] as const;
+    for (const c of cases) {
+      const { sent, slot } = setup({ seen_at: null, unseen: 1, marks: [line("s", c.args, "Update “Budget is 400”")] }, body);
+      fireEvent.click(slot.querySelector("button")!);
+      const row = await vi.waitFor(() => { const r = document.querySelector(".marks-list li"); expect(r).not.toBeNull(); return r!; });
+      expect(row.textContent).toContain(c.args.reason);
+      const buttons = [...row.querySelectorAll(".marks-row-actions button")].map((b) => b.textContent);
+      expect(buttons).toEqual([c.accept, "Ignore"]);
+      fireEvent.click([...row.querySelectorAll<HTMLButtonElement>(".marks-row-actions button")].find((b) => b.textContent === (c.decision === "accept" ? c.accept : "Ignore"))!);
+      await vi.waitFor(() => expect(sent.find((s) => s.path === "/ai/actions/batch")?.body).toMatchObject({ ids: ["s"], decision: c.decision }));
+      await vi.waitFor(() => expect(document.body.textContent).toContain(c.notice));
+      cleanup();
+      document.body.innerHTML = "";
+    }
+  });
+
+  it("keeps the button while a seen suggestion waits, since the note has no margin for its ring", async () => {
     const suggestion = mark("s", "Suggested a budget line", body, { kind: "suggestion", status: "proposed", seen: true });
     const { slot } = setup({ seen_at: "2026-12-19T03:00:00Z", unseen: 0, marks: [suggestion] }, body);
-    expect(slot.querySelector("button")).toBeNull();
-  });
-});
+    const button = slot.querySelector<HTMLButtonElement>("button")!;
+    expect(button.getAttribute("aria-label")).toBe("Changes");
+    fireEvent.click(button);
+    await vi.waitFor(() => expect(document.querySelector(".marks-row-actions")?.textContent).toBe("AddDismiss"));
+  });});

@@ -235,6 +235,29 @@ export function proposedText(mark: Mark) {
   return typeof value === "string" ? plain(value.split("\n")[0]) : null;
 }
 
+// A suggestion's buttons and the notices after them. A line the notes
+// agents would replace says what it does: "Link" for a mention made a
+// link, "Update line" otherwise.
+export function suggestionActions(mark: Mark) {
+  if (mark.tool !== "notes_replace_line") return { accept: "Add", skip: "Dismiss", accepted: "Added", skipped: "Dismissed" };
+  return typeof mark.arguments.link === "string" && mark.arguments.link
+    ? { accept: "Link", skip: "Ignore", accepted: "Linked", skipped: "Ignored" }
+    : { accept: "Update line", skip: "Ignore", accepted: "Updated", skipped: "Ignored" };
+}
+
+// What a popover says was done or is proposed. A line update shows the
+// line as it would read; everything else its summary.
+export function suggestionWhat(mark: Mark) {
+  if (mark.kind === "suggestion" && mark.tool === "notes_replace_line" && !mark.arguments.link) return proposedText(mark) ?? mark.summary;
+  return markSummary(mark);
+}
+
+// Why a suggestion was made, when it says: "Newer: Venue confirmed (12 Dec)".
+export function suggestionReason(mark: Mark) {
+  const reason = mark.arguments.reason;
+  return mark.kind === "suggestion" && typeof reason === "string" && reason.trim() ? reason.trim() : null;
+}
+
 export function writerName(mark: Mark) {
   return mark.writer.name ?? (mark.writer.kind === "mcp" ? "MCP client" : "AI");
 }

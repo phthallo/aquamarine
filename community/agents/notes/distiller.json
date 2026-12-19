@@ -1,0 +1,25 @@
+{
+  "slug": "distiller",
+  "name": "Distiller",
+  "kind": "notes",
+  "description": "Gathers daily-note lines into the notes they mention",
+  "tier": "ask",
+  "workflows": [
+    {
+      "id": "distiller",
+      "purpose": "run “Distiller”",
+      "name": "Distiller",
+      "instructions": null,
+      "tool": "notes_distil",
+      "tool_arguments": {},
+      "saves": false,
+      "fetches": false,
+      "runs_on": "server",
+      "trigger": "schedule",
+      "days": "SU",
+      "run_at": "17:00",
+      "starts": [{ "kind": "schedule", "days": "SU", "run_at": "17:00" }],
+      "conditions": null
+    }
+  ]
+}

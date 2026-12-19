@@ -134,6 +134,7 @@ pub(super) const AI_TOOLS: &[&str] = &[
     "notes_draft_answer",
     "notes_check_watches",
     "notes_reading_digest",
+    super::rule_passes::REPLACE_LINE,
 ];
 /// Tells the member a run works for something, as a notification; it
 /// changes nothing in the workspace.
@@ -279,6 +280,10 @@ pub(super) fn tools() -> Vec<Tool> {
                     fields.insert(
                         "kind".into(),
                         json!({ "type": "string", "enum": ["page", "folder", "section"], "description": "page by default" }),
+                    );
+                    fields.insert(
+                        "template".into(),
+                        json!({ "type": "boolean", "description": "Make the note a template, which new notes can be made from" }),
                     );
                 }
                 fields
@@ -788,6 +793,19 @@ pub(super) fn tools() -> Vec<Tool> {
             "Write this week's reading digest: the notes clipped in the last 7 days, grouped by the project each one names, as the note \"Week of <Monday>\" in the Reading digests folder. A week with no clips writes nothing.",
             json!({}),
             &[],
+        ),
+        tool(
+            super::rule_passes::REPLACE_LINE,
+            "write:notes",
+            "Replace one line of a note with another, leaving the rest as it is. `line` is the line exactly as the note has it, and must occur once.",
+            json!({
+                "id": id,
+                "line": { "type": "string", "description": "The line as the note has it now" },
+                "text": { "type": "string", "description": "What the line reads instead, one line of Markdown" },
+                "reason": { "type": "string", "maxLength": 120, "description": "Why, in a few words, shown beside the suggestion" },
+                "link": { "type": "string", "description": "The title of the note the new text links to, when that is the change" },
+            }),
+            &["id", "line", "text"],
         ),
     ]
 }
@@ -1936,6 +1954,9 @@ async fn result(
                     attrs.insert(key.into(), value.clone());
                 }
             }
+            if name == "notes_create" && args.get("template") == Some(&json!(true)) {
+                attrs.insert("template".into(), json!(true));
+            }
             if name == "notes_create" && args.get(super::agent::DRAFT) == Some(&json!(true)) {
                 attrs.insert(super::agent::DRAFT.into(), json!(true));
             }
@@ -2068,6 +2089,33 @@ async fn result(
                 }
             }
             answer
+        }
+        super::rule_passes::REPLACE_LINE => {
+            let page = find_id(conn, "pages", account, &id).await?;
+            if is_canvas(conn, page).await? {
+                return Err(refused(CANVAS_BODY));
+            }
+            let current = opened_page(conn, ws, keys, page).await?;
+            let old = match current.get("body") {
+                Some(Value::String(body)) => body.clone(),
+                _ if current.get("ciphertext").is_some() => return Err(refused(SEALED_CHANGE)),
+                _ => String::new(),
+            };
+            let body =
+                super::rule_passes::replace_line(&old, &text(args, "line"), &text(args, "text"))
+                    .map_err(refused)?;
+            let mut attrs = Map::new();
+            attrs.insert("body".into(), json!(body));
+            let page = save_page(
+                conn,
+                account,
+                &mut writes.changes,
+                keys,
+                Some(&page.to_string()),
+                &cast(attrs),
+            )
+            .await?;
+            opened_page(conn, ws, keys, page).await?
         }
         "notes_move" => {
             let page = find_id(conn, "pages", account, &id).await?;

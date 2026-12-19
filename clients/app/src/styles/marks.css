@@ -31,8 +31,12 @@
 .mark-pop-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--mark-hue); }
 .mark-pop-dot[data-kind="suggestion"] { background: none; box-shadow: inset 0 0 0 1.5px var(--mark-hue); }
 .mark-pop-what { margin: 4px 0 10px; overflow-wrap: anywhere; }
-.mark-pop-foot { display: flex; align-items: center; gap: 6px; }
-.mark-pop-count { margin-left: auto; font-size: var(--text-xs); color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.mark-pop-why { margin: 4px 0 0; font-size: var(--text-xs); color: var(--ink-2); overflow-wrap: anywhere; }
+.mark-pop-why + .mark-pop-what { margin-top: 2px; }
+.marks-row-actions { display: flex; gap: 6px; padding: 0 0 10px 17px; }
+.mark-pop-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.mark-pop-nav { margin-left: auto; display: flex; align-items: center; gap: 6px; }
+.mark-pop-count { white-space: nowrap; font-size: var(--text-xs); color: var(--ink-2); font-variant-numeric: tabular-nums; }
 
 .marks-list { margin: 0; padding: 0; list-style: none; }
 .marks-list li + li { border-top: 1px solid var(--line); }

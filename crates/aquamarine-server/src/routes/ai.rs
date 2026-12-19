@@ -31,6 +31,7 @@ pub mod people;
 pub mod providers;
 mod references;
 pub(crate) mod reviewer;
+pub(crate) mod rule_passes;
 pub mod runs;
 pub mod servers;
 pub mod settings;

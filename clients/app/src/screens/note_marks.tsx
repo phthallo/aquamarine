@@ -10,7 +10,7 @@ import { fmtTime } from "../format";
 import { keyLabel } from "./palette";
 import { motionOff } from "../eink";
 import { setUnseen, unseen as unseenNotes } from "./page_tree";
-import { findBlock, markBlocks, markHue, markSummary, proposedText, rangesOf, writerName, type Mark, type MarkedBlock, type MarksPage } from "../editor/marks";
+import { findBlock, markBlocks, markHue, markSummary, proposedText, rangesOf, suggestionActions, suggestionReason, suggestionWhat, writerName, type Mark, type MarkedBlock, type MarksPage } from "../editor/marks";
 import "../styles/marks.css";
 
 // Change marks (G9) and the changes button (G10) on a note. At rest each
@@ -238,7 +238,7 @@ export default function NoteMarks(props: {
       });
       const failed = r.results.find((x) => x.status >= 400);
       if (failed) notice({ kind: "failed", text: failed.error || "That didn't work. Try again." });
-      else notice({ text: decision === "undo" ? (marks.length === 1 ? "Undone" : `Undid ${marks.length} changes`) : decision === "accept" ? "Added" : "Dismissed" });
+      else notice({ text: decision === "undo" ? (marks.length === 1 ? "Undone" : `Undid ${marks.length} changes`) : decision === "accept" ? suggestionActions(marks[0]).accepted : suggestionActions(marks[0]).skipped });
       setOpen(null);
       props.onChanged(marks.map((m) => m.id));
       void props.store.sync();
@@ -294,9 +294,12 @@ export default function NoteMarks(props: {
   const timeFormat = () => props.store.timeFormat;
 
   const unseen = () => props.page.unseen;
+  // A narrow note has no margin for a waiting suggestion's ring, so the
+  // button stays while one waits; otherwise the sheet is the only way to it.
+  const waitingHere = () => !layout().wide && props.page.marks.some((m) => m.kind === "suggestion" && m.status === "proposed");
   return (
     <>
-      <Show when={(unseen() > 0 || all() || sheet() || open() != null) && props.slot}>{(slot) => (
+      <Show when={(unseen() > 0 || waitingHere() || all() || sheet() || open() != null) && props.slot}>{(slot) => (
         <Portal mount={slot()}>
           <IconButton size="sm" class="changes-btn" label={unseen() ? `${unseen()} unseen ${unseen() === 1 ? "change" : "changes"}` : "Changes"}
             title={`Changes (${keyLabel("Alt+C")})`} pressed={all() || sheet()} onClick={press}>
@@ -341,19 +344,22 @@ export default function NoteMarks(props: {
                 <strong>{writerName(entry().mark)}</strong>
                 <span class="mark-pop-time">{fmtTime(entry().mark.at, timeFormat(), tz())}</span>
               </div>
-              <p class="mark-pop-what">{markSummary(entry().mark)}</p>
+              <Show when={suggestionReason(entry().mark)}>{(reason) => <p class="mark-pop-why">{reason()}</p>}</Show>
+              <p class="mark-pop-what">{suggestionWhat(entry().mark)}</p>
               <div class="mark-pop-foot">
                 <Show when={entry().mark.kind === "change"} fallback={<>
-                  <Button size="sm" variant="outline" disabled={busy()} onClick={() => void decide([entry().mark], "accept")}>Add</Button>
-                  <Button size="sm" variant="ghost" disabled={busy()} onClick={() => void decide([entry().mark], "skip")}>Dismiss</Button>
+                  <Button size="sm" variant="outline" disabled={busy()} onClick={() => void decide([entry().mark], "accept")}>{suggestionActions(entry().mark).accept}</Button>
+                  <Button size="sm" variant="ghost" disabled={busy()} onClick={() => void decide([entry().mark], "skip")}>{suggestionActions(entry().mark).skip}</Button>
                 </>}>
                   <Button size="sm" variant="outline" disabled={busy() || entry().mark.status !== "applied"} onClick={() => void decide(withDependents(entry().mark), "undo")}>Undo</Button>
                 </Show>
-                <span class="mark-pop-count">{open()! + 1} of {entries().length}</span>
-                <Show when={entries().length > 1}>
-                  <IconButton size="sm" label="Previous change" title={`Previous change (K)`} onClick={() => openAt(open()! - 1)}><ChevronLeft size={14} /></IconButton>
-                  <IconButton size="sm" label="Next change" title={`Next change (J)`} onClick={() => openAt(open()! + 1)}><ChevronRight size={14} /></IconButton>
-                </Show>
+                <span class="mark-pop-nav">
+                  <span class="mark-pop-count">{open()! + 1} of {entries().length}</span>
+                  <Show when={entries().length > 1}>
+                    <IconButton size="sm" label="Previous change" title={`Previous change (K)`} onClick={() => openAt(open()! - 1)}><ChevronLeft size={14} /></IconButton>
+                    <IconButton size="sm" label="Next change" title={`Next change (J)`} onClick={() => openAt(open()! + 1)}><ChevronRight size={14} /></IconButton>
+                  </Show>
+                </span>
               </div>
             </div>
           </Portal>
@@ -367,11 +373,18 @@ export default function NoteMarks(props: {
               <button type="button" class="marks-row" onClick={() => showBlock(e.block)}>
                 <span class="mark-pop-dot" data-kind={e.mark.kind} style={{ "--mark-hue": markHue(e.mark.writer.kind) }} aria-hidden="true" />
                 <span class="marks-row-text">
-                  <span><strong>{writerName(e.mark)}</strong> {markSummary(e.mark)}</span>
+                  <span><strong>{writerName(e.mark)}</strong> {suggestionReason(e.mark) ?? markSummary(e.mark)}</span>
                   <span class="marks-row-where">{where(e)}</span>
                 </span>
                 <ChevronRight size={14} aria-hidden="true" />
               </button>
+              {/* A phone has no margin, so a suggestion is decided here. */}
+              <Show when={e.mark.kind === "suggestion" && e.mark.status === "proposed"}>
+                <div class="marks-row-actions">
+                  <Button size="sm" variant="outline" disabled={busy()} onClick={() => void decide([e.mark], "accept")}>{suggestionActions(e.mark).accept}</Button>
+                  <Button size="sm" variant="ghost" disabled={busy()} onClick={() => void decide([e.mark], "skip")}>{suggestionActions(e.mark).skip}</Button>
+                </div>
+              </Show>
             </li>
           )}</For>
         </ul>

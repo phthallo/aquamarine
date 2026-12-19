@@ -70,6 +70,16 @@ const LABELS: &[(&str, &str)] = &[
     ("notes_draft_answer", "Draft an answer to a question"),
     ("notes_check_watches", "Check watched pages"),
     ("notes_reading_digest", "Write the reading digest"),
+    (super::rule_passes::GARDEN_LINKS, "Link mentions of notes"),
+    (super::rule_passes::CHECK_LINES, "Find out-of-date lines"),
+    (
+        super::rule_passes::DISTIL,
+        "Gather daily-note lines into their notes",
+    ),
+    (
+        super::rule_passes::SPOT_TEMPLATES,
+        "Offer templates for repeated notes",
+    ),
 ];
 
 /// Arguments of the workspace's tools that the form leaves out unless the
@@ -276,6 +286,7 @@ async fn tools(conn: &mut PgConnection, account: Uuid, user: Uuid) -> Result<Vec
         }
     }
     let mut tools: Vec<Tool> = own.into_iter().filter(|tool| tool.write).collect();
+    tools.extend(super::rule_passes::tools());
     tools.extend(remote);
     Ok(tools)
 }
@@ -464,6 +475,9 @@ pub(crate) async fn reaches_out(
     if tool == "notes_publish" {
         return Ok(true);
     }
+    if super::rule_passes::is_pass(tool) {
+        return Ok(false);
+    }
     let own = toolbox::own_tools(conn, account).await?;
     Ok(!own.iter().any(|own| own.name == tool))
 }
@@ -555,6 +569,10 @@ pub(super) async fn run(
             "{problem}. The tool changed since this step was saved."
         )));
     }
+    if super::rule_passes::is_pass(&tool.name) {
+        drop(conn);
+        return super::rule_passes::run(pool, by, &tool.name, step.saves).await;
+    }
     let workspace = agent::account(&mut conn, account).await?;
     let ws = Ws::new(&workspace, time::zone_of(&workspace.preferences));
     let mut args = tool.sent_args(&Value::Object(sent));
@@ -583,39 +601,72 @@ pub(super) async fn run(
     if sealed_note {
         return Ok(Ok(format!("Waiting for one of your devices: {summary}.")));
     }
-    // Edit etiquette: a record in use waits (etiquette.rs).
+    drop(conn);
+    Ok(match save_now(pool, (user, account), action, &ws).await? {
+        Saved::Done => Ok(format!("Done: {summary}.")),
+        Saved::Held(why) => Ok(format!("Waiting: {summary}. {why}")),
+        Saved::Failed(error) => Err(error),
+        Saved::Refused(message) => Ok(format!("Waiting for you: {summary}. {message}")),
+        Saved::Rejected(reason) => Ok(format!(
+            "Not saved ({reason}). It waits for you: {summary}."
+        )),
+    })
+}
+
+/// What became of a proposed change a step saves at once.
+pub(super) enum Saved {
+    Done,
+    /// Edit etiquette holds it while its record is in use; why.
+    Held(String),
+    /// The tool failed; its error.
+    Failed(String),
+    /// The executor would not save it unasked; it waits, for this reason.
+    Refused(String),
+    /// The workspace refused it; it waits, for this reason.
+    Rejected(String),
+}
+
+/// Saves the proposed change `action` of `by` (user, workspace) now,
+/// unless edit etiquette holds it (etiquette.rs). As for an AI run that
+/// saves at once, a change the executor or the workspace refuses stays for
+/// the member, who sees why when accepting it.
+pub(super) async fn save_now(
+    pool: &PgPool,
+    by: (Uuid, Uuid),
+    action: Uuid,
+    ws: &Ws,
+) -> Result<Saved, ApiError> {
+    let (user, account) = by;
+    let mut conn = pool.acquire().await?;
     if let Some(why) = super::etiquette::hold(&mut conn, action).await? {
-        return Ok(Ok(format!("Waiting: {summary}. {why}")));
+        return Ok(Saved::Held(why.to_string()));
     }
     drop(conn);
     let mut tx = pool.begin().await?;
     let row = actions::locked(&mut tx, user, account, &action.to_string()).await?;
-    match executor::apply_fixed(&mut tx, &row, &ws).await {
+    match executor::apply_fixed(&mut tx, &row, ws).await {
         Ok(events) => {
             let row = actions::reload(&mut tx, action).await?;
             tx.commit().await?;
             events.send(pool);
             Ok(if row.status == actions::ActionStatus::Applied {
-                Ok(format!("Done: {summary}."))
+                Saved::Done
             } else {
-                Err(row
-                    .error
-                    .filter(|error| !params::blank(error))
-                    .unwrap_or_else(|| "The tool failed.".into()))
+                Saved::Failed(
+                    row.error
+                        .filter(|error| !params::blank(error))
+                        .unwrap_or_else(|| "The tool failed.".into()),
+                )
             })
         }
-        // As for an AI run that saves at once: the change stays for the
-        // member, who sees why when accepting it.
         Err(Failure::Refused(message)) => {
             tx.rollback().await?;
-            Ok(Ok(format!("Waiting for you: {summary}. {message}")))
+            Ok(Saved::Refused(message))
         }
         Err(Failure::Api(error)) if error.status().is_client_error() => {
             tx.rollback().await?;
             let reason = error.body()["error"].as_str().unwrap_or("it was refused");
-            Ok(Ok(format!(
-                "Not saved ({reason}). It waits for you: {summary}."
-            )))
+            Ok(Saved::Rejected(reason.to_string()))
         }
         Err(Failure::Api(error)) => Err(error),
     }

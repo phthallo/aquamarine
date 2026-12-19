@@ -56,6 +56,7 @@ const SEALED_TEXT_TOOLS: &[(&str, &str)] = &[
     ("notes_append", "pages"),
     ("notes_upsert", "pages"),
     ("notes_replace_section", "pages"),
+    ("notes_replace_line", "pages"),
     ("notes_add_card", "pages"),
     ("notes_edit_canvas", "pages"),
     ("notes_publish", "pages"),
@@ -1622,6 +1623,16 @@ pub(super) async fn summary(
             "Edit {}: rewrite {}",
             page(conn, account, &arg("id")).await?,
             quoted(&arg("heading"))
+        ),
+        "notes_replace_line" if has("link") => format!(
+            "Link a line of {} to {}",
+            page(conn, account, &arg("id")).await?,
+            quoted(&arg("link"))
+        ),
+        "notes_replace_line" => format!(
+            "Edit {}: {}",
+            page(conn, account, &arg("id")).await?,
+            quoted(&arg("text"))
         ),
         "notes_move" => {
             let to = if has("parent_id") {

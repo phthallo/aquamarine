@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Notes agents: suggestion popover and sheet options</title>
+<link rel="stylesheet" href="../../../clients/app/src/styles/application.css">
+<link rel="stylesheet" href="../../../clients/app/src/styles/marks.css">
+<style>
+  body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--font); }
+  .frame { position: relative; min-height: 100vh; }
+  .crumbs { display: flex; align-items: center; gap: 8px; padding: 14px 24px; font-size: var(--text-sm); color: var(--ink-2); border-bottom: 1px solid var(--line); }
+  .crumbs .changes { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--line); border-radius: var(--radius); padding: 2px 8px; color: var(--ink); }
+  .note { max-width: 640px; margin: 0 auto; padding: 28px 24px 120px; position: relative; line-height: 1.6; }
+  .note h1 { font-size: 28px; margin: 0 0 16px; }
+  .note p, .note li { margin: 0 0 10px; }
+  .line { position: relative; }
+  .line.tint { background: color-mix(in srgb, var(--hue-violet) 7%, transparent); border-radius: var(--radius); margin-inline: -6px; padding-inline: 6px; }
+  .ring { position: absolute; right: -44px; top: 8px; width: 7px; height: 7px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--hue-violet); }
+  .wiki { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+  .would { text-decoration: underline dotted var(--hue-violet) 1.5px; text-underline-offset: 3px; }
+  .pop { position: absolute; left: calc(50% + 340px); width: 248px; }
+  .mark-pop { position: static; }
+  .mark-pop-why { margin: 4px 0 2px; color: var(--ink-2); font-size: var(--text-xs); }
+  .mark-pop-line { margin: 2px 0 10px; overflow-wrap: anywhere; }
+  .sheet { position: absolute; left: 0; right: 0; bottom: 0; background: var(--bg); border-top: 1px solid var(--line); border-radius: 14px 14px 0 0; box-shadow: var(--shadow); padding: 8px 16px 20px; }
+  .sheet-grip { width: 36px; height: 4px; border-radius: 2px; background: var(--line); margin: 0 auto 10px; }
+  .sheet-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
+  .sheet-head h2 { font-size: var(--text-lg); margin: 0; }
+  .row-actions { display: flex; gap: 6px; margin-top: 6px; }
+  .icon44 { width: 44px; height: 44px; display: inline-flex; align-items: center; justify-content: center; border: 0; background: none; color: var(--ink-2); border-radius: var(--radius); }
+  .narrow .note { padding: 20px 16px 360px; }
+  .narrow .ring, .narrow .pop { display: none; }
+</style>
+</head>
+<body>
+<div class="frame" id="frame"></div>
+<script>
+const params = new URLSearchParams(location.search);
+const v = params.get("v") || "a";
+const narrow = (params.get("w") || "1280") === "390";
+const frame = document.getElementById("frame");
+if (narrow) frame.classList.add("narrow");
+
+const note = `
+  <div class="crumbs">Notes › Spring hackathon <span class="changes" aria-label="2 unseen changes">&#x21BA; 2</span></div>
+  <div class="note">
+    <h1>Spring hackathon</h1>
+    <p class="line">Kick-off is in the main hall; see <span class="wiki">Venue options</span> for the backups.</p>
+    <p class="line tint" id="l1">Ask Priya which <span class="would">venue option</span> takes 120 people.<span class="ring"></span></p>
+    <p class="line" id="l2">Venue: TBD<span class="ring"></span></p>
+    <p class="line">Catering quote due Friday. Sponsors list in the shared folder.</p>
+  </div>`;
+
+const popA = `
+  <div class="pop" style="top: 150px">
+    <div class="mark-pop" role="dialog" aria-label="Suggestion by Link gardener" style="--mark-hue: var(--hue-violet)">
+      <div class="mark-pop-head"><span class="mark-pop-dot" data-kind="suggestion"></span><strong>Link gardener</strong><span class="mark-pop-time">09:12</span></div>
+      <p class="mark-pop-why">Close to “Venue options”</p>
+      <p class="mark-pop-line">Ask Priya which <span class="wiki">venue option</span> takes 120 people.</p>
+      <div class="mark-pop-foot"><button class="btn small">Link</button><button class="btn-quiet small">Ignore</button><span class="mark-pop-count">1 of 2</span></div>
+    </div>
+  </div>
+  <div class="pop" style="top: 300px">
+    <div class="mark-pop" role="dialog" aria-label="Suggestion by Contradiction check" style="--mark-hue: var(--hue-violet)">
+      <div class="mark-pop-head"><span class="mark-pop-dot" data-kind="suggestion"></span><strong>Contradiction check</strong><span class="mark-pop-time">09:12</span></div>
+      <p class="mark-pop-why">Newer: <a class="link" href="#">Venue confirmed</a> (12 Dec)</p>
+      <p class="mark-pop-line">Venue: Town Hall</p>
+      <div class="mark-pop-foot"><button class="btn small">Update line</button><button class="btn-quiet small">Ignore</button><span class="mark-pop-count">2 of 2</span></div>
+    </div>
+  </div>`;
+
+const popB = `
+  <div class="pop" style="top: 150px">
+    <div class="mark-pop" role="dialog" aria-label="Suggestion by Link gardener" style="--mark-hue: var(--hue-violet)">
+      <div class="mark-pop-head"><span class="mark-pop-dot" data-kind="suggestion"></span><strong>Link “venue option” to Venue options</strong></div>
+      <div class="mark-pop-foot" style="margin-top:10px"><button class="btn small">Link</button><button class="btn-quiet small">Ignore</button><span class="mark-pop-count">1 of 2</span></div>
+    </div>
+  </div>
+  <div class="pop" style="top: 300px">
+    <div class="mark-pop" role="dialog" aria-label="Suggestion by Contradiction check" style="--mark-hue: var(--hue-violet)">
+      <div class="mark-pop-head"><span class="mark-pop-dot" data-kind="suggestion"></span><strong>Newer: Venue confirmed (12 Dec)</strong></div>
+      <p class="mark-pop-what"><s style="color:var(--ink-2)">TBD</s> Town Hall</p>
+      <div class="mark-pop-foot"><button class="btn small">Update line</button><button class="btn-quiet small">Ignore</button><span class="mark-pop-count">2 of 2</span></div>
+    </div>
+  </div>`;
+
+const rowsA = `
+  <li><div class="marks-row" style="cursor:default"><span class="mark-pop-dot" data-kind="suggestion" style="--mark-hue: var(--hue-violet)"></span>
+    <span class="marks-row-text"><span><strong>Link gardener</strong> Link “venue option” to Venue options</span><span class="marks-row-where">Ask Priya which venue option takes 120…</span>
+    <span class="row-actions"><button class="btn small">Link</button><button class="btn-quiet small">Ignore</button></span></span></div></li>
+  <li><div class="marks-row" style="cursor:default"><span class="mark-pop-dot" data-kind="suggestion" style="--mark-hue: var(--hue-violet)"></span>
+    <span class="marks-row-text"><span><strong>Contradiction check</strong> Newer: Venue confirmed (12 Dec)</span><span class="marks-row-where">Venue: TBD → Town Hall</span>
+    <span class="row-actions"><button class="btn small">Update line</button><button class="btn-quiet small">Ignore</button></span></span></div></li>`;
+
+const check = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12l5 5L20 7"/></svg>`;
+const cross = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6L6 18"/></svg>`;
+const rowsB = `
+  <li style="display:flex;align-items:center"><button class="marks-row"><span class="mark-pop-dot" data-kind="suggestion" style="--mark-hue: var(--hue-violet)"></span>
+    <span class="marks-row-text"><span><strong>Link gardener</strong> Link “venue option” to Venue options</span><span class="marks-row-where">Ask Priya which venue option takes 120…</span></span></button>
+    <button class="icon44" aria-label="Link">${check}</button><button class="icon44" aria-label="Ignore">${cross}</button></li>
+  <li style="display:flex;align-items:center"><button class="marks-row"><span class="mark-pop-dot" data-kind="suggestion" style="--mark-hue: var(--hue-violet)"></span>
+    <span class="marks-row-text"><span><strong>Contradiction check</strong> Newer: Venue confirmed (12 Dec)</span><span class="marks-row-where">Venue: TBD → Town Hall</span></span></button>
+    <button class="icon44" aria-label="Update line">${check}</button><button class="icon44" aria-label="Ignore">${cross}</button></li>`;
+
+const sheet = (rows) => `
+  <div class="sheet" role="dialog" aria-label="2 changes"><div class="sheet-grip"></div>
+    <div class="sheet-head"><h2>2 changes</h2></div>
+    <ul class="marks-list">${rows}</ul></div>`;
+
+frame.innerHTML = note + (narrow ? sheet(v === "a" ? rowsA : rowsB) : (v === "a" ? popA : popB));
+</script>
+</body>
+</html>

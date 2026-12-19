@@ -1,0 +1,24 @@
+{
+  "slug": "link-gardener",
+  "name": "Link gardener",
+  "kind": "notes",
+  "description": "Links mentions of other notes in changed notes",
+  "tier": "auto",
+  "workflows": [
+    {
+      "id": "link_gardener",
+      "purpose": "run “Link gardener”",
+      "name": "Link gardener",
+      "instructions": null,
+      "tool": "notes_garden_links",
+      "tool_arguments": {},
+      "saves": true,
+      "fetches": false,
+      "runs_on": "server",
+      "trigger": "interval",
+      "every_hours": 1,
+      "starts": [{ "kind": "interval", "every_hours": 1 }],
+      "conditions": null
+    }
+  ]
+}

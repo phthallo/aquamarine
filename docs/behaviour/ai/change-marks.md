@@ -135,10 +135,10 @@ The member is left with the note as it was before the action, or, after "Undo", 
 
 - A change whose block the member deleted afterwards has no block to sit on, so its mark goes on the note's first block.
 - A seen suggestion keeps a fainter ring until it is added or dismissed.
-- The button disappears when only a seen suggestion is left, though the ring stays in the margin.
+- On a wide note, the button disappears when only a seen suggestion is left, though the ring stays in the margin. A narrow note has no margin, so its button stays while a suggestion waits.
 - A narrow note has no marks, tint or underline. The sheet is the only view.
 - The tree dot counts only changes from the last 30 days.
-- A note with no wide margin and no unseen changes has no button.
+- A note with no wide margin, no unseen changes and no waiting suggestion has no button.
 - Tasks and events changed by agents have no marks. `notes_create` makes a new note and gets no block marks.
 
 ## Open questions and verification
@@ -147,7 +147,7 @@ The member is left with the note as it was before the action, or, after "Undo", 
 - Changes the app applies itself to encrypted notes happen on the device and are not covered.
 - `notes_append` by date is not covered by edit etiquette.
 - Contract cases in `crates/aquamarine-contract/tests/cases/marks.rs`: `marks/an-open-note-holds-an-agents-write`, `marks/a-note-changed-while-held-gets-a-proposal`, `marks/a-locked-note-waits-for-the-other-run`, `marks/a-finished-run-leaves-the-note-to-the-next`, `marks/a-later-step-waits-for-an-open-note`. Server unit tests in `crates/aquamarine-server/src/routes/ai/etiquette.rs`.
-- Vitest `clients/app/test/change_marks.test.ts`: block reading, added words, attribution across two changes, suggestions and encrypted-note changes. `clients/app/test/note_marks.test.tsx`: the button's count and list on a narrow note, seen on open, "Undo all" newest first, and no button when only a seen suggestion is left.
+- Vitest `clients/app/test/change_marks.test.ts`: block reading, added words, attribution across two changes, suggestions and encrypted-note changes. `clients/app/test/note_marks.test.tsx`: the button's count and list on a narrow note, seen on open, "Undo all" newest first, and the button kept while a seen suggestion waits.
 - Not covered by tests: the wide-margin marks, the popover and J and K (they need real layout and were checked with drive screenshots), the tree dot, the viewing report, and an anchored AI card stepping past an open popover (the drive run only produced a free card, which sat clear of the popover).
 - Main code: `crates/aquamarine-server/src/routes/ai/etiquette.rs`, `crates/aquamarine-server/src/routes/marks.rs`, migration `20261219110000_create_change_marks.sql`, `clients/app/src/editor/marks.ts`, `clients/app/src/screens/note_marks.tsx`, `note_marks_load.ts`, the tree dot in `clients/app/src/screens/page_tree.tsx`.
 

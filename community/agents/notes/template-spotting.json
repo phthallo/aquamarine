@@ -1,0 +1,24 @@
+{
+  "slug": "template-spotting",
+  "name": "Template spotting",
+  "kind": "notes",
+  "description": "Offers a template when three notes share headings",
+  "tier": "ask",
+  "workflows": [
+    {
+      "id": "template_spotting",
+      "purpose": "run “Template spotting”",
+      "name": "Template spotting",
+      "instructions": null,
+      "tool": "notes_spot_templates",
+      "tool_arguments": {},
+      "saves": false,
+      "fetches": false,
+      "runs_on": "server",
+      "trigger": "interval",
+      "every_hours": 6,
+      "starts": [{ "kind": "interval", "every_hours": 6 }],
+      "conditions": null
+    }
+  ]
+}

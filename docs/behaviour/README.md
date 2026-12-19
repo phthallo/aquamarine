@@ -249,6 +249,7 @@ Documents are grouped by how the user meets them. Each line is one planned docum
 - ai/ai-bar.md: asking the AI (Ctrl+J), cards beside what they are about on wide windows, the answer card above the composer on narrow ones, a conversation.
 - ai/proposed-actions.md: actions the AI proposes, applying and undoing them.
 - ai/change-marks.md: marks beside notes' blocks that the member's agents, workflows and MCP clients changed, the popover with "Undo", the "Changes" button and sheet, the Notes tree dot, and edit etiquette for writes to records in use.
+- ai/notes-agents.md: the link gardener, contradiction check, distiller and template spotting, which run rule passes over notes with no model and propose links, line updates, gathered daily-note lines and templates.
 - ai/drafts.md: notes the assistant makes on request, saved at once as drafts with "Keep" and "Discard".
 - ai/context-now.md: the `context_now` tool (presence, the screen on show, Now and next, focus, what changed since the member was last around, the Needs-you count) and the "Share context" switch for MCP tokens.
 - ai/models-and-servers.md: choosing a provider and model, adding MCP servers for the AI.
@@ -407,6 +408,7 @@ Each kept test in the [test purge](../rewrite/test-purge.md) is linked from the 
 | ai/change-marks | drafted |
 | ai/agents-screen | drafted |
 | ai/reviewer | drafted |
+| ai/notes-agents | drafted |
 | ai/drafts | drafted |
 | ai/context-now | drafted |
 | ai/models-and-servers | drafted |

@@ -9,5 +9,9 @@
   { "slug": "pre-reading", "name": "Pre-reading", "kind": "research", "path": "research/pre-reading.json" },
   { "slug": "page-watchers", "name": "Page watchers", "kind": "research", "path": "research/page-watchers.json" },
   { "slug": "kickoff", "name": "Kickoff", "kind": "research", "path": "research/kickoff.json" },
-  { "slug": "reading-digest", "name": "Reading digest", "kind": "research", "path": "research/reading-digest.json" }
+  { "slug": "reading-digest", "name": "Reading digest", "kind": "research", "path": "research/reading-digest.json" },
+  { "slug": "link-gardener", "name": "Link gardener", "kind": "notes", "path": "notes/link-gardener.json" },
+  { "slug": "contradiction-check", "name": "Contradiction check", "kind": "notes", "path": "notes/contradiction-check.json" },
+  { "slug": "distiller", "name": "Distiller", "kind": "notes", "path": "notes/distiller.json" },
+  { "slug": "template-spotting", "name": "Template spotting", "kind": "notes", "path": "notes/template-spotting.json" }
 ]
