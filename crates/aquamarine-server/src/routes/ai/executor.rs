@@ -17,7 +17,7 @@ use super::actions::{
 use super::extension_tools;
 use super::toolbox::{RESULT_LIMIT, Tool, adds_to_note, seals_note, workspace_tool};
 use super::workspace::{self, SealedEvent, Writes};
-use super::{internal, servers};
+use super::{internal, merges, servers};
 use crate::auth::Session;
 use crate::changes::Changes;
 use crate::key_ring::KeySource;
@@ -714,7 +714,9 @@ async fn run_workspace(
         Some(_) => "",
         None => name,
     };
-    let mut undo = before.or_else(|| created(made, reply.structured.as_ref()));
+    let mut undo = before
+        .or_else(|| writes.undo.take())
+        .or_else(|| created(made, reply.structured.as_ref()));
     if name == "tasks_complete"
         && let Some(Value::Object(fields)) = undo.as_mut()
     {
@@ -1008,7 +1010,7 @@ async fn tag_names(
 }
 
 /// `PAGE_ATTRS` and `tag_names`.
-async fn page_attrs(conn: &mut PgConnection, id: Uuid) -> Result<Value, sqlx::Error> {
+pub(super) async fn page_attrs(conn: &mut PgConnection, id: Uuid) -> Result<Value, sqlx::Error> {
     let row =
         sqlx::query("SELECT title, body, parent_id, position, favorite FROM pages WHERE id = $1")
             .bind(id)
@@ -1025,7 +1027,10 @@ async fn page_attrs(conn: &mut PgConnection, id: Uuid) -> Result<Value, sqlx::Er
 }
 
 /// `TASK_ATTRS` and `tag_names`.
-async fn task_attrs(conn: &mut PgConnection, task: &tasks::Stored) -> Result<Value, sqlx::Error> {
+pub(super) async fn task_attrs(
+    conn: &mut PgConnection,
+    task: &tasks::Stored,
+) -> Result<Value, sqlx::Error> {
     let f = &task.f;
     Ok(json!({
         "title": f.title,
@@ -1288,6 +1293,57 @@ fn uuids(value: Option<&Value>) -> Vec<Uuid> {
 /// included on their own because a tag edit leaves `updated_at` alone.
 /// `None` when the record is gone.
 async fn stamp(conn: &mut PgConnection, ws: &Ws, undo: &Value) -> Result<Option<String>, ApiError> {
+    let records = if undo.get("kind").and_then(Value::as_str) == Some(merges::MANY) {
+        // Each part that keeps a stamp; one whose record is gone makes the
+        // whole undo gone.
+        let mut all = Vec::new();
+        for step in undo["steps"].as_array().into_iter().flatten() {
+            if !stamped_kind(step) {
+                continue;
+            }
+            match Box::pin(stamp_records(conn, ws, step)).await? {
+                Some(records) => all.extend(records),
+                None => return Ok(None),
+            }
+        }
+        all
+    } else {
+        match stamp_records(conn, ws, undo).await? {
+            Some(records) => records,
+            None => return Ok(None),
+        }
+    };
+    let text = serde_json::to_string(&records).unwrap_or_default();
+    Ok(Some(format!("{:x}", Sha256::digest(text.as_bytes()))))
+}
+
+/// Whether [`stamp_records`] stamps an undo of this kind.
+fn stamped_kind(undo: &Value) -> bool {
+    matches!(
+        undo.get("kind").and_then(Value::as_str),
+        Some(
+            "page"
+                | "unarchive"
+                | "archive_page"
+                | "task"
+                | "destroy_task"
+                | "project"
+                | "destroy_project"
+                | "event"
+                | "destroy_event"
+                | "extension_record"
+                | "destroy_extension_record"
+        )
+    )
+}
+
+/// The records [`stamp`] digests for one undo; `None` when it keeps no
+/// stamp or its record is gone.
+async fn stamp_records(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    undo: &Value,
+) -> Result<Option<Vec<Value>>, ApiError> {
     let (table, record_type) = match undo.get("kind").and_then(Value::as_str) {
         Some("page" | "unarchive" | "archive_page") => ("pages", "Page"),
         Some("task" | "destroy_task") => ("tasks", "Task"),
@@ -1325,8 +1381,7 @@ async fn stamp(conn: &mut PgConnection, ws: &Ws, undo: &Value) -> Result<Option<
     if !spawned.is_empty() {
         records.extend(stamped(conn, ws, "tasks", "Task", &spawned).await?);
     }
-    let text = serde_json::to_string(&records).unwrap_or_default();
-    Ok(Some(format!("{:x}", Sha256::digest(text.as_bytes()))))
+    Ok(Some(records))
 }
 
 /// `[id, updated_at.iso8601(6), parent_id, tag_names]` for each record found,
@@ -1669,7 +1724,16 @@ async fn revert(
             calendar::destroy_event(conn, changes, account, ws.zone, &id, None).await?;
         }
         Some("recreate_event") => recreate_event(conn, ws, changes, undo, &attrs).await?,
+        // A merge's parts, last first.
+        Some(merges::MANY) => {
+            for step in undo["steps"].as_array().into_iter().flatten().rev() {
+                Box::pin(revert(conn, ws, changes, announced, step)).await?;
+            }
+        }
         _ => {
+            if merges::revert(conn, account, changes, undo).await? {
+                return Ok(());
+            }
             if !extension_tools::revert(conn, account, ws.zone, changes, undo).await? {
                 return Err(refused("This change cannot be undone."));
             }

@@ -2,7 +2,7 @@
 
 ## Summary
 
-Four standing agents look after notes without a model: the link gardener, the contradiction check, the distiller and template spotting. Each is a workflow whose one tool is a rule pass, so it runs with "Use AI" off, and no note text reaches an AI provider. A pass reads the notes the server can read and proposes changes in its run's change set. What it proposes shows as a suggestion mark in the note's margin ([change marks](change-marks.md)) or as a card in [Needs you](../today/needs-you.md), depending on the kind of change and the agent's tier ([agents screen](agents-screen.md)).
+Six standing agents look after notes without a model: the link gardener, the contradiction check, the distiller, template spotting, the merge finder, and homes and tags. Each is a workflow whose one tool is a rule pass, so it runs with "Use AI" off, and no note text reaches an AI provider. A pass reads the notes the server can read and proposes changes in its run's change set. What it proposes shows as a suggestion mark in the note's margin ([change marks](change-marks.md)) or as a card in [Needs you](../today/needs-you.md), depending on the kind of change and the agent's tier ([agents screen](agents-screen.md)).
 
 The packs are in `community/agents/notes/` and listed in `community/agents/index.json`. Installing a pack as an agent is not part of this work.
 
@@ -14,6 +14,8 @@ The packs are in `community/agents/notes/` and listed in `community/agents/index
 | Contradiction check | `contradiction-check` | Daily at 06:00 | Suggest | A line whose day has passed, or a "to be decided" line that a newer note settles | Suggestion marks |
 | Distiller | `distiller` | Sundays at 17:00 | Ask | Daily-note lines added to the note they link or tag, under "From daily notes" | Needs you, then a mark on the note |
 | Template spotting | `template-spotting` | Every 6 hours | Ask | A template made from three or more notes with the same headings | Needs you |
+| Merge finder | `merge-finder` | Daily at 03:00 | Ask | Two notes, or two open tasks, merged into one | Needs you |
+| Homes and tags | `homes-and-tags` | Sundays at 17:30 | Ask | A folder and links for a note with neither, and near-duplicate tags merged | Needs you |
 
 The plan gives template spotting the Suggest tier. Suggest keeps proposals out of Needs you and shows them only as marks on the note they change, and a new template changes no note, so the pack starts on Ask so that the offer can be seen.
 
@@ -43,6 +45,33 @@ Each Sunday it reads the last 7 days' daily notes. A line that links to a note (
 
 Each run reads the notes changed in the last 90 days. Notes with two or more headings that match, ignoring case, punctuation, numbers and day and month names, form a group. Three or more notes in a group make an offer: a note titled after the first heading ("Standup template"), whose body is the headings of the newest note with its date written as `{{date}}`, marked as a template ([templates](../notes/templates.md)). A structure that an existing template has, or that was offered once, is not offered again.
 
+## The merge finder
+
+Each run compares the notes changed since its last run (every note, on the first run) with the 2,000 notes changed most recently, and the open tasks likewise. Daily notes, templates, drafts, archived and encrypted notes are left out, and so are repeating and done tasks.
+
+- **Same title.** The same words with case, punctuation and spacing aside ("Venue options", " venue OPTIONS.", "Venue: options"), with at most one word written another way: a plural ("Party idea", "Party ideas") or, for a word of 5 letters or more with the same first letter, one letter off ("Venue optoins"). Different numbers never match ("Week 1 notes", "Week 2 notes"), and neither do short words a letter apart ("Call mum", "Call mom"; "Fix bug A", "Fix bug B").
+- **Text inside another.** 80% or more of one note's runs of five words are in the other, for a note of 20 words or more. Case and punctuation don't count.
+- **Which stays.** The note that holds the other; otherwise the older one. For tasks, the older one.
+- **Notes merge** (`notes_merge`). The note that stays gets the other's lines it doesn't have yet, after its own text: a line it already has (list marker, case and punctuation aside), the other's frontmatter and a first heading that repeats a title stay behind, and a code block moves whole. It also gets the other's tags, its folder when it has none, and the tasks attached to it. Links to the merged note in other notes (`[[Hall booking]]`, `[[Hall booking|the booking]]`, `[[Hall booking#Prices]]`, embeds and Markdown links to its file) point at the note that stays, with the words the reader sees kept. The merged note is archived.
+- **Tasks merge** (`tasks_merge`). The task that stays gets the other's notes lines, tags and subtasks; tasks that waited on the other wait on it; time blocks and focus sessions move to it. The other task is deleted, not completed, so it doesn't count as done.
+- **The card.** "Merge “Hall booking” into “Hackathon plan”: 1 line moves, 1 link changes", or "nothing new to move". Task cards read "Merge task “book venue.” into “Book venue”".
+- **Limits.** At most 20 merges a run. A pair proposed once is never proposed again, whatever became of it. A published note is not merged into another.
+
+## Homes and tags
+
+Each Sunday it looks for notes with no home and tags written two ways.
+
+- **No home.** A note at least 7 days old at the top level, with no links to or from it and no tags. Its closest notes are those that share at least 3 words that say what a note is about (3 letters or more, not common words, plurals folded) and a fifth of those words. The folder that at least 2 of its 5 closest notes share, and more of them than any other folder, is proposed with `notes_move` ("Move “Hackathon catering” into Events"). Its 3 closest notes are proposed as a line added to its end with `notes_append`, "Related: [[Hackathon venue]], [[Hackathon judges]]", written as Markdown links when the workspace writes those. A note with nothing close gets nothing. At most 20 notes a run, and a note is proposed once.
+- **Tags written two ways.** Tags that differ only in case, `-`, `_`, `.` or spaces ("to-read", "toread", "To Read"), a plural ("meeting", "meetings"; "party", "parties") or, for tags of 5 letters or more with the same first letter, one letter ("projcet"). Tags whose digits differ stay apart ("q1", "q2"), as do short ones ("work", "word"). Of each group, the tag on the most records stays, the oldest on a tie. Each other one gets a `tags_merge`: "Merge tag “#meeting” into “#meetings”: 1 record". Merging tags every record with the tag that stays, rewrites `#meeting` in note text, frontmatter and task titles, and deletes the other tag. A pair is proposed once.
+
+## Merges and Undo
+
+One Undo on a merge puts back everything it changed: the note that stayed, every note whose link was rewritten, the moved tasks, and the merged note, out of the archive. Undoing a task merge brings the deleted task back with its id, tags and subtasks, and tasks wait on it again. Undoing a tag merge makes the tag again with its colour, its records and the text it had. If any of those was edited after the merge, Undo is refused with "This was edited after the change, so undo would lose that edit.", and nothing is undone.
+
+## Other members' records
+
+The merge finder, and homes and tags, leave alone a note or task that another member of the workspace edited in the last 24 hours: no merge or home is proposed for it, and a tag on one of them is not merged. The next run after the day is over proposes it.
+
 ## The reply and Activity
 
 A pass's run reply reads "2 saved, 1 waiting for you.", or "Nothing to change.". Where notes are end-to-end encrypted it adds "N encrypted notes skipped.". Every proposal is a change in the run's change set, with Undo in [Activity](../shell/activity.md).
@@ -53,10 +82,10 @@ A pass's run reply reads "2 saved, 1 waiting for you.", or "Nothing to change.".
 |---|---|
 | Tier Off | The workflow is off. Nothing runs. |
 | Tier Suggest | Nothing is saved, and nothing shows in Needs you. Line suggestions and distiller offers show as marks on their note. A template offer changes no note, so it shows nowhere; the pack starts on Ask for that reason. |
-| Tier Ask | Nothing is saved. Line suggestions show as marks. Distiller and template offers wait in Needs you. |
-| Tier Auto | Exact links, distiller entries and templates are saved. Near links and line updates still wait as marks. |
+| Tier Ask | Nothing is saved. Line suggestions show as marks. Distiller, template, merge, home and tag offers wait in Needs you. |
+| Tier Auto | Exact links, distiller entries, templates, merges, homes and tag merges are saved. Near links and line updates still wait as marks. |
 | AI off | No change. The passes use no model. |
-| Encrypted notes | Sealed notes are skipped and counted in the reply. |
+| Encrypted notes | Sealed notes are skipped and counted in the reply. Where notes are end-to-end encrypted, `notes_merge` and `tags_merge` are not offered at all, since the server can't rewrite the text. |
 | Link style | Wikilinks or Markdown links, as the workspace writes them. |
 | Narrow note, phone | No margin, so the Changes button stays while a suggestion waits, even one seen on another device. Its sheet lists each suggestion with its reason and its own "Link" or "Update line" and "Ignore" buttons. |
 
@@ -70,7 +99,9 @@ A pass's run reply reads "2 saved, 1 waiting for you.", or "Nothing to change.".
 
 **Encryption.** The server cannot read sealed notes, so it skips them. The same rules are in `aquamarine-core` and exported by the wasm build, so that a device can run them later. Running the passes on a device is not built yet.
 
-**MCP.** The passes are not MCP tools. `notes_replace_line` is a tool of the app's own AI only.
+**MCP.** The passes are not MCP tools. `notes_replace_line`, `notes_merge`, `tasks_merge` and `tags_merge` are tools of the app's own AI only.
+
+**Reviewer.** Merge, home and tag changes go through the [Reviewer](reviewer.md) like any agent's set: a merge whose surviving note or task was archived, deleted or edited by a member since the run gets the Reviewer's stale reason, and is held back when the Reviewer is on Auto.
 
 ## Edge cases
 
@@ -82,7 +113,8 @@ A pass's run reply reads "2 saved, 1 waiting for you.", or "Nothing to change.".
 ## Open questions and verification
 
 - Not built: running the passes on a device for sealed notes, and linking people and projects.
-- Core variant tables: `crates/aquamarine-core/src/note_agents/` (links, stale, distil, templates, overlap).
+- Core variant tables: `crates/aquamarine-core/src/note_agents/` (links, stale, distil, templates, overlap, merge: titles, tags, moved lines, rewritten links, homes).
+- Contract cases for G17 and G20: `notes-agents/a-note-inside-another-merges-and-undo-restores-every-note`, `notes-agents/tasks-with-one-title-merge-and-undo-brings-the-deleted-task-back`, `notes-agents/a-note-another-member-just-edited-is-not-merged`, `notes-agents/a-homeless-note-gets-a-folder-and-links`, `notes-agents/near-duplicate-tags-merge-and-undo-splits-them-again`.
 - Server unit tests: `crates/aquamarine-server/src/routes/ai/rule_passes.rs`, including that every pack in `community/agents` is indexed and its workflows name real tools and starts.
 - Contract cases in `crates/aquamarine-contract/tests/cases/notes_agents.rs`: `notes-agents/exact-links-save-and-near-ones-wait-in-the-margin`, `notes-agents/a-newer-linked-note-settles-a-tbd-line`, `notes-agents/three-notes-with-one-structure-offer-a-template`.
 - Vitest `clients/app/test/note_marks.test.tsx`: "decides a notes agent's line suggestion from its row, in its own words".

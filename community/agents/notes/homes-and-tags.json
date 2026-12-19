@@ -1,0 +1,25 @@
+{
+  "slug": "homes-and-tags",
+  "name": "Homes and tags",
+  "kind": "notes",
+  "description": "Files notes with no home and merges near-duplicate tags",
+  "tier": "ask",
+  "workflows": [
+    {
+      "id": "homes_and_tags",
+      "purpose": "run “Homes and tags”",
+      "name": "Homes and tags",
+      "instructions": null,
+      "tool": "notes_find_homes",
+      "tool_arguments": {},
+      "saves": false,
+      "fetches": false,
+      "runs_on": "server",
+      "trigger": "schedule",
+      "days": "SU",
+      "run_at": "17:30",
+      "starts": [{ "kind": "schedule", "days": "SU", "run_at": "17:30" }],
+      "conditions": null
+    }
+  ]
+}

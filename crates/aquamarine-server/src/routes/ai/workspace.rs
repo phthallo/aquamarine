@@ -55,6 +55,9 @@ pub(super) struct Writes {
     /// The member the tools run for: a task they make is theirs in a shared
     /// workspace, and `tasks_list` lists theirs unless asked for others'.
     pub(super) user: Option<Uuid>,
+    /// The undo of a write that changes several records, which only the
+    /// tool knows (`merges.rs`); the executor keeps it with the change.
+    pub(super) undo: Option<Value>,
 }
 
 impl Writes {
@@ -64,6 +67,7 @@ impl Writes {
             announce: Vec::new(),
             author: None,
             user: None,
+            undo: None,
         }
     }
 
@@ -135,6 +139,9 @@ pub(super) const AI_TOOLS: &[&str] = &[
     "notes_check_watches",
     "notes_reading_digest",
     super::rule_passes::REPLACE_LINE,
+    super::merges::NOTES_MERGE,
+    super::merges::TASKS_MERGE,
+    super::merges::TAGS_MERGE,
 ];
 /// Tells the member a run works for something, as a notification; it
 /// changes nothing in the workspace.
@@ -806,6 +813,36 @@ pub(super) fn tools() -> Vec<Tool> {
                 "link": { "type": "string", "description": "The title of the note the new text links to, when that is the change" },
             }),
             &["id", "line", "text"],
+        ),
+        tool(
+            super::merges::NOTES_MERGE,
+            "write:notes",
+            "Merge the note `from` into the note `id`: the lines `id` lacks move to its end, with `from`'s tags, folder (when `id` has none) and tasks; links to `from` in other notes point at `id`; `from` is archived.",
+            json!({
+                "id": { "type": "string", "description": "The note that stays" },
+                "from": { "type": "string", "description": "The note merged into it, then archived" },
+            }),
+            &["id", "from"],
+        ),
+        tool(
+            super::merges::TASKS_MERGE,
+            "write:tasks",
+            "Merge the task `from` into the task `id`: its notes, tags and subtasks move to `id`, tasks it blocked wait on `id`, and `from` is deleted.",
+            json!({
+                "id": { "type": "string", "description": "The task that stays" },
+                "from": { "type": "string", "description": "The task merged into it, then deleted" },
+            }),
+            &["id", "from"],
+        ),
+        tool(
+            super::merges::TAGS_MERGE,
+            "write:tags",
+            "Merge the tag `from` into the tag `into`: every record tagged `from` is tagged `into`, `#from` in note text and task titles reads `#into`, and `from` is deleted.",
+            json!({
+                "from": { "type": "string", "description": "The tag's name, without #" },
+                "into": { "type": "string", "description": "The tag that stays, without #" },
+            }),
+            &["from", "into"],
         ),
     ]
 }
@@ -2116,6 +2153,9 @@ async fn result(
             )
             .await?;
             opened_page(conn, ws, keys, page).await?
+        }
+        super::merges::NOTES_MERGE | super::merges::TASKS_MERGE | super::merges::TAGS_MERGE => {
+            super::merges::apply(conn, ws, keys, writes, name, args).await?
         }
         "notes_move" => {
             let page = find_id(conn, "pages", account, &id).await?;

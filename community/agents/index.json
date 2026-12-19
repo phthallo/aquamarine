@@ -13,5 +13,7 @@
   { "slug": "link-gardener", "name": "Link gardener", "kind": "notes", "path": "notes/link-gardener.json" },
   { "slug": "contradiction-check", "name": "Contradiction check", "kind": "notes", "path": "notes/contradiction-check.json" },
   { "slug": "distiller", "name": "Distiller", "kind": "notes", "path": "notes/distiller.json" },
-  { "slug": "template-spotting", "name": "Template spotting", "kind": "notes", "path": "notes/template-spotting.json" }
+  { "slug": "template-spotting", "name": "Template spotting", "kind": "notes", "path": "notes/template-spotting.json" },
+  { "slug": "merge-finder", "name": "Merge finder", "kind": "notes", "path": "notes/merge-finder.json" },
+  { "slug": "homes-and-tags", "name": "Homes and tags", "kind": "notes", "path": "notes/homes-and-tags.json" }
 ]

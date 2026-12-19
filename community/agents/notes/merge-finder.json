@@ -1,0 +1,25 @@
+{
+  "slug": "merge-finder",
+  "name": "Merge finder",
+  "kind": "notes",
+  "description": "Finds notes and tasks written twice and offers to merge them",
+  "tier": "ask",
+  "workflows": [
+    {
+      "id": "merge_finder",
+      "purpose": "run “Merge finder”",
+      "name": "Merge finder",
+      "instructions": null,
+      "tool": "notes_find_merges",
+      "tool_arguments": {},
+      "saves": false,
+      "fetches": false,
+      "runs_on": "server",
+      "trigger": "schedule",
+      "days": "daily",
+      "run_at": "03:00",
+      "starts": [{ "kind": "schedule", "days": "daily", "run_at": "03:00" }],
+      "conditions": null
+    }
+  ]
+}

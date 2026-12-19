@@ -50,11 +50,12 @@ pub(crate) fn target(tool: &str, arguments: &Value) -> Option<Target> {
         | "notes_upsert"
         | "notes_replace_section"
         | "notes_replace_line"
+        | "notes_merge"
         | "notes_add_card"
         | "notes_edit_canvas"
         | "notes_move" => "Page",
         "tasks_update" | "tasks_complete" | "tasks_reopen" | "tasks_pause" | "tasks_resume"
-        | "tasks_unschedule" => "Task",
+        | "tasks_unschedule" | "tasks_merge" => "Task",
         "events_update" => "CalendarEvent",
         _ => return None,
     };

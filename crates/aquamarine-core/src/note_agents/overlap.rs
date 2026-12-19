@@ -6,7 +6,9 @@ use super::words;
 
 const SHINGLE: usize = 5;
 
-fn shingles(text: &str) -> Vec<String> {
+/// The five-word runs of `text`, lower case, in order. Comparing many
+/// notes, read each note's once and compare the sets.
+pub fn shingles(text: &str) -> Vec<String> {
     let words: Vec<String> = words(text)
         .into_iter()
         .map(|(_, w)| w.to_lowercase())

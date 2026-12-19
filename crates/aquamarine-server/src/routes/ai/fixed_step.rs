@@ -80,6 +80,11 @@ const LABELS: &[(&str, &str)] = &[
         super::rule_passes::SPOT_TEMPLATES,
         "Offer templates for repeated notes",
     ),
+    (super::rule_passes::FIND_MERGES, "Find notes to merge"),
+    (
+        super::rule_passes::FIND_HOMES,
+        "Find homes for notes and merge tags",
+    ),
 ];
 
 /// Arguments of the workspace's tools that the form leaves out unless the

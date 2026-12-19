@@ -30,6 +30,10 @@ pub(crate) const GARDEN_LINKS: &str = "notes_garden_links";
 pub(crate) const CHECK_LINES: &str = "notes_check_lines";
 pub(crate) const DISTIL: &str = "notes_distil";
 pub(crate) const SPOT_TEMPLATES: &str = "notes_spot_templates";
+pub(crate) const FIND_MERGES: &str = "notes_find_merges";
+pub(crate) const FIND_HOMES: &str = "notes_find_homes";
+
+mod tidy;
 
 const PASSES: &[(&str, &str)] = &[
     (
@@ -47,6 +51,14 @@ const PASSES: &[(&str, &str)] = &[
     (
         SPOT_TEMPLATES,
         "When three or more notes share the same headings, offer a template made from them.",
+    ),
+    (
+        FIND_MERGES,
+        "Find notes or open tasks with the same title, and notes whose text is mostly inside another's, and propose merging each pair: the note that holds the other stays, otherwise the older one. At most 20 a run, and never a pair proposed before.",
+    ),
+    (
+        FIND_HOMES,
+        "For notes a week old with no folder, links or tags, propose the folder their closest notes share and links to those notes; propose merging tags that differ only in case, separators, a plural or one letter.",
     ),
 ];
 
@@ -257,6 +269,19 @@ pub(super) async fn run(
             (
                 distil(&mut conn, account, &run, time::today(ws.zone)).await?,
                 since,
+            )
+        }
+        // Both read the whole workspace, so every sealed note was skipped.
+        FIND_MERGES => (
+            tidy::find_merges(&mut conn, (user, account), &run, now).await?,
+            NaiveDateTime::default(),
+        ),
+        FIND_HOMES => {
+            let markdown =
+                crate::preferences::get(&workspace.preferences, "link_style") == json!("markdown");
+            (
+                tidy::find_homes(&mut conn, (user, account), &run, now, markdown).await?,
+                NaiveDateTime::default(),
             )
         }
         _ => {
@@ -926,7 +951,17 @@ mod tests {
     #[test]
     fn passes_are_tools_only_a_fixed_step_lists() {
         let names: Vec<String> = tools().into_iter().map(|t| t.name).collect();
-        assert_eq!(names, [GARDEN_LINKS, CHECK_LINES, DISTIL, SPOT_TEMPLATES]);
+        assert_eq!(
+            names,
+            [
+                GARDEN_LINKS,
+                CHECK_LINES,
+                DISTIL,
+                SPOT_TEMPLATES,
+                FIND_MERGES,
+                FIND_HOMES
+            ]
+        );
         let workspace: Vec<&str> = super::super::workspace::tools()
             .iter()
             .map(|t| t.name)

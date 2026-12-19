@@ -255,6 +255,31 @@ async fn retag(
     old: &str,
     new: Option<&str>,
 ) -> Result<(), ApiError> {
+    retag_logged(conn, changes, account, old, new)
+        .await
+        .map(|_| ())
+}
+
+/// A text [`retag_logged`] rewrote: its row and column, and what it read
+/// before and after.
+pub(crate) struct Rewritten {
+    pub(crate) table: &'static str,
+    pub(crate) column: &'static str,
+    pub(crate) id: Uuid,
+    pub(crate) before: Option<String>,
+    pub(crate) after: String,
+}
+
+/// [`retag`], answering each text it rewrote, so that a tag merge can put
+/// them back.
+pub(crate) async fn retag_logged(
+    conn: &mut PgConnection,
+    changes: &mut Changes,
+    account: Uuid,
+    old: &str,
+    new: Option<&str>,
+) -> Result<Vec<Rewritten>, ApiError> {
+    let mut log = Vec::new();
     // Read without a lock: each row is written only if it still holds what
     // was read here, so a note or task saved in the meantime is not
     // overwritten, and only the rows that change are locked.
@@ -281,8 +306,15 @@ async fn retag(
     };
     for (id, body) in pages {
         let edit = |b: &str| text::retag_body(b, old, new);
-        if rewrite(conn, &note, id, body, now, edit).await? {
+        if let Some((before, after)) = rewrite(conn, &note, id, body, now, edit).await? {
             changes.updated("Page", id);
+            log.push(Rewritten {
+                table: note.table,
+                column: note.column,
+                id,
+                before,
+                after,
+            });
         }
     }
     let task = TextColumn {
@@ -292,11 +324,18 @@ async fn retag(
     };
     for (id, title) in tasks {
         let edit = |t: &str| text::retag_inline(t, old, new);
-        if rewrite(conn, &task, id, title, now, edit).await? {
+        if let Some((before, after)) = rewrite(conn, &task, id, title, now, edit).await? {
             changes.updated("Task", id);
+            log.push(Rewritten {
+                table: task.table,
+                column: task.column,
+                id,
+                before,
+                after,
+            });
         }
     }
-    Ok(())
+    Ok(log)
 }
 
 /// How many times [`rewrite`] reads a row again after a save got there
@@ -312,10 +351,11 @@ struct TextColumn {
 }
 
 /// Writes `edit` of `read` to row `id` if the row still holds `read`, and
-/// otherwise reads it again, up to [`REWRITE_TRIES`] times. True when it was
-/// written; a row that is gone, sealed or unchanged by `edit` is left as it
-/// is. A row saved again on every try answers 409, so that the rename,
-/// rolled back, does not leave that row with the old tag in its text.
+/// otherwise reads it again, up to [`REWRITE_TRIES`] times. What it read
+/// and wrote, when it was written; a row that is gone, sealed or unchanged
+/// by `edit` is left as it is. A row saved again on every try answers 409,
+/// so that the rename, rolled back, does not leave that row with the old
+/// tag in its text.
 async fn rewrite(
     conn: &mut PgConnection,
     row: &TextColumn,
@@ -323,7 +363,7 @@ async fn rewrite(
     mut read: Option<String>,
     now: chrono::NaiveDateTime,
     edit: impl Fn(&str) -> Option<String>,
-) -> Result<bool, ApiError> {
+) -> Result<Option<(Option<String>, String)>, ApiError> {
     let TextColumn {
         table,
         column,
@@ -331,7 +371,7 @@ async fn rewrite(
     } = row;
     for _ in 0..REWRITE_TRIES {
         let Some(edited) = edit(read.as_deref().unwrap_or_default()) else {
-            return Ok(false);
+            return Ok(None);
         };
         let written = sqlx::query(&format!(
             "UPDATE {table} SET {column} = $2, updated_at = $3 \
@@ -345,7 +385,7 @@ async fn rewrite(
         .await?
         .rows_affected();
         if written > 0 {
-            return Ok(true);
+            return Ok(Some((read, edited)));
         }
         let again: Option<Option<String>> = sqlx::query_scalar(&format!(
             "SELECT {column} FROM {table} WHERE id = $1 {plain}"
@@ -354,7 +394,7 @@ async fn rewrite(
         .fetch_optional(&mut *conn)
         .await?;
         let Some(again) = again else {
-            return Ok(false);
+            return Ok(None);
         };
         read = again;
     }

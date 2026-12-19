@@ -9,13 +9,18 @@ use std::ops::Range;
 
 mod distil;
 mod links;
+mod merge;
 mod overlap;
 mod stale;
 mod templates;
 
 pub use distil::{Daily, Distilled, SECTION as DISTIL_SECTION, Topic, distil};
 pub use links::{LinkEdit, LinkOptions, Target, link_mentions};
-pub use overlap::shingle_overlap;
+pub use merge::{
+    Home, Homes, Merged, Neighbour, TagMerge, TagUse, merge_body, near_tags, relink, same_title,
+    suggest_home, tag_key, tag_merges, title_key,
+};
+pub use overlap::{shingle_overlap, shingles};
 pub use stale::{LineEdit, Newer, stale_lines};
 pub use templates::{DATE_PLACEHOLDER, heading_signature, template_body};
 

@@ -25,6 +25,7 @@ mod extension_tools;
 pub(crate) mod fixed_step;
 mod history;
 mod mcp;
+pub(crate) mod merges;
 pub(crate) mod oauth;
 pub mod onboarding;
 pub mod people;

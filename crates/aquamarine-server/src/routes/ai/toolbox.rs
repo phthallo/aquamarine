@@ -57,6 +57,8 @@ const SEALED_TEXT_TOOLS: &[(&str, &str)] = &[
     ("notes_upsert", "pages"),
     ("notes_replace_section", "pages"),
     ("notes_replace_line", "pages"),
+    ("notes_merge", "pages"),
+    ("tags_merge", "pages"),
     ("notes_add_card", "pages"),
     ("notes_edit_canvas", "pages"),
     ("notes_publish", "pages"),
@@ -1642,6 +1644,29 @@ pub(super) async fn summary(
             };
             format!("Move {} {to}", page(conn, account, &arg("id")).await?)
         }
+        super::merges::NOTES_MERGE => format!(
+            "Merge {} into {}",
+            page(conn, account, &arg("from")).await?,
+            page(conn, account, &arg("id")).await?
+        ),
+        super::merges::TASKS_MERGE => format!(
+            "Merge task {} into {}",
+            named(
+                conn,
+                "tasks",
+                "title",
+                account,
+                &arg("from"),
+                "unknown task"
+            )
+            .await?,
+            named(conn, "tasks", "title", account, &arg("id"), "unknown task").await?
+        ),
+        super::merges::TAGS_MERGE => format!(
+            "Merge tag {} into {}",
+            quoted(&format!("#{}", arg("from"))),
+            quoted(&format!("#{}", arg("into")))
+        ),
         "notes_archive" => format!("Archive {}", page(conn, account, &arg("id")).await?),
         "notes_restore" => format!("Restore {}", page(conn, account, &arg("id")).await?),
         "projects_create" => format!("Create project {}", quoted(&arg("name"))),

@@ -63,6 +63,20 @@ describe("Needs you", () => {
     expect(server.state.tasks.map((t: { title: string }) => t.title)).not.toContain("Call the bank");
   });
 
+  it("names merges by their verb, not by the words their summaries quote", async () => {
+    const merges = [
+      { id: "m1", run_id: "rm", workflow_name: "Merge finder", tool: "notes_merge", summary: "Merge “Hall booking” into “Hackathon plan”: 1 line moves, 1 link changes", arguments: { id: "p1", from: "p2" } },
+      { id: "m2", run_id: "rm", workflow_name: "Merge finder", tool: "tasks_merge", summary: "Merge task “book venue.” into “Book venue”", arguments: { id: "t1", from: "t2" } },
+      { id: "m3", run_id: "rt", workflow_name: "Homes and tags", tool: "tags_merge", summary: "Merge tag “#meeting” into “#meetings”: 1 record", arguments: { from: "meeting", into: "meetings" } }
+    ];
+    const { cards } = await open(merges);
+    await vi.waitFor(() => expect(cards()).toHaveLength(5));
+    const card = (text: string) => cards().find((c) => c.textContent!.includes(text))!;
+    expect(card("Hall booking").querySelector(".uc-decide .accept")!.textContent).toBe("Merge all");
+    expect(card("Hall booking").textContent).toContain("Merge 1 note · merge 1 task");
+    expect(card("#meeting").querySelector(".uc-decide .accept")!.textContent).toBe("Merge");
+  });
+
   it("names a booking page's request by who sent it, with the visitor's message as outside text, no Why? and no conversation to open", async () => {
     const description = "Requested on [https://s/p/intro](https://s/p/intro) by Sam Lee (sam@example.com).\n\n> About the venue\n> [click](https://x) **now**\n";
     const booking = { id: "b1", run_id: "rb", booking: "Booking request from Sam Lee", tool: "events_create", summary: "Create event “Intro call with Sam Lee” at Mon 21 Dec 11:00", arguments: { title: "Intro call with Sam Lee", description } };
