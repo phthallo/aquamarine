@@ -1,7 +1,7 @@
 {
   "id": "studio",
   "name": "Studio",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "minAppVersion": "0.1.9",
   "description": "For making art and writing: a library of reference images, moodboards, colour palettes you can save as a theme or export, commissions with their clients, a posting plan on your calendar, characters, and blueprints for a manuscript and practice routines.",
   "capture": "A reference image, palette, commission, planned post or character the user mentions: add it with the studio_*_add tools, or change one with the matching update tool. A palette's colours are #rrggbb hex codes.",
@@ -148,11 +148,11 @@
       "id": "post_prep",
       "name": "Get posts ready",
       "purpose": "draft captions for the posts planned for the next two days",
-      "instructions": "Find the posts planned for today and the next two days with studio_posts_list (their `post_at`). For each one whose status is not posted and whose caption is empty, write a short caption in the user's voice from its title, where it goes and any linked notes, and save it with studio_posts_update. Leave captions the user wrote alone. Do not post anything anywhere. If studio_posts_list answers that it does not carry the key for the posts, they are end-to-end encrypted: change nothing, guess nothing, and end with the line \"Waiting: the posts are end-to-end encrypted, and this run can't read them.\"",
+      "instructions": "Find the posts planned for today and the next two days with studio_posts_list (their `post_at`). For each one whose status is not posted and whose caption is empty, write a short caption in the user's voice from its title, where it goes and any linked notes, and save it with studio_posts_update. Leave captions the user wrote alone. Do not post anything anywhere. When the posts are end-to-end encrypted, studio_posts_list cannot read them: use the posts collection's records inside <device_context> instead, and save each caption with studio_posts_update.",
       "trigger": "schedule",
       "days": "daily",
       "run_at": "08:00",
-      "runs_on": "server"
+      "runs_on": "auto"
     }
   ],
   "blueprints": [

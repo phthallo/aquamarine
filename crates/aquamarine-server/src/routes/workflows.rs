@@ -144,7 +144,8 @@ const NOT_STARTED: &str = "This workflow could not be started 3 times in a row. 
 const COLUMNS: &str = "w.id, w.name, w.instructions, w.saves, w.enabled, w.remote_server_ids, \
     w.fetches, w.failures, w.may_loop_client, w.tool, w.tool_arguments, w.steps, w.extension_id, \
     w.extension_key, w.runs_on, w.save_after_read, w.conditions, w.proposed_by, \
-    w.proposed_session_id, w.proposed_saves, w.proposed_fetches, w.send_rules, w.agent_id";
+    w.proposed_session_id, w.proposed_saves, w.proposed_fetches, w.send_rules, w.agent_id, \
+    w.runs_on_auto";
 
 /// Whether the owner of the workflow `w` turned on "Pause all background
 /// work" (`background_paused`).
@@ -259,6 +260,9 @@ struct Workflow {
     extension: Option<(String, String)>,
     /// `None` after a write that sent neither, which `problems` refuses.
     runs_on: Option<RunsOn>,
+    /// Its manifest says `runs_on: "auto"`: `runs_on` is where it runs now,
+    /// as [`resolve_auto`] last set it.
+    runs_on_auto: bool,
     /// Whether a run its device drives, once it has read encrypted notes,
     /// still saves changes outside encrypted collections at once.
     save_after_read: bool,
@@ -328,6 +332,7 @@ impl Workflow {
             may_loop: None,
             extension: None,
             runs_on: Some(RunsOn::Server),
+            runs_on_auto: false,
             save_after_read: false,
             proposal: None,
             agent_id: None,
@@ -365,6 +370,7 @@ impl Workflow {
                     source: "not server or device".into(),
                 }
             })?),
+            runs_on_auto: row.try_get("runs_on_auto")?,
             save_after_read: row.try_get("save_after_read")?,
             proposal: match row.try_get::<Option<String>, _>("proposed_by")? {
                 Some(by) => Some(Proposal {
@@ -546,6 +552,7 @@ fn json(row: &PgRow, starts: Vec<Start>, zone: Tz) -> Result<Value, sqlx::Error>
         "device_context": Value::Null,
         "waiting_for_device": row.try_get::<i64, _>("waiting_for_device")?,
         "runs_on": workflow.runs_on,
+        "runs_on_auto": workflow.runs_on_auto,
         "save_after_read": workflow.save_after_read,
         "send_rules": row.try_get::<Value, _>("send_rules")?,
         "proposed_by": workflow.proposal.as_ref().map(|p| &p.by),
@@ -2847,10 +2854,16 @@ fn from_manifest(entry: &Value) -> Result<(String, Workflow), Vec<String>> {
             "needs a purpose of at most {PURPOSE_LIMIT} characters"
         ));
     }
+    // "auto" may run on a device, so it is checked as "device" is.
+    let auto = fields.get("runs_on") == Some(&json!("auto"));
     let given = Params(
         MANIFEST_FIELDS
             .iter()
             .filter_map(|name| fields.get(*name).map(|v| (name.to_string(), v.clone())))
+            .map(|(name, v)| match (name.as_str(), auto) {
+                ("runs_on", true) => (name, json!("device")),
+                _ => (name, v),
+            })
             .collect(),
     );
     let mut workflow = Workflow::blank();
@@ -2861,6 +2874,11 @@ fn from_manifest(entry: &Value) -> Result<(String, Workflow), Vec<String>> {
     match workflow.assign(&given) {
         Ok(()) => problems.extend(workflow.problems()),
         Err(_) => problems.push("has a field of the wrong type".to_string()),
+    }
+    if auto {
+        // Where it runs is decided when it is set up ([`resolve_auto`]).
+        workflow.runs_on = Some(RunsOn::Server);
+        workflow.runs_on_auto = true;
     }
     if problems.is_empty() {
         Ok((key.to_string(), workflow))
@@ -2941,8 +2959,9 @@ async fn ensure(
     let now = time::now();
     let made: Option<Uuid> = sqlx::query_scalar(
         "INSERT INTO workflows (id, account_id, user_id, name, instructions, saves, enabled, \
-         runs_on, extension_id, extension_key, created_at, updated_at, extension_scopes) \
-         VALUES ($1, $2, $3, $4, $5, $6, true, $7, $8, $9, $10, $10, $11) \
+         runs_on, extension_id, extension_key, created_at, updated_at, extension_scopes, \
+         runs_on_auto) \
+         VALUES ($1, $2, $3, $4, $5, $6, true, $7, $8, $9, $10, $10, $11, $12) \
          ON CONFLICT (account_id, user_id, extension_id, extension_key) \
          WHERE extension_id IS NOT NULL DO NOTHING RETURNING id",
     )
@@ -2957,6 +2976,7 @@ async fn ensure(
     .bind(&key)
     .bind(now)
     .bind(&scopes)
+    .bind(workflow.runs_on_auto)
     .fetch_optional(&mut *tx)
     .await?;
     let id = match made {
@@ -3015,6 +3035,10 @@ async fn ensure(
             id
         }
     };
+    // Set up, or with other scopes that can reach other collections.
+    if workflow.runs_on_auto {
+        resolve_auto(&mut tx, &state.pool, ctx.account.id).await?;
+    }
     let (_, out) = find(&mut tx, &ctx, &id.to_string()).await?;
     tx.commit().await?;
     let status = if made.is_some() {
@@ -3052,8 +3076,12 @@ async fn pause_extension(
         .bind(&extension_id)
         .bind(&scopes)
         .bind(time::now())
-        .execute(&state.pool)
+        .execute(&mut *conn)
         .await?;
+        // Other scopes can reach other collections.
+        let mut tx = state.pool.begin().await?;
+        resolve_auto(&mut tx, &state.pool, ctx.account.id).await?;
+        tx.commit().await?;
         if raw(&sent.enabled).is_none() {
             return Ok(StatusCode::NO_CONTENT);
         }
@@ -3156,14 +3184,15 @@ pub(crate) async fn redeclare(
         let mut after = redeclared(&before, &declared);
         let zone = time::zone_of(&row.try_get("preferences")?);
         sqlx::query(
-            "UPDATE workflows SET name = $2, instructions = $3, runs_on = $4, updated_at = $5 \
-             WHERE id = $1",
+            "UPDATE workflows SET name = $2, instructions = $3, runs_on = $4, updated_at = $5, \
+             runs_on_auto = $6 WHERE id = $1",
         )
         .bind(after.id)
         .bind(&after.name)
         .bind(&after.instructions)
         .bind(after.runs_on.map(RunsOn::as_str))
         .bind(now)
+        .bind(after.runs_on_auto)
         .execute(&mut *conn)
         .await?;
         let starts = &mut after.starts;
@@ -3205,6 +3234,7 @@ fn redeclared(before: &Workflow, declared: &Workflow) -> Workflow {
     after.name = declared.name.clone();
     after.instructions = declared.instructions.clone();
     after.runs_on = declared.runs_on;
+    after.runs_on_auto = declared.runs_on_auto;
     after.starts = declared.starts.clone();
     for (start, kept) in after.starts.iter_mut().zip(&before.starts) {
         if start.kind == Kind::Schedule && kept.kind == Kind::Schedule {
@@ -3212,6 +3242,66 @@ fn redeclared(before: &Workflow, declared: &Workflow) -> Workflow {
         }
     }
     after
+}
+
+/// Sets where each `runs_on: "auto"` workflow of the workspace runs: on a
+/// device while any collection it reaches is end-to-end encrypted, so its
+/// runs can read that data, and on the server otherwise. Called wherever
+/// that can change; reads never call it.
+pub(crate) async fn resolve_auto(
+    conn: &mut PgConnection,
+    pool: &PgPool,
+    account: Uuid,
+) -> Result<(), ApiError> {
+    let rows: Vec<(Uuid, Uuid, String)> = sqlx::query_as(
+        "SELECT id, user_id, runs_on FROM workflows WHERE account_id = $1 AND runs_on_auto \
+         ORDER BY id FOR UPDATE",
+    )
+    .bind(account)
+    .fetch_all(&mut *conn)
+    .await?;
+    for (id, user, stored) in rows {
+        let reach = device_reach(conn, pool, account, user, id).await?;
+        let mut sealed = false;
+        for (extension, collection) in &reach.collections {
+            if encrypted(conn, account, extension, collection).await? {
+                sealed = true;
+                break;
+            }
+        }
+        let runs_on = if sealed {
+            RunsOn::Device
+        } else {
+            RunsOn::Server
+        };
+        if stored != runs_on.as_str() {
+            sqlx::query("UPDATE workflows SET runs_on = $2 WHERE id = $1")
+                .bind(id)
+                .bind(runs_on.as_str())
+                .execute(&mut *conn)
+                .await?;
+        }
+    }
+    Ok(())
+}
+
+/// Whether the workspace keeps `extension`'s `collection` end-to-end
+/// encrypted. The built-in pages and calendar events are the core install's.
+async fn encrypted(
+    conn: &mut PgConnection,
+    account: Uuid,
+    extension: &str,
+    collection: &str,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM extension_installs WHERE account_id = $1 \
+         AND extension_id = $2 AND COALESCE(encrypted_collections -> $3, 'null'::jsonb) <> 'null'::jsonb)",
+    )
+    .bind(account)
+    .bind(extension)
+    .bind(collection)
+    .fetch_one(conn)
+    .await
 }
 
 /// Deletes every member's workflows of an extension being uninstalled from
@@ -4341,6 +4431,26 @@ pub(crate) async fn run_due(pool: &PgPool) -> Result<(), Failure> {
     .await?;
     tx.commit().await?;
     let now = time::now();
+    // Only those the server would run: one waiting on a device would be
+    // looked at every minute until it is claimed.
+    let auto: Vec<Uuid> = sqlx::query_scalar(&format!(
+        "SELECT DISTINCT w.account_id FROM workflows w WHERE w.enabled AND w.runs_on_auto \
+         AND NOT {ON_DEVICE} AND {}",
+        DUE_BY.replace("$3", "$1"),
+    ))
+    .bind(now)
+    .fetch_all(pool)
+    .await?;
+    for account in auto {
+        let mut tx = pool.begin().await?;
+        match resolve_auto(&mut tx, pool, account).await {
+            Ok(()) => tx.commit().await?,
+            Err(error) => {
+                let error = error.body();
+                tracing::error!(%account, %error, "auto workflows could not be placed");
+            }
+        }
+    }
     // A workflow that runs on a device stays due until one of them claims it,
     // or, with a key copy, until the server takes it as its fallback.
     let due: Vec<Uuid> = sqlx::query_scalar(&format!(
@@ -6248,6 +6358,20 @@ async fn start_due(
     now: NaiveDateTime,
     trigger: Trigger<'_>,
 ) -> Result<(), ApiError> {
+    if trigger == Trigger::Due {
+        // An auto workflow moved to a device since the job listed it stays
+        // due for one. Read without the row's lock, which `begin` takes only
+        // after `fail_stale`.
+        let moved: Option<bool> = sqlx::query_scalar(&format!(
+            "SELECT {ON_DEVICE} FROM workflows w WHERE w.id = $1"
+        ))
+        .bind(workflow)
+        .fetch_optional(pool)
+        .await?;
+        if moved != Some(false) {
+            return Ok(());
+        }
+    }
     let tried = async {
         let mut tx = pool.begin().await?;
         let started = match begin(&mut tx, workflow, now, trigger, FromDevice::Nothing).await {
@@ -7007,6 +7131,31 @@ mod tests {
                 workflow.starts[0].run_at.as_deref()
             ),
             ("daily", Some(RunsOn::Device), true, Some("07:00"))
+        );
+    }
+
+    #[test]
+    fn a_manifests_auto_workflow_is_checked_as_a_device_one() {
+        let studio: Value =
+            serde_json::from_str(include_str!("../../../../community/studio/manifest.json"))
+                .unwrap();
+        assert_eq!(
+            manifest_problems(&studio["workflows"]),
+            Vec::<String>::new()
+        );
+        assert!(
+            from_manifest(&studio["workflows"][0])
+                .unwrap()
+                .1
+                .runs_on_auto
+        );
+        let problems = manifest_problems(&json!([daily(
+            json!({ "runs_on": "auto", "trigger": "change", "on_record": "Page", "on_action": "updated" })
+        )]));
+        assert!(
+            problems
+                .iter()
+                .any(|p| p.contains(&lowercase_first(DEVICE_ONLY_TIMED)))
         );
     }
 

@@ -391,6 +391,7 @@ async fn update(
             .await?
         }
     };
+    super::workflows::resolve_auto(&mut tx, &state.pool, ctx.account.id).await?;
     tx.commit().await?;
     Ok(Json(install.json(ctx.zone)))
 }
@@ -426,6 +427,7 @@ async fn destroy(
         return Err(ApiError::not_found());
     }
     super::workflows::delete_of_extension(&mut tx, ctx.account.id, &extension_id).await?;
+    super::workflows::resolve_auto(&mut tx, &state.pool, ctx.account.id).await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }

@@ -866,6 +866,27 @@ describe("settings sections", () => {
     }
   });
 
+  it("says an extension's auto workflow runs on devices only while the server put it there", async () => {
+    vi.useFakeTimers();
+    try {
+      const extension = { id: "studio", key: "post_prep", name: "Studio", purpose: "draft captions" };
+      const reach = { extension: "studio", notes: false, people: false, changed_notes: false, collections: [["studio", "posts"]], records: [["studio", "posts"]] };
+      const { pick } = await workflows({
+        workflows: [
+          { ...saved, id: "e1", name: "Get posts ready", starts: [daily("08:00")], runs_on: "device", runs_on_auto: true, device_context: reach, extension },
+          { ...saved, id: "e2", name: "Plain posts", starts: [daily("08:00")], runs_on: "server", runs_on_auto: true, extension: { ...extension, key: "other" } }
+        ]
+      });
+      await pick("Get posts ready", "Edit");
+      const hints = () => [...document.querySelectorAll("form.ai-form .hint")].map((h) => h.textContent);
+      expect(hints()).toContain("Runs on your devices while Posts are encrypted");
+      await pick("Plain posts", "Edit");
+      expect(hints().some((h) => h?.startsWith("Runs on your devices"))).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("marks a condition whose tag or project was deleted, and stops a save that changes the conditions until it is removed", async () => {
     vi.useFakeTimers();
     try {

@@ -169,7 +169,9 @@ export interface ManifestWorkflow {
   anchor?: "event_start" | "task_due" | "task_overdue";
   offset_minutes?: number;
   saves?: boolean;
-  runs_on?: "server" | "device";
+  // auto: on a device while a collection it reaches is end-to-end
+  // encrypted, else on the server.
+  runs_on?: "server" | "device" | "auto";
 }
 
 const WORKFLOW_TRIGGERS = ["manual", "schedule", "interval", "change", "relative"];
@@ -365,7 +367,7 @@ export function validateManifest(raw: unknown, appVersion = APP_VERSION): Manife
       if (!WORKFLOW_ANCHORS.includes(String(w!.anchor))) throw new Error(`manifest.json workflow ${wid} "anchor" must be one of ${WORKFLOW_ANCHORS.join(", ")}`);
       const offset = w!.offset_minutes;
       if (!Number.isInteger(offset) || Math.abs(offset as number) > MAX_OFFSET_MINUTES) throw new Error(`manifest.json workflow ${wid} "offset_minutes" must be a whole number from -${MAX_OFFSET_MINUTES} to ${MAX_OFFSET_MINUTES}`);
-      if (w!.runs_on === "device") throw new Error(`manifest.json workflow ${wid} with a "relative" trigger runs on the server`);
+      if (w!.runs_on === "device" || w!.runs_on === "auto") throw new Error(`manifest.json workflow ${wid} with a "relative" trigger runs on the server`);
     }
     return w as unknown as ManifestWorkflow;
   });

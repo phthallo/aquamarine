@@ -661,6 +661,7 @@ async fn update(
     let install = extensions::find(&mut tx, account, &extension_id)
         .await?
         .ok_or_else(ApiError::not_found)?;
+    super::workflows::resolve_auto(&mut tx, &state.pool, account).await?;
     let events = changes.save(&mut tx).await?;
     tx.commit().await?;
     events.send(&state.pool);

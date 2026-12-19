@@ -11,7 +11,6 @@ import { Store } from "../../src/store";
 import { fakeServer, memoryStorage } from "../fake_server.js";
 import { ExtensionHost } from "../../src/extensions/host";
 import { inlineSandbox } from "../../src/extensions/sandbox";
-import { keysFor } from "../../src/collection_keys";
 import type { CalendarEvent } from "../../src/types";
 
 const saved: { name: string; bytes: Uint8Array; type: string }[] = [];
@@ -202,33 +201,6 @@ describe("studio extension", () => {
     ]);
     el.innerHTML = await s.view("boards");
     expect(el.querySelector(".ext-toggle")).toBeNull();
-  });
-
-  it("says which posts wait for a caption while Posts is encrypted", async () => {
-    const s = await studio();
-    const soon = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
-    const ran = soon(-1);
-    s.server.state.workflows.push({ id: "w1", name: "Get posts ready", enabled: true, runs_on: "server", extension: { id: "studio", key: "post_prep" }, last_run: { id: "r1", at: ran, status: "done", error: null } });
-    const post = (title: string, data: Record<string, unknown>, updated = soon(-2)) =>
-      (s.server.state.records as any[]).push({ id: crypto.randomUUID(), extension_id: "studio", collection: "posts", data: { title, ...data }, tags: [], updated_at: updated });
-    post("Tomorrow", { post_at: soon(20), status: "ready" });
-    post("Tonight", { post_at: soon(5) });
-    post("Captioned", { post_at: soon(6), caption: "Out now" });
-    post("Done", { post_at: soon(7), status: "posted" });
-    post("Next week", { post_at: soon(24 * 7) });
-    post("Added after the run", { post_at: soon(8) }, soon(0));
-    const plain = await s.view("posts");
-    expect(plain).not.toContain("Captions skip");
-
-    const keys = keysFor(s.store);
-    keys.encrypted = (ext: string, collection: string) => ext === "studio" && collection === "posts";
-    const el = document.createElement("div");
-    el.innerHTML = await s.view("posts");
-    expect(el.querySelector(".ext-summary")?.textContent).toContain("Captions skip encrypted posts for now (2 posts)");
-
-    // Captions waiting for review came from a run that could read them.
-    s.server.state.workflows[0].waiting = 2;
-    expect(await s.view("posts")).not.toContain("Captions skip");
   });
 
   it("takes back a palette copied to a note", async () => {

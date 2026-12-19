@@ -611,6 +611,19 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
     get records() { return props.blocks?.records; }
   };
   const runsOnDevice = () => (owned() ? editing()!.runs_on === "device" : deviceOffered() && device());
+  // An extension's "auto" workflow the server moved to devices: the
+  // encrypted collections that put it there, as "Posts" or "Notes and Posts".
+  const autoOnDevice = () => {
+    const w = editing();
+    if (!w?.runs_on_auto || w.runs_on !== "device") return null;
+    const reach = w.device_context;
+    const names = (reach?.records ?? []).map(([, c]) => { const words = c.replace(/[_-]+/g, " "); return `${words[0]!.toUpperCase()}${words.slice(1)}`; });
+    if (sealed() && reach?.collections?.some(([e, c]) => e === "aquamarine" && c === "pages")) names.unshift("Notes");
+    // People's own records are sent apart from `records`.
+    if (!names.length && reach?.people) names.push("People");
+    if (!names.length) return "its collections";
+    return names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0]!;
+  };
   // The trust list, for a saved workflow of the member's own that a change starts.
   const trustable = () => !owned() && !reviewing() && !!editing() && draft.starts.some((s) => s.start.kind === "change");
   const [devices] = createResource(() => trustable() && editing()!.id, () => api().devices().catch(() => [] as Device[]), { initialValue: [] });
@@ -959,6 +972,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
             </div>
           </Show>
           </Show>
+          <Show when={autoOnDevice()}>{(names) => <div class="hint">Runs on your devices while {names()} are encrypted</div>}</Show>
           <Show when={sealed() && !runsOnDevice() && !(!noKey() && ((copy() && !copy()!.expired) || granting()))}>
             <div class="hint">It can't read encrypted notes.</div>
           </Show>

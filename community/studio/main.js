@@ -25,9 +25,6 @@ const CARD = 320;
 const CARD_GAP = 20;
 const BOARD_COLUMNS = 4;
 const POST_MINUTES = 15;
-// The caption workflow looks at today and the next two days.
-const CAPTION_DAYS = 3;
-const DAY_MS = 86_400_000;
 const LIST_LIMIT = 500;
 // calendar.list without a record returns at most this many events.
 const EVENT_LIST_LIMIT = 200;
@@ -440,30 +437,8 @@ async function render({ path, size }) {
   const body = await parts[part].render({ path: inner, size });
   // One row: the parts as tabs, and the part's "Show as" choice at its end.
   const nav = onList ? html`<div class="studio-nav">${aquamarine.ui.tabs(PARTS.map((p) => ({ label: p.label, go: p.id })), part, { label: "Studio" })}${parts[part].showAs(inner)}</div>` : "";
-  const waiting = part === "posts" && onList ? await captionsWaiting() : 0;
-  const note = waiting
-    ? html`<div class="ext-summary"><span class="muted">Captions skip encrypted posts for now (${waiting === 1 ? "1 post" : `${waiting} posts`})</span><button type="button" class="btn-quiet small" data-action="studio:workflow">Open workflow</button></div>`
-    : "";
   flushSwatches();
-  return html`${nav}${note}${body}`;
-}
-
-// With Posts encrypted end to end, the posts due within the next two days
-// that are still without a caption after the caption workflow's last run:
-// that run could not read them, and nothing is decrypted on the server.
-async function captionsWaiting() {
-  const info = await aquamarine.workspace.info().catch(() => null);
-  if (!info || !(info.encrypted || []).includes("posts")) return 0;
-  const status = await aquamarine.workflows.status("post_prep").catch(() => null);
-  // Captions waiting for review mean a run could read the posts.
-  if (!status || !status.set_up || !status.last_run || status.waiting > 0) return 0;
-  const ran = Date.parse(status.last_run.at);
-  const now = Date.now();
-  const posts = await aquamarine.records.list("posts", { limit: LIST_LIMIT });
-  return posts.filter((p) => {
-    const at = Date.parse(p.data.post_at);
-    return !p.data.caption && p.data.status !== "posted" && at >= now && at <= now + CAPTION_DAYS * DAY_MS && Date.parse(p.updated_at) < ran;
-  }).length;
+  return html`${nav}${body}`;
 }
 
 async function act(name, data, ctx) {
@@ -475,10 +450,6 @@ async function act(name, data, ctx) {
     return { go: `boards/${board.id}`, toast: { text: "Made a moodboard", undo: unmakeBoard(board.id, noteId) } };
   }
   if (name === "studio:board-fill") return fillBoard(id);
-  if (name === "studio:workflow") {
-    await aquamarine.workflows.open("post_prep");
-    return {};
-  }
   if (name === "studio:posted") {
     const post = await aquamarine.records.get("posts", id);
     const was = post.data.status || null;

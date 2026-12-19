@@ -27,6 +27,7 @@ mod published;
 mod reports;
 mod routines;
 mod runner;
+mod runs_on_auto;
 mod sealed;
 mod settings;
 mod signin;
@@ -90,6 +91,7 @@ pub fn all() -> Vec<Case> {
         working::CASES,
         workflow_versions::CASES,
         device_records::CASES,
+        runs_on_auto::CASES,
     ]
     .into_iter()
     .flat_map(|cases| cases.iter().copied())

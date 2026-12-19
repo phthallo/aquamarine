@@ -1112,6 +1112,9 @@ export interface WorkflowAttrs {
   // "device": one of the member's devices runs it, reading the notes it
   // decrypts. An older server leaves it out.
   runs_on?: "server" | "device";
+  // Its manifest says "auto": runs_on follows whether what it reaches is
+  // end-to-end encrypted. An older server leaves it out.
+  runs_on_auto?: boolean;
   // With "Save at once", tasks and events are still saved without asking
   // after the run read encrypted notes. An older server leaves it out.
   save_after_read?: boolean;

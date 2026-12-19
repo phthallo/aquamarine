@@ -539,6 +539,14 @@ instructions for their AI model:
   run only when the extension's scopes include `read:notes`; notes that
   changed while they did not are not sent later. Only `manual`,
   `schedule` and `interval` can run on a device. The default is `server`.
+  `auto` runs it on the server while every collection its tools reach is
+  plain, and on the person's devices while any of them is end-to-end
+  encrypted, where it is sent that collection's records inside
+  `<device_context>`. The server moves it when encryption is turned on,
+  when the extension is installed or updated, and before a due run. It is
+  checked as `device` is, so it is refused with a `relative` or `change`
+  trigger. `GET /workflows` answers where it runs now in `runs_on`, with
+  `runs_on_auto: true`. Only a manifest can say `auto`.
 
 A manifest's workflow is one set of instructions: a tool, `steps`, web
 pages and remote servers are not taken from a manifest.

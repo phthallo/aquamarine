@@ -136,6 +136,7 @@ describe("manifest", () => {
     expect(() => validateManifest({ ...MANIFEST, workflows: [{ ...due, anchor: "lunch" }] })).toThrow(/"anchor" must be one of event_start, task_due, task_overdue/);
     expect(() => validateManifest({ ...MANIFEST, workflows: [{ ...due, offset_minutes: 20000 }] })).toThrow(/"offset_minutes" must be a whole number from -10080 to 10080/);
     expect(() => validateManifest({ ...MANIFEST, workflows: [{ ...due, runs_on: "device" }] })).toThrow(/"relative" trigger runs on the server/);
+    expect(() => validateManifest({ ...MANIFEST, workflows: [{ ...due, runs_on: "auto" }] })).toThrow(/"relative" trigger runs on the server/);
   });
 
   it("reads blueprints with their defaults and refuses ones the app could not add", () => {

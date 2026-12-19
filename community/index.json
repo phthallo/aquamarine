@@ -85,9 +85,9 @@
     "name": "Studio",
     "description": "For making art and writing: a library of reference images, moodboards, colour palettes you can save as a theme or export, commissions with their clients, a posting plan on your calendar, characters, and blueprints for a manuscript and practice routines.",
     "author": "Aquamarine",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "url": "studio/",
-    "sha256": "77287a5a22654953116612b4d46045f6e0e34440e7f169b2939b8dc8aa88241a"
+    "sha256": "4e85cdf8afffb7a9e2adf199f21e9377348869bc1560976b6bbef088e98e019f"
   },
   {
     "id": "trackers",
