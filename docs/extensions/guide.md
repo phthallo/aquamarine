@@ -527,7 +527,7 @@ instructions for their AI model:
   `every_hours`, 1 to 168), `change` (with `on_record`, `Task`,
   `CalendarEvent` or `Page`, and `on_action`, `created`, `updated` or
   `deleted`, or `completed` for a task) or `relative` (with `anchor`,
-  `event_start`, `task_due` or `task_overdue`, and `offset_minutes`, the
+  `event_start`, `event_end`, `task_due` or `task_overdue`, and `offset_minutes`, the
   minutes after it, negative for before, at most 10080 either way). The
   server keeps it as the workflow's one start, which `GET /workflows`
   lists in `starts`. `call` is refused: only the person lets outside

@@ -505,6 +505,12 @@ function Entry(props: { store: Store; nav: Pick<Nav, "page">; anchor: string; te
   const m = () => props.message;
   // A message kept from an earlier day goes to that day's note.
   const earlier = () => { const day = m()?.day; return day && day !== store().today?.date ? day : null; };
+  // One sent during a meeting goes to the meeting's note.
+  const writtenTo = () => {
+    const page = m()?.pageId;
+    const meeting = page && page === m()?.meeting ? store().pages.get(page) : undefined;
+    return meeting ? `In ${meeting.title || "Untitled"}` : "In today's note";
+  };
   // Files sent with this message that the server didn't take.
   const failedUploads = () => {
     const text = m()?.text;
@@ -538,11 +544,11 @@ function Entry(props: { store: Store; nav: Pick<Nav, "page">; anchor: string; te
         <Show when={m()?.written && !m()?.filed}>
           {/* The tip shows on hover, focus and click; iOS doesn't focus a tapped button. */}
           <span class="tray-saved" classList={{ open: tip() }}>
-            <button type="button" class="tray-check" aria-label="In today's note" aria-expanded={tip()} onClick={() => setTip(!tip())}>
+            <button type="button" class="tray-check" aria-label={writtenTo()} aria-expanded={tip()} onClick={() => setTip(!tip())}>
               <Check size={16} aria-hidden="true" />
             </button>
             <span class="tray-tip">
-              In today's note
+              {writtenTo()}
               <Button variant="link" tone="quiet" size="sm" class="h-auto p-0" onClick={() => props.store.captureChat.unjournal(m()!.id, (id) => props.nav.page(id))}>Undo</Button>
             </span>
           </span>

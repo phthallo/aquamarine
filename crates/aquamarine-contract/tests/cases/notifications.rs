@@ -18,7 +18,147 @@ pub const CASES: &[Case] = &[
         "notifications/interruption-budget-quiets-the-rest",
         interruption_budget,
     ),
+    case(
+        "notifications/focus-and-meetings-hold-until-they-end",
+        focus_and_meetings,
+    ),
 ];
+
+/// Runs Kim's one-step `notify_me` workflow `id` and waits for the run to end.
+fn ping(ws: &Workspace, id: &str, runs: usize) -> Outcome {
+    ws.post(&format!("/workflows/{id}/run"), json!({}))?
+        .status(201)?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        let listed = ws.get(&format!("/workflows/{id}/runs"))?;
+        listed.status(200)?;
+        let all = listed.body.as_array().cloned().unwrap_or_default();
+        if all.len() == runs && all[0]["status"] != json!("running") {
+            return if all[0]["status"] == json!("done") {
+                Ok(())
+            } else {
+                Err(format!("the run ended {}", all[0]))
+            };
+        }
+        if std::time::Instant::now() > deadline {
+            return Err(format!("the run did not end: {all:?}"));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
+/// Why each of Kim's notifications of `kind` is held, oldest first.
+fn hold_reasons(ws: &Workspace, kind: &str) -> Result<Vec<String>, String> {
+    let joined: String = ws.env.scalar(
+        sqlx::query_scalar(
+            "SELECT COALESCE(string_agg(h.reason, ',' ORDER BY n.created_at), '') \
+             FROM notification_holds h JOIN notifications n ON n.id = h.notification_id \
+             WHERE h.user_id = $1 AND n.kind = $2 AND h.released_at IS NULL",
+        )
+        .bind(ws.user_id)
+        .bind(kind.to_string()),
+    )?;
+    Ok(joined
+        .split(',')
+        .filter(|r| !r.is_empty())
+        .map(str::to_string)
+        .collect())
+}
+
+/// What a workflow tells Kim while she is in a focus session waits until
+/// the session ends, however often the release job runs meanwhile, and two
+/// come out as one digest. In a meeting the same holds, and one released
+/// alone comes out as itself.
+fn focus_and_meetings(env: &Env) -> Outcome {
+    let kim = env.workspace()?;
+    let made = kim.post(
+        "/workflows",
+        json!({ "name": "Ping", "instructions": null, "tool": "notify_me",
+            "tool_arguments": { "title": "Ping" } }),
+    )?;
+    made.status(201)?;
+    let workflow = aquamarine_contract::id_of(&made.body)?;
+    let task = kim.create("/tasks", json!({ "title": "Write the report" }))?;
+    let focus = kim.post(
+        "/focus_sessions",
+        json!({ "task_id": task, "planned_minutes": 25 }),
+    )?;
+    focus.status(201)?;
+    let focus = aquamarine_contract::id_of(&focus.body)?;
+
+    ping(&kim, &workflow, 1)?;
+    ping(&kim, &workflow, 2)?;
+    if hold_reasons(&kim, "workflow_notice")? != ["focus", "focus"] {
+        return Err(format!(
+            "held in focus as {:?}",
+            hold_reasons(&kim, "workflow_notice")?
+        ));
+    }
+    run_job(env, REMINDERS, json!({}))?;
+    if !listed(&kim, "workflow_notice")?.is_empty() {
+        return Err("released while still in focus".into());
+    }
+    let ended = Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
+    kim.post(
+        &format!("/focus_sessions/{focus}/finish"),
+        json!({ "outcome": "finished", "then": "pause", "ended_at": ended }),
+    )?
+    .ok()?;
+    run_job(env, REMINDERS, json!({}))?;
+    let digests = listed(&kim, "digest")?;
+    if digests != vec![json!(["Digest · 2 notifications", "Ping · Ping", false])] {
+        return Err(format!("after focus: {digests:?}"));
+    }
+    let bundled = listed(&kim, "workflow_notice")?;
+    if bundled.len() != 2 || bundled.iter().any(|n| n[2] != json!(true)) {
+        return Err(format!("bundled: {bundled:?}"));
+    }
+
+    // In a meeting: an event on now, with Kim using a device.
+    env.exec(
+        sqlx::query(
+            "INSERT INTO member_presence (account_id, user_id, last_seen_at) \
+             VALUES ($1, $2, $3) ON CONFLICT (account_id, user_id) \
+             DO UPDATE SET last_seen_at = EXCLUDED.last_seen_at",
+        )
+        .bind(kim.account_id)
+        .bind(kim.user_id)
+        .bind(now()),
+    )?;
+    let meeting = event(
+        env,
+        kim.account_id,
+        "Design review",
+        now() - TimeDelta::minutes(5),
+        false,
+        None,
+    )?;
+    ping(&kim, &workflow, 3)?;
+    if hold_reasons(&kim, "workflow_notice")? != ["meeting"] {
+        return Err(format!(
+            "held in a meeting as {:?}",
+            hold_reasons(&kim, "workflow_notice")?
+        ));
+    }
+    run_job(env, REMINDERS, json!({}))?;
+    if listed(&kim, "workflow_notice")?.len() != 2 {
+        return Err("released during the meeting".into());
+    }
+    env.exec(
+        sqlx::query("UPDATE calendar_events SET ends_at = $2 WHERE id = $1")
+            .bind(meeting)
+            .bind(now() - TimeDelta::minutes(1)),
+    )?;
+    run_job(env, REMINDERS, json!({}))?;
+    let all = listed(&kim, "workflow_notice")?;
+    if all.len() != 3 || all.iter().filter(|n| n[2] == json!(false)).count() != 1 {
+        return Err(format!("after the meeting: {all:?}"));
+    }
+    if listed(&kim, "digest")?.len() != 1 {
+        return Err("one notification made a digest".into());
+    }
+    Ok(())
+}
 
 /// Kim allows 2 interruptions a day. Of 3 reviews released together, the
 /// first 2 interrupt and the third is listed but marked quiet, so no device

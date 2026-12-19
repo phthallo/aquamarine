@@ -1340,6 +1340,29 @@ pub(crate) async fn starting(
     )
 }
 
+/// The ids of timed events, not tasks' blocks, with an occurrence that ends
+/// after `from` and at or before `to`: what an `event_end` workflow start
+/// fires for.
+pub(crate) async fn ending(
+    conn: &mut PgConnection,
+    account: Uuid,
+    (from, to): (NaiveDateTime, NaiveDateTime),
+    zone: Tz,
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    Ok(
+        occurring(conn, account, from, to + TimeDelta::seconds(1), zone)
+            .await?
+            .into_iter()
+            .filter(|e| {
+                !e.all_day.unwrap_or(false)
+                    && e.task_id.is_none()
+                    && e.ends_at.is_some_and(|end| from < end && end <= to)
+            })
+            .map(|e| e.id)
+            .collect(),
+    )
+}
+
 /// `CalendarEvent.occurring`: events overlapping `from..to`, a repeating
 /// one once for each occurrence in it, in start order. An occurrence keeps
 /// the event's id with its own times.

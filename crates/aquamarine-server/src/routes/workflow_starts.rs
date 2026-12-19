@@ -108,12 +108,13 @@ pub(crate) const OLD_FIELD_NAMES: [&str; 6] = [
 ];
 
 /// What a relative start counts from, each with the record kind it fires
-/// for and the action a run's prompt names: an event's start, a task's due
-/// time (its scheduled time, or its due day when work starts), and the
-/// midnight after its due day, on the workspace's clock. Done tasks and
-/// all-day events never fire.
-pub(crate) const ANCHORS: [(&str, &str, &str); 3] = [
+/// for and the action a run's prompt names: an event's start, an event's
+/// end (not a task's block), a task's due time (its scheduled time, or its
+/// due day when work starts), and the midnight after its due day, on the
+/// workspace's clock. Done tasks and all-day events never fire.
+pub(crate) const ANCHORS: [(&str, &str, &str); 4] = [
     ("event_start", "CalendarEvent", "starting"),
+    ("event_end", "CalendarEvent", "ended"),
     ("task_due", "Task", "due"),
     ("task_overdue", "Task", "overdue"),
 ];
@@ -364,7 +365,7 @@ pub(crate) fn parse(sent: &Value) -> Result<Vec<Start>, Vec<String>> {
                     .filter(|anchor| ANCHORS.iter().any(|(known, ..)| known == anchor))
                 {
                     Some(anchor) => start.anchor = Some(anchor),
-                    None => add("Anchor must be event_start, task_due or task_overdue"),
+                    None => add("Anchor must be event_start, event_end, task_due or task_overdue"),
                 }
                 match sent.offset_minutes {
                     Some(minutes) if minutes.abs() <= MAX_OFFSET_MINUTES => {
@@ -875,6 +876,13 @@ async fn anchored(
             .into_iter()
             .filter(|event| !event.all_day && within(event.starts_at))
             .map(|event| record(event.id))
+            .collect());
+    }
+    if anchor == "event_end" {
+        return Ok(super::calendar::ending(conn, account, (from, to), zone)
+            .await?
+            .into_iter()
+            .map(record)
             .collect());
     }
     let days = (

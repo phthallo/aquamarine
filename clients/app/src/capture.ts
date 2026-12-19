@@ -5,6 +5,7 @@ import { TASK_LINE } from "./quick_parse";
 import type { AiBlock, AiRun, JournalSource } from "./types";
 import { aiNote, entryAnchor, journalAuthor, journalEntries, journalEntry, withAddition, withJournalEntry, withoutJournalEntry } from "./journal";
 import { errorText, notice } from "./notify";
+import { parseCoreRef } from "./references";
 import type { Upload } from "./attachments";
 import { CORE, keysFor } from "./collection_keys";
 import { RUN_POLL_MS } from "./ai_session";
@@ -25,6 +26,22 @@ export interface SweepFound extends SweepItem { added: string | null }
 export interface FileFound { key: string; block: FilingBlock; entry: FiledEntry; filed: Filed | null; day: string | null }
 
 type JournalBlock = Extract<AiBlock, { type: "journal" }>;
+
+// The note an entry sent at `at` goes to in place of the daily note: the
+// one note linked from the one timed event of today on at that moment,
+// not a task's block. None linked, two meetings at once, or a note this
+// device doesn't have leave the daily note.
+export function meetingNote(store: Store, at: Date): string | null {
+  const now = at.getTime();
+  const on = (store.today?.events ?? []).filter((e) => !e.all_day && !e.task_id && !e.locked && Date.parse(e.starts_at) <= now && now < Date.parse(e.ends_at));
+  if (on.length !== 1) return null;
+  const notes = (on[0].record_refs ?? []).flatMap((ref) => {
+    const core = parseCoreRef(ref);
+    const page = core?.kind === "note" ? store.pages.get(core.id) : undefined;
+    return page && !page.archived_at && !page.locked ? [page.id] : [];
+  });
+  return notes.length === 1 ? notes[0] : null;
+}
 
 export interface CaptureMessage {
   id: string;
@@ -49,6 +66,9 @@ export interface CaptureMessage {
   error: string | null;
   // The date of the daily note it goes to, from when it was sent.
   day: string | null;
+  // The note of the meeting it was sent during, which it goes to in place
+  // of the daily note (meetingNote).
+  meeting?: string | null;
   // Why it could not be written to the daily note. It is then kept on this
   // device until Try again writes it or it is discarded.
   failed: string | null;
@@ -671,7 +691,7 @@ export class CaptureChat {
     // Kept messages come back after a reload, so ids must not repeat across sessions.
     const message: CaptureMessage = {
       id: `c-${crypto.randomUUID()}`, text, chip, pageId: null, written: null, leftOut: false, sent: new Date(), run: null,
-      plain: false, tasks: 0, quick: [], error: null, day: this.store.today?.date ?? null, failed: null,
+      plain: false, tasks: 0, quick: [], error: null, day: this.store.today?.date ?? null, failed: null, meeting: meetingNote(this.store, new Date()),
       ...(prompt != null && { prompt })
     };
     this.live.set(message.id, message);
@@ -691,7 +711,7 @@ export class CaptureChat {
     const store = this.store;
     const today = store.today?.date;
     const daily = today ? store.dailyNoteOf(today) : null;
-    const page = daily && daily !== "archived" ? daily.id : null;
+    const page = meetingNote(store, new Date()) ?? (daily && daily !== "archived" ? daily.id : null);
     const links: string[] = [];
     const held: Upload[] = [];
     let messageId: string | null = null;
@@ -887,7 +907,9 @@ export class CaptureChat {
     const current = () => { if (store.stale(generation) || this.abandoned.has(message.id)) throw new Superseded(); };
     try {
       current();
-      const page = message.day ? await store.dailyPageFor(message.day, { sure: true, generation }) : await store.dailyPage(generation);
+      const meeting = message.meeting ? store.pages.get(message.meeting) : undefined;
+      const page = meeting && !meeting.archived_at ? meeting
+        : message.day ? await store.dailyPageFor(message.day, { sure: true, generation }) : await store.dailyPage(generation);
       current();
       // Lists leave bodies out. A note whose body this device never loaded
       // can't be written offline without guessing the rest of it, so the

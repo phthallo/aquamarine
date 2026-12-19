@@ -21,6 +21,7 @@ import { X } from "lucide-solid";
 import { keyHint, keyLabels, removeWorkflowKey } from "./workflow_keys";
 import { confirm } from "../confirm";
 import { onDevice, startWorkflowRun } from "../../device_workflows";
+import { noticeWhenDone } from "../../background_notices";
 import { blocksHint, blocksProblem, conditionsOf, createBlocksDraft, draftOf, listed, startsOf, WorkflowBlocksForm, type BlocksProblem, type Names } from "./workflow_blocks";
 import { FALLBACK_DAYS, fallbackOn, reaches, waitsForCopy } from "../../workflow_fallback";
 
@@ -553,7 +554,11 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   }
 
   async function run(w: Workflow) {
-    if (await attempt(() => startWorkflowRun(props.store, w))) notice({ text: `Started ${w.name}` });
+    let runId = "";
+    if (await attempt(async () => { runId = await startWorkflowRun(props.store, w); })) {
+      notice({ text: `Started ${w.name}` });
+      void noticeWhenDone(props.store, w, runId);
+    }
     // A run that could not start is saved as failed.
     await refresh();
   }

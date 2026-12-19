@@ -7248,7 +7248,7 @@ mod tests {
             manifest_problems(&json!([daily(on_device), daily(no_anchor)])),
             vec![
                 "workflow daily only a workflow that starts at a time or by hand can run on a device",
-                "workflow lunch anchor must be event_start, task_due or task_overdue",
+                "workflow lunch anchor must be event_start, event_end, task_due or task_overdue",
             ]
         );
         assert_eq!(

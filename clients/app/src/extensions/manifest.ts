@@ -166,7 +166,7 @@ export interface ManifestWorkflow {
   on_action?: string;
   // relative: the record time it counts from, and minutes after it
   // (negative: before), at most a week either way.
-  anchor?: "event_start" | "task_due" | "task_overdue";
+  anchor?: "event_start" | "event_end" | "task_due" | "task_overdue";
   offset_minutes?: number;
   saves?: boolean;
   // auto: on a device while a collection it reaches is end-to-end
@@ -175,7 +175,7 @@ export interface ManifestWorkflow {
 }
 
 const WORKFLOW_TRIGGERS = ["manual", "schedule", "interval", "change", "relative"];
-const WORKFLOW_ANCHORS = ["event_start", "task_due", "task_overdue"];
+const WORKFLOW_ANCHORS = ["event_start", "event_end", "task_due", "task_overdue"];
 const MAX_OFFSET_MINUTES = 7 * 24 * 60;
 const MAX_WORKFLOWS = 5;
 const MAX_READINGS = 5;

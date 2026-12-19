@@ -3,6 +3,8 @@
 //! member when `user_id` is null; each member marks it read for themselves
 //! in `notification_reads`. A member's quiet hours and digest hold a new one
 //! back from them in `notification_holds` until it is released.
+use std::collections::HashMap;
+
 use aquamarine_core::api::notifications::Notification;
 use axum::extract::{Path, State};
 use axum::routing::{get, patch, post};
@@ -19,7 +21,7 @@ use crate::auth::{Controller, Ctx, Rule};
 use crate::changes::Changes;
 use crate::params::{self, Params, Patch};
 use crate::webhooks::Events;
-use crate::{ApiError, AppState, preferences, time};
+use crate::{ApiError, AppState, preferences, presence, time};
 
 pub struct NotificationsController;
 
@@ -551,6 +553,14 @@ impl Delivery {
         }
     }
 
+    /// The end of the quiet hours `now` (UTC) falls in, in UTC, if it does.
+    /// A hold for focus or a meeting that ended waits for it.
+    fn quiet_until(&self, now: NaiveDateTime) -> Option<NaiveDateTime> {
+        let local = self.zone.from_utc_datetime(&now).naive_local();
+        self.quiet_end(local)
+            .map(|end| time::local(self.zone, end).max(now))
+    }
+
     /// The end of the quiet hours local time `at` falls in, if it does.
     fn quiet_end(&self, at: NaiveDateTime) -> Option<NaiveDateTime> {
         let (from, until) = self.quiet?;
@@ -566,8 +576,24 @@ impl Delivery {
     }
 }
 
-/// Holds notification `id` back from each member it is for whose quiet
-/// hours or digest it falls in. [`release_due`] releases it.
+/// Why a member in `state` has notifications held back for as long as it
+/// lasts: in a focus session or in a meeting.
+fn busy_reason(state: presence::State) -> Option<&'static str> {
+    match state {
+        presence::State::InFocus => Some(FOCUS),
+        presence::State::InMeeting => Some(MEETING),
+        _ => None,
+    }
+}
+
+/// How long a focus or meeting hold is expected to last, kept as its
+/// `release_at`. Presence decides when it is released, not this.
+const BUSY_ESTIMATE: TimeDelta = TimeDelta::minutes(30);
+
+/// Holds notification `id` back from each member it is for who is in focus
+/// or in a meeting, or whose quiet hours or digest it falls in. Reminders,
+/// which are tied to a time, are not held for focus or a meeting.
+/// [`release_due`] releases it.
 async fn hold(conn: &mut PgConnection, account: Uuid, id: Uuid) -> Result<(), sqlx::Error> {
     let row = sqlx::query("SELECT user_id, kind, created_at FROM notifications WHERE id = $1")
         .bind(id)
@@ -586,15 +612,23 @@ async fn hold(conn: &mut PgConnection, account: Uuid, id: Uuid) -> Result<(), sq
     .fetch_all(&mut *conn)
     .await?;
     for member in members {
-        let (release, reason) =
-            Delivery::of(&workspace, &member.try_get("preferences")?).release(at, &kind);
+        let user: Uuid = member.try_get("user_id")?;
+        let busy = if URGENT.contains(&kind.as_str()) {
+            None
+        } else {
+            busy_reason(presence::of(conn, account, user, at).await?.state)
+        };
+        let (release, reason) = match busy {
+            Some(reason) => (at + BUSY_ESTIMATE, reason),
+            None => Delivery::of(&workspace, &member.try_get("preferences")?).release(at, &kind),
+        };
         if release > at {
             sqlx::query(
                 "INSERT INTO notification_holds (notification_id, user_id, release_at, reason) \
                  VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING",
             )
             .bind(id)
-            .bind(member.try_get::<Uuid, _>("user_id")?)
+            .bind(user)
             .bind(release)
             .bind(reason)
             .execute(&mut *conn)
@@ -610,14 +644,15 @@ const RELEASE_BATCH: i64 = 2000;
 /// Releases the held notifications whose time came, read again against
 /// each member's preferences now, so that turning quiet hours or the
 /// digest off releases what they held at the next run. When a member's
-/// digest releases two or more at once, they are marked read for that
-/// member and one `digest` notification names them. Runs with the
-/// reminders job, once a minute.
+/// digest, or the end of their focus or meeting, releases two or more at
+/// once, they are marked read for that member and one `digest`
+/// notification names them. Runs with the reminders job, once a minute.
 pub(crate) async fn release_due(pool: &sqlx::PgPool) -> Result<(), sqlx::Error> {
     let now = time::now();
     let mut tx = pool.begin().await?;
     let rows = sqlx::query(
-        "SELECT h.notification_id, h.user_id, h.release_at, n.account_id, n.kind, n.title, \
+        "SELECT h.notification_id, h.user_id, h.release_at, h.reason, n.account_id, n.kind, \
+           n.title, \
            n.created_at, a.preferences AS workspace, m.preferences AS member \
          FROM notification_holds h JOIN notifications n ON n.id = h.notification_id \
          JOIN accounts a ON a.id = n.account_id \
@@ -630,6 +665,7 @@ pub(crate) async fn release_due(pool: &sqlx::PgPool) -> Result<(), sqlx::Error> 
     .fetch_all(&mut *tx)
     .await?;
     let mut due: Vec<Due> = Vec::new();
+    let mut states: HashMap<(Uuid, Uuid), presence::State> = HashMap::new();
     for row in &rows {
         let id: Uuid = row.try_get("notification_id")?;
         let user: Uuid = row.try_get("user_id")?;
@@ -646,9 +682,35 @@ pub(crate) async fn release_due(pool: &sqlx::PgPool) -> Result<(), sqlx::Error> 
         };
         let delivery = Delivery::of(&row.try_get("workspace")?, &member);
         let kind: String = row.try_get("kind")?;
-        let release = delivery.release_at(row.try_get("created_at")?, &kind);
+        let account: Uuid = row.try_get("account_id")?;
+        let held_until: NaiveDateTime = row.try_get("release_at")?;
+        let reason: String = row.try_get("reason")?;
+        let for_busy = reason == FOCUS || reason == MEETING;
+        // Held for focus or a meeting: kept while the member is in either,
+        // then released at once, or at the end of quiet hours that began
+        // meanwhile. The digest time isn't waited for: they come out as a
+        // digest of their own.
+        let release = if for_busy {
+            let state = match states.get(&(account, user)) {
+                Some(state) => *state,
+                None => {
+                    let state = presence::of(&mut tx, account, user, now).await?.state;
+                    states.insert((account, user), state);
+                    state
+                }
+            };
+            if busy_reason(state).is_none() {
+                delivery.quiet_until(now).unwrap_or(now)
+            } else if held_until > now {
+                held_until
+            } else {
+                now + BUSY_ESTIMATE
+            }
+        } else {
+            delivery.release_at(row.try_get("created_at")?, &kind)
+        };
         if release > now {
-            if release != row.try_get::<NaiveDateTime, _>("release_at")? {
+            if release != held_until {
                 sqlx::query(
                     "UPDATE notification_holds SET release_at = $3 \
                      WHERE notification_id = $1 AND user_id = $2",
@@ -663,9 +725,9 @@ pub(crate) async fn release_due(pool: &sqlx::PgPool) -> Result<(), sqlx::Error> 
         }
         due.push(Due {
             id,
-            account: row.try_get("account_id")?,
+            account,
             user,
-            bundled: delivery.digest.is_some() && !URGENT.contains(&kind.as_str()),
+            bundled: for_busy || (delivery.digest.is_some() && !URGENT.contains(&kind.as_str())),
             interrupting: INTERRUPTING.contains(&kind.as_str()),
             title: row.try_get("title")?,
         });
@@ -903,6 +965,23 @@ mod tests {
         assert_eq!(reason(both.clone(), "2026-12-18 12:00", OTHER), DIGEST);
         // A reminder skips the digest, so only quiet hours hold it.
         assert_eq!(reason(both, "2026-12-18 23:30", TASK_REMINDER), QUIET);
+    }
+
+    #[test]
+    fn a_hold_for_focus_that_ended_waits_only_for_quiet_hours() {
+        let zone = time::zone("Australia/Sydney");
+        let member = json!({ "digest": true, "digest_at": "18:00",
+            "quiet_hours": true, "quiet_start": "22:00", "quiet_end": "07:00" });
+        let delivery = Delivery::of(&json!({ "timezone": "Australia/Sydney" }), &member);
+        let until = |ended: &str| {
+            delivery
+                .quiet_until(time::local(zone, at(ended)))
+                .map(|end| zone.from_utc_datetime(&end).naive_local())
+        };
+        // Focus ran past the 18:00 digest: out now, not at tomorrow's.
+        assert_eq!(until("2026-12-18 19:00"), None);
+        // Focus ended in quiet hours that began meanwhile: out at their end.
+        assert_eq!(until("2026-12-18 22:30"), Some(at("2026-12-19 07:00")));
     }
 
     #[test]

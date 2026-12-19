@@ -48,6 +48,7 @@ const beforeEvent = (s: WorkflowStart) => s.kind === "relative" && s.anchor === 
 // What a relative start counts from, as its card and phrase name it.
 const ANCHORS: [NonNullable<WorkflowStart["anchor"]>, string, string][] = [
   ["event_start", "An event starts", "an event starts"],
+  ["event_end", "An event ends", "an event ends"],
   ["task_due", "A task is due", "a task is due"],
   ["task_overdue", "A task becomes overdue", "a task becomes overdue"]
 ];

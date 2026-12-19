@@ -46,7 +46,7 @@ function workflowBlocks(/** @type {any} */ body, /** @type {{ tags: string[]; se
       if (!["schedule", "interval", "change", "call", "relative"].includes(s?.kind)) { add("Start kind must be schedule, interval, change, call or relative"); continue; }
       const start = { id: `ws${++startIds}`, kind: s.kind, days: null, run_at: null, every_hours: null, on_record: null, on_action: null, extension_id: null, collection: null };
       if (s.kind === "relative") {
-        if (!["event_start", "task_due", "task_overdue"].includes(s.anchor)) add("Anchor must be event_start, task_due or task_overdue");
+        if (!["event_start", "event_end", "task_due", "task_overdue"].includes(s.anchor)) add("Anchor must be event_start, event_end, task_due or task_overdue");
         if (!(Number.isInteger(s.offset_minutes) && Math.abs(s.offset_minutes) <= 10080)) add("Offset minutes must be a whole number from -10080 to 10080");
         Object.assign(start, { anchor: s.anchor, offset_minutes: s.offset_minutes });
       }

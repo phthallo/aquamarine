@@ -1062,7 +1062,7 @@ export interface WorkflowStart {
   kind: "schedule" | "interval" | "change" | "call" | "relative" | "presence";
   // relative: what the start counts from, and how many minutes after it
   // (negative: before). The server checks each minute.
-  anchor?: "event_start" | "task_due" | "task_overdue" | null;
+  anchor?: "event_start" | "event_end" | "task_due" | "task_overdue" | null;
   offset_minutes?: number | null;
   // presence: the change of the owner's presence it starts on. The server
   // checks each minute.

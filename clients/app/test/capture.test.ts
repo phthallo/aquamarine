@@ -59,8 +59,8 @@ const IDEAS = { id: "n1", kind: "page", title: "Ideas", body: "# Ideas\n\nA ligh
 const filing = (kind: string, destination_id: string | null, confidence = 0.9) => ({ type: "filing", anchor: null, kind, destination_id, title: "Dragon heist", confidence, reason: "a story idea" });
 const stampOf = (sent: Date) => `${String(sent.getHours()).padStart(2, "0")}:${String(sent.getMinutes()).padStart(2, "0")}`;
 
-async function chat(blocks: unknown[], actions: unknown[] = [], more: { pages?: unknown[]; projects?: unknown[] } = {}) {
-  const server = fakeServer({ today: "2026-11-03", pages: [{ id: "p1", title: "2026-11-03", body: "", updated_at: "2026-11-03T10:00:00Z" }, ...(more.pages ?? [])], projects: more.projects ?? [] });
+async function chat(blocks: unknown[], actions: unknown[] = [], more: { pages?: unknown[]; projects?: unknown[]; events?: unknown[] } = {}) {
+  const server = fakeServer({ today: "2026-11-03", pages: [{ id: "p1", title: "2026-11-03", body: "", updated_at: "2026-11-03T10:00:00Z" }, ...(more.pages ?? [])], projects: more.projects ?? [], events: more.events ?? [] });
   const ai = fakeAi(server, actions, { blocks });
   const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: ai.fetch });
   server.me.user.ai_enabled = true;
@@ -82,6 +82,32 @@ describe("capture chat messages that make tasks", () => {
     await store.flush();
     expect(body().includes("call mum")).toBe(kept);
     store.stop();
+  });
+});
+
+describe("capture chat during a meeting", () => {
+  it("writes an entry sent during a meeting into the meeting's note, and one sent after into today's note", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-03T10:15:00Z"));
+    const meeting = { id: "m1", kind: "page", title: "Design review", body: "", updated_at: "2026-11-01T10:00:00Z" };
+    const event = { id: "e1", title: "Design review", starts_at: "2026-11-03T10:00:00Z", ends_at: "2026-11-03T10:30:00Z", all_day: false, record_refs: ["aquamarine/note-m1"] };
+    const { store, body, server } = await chat([], [], { pages: [meeting], events: [event] });
+    const meetingBody = () => server.state.pages.find((p: any) => p.id === "m1").body as string;
+    try {
+      await store.captureChat.send("went with the blue logo");
+      await store.flush();
+      expect(meetingBody()).toContain("went with the blue logo");
+      expect(body()).not.toContain("went with the blue logo");
+
+      vi.setSystemTime(new Date("2026-11-03T10:45:00Z"));
+      await store.captureChat.send("lunch with Sam");
+      await store.flush();
+      expect(body()).toContain("lunch with Sam");
+      expect(meetingBody()).not.toContain("lunch with Sam");
+    } finally {
+      vi.useRealTimers();
+      store.stop();
+    }
   });
 });
 

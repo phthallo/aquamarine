@@ -148,6 +148,7 @@ pub const CASES: &[Case] = &[
     ),
     case("ai/workflows-steps", workflow_steps),
     case("ai/workflows-relative-starts", workflow_relative_starts),
+    case("ai/workflows-event-end-starts", workflow_event_end_starts),
     case("ai/workflows-presence-starts", workflow_presence_starts),
     case("ai/workflows-token-cap", workflow_token_cap),
     case(
@@ -8931,7 +8932,7 @@ fn workflow_relative_starts(env: &Env) -> Outcome {
     for (start, message) in [
         (
             relative("lunch", -15),
-            "Anchor must be event_start, task_due or task_overdue",
+            "Anchor must be event_start, event_end, task_due or task_overdue",
         ),
         (
             relative("event_start", 20000),
@@ -8987,6 +8988,53 @@ fn workflow_relative_starts(env: &Env) -> Outcome {
     let run = step_run(&ws, &id, 1)?;
     if run["status"] != json!("done") {
         return Err(format!("the run 15 minutes before: {run}"));
+    }
+    workflows_job(env)?;
+    if workflow_runs(&ws, &id)?.len() != 1 {
+        return Err("the same event started it twice".into());
+    }
+    Ok(())
+}
+
+/// A start 5 minutes after an event ends, as a meeting recap uses: the
+/// event that ended starts it once, and one still under way does not.
+fn workflow_event_end_starts(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    env.exec(sqlx::query("UPDATE users SET ai_enabled = false WHERE id = $1").bind(ws.user_id))?;
+    let made = ws.post(
+        "/workflows",
+        json!({ "name": "Recap", "tool": "tasks_create", "tool_arguments": { "title": "Write the recap" },
+            "starts": [{ "kind": "relative", "anchor": "event_end", "offset_minutes": 5 }] }),
+    )?;
+    made.status(201)?;
+    made.same("/starts/0/anchor", json!("event_end"))?;
+    let id = made.at("/id").as_str().ok_or("no id")?.to_string();
+    let at = |minutes: i64| {
+        (chrono::Utc::now() + chrono::TimeDelta::minutes(minutes))
+            .format("%Y-%m-%dT%H:%M:%SZ")
+            .to_string()
+    };
+    // Ended 8 minutes ago, so 5 minutes after it was 3 minutes ago, after
+    // the start was last checked 10 minutes ago.
+    ws.create(
+        "/calendar_events",
+        json!({ "title": "Design review", "starts_at": at(-40), "ends_at": at(-8) }),
+    )?;
+    ws.create(
+        "/calendar_events",
+        json!({ "title": "Standup", "starts_at": at(-20), "ends_at": at(20) }),
+    )?;
+    env.exec(
+        sqlx::query(
+            "UPDATE workflow_starts SET checked_through = checked_through - interval '10 minutes' \
+             WHERE workflow_id = $1",
+        )
+        .bind(Uuid::parse_str(&id).map_err(|e| e.to_string())?),
+    )?;
+    workflows_job(env)?;
+    let run = step_run(&ws, &id, 1)?;
+    if run["status"] != json!("done") {
+        return Err(format!("the run after the event: {run}"));
     }
     workflows_job(env)?;
     if workflow_runs(&ws, &id)?.len() != 1 {
