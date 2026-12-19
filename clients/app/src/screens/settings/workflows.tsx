@@ -231,7 +231,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   const tool = () => tools()?.find((t) => t.name === toolName());
   // The steps after the first.
   const [more, setMore] = createSignal<MoreStep[]>([]);
-  // A workflow of one tool or of several steps can't hold a key copy or run on a device.
+  // A workflow of one tool or of several steps can't hold a key copy.
   const noKey = () => fixed() || more().length > 0;
   const allTools = () => fixed() && more().every((s) => s.kind === "tool");
   const usesAi = () => !allTools();
@@ -603,7 +603,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
 
   // The server runs only timed or hand-started instructions on a device, and
   // a proposal on the server.
-  const deviceOffered = () => !owned() && !reviewing() && !noKey() && draft.starts.every((s) => s.start.kind === "schedule" || s.start.kind === "interval");
+  const deviceOffered = () => !owned() && !reviewing() && draft.starts.every((s) => s.start.kind === "schedule" || s.start.kind === "interval");
   const names: Names = {
     project: (id) => props.store.projects.get(id)?.name,
     note: (id) => { const p = props.store.pages.get(id); return p && noteTitle(p); },

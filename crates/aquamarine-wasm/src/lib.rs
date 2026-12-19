@@ -18,6 +18,7 @@ use aquamarine_core::note_write::log;
 use aquamarine_core::plan;
 use aquamarine_core::recurrence::{Freq, Rule};
 use aquamarine_core::untrusted;
+use aquamarine_core::workflow_steps;
 use chrono::{NaiveDate, Weekday};
 use serde_json::{Value, json};
 use wasm_bindgen::prelude::wasm_bindgen;
@@ -355,6 +356,38 @@ pub fn reader_notes(answer: &str, source: &str) -> Option<String> {
 #[wasm_bindgen]
 pub fn reader_failed() -> String {
     untrusted::READER_FAILED.into()
+}
+
+/// `outputs`, a JSON array of texts; an unreadable one counts as none.
+fn outputs_of(outputs: &str) -> Vec<String> {
+    serde_json::from_str(outputs).unwrap_or_default()
+}
+
+/// A tool step's `arguments` (JSON) with `{{step N}}` filled from `outputs`
+/// (a JSON array of texts), as JSON, for device_loop.ts: the arguments the
+/// server checks the step's call against.
+#[wasm_bindgen]
+pub fn steps_fill(arguments: &str, outputs: &str) -> String {
+    let arguments: Value = serde_json::from_str(arguments).unwrap_or_else(|_| json!({}));
+    workflow_steps::fill(&arguments, &outputs_of(outputs)).to_string()
+}
+
+/// What an AI step's model is told, as the server and the runner tell it.
+#[wasm_bindgen]
+pub fn steps_ai_text(preamble: &str, instructions: &str, outputs: &str, prompt: &str) -> String {
+    workflow_steps::ai_text(preamble, instructions, &outputs_of(outputs), prompt)
+}
+
+/// A finished run's reply from its steps' `outputs`.
+#[wasm_bindgen]
+pub fn steps_reply(outputs: &str) -> String {
+    workflow_steps::reply(&outputs_of(outputs))
+}
+
+/// A run's error when the step after `outputs` stopped with `message`.
+#[wasm_bindgen]
+pub fn steps_stopped(outputs: &str, message: &str) -> String {
+    workflow_steps::stopped(&outputs_of(outputs), message)
 }
 
 /// `ink::anchor` for ink/layout.ts, as JSON.

@@ -20,6 +20,7 @@ use super::{Case, case, keys};
 pub const CASES: &[Case] = &[
     case("runner/refused-outside-its-routes", refused_outside),
     case("runner/runs-a-device-workflow", runs_a_device_workflow),
+    case("runner/runs-a-steps-workflow", runs_a_steps_workflow),
 ];
 
 /// Kim's workspace, where her desktop made a runner and approved it.
@@ -305,8 +306,6 @@ const TURNS: &[&str] = &[
 /// calls, finishes, and then seals and applies the note write the run left
 /// waiting. The task waits for the member, as the run read sealed notes.
 fn runs_a_device_workflow(env: &Env) -> Outcome {
-    let bin = runner_bin()?;
-    let base = std::env::var("CONTRACT_BASE_URL").map_err(|e| e.to_string())?;
     let ws = env.workspace()?;
     env.exec(sqlx::query("UPDATE users SET ai_enabled = true WHERE id = $1").bind(ws.user_id))?;
     let account = ws.account_id.to_string();
@@ -384,69 +383,7 @@ fn runs_a_device_workflow(env: &Env) -> Outcome {
     )?
     .same("/encrypted_collections/pages", json!(1))?;
 
-    // `init`, approved from the desktop once its device key is registered.
-    let state = std::env::temp_dir().join(format!("aquamarine-runner-contract-{}", Uuid::new_v4()));
-    let command = |args: &[&str]| {
-        let mut command = Command::new(&bin);
-        command
-            .args(args)
-            .env("XDG_STATE_HOME", &state)
-            .env_remove("STATE_DIRECTORY")
-            .env_remove("CREDENTIALS_DIRECTORY")
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        command
-    };
-    let mut init = Process(
-        command(&["init", "--server", &base])
-            .stdin(Stdio::piped())
-            .spawn()
-            .map_err(|e| e.to_string())?,
-    );
-    let token = new_runner(&ws)?;
-    init.0
-        .stdin
-        .take()
-        .ok_or("no stdin")?
-        .write_all(format!("{token}\n").as_bytes())
-        .map_err(|e| e.to_string())?;
-    let (session, device_key) = wait_for("the runner's device key", || {
-        let identity = ws.get("/identity_key")?;
-        Ok(identity
-            .at("/devices")
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|d| d["kind"] == "runner" && d["public_key"].is_string())
-            .map(|d| {
-                (
-                    d["id"].as_str().unwrap_or_default().to_string(),
-                    d["public_key"].as_str().unwrap_or_default().to_string(),
-                )
-            }))
-    })?;
-    let key = &kim.key;
-    let (ephemeral, wrapped) = crypto::wrap(
-        &crypto::pkcs8(&encryption),
-        &device_key,
-        &messages::identity_grant_aad(&device_key, &key.identity_id, key.version, "encryption"),
-    )
-    .map_err(|e| e.to_string())?;
-    let certificate = crypto::sign(
-        &kim.signing,
-        &messages::device(&key.identity_id, key.version, &session, &device_key, false),
-    );
-    ws.post(
-        "/identity_key/grants",
-        json!({ "grants": [{ "session_id": session, "ephemeral_public_key": ephemeral, "wrapped_key": wrapped, "certificate": certificate }] }),
-    )?
-    .status(201)?;
-    let approved = wait_for("init to finish", || {
-        init.0.try_wait().map_err(|e| e.to_string())
-    })?;
-    if !approved.success() {
-        return Err(format!("init ended with {approved}"));
-    }
+    let installed = Installed::new(&ws, &kim, &encryption)?;
 
     // A due device workflow that saves at once.
     let port = super::ai::free_port()?;
@@ -459,23 +396,17 @@ fn runs_a_device_workflow(env: &Env) -> Outcome {
         "/workflows",
         json!({ "name": "Tidy", "instructions": "Tidy up.", "runs_on": "device", "saves": true }),
     )?;
-    ws.patch(
-        &format!("/workflows/{workflow}"),
-        json!({ "starts": [{ "kind": "interval", "every_hours": 1 }] }),
-    )?
-    .ok()?;
-    env.exec(
-        sqlx::query(
-            "UPDATE workflow_starts SET next_run_at = now() AT TIME ZONE 'UTC' - interval '1 minute' \
-             WHERE workflow_id = $1",
-        )
-        .bind(uuid(&workflow)?),
-    )?;
+    make_due(&ws, &workflow)?;
 
     let requests = Arc::new(Mutex::new(Vec::new()));
     let stop = Arc::new(AtomicBool::new(false));
     let listener = super::ai::listen_in_turn(port, requests.clone(), stop.clone(), TURNS)?;
-    let run = Process(command(&["run"]).spawn().map_err(|e| e.to_string())?);
+    let run = Process(
+        installed
+            .command(&["run"])
+            .spawn()
+            .map_err(|e| e.to_string())?,
+    );
     let applied = wait_for("the note write to be applied", || {
         let status: Option<String> = env.scalar(
             sqlx::query_scalar(
@@ -489,7 +420,7 @@ fn runs_a_device_workflow(env: &Env) -> Outcome {
     drop(run);
     stop.store(true, Ordering::Relaxed);
     let _ = listener.join();
-    let _ = std::fs::remove_dir_all(&state);
+    drop(installed);
     let applied = applied?;
     if applied != "applied" {
         return Err(format!("the note write was {applied}"));
@@ -554,6 +485,195 @@ fn runs_a_device_workflow(env: &Env) -> Outcome {
         || note["body"] != json!("MARK-APPEND on [[2026-11-21|21 November]]\n")
     {
         return Err(format!("today's note is {note}"));
+    }
+    Ok(())
+}
+
+/// Makes the workflow's hourly start due a minute ago.
+fn make_due(ws: &Workspace, workflow: &str) -> Outcome {
+    ws.patch(
+        &format!("/workflows/{workflow}"),
+        json!({ "starts": [{ "kind": "interval", "every_hours": 1 }] }),
+    )?
+    .ok()?;
+    ws.env.exec(
+        sqlx::query(
+            "UPDATE workflow_starts SET next_run_at = now() AT TIME ZONE 'UTC' - interval '1 minute' \
+             WHERE workflow_id = $1",
+        )
+        .bind(Uuid::parse_str(workflow).map_err(|e| e.to_string())?),
+    )?;
+    Ok(())
+}
+
+/// The runner binary after `init`, approved from the desktop once its
+/// device key is registered, with its state in a folder of its own that
+/// goes when this does.
+struct Installed {
+    bin: PathBuf,
+    state: PathBuf,
+}
+
+impl Drop for Installed {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.state);
+    }
+}
+
+impl Installed {
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(&self.bin);
+        command
+            .args(args)
+            .env("XDG_STATE_HOME", &self.state)
+            .env_remove("STATE_DIRECTORY")
+            .env_remove("CREDENTIALS_DIRECTORY")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        command
+    }
+
+    fn new(
+        ws: &Workspace,
+        kim: &keys::Account,
+        encryption: &p256::SecretKey,
+    ) -> Result<Self, String> {
+        let base = std::env::var("CONTRACT_BASE_URL").map_err(|e| e.to_string())?;
+        let installed = Self {
+            bin: runner_bin()?,
+            state: std::env::temp_dir()
+                .join(format!("aquamarine-runner-contract-{}", Uuid::new_v4())),
+        };
+        let mut init = Process(
+            installed
+                .command(&["init", "--server", &base])
+                .stdin(Stdio::piped())
+                .spawn()
+                .map_err(|e| e.to_string())?,
+        );
+        let token = new_runner(ws)?;
+        init.0
+            .stdin
+            .take()
+            .ok_or("no stdin")?
+            .write_all(format!("{token}\n").as_bytes())
+            .map_err(|e| e.to_string())?;
+        let (session, device_key) = wait_for("the runner's device key", || {
+            let identity = ws.get("/identity_key")?;
+            Ok(identity
+                .at("/devices")
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|d| d["kind"] == "runner" && d["public_key"].is_string())
+                .map(|d| {
+                    (
+                        d["id"].as_str().unwrap_or_default().to_string(),
+                        d["public_key"].as_str().unwrap_or_default().to_string(),
+                    )
+                }))
+        })?;
+        let key = &kim.key;
+        let (ephemeral, wrapped) = crypto::wrap(
+            &crypto::pkcs8(encryption),
+            &device_key,
+            &messages::identity_grant_aad(&device_key, &key.identity_id, key.version, "encryption"),
+        )
+        .map_err(|e| e.to_string())?;
+        let certificate = crypto::sign(
+            &kim.signing,
+            &messages::device(&key.identity_id, key.version, &session, &device_key, false),
+        );
+        ws.post(
+        "/identity_key/grants",
+        json!({ "grants": [{ "session_id": session, "ephemeral_public_key": ephemeral, "wrapped_key": wrapped, "certificate": certificate }] }),
+    )?
+    .status(201)?;
+        let approved = wait_for("init to finish", || {
+            init.0.try_wait().map_err(|e| e.to_string())
+        })?;
+        if !approved.success() {
+            return Err(format!("init ended with {approved}"));
+        }
+        Ok(installed)
+    }
+}
+
+/// The stand-in model's one answer, to the AI step.
+const NAMED: &[&str] = &[
+    r#"{"choices":[{"message":{"role":"assistant","content":"Garden party"},"finish_reason":"stop"}]}"#,
+];
+
+/// The binary walks a workflow's steps itself: an AI step asks the
+/// stand-in model, and the tool step after it makes a task titled with
+/// what the model answered, through the run's tool endpoint.
+fn runs_a_steps_workflow(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    env.exec(sqlx::query("UPDATE users SET ai_enabled = true WHERE id = $1").bind(ws.user_id))?;
+    let desktop = keys::device(env, &ws, ws.token.clone())?;
+    let encryption = keys::secret();
+    let (made, kim) = keys::create_key_with(env, &ws, &desktop, &encryption)?;
+    made.status(201)?;
+    let installed = Installed::new(&ws, &kim, &encryption)?;
+    let port = super::ai::free_port()?;
+    let base_url = format!("http://127.0.0.1:{port}/v1");
+    ws.create(
+        "/ai/providers",
+        json!({ "name": "Local", "kind": "openai", "base_url": base_url, "model": "llama3" }),
+    )?;
+    let workflow = ws.create(
+        "/workflows",
+        json!({
+            "name": "Party", "runs_on": "device", "saves": true,
+            "steps": [
+                { "kind": "ai", "instructions": "Name the party." },
+                { "kind": "tool", "tool": "tasks_create", "arguments": { "title": "{{step 1}}" } },
+            ],
+        }),
+    )?;
+    make_due(&ws, &workflow)?;
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let listener = super::ai::listen_in_turn(port, requests.clone(), stop.clone(), NAMED)?;
+    let run = Process(
+        installed
+            .command(&["run"])
+            .spawn()
+            .map_err(|e| e.to_string())?,
+    );
+    let ended = wait_for("the run to end", || {
+        let listed = ws.get(&format!("/workflows/{workflow}/runs"))?;
+        Ok(Some(listed).filter(|l| l.at("/0/status").as_str().is_some_and(|s| s != "running")))
+    });
+    drop(run);
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    let listed = ended?;
+    listed.same("/0/status", json!("done"))?;
+    listed.same("/0/ran_on/platform", json!("runner"))?;
+    let reply = listed.at("/0/reply").as_str().unwrap_or_default();
+    if !reply.starts_with("Step 1: Garden party\nStep 2: ") {
+        return Err(format!("the run's reply is {reply:?}"));
+    }
+    let task: String = env.scalar(
+        sqlx::query_scalar(
+            "SELECT a.status FROM ai_actions a JOIN ai_runs r ON r.id = a.ai_run_id \
+             WHERE r.workflow_id = $1 AND a.tool = 'tasks_create' \
+             AND a.arguments->>'title' = 'Garden party'",
+        )
+        .bind(Uuid::parse_str(&workflow).map_err(|e| e.to_string())?),
+    )?;
+    if task != "applied" {
+        return Err(format!("the task was {task}"));
+    }
+    let first = requests
+        .lock()
+        .map_err(|e| e.to_string())?
+        .first()
+        .map(|r| r.body.clone())
+        .unwrap_or_default();
+    if !first.contains("Name the party.") {
+        return Err(format!("the model was not told the AI step: {first}"));
     }
     Ok(())
 }

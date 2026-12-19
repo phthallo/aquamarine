@@ -8,6 +8,11 @@ use serde_json::Value;
 
 pub const MAX_STEPS: usize = 8;
 
+/// Why a run sent outside input may not run a tool step that uses what an
+/// AI step wrote.
+pub const INPUT_TO_TOOL: &str =
+    "This workflow takes no input: a tool step uses what an AI step wrote.";
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Step {
@@ -167,6 +172,75 @@ pub fn reply(outputs: &[String]) -> String {
         .join("\n")
 }
 
+/// The error of a run whose next step stopped with `message`, after the
+/// outputs of the steps before it.
+pub fn stopped(outputs: &[String], message: &str) -> String {
+    let mut said: Vec<String> = outputs
+        .iter()
+        .enumerate()
+        .map(|(i, output)| format!("Step {}: {}", i + 1, output.trim()))
+        .collect();
+    said.push(format!("Step {} stopped: {message}", outputs.len() + 1));
+    said.join("\n")
+}
+
+/// What an AI step's model is told: an agent's `preamble`, the step's
+/// instructions with the earlier outputs filled in, then `prompt`, what
+/// started the run, when there is any.
+pub fn ai_text(preamble: &str, instructions: &str, outputs: &[String], prompt: &str) -> String {
+    let mut text = preamble.to_string();
+    text.push_str(&fill_text(instructions, outputs));
+    if !prompt.is_empty() {
+        text.push_str("\n\n");
+        text.push_str(prompt);
+    }
+    text
+}
+
+/// What is wrong with a device's call of the tool step `index` (from 0) of
+/// `steps`, named `name` with `arguments`, given the `outputs` of the steps
+/// before it, after the run applied the step `last` (none yet: `None`).
+/// `outside_input`: the run was sent an outside client's input, which must
+/// not reach a tool's arguments through an AI step's output.
+pub fn call_problem(
+    steps: &[Step],
+    index: usize,
+    name: &str,
+    arguments: &Value,
+    outputs: &[String],
+    last: Option<usize>,
+    outside_input: bool,
+) -> Option<String> {
+    let number = index + 1;
+    let Some(Step::Tool {
+        tool,
+        arguments: stored,
+    }) = steps.get(index)
+    else {
+        return Some(format!("Step {number} is not a tool step of this workflow"));
+    };
+    if last.is_some_and(|last| index <= last) {
+        return Some(format!("Step {number} has already been run"));
+    }
+    if outside_input && model_output_reaches_tool(&steps[..=index]) {
+        return Some(INPUT_TO_TOOL.to_string());
+    }
+    if outputs.len() != index {
+        return Some(format!(
+            "Step {number} needs the outputs of the {index} steps before it"
+        ));
+    }
+    if tool != name {
+        return Some(format!("Step {number} runs {tool}, not {name}"));
+    }
+    if &fill(stored, outputs) != arguments {
+        return Some(format!(
+            "Step {number}'s arguments are not the saved ones with the earlier outputs filled in"
+        ));
+    }
+    None
+}
+
 fn strings(value: &Value) -> Vec<&str> {
     match value {
         Value::String(text) => vec![text.as_str()],
@@ -299,6 +373,115 @@ mod tests {
             instructions: "Sum up {{step 2}}".into(),
         });
         assert!(needs_model(&with_ai));
+    }
+
+    #[test]
+    fn an_ai_step_is_told_its_filled_instructions_between_preamble_and_prompt() {
+        let outputs = vec!["Done: created Plan.".to_string()];
+        assert_eq!(
+            ai_text(
+                "You are Ada.\n",
+                "Sum up {{step 1}}",
+                &outputs,
+                "<changed/>"
+            ),
+            "You are Ada.\nSum up Done: created Plan.\n\n<changed/>"
+        );
+        assert_eq!(ai_text("", "Sum up", &outputs, ""), "Sum up");
+    }
+
+    #[test]
+    fn a_stopped_run_lists_the_steps_before_the_one_that_stopped() {
+        assert_eq!(stopped(&[], "No tool."), "Step 1 stopped: No tool.");
+        assert_eq!(
+            stopped(&["Done: a. ".into()], "Refused."),
+            "Step 1: Done: a.\nStep 2 stopped: Refused."
+        );
+    }
+
+    #[test]
+    fn a_device_tool_step_call_must_be_the_next_saved_step_filled_in() {
+        let steps = parse(&json!([
+            { "kind": "tool", "tool": "tasks_create", "arguments": { "title": "Plan" } },
+            { "kind": "ai", "instructions": "Name it" },
+            { "kind": "tool", "tool": "notes_append", "arguments": { "date": "today", "text": "{{step 1}} / {{step 2}}" } },
+        ]))
+        .unwrap();
+        let outputs = vec!["Made it.".to_string(), "Plan B".to_string()];
+        let filled = json!({ "date": "today", "text": "Made it. / Plan B" });
+        let check = |index, name: &str, args: &Value, outputs: &[String], last, input| {
+            call_problem(&steps, index, name, args, outputs, last, input)
+        };
+        assert_eq!(
+            check(2, "notes_append", &filled, &outputs, Some(0), false),
+            None
+        );
+        assert_eq!(
+            check(
+                0,
+                "tasks_create",
+                &json!({ "title": "Plan" }),
+                &[],
+                None,
+                false
+            ),
+            None
+        );
+        let refused = [
+            (
+                check(1, "tasks_create", &json!({}), &outputs[..1], Some(0), false),
+                "Step 2 is not a tool step of this workflow",
+            ),
+            (
+                check(
+                    0,
+                    "tasks_create",
+                    &json!({ "title": "Plan" }),
+                    &[],
+                    Some(0),
+                    false,
+                ),
+                "Step 1 has already been run",
+            ),
+            (
+                check(2, "tasks_create", &filled, &outputs, Some(0), false),
+                "Step 3 runs notes_append, not tasks_create",
+            ),
+            (
+                check(
+                    2,
+                    "notes_append",
+                    &json!({ "date": "today", "text": "Other" }),
+                    &outputs,
+                    Some(0),
+                    false,
+                ),
+                "Step 3's arguments are not the saved ones with the earlier outputs filled in",
+            ),
+            (
+                check(2, "notes_append", &filled, &outputs[..1], Some(0), false),
+                "Step 3 needs the outputs of the 2 steps before it",
+            ),
+            (
+                check(2, "notes_append", &filled, &outputs, Some(0), true),
+                "This workflow takes no input: a tool step uses what an AI step wrote.",
+            ),
+        ];
+        for (got, want) in refused {
+            assert_eq!(got.as_deref(), Some(want));
+        }
+        // Outside input is refused only where an AI step's output reaches it.
+        assert_eq!(
+            check(
+                0,
+                "tasks_create",
+                &json!({ "title": "Plan" }),
+                &[],
+                None,
+                true
+            ),
+            None
+        );
     }
 
     #[test]

@@ -6,9 +6,9 @@
 // server and the runner use and this must keep matching.
 import { ApiError, type Api } from "./api";
 import { inTauri } from "./platform";
-import type { DeviceLoopOffer, DeviceTool, DeviceToolCall, DeviceToolResult, ProviderKey } from "./types";
+import type { DeviceLoopOffer, DeviceTool, DeviceToolCall, DeviceToolResult, ProviderKey, WorkflowStep } from "./types";
 import { wasmReady } from "./wasm";
-import { reader_body, reader_failed, reader_notes } from "./wasm/aquamarine_wasm.js";
+import { reader_body, reader_failed, reader_notes, steps_ai_text, steps_fill, steps_reply, steps_stopped } from "./wasm/aquamarine_wasm.js";
 // Loaded with this module rather than on its own: alone, the build's chunk
 // merging puts it in a chunk loaded at startup.
 export { draftingApi } from "./drafts";
@@ -173,10 +173,8 @@ async function providerTurn(fetchFn: ProviderFetch, key: ProviderKey, body: Mess
 }
 
 // Text for a failed run: only messages written for that purpose.
-function errorText(e: unknown) {
-  const text = e instanceof ProviderError || e instanceof ApiError ? e.message : "The run stopped on this device.";
-  return Array.from(text).slice(0, ERROR_CHARS).join("");
-}
+const said = (e: unknown) => (e instanceof ProviderError || e instanceof ApiError ? e.message : "The run stopped on this device.");
+const errorText = (e: unknown) => Array.from(said(e)).slice(0, ERROR_CHARS).join("");
 
 const ended = (e: unknown) => e instanceof ApiError && e.status === 409;
 
@@ -214,16 +212,20 @@ async function readIntoNotes(fetchFn: ProviderFetch, key: ProviderKey, result: D
 }
 
 // The loop of a started run, to its end. `userText` is the first user
-// message. `unreachable`: the provider's base URL, when no request to it
-// got a response.
-export async function driveDeviceRun(api: Api, offer: DeviceLoopOffer, userText: string): Promise<{ unreachable: string | null }> {
+// message, or for a run of steps what makes it from an AI step's text.
+// `unreachable`: the provider's base URL, when no request to it got a
+// response.
+export async function driveDeviceRun(api: Api, offer: DeviceLoopOffer, userText: string | ((instructions: string) => string)): Promise<{ unreachable: string | null }> {
   const used = { endpoint: "" };
   let unreachable: string | null = null;
   let end: { reply: string | null; failed: boolean; error: string | null };
   const stop = new AbortController();
   driving.set(offer.run_id, stop);
+  const textFor = typeof userText === "string" ? () => userText : userText;
   try {
-    end = await loop(api, offer, userText, used, stop.signal);
+    end = offer.steps?.length
+      ? await walk(api, offer, offer.steps, textFor, used, stop.signal)
+      : await loop(api, offer, textFor(offer.instructions), used, stop.signal, { left: MAX_STEPS });
   } catch (e) {
     // Stopped by the member, or failed by the server.
     if (ended(e) || stop.signal.aborted) return { unreachable };
@@ -240,14 +242,45 @@ export async function driveDeviceRun(api: Api, offer: DeviceLoopOffer, userText:
   return { unreachable };
 }
 
-async function loop(api: Api, offer: DeviceLoopOffer, userText: string, used: { endpoint: string }, stop: AbortSignal) {
+// `agent::run_steps`, with this device's provider: each AI step is one
+// loop told its filled instructions, and each tool step one call the
+// server checks against the saved step. The first that fails stops the run.
+// The steps share one budget of provider requests, as the server counts
+// the run's requests whatever the step.
+async function walk(api: Api, offer: DeviceLoopOffer, steps: WorkflowStep[], textFor: (instructions: string) => string, used: { endpoint: string }, stop: AbortSignal) {
+  await wasmReady;
+  const outputs: string[] = [];
+  const budget = { left: MAX_STEPS };
+  for (const [index, step] of steps.entries()) {
+    try {
+      if (step.kind === "ai") {
+        const text = textFor(steps_ai_text(offer.preamble ?? "", step.instructions, JSON.stringify(outputs), offer.instructions));
+        outputs.push((await loop(api, offer, text, used, stop, budget)).reply ?? "");
+        continue;
+      }
+      stop.throwIfAborted();
+      const args = JSON.parse(steps_fill(JSON.stringify(step.arguments), JSON.stringify(outputs)));
+      const { results } = await api.deviceToolCalls(offer.run_id, [{ id: `step-${index + 1}`, name: step.tool, arguments: args, step: index, outputs: [...outputs] }]);
+      const result = results[0];
+      if (!result || result.is_error) throw new ProviderError(asText(result?.content) || "This call was not answered.");
+      outputs.push(asText(result.content));
+    } catch (e) {
+      if (ended(e) || stop.aborted) throw e;
+      throw new ProviderError(steps_stopped(JSON.stringify(outputs), said(e)), e instanceof ProviderError && e.unreachable);
+    }
+  }
+  return { reply: steps_reply(JSON.stringify(outputs)), failed: false, error: null };
+}
+
+async function loop(api: Api, offer: DeviceLoopOffer, userText: string, used: { endpoint: string }, stop: AbortSignal, budget: { left: number }) {
   if (!offer.provider_id) throw new ProviderError("No AI model is set up. Add one in Settings > Models and tools.");
   const key = await api.aiProviderKey(offer.provider_id);
   used.endpoint = key.base_url.replace(/\/+$/, "");
   const fetchFn = stoppable(await providerFetch(api), stop);
   const transcript: Message[] = [{ role: "user", content: userText }];
   let said = "";
-  for (let step = 0; step < MAX_STEPS; step++) {
+  while (budget.left > 0) {
+    budget.left--;
     const turn = await providerTurn(fetchFn, key, requestBody(key.kind, key.model, offer.system_prompt, transcript, offer.tools));
     if (!turn.calls.length) {
       let reply = blank(turn.text) ? said : turn.text;

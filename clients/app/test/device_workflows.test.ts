@@ -338,4 +338,51 @@ describe("device workflows", () => {
     expect(JSON.stringify([server.state.requests, ai.requests])).not.toContain("POST-TEXT");
     store.stop();
   });
+
+  // A due workflow with `steps`, run against the OpenAI format's answers.
+  async function runSteps(steps: unknown[], refusedSteps?: Record<number, string>) {
+    const server = fakeServer({
+      workflows: [{ ...due, id: "d1", name: "Party", instructions: null, steps, since: null }],
+      providerKey: { kind: "openai", base_url: "https://api.openai.com/v1", model: "m", api_key: "sk-test-secret" },
+      refusedSteps
+    });
+    const ai = fakeAi(server, [], { saved: true, aiProviders: [provider("openai", "https://api.openai.com/v1")] });
+    const toProvider: any[] = [];
+    const fetch: typeof ai.fetch = (input: unknown, init?: any) => {
+      if (String(input).startsWith("https://s/")) return ai.fetch(input, init);
+      toProvider.push(JSON.parse(init.body));
+      return Promise.resolve(Response.json(formats[1].answers[1]));
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    server.me.user.ai_enabled = true;
+    await store.refresh();
+    await runDueWorkflows(store);
+    store.stop();
+    const sent = (path: string) => server.state.requests.filter((r: { method: string; path: string }) => r.method === "POST" && r.path === path).map((r: { body: unknown }) => r.body);
+    return { toProvider, calls: sent("/ai/runs/wr1/tool_calls"), finished: sent("/ai/runs/wr1/finish") };
+  }
+
+  it("walks a workflow's steps in order: a tool step is one call with its index and the outputs it was filled with, an AI step tells the model its filled instructions, and the reply lists each step", async () => {
+    const { toProvider, calls, finished } = await runSteps([
+      { kind: "tool", tool: "tasks_create", arguments: { title: "Plan" } },
+      { kind: "ai", instructions: "Name {{step 1}}" },
+      { kind: "tool", tool: "notes_append", arguments: { date: "today", text: "{{step 2}}" } }
+    ]);
+    expect(toProvider.map((body) => body.messages[1].content)).toEqual([expect.stringMatching(/^Name tasks_create done\n\n<device_notes>\n/)]);
+    expect(calls).toEqual([
+      { calls: [{ id: "step-1", name: "tasks_create", arguments: { title: "Plan" }, step: 0, outputs: [] }] },
+      { calls: [{ id: "step-3", name: "notes_append", arguments: { date: "today", text: "Added a task to call Anna." }, step: 2, outputs: ["tasks_create done", "Added a task to call Anna."] }] }
+    ]);
+    expect(finished).toEqual([{ reply: "Step 1: tasks_create done\nStep 2: Added a task to call Anna.\nStep 3: notes_append done", failed: false, error: null }]);
+  });
+
+  it("fails a run of steps with the server's refusal of a tool step, after the steps before it, asking no model for tool steps alone", async () => {
+    const { toProvider, calls, finished } = await runSteps(
+      [{ kind: "tool", tool: "tasks_create", arguments: { title: "Plan" } }, { kind: "tool", tool: "notes_append", arguments: { date: "today", text: "{{step 1}}" } }],
+      { 1: "Step 2's arguments are not the saved ones with the earlier outputs filled in" }
+    );
+    expect(toProvider).toEqual([]);
+    expect(calls).toHaveLength(2);
+    expect(finished).toEqual([{ reply: null, failed: true, error: "Step 1: tasks_create done\nStep 2 stopped: Step 2's arguments are not the saved ones with the earlier outputs filled in" }]);
+  });
 });

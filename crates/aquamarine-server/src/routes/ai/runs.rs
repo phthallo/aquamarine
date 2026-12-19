@@ -523,13 +523,16 @@ async fn tool_calls(
     Path(id): Path<String>,
     params: Params,
 ) -> Result<Json<Value>, ApiError> {
-    require_ai_enabled(&ctx.user)?;
     let run = {
         let mut conn = state.pool.acquire().await?;
         let run = find(&mut conn, ctx.user.id, ctx.account.id, &id).await?;
         runner_drives(&mut conn, &ctx, run.id).await?;
         run
     };
+    // Tool steps reach no model, so they run with AI turned off.
+    if !run.context.as_object().is_some_and(agent::model_free) {
+        require_ai_enabled(&ctx.user)?;
+    }
     let calls = params
         .get("calls")
         .and_then(Value::as_array)

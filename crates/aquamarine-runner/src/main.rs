@@ -19,6 +19,7 @@ use std::time::Duration;
 use aquamarine_core::agent::{self, End};
 use aquamarine_core::crypto::{self, SecretKey};
 use aquamarine_core::trust::Pin;
+use aquamarine_core::workflow_steps::{self, Step};
 use chrono::Utc;
 use serde_json::{Value, json};
 
@@ -347,15 +348,24 @@ async fn run_claimed(
         .parse::<chrono_tz::Tz>()
         .unwrap_or(chrono_tz::UTC);
     let context = context.prompt();
-    let user_text = agent::device_run_text(
-        text("instructions"),
-        since,
-        batch.more,
-        &batch.notes,
-        context.as_ref(),
-        memory.as_deref(),
-        &agent::now_line(zone, Utc::now().naive_utc()),
-    );
+    let now = agent::now_line(zone, Utc::now().naive_utc());
+    let text_for = |instructions: &str| {
+        agent::device_run_text(
+            instructions,
+            since,
+            batch.more,
+            &batch.notes,
+            context.as_ref(),
+            memory.as_deref(),
+            &now,
+        )
+    };
+    let user_text = text_for(text("instructions"));
+    // A workflow's steps, or its one tool, which the runner walks itself.
+    let steps: Option<Vec<Step>> = offer
+        .get("steps")
+        .and_then(|steps| serde_json::from_value(steps.clone()).ok())
+        .filter(|steps: &Vec<Step>| !steps.is_empty());
     let mut tools: Vec<Value> = offer
         .get("tools")
         .and_then(Value::as_array)
@@ -370,22 +380,45 @@ async fn run_claimed(
         failed: true,
         error: Some(message.chars().take(agent::ERROR_CHARS).collect()),
     };
-    let end = match offer.get("provider_id").and_then(Value::as_str) {
-        None => Some(failed(
+    let model_free = steps
+        .as_ref()
+        .is_some_and(|steps| !workflow_steps::needs_model(steps));
+    let key = match offer.get("provider_id").and_then(Value::as_str) {
+        None if model_free => Ok(ProviderKey::none()),
+        None => Err(Some(failed(
             "No AI model is set up. Add one in Settings > Models and tools.".into(),
-        )),
+        ))),
         Some(provider) => match api.get(&format!("/ai/providers/{provider}/key")).await {
-            Err(e) if e.status == Some(reqwest::StatusCode::CONFLICT) => None,
-            Err(e) => Some(failed(e.message)),
-            Ok(answer) => {
-                let key = ProviderKey::from(answer);
-                let runner = Runner {
-                    client,
-                    api,
-                    run_id,
-                    key: &key,
-                };
-                let system = text("system_prompt");
+            Err(e) if e.status == Some(reqwest::StatusCode::CONFLICT) => Err(None),
+            Err(e) => Err(Some(failed(e.message))),
+            Ok(answer) => Ok(ProviderKey::from(answer)),
+        },
+    };
+    let end = match key {
+        Err(end) => end,
+        Ok(key) => {
+            let mut runner = Runner {
+                client,
+                api,
+                run_id,
+                key: &key,
+            };
+            let system = text("system_prompt");
+            if let Some(steps) = &steps {
+                let (preamble, prompt) = (text("preamble"), text("instructions"));
+                agent::drive_steps(
+                    &mut runner,
+                    &key.kind,
+                    &key.model,
+                    system,
+                    &tools,
+                    steps,
+                    preamble,
+                    prompt,
+                    text_for,
+                )
+                .await
+            } else {
                 match coding {
                     Some((coding, _)) => {
                         let mut device = coding::WithCoding {
@@ -404,7 +437,6 @@ async fn run_claimed(
                         .await
                     }
                     None => {
-                        let mut runner = runner;
                         agent::drive(
                             &mut runner,
                             &key.kind,
@@ -417,7 +449,7 @@ async fn run_claimed(
                     }
                 }
             }
-        },
+        }
     };
     if let Some(end) = end {
         // Already ended, or the server fails it after 15 idle minutes.

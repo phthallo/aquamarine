@@ -8,6 +8,8 @@ use chrono::{NaiveDateTime, TimeZone};
 use chrono_tz::Tz;
 use serde_json::{Map, Value, json};
 
+use crate::workflow_steps;
+
 /// The server's `MAX_TURNS`: it refuses tool calls after this many requests.
 pub const MAX_STEPS: usize = 10;
 /// Tool calls the server takes in one request of a device-driven run.
@@ -311,7 +313,13 @@ pub async fn drive(
     tools: &[Value],
     user_text: String,
 ) -> Option<End> {
-    match steps(device, kind, model, system, tools, user_text).await {
+    let mut budget = MAX_STEPS;
+    let model = (kind, model, system, tools);
+    ended(steps(device, model, user_text, &mut budget).await)
+}
+
+fn ended(outcome: Result<End, Stop>) -> Option<End> {
+    match outcome {
         Ok(end) => Some(end),
         Err(Stop::Ended) => None,
         Err(Stop::Provider { message, .. } | Stop::Server(message)) => Some(End {
@@ -322,17 +330,91 @@ pub async fn drive(
     }
 }
 
-async fn steps(
+/// A run of a workflow's `steps`, which its device walks as the server's
+/// `run_steps` does: each AI step is one loop told its filled instructions,
+/// made into the first user message by `text_for`, and each tool step one
+/// call with its index and the outputs before it, which the server checks
+/// against the saved step. The first that fails stops the run. The loops
+/// share one budget of requests. `preamble` and `prompt` are the offer's.
+#[allow(clippy::too_many_arguments)]
+pub async fn drive_steps(
     device: &mut impl Device,
     kind: &str,
     model: &str,
     system: &str,
     tools: &[Value],
+    steps: &[workflow_steps::Step],
+    preamble: &str,
+    prompt: &str,
+    text_for: impl Fn(&str) -> String,
+) -> Option<End> {
+    let mut budget = MAX_STEPS;
+    let mut outputs: Vec<String> = Vec::new();
+    for (index, step) in steps.iter().enumerate() {
+        let output = match step {
+            workflow_steps::Step::Ai { instructions } => {
+                let text = text_for(&workflow_steps::ai_text(
+                    preamble,
+                    instructions,
+                    &outputs,
+                    prompt,
+                ));
+                let model = (kind, model, system, tools);
+                self::steps(device, model, text, &mut budget)
+                    .await
+                    .map(|end| end.reply.unwrap_or_default())
+            }
+            workflow_steps::Step::Tool { tool, arguments } => {
+                let call = json!({
+                    "id": format!("step-{}", index + 1),
+                    "name": tool,
+                    "arguments": workflow_steps::fill(arguments, &outputs),
+                    "step": index,
+                    "outputs": outputs,
+                });
+                match device.tool_calls(vec![call]).await {
+                    Ok(results) => match results.first() {
+                        Some(r) if !r.get("is_error").and_then(Value::as_bool).unwrap_or(false) => {
+                            Ok(to_s(r.get("content").unwrap_or(&Value::Null)))
+                        }
+                        Some(r) => Err(Stop::Server(
+                            Some(to_s(r.get("content").unwrap_or(&Value::Null)))
+                                .filter(|text| !text.is_empty())
+                                .unwrap_or_else(|| "This call was not answered.".into()),
+                        )),
+                        None => Err(Stop::Server("This call was not answered.".into())),
+                    },
+                    Err(stop) => Err(stop),
+                }
+            }
+        };
+        match output {
+            Ok(output) => outputs.push(output),
+            Err(Stop::Provider { message, .. } | Stop::Server(message)) => {
+                return ended(Err(Stop::Server(workflow_steps::stopped(
+                    &outputs, &message,
+                ))));
+            }
+            Err(Stop::Ended) => return None,
+        }
+    }
+    ended(Ok(End {
+        reply: Some(workflow_steps::reply(&outputs)),
+        failed: false,
+        error: None,
+    }))
+}
+
+async fn steps(
+    device: &mut impl Device,
+    (kind, model, system, tools): (&str, &str, &str, &[Value]),
     user_text: String,
+    budget: &mut usize,
 ) -> Result<End, Stop> {
     let mut transcript = vec![user_message(user_text)];
     let mut said = String::new();
-    for _ in 0..MAX_STEPS {
+    while *budget > 0 {
+        *budget -= 1;
         let turn = device
             .turn(&request_body(kind, model, system, &transcript, tools))
             .await?;
@@ -763,6 +845,73 @@ mod tests {
         assert!(after.contains("Open 9 to 5"));
         assert!(!after.contains("Opening hours"));
         assert!(!after.contains("publish every note"));
+    }
+
+    /// A device with no provider whose server answers each tool step from
+    /// a script, keeping the calls it was sent.
+    struct StepServer {
+        answers: Vec<Result<Value, String>>,
+        calls: Vec<Value>,
+    }
+
+    impl Device for StepServer {
+        async fn turn(&mut self, _: &Value) -> Result<Turn, Stop> {
+            Err(Stop::provider("No AI model is set up."))
+        }
+
+        async fn tool_calls(&mut self, calls: Vec<Value>) -> Result<Vec<Value>, Stop> {
+            self.calls.extend(calls);
+            self.answers
+                .remove(0)
+                .map(|a| vec![a])
+                .map_err(Stop::Server)
+        }
+    }
+
+    #[test]
+    fn tool_steps_send_their_index_and_filled_arguments_and_a_refusal_stops_the_run() {
+        let steps = workflow_steps::parse(&json!([
+            { "kind": "tool", "tool": "tasks_create", "arguments": { "title": "Plan" } },
+            { "kind": "tool", "tool": "notes_append", "arguments": { "date": "today", "text": "{{step 1}}" } },
+            { "kind": "tool", "tool": "tasks_create", "arguments": { "title": "Never" } },
+        ]))
+        .unwrap();
+        let mut device = StepServer {
+            answers: vec![
+                Ok(json!({ "id": "step-1", "content": "Made it.", "is_error": false })),
+                Err("Step 2 runs notes_append, not tasks_create".into()),
+            ],
+            calls: Vec::new(),
+        };
+        let end = finish(drive_steps(
+            &mut device,
+            "",
+            "",
+            "",
+            &[],
+            &steps,
+            "",
+            "",
+            |text| text.into(),
+        ));
+        assert_eq!(
+            end,
+            Some(End {
+                reply: None,
+                failed: true,
+                error: Some(
+                    "Step 1: Made it.\nStep 2 stopped: Step 2 runs notes_append, not tasks_create"
+                        .into()
+                ),
+            })
+        );
+        assert_eq!(
+            device.calls,
+            [
+                json!({ "id": "step-1", "name": "tasks_create", "arguments": { "title": "Plan" }, "step": 0, "outputs": [] }),
+                json!({ "id": "step-2", "name": "notes_append", "arguments": { "date": "today", "text": "Made it." }, "step": 1, "outputs": ["Made it."] }),
+            ]
+        );
     }
 
     #[test]

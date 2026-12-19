@@ -780,7 +780,7 @@ action runs `Ai::Executor`, which writes records, so their callbacks run.
 - [x] DELETE /api/v1/ai/runs/:id
 - [x] GET /api/v1/ai/runs/:id/conversation
 - [x] POST /api/v1/ai/runs/:id/forget_reply (Rust only: clears the reply of an ended "Ask about this" run; case `ai/runs-forget-reply`)
-- [x] POST /api/v1/ai/runs/:id/tool_calls (Rust only: `{ calls: [{ id, name, arguments }] }`, 1 to 20, of a run a device drives, answered `{ results: [{ id, content, is_error }] }`; case `ai/workflows-device-loop`)
+- [x] POST /api/v1/ai/runs/:id/tool_calls (Rust only: `{ calls: [{ id, name, arguments, step?, outputs? }] }`, 1 to 20, of a run a device drives, answered `{ results: [{ id, content, is_error }] }`. A run of steps takes a tool step's call alone, with `step` and `outputs`, checked against the saved step; cases `ai/workflows-device-loop`, `device/steps-run-on-device`)
 - [x] POST /api/v1/ai/runs/:id/finish (Rust only: `{ reply, failed, error }` from the device that drove the run; case `ai/workflows-device-loop`)
 - [x] GET /api/v1/ai/actions (`status=proposed` lists waiting proposals;
   `auto_apply=1` lists the waiting changes of workflow runs that save at once)

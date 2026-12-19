@@ -5,7 +5,7 @@
 //! mode as the workflow's owner.
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use aquamarine_core::workflow_steps::{self, Step};
+use aquamarine_core::workflow_steps::{self, INPUT_TO_TOOL, Step};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -107,8 +107,8 @@ const INSTRUCTIONS_LIMIT: usize = 4_000;
 /// that are all tools.
 pub(crate) const MODEL_FREE: &str = "(w.tool IS NOT NULL OR (w.steps IS NOT NULL \
      AND NOT jsonb_path_exists(w.steps, '$[*] ? (@.kind == \"ai\")')))";
-const STEPS_ON_SERVER: &str =
-    "A workflow with more than one step runs on the server for now. Choose Server under Runs on.";
+const STEPS_ON_DEVICE: &str =
+    "A device runs a workflow's steps or tool itself: send loop: device, not notes";
 /// Per member, per workspace.
 const MAX_WORKFLOWS: i64 = 20;
 /// Consecutive failed runs after which a workflow is paused.
@@ -416,6 +416,15 @@ impl Workflow {
             (None, None, None) => Vec::new(),
         };
         json!(steps)
+    }
+
+    /// The steps a device walks in its run: its steps, or its one tool as
+    /// a step. Null for a workflow with instructions, whose loop is one.
+    fn device_steps(&self) -> Value {
+        match (&self.steps, &self.tool) {
+            (None, None) => Value::Null,
+            _ => self.steps_json(),
+        }
     }
 }
 
@@ -1009,10 +1018,7 @@ impl Workflow {
         let untimed = self.starts.iter().any(|start| !start.kind.timed());
         match self.runs_on {
             Some(RunsOn::Server) => {}
-            Some(RunsOn::Device) if self.steps.is_some() => {
-                errors.push(STEPS_ON_SERVER.to_string())
-            }
-            Some(RunsOn::Device) if untimed || self.tool.is_some() => {
+            Some(RunsOn::Device) if untimed => {
                 errors.push(DEVICE_ONLY_TIMED.to_string());
             }
             Some(RunsOn::Device) if self.fetches || !self.remote_server_ids.is_empty() => {
@@ -1026,7 +1032,7 @@ impl Workflow {
 }
 
 const DEVICE_ONLY_TIMED: &str =
-    "Only a workflow with instructions that starts at a time or by hand can run on a device";
+    "Only a workflow that starts at a time or by hand can run on a device";
 const DEVICE_NO_OUTBOUND: &str =
     "A workflow that runs on a device can't fetch web pages or use remote servers.";
 
@@ -2219,16 +2225,13 @@ async fn run_now(
     }
     let mut tx = state.pool.begin().await?;
     let (workflow, _) = find(&mut tx, &ctx, &id).await?;
-    if workflow.steps.is_some() && (driven.is_some() || notes.is_some()) {
-        return Err(params::invalid(&[STEPS_ON_SERVER.to_string()]));
+    // A device walks the steps itself, with no notes for the server's loop.
+    if (workflow.steps.is_some() || workflow.tool.is_some()) && notes.is_some() {
+        return Err(params::invalid(&[STEPS_ON_DEVICE.to_string()]));
     }
     // Tool steps reach no model.
     if !workflow.model_free() {
         require_ai_enabled(&ctx.user)?;
-    } else if driven.is_some() {
-        return Err(params::invalid(&[
-            "A workflow that runs one tool runs on the server".to_string(),
-        ]));
     }
     let now = time::now();
     let claimed = if notes.is_some() || driven.is_some() {
@@ -2725,7 +2728,7 @@ async fn skip_due(pool: &PgPool, workflow: Uuid, now: NaiveDateTime) -> Result<(
 }
 
 /// `POST /workflows/:id/claim`: this session takes a due device workflow
-/// for `CLAIM_FOR`, answering `{ id, since, device_context }`. Of two
+/// for `CLAIM_FOR`, answering `{ id, since, device_context, steps }`. Of two
 /// devices that ask at once, one gets it and the other 409.
 async fn claim(
     ctx: Ctx<DeviceRunsController>,
@@ -2777,9 +2780,12 @@ async fn claim(
     let since = since(&mut tx, workflow.id, ctx.zone).await?;
     let context = device_context(&mut tx, &state.pool, &ctx, &workflow).await?;
     tx.commit().await?;
-    Ok(Json(
-        json!({ "id": workflow.id.to_string(), "since": since, "device_context": context }),
-    ))
+    Ok(Json(json!({
+        "id": workflow.id.to_string(),
+        "since": since,
+        "device_context": context,
+        "steps": workflow.device_steps(),
+    })))
 }
 
 /// The ids a manifest's workflow may have, like its tool names.
@@ -3495,8 +3501,6 @@ fn not_callable() -> ApiError {
 }
 const INPUT_REFUSED: &str = "This workflow takes no input: it holds a key copy or runs one \
     tool.";
-const INPUT_TO_TOOL: &str = "This workflow takes no input: a tool step uses what an AI step \
-    wrote.";
 const STEP_REFUSED: &str = "This workflow's step uses another service or publishes, which only \
     a client its owner allowed for this workflow can start.";
 const CALL_FAILED: &str = "The run could not start. Its owner can see why in the app.";
@@ -3662,7 +3666,8 @@ async fn begin(
     // row and then its workflow's, and the other order could deadlock.
     runs::fail_stale(conn, runs::Stale::Workflow(workflow_id)).await?;
     let row = sqlx::query(&format!(
-        "SELECT account_id, user_id, name, agent_id, instructions, tool, steps, {} AS model_free, \
+        "SELECT account_id, user_id, name, agent_id, instructions, tool, tool_arguments, steps, \
+         {} AS model_free, \
          saves, remote_server_ids, fetches, enabled, last_change_id, last_client_change_id, limit_notified_at, \
          limited_limit_notified_at, conditions, (SELECT a.preferences \
          FROM accounts a WHERE a.id = workflows.account_id) AS preferences, \
@@ -4124,7 +4129,7 @@ async fn begin(
             context["notes_through"] = json!(notes.through);
         }
     }
-    if let Some(driven) = driven.filter(|_| tool.is_none()) {
+    if let Some(driven) = driven {
         context["device_loop"] = json!(true);
         // The device reads and sends decrypted text to the provider itself,
         // so the run's changes are cleaned up as a device run's are.
@@ -4140,9 +4145,21 @@ async fn begin(
             context["notes_through"] = json!(driven.through);
         }
     }
-    if tool.is_some() {
-        fixed_step::mark(&mut context);
-    }
+    // A device runs the one tool as its run's only step, which the run's
+    // tool endpoint checks its call against.
+    let steps = match (&tool, driven) {
+        (Some(tool), Some(_)) => Some(vec![Step::Tool {
+            tool: tool.clone(),
+            arguments: row
+                .try_get::<Option<Value>, _>("tool_arguments")?
+                .unwrap_or_else(|| json!({})),
+        }]),
+        (Some(_), None) => {
+            fixed_step::mark(&mut context);
+            steps
+        }
+        (None, _) => steps,
+    };
     // The steps as they were when the run started: an edit during the run
     // does not change what it does.
     if let Some(steps) = &steps {
@@ -4211,8 +4228,9 @@ async fn begin(
             "internal error",
         ));
     }
-    // A fixed step runs on the server whoever started it.
-    context["ran_on"] = match device.filter(|_| tool.is_none()) {
+    // A fixed step runs on the server whoever started it, unless a device
+    // drives the run.
+    context["ran_on"] = match device.filter(|_| tool.is_none() || driven.is_some()) {
         Some(session) => {
             let found: Option<(Option<String>, String)> =
                 sqlx::query_as("SELECT name, kind FROM sessions WHERE id = $1")
@@ -7192,7 +7210,7 @@ mod tests {
                 "workflow Daily needs a purpose of at most 120 characters",
                 "workflow Daily run at must be a time such as 07:00",
                 "workflow daily instructions can't be blank",
-                "workflow daily only a workflow with instructions that starts at a time or by hand can run on a device",
+                "workflow daily only a workflow that starts at a time or by hand can run on a device",
                 "declares the workflow daily twice",
             ]
         );
@@ -7217,7 +7235,7 @@ mod tests {
         assert_eq!(
             manifest_problems(&json!([daily(on_device), daily(no_anchor)])),
             vec![
-                "workflow daily only a workflow with instructions that starts at a time or by hand can run on a device",
+                "workflow daily only a workflow that starts at a time or by hand can run on a device",
                 "workflow lunch anchor must be event_start, task_due or task_overdue",
             ]
         );

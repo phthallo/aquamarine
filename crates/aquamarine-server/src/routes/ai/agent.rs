@@ -562,10 +562,7 @@ async fn perform(pool: &PgPool, id: Uuid) -> Result<(), sqlx::Error> {
     let mut transcript = Vec::new();
     let mut loaded = Vec::new();
     let mut shown = Vec::new();
-    let steps: Option<Vec<WorkflowStep>> = run
-        .context
-        .get("steps")
-        .and_then(|steps| serde_json::from_value(steps.clone()).ok());
+    let steps = steps_of(&run.context);
     // A workflow's fixed step runs its one tool and reaches no model.
     let outcome = match step {
         None if let Some(steps) = steps => {
@@ -622,15 +619,7 @@ async fn run_steps(
         .unwrap_or_default();
     let by = (run.id, run.user_id, run.account_id);
     let mut outputs: Vec<String> = Vec::new();
-    let failed = |outputs: &[String], message: &str| {
-        let mut said: Vec<String> = outputs
-            .iter()
-            .enumerate()
-            .map(|(i, output)| format!("Step {}: {}", i + 1, output.trim()))
-            .collect();
-        said.push(format!("Step {} stopped: {message}", outputs.len() + 1));
-        said.join("\n")
-    };
+    let failed = workflow_steps::stopped;
     for step in steps {
         still_running(pool, run.id).await?;
         let output = match step {
@@ -649,14 +638,8 @@ async fn run_steps(
                 }
             }
             WorkflowStep::Ai { instructions } => {
-                let mut prompt = preamble.to_string();
-                prompt.push_str(&workflow_steps::fill_text(instructions, &outputs));
-                if !run.prompt.is_empty() {
-                    prompt.push_str("\n\n");
-                    prompt.push_str(&run.prompt);
-                }
                 let step_run = Run {
-                    prompt,
+                    prompt: workflow_steps::ai_text(preamble, instructions, &outputs, &run.prompt),
                     ..run.clone()
                 };
                 let mut turns = Vec::new();
@@ -954,7 +937,7 @@ async fn setting(
         .fetch_one(&mut *conn)
         .await?;
     let user_name: String = user.try_get("name")?;
-    if !user.try_get::<bool, _>("ai_enabled")? {
+    if !user.try_get::<bool, _>("ai_enabled")? && !model_free(&run.context) {
         return Err(Stop::Provider(
             "AI is turned off. Turn on Use AI in Settings > Behaviour.".into(),
         ));
@@ -1300,6 +1283,131 @@ impl Calls<'_> {
 /// Tool calls a device may send in one request of a run it drives.
 const DEVICE_CALLS: usize = 20;
 
+/// The steps a run was started with, as its context keeps them.
+fn steps_of(context: &Map<String, Value>) -> Option<Vec<WorkflowStep>> {
+    context
+        .get("steps")
+        .and_then(|steps| serde_json::from_value(steps.clone()).ok())
+}
+
+/// Whether a run reaches no model: its steps are all tools, so it runs with
+/// AI turned off, as on the server.
+pub(crate) fn model_free(context: &Map<String, Value>) -> bool {
+    steps_of(context).is_some_and(|steps| !workflow_steps::needs_model(&steps))
+}
+
+/// The most characters of step outputs a device sends with a tool step.
+const OUTPUTS_CHARS: usize = 200_000;
+
+/// A device's call of one of its run's tool steps: `step` (from 0) and the
+/// `outputs` of the steps before it, which the server fills the saved
+/// arguments with to check the call.
+struct StepCall {
+    index: usize,
+    outputs: Vec<String>,
+}
+
+impl StepCall {
+    fn parse(call: &Value) -> Result<Option<Self>, ApiError> {
+        let refused = |message: &str| params::invalid(&[message.to_string()]);
+        let Some(step) = call.get("step").filter(|s| !s.is_null()) else {
+            return Ok(None);
+        };
+        let index = step
+            .as_u64()
+            .and_then(|i| usize::try_from(i).ok())
+            .filter(|i| *i < workflow_steps::MAX_STEPS)
+            .ok_or_else(|| refused("Step must be the index of one of the run's steps"))?;
+        let outputs: Vec<String> = match call.get("outputs") {
+            None | Some(Value::Null) => Vec::new(),
+            Some(Value::Array(items)) if items.len() <= workflow_steps::MAX_STEPS => items
+                .iter()
+                .map(|o| o.as_str().map(str::to_string))
+                .collect::<Option<_>>()
+                .ok_or_else(|| refused("Outputs must be a list of texts"))?,
+            Some(_) => return Err(refused("Outputs must be a list of texts")),
+        };
+        if outputs.iter().map(|o| o.chars().count()).sum::<usize>() > OUTPUTS_CHARS {
+            return Err(refused(&format!(
+                "The outputs are longer than {OUTPUTS_CHARS} characters"
+            )));
+        }
+        Ok(Some(Self { index, outputs }))
+    }
+}
+
+/// Checks a device's calls against its run's steps and, for a tool step,
+/// records it as the run's last applied step, so that no step is run twice
+/// or after a later one. A run of steps takes a tool step's call alone, and
+/// a call with no step only while it has an AI step, whose model makes it.
+async fn check_steps(conn: &mut PgConnection, run: &Run, sent: &[Value]) -> Result<(), ApiError> {
+    let refused = |message: String| params::invalid(&[message]);
+    let steps = steps_of(&run.context);
+    let mut stepped = Vec::new();
+    for call in sent {
+        if let Some(step) = StepCall::parse(call)? {
+            stepped.push((step, call));
+        }
+    }
+    let Some(steps) = steps else {
+        return match stepped.is_empty() {
+            true => Ok(()),
+            false => Err(refused("This run has no steps".into())),
+        };
+    };
+    let [(step, call)] = stepped.as_slice() else {
+        if stepped.is_empty() && workflow_steps::needs_model(&steps) {
+            return Ok(());
+        }
+        return Err(refused(
+            "Send each tool step of this run alone, with its step and outputs".into(),
+        ));
+    };
+    if sent.len() > 1 {
+        return Err(refused(
+            "Send each tool step of this run alone, with its step and outputs".into(),
+        ));
+    }
+    let last = run
+        .context
+        .get("step_applied")
+        .and_then(Value::as_u64)
+        .and_then(|i| usize::try_from(i).ok());
+    let name = call.get("name").and_then(Value::as_str).unwrap_or_default();
+    let arguments = call.get("arguments").cloned().unwrap_or_else(|| json!({}));
+    // Every run a device may drive was refused outside input when it
+    // started (`workflows::begin`); a limited run is checked as one sent it.
+    let outside_input = limited_to(&run.context).is_some();
+    if let Some(problem) = workflow_steps::call_problem(
+        &steps,
+        step.index,
+        name,
+        &arguments,
+        &step.outputs,
+        last,
+        outside_input,
+    ) {
+        return Err(refused(problem));
+    }
+    // Two requests for the same step at once: one moves the mark on.
+    let moved = sqlx::query(
+        "UPDATE ai_runs SET context = jsonb_set(context, '{step_applied}', to_jsonb($2::int)) \
+         WHERE id = $1 AND status = 'running' \
+         AND COALESCE((context->>'step_applied')::int, -1) < $2",
+    )
+    .bind(run.id)
+    .bind(step.index as i32)
+    .execute(&mut *conn)
+    .await?;
+    if moved.rows_affected() == 0 {
+        return Err(refused(format!(
+            "Step {} has already been run",
+            step.index + 1
+        )));
+    }
+    Ok(())
+}
+
 /// What a device that drives the run `id` is told when it starts it: the
 /// run's instructions, its provider and the tools it is offered, as the
 /// server's loop would offer them. A run whose tools cannot be read is
@@ -1325,6 +1433,12 @@ pub(crate) async fn device_offer(pool: &PgPool, id: Uuid) -> Result<Value, ApiEr
             "time_zone": setting.timezone,
             "alone": alone,
         });
+        // The device walks these itself, sending each tool step to the
+        // run's tool endpoint, which checks it against them.
+        if let Some(steps) = run.context.get("steps") {
+            offer["steps"] = steps.clone();
+            offer["preamble"] = run.context.get("preamble").cloned().unwrap_or(json!(""));
+        }
         // A run asked from the app starts from the first user message the
         // server's loop would send; a reply retells the earlier runs.
         if run.workflow_id.is_none() {
@@ -1401,6 +1515,7 @@ pub(crate) async fn device_calls(
             )));
         }
     };
+    check_steps(&mut conn, &run, sent).await?;
     let answered = async {
         let (Setting { ws, .. }, author) = setting(&mut conn, pool, &run).await?;
         let (tools, reads) = prepare(&mut conn, &run, author, ws.zone, None).await?;

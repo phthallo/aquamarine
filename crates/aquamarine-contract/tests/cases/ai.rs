@@ -13173,7 +13173,7 @@ fn workflow_call_refused(env: &Env) -> Outcome {
     )?
     .refused(
         422,
-        "Only a workflow with instructions that starts at a time or by hand can run on a device",
+        "Only a workflow that starts at a time or by hand can run on a device",
     )?;
     let made = ws.create(
         "/workflows",

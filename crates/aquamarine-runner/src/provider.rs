@@ -23,6 +23,18 @@ pub struct ProviderKey {
     api_key: String,
 }
 
+impl ProviderKey {
+    /// No provider, for a run of tool steps alone, which asks none.
+    pub fn none() -> Self {
+        Self {
+            kind: String::new(),
+            base_url: String::new(),
+            model: String::new(),
+            api_key: String::new(),
+        }
+    }
+}
+
 impl Drop for ProviderKey {
     fn drop(&mut self) {
         self.api_key.zeroize();

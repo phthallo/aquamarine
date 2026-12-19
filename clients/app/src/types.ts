@@ -1215,9 +1215,13 @@ export interface DeviceTool { name: string; description: string; input_schema: R
 // drive the run itself.
 // `opening`: for a run asked in the AI bar, the first user message the
 // server's own loop would send.
-export interface DeviceLoopOffer { run_id: string; instructions: string; system_prompt: string; provider_id: string | null; tools: DeviceTool[]; opening?: string }
+// `steps`: a workflow's steps, or its one tool, which the device walks;
+// `preamble` leads each AI step's text, as on the server.
+export interface DeviceLoopOffer { run_id: string; instructions: string; system_prompt: string; provider_id: string | null; tools: DeviceTool[]; opening?: string; steps?: WorkflowStep[]; preamble?: string }
 
-export interface DeviceToolCall { id: string; name: string; arguments: unknown }
+// `step` and `outputs`: a tool step's index and the outputs it was filled
+// with, which the server checks the call against.
+export interface DeviceToolCall { id: string; name: string; arguments: unknown; step?: number; outputs?: string[] }
 // `quarantine`: outside text the device reads into notes before the run sees it.
 export interface DeviceToolResult { id: string; content: unknown; is_error: boolean; quarantine?: { source: unknown; text: unknown } }
 

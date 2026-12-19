@@ -1150,6 +1150,9 @@ export function fakeServer(options = {}) {
       if (!run) return json({ error: "Not found" }, 404);
       if (run.status !== "running") return json({ error: "This run has ended." }, 409);
       if (driven[2] === "tool_calls") {
+        // A tool step the server's check refuses, by its index.
+        const step = body.calls.find((/** @type {any} */ c) => options.refusedSteps?.[c.step]);
+        if (step) return json({ error: options.refusedSteps[step.step] }, 422);
         return json({ results: body.calls.map((/** @type {any} */ c) => {
           const refused = options.refusedCalls?.[c.name];
           return refused ? { id: c.id, content: refused, is_error: true } : { id: c.id, content: `${c.name} done`, is_error: false };
@@ -1262,9 +1265,13 @@ export function fakeServer(options = {}) {
           const run = { id: `wr${runs.length + 1}`, conversation_id: `wr${runs.length + 1}`, prompt: workflow.instructions, reply: null, status: "running", error: null, question: null, actions: [], created_at };
           runs.unshift(run);
           workflow.last_run = { id: run.id, status: run.status, at: run.created_at, error: null, waiting: 0 };
+          // Steps, which the device walks: tool steps alone reach no model.
+          const steps = workflow.steps ? { steps: workflow.steps, preamble: "" } : {};
+          const modelFree = workflow.steps && !workflow.steps.some((/** @type {any} */ s) => s.kind === "ai");
           return json({
-            run_id: run.id, instructions: workflow.instructions, system_prompt: "You run the member's workflows.", provider_id: "p1",
-            tools: [{ name: "tasks_create", description: "Create a task", input_schema: { type: "object", properties: { title: { type: "string" } } } }]
+            run_id: run.id, instructions: workflow.steps ? "" : workflow.instructions, system_prompt: "You run the member's workflows.", provider_id: modelFree ? null : "p1",
+            tools: [{ name: "tasks_create", description: "Create a task", input_schema: { type: "object", properties: { title: { type: "string" } } } }],
+            ...steps
           }, 201);
         }
         // A workflow with a tool runs it once with no model. The reply
