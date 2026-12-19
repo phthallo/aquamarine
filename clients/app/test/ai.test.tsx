@@ -280,7 +280,7 @@ describe("AI", () => {
     fireEvent.input(input, { target: { value: "add Ben Dixon" } });
     fireEvent.keyDown(input, { key: "Enter" });
     await wait(400);
-    expect(ai.find((r) => r.path === "/ai/runs")!.body.context).toEqual({ screen: "ext", extension_id: "people" });
+    expect(ai.find((r) => r.path === "/ai/runs")!.body.context).toEqual({ screen: "ext", extension_id: "people", search_first: true });
 
     expect(bar.querySelector(".ai-question p")!.textContent).toBe("Where should Ben go?");
     expect([...bar.querySelectorAll(".ai-question button")].map((b) => b.textContent)).toEqual(["People", "Tasks", "Other"]);
