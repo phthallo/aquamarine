@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { describe, it, expect, afterEach, beforeAll, vi } from "vitest";
+import { describe, it, expect, afterEach, beforeAll, beforeEach, vi } from "vitest";
+import { narrowWindow } from "./screen_media";
 import { render, cleanup, fireEvent } from "@solidjs/testing-library";
 import { Store } from "../src/store";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
@@ -12,6 +13,8 @@ import { keysFor } from "../src/collection_keys";
 import { preload } from "./preload";
 // The app loads its screens with a dynamic import.
 beforeAll(() => preload("screens/today", "screens/views", "screens/calendar", "screens/pages"));
+// The answer card is the AI on a narrow window; ai_anchored.test.tsx covers a wide one.
+beforeEach(narrowWindow);
 
 vi.mock("../src/platform.js", async (original) => ({ ...(await original<object>()), openExternal: vi.fn(), localFs: () => null }));
 globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;

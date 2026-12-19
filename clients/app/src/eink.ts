@@ -96,7 +96,7 @@ const SELECTED = [
   ".steps .step.current", ".timeline .item.now", ".vfilter.active",
   "[role=\"tab\"][aria-selected=\"true\"]:not(.tab, .wtab)", "[data-selected]:is([role=\"option\"], [role=\"tab\"], [role=\"radio\"])"
 ].map((s) => `${E} ${s}`).join(",\n");
-const FLOATING = `${E} :is([role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="tooltip"], [data-popover-content], .tray, .pick ul, .format-menu)`;
+const FLOATING = `${E} :is([role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="tooltip"], [data-popover-content], .tray, .pick ul, .ai-card, .format-menu)`;
 const BUTTONS = `${E} :is(.btn, .btn-primary, .btn-danger, .btn-quiet, .icon-btn, [data-variant])`;
 
 const EINK_CSS = `

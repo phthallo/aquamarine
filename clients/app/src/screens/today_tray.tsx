@@ -25,8 +25,11 @@ import { clock } from "../onboarding_plan";
 import type { Landed } from "./landed";
 import { hostFor } from "../extensions/hosts";
 import type { ExtensionReading } from "../extensions/host";
-import { askMode, setAskMode } from "../ask_mode";
+import { anchoredAsk, askMode, setAskMode } from "../ask_mode";
 import { screenContext } from "../screen_context";
+
+// What a card asked from the box points at on a wide window.
+const BESIDE_BOX = ".today-tray .composer";
 
 // Imported when an answer shows: the home page draws this tray, and must not
 // load the AI bar with it.
@@ -309,9 +312,19 @@ export function DayTray(props: {
     return true;
   }
   // Asked in the AI's current conversation, with what was selected on the
-  // screen before the box took focus. The answer shows above the box.
+  // screen before the box took focus. The answer shows above the box; on a
+  // wide window it shows in a card beside the box instead, whose own field
+  // takes the replies, so the box goes back to writing to the note.
   async function ask(text: string) {
-    const sent = await props.store.ai.ask(text, screenContext(props.route?.() ?? "today"), props.store.ai.thread.id);
+    const context = screenContext(props.route?.() ?? "today");
+    if (anchoredAsk()) {
+      const current = props.store.ai.thread;
+      const thread = current.anchor === BESIDE_BOX && !current.label ? current : props.store.ai.branch({ anchor: BESIDE_BOX, route: props.route?.() ?? "today" });
+      const sent = await props.store.ai.ask(text, context, thread.id);
+      if (sent) setAskMode(false);
+      return sent;
+    }
+    const sent = await props.store.ai.ask(text, context, props.store.ai.thread.id);
     // Ask mode holds while the answer shows, so the next words reply to it.
     // The answer takes the place of a saved record's sheet, which would cover it.
     if (sent) {
@@ -363,7 +376,7 @@ export function DayTray(props: {
       <Show when={isToday()}><CaptureConsent store={props.store} /></Show>
       <Show when={!archived()} fallback={<p class="tray-archived muted">This note is archived.</p>}>
         {/* Asking about a record shows what it is, and what is sent of it, before the first answer. */}
-        <Show when={aiOn() && (answerShown() || (asking() && !!store().ai.thread.label))}>
+        <Show when={aiOn() && !anchoredAsk() && (answerShown() || (asking() && !!store().ai.thread.label))}>
           <AnswerCard store={props.store} nav={props.nav} route={props.route ?? (() => "today")} onClose={() => { setAnswerShown(false); setAskMode(false); }} onOpen={(id) => props.nav.aiThread?.(id)} focusBox={() => input?.focus()} />
         </Show>
         <Composer placeholder={answering()?.placeholder ?? (asking() ? askPlaceholder() : placeholder())} label={answering()?.label ?? (isToday() ? "Write to today's note" : `Write to ${heading().toLowerCase()}`)}

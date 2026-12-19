@@ -1,0 +1,75 @@
+/* The AI on wide windows (screens/ai_anchored.tsx): the ask pill, cards
+   beside what they are about, and the lines to it. Loaded with that module. */
+:root[data-writing] :is(.ai-pill-ask, .ai-wires) { display: none; }
+/* The card is narrow: each row stays one line, with its status and buttons lined up on the right. */
+.ai-card .ai-item:not(:has(> .ai-args)) { flex-wrap: nowrap; }
+.ai-card .ai-item .name { flex: 1 1 0; }
+.ai-ask .composer-box > .ai-with { line-height: var(--send); }
+.ai-ask .composer-box > .ai-knob { margin-block: calc((var(--send) - 24px) / 2); }
+.ai-knob { flex: none; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 1px solid var(--line-strong); border-radius: 50%; background: var(--bg); color: var(--ink-2); font: inherit; font-size: var(--text-md); line-height: 1; cursor: grab; touch-action: none; }
+.ai-knob:focus-visible { background: color-mix(in srgb, var(--ink) 6%, var(--bg)); color: var(--ink); }
+@media (hover: hover) and (pointer: fine) { .ai-knob:hover { background: color-mix(in srgb, var(--ink) 6%, var(--bg)); color: var(--ink); } }
+.ai-knob:active { cursor: grabbing; }
+.ai-wires { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: var(--z-fixed); pointer-events: none; overflow: visible; }
+.ai-wires path { fill: none; stroke: var(--accent); stroke-width: 1.25; opacity: 0.55; }
+.ai-wires .branch { stroke-dasharray: 4 4; opacity: 0.45; }
+.ai-wires .dot { fill: var(--accent); stroke: none; opacity: 0.8; }
+.ai-wires .ghost { stroke-dasharray: 5 4; stroke-width: 1.5; opacity: 0.9; }
+/* A round button in the bottom-right corner until it has focus or text,
+   then the full field. The textarea stays focusable while folded so
+   Mod+J and Tab still reach it. */
+.ai-pill-ask { --pill-inset: var(--sidebar, 0px); --pill-right: 16px; position: fixed; right: var(--pill-right); bottom: 36px; z-index: var(--z-fixed); box-sizing: border-box; width: min(440px, calc(100vw - var(--pill-inset) - 32px)); }
+.ai-pill-ask .composer-box { box-shadow: var(--shadow); }
+@media (max-width: 767.98px), (pointer: coarse) and (max-height: 500px) { .ai-pill-ask { --pill-inset: 0px; --pill-right: 84px; } }
+/* The pill sits bottom right, over where a note's word count would be. */
+body:has(.ai-pill-ask) .doc .doc-status { justify-content: flex-start; }
+/* Open, it goes above any bar under it (set by AnchoredAi). */
+.ai-pill-ask:is(:focus-within, :has(textarea:not(:placeholder-shown))) { bottom: var(--ai-pill-bottom, 36px); right: var(--ai-pill-right, var(--pill-right)); width: var(--ai-pill-width, min(440px, calc(100vw - var(--pill-inset) - 32px))); }
+.ai-knob-hint { position: absolute; right: 8px; bottom: calc(100% + 6px); margin: 0; padding: 4px 10px; border-radius: var(--radius); background: var(--ink); color: var(--bg); font-size: var(--text-xs); white-space: nowrap; pointer-events: none; }
+.ai-pill-ask:not(:focus-within, :has(textarea:not(:placeholder-shown))) { width: 36px; height: 36px; cursor: pointer; }
+.ai-pill-ask:not(:focus-within, :has(textarea:not(:placeholder-shown))) .composer-box { width: 36px; height: 36px; padding: 0; justify-content: center; align-items: center; border-radius: 50%; }
+@media (hover: hover) and (pointer: fine) { .ai-pill-ask:not(:focus-within, :has(textarea:not(:placeholder-shown))):hover .composer-box { border-color: var(--line-strong); } }
+.ai-pill-ask:not(:focus-within, :has(textarea:not(:placeholder-shown))) textarea { position: absolute; width: 1px; height: 1px; min-height: 0; padding: 0; opacity: 0; pointer-events: none; }
+.ai-pill-ask:not(:focus-within, :has(textarea:not(:placeholder-shown))) :is(.ai-with, .ai-knob, .composer-send) { display: none; }
+.ai-pill-ask:not(:focus-within, :has(textarea:not(:placeholder-shown))) .composer-tools > svg { margin: 0; }
+/* Today's write box and a canvas's top bar hold the ask entry, so the
+   folded button is not drawn over them. Its field stays focusable for Mod+J
+   and their Ask buttons, and opens above any bar under it. */
+body:has(.today-tray .composer, .canvas-page) .ai-pill-ask:not(:focus-within, :has(textarea:not(:placeholder-shown))) { opacity: 0; pointer-events: none; }
+/* Opening reveals the field from the round button at the right edge. A clip
+   repaints; animating width would lay the page out on every frame. */
+.ai-pill-ask:is(:focus-within, :has(textarea:not(:placeholder-shown))) { animation: ai-pill-open 160ms var(--ease-out); }
+@keyframes ai-pill-open { from { clip-path: inset(0 0 0 calc(100% - 36px) round 999px); } to { clip-path: inset(0 round 999px); } }
+@media (prefers-reduced-motion: reduce) { .ai-pill-ask { animation: none; } }
+[data-motion="off"] .ai-pill-ask { animation: none; }
+.ai-pill-ask textarea { max-height: 4lh; }
+.ai-pill-ask .ai-with { flex: 0 1 auto; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-xs); color: var(--ink-3); }
+.ai-card { position: fixed; left: 0; top: 0; z-index: var(--z-fixed); display: flex; flex-direction: column; width: 300px; max-height: min(420px, 60vh); border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--bg); box-shadow: var(--shadow); will-change: transform; animation: ai-card-in 160ms var(--ease-out); }
+.ai-card:focus-within { border-color: color-mix(in srgb, var(--accent) 50%, var(--line)); }
+.ai-card:focus { outline: none; }
+@keyframes ai-card-in { from { opacity: 0; } }
+.ai-card-head { display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 4px 0 10px; border-bottom: 1px solid var(--line); font-size: var(--text-xs); color: var(--ink-3); cursor: grab; user-select: none; touch-action: none; }
+.ai-card-head .ctx { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--ink-2); }
+.ai-card-head .ctx:has(+ .ai-others) { flex: 0 1 auto; }
+.ai-others { position: relative; flex: none; margin-right: auto; border-radius: var(--radius-sm); color: var(--ink-3); white-space: nowrap; cursor: default; }
+.ai-others:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.ai-others::after { content: attr(data-tip); position: absolute; left: 0; top: calc(100% + 6px); z-index: var(--z-raised); display: none; width: max-content; max-width: 240px; padding: 4px 8px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); box-shadow: var(--shadow); color: var(--ink-2); font-weight: 400; white-space: pre-line; pointer-events: none; }
+.ai-others:is(:hover, :focus-visible)::after { display: block; }
+.ai-card .ai-sealed { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 6px; margin: 0; padding: 4px 10px; font-size: var(--text-xs); color: var(--ink-3); }
+.ai-card .ai-sealed .ai-link { padding: 0; font-size: inherit; }
+.ai-card .ai-consent { padding: 4px 8px 0; font-size: var(--text-xs); }
+.ai-card-head .away { display: none; padding: 0; text-decoration: none; color: var(--accent-text); }
+.ai-card[data-away] .ai-card-head .away { display: inline; }
+.ai-card[data-folded] > :not(.ai-card-head) { display: none; }
+.ai-card[data-folded] .ai-card-head { border-bottom: 0; }
+.ai-card-head .x { width: 24px; height: 24px; min-width: 24px; min-height: 24px; padding: 0; border: 0; border-radius: var(--radius-sm); background: none; color: var(--ink-3); font-size: var(--text-lg); line-height: 1; cursor: pointer; }
+@media (hover: hover) and (pointer: fine) { .ai-card-head .x:hover { background: var(--state-hover); color: var(--ink); } }
+.ai-card-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 6px 10px; }
+.ai-card-body:empty { display: none; }
+.ai-card > .ai-ask { width: auto; margin: 0 8px 8px; }
+.ai-card-stack { position: absolute; left: 0; right: 0; bottom: 100%; display: flex; flex-direction: column-reverse; }
+.ai-card-stack .layer { display: block; box-sizing: border-box; height: 20px; margin: 0 calc(10px + var(--i) * 8px) -1px; padding: 0 10px; border: 1px solid var(--line); border-bottom: 0; border-radius: var(--radius) var(--radius) 0 0; background: var(--surface-2); color: var(--ink-3); font: inherit; font-size: var(--text-2xs); line-height: 19px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; opacity: calc(1 - var(--i) * 0.3); }
+.ai-card-stack .layer::before { content: "› "; }
+@media (hover: hover) and (pointer: fine) { .ai-card-stack .layer:hover { color: var(--ink); opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .ai-card { animation: none; } }
+[data-motion="off"] .ai-card { animation: none; }

@@ -10,7 +10,8 @@ import { DayTray } from "./today_tray";
 import { MAX_PICKED, createPicks, pointedRef, pointTargets, recordAt, trackPointer, type Pointed } from "../point_context";
 import { selectedRefs } from "../views/selection";
 import { mergeContext } from "../ai_session";
-import { askMode, setAskMode } from "../ask_mode";
+import { askMode, setAnchoredAsk, setAskMode } from "../ask_mode";
+import type { Register } from "./ai_anchored";
 import { keepScreenContext, trackScreenContext } from "../screen_context";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
@@ -63,6 +64,7 @@ const prefetchSettings = () => preloadRoutes(["settings"]);
 // Loaded apart from the startup scripts (script/bundle-size.mjs): the AI
 // surfaces only with the AI on, the notifications panel once opened.
 const AiBar = lazy(() => import("./ai_bar").then((m) => ({ default: m.AiBar })));
+const AnchoredAi = lazy(() => import("./ai_anchored").then((m) => ({ default: m.AnchoredAi })));
 const RecordMenu = lazy(() => import("./record_menu").then((m) => ({ default: m.RecordMenu })));
 const Notifications = lazy(() => import("./notifications").then((m) => ({ default: m.Notifications })));
 const prefetchNotifications = () => void Notifications.preload();
@@ -231,7 +233,27 @@ export function Shell(props: { store: Store }) {
   createEffect(() => { document.documentElement.dataset.phone = narrow() ? "on" : "off"; });
   onCleanup(() => { delete document.documentElement.dataset.phone; });
   trackScreenContext(route);
-  // Ctrl+J: the composer in ask mode; its answer shows above it.
+  // Wide windows ask beside what the question is about (AnchoredAi, which
+  // the owner restored on 2026-12-19); its pill and point arrive once it
+  // loads, and a Ctrl+J before then waits for them.
+  const anchored = () => s.aiEnabled && !narrow();
+  let pill: Parameters<Register> | undefined;
+  let waiting: Pointed[] | "focus" | undefined;
+  const toAnchored = (what: Pointed[] | "focus", again = false) => {
+    if (!pill) waiting = what;
+    else if (what === "focus") pill[0]();
+    else pill[1](what, again);
+  };
+  const registerAnchored: Register = (...given) => {
+    pill = given;
+    if (waiting) toAnchored(waiting);
+    waiting = undefined;
+  };
+  createEffect(() => {
+    setAnchoredAsk(anchored());
+    if (!anchored()) pill = waiting = undefined;
+  });
+  // Narrow windows: Ctrl+J puts the composer in ask mode; its answer shows above it.
   const askIn = () => {
     if (!inAi(document.activeElement) && !document.activeElement?.closest(".today-tray")) keepScreenContext(route());
     setAiOpen(false);
@@ -241,11 +263,13 @@ export function Shell(props: { store: Store }) {
   // A question about no record in particular leaves a closed conversation
   // about one, which stays in the full view and History.
   const openAi = () => {
+    if (anchored()) return toAnchored("focus");
     if (s.ai.thread.label && !askMode()) s.ai.branch();
     askIn();
   };
   // Asks in a new thread of its own about the records.
-  const askAbout = (targets: Pointed[]) => {
+  const askAbout = (targets: Pointed[], again = false) => {
+    if (anchored()) return toAnchored(targets, again);
     const [first, ...rest] = targets;
     if (!first) return;
     const others = rest.length ? rest.map((p) => p.label) : undefined;
@@ -580,9 +604,9 @@ export function Shell(props: { store: Store }) {
     }
     if (mod && e.key.toLowerCase() === "j" && s.aiEnabled) {
       e.preventDefault();
-      // From the whole conversation it folds away; elsewhere it focuses the
-      // composer in ask mode, about the records picked, selected or under
-      // the pointer, if any.
+      // From the whole conversation it folds away; elsewhere it asks about
+      // the records picked, selected or under the pointer, if any: beside
+      // them on a wide window, from the composer on a narrow one.
       // A frame relays its keys from its iframe.
       const fromAi = inAi(e.target);
       const active = document.activeElement;
@@ -592,7 +616,7 @@ export function Shell(props: { store: Store }) {
       const picked = marked.length ? marked : selectedRefs().slice(0, MAX_PICKED).flatMap((ref) => pointedRef(ref, "", route()) ?? []);
       const targets = picked.length || !drafting ? pointTargets({ picked, under: pointer.element(), focused: fromAi ? null : active, route: route() }) : [];
       picks.clear();
-      if (targets.length) askAbout(targets);
+      if (targets.length) askAbout(targets, true);
       else if (aiOpen() && fromAi) setAiOpen(false);
       else openAi();
       return;
@@ -1072,6 +1096,9 @@ export function Shell(props: { store: Store }) {
       {/* A conversation opened in full from its answer. */}
       <Show when={aiOpen() && store().aiEnabled}>
         <AiBar store={s} nav={nav} route={route} onClose={() => setAiOpen(false)} thread={expanded()} />
+      </Show>
+      <Show when={anchored()}>
+        <AnchoredAi store={s} nav={nav} route={route} register={registerAnchored} onExpand={expand} chatOpen={aiOpen()} />
       </Show>
       <Show when={!narrow()}>
       <footer class="status">

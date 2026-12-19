@@ -6,8 +6,11 @@ import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import { App } from "../src/app";
 import { isoDate } from "../src/format";
 import { preload } from "./preload";
+import { narrowWindow } from "./screen_media";
 // The app loads its screens with a dynamic import.
 beforeAll(() => preload("screens/today", "screens/views", "screens/calendar", "screens/pages"));
+// Asked from the composer, which is the AI on a narrow window.
+beforeEach(narrowWindow);
 
 vi.mock("../src/platform.js", async (original) => ({ ...(await original<object>()), openExternal: vi.fn(), localFs: () => null }));
 // jsdom has no layout; the calendar measures its columns with one.

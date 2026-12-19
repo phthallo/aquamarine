@@ -9,6 +9,7 @@ import { openExternal } from "../src/platform.js";
 import { keysFor } from "../src/collection_keys";
 import { aiSuggestionsOn } from "../src/suggest_setting";
 import { preload } from "./preload";
+import { narrowWindow } from "./screen_media";
 
 beforeAll(() => preload("screens/today", "screens/views", "screens/pages", "extensions/view", "screens/settings/workflows"));
 
@@ -81,6 +82,8 @@ function aiServer(servers: any[] = [], done: Record<string, unknown> = {}, provi
   return { server, ai, fetch, settings };
 }
 
+// The conversation tests ask from the composer, which is the AI on a narrow window.
+beforeEach(narrowWindow);
 afterEach(() => {
   cleanup();
   document.getElementById("note")?.remove();

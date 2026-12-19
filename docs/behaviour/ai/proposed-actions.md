@@ -2,11 +2,11 @@
 
 ## Summary
 
-When the assistant wants to change something, it does not. It proposes. A run's proposed changes show in the answer card under its reply as one set, and also on the screens they would change: a proposed task in the task lists and on Today, a proposed event or move drawn dashed on the Calendar and on Today's timeline, a proposed rename on the task's row, a proposed note edit as a diff. Each change has a labelled accept button ("Add task", "Change", "Apply edit" for a note edit, "Delete", or "Accept" when the kind is unknown) and "Dismiss". Accepting makes the change, as the user, and the line shows what happened ("Added", "Changed"). Afterwards the user can take it back with "Undo". Reads happen without asking ([AI bar](ai-bar.md)).
+When the assistant wants to change something, it does not. It proposes. A run's proposed changes show under its reply as one set, in its card beside what it is about on a wide window or in the answer card above the composer on a narrow one ([asking the AI](ai-bar.md)), and also on the screens they would change: a proposed task in the task lists and on Today, a proposed event or move drawn dashed on the Calendar and on Today's timeline, a proposed rename on the task's row, a proposed note edit as a diff. Each change has a labelled accept button ("Add task", "Change", "Apply edit" for a note edit, "Delete", or "Accept" when the kind is unknown) and "Dismiss". Accepting makes the change, as the user, and the line shows what happened ("Added", "Changed"). Afterwards the user can take it back with "Undo". Reads happen without asking ([AI bar](ai-bar.md)).
 
 ## The simple case
 
-The user asks "move my 3pm meeting to 4pm". The calendar draws the event dashed at 16:00 and strikes it at 15:00, and the answer card lists a change “Standup” with "Change" and "Dismiss". The user clicks "Change". The line shows "Changed" and the event has moved. A later "Undo" puts it back.
+The user asks "move my 3pm meeting to 4pm". The calendar draws the event dashed at 16:00 and strikes it at 15:00, and the conversation's card lists a change “Standup” with "Change" and "Dismiss". The user clicks "Change". The line shows "Changed" and the event has moved. A later "Undo" puts it back.
 
 ## The interaction, event by event
 

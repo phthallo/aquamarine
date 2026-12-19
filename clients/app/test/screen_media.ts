@@ -15,3 +15,7 @@ export function screen(width: number, height: number, pointer: "fine" | "coarse"
   const matches = (query: string) => query.split(",").some((alt) => alt.split(/\band\b/).every(feature));
   vi.stubGlobal("matchMedia", (query: string) => ({ matches: matches(query), media: query, addEventListener() {}, removeEventListener() {} }));
 }
+
+// A window narrow enough for the composer's answer card, which the AI uses
+// there in place of the cards beside what a question is about.
+export const narrowWindow = () => screen(700, 900, "fine");

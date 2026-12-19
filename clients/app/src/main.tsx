@@ -62,12 +62,16 @@ async function preloadEditor(store: Store) {
   import("./screens/rich_editor").catch(() => {});
 }
 
-// The shell loads the notifications panel and the AI answer on first open;
-// fetched while idle, they open at once. A failure is left for the open.
+// The shell loads the notifications panel, the AI answer and the anchored
+// AI of wide windows apart from the startup scripts; fetched while idle,
+// they open at once. A failure is left for the open.
 function preloadPanels(store: Store) {
   if (!store.signedIn || !store.hasWorkspace) return;
   import("./screens/notifications").catch(() => {});
-  if (store.aiEnabled) import("./screens/ai_answer").catch(() => {});
+  if (store.aiEnabled) {
+    import("./screens/ai_answer").catch(() => {});
+    import("./screens/ai_anchored").catch(() => {});
+  }
 }
 
 // Runs `then` once the store has lists, from this device's copy or the

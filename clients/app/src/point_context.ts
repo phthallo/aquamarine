@@ -179,7 +179,7 @@ export function trackPointer(doc: Document = document) {
     element(): Element | null {
       if (frame?.isConnected) return frame;
       if (!at) return null;
-      return doc.elementsFromPoint(at.x, at.y).find((e) => e && !e.closest("[data-ai-ui]")) || null;
+      return doc.elementsFromPoint(at.x, at.y).find((e) => e && !e.closest("[data-ai-ui], .ai-wires")) || null;
     },
     stop() {
       doc.removeEventListener("pointermove", move);

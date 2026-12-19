@@ -1,4 +1,4 @@
-import { createResource, createSignal, For, Show } from "solid-js";
+import { createResource, createSignal, For, Show, type Accessor } from "solid-js";
 import { X } from "lucide-solid";
 import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
@@ -16,16 +16,18 @@ import "../styles/ai_answer.css";
 type Navigate = Pick<Nav, "go" | "task" | "page">;
 
 // A thread's latest message and answer. Earlier ones fold into "2 earlier"
-// and open above it.
-function ThreadBody(props: { store: Store; nav: Navigate; route: () => string; thread: Thread; send: (text: string) => void; other: () => void }) {
+// and open above it. A card passes `history` when its stacked tabs also open
+// them, and `narrow` when its rows fit their buttons into a narrow width.
+export function ThreadBody(props: { store: Store; nav: Navigate; route: () => string; thread: Thread; send: (text: string) => void; other: () => void; history?: [Accessor<boolean>, (open: boolean) => void]; narrow?: boolean }) {
   const store = useStore(props.store);
   const runs = () => (store(), props.thread.runs);
   const busy = () => (store(), props.thread.busy);
   const earlier = () => runs().slice(0, -1);
-  const [open, setOpen] = createSignal(false);
+  const [open, setOpen] = props.history || createSignal(false);
   return (
     <>
-      <Show when={earlier().length}>
+      {/* With a card's stacked tabs opening them, only Hide shows here. */}
+      <Show when={earlier().length && (!props.history || open())}>
         <button type="button" class="ai-earlier" aria-expanded={open() ? "true" : "false"} onClick={() => setOpen(!open())}>
           {open() ? "Hide earlier" : `${earlier().length} earlier`}
         </button>
@@ -34,7 +36,7 @@ function ThreadBody(props: { store: Store; nav: Navigate; route: () => string; t
             <For each={earlier()}>{(run) => (
               <div class="ai-run">
                 <p class="ai-prompt" title={run.prompt}>{run.prompt}</p>
-                <Answer store={props.store} nav={props.nav} route={props.route} run={run} latest={false} send={props.send} other={props.other} brief />
+                <Answer store={props.store} nav={props.nav} route={props.route} run={run} latest={false} send={props.send} other={props.other} brief narrow={!!props.narrow} />
               </div>
             )}</For>
           </div>
@@ -43,7 +45,7 @@ function ThreadBody(props: { store: Store; nav: Navigate; route: () => string; t
       <Show when={runs().at(-1)}>{(run) => (
         <div class="ai-run">
           <p class="ai-prompt" title={run().prompt}>{run().prompt}</p>
-          <Answer store={props.store} nav={props.nav} route={props.route} run={run()} latest={run().status === "done" && !busy()} send={props.send} other={props.other} />
+          <Answer store={props.store} nav={props.nav} route={props.route} run={run()} latest={run().status === "done" && !busy()} send={props.send} other={props.other} brief={!!props.narrow} narrow={!!props.narrow} />
           <RunError run={run()} retry={busy() ? undefined : () => void props.store.ai.retry(run(), screenContext(props.route()), props.thread.id)} />
         </div>
       )}</Show>
@@ -60,7 +62,7 @@ function ThreadBody(props: { store: Store; nav: Navigate; route: () => string; t
 // A thread about records in encrypted collections sends their labels only
 // under the capture opt-in, and one about text read from an encrypted note
 // (a canvas's cards) that text.
-function Sealed(props: { store: Store; thread: Thread }) {
+export function Sealed(props: { store: Store; thread: Thread }) {
   const store = useStore(props.store);
   const [sealed] = createResource(() => {
     const t = props.thread;
