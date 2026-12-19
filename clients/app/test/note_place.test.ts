@@ -1,5 +1,7 @@
-import { afterEach, describe, it, expect, vi } from "vitest";
+import { afterEach, describe, it, expect, onTestFinished, vi } from "vitest";
+import { render } from "solid-js/web";
 import { clearNote, notice } from "../src/notify";
+import { PageBar } from "../src/ui/pager";
 
 // jsdom lays nothing out, so the note's and the bars' boxes are given here: a 1024x768 window, the note 40px tall ending 24px above its
 // bottom edge.
@@ -58,6 +60,12 @@ describe("note placement", () => {
     ["marked as bottom chrome, such as the canvas toolbar or the bottom nav", (bar: HTMLElement) => bar.setAttribute("data-bottom-chrome", ""), "52px"],
     ["a document's status line", (bar: HTMLElement) => { bar.className = "doc-status"; }, "52px"],
     ["a bottom sheet", (bar: HTMLElement) => bar.setAttribute("role", "dialog"), "52px"],
+    ["a paged list's Previous and Next, as on e-ink", (bar: HTMLElement) => {
+      const pager = render(() => PageBar({ page: 0, pages: 2, onPage() {} }), bar);
+      onTestFinished(pager);
+      const nav = bar.querySelector<HTMLElement>("nav")!;
+      nav.getBoundingClientRect = () => rect(312, 700, 400, 44);
+    }, "52px"],
     ["not marked, such as a card on the page", () => {}, "0px"]
   ])("lifts off a bar along the bottom only when it is %s", async (_, mark, lift) => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "requestAnimationFrame", "cancelAnimationFrame", "Date"] });

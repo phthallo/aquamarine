@@ -27,12 +27,13 @@ export function pageStart(page: number, sizes: PageSizes) {
 }
 
 // Previous, "Page N of M" and Next. `page` counts from 0. `count` replaces
-// the page count, as a calendar shows the hours on the page.
+// the page count, as a calendar shows the hours on the page. Bottom chrome:
+// a status note that would cover it moves up off it (notify.ts).
 export const PageBar = (props: {
   page: number; pages: number; onPage: (page: number) => void;
   label?: string; previous?: string; next?: string; count?: string; class?: string
 }) => (
-  <nav class={cn("page-bar", props.class)} aria-label={props.label ?? "Pages"}>
+  <nav class={cn("page-bar", props.class)} aria-label={props.label ?? "Pages"} data-bottom-chrome>
     <Button variant="outline" disabled={props.page <= 0} onClick={() => props.onPage(props.page - 1)}>
       <ChevronLeft aria-hidden="true" />{props.previous ?? "Previous"}
     </Button>
