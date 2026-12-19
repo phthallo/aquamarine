@@ -152,7 +152,7 @@ Options were drawn in [the trackers and goals options](../../design/trackers-goa
 
 - The report's dates are in the workspace's time zone, and the extension's weeks and days are this device's.
 - A done task that has no length counts the workspace's default length in the report.
-- The review note's title always uses the English form "8 March 2027". The date inside the note and the link text follow the device's date format.
+- The review note's title always uses the English form "8 March 2027". The date inside the note, the link text, the Due dates and the chart labels follow the workspace's date format ("8 March 2027" or "March 8, 2027"; "08/03/2027", "03/08/2027" or "2027-03-08" for the numeric formats), never the device's locale.
 - Deleting the review note leaves its `reviews` record, so that week's review can't be written again.
 
 ## Open questions and verification

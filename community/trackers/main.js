@@ -65,8 +65,26 @@ function weekStart(day) {
   return addDays(day, -((asDate(day).getDay() + 6) % 7));
 }
 
-const shortDay = (day) => asDate(day).toLocaleDateString(undefined, { day: "numeric", month: "short" });
-const longDay = (day) => asDate(day).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
+// Dates follow the workspace's date format (workspace.dateFormat), never the
+// device locale; the view and widget load it before drawing.
+let dateFormat = "day_month";
+async function loadDateFormat() {
+  dateFormat = await Promise.resolve().then(() => aquamarine.workspace.dateFormat()).catch(() => "day_month");
+}
+const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const two = (n) => String(n).padStart(2, "0");
+// "8 Mar" or "Mar 8"; the numeric formats give the whole date.
+function formatDay(day, long = false) {
+  const [y, m, d] = day.split("-").map(Number);
+  if (dateFormat === "dmy") return `${two(d)}/${two(m)}/${y}`;
+  if (dateFormat === "mdy") return `${two(m)}/${two(d)}/${y}`;
+  if (dateFormat === "iso") return day;
+  const month = long ? MONTH_NAMES[m - 1] : MONTH_NAMES[m - 1].slice(0, 3);
+  return dateFormat === "month_day" ? `${month} ${d}` : `${d} ${month}`;
+}
+const shortDay = (day) => formatDay(day);
+const longDay = (day) => `${WEEKDAYS[asDate(day).getDay()]} ${formatDay(day, true)}`;
 
 // Values -------------------------------------------------------------------
 
@@ -318,6 +336,7 @@ function dayForm(t, day, current) {
 }
 
 async function render({ path }) {
+  await loadDateFormat();
   const [first, second] = (path || "").split("/");
   if (!first) return listPage();
   if (first === "new") return trackerForm(null, path);
@@ -354,6 +373,7 @@ async function save(path, first, form) {
 }
 
 async function action(name, data, { path }) {
+  await loadDateFormat();
   const [first, second] = (path || "").split("/");
   if (name === "save") return save(path, first, data);
   if (name === "log") {
@@ -408,6 +428,7 @@ async function action(name, data, { path }) {
 // Widget -------------------------------------------------------------------
 
 async function widget() {
+  await loadDateFormat();
   const [trackers, values] = await Promise.all([listAll(TRACKERS), loadValues()]);
   const active = trackers.filter((t) => !t.data.archived).sort(byPosition).slice(0, 6);
   if (!active.length) return html`<p class="muted">No trackers yet</p>`;

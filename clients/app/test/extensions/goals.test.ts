@@ -28,8 +28,8 @@ function communityFetch(url: string) {
 
 const task = (id: string, title: string, extra: Record<string, unknown>) => ({ id, title, status: "planned", position: 1, tags: [], ...extra });
 
-async function goals(tasks: unknown[] = []) {
-  const server = fakeServer({ tasks: tasks as never });
+async function goals(tasks: unknown[] = [], preferences: Record<string, unknown> = {}) {
+  const server = fakeServer({ tasks: tasks as never, preferences });
   // Thesis has 2h this week; #running 45m.
   server.state.timeReport = ({ from, to }) => ({
     from, to, minutes: 165,
@@ -116,6 +116,21 @@ describe("goals extension", () => {
     expect((await s.act("review", {})).toast).toMatchObject({ text: "This week's review is already written" });
     expect(s.server.state.pages.length).toBe(before + 1);
     expect((await s.page("goals", "")).querySelector("[data-action='review']")).toBeNull();
+  });
+
+  it.each([
+    ["month_day", "Due Mar 13", "Week of March 8, 2027, 2h 45m logged."],
+    ["dmy", "Due 13/03/2027", "Week of 08/03/2027, 2h 45m logged."]
+  ])("writes dates in the workspace's %s format", async (format, due, line) => {
+    today("2027-03-10");
+    const s = await goals([], { date_format: format });
+    s.add({ title: "Finish the thesis", due_on: "2027-03-13" });
+    const detail = await s.page("goals", s.records("goals")[0].id);
+    expect([...detail.querySelectorAll(".ext-stat")].map((el) => `${el.querySelector("dt")!.textContent} ${el.querySelector("dd")!.textContent}`)).toContain(due);
+    await s.act("review", {});
+    const note = s.server.state.pages.find((p: any) => p.id === s.records("reviews")[0].data.page_id);
+    expect(note.title).toBe("Weekly review, week of 8 March 2027");
+    expect(note.body.split("\n")[0]).toBe(line);
   });
 
   it("shows goals with their tasks alone when the time report can't be reached", async () => {

@@ -114,6 +114,7 @@ A year of daily values for one tracker would be 365 records, and a collection ho
 - `trackers_log_month` replaces the month's `values` with the map it is given, so a day left out of the map is removed.
 - Two `months` records for one tracker and month, from two `trackers_new_month` calls, are both read. The tab writes to the first it finds.
 - A tracker with a goal and no period uses a day.
+- Day labels ("8 Mar", "Monday 8 March") follow the workspace's date format, never the device's locale.
 - A day is this device's day, so the same moment logged on a device in another time zone can land on another date.
 
 ## Open questions and verification

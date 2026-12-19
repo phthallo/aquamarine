@@ -61,8 +61,26 @@ function addDays(day, n) {
 
 const weekStart = (day) => addDays(day, -((asDate(day).getDay() + 6) % 7));
 const daysBetween = (a, b) => Math.round((asDate(b) - asDate(a)) / 86400000);
-const shortDay = (day) => asDate(day).toLocaleDateString(undefined, { day: "numeric", month: "short" });
-const longDay = (day) => asDate(day).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" });
+// Dates follow the workspace's date format (workspace.dateFormat), never the
+// device locale; each view and widget loads it before drawing.
+let dateFormat = "day_month";
+async function loadDateFormat() {
+  dateFormat = await Promise.resolve().then(() => aquamarine.workspace.dateFormat()).catch(() => "day_month");
+}
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const two = (n) => String(n).padStart(2, "0");
+// "8 Mar" or "Mar 8"; the numeric formats give the whole date.
+function formatDay(day, { long = false, year = false } = {}) {
+  const [y, m, d] = day.split("-").map(Number);
+  if (dateFormat === "dmy") return `${two(d)}/${two(m)}/${y}`;
+  if (dateFormat === "mdy") return `${two(m)}/${two(d)}/${y}`;
+  if (dateFormat === "iso") return day;
+  const month = long ? MONTHS[m - 1] : MONTHS[m - 1].slice(0, 3);
+  if (dateFormat === "month_day") return year ? `${month} ${d}, ${y}` : `${month} ${d}`;
+  return year ? `${d} ${month} ${y}` : `${d} ${month}`;
+}
+const shortDay = (day) => formatDay(day);
+const longDay = (day) => formatDay(day, { long: true, year: true });
 
 // Progress -----------------------------------------------------------------
 
@@ -208,6 +226,7 @@ function goalForm(g, path) {
 }
 
 async function renderGoals({ path }) {
+  await loadDateFormat();
   const [first, second] = (path || "").split("/");
   if (!first) return goalsPage();
   if (first === "new") return goalForm(null, path);
@@ -243,12 +262,14 @@ async function reviewText(now) {
 // Written once a week: the extension can't read notes, so it never writes
 // over what the person or the workflow added to the note since.
 async function writeReview() {
+  await loadDateFormat();
   const now = today();
   const week = weekStart(now);
   if ((await listAll(REVIEWS)).some((r) => r.data.week === week)) return { toast: "This week's review is already written" };
   const body = await reviewText(now);
   // The workflow's instructions name the note in this English format.
-  const title = `Weekly review, week of ${asDate(week).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}`;
+  const [y, m, d] = week.split("-").map(Number);
+  const title = `Weekly review, week of ${d} ${MONTHS[m - 1]} ${y}`;
   const page = await aquamarine.notes.create({ title, body });
   await aquamarine.records.create(REVIEWS, { week, page_id: page.id });
   return { toast: "Wrote this week's review" };
@@ -331,6 +352,7 @@ function minutesRows(items, label, aside) {
 }
 
 async function renderTime({ path }) {
+  await loadDateFormat();
   const current = RANGES.find((r) => r.go === (path || "")) || RANGES[0];
   const now = today();
   const [from, to] = current.range(now);
@@ -353,6 +375,7 @@ async function renderTime({ path }) {
 // Widgets ------------------------------------------------------------------
 
 async function goalsWidget() {
+  await loadDateFormat();
   const now = today();
   const [goals, tasks, report] = await Promise.all([listAll(GOALS), aquamarine.tasks.list(), thisWeek(now)]);
   const active = goals.filter((g) => !g.data.status).sort(byPosition).slice(0, 6);
@@ -361,6 +384,7 @@ async function goalsWidget() {
 }
 
 async function timeWidget() {
+  await loadDateFormat();
   const now = today();
   const report = await thisWeek(now);
   if (!report) return html`<p class="muted">Time needs a connection to your server</p>`;

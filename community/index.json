@@ -96,7 +96,7 @@
     "author": "Aquamarine",
     "version": "0.1.0",
     "url": "trackers/",
-    "sha256": "e159179c3a2a0ccd368e03a50f7d7e0f8083dc06d051077747edfa668018d8ff"
+    "sha256": "79dc8b03c24a714461a441d020ec04c7b88298dff766e47311c8af3de359353c"
   },
   {
     "id": "entities",
@@ -114,7 +114,7 @@
     "author": "Aquamarine",
     "version": "0.1.0",
     "url": "goals/",
-    "sha256": "ad1e146b32e99ff3e143d0c77528c39d63eb605d1e81c4721ec75aa1317415fa"
+    "sha256": "53222fe2f25dd2d1ec5a0c0e1b33a7af0cdaa35bbe4e40847567818f74f3c477"
   },
   {
     "id": "meetings",
