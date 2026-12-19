@@ -15,3 +15,10 @@
 @media (pointer: coarse) {
   .ai-answer-foot .ai-link { min-height: 44px; }
 }
+/* On a phone the tray is sticky over Today's timeline, so the card keeps to
+   under a third of the screen and the note's lines above it step aside until
+   it closes. The timeline keeps the rest. */
+@media (max-width: 767.98px), (pointer: coarse) and (max-height: 500px) {
+  .ai-answer { max-height: min(30dvh, 300px); }
+  .today-tray:has(> .ai-answer) > :is(.tray-head, .tray-log, .tray-more) { display: none; }
+}
