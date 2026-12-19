@@ -60,6 +60,23 @@ describe("Welcome back", () => {
     expect(nav.go).toHaveBeenCalledWith("activity/away");
   });
 
+  it("says what the Reviewer did with other agents' sets, not their summaries", async () => {
+    const hold = (id: string, summary: string) => ({ id, run_id: "rr", tool: "needs_hold", status: "applied", summary, arguments: {} });
+    const { lines } = await open({
+      away: { away_since: since, held: [], waiting_for_device: 0 },
+      activity: [{
+        ...receipt("c:1", { kind: "agent", name: "Reviewer" }, []),
+        actions: [
+          hold("h1", "Held back Merge finder's changes: Already waiting from Stuck detector."),
+          hold("h2", "Showed Inbox sorter's changes with Stuck detector's: Both move the due date of Venue walkthrough."),
+          hold("h3", "Held back Deadline watcher's changes: “Sponsor packets” changed after Deadline watcher proposed this.")
+        ]
+      }]
+    });
+    await vi.waitFor(() => expect(lines()).toHaveLength(1));
+    expect(lines()[0]).toBe("Reviewer held back 2 change sets · showed 1 change setActivity");
+  });
+
   it("puts the Daily brief line above the writers' lines, and shows the card for it alone", async () => {
     const { el } = await open({ away: { away_since: since, held: [], waiting_for_device: 0, brief: "Venue call at 10:00; 2 changes wait for you." } });
     await vi.waitFor(() => expect(el.querySelector(".wb-brief")?.textContent).toBe("Venue call at 10:00; 2 changes wait for you."));

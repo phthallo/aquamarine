@@ -880,6 +880,9 @@ export function groupActions(run: AiRun): Group[] {
 // An extension's summary reads "People: create “Ben”", and its kind stays
 // plural: "Add 8 people".
 function verbOf(action: AiAction): [string, string, boolean] | null {
+  // The Reviewer either held another agent's set back or showed it with the
+  // set it overlaps (ai/reviewer.rs); its summary starts with which.
+  if (action.tool === "needs_hold") return [action.summary.startsWith("Showed") ? "Show" : "Hold back", "change set", false];
   const core = CORE[action.tool];
   if (core) return [core[0], core[1], false];
   if (action.remote) return null;
@@ -912,7 +915,7 @@ const PAST: Record<string, string> = {
   Add: "added", Change: "changed", Edit: "edited", Complete: "completed", Reopen: "reopened", Delete: "deleted", Remove: "removed",
   Move: "moved", Archive: "archived", Publish: "published", Unpublish: "unpublished", Start: "started",
   Pause: "paused", Resume: "resumed", Unschedule: "unscheduled", Restore: "restored", Advance: "advanced", Defer: "deferred", Stop: "stopped",
-  Log: "logged", Settle: "settled", Import: "imported", Plan: "planned", Merge: "merged"
+  Log: "logged", Settle: "settled", Import: "imported", Plan: "planned", Merge: "merged", "Hold back": "held back", Show: "showed"
 };
 
 // "added", for "6 added · Undo all". A change saved at once was never
