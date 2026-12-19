@@ -320,6 +320,11 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Behaviour:** [server check](behaviour/external/server-check.md).
 - **Proof:** `cargo test -p aquamarine-server --lib check::`; the CI contract job's "Self-hosting doc commands" step runs the doc's commands and the check.
 
+### aq command line
+- **Reach:** `aq` in a terminal (`crates/aquamarine-cli`): `login`, `add`, `today`, `log`, `focus`, `note append`, `search`, `undo`, each with `--json`.
+- **Behaviour:** [aq command line](behaviour/cli.md).
+- **Proof:** `cargo test -p aquamarine-cli`; `cargo test -p aquamarine-cli --test server` against the contract server (CI contract job); `cargo test -p aquamarine-core --test note_write journal`.
+
 ## Public site pages
 
 ### Changelog

@@ -48,26 +48,7 @@ impl ProviderKey {
     }
 }
 
-/// Whether the runner may send its token or the notes to `url`: over https,
-/// or over plain http to this machine only, as the desktop app allows
-/// (`clients/app/src-tauri/capabilities/http.json`).
-pub fn secure_url(url: &str) -> bool {
-    let Ok(url) = reqwest::Url::parse(url) else {
-        return false;
-    };
-    let host = url.host_str().unwrap_or("");
-    match url.scheme() {
-        "https" => !host.is_empty(),
-        "http" => {
-            let host = host.trim_start_matches('[').trim_end_matches(']');
-            host.eq_ignore_ascii_case("localhost")
-                || host
-                    .parse::<std::net::IpAddr>()
-                    .is_ok_and(|ip| ip.is_loopback())
-        }
-        _ => false,
-    }
-}
+pub use aquamarine_core::api::client::secure_url;
 
 pub struct Runner<'a> {
     pub client: &'a Client,
@@ -196,32 +177,6 @@ impl Device for Runner<'_> {
                 .unwrap_or_default()),
             Err(e) if e.status == Some(StatusCode::CONFLICT) => Err(Stop::Ended),
             Err(e) => Err(Stop::Server(e.message)),
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::secure_url;
-
-    #[test]
-    fn plain_http_reaches_only_this_machine() {
-        for allowed in [
-            "https://api.anthropic.com",
-            "http://localhost:11434/v1",
-            "http://127.0.0.1:8080",
-            "http://[::1]:8080",
-        ] {
-            assert!(secure_url(allowed), "{allowed}");
-        }
-        for refused in [
-            "http://example.com",
-            "http://192.168.1.4:11434/v1",
-            "http://localhost.example.com",
-            "ftp://example.com",
-            "example.com",
-        ] {
-            assert!(!secure_url(refused), "{refused}");
         }
     }
 }

@@ -1,0 +1,72 @@
+//! `aq`: add tasks, write to today's daily note, track focus and search an
+//! Aquamarine workspace from a terminal.
+mod args;
+mod commands;
+mod compose;
+mod login;
+mod output;
+mod store;
+
+use std::process::ExitCode;
+
+use args::Command;
+use commands::{Done, Session};
+
+async fn run(command: &Command) -> Result<Done, String> {
+    match command {
+        Command::Help => Ok(Done {
+            text: args::USAGE.into(),
+            json: serde_json::json!({ "usage": args::USAGE }),
+        }),
+        Command::Login(options) => login::login(options).await,
+        Command::Logout => login::logout(),
+        Command::Add(text) => commands::add(&mut Session::open().await?, text).await,
+        Command::Today => commands::today(&Session::open().await?).await,
+        Command::Log(text) => commands::log(&mut Session::open().await?, text).await,
+        Command::Focus(what) => commands::focus(&mut Session::open().await?, what).await,
+        Command::NoteAppend { note, text } => {
+            commands::note_append(&mut Session::open().await?, note, text).await
+        }
+        Command::Search(query) => commands::search(&Session::open().await?, query).await,
+        Command::Undo => commands::undo(&mut Session::open().await?).await,
+    }
+}
+
+fn main() -> ExitCode {
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    let parsed = match args::parse(&argv) {
+        Ok(parsed) => parsed,
+        Err(message) => {
+            eprintln!("aq: {message}");
+            return ExitCode::from(2);
+        }
+    };
+    let runtime = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(e) => {
+            eprintln!("aq: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match runtime.block_on(run(&parsed.command)) {
+        Ok(done) if parsed.json => {
+            println!("{}", done.json);
+            ExitCode::SUCCESS
+        }
+        Ok(done) => {
+            println!("{}", done.text);
+            ExitCode::SUCCESS
+        }
+        Err(message) if parsed.json => {
+            println!("{}", serde_json::json!({ "error": message }));
+            ExitCode::FAILURE
+        }
+        Err(message) => {
+            eprintln!("aq: {message}");
+            ExitCode::FAILURE
+        }
+    }
+}

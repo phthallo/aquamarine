@@ -6,10 +6,14 @@
 //! - Timestamps and dates stay the strings the server sends.
 //! - Fields this module does not know are ignored on read.
 pub mod ai;
+#[cfg(feature = "client")]
+pub mod client;
 pub mod crash;
 pub mod focus;
 pub mod keys;
 pub mod notifications;
+#[cfg(all(feature = "client", unix))]
+pub mod private_file;
 pub mod projects;
 pub mod routines;
 pub mod session;

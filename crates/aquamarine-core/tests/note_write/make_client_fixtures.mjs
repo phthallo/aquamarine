@@ -1,7 +1,8 @@
 // Runs the client's note write helpers over cases.json and writes
 // client.json: `withSection` (clients/app/src/note_section.ts),
-// `derivedFields` (markdown.ts), and `renderTemplate`, which store.ts does
-// not export and is taken from its source as written.
+// `derivedFields` (markdown.ts), `journalEntry`, `withJournalEntry` and
+// `withoutJournalEntry` (journal.ts), and `renderTemplate`, taken from
+// store/shared.ts's source as written, since bundling the store pulls in the app.
 // Uses the main checkout's node_modules; run from the repository root:
 //   node crates/aquamarine-core/tests/note_write/make_client_fixtures.mjs <node_modules>
 import { readFileSync, writeFileSync, mkdtempSync } from "node:fs";
@@ -22,7 +23,22 @@ const bundle = async (file) => {
   const out = join(dir, file.replace(/\.ts$/, ".mjs"));
   await esbuild.build({
     entryPoints: [join(root, "clients/app/src", file)],
-    bundle: true, format: "esm", platform: "node", outfile: out, nodePaths: [modules], logLevel: "error"
+    bundle: true, format: "esm", platform: "node", outfile: out, nodePaths: [modules], logLevel: "error",
+    // Vite's `?url` import of the wasm file (wasm.ts): Node has no fetch for
+    // files, so the bytes are read instead, which the wasm loader also takes.
+    plugins: [{
+      name: "url",
+      setup(build) {
+        build.onResolve({ filter: /\?url$/ }, (args) => ({
+          path: resolve(args.resolveDir, args.path.replace(/\?url$/, "")),
+          namespace: "url"
+        }));
+        build.onLoad({ filter: /.*/, namespace: "url" }, (args) => ({
+          contents: `import { readFileSync } from "node:fs"; export default readFileSync(${JSON.stringify(args.path)});`,
+          loader: "js"
+        }));
+      }
+    }]
   });
   return import(out);
 };
@@ -33,14 +49,15 @@ globalThis.window = window;
 globalThis.document = window.document;
 const md = await bundle("markdown.ts");
 const sections = await bundle("note_section.ts");
+const journal = await bundle("journal.ts");
 
-const store = readFileSync(join(root, "clients/app/src/store.ts"), "utf8");
+const store = readFileSync(join(root, "clients/app/src/store/shared.ts"), "utf8");
 const source = (pattern) => {
   const found = store.match(pattern);
-  if (!found) throw new Error(`store.ts no longer has ${pattern}`);
-  return esbuild.transformSync(found[0], { loader: "ts" }).code;
+  if (!found) throw new Error(`store/shared.ts no longer has ${pattern}`);
+  return esbuild.transformSync(found[1], { loader: "ts" }).code;
 };
-const renderTemplate = new Function(`${source(/^const renderTemplate = .*;$/m)}; return renderTemplate;`)();
+const renderTemplate = new Function(`${source(/^export (const renderTemplate = .*;)$/m)}; return renderTemplate;`)();
 
 const cases = JSON.parse(readFileSync(join(here, "cases.json"), "utf8"));
 const result = {
@@ -49,6 +66,12 @@ const result = {
     const d = md.derivedFields(c.body);
     return { name: c.name, category: d.category, date: d.date, tags: d.tags };
   }),
-  template: cases.template.map((c) => ({ name: c.name, out: renderTemplate(c.body, c.title, c.date) }))
+  template: cases.template.map((c) => ({ name: c.name, out: renderTemplate(c.body, c.title, c.date) })),
+  // The entry is written at `at` (hour, minute, second) on a UTC clock.
+  journal: cases.journal.map((c) => {
+    const at = new Date(Date.UTC(2026, 11, 19, ...c.at));
+    return { name: c.name, out: journal.withJournalEntry(c.body, journal.journalEntry(at, c.text, c.body, "UTC", c.author)) };
+  }),
+  without_journal: cases.without_journal.map((c) => ({ name: c.name, out: journal.withoutJournalEntry(c.body, c.entry) }))
 };
 writeFileSync(join(here, "client.json"), JSON.stringify(result, null, 2) + "\n");

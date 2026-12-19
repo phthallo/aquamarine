@@ -2,7 +2,7 @@
 //! was written from `note_write/cases.json` by `make_client_fixtures.mjs`
 //! running the client's own functions; regenerate it when either changes.
 
-use aquamarine_core::note_write::{derived_fields, render_template, with_section};
+use aquamarine_core::note_write::{derived_fields, journal, render_template, with_section};
 use serde_json::{Value, json};
 
 fn pairs(group: &str) -> Vec<(Value, Value)> {
@@ -56,6 +56,31 @@ fn derived_fields_match_the_client() {
 fn templates_match_the_client() {
     for (case, client) in pairs("template") {
         let got = render_template(s(&case, "body"), s(&case, "title"), s(&case, "date"));
+        assert_eq!(json!(got), client["out"], "{}", case["name"]);
+    }
+}
+
+#[test]
+fn journal_entries_match_the_client() {
+    for (case, client) in pairs("journal") {
+        let at: Vec<u32> = case["at"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| u32::try_from(n.as_u64().unwrap()).unwrap())
+            .collect();
+        let clock = journal::Clock {
+            hour: at[0],
+            minute: at[1],
+            second: at[2],
+        };
+        let body = s(&case, "body");
+        let entry = journal::entry(clock, s(&case, "text"), body, case["author"].as_str());
+        let got = journal::with_entry(body, &entry);
+        assert_eq!(json!(got), client["out"], "{}", case["name"]);
+    }
+    for (case, client) in pairs("without_journal") {
+        let got = journal::without_entry(s(&case, "body"), s(&case, "entry"));
         assert_eq!(json!(got), client["out"], "{}", case["name"]);
     }
 }

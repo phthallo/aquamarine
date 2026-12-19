@@ -2,11 +2,10 @@
 //! device key and the pinned account key. Readable only by the runner's
 //! user. With systemd credentials it is read from `$CREDENTIALS_DIRECTORY`
 //! and never written.
-use std::fs::{self, DirBuilder, OpenOptions};
-use std::io::{self, Write};
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::io;
 use std::path::{Path, PathBuf};
 
+use aquamarine_core::api::private_file;
 use aquamarine_core::trust::Pin;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroize;
@@ -96,61 +95,21 @@ fn encode(state: &State) -> io::Result<Vec<u8>> {
     serde_json::to_vec_pretty(state).map_err(io::Error::other)
 }
 
-fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)?;
-    file.write_all(bytes)?;
-    file.sync_all()
-}
-
 /// Writes a new file, in a directory only its user can open. Refuses with
 /// `AlreadyExists` when one is there: it would lose the device key.
 pub fn create(path: &Path, state: &State) -> io::Result<()> {
-    if let Some(dir) = path.parent() {
-        DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
-    }
-    let mut bytes = encode(state)?;
-    let written = write_new(path, &bytes);
-    bytes.zeroize();
-    written?;
-    keep_private(path)
+    private_file::create(path, encode(state)?)
 }
 
-/// Sets the file's directory to 0700 when the file's user owns it too. A
-/// directory that was there before, such as one systemd made for
-/// `StateDirectory=`, may let others list it; one owned by someone else is
-/// left alone.
-pub fn keep_private(path: &Path) -> io::Result<()> {
-    let Some(dir) = path.parent() else {
-        return Ok(());
-    };
-    let (dir_meta, file_meta) = (fs::metadata(dir)?, fs::metadata(path)?);
-    if dir_meta.uid() == file_meta.uid() && dir_meta.permissions().mode() & 0o777 != 0o700 {
-        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
-    }
-    Ok(())
-}
+pub use private_file::keep_private;
 
 /// Replaces the file that is there, through a new file renamed over it.
 pub fn replace(path: &Path, state: &State) -> io::Result<()> {
-    let next = path.with_extension("json.new");
-    match fs::remove_file(&next) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-        _ => {}
-    }
-    let mut bytes = encode(state)?;
-    let written = write_new(&next, &bytes);
-    bytes.zeroize();
-    written?;
-    fs::rename(&next, path)?;
-    keep_private(path)
+    private_file::replace(path, encode(state)?)
 }
 
 pub fn read(path: &Path) -> io::Result<State> {
-    let mut bytes = fs::read(path)?;
+    let mut bytes = private_file::read(path)?;
     let state = serde_json::from_slice(&bytes).map_err(io::Error::other);
     bytes.zeroize();
     state
@@ -158,6 +117,7 @@ pub fn read(path: &Path) -> io::Result<State> {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
     use std::os::unix::fs::PermissionsExt;
 
     use super::*;

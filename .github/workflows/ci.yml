@@ -49,7 +49,11 @@ jobs:
 
       - name: Test aquamarine-core
         if: ${{ !cancelled() }}
-        run: cargo test -p aquamarine-core --features dates
+        run: cargo test -p aquamarine-core --features dates,client
+
+      - name: Test the aq command line
+        if: ${{ !cancelled() }}
+        run: cargo test -p aquamarine-cli
 
       - name: Test the server library
         if: ${{ !cancelled() }}
@@ -126,6 +130,7 @@ jobs:
           cargo build -p aquamarine-server --bin aquamarine-server
           cargo build -p aquamarine-runner --bin aquamarine-runner
           cargo test -p aquamarine-contract --test contract --no-run
+          cargo test -p aquamarine-cli --test server --no-run
 
       # The server creates the schema in the empty database when it starts
       # (crates/aquamarine-server/src/migrate.rs).
@@ -151,6 +156,8 @@ jobs:
           done
           curl -fsS -o /dev/null "$CONTRACT_BASE_URL/up"
           cargo test -p aquamarine-contract --test contract
+          # aq's add, today, log and note append against the same server.
+          cargo test -p aquamarine-cli --test server
 
       # The "Without Docker" commands from /docs/self-hosting
       # (crates/aquamarine-server/src/routes/docs/self-hosting.md) on the

@@ -15,8 +15,15 @@ agent = ["dep:chrono", "dep:chrono-tz"]
 # The task-line and date phrase parser and repeat rules, for the server and
 # the wasm client.
 dates = ["dep:chrono", "dep:regex"]
+# The HTTP client native clients (the runner, the `aq` command line) call
+# the server with. Never in the wasm build.
+client = ["dep:reqwest", "dep:rustls"]
 
 [dependencies]
+# Ring, as the server's TLS uses: reqwest's default provider is aws-lc-rs,
+# whose licence deny.toml does not allow.
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"], optional = true }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"], optional = true }
 chrono = { version = "0.4.45", default-features = false, features = ["std"], optional = true }
 chrono-tz = { version = "0.10", default-features = false, features = ["std"], optional = true }
 regex = { version = "1.13.1", optional = true }

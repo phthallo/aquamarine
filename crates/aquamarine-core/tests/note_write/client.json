@@ -140,5 +140,65 @@
       "name": "nothing to fill",
       "out": "## Tasks\n"
     }
+  ],
+  "journal": [
+    {
+      "name": "an empty note gets the section",
+      "out": "## Journal\n\n**09:05** call the bank\n"
+    },
+    {
+      "name": "a note without the section keeps its text",
+      "out": "# 2026-12-19\n\nSome text.\n\n## Journal\n\n**14:30** tidy desk\n"
+    },
+    {
+      "name": "appended at the end of the section",
+      "out": "## Journal\n\n**08:00** coffee\n\n**08:45** walk\n\n## Tasks\n- [ ] x\n"
+    },
+    {
+      "name": "trailing blank lines in the section are kept to one",
+      "out": "## Journal\n\n**08:00** coffee\n\n**08:45** walk\n"
+    },
+    {
+      "name": "a stamp taken this minute gets the seconds",
+      "out": "## Journal\n\n**08:45** coffee\n\n**08:45:03** walk\n"
+    },
+    {
+      "name": "taken seconds move on",
+      "out": "## Journal\n\n**08:45** coffee\n**08:45:03** tea\n\n**08:45:04** walk\n"
+    },
+    {
+      "name": "an empty entry does not take its stamp",
+      "out": "## Journal\n\n**08:45** \n\n**08:45** walk\n"
+    },
+    {
+      "name": "a stamp outside the section does not count",
+      "out": "**08:45** elsewhere\n\n## Journal\n\n**08:45** walk\n"
+    },
+    {
+      "name": "an author is named and cleaned",
+      "out": "## Journal\n\n**08:45 · Sam** coffee\n\n**08:45:03 · Kim** walk\n"
+    },
+    {
+      "name": "a lower-case heading is the section",
+      "out": "## journal\n\n**07:00** up\n\n**08:45** walk\n\n# Next\n"
+    }
+  ],
+  "without_journal": [
+    {
+      "name": "the newest copy goes with its blank line",
+      "out": "## Journal\n\n**08:00** walk\n"
+    },
+    {
+      "name": "an entry at the start",
+      "out": "rest\n"
+    },
+    {
+      "name": "an entry with more after it on its line is not there",
+      "out": null
+    },
+    {
+      "name": "an entry before a heading",
+      "out": "## Journal\n## Tasks\n"
+    }
   ]
 }

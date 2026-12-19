@@ -26,5 +26,23 @@
   "template": [
     { "name": "both fields", "body": "# {{title}}\nDate: {{date}} {{date}}\n", "title": "2026-12-09", "date": "2026-12-09" },
     { "name": "nothing to fill", "body": "## Tasks\n", "title": "t", "date": "d" }
+  ],
+  "journal": [
+    { "name": "an empty note gets the section", "body": "", "text": "call the bank", "at": [9, 5, 12], "author": null },
+    { "name": "a note without the section keeps its text", "body": "# 2026-12-19\n\nSome text.\n", "text": "  tidy desk  ", "at": [14, 30, 0], "author": null },
+    { "name": "appended at the end of the section", "body": "## Journal\n\n**08:00** coffee\n\n## Tasks\n- [ ] x\n", "text": "walk", "at": [8, 45, 3], "author": null },
+    { "name": "trailing blank lines in the section are kept to one", "body": "## Journal\n\n**08:00** coffee\n\n\n\n", "text": "walk", "at": [8, 45, 3], "author": null },
+    { "name": "a stamp taken this minute gets the seconds", "body": "## Journal\n\n**08:45** coffee\n", "text": "walk", "at": [8, 45, 3], "author": null },
+    { "name": "taken seconds move on", "body": "## Journal\n\n**08:45** coffee\n**08:45:03** tea\n", "text": "walk", "at": [8, 45, 3], "author": null },
+    { "name": "an empty entry does not take its stamp", "body": "## Journal\n\n**08:45** \n", "text": "walk", "at": [8, 45, 3], "author": null },
+    { "name": "a stamp outside the section does not count", "body": "**08:45** elsewhere\n\n## Journal\n", "text": "walk", "at": [8, 45, 3], "author": null },
+    { "name": "an author is named and cleaned", "body": "## Journal\n\n**08:45 · Sam** coffee\n", "text": "walk", "at": [8, 45, 3], "author": " *Kim*\n" },
+    { "name": "a lower-case heading is the section", "body": "## journal\n\n**07:00** up\n# Next\n", "text": "walk", "at": [8, 45, 3], "author": null }
+  ],
+  "without_journal": [
+    { "name": "the newest copy goes with its blank line", "body": "## Journal\n\n**08:00** walk\n\n**08:00** walk\n", "entry": "**08:00** walk" },
+    { "name": "an entry at the start", "body": "**08:00** walk\n\nrest\n", "entry": "**08:00** walk" },
+    { "name": "an entry with more after it on its line is not there", "body": "## Journal\n\n**08:00** walk far\n", "entry": "**08:00** walk" },
+    { "name": "an entry before a heading", "body": "## Journal\n\n**08:00** walk\n## Tasks\n", "entry": "**08:00** walk" }
   ]
 }

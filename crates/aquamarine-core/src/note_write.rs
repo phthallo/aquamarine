@@ -6,6 +6,7 @@
 //! [`log`] adds entries to sections without repeating them; the client runs
 //! it through `aquamarine-wasm`.
 
+pub mod journal;
 #[cfg(any(feature = "agent", feature = "dates"))]
 pub mod log;
 

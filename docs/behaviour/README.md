@@ -299,6 +299,7 @@ Documents are grouped by how the user meets them. Each line is one planned docum
 - external/public-site-and-docs.md: the home page and `/docs`.
 - external/changelog.md: `/changelog`, its RSS feed, and About's "What's new".
 - external/email.md: sign-in links, invitations, daily and weekly report emails.
+- cli.md: the `aq` command line: signing in, adding tasks, the daily journal, focus, search and undo from a terminal.
 
 ## Kept tests and the documents that own them
 
@@ -433,3 +434,4 @@ Each kept test in the [test purge](../rewrite/test-purge.md) is linked from the 
 | external/public-site-and-docs | drafted |
 | external/changelog | drafted |
 | external/email | drafted |
+| cli | drafted |
