@@ -317,7 +317,7 @@
           "scope": [
             "read:workspace"
           ],
-          "description": "What waited for the person since `away_since`: `{away_since, held, waiting_for_device}`. `held` lists notifications made for them since then that were kept from them, as `{reason, count}` in this order: `quiet` (quiet hours), `digest`, `focus`, `meeting`, and `budget` (past the interruption budget, shown without a system notification). `waiting_for_device` counts changes their workflows saved to end-to-end encrypted notes that no device has saved yet. `away_since` is null, `held` empty and `waiting_for_device` 0 before they were first away. Others' changes in that time come from `GET /activity?away=1`."
+          "description": "What waited for the person since `away_since`: `{away_since, held, waiting_for_device, brief}`. `held` lists notifications made for them since then that were kept from them, as `{reason, count}` in this order: `quiet` (quiet hours), `digest`, `focus`, `meeting`, and `budget` (past the interruption budget, shown without a system notification). `waiting_for_device` counts changes their workflows saved to end-to-end encrypted notes that no device has saved yet. `brief`, while the person has AI on, is the first line (at most 200 characters) of the reply of the newest finished run since `away_since` of their Daily brief agent (`daily-brief`); null otherwise. `away_since` is null, `held` empty, `waiting_for_device` 0 and `brief` null before they were first away. Others' changes in that time come from `GET /activity?away=1`."
         },
         {
           "verbs": [
@@ -1211,7 +1211,7 @@
           ],
           "path": "/agents",
           "scope": "full",
-          "description": "The person's own agents in name order, for the Agents screen: `{agents, next}`, where an agent is `{id, name, model, memory_page_id, tier, runs_on, workflows [{id, name, enabled}], week {done, undone, waiting, dismissed, kept, input_tokens, output_tokens}}`. `tier` is `off`, `suggest`, `ask` or `auto`: the one set, else what the agent's workflows amount to, or null when they disagree. `week` counts the last 7 days; `kept` is the percent of decided changes kept, or null. Query: `after` (the last answer's `next`) and `limit`. `GET /agents/{id}` answers one. A full session only."
+          "description": "The person's own agents in name order, for the Agents screen: `{agents, next}`, where an agent is `{id, name, slug, kind, description, model, memory_page_id, tier, runs_on, workflows [{id, name, enabled}], week {done, undone, waiting, dismissed, kept, input_tokens, output_tokens}}`. `slug` is the standing agent it was installed from (`community/agents`), with that agent's `kind` and `description`; all three are null for an agent added by hand. `tier` is `off`, `suggest`, `ask` or `auto`: the one set, else what the agent's workflows amount to, or null when they disagree. `week` counts the last 7 days; `kept` is the percent of decided changes kept, or null. Query: `after` (the last answer's `next`) and `limit`. `GET /agents/{id}` answers one. A full session only."
         },
         {
           "verbs": [

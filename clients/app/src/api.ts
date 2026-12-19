@@ -655,7 +655,7 @@ export class Api {
   updateWebhook(id: string, attrs: Partial<Pick<Webhook, "url" | "events" | "enabled">>) { return this.patch<Webhook>(`/settings/webhooks/${id}`, attrs); }
   deleteWebhook(id: string) { return this.delete(`/settings/webhooks/${id}`); }
   members() { return this.get<Members>("/settings/members"); }
-  createAgent(attrs: { name: string; instructions?: string | null; provider_id?: string | null }) { return this.post<Members>("/settings/agents", attrs); }
+  createAgent(attrs: { name: string; instructions?: string | null; provider_id?: string | null; slug?: string }) { return this.post<Members>("/settings/agents", attrs); }
   updateAgent(id: string, attrs: { name?: string; instructions?: string | null; provider_id?: string | null }) { return this.patch<Members>(`/settings/agents/${id}`, attrs); }
   deleteAgent(id: string) { return this.delete(`/settings/agents/${id}`); }
   removeMember(id: string, confirmUnopened = false) {

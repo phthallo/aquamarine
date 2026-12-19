@@ -28,6 +28,7 @@ export interface Agent {
   workflows: { id: string; name: string; enabled: boolean }[];
   week: AgentWeek;
   // From the standing agent it was installed from, when there is one.
+  slug?: string | null | undefined;
   kind?: string | null | undefined;
   description?: string | null | undefined;
 }

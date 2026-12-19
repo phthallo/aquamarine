@@ -22,6 +22,7 @@ The member stops at 22:40 and opens the app at 07:40. Overnight, the Link garden
 | Line | Source |
 | --- | --- |
 | Since | `away_since` from `GET /presence/away`, in the workspace's zone. On an earlier day, the day goes before the time: "Since yesterday 22:40". |
+| Daily brief line | `brief` from `GET /presence/away`, the first line under "Since": with AI on, the first line of the reply of the member's Daily brief agent's newest finished run since `away_since`, at most 200 characters. The agent runs when the member comes back ([standing agents](../agents/standing.md)). Without that agent, a run since then, or AI, there is no line. The line alone is enough to show the card. |
 | One line per writer | `GET /activity?away=1&limit=200`: others' receipts since `away_since`, grouped by writer (kind and name), newest writer first. The words come from Activity's receipt line, for all of that writer's receipts at once. |
 | Held notifications | `held` from `GET /presence/away`, by reason, in this order: quiet hours, digest, focus, meetings, past the interruption limit. Held and since released both count. |
 | Waiting for a device | `waiting_for_device` from `GET /presence/away`: changes the member's workflows saved to end-to-end encrypted notes that no device has saved yet. |
@@ -49,7 +50,7 @@ In a window narrower than 600 px the card starts collapsed for each time away, s
 - **A read fails** (offline, a server error): the card isn't shown. Activity still has everything.
 - **The app preview on the public site** draws Today with a fixed clock and no server, so it shows no card.
 - **Past the interruption limit:** the interruption budget doesn't hold a notification; it marks it `quiet`, so devices don't pop it up. Those are counted under "Past the interruption limit".
-- **AI off:** the card is the plain list above. No line needs AI.
+- **AI off:** the card is the plain list above, with no Daily brief line. No other line needs AI.
 
 ## Not built
 

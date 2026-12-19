@@ -12,6 +12,10 @@
   display: grid; grid-template-columns: minmax(11rem, 1fr) max-content 8rem 6.5rem; gap: 16px; align-items: center;
   padding: 10px 0; border-bottom: 1px solid var(--line);
 }
+.agents-pack { display: flex; align-items: center; gap: 16px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.agents-pack .agents-who { flex: 1; }
+.agents-pack .agents-watch { padding-left: 0; }
+.agents-pack-name { font-weight: 600; }
 .agents-who { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .agents-name {
   display: inline-flex; align-items: center; gap: 8px; align-self: flex-start; max-width: 100%;

@@ -21,6 +21,8 @@ export interface AwaySummary {
   away_since: string | null;
   held: { reason: string; count: number }[];
   waiting_for_device: number;
+  // The Daily brief agent's line for this time away; null with AI off.
+  brief?: string | null;
 }
 
 // Writer lines shown before "N more" (plan Volume rules).
@@ -95,8 +97,9 @@ export function WelcomeBack(props: { store: Store; nav: Nav }) {
   const needs = () => (store(), needsCount(props.store));
   const held = () => loaded()?.away.held ?? [];
   const waiting = () => loaded()?.away.waiting_for_device ?? 0;
+  const brief = () => loaded()?.away.brief ?? null;
   // Needs you alone doesn't keep the card: its tab already shows the count.
-  const empty = () => !groups().length && !held().length && !waiting();
+  const empty = () => !brief() && !groups().length && !held().length && !waiting();
   const replace = (before: Receipt, after: Receipt) => {
     const d = loaded();
     if (d) mutate({ ...d, receipts: d.receipts.map((r) => (r === before ? after : r)) });
@@ -126,6 +129,7 @@ export function WelcomeBack(props: { store: Store; nav: Nav }) {
           </IconButton>
         </header>
         <Show when={!collapsed()}>
+          <Show when={brief()}>{(line) => <p class="wb-brief">{line()}</p>}</Show>
           <ul class="wb-lines">
             <For each={groups().slice(0, LINES)}>{(group) => <WriterLine store={props.store} nav={props.nav} receipts={group} onChange={replace} />}</For>
             <Show when={extra()}>

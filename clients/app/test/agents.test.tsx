@@ -6,6 +6,7 @@ import { agentsScreen } from "../src/screens/agents";
 import { undoLast } from "../src/notify";
 import type { Nav } from "../src/screens/shell";
 import type { Agent } from "../src/agents";
+import index from "../../../community/agents/index.json";
 
 const week = { done: 0, undone: 0, waiting: 0, dismissed: 0, kept: null, input_tokens: 0, output_tokens: 0 };
 const agent = (over: Partial<Agent>): Agent => ({
@@ -50,6 +51,21 @@ describe("Agents", () => {
     await undoLast();
     await vi.waitFor(() => expect(pressed(rows()[0])).toBe("Ask"));
     expect(server.state.requests.filter((r: { path: string }) => r.path === "/agents/g1/tiers")).toHaveLength(2);
+  });
+
+  it("adds a standing agent with its workflows, at Ask, and stops offering it", async () => {
+    const { rows, el, pressed, server } = await open([agent({ slug: "daily-brief", name: "Daily brief" })]);
+    await vi.waitFor(() => expect(rows()).toHaveLength(1));
+    const offered = () => [...el.querySelectorAll(".agents-pack-name")].map((n) => n.textContent);
+    expect(offered()).toEqual(index.map((p) => p.name).filter((n) => n !== "Daily brief"));
+    el.querySelector<HTMLButtonElement>("[aria-label='Add Meeting prep']")!.click();
+    await vi.waitFor(() => expect(rows()).toHaveLength(2));
+    const added = rows().find((r) => r.textContent!.includes("Meeting prep"))!;
+    expect(pressed(added)).toBe("Ask");
+    expect(offered()).not.toContain("Meeting prep");
+    const made = server.state.workflows.filter((w: { agent_id?: string }) => w.agent_id === "agent-2");
+    expect(made.map((w: { name: string; saves: boolean }) => [w.name, w.saves])).toEqual([["Prep before meetings", false], ["Recap after meetings", false]]);
+    expect(server.state.requests.filter((r: { path: string; body?: { tier?: string } }) => r.path === "/agents/agent-2/tiers").map((r: { body?: { tier?: string } }) => r.body?.tier)).toEqual(["ask"]);
   });
 
   it("opens an agent in a sheet that stays open while the budget changes", async () => {

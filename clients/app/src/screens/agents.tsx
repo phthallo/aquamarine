@@ -6,7 +6,8 @@ import { createEffect, createMemo, createSignal, For, on, Show } from "solid-js"
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav, Screen } from "./shell";
-import { attempt, undoNote } from "../notify";
+import { attempt, notice, undoNote } from "../notify";
+import { installPack, PACKS, type AgentPack } from "../agent_packs";
 import { costText, fetchAgents, groups, lowKept, placeText, restoreTier, setTier, TIERS, weekText, type Agent, type Tier } from "../agents";
 import { Button } from "~/ui/button";
 import { EmptyState } from "~/ui/empty-state";
@@ -59,6 +60,21 @@ export function Agents(props: { store: Store; nav: Nav }) {
     }
   };
 
+  // Standing agents not added yet, each added on its pack's tier.
+  const uninstalled = () => PACKS.filter((p) => !agents()?.some((a) => a.slug === p.slug));
+  const install = async (pack: AgentPack) => {
+    setBusy(pack.slug);
+    try {
+      await attempt(async () => {
+        await installPack(props.store.api, pack);
+        await load();
+        notice({ text: `${pack.name} added, set to ${TIERS.find(([t]) => t === pack.tier)?.[1] ?? pack.tier}` });
+      });
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const prefs = () => store().preferences as Record<string, unknown>;
   const budget = () => Number(prefs()[BUDGET] ?? 3);
   const setBudget = (input: HTMLInputElement) => {
@@ -104,6 +120,23 @@ export function Agents(props: { store: Store; nav: Nav }) {
           )}</For>
         </Show>
       )}</Show>
+      <Show when={agents() && uninstalled().length}>
+        <section class="agents-group agents-packs" aria-labelledby="agents-packs-title">
+          <h2 id="agents-packs-title">Add an agent</h2>
+          <ul class="agents-list">
+            <For each={uninstalled()}>{(pack) => (
+              <li class="agents-pack">
+                <div class="agents-who">
+                  <span class="agents-pack-name">{pack.name}</span>
+                  <span class="agents-watch" title={pack.description}>{pack.description}</span>
+                </div>
+                <Button variant="outline" size="sm" disabled={busy() !== null} onClick={() => void install(pack)}
+                  aria-label={`Add ${pack.name}`}>Add</Button>
+              </li>
+            )}</For>
+          </ul>
+        </section>
+      </Show>
       <Details nav={props.nav} agent={chosen()} prices={prefs()} busy={busy() === open()}
         onClose={() => setOpen(null)} onTier={(tier) => { const a = chosen(); if (a) void change(a, tier); }} />
     </>

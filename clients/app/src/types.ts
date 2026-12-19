@@ -1099,6 +1099,8 @@ export interface WorkflowConditions {
 // What a workflow form sends.
 export interface WorkflowAttrs {
   name: string;
+  // The agent user it runs as; a standing agent's workflows set it.
+  agent_id?: string | null;
   // Exactly one of `instructions` and `tool` is set. A workflow with a
   // `tool` runs that one tool with `tool_arguments` and no AI.
   instructions: string | null;

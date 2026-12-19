@@ -82,7 +82,60 @@ fn away_held(env: &Env) -> Outcome {
             { "reason": "focus", "count": 1 },
             { "reason": "budget", "count": 1 }
         ]),
-    )
+    )?;
+    away.same("/brief", Value::Null)?;
+
+    // The Daily brief agent's run since then gives the card its first line,
+    // only while the member has AI on.
+    env.exec(sqlx::query("UPDATE users SET ai_enabled = true WHERE id = $1").bind(ws.user_id))?;
+    ws.post(
+        "/settings/agents",
+        json!({ "name": "Daily brief", "slug": "daily-brief" }),
+    )?
+    .status(201)?;
+    let agent: uuid::Uuid = env.scalar(
+        sqlx::query_scalar(
+            "SELECT id FROM users WHERE owner_id = $1 AND agent_slug = 'daily-brief'",
+        )
+        .bind(ws.user_id),
+    )?;
+    // The Agents screen describes it as its pack does.
+    let listed = ws.get("/agents")?;
+    listed.same("/agents/0/slug", json!("daily-brief"))?;
+    listed.same("/agents/0/kind", json!("notes"))?;
+    listed.same(
+        "/agents/0/description",
+        json!("What changed while you were away, in one line on Today"),
+    )?;
+    let workflow = ws.create(
+        "/workflows",
+        json!({ "name": "Daily brief", "tool": "notify_me", "tool_arguments": { "title": "Brief" },
+            "agent_id": agent.to_string() }),
+    )?;
+    env.exec(
+        sqlx::query(
+            "INSERT INTO ai_runs (id, user_id, account_id, conversation_id, prompt, reply, status, \
+             workflow_id, created_at, updated_at) VALUES ($5, $1, $2, $5, 'Brief', $3, 'done', $4, \
+             now(), now())",
+        )
+        .bind(ws.user_id)
+        .bind(ws.account_id)
+        .bind("\n  Venue call at 10:00; 2 changes wait for you.  \nThe rest is in Activity.")
+        .bind(uuid::Uuid::parse_str(&workflow).map_err(|e| e.to_string())?)
+        .bind(uuid::Uuid::new_v4()),
+    )?;
+    for (ai, brief) in [
+        (false, Value::Null),
+        (true, json!("Venue call at 10:00; 2 changes wait for you.")),
+    ] {
+        env.exec(
+            sqlx::query("UPDATE users SET ai_enabled = $2 WHERE id = $1")
+                .bind(ws.user_id)
+                .bind(ai),
+        )?;
+        ws.get("/presence/away")?.same("/brief", brief)?;
+    }
+    Ok(())
 }
 
 /// No night, so a case reads the same at any hour.

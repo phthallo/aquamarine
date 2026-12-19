@@ -60,6 +60,12 @@ describe("Welcome back", () => {
     expect(nav.go).toHaveBeenCalledWith("activity/away");
   });
 
+  it("puts the Daily brief line above the writers' lines, and shows the card for it alone", async () => {
+    const { el } = await open({ away: { away_since: since, held: [], waiting_for_device: 0, brief: "Venue call at 10:00; 2 changes wait for you." } });
+    await vi.waitFor(() => expect(el.querySelector(".wb-brief")?.textContent).toBe("Venue call at 10:00; 2 changes wait for you."));
+    expect(el.querySelectorAll(".wb-line")).toHaveLength(0);
+  });
+
   it("starts collapsed to its header line on a phone, with the totals in it", async () => {
     vi.stubGlobal("matchMedia", (q: string) => ({ matches: q === "(max-width: 599.98px)" }));
     onTestFinished(() => { vi.unstubAllGlobals(); });

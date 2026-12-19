@@ -258,7 +258,8 @@ struct Sent {
 
 /// The agent columns a row is made from; `$1` is the workspace, `$2` the
 /// member who owns the agents.
-const AGENTS: &str = "SELECT u.id, u.name, u.memory_page_id, u.agent_tier, p.name AS model \
+const AGENTS: &str = "SELECT u.id, u.name, u.memory_page_id, u.agent_tier, u.agent_slug, \
+     p.name AS model \
      FROM users u LEFT JOIN ai_providers p ON p.id = u.ai_provider_id \
      WHERE u.is_agent AND u.account_id = $1 AND u.owner_id = $2";
 
@@ -338,6 +339,26 @@ pub(crate) async fn week(
     })
 }
 
+/// A standing agent as `community/agents/index.json` lists it.
+#[derive(Debug, Deserialize, PartialEq)]
+pub(crate) struct Standing {
+    pub(crate) slug: String,
+    pub(crate) kind: String,
+    #[serde(default)]
+    pub(crate) description: Option<String>,
+}
+
+/// The standing agents, from the index built in.
+static STANDING: std::sync::LazyLock<Vec<Standing>> = std::sync::LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../../../community/agents/index.json"))
+        .unwrap_or_default()
+});
+
+/// The standing agent `slug` was installed from.
+pub(crate) fn standing(slug: &str) -> Option<&'static Standing> {
+    STANDING.iter().find(|s| s.slug == slug)
+}
+
 /// One agent as the Agents screen lists it.
 async fn row(
     conn: &mut PgConnection,
@@ -379,9 +400,14 @@ async fn row(
             }))
         })
         .collect::<Result<_, sqlx::Error>>()?;
+    let slug: Option<String> = agent.try_get("agent_slug")?;
+    let standing = slug.as_deref().and_then(standing);
     Ok(json!({
         "id": id,
         "name": agent.try_get::<String, _>("name")?,
+        "slug": slug,
+        "kind": standing.map(|s| &s.kind),
+        "description": standing.and_then(|s| s.description.as_ref()),
         "model": agent.try_get::<Option<String>, _>("model")?,
         "memory_page_id": agent.try_get::<Option<Uuid>, _>("memory_page_id")?,
         "tier": tier,
@@ -449,6 +475,31 @@ async fn show(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every pack the index points to says the same slug, name, kind and
+    /// description as its index line, so `/agents` describes an installed
+    /// agent as the pack it came from.
+    #[test]
+    fn the_index_matches_each_standing_agent_pack() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../community/agents");
+        let index: Vec<Value> =
+            serde_json::from_str(&std::fs::read_to_string(root.join("index.json")).unwrap())
+                .unwrap();
+        assert_eq!(index.len(), STANDING.len(), "an index line doesn't parse");
+        for line in &index {
+            let path = line["path"].as_str().unwrap();
+            let pack: Value =
+                serde_json::from_str(&std::fs::read_to_string(root.join(path)).unwrap()).unwrap();
+            for key in ["slug", "name", "kind", "description"] {
+                assert_eq!(line[key], pack[key], "{path}: {key}");
+            }
+            assert!(
+                Tier::parse(pack["tier"].as_str().unwrap()).is_some(),
+                "{path}: tier"
+            );
+        }
+        assert_eq!(standing("daily-brief").unwrap().kind, "notes");
+    }
 
     #[test]
     fn an_agent_without_a_set_tier_works_as_its_enabled_workflows_do() {

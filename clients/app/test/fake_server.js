@@ -486,7 +486,10 @@ export function fakeServer(options = {}) {
     // `members::create_agent` and the routes after it, as the owner u1.
     if (path === "/settings/agents" && method === "POST") {
       if (!String(body.name || "").trim()) return json({ error: "Name can't be blank" }, 422);
-      state.agents.push({ user_id: `agent-${state.agents.length + 1}`, name: body.name.trim(), owner_id: "u1", owner_name: "Ada", yours: true, memory_page_id: null, created_at: "2026-12-18T10:00:00Z", provider_id: body.provider_id ?? null, instructions: body.instructions ?? null });
+      const id = `agent-${state.agents.length + 1}`;
+      // Both shapes: /settings/members' agent and /agents' row.
+      state.agents.push({ user_id: id, id, name: body.name.trim(), owner_id: "u1", owner_name: "Ada", yours: true, memory_page_id: null, created_at: "2026-12-18T10:00:00Z", provider_id: body.provider_id ?? null, instructions: body.instructions ?? null,
+        slug: body.slug ?? null, model: null, tier: null, runs_on: [], workflows: [], week: { done: 0, undone: 0, waiting: 0, dismissed: 0, kept: null, input_tokens: 0, output_tokens: 0 } });
       return json(membersPayload(), 201);
     }
     const agent = path.match(/^\/settings\/agents\/([^/]+)$/);
@@ -1147,6 +1150,7 @@ export function fakeServer(options = {}) {
       if (refusal) return json({ error: refusal }, 422);
       const workflow = { id: `w${state.workflows.length + 1}`, enabled: true, failures: 0, last_run: null, next_run_at: null, ...body, starts: [], conditions: null, ...blocks };
       state.workflows.push(workflow);
+      state.agents.find((/** @type {any} */ a) => body.agent_id && a.id === body.agent_id)?.workflows?.push({ id: workflow.id, name: workflow.name, enabled: workflow.enabled });
       return json(answer(workflow), 201);
     }
     if (path === "/workflows/writers" && method === "GET") {
