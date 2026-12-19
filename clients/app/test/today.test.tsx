@@ -584,6 +584,66 @@ describe("today tray readings", () => {
     store.stop();
   });
 
+  it.each([
+    ["every Friday 4pm summarise my week", "Summarise my week", { kind: "schedule", days: "FR", run_at: "16:00" }, "Fri at"],
+    ["evry weekday at 9am send me a digest of overdue tasks", "Send me a digest of overdue tasks", { kind: "schedule", days: "weekdays", run_at: "09:00" }, "Weekdays at"],
+    ["every 6 hours tidy my inbox notes", "Tidy my inbox notes", { kind: "interval", every_hours: 6 }, "Every 6 hours"],
+    ["when a task is completed, add it to the done log", "Add it to the done log", { kind: "change", on_record: "Task", on_action: "completed" }, "When a task is completed"]
+  ])("reads %j as a workflow with the AI on, and Enter opens its form filled", async (typed, instructions, start, when) => {
+    const server = fakeServer({ preferences: { timezone: "UTC" } });
+    server.me.user.ai_enabled = true;
+    const store = new Store(signedIn(), { fetch: server.fetch });
+    await store.refresh();
+    const open = vi.fn();
+    const screen = todayScreen(store, { openTab: vi.fn(), go: vi.fn(), open, ai: vi.fn() } as unknown as Nav);
+    document.body.append(screen.el);
+    const tasks = server.state.tasks.length;
+    type(screen.el, typed);
+    await vi.waitFor(() => expect(reading(screen.el)[0]).toBe("Workflow"));
+    expect((reading(screen.el)[1] as string[])[0]).toBe(`New workflow: ${instructions}`);
+    expect((reading(screen.el)[1] as string[])[1]).toContain(when);
+    box(screen.el).focus();
+    key(screen.el, "Enter");
+    await vi.waitFor(() => expect(open).toHaveBeenCalledTimes(1));
+    const [route, query] = (open.mock.calls[0][0] as string).split("?");
+    expect(route).toBe("workflows");
+    expect(JSON.parse(new URLSearchParams(query).get("draft")!)).toEqual({ start: expect.objectContaining(start), instructions });
+    expect(server.state.tasks).toHaveLength(tasks);
+    expect(server.state.requests.some((r: { path: string }) => r.path === "/ai/ask" || r.path.startsWith("/ai/conversations"))).toBe(false);
+    screen.dispose!();
+    store.stop();
+  });
+
+  // A repeated chore stays a task, with Workflow offered last; the core's
+  // own table (intent.rs) holds the wider set of phrasings.
+  it.each([
+    ["clean the bathroom every saturday", "Task"],
+    ["evry sunday clean teh kitchen", "Task"],
+    ["take out the bins every tuesday 7pm", "Task"],
+    ["each morning sort my inbox notes", "Workflow"]
+  ])("picks %j as %s with the AI on, and offers Workflow last", async (typed, checked) => {
+    const server = fakeServer({ preferences: { timezone: "UTC" } });
+    server.me.user.ai_enabled = true;
+    const store = new Store(signedIn(), { fetch: server.fetch });
+    await store.refresh();
+    const screen = todayScreen(store, { openTab: vi.fn(), go: vi.fn(), open: vi.fn(), ai: vi.fn() } as unknown as Nav);
+    document.body.append(screen.el);
+    type(screen.el, typed);
+    await vi.waitFor(() => expect((reading(screen.el)[0] as string | null)?.split(" · ")[0]).toBe(checked));
+    expect([...screen.el.querySelectorAll(".reading-chips [role=radio]")].map((c) => c.textContent).at(-1)).toBe("Workflow");
+    screen.dispose!();
+    store.stop();
+  });
+
+  it("offers no Workflow reading with the AI off", async () => {
+    const { store, screen } = await mount({ preferences: { timezone: "UTC" } });
+    type(screen.el, "every Friday 4pm summarise my week");
+    await vi.waitFor(() => expect(reading(screen.el)[0]).not.toBeNull());
+    expect([...screen.el.querySelectorAll(".reading-chips [role=radio]")].map((c) => c.textContent)).not.toContain("Workflow");
+    screen.dispose!();
+    store.stop();
+  });
+
   it("makes the task a line reads as, opens it beside the box with Undo, and writes nothing to the journal", async () => {
     const { server, store, screen } = await mount({ preferences: { timezone: "UTC" }, projects: [{ id: "pr1", name: "Spring hackathon", keyword: "hackathon" }] });
     type(screen.el, "venue walkthrough fri 3pm #hackathon");

@@ -395,6 +395,7 @@ fn status_words(status: ActionStatus) -> &'static str {
         ActionStatus::Failed => "accepted but failed",
         ActionStatus::Undone => "applied, then undone by the user",
         ActionStatus::Replaced => "replaced by your later proposal",
+        ActionStatus::Tried => "kept as a try, never applied",
     }
 }
 
@@ -2958,7 +2959,8 @@ async fn stored_body(
     .await
 }
 
-/// Saves a change as proposed for the run `by` (its id, user and workspace)
+/// Saves a change as proposed for the run `by` (its id, user and workspace),
+/// or as `tried` for a workflow's try, which nothing applies,
 /// and answers the change's id, with the run's `context.wait_reason`, which
 /// `begin` sets on a limited run that asks first only because it is
 /// limited. `device_read`: for a device run's change,
@@ -2984,7 +2986,9 @@ pub(super) async fn propose(
         "INSERT INTO ai_actions (ai_run_id, user_id, account_id, remote_mcp_server_id, tool, \
          arguments, summary, status, created_at, updated_at, page_updated_at, read_on_device, \
          wait_reason) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, 'proposed', $8, $8, \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, \
+         CASE WHEN (SELECT r.context ? 'replay' FROM ai_runs r WHERE r.id = $1) \
+          THEN 'tried' ELSE 'proposed' END, $8, $8, \
          CASE WHEN $11::timestamp IS NULL THEN \
           (SELECT LEAST(p.updated_at, r.created_at) FROM pages p, ai_runs r \
            WHERE p.account_id = $3 AND p.id = $9 AND r.id = $1) \

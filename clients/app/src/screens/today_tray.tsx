@@ -20,7 +20,7 @@ import { IconButton } from "../ui/icon-button";
 import { ReadingChips } from "../ui/reading-chips";
 import { journalAuthor, journalEntries, journalEntry, entryAnchor, withJournalEntry, linesOutsideJournal } from "../journal";
 import { wasmLoaded, wasmReady } from "../wasm";
-import { composerReadings, eventAttrs, readTasks, taskAttrs, type ReadingId, type Readings } from "../composer_readings";
+import { composerReadings, eventAttrs, readTasks, taskAttrs, workflowDraftQuery, type ReadingId, type Readings } from "../composer_readings";
 import { clock } from "../onboarding_plan";
 import type { Landed } from "./landed";
 import { hostFor } from "../extensions/hosts";
@@ -52,7 +52,7 @@ export interface TrayAnswer { question: string; label: string; placeholder: stri
 // added to that day's note as written. Docked, it is today's tray opened
 // over the bottom of any page, with a close button.
 export function DayTray(props: {
-  store: Store; nav: Pick<Nav, "go" | "task" | "page" | "ai" | "aiThread">; date: string; offset: number;
+  store: Store; nav: Pick<Nav, "go" | "task" | "page" | "ai" | "aiThread"> & Partial<Pick<Nav, "open">>; date: string; offset: number;
   route?: () => string; docked?: boolean; onClose?: () => void; children?: JSX.Element;
   // After the box's words are handed to the note, with what settles once
   // they are written and any AI reply to them has ended (the launcher
@@ -282,6 +282,9 @@ export function DayTray(props: {
     if (id === "task" && r?.task) return makeTasks(r);
     if (id === "event" && r?.event) return makeEvent(r);
     if (id === "ask") return ask(text);
+    // The form opens filled in a tab of its own, as from "Automate…";
+    // nothing is saved until the person saves it.
+    if (id === "workflow" && r?.workflow) { (props.nav.open ?? props.nav.go)(workflowDraftQuery(r.workflow)); return true; }
     if (id.startsWith("ext:")) return runReading(id, text);
     send(text);
     return true;

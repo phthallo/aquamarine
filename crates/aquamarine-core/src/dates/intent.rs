@@ -840,56 +840,96 @@ fn day_codes(rule: &recurrence::Rule) -> Option<String> {
 
 // Workflows.
 
-/// Words that ask for work the AI does, as opposed to a task to do.
-const AI_VERBS: &[&str] = &[
+/// Words that ask for the AI's work whatever they name.
+const AI_WORK: &[&str] = &[
     "summarise",
     "summarize",
     "summary",
     "recap",
-    "list",
-    "send",
-    "email",
-    "message",
-    "review",
-    "check",
-    "write",
-    "draft",
-    "tidy",
-    "clean",
-    "sort",
-    "file",
-    "organise",
-    "organize",
-    "collect",
-    "gather",
-    "compile",
-    "prepare",
-    "plan",
-    "search",
-    "find",
-    "archive",
-    "tag",
-    "translate",
     "digest",
     "brief",
+    "briefing",
     "report",
-    "research",
-    "tell",
-    "give",
-    "move",
-    "assign",
-    "label",
-    "notify",
-    "post",
-    "add",
-    "make",
-    "create",
-    "look",
+    "triage",
+    "compile",
+    "translate",
+    "draft",
 ];
 
+/// Words that ask for the AI's work only on the workspace's own records
+/// ("tidy my tasks"); on anything else they are a chore ("tidy my desk").
+const AI_VERBS: &[&str] = &[
+    "list", "send", "email", "message", "review", "check", "write", "tidy", "clean", "sort",
+    "file", "organise", "organize", "collect", "gather", "prepare", "search", "find", "archive",
+    "tag", "research", "tell", "give", "move", "assign", "label", "notify", "post", "add", "make",
+    "create", "look", "log",
+];
+
+/// The workspace's records, which those words must name.
+const WORKSPACE: &[&str] = &[
+    "note",
+    "notes",
+    "task",
+    "tasks",
+    "todo",
+    "todos",
+    "to-do",
+    "to-dos",
+    "inbox",
+    "calendar",
+    "event",
+    "events",
+    "meeting",
+    "meetings",
+    "journal",
+    "project",
+    "projects",
+    "tag",
+    "tags",
+    "page",
+    "pages",
+    "capture",
+    "captures",
+    "workspace",
+    "agenda",
+    "backlog",
+    "overdue",
+];
+
+/// Words that send the result to the person ("send me", "email me").
+const TO_ME: &[&str] = &["send", "email", "message", "tell", "give", "notify"];
+
 fn asks_ai(text: &str) -> bool {
-    words(text).iter().any(|w| {
-        AI_VERBS.contains(&w.lower.as_str()) || (w.lower.len() >= 6 && near_any(&w.lower, AI_VERBS))
+    let words = words(text);
+    let is = |w: &str, list: &[&str]| list.contains(&w) || (w.len() >= 6 && near_any(w, list));
+    if words.iter().any(|w| is(&w.lower, AI_WORK)) {
+        return true;
+    }
+    let verb = words.iter().any(|w| is(&w.lower, AI_VERBS));
+    let names = words.iter().any(|w| {
+        let w = w.lower.trim_matches(PUNCTUATION);
+        WORKSPACE.contains(&w) || (w.len() >= 5 && near_any(w, WORKSPACE))
+    });
+    let to_me = words
+        .windows(2)
+        .any(|p| TO_ME.contains(&p[0].lower.as_str()) && p[1].lower == "me");
+    verb && (names || to_me)
+}
+
+/// "every morning" or "each evening": daily, at that part of the day's
+/// usual hour, with the rest of the text.
+fn part_of_day(text: &str, words: &[Word]) -> Option<(&'static str, String)> {
+    words.windows(2).find_map(|p| {
+        let every =
+            matches!(p[0].lower.as_str(), "every" | "each" | "evry") || near(&p[0].lower, "every");
+        let at = match p[1].lower.trim_matches(PUNCTUATION) {
+            "morning" => "08:00",
+            "afternoon" => "14:00",
+            "evening" => "18:00",
+            "night" => "21:00",
+            _ => return None,
+        };
+        every.then(|| (at, without(text, vec![(p[0].start, p[1].end)])))
     })
 }
 
@@ -903,9 +943,25 @@ fn workflow(text: &str, words: &[Word], s: &Settings) -> Option<Reading> {
     if let Some((hours, rest)) = interval_start(text, words) {
         let instructions = tidy(&rest);
         if !instructions.is_empty() {
+            // "every 2 hours drink water" is a chore that repeats.
             return Some(workflow_reading(
-                85,
+                if asks_ai(&instructions) { 85 } else { 30 },
                 Start::Interval { every_hours: hours },
+                instructions,
+            ));
+        }
+    }
+    if let Some((run_at, rest)) = part_of_day(text, words) {
+        let instructions = tidy(&rest);
+        if !instructions.is_empty() {
+            let value = if asks_ai(&instructions) { 80 } else { 30 };
+            let run_at = Some(run_at.into());
+            return Some(workflow_reading(
+                value,
+                Start::Schedule {
+                    days: "daily".into(),
+                    run_at,
+                },
                 instructions,
             ));
         }
@@ -1654,6 +1710,69 @@ mod tests {
                 failures.push(format!(
                     "{text:?}\n  want {}\n  got  {got}",
                     case["readings"]
+                ));
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    /// A repeated chore stays a task or a routine, and a workflow is at most
+    /// a weak second reading; repeated work on the workspace's own records
+    /// reads first as a workflow. Typed the way people type.
+    #[test]
+    fn a_repeated_chore_is_not_read_first_as_a_workflow() {
+        let chores = [
+            "clean the bathroom every saturday",
+            "water plants every 3 days",
+            "remind me to call mum sundays",
+            "take out the bins every tuesday 7pm",
+            "tidy my desk every friday",
+            "evry sunday clean teh kitchen",
+            "make the bed every day",
+            "email the landlord every friday 5pm",
+            "check the mail every day",
+            "plan meals every sunday",
+            "every 2 hours drink water",
+            "review my goals each monday 9am",
+            "water the plants every friday",
+            "sort the recycling every thursday night",
+            "every weekday send the kids to school at 8",
+        ];
+        let asks = [
+            "every friday 4pm summarise my week",
+            "each morning sort my inbox notes",
+            "evry monday tidy my tasks",
+            "every weekday at 9am send me a digest of overdue tasks",
+            "evry friday sumarise the notes i wrote",
+            "every sunday review my projects and draft next week's plan",
+            "every 6 hours tidy my inbox notes",
+            "every monday give me a list of tasks without a project",
+            "each friday file my captures into folders",
+            "every day at 8am brief me on today's meetings",
+            "every wednesday check my calender for clashes",
+        ];
+        let s = Settings {
+            today: NaiveDate::from_ymd_opt(2026, 12, 19).expect("a date"),
+            order: DateOrder::of_format(""),
+            projects: &[],
+        };
+        let mut failures = Vec::new();
+        for text in chores {
+            let got = readings(text, &s);
+            let workflow = got
+                .iter()
+                .find(|r| matches!(r.intent, Intent::Workflow(_)))
+                .map(|r| r.score);
+            if matches!(got[0].intent, Intent::Workflow(_)) || workflow.is_some_and(|v| v >= 70) {
+                failures.push(format!("chore {text:?} read as a workflow ({workflow:?})"));
+            }
+        }
+        for text in asks {
+            let got = readings(text, &s);
+            if !matches!(got[0].intent, Intent::Workflow(_)) || got[0].score < 70 {
+                failures.push(format!(
+                    "ask {text:?} first read as {:?}",
+                    got[0].intent.rank()
                 ));
             }
         }

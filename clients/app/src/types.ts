@@ -824,7 +824,8 @@ export interface AiAction {
   summary: string;
   // Exactly what is sent when the action is accepted.
   arguments: Record<string, unknown>;
-  status: "proposed" | "applied" | "rejected" | "failed" | "undone" | "replaced";
+  // `tried`: made by a workflow's try, shown and never applied.
+  status: "proposed" | "applied" | "rejected" | "failed" | "undone" | "replaced" | "tried";
   error: string | null;
   // The record the change made or changed, once accepted.
   result?: { id?: string } | null;

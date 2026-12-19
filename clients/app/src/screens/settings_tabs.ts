@@ -7,7 +7,7 @@ import { confirm, confirmLeave } from "./confirm";
 
 export const SETTINGS_GROUPS = [
   { name: "You", tabs: ["General", "Appearance", "Workday"] },
-  { name: "AI", tabs: ["Behaviour", "Models and tools", "Workflows", "History"] },
+  { name: "AI", tabs: ["Behaviour", "Models and tools", "History"] },
   { name: "Workspace", tabs: ["Workspace", "Tags", "Integrations", "Extensions", "Data"] },
   { name: "Account", tabs: ["Sign-in and devices", "Encryption", "About"] }
 ] as const;

@@ -498,7 +498,7 @@ widgets already re-render on these. Most extensions need neither.
 ## 11. Set up a workflow
 
 An extension can declare up to 5 workflows in the manifest's `workflows`.
-Each one is a workflow the person could make in Settings, Workflows, with
+Each one is a workflow the person could make in Workflows, with
 instructions for their AI model:
 
 ```json
@@ -577,7 +577,7 @@ The token and the workflow runs get `scopes` plus the picked option's
 `scopes`. Write the workflow's instructions so they still work with the
 smallest option, for example "Skip this when those tools are not offered".
 
-The person sees the workflow in Settings, Workflows, under "Set up by
+The person sees the workflow in Workflows, under "Set up by
 extensions". They can change Ask first and the time, and pause it, but not
 delete it. Turning the extension off pauses its workflows, and `ensure`
 resumes them. A new version rewrites each workflow's name, instructions

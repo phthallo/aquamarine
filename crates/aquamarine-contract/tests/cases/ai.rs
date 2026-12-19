@@ -149,6 +149,7 @@ pub const CASES: &[Case] = &[
     case("ai/workflows-schedule", workflow_schedule),
     case("ai/workflows-due", workflow_due),
     case("ai/workflows-on-change", workflow_on_change),
+    case("ai/workflows-try", workflow_try),
     case("ai/workflows-loop-flag", workflow_loop_flag),
     case("ai/workflows-extension", workflow_extension),
     case(
@@ -8694,7 +8695,7 @@ fn workflow_pause_after_failures(env: &Env) -> Outcome {
         let (title, body) = if failures == 3 {
             (
                 "News was paused after 3 failures".to_string(),
-                format!("Resume it from its menu in Settings > Workflows. Last error: {error}"),
+                format!("Resume it from its menu in Workflows. Last error: {error}"),
             )
         } else {
             ("News failed".to_string(), error.to_string())
@@ -9443,6 +9444,197 @@ fn workflow_on_change(env: &Env) -> Outcome {
         let _ = model.join();
     }
     result
+}
+
+/// A try of a "Save at once" workflow replays the last week's changes, its
+/// own task made before the workflow included, and on one record. Its
+/// change is kept as `tried`: no task is made, no change row is written,
+/// the workflow's cursor, failures and notifications stay as they were,
+/// the change is not listed as waiting and cannot be accepted, and the
+/// try is not among the workflow's runs. A real run then still starts from
+/// the change made after the workflow. A fixed step's try saves nothing
+/// either. A workflow with no change start has nothing to replay.
+fn workflow_try(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut model = None;
+    let result = (|| {
+        let ws = enabled(env)?;
+        let make = json!({ "choices": [{ "index": 0, "finish_reason": "tool_calls", "message": { "role": "assistant", "content": null, "tool_calls": [
+            { "id": "call_make", "type": "function", "function": { "name": "tasks_create", "arguments": json!({ "title": "Order compost" }).to_string() } },
+        ] } }] });
+        let filed = json!({ "choices": [{ "index": 0, "finish_reason": "stop", "message": { "role": "assistant", "content": "Filed." } }] });
+        // Two tries, then the real run.
+        let answers: Vec<&'static str> = [&make, &filed, &make, &filed, &make, &filed]
+            .into_iter()
+            .map(|a| &*Box::leak(a.to_string().into_boxed_str()))
+            .collect();
+        let port = free_port()?;
+        model = Some(listen_in_turn(
+            port,
+            Arc::new(Mutex::new(Vec::new())),
+            stop.clone(),
+            Box::leak(answers.into_boxed_slice()),
+        )?);
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": format!("http://127.0.0.1:{port}/v1"), "model": "llama3" }),
+        )?;
+        let earlier = ws.create("/tasks", json!({ "title": "Buy seeds" }))?;
+        let id = ws.create(
+            "/workflows",
+            json!({ "name": "Seeds", "instructions": "File it.", "saves": true, "starts": [change_start("Task", "created")] }),
+        )?;
+        let later = ws.create("/tasks", json!({ "title": "Water the beds" }))?;
+        let workflow = Uuid::parse_str(&id).map_err(|e| e.to_string())?;
+        let account = Uuid::parse_str(&ws.account()).map_err(|e| e.to_string())?;
+        // What a try must leave as it was.
+        let state = || -> Result<(i64, i64, Option<i64>, i32), String> {
+            Ok((
+                env.scalar(
+                    sqlx::query_scalar("SELECT COUNT(*) FROM tasks WHERE account_id = $1")
+                        .bind(account),
+                )?,
+                env.scalar(
+                    sqlx::query_scalar("SELECT COUNT(*) FROM changes WHERE account_id = $1")
+                        .bind(account),
+                )?,
+                env.scalar(
+                    sqlx::query_scalar("SELECT last_change_id FROM workflows WHERE id = $1")
+                        .bind(workflow),
+                )?,
+                env.scalar(
+                    sqlx::query_scalar("SELECT failures FROM workflows WHERE id = $1")
+                        .bind(workflow),
+                )?,
+            ))
+        };
+        let tried = |body: Value| -> Result<aquamarine_contract::Resp, String> {
+            let started = ws.post(&format!("/workflows/{id}/try"), body)?;
+            started.status(201)?;
+            let run = started
+                .at("/run_id")
+                .as_str()
+                .ok_or("a try has no run id")?
+                .to_string();
+            let done = finished(&ws, &run)?;
+            done.same("/status", json!("done"))?;
+            Ok(done)
+        };
+        let before = state()?;
+
+        let week = tried(json!({ "on": "last_week" }))?;
+        let prompt = week.at("/prompt").as_str().unwrap_or_default();
+        let listed = format!(
+            "<changed_records>\nTask {earlier} created\nTask {later} created\n</changed_records>"
+        );
+        if !prompt.starts_with("File it.\n\n") || !prompt.ends_with(&listed) {
+            return Err(format!("the try's prompt: {prompt}"));
+        }
+        week.same("/actions/0/tool", json!("tasks_create"))?;
+        week.same("/actions/0/status", json!("tried"))?;
+        let action = week
+            .at("/actions/0/id")
+            .as_str()
+            .ok_or("the tried change has no id")?
+            .to_string();
+        if state()? != before {
+            return Err(format!("a try changed {before:?} to {:?}", state()?));
+        }
+        let accepted = ws.post(&format!("/ai/actions/{action}/apply"), json!({}))?;
+        if accepted.status < 400 {
+            return Err(format!("a tried change was accepted: {}", accepted.body));
+        }
+        let waiting = ws.get("/ai/actions?status=proposed")?;
+        waiting.status(200)?;
+        if waiting.body.to_string().contains(&action) {
+            return Err("a tried change is listed as waiting".into());
+        }
+        if !notified(&ws, &ws.token, "workflow_review")?.is_empty() {
+            return Err("a try told the member it has changes to review".into());
+        }
+        if !workflow_runs(&ws, &id)?.is_empty() {
+            return Err("a try is listed among the workflow's runs".into());
+        }
+        ws.get(&format!("/workflows/{id}"))?
+            .same("/last_run", Value::Null)?;
+        ws.get(&format!("/workflows/{id}/try"))?
+            .same("/actions/0/id", json!(action))?;
+
+        let one = tried(json!({ "on": "record", "record": "Task", "id": earlier }))?;
+        let prompt = one.at("/prompt").as_str().unwrap_or_default();
+        if !prompt.ends_with(&format!(
+            "<changed_records>\nTask {earlier} updated\n</changed_records>"
+        )) {
+            return Err(format!("the try on a record's prompt: {prompt}"));
+        }
+        // A workflow keeps only its latest try.
+        if env.scalar::<i64>(
+            sqlx::query_scalar("SELECT COUNT(*) FROM ai_actions WHERE id = $1::uuid").bind(&action),
+        )? != 0
+        {
+            return Err("an earlier try's change was kept".into());
+        }
+        ws.post(
+            &format!("/workflows/{id}/try"),
+            json!({ "on": "record", "record": "Task", "id": Uuid::new_v4().to_string() }),
+        )?
+        .status(404)?;
+        if state()? != before {
+            return Err("a try on a record changed what it may not".into());
+        }
+
+        workflows_job(env)?;
+        let real = newest_run(&ws, &id, 1)?;
+        let prompt = real.at("/prompt").as_str().unwrap_or_default();
+        if !prompt.ends_with(&format!(
+            "<changed_records>\nTask {later} created\n</changed_records>"
+        )) {
+            return Err(format!("the real run after the tries: {prompt}"));
+        }
+        real.same("/actions/0/status", json!("applied"))?;
+
+        let step = ws.create(
+            "/workflows",
+            json!({ "name": "Log", "instructions": null, "tool": "tasks_create", "saves": true,
+                    "tool_arguments": { "title": "Log ran" }, "starts": [change_start("Task", "created")] }),
+        )?;
+        let tasks = state()?.0;
+        let fixed = tried_step(&ws, &step)?;
+        fixed.same("/actions/0/status", json!("tried"))?;
+        if state()?.0 != tasks {
+            return Err("a fixed step's try made a task".into());
+        }
+
+        let by_hand = ws.create(
+            "/workflows",
+            json!({ "name": "By hand", "instructions": "Tidy up." }),
+        )?;
+        ws.post(&format!("/workflows/{by_hand}/try"), json!({ "on": "last_week" }))?
+            .refused(422, "This workflow has no change start, so there is nothing to replay. Try it on a record instead.")?;
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    if let Some(model) = model {
+        let _ = model.join();
+    }
+    result
+}
+
+/// A fixed step's try on the last week, once it has ended.
+fn tried_step(ws: &Workspace, id: &str) -> Result<aquamarine_contract::Resp, String> {
+    let started = ws.post(
+        &format!("/workflows/{id}/try"),
+        json!({ "on": "last_week" }),
+    )?;
+    started.status(201)?;
+    let run = started
+        .at("/run_id")
+        .as_str()
+        .ok_or("a try has no run id")?;
+    finished(ws, run)
 }
 
 /// An MCP client that writes just after each run of a workflow its writes
@@ -14685,7 +14877,7 @@ fn workflow_key(env: &Env) -> Outcome {
         failed.same("/status", json!("failed"))?;
         failed.same(
             "/error",
-            json!("This server's encryption key changed, so this workflow's access to Notes no longer works. Confirm it again in Settings > Workflows."),
+            json!("This server's encryption key changed, so this workflow's access to Notes no longer works. Confirm it again in Workflows."),
         )?;
         if requests.lock().map_err(|e| e.to_string())?.len() != 2 {
             return Err("a copy with a changed expiry reached the model".into());
@@ -14707,7 +14899,7 @@ fn workflow_key(env: &Env) -> Outcome {
         refused.same("/status", json!("failed"))?;
         refused.same(
             "/error",
-            json!("This server's encryption key changed, so this workflow's access to Notes no longer works. Confirm it again in Settings > Workflows."),
+            json!("This server's encryption key changed, so this workflow's access to Notes no longer works. Confirm it again in Workflows."),
         )?;
         if keyed.key()?["expired"] != json!(true) {
             return Err("a copy the server's key no longer opens was deleted".into());
@@ -14843,9 +15035,9 @@ fn workflow_key_bound(env: &Env) -> Outcome {
             shown.same("/error", json!(error))
         };
         let other_provider = &format!(
-            "This workflow's access was given for 127.0.0.1:{port}. Confirm it again in Settings > Workflows."
+            "This workflow's access was given for 127.0.0.1:{port}. Confirm it again in Workflows."
         );
-        let redefined = "This workflow changed after it was given access to encrypted data. Confirm it again in Settings > Workflows.";
+        let redefined = "This workflow changed after it was given access to encrypted data. Confirm it again in Workflows.";
 
         // Web search goes only to the search the copy was given with.
         ws.patch(
@@ -15286,7 +15478,7 @@ fn workflow_key_after_read(env: &Env) -> Outcome {
             return Err(format!("the permitted search was not sent: {lines:?}"));
         }
         let path = format!("/{}/settings/ai?workflow={workflow}", ws.account());
-        let body = "Its runs are listed in Settings > Workflows, where editing the workflow can turn this permission off.";
+        let body = "Its runs are listed in Workflows, where editing the workflow can turn this permission off.";
         for (kind, title) in [
             (
                 "workflow_key_search",
@@ -15311,7 +15503,7 @@ fn workflow_key_after_read(env: &Env) -> Outcome {
 
         // A permission switched on in the database fails the run, and the
         // copy goes.
-        let redefined = "This workflow changed after it was given access to encrypted data. Confirm it again in Settings > Workflows.";
+        let redefined = "This workflow changed after it was given access to encrypted data. Confirm it again in Workflows.";
         for column in ["search_after_read", "save_after_read"] {
             keyed.give(&searching)?;
             env.exec(

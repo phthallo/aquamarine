@@ -3,6 +3,8 @@ import { afterEach, beforeAll, beforeEach, describe, it, expect, vi } from "vite
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { settingsScreen } from "../src/screens/settings";
+import { workflowsScreen } from "../src/screens/workflows_screen";
+import type { Nav } from "../src/screens/shell";
 import { CORE, keysFor } from "../src/collection_keys";
 import { KeyError, type KeyBackend, type WorkflowKeyGrant, type WorkflowKeyRequest } from "../src/account_keys";
 import { askForCopies, setFallback } from "../src/workflow_fallback";
@@ -55,7 +57,7 @@ async function open(options: Record<string, unknown> & { desktop?: boolean; dial
     backend.workflowKey = command;
     backend.workflowKeys = batch;
   }
-  const el = settingsScreen(store, section).el;
+  const el = (section === "workflows" ? workflowsScreen(store, {} as Nav, "") : settingsScreen(store, section)).el;
   document.body.append(el);
   await wait();
   // The form offers encrypted collections once the keys are read; on a slow
@@ -97,7 +99,7 @@ describe("a workflow's key to encrypted data", () => {
 
   it("makes a workflow, asks in the desktop's dialog and sends what the dialog stated as the grant", async () => {
     const { el, box, form, sent, type, submit, command } = await open({ desktop: true, ai: { web_search: brave } });
-    button(el, "Add workflow").click();
+    button(el, "New workflow").click();
     await wait();
     type("#workflow-name", "Morning news");
     type("textarea", "Summarise yesterday's notes");
@@ -127,7 +129,7 @@ describe("a workflow's key to encrypted data", () => {
     const { el, box, sent, type, submit, command, server } = await open({ desktop: true, ai: { web_search: brave } });
     const searchAfter = () => box("Search after reading encrypted data");
     const saveAfter = () => box("Save after reading encrypted data");
-    button(el, "Add workflow").click();
+    button(el, "New workflow").click();
     await wait();
     type("#workflow-name", "Morning news");
     type("textarea", "Summarise yesterday's notes");
@@ -180,7 +182,7 @@ describe("a workflow's key to encrypted data", () => {
 
     button(el, "Cancel").click();
     await wait();
-    button(el, "Add workflow").click();
+    button(el, "New workflow").click();
     await wait();
     type("#workflow-name", "Morning news");
     type("textarea", "Summarise yesterday's notes");
@@ -287,7 +289,7 @@ describe("a workflow's key to encrypted data", () => {
 
   it("says a new workflow was made without a key when the server refuses the grant", async () => {
     const { el, box, type, submit, server } = await open({ desktop: true, dialog: async (r) => ({ ...wrapped(r), saves: !r.saves }) });
-    button(el, "Add workflow").click();
+    button(el, "New workflow").click();
     await wait();
     type("#workflow-name", "Morning news");
     type("textarea", "Summarise yesterday's notes");
@@ -300,7 +302,7 @@ describe("a workflow's key to encrypted data", () => {
   it("on saving a device workflow, opens the dialog for 90 days with the held collections whose switch is on, and not once every switch is off", async () => {
     const { el, store, box, type, submit, edit, sent, command } = await open({ desktop: true, calendar: true });
     setFallback(store, CORE, "calendar_events", false);
-    button(el, "Add workflow").click();
+    button(el, "New workflow").click();
     await wait();
     type("#workflow-name", "Diary");
     type("textarea", "Summarise yesterday's notes");
@@ -328,7 +330,7 @@ describe("a workflow's key to encrypted data", () => {
   it("offers a device workflow that saves at once to save tasks and events after reading encrypted notes, off at first, and sends the choice with the workflow and the copy", async () => {
     const { el, box, type, submit, sent, command } = await open({ desktop: true });
     const label = "Save tasks and events without asking after reading encrypted notes";
-    button(el, "Add workflow").click();
+    button(el, "New workflow").click();
     await wait();
     type("#workflow-name", "Diary");
     type("textarea", "Summarise yesterday's notes");
@@ -419,7 +421,7 @@ describe("a workflow's key to encrypted data", () => {
   it("says under Save at once that a workflow run on this device holds changes outside encrypted notes", async () => {
     const helper = "Off: saves outside encrypted notes wait for you.";
     const { el, box, form } = await open({ desktop: true });
-    button(el, "Add workflow").click();
+    button(el, "New workflow").click();
     await wait();
     box("Save at once")!.click();
     box("Run on this device when the app is open")!.click();

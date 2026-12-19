@@ -3383,7 +3383,7 @@ describe("extension tabs", () => {
       expect(await status()).toEqual([text, "true", ["turn_off", "review_changes"], false]);
     }
     await host.viewAction("personal", "personal", "review_changes", {}, "");
-    expect(opened).toEqual([`settings/workflows?workflow=${workflow.id}`]);
+    expect(opened).toEqual([`workflows?workflow=${workflow.id}`]);
     Object.assign(workflow, { waiting: 0 });
 
     // With Use AI off nothing runs, so the line says so before Update now can fail.

@@ -50,7 +50,7 @@ Cancel on any form returns to the tab and changes nothing. Closing the tab with 
 
 ### While extended
 
-Word count's widget shows "Loading" while the note body is still being fetched. Recipes and People show list, detail, edit and delete paths. Personal's "Update Personal pages" workflow starts every day at 07:00 and runs on a device ([workflows](../workflows.md), "Runs on a device" and "Set up by extensions"). An open app that is signed in, has synced and has "Use AI" on sends the notes changed since the last successful run, at most 40, and the model proposes changes with the note tools: a summary paragraph first on each page, source notes cited as `[[wikilinks]]`, no new note with a title already in use, no section cut to under half its length, and never a change to the note titled "memory". What a person is to the member goes to their People record's `close` through People's `update` tool, unless the member picked "No other extensions": then the run is not offered People's tools and skips this. Every change waits under "Ask me first" until the member changes that in Settings, Workflows.
+Word count's widget shows "Loading" while the note body is still being fetched. Recipes and People show list, detail, edit and delete paths. Personal's "Update Personal pages" workflow starts every day at 07:00 and runs on a device ([workflows](../workflows.md), "Runs on a device" and "Set up by extensions"). An open app that is signed in, has synced and has "Use AI" on sends the notes changed since the last successful run, at most 40, and the model proposes changes with the note tools: a summary paragraph first on each page, source notes cited as `[[wikilinks]]`, no new note with a title already in use, no section cut to under half its length, and never a change to the note titled "memory". What a person is to the member goes to their People record's `close` through People's `update` tool, unless the member picked "No other extensions": then the run is not offered People's tools and skips this. Every change waits under "Ask me first" until the member changes that in Workflows.
 
 ### Finishing
 
@@ -117,11 +117,11 @@ The pick limits the "Update Personal pages" runs, which get only the tools of th
 
 **Extensions.** Owned here.
 
-**AI and MCP.** Recipes and People declare MCP tools. A client that is signed in with a token for `read:extensions` or `write:extensions` sees tools such as `recipes_list`. Personal declares none: an outside client reads its pages with `notes_list` (query "personal") and `notes_get`, the memory note with `notes_get`, and what a person is to you with People's tools. People's `update` tool tells the assistant to write what a person is to you in `close`, with `kind`, `since` and a Markdown `summary`. An assistant's proposal to add an extension record is sealed on the device when the collection is encrypted. Personal's update is a workflow, so its runs and proposed changes show in Settings, Workflows.
+**AI and MCP.** Recipes and People declare MCP tools. A client that is signed in with a token for `read:extensions` or `write:extensions` sees tools such as `recipes_list`. Personal declares none: an outside client reads its pages with `notes_list` (query "personal") and `notes_get`, the memory note with `notes_get`, and what a person is to you with People's tools. People's `update` tool tells the assistant to write what a person is to you in `close`, with `kind`, `since` and a Markdown `summary`. An assistant's proposal to add an extension record is sealed on the device when the collection is encrypted. Personal's update is a workflow, so its runs and proposed changes show in Workflows.
 
 **Notifications and webhooks.** None.
 
-**Preferences.** Word count's widget has no setting. Personal keeps no setting: Ask first and the time of its update are the member's, in Settings, Workflows.
+**Preferences.** Word count's widget has no setting. Personal keeps no setting: Ask first and the time of its update are the member's, in Workflows.
 
 ## Edge cases
 

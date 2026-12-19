@@ -764,6 +764,10 @@ export class Api {
   claimWorkflow(id: string) { return this.post<{ id: string; since: string | null; device_context?: DeviceContextReach | null }>(`/workflows/${id}/claim`); }
   // 10 runs, newest first; with `before`, the 10 older than that run.
   workflowRuns(id: string, before?: string) { return this.get<AiRun[]>(`/workflows/${id}/runs${before ? `?before=${encodeURIComponent(before)}` : ""}`); }
+  // A try saves nothing: its changes come back as `tried`. Only the latest
+  // try is kept, for a day.
+  tryWorkflow(id: string, on: { on: "last_week" } | { on: "record"; record: "Task" | "Page"; id: string }) { return this.post<{ run_id: string }>(`/workflows/${id}/try`, on); }
+  lastTry(id: string) { return this.get<AiRun | null>(`/workflows/${id}/try`); }
   // The member's MCP clients that can write records of this kind and were
   // used lately, by name.
   workflowWriters(record: string) { return this.get<{ mcp_writers: string[] }>(`/workflows/writers?record=${encodeURIComponent(record)}`); }

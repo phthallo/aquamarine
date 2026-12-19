@@ -155,6 +155,7 @@ export function fakeServer(options = {}) {
     // id, newest first.
     workflows: options.workflows || [],
     workflowRuns: /** @type {Record<string, any[]>} */ (options.workflowRuns || {}),
+    workflowTries: /** @type {Record<string, any>} */ ({}),
     // By workflow id, the scopes an extension's workflow was given for its member.
     workflowScopes: /** @type {Record<string, string[]>} */ ({}),
     // By record kind, the MCP clients GET /workflows/writers names, or
@@ -1197,6 +1198,17 @@ export function fakeServer(options = {}) {
       const others = (workflow.full_access_integrations || []).filter((/** @type {string} */ p) => p !== integrationMatch[2]);
       workflow.full_access_integrations = body.access === "full" ? [...others, integrationMatch[2]] : others;
       return json(answer(workflow));
+    }
+    // A try ends at once with one change, kept as `tried`.
+    const tryMatch = path.match(/^\/workflows\/([^/]+)\/try$/);
+    if (tryMatch) {
+      if (!state.workflows.some((w) => w.id === tryMatch[1])) return json({ error: "not found" }, 404);
+      if (method === "POST") {
+        const action = { id: "x-try", tool: "tasks_create", summary: "Add task “Order compost”", arguments: { title: "Order compost" }, status: "tried", error: null, remote: false, server: null, undoable: false, client: null };
+        state.workflowTries[tryMatch[1]] = { id: "r-try", conversation_id: "r-try", prompt: "", reply: "One task to add.", status: "done", error: null, question: null, actions: [action], created_at: new Date().toISOString() };
+        return json({ run_id: "r-try" }, 201);
+      }
+      return json(state.workflowTries[tryMatch[1]] ?? null);
     }
     const workflowMatch = path.match(/^\/workflows\/([^/]+)(?:\/(run|runs))?$/);
     if (workflowMatch) {

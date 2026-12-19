@@ -1,5 +1,5 @@
 import { RECORD_TYPES } from "../record_types";
-import { ArrowDown, ArrowUp, Check, CheckSquare, Copy, FileText, History, ListChecks, MessageCircle, Palette, PanelTop, Play, Plus, RotateCcw, Star, Timer, Trash2 } from "lucide-solid";
+import { ArrowDown, ArrowUp, Check, CheckSquare, Copy, FileText, History, ListChecks, MessageCircle, Palette, PanelTop, Play, Plus, RotateCcw, Star, Timer, Trash2, Workflow } from "lucide-solid";
 import type { Store } from "../store";
 import { isNoteOrCanvas } from "../page_kind";
 import type { CalendarEvent, Task } from "../types";
@@ -113,11 +113,14 @@ export function recordActions(c: RecordMenuContext, f: RecordFacts): MenuEntry[]
 
   // Who changed the record and when, in Activity: last of the record's own
   // rows, above Delete. A note's History is its versions, which link here.
-  if (id && t.kind in RECORD_TYPES && t.kind !== "page") {
-    const history: Action = { label: "History", glyph: History, run: () => nav.open(`activity/${t.kind}/${id}`) };
+  // "Automate…" opens a new workflow that starts when the record changes.
+  const own: Action[] = [];
+  if (id && t.kind in RECORD_TYPES && t.kind !== "page") own.push({ label: "History", glyph: History, run: () => nav.open(`activity/${t.kind}/${id}`) });
+  if ((t.kind === "task" && f.task) || (t.kind === "page" && f.page)) own.push({ label: "Automate…", glyph: Workflow, run: () => nav.open(`workflows?automate=${t.kind === "task" ? "task" : "note"}:${id}`) });
+  if (own.length) {
     const danger = out.findIndex((e, i) => e === SEPARATOR && typeof out[i + 1] === "object" && (out[i + 1] as Action).danger);
-    if (danger >= 0) out.splice(danger, 0, history);
-    else add(history);
+    if (danger >= 0) out.splice(danger, 0, ...own);
+    else add(...own);
   }
   const asked = c.asked;
   if (asked && f.aiEnabled) {

@@ -8,8 +8,9 @@ import { parseRule, shiftDay, withRule } from "./recurrence";
 // What the composer can do with the words in it. Task and Event come from
 // the core's readings (quick_parse.ts); Journal and Ask AI are the app's
 // own. The chips show them in this order whatever their scores.
-// `ext:<extension>:<keyword>` is an extension's reading.
-export type ReadingId = "task" | "event" | "journal" | "ask" | `ext:${string}`;
+// `ext:<extension>:<keyword>` is an extension's reading. Workflow opens a
+// new workflow's form filled from the core's reading (plan W2).
+export type ReadingId = "task" | "event" | "journal" | "ask" | "workflow" | `ext:${string}`;
 
 export interface ComposerReading {
   id: ReadingId;
@@ -21,6 +22,7 @@ export interface ComposerReading {
 
 export type TaskReading = Extract<Reading, { kind: "task" }>;
 export type EventReading = Extract<Reading, { kind: "event" }>;
+export type WorkflowReading = Extract<Reading, { kind: "workflow" }>;
 
 export interface Readings {
   list: ComposerReading[];
@@ -28,6 +30,7 @@ export interface Readings {
   fallback: ReadingId;
   task: TaskReading | null;
   event: EventReading | null;
+  workflow: WorkflowReading | null;
   // The member an "@name" on a single task line names, by user id.
   assignee: string | null;
 }
@@ -37,7 +40,7 @@ export interface Readings {
 const SURE = 70;
 
 // Extension readings go between Event and Journal.
-const ORDER = ["task", "event", "ext", "journal", "ask"];
+const ORDER = ["task", "event", "ext", "journal", "ask", "workflow"];
 const rank = (id: ReadingId) => ORDER.indexOf(id.startsWith("ext:") ? "ext" : id);
 
 export interface ReadOptions {
@@ -64,7 +67,7 @@ const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 // to them, as /parse does.
 export function composerReadings(store: Store, text: string, opts: ReadOptions): Readings {
   const trimmed = text.trim();
-  if (!trimmed) return { list: [], fallback: "journal", task: null, event: null, assignee: null };
+  if (!trimmed) return { list: [], fallback: "journal", task: null, event: null, workflow: null, assignee: null };
   const lines = trimmed.split("\n").filter((l) => l.trim());
   const boxes = lines.every((l) => TASK_LINE.test(l));
   const body = boxes ? lines.map((l) => l.match(TASK_LINE)![1].trim()).join("\n") : trimmed;
@@ -74,12 +77,17 @@ export function composerReadings(store: Store, text: string, opts: ReadOptions):
   const event = (core.find((r) => r.kind === "event") as EventReading | undefined) ?? null;
   const assignee = named?.member.user_id ?? null;
   const other = Math.max(0, ...core.filter((r) => r.kind !== "task" && r.kind !== "event").map((r) => r.score));
+  // A workflow runs the AI, so it is offered only with the AI on. A repeated
+  // chore the core reads weakly as one ("clean the bathroom every saturday")
+  // still offers it, after the others.
+  const read = core.find((r) => r.kind === "workflow") as WorkflowReading | undefined;
+  const workflow = opts.ai && lines.length === 1 && !boxes && read ? read : null;
 
   let fallback: ReadingId = "journal";
   if (opts.asking && opts.ai) fallback = "ask";
   else if (boxes) fallback = "task";
   else if (lines.length === 1) {
-    const best = [task, event].filter((r): r is TaskReading | EventReading => !!r && r.score >= SURE).sort((a, b) => b.score - a.score)[0];
+    const best = [task, event, workflow].filter((r): r is TaskReading | EventReading | WorkflowReading => !!r && r.score >= SURE).sort((a, b) => b.score - a.score)[0];
     if (best) fallback = best.kind;
     else if (opts.ai && (trimmed.endsWith("?") || other >= 80)) fallback = "ask";
   }
@@ -90,6 +98,7 @@ export function composerReadings(store: Store, text: string, opts: ReadOptions):
   if (event && lines.length === 1) list.push({ id: "event", label: eventLabel(store, event, today), preview: eventPreview(store, event) });
   list.push({ id: "journal", label: "Journal", preview: null });
   if (opts.ai) list.push({ id: "ask", label: "Ask AI", preview: null });
+  if (workflow) list.push({ id: "workflow", label: "Workflow", preview: { head: `New workflow: ${capital(workflow.instructions)}`, parts: [startText(store, workflow.start)] } });
   // A keyword typed first is picked once its extension's preview says what
   // it would do; "recipe for pasta" stays journal when Recipes wants an address.
   const keyworded = opts.extensions ?? [];
@@ -98,8 +107,24 @@ export function composerReadings(store: Store, text: string, opts: ReadOptions):
   if (sure && !(opts.asking && opts.ai)) fallback = sure.id;
   list.sort((a, b) => rank(a.id) - rank(b.id));
   if (!list.some((r) => r.id === fallback)) fallback = "journal";
-  return { list, fallback, task, event, assignee };
+  return { list, fallback, task, event, workflow, assignee };
 }
+
+const DAY_NAMES: Record<string, string> = { MO: "Mon", TU: "Tue", WE: "Wed", TH: "Thu", FR: "Fri", SA: "Sat", SU: "Sun" };
+const RECORD_NAMES = { Task: "a task", CalendarEvent: "a calendar event", Page: "a note" };
+const ACTION_NAMES = { created: "added", updated: "changed", deleted: "deleted", completed: "completed" };
+
+// A start as the Workflows list names it (startPhrase in
+// settings/workflow_blocks.tsx, kept out of the startup bundle): "Fri at 16:00".
+function startText(store: Store, s: WorkflowReading["start"]) {
+  if (s.kind === "interval") return s.every_hours === 1 ? "Every hour" : `Every ${s.every_hours} hours`;
+  if (s.kind === "change") return `When ${RECORD_NAMES[s.on_record]} is ${ACTION_NAMES[s.on_action]}`;
+  const days = s.days === "daily" ? "Every day" : s.days === "weekdays" ? "Weekdays" : s.days.split(",").map((d) => DAY_NAMES[d] ?? d).join(", ");
+  return s.run_at ? `${days} at ${store.clock(instant(store.today?.date ?? "2000-01-01", ...(s.run_at.split(":").map(Number) as [number, number]), store.timezone).toISOString())}` : days;
+}
+
+// The query that opens the Workflows screen's form filled from a reading.
+export const workflowDraftQuery = (w: WorkflowReading) => `workflows?draft=${encodeURIComponent(JSON.stringify({ start: w.start, instructions: capital(w.instructions) }))}`;
 
 // The fields of each task the task reading makes.
 export function readTasks(store: Store, r: Readings, day: string | null): Parsed[] {

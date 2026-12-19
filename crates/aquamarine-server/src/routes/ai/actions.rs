@@ -75,7 +75,8 @@ const FROM: &str = "ai_actions a LEFT JOIN remote_mcp_servers s ON s.id = a.remo
 pub(crate) const SEALED_PAGE_UNDO: &str = "sealed_page";
 
 text_column! {
-    /// Where a change an AI run or an MCP client made stands.
+    /// Where a change an AI run or an MCP client made stands. `tried`: made
+    /// by a workflow's try (`workflow_tries`), shown and never applied.
     ActionStatus {
         Proposed = "proposed",
         Applied = "applied",
@@ -83,6 +84,7 @@ text_column! {
         Replaced = "replaced",
         Failed = "failed",
         Undone = "undone",
+        Tried = "tried",
     }
 }
 
@@ -373,7 +375,9 @@ pub(super) async fn named(
             Some(id) => Ok(Named::Made(id)),
             None => Err(format!("Change {named} made no record to use.")),
         },
-        ActionStatus::Proposed if earlier.tool.ends_with("_create") => Ok(Named::Waiting),
+        ActionStatus::Proposed | ActionStatus::Tried if earlier.tool.ends_with("_create") => {
+            Ok(Named::Waiting)
+        }
         ActionStatus::Proposed => Err(format!("Change {named} makes no record to use.")),
         status => Err(format!(
             "Change {named} was {}, so it made nothing to use.",

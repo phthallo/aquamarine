@@ -224,9 +224,9 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Proof:** `settings_sections.test.tsx`, `ai.test.tsx`, `live.test.ts` (a local model's run on the device); `node script/drive.mjs go settings/models-and-tools screenshot /tmp/x.png`
 
 ### Workflows
-- **Route:** `go settings/workflows`
-- **Contains:** the member's workflows, their runs and key copies. A run may go on in a session of up to 8 runs that share a plan note in `System/Sessions` (no screen of its own).
-- **Proof:** `settings_sections.test.tsx`, `workflow_keys.test.tsx`, `device_workflows.test.ts`; contract case `ai/workflows-session-resumes`; `node script/drive.mjs go settings/workflows screenshot /tmp/x.png`
+- **Route:** `go workflows` (its own screen; the old `settings/workflows` opens it). Also from the sidebar's optional links, the palette and "Automate…" in a task's or note's menu (`go workflows?automate=task:<id>`), and the composer's Workflow reading (`workflows?draft=<json>`).
+- **Contains:** the member's workflows, their runs and key copies, in a pane beside the list, with "Try on last week" and "Try on this record" above the runs (`POST /workflows/:id/try`). A run may go on in a session of up to 8 runs that share a plan note in `System/Sessions` (no screen of its own).
+- **Proof:** `settings_sections.test.tsx`, `workflow_keys.test.tsx`, `device_workflows.test.ts`; contract cases `ai/workflows-session-resumes`, `ai/workflows-try`; `node script/drive.mjs go workflows screenshot /tmp/x.png`
 
 ### History
 - **Route:** `go settings/history`

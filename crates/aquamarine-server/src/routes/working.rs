@@ -126,12 +126,13 @@ async fn index(
         })?),
     };
     let fresh = time::now() - TimeDelta::minutes(STALE_MINUTES);
+    // A workflow's try (`workflow_tries`) shows only in its runs pane.
     let running = "r.account_id = $1 AND r.user_id = $2 AND r.status = 'running' \
-         AND r.updated_at > $3";
+         AND r.updated_at > $3 AND NOT r.context ? 'replay'";
     let waiting = "w.account_id = $1 AND w.user_id = $2 AND w.enabled \
          AND w.session_next_at IS NOT NULL \
          AND NOT EXISTS (SELECT 1 FROM ai_runs o WHERE o.workflow_id = w.id \
-           AND o.status = 'running' AND o.updated_at > $3)";
+           AND o.status = 'running' AND o.updated_at > $3 AND NOT o.context ? 'replay')";
     let mut conn = state.pool.acquire().await?;
     let count: i64 = sqlx::query_scalar(&format!(
         "SELECT (SELECT count(*) FROM ai_runs r WHERE {running}) \

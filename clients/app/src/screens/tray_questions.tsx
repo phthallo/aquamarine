@@ -10,7 +10,7 @@ import type { Nav } from "./shell";
 
 // Today's tray. Needs you lists the questions extensions offer; Answer there
 // turns this box to the question.
-export function TodayTray(props: { store: Store; nav: Pick<Nav, "go" | "task" | "page" | "ai">; date: string; children?: JSX.Element }) {
+export function TodayTray(props: { store: Store; nav: Pick<Nav, "go" | "task" | "page" | "ai"> & Partial<Pick<Nav, "open">>; date: string; children?: JSX.Element }) {
   const store = useStore(props.store);
   const host = () => (store(), hostFor(props.store));
   const today = () => store().today?.date ?? "";

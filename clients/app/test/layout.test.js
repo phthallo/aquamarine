@@ -31,9 +31,11 @@ describe("layout", () => {
     ["settings/members", "settings/workspace"],
     ["settings/members-and-folder", "settings/workspace"],
     ["settings/about/webhooks", "settings/integrations/webhooks"],
-    ["settings/models-and-tools/workflows", "settings/workflows"],
-    ["settings/models-and-tools?workflow=w1", "settings/workflows?workflow=w1"]
-  ])("reopens a tab saved on the old Settings address %s at %s", (old, now) => {
+    ["settings/models-and-tools/workflows", "workflows"],
+    ["settings/models-and-tools?workflow=w1", "workflows?workflow=w1"],
+    ["settings/workflows", "workflows"],
+    ["settings/workflows?workflow=w1", "workflows?workflow=w1"]
+  ])("reopens a tab saved on the old address %s at %s", (old, now) => {
     expect(normalizeLayout({ tabs: [{ route: old }] }).tabs).toEqual([{ route: now }]);
   });
 

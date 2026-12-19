@@ -24,7 +24,7 @@ import { SignInMethods } from "./settings/sign_in_methods";
 import { Webhooks } from "./settings/webhooks";
 import { Export } from "./settings/export";
 import { AskModel } from "./settings/ask_model";
-import { AiSettingsPanel, DecisionModelPanel, ModelsPanel, Workflows, type ModelsPart } from "./settings/ai";
+import { AiSettingsPanel, DecisionModelPanel, ModelsPanel, type ModelsPart } from "./settings/ai";
 import { AiHistory } from "./settings/ai_history";
 import { Tags } from "./settings/tags";
 import { Connections } from "./settings/connections";
@@ -372,8 +372,8 @@ const ActivitySetting = lazy(() => import("../activity_log_view").then((m) => ({
 
 // `section` is true when the route names a section; otherwise the section
 // list opens first where there is no room for the tabs.
-export function Settings(props: { store: Store; extension?: string | undefined; workflow?: string | undefined; section?: boolean }) {
-  onMount(() => { for (const section of [Extensions, ExtensionSources, Import, Workflows]) void section.preload(); });
+export function Settings(props: { store: Store; extension?: string | undefined; section?: boolean }) {
+  onMount(() => { for (const section of [Extensions, ExtensionSources, Import]) void section.preload(); });
   let head!: HTMLElement;
   let backLink: HTMLAnchorElement | undefined;
   let panel: HTMLDivElement | undefined;
@@ -486,14 +486,14 @@ export function Settings(props: { store: Store; extension?: string | undefined; 
                 </>
               )}</Show>
             </h2>
-            <SectionPanel store={props.store} extension={props.extension} workflow={props.workflow} />
+            <SectionPanel store={props.store} extension={props.extension} />
           </div>
         </div>
       }>
         <Show when={open()} fallback={<SectionList pick={pick} />}>
           {/* A native listener: Solid's delegated one also hears keys from menus and dialogs portalled out of the section. */}
           <div class="settings-panel" ref={(el) => el.addEventListener("keydown", sectionKey)}>
-            <SectionPanel store={props.store} extension={props.extension} workflow={props.workflow} />
+            <SectionPanel store={props.store} extension={props.extension} />
           </div>
         </Show>
       </Show>
@@ -528,15 +528,15 @@ function SubpageBody(props: { store: Store }) {
   );
 }
 
-function SectionPanel(props: { store: Store; extension?: string | undefined; workflow?: string | undefined }) {
+function SectionPanel(props: { store: Store; extension?: string | undefined }) {
   return (
-    <Show when={subLabel()} fallback={<SectionBody store={props.store} extension={props.extension} workflow={props.workflow} />}>
+    <Show when={subLabel()} fallback={<SectionBody store={props.store} extension={props.extension} />}>
       <SubpageBody store={props.store} />
     </Show>
   );
 }
 
-function SectionBody(props: { store: Store; extension?: string | undefined; workflow?: string | undefined }) {
+function SectionBody(props: { store: Store; extension?: string | undefined }) {
   const store = useStore(props.store);
   const touchPhone = useMedia(TOUCH_PHONE);
   return (
@@ -564,7 +564,6 @@ function SectionBody(props: { store: Store; extension?: string | undefined; work
         <AiSettingsPanel store={props.store} />
       </Match>
       <Match when={tab() === "Models and tools"}><SubpageLinks /></Match>
-      <Match when={tab() === "Workflows"}><ModelsPanel store={props.store} part="workflows" workflow={props.workflow} /></Match>
       <Match when={tab() === "History"}><AiHistory store={props.store} /></Match>
       <Match when={tab() === "Workspace"}><Workspace store={props.store} /></Match>
       <Match when={tab() === "Tags"}><div class="group"><Tags store={props.store} /></div></Match>
@@ -610,20 +609,18 @@ function SectionBody(props: { store: Store; extension?: string | undefined; work
 // `settings/<tab>` opens on that tab, named as settingsTabSlug names it, and
 // `settings/<tab>/<subpage id>` on one of its subpages.
 // `settings/extensions/<extension id>` also scrolls to that extension.
-// `settings/workflows?workflow=<id>` opens that workflow's runs.
 export function settingsScreen(store: Store, initial?: string): Screen {
-  const [path, query] = (initial || "").split("?");
+  const [path] = (initial || "").split("?");
   const [name, rest] = path.split("/");
   const slug = name?.toLowerCase();
   const match = slug && SETTINGS_TABS.find((t) => settingsTabSlug(t) === slug);
-  const workflow = (match === "Workflows" && new URLSearchParams(query).get("workflow")) || undefined;
   if (match) {
     setTab(match);
     const page = rest?.toLowerCase();
     if (SUBPAGES[match]?.some((s) => s.id === page)) setSub(page!);
   }
   const focus = match === "Extensions" && rest ? decodeURIComponent(rest) : undefined;
-  const screen = mountScreen(() => <Settings store={store} extension={focus} workflow={workflow} section={!!match} />, "page settings");
+  const screen = mountScreen(() => <Settings store={store} extension={focus} section={!!match} />, "page settings");
   // An address this screen set itself (followRoute) is already shown; any
   // other, such as Back, rebuilds the screen for it.
   const show = (route: string) => {

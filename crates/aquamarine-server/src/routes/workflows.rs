@@ -28,6 +28,7 @@ use super::workflow_conditions::{self, Conditions};
 use super::workflow_keys::{self, Definition};
 use super::workflow_sessions as sessions;
 use super::workflow_starts::{self, Kind, Start, Watch};
+use super::workflow_tries;
 use crate::auth::{Controller, Ctx, Rule};
 use crate::changes::{Changes, EXTENSION_RECORD};
 use crate::params::{self, Params, Patch};
@@ -106,7 +107,7 @@ const MAX_WORKFLOWS: i64 = 20;
 /// Consecutive failed runs after which a workflow is paused.
 const MAX_FAILURES: i32 = 3;
 /// The body of the notification that a failure paused a workflow.
-const RESUME_HINT: &str = "Resume it from its menu in Settings > Workflows.";
+const RESUME_HINT: &str = "Resume it from its menu in Workflows.";
 /// Change starts start their workflow at most this often, so a burst of
 /// changes becomes one run.
 const MIN_GAP: TimeDelta = TimeDelta::minutes(5);
@@ -196,7 +197,8 @@ fn select() -> String {
           WHERE e->>'id' = w.extension_key LIMIT 1) AS purpose, \
          (w.enabled AND {ANY_DUE} AND {ON_DEVICE}) AS due \
          FROM workflows w LEFT JOIN LATERAL (SELECT id, status, created_at, error FROM ai_runs \
-         WHERE workflow_id = w.id ORDER BY created_at DESC, id DESC LIMIT 1) r ON true \
+         WHERE workflow_id = w.id AND NOT context ? 'replay' \
+         ORDER BY created_at DESC, id DESC LIMIT 1) r ON true \
          LEFT JOIN extension_installs ei ON ei.account_id = w.account_id \
          AND ei.extension_id = w.extension_id \
          WHERE w.account_id = $1 AND w.user_id = $2"
@@ -3079,6 +3081,68 @@ pub(crate) async fn start(
         .ok_or_else(ApiError::not_found)
 }
 
+/// Starts a try of a workflow on `records` ([`workflow_tries`]): a run on
+/// the server that reads no change cursor, starts no time, counts toward no
+/// limit, loop or failure, notifies nobody, and whose changes are saved as
+/// `tried`, never applied.
+pub(crate) async fn tried(
+    conn: &mut PgConnection,
+    workflow_id: Uuid,
+    now: NaiveDateTime,
+    records: &[(String, String, Uuid)],
+) -> Result<Started, ApiError> {
+    begin(
+        conn,
+        workflow_id,
+        now,
+        Trigger::Tried(records),
+        FromDevice::Nothing,
+    )
+    .await?
+    .ok_or_else(ApiError::not_found)
+}
+
+/// The records whose changes since `since` the workflow's change starts and
+/// conditions let through, as one run would be given them; `None` when it
+/// has no change start. Reads the changes as the scheduler does, but moves
+/// no cursor.
+pub(crate) async fn replayed(
+    conn: &mut PgConnection,
+    (workflow, account): (Uuid, Uuid),
+    since: NaiveDateTime,
+    now: NaiveDateTime,
+) -> Result<Option<Vec<(String, String, Uuid)>>, ApiError> {
+    let starts = workflow_starts::of_one(conn, workflow).await?;
+    let watched = workflow_starts::watched(&starts);
+    if watched.is_empty() {
+        return Ok(None);
+    }
+    let row = sqlx::query(
+        "SELECT conditions, (SELECT a.preferences FROM accounts a \
+         WHERE a.id = workflows.account_id) AS preferences FROM workflows WHERE id = $1",
+    )
+    .bind(workflow)
+    .fetch_one(&mut *conn)
+    .await?;
+    let Ok(conditions) = workflow_conditions::of_row(&row)? else {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            workflow_conditions::UNREADABLE,
+        ));
+    };
+    let zone = time::zone_of(&row.try_get("preferences")?);
+    let cursor: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(MAX(id), 0) FROM changes WHERE account_id = $1 AND created_at < $2",
+    )
+    .bind(account)
+    .bind(since)
+    .fetch_one(&mut *conn)
+    .await?;
+    let mut rows = unhandled(conn, account, &watched, cursor).await?;
+    sift(conn, account, conditions.as_ref(), &mut rows, now, zone).await?;
+    Ok(Some(batch(&rows).1.map(|b| b.records).unwrap_or_default()))
+}
+
 /// What starts a run.
 #[derive(Clone, Copy, PartialEq)]
 enum Trigger<'a> {
@@ -3093,6 +3157,9 @@ enum Trigger<'a> {
     Fallback,
     /// An outside client asked, through its `call` start.
     Called(&'a Call),
+    /// The owner's try ([`workflow_tries`]) on the records listed, which may
+    /// be none: every change waits as `tried` and is never applied.
+    Tried(&'a [(String, String, Uuid)]),
 }
 
 /// An outside client's ask to run a workflow.
@@ -3327,7 +3394,9 @@ async fn begin(
     if row.try_get::<bool, _>("proposed")? {
         return match trigger {
             Trigger::Due | Trigger::Fallback | Trigger::Changed => Ok(None),
-            Trigger::Asked => Err(ApiError::new(StatusCode::CONFLICT, NOT_REVIEWED)),
+            Trigger::Asked | Trigger::Tried(_) => {
+                Err(ApiError::new(StatusCode::CONFLICT, NOT_REVIEWED))
+            }
             Trigger::Called(_) => Err(not_callable()),
         };
     }
@@ -3359,7 +3428,7 @@ async fn begin(
                 Ok(None)
             }
             Trigger::Changed => Ok(None),
-            Trigger::Asked | Trigger::Called(_) => Err(ApiError::new(
+            Trigger::Asked | Trigger::Called(_) | Trigger::Tried(_) => Err(ApiError::new(
                 StatusCode::CONFLICT,
                 workflow_conditions::UNREADABLE,
             )),
@@ -3418,17 +3487,24 @@ async fn begin(
     } else {
         None
     };
+    // A try and a real run don't hold each other up; two tries do.
+    let tried = matches!(trigger, Trigger::Tried(_));
     let running: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM ai_runs WHERE workflow_id = $1 AND status = 'running')",
+        "SELECT EXISTS (SELECT 1 FROM ai_runs WHERE workflow_id = $1 AND status = 'running' \
+         AND (context ? 'replay') = $2)",
     )
     .bind(workflow_id)
+    .bind(tried)
     .fetch_one(&mut *conn)
     .await?;
     if running {
         // The changes stay unread and start a run once this one has ended.
         return Ok(Some(Started::AlreadyRunning));
     }
-    let mut extra_prompt = None;
+    let mut extra_prompt = match trigger {
+        Trigger::Tried(records) if !records.is_empty() => Some(changed_prompt(records)),
+        _ => None,
+    };
     let mut started_by = None;
     let mut reach = Reach::Full;
     let mut started_by_client = None;
@@ -3596,6 +3672,12 @@ async fn begin(
     });
     if budget == Budget::Limited {
         context["budget"] = json!("limited");
+    }
+    // `agent::propose` saves a try's changes as `tried`, and with `saves`
+    // off nothing is applied first.
+    if tried {
+        context["replay"] = json!(true);
+        context["saves"] = json!(false);
     }
     if let Some(session) = &session {
         session.mark(&mut context);
@@ -3926,6 +4008,9 @@ pub(crate) async fn run_due(pool: &PgPool) -> Result<(), Failure> {
     let done = workflow_keys::expire(&mut tx).await;
     let done = done.map_err(|e| e.body().to_string());
     settle(&mut tx, "expire_workflow_keys", done).await?;
+    savepoint(&mut tx).await?;
+    let done = workflow_tries::forget_old(&mut tx).await;
+    settle(&mut tx, "forget_old_tries", done.map_err(|e| e.to_string())).await?;
     savepoint(&mut tx).await?;
     let done = notify_waiting(&mut tx).await;
     settle(&mut tx, "notify_waiting", done.map_err(|e| e.to_string())).await?;
@@ -5600,7 +5685,8 @@ async fn count_and_notify(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx
         "SELECT ended.status, ended.error, w.id, w.account_id, w.user_id, w.name, \
          (SELECT COUNT(*) FROM ai_actions a WHERE a.ai_run_id = ended.id \
           AND a.status = 'proposed' AND NOT {}) AS waiting \
-         FROM ai_runs ended JOIN workflows w ON w.id = ended.workflow_id WHERE ended.id = $1",
+         FROM ai_runs ended JOIN workflows w ON w.id = ended.workflow_id WHERE ended.id = $1 \
+         AND NOT ended.context ? 'replay'",
         agent::auto_apply_sql()
     ))
     .bind(run)

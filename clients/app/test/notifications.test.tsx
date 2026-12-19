@@ -1,13 +1,15 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, onTestFinished } from "vitest";
+import { beforeAll, describe, it, expect, vi, onTestFinished } from "vitest";
+import { preload } from "./preload";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { render } from "solid-js/web";
 import { follow, Notifications } from "../src/screens/notifications";
-import { settingsScreen } from "../src/screens/settings";
+import { workflowsScreen } from "../src/screens/workflows_screen";
 import type { Nav } from "../src/screens/shell";
 import type { OnboardingUpdate } from "../src/types";
 
+beforeAll(() => preload("screens/settings/workflows"));
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const notifications = [
   { id: "n1", kind: "task_due", title: "Old", body: null, path: null, read_at: "2026-11-01T10:00:00Z", created_at: "2026-11-01T09:00:00Z" },
@@ -37,11 +39,11 @@ describe("follow", () => {
 });
 
 describe("a workflow_review notification", () => {
-  it("opens Settings on the workflow's runs, with the change to review", async () => {
+  it("opens Workflows on the workflow's runs, with the change to review", async () => {
     const nav = { go: vi.fn(), task: vi.fn() };
     expect(follow(nav, "/a1/settings/ai?workflow=w2")).toBe(true);
     const route: string = nav.go.mock.calls[0][0];
-    expect(route.startsWith("settings/")).toBe(true);
+    expect(route).toBe("workflows?workflow=w2");
 
     const workflow = { instructions: "Sort the inbox", saves: false, fetches: false, remote_server_ids: [], enabled: true, failures: 0, starts: [], conditions: null, last_run: null };
     const action = { id: "x1", tool: "tasks_create", summary: "Add task “Call the bank”", arguments: { title: "Call the bank" }, status: "proposed", error: null, remote: false, server: null, undoable: false, client: null };
@@ -54,13 +56,13 @@ describe("a workflow_review notification", () => {
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
     await store.refresh();
     // As the shell's router hands Settings the rest of the route.
-    const el = settingsScreen(store, route.slice("settings/".length)).el;
+    const el = workflowsScreen(store, nav as unknown as Nav, route.split("?")[1] ?? "").el;
     document.body.append(el);
 
     await vi.waitFor(() => expect(el.querySelector(".ai-history-thread")).not.toBeNull());
     const thread = el.querySelector<HTMLElement>(".ai-history-thread")!;
     expect(thread.querySelector(".summary")!.textContent).toBe("Add task “Call the bank”");
-    expect([...thread.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Add task", "Dismiss"]);
+    expect([...thread.querySelectorAll("button:not(.workflow-try button)")].map((b) => b.textContent)).toEqual(["Add task", "Dismiss"]);
     expect(el.querySelectorAll("button[aria-expanded=true]")).toHaveLength(1);
     expect(server.state.requests.some((r) => r.path === "/workflows/w1/runs")).toBe(false);
     store.stop();
@@ -95,7 +97,7 @@ describe.each(workflowNotices)("a $kind notification", ({ kind, title, body, pau
     const route: string = nav.go.mock.calls[0][0];
     dispose();
 
-    const el = settingsScreen(store, route.slice("settings/".length)).el;
+    const el = workflowsScreen(store, nav as unknown as Nav, route.split("?")[1] ?? "").el;
     document.body.append(el);
     await vi.waitFor(() => expect(el.querySelector(".ai-history-thread")).not.toBeNull());
     expect(el.querySelector(".ai-history-thread .ai-reply")!.textContent).toContain("Sorted one task.");
@@ -125,9 +127,9 @@ describe("a workflow_proposed notification", () => {
     const route: string = nav.go.mock.calls[0][0];
     dispose();
 
-    const el = settingsScreen(store, route.slice("settings/".length)).el;
+    const el = workflowsScreen(store, nav as unknown as Nav, route.split("?")[1] ?? "").el;
     document.body.append(el);
-    await vi.waitFor(() => expect(el.querySelector(".form-title")?.textContent).toBe("Review Sort"));
+    await vi.waitFor(() => expect(el.querySelector("#workflow-pane-title")?.textContent).toBe("Review Sort"));
     expect(server.state.requests.some((r) => r.path.endsWith("/runs"))).toBe(false);
     store.stop();
   });
@@ -279,7 +281,7 @@ describe("a workflow_limited notification", () => {
     expect(row.querySelector(".head .when")).not.toBeNull();
     expect(row.querySelector(".text")!.textContent).toBe("Started by Claude, which can only reach tasks.");
     row.querySelector<HTMLButtonElement>(".title")!.click();
-    expect(nav.go).toHaveBeenCalledWith("settings/workflows?workflow=w1");
+    expect(nav.go).toHaveBeenCalledWith("workflows?workflow=w1");
     dispose();
   });
 

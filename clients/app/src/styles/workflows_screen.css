@@ -1,0 +1,29 @@
+/* The Workflows screen (screens/workflows_screen.tsx); its rows and form are
+   screens/settings/workflows.tsx, styled in app.css under .workflows. */
+.workflows-head { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
+.workflows-head h1 { flex: 1; min-width: 0; }
+/* A row's actions sit at its end, under "New workflow", as they did in Settings. */
+.workflows-screen .workflows .row:not(.block):has(> .row) { justify-content: space-between; flex-wrap: nowrap; }
+.workflows-screen .workflows h3 { margin: 20px 0 4px; font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); }
+/* The phone's top bar names the screen. */
+:root[data-phone="on"] .workflows-head h1 { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+:root[data-phone="on"] .workflows-head { justify-content: flex-end; }
+/* The open workflow's pane sits beside the list and scrolls on its own; in a
+   narrow tile or on a phone it takes the list's place until closed. */
+.workflows-screen { container-type: inline-size; }
+.workflows-screen .workflows:has(> .workflow-pane) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 420px); column-gap: 32px; align-items: start; max-width: calc(var(--page-max) + 452px); }
+/* The header keeps the list's width, so "New workflow" stays over the rows' actions. */
+.workflows-screen .workflows > :not(.workflow-pane) { grid-column: 1; }
+.workflow-pane { grid-column: 2; grid-row: 1 / span 99; position: sticky; top: 0; max-height: calc(100dvh - 96px); overflow-y: auto; padding-left: 24px; border-left: 1px solid var(--line); }
+.workflow-pane-head { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+.workflow-pane-head h2 { flex: 1; min-width: 0; margin: 0; font-size: var(--text-lg); overflow-wrap: anywhere; }
+.workflow-pane .ai-form { padding: 0; }
+.workflow-try { padding-bottom: 12px; margin-bottom: 12px; border-bottom: 1px solid var(--line); }
+.workflow-try-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.workflow-try-row select { flex: 1 1 10em; min-width: 0; }
+.workflow-try .hint:empty { display: none; }
+@container (max-width: 760px) {
+  .workflows-screen .workflows:has(> .workflow-pane) { display: block; }
+  .workflows-screen .workflows:has(> .workflow-pane) > :not(.workflow-pane) { display: none; }
+  .workflow-pane { position: static; max-height: none; overflow: visible; padding-left: 0; border-left: 0; }
+}

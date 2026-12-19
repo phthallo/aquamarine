@@ -3,6 +3,8 @@ import { describe, it, expect, vi, beforeAll } from "vitest";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage, WORKFLOW_BLOCKS } from "./fake_server.js";
 import { settingsScreen } from "../src/screens/settings";
+import { workflowsScreen } from "../src/screens/workflows_screen";
+import type { Nav } from "../src/screens/shell";
 import { preload } from "./preload";
 
 beforeAll(() => preload("screens/settings/workflows", "screens/settings/extensions", "screens/settings/import", "importers/ui"));
@@ -95,12 +97,13 @@ describe("settings sections", () => {
   });
 
   // The Workflows group of Models and tools, under fake timers.
-  async function workflows(options: Record<string, unknown> = {}) {
+  async function workflows(options: Record<string, unknown> = {}, query = "") {
     const wait = (ms = 20) => vi.advanceTimersByTimeAsync(ms);
     const server = fakeServer({ ai: {}, ...options });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
     await store.refresh();
-    const screen = settingsScreen(store, "workflows");
+    const nav = { replace: vi.fn() };
+    const screen = workflowsScreen(store, nav as unknown as Nav, query);
     const el = screen.el;
     document.body.append(el);
     await wait();
@@ -141,7 +144,7 @@ describe("settings sections", () => {
     const formButton = (text: string) => [...form().querySelectorAll<HTMLButtonElement>("button")].filter((b) => b.textContent === text);
     const starts = () => [...inCard("Start 1", "Start").options].map((o) => o.textContent);
     const hints = () => [...form().querySelectorAll(".hint")].map((h) => h.textContent);
-    return { server, screen, el, wait, form, field, pick, hint, card, inCard, choose, formButton, starts, hints };
+    return { server, screen, el, nav, wait, form, field, pick, hint, card, inCard, choose, formButton, starts, hints };
   }
   const plainStart = { days: null, run_at: null, every_hours: null, on_record: null, on_action: null };
   const start = (kind: string, more: Record<string, unknown> = {}) => ({ ...plainStart, kind, ...more });
@@ -155,7 +158,7 @@ describe("settings sections", () => {
       });
       const tick = (label: string) => [...form().querySelectorAll("label")].find((l) => l.textContent === label)!.querySelector("input")!.click();
       const add = async (name: string, fill: () => Promise<void> | void) => {
-        button(el, "Add workflow").click();
+        button(el, "New workflow").click();
         type(field("Name"), name);
         await fill();
         type(field("Instructions"), `Do ${name}`);
@@ -249,7 +252,7 @@ describe("settings sections", () => {
         ai: { workflow_triggers: undefined, workflow_blocks: undefined },
         workflows: [{ ...saved, id: "c1", name: "On change", starts: [taskAdded] }]
       });
-      button(el, "Add workflow").click();
+      button(el, "New workflow").click();
       expect(form().textContent).toContain("Only when you run it");
       expect(formButton("Add start")).toEqual([]);
       // A server that lists no conditions offers none.
@@ -283,7 +286,7 @@ describe("settings sections", () => {
       const warning = () => [...form().querySelectorAll(".hint")].map((h) => h.textContent!).filter((text) => text.includes("may loop"));
       const asked = () => server.state.requests.filter((r) => r.path === "/workflows/writers").map((r) => r.query);
 
-      button(el, "Add workflow").click();
+      button(el, "New workflow").click();
       expect(warning()).toEqual([]);
       // A new start is the first one offered: a task is added.
       await addStart();
@@ -317,7 +320,7 @@ describe("settings sections", () => {
       expect(server.state.workflows.map((w: { name: string }) => w.name)).toEqual(["Notes"]);
 
       server.state.workflowWriters.Task = [];
-      button(el, "Add workflow").click();
+      button(el, "New workflow").click();
       await addStart();
       expect(warning()).toEqual([]);
       await choose("Start 1", "Start", "schedule");
@@ -331,7 +334,7 @@ describe("settings sections", () => {
     vi.useFakeTimers();
     try {
       const { el, wait, card, inCard, choose, formButton } = await workflows();
-      button(el, "Add workflow").click();
+      button(el, "New workflow").click();
       await wait();
       formButton("Add start")[0].click();
       await wait();
@@ -365,7 +368,7 @@ describe("settings sections", () => {
       };
       const sent = (method: string) => server.state.requests.filter((r) => r.method === method && r.path === (method === "POST" ? "/workflows" : "/workflows/w1")).map((r) => r.body);
 
-      button(el, "Add workflow").click();
+      button(el, "New workflow").click();
       await wait();
       type(field("Name"), "Log finished work");
       await click("Add start");
@@ -521,7 +524,7 @@ describe("settings sections", () => {
           workflow_blocks: { records: [{ record: "Task", label: "task", actions: ["created", "completed"], sealed: false }], conditions: ["task_priority", "tag"] }
         }
       });
-      button(el, "Add workflow").click();
+      button(el, "New workflow").click();
       await wait();
       formButton("Add start")[0].click();
       await wait();
@@ -566,7 +569,7 @@ describe("settings sections", () => {
     vi.useFakeTimers();
     try {
       const { server, el, wait, form, field, hint, inCard, choose, formButton } = await workflows({ ai: extensionBlocks(recipes) });
-      button(el, "Add workflow").click();
+      button(el, "New workflow").click();
       await wait();
       formButton("Add start")[0].click();
       await wait();
@@ -601,7 +604,7 @@ describe("settings sections", () => {
     vi.useFakeTimers();
     try {
       const { el, wait, inCard, choose, formButton, hints } = await workflows({ ai: extensionBlocks({ ...recipes, sealed: true }) });
-      button(el, "Add workflow").click();
+      button(el, "New workflow").click();
       await wait();
       formButton("Add start")[0].click();
       await wait();
@@ -652,6 +655,75 @@ describe("settings sections", () => {
   // A function: the fake server changes the workflows it is given.
   const proposal = (more: object = {}) => ({ ...saved, id: "p1", name: "Tidy inbox", starts: [taskAdded], enabled: false, saves: false, fetches: false, proposed_by: "Claude", proposed_saves: true, proposed_fetches: true, ...more });
 
+  it.each([
+    ["task:t1", "Plan the trip", "Task", { kind: "task_project", project_id: "pr1" }],
+    ["note:p2", "Week 1", "Page", { kind: "note_folder", page_id: "f1" }],
+    ["note:p1", "Home", "Page", null]
+  ])("opened from Automate… on %s, starts a new workflow when that record or its project or folder changes", async (automate, title, record, narrowed) => {
+    vi.useFakeTimers();
+    try {
+      const { server, el, nav, wait, form, field } = await workflows({
+        tasks: [{ id: "t1", title: "Plan the trip", status: "inbox", position: 1, tags: [], project_id: "pr1" }],
+        projects: [{ id: "pr1", name: "Travel" }],
+        pages: [{ id: "p1", title: "Home" }, { id: "f1", title: "Weekly" }, { id: "p2", title: "Week 1", parent_id: "f1" }]
+      }, `automate=${automate}`);
+      await wait(100);
+      expect(el.querySelector("#workflow-pane-title")?.textContent).toBe("New workflow");
+      expect(field("Name").value).toBe(title);
+      // So that a reload or a saved tab opens the list, not another form.
+      expect(nav.replace).toHaveBeenCalledWith("workflows");
+      type(field("Instructions"), "Summarise what changed");
+      submit(form());
+      await wait();
+      const body = server.state.requests.find((r) => r.method === "POST" && r.path === "/workflows")!.body as any;
+      expect(body.starts.map((s: any) => [s.kind, s.on_record, s.on_action])).toEqual([["change", record, "updated"]]);
+      expect(body.conditions?.items ?? []).toEqual(narrowed ? [narrowed] : []);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    [{ kind: "schedule", days: "FR", run_at: "16:00" }, ["schedule", "FR", "16:00", null]],
+    [{ kind: "schedule", days: "weekdays", run_at: null }, ["schedule", "weekdays", "09:00", null]],
+    [{ kind: "interval", every_hours: 6 }, ["interval", null, null, 6]]
+  ])("opened from the composer's Workflow reading %j, fills the form with its start and instructions", async (start, sent) => {
+    vi.useFakeTimers();
+    try {
+      const draft = encodeURIComponent(JSON.stringify({ start, instructions: "Summarise my week" }));
+      const { server, el, nav, wait, form, field } = await workflows({}, `draft=${draft}`);
+      await wait(100);
+      expect(el.querySelector("#workflow-pane-title")?.textContent).toBe("New workflow");
+      expect([field("Name").value, field<HTMLTextAreaElement>("Instructions").value]).toEqual(["Summarise my week", "Summarise my week"]);
+      expect(nav.replace).toHaveBeenCalledWith("workflows");
+      submit(form());
+      await wait();
+      const body = server.state.requests.find((r) => r.method === "POST" && r.path === "/workflows")!.body as any;
+      expect(body.starts.map((s: any) => [s.kind, s.days, s.run_at, s.every_hours])).toEqual([sent]);
+      expect(body.instructions).toBe("Summarise my week");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("tries a workflow on last week from its runs and shows what it would change, with nothing to accept", async () => {
+    vi.useFakeTimers();
+    try {
+      const { server, el, wait, pick } = await workflows({ workflows: [{ ...saved, id: "w1", name: "Seeds", starts: [taskAdded] }] });
+      await pick("Seeds", "Runs");
+      await wait(50);
+      const trySection = () => el.querySelector<HTMLElement>(".workflow-try")!;
+      button(trySection(), "Try on last week").click();
+      await wait(50);
+      expect(server.state.requests.filter((r) => r.method === "POST" && r.path === "/workflows/w1/try").map((r) => r.body)).toEqual([{ on: "last_week" }]);
+      expect(trySection().textContent).toContain("Add task “Order compost”");
+      expect(trySection().querySelector("[role=status]")!.textContent).toBe("Nothing from a try is saved.");
+      expect([...trySection().querySelectorAll("button")].map((b) => b.textContent)).not.toContain("Add task");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("lists a proposal apart, reviews it with what the client asked for left off, and turns it on with every setting", async () => {
     vi.useFakeTimers();
     try {
@@ -663,7 +735,7 @@ describe("settings sections", () => {
 
       button(row, "Review").click();
       await wait();
-      expect(form().querySelector(".form-title")?.textContent).toBe("Review Tidy inbox");
+      expect(el.querySelector("#workflow-pane-title")?.textContent).toBe("Review Tidy inbox");
       // Its row is hidden while the form shows it, and Discard is the quiet danger button.
       expect(rowOf(el, "Tidy inbox")).toBeFalsy();
       expect([...el.querySelectorAll(".workflows h3")].map((h) => h.textContent)).toEqual(["Yours"]);
@@ -708,7 +780,7 @@ describe("settings sections", () => {
         formButton("Discard")[0].click();
         await wait();
       };
-      // Focus goes to the next proposal's Review, else to Add workflow.
+      // Focus goes to the next proposal's Review, else to New workflow.
       await discard("Sort mail");
       expect(rowOf(el, "Sort mail")).toBeUndefined();
       expect(document.activeElement).toBe(button(rowOf(el, "Tidy mail")!, "Review"));
@@ -719,7 +791,7 @@ describe("settings sections", () => {
 
       await discard("Tidy mail");
       await discard("Sort mail");
-      expect(document.activeElement).toBe(button(el, "Add workflow"));
+      expect(document.activeElement).toBe(button(el, "New workflow"));
       await wait(10_000);
       expect(server.state.requests.filter((r) => r.method === "DELETE").map((r) => r.path).sort()).toEqual(["/workflows/p2", "/workflows/p3"]);
     } finally {
@@ -1050,7 +1122,7 @@ describe("settings sections", () => {
 
       await pick(first, "Edit");
       await pick(second, "Edit");
-      expect(edit().querySelector(".form-title")?.textContent).toBe(`Edit ${second}`);
+      expect(el.querySelector("#workflow-pane-title")?.textContent).toBe(second);
       if (second === "Tidy") {
         expect(menus()).toBeGreaterThan(0);
         return;
@@ -1101,6 +1173,8 @@ describe("settings sections", () => {
       // The runs list, where the changes are reviewed, opens from "Review".
       const runsButton = (name: string) => [...rowOf(el, name).querySelectorAll("button")].find((b) => b.getAttribute("aria-expanded") != null)!.textContent;
       expect(["Ran", "Waiting"].map(runsButton)).toEqual(["Runs", "Review"]);
+      // A workflow that failures paused shows one button, Resume, beside its menu.
+      expect([...rowOf(el, "Failing").querySelectorAll("button")].map((b) => b.textContent || b.getAttribute("aria-label"))).toEqual(["Resume", "Failing actions"]);
 
       await pick("New", "Pause");
       expect(hint("New")).toBe("Paused · every day at 07:00");
@@ -1493,7 +1567,7 @@ describe("settings sections", () => {
       const posted = () => server.state.requests.filter((r) => r.method === "POST" && r.path === "/workflows").map((r) => r.body);
       const plain = { saves: false, fetches: false, remote_server_ids: [], starts: [], conditions: null, runs_on: "server", save_after_read: false };
 
-      button(el, "Add workflow").click();
+      button(el, "New workflow").click();
       type(field("Name"), "Morning");
       type(field("Instructions"), "Left behind");
       box("Run one tool")!.click();
@@ -1532,7 +1606,7 @@ describe("settings sections", () => {
       await wait();
 
       // A remote tool brings its server, and nothing else of "Tools".
-      button(el, "Add workflow").click();
+      button(el, "New workflow").click();
       type(field("Name"), "Search");
       box("Fetch web pages")!.click();
       box("Run one tool")!.click();
@@ -1543,7 +1617,7 @@ describe("settings sections", () => {
       await wait();
 
       // Back on "Instructions" the server stays checked and the tool is not sent.
-      button(el, "Add workflow").click();
+      button(el, "New workflow").click();
       type(field("Name"), "Ask");
       box("Run one tool")!.click();
       await wait();
@@ -1639,7 +1713,7 @@ describe("settings sections", () => {
       expect(hint("Asks daily")).toBe("Use AI is off · every day at 07:00");
       expect(hint("Fixed daily")).toMatch(/^Every day at 07:00 · next /);
 
-      button(el, "Add workflow").click();
+      button(el, "New workflow").click();
       await wait();
       expect(box("Instructions")!.disabled).toBe(true);
       expect(box("Instructions")!.closest("label")!.title).toBe("Turn on Use AI first.");
@@ -1663,12 +1737,12 @@ describe("settings sections", () => {
     vi.useFakeTimers();
     try {
       const { el, wait, form, field, pick } = await workflows({ workflows: [{ ...saved, id: "w1", name: "News" }] });
-      button(el, "Add workflow").click();
+      button(el, "New workflow").click();
       await wait();
       expect(document.activeElement).toBe(field("Name"));
       button(el, "Cancel").click();
       await wait();
-      expect(document.activeElement).toBe(button(el, "Add workflow"));
+      expect(document.activeElement).toBe(button(el, "New workflow"));
 
       await pick("News", "Edit");
       await wait();
@@ -1688,13 +1762,13 @@ describe("settings sections", () => {
       failing && new URL(String(input)).pathname.endsWith("/workflows") ? Promise.resolve(new Response("{}", { status: 500 })) : server.fetch(input, init);
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
     await store.refresh();
-    const el = settingsScreen(store, "workflows").el;
+    const el = workflowsScreen(store, {} as Nav, "").el;
     document.body.append(el);
     await vi.waitFor(() => expect(button(el, "Try again")).toBeDefined());
-    expect(button(el, "Add workflow")).toBeUndefined();
+    expect(button(el, "New workflow")).toBeUndefined();
     failing = false;
     button(el, "Try again").click();
-    await vi.waitFor(() => expect(button(el, "Add workflow")).toBeDefined());
+    await vi.waitFor(() => expect(button(el, "New workflow")).toBeDefined());
   });
 
   it("shows a new webhook's secret once", async () => {
@@ -1722,7 +1796,7 @@ describe("settings sections", () => {
     const server = fakeServer({ ai: {}, workflows: [{ ...saved, id: "w1", name: "Sort" }] });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
     await store.refresh();
-    const screen = settingsScreen(store, "workflows?workflow=w1");
+    const screen = workflowsScreen(store, {} as Nav, "workflow=w1");
     document.body.append(screen.el);
     try {
       await vi.waitFor(() => expect(server.state.requests.some((r) => r.method === "GET" && r.path === "/workflows/w1/runs")).toBe(true));

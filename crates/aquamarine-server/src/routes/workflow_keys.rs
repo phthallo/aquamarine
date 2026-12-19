@@ -60,7 +60,7 @@ const CHANGED: &str = "This workflow's Changes setting changed since you confirm
 pub(crate) const REMOVED: &str = "Access to encrypted data was removed during the run.";
 /// A run's error when the workflow changed after the copy was given.
 pub(crate) const REDEFINED: &str = "This workflow changed after it was given access to encrypted \
-    data. Confirm it again in Settings > Workflows.";
+    data. Confirm it again in Workflows.";
 
 /// A run's error when its provider is reached over plain http.
 pub(crate) const PLAIN_HTTP: &str = "This workflow reads encrypted data, so its AI model must be \
@@ -73,7 +73,7 @@ const NOT_OPENED: &str =
 fn key_changed_message(labels: &str) -> String {
     format!(
         "This server's encryption key changed, so this workflow's access to {labels} no longer \
-         works. Confirm it again in Settings > Workflows."
+         works. Confirm it again in Workflows."
     )
 }
 
@@ -86,7 +86,7 @@ fn plain_http_allowed() -> bool {
 /// What a run's error says when its workflow's copies expired.
 pub(crate) fn expired_message(labels: &str, expires_at: NaiveDateTime, zone: Tz) -> String {
     format!(
-        "This workflow's access to {labels} ended on {}. Renew it in Settings > Workflows.",
+        "This workflow's access to {labels} ended on {}. Renew it in Workflows.",
         day(expires_at, zone)
     )
 }
@@ -94,9 +94,7 @@ pub(crate) fn expired_message(labels: &str, expires_at: NaiveDateTime, zone: Tz)
 /// What a run's error says when its provider is not the one the copy was
 /// given for.
 pub(crate) fn other_host_message(host: &str) -> String {
-    format!(
-        "This workflow's access was given for {host}. Confirm it again in Settings > Workflows."
-    )
+    format!("This workflow's access was given for {host}. Confirm it again in Workflows.")
 }
 
 fn day(at: NaiveDateTime, zone: Tz) -> String {
@@ -738,7 +736,7 @@ pub(crate) async fn expire(conn: &mut PgConnection) -> Result<(), ApiError> {
                     copies.labels(),
                     day(copies.expires_at, zone)
                 ),
-                body: Some("Renew it in Settings > Workflows to keep it running."),
+                body: Some("Renew it in Workflows to keep it running."),
                 path: &super::workflows::path(account, workflow),
             },
         )
@@ -772,7 +770,7 @@ async fn run_workflow(
 
 /// The body of a notice that a run used a permission to act after reading
 /// encrypted data.
-const AFTER_READ_BODY: &str = "Its runs are listed in Settings > Workflows, where editing \
+const AFTER_READ_BODY: &str = "Its runs are listed in Workflows, where editing \
     the workflow can turn this permission off.";
 
 /// The title of the notice that a keyed or device run saved `count` changes

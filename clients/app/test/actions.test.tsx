@@ -76,17 +76,17 @@ async function openRecordMenu(store: Store, target: MenuTarget) {
 describe("record menu items", () => {
   it.each<[string, (el: HTMLElement) => MenuTarget, Record<string, string>, string[]]>([
     ["an open task", (el) => ({ kind: "task", id: "a", el }), {}, [
-      "Open · file-text", "Mark done · check", "Start focus · timer", "History · history", "---", "!Delete · trash-2"
+      "Open · file-text", "Mark done · check", "Start focus · timer", "History · history", "Automate… · workflow", "---", "!Delete · trash-2"
     ]],
     ["a done task", (el) => ({ kind: "task", id: "d", el }), {}, [
-      "Open · file-text", "Reopen · rotate-ccw", "History · history", "---", "!Delete · trash-2"
+      "Open · file-text", "Reopen · rotate-ccw", "History · history", "Automate… · workflow", "---", "!Delete · trash-2"
     ]],
     ["a task not loaded on this device", (el) => ({ kind: "task", id: "gone", el }), {}, ["Open · file-text", "History · history"]],
     ["a note", (el) => ({ kind: "page", id: "n1", el }), {}, [
-      "Open · file-text", "Open in new tab · panel-top", "Add to favorites · star", "Duplicate · copy", "---", "!Archive · trash-2"
+      "Open · file-text", "Open in new tab · panel-top", "Add to favorites · star", "Duplicate · copy", "Automate… · workflow", "---", "!Archive · trash-2"
     ]],
     ["a favourite template", (el) => ({ kind: "page", id: "n2", el }), {}, [
-      "Open · file-text", "Open in new tab · panel-top", "Remove from favorites · star", "New note from template · copy", "---", "!Archive · trash-2"
+      "Open · file-text", "Open in new tab · panel-top", "Remove from favorites · star", "New note from template · copy", "Automate… · workflow", "---", "!Archive · trash-2"
     ]],
     ["an event occurrence", (el) => ({ kind: "event", id: "e1", el }), { starts: at(10) }, [
       "Open · file-text", "History · history", "---", "!Delete · trash-2"
@@ -110,17 +110,33 @@ describe("record menu items", () => {
     expect(await openRecordMenu(store, target(element(data)))).toEqual(expected);
   });
 
+  it.each([
+    [{ kind: "task", id: "a" }, "workflows?automate=task:a"],
+    [{ kind: "page", id: "n1" }, "workflows?automate=note:n1"]
+  ] as const)("opens Workflows with a new workflow from Automate… on %o", async (record, route) => {
+    const store = await storeWith();
+    const open = vi.fn();
+    const root = document.createElement("div");
+    document.body.append(root);
+    dispose = render(() => <RecordMenu store={store} nav={{ ...nav, open } as unknown as Nav} at={{ target: { ...record, el: element() }, x: 5, y: 5, within: null }} onClose={() => {}} onTag={() => {}} />, root);
+    const item = await vi.waitFor(() => [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((i) => i.textContent?.startsWith("Automate…"))!);
+    item.focus();
+    item.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    item.dispatchEvent(new KeyboardEvent("keyup", { key: "Enter", bubbles: true }));
+    await vi.waitFor(() => expect(open).toHaveBeenCalledWith(route));
+  });
+
   it("follows the task while open, offering Reopen once it is done elsewhere", async () => {
     const store = await storeWith();
     await openRecordMenu(store, { kind: "task", id: "a", el: element() });
     store.completeTask("a");
-    await vi.waitFor(() => expect(listed()).toEqual(["Open · file-text", "Reopen · rotate-ccw", "History · history", "---", "!Delete · trash-2"]));
+    await vi.waitFor(() => expect(listed()).toEqual(["Open · file-text", "Reopen · rotate-ccw", "History · history", "Automate… · workflow", "---", "!Delete · trash-2"]));
   });
 
   it("adds Ask AI about this under anything the AI can read, with AI on", async () => {
     const store = await storeWith(true);
     expect(await openRecordMenu(store, { kind: "page", id: "n1", el: element({ ref: "page:n1" }) })).toEqual([
-      "Open · file-text", "Open in new tab · panel-top", "Add to favorites · star", "Duplicate · copy", "---", "!Archive · trash-2",
+      "Open · file-text", "Open in new tab · panel-top", "Add to favorites · star", "Duplicate · copy", "Automate… · workflow", "---", "!Archive · trash-2",
       "---", "Ask AI about this · message-circle"
     ]);
   });

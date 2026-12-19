@@ -82,7 +82,7 @@ export function useContextParts() {
   return { off, toggle, reset: () => setOff(new Set<ContextPart>()) };
 }
 
-const STATUS: Record<AiAction["status"], string> = { proposed: "", applied: "Done", rejected: "Dismissed", failed: "Failed", undone: "Undone", replaced: "Replaced" };
+const STATUS: Record<AiAction["status"], string> = { proposed: "", applied: "Done", rejected: "Dismissed", failed: "Failed", undone: "Undone", replaced: "Replaced", tried: "" };
 
 // What became of a change in a past run. A write to an encrypted note that
 // a device applies without asking says which side of that it is on.

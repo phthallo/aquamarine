@@ -50,7 +50,7 @@ describe("settings", () => {
     const { el, show } = await open({ font: "serif", work_days: ["monday"], focus_minutes: 25, ai_enabled: true, timezone: "Europe/London", custom_css: "", double_click_new_tab: true, quiet_hours: true, digest: true }, undefined,
       { connections: [{ provider: "github", name: "GitHub", summary: "", configured: true, settings: [], connection }] });
     expect([...el.querySelectorAll("[role=tab]")].map((t) => t.textContent)).toEqual([
-      "General", "Appearance", "Workday", "Behaviour", "Models and tools", "Workflows", "History",
+      "General", "Appearance", "Workday", "Behaviour", "Models and tools", "History",
       "Workspace", "Tags", "Integrations", "Extensions", "Data", "Sign-in and devices", "Encryption", "About"
     ]);
     const shown = new Set<string>();

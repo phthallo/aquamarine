@@ -2165,7 +2165,7 @@ workflow deletes them before a device saves them. A failed run adds 1 to
 `failures`, pauses the workflow at 3 (its `next_run_at` is then null) and saves a
 `workflow_failed` notification: "<name> failed" with the error as its body,
 or, for the failure that paused it, "<name> was paused after 3 failures" with
-the body "Resume it from its menu in Settings > Workflows. Last error:
+the body "Resume it from its menu in Workflows. Last error:
 <error>". Both are for the owner only. Every notification the server makes is
 logged in `changes` as a created `Notification`, so a client that syncs shows
 it without reloading; another member's feed carries the row with a null
@@ -2304,11 +2304,39 @@ logged with origin `agent`, so it starts no workflow.
 - [x] PATCH /api/v1/workflows/:id (`save_after_read` as for `POST`; only the member sets it, also on an extension's workflow)
 - [x] DELETE /api/v1/workflows/:id
 - [x] POST /api/v1/workflows/:id/run (with `{ loop: "device", memory_notes, through, more, context }` the device runs the loop itself and is answered `run_id` with the run's instructions, system prompt, provider id and tools, the member's `time_zone`, and `alone` (true in a one-member workspace, where the device may send the memory note's text to the provider); `context` is `{ notes: [{ id, cut, updated_at }], people: [{ id, updated_at }] }` for the records in the device's own `<device_context>`, and a title, body, name or `close` in it answers 422; case `ai/workflows-device-loop`)
-- [x] GET /api/v1/workflows/:id/runs
+- [x] GET /api/v1/workflows/:id/runs (tries are left out)
+- [x] POST /api/v1/workflows/:id/try (`{ on: "last_week" }` or `{ on: "record", record: "Task" | "Page" | "CalendarEvent", id }`; answers 201 `{ run_id }`; see "Workflow tries" below; case `ai/workflows-try`)
+- [x] GET /api/v1/workflows/:id/try (the latest try as a run is answered, or null)
 - [x] GET /api/v1/workflows/key_holder
 - [x] GET /api/v1/workflows/keys
 - [x] PUT /api/v1/workflows/:id/key
 - [x] DELETE /api/v1/workflows/:id/key
+
+Workflow tries (case `ai/workflows-try`, `routes/workflow_tries.rs`). Only
+the member's full session may try their own workflow; a proposal answers 409
+as for "Run now", a workflow that runs on a device 409 "A workflow that runs
+on your devices can't be tried. Turn off "Run on this device" to try it on
+the server.", and a workflow with instructions needs AI on. `last_week`
+lists, as one run's prompt, the records whose changes of the last 7 days the
+workflow's change starts and conditions let through (the scheduler's
+`unhandled`, `sift` and `batch`); with no change start it answers 422 "This
+workflow has no change start, so there is nothing to replay. Try it on a
+record instead.", and with no such change 422 "No change in the last 7 days
+would have started this workflow.". `record` lists that one record as
+`updated`; a record not in the workspace answers 404. The run is marked
+`replay` in its context, with `saves` off. It reads and moves no change
+cursor, starts and skips no time, has no `started_by`, so the 5-minute gap,
+the daily cap and the loop flag leave it out, and its end changes no failure
+count and sends no notification. Each change it makes is saved with the
+status `tried`, which no list of waiting changes, notification, device or
+`apply` takes (`apply` answers that it was already tried). A try and a real
+run do not hold each other up; a second try while one runs answers 422 "A
+try of this workflow is already running.". Tries are left out of the
+workflow's runs, its `last_run`, `GET /working` and `GET /needs`. `last_week`
+lists one run's worth of records, as the scheduler's first batch would (at
+most its record cap, all from the same kind of writer). Starting a try deletes the workflow's
+earlier tries, and the workflows job deletes tries made more than a day ago,
+with their changes.
 
 Workflow key copies (cases `ai/workflows-key`, `ai/workflows-key-bound`,
 `ai/workflows-key-text` and `ai/workflows-key-after-read`,
@@ -2350,21 +2378,21 @@ opens is told apart before the seals, which that change breaks too, and is
 not deleted:
 
 - "This workflow changed after it was given access to encrypted data.
-  Confirm it again in Settings > Workflows." when the run's prompt is
+  Confirm it again in Workflows." when the run's prompt is
   not one `begin` builds or the definition's HMAC does not match, including a
   copy whose permissions after reading were changed in the database (while
   the provider's seal still matches, a copy that does not open is not taken
   for a changed server key);
 - "This workflow's access was given for <host>. Confirm it again in
-  Settings > Workflows." when the provider is another one or its
+  Workflows." when the provider is another one or its
   kind, address, key or model changed;
 - "This workflow reads encrypted data, so its AI model must be reached over
   https. Change the model's address in Settings > Models and tools." for a
   plain http model;
 - "This workflow's access to <collections> ended on <date>. Renew it in
-  Settings > Workflows." when the copy expired;
+  Workflows." when the copy expired;
 - "This server's encryption key changed, so this workflow's access to
-  <collections> no longer works. Confirm it again in Settings > Workflows."
+  <collections> no longer works. Confirm it again in Workflows."
   when the
   copy no longer unwraps; the workflow's `key.expired` is then true;
 - "Access to encrypted data was removed during the run." when the copy was
@@ -2411,7 +2439,7 @@ Notifications of key copies, each with `user_id` set:
   `/<account>/settings/encryption`.
 - `workflow_key_ending`, to the owner once when the copy ends within three
   days: "<name> can read <collections> until <day>", body "Renew it in
-  Settings > Workflows to keep it running.", path
+  Workflows to keep it running.", path
   `/<account>/settings/ai?workflow=<id>`.
 - `workflow_key_removed`, to the owner when the collection moves to a new key
   and the copy is deleted: "<name> can no longer read <collection>: they
@@ -2425,7 +2453,7 @@ Notifications of key copies, each with `user_id` set:
   transaction that saves the first one and retitled for each later one:
   "<name> saved <n> change(s) outside encrypted data after reading it".
 
-  Both have the body "Its runs are listed in Settings > Workflows,
+  Both have the body "Its runs are listed in Workflows,
   where editing the workflow can turn this permission off." and the path
   `/<account>/settings/ai?workflow=<id>`, and hold neither the query nor any
   record's text.

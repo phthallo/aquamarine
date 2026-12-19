@@ -79,6 +79,7 @@ pub mod workflow_conditions;
 pub mod workflow_keys;
 pub mod workflow_sessions;
 pub mod workflow_starts;
+pub mod workflow_tries;
 pub mod workflows;
 pub mod working;
 pub mod workspace_picker;

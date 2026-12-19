@@ -205,6 +205,25 @@ async fn with_actions(
 /// Runs of a workflow per page.
 pub(crate) const RUNS_PAGE: i64 = 10;
 
+/// A workflow's latest try (`workflow_tries`), as a run of a conversation is
+/// answered; tries are left out of [`of_workflow`].
+pub(crate) async fn last_try(
+    conn: &mut PgConnection,
+    workflow: Uuid,
+    zone: Tz,
+) -> Result<Option<Value>, ApiError> {
+    let row = sqlx::query(&format!(
+        "SELECT {COLUMNS} FROM ai_runs WHERE workflow_id = $1 AND context ? 'replay' \
+         ORDER BY created_at DESC, id DESC LIMIT 1"
+    ))
+    .bind(workflow)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some(row) = row else { return Ok(None) };
+    let run = AiRun::from_row(&row)?;
+    Ok(with_actions(conn, &[run], zone).await?.pop())
+}
+
 /// A page of a workflow's runs, newest first, older than the run `before`
 /// when given, each as a run of a conversation is answered, with
 /// `asked_by`: the outside client that asked for it, or null.
@@ -216,7 +235,7 @@ pub(crate) async fn of_workflow(
 ) -> Result<Vec<Value>, ApiError> {
     let rows = sqlx::query(&format!(
         "SELECT {COLUMNS}, started_by FROM ai_runs WHERE workflow_id = $1 \
-         AND ($2::uuid IS NULL OR (created_at, id) < \
+         AND NOT context ? 'replay' AND ($2::uuid IS NULL OR (created_at, id) < \
            (SELECT created_at, id FROM ai_runs WHERE id = $2 AND workflow_id = $1)) \
          ORDER BY created_at DESC, id DESC LIMIT {RUNS_PAGE}"
     ))
