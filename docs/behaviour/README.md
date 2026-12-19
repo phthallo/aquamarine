@@ -253,6 +253,7 @@ Documents are grouped by how the user meets them. Each line is one planned docum
 - ai/note-suggestions.md: records the AI proposes from note paragraphs, with blanks for what the text does not say.
 - ai/coding-on-runners.md: a runner making the code change a task asks for in an allowlisted GitHub repository, as a pull request.
 - workflows.md: jobs a member sets up to start at a time, every few hours or when a record changes, with instructions for the AI or one tool; their runs, waiting changes, failures and encrypted notes.
+- workflow-history.md: a workflow's earlier settings with Restore, and workflows exported to and imported from files.
 
 ### Settings
 
@@ -404,6 +405,7 @@ Each kept test in the [test purge](../rewrite/test-purge.md) is linked from the 
 | ai/ai-history | drafted |
 | ai/coding-on-runners | drafted |
 | workflows | drafted |
+| workflow-history | drafted |
 | settings/preferences | drafted |
 | settings/theme | drafted |
 | settings/members | drafted |

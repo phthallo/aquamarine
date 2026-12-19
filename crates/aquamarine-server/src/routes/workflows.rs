@@ -1574,7 +1574,7 @@ async fn update_once<C>(
         .bind(unlocked.id)
         .execute(&mut *tx)
         .await?;
-    let (before, _) = find(&mut tx, ctx, id).await?;
+    let (before, before_out) = find(&mut tx, ctx, id).await?;
     let mut workflow = before.clone();
     if let (true, Some(asked)) = (proposer, &before.proposal) {
         workflow.saves = asked.saves;
@@ -1729,6 +1729,16 @@ async fn update_once<C>(
         read_from_now(&mut tx, workflow.id).await?;
     }
     let (_, out) = find(&mut tx, ctx, id).await?;
+    let full = ctx.session.full();
+    super::workflow_versions::keep(
+        &mut tx,
+        ctx.account.id,
+        workflow.id,
+        &before_out,
+        &out,
+        full,
+    )
+    .await?;
     tx.commit().await?;
     Ok(Json(out))
 }

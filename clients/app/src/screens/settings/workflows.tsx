@@ -1,4 +1,4 @@
-import { batch, createEffect, createMemo, createResource, createSignal, For, on, onCleanup, Show, untrack } from "solid-js";
+import { batch, createEffect, createMemo, createResource, createSignal, For, lazy, on, onCleanup, Show, untrack } from "solid-js";
 import type { Store } from "../../store";
 import type { AiRun, AiServer, AiWebSearch, Device, Provider, RanOn, Workflow, WorkflowAttrs, WorkflowBlocks, WorkflowKey, WorkflowKeyHolder, WorkflowStart, WorkflowTool, WorkflowTrigger, WorkflowWriter } from "../../types";
 import { confirmFullAccess, integrationStarters, scopeKinds, scopeWords, syncedScopes, unreachedKinds, writerReach } from "../../workflow_access";
@@ -21,6 +21,8 @@ import { confirm } from "../confirm";
 import { onDevice, startWorkflowRun } from "../../device_workflows";
 import { blocksHint, blocksProblem, conditionsOf, createBlocksDraft, draftOf, listed, startsOf, WorkflowBlocksForm, type BlocksProblem, type Names } from "./workflow_blocks";
 import { FALLBACK_DAYS, fallbackOn, reaches, waitsForCopy } from "../../workflow_fallback";
+
+const WorkflowHistory = lazy(() => import("./workflow_history"));
 
 // The server pauses a workflow after this many failed runs in a row.
 const FAILURES_TO_PAUSE = 3;
@@ -799,6 +801,7 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
   // One workflow's runs, newest first, in the sheet.
   const runsView = (w: Workflow) => (
     <div class="ai-history-thread">
+      <Show when={!w.extension && !w.proposed_by}><WorkflowHistory store={props.store} workflow={w} saved={replace} /></Show>
       <Show when={w.runs_on !== "device" && !w.proposed_by}><WorkflowTry store={props.store} workflow={w} /></Show>
       <Show when={waitingForDevice(w)}><p class="hint">{DEVICE_REPLY}</p></Show>
       <For each={runs()} fallback={<Show when={!waitingForDevice(w)}><p class="muted">No runs yet</p></Show>}>{(r) => {
@@ -837,6 +840,8 @@ export function Workflows(props: { store: Store; enabled: boolean; servers: AiSe
       <header class="workflows-head">
         <h1>Workflows</h1>
         <Show when={loaded()}><Button onClick={add}>New workflow</Button></Show>
+        {/* After "New workflow", which a closed form gives the focus back to. */}
+        <Show when={loaded()}><Button variant="outline" onClick={() => void import("./workflow_history").then((m) => m.importWorkflows(props.store, load))}>Import</Button></Show>
       </header>
       <Show when={grouped()}><h3>Yours</h3></Show>
       <SettingsList items={ids()} error={error()} retry={load} empty="No workflows yet" label="Workflows" focus={props.focus}>{workflowRow}</SettingsList>

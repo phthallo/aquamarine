@@ -8,6 +8,7 @@ import type { DraftTask, Fact, FollowUp, MemberAnswers, Question, SetupState, Se
 import type { WebSignInProvider, WebSignInStart, Publication, PublicationCheckItem, PublicationSettings, PublishingDomain } from "./types";
 import type { AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiSettings, AiSuggestionAnswer, AiSuggestionRequest, AiWebSearch, JournalSource, NoteComment, NoteCommentData, SuggestionDecision, Workflow, WorkflowAttrs, WorkflowKeyEntry, WorkflowKeyHolder, WorkflowTool, DeviceContextIds, DeviceContextReach, DeviceLoopOffer, DeviceToolCall, DeviceToolResult, DueWorkflow, ProviderKey, Runner } from "./types";
 import type { WorkflowKeyGrant } from "./account_keys";
+import type { WorkflowVersion } from "./workflow_export";
 import type { Sealing } from "./sealing";
 import { filterParams, type SearchFilters } from "./search_filters";
 import { recordRequestFailure, type ServerVersion } from "./diagnostics";
@@ -768,6 +769,8 @@ export class Api {
   // try is kept, for a day.
   tryWorkflow(id: string, on: { on: "last_week" } | { on: "record"; record: "Task" | "Page"; id: string }) { return this.post<{ run_id: string }>(`/workflows/${id}/try`, on); }
   lastTry(id: string) { return this.get<AiRun | null>(`/workflows/${id}/try`); }
+  // Earlier settings, newest first; restoring one is a save of its settings.
+  workflowVersions(id: string) { return this.get<WorkflowVersion[]>(`/workflows/${id}/versions`); }
   // The member's MCP clients that can write records of this kind and were
   // used lately, by name.
   workflowWriters(record: string) { return this.get<{ mcp_writers: string[] }>(`/workflows/writers?record=${encodeURIComponent(record)}`); }

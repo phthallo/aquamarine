@@ -30,6 +30,7 @@ mod sync;
 mod tasks;
 mod view_feeds;
 mod web;
+mod workflow_versions;
 mod working;
 mod workspace;
 
@@ -78,6 +79,7 @@ pub fn all() -> Vec<Case> {
         web::CASES,
         activity::CASES,
         working::CASES,
+        workflow_versions::CASES,
     ]
     .into_iter()
     .flat_map(|cases| cases.iter().copied())

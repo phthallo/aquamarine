@@ -2307,6 +2307,7 @@ logged with origin `agent`, so it starts no workflow.
 - [x] GET /api/v1/workflows/:id/runs (tries are left out)
 - [x] POST /api/v1/workflows/:id/try (`{ on: "last_week" }` or `{ on: "record", record: "Task" | "Page" | "CalendarEvent", id }`; answers 201 `{ run_id }`; see "Workflow tries" below; case `ai/workflows-try`)
 - [x] GET /api/v1/workflows/:id/try (the latest try as a run is answered, or null)
+- [x] GET /api/v1/workflows/:id/versions (Rust only: `[{ id, replaced_at, settings }]`, newest first, the settings each save replaced, for the member's own workflow, 404 for another's; `docs/behaviour/workflow-history.md`; case `workflow_versions/save-pause-restore`)
 - [x] GET /api/v1/workflows/key_holder
 - [x] GET /api/v1/workflows/keys
 - [x] PUT /api/v1/workflows/:id/key
