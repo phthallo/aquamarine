@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import spec from "../src/extensions/spec.json";
 import { extensionStyle, stylePrefixes } from "../src/extensions/style_check";
@@ -36,7 +36,10 @@ function sheets(source: string): string[] {
 // the extension's prefix and style it in its ui.style sheet.
 const KNOWN: Record<string, string[]> = {};
 
-const extensions = readdirSync(community, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
+// community/ also holds agent packs, which are not extensions.
+const extensions = readdirSync(community, { withFileTypes: true })
+  .filter((d) => d.isDirectory() && existsSync(join(community, d.name, "manifest.json")))
+  .map((d) => d.name);
 
 describe("extension classes", () => {
   it("are all styled by the app", () => {

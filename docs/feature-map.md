@@ -100,6 +100,12 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Route:** `go server-stats`
 - **Proof:** `palette.test.tsx`; `node script/drive.mjs go server-stats screenshot /tmp/x.png`
 
+### Agents
+- **Reach:** the sidebar's More group, Agents; the palette's Agents command.
+- **Route:** `go agents`
+- **Behaviour:** [agents screen](behaviour/ai/agents-screen.md).
+- **Proof:** `agents.test.tsx`; contract cases `agents/tiers`, `notifications/interruption-budget-quiets-the-rest`; `node script/drive.mjs go agents screenshot /tmp/x.png`
+
 ### Activity
 - **Reach:** optional sidebar item Activity ("Show hidden"); palette "Go" row; the notifications popover's "All activity" link; the Activity widget's "Open Activity"; MCP `activity_list` and the resource `aquamarine://activity`. Receipts of every change by writer, with filter chips, a "While you were away" chip, search, "Show more", Undo where it can work and a details sheet.
 - **Route:** `go activity`
