@@ -1051,8 +1051,13 @@ async fn report(
             "flow_sessions": flows,
             "tasks_done": done,
         })).collect::<Vec<_>>(),
-        "by_project": week.by_project.iter().map(|(name, minutes, count)| json!({
-            "name": name, "minutes": minutes, "tasks": count,
+        "by_project": week.by_project.iter().map(|p| json!({
+            "project_id": p.id.map(|id| id.to_string()),
+            "name": p.project.name,
+            "keyword": p.project.keyword,
+            "archived": p.project.archived,
+            "minutes": p.minutes,
+            "tasks": p.tasks,
         })).collect::<Vec<_>>(),
         "routine_runs": routine_runs,
     })))

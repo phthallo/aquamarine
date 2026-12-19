@@ -402,8 +402,20 @@ async fn weekly(pool: &PgPool, args: &Value) -> Result<Option<Mail>, Failure> {
         week.focus_minutes(),
         week.completed.len()
     );
-    let line = |(name, minutes, count): &(String, i64, usize)| {
-        format!("{name}: {count} tasks, {minutes} min")
+    let line = |p: &crate::reports::ProjectTime| {
+        let marks: Vec<String> = [
+            p.project.keyword.as_ref().map(|k| format!("#{k}")),
+            p.project.archived.then(|| "archived".to_string()),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        let name = if marks.is_empty() {
+            p.project.name.clone()
+        } else {
+            format!("{} ({})", p.project.name, marks.join(", "))
+        };
+        format!("{name}: {} tasks, {} min", p.tasks, p.minutes)
     };
 
     let mut text = format!("{heading}\n\n{counts}\n");

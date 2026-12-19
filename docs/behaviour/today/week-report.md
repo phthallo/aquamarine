@@ -56,14 +56,14 @@ When the answer arrives, the widget shows a list of figures, each with its label
 Below the list, only when the widget's tile is full size (the widest tile size). In compact and medium tiles these parts are not shown and only the figure list remains:
 
 - **By day.** One bar per day of the week, scaled to the day with the most focus time. The title of a bar reads "<focus> focused, <n> done". The peak day (most focus time, above zero) is highlighted. Each bar shows its minutes and the weekday.
-- **By project.** Shown when tasks were done: project name, minutes (the tasks' lengths), and "<n> task" or "<n> tasks". Tasks without a project are listed as "No project". Sorted by minutes, largest first.
+- **By project.** Shown when tasks were done: project name, minutes (the tasks' lengths), and "<n> task" or "<n> tasks". Tasks without a project are listed as "No project". Each project gets its own row, so two projects with the same name give two rows; the last column also shows the project's keyword ("#thesis") and "Archived" for an archived project, as in "#thesis · 2 tasks". Sorted by minutes, largest first, then by name.
 - **Routines.** Shown when routines were finished: icon and name, the day finished, and how long the run took.
 
 A failed request shows the server's message in place of "Loading" until the next successful read.
 
 ## Weekly email
 
-On Sundays, in each workspace that has finished onboarding, the server sends an email to each member who has "Weekly report on Sunday" on (under "Email" on the Workday tab in settings; each member sets their own, and it is on by default). It is sent once, in the hour starting at 18:00 in the workspace's timezone. The job runs every hour at minute 10. The subject is "Your week: <n> focus sessions, <n> tasks done". The body gives the week's first day, then "<n> focus sessions of 25 min or more, <n> minutes in focus sessions, <n> tasks done.", a line per project, and a link that opens Today.
+On Sundays, in each workspace that has finished onboarding, the server sends an email to each member who has "Weekly report on Sunday" on (under "Email" on the Workday tab in settings; each member sets their own, and it is on by default). It is sent once, in the hour starting at 18:00 in the workspace's timezone. The job runs every hour at minute 10. The subject is "Your week: <n> focus sessions, <n> tasks done". The body gives the week's first day, then "<n> focus sessions of 25 min or more, <n> minutes in focus sessions, <n> tasks done.", a line per project (with its keyword and "archived" in brackets when those apply, as in "Thesis (#thesis): 2 tasks, 55 min"), and a link that opens Today.
 
 The email covers the week that ends on the sending Sunday. With "Week starts" on Monday, that is the week containing the sending date; with Sunday, it is the week that ended the day before (`crates/aquamarine-server/src/reports.rs`, `ending_week_day`).
 

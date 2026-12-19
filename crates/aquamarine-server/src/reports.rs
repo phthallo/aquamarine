@@ -36,8 +36,8 @@ pub(crate) struct Week {
     /// Date, focus minutes, flow sessions, tasks done.
     pub by_day: Vec<(NaiveDate, i64, usize, usize)>,
     pub peak_day: Option<NaiveDate>,
-    /// Project name, task minutes, task count; most minutes first.
-    pub by_project: Vec<(String, i64, usize)>,
+    /// Done tasks' minutes and count by project; most minutes first.
+    pub by_project: Vec<ProjectTime>,
     pub flow_efficiency: i64,
     /// Sessions started this week that were never ended, so not counted.
     pub unended: i64,
@@ -110,7 +110,7 @@ pub(crate) async fn week(
         .await?,
     )?;
     let project_ids: Vec<Uuid> = completed.iter().filter_map(|t| t.f.project_id).collect();
-    let project_names = project_names(conn, &project_ids).await?;
+    let project_labels = project_labels(conn, &project_ids).await?;
 
     let runs = sqlx::query(
         "SELECT id, routine_id, started_at, finished_at FROM routine_runs WHERE account_id = $1 \
@@ -149,23 +149,12 @@ pub(crate) async fn week(
     }
     let peak_day = peak.filter(|p| p.1 > 0).map(|p| p.0);
 
-    let mut by_project: Vec<(String, i64, usize)> = Vec::new();
-    for task in &completed {
-        let name = task
-            .f
-            .project_id
-            .and_then(|id| project_names.get(&id).cloned())
-            .unwrap_or_else(|| "No project".to_string());
-        let minutes = task.effective_duration(ws);
-        match by_project.iter_mut().find(|p| p.0 == name) {
-            Some(group) => {
-                group.1 += minutes;
-                group.2 += 1;
-            }
-            None => by_project.push((name, minutes, 1)),
-        }
-    }
-    by_project.sort_by_key(|p| -p.1);
+    let by_project = week_projects(
+        completed
+            .iter()
+            .map(|t| (t.f.project_id, t.effective_duration(ws))),
+        &project_labels,
+    );
 
     let flow_seconds: f64 = sessions.iter().filter(|s| Week::flow(s)).map(|s| s.1).sum();
     let hours = preferences::integer(&preferences::get(prefs, "work_end"))
@@ -205,19 +194,6 @@ pub(crate) async fn week(
         by_project,
         flow_efficiency,
     })
-}
-
-async fn project_names(
-    conn: &mut PgConnection,
-    ids: &[Uuid],
-) -> Result<HashMap<Uuid, String>, sqlx::Error> {
-    sqlx::query("SELECT id, name FROM projects WHERE id = ANY($1)")
-        .bind(ids)
-        .fetch_all(&mut *conn)
-        .await?
-        .iter()
-        .map(|row| Ok((row.try_get("id")?, row.try_get("name")?)))
-        .collect()
 }
 
 /// `GET /reports/time`: where time went from `from` to `to`, both local
@@ -276,6 +252,53 @@ async fn project_labels(
             ))
         })
         .collect()
+}
+
+/// Labels each (project id, minutes, tasks) group, most minutes first, then
+/// by name, then by id so same-named rows keep their order.
+fn project_rows(
+    groups: impl Iterator<Item = (Option<Uuid>, i64, usize)>,
+    names: &HashMap<Uuid, ProjectLabel>,
+) -> Vec<ProjectTime> {
+    let mut rows: Vec<ProjectTime> = groups
+        .map(|(id, minutes, tasks)| ProjectTime {
+            id,
+            project: id
+                .and_then(|id| names.get(&id).cloned())
+                .unwrap_or_else(|| ProjectLabel {
+                    name: "No project".to_string(),
+                    keyword: None,
+                    archived: false,
+                }),
+            minutes,
+            tasks,
+        })
+        .collect();
+    rows.sort_by(|a, b| {
+        b.minutes
+            .cmp(&a.minutes)
+            .then_with(|| a.project.name.cmp(&b.project.name))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    rows
+}
+
+/// The weekly report's projects: each done task's length under its project.
+fn week_projects(
+    done: impl Iterator<Item = (Option<Uuid>, i64)>,
+    names: &HashMap<Uuid, ProjectLabel>,
+) -> Vec<ProjectTime> {
+    let mut groups: Vec<(Option<Uuid>, i64, usize)> = Vec::new();
+    for (project, minutes) in done {
+        match groups.iter_mut().find(|g| g.0 == project) {
+            Some(group) => {
+                group.1 += minutes;
+                group.2 += 1;
+            }
+            None => groups.push((project, minutes, 1)),
+        }
+    }
+    project_rows(groups.into_iter(), names)
 }
 
 /// A stretch of time counted for a task (or none), on a local date.
@@ -394,27 +417,12 @@ fn tally(
             }
         }
     }
-    let mut by_project: Vec<ProjectTime> = by_project
-        .into_iter()
-        .map(|(id, seconds, tasks)| ProjectTime {
-            id,
-            project: id
-                .and_then(|id| names.get(&id).cloned())
-                .unwrap_or_else(|| ProjectLabel {
-                    name: "No project".to_string(),
-                    keyword: None,
-                    archived: false,
-                }),
-            minutes: minutes(seconds),
-            tasks: tasks.len(),
-        })
-        .collect();
-    by_project.sort_by(|a, b| {
-        b.minutes
-            .cmp(&a.minutes)
-            .then_with(|| a.project.name.cmp(&b.project.name))
-            .then_with(|| a.id.cmp(&b.id))
-    });
+    let by_project = project_rows(
+        by_project
+            .into_iter()
+            .map(|(id, seconds, tasks)| (id, minutes(seconds), tasks.len())),
+        names,
+    );
     let mut by_tag: Vec<(String, i64)> = by_tag
         .into_iter()
         .map(|(tag, seconds)| (tag, minutes(seconds)))
@@ -854,6 +862,46 @@ mod tests {
         assert_eq!(
             report.by_tag,
             [("uni".to_string(), 105), ("writing".to_string(), 75)]
+        );
+    }
+
+    #[test]
+    fn the_weekly_report_keeps_two_projects_with_one_name_apart() {
+        let (thesis, old) = (Uuid::new_v4(), Uuid::new_v4());
+        let label = |keyword: Option<&str>, archived| ProjectLabel {
+            name: "Thesis".to_string(),
+            keyword: keyword.map(str::to_string),
+            archived,
+        };
+        let names = HashMap::from([
+            (thesis, label(Some("thesis"), false)),
+            (old, label(None, true)),
+        ]);
+        let done = [
+            (Some(thesis), 30),
+            (Some(old), 45),
+            (None, 20),
+            (Some(thesis), 25),
+        ];
+        let rows = week_projects(done.into_iter(), &names);
+        let row = |id, project, minutes, tasks| ProjectTime {
+            id,
+            project,
+            minutes,
+            tasks,
+        };
+        let none = ProjectLabel {
+            name: "No project".to_string(),
+            keyword: None,
+            archived: false,
+        };
+        assert_eq!(
+            rows,
+            [
+                row(Some(thesis), label(Some("thesis"), false), 55, 2),
+                row(Some(old), label(None, true), 45, 1),
+                row(None, none, 20, 1),
+            ]
         );
     }
 

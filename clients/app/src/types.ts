@@ -428,7 +428,8 @@ export interface Report {
   routines_finished: number;
   peak_day: string | null;
   by_day: ReportDay[];
-  by_project: { name: string; minutes: number; tasks: number }[];
+  // Two projects may share a name; keyword is unique and archived marks an old one.
+  by_project: { project_id: string | null; name: string; keyword: string | null; archived: boolean; minutes: number; tasks: number }[];
   routine_runs: { id: string; routine_id: string; name: string; icon: string | null; finished_at: string; actual_seconds: number }[];
 }
 

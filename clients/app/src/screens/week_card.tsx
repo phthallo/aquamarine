@@ -77,7 +77,7 @@ export function WeekCard(props: { store: Store; detailed?: boolean }) {
                 <table>
                   <tbody>
                     <For each={r().by_project}>{(row) => (
-                      <tr><td>{row.name}</td><td>{fmtMinutes(row.minutes) || "0 min"}</td><td class="muted">{row.tasks} {row.tasks === 1 ? "task" : "tasks"}</td></tr>
+                      <tr><td>{row.name}</td><td>{fmtMinutes(row.minutes) || "0 min"}</td><td class="muted">{[row.keyword ? `#${row.keyword}` : "", row.archived ? "Archived" : "", `${row.tasks} ${row.tasks === 1 ? "task" : "tasks"}`].filter(Boolean).join(" · ")}</td></tr>
                     )}</For>
                   </tbody>
                 </table>

@@ -125,10 +125,18 @@ describe("week widgets", () => {
     const report = {
       week: { start: "2026-11-02", end: "2026-11-08", previous: "2026-10-26", next: "2026-11-09" }, empty: false,
       focus_minutes: 160, flow_sessions: 3, tasks_done: 11, flow_efficiency: 18, unended_sessions: 1, routines_finished: 2, peak_day: null,
-      by_day: [], by_project: [], routine_runs: []
+      by_day: [],
+      by_project: [
+        { project_id: "p1", name: "Thesis", keyword: "thesis", archived: false, minutes: 55, tasks: 2 },
+        { project_id: "p2", name: "Thesis", keyword: null, archived: true, minutes: 45, tasks: 1 }
+      ],
+      routine_runs: []
     };
     const { container, done } = await mountWidget("week-report", { report });
     await wait();
+    expect([...container.querySelectorAll("table tr")].map((tr) => [...tr.querySelectorAll("td")].map((td) => td.textContent))).toEqual([
+      ["Thesis", "55 min", "#thesis · 2 tasks"], ["Thesis", "45 min", "Archived · 1 task"]
+    ]);
     expect([...container.querySelectorAll(".week-figures > div")].map((row) => [row.querySelector("dt")!.textContent, row.querySelector("dd")!.textContent])).toEqual([
       ["Time in focus sessions", "2 h 40 min"], ["Sessions of 25 min or more", "3"], ["Tasks done", "11"], ["Work hours spent in focus sessions", "18%"],
       ["Sessions never ended, not counted", "1"], ["Routines finished", "2"]
