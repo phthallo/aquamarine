@@ -467,8 +467,12 @@ pub(super) async fn own_tools(
 ) -> Result<Vec<Tool>, ApiError> {
     let mut tools = Vec::new();
     for tool in workspace::tools() {
-        // Only an agent's run hands work on (`handing_off`).
-        if workspace::MCP_TOOLS.contains(&tool.name) || tool.name == workspace::handoff::TOOL {
+        // Only an agent's run hands work on (`handing_off`), and only the
+        // Self-tuning job proposes a tuning.
+        if workspace::MCP_TOOLS.contains(&tool.name)
+            || tool.name == workspace::handoff::TOOL
+            || tool.name == super::self_tuning::TOOL
+        {
             continue;
         }
         let sealed = match SEALED_TEXT_TOOLS.iter().find(|(n, _)| *n == tool.name) {

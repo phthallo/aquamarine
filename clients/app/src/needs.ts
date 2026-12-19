@@ -16,7 +16,8 @@ import { askLater } from "./ask_later";
 export function proposalSets(store: Store): AiAction[][] {
   const sets = new Map<string, AiAction[]>();
   for (const action of store.ai.proposals) {
-    if (action.agent?.tier === "suggest") continue;
+    // A tuning proposal has no note to show in, so it always asks.
+    if (action.agent?.tier === "suggest" && action.tool !== "workflows_tune") continue;
     const into = mergedInto(action);
     if (action.review?.held && !into) continue;
     const key = into ?? action.run_id ?? action.id;

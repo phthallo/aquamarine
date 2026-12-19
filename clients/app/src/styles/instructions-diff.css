@@ -1,0 +1,24 @@
+/* InstructionsDiff (ui/instructions-diff.tsx), on the code surface that
+   fenced code in notes uses. Text stays --ink on both tints; the signs use
+   --danger and --ok, which keep 4.5:1 on their tint in both themes. */
+.uc-idiff {
+  margin: 6px 0 0;
+  padding: 8px 0;
+  background: var(--surface);
+  border-radius: var(--radius);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  color: var(--ink);
+  overflow-x: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.uc-idiff-line { display: flex; gap: 8px; padding: 0 12px; }
+.uc-idiff-sign { flex: none; width: 1ch; color: var(--ink-3); user-select: none; }
+.uc-idiff-text { min-width: 0; }
+.uc-idiff-line[data-sign="-"] { background: var(--danger-bg); }
+.uc-idiff-line[data-sign="-"] .uc-idiff-text { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--danger) 60%, transparent); }
+.uc-idiff-line[data-sign="-"] .uc-idiff-sign { color: var(--danger); }
+.uc-idiff-line[data-sign="+"] { background: var(--ok-bg); }
+.uc-idiff-line[data-sign="+"] .uc-idiff-sign { color: var(--ok); }

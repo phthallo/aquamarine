@@ -1,6 +1,6 @@
 # Agents working together
 
-This document covers how a member's agents work together: Handoffs (built), Self-tuning and Ask in place (not built yet). For one agent's tier, share and report, see the [agents screen](agents-screen.md).
+This document covers how a member's agents work together: Handoffs and Self-tuning (built), and Ask in place (not built yet). For one agent's tier, share and report, see the [agents screen](agents-screen.md).
 
 ## Handoffs
 
@@ -64,7 +64,43 @@ A handoff writes no notifications of its own.
 
 ## Self-tuning
 
-Not built yet.
+### Summary
+
+Self-tuning is a team agent the member installs from the agents gallery. When the member keeps dismissing one workflow's changes, it proposes new instructions for that workflow. The proposal always waits in Needs you, whatever Self-tuning's tier, and the Auto offer never covers it.
+
+### The simple case
+
+Over a week the member dismisses five change sets from the agent Inbox sorter. The title names the agent, or the workflow when no agent owns it. Needs you then shows a card from "Tune dismissed workflows" titled "Inbox sorter · dismissed 5 times in 14 days". Under the title, the old and new instructions are shown line by line in mono: removed lines start with − on a red tint and are struck through, and added lines start with + on a green tint. Accept saves the new instructions. Dismiss leaves the workflow as it was.
+
+### The interaction, event by event
+
+#### What starts a tuning
+
+Dismissing a change checks the workflow whose run made it. A tuning is queued when all of these hold:
+
+- in the last 14 days, the member dismissed changes from 5 or more of the workflow's runs, and took none of the changes in those runs;
+- the workflow has instructions only: not a fixed tool or steps, not an extension's workflow, not a proposal, and not Self-tuning's own;
+- no tuning proposal for the workflow is waiting, and none was made in the last 14 days. Only dismissals after the last tuning count.
+
+The job does nothing when the member has no Self-tuning agent, when its tier is Off, or when background work is paused.
+
+#### What it proposes
+
+- **AI on:** Self-tuning's model (the member's chosen model when it has none) gets the workflow's instructions and the kinds of change dismissed, with counts, such as "new tasks (4), task edits (2)". It never gets the text of the records. It answers with the full new instructions, using the cheap model and at most 600 output tokens.
+- **AI off,** or when the model's answer is empty, unchanged or too long: a rule line is added after the instructions, such as "Propose fewer of these; 5 were dismissed: new tasks (4), task edits (2)."
+
+When the instructions would pass 4,000 characters, nothing is proposed. A rule-line proposal reached no model, so the member can accept it with AI off. One the model wrote needs AI on, as other AI changes do.
+
+#### Accepting and undoing
+
+Accept saves the instructions the way the workflow editor does. The old settings are kept as a [version](../workflow-history.md), and copies of keys the workflow held are deleted. Accept is refused when the workflow's instructions changed after the proposal was made, or when the workflow is no longer instructions-only.
+
+Undo in Activity puts the old instructions back, also as a new version. Undo is refused when the instructions were edited after the accept.
+
+### Edge cases
+
+- Dismissing a whole set queues the check once for each change, and the job runs at most once per workflow.
+- When Self-tuning is on Suggest, its proposal still shows in Needs you, because it has no note to show in.
 
 ## Ask in place
 

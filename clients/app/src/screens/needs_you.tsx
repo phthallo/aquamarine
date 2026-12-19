@@ -25,6 +25,7 @@ import { Button } from "~/ui/button";
 import { ChangeSet } from "~/ui/change-set";
 import { EmptyState } from "~/ui/empty-state";
 import { IconButton } from "~/ui/icon-button";
+import { InstructionsDiff } from "~/ui/instructions-diff";
 import { MoreMenu } from "./settings/row";
 
 import "../styles/needs_you.css";
@@ -234,6 +235,9 @@ function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[]; held
           <li class="needs-change" data-status={a.status}>{tick}
             <span class="needs-change-text">{summaryText(a)}
               <Show when={first().booking && bookingMessage(a)}>{(text) => <VisitorMessage text={text()} />}</Show>
+              <Show when={a.tool === "workflows_tune"}>
+                <InstructionsDiff before={String(a.arguments.before ?? "")} after={String(a.arguments.instructions ?? "")} />
+              </Show>
             </span>
           </li>
         )} />

@@ -1747,6 +1747,9 @@ async fn revert(
             calendar::destroy_event(conn, changes, account, ws.zone, &id, None).await?;
         }
         Some("recreate_event") => recreate_event(conn, ws, changes, undo, &attrs).await?,
+        Some(super::self_tuning::UNDO) => {
+            super::self_tuning::revert(conn, ws, undo).await?;
+        }
         // A merge's parts, last first.
         Some(merges::MANY) => {
             for step in undo["steps"].as_array().into_iter().flatten().rev() {

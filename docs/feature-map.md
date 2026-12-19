@@ -121,6 +121,12 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 ### Agent handoffs
 - **Behaviour:** [agents working together](behaviour/ai/agents.md).
 
+### Self-tuning
+- **Reach:** Today, the Needs you tab: a card "<workflow> · dismissed N times in 14 days" with the instructions diff, from the Self-tuning agent (agents gallery, team).
+- **Route:** `go today`
+- **Behaviour:** [agents working together](behaviour/ai/agents.md#self-tuning).
+- **Proof:** `instructions_diff.test.tsx`; contract case `agents/self-tuning`
+
 ### Activity
 - **Reach:** optional sidebar item Activity ("Show hidden"); palette "Go" row; the notifications popover's "All activity" link; the Activity widget's "Open Activity"; MCP `activity_list` and the resource `aquamarine://activity`. Receipts of every change by writer, with filter chips, a "While you were away" chip, search, "Show more", Undo where it can work and a details sheet.
 - **Route:** `go activity`

@@ -103,7 +103,7 @@ pub fn router() -> Router<AppState> {
 }
 
 const NAME_LIMIT: usize = 80;
-const INSTRUCTIONS_LIMIT: usize = 4_000;
+pub(crate) const INSTRUCTIONS_LIMIT: usize = 4_000;
 /// SQL for whether the workflow `w` reaches no model: one tool, or steps
 /// that are all tools.
 pub(crate) const MODEL_FREE: &str = "(w.tool IS NOT NULL OR (w.steps IS NOT NULL \
@@ -1906,6 +1906,62 @@ async fn update_once<C>(
     .await?;
     tx.commit().await?;
     Ok(Json(out))
+}
+
+/// Sets the instructions of workflow `id` to `instructions`, as a save
+/// from the editor would, when they still read `before`: an accepted
+/// tuning (`self_tuning`) or its undo. Answers the workflow's name.
+pub(crate) async fn set_instructions(
+    conn: &mut PgConnection,
+    ws: &super::tasks::Ws,
+    id: &str,
+    before: &str,
+    instructions: &str,
+) -> Result<String, ApiError> {
+    let changed = || {
+        params::invalid(&["The workflow's instructions changed since. Dismiss this.".to_string()])
+    };
+    let owner: Uuid = sqlx::query_scalar(
+        "SELECT user_id FROM workflows WHERE id::text = $1 AND account_id = $2 FOR UPDATE",
+    )
+    .bind(id)
+    .bind(ws.account_id)
+    .fetch_optional(&mut *conn)
+    .await?
+    .ok_or_else(ApiError::not_found)?;
+    let (workflow, before_out) = find_in(conn, ws.account_id, owner, ws.zone, None, id).await?;
+    if workflow.tool.is_some()
+        || workflow.steps.is_some()
+        || workflow.extension.is_some()
+        || workflow.proposal.is_some()
+        || workflow.instructions.as_deref() != Some(before)
+    {
+        return Err(changed());
+    }
+    let instructions = instructions.trim();
+    if instructions.is_empty() || instructions.chars().count() > INSTRUCTIONS_LIMIT {
+        return Err(params::invalid(&[format!(
+            "Instructions must be 1 to {INSTRUCTIONS_LIMIT} characters"
+        )]));
+    }
+    sqlx::query("UPDATE workflows SET instructions = $2, updated_at = $3 WHERE id = $1")
+        .bind(workflow.id)
+        .bind(instructions)
+        .bind(time::now())
+        .execute(&mut *conn)
+        .await?;
+    let keyed: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM workflow_keys WHERE workflow_id = $1)")
+            .bind(workflow.id)
+            .fetch_one(&mut *conn)
+            .await?;
+    if keyed {
+        workflow_keys::delete_of_workflow(conn, workflow.id).await?;
+    }
+    let (_, out) = find_in(conn, ws.account_id, owner, ws.zone, None, id).await?;
+    super::workflow_versions::keep(conn, ws.account_id, workflow.id, &before_out, &out, true)
+        .await?;
+    Ok(workflow.name)
 }
 
 /// `PUT /workflows/:id/integrations/:provider` with `access` `full` or

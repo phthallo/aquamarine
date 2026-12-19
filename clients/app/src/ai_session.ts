@@ -849,7 +849,8 @@ const CORE: Record<string, [string, string]> = {
   routines_start: ["Start", "routine"], routines_advance: ["Advance", "routine"], routines_defer: ["Defer", "routine step"],
   routines_abandon: ["Stop", "routine"], routines_create: ["Add", "routine"], workflows_create: ["Add", "workflow"],
   views_create: ["Add", "saved view"],
-  notes_merge: ["Merge", "note"], tasks_merge: ["Merge", "task"], tags_merge: ["Merge", "tag"]
+  notes_merge: ["Merge", "note"], tasks_merge: ["Merge", "task"], tags_merge: ["Merge", "tag"],
+  workflows_tune: ["Change", "workflow"]
 };
 const VERBS: Record<string, string> = { create: "Add", add: "Add", update: "Change", edit: "Change", delete: "Delete", remove: "Remove" };
 

@@ -1350,6 +1350,7 @@ async fn reject_action(
         // Last: `forget_sealed_text` writes back the arguments as they were.
         forget_keyed(conn, &[skip.id]).await?;
     }
+    super::self_tuning::after_dismissal(conn, action.ai_run_id).await?;
     Ok(())
 }
 

@@ -1,0 +1,23 @@
+{
+  "slug": "self-tuning",
+  "name": "Self-tuning",
+  "kind": "team",
+  "description": "New instructions for agents whose changes you keep dismissing",
+  "tier": "ask",
+  "workflows": [
+    {
+      "id": "tune_dismissed_workflows",
+      "purpose": "run “Tune dismissed workflows”",
+      "name": "Tune dismissed workflows",
+      "instructions": "When the owner dismisses 5 change sets of one workflow in 14 days, propose new instructions for it that ask for fewer changes of the kinds dismissed. Read only the instructions and the kinds of change, never the records. Never save the new instructions without asking.",
+      "tool": null,
+      "tool_arguments": null,
+      "saves": false,
+      "fetches": false,
+      "runs_on": "server",
+      "conditions": null,
+      "trigger": "manual",
+      "starts": []
+    }
+  ]
+}

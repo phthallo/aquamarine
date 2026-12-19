@@ -12,6 +12,7 @@ pub const CASES: &[Case] = &[
     case("agents/assignment-starts-their-workflow", assignment_starts),
     case("agents/tiers", tiers),
     case("agents/handoffs", handoffs),
+    case("agents/self-tuning", self_tuning),
 ];
 
 /// The workflow that acts for `agent` on tasks assigned to it.
@@ -59,6 +60,125 @@ fn run_change(
         .bind(tool)
         .bind(arguments),
     )
+}
+
+/// The member dismisses 5 change sets of Sorter's workflow: Self-tuning,
+/// on Auto, proposes new instructions that wait for the member. Its model
+/// can't be reached here, so the proposal is the rule line. Accepting it
+/// saves the instructions and keeps the old ones as a version; Undo puts
+/// them back. Another dismissal doesn't propose a second tuning.
+fn self_tuning(env: &Env) -> Outcome {
+    let (ws, _) = with_model(env)?;
+    let tuner = add_agent(&ws, json!({ "name": "Self-tuning", "slug": "self-tuning" }))?;
+    // As the agents gallery installs the pack: the agent, then its workflow.
+    ws.create(
+        "/workflows",
+        json!({ "name": "Tune dismissed workflows", "instructions": "Tune.", "saves": false,
+                "agent_id": tuner }),
+    )?;
+    ws.put(&format!("/agents/{tuner}/tiers"), json!({ "tier": "auto" }))?
+        .same("/tier", json!("auto"))?;
+    let sorter = add_agent(&ws, json!({ "name": "Sorter", "instructions": "Sort." }))?;
+    let workflow = agent_workflow(&ws, &sorter)?;
+    let before: String = env.scalar(
+        sqlx::query_scalar("SELECT instructions FROM workflows WHERE id = $1").bind(workflow),
+    )?;
+    let dismiss = |n: usize| -> Outcome {
+        let change = run_change(
+            &ws,
+            workflow,
+            json!({ "unattended": true, "saves": false }),
+            "tasks_create",
+            json!({ "title": format!("Idea {n}") }),
+        )?;
+        ws.post(&format!("/ai/actions/{change}/reject"), json!({}))?
+            .ok()?;
+        Ok(())
+    };
+    let tunings = || -> Result<Vec<Value>, String> {
+        env.scalar(
+            sqlx::query_scalar(
+                "SELECT COALESCE(jsonb_agg(jsonb_build_object('id', id, 'status', status, \
+                 'summary', summary, 'arguments', arguments)), '[]'::jsonb) \
+                 FROM ai_actions WHERE tool = 'workflows_tune' AND account_id = $1",
+            )
+            .bind(ws.account_id),
+        )
+        .map(|all: Value| all.as_array().cloned().unwrap_or_default())
+    };
+    for n in 0..4 {
+        dismiss(n)?;
+    }
+    let queued: i64 = env.scalar(sqlx::query_scalar(
+        "SELECT count(*) FROM queue_jobs WHERE kind = 'SelfTuneJob'",
+    ))?;
+    if queued != 0 {
+        return Err(format!("{queued} tunings queued after 4 dismissed sets"));
+    }
+    dismiss(4)?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let tuning = loop {
+        if let Some(found) = tunings()?.pop() {
+            break found;
+        }
+        if std::time::Instant::now() > deadline {
+            return Err("no tuning was proposed after 5 dismissed sets".into());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    };
+    let after = format!("{before}\n\nPropose fewer of these; 5 were dismissed: new tasks (5).");
+    let expected = json!({
+        "status": "proposed",
+        "summary": "Sorter · dismissed 5 times in 14 days",
+        "arguments": { "id": workflow.to_string(), "instructions": after, "before": before },
+    });
+    if tuning["status"] != expected["status"]
+        || tuning["summary"] != expected["summary"]
+        || tuning["arguments"] != expected["arguments"]
+    {
+        return Err(format!("the tuning is {tuning}, not {expected}"));
+    }
+    // Waiting already, another dismissal proposes nothing more.
+    dismiss(5)?;
+    run_job(
+        env,
+        "SelfTuneJob",
+        json!({ "workflow": workflow.to_string() }),
+    )?;
+    if tunings()?.len() != 1 {
+        return Err(format!("tunings: {:?}", tunings()?));
+    }
+
+    // No model wrote the rule line, so it can be taken with AI off.
+    env.exec(sqlx::query("UPDATE users SET ai_enabled = false WHERE id = $1").bind(ws.user_id))?;
+    let id = uuid(tuning["id"].as_str().unwrap_or_default())?;
+    let (status, error) = applied(&ws, id)?;
+    let instructions = |label: &str, want: &str| -> Outcome {
+        let now: String = env.scalar(
+            sqlx::query_scalar("SELECT instructions FROM workflows WHERE id = $1").bind(workflow),
+        )?;
+        if now != want {
+            return Err(format!("{label}, the instructions read {now:?}"));
+        }
+        Ok(())
+    };
+    if status != "applied" {
+        return Err(format!("accepting the tuning: {status} {error:?}"));
+    }
+    instructions("accepted", &after)?;
+    let kept: Option<String> = env.scalar(
+        sqlx::query_scalar(
+            "SELECT (SELECT settings->>'instructions' FROM workflow_versions \
+             WHERE workflow_id = $1 ORDER BY created_at LIMIT 1)",
+        )
+        .bind(workflow),
+    )?;
+    if kept.as_deref() != Some(before.as_str()) {
+        return Err(format!("the kept version holds {kept:?}"));
+    }
+    ws.post(&format!("/ai/actions/{id}/undo"), json!({}))?
+        .ok()?;
+    instructions("undone", &before)
 }
 
 /// Until dropped, every AI run job the queue gets starts an hour later, so

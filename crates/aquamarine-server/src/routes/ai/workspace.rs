@@ -148,6 +148,7 @@ pub(super) const AI_TOOLS: &[&str] = &[
     super::merges::TASKS_MERGE,
     super::merges::TAGS_MERGE,
     handoff::TOOL,
+    super::self_tuning::TOOL,
 ];
 /// Tells the member a run works for something, as a notification; it
 /// changes nothing in the workspace.
@@ -860,6 +861,13 @@ pub(super) fn tools() -> Vec<Tool> {
                 "into": { "type": "string", "description": "The tag that stays, without #" },
             }),
             &["from", "into"],
+        ),
+        tool(
+            super::self_tuning::TOOL,
+            "write:settings",
+            super::self_tuning::DESCRIPTION,
+            super::self_tuning::input_schema(),
+            &["id", "instructions", "before"],
         ),
     ]
 }
@@ -2173,6 +2181,11 @@ async fn result(
         }
         super::merges::NOTES_MERGE | super::merges::TASKS_MERGE | super::merges::TAGS_MERGE => {
             super::merges::apply(conn, ws, keys, writes, name, args).await?
+        }
+        super::self_tuning::TOOL => {
+            let (reply, undo) = super::self_tuning::apply(conn, ws, args).await?;
+            writes.undo = Some(undo);
+            reply
         }
         "notes_move" => {
             let page = find_id(conn, "pages", account, &id).await?;

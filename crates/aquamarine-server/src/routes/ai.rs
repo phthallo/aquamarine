@@ -34,6 +34,7 @@ mod references;
 pub(crate) mod reviewer;
 pub(crate) mod rule_passes;
 pub mod runs;
+pub(crate) mod self_tuning;
 pub mod servers;
 pub mod settings;
 mod stream;
