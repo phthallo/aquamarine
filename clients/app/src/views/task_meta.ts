@@ -1,3 +1,4 @@
+import { createSignal } from "solid-js";
 import type { FocusSession, Project, Task } from "../types";
 import { dayLabel, fmtDay, fmtMinutes, fmtTime } from "../format";
 import { dayOf } from "../zone";
@@ -15,6 +16,16 @@ export function isSnoozed(task: Task, now = Date.now()) {
 // that is done, or that this device doesn't have, doesn't block.
 export function openBlockers(task: Task, find: (id: string) => Task | undefined) {
   return (task.blocked_by || []).map(find).filter((t): t is Task => !!t && t.status !== "done");
+}
+
+// The records AI work is on now, by id, with the writer's name: filled by
+// working.ts while Today or the Working now widget shows.
+export const [workingOn, setWorkingOn] = createSignal<ReadonlyMap<string, string>>(new Map());
+
+// "AI is on it" for a task or note a run is working on; null otherwise.
+export function workingMeta(id: string): string | null {
+  const writer = workingOn().get(id);
+  return writer ? `${writer} is on it` : null;
 }
 
 // How many done tasks an estimate looks through, as the server's autoplan.

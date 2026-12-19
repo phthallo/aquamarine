@@ -9,6 +9,9 @@ import { inTauri } from "./platform";
 import type { DeviceLoopOffer, DeviceTool, DeviceToolCall, DeviceToolResult, ProviderKey } from "./types";
 import { wasmReady } from "./wasm";
 import { reader_body, reader_failed, reader_notes } from "./wasm/aquamarine_wasm.js";
+// Loaded with this module rather than on its own: alone, the build's chunk
+// merging puts it in a chunk loaded at startup.
+export { draftingApi } from "./drafts";
 
 // `agent::MAX_STEPS`: the server refuses tool calls after this many requests.
 const MAX_STEPS = 10;
@@ -38,14 +41,6 @@ class ProviderError extends Error {
 
 const blank = (text: unknown) => typeof text !== "string" || !text.trim();
 const asText = (value: unknown) => (typeof value === "string" ? value : value == null ? "" : JSON.stringify(value));
-
-// "\n\nNow is Sunday 15 November 2026, 13:40.", as `agent::now_line`.
-export function nowLine(timeZone: string | undefined, at = new Date()) {
-  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-GB", {
-    timeZone, weekday: "long", day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23"
-  }).formatToParts(at).map((p) => [p.type, p.value]));
-  return `\n\nNow is ${parts.weekday} ${parts.day} ${parts.month} ${parts.year}, ${parts.hour}:${parts.minute}.`;
-}
 
 // The last message's last block carries a cache mark, as on the server.
 function marked(transcript: Message[], mark: object): Message[] {
@@ -185,6 +180,20 @@ function errorText(e: unknown) {
 
 const ended = (e: unknown) => e instanceof ApiError && e.status === 409;
 
+// The runs this device drives, by id, so Stop can end the one asked for
+// without waiting for its provider request to answer.
+const driving = new Map<string, AbortController>();
+
+// Ends a run this device drives, after the server has stopped it: the
+// request in flight is abandoned and nothing more is sent.
+export function stopDeviceRun(runId: string) {
+  driving.get(runId)?.abort();
+}
+
+function stoppable(fetchFn: ProviderFetch, stop: AbortSignal): ProviderFetch {
+  return (url, init) => fetchFn(url, { ...init, signal: init.signal ? AbortSignal.any([init.signal, stop]) : stop });
+}
+
 // `agent::read_into_notes`: outside text the server sent goes to a reader
 // request with no tools, whose notes take the result's place. A provider
 // failure leaves the note that says so.
@@ -211,25 +220,31 @@ export async function driveDeviceRun(api: Api, offer: DeviceLoopOffer, userText:
   const used = { endpoint: "" };
   let unreachable: string | null = null;
   let end: { reply: string | null; failed: boolean; error: string | null };
+  const stop = new AbortController();
+  driving.set(offer.run_id, stop);
   try {
-    end = await loop(api, offer, userText, used);
+    end = await loop(api, offer, userText, used, stop.signal);
   } catch (e) {
     // Stopped by the member, or failed by the server.
-    if (ended(e)) return { unreachable };
+    if (ended(e) || stop.signal.aborted) return { unreachable };
     end = { reply: null, failed: true, error: errorText(e) };
     if (e instanceof ProviderError && e.unreachable) unreachable = used.endpoint;
+  } finally {
+    driving.delete(offer.run_id);
   }
+  // A stop that came as the last answer arrived: the server has ended it.
+  if (stop.signal.aborted) return { unreachable };
   await api.finishDeviceRun(offer.run_id, end).catch(() => {
     // Already ended, or the server fails it after 15 idle minutes.
   });
   return { unreachable };
 }
 
-async function loop(api: Api, offer: DeviceLoopOffer, userText: string, used: { endpoint: string }) {
+async function loop(api: Api, offer: DeviceLoopOffer, userText: string, used: { endpoint: string }, stop: AbortSignal) {
   if (!offer.provider_id) throw new ProviderError("No AI model is set up. Add one in Settings > Models and tools.");
   const key = await api.aiProviderKey(offer.provider_id);
   used.endpoint = key.base_url.replace(/\/+$/, "");
-  const fetchFn = await providerFetch(api);
+  const fetchFn = stoppable(await providerFetch(api), stop);
   const transcript: Message[] = [{ role: "user", content: userText }];
   let said = "";
   for (let step = 0; step < MAX_STEPS; step++) {
@@ -242,6 +257,7 @@ async function loop(api: Api, offer: DeviceLoopOffer, userText: string, used: { 
     transcript.push(turn.message);
     if (!blank(turn.text)) said = turn.text;
     const sent = turn.calls.slice(0, CALLS_PER_REQUEST);
+    stop.throwIfAborted();
     const { results } = await api.deviceToolCalls(offer.run_id, sent);
     const read: DeviceToolResult[] = [];
     for (const r of results) read.push(await readIntoNotes(fetchFn, key, r));

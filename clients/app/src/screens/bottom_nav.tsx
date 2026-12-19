@@ -44,12 +44,19 @@ export function BottomNav(props: {
   route: string;
   trayOpen: boolean;
   onCapture(): void;
+  // Needs you's count, on Today, as countLabel gives it; "" for none.
+  needs?: string;
 }) {
   const keyboard = keyboardUp();
   const head = () => props.route.split("/")[0];
-  const link = ([route, label, Glyph, current]: (typeof LINKS)[number]) => (
-    <a href={`#/${route}`} aria-current={current.includes(head()) ? "page" : undefined}><Glyph size={20} aria-hidden="true" /><span>{label}</span></a>
-  );
+  const link = ([route, label, Glyph, current]: (typeof LINKS)[number]) => {
+    const count = () => (route === "today" ? props.needs : "");
+    return (
+      <a href={`#/${route}`} aria-current={current.includes(head()) ? "page" : undefined} aria-label={count() ? `${label}, ${count()} need you` : undefined}>
+        <Glyph size={20} aria-hidden="true" /><span>{label}<Show when={count()}>{" "}<b class="count">{count()}</b></Show></span>
+      </a>
+    );
+  };
   return (
     <nav class="bottom-nav" aria-label="Main" data-bottom-chrome hidden={props.trayOpen || keyboard()} ref={(el) => onCleanup(trackHeight(el, "--bnav-h"))}>
       <For each={LINKS.slice(0, 2)}>{link}</For>

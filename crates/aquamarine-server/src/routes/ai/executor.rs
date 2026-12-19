@@ -305,7 +305,13 @@ async fn apply_workspace(
     let Some(tool) = workspace_tool(conn, account, name, key_ring, app).await? else {
         return Err(Failure::Refused(format!("Unknown tool {name}.")));
     };
-    let args = tool.sent_args(&action.arguments);
+    let mut args = tool.sent_args(&action.arguments);
+    // Not in the tool's schema: the agent adds it, the model never sends it.
+    if name == "notes_create"
+        && action.arguments.get(super::agent::DRAFT) == Some(&Value::Bool(true))
+    {
+        args.insert(super::agent::DRAFT.into(), Value::Bool(true));
+    }
     let sealed_write = tool
         .extension
         .as_ref()
@@ -418,7 +424,7 @@ async fn apply_sealed_note(
     let written = Params(written);
     let mut attrs = Map::new();
     if creates {
-        for key in ["parent_id", "kind"] {
+        for key in ["parent_id", "kind", super::agent::DRAFT] {
             if let Some(value) = args.get(key).filter(|v| params::present(v)) {
                 attrs.insert(key.into(), value.clone());
             }

@@ -14,7 +14,7 @@ import type { AiProvider, DeviceContext, DeviceContextIds, DeviceContextReach, D
 import { notesSealed } from "./suggest_setting";
 import { inTauri, inTauriMobile } from "./platform";
 import { askForCopies } from "./workflow_fallback";
-import { driveDeviceRun, nowLine } from "./device_loop";
+import { nowLine } from "./device_time";
 
 // The server runs a device workflow itself when no device claimed it within
 // 10 minutes while one reported it runs workflows, so a browser that reports
@@ -242,7 +242,7 @@ async function startDeviceRun(store: Store, id: string, since: string | null, re
   const offer = await store.api.startDeviceLoop(id, { memory_notes: memoryNotes(store, batch, context), through: batch.through, more: batch.more, context: contextIds(context) });
   const memory = await store.sealedMemory().catch(() => undefined);
   const text = deviceRunText(offer.instructions, batch, context, memory, store.timezone);
-  const done = driveDeviceRun(store.api, offer, text).then(async ({ unreachable: endpoint }) => {
+  const done = import("./device_loop").then((m) => m.driveDeviceRun(store.api, offer, text)).then(async ({ unreachable: endpoint }) => {
     if (endpoint != null) {
       // Not claimed here again this session: another device, or the server
       // with a key copy, takes the next run.

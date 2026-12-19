@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createResource, createSignal, For, type JSX, lazy, Match, onCleanup, onMount, Show, Suspense, Switch } from "solid-js";
 import { SETTLE_MS } from "../views/task_views";
-import { blockedMeta, isSnoozed, openBlockers } from "../views/task_meta";
+import { blockedMeta, isSnoozed, openBlockers, workingMeta } from "../views/task_meta";
 import { CalendarPlus, Flag } from "lucide-solid";
 import { useStore } from "../solid";
 import type { Store } from "../store";
@@ -32,6 +32,8 @@ import { buildTimeline, endOfWeek, minutesOf as lengthOf, pastDay, questions, to
 
 // Loaded when the Needs you tab first shows.
 const NeedsYou = lazy(() => import("./needs_you"));
+// Loaded with Today's timeline tab; shows nothing while nothing runs.
+const WorkingNow = lazy(() => import("./working_now").then((m) => ({ default: m.WorkingNow })));
 
 const DAY_NAMES = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -130,7 +132,10 @@ export function TimelineScreen(props: { store: Store; nav: Nav; actions: (date: 
           <section class="tl-main" id="today-panel" role={isToday() ? "tabpanel" : undefined} aria-labelledby={isToday() ? `today-tab-${todayTab()}` : undefined}>
             <Switch>
               <Match when={isToday() && todayTab() === "needs"}><Suspense><NeedsYou store={props.store} nav={props.nav} /></Suspense></Match>
-              <Match when={isToday()}><TodayTimeline store={props.store} nav={props.nav} dismissed={dismissed()} later={later} at={props.at} /></Match>
+              <Match when={isToday()}>
+                <Suspense><WorkingNow store={props.store} nav={props.nav} /></Suspense>
+                <TodayTimeline store={props.store} nav={props.nav} dismissed={dismissed()} later={later} at={props.at} />
+              </Match>
               <Match when={offset() < 0}><OtherDay store={props.store} nav={props.nav} date={date()} past /></Match>
               <Match when={offset() > 0}><OtherDay store={props.store} nav={props.nav} date={date()} past={false} /></Match>
             </Switch>
@@ -382,6 +387,7 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
                     <span class="tl-until">{when()}</span>
                     <Show when={r().task.due_on}>{(due) => <span class="tl-due"><Flag size={12} aria-hidden="true" />Due {fmtDay(due(), today())}</span>}</Show>
                     <Show when={blockedMeta(r().task, (id) => store().tasks.get(id))}>{(text) => <span>{text()}</span>}</Show>
+                    <Show when={workingMeta(r().task.id)}>{(text) => <span>{text()}</span>}</Show>
                   </div>
                   <DraftNotice store={props.store} id={r().task.id} />
                   <div class="tl-actions">
@@ -406,7 +412,7 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
                   <For each={r().tasks}>{(t) => (
                     <div class="tl-gap-task" data-task-id={t.id}>
                       <button type="button" class="tl-pick" onClick={() => props.nav.task(t.id)} {...draggable(() => ({ type: "task", task_id: t.id }), () => t.title)}>
-                        <span>{t.title}</span><small>{fmtMinutes(minutesOf(t, store()))}</small>
+                        <span>{t.title}</span><small>{lengthAndBlockers(store(), t, minutesOf(t, store()))}</small>
                       </button>
                       <Button variant="ghost" size="sm" class="tl-do-now" aria-label={`Do now: ${t.title}`} onClick={() => setPicked(t.id)}>Do now</Button>
                       <DraftNotice store={props.store} id={t.id} />
@@ -467,10 +473,10 @@ function earlierLabel(rows: Row[], progress: { done: number; total: number }) {
   return `Earlier · ${parts.join(", ")}`;
 }
 
-// The row's length, with "Blocked by X" after it while an open task blocks it.
+// The row's length, with "Blocked by X" after it while an open task blocks
+// it, and "AI is on it" while a run works on it.
 function lengthAndBlockers(store: Store, task: Task, minutes: number) {
-  const blocked = blockedMeta(task, (id) => store.tasks.get(id));
-  return blocked ? `${fmtMinutes(minutes)} · ${blocked}` : fmtMinutes(minutes);
+  return [fmtMinutes(minutes), blockedMeta(task, (id) => store.tasks.get(id)), workingMeta(task.id)].filter(Boolean).join(" · ");
 }
 
 // A done, planned or event row, the same on every day.
@@ -635,7 +641,7 @@ function OtherDay(props: { store: Store; nav: Nav; date: string; past: boolean }
                 <div class="tl-meta">{!r().minutes ? "Outside work hours" : r().last ? `Free from ${clock(r().at, store().timeFormat, tz())} · ${fmtMinutes(r().minutes)}` : `${fmtMinutes(r().minutes)} free`}</div>
                 <For each={r().tasks}>{(t) => (
                   <button type="button" class="tl-pick" onClick={() => props.nav.task(t.id)} {...draggable(() => ({ type: "task", task_id: t.id }), () => t.title)}>
-                    <span>{t.title}</span><small>{fmtMinutes(minutesOf(t, store()))}</small>
+                    <span>{t.title}</span><small>{lengthAndBlockers(store(), t, minutesOf(t, store()))}</small>
                   </button>
                 )}</For>
               </div></li>

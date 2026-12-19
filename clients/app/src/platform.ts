@@ -48,13 +48,25 @@ export async function askToNotify(): Promise<boolean> {
 }
 
 // Shows a system notification when leave was given; nothing otherwise.
-export async function systemNotify(title: string, body?: string) {
+// Sent on window with a notification's server path when the member clicks
+// its system notification; the shell opens that path.
+export const OPEN_NOTIFICATION = "aquamarine-open-notification";
+
+// In a browser, clicking the notification opens `path`. The Tauri plugin
+// reports no click on desktop.
+export async function systemNotify(title: string, body?: string, path?: string | null) {
   if (inTauri()) {
     const { isPermissionGranted, sendNotification } = await import("@tauri-apps/plugin-notification");
     if (await isPermissionGranted()) sendNotification({ title, ...(body !== undefined && { body }) });
     return;
   }
-  if (typeof Notification !== "undefined" && Notification.permission === "granted") new Notification(title, body === undefined ? {} : { body });
+  if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
+  const shown = new Notification(title, body === undefined ? {} : { body });
+  if (path) shown.onclick = () => {
+    window.focus();
+    shown.close();
+    window.dispatchEvent(new CustomEvent(OPEN_NOTIFICATION, { detail: path }));
+  };
 }
 
 // Leaves the app for another page of the server.

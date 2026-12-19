@@ -43,7 +43,11 @@ pub const CASES: &[Case] = &[
     ),
     case("ai/proposed-actions-listed", proposed_listed),
     case("ai/action-batch", action_batch),
-    case("ai/change-set-note-and-task", change_set_note_and_task),
+    case(
+        "ai/change-set-project-and-task",
+        change_set_project_and_task,
+    ),
+    case("ai/make-note-saves-a-draft", make_note_saves_a_draft),
     case(
         "ai/device-opening-matches-server",
         device_opening_matches_server,
@@ -2486,11 +2490,12 @@ fn device_opening_matches_server(env: &Env) -> Outcome {
     result
 }
 
-/// One run proposes a note and a task in it, naming the note by
-/// `new:<change id>`. The task can't be accepted before the note; accepted
-/// together, in any order sent, the task is in the note that was made.
-/// The note can't be undone while the task uses it; undone together, both go.
-fn change_set_note_and_task(env: &Env) -> Outcome {
+/// One run proposes a project and a task in it, naming the project by
+/// `new:<change id>`. The task can't be accepted before the project;
+/// accepted together, in any order sent, the task is in the project that
+/// was made. The project can't be undone while the task uses it; undone
+/// together, both go. (A new note no longer waits: it saves as a draft.)
+fn change_set_project_and_task(env: &Env) -> Outcome {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
 
@@ -2508,12 +2513,12 @@ fn change_set_note_and_task(env: &Env) -> Outcome {
             .to_string()
             };
             let body = match asked.fetch_add(1, Ordering::Relaxed) {
-            0 => calls("notes_create", json!({ "title": "Trip" })),
+            0 => calls("projects_create", json!({ "name": "Trip" })),
             1 => {
-                // The id the note's proposal was given, from its tool result.
+                // The id the project's proposal was given, from its tool result.
                 let at = request.body.find("Proposed as change ").map(|at| at + 19).unwrap_or(0);
-                let note = request.body.get(at..at + 36).unwrap_or_default();
-                calls("tasks_create", json!({ "title": "Book train", "page_id": format!("new:{note}") }))
+                let project = request.body.get(at..at + 36).unwrap_or_default();
+                calls("tasks_create", json!({ "title": "Book train", "project_id": format!("new:{project}") }))
             }
             _ => r#"{"choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"Planned."}}]}"#.into(),
         };
@@ -2532,9 +2537,9 @@ fn change_set_note_and_task(env: &Env) -> Outcome {
         let started = ws.post("/ai/runs", json!({ "prompt": "Plan the trip" }))?;
         let run = aquamarine_contract::id_of(&started.body)?;
         let done = finished(&ws, &run)?;
-        done.same("/actions/0/tool", json!("notes_create"))?;
+        done.same("/actions/0/tool", json!("projects_create"))?;
         done.same("/actions/1/tool", json!("tasks_create"))?;
-        let note = done
+        let made_project = done
             .at("/actions/0/id")
             .as_str()
             .unwrap_or_default()
@@ -2544,43 +2549,112 @@ fn change_set_note_and_task(env: &Env) -> Outcome {
             .as_str()
             .unwrap_or_default()
             .to_string();
-        done.same("/actions/1/depends_on", json!([note]))?;
-        done.same("/actions/1/arguments/page_id", json!(format!("new:{note}")))?;
+        done.same("/actions/1/depends_on", json!([made_project]))?;
+        done.same(
+            "/actions/1/arguments/project_id",
+            json!(format!("new:{made_project}")),
+        )?;
 
         ws.post(&format!("/ai/actions/{task}/apply"), json!({}))?
             .refused(409, "Accept “Trip” first: this change uses what it makes.")?;
         let accepted = ws.post(
             "/ai/actions/batch",
-            json!({ "ids": [task, note], "decision": "accept", "together": true }),
+            json!({ "ids": [task, made_project], "decision": "accept", "together": true }),
         )?;
         if accepted.pluck("/results", "status") != vec![json!(200), json!(200)] {
             return Err(format!("accepted together: {}", accepted.at("/results")));
         }
-        let page = accepted.at("/results/1/action/created_id").clone();
-        accepted.same("/results/0/action/arguments/page_id", page.clone())?;
+        let project = accepted.at("/results/1/action/created_id").clone();
+        accepted.same("/results/0/action/arguments/project_id", project.clone())?;
         let made = accepted
             .at("/results/0/action/created_id")
             .as_str()
             .unwrap_or_default()
             .to_string();
-        ws.get(&format!("/tasks/{made}"))?.same("/page_id", page)?;
+        ws.get(&format!("/tasks/{made}"))?
+            .same("/project_id", project)?;
 
-        ws.post(&format!("/ai/actions/{note}/undo"), json!({}))?
+        ws.post(&format!("/ai/actions/{made_project}/undo"), json!({}))?
             .refused(
                 409,
                 "Undo “Book train” first: it uses what this change made.",
             )?;
         let undone = ws.post(
             "/ai/actions/batch",
-            json!({ "ids": [note, task], "decision": "undo", "together": true }),
+            json!({ "ids": [made_project, task], "decision": "undo", "together": true }),
         )?;
         if undone.pluck("/results", "status") != vec![json!(200), json!(200)] {
             return Err(format!("undone together: {}", undone.at("/results")));
         }
         ws.get("/tasks")?.same("", json!([]))?;
-        if page_titled(&ws, "Trip")?.is_some() {
-            return Err("the note is still listed after undo".into());
+        if ws
+            .get("/projects")?
+            .pluck("", "name")
+            .contains(&json!("Trip"))
+        {
+            return Err("the project is still listed after undo".into());
         }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    result
+}
+
+/// In the assistant, "make" saves a new note at once as a draft, while a
+/// folder and an edit to an existing note are proposed. Keep clears the
+/// flag; the model cannot set it itself.
+fn make_note_saves_a_draft(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let port = free_port()?;
+    let asked = AtomicUsize::new(0);
+    let listener = listen_raw(
+        port,
+        Arc::new(Mutex::new(Vec::new())),
+        stop.clone(),
+        move |_, _| {
+            let calls = |name: &str, arguments: Value| {
+                json!({ "choices": [{ "index": 0, "finish_reason": "tool_calls", "message": { "role": "assistant", "content": null,
+                "tool_calls": [{ "id": format!("call_{name}"), "type": "function", "function": { "name": name, "arguments": arguments.to_string() } }] } }] })
+            .to_string()
+            };
+            let body = match asked.fetch_add(1, Ordering::Relaxed) {
+                0 => calls(
+                    "notes_create",
+                    json!({ "title": "Run of show", "body": "09:00 Doors", "draft": false }),
+                ),
+                1 => calls("notes_create", json!({ "title": "Events", "kind": "folder" })),
+                _ => r#"{"choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"Made it."}}]}"#.into(),
+            };
+            format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+        },
+    )?;
+    let result = (|| {
+        let ws = enabled(env)?;
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": format!("http://127.0.0.1:{port}/v1"), "model": "llama3" }),
+        )?;
+        let started = ws.post("/ai/runs", json!({ "prompt": "Make a run of show" }))?;
+        let run = aquamarine_contract::id_of(&started.body)?;
+        let done = finished(&ws, &run)?;
+        done.same("/actions/0/status", json!("applied"))?;
+        done.same("/actions/0/arguments/draft", json!(true))?;
+        done.same("/actions/1/status", json!("proposed"))?;
+        let Some(page) = page_titled(&ws, "Run of show")? else {
+            return Err("the draft note is not listed".into());
+        };
+        let path = format!("/pages/{}", page["id"].as_str().unwrap_or_default());
+        ws.get(&path)?.same("/draft", json!(true))?;
+        ws.patch(&path, json!({ "draft": false }))?
+            .same("/draft", json!(false))?;
+        ws.get(&path)?.same("/draft", json!(false))?;
         Ok(())
     })();
     stop.store(true, Ordering::Relaxed);

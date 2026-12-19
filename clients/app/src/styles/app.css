@@ -689,6 +689,7 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .bottom-nav > :is(a, button) > span:not(.badge) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (hover: hover) and (pointer: fine) { .bottom-nav > :is(a, button):hover { color: var(--ink); } }
 .bottom-nav > [aria-current="page"] { color: var(--accent-text); }
+.bottom-nav .count { font-weight: 600; font-variant-numeric: tabular-nums; }
 .bottom-nav > :is(a, button):focus-visible { outline: 2px solid var(--focus); outline-offset: -4px; border-radius: var(--radius); }
 .bottom-nav > .capture > span { display: flex; align-items: center; justify-content: center; width: 48px; height: 48px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); }
 .bottom-nav > .capture:active > span { transform: scale(0.96); }

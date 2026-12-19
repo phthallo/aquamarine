@@ -105,6 +105,7 @@ function openReference(store: Store, nav: Pick<Nav, "go">, href: string, label: 
 // in a chunk each.
 const RichEditor = lazy(() => import("./rich_editor").then((m) => ({ default: m.RichEditor })));
 const SourceEditor = lazy(() => import("./source_editor").then((m) => ({ default: m.SourceEditor })));
+const NoteDraft = lazy(() => import("./run_drafts").then((m) => ({ default: m.NoteDraft })));
 const NoteGallery = lazy(() => import("./note_gallery").then((m) => ({ default: m.NoteGallery })));
 const FolderCrumbs = lazy(() => import("./note_gallery").then((m) => ({ default: m.FolderCrumbs })));
 // The pen layer is fetched alongside the surface and cards, not after them.
@@ -896,6 +897,9 @@ function PageEditor(props: PageViewProps) {
       </Show>
       <Show when={blocked() && !page()?.locked && !(serverId() && store().keyWait(serverId()!))}>
         <p class="form-error" role="alert">{blocked()}<Show when={!waitingForKeys()}> <a href="#/settings/encryption">Open settings</a></Show></p>
+      </Show>
+      <Show when={page()?.draft && !page()?.archived_at && page()}>
+        {(p) => <NoteDraft store={props.store} page={p()} onDiscarded={() => props.nav.go("pages")} />}
       </Show>
       <Show when={page() && store().conflictCopiesOf(page()!)[0]}>
         {(copy) => (

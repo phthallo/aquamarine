@@ -127,4 +127,44 @@ describe("live stream", () => {
     await vi.waitFor(() => expect(store.ai.runs.at(-1)?.reply).toBe("Nothing today."));
     expect(store.ai.runs.at(-1)?.device_loop).toBeUndefined();
   });
+
+  it("stops a local model's run on this device while its request is still out", async () => {
+    const server = fakeServer({ providerKey: { kind: "openai", base_url: "http://localhost:11434/v1", model: "llama3.1", api_key: null } });
+    let asked: AbortSignal | null = null;
+    let cancelled = false;
+    let finished = false;
+    const fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
+      const href = String(url);
+      const body = init.body ? JSON.parse(init.body as string) : null;
+      if (href.startsWith("http://localhost:11434/")) {
+        asked = init.signal ?? null;
+        // The model never answers; only the abort ends the request.
+        return new Promise<Response>((_, fail) => init.signal?.addEventListener("abort", () => fail(new DOMException("aborted", "AbortError"))));
+      }
+      const path = pathOf(url);
+      const running = { id: "r1", conversation_id: "r1", prompt: "Plan", reply: null, status: cancelled ? "cancelled" : "running", error: null, question: null, actions: [], created_at: "2026-12-18T00:00:00Z" };
+      if (path === "/live") return json({ error: "not found" }, 404);
+      if (path === "/ai/runs" && init.method === "POST") {
+        return json({ ...running, prompt: body.prompt, device_loop: { run_id: "r1", instructions: body.prompt, system_prompt: "You are helpful.", provider_id: "p1", tools: [] } }, 202);
+      }
+      if (path === "/ai/runs/r1/cancel") {
+        cancelled = true;
+        return json({ ...running, status: "cancelled" });
+      }
+      if (path === "/ai/runs/r1/finish") finished = true;
+      if (path === "/ai/runs/r1") return json(running);
+      return server.fetch(href, init);
+    };
+    const store = await Store.open(memoryStorage(signedIn), { fetch, session: memoryStorage() });
+    await store.refresh();
+
+    expect(await store.ai.ask("Plan the hackathon", {})).toBe(true);
+    await vi.waitFor(() => expect(asked).not.toBeNull());
+    store.ai.cancel(store.ai.thread.id);
+    await vi.waitFor(() => expect(asked!.aborted).toBe(true));
+    await new Promise((done) => setTimeout(done, 700));
+    // The server ended it; the device neither retries nor finishes it.
+    expect(finished).toBe(false);
+    store.stop();
+  });
 });

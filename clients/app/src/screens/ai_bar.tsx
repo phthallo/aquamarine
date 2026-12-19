@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, Index, Match, on, onCleanup, Show, Switch, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Index, lazy, Match, on, onCleanup, Show, Switch, type JSX } from "solid-js";
 import { CalendarDays, ChevronRight, FileText, GripVertical, SquareCheckBig } from "lucide-solid";
 import { draggable } from "../dnd";
 import { canvasFor } from "../canvas/hub";
@@ -10,7 +10,7 @@ import { useStore } from "../solid";
 import { plainText, render } from "../markdown";
 import { proseDates } from "../note_links";
 import { fmtDay, fmtTime, isoDate, noteTitle, parseTime } from "../format";
-import { countLabel, doneLabel, groupActions, itemLabel, mergeContext, pastOf, pastOfAll, pendingTask, summaryText, type Group, type Thread, type Verb } from "../ai_session";
+import { countLabel, doneLabel, groupActions, isDraftAction, itemLabel, mergeContext, pastOf, pastOfAll, pendingTask, summaryText, type Group, type Thread, type Verb } from "../ai_session";
 import { BulkStatus, marks, revealOnScreen, showChange } from "./ai_inline";
 import { Button } from "~/ui/button";
 import { Composer } from "~/ui/composer";
@@ -23,6 +23,8 @@ import { screenContext } from "../screen_context";
 import { followBottom } from "../follow_bottom";
 import { ActionArgs } from "./ai_args";
 import { Chip } from "~/ui/chip";
+
+const RunDrafts = lazy(() => import("./run_drafts").then((m) => ({ default: m.RunDrafts })));
 
 const count = (n: number | undefined, one: string) => (n ? `${n} ${one}${n === 1 ? "" : "s"}` : null);
 const LIST_NAMES: [RefKey, string][] = [["task_ids", "task"], ["event_ids", "event"], ["page_ids", "note"], ["project_ids", "project"], ["days", "day"], ["records", "record"]];
@@ -87,6 +89,7 @@ const STATUS: Record<AiAction["status"], string> = { proposed: "", applied: "Don
 function outcome(action: AiAction) {
   const held = heldReason(action);
   if (held) return held;
+  if (isDraftAction(action)) return action.status === "proposed" ? "Draft" : STATUS[action.status];
   if (action.auto_apply && action.status === "proposed") return "Waiting for one of your devices";
   if (action.auto_apply && action.status === "applied") return "Added when you opened the app";
   return STATUS[action.status];
@@ -484,6 +487,8 @@ export function AnswerAnnouncer(props: { run: () => AiRun | undefined }) {
 // shows its text, if it has any. `whole` shows the reply and the journal
 // addition uncut, for an answer the person opened.
 export function Answer(props: { store: Store; nav: Navigate; route: () => string; run: AiRun; latest: boolean; send: (text: string) => void; other: () => void; brief?: boolean; narrow?: boolean; whole?: boolean }) {
+  const store = useStore(props.store);
+  const drafted = () => store().ai.draftIds(props.run).length > 0;
   const blocks = (): AiBlock[] => {
     const run = props.run;
     let list: AiBlock[] = run.blocks?.length ? [...run.blocks] : run.reply ? [{ type: "text", text: run.reply }] : [];
@@ -492,7 +497,7 @@ export function Answer(props: { store: Store; nav: Navigate; route: () => string
       list = list.map((b) => (b.type === "text" && b.text.endsWith(asked) ? { ...b, text: b.text.slice(0, -asked.length).trim() } : b));
       list.push({ type: "question", ...run.question });
     }
-    if (run.actions.length && !list.some((b) => b.type === "proposals")) {
+    if ((run.actions.length || drafted()) && !list.some((b) => b.type === "proposals")) {
       const at = list.findIndex((b) => b.type === "actions");
       list.splice(at < 0 ? list.length : at, 0, { type: "proposals" });
     }
@@ -522,6 +527,7 @@ export function Answer(props: { store: Store; nav: Navigate; route: () => string
         )}</Match>
         <Match when={block().type === "proposals"}>
           <Index each={groupActions(props.run)}>{(group) => <GroupRow store={props.store} nav={props.nav} group={group()} route={props.route} narrow={!!props.narrow} />}</Index>
+          <Show when={drafted()}><RunDrafts store={props.store} nav={props.nav} run={props.run} /></Show>
         </Match>
         <Match when={block().type === "question" && (block() as QuestionBlock)}>{(q) => (
           <div class="ai-question">

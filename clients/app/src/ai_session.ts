@@ -3,7 +3,7 @@ import { hostFor } from "./extensions/hosts";
 import type { ProposedRecord } from "./extensions/host";
 import type { Store } from "./store";
 import type { AiAction, AiContext, AiRun, CalendarEvent, DeviceLoopOffer, Task } from "./types";
-import { driveDeviceRun, nowLine } from "./device_loop";
+import { nowLine } from "./device_time";
 import type { CanvasSpot } from "./point_context";
 import { notice } from "./notify";
 import { allowedLabels, noteTextAllowed } from "./suggest_setting";
@@ -126,6 +126,8 @@ export class AiSession {
     const i = thread.runs.findIndex((r) => r.id === run.id);
     thread.runs = i < 0 ? [...thread.runs, run] : thread.runs.map((r, n) => (n === i ? run : r));
     for (const action of run.actions) this.actions.set(action.id, action);
+    // A draft for encrypted notes is sealed here as soon as it comes, not at the next sync.
+    if (run.actions.some((a) => a.auto_apply && a.status === "proposed" && a.tool === "notes_create")) void this.applyWaiting();
     this.store.changed();
   }
 
@@ -229,6 +231,8 @@ export class AiSession {
   private async stopRun(thread: Thread, run: AiRun): Promise<AiRun> {
     try {
       const stopped = await this.store.api.cancelAiRun(run.id);
+      // A local model's run stops on this device too, mid-request.
+      void import("./device_loop").then((m) => m.stopDeviceRun(run.id));
       this.put(thread, stopped);
       return stopped;
     } catch (e) {
@@ -279,7 +283,14 @@ export class AiSession {
     const { device_loop: offer, ...started } = run;
     run = started;
     // A local model: this device calls it, and the run is followed as any other.
-    if (offer) void driveDeviceRun(this.store.api, offer, openingOf(offer, context, this.store.timezone));
+    if (offer) {
+      const opening = openingOf(offer, context, this.store.timezone);
+      const runId = run.id;
+      const store = this.store;
+      // Drafts are the assistant's alone, as `makes_draft` on the server.
+      const drafts = !context.light && !context.capture;
+      void import("./device_loop").then(async (m) => m.driveDeviceRun(drafts ? await m.draftingApi(store, runId) : store.api, offer, opening));
+    }
     this.sentWith.set(run.id, context);
     this.put(thread, run);
     if (stop && run.status === "running") run = await this.stopRun(thread, run);
@@ -450,6 +461,24 @@ export class AiSession {
   // By action id, the note an accepted write to an encrypted note changed
   // or made. The action itself may name only a date.
   private notePages = new Map<string, string>();
+  // By run id, the draft notes this device wrote itself for a local
+  // model's run where notes are encrypted. In memory only: after a reload
+  // such a draft shows on its note, not under the answer.
+  private deviceDrafts = new Map<string, string[]>();
+  addDeviceDraft(runId: string, pageId: string) {
+    this.deviceDrafts.set(runId, [...(this.deviceDrafts.get(runId) ?? []), pageId]);
+    this.store.changed();
+  }
+  draftIds(run: AiRun): string[] {
+    const made = run.actions.filter((a) => isDraftAction(a) && this.latest(a).status === "applied").map((a) => this.noteOf(a));
+    return [...new Set([...made, ...(this.deviceDrafts.get(run.id) ?? [])].filter((id): id is string => !!id))];
+  }
+
+  // The note an applied change made or changed, if this device knows it.
+  noteOf(action: AiAction): string | null {
+    const id = this.notePages.get(action.id) ?? action.result?.id;
+    return typeof id === "string" ? id : null;
+  }
 
   // Applies the note writes that "Save at once" workflow runs left waiting
   // for a device that holds the notes key, oldest first, without asking.
@@ -824,9 +853,14 @@ const VERBS: Record<string, string> = { create: "Add", add: "Add", update: "Chan
 // as one card: "Add 8 people", "3 changes".
 export interface Group { key: string; label: string; actions: AiAction[] }
 
+// A new note the assistant saved as a draft: its own card keeps or
+// discards it, so it is left out of the run's changes.
+export const isDraftAction = (action: AiAction) => action.tool === "notes_create" && action.arguments.draft === true;
+
 export function groupActions(run: AiRun): Group[] {
   const groups = new Map<string, Group>();
   for (const action of run.actions) {
+    if (isDraftAction(action)) continue;
     const key = `${run.id}:${action.remote ? `remote:${action.server}` : "workspace"}`;
     const group = groups.get(key) || { key, label: "", actions: [] };
     group.actions.push(action);

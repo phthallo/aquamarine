@@ -149,6 +149,8 @@ export function fakeServer(options = {}) {
     notifications: options.notifications || [],
     activity: options.activity || [],
     needs: options.needs || [],
+    // GET /working's rows, newest first.
+    working: options.working || [],
     // Workflows as GET /workflows answers them, and each one's runs by its
     // id, newest first.
     workflows: options.workflows || [],
@@ -784,7 +786,7 @@ export function fakeServer(options = {}) {
       if (known) return json(known.ciphertext ? { ...known, body: null } : known);
       const sealed = body.ciphertext ? { ciphertext: body.ciphertext, key_version: body.key_version, title: null, body: null } : {};
       const tags = typeof body.tag_names === "string" ? { tags: body.tag_names.split(",").filter(Boolean) } : {};
-      const page = { id: body.id || `p${state.pages.length + 1}`, kind: body.kind || "page", title: body.title, body: body.body || "", parent_id: body.parent_id || null, updated_at: "2026-11-03T10:00:00Z", ...sealed, ...tags };
+      const page = { id: body.id || `p${state.pages.length + 1}`, kind: body.kind || "page", title: body.title, body: body.body || "", parent_id: body.parent_id || null, updated_at: "2026-11-03T10:00:00Z", ...sealed, ...tags, ...(body.draft === true && { draft: true }) };
       state.pages.push(page);
       return json(page, 201);
     }
@@ -931,6 +933,14 @@ export function fakeServer(options = {}) {
       return json({ receipts: list.slice(0, limit), next: list.length > limit ? list[limit - 1].id : null });
     }
     if (path === "/needs" && method === "GET") return json({ count: state.needs.length, items: state.needs, next: null });
+    if (path === "/working" && method === "GET") return json({ count: state.working.length, items: state.working.slice(0, Number(u.searchParams.get("limit") || 50)), next: null });
+    const stopping = path.match(/^\/working\/([^/]+)\/stop$/);
+    if (stopping && method === "POST") {
+      const at = state.working.findIndex((/** @type {any} */ w) => w.id === stopping[1]);
+      if (at < 0) return json({ error: "Not found" }, 404);
+      state.working.splice(at, 1);
+      return json({ stopped: true });
+    }
     if (path === "/notifications/read_all") {
       const now = new Date().toISOString();
       for (const n of state.notifications) n.read_at ||= now;

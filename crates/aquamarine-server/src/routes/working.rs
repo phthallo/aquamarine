@@ -1,0 +1,330 @@
+//! `GET /working`: the member's AI work in progress, newest first: their
+//! assistant runs and workflow runs still going, and sessions waiting a
+//! minute for their next run. `POST /working/:id/stop` stops one.
+//!
+//! A row names its record only by kind and id, and its steps by the
+//! summaries of the changes the run has made, which hold no sealed text.
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use chrono::{DateTime, NaiveDateTime, TimeDelta};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sqlx::Row;
+use uuid::Uuid;
+
+use super::activity::limit_of;
+use super::ai::agent;
+use crate::auth::{Controller, Ctx, Rule};
+use crate::params::Params;
+use crate::{ApiError, AppState, time};
+
+pub struct WorkingController;
+
+impl Controller for WorkingController {
+    const PATH: &'static str = "working";
+    // Runs are the member's own AI's, which `/ai/runs` answers only to a
+    // full session.
+    const READ: Rule = Rule::Refused;
+    const WRITE: Rule = Rule::Refused;
+}
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/working", get(index))
+        .route("/working/{id}/stop", post(stop))
+}
+
+/// The step lines a row lists, the latest; the earlier are counted.
+const STEPS: i64 = 20;
+/// A run not written to for this long has stopped, as `/ai/runs` counts it.
+const STALE_MINUTES: i64 = 15;
+const TITLE_CHARS: usize = 120;
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Sent {
+    after: Option<String>,
+    limit: Option<Value>,
+}
+
+fn cursor(text: &str) -> Option<(NaiveDateTime, Uuid)> {
+    let (micros, id) = text.split_once('_')?;
+    let at = DateTime::from_timestamp_micros(micros.parse().ok()?)?.naive_utc();
+    Some((at, Uuid::parse_str(id).ok()?))
+}
+
+/// The first line of an assistant run's prompt, cut to a row's width.
+fn title_of(prompt: &str) -> String {
+    let line = prompt.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
+    let line = line.trim();
+    if line.chars().count() > TITLE_CHARS {
+        let cut: String = line.chars().take(TITLE_CHARS - 1).collect();
+        format!("{}…", cut.trim_end())
+    } else {
+        line.to_string()
+    }
+}
+
+/// The record a run works on: the task or note it was asked about, or the
+/// first task or note whose change started a workflow run.
+fn target_of(context: &Value, prompt: &str, workflow: bool) -> Value {
+    if !workflow {
+        let first = |key: &str| {
+            context[key]
+                .as_array()
+                .and_then(|ids| ids.first())
+                .and_then(Value::as_str)
+                .and_then(|id| Uuid::parse_str(id).ok())
+        };
+        if let Some(id) = first("task_ids") {
+            return json!({ "kind": "task", "id": id.to_string() });
+        }
+        if let Some(id) = context["page_id"]
+            .as_str()
+            .and_then(|id| Uuid::parse_str(id).ok())
+        {
+            return json!({ "kind": "note", "id": id.to_string() });
+        }
+        return Value::Null;
+    }
+    let Some((_, list)) = prompt.split_once("<changed_records>\n") else {
+        return Value::Null;
+    };
+    for line in list.lines().take_while(|l| *l != "</changed_records>") {
+        let mut parts = line.split(' ');
+        let (Some(kind), Some(id)) = (parts.next(), parts.next()) else {
+            continue;
+        };
+        let kind = match kind {
+            "Task" => "task",
+            "Page" => "note",
+            _ => continue,
+        };
+        if let Ok(id) = Uuid::parse_str(id) {
+            return json!({ "kind": kind, "id": id.to_string() });
+        }
+    }
+    Value::Null
+}
+
+async fn index(
+    ctx: Ctx<WorkingController>,
+    State(state): State<AppState>,
+    params: Params,
+) -> Result<Json<Value>, ApiError> {
+    let sent: Sent = params.parse()?;
+    let limit = limit_of(params.get("limit"))?;
+    let after = match sent.after.as_deref().filter(|a| !a.is_empty()) {
+        None => None,
+        Some(text) => Some(cursor(text).ok_or_else(|| {
+            ApiError::new(
+                StatusCode::BAD_REQUEST,
+                "after is not a cursor this route gave",
+            )
+        })?),
+    };
+    let fresh = time::now() - TimeDelta::minutes(STALE_MINUTES);
+    let running = "r.account_id = $1 AND r.user_id = $2 AND r.status = 'running' \
+         AND r.updated_at > $3";
+    let waiting = "w.account_id = $1 AND w.user_id = $2 AND w.enabled \
+         AND w.session_next_at IS NOT NULL \
+         AND NOT EXISTS (SELECT 1 FROM ai_runs o WHERE o.workflow_id = w.id \
+           AND o.status = 'running' AND o.updated_at > $3)";
+    let mut conn = state.pool.acquire().await?;
+    let count: i64 = sqlx::query_scalar(&format!(
+        "SELECT (SELECT count(*) FROM ai_runs r WHERE {running}) \
+         + (SELECT count(*) FROM workflows w WHERE {waiting})"
+    ))
+    .bind(ctx.account.id)
+    .bind(ctx.user.id)
+    .bind(fresh)
+    .fetch_one(&mut *conn)
+    .await?;
+    let rows = sqlx::query(&format!(
+        "SELECT * FROM ( \
+           SELECT CASE WHEN r.session_id IS NOT NULL THEN 'session' \
+               WHEN r.workflow_id IS NOT NULL THEN 'workflow' ELSE 'run' END AS kind, \
+             r.id, r.created_at AS at, r.prompt, r.context, w.name AS workflow, ag.name AS agent, \
+             (SELECT count(*) FROM ai_runs s WHERE s.session_id = r.session_id) AS number, \
+             NULL::timestamp AS next_at \
+           FROM ai_runs r \
+           LEFT JOIN workflows w ON w.id = r.workflow_id \
+           LEFT JOIN users ag ON ag.id = w.agent_id AND ag.is_agent \
+           WHERE {running} \
+           UNION ALL \
+           SELECT 'waiting', w.id, w.session_next_at, '', '{{}}'::jsonb, w.name, ag.name, \
+             (SELECT count(*) FROM ai_runs s WHERE s.session_id = w.session_id) + 1, \
+             w.session_next_at \
+           FROM workflows w \
+           LEFT JOIN users ag ON ag.id = w.agent_id AND ag.is_agent \
+           WHERE {waiting} \
+         ) g WHERE ($4::timestamp IS NULL OR (g.at, g.id) < ($4, $5)) \
+         ORDER BY g.at DESC, g.id DESC LIMIT $6"
+    ))
+    .bind(ctx.account.id)
+    .bind(ctx.user.id)
+    .bind(fresh)
+    .bind(after.map(|a| a.0))
+    .bind(after.map(|a| a.1))
+    .bind(limit + 1)
+    .fetch_all(&mut *conn)
+    .await?;
+    let more = rows.len() as i64 > limit;
+    let shown: Vec<_> = rows.iter().take(limit as usize).collect();
+    let runs: Vec<Uuid> = shown
+        .iter()
+        .filter(|row| {
+            row.try_get::<String, _>("kind")
+                .is_ok_and(|k| k != "waiting")
+        })
+        .map(|row| row.try_get("id"))
+        .collect::<Result<_, _>>()?;
+    // The latest changes each run has made: its step lines.
+    let steps = sqlx::query(&format!(
+        "SELECT ai_run_id, count(*)::bigint AS n, \
+           (array_agg(summary ORDER BY created_at DESC, id DESC))[1:{STEPS}] AS lines \
+         FROM ai_actions WHERE ai_run_id = ANY($1) AND user_id = $2 GROUP BY ai_run_id"
+    ))
+    .bind(&runs)
+    .bind(ctx.user.id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut items = Vec::new();
+    let mut last = None;
+    for row in shown {
+        let kind: String = row.try_get("kind")?;
+        let id: Uuid = row.try_get("id")?;
+        let at: NaiveDateTime = row.try_get("at")?;
+        last = Some((at, id));
+        let workflow: Option<String> = row.try_get("workflow")?;
+        let agent: Option<String> = row.try_get("agent")?;
+        let prompt: String = row.try_get("prompt")?;
+        let context: Value = row.try_get("context")?;
+        let writer = match (&agent, &workflow) {
+            (Some(name), _) => json!({ "kind": "agent", "name": name }),
+            (None, Some(name)) => json!({ "kind": "workflow", "name": name }),
+            (None, None) => json!({ "kind": "ai", "name": null }),
+        };
+        let title = match &workflow {
+            Some(name) => name.clone(),
+            None => title_of(&prompt),
+        };
+        let mut item = json!({
+            "kind": kind,
+            "id": id.to_string(),
+            "writer": writer,
+            "title": title,
+            "at": time::json(at, ctx.zone),
+            "target": target_of(&context, &prompt, workflow.is_some()),
+            "ran_on": context.get("ran_on").cloned().unwrap_or(Value::Null),
+        });
+        if kind == "session" || kind == "waiting" {
+            item["run_number"] = json!(row.try_get::<i64, _>("number")?);
+        }
+        if let Some(next) = row.try_get::<Option<NaiveDateTime>, _>("next_at")? {
+            item["next_at"] = json!(time::json(next, ctx.zone));
+        }
+        let made = steps
+            .iter()
+            .find(|s| s.try_get::<Uuid, _>("ai_run_id").ok() == Some(id));
+        let (count, mut lines): (i64, Vec<String>) = match made {
+            Some(s) => (
+                s.try_get("n")?,
+                s.try_get::<Option<Vec<String>>, _>("lines")?
+                    .unwrap_or_default(),
+            ),
+            None => (0, Vec::new()),
+        };
+        lines.reverse();
+        item["steps"] = json!(lines);
+        item["step_count"] = json!(count);
+        items.push(item);
+    }
+    let next = more
+        .then(|| last.map(|(at, id)| format!("{}_{id}", at.and_utc().timestamp_micros())))
+        .flatten();
+    Ok(Json(
+        json!({ "count": count, "items": items, "next": next }),
+    ))
+}
+
+/// Stops a running run, the session it belongs to with it, or a session
+/// waiting for its next run. A server run stops before its next step and a
+/// device's run at its next request; neither saves anything after.
+async fn stop(
+    ctx: Ctx<WorkingController>,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    let id = Uuid::parse_str(id.trim())
+        .map_err(|_| ApiError::new(StatusCode::NOT_FOUND, "Not found"))?;
+    let mut tx = state.pool.begin().await?;
+    let run: Option<(Option<Uuid>, Option<Uuid>)> = sqlx::query_as(
+        "UPDATE ai_runs SET status = 'cancelled', updated_at = $4 \
+         WHERE id = $1 AND account_id = $2 AND user_id = $3 AND status = 'running' \
+         RETURNING workflow_id, session_id",
+    )
+    .bind(id)
+    .bind(ctx.account.id)
+    .bind(ctx.user.id)
+    .bind(time::now())
+    .fetch_optional(&mut *tx)
+    .await?;
+    let workflow = match run {
+        Some((workflow, session)) => {
+            agent::forget_sealed_text(&mut tx, id).await?;
+            workflow.filter(|_| session.is_some())
+        }
+        None => Some(id),
+    };
+    // A session's next run is due a minute after one ends: stopping takes
+    // that away too.
+    let waiting = match workflow {
+        Some(workflow) => {
+            sqlx::query(
+                "UPDATE workflows SET session_id = NULL, session_next_at = NULL \
+                 WHERE id = $1 AND account_id = $2 AND user_id = $3 \
+                 AND session_next_at IS NOT NULL",
+            )
+            .bind(workflow)
+            .bind(ctx.account.id)
+            .bind(ctx.user.id)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected()
+                > 0
+        }
+        None => false,
+    };
+    if run.is_none() && !waiting {
+        return Err(ApiError::new(StatusCode::NOT_FOUND, "Not found"));
+    }
+    tx.commit().await?;
+    Ok(Json(json!({ "stopped": true })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // The contract case covers a task asked about; this, the rest.
+    #[test]
+    fn target_is_the_note_asked_about_or_the_first_task_or_note_changed() {
+        let task = Uuid::new_v4();
+        let page = Uuid::new_v4();
+        assert_eq!(
+            target_of(&json!({ "page_id": page.to_string() }), "", false),
+            json!({ "kind": "note", "id": page.to_string() })
+        );
+        let prompt = format!(
+            "Do it\n\n<changed_records>\nExtensionRecord:people/people {page} updated\nTask {task} updated\n</changed_records>"
+        );
+        assert_eq!(
+            target_of(&json!({}), &prompt, true),
+            json!({ "kind": "task", "id": task.to_string() })
+        );
+        assert_eq!(target_of(&json!({}), "Do it", true), Value::Null);
+    }
+}

@@ -86,6 +86,8 @@ One paragraph per term. Every document uses these words with these meanings. A w
 
 **Needs you.** Today's second tab, beside "Timeline": one card for each thing that waits for the member to decide (proposed changes, questions, people to add, tasks found in the journal, entries to file). Its count shows on the tab, beside "Today" in the sidebar, in the tray's link and in the widget. See [needs you](today/needs-you.md).
 
+**Working now.** A section above Today's timeline, shown only while something runs: the member's running AI runs and waiting workflow sessions, each with its latest steps and a "Stop" button. See [working now](today/working-now.md).
+
 **Widget.** A small view placed in a pane or on the Today dashboard: table of contents, links, tags, calendar, task list, a note, a task, a routine, counts, recent pages, or an extension's widget.
 
 **Sidebar.** The column at the left with the navigation entries, the workspace switcher and the page tree.
@@ -123,6 +125,8 @@ One paragraph per term. Every document uses these words with these meanings. A w
 **Daily note.** The note for a date, titled with the ISO date. A new one is made in the "Daily notes" folder; an existing one is found by its title wherever it sits in the tree.
 
 **Favorite.** A mark on a page, set with "Add to favorites". It shows as a star on the tree rows, and favorite notes are listed in a "Favorite notes" group above the note tree in the sidebar. Spelled "favorite", as the UI spells it.
+
+**Draft note.** A new note the assistant made when asked to make something. It is saved at once with a `draft` flag, shows a "Draft" mark, and waits for "Keep" or "Discard". See [draft notes](ai/drafts.md).
 
 **Template.** A note whose body is copied into new notes, with `{{date}}` and `{{title}}` filled in.
 

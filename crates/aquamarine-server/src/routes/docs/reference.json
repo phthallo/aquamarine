@@ -612,7 +612,7 @@
           "scope": [
             "write:notes"
           ],
-          "description": "Creates a page from `title`, `body`, `icon`, `parent_id`, `position`, `template`, `favorite` and `tag_names`. `kind` (page, canvas, folder or section) is fixed at creation; a canvas's `body` is a JSON Canvas file. Takes an optional client `id` as `POST /tasks` does."
+          "description": "Creates a page from `title`, `body`, `icon`, `parent_id`, `position`, `template`, `favorite`, `draft` and `tag_names`. `draft` marks a note the assistant made that the member has not kept yet; `PATCH` with `draft` false keeps it. `kind` (page, canvas, folder or section) is fixed at creation; a canvas's `body` is a JSON Canvas file. Takes an optional client `id` as `POST /tasks` does."
         },
         {
           "verbs": [
@@ -1184,6 +1184,22 @@
           "path": "/needs",
           "scope": "full",
           "description": "What waits for the person, for Needs you: `{count, items, next}`, where an item is `{kind: \"changes\", id, at, workflow_name, count, actions}` for one run's proposed changes or `{kind: \"question\", id, at, workflow_name, question {text, options}, conversation_id}` for a question a run asked in the last 7 days that no later run answered. A full session only."
+        },
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/working",
+          "scope": "full",
+          "description": "What runs for the person now, for Working now: `{count, items, next}`, newest first, where an item is `{kind, id, writer {kind, name}, title, at, target, ran_on, run_number, next_at, steps, step_count}`. `kind` is `run`, `workflow` or `session` for an AI run updated in the last 15 minutes, or `waiting` for a workflow session waiting for its next run at `next_at`. `steps` are the latest 20 change summaries, oldest first. Query: `after` (the last answer's `next`) and `limit`. A full session only."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/working/{id}/stop",
+          "scope": "full",
+          "description": "Stops a running AI run, or ends a workflow's session given the workflow's id, and clears the session's next run: `{stopped: true}`, or 404 when nothing of the person's was running. A full session only."
         }
       ]
     },

@@ -38,10 +38,11 @@ export abstract class StorePages extends StoreTasks {
   }
 
   // `id`: as for createEvent.
-  createPage(title: string, body: string, parentId: string | null = null, kind: PageKind = "page", id = localId()) {
-    const page: Page = { id, kind, title, body, parent_id: parentId, tags: [], links: [], updated_at: new Date().toISOString() };
+  // `draft`: a note the assistant made, which the member keeps or discards.
+  createPage(title: string, body: string, parentId: string | null = null, kind: PageKind = "page", id = localId(), draft = false) {
+    const page: Page = { id, kind, title, body, parent_id: parentId, tags: [], links: [], updated_at: new Date().toISOString(), ...(draft && { draft }) };
     this.pages.set(page.id, page);
-    this.enqueue({ kind: "page.create", id, uid: isLocal(id) ? crypto.randomUUID() : id, title, body, parent_id: parentId, page_kind: kind });
+    this.enqueue({ kind: "page.create", id, uid: isLocal(id) ? crypto.randomUUID() : id, title, body, parent_id: parentId, page_kind: kind, ...(draft && { draft }) });
     return page;
   }
 

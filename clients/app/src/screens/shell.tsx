@@ -32,7 +32,7 @@ import { Bug, CalendarDays, CalendarRange, ChartColumn, Columns2, Ellipsis, Keyb
 import { weekStart } from "../calendar";
 import { newFromTemplate } from "./templates";
 import { confirmLeave } from "./confirm";
-import { desktopKeys, inTauri, openExternal, reloadApp } from "../platform";
+import { desktopKeys, inTauri, OPEN_NOTIFICATION, openExternal, reloadApp } from "../platform";
 import { calendarScreen, pageScreen, preloadRoutes, screenFor, tagRoute, viewRoute, viewsScreen } from "./routes";
 import { currentRoute } from "../merged_routes";
 import { projectEditor } from "./projects";
@@ -798,6 +798,10 @@ export function Shell(props: { store: Store }) {
   function closePopups() { setNotifOpen(false); setDrawer(false); setMoreOpen(false); }
   window.addEventListener("hashchange", closePopups);
   onCleanup(() => window.removeEventListener("hashchange", closePopups));
+  // A system notification the member clicked (reminder_alerts.ts).
+  const openPath = (e: Event) => void import("./notifications").then((m) => m.follow(popNav, (e as CustomEvent<string>).detail));
+  window.addEventListener(OPEN_NOTIFICATION, openPath);
+  onCleanup(() => window.removeEventListener(OPEN_NOTIFICATION, openPath));
 
   const checkVersion = () => { if (document.visibilityState === "visible") checkServerVersion(s); };
   checkVersion();
@@ -1090,7 +1094,7 @@ export function Shell(props: { store: Store }) {
       </footer>
       </Show>
       <Show when={narrow()}>
-        <BottomNav route={route()} trayOpen={chatOpen()} onCapture={openTray} />
+        <BottomNav route={route()} trayOpen={chatOpen()} onCapture={openTray} needs={countLabel((store(), needsCount(s)))} />
       </Show>
       <Dialog open={moreOpen()} onOpenChange={setMoreOpen}>
         {/* A menu opened from the sheet opens once the sheet has given focus back. */}

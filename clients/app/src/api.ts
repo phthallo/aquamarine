@@ -446,8 +446,8 @@ export class Api {
   pagesReferring(ref: string) { return this.get<Page[]>("/pages", { reference: ref }); }
   page(id: string) { return this.get<Page>(`/pages/${id}`); }
   // `id` as for createEvent.
-  async createPage(title: string, body: string, parentId?: string | null, kind: PageKind = "page", id?: string) {
-    const attrs = { title, body, kind, ...(parentId ? { parent_id: parentId } : {}) };
+  async createPage(title: string, body: string, parentId?: string | null, kind: PageKind = "page", id?: string, draft?: true) {
+    const attrs = { title, body, kind, ...(parentId ? { parent_id: parentId } : {}), ...(draft && { draft }) };
     if (!this.sealing || !(await this.sealing.encrypts("pages"))) return this.post<Page>("/pages", id ? { ...attrs, id } : attrs);
     const sealedId = id ?? crypto.randomUUID();
     return this.post<Page>("/pages", { ...(await this.sealing.page(sealedId, attrs, {})), id: sealedId });

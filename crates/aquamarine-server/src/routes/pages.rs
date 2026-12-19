@@ -99,7 +99,7 @@ macro_rules! page_columns {
             "id, account_id, parent_id, title, ",
             $body,
             ", icon, template, favorite, position, archived_at, updated_at, edited_at, aliases, \
-             kind, link_titles, category, note_date, ciphertext, key_version, record_refs"
+             kind, link_titles, category, note_date, ciphertext, key_version, record_refs, draft"
         )
     };
 }
@@ -133,6 +133,8 @@ struct PageRow {
     ciphertext: Option<String>,
     key_version: Option<i32>,
     record_refs: Vec<String>,
+    /// Made by the AI and not yet kept: plain, also on a sealed page.
+    draft: bool,
     /// The title and body columns of a sealed page the request opened,
     /// whose `title` and `body` then hold the opened text.
     stored: Option<(String, String)>,
@@ -160,6 +162,7 @@ impl PageRow {
             ciphertext: row.try_get("ciphertext")?,
             key_version: row.try_get("key_version")?,
             record_refs: row.try_get("record_refs")?,
+            draft: row.try_get("draft")?,
             stored: None,
         })
     }
@@ -186,6 +189,7 @@ impl PageRow {
             ciphertext: None,
             key_version: None,
             record_refs: Vec::new(),
+            draft: false,
             stored: None,
         }
     }
@@ -251,6 +255,7 @@ impl PageRow {
             ("icon", self.icon != after.icon),
             ("template", self.template != after.template),
             ("favorite", self.favorite != after.favorite),
+            ("draft", self.draft != after.draft),
             ("archived_at", self.archived_at != after.archived_at),
             ("aliases", self.aliases != after.aliases),
             ("category", self.category != after.category),
@@ -414,6 +419,7 @@ async fn serialize_all(
                 "position": page.position,
                 "template": page.template,
                 "favorite": page.favorite,
+                "draft": page.draft,
                 "archived_at": at(page.archived_at),
                 "updated_at": time::json(page.updated_at, zone),
                 "edited_at": time::json(page.edited_at, zone),
@@ -470,6 +476,9 @@ struct PagePatch {
     position: Patch<i32>,
     template: Patch<bool>,
     favorite: Patch<bool>,
+    // Set when the AI makes the note (by the device where notes are
+    // sealed); Keep clears it.
+    draft: Patch<bool>,
     tag_names: Patch<String>,
 }
 
@@ -574,6 +583,7 @@ impl Save {
         unstorable |= required(p.position, &mut page.position);
         unstorable |= required(p.template, &mut page.template);
         unstorable |= required(p.favorite, &mut page.favorite);
+        unstorable |= required(p.draft, &mut page.draft);
         if let Some(names) = p.tag_names.sent() {
             self.tag_names = Some(names.unwrap_or_default());
         }
@@ -687,7 +697,7 @@ impl Save {
         }
         if self.unstorable {
             return Err(params::invalid(&[
-                "Title, body, kind, position, template or favorite has a value of the wrong type"
+                "Title, body, kind, position, template, favorite or draft has a value of the wrong type"
                     .to_string(),
             ]));
         }
@@ -872,9 +882,9 @@ async fn insert(
     sqlx::query(
         "INSERT INTO pages (id, account_id, parent_id, title, body, icon, template, favorite, \
          position, archived_at, aliases, kind, link_titles, category, note_date, record_refs, \
-         ciphertext, key_version, created_at, updated_at, edited_at) \
+         ciphertext, key_version, created_at, updated_at, edited_at, draft) \
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $18, \
-         $19, $17, $17, $17)",
+         $19, $17, $17, $17, $20)",
     )
     .bind(page.id)
     .bind(account)
@@ -895,6 +905,7 @@ async fn insert(
     .bind(stamp)
     .bind(&page.ciphertext)
     .bind(page.key_version)
+    .bind(page.draft)
     .execute(&mut *conn)
     .await?;
     Ok(())
@@ -905,7 +916,7 @@ async fn update_row(conn: &mut PgConnection, page: &PageRow) -> Result<(), ApiEr
         "UPDATE pages SET parent_id = $2, title = $3, body = $4, icon = $5, template = $6, \
          favorite = $7, position = $8, archived_at = $9, aliases = $10, link_titles = $11, \
          category = $12, note_date = $13, record_refs = $14, updated_at = $15, ciphertext = $16, \
-         key_version = $17, edited_at = $18 WHERE id = $1",
+         key_version = $17, edited_at = $18, draft = $19 WHERE id = $1",
     )
     .bind(page.id)
     .bind(page.parent_id)
@@ -925,6 +936,7 @@ async fn update_row(conn: &mut PgConnection, page: &PageRow) -> Result<(), ApiEr
     .bind(&page.ciphertext)
     .bind(page.key_version)
     .bind(page.edited_at)
+    .bind(page.draft)
     .execute(&mut *conn)
     .await?;
     Ok(())

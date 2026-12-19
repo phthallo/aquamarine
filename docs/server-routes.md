@@ -2542,6 +2542,17 @@ members' AI changes are left out.
 - [x] GET /api/v1/needs (full session; proposed changes grouped by run, and run questions from the last 7 days that no later run in the conversation answered)
 - [x] MCP `activity_list` and resource `aquamarine://activity`; every MCP write answers `receipt_id`
 
+### Unit 34: Working now and draft notes (new in Rust)
+
+Cases: `working/running-runs-with-steps-and-target`,
+`working/stop-ends-a-run-and-its-session`, `ai/make-note-saves-a-draft`. A
+note the assistant makes with `notes_create` is saved with `draft: true`;
+every page JSON answers `draft` (boolean), and `PATCH /pages/:id` sets or
+clears it. The model cannot set or clear the flag.
+
+- [x] GET /api/v1/working (full session, tokens get 403; the member's running AI runs updated in the last 15 minutes and waiting workflow sessions, newest first; `count`, `items`, `next`; each item has `kind`, `writer`, `title`, `at`, `target`, `ran_on`, `run_number`, `next_at`, the latest 20 `steps` and `step_count`)
+- [x] POST /api/v1/working/{id}/stop (full session; cancels the run, or ends the session of a workflow id, clears its next run and drops sealed text held for it; 404 when nothing was running)
+
 ## Not yet covered by contract cases
 
 ### Crypto

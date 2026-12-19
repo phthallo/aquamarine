@@ -12,7 +12,8 @@
 // AQUAMARINE_DRIVE_PSQL=local uses the psql on PATH at 127.0.0.1 and
 // AQUAMARINE_DRIVE_PG_PORT (5432) in place of the aquamarine-pg container,
 // as in CI. The browser's /api/v1/live stream is cut unless
-// AQUAMARINE_DRIVE_LIVE=1 (a loop's `@live`).
+// AQUAMARINE_DRIVE_LIVE=1 (a loop's `@live`). AQUAMARINE_DRIVE_SCHEME=dark
+// makes the browser prefer dark, which the default theme follows.
 //
 // seed makes a user with a workspace in drive-server's database and keeps its
 // session. --ai turns AI on and adds a provider that answers from a stand-in
@@ -322,7 +323,8 @@ async function drive(args, loop = null) {
   const browser = await chromium.launch({ headless: true });
   // A loop's browser is on the seeded workspace's clock (UTC), so Today shows
   // no "this device is on another time" notice.
-  const context = await browser.newContext({ viewport: size, deviceScaleFactor: dpr, ...(loop && { timezoneId: "UTC" }), ...(touch && { hasTouch: true, isMobile: true }), ...(video && { recordVideo: { dir: video, size } }) });
+  const scheme = process.env.AQUAMARINE_DRIVE_SCHEME;
+  const context = await browser.newContext({ viewport: size, deviceScaleFactor: dpr, ...(scheme === "dark" && { colorScheme: "dark" }), ...(loop && { timezoneId: "UTC" }), ...(touch && { hasTouch: true, isMobile: true }), ...(video && { recordVideo: { dir: video, size } }) });
   // The live stream never ends, so a networkidle wait would never return;
   // without it the app asks for changes instead. AQUAMARINE_DRIVE_LIVE=1 keeps
   // it, for runs that wait only on text or selectors.

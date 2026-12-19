@@ -4,7 +4,7 @@
 
 "Needs you" is the second tab of Today. It lists what waits for the member to decide, one card for each: changes the AI or a workflow proposed (one card for each run), questions the AI asked that nobody answered, questions an extension offers, people an answer named, tasks the journal sweep found, and entries waiting to be filed. Today has two tabs, "Timeline" and "Needs you", shown on today only. "Needs you" carries the count of what waits.
 
-The count is the number of cards: the people an answer named share one card and count once. The same count shows beside "Today" in the sidebar and in the "Needs you" widget, and nowhere else: Today's tray has no count of its own, a phone has no "changes to review" row above its bottom bar, and the More button carries no count. The count and the cards are built from what this device already holds, so they show with no request, except for questions that a workflow or agent run asked, which come from the server's `GET /needs`.
+The count is the number of cards: the people an answer named share one card and count once. The same count shows beside "Today" in the sidebar, beside "Today" in the phone's bottom navigation bar (as "Today 4", read out "Today, 4 need you") and in the "Needs you" widget, and nowhere else: Today's tray has no count of its own, a phone has no "changes to review" row above its bottom bar, and the More button carries no count. The count and the cards are built from what this device already holds, so they show with no request, except for questions that a workflow or agent run asked, which come from the server's `GET /needs`.
 
 Nothing here decides by itself. A card with no answer stays, and the count stays with it.
 
@@ -74,7 +74,7 @@ The count and the cards follow the store: a proposal decided in the AI bar, a qu
 | Not today | No tabs; the day shows. The chosen tab is kept. | No effect. |
 | Count over 99 | The tab, the sidebar and the widget read "99+". | The number follows the cards. |
 | One waiting | "1 needs you" in the widget. | No effect. |
-| Narrow window | The same tab, in the Today screen. Not confirmed for the phone's bottom bar, whose link does not carry the count in code. | No effect. |
+| Narrow window | The same tab, in the Today screen. The phone's bottom bar shows the count beside "Today". | No effect. |
 | Encrypted workspace | The same cards. | No effect. |
 | Scoped token | `GET /needs` is refused, so questions from workflows and agents are left out. | No effect. |
 
@@ -126,6 +126,7 @@ The count and the cards follow the store: a proposal decided in the AI bar, a qu
 
 - **The tab.** "Needs you" with the count after it, when above zero.
 - **The sidebar.** A quiet number after "Today". Read aloud as ", N need you".
+- **The phone's bottom navigation bar.** The number after "Today" ("Today 4"), read out "Today, 4 need you".
 - **The tray.** The tray under the timeline carries no count, since the tab above it does. It no longer lists extension questions, people proposals or found tasks.
 - **The widget.** "Needs you" in the widget tray ([panes and widgets](../shell/panes-and-widgets.md)): a button "N need(s) you" and the first 4 lines (a change set's source and summary, or a question's text), each opening Today on "Needs you"; with none, "Nothing needs you". Its pane header has "Open Needs you".
 
@@ -139,7 +140,6 @@ The count and the cards follow the store: a proposal decided in the AI bar, a qu
 ## Open questions and verification
 
 - **Looks like a bug (low):** on the card the changes' own rows carry no Undo, and the set's Undo shows only for two or more applied changes, so one change accepted from a set of two has no Undo here (`clients/app/src/screens/needs_you.tsx`, `ui/change-set.tsx`).
-- **Not confirmed:** whether the phone's bottom bar shows the count. The code comment in `clients/app/src/needs.ts` names it; only the sidebar link carries it.
 - **Not confirmed:** whether a card stays after its last change is accepted. The set is rebuilt from the proposals the store holds, so it should leave.
 - **Not confirmed:** the keys on a phone.
 - Kept tests: `clients/app/test/needs_you.test.tsx` "shows one card per run's changes and per question, as many as the count says"; "moves between cards with J and K from the tab just clicked, and accepts the card in focus with A"; "shows %i as %j" (`countLabel`). `clients/app/test/phone_shell.test.tsx` "counts waiting changes once, on Today's Needs you tab, with no row above the bottom bar and no count on More". Contract case (`crates/aquamarine-contract/tests/cases/activity.rs`): "needs/proposals-and-questions".

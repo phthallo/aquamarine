@@ -286,6 +286,8 @@ export interface Page {
   icon?: string | null;
   favorite?: boolean;
   template?: boolean;
+  // Made by the AI from "make ..." and not yet kept or discarded.
+  draft?: boolean;
   archived_at?: string | null;
   updated_at?: string;
   // When the content last changed; a move or reorder leaves it.

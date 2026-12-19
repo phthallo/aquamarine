@@ -15,6 +15,18 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Behaviour:** [needs you](behaviour/today/needs-you.md).
 - **Proof:** `needs_you.test.tsx`; contract case `needs/proposals-and-questions`; `node script/drive.mjs go today screenshot /tmp/x.png`
 
+### Working now
+- **Reach:** Today's Timeline tab, above the timeline, only while something runs; the "+N running" sheet; the Working now widget. "<writer> is on it" in a task's timeline meta and Now row.
+- **Route:** `go today`. No route of its own; `GET /api/v1/working`, `POST /api/v1/working/{id}/stop`.
+- **Behaviour:** [working now](behaviour/today/working-now.md).
+- **Proof:** contract cases `working/running-runs-with-steps-and-target` and `working/stop-ends-a-run-and-its-session`; `node script/drive.mjs go today screenshot /tmp/x.png`
+
+### Draft notes
+- **Reach:** ask the AI bar to make something; the card under the answer ("Draft", "Keep", "Discard"); the "Draft" bar above an open draft note.
+- **Route:** `go today`, then the AI bar. No route of its own; `PATCH /pages/:id` with `draft`.
+- **Behaviour:** [draft notes](behaviour/ai/drafts.md).
+- **Proof:** contract case `ai/make-note-saves-a-draft`.
+
 ### Lists
 - **Reach:** sidebar item Lists; bottom nav Lists; Mod+3 / Alt+3. `tasks/<id>` opens one list; `inbox` (Unscheduled) is an optional sidebar item.
 - **Route:** `go tasks`

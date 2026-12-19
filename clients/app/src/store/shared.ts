@@ -229,7 +229,7 @@ export type Entry = { sealed?: SavedSeal; tried?: boolean; refused?: string; at?
   | { kind: "task.reorder"; ids: string[] }
   // `more`: the local tasks shown for the second and later lines, in order.
   | { kind: "capture"; id: string; uid: string; text: string; from?: JournalSource; more?: string[] }
-  | { kind: "page.create"; id: string; uid: string; title: string; body: string; parent_id?: string | null; page_kind?: PageKind }
+  | { kind: "page.create"; id: string; uid: string; title: string; body: string; parent_id?: string | null; page_kind?: PageKind; draft?: true }
   // `base_body`: the body the edit started from, for a body edit, and
   // `base_updated_at` the server's updated_at for it, when known.
   // `copy_uid`: the id of the conflict copy being made.

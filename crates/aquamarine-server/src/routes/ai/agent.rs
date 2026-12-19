@@ -291,6 +291,35 @@ const WAITS: &[&str] = &[
     "routines_abandon",
 ];
 
+/// The key in a `notes_create`'s arguments that marks the note it makes as
+/// a draft: `executor` sets `pages.draft` from it, and `auto_apply_sql`
+/// lets a device save it where notes are sealed.
+pub(crate) const DRAFT: &str = "draft";
+
+/// Whether an assistant run's change makes a draft note (plan U5): a new
+/// note, not a folder or section, from a run the member is waiting on that
+/// is neither a capture nor a light one.
+fn makes_draft(
+    context: &Map<String, Value>,
+    tool: &toolbox::Tool,
+    args: &Map<String, Value>,
+) -> bool {
+    drafts(context)
+        && tool.server.is_none()
+        && tool.extension.is_none()
+        && tool.action_tool() == "notes_create"
+        && !matches!(
+            args.get("kind").and_then(Value::as_str),
+            Some("folder" | "section")
+        )
+}
+
+/// Whether an attended run may save drafts, so its tool calls get the pool.
+fn drafts(context: &Map<String, Value>) -> bool {
+    let mode = mode(context);
+    !mode.light && !mode.capture && !mode.unattended
+}
+
 /// Changes a capture run saves at once. The rest can't be undone, or lose
 /// something, so they wait for the user.
 fn saves_at_once(tool: &toolbox::Tool) -> bool {
@@ -312,7 +341,8 @@ pub(super) fn sealed_notes_sql(account: &str) -> String {
 /// a note that a workflow run with "Save at once" (its context has
 /// `unattended` and `saves`) wrote where notes are end-to-end encrypted, so
 /// the server could not save it, unless the run was keyed and the note is
-/// published (`waits_for_member`). Every other change such a run may save,
+/// published (`waits_for_member`), and a draft note an assistant run made
+/// there (`DRAFT`). Every other change such a run may save,
 /// the server saved itself; one of those still waiting waits for the member.
 pub(crate) fn auto_apply_sql() -> String {
     let tools: Vec<String> = toolbox::SEALED_NOTE_WRITES
@@ -323,8 +353,9 @@ pub(crate) fn auto_apply_sql() -> String {
     // waits for the member, who can only skip it.
     format!(
         "(a.remote_mcp_server_id IS NULL AND NOT a.waits_for_member AND a.tool IN ({}) \
-         AND EXISTS (SELECT 1 FROM ai_runs r WHERE r.id = a.ai_run_id \
-         AND r.context @> '{{\"unattended\": true, \"saves\": true}}'::jsonb) AND {} \
+         AND (EXISTS (SELECT 1 FROM ai_runs r WHERE r.id = a.ai_run_id \
+         AND r.context @> '{{\"unattended\": true, \"saves\": true}}'::jsonb) \
+         OR (a.tool = 'notes_create' AND a.arguments @> '{{\"{DRAFT}\": true}}'::jsonb)) AND {} \
          AND NOT (a.read_on_device AND EXISTS (SELECT 1 FROM pages p \
          WHERE p.account_id = a.account_id AND p.id = (CASE WHEN a.arguments->>'id' \
          ~* '^[0-9a-f]{{8}}-[0-9a-f]{{4}}-[0-9a-f]{{4}}-[0-9a-f]{{4}}-[0-9a-f]{{12}}$' \
@@ -1088,7 +1119,7 @@ impl Calls<'_> {
                 if let Some(workflow) = reads {
                     keyed_reads(&mut conn, run, workflow, ws.zone).await?;
                 }
-                let now = saves.then_some(pool);
+                let now = (saves || drafts(&run.context)).then_some(pool);
                 let answer =
                     handle(&mut conn, ws, run, &self.tools, &mut self.seen, call, now).await?;
                 if capture && call.name == toolbox::WEB_FETCH && answer["error"] == json!(false) {
@@ -2157,6 +2188,14 @@ async fn handle(
         return Ok(answer);
     }
     let mut args = tool.sent_args(&input);
+    // In the assistant, only a new note saves at once, as a draft the
+    // member keeps or discards; every other change is proposed.
+    let draft = makes_draft(&run.context, tool, &args);
+    let save = if mode(&run.context).saves {
+        save
+    } else {
+        save.filter(|_| draft)
+    };
     // A record an earlier change of the conversation proposes is named as
     // `new:<that change's id>`: written in at once when that change is
     // already saved, else kept until it is, and this one waits for it.
@@ -2341,6 +2380,12 @@ async fn handle(
     let sealed_record = on_device && tool.extension.is_some();
     let save =
         save.filter(|_| !waits && !held && !after_fetch && !sealed_record && !waits_on_earlier);
+    // Only a draft that saves now is one: a new note that has to wait is
+    // proposed as any other change.
+    let draft = draft && save.is_some();
+    if draft {
+        args.insert(DRAFT.into(), json!(true));
+    }
     let by = (run.id, run.user_id, run.account_id);
     let read_at = (on_device && !merges_when_applied(tool))
         .then(|| tools.device_read_at(&args))
@@ -2453,7 +2498,9 @@ async fn handle(
     // The app saves it without asking only for an unattended run
     // (`auto_apply_sql`); capture's waits for the user.
     if sealed_note && save.is_some() && saves_at_once(tool) {
-        let who = if mode(&run.context).unattended {
+        let who = if draft {
+            "The app saves it as a draft the user keeps or discards: the notes are end-to-end encrypted, and the user's device encrypts it."
+        } else if mode(&run.context).unattended {
             "The app saves it: the notes are end-to-end encrypted, and one of the person's devices encrypts it."
         } else {
             "It waits for the user to add it: the notes are end-to-end encrypted, and the person's device encrypts it when they do."
@@ -2489,7 +2536,11 @@ async fn handle(
                 events.send(pool);
                 let row = actions::reload(conn, action).await?;
                 if row.status == ActionStatus::Applied {
-                    return Ok(result(&call.id, saved_text(action, &summary, &row), false));
+                    return Ok(result(
+                        &call.id,
+                        saved_text(action, &summary, &row, draft),
+                        false,
+                    ));
                 }
                 // Only a record that was gone fails with no reply.
                 let error = failed.or(row.error).unwrap_or_else(|| "not found".into());
@@ -3020,7 +3071,7 @@ fn cut(read: &str) -> bool {
 
 /// What the model is told of a change saved at once, with the id of the
 /// record it made or changed, so that later calls can use it.
-fn saved_text(action: Uuid, summary: &str, row: &actions::Action) -> String {
+fn saved_text(action: Uuid, summary: &str, row: &actions::Action, draft: bool) -> String {
     let record = row
         .result
         .as_ref()
@@ -3028,8 +3079,13 @@ fn saved_text(action: Uuid, summary: &str, row: &actions::Action) -> String {
         .filter(|id| params::present(id))
         .map(|id| format!(" The record's id is {}.", params::to_s(id)))
         .unwrap_or_default();
+    let shown = if draft {
+        "as a draft they keep or discard"
+    } else {
+        "with Undo"
+    };
     format!(
-        "Saved as change {action}: {summary}.{record} It is done, and the user sees it with Undo. Don't make it again."
+        "Saved as change {action}: {summary}.{record} It is done, and the user sees it {shown}. Don't make it again."
     )
 }
 

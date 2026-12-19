@@ -956,7 +956,7 @@ fn cast(mut attrs: Map<String, Value>) -> Params {
             "priority" | "duration_minutes" | "position" | "reminder_minutes" => {
                 json!(params::integer(value))
             }
-            "all_day" | "favorite" => json!(params::boolean(value)),
+            "all_day" | "favorite" | "draft" => json!(params::boolean(value)),
             _ => json!(params::string(value)),
         };
     }
@@ -1831,6 +1831,9 @@ async fn result(
                 if let Some(value) = args.get(key) {
                     attrs.insert(key.into(), value.clone());
                 }
+            }
+            if name == "notes_create" && args.get(super::agent::DRAFT) == Some(&json!(true)) {
+                attrs.insert(super::agent::DRAFT.into(), json!(true));
             }
             if present(args, "parent_id") {
                 let parent = find_id(conn, "pages", account, &text(args, "parent_id")).await?;

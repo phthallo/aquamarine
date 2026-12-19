@@ -1,5 +1,5 @@
-// Shows a task or event reminder or a digest the server sent as a system
-// notification, once per device. They reach the device with the next sync,
+// Shows a task or event reminder, a digest or a workflow run's changes to
+// review that the server sent as a system notification, once per device. They reach the device with the next sync,
 // so one shows up to a sync late; one older than FRESH_MS (the device was
 // off or offline) only stays in the notifications list. One held for quiet
 // hours is dated from its release.
@@ -9,7 +9,8 @@ import type { Notification } from "./types";
 import { systemNotify } from "./platform";
 
 export const TASK_REMINDER = "task_reminder";
-const ALERTED = [TASK_REMINDER, "event_reminder", "digest"];
+// `workflow_review`: a workflow run's changes wait in Needs you.
+const ALERTED = [TASK_REMINDER, "event_reminder", "digest", "workflow_review"];
 const FRESH_MS = 10 * 60 * 1000;
 const KEPT = 200;
 const shownKey = (account: string) => `reminders_shown:${account}`;
@@ -33,7 +34,7 @@ export function watchReminders(store: Store, notify = systemNotify) {
     const due = dueAlerts(store.notifications.values(), new Set(shown));
     if (!due.length) return;
     store.write(shownKey(account), JSON.stringify([...shown, ...due.map((n) => n.id)].slice(-KEPT)));
-    for (const n of due) void notify(n.title, n.body || undefined).catch(() => {});
+    for (const n of due) void notify(n.title, n.body || undefined, n.path).catch(() => {});
   };
   store.subscribe(check);
   check();

@@ -576,7 +576,7 @@ export abstract class StoreOutbox extends StoreSync {
         break;
       }
       case "page.create": {
-        const page = await api.createPage(entry.title, entry.body, entry.parent_id, entry.page_kind, entry.uid);
+        const page = await api.createPage(entry.title, entry.body, entry.parent_id, entry.page_kind, entry.uid, entry.draft);
         this.adopt(entry.id, page.id);
         // A create sent again is answered with the page as it is now.
         this.rebase(page.id, page.updated_at, page.body);

@@ -208,6 +208,7 @@ Documents are grouped by how the user meets them. Each line is one planned docum
 
 - today/today-dashboard.md: the Today cards and arranging them, and the Timeline and Needs you tabs.
 - today/needs-you.md: Today's Needs you tab, what counts as waiting, each card, its keys, and where the count shows.
+- today/working-now.md: the section above Today's timeline that lists running AI runs and waiting workflow sessions, with "Stop".
 - today/week-report.md: the report view and the report email's content.
 
 ### Routines and focus
@@ -244,6 +245,7 @@ Documents are grouped by how the user meets them. Each line is one planned docum
 - search/ask.md: asking a question about the workspace's notes.
 - ai/ai-bar.md: asking the AI (Ctrl+J), the answer card above the composer, a conversation.
 - ai/proposed-actions.md: actions the AI proposes, applying and undoing them.
+- ai/drafts.md: notes the assistant makes on request, saved at once as drafts with "Keep" and "Discard".
 - ai/models-and-servers.md: choosing a provider and model, adding MCP servers for the AI.
 - ai/ai-history.md: past conversations and their records.
 - ai/note-suggestions.md: records the AI proposes from note paragraphs, with blanks for what the text does not say.
@@ -365,6 +367,7 @@ Each kept test in the [test purge](../rewrite/test-purge.md) is linked from the 
 | calendar/feeds | drafted |
 | today/today-dashboard | drafted |
 | today/needs-you | drafted |
+| today/working-now | drafted |
 | today/week-report | drafted |
 | routines/routines | drafted |
 | routines/routine-runs | drafted |
@@ -391,6 +394,7 @@ Each kept test in the [test purge](../rewrite/test-purge.md) is linked from the 
 | search/ask | drafted |
 | ai/ai-bar | drafted |
 | ai/proposed-actions | drafted |
+| ai/drafts | drafted |
 | ai/models-and-servers | drafted |
 | ai/ai-history | drafted |
 | workflows | drafted |
