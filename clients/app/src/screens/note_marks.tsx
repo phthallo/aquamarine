@@ -10,7 +10,8 @@ import { fmtTime } from "../format";
 import { keyLabel } from "./palette";
 import { motionOff } from "../eink";
 import { setUnseen, unseen as unseenNotes } from "./page_tree";
-import { findBlock, markBlocks, markHue, markSummary, proposedText, rangesOf, suggestionActions, suggestionReason, suggestionWhat, writerName, type Mark, type MarkedBlock, type MarksPage } from "../editor/marks";
+import { DraftCard } from "~/ui/draft-card";
+import { findBlock, INSERT_AFTER, markBlocks, markHue, markSummary, proposedText, rangesOf, suggestionActions, suggestionReason, suggestionWhat, writerName, type Mark, type MarkedBlock, type MarksPage } from "../editor/marks";
 import "../styles/marks.css";
 
 // Change marks (G9) and the changes button (G10) on a note. At rest each
@@ -256,6 +257,8 @@ export default function NoteMarks(props: {
     return out.reverse();
   };
   const undoable = () => props.page.marks.filter((m) => m.status === "applied");
+  // New text an agent asked in place would add: shown as a draft to insert.
+  const drafted = (mark: Mark) => (mark.tool === INSERT_AFTER && mark.status === "proposed" && typeof mark.arguments.text === "string" ? mark.arguments.text.trim() : null) || null;
 
   // The popover beside its mark. It keeps that place: the anchored AI cards
   // step past it (ai_anchored.tsx layout), so the two never push each other.
@@ -345,13 +348,21 @@ export default function NoteMarks(props: {
                 <span class="mark-pop-time">{fmtTime(entry().mark.at, timeFormat(), tz())}</span>
               </div>
               <Show when={suggestionReason(entry().mark)}>{(reason) => <p class="mark-pop-why">{reason()}</p>}</Show>
-              <p class="mark-pop-what">{suggestionWhat(entry().mark)}</p>
+              <Show when={drafted(entry().mark)} fallback={<p class="mark-pop-what">{suggestionWhat(entry().mark)}</p>}>
+                {(text) => (
+                  <DraftCard class="mark-pop-draft" title={text().split("\n")[0]} preview={text().split("\n").slice(1).join(" ").trim() || undefined}
+                    keepLabel={suggestionActions(entry().mark).accept} disabled={busy()}
+                    onKeep={() => void decide([entry().mark], "accept")} onDiscard={() => void decide([entry().mark], "skip")} />
+                )}
+              </Show>
               <div class="mark-pop-foot">
+                <Show when={!drafted(entry().mark)}>
                 <Show when={entry().mark.kind === "change"} fallback={<>
                   <Button size="sm" variant="outline" disabled={busy()} onClick={() => void decide([entry().mark], "accept")}>{suggestionActions(entry().mark).accept}</Button>
                   <Button size="sm" variant="ghost" disabled={busy()} onClick={() => void decide([entry().mark], "skip")}>{suggestionActions(entry().mark).skip}</Button>
                 </>}>
                   <Button size="sm" variant="outline" disabled={busy() || entry().mark.status !== "applied"} onClick={() => void decide(withDependents(entry().mark), "undo")}>Undo</Button>
+                </Show>
                 </Show>
                 <span class="mark-pop-nav">
                   <span class="mark-pop-count">{open()! + 1} of {entries().length}</span>

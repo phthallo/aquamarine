@@ -121,6 +121,11 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 ### Agent handoffs
 - **Behaviour:** [agents working together](behaviour/ai/agents.md).
 
+### Ask in place
+- **Reach:** in a note, select text and type `@`, then pick an agent.
+- **Behaviour:** [agents working together](behaviour/ai/agents.md#ask-in-place).
+- **Proof:** `ask_in_place.test.ts`; contract case `agents/ask-in-place`.
+
 ### Self-tuning
 - **Reach:** Today, the Needs you tab: a card "<workflow> · dismissed N times in 14 days" with the instructions diff, from the Self-tuning agent (agents gallery, team).
 - **Route:** `go today`

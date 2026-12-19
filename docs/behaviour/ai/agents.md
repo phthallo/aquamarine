@@ -1,6 +1,6 @@
 # Agents working together
 
-This document covers how a member's agents work together: Handoffs and Self-tuning (built), and Ask in place (not built yet). For one agent's tier, share and report, see the [agents screen](agents-screen.md).
+This document covers how a member's agents work together: Handoffs, Self-tuning and Ask in place. For one agent's tier, share and report, see the [agents screen](agents-screen.md).
 
 ## Handoffs
 
@@ -104,7 +104,63 @@ Undo in Activity puts the old instructions back, also as a new version. Undo is 
 
 ## Ask in place
 
-Not built yet.
+### Summary
+
+The member selects text in a note, types `@` and picks one of their agents. The agent runs its own instructions on the selection. What it proposes waits beside the selection as [change marks](change-marks.md): an edit to a line, or new text to insert below it. Nothing is saved until the member accepts it.
+
+### The simple case
+
+Kim selects the paragraph "We need a **hall** for 60." and types `@`. The selection stays, and a list of her agents opens at it. She types "wr" and presses Enter on Writer. The list becomes one line, "Ask Writer (optional)". She types "plainer" and presses Enter. Writer's run shows in [Working now](../today/working-now.md), on the note. When it ends, a ring sits by the paragraph. Its popover shows the line as Writer would write it, with "Update line" and "Ignore".
+
+### The interaction, event by event
+
+#### Starting
+
+- `@` over a selection works in the rich and the source editor, typed or from a phone keyboard. The `@` is not typed into the note.
+- The list shows only the member's own agents that have an instructions workflow on the server. Agents whose workflows are rules or fixed steps, such as Link gardener, are left out. Typing filters the list; Backspace on an empty filter or Escape closes it.
+- After a pick, the field "Ask <Name> (optional)" takes the focus. Enter asks, also with the field empty, which runs the agent's instructions alone. Escape or clicking away closes it and asks nothing.
+- `@` with no selection still makes a task for the agent, as before.
+
+The app sends `POST /agents/{id}/asks {page_id, block_from, block_to, ask}`. `block_from` and `block_to` are the note's blocks (paragraphs, headings, lists, quotes and code) that the selection spans, counted as change marks count them. The server reads those lines from the saved note, so no note text is sent, and the run gets them exactly as the note has them. Edits not yet saved are not part of the ask.
+
+#### The run
+
+The agent's first instructions workflow starts, the way "Run now" starts it: also when it is paused, and outside its clock conditions. The run is told the note's title and id, the selected lines and the member's words, and is asked to answer only with `notes_replace_line` (rewrite one of the lines) or `notes_insert_after` (add text below one of them).
+
+Whatever the agent's tier, every change the run makes waits as a proposal, and none of them shows in Needs you. The Reviewer does not hold them back. When the run ends, it sends no notification, and a failed ask doesn't count toward the workflow's failure pause. Dismissing an ask's change doesn't count toward Self-tuning. The run counts in the agent's week on the agents screen like any other.
+
+#### The answer
+
+The app waits for the run and then reloads the note's marks.
+
+- **An edit** shows as a ring on the block. The popover shows the new line, with "Update line" and "Ignore".
+- **New text** shows as a ring on the block of the line it goes below. The popover shows it as a draft card with "Insert below" (filled) and "Discard". Insert below adds the text after the end of that paragraph or list, set apart by blank lines.
+- **On a phone,** or a note too narrow for the margin, the changes button lists them, each with the same two buttons.
+
+When the run fails, a notice gives its reason. When it ends with no change, the notice reads "<Name> suggested no changes".
+
+#### Refusals
+
+| Case | Answer |
+|---|---|
+| AI is off | 403 "Turn on Use AI in Settings > Behaviour first." |
+| Notes are end-to-end encrypted | 409. The ask is refused before the note is read, and no run is made. |
+| The agent has no askable workflow, or isn't the member's | 404 |
+| The agent's workflow is already running | 409 "<Name> is working on something else. Try again in a few minutes." |
+| The blocks are not in the note, or span more than 8,000 characters | 422 |
+| The ask has more than 500 characters | 422 |
+
+Asks share the member's AI rate limit with other runs.
+
+### Edge cases
+
+- A line that occurs twice in the note, or that was edited before Accept, can't be changed: Accept fails with "The line is in the note more than once." or "The line is no longer in the note."
+- The run is asked for changes to the note only. If it proposes a change to another record anyway, that change waits only in that record's own marks, never in Needs you.
+- A canvas has no lines, so an ask in one is refused.
+
+### Why sealed notes are refused
+
+Where notes are end-to-end encrypted, the server can't read the selection. Running the ask on the device would need a device run that drives the agent's workflow for one selection, which no device does yet. The ask is refused instead, and the assistant's own "Ask about this" in the selection toolbar still works there.
 
 ## Not built
 
@@ -113,3 +169,5 @@ The extension manifest `agents` key, for packs that ship agents, is not built. I
 Handoffs were checked in the running product on 2026-12-20 (contract case `agents/handoffs`, and Working now driven at 1280 and 390).
 
 Main code: `crates/aquamarine-server/src/routes/ai/workspace/handoff.rs`, `routes/workflows.rs` (`hand_off`, `Trigger::HandedOff`), `routes/working.rs`, `clients/app/src/ui/work-row.tsx`.
+
+Ask in place: `crates/aquamarine-server/src/routes/ai/workspace/in_place.rs`, `routes/agents.rs` (`POST /agents/{id}/asks`), `routes/workflows.rs` (`ask_in_place`, `Trigger::AskedInPlace`), `clients/app/src/screens/reference_picker.tsx`, `clients/app/src/agent_tasks.ts`, `clients/app/src/screens/note_marks.tsx`. Contract case `agents/ask-in-place`.

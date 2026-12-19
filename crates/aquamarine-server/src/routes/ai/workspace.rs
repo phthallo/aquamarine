@@ -19,6 +19,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 pub(crate) mod handoff;
+pub(crate) mod in_place;
 pub(crate) mod research;
 pub(crate) mod resurfacing;
 pub(crate) mod task_agents;
@@ -145,6 +146,7 @@ pub(super) const AI_TOOLS: &[&str] = &[
     "notes_check_watches",
     "notes_reading_digest",
     super::rule_passes::REPLACE_LINE,
+    in_place::INSERT_AFTER,
     super::merges::NOTES_MERGE,
     super::merges::TASKS_MERGE,
     super::merges::TAGS_MERGE,
@@ -832,6 +834,17 @@ pub(super) fn tools() -> Vec<Tool> {
                 "link": { "type": "string", "description": "The title of the note the new text links to, when that is the change" },
             }),
             &["id", "line", "text"],
+        ),
+        tool(
+            in_place::INSERT_AFTER,
+            "write:notes",
+            in_place::INSERT_DESCRIPTION,
+            json!({
+                "id": id,
+                "after": { "type": "string", "description": "A line as the note has it now" },
+                "text": { "type": "string", "maxLength": 4000, "description": "Markdown to add below it" },
+            }),
+            &["id", "after", "text"],
         ),
         tool(
             super::merges::NOTES_MERGE,
@@ -2153,7 +2166,7 @@ async fn result(
             }
             answer
         }
-        super::rule_passes::REPLACE_LINE => {
+        super::rule_passes::REPLACE_LINE | in_place::INSERT_AFTER => {
             let page = find_id(conn, "pages", account, &id).await?;
             if is_canvas(conn, page).await? {
                 return Err(refused(CANVAS_BODY));
@@ -2164,9 +2177,12 @@ async fn result(
                 _ if current.get("ciphertext").is_some() => return Err(refused(SEALED_CHANGE)),
                 _ => String::new(),
             };
-            let body =
+            let body = if name == in_place::INSERT_AFTER {
+                in_place::insert_after(&old, &text(args, "after"), &text(args, "text"))
+            } else {
                 super::rule_passes::replace_line(&old, &text(args, "line"), &text(args, "text"))
-                    .map_err(refused)?;
+            }
+            .map_err(refused)?;
             let mut attrs = Map::new();
             attrs.insert("body".into(), json!(body));
             let page = save_page(

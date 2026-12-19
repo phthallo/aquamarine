@@ -16,7 +16,7 @@ import { noteSuggestions, type SuggestSource } from "./note_suggestions";
 import { afterFrontmatter, render, splitFrontmatter } from "../markdown";
 import type { NoteEdit } from "../attachments";
 import { firstLine, type AttachmentSource, type Open } from "./page_editor_common";
-import { NodeSelection, TextSelection } from "prosemirror-state";
+import { NodeSelection, Plugin, TextSelection } from "prosemirror-state";
 import { splitBlock } from "prosemirror-commands";
 import { closeHistory } from "prosemirror-history";
 import { parseAnyRef, referenceHref, referenceLabel, referenceMarkdown } from "../references";
@@ -236,6 +236,9 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
       richSuggestions(suggestions.hooks),
       slashHint({ shown: () => !coarse(), onOpen: (from) => { if (view) openInsert(view, from); } }),
       triggerHint({ chars: () => picker.chars(), shown: () => !coarse(), onOpen: () => { if (view) picker.openHere(typed(view)); } }),
+      // "@" over a selection asks an agent about it (G38) and keeps the text.
+      new Plugin({ props: { handleTextInput: (v, from, to, text) => text === MENTION && from !== to
+        && picker.askOn({ text: v.state.doc.textBetween(from, to, "\n", "\uFFFC"), coords: () => v.coordsAtPos(from), context: v.dom }) } }),
       codeHighlight()
     ]
   };

@@ -26,6 +26,8 @@ export interface Agent {
   tier: Tier | null;
   runs_on: ("server" | "device")[];
   workflows: { id: string; name: string; enabled: boolean }[];
+  // Has instructions of its own, so "@" over a selection offers it (G38).
+  askable?: boolean | undefined;
   week: AgentWeek;
   // From the standing agent it was installed from, when there is one.
   slug?: string | null | undefined;

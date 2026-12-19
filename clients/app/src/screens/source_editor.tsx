@@ -1,5 +1,5 @@
 import { createEffect, on, onCleanup, onMount } from "solid-js";
-import type { EditorView as SourceView } from "@codemirror/view";
+import { EditorView, type EditorView as SourceView } from "@codemirror/view";
 import { Transaction } from "@codemirror/state";
 import { isolateHistory } from "@codemirror/commands";
 import { createSource, syncSource } from "../editor/source";
@@ -9,7 +9,7 @@ import { pasteOffersExtension } from "../editor/paste_source";
 import { noteSuggestions, type SuggestSource } from "./note_suggestions";
 import type { NoteEdit } from "../attachments";
 import { referenceMarkdown } from "../references";
-import { referencePicker, WIKILINK_CLAIM, type ReferenceSource } from "./reference_picker";
+import { MENTION, referencePicker, WIKILINK_CLAIM, type ReferenceSource } from "./reference_picker";
 import { noteLinkMarkdown } from "../note_links";
 import { firstLine, type AttachmentSource } from "./page_editor_common";
 import { sourceTextBefore, sourceTriggerHint } from "../editor/source_trigger";
@@ -138,7 +138,10 @@ export function SourceEditor(props: { body: string; onBody: (body: string) => vo
       onFiles: props.attachments ? addFiles : undefined,
       onKey: (e) => picker.key(e) || suggestions.key(e),
       onCursor: (v) => picker.update(typed(v)),
-      extensions: [pasteOffersExtension(paste), sourceSuggestions(suggestions.hooks),sourceTriggerHint({ chars: () => picker.chars(), shown: () => !coarse(), onOpen: (v) => picker.openHere(typed(v)) })]
+      extensions: [pasteOffersExtension(paste), sourceSuggestions(suggestions.hooks),sourceTriggerHint({ chars: () => picker.chars(), shown: () => !coarse(), onOpen: (v) => picker.openHere(typed(v)) }),
+        // "@" over a selection asks an agent about it (G38) and keeps the text.
+        EditorView.inputHandler.of((v, from, to, text) => text === MENTION && from !== to
+          && picker.askOn({ text: v.state.sliceDoc(from, to), coords: () => v.coordsAtPos(from), context: v.dom }))]
     });
     view.contentDOM.addEventListener("blur", (e) => { if (!suggestions.holdsFocus(e.relatedTarget)) suggestions.close(); });
     const scrolled = (e: Event) => suggestions.scrolled(e.target);

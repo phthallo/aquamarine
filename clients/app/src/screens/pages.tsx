@@ -85,7 +85,7 @@ import type { MouseTool } from "../ink/surface";
 import type { Target } from "../ink/cache";
 import { noteOpened } from "../recent";
 import type { ReferenceSource } from "./reference_picker";
-import { AGENT_CLAIM, agentMatches, agentTask, assignToAgent } from "../agent_tasks";
+import { AGENT_CLAIM, agentMatches, agentTask, askableAgents, askInPlace, assignToAgent, selectedBlocks } from "../agent_tasks";
 import { CORE, CORE_CLAIMS, coreMatches, coreRef, parseAnyRef, referencePill, savedName, savedPill, type CoreKind } from "../links";
 import { LinkedFrom, refParts } from "./record_links_field";
 import { fillPill } from "~/ui/record_card";
@@ -1048,6 +1048,7 @@ function PageEditor(props: PageViewProps) {
           opened={openedProperties()}
           ref={(focus) => { focusEditor = focus; focusWhenReady(); }}
           suggestRef={(open) => { openSuggestion = open; }}
+          onAsked={() => void marks.load()}
         />
       </Show></Show>
       <Show when={!proposed() && !merging() && marks.page() && noteRoot() && serverId()}>
@@ -1220,7 +1221,7 @@ const VERDICT: Record<SuggestionVerdict, string> = { accepted: "Added", dismisse
 // Edit and source modes: the frontmatter fields above the editor. Tags,
 // category and date live in the frontmatter, so an edit in either place
 // shows in the other.
-function Editor(props: { store: Store; nav: Pick<Nav, "go" | "task" | "ai">; title: string; pageId: string | null; noteId: string | null; onUnplaced: (upload: Upload) => void; source: boolean; body: string; onBody: (body: string) => void; onOpen: (link: { wiki?: string; href?: string; text?: string; file?: boolean }) => void; opened: NoteProperty[]; ref: (focus: () => void) => void; suggestRef: (openAtCaret: () => void) => void }) {
+function Editor(props: { store: Store; nav: Pick<Nav, "go" | "task" | "ai">; title: string; pageId: string | null; noteId: string | null; onUnplaced: (upload: Upload) => void; source: boolean; body: string; onBody: (body: string) => void; onOpen: (link: { wiki?: string; href?: string; text?: string; file?: boolean }) => void; opened: NoteProperty[]; ref: (focus: () => void) => void; suggestRef: (openAtCaret: () => void) => void; onAsked: () => void }) {
   const store = useStore(props.store);
   const linkTarget = createMemo(() => store().linkResolver());
   const host = () => hostFor(props.store);
@@ -1252,6 +1253,18 @@ function Editor(props: { store: Store; nav: Pick<Nav, "go" | "task" | "ai">; tit
       if (claim !== AGENT_CLAIM) return null;
       const { title, taken } = agentTask(before, match.title);
       return assignToAgent(props.store, match, title, props.pageId).then((r) => r && { ...r, taken });
+    },
+    askable: () => askableAgents(props.store.api),
+    ask: (agent, text, words) => {
+      const pageId = props.pageId;
+      const range = selectedBlocks(props.body, text);
+      if (!pageId || isLocal(pageId) || !range) { notice({ kind: "failed", text: "Save the note first, then ask again." }); return; }
+      void askInPlace(props.store.api, agent.id, pageId, range, words).then((run) => {
+        props.onAsked();
+        if (!run) return;
+        if (run.status !== "done") notice({ kind: "failed", text: run.error || `${agent.title} couldn't answer. Try again.` });
+        else if (!run.actions.length) notice({ text: `${agent.title} suggested no changes` });
+      }, (e: Error) => notice({ kind: "failed", text: e.message || "That didn't work. Try again." }));
     }
   };
   const attachments: AttachmentSource = {

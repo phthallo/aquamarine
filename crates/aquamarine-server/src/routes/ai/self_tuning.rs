@@ -133,10 +133,12 @@ async fn dismissed(
     if tuned {
         return Ok(None);
     }
-    // A set counts as dismissed when the member took none of it.
+    // A set counts as dismissed when the member took none of it. An answer
+    // to an ask in place says nothing about the workflow's own work.
     let rows = sqlx::query(
         "SELECT a.ai_run_id, a.tool FROM ai_actions a JOIN ai_runs r ON r.id = a.ai_run_id \
          WHERE r.workflow_id = $1 AND a.status = 'rejected' AND a.updated_at >= $2 \
+         AND NOT r.context ? 'in_place' \
          AND NOT EXISTS (SELECT 1 FROM ai_actions b WHERE b.ai_run_id = a.ai_run_id \
            AND b.status IN ('applied', 'undone')) \
          AND a.updated_at > COALESCE((SELECT max(t.created_at) FROM ai_actions t \

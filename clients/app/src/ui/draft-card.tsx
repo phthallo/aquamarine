@@ -16,6 +16,9 @@ export type DraftCardProps = {
   onOpen?: (() => void) | undefined
   onKeep: () => void
   onDiscard: () => void
+  // The filled button's words, "Keep" when left out.
+  keepLabel?: string | undefined
+  disabled?: boolean | undefined
   bare?: boolean
   class?: string
 }
@@ -38,8 +41,8 @@ export function DraftCard(props: DraftCardProps) {
         </Show>
       </div>
       <div class="uc-draft-actions">
-        <Button size="sm" onClick={() => props.onKeep()}>Keep</Button>
-        <Button size="sm" variant="outline" onClick={() => props.onDiscard()}>Discard</Button>
+        <Button size="sm" disabled={props.disabled} onClick={() => props.onKeep()}>{props.keepLabel ?? "Keep"}</Button>
+        <Button size="sm" variant="outline" disabled={props.disabled} onClick={() => props.onDiscard()}>Discard</Button>
       </div>
     </div>
   )

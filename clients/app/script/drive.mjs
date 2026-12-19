@@ -52,6 +52,8 @@
 //                           or the menu named <name>, inside an extension view's frame
 //   fill <label> <text>     type into the field with this label or placeholder
 //   press <key>             press a key, e.g. Enter, Control+k
+//   select <text>           select the paragraph that shows this text, as a
+//                           triple click does
 //   type <text>             type at the focus, key by key; \n is Enter
 //   wait <ms>
 //   resize <w>x<h>          change the window size, as when a tablet is turned
@@ -90,7 +92,8 @@
 //                           and encrypt notes end to end
 //   answers <file>          the stand-in model's next answers: a JSON list of
 //                           turns, each {"text"} or {"calls": [{name,
-//                           arguments}]}, or a demo fixture (version 1),
+//                           arguments}]}, where {{note:<title>}} is that
+//                           note's id, or a demo fixture (version 1),
 //                           played as its proposals then its reply
 //   fixture <path> <note> <label>
 //                           write the newest AI run as a demo fixture (format
@@ -583,6 +586,7 @@ async function drive(args, loop = null) {
     },
     fill: async (label, text) => ui().getByLabel(label, { exact: true }).or(ui().getByPlaceholder(label, { exact: true })).first().fill(text, { timeout: 5000 }),
     press: async (key) => page.keyboard.press(key),
+    select: async (text) => ui().getByText(text).first().click({ clickCount: 3, timeout: 5000 }),
     type: async (text) => page.keyboard.type(text.replaceAll("\\n", "\n"), { delay: 5 }),
     wait: async (ms) => page.waitForTimeout(Number(ms)),
     resize: async (size) => {
@@ -771,7 +775,13 @@ async function drive(args, loop = null) {
       await ui().getByText("Use the recovery code").waitFor({ state: "detached", timeout: 10_000 }).catch(() => {});
     },
     answers: async (file) => {
-      const data = JSON.parse(readFileSync(local(file), "utf8"));
+      let text = readFileSync(local(file), "utf8");
+      // {{note:<title>}} in a list of turns is that note's id.
+      if (text.includes("{{note:")) {
+        const pages = await api(session, "GET", "/pages");
+        text = text.replace(/\{\{note:([^}]+)\}\}/g, (_, title) => pages.find((p) => p.title === title)?.id ?? "");
+      }
+      const data = JSON.parse(text);
       if (Array.isArray(data)) {
         script.push(...data);
         return;

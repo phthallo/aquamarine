@@ -12,6 +12,7 @@ pub const CASES: &[Case] = &[
     case("agents/assignment-starts-their-workflow", assignment_starts),
     case("agents/tiers", tiers),
     case("agents/handoffs", handoffs),
+    case("agents/ask-in-place", ask_in_place),
     case("agents/self-tuning", self_tuning),
 ];
 
@@ -359,6 +360,152 @@ fn handoffs(env: &Env) -> Outcome {
         (status, Some(error)) if status == "failed" && error.contains("tasks_hand_off") => Ok(()),
         other => Err(format!("tasks_update assigning another agent: {other:?}")),
     }
+}
+
+/// The member selects lines of a note and asks an Auto agent about them.
+/// The run reads the note's own lines, and its edit and its new text wait
+/// beside the selection, never in Needs you and never saved at once; the
+/// new text goes below the list when accepted. With AI off the ask is
+/// refused, and where notes are end-to-end encrypted it is refused before
+/// any run starts.
+fn ask_in_place(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let ws = env.workspace()?;
+    env.exec(sqlx::query("UPDATE users SET ai_enabled = true WHERE id = $1").bind(ws.user_id))?;
+    let body = "# Venue\n\nWe need a **hall** for 60.\n\n- Hall B: free";
+    let note = ws.create("/pages", json!({ "title": "Trip", "body": body }))?;
+    let stop = Arc::new(AtomicBool::new(false));
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let port = super::ai::free_port()?;
+    let page = note.clone();
+    let listener = super::ai::listen_raw(port, requests.clone(), stop.clone(), move |_, n| {
+        let call = |name: &str, arguments: Value| {
+            json!({ "choices": [{ "index": 0, "finish_reason": "tool_calls", "message": { "role": "assistant", "content": null,
+                "tool_calls": [{ "id": format!("call_{name}"), "type": "function", "function": { "name": name, "arguments": arguments.to_string() } }] } }] })
+            .to_string()
+        };
+        let body = match n {
+            0 => call("notes_replace_line", json!({ "id": page, "line": "We need a **hall** for 60.", "text": "We need a hall for 60 people." })),
+            2 => call("notes_insert_after", json!({ "id": page, "after": "- Hall B: free", "text": "Ask about parking." })),
+            _ => r#"{"choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"Done."}}]}"#.into(),
+        };
+        format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    })?;
+    let result = (|| {
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": format!("http://127.0.0.1:{port}/v1"), "model": "llama3" }),
+        )?;
+        let writer = add_agent(&ws, json!({ "name": "Writer", "instructions": "Write." }))?;
+        ws.put(
+            &format!("/agents/{writer}/tiers"),
+            json!({ "tier": "auto" }),
+        )?
+        .ok()?;
+        let listed = ws.get(&format!("/agents/{writer}"))?;
+        listed.same("/askable", json!(true))?;
+        let asks = format!("/agents/{writer}/asks");
+        let marks = format!("/records/page/{note}/marks");
+
+        // An edit: the paragraph, block 1.
+        let asked = ws.post(
+            &asks,
+            json!({ "page_id": note, "block_from": 1, "block_to": 1, "ask": "Plainer" }),
+        )?;
+        asked.status(201)?;
+        let run = asked.body["run_id"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        super::ai::finished(&ws, &run)?.same("/status", json!("done"))?;
+        let first = requests
+            .lock()
+            .unwrap()
+            .first()
+            .map(|r| r.body.clone())
+            .unwrap_or_default();
+        if !first.contains("<selection>\\nWe need a **hall** for 60.\\n</selection>")
+            || !first.contains("Plainer")
+        {
+            return Err(format!("the run's prompt: {first}"));
+        }
+        let shown = ws.get(&marks)?;
+        shown.same("/marks/0/tool", json!("notes_replace_line"))?;
+        shown.same("/marks/0/kind", json!("suggestion"))?;
+        let needs = ws.get("/needs")?;
+        needs.same("/count", json!(0))?;
+        let kept: String = env.scalar(
+            sqlx::query_scalar("SELECT body FROM pages WHERE id = $1").bind(uuid(&note)?),
+        )?;
+        if kept != body {
+            return Err(format!("an Auto agent's ask saved at once: {kept:?}"));
+        }
+
+        // New text: the list, block 2, with no words after the pick.
+        let asked = ws.post(
+            &asks,
+            json!({ "page_id": note, "block_from": 2, "block_to": 2 }),
+        )?;
+        asked.status(201)?;
+        let run = asked.body["run_id"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        super::ai::finished(&ws, &run)?.same("/status", json!("done"))?;
+        let shown = ws.get(&marks)?;
+        let insert = shown.body["marks"]
+            .as_array()
+            .and_then(|m| m.iter().find(|m| m["tool"] == json!("notes_insert_after")))
+            .and_then(|m| m["id"].as_str())
+            .ok_or_else(|| format!("no insert mark: {}", shown.body))?
+            .to_string();
+        ws.post(&format!("/ai/actions/{insert}/apply"), json!({}))?
+            .ok()?;
+        let after: String = env.scalar(
+            sqlx::query_scalar("SELECT body FROM pages WHERE id = $1").bind(uuid(&note)?),
+        )?;
+        if after != format!("{body}\n\nAsk about parking.") {
+            return Err(format!("after Insert below the note reads {after:?}"));
+        }
+
+        // AI off.
+        env.exec(
+            sqlx::query("UPDATE users SET ai_enabled = false WHERE id = $1").bind(ws.user_id),
+        )?;
+        ws.post(
+            &asks,
+            json!({ "page_id": note, "block_from": 1, "block_to": 1 }),
+        )?
+        .status(403)?;
+        env.exec(sqlx::query("UPDATE users SET ai_enabled = true WHERE id = $1").bind(ws.user_id))?;
+
+        // Sealed notes: refused, and no run is made.
+        super::keys::install(env, ws.account_id, json!({ "pages": 1 }))?;
+        let runs = || -> Result<i64, String> {
+            env.scalar(
+                sqlx::query_scalar("SELECT count(*) FROM ai_runs WHERE account_id = $1")
+                    .bind(ws.account_id),
+            )
+        };
+        let before = runs()?;
+        ws.post(
+            &asks,
+            json!({ "page_id": note, "block_from": 1, "block_to": 1 }),
+        )?
+        .status(409)?;
+        if runs()? != before {
+            return Err("an ask on sealed notes made a run".into());
+        }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    result
 }
 
 /// A run of `workflow` as the server starts one unattended, with one

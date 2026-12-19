@@ -50,6 +50,7 @@ pub(crate) fn target(tool: &str, arguments: &Value) -> Option<Target> {
         | "notes_upsert"
         | "notes_replace_section"
         | "notes_replace_line"
+        | "notes_insert_after"
         | "notes_merge"
         | "notes_add_card"
         | "notes_edit_canvas"

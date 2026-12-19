@@ -1,4 +1,4 @@
-import { createEffect, createSignal, on, onCleanup, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, on, onCleanup, Show } from "solid-js";
 import { Portal } from "solid-js/web";
 import { CaretMenu, stepIndex } from "./caret_menu";
 import type { ReferenceEntry, ReferenceMatch } from "../extensions/host";
@@ -8,7 +8,8 @@ import { typedWikilink } from "../editor/note_titles";
 import { noteTitle } from "../format";
 import type { Pill } from "../links";
 import { COARSE, useMedia } from "../ui/responsive";
-import { rectAnchor } from "../ui/anchored";
+import { anchor, rectAnchor } from "../ui/anchored";
+import { nextTask } from "../next_task";
 import type { ReferenceElement } from "@floating-ui/dom";
 
 // What `[[` opens: the notes, to insert a [[wikilink]] to one.
@@ -57,7 +58,16 @@ export interface ReferenceSource {
   // trigger too; null when nothing can be linked yet. Not called for rows
   // it answers null for synchronously.
   resolve?(claim: ReferenceEntry, match: ReferenceMatch, before: string): Promise<{ claim: ReferenceEntry; match: ReferenceMatch; taken: number } | null> | null;
+  // Ask in place (G38): the agents "@" over a selection offers, and the ask
+  // itself, with the member's words (empty when they gave none).
+  askable?(): Promise<ReferenceMatch[]>;
+  ask?(agent: ReferenceMatch, text: string, words: string): void;
 }
+
+// A selection "@" was typed over: its text and where it starts on screen.
+export interface Selected { text: string; coords: () => { left: number; top: number; bottom: number } | null; context: Element }
+
+interface Asking { text: string; anchor: ReferenceElement; query: string; agent: ReferenceMatch | null }
 
 // Where the typed prefix is: `from` is its position in the editor, `before`
 // the text from the start of the line or block to the cursor.
@@ -89,6 +99,64 @@ export function referencePicker(source: () => ReferenceSource | null, insert: (f
   let openedAt: number | null = null;
   // The person moved through the rows with the arrow keys.
   let moved = false;
+  // "@" typed over a selection: the agents to ask, then the ask's field.
+  // The selection stays as it was, so the name is typed into the list.
+  const [asking, setAsking] = createSignal<Asking | null>(null);
+  // Every agent that can be asked, fetched once per "@"; the typed name
+  // filters them at once, so Enter picks from what is shown.
+  const [agents, setAgents] = createSignal<ReferenceMatch[] | null>(null);
+  const askable = createMemo(() => {
+    const all = agents();
+    const q = asking()?.query.trim().toLowerCase() ?? "";
+    return all && all.filter((m) => !q || m.title.toLowerCase().startsWith(q) || m.title.toLowerCase().split(/\s+/).some((w) => w.startsWith(q)));
+  });
+  let askField: HTMLInputElement | undefined;
+  let askRequest = 0;
+
+  // Opens the agents for the selection; false when there is nothing to ask.
+  function askOn(selected: Selected) {
+    const s = source();
+    if (!s?.askable || !selected.text.trim()) return false;
+    close();
+    setAgents(null);
+    const current = ++askRequest;
+    void s.askable().catch(() => []).then((found) => { if (current === askRequest) { setAgents(found); setIndex(0); } });
+    const { coords, context } = selected;
+    setAsking({ text: selected.text, anchor: rectAnchor(() => { try { return coords(); } catch { return null; } }, context), query: "", agent: null });
+    return true;
+  }
+  function stopAsking() {
+    setAsking(null);
+    setAgents(null);
+  }
+  function pickAgent(i: number) {
+    const a = asking();
+    const agent = askable()?.[i];
+    if (!a || !agent) return;
+    setAsking({ ...a, agent });
+    // After the editor has finished with the key or click that picked.
+    nextTask(() => askField?.focus());
+  }
+  function sendAsk(words: string) {
+    const a = asking();
+    if (!a?.agent) return;
+    stopAsking();
+    source()?.ask?.(a.agent, a.text, words);
+  }
+  // Keys while the agents are listed: the name is typed into the list.
+  function askKey(e: KeyboardEvent) {
+    const a = asking();
+    if (!a || a.agent) return false;
+    const n = askable()?.length ?? 0;
+    if (e.key === "Escape") stopAsking();
+    else if (stepIndex(e.key, index(), n) != null) setIndex(stepIndex(e.key, index(), n)!);
+    else if (e.key === "Enter" || e.key === "Tab") pickAgent(index());
+    else if (e.key === "Backspace") { if (a.query) { setAsking({ ...a, query: a.query.slice(0, -1) }); setIndex(0); } else stopAsking(); }
+    else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) { setAsking({ ...a, query: a.query + e.key }); setIndex(0); }
+    else return false;
+    e.preventDefault();
+    return true;
+  }
 
   // The claims `@` searches together: those of extensions that claim it,
   // then agents, notes and tasks.
@@ -141,10 +209,13 @@ export function referencePicker(source: () => ReferenceSource | null, insert: (f
   }));
   onCleanup(() => clearTimeout(timer));
 
+  // The ask's field keeps focus away from the editor, so only its own
+  // Escape, Enter or blur closes it.
   function close() {
     setOpen(null);
     setChosen(null);
     setResults([]);
+    if (!asking()?.agent) stopAsking();
   }
 
   function update(typed: Typed | null) {
@@ -196,6 +267,7 @@ export function referencePicker(source: () => ReferenceSource | null, insert: (f
   }
 
   function key(e: KeyboardEvent) {
+    if (askKey(e)) return true;
     const o = open();
     if (!o) return false;
     const n = rows();
@@ -217,8 +289,34 @@ export function referencePicker(source: () => ReferenceSource | null, insert: (f
     return true;
   }
 
+  const askView = (
+    <Show when={asking()}>
+      {(a) => (
+        <Portal>
+          <Show when={a().agent} fallback={
+            <CaretMenu
+              label="Ask an agent"
+              items={askable() ?? []}
+              index={index()}
+              onHover={setIndex}
+              onPick={pickAgent}
+              anchor={coarse() ? null : a().anchor}
+              row={(m) => <span class="ref-title">{iconElement("bot")}{m.title}</span>}
+              empty={<div class="ref-empty">{askable() == null ? "Searching" : a().query ? "No agent matches" : "No agent can be asked yet"}</div>}
+            />
+          }>
+            {(agent) => (
+              <AskField anchor={coarse() ? null : a().anchor} name={agent().title} ref={(el) => (askField = el)}
+                onSend={sendAsk} onCancel={stopAsking} />
+            )}
+          </Show>
+        </Portal>
+      )}
+    </Show>
+  );
+
   const view = (
-    <Show when={open()}>
+    <>{askView}<Show when={open()}>
       {(o) => {
         const at = () => (coarse() ? null : o().anchor);
         return (
@@ -254,8 +352,26 @@ export function referencePicker(source: () => ReferenceSource | null, insert: (f
           </Portal>
         );
       }}
-    </Show>
+    </Show></>
   );
 
-  return { update, key, close, view, openHere, chars: () => prefixes().join("") };
+  return { update, key, close, view, openHere, askOn, chars: () => prefixes().join("") };
+}
+
+// The one line after an agent is picked: Enter asks, with or without words.
+function AskField(props: { anchor: ReferenceElement | null; name: string; ref: (el: HTMLInputElement) => void; onSend: (words: string) => void; onCancel: () => void }) {
+  let el!: HTMLDivElement;
+  createEffect(() => {
+    const a = props.anchor;
+    if (a) onCleanup(anchor(a, el));
+  });
+  return (
+    <div ref={el} class="ref-picker ref-ask" classList={{ docked: !props.anchor }}>
+      <form onSubmit={(e) => { e.preventDefault(); props.onSend(e.currentTarget.querySelector("input")!.value); }}>
+        <input ref={props.ref} type="text" maxLength={500} aria-label={`Ask ${props.name}`} placeholder={`Ask ${props.name} (optional)`}
+          onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); props.onCancel(); } }}
+          onBlur={() => props.onCancel()} />
+      </form>
+    </div>
+  );
 }

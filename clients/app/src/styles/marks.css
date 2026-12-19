@@ -33,6 +33,9 @@
 .mark-pop-what { margin: 4px 0 10px; overflow-wrap: anywhere; }
 .mark-pop-why { margin: 4px 0 0; font-size: var(--text-xs); color: var(--ink-2); overflow-wrap: anywhere; }
 .mark-pop-why + .mark-pop-what { margin-top: 2px; }
+/* New text from an ask in place, to insert below the block. */
+.mark-pop-draft { margin: 6px 0 10px; --uc-draft-pad: 8px 10px; }
+.mark-pop-draft .uc-draft-title { white-space: normal; overflow-wrap: anywhere; font-weight: 400; }
 .marks-row-actions { display: flex; gap: 6px; padding: 0 0 10px 17px; }
 .mark-pop-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .mark-pop-nav { margin-left: auto; display: flex; align-items: center; gap: 6px; }

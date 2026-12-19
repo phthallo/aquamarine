@@ -21,6 +21,7 @@ use uuid::Uuid;
 
 use super::ai::runs::RunStatus;
 use super::ai::workspace::handoff::{self, HandOff};
+use super::ai::workspace::in_place::InPlace;
 use super::ai::{
     DeviceContext, actions, agent, device_reach, fixed_step, providers, require_ai_enabled, runs,
 };
@@ -463,6 +464,7 @@ const NOTE_WRITES: &[&str] = &[
     "notes_upsert",
     "notes_replace_section",
     "notes_replace_line",
+    "notes_insert_after",
     "notes_merge",
     "notes_move",
     "notes_restore",
@@ -3522,6 +3524,9 @@ enum Trigger<'a> {
     /// Another agent's run handed a task to the workflow's agent
     /// ([`hand_off`]).
     HandedOff(&'a HandOff),
+    /// The owner selected text in a note and asked the workflow's agent
+    /// about it ([`ask_in_place`]).
+    AskedInPlace(&'a InPlace),
 }
 
 /// An outside client's ask to run a workflow.
@@ -3663,6 +3668,58 @@ pub(crate) async fn hand_off(
         Some(Started::Failed { .. }) => Err(format!("{name} could not start.")),
         None => Err(format!("{name} is off or paused.")),
     })
+}
+
+/// Whether a row `w` of `workflows` is one a selection can be asked of: an
+/// agent's own instructions, run on the server. An agent with none, such as
+/// one whose workflows are rules or fixed steps, is not offered.
+pub(crate) const ASKABLE: &str = "(w.agent_id IS NOT NULL AND w.tool IS NULL AND w.steps IS NULL \
+     AND w.proposed_by IS NULL AND w.extension_id IS NULL AND w.runs_on = 'server')";
+pub(crate) const NOT_ASKABLE: &str = "This agent has no instructions to run on a selection.";
+
+/// Starts agent `agent`'s first askable workflow on the owner's selection
+/// `asked`, in the caller's transaction, whether or not it is paused, as
+/// "Run now" does. Answers the run's id.
+pub(crate) async fn ask_in_place(
+    conn: &mut PgConnection,
+    account: Uuid,
+    owner: Uuid,
+    agent: Uuid,
+    asked: &InPlace,
+) -> Result<Uuid, ApiError> {
+    let found: Option<(Uuid, String)> = sqlx::query_as(&format!(
+        "SELECT w.id, a.name FROM workflows w JOIN users a ON a.id = w.agent_id \
+         WHERE w.account_id = $1 AND w.user_id = $2 AND w.agent_id = $3 AND {ASKABLE} \
+         ORDER BY w.created_at, w.id LIMIT 1"
+    ))
+    .bind(account)
+    .bind(owner)
+    .bind(agent)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some((workflow, name)) = found else {
+        return Err(ApiError::new(StatusCode::NOT_FOUND, NOT_ASKABLE));
+    };
+    let started = begin(
+        conn,
+        workflow,
+        time::now(),
+        Trigger::AskedInPlace(asked),
+        FromDevice::Nothing,
+    )
+    .await?;
+    match started {
+        Some(Started::Run(run)) => Ok(run),
+        Some(Started::AlreadyRunning) => Err(ApiError::new(
+            StatusCode::CONFLICT,
+            format!("{name} is working on something else. Try again in a few minutes."),
+        )),
+        Some(Started::Failed { run, error }) => Err(ApiError::with(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({ "error": error, "run_id": run.to_string() }),
+        )),
+        None => Err(ApiError::new(StatusCode::NOT_FOUND, NOT_ASKABLE)),
+    }
 }
 
 pub(crate) async fn ask(
@@ -3821,7 +3878,7 @@ async fn begin(
             | Trigger::Reached(_)
             | Trigger::Presence(_)
             | Trigger::HandedOff(_) => Ok(None),
-            Trigger::Asked | Trigger::Tried(_) => {
+            Trigger::Asked | Trigger::Tried(_) | Trigger::AskedInPlace(_) => {
                 Err(ApiError::new(StatusCode::CONFLICT, NOT_REVIEWED))
             }
             Trigger::Called(_) => Err(not_callable()),
@@ -3849,7 +3906,7 @@ async fn begin(
             Trigger::Reached(_) | Trigger::Presence(_) | Trigger::HandedOff(_) => {
                 return Ok(None);
             }
-            Trigger::Asked | Trigger::Tried(_) | Trigger::Called(_) => {}
+            Trigger::Asked | Trigger::Tried(_) | Trigger::Called(_) | Trigger::AskedInPlace(_) => {}
         }
     }
     if timed && due_at.is_empty() {
@@ -3883,10 +3940,12 @@ async fn begin(
             | Trigger::Reached(_)
             | Trigger::Presence(_)
             | Trigger::HandedOff(_) => Ok(None),
-            Trigger::Asked | Trigger::Called(_) | Trigger::Tried(_) => Err(ApiError::new(
-                StatusCode::CONFLICT,
-                workflow_conditions::UNREADABLE,
-            )),
+            Trigger::Asked | Trigger::Called(_) | Trigger::Tried(_) | Trigger::AskedInPlace(_) => {
+                Err(ApiError::new(
+                    StatusCode::CONFLICT,
+                    workflow_conditions::UNREADABLE,
+                ))
+            }
         };
     };
     let zone = time::zone_of(&row.try_get("preferences")?);
@@ -4007,6 +4066,9 @@ async fn begin(
         let plan = handoff::plan_text(conn, account, handoff).await?;
         extra_prompt = Some(handoff.prompt(&title.flatten().unwrap_or_default(), plan.as_deref()));
         started_by = Some((format!("{HANDOFF_PREFIX}{}", handoff.from), false));
+    }
+    if let Trigger::AskedInPlace(asked) = trigger {
+        extra_prompt = Some(asked.prompt());
     }
     let mut reach = Reach::Full;
     let mut started_by_client = None;
@@ -4215,6 +4277,12 @@ async fn begin(
     }
     if let Trigger::HandedOff(handoff) = trigger {
         context["handoff"] = json!(handoff);
+    }
+    // Whatever the agent's tier, an ask's changes wait beside the selection
+    // (`agent::propose` marks them `margin_only`).
+    if let Trigger::AskedInPlace(asked) = trigger {
+        context["in_place"] = json!(asked);
+        context["saves"] = json!(false);
     }
     if let Some(notes) = notes.filter(|_| tool.is_none()) {
         context["device_notes"] = json!(true);
@@ -4473,7 +4541,10 @@ async fn begin(
     let capped = !model_free && over_token_cap(conn, account, user, now, zone).await?;
     // Runs the member starts neither count toward the daily run limit nor
     // are held to it.
-    let by_hand = matches!(trigger, Trigger::Asked | Trigger::Tried(_));
+    let by_hand = matches!(
+        trigger,
+        Trigger::Asked | Trigger::Tried(_) | Trigger::AskedInPlace(_)
+    );
     let run_capped = !model_free
         && !by_hand
         && !capped
@@ -6684,13 +6755,15 @@ pub(crate) async fn retry(pool: &PgPool, args: &Value) -> Result<(), Failure> {
 }
 
 async fn count_and_notify(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx::Error> {
-    // A change the app applies without asking is not one to review.
+    // A change the app applies without asking is not one to review. An ask
+    // in place is answered in the note the member has open: it notifies
+    // nobody, and its failures pause nothing.
     let row = sqlx::query(&format!(
         "SELECT ended.status, ended.error, w.id, w.account_id, w.user_id, w.name, \
          (SELECT COUNT(*) FROM ai_actions a WHERE a.ai_run_id = ended.id \
           AND a.status = 'proposed' AND NOT {} AND NOT {}) AS waiting \
          FROM ai_runs ended JOIN workflows w ON w.id = ended.workflow_id WHERE ended.id = $1 \
-         AND NOT ended.context ?| array['replay', 'retrying']",
+         AND NOT ended.context ?| array['replay', 'retrying', 'in_place']",
         agent::auto_apply_sql(),
         super::ai::reviewer::HELD_SQL
     ))

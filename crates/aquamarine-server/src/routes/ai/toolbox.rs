@@ -57,6 +57,7 @@ const SEALED_TEXT_TOOLS: &[(&str, &str)] = &[
     ("notes_upsert", "pages"),
     ("notes_replace_section", "pages"),
     ("notes_replace_line", "pages"),
+    (workspace::in_place::INSERT_AFTER, "pages"),
     ("notes_merge", "pages"),
     ("tags_merge", "pages"),
     ("notes_add_card", "pages"),
@@ -1653,6 +1654,11 @@ pub(super) async fn summary(
             "Edit {}: {}",
             page(conn, account, &arg("id")).await?,
             quoted(&arg("text"))
+        ),
+        workspace::in_place::INSERT_AFTER => format!(
+            "Add to {}: {}",
+            page(conn, account, &arg("id")).await?,
+            quoted(arg("text").lines().next().unwrap_or_default())
         ),
         "notes_move" => {
             let to = if has("parent_id") {

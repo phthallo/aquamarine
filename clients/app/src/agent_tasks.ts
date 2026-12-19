@@ -1,6 +1,10 @@
 import type { ReferenceEntry, ReferenceMatch } from "./extensions/host";
+import type { Api } from "./api";
+import { fetchAgents } from "./agents";
+import { blocks, plain } from "./editor/marks";
 import { CORE, CORE_CLAIMS } from "./links";
 import { isLocal, type Store } from "./store";
+import type { AiRun } from "./types";
 
 // "@" followed by an agent's name in a note: the line before it becomes a
 // task assigned to that agent, and the note links the task.
@@ -37,4 +41,42 @@ export async function assignToAgent(store: Store, agent: ReferenceMatch, title: 
   await store.flush();
   const id = store.serverId(task.id);
   return isLocal(id) ? null : { claim: TASK_CLAIM, match: { id: `task-${id}`, title, subtitle: null } };
+}
+
+// Ask in place (G38): "@" typed over a selection asks one of the member's
+// agents about it. Only agents with instructions of their own are offered.
+export async function askableAgents(api: Api): Promise<ReferenceMatch[]> {
+  return (await fetchAgents(api)).filter((a) => a.askable).map((a) => ({ id: a.id, title: a.name, subtitle: null }));
+}
+
+// The note's blocks the selected text spans, counted as the server and the
+// change marks count them (editor/marks.ts `blocks`). The text may be shown
+// text (rich editor) or Markdown (source editor).
+export function selectedBlocks(body: string, text: string): { from: number; to: number } | null {
+  const shown = blocks(body).map(plain);
+  const lines = text.split("\n").map(plain).filter(Boolean);
+  if (!lines.length) return null;
+  const find = (line: string, start: number) => shown.findIndex((s, i) => i >= start && s.includes(line));
+  const from = find(lines[0], 0);
+  if (from < 0) return null;
+  const to = find(lines[lines.length - 1], from);
+  return { from, to: to < 0 ? from : to };
+}
+
+const ASK_POLL_MS = 1500;
+const ASK_WAIT_MS = 180_000;
+
+// Starts the agent on the blocks and waits for its run to end. Its changes
+// then wait in the note's margin. Null when the run outlasts the wait.
+export async function askInPlace(api: Api, agentId: string, pageId: string, range: { from: number; to: number }, ask: string): Promise<AiRun | null> {
+  const started = await api.post<{ run_id: string }>(`/agents/${agentId}/asks`, {
+    page_id: pageId, block_from: range.from, block_to: range.to, ...(ask.trim() && { ask: ask.trim() })
+  });
+  const until = Date.now() + ASK_WAIT_MS;
+  while (Date.now() < until) {
+    await new Promise((r) => setTimeout(r, ASK_POLL_MS));
+    const run = await api.aiRunStatus(started.run_id).catch(() => null);
+    if (run && run.status !== "running") return run;
+  }
+  return null;
 }

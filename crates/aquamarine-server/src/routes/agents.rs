@@ -6,7 +6,7 @@
 //! (`workflows.agent_id`). Counts and token sums only: no record text.
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use axum::routing::{get, put};
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use chrono::{NaiveDateTime, TimeDelta};
 use serde::Deserialize;
@@ -16,6 +16,7 @@ use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use super::activity::limit_of;
+use super::ai::workspace::in_place;
 use crate::auth::{Controller, Ctx, Rule};
 use crate::params::Params;
 use crate::{ApiError, AppState, time};
@@ -35,6 +36,112 @@ pub fn router() -> Router<AppState> {
         .route("/agents", get(index))
         .route("/agents/{id}", get(show))
         .route("/agents/{id}/tiers", put(set_tier))
+        .route("/agents/{id}/asks", post(ask))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct AskSent {
+    page_id: Option<String>,
+    block_from: Option<usize>,
+    block_to: Option<usize>,
+    ask: Option<String>,
+}
+
+const SEALED_ASK: &str = "Notes here are end-to-end encrypted, so an agent can't read the \
+     selection. Ask from the assistant instead.";
+
+/// `POST /agents/:id/asks` (G38): runs agent `id` on blocks `block_from` to
+/// `block_to` of note `page_id`, with the member's optional `ask`. The
+/// server reads the lines from the note, so no note text is sent. The
+/// run's changes wait in the note's margin. Answers the run's id.
+async fn ask(
+    ctx: Ctx<AgentsController>,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    params: Params,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let sent: AskSent = params.parse()?;
+    super::ai::require_ai_enabled(&ctx.user)?;
+    let page = sent
+        .page_id
+        .as_deref()
+        .and_then(|p| Uuid::parse_str(p).ok())
+        .ok_or_else(|| crate::params::invalid(&["Page id must be a note's id".to_string()]))?;
+    let (Some(block_from), Some(block_to)) = (sent.block_from, sent.block_to) else {
+        return Err(crate::params::invalid(&[
+            "Block from and block to must be numbers".to_string(),
+        ]));
+    };
+    let ask = sent
+        .ask
+        .map(|a| a.trim().to_string())
+        .filter(|a| !a.is_empty());
+    if ask
+        .as_ref()
+        .is_some_and(|a| a.chars().count() > in_place::ASK_CHARS)
+    {
+        return Err(crate::params::invalid(&[format!(
+            "Ask is too long (maximum is {} characters)",
+            in_place::ASK_CHARS
+        )]));
+    }
+    super::ai::runs::rate_limited(&state, ctx.user.id)?;
+    let mut tx = state.pool.begin().await?;
+    let mine: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM users WHERE id = $1 AND is_agent AND account_id = $2 \
+         AND owner_id = $3)",
+    )
+    .bind(id)
+    .bind(ctx.account.id)
+    .bind(ctx.user.id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if !mine {
+        return Err(ApiError::not_found());
+    }
+    // Checked before the note is read: the server has no text to send.
+    if super::sealed::current_version(&mut tx, ctx.account.id, "pages")
+        .await?
+        .is_some()
+    {
+        return Err(ApiError::new(StatusCode::CONFLICT, SEALED_ASK));
+    }
+    let note: Option<(Option<String>, Option<String>, String)> = sqlx::query_as(
+        "SELECT title, body, kind FROM pages WHERE id = $1 AND account_id = $2 \
+         AND archived_at IS NULL",
+    )
+    .bind(page)
+    .bind(ctx.account.id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((title, body, kind)) = note else {
+        return Err(ApiError::not_found());
+    };
+    if kind == "canvas" {
+        return Err(crate::params::invalid(&[
+            "A canvas has no lines to ask about".to_string(),
+        ]));
+    }
+    let lines = in_place::selection(&body.unwrap_or_default(), block_from, block_to)
+        .map_err(|why| crate::params::invalid(&[why.to_string()]))?;
+    let asked = in_place::InPlace {
+        page_id: page,
+        block_from,
+        block_to,
+        ask,
+        lines,
+        title: title.unwrap_or_default(),
+    };
+    let started =
+        super::workflows::ask_in_place(&mut tx, ctx.account.id, ctx.user.id, id, &asked).await;
+    // A run that could not start is kept as failed, with its reason.
+    tx.commit().await?;
+    let run = started?;
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "run_id": run.to_string() })),
+    ))
 }
 
 /// How much an agent does without the member (the trust ladder, G5).
@@ -400,6 +507,13 @@ async fn row(
             }))
         })
         .collect::<Result<_, sqlx::Error>>()?;
+    let askable: bool = sqlx::query_scalar(&format!(
+        "SELECT EXISTS (SELECT 1 FROM workflows w WHERE w.agent_id = $1 AND {})",
+        super::workflows::ASKABLE
+    ))
+    .bind(id)
+    .fetch_one(&mut *conn)
+    .await?;
     let slug: Option<String> = agent.try_get("agent_slug")?;
     let standing = slug.as_deref().and_then(standing);
     Ok(json!({
@@ -413,6 +527,8 @@ async fn row(
         "tier": tier,
         "runs_on": runs_on,
         "workflows": workflows,
+        // Offered when the member types `@` over a selection (G38).
+        "askable": askable,
         "week": week(conn, id, since).await?.json(),
     }))
 }

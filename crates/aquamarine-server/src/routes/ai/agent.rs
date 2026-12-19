@@ -3308,7 +3308,8 @@ async fn stored_body(
 /// or as `tried` for a workflow's try, which nothing applies,
 /// and answers the change's id, with the run's `context.wait_reason`, which
 /// `begin` sets on a limited run that asks first only because it is
-/// limited. `device_read`: for a device run's change,
+/// limited. A change of a run asked in place shows only in the note's
+/// margin (`margin_only`). `device_read`: for a device run's change,
 /// the note or record it was made from and when the device read it. The
 /// device sends milliseconds, so the record's own `updated_at` is kept when
 /// it is the same instant, as the comparisons of `actions` and
@@ -3330,7 +3331,7 @@ pub(super) async fn propose(
     sqlx::query_scalar(
         "INSERT INTO ai_actions (ai_run_id, user_id, account_id, remote_mcp_server_id, tool, \
          arguments, summary, status, created_at, updated_at, page_updated_at, read_on_device, \
-         wait_reason) \
+         wait_reason, margin_only) \
          VALUES ($1, $2, $3, $4, $5, $6, $7, \
          CASE WHEN (SELECT r.context ? 'replay' FROM ai_runs r WHERE r.id = $1) \
           THEN 'tried' ELSE 'proposed' END, $8, $8, \
@@ -3343,7 +3344,9 @@ pub(super) async fn propose(
           WHERE date_trunc('milliseconds', x.updated_at) = date_trunc('milliseconds', $11::timestamp) \
           LIMIT 1), $11::timestamp) END, \
          $11::timestamp IS NOT NULL, \
-         (SELECT r.context->>'wait_reason' FROM ai_runs r WHERE r.id = $1)) RETURNING id",
+         (SELECT r.context->>'wait_reason' FROM ai_runs r WHERE r.id = $1), \
+         COALESCE((SELECT r.context ? 'in_place' FROM ai_runs r WHERE r.id = $1), false)) \
+         RETURNING id",
     )
     .bind(run)
     .bind(user)

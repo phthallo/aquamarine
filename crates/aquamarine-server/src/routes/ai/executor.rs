@@ -905,6 +905,7 @@ async fn snapshot(
         | "notes_upsert"
         | "notes_replace_section"
         | super::rule_passes::REPLACE_LINE
+        | workspace::in_place::INSERT_AFTER
         | "notes_move"
         | "notes_add_card"
         | "notes_edit_canvas"

@@ -206,7 +206,8 @@ struct Set {
 
 /// The waiting changes of the agents' runs of `member`, by run, oldest run
 /// first: not held, not saved without asking, not a Suggest agent's or the
-/// Reviewer's. `only`: just that run's.
+/// Reviewer's, and not an answer to an ask in place, which the member
+/// reads at once. `only`: just that run's.
 async fn waiting_sets(
     conn: &mut PgConnection,
     account: Uuid,
@@ -220,6 +221,7 @@ async fn waiting_sets(
          WHERE a.account_id = $1 AND a.user_id = $2 AND a.status = 'proposed' \
          AND a.agent_pending IS NULL AND a.remote_mcp_server_id IS NULL \
          AND ($3::uuid IS NULL OR a.ai_run_id = $3) AND NOT {HELD_SQL} AND NOT {} \
+         AND NOT r.context ? 'in_place' \
          AND ag.agent_slug IS DISTINCT FROM '{SLUG}' \
          AND ag.agent_tier IS DISTINCT FROM 'suggest' \
          ORDER BY r.created_at, r.id, a.created_at, a.id",

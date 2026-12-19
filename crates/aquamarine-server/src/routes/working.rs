@@ -17,6 +17,7 @@ use uuid::Uuid;
 use super::activity::limit_of;
 use super::ai::agent;
 use super::ai::workspace::handoff::HandOff;
+use super::ai::workspace::in_place::InPlace;
 use crate::auth::{Controller, Ctx, Rule};
 use crate::params::Params;
 use crate::{ApiError, AppState, time};
@@ -230,6 +231,10 @@ async fn index(
                 "name": handoff.from,
                 "plan_id": handoff.plan_id.map(|p| p.to_string()),
             });
+        }
+        // An ask in place works on the note the member asked in.
+        if let Some(asked) = InPlace::of(&context) {
+            item["target"] = json!({ "kind": "note", "id": asked.page_id.to_string() });
         }
         if kind == "session" || kind == "waiting" {
             item["run_number"] = json!(row.try_get::<i64, _>("number")?);

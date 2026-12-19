@@ -125,7 +125,7 @@ export function changedBlocks(before: string, after: string): { text: string; ad
 // one (a task proposed from a line names it in `source_text`); otherwise
 // the note's last block.
 function aboutText(mark: Mark): string | null {
-  for (const key of ["line", "quote", "heading", "text", "source_text"]) {
+  for (const key of ["after", "line", "quote", "heading", "text", "source_text"]) {
     const value = mark.arguments[key];
     if (typeof value === "string" && value.trim()) return plain(value.split("\n")[0]);
   }
@@ -236,10 +236,14 @@ export function proposedText(mark: Mark) {
   return typeof value === "string" ? plain(value.split("\n")[0]) : null;
 }
 
+// New text an agent asked in place would add below a line (G38).
+export const INSERT_AFTER = "notes_insert_after";
+
 // A suggestion's buttons and the notices after them. A line the notes
 // agents would replace says what it does: "Link" for a mention made a
 // link, "Update line" otherwise.
 export function suggestionActions(mark: Mark) {
+  if (mark.tool === INSERT_AFTER) return { accept: "Insert below", skip: "Discard", accepted: "Inserted", skipped: "Discarded" };
   if (mark.tool !== "notes_replace_line") return { accept: "Add", skip: "Dismiss", accepted: "Added", skipped: "Dismissed" };
   return typeof mark.arguments.link === "string" && mark.arguments.link
     ? { accept: "Link", skip: "Ignore", accepted: "Linked", skipped: "Ignored" }
