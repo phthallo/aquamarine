@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, createUniqueId, For, on, onCleanup, onMount, Show } from "solid-js";
 import { Portal } from "solid-js/web";
 import { ChevronLeft, ChevronRight, History } from "lucide-solid";
 import { IconButton } from "~/ui/icon-button";
@@ -11,7 +11,7 @@ import { keyLabel } from "./palette";
 import { motionOff } from "../eink";
 import { setUnseen, unseen as unseenNotes } from "./page_tree";
 import { DraftCard } from "~/ui/draft-card";
-import { findBlock, INSERT_AFTER, markBlocks, markHue, markSummary, proposedText, rangesOf, suggestionActions, suggestionReason, suggestionWhat, writerName, type Mark, type MarkedBlock, type MarksPage } from "../editor/marks";
+import { DESCRIBE_EVENT, findBlock, INSERT_AFTER, type Described, markBlocks, markHue, markSummary, proposedText, rangesOf, suggestionActions, suggestionReason, suggestionWhat, writerName, type Mark, type MarkedBlock, type MarksPage } from "../editor/marks";
 import "../styles/marks.css";
 
 // Change marks (G9) and the changes button (G10) on a note. At rest each
@@ -119,6 +119,23 @@ export default function NoteMarks(props: {
     });
   });
   createEffect(on(blocks, measure, { defer: true }));
+
+  // Each block with a mark is described by it. The rich editor sets the
+  // attribute itself; the reading view's blocks are plain DOM. The source
+  // view has a line per element, not a block, so it gets none.
+  const uid = createUniqueId();
+  const dotId = (block: number) => `mark-${uid}-${block}`;
+  let described: Element[] = [];
+  const describe = (list: Described[]) => {
+    const text = props.root.querySelector(".ProseMirror, .cm-content, .prose");
+    if (text?.matches(".ProseMirror")) { text.dispatchEvent(new CustomEvent(DESCRIBE_EVENT, { detail: list })); return; }
+    for (const el of described) el.removeAttribute("aria-describedby");
+    if (text?.matches(".cm-content")) list = [];
+    described = list.map((d) => d.el);
+    for (const { el, id } of list) el.setAttribute("aria-describedby", id);
+  };
+  createEffect(() => describe(layout().wide ? layout().placed.map((p) => ({ el: p.el, id: dotId(p.block) })) : []));
+  onCleanup(() => describe([]));
   // An open popover stays on its change when the list is fetched again.
   createEffect(on(entries, (list, prev) => {
     const o = open();
@@ -322,7 +339,7 @@ export default function NoteMarks(props: {
                   <Show when={tinted()}>
                     <div class="mark-tint" classList={{ flash: flash().has(p.block) }} style={{ left: `${p.rect.left - 6}px`, top: `${p.rect.top - 2}px`, width: `${p.rect.width + 12}px`, height: `${p.rect.height + 4}px`, "--mark-hue": markHue(b().marks[b().marks.length - 1].writer.kind) }} />
                   </Show>
-                  <button type="button" class="mark-dot" ref={(el) => dots.set(p.block, el)}
+                  <button type="button" class="mark-dot" id={dotId(p.block)} ref={(el) => dots.set(p.block, el)}
                     data-kind={b().marks.every((m) => m.kind === "suggestion") ? "suggestion" : "change"}
                     data-seen={b().marks.every((m) => m.seen) ? "" : undefined}
                     style={{ left: `${p.x}px`, top: `${p.y}px`, "--mark-hue": markHue(b().marks[b().marks.length - 1].writer.kind) }}

@@ -211,6 +211,13 @@ export function rangesOf(el: Element, runs: string[]): Range[] {
   return out;
 }
 
+// Sent to the rich editor's element with the blocks that have a mark and
+// each mark's element id, for the editor to point the block at its mark
+// with aria-describedby (rich.ts describedBlocks). Its own DOM is redrawn
+// by the editor, so the marks never set the attribute on it themselves.
+export const DESCRIBE_EVENT = "marks-describe";
+export interface Described { el: Element; id: string }
+
 // The writer's hue, as Activity shows it (activity.ts writerHue).
 export function markHue(kind: WriterKind) {
   return kind === "workflow" ? "var(--hue-teal)" : kind === "mcp" ? "var(--hue-blue)" : "var(--hue-violet)";

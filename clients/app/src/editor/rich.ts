@@ -1,4 +1,4 @@
-import { EditorState, NodeSelection, Plugin, TextSelection, type Command, type Transaction } from "prosemirror-state";
+import { EditorState, NodeSelection, Plugin, PluginKey, TextSelection, type Command, type Transaction } from "prosemirror-state";
 import { Decoration, DecorationSet, EditorView, type NodeView } from "prosemirror-view";
 import { Slice, type MarkType, type Node, type NodeType, type ResolvedPos } from "prosemirror-model";
 import { baseKeymap, chainCommands, exitCode, lift, setBlockType, toggleMark, wrapIn } from "prosemirror-commands";
@@ -14,6 +14,7 @@ import { dateWords } from "./date_words";
 import { TableView, cellAt, deleteColumn, deleteRow, enterInCell, goToCell, newTable, type CellAt } from "./tables";
 import { cleanPastedHtml, pastedFiles } from "./paste";
 import { pulses } from "./pulse";
+import { DESCRIBE_EVENT, type Described } from "./marks";
 import { growSelection, scopes, shrinkSelection } from "./scopes";
 import { fillPill } from "../ui/record_card";
 import type { Pill } from "../links";
@@ -783,6 +784,38 @@ function urlLabels(exists?: (title: string) => boolean) {
   });
 }
 
+// Each top-level block with a change mark points at the mark with
+// aria-describedby, as the marks' DESCRIBE_EVENT lists them.
+const describedKey = new PluginKey<DecorationSet>("described");
+function describedBlocks() {
+  return new Plugin<DecorationSet>({
+    key: describedKey,
+    state: {
+      init: () => DecorationSet.empty,
+      apply: (tr, set) => tr.getMeta(describedKey) as DecorationSet | undefined ?? set.map(tr.mapping, tr.doc)
+    },
+    view(view) {
+      const describe = (e: Event) => {
+        const { doc } = view.state;
+        const found: Decoration[] = [];
+        for (const { el, id } of (e as CustomEvent<Described[]>).detail) {
+          if (!view.dom.contains(el)) continue;
+          const $at = doc.resolve(view.posAtDOM(el, 0));
+          if ($at.depth < 1) continue;
+          const from = $at.before(1);
+          found.push(Decoration.node(from, from + doc.child($at.index(0)).nodeSize, { "aria-describedby": id }, { id }));
+        }
+        const shown = describedKey.getState(view.state)!.find();
+        const same = shown.length === found.length && found.every((d, i) => shown[i].from === d.from && shown[i].spec.id === d.spec.id);
+        if (!same) view.dispatch(view.state.tr.setMeta(describedKey, DecorationSet.create(doc, found)).setMeta("addToHistory", false));
+      };
+      view.dom.addEventListener(DESCRIBE_EVENT, describe);
+      return { destroy: () => view.dom.removeEventListener(DESCRIBE_EVENT, describe) };
+    },
+    props: { decorations: (state) => describedKey.getState(state) }
+  });
+}
+
 export function createState(doc: Node, options: Pick<RichOptions, "placeholder"> & { plugins?: Plugin[]; exists?: (title: string) => boolean }) {
   const keys: Record<string, Command> = {};
   // Ctrl+Shift+R reloads the page, so an alignment key is taken even where
@@ -793,6 +826,7 @@ export function createState(doc: Node, options: Pick<RichOptions, "placeholder">
     plugins: [
       ...(options.plugins ?? []),
       urlLabels(options.exists),
+      describedBlocks(),
       dateWords(),
       footnotes(),
       columnWidths(),

@@ -7,6 +7,8 @@ import NoteMarks from "../src/screens/note_marks";
 import { Store } from "../src/store";
 import type { Mark, MarksPage } from "../src/editor/marks";
 import { fakeServer, memoryStorage } from "./fake_server.js";
+import { createState, createView } from "../src/editor/rich";
+import { fromMarkdown } from "../src/editor/markdown_doc";
 
 globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
 
@@ -99,3 +101,55 @@ describe("changes on a narrow note", () => {
     fireEvent.click(button);
     await vi.waitFor(() => expect(document.querySelector(".marks-row-actions")?.textContent).toBe("AddDismiss"));
   });});
+
+// A note with room for marks in its margin, shown in the rich editor or the
+// reading view.
+describe("marks in the margin", () => {
+  const body = "Book the room at Pebblebed\n\nBudget is 400";
+  const marks = [mark("a", "Link Pebblebed", "Book the room\n\nBudget is 400")];
+
+  function wide(root: HTMLElement) {
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      const box = (left: number, top: number, width: number, height: number) => ({ left, top, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON() {} }) as DOMRect;
+      if (this === root) return box(0, 0, 1000, 800);
+      if (this.matches(".ProseMirror, .prose")) return box(100, 0, 500, 800);
+      const index = [...(this.parentElement?.children ?? [])].indexOf(this);
+      return box(100, index * 30, 500, 24);
+    });
+  }
+
+  afterEach(() => vi.restoreAllMocks());
+
+  it("names each mark by its writer and change, and the rich editor's block is described by it", async () => {
+    const root = document.createElement("div");
+    document.body.append(root);
+    const options = { placeholder: "", renderRaw: (s: string) => s, onChange() {}, onSelection() {}, onLinkKey() {}, onOpen() {} };
+    const view = createView(root, createState(fromMarkdown(body).doc, options), options);
+    wide(root);
+    const server = fakeServer({ pages: [{ id: "p1", title: "Trip", body, tags: [], links: [] }] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    render(() => <NoteMarks store={store} pageId="p1" page={{ seen_at: null, unseen: 1, marks }} body={body} root={root} slot={undefined} onSeen={() => {}} onChanged={() => {}} />);
+    const dot = await vi.waitFor(() => { const d = document.querySelector<HTMLButtonElement>(".mark-dot"); expect(d).not.toBeNull(); return d!; });
+    expect(dot.getAttribute("aria-label")).toBe("Link gardener: Linked Pebblebed");
+    const [first, second] = view.dom.children;
+    await vi.waitFor(() => expect(first.getAttribute("aria-describedby")).toBe(dot.id));
+    expect(dot.id).not.toBe("");
+    expect(second.hasAttribute("aria-describedby")).toBe(false);
+    view.destroy();
+  });
+
+  it("describes the reading view's block by its mark, and stops once the marks go", async () => {
+    const root = document.createElement("div");
+    root.innerHTML = `<div class="prose">${body.split("\n\n").map((t) => `<p>${t}</p>`).join("")}</div>`;
+    document.body.append(root);
+    wide(root);
+    const server = fakeServer({ pages: [{ id: "p1", title: "Trip", body, tags: [], links: [] }] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    const shown = render(() => <NoteMarks store={store} pageId="p1" page={{ seen_at: null, unseen: 1, marks }} body={body} root={root} slot={undefined} onSeen={() => {}} onChanged={() => {}} />);
+    const block = root.querySelector("p")!;
+    const dot = await vi.waitFor(() => { const d = document.querySelector<HTMLButtonElement>(".mark-dot"); expect(d).not.toBeNull(); return d!; });
+    await vi.waitFor(() => expect(block.getAttribute("aria-describedby")).toBe(dot.id));
+    shown.unmount();
+    expect(block.hasAttribute("aria-describedby")).toBe(false);
+  });
+});
