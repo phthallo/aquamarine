@@ -53,6 +53,8 @@
 //   type <text>             type at the focus, key by key; \n is Enter
 //   wait <ms>
 //   resize <w>x<h>          change the window size, as when a tablet is turned
+//   framefit                fail if an extension view or card frame on the page
+//                           is shorter than its content
 //   snapshot               print the accessibility tree of the page
 //   screenshot <path>       save a PNG
 //   eink                    turn on the e-ink look and motion off (eink.ts) and
@@ -508,6 +510,19 @@ async function drive(args, loop = null) {
       await page.setViewportSize({ width, height });
       // Two frames: the resize observers run, then what they changed is drawn.
       await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    },
+    framefit: async () => {
+      const frames = await ui().locator("iframe.ext-frame.view, iframe.ext-frame.card").elementHandles();
+      if (!frames.length) throw new Error("framefit: no extension view or card on the page");
+      for (const handle of frames) {
+        const short = await (await handle.contentFrame()).evaluate(() => {
+          const content = Math.max(document.documentElement.getBoundingClientRect().height,
+            ...[...document.body.querySelectorAll("*")].filter((el) => el.checkVisibility()).map((el) => el.getBoundingClientRect().bottom));
+          return content - innerHeight > 1 ? `${Math.round(content - innerHeight)}px of ${Math.round(content)}px cut off` : null;
+        });
+        if (short) throw new Error(`framefit: ${short}`);
+      }
+      console.log(`framefit: ${frames.length} frame(s) show all their content`);
     },
     snapshot: async () => console.log(await ui().locator("body").ariaSnapshot()),
     screenshot: async (path) => {

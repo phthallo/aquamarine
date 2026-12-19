@@ -37,7 +37,9 @@ const WRAP: Record<FrameKind, string> = { view: "ext-view-body", widget: "widget
 
 // The frame's document is the content's only box: a view grows to its
 // content and the app sizes the frame to match; a widget fills its pane.
-const GROWS = "html, body { height: auto; min-height: 0; overflow: hidden; margin: 0; background: transparent; }";
+// flow-root keeps the first and last child's margins inside the body, where
+// frame.js measures the height, instead of collapsing out past it.
+const GROWS = "html, body { height: auto; min-height: 0; overflow: hidden; margin: 0; background: transparent; } body { display: flow-root; }";
 const FRAME_CSS: Record<FrameKind, string> = {
   view: GROWS,
   widget: "html, body { height: 100%; overflow: hidden; margin: 0; background: transparent; } body > .widget-body { height: 100%; box-sizing: border-box; overflow: auto; }",
