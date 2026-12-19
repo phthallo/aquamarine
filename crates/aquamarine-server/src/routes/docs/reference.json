@@ -2088,6 +2088,16 @@
             "write:settings"
           ],
           "description": "Signs a session out. The session making the request uses `DELETE /session` instead."
+        },
+        {
+          "verbs": [
+            "PATCH"
+          ],
+          "path": "/settings/devices/:id",
+          "scope": [
+            "write:settings"
+          ],
+          "description": "Sets `share_context` (true or false): whether an MCP client with this token may call `context_now`. Only the signed-in app may change it; a token, even one with every scope, answers 403, 400 when `share_context` is not a boolean and 404 for a session that is not the identity's."
         }
       ]
     },

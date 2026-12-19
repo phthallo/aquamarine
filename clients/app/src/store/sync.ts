@@ -8,6 +8,7 @@ import { StoreSession } from "./session";
 import { Live } from "../live";
 import { INK_TYPES, inkChanged } from "../ink/feed";
 import { nextTask } from "../next_task";
+import { reportedRoute, screenReport, type ScreenReport } from "../screen_report";
 import type { Store } from "../store";
 
 // Presence: the first sync after a key or pointer press tells the server the
@@ -310,7 +311,7 @@ export abstract class StoreSync extends StoreSession {
       // Preferences, onboarding and tag colours come from /me, not the feed.
       let meChanged = false;
       let more = true;
-      let active = usedSinceReport();
+      let active: ScreenReport | false = usedSinceReport() && screenReport(reportedRoute(), (id) => this.serverId(id));
       while (more) {
         const feed = await this.api.changes(this.cursor, active);
         active = false;

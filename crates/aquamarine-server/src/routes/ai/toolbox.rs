@@ -1163,6 +1163,8 @@ impl Toolbox {
         let full = crate::auth::ALL_SCOPES
             .iter()
             .all(|wanted| scopes.iter().any(|s| crate::auth::covers(s, wanted)));
+        // The client's token shares context only through its own switch.
+        self.tools.retain(|t| t.name != super::context::TOOL);
         self.tools.retain(|t| {
             if full {
                 t.server.is_none() && t.name != WEB_FETCH && t.name != WEB_SEARCH

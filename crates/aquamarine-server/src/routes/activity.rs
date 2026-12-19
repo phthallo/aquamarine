@@ -102,6 +102,12 @@ pub(crate) struct Sent {
     record_type: Option<String>,
     record_id: Option<String>,
     q: Option<String>,
+    /// For `context_now`: only receipts after this.
+    #[serde(skip)]
+    pub(crate) since: Option<NaiveDateTime>,
+    /// For `context_now`: without the reader's own writes.
+    #[serde(skip)]
+    pub(crate) not_yours: bool,
 }
 
 /// `?after=`: the `at` and tie-break of the last receipt of the page before.
@@ -277,6 +283,7 @@ pub(crate) async fn list(
          SELECT * FROM (SELECT * FROM c_kinds UNION ALL SELECT * FROM a_groups) g \
          WHERE ($9::text[] IS NULL OR g.kind = ANY($9)) \
            AND ($10::timestamp IS NULL OR (g.at, g.tie COLLATE \"C\") < ($10, $11 COLLATE \"C\")) \
+           AND ($13::timestamp IS NULL OR g.at > $13) AND (NOT $14 OR g.kind <> 'you') \
          ORDER BY g.at DESC, g.tie COLLATE \"C\" DESC LIMIT $12"
     ))
     .bind(reader.account_id)
@@ -291,6 +298,8 @@ pub(crate) async fn list(
     .bind(after.as_ref().map(|a| a.0))
     .bind(after.as_ref().map(|a| a.1.as_str()))
     .bind(limit + 1)
+    .bind(sent.since)
+    .bind(sent.not_yours)
     .fetch_all(&mut *conn)
     .await?;
     let more = rows.len() as i64 > limit;

@@ -32,6 +32,9 @@ pub struct Session {
     pub carries_keys: bool,
     /// The keys this session holds in the current workspace.
     pub collection_keys: Vec<HeldKey>,
+    /// A token an MCP client may call `context_now` with; left out when off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub share_context: bool,
 }
 
 /// `POST /settings/devices` (201): a new token. Only a token that does not

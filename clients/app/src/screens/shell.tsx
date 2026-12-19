@@ -13,6 +13,7 @@ import { mergeContext } from "../ai_session";
 import { askMode, setAnchoredAsk, setAskMode } from "../ask_mode";
 import type { Register } from "./ai_anchored";
 import { keepScreenContext, trackScreenContext } from "../screen_context";
+import { reportRouteFrom } from "../screen_report";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 import { setComposeEntry } from "~/ui/composer";
@@ -475,6 +476,7 @@ export function Shell(props: { store: Store }) {
     }
     hostFor(s)?.viewChanged(ws.view());
   }
+  reportRouteFrom(() => ws.view().route);
   whenHost(s, (host) => {
     host.view = () => ws.view();
     host.open = (path) => nav.go(path);

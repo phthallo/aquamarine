@@ -39,7 +39,7 @@ use super::actions::{self, ActionStatus};
 use super::executor::{self, Failure};
 use super::extension_tools::{self, Declared};
 use super::workspace::{self, AI_TOOLS, ANY_READ, ANY_WRITE, Reply, Writes};
-use super::{runs, toolbox};
+use super::{context, runs, toolbox};
 use crate::auth::{self, ALL_SCOPES, Account, READ_SCOPES, Session, User};
 use crate::changes::Maker;
 use crate::key_ring::KeySource;
@@ -670,10 +670,23 @@ impl ServerHandler for Handler {
         context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
         let caller = caller(&context)?;
+        // `context_now` is listed only for a token that shares context; a
+        // call from any other is refused with how to turn it on.
+        let mut conn = caller
+            .state
+            .pool
+            .acquire()
+            .await
+            .map_err(|e| internal(e.into()))?;
+        let shares = context::shares(&mut conn, caller.session.id)
+            .await
+            .map_err(internal)?;
+        drop(conn);
         let tools: Vec<Value> = served_tools(&caller)
             .await
             .map_err(internal)?
             .into_iter()
+            .filter(|tool| shares || tool.name() != context::TOOL)
             .map(|tool| {
                 let mut schema = tool.input_schema();
                 schema["$schema"] = json!("https://json-schema.org/draft/2020-12/schema");
@@ -1076,6 +1089,11 @@ async fn call(
             let mut conn = pool.acquire().await?;
             let listed = activity_of(&mut conn, caller, &args).await;
             return workspace::reply(listed).map(alone);
+        }
+        context::TOOL => {
+            let mut conn = pool.acquire().await?;
+            let now = context::for_token(&mut conn, &ws, &caller.session, caller.user.id).await;
+            return workspace::reply(now).map(alone);
         }
         "notifications_list" => {
             let mut conn = pool.acquire().await?;

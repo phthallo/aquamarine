@@ -37,12 +37,12 @@ impl Controller for DevicesController {
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/settings/devices", get(index).post(create))
-        .route("/settings/devices/{id}", delete(destroy))
+        .route("/settings/devices/{id}", delete(destroy).patch(update))
 }
 
 const COLUMNS: &str = "id, kind, name, user_agent, ip_address, last_used_at, last_used_ip, \
                        created_at, expires_at, scopes, extension_id, public_key, \
-                       token_certificate, token_signer_id, secret_digest";
+                       token_certificate, token_signer_id, secret_digest, share_context";
 const TOKEN_LENGTH: usize = 36;
 
 /// `Current.user_agent` and `Current.ip_address`, which a new session keeps.
@@ -87,6 +87,7 @@ struct Device {
     token_certificate: Option<String>,
     token_signer_id: Option<Uuid>,
     secret_digest: Option<String>,
+    share_context: bool,
 }
 
 impl Device {
@@ -114,6 +115,7 @@ impl Device {
             current: self.id == current,
             carries_keys: self.secret_digest.is_some_and(|d| !params::blank(&d)),
             collection_keys: keys.remove(&self.id).unwrap_or_default(),
+            share_context: self.share_context,
         }
     }
 }
@@ -597,6 +599,42 @@ async fn destroy(
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `PATCH /settings/devices/:id` with `share_context`: whether the token
+/// may call `context_now`. Only the signed-in app changes it.
+async fn update(
+    ctx: Ctx<DevicesController>,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    params: Params,
+) -> Result<StatusCode, ApiError> {
+    // Not any full token: it could make a child token and share through it.
+    if !ctx.session.app() {
+        return Err(ApiError::forbidden(
+            "Share context is changed in the app, not with a token",
+        ));
+    }
+    let id = Uuid::parse_str(&id).map_err(|_| ApiError::not_found())?;
+    let Some(Value::Bool(share)) = params.get("share_context") else {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "share_context must be true or false",
+        ));
+    };
+    let changed = sqlx::query(
+        "UPDATE sessions SET share_context = $3, updated_at = $4 WHERE identity_id = $1 AND id = $2",
+    )
+    .bind(ctx.session.identity_id)
+    .bind(id)
+    .bind(share)
+    .bind(time::now())
+    .execute(&state.pool)
+    .await?;
+    if changed.rows_affected() == 0 {
+        return Err(ApiError::not_found());
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 

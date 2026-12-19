@@ -469,6 +469,13 @@ pub(super) fn tools() -> Vec<Tool> {
             &[],
         ),
         tool(
+            "context_now",
+            "read:workspace",
+            "Where the member is and what is in front of them now: `presence` (state active, idle, away, asleep, in_focus or in_meeting, `last_seen_at`), `screen` (the route their app shows and the record on it, with its title; null when the app reported none in the last 30 minutes), `now` (Today's Now task) and `next` (the next 2 tasks or events today), `focus` (a running focus session), `missed` (receipts of others' writes since the member was last seen) and `needs_you` (proposals and questions waiting for them; null for a token without full access). An end-to-end encrypted note or event you hold no key for gives its id and `sealed`, never its title. For an MCP client, the member turns this on per token.",
+            json!({}),
+            &[],
+        ),
+        tool(
             "reports_time",
             "read:tasks read:focus",
             "Where time went from `from` to `to` (both YYYY-MM-DD and included; the last 7 days by default, at most 366): total `minutes`, `by_day`, `by_project` (one row per `project_id` with `name`, `keyword`, `archived` and `tasks` counted; two projects may share a name) and `by_tag`. A task's time is its ended focus sessions in the range, or its length when it was done in the range with no session. A task with several tags counts under each, so `by_tag` may add up to more than `minutes`.",
@@ -744,6 +751,17 @@ pub(super) async fn run(
     name: &str,
     args: &Map<String, Value>,
 ) -> Result<Reply, ApiError> {
+    if name == "context_now" {
+        let user = writes.user.ok_or_else(ApiError::not_found)?;
+        let asker = super::context::Asker {
+            user,
+            identity: super::context::identity_of(conn, user).await?,
+            full: true,
+            allows: &|_| true,
+            keys_from,
+        };
+        return reply(super::context::context_now(conn, ws, &asker).await);
+    }
     let collection = if name.starts_with("notes_") || name == "meetings_tasks" {
         Some("pages")
     } else if reads_events(name) {
@@ -2679,7 +2697,7 @@ pub(super) async fn search(
 }
 
 /// The fields of a task that `today` lists.
-const TODAY_TASK_FIELDS: &[&str] = &[
+pub(super) const TODAY_TASK_FIELDS: &[&str] = &[
     "id",
     "title",
     "status",
@@ -2694,7 +2712,7 @@ const TODAY_TASK_FIELDS: &[&str] = &[
 /// The fields of an event that `today` lists. A sealed event the reader
 /// cannot open keeps its ciphertext, which the MCP endpoint and the model's
 /// copy replace with a note that it is encrypted.
-const TODAY_EVENT_FIELDS: &[&str] = &[
+pub(super) const TODAY_EVENT_FIELDS: &[&str] = &[
     "id",
     "title",
     "starts_at",
@@ -2707,7 +2725,7 @@ const TODAY_EVENT_FIELDS: &[&str] = &[
 ];
 
 /// `record`'s `fields` that are set, with `when` as [`with_when`] adds it.
-fn brief(record: &Value, fields: &[&str], zone: Tz) -> Value {
+pub(super) fn brief(record: &Value, fields: &[&str], zone: Tz) -> Value {
     let mut out: Map<String, Value> = fields
         .iter()
         .filter_map(|f| {

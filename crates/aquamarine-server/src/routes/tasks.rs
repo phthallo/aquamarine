@@ -282,7 +282,7 @@ impl Default for Fields {
 #[derive(Clone)]
 pub(crate) struct Stored {
     pub(crate) id: Uuid,
-    created_at: NaiveDateTime,
+    pub(crate) created_at: NaiveDateTime,
     updated_at: NaiveDateTime,
     pub(crate) f: Fields,
     /// `Task#resize_for_focus!`: the new length keeps `duration_before_focus`.

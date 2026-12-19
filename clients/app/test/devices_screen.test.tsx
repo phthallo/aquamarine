@@ -37,8 +37,35 @@ describe("sign-in and devices", () => {
     expect(tokens.open).toBe(false);
     expect(labels(tokens)).toEqual(["People", "Personal"]);
     // The tokens the member made are listed above, without the extensions'.
-    const made = [...groups[0].querySelectorAll(".row > div > label")].filter((l) => !l.closest(".token-group")).map((l) => l.textContent);
+    const made = [...groups[0].querySelectorAll(".row > div > label")].filter((l) => !l.closest(".token-group, .share-context")).map((l) => l.textContent);
     expect(made).toEqual(["Laptop"]);
+    store.stop();
+  });
+
+  it("turns Share context on for a token, and back off when the server refuses", async () => {
+    const server = fakeServer({ devices: [device("d1", "device", { name: "Laptop" })] });
+    const sent: unknown[] = [];
+    let refuse = false;
+    const fetch = async (url: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === "PATCH" && new URL(String(url)).pathname === "/api/v1/settings/devices/d1") {
+        sent.push(JSON.parse(String(init.body)));
+        return refuse ? new Response(JSON.stringify({ error: "no" }), { status: 403 }) : new Response(null, { status: 204 });
+      }
+      return server.fetch(String(url), init);
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    const { getByLabelText } = render(() => <Devices store={store} />);
+    // The row is drawn again on each change, so the switch is found afresh.
+    const share = () => getByLabelText("Share context") as HTMLInputElement;
+    await vi.waitFor(() => expect(share().checked).toBe(false));
+    share().click();
+    await vi.waitFor(() => expect(sent).toEqual([{ share_context: true }]));
+    expect(share().checked).toBe(true);
+    refuse = true;
+    share().click();
+    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    await vi.waitFor(() => expect(share().checked).toBe(true));
     store.stop();
   });
 });

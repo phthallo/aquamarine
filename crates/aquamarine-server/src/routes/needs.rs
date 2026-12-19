@@ -45,6 +45,51 @@ struct Sent {
     limit: Option<Value>,
 }
 
+/// The member's proposed changes still waiting, by `ai_actions` row `a`.
+fn waiting_sql() -> String {
+    format!(
+        "a.account_id = $1 AND a.user_id = $2 AND a.status = 'proposed' \
+         AND a.ai_run_id IS NOT NULL AND a.remote_mcp_server_id IS NULL \
+         AND a.tool NOT LIKE '%\\_\\_%' AND NOT {}",
+        agent::auto_apply_sql()
+    )
+}
+
+/// The AI's questions to the member nobody answered, by `ai_runs` row `r`.
+fn question_sql() -> String {
+    format!(
+        "r.account_id = $1 AND r.user_id = $2 AND r.status = 'done' \
+         AND r.question IS NOT NULL AND r.question <> 'null'::jsonb AND NOT r.context ? 'replay' \
+         AND r.created_at > now() - interval '{QUESTION_DAYS} days' \
+         AND NOT EXISTS (SELECT 1 FROM ai_runs later WHERE later.conversation_id = r.conversation_id \
+           AND later.created_at > r.created_at)"
+    )
+}
+
+/// A workflow its failures paused waits for Resume, by `workflows` row `w`.
+const PAUSED_SQL: &str = "w.account_id = $1 AND w.user_id = $2 AND NOT w.enabled \
+     AND w.proposed_by IS NULL AND w.failures >= 3";
+
+/// How many sets, questions and paused workflows wait for member `user`:
+/// the count `/needs` answers.
+pub(crate) async fn count(
+    conn: &mut sqlx::PgConnection,
+    account: Uuid,
+    user: Uuid,
+) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar(&format!(
+        "SELECT (SELECT count(DISTINCT a.ai_run_id) FROM ai_actions a WHERE {}) \
+         + (SELECT count(*) FROM ai_runs r WHERE {}) \
+         + (SELECT count(*) FROM workflows w WHERE {PAUSED_SQL})",
+        waiting_sql(),
+        question_sql()
+    ))
+    .bind(account)
+    .bind(user)
+    .fetch_one(conn)
+    .await
+}
+
 fn cursor(text: &str) -> Option<(NaiveDateTime, Uuid)> {
     let (micros, id) = text.split_once('_')?;
     let at = DateTime::from_timestamp_micros(micros.parse().ok()?)?.naive_utc();
@@ -67,32 +112,11 @@ async fn index(
             )
         })?),
     };
-    let waiting = format!(
-        "a.account_id = $1 AND a.user_id = $2 AND a.status = 'proposed' \
-         AND a.ai_run_id IS NOT NULL AND a.remote_mcp_server_id IS NULL \
-         AND a.tool NOT LIKE '%\\_\\_%' AND NOT {}",
-        agent::auto_apply_sql()
-    );
-    let question = format!(
-        "r.account_id = $1 AND r.user_id = $2 AND r.status = 'done' \
-         AND r.question IS NOT NULL AND r.question <> 'null'::jsonb AND NOT r.context ? 'replay' \
-         AND r.created_at > now() - interval '{QUESTION_DAYS} days' \
-         AND NOT EXISTS (SELECT 1 FROM ai_runs later WHERE later.conversation_id = r.conversation_id \
-           AND later.created_at > r.created_at)"
-    );
-    // A workflow its failures paused waits for Resume.
-    let paused = "w.account_id = $1 AND w.user_id = $2 AND NOT w.enabled \
-         AND w.proposed_by IS NULL AND w.failures >= 3";
+    let waiting = waiting_sql();
+    let question = question_sql();
+    let paused = PAUSED_SQL;
     let mut conn = state.pool.acquire().await?;
-    let count: i64 = sqlx::query_scalar(&format!(
-        "SELECT (SELECT count(DISTINCT a.ai_run_id) FROM ai_actions a WHERE {waiting}) \
-         + (SELECT count(*) FROM ai_runs r WHERE {question}) \
-         + (SELECT count(*) FROM workflows w WHERE {paused})"
-    ))
-    .bind(ctx.account.id)
-    .bind(ctx.user.id)
-    .fetch_one(&mut *conn)
-    .await?;
+    let count = count(&mut conn, ctx.account.id, ctx.user.id).await?;
     let rows = sqlx::query(&format!(
         "SELECT * FROM ( \
            SELECT 'changes' AS kind, a.ai_run_id AS id, max(a.created_at) AS at, count(*) AS n, \

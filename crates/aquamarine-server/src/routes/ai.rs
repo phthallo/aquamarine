@@ -16,6 +16,7 @@ pub(crate) mod agent;
 pub mod ask;
 mod blocks;
 mod checks;
+mod context;
 mod decision;
 pub mod endpoint;
 mod executor;

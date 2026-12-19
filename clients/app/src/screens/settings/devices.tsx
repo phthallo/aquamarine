@@ -3,6 +3,7 @@ import type { Store } from "../../store";
 import type { AiAction, Device } from "../../types";
 import { AddRow } from "~/ui/add-row";
 import { Button } from "~/ui/button";
+import { Switch, SwitchControl, SwitchLabel, SwitchThumb } from "~/ui/switch";
 import { attempt, errorText } from "../../notify";
 import { fmtDate, fmtRelative } from "../../format";
 import { CORE, keysFor } from "../../collection_keys";
@@ -102,6 +103,12 @@ export function Devices(props: { store: Store }) {
     }
   }
 
+  function shareContext(d: Device, on: boolean) {
+    const set = (share: boolean) => setDevices(devices().map((x) => (x.id === d.id ? { ...x, share_context: share } : x)));
+    set(on);
+    void attempt(() => api().shareContext(d.id, on)).then((ok) => { if (!ok) set(!on); });
+  }
+
   async function signOut(d: Device) {
     const keyDevice = keys().identity?.devices.some((x) => x.id === d.id && x.approved);
     const body = keyDevice ? "This device was approved for the account key and may still hold it. To remove its access to encrypted data, revoke it under Settings, Encryption instead." : undefined;
@@ -143,6 +150,12 @@ export function Devices(props: { store: Store }) {
         <SettingsList items={list() && apps()} error={error()} retry={load} empty="No device tokens" label="Apps and tokens">{(d) => (
           <Row label={label(d)} hint={meta(props.store, d)}>
             <div class="row">
+              <Show when={!d.current}>
+                <Switch class="row share-context" checked={!!d.share_context} onChange={(on) => shareContext(d, on)} title="Lets an MCP client with this token see the screen you are on, your Now task and what changed since you were last here">
+                  <SwitchControl size="sm"><SwitchThumb /></SwitchControl>
+                  <SwitchLabel>Share context</SwitchLabel>
+                </Switch>
+              </Show>
               <Show when={!d.current && d.carries_keys && d.collection_keys?.length && keys().desktop}>
                 <Button size="sm" variant="outline" onClick={() => revokeAndRekey(d)}>Replace keys</Button>
               </Show>

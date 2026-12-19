@@ -2,9 +2,9 @@
 
 ## Summary
 
-Presence is a member's state in a workspace: active, idle, away, asleep, in focus or in a meeting. The API values are `active`, `idle`, `away`, `asleep`, `in_focus` and `in_meeting`. The server works it out when something asks for it, from the member's last use of a device, their running focus session, the workspace's calendar, and their work hours and quiet hours. Only one time is stored: when the member last used a device.
+Presence is a member's state in a workspace: active, idle, away, asleep, in focus or in a meeting. The API values are `active`, `idle`, `away`, `asleep`, `in_focus` and `in_meeting`. The server works it out when something asks for it, from the member's last use of a device, their running focus session, the workspace's calendar, and their work hours and quiet hours. The server stores when the member last used a device, the use before their last break of 5 minutes or more, and the screen of their latest report (see [context now](../ai/context-now.md)).
 
-Presence has almost no screen of its own. The one setting is "Away after" in Settings, "Notifications". The app reports use in the background, and `GET /api/v1/presence` answers a member's own state. No route lists other members yet. Later work, not built yet: a `context_now` tool for AI runs and presence-based workflow starts will call the same function.
+Presence has almost no screen of its own. The one setting is "Away after" in Settings, "Notifications". The app reports use in the background, and `GET /api/v1/presence` answers a member's own state. No route lists other members yet. The `context_now` tool calls the same function. Presence-based workflow starts are later work.
 
 Presence works the same with AI off, and in an encrypted workspace, because no note content is involved.
 
@@ -34,7 +34,7 @@ The diagram is a summary. The order of the rules below decides the state.
 
 ### Starting
 
-The app listens for a pointer press or a key press. The next regular sync after a press adds `active=1` to its first page of `GET /api/v1/changes?since=…`, at most once a minute. The server then writes the member's last-use time. It skips the write when the stored time is less than a minute old. The app sends no extra request and has no timer of its own. The sync runs every 5 seconds while the window is focused and the live stream is down, and every 30 seconds otherwise. The stored time therefore lags real use by up to about 90 seconds.
+The app listens for a pointer press or a key press. The next regular sync after a press adds `active=1` to its first page of `GET /api/v1/changes?since=…`, at most once a minute, with `screen` and `record` for the active tab (see [context now](../ai/context-now.md)). The server then writes the member's last-use time. It skips the write when the stored time is less than a minute old. The app sends no extra request and has no timer of its own. The sync runs every 5 seconds while the window is focused and the live stream is down, and every 30 seconds otherwise. The stored time therefore lags real use by up to about 90 seconds.
 
 Only the app's own signed-in sessions count: the web, desktop and Android apps. Tokens made in Settings, "Devices", OAuth and MCP clients, runners and extensions that send `active=1` are ignored.
 
@@ -115,7 +115,7 @@ Presence has no interaction, so every row is "No effect" apart from the rows tha
 
 **Extensions.** An extension that sends `active=1` is ignored.
 
-**AI and MCP.** No AI is involved. An MCP client that sends `active=1` is ignored. Planned, not built: a `context_now` tool for AI runs and presence-based workflow starts will call `presence::of`.
+**AI and MCP.** No AI is involved. An MCP client that sends `active=1` is ignored. The `context_now` tool reads `presence::of` ([context now](../ai/context-now.md)).
 
 **Notifications and webhooks.** None yet.
 
@@ -123,7 +123,7 @@ Presence has no interaction, so every row is "No effect" apart from the rows tha
 
 ## Edge cases
 
-- Only the coarse last-use time is sent and kept. Nothing about which key or button was pressed, or where, leaves the device.
+- Only the coarse last-use time and the screen's route word and record id are sent and kept. Nothing about which key or button was pressed, or where, leaves the device.
 - Reports are at most one a minute and the server skips a write when the row is under a minute old, so `last_seen_at` can be up to about 90 seconds behind.
 - A running focus session wins over everything, including a member who has not used a device for hours.
 - A meeting does not make a member "in a meeting" when they are away.

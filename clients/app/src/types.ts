@@ -576,6 +576,8 @@ export interface Device {
   // A token made with collection keys: aqm_<id>.<secret>.
   carries_keys?: boolean;
   collection_keys?: { extension_id: string; collection: string; key_version: number }[];
+  // An MCP client with this token may call context_now.
+  share_context?: boolean;
   current: boolean;
   token?: string;
 }

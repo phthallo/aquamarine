@@ -38,16 +38,67 @@ impl State {
     }
 }
 
+/// A reported screen counts for this long; after it, the member is taken to
+/// be on no screen.
+const SCREEN_FOR: TimeDelta = TimeDelta::minutes(30);
+
 /// One member's presence in one workspace.
 #[derive(Clone, Debug)]
 pub(crate) struct Presence {
     pub(crate) state: State,
     pub(crate) last_seen_at: Option<NaiveDateTime>,
+    /// The last use before the latest break of five minutes or more.
+    pub(crate) previous_seen_at: Option<NaiveDateTime>,
     pub(crate) idle_minutes: i64,
+    /// The screen the app last reported, while it counts.
+    pub(crate) screen: Option<Screen>,
+}
+
+/// The screen a device shows: its route head (`page`, `today`, `tasks`, or
+/// `ext/<extension>/<view>`) and, on a record's screen, the record.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Screen {
+    pub(crate) route: String,
+    pub(crate) record: Option<(String, Uuid)>,
+}
+
+/// The record types a screen may name.
+pub(crate) const SCREEN_RECORDS: &[&str] = &["Page", "Project", "Routine"];
+
+impl Screen {
+    /// `?screen=` and `?record=` (`Type:id`) as the app sends them; `None`
+    /// for any other route, so no typed text such as a search can be kept.
+    /// A record that is not a note, project or routine id, such as a note
+    /// not yet synced, is dropped and the route kept.
+    pub(crate) fn parse(route: &str, record: Option<&str>) -> Option<Self> {
+        let parts: Vec<&str> = route.split('/').collect();
+        let word = |p: &&str| {
+            !p.is_empty()
+                && p.len() <= 64
+                && p.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        };
+        let fits = match parts.first() {
+            Some(&"ext") => parts.len() <= 3,
+            _ => parts.len() == 1,
+        };
+        if !fits || !parts.iter().all(word) {
+            return None;
+        }
+        let record = record
+            .and_then(|r| r.split_once(':'))
+            .filter(|(kind, _)| SCREEN_RECORDS.contains(kind))
+            .and_then(|(kind, id)| Some((kind.to_string(), Uuid::parse_str(id).ok()?)));
+        Some(Self {
+            route: route.to_string(),
+            record,
+        })
+    }
 }
 
 /// Records that member `user` used a device in workspace `account` at `at`.
-/// A row written less than a minute ago is left as it is.
+/// A row written less than a minute ago is left as it is. Use after a break
+/// of five minutes or more keeps the use before it as `previous_seen_at`.
 pub(crate) async fn seen(
     conn: &mut PgConnection,
     account: Uuid,
@@ -56,16 +107,57 @@ pub(crate) async fn seen(
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO member_presence (account_id, user_id, last_seen_at) VALUES ($1, $2, $3) \
-         ON CONFLICT (account_id, user_id) DO UPDATE SET last_seen_at = EXCLUDED.last_seen_at \
+         ON CONFLICT (account_id, user_id) DO UPDATE SET last_seen_at = EXCLUDED.last_seen_at, \
+         previous_seen_at = CASE WHEN member_presence.last_seen_at < $5 \
+           THEN member_presence.last_seen_at ELSE member_presence.previous_seen_at END \
          WHERE member_presence.last_seen_at < $4",
     )
     .bind(account)
     .bind(user)
     .bind(at)
     .bind(at - WRITE_EVERY)
+    .bind(at - ACTIVE)
     .execute(conn)
     .await?;
     Ok(())
+}
+
+/// Keeps `screen` as the one member `user` shows now, in place of the last;
+/// after [`seen`], which makes the row. `None`, for a report the server
+/// refused or that named no screen, clears it rather than keep the old one.
+pub(crate) async fn showing(
+    conn: &mut PgConnection,
+    account: Uuid,
+    user: Uuid,
+    screen: Option<&Screen>,
+    at: NaiveDateTime,
+) -> Result<(), sqlx::Error> {
+    let route = screen.map(|s| s.route.as_str());
+    let (kind, id) = screen.and_then(|s| s.record.clone()).unzip();
+    sqlx::query(
+        "UPDATE member_presence SET screen = $3, record_type = $4, record_id = $5, screen_at = $6 \
+         WHERE account_id = $1 AND user_id = $2 AND (screen IS DISTINCT FROM $3 \
+           OR record_id IS DISTINCT FROM $5 OR screen_at IS NULL OR screen_at < $7)",
+    )
+    .bind(account)
+    .bind(user)
+    .bind(route)
+    .bind(kind)
+    .bind(id)
+    .bind(at)
+    .bind(at - WRITE_EVERY)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// Since when a run tells the member what happened: while they use a device,
+/// since the use before their latest break; else since they were last seen.
+pub(crate) fn missed_since(p: &Presence, now: NaiveDateTime) -> Option<NaiveDateTime> {
+    match p.last_seen_at {
+        Some(at) if now - at < ACTIVE => p.previous_seen_at.or(Some(at)),
+        other => other,
+    }
 }
 
 /// The presence of member `user` in workspace `account` at `now`. The
@@ -85,13 +177,37 @@ pub(crate) async fn of(
     .fetch_optional(&mut *conn)
     .await?;
     let stored = preferences::merge(&workspace, &member.unwrap_or(Value::Null));
-    let last_seen_at: Option<NaiveDateTime> = sqlx::query_scalar(
-        "SELECT last_seen_at FROM member_presence WHERE account_id = $1 AND user_id = $2",
+    let row = sqlx::query(
+        "SELECT last_seen_at, previous_seen_at, screen, record_type, record_id, screen_at \
+         FROM member_presence WHERE account_id = $1 AND user_id = $2",
     )
     .bind(account)
     .bind(user)
     .fetch_optional(&mut *conn)
     .await?;
+    let last_seen_at: Option<NaiveDateTime> = row
+        .as_ref()
+        .map(|r| r.try_get("last_seen_at"))
+        .transpose()?;
+    let previous_seen_at: Option<NaiveDateTime> = match &row {
+        Some(r) => r.try_get("previous_seen_at")?,
+        None => None,
+    };
+    let screen = match &row {
+        Some(r) => {
+            let at: Option<NaiveDateTime> = r.try_get("screen_at")?;
+            let route: Option<String> = r.try_get("screen")?;
+            let kind: Option<String> = r.try_get("record_type")?;
+            let id: Option<Uuid> = r.try_get("record_id")?;
+            route
+                .filter(|_| at.is_some_and(|at| now - at < SCREEN_FOR))
+                .map(|route| Screen {
+                    route,
+                    record: kind.zip(id),
+                })
+        }
+        None => None,
+    };
     // A session from before sessions had a member counts for everyone. One
     // left running past its planned end (auto-extend moves the end) no
     // longer counts.
@@ -121,7 +237,9 @@ pub(crate) async fn of(
     Ok(Presence {
         state,
         last_seen_at,
+        previous_seen_at,
         idle_minutes,
+        screen,
     })
 }
 
@@ -324,6 +442,60 @@ mod tests {
             ..inputs(at(14, 0), None)
         };
         assert_eq!(decide(&never), State::Away);
+    }
+
+    #[test]
+    fn keeps_a_screen_only_as_routes_and_record_ids() {
+        let id = Uuid::new_v4();
+        let page = format!("Page:{id}");
+        let person = format!("Person:{id}");
+        assert_eq!(
+            Screen::parse("page", Some(&page)),
+            Some(Screen {
+                route: "page".into(),
+                record: Some(("Page".into(), id)),
+            })
+        );
+        assert!(Screen::parse("ext/goals/time", None).is_some());
+        let refused = [
+            ("search?q=salary", None),
+            ("tag/salary review", None),
+            ("tasks/list", None),
+            ("ext/goals/time/abc", None),
+            ("", None),
+        ];
+        for (route, record) in refused {
+            assert_eq!(Screen::parse(route, record), None, "{route}");
+        }
+        let page_only = Some(Screen {
+            route: "page".into(),
+            record: None,
+        });
+        for record in ["Page:local-1", "Task:not-an-id", person.as_str()] {
+            assert_eq!(Screen::parse("page", Some(record)), page_only, "{record}");
+        }
+    }
+
+    #[test]
+    fn tells_what_was_missed_since_the_last_break() {
+        let p = |seen: Option<NaiveDateTime>, previous: Option<NaiveDateTime>| Presence {
+            state: State::Active,
+            last_seen_at: seen,
+            previous_seen_at: previous,
+            idle_minutes: 120,
+            screen: None,
+        };
+        // Back a minute ago after three hours away: the three hours count.
+        assert_eq!(
+            missed_since(&p(Some(at(13, 0)), Some(at(10, 0))), at(13, 1)),
+            Some(at(10, 0))
+        );
+        // Away now: since they were last seen.
+        assert_eq!(
+            missed_since(&p(Some(at(10, 0)), Some(at(8, 0))), at(13, 0)),
+            Some(at(10, 0))
+        );
+        assert_eq!(missed_since(&p(None, None), at(13, 0)), None);
     }
 
     #[test]

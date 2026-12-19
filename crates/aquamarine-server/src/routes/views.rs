@@ -139,7 +139,14 @@ async fn changes(
     // `active=1`: the app saw the member use this device since its last
     // sync (presence.rs). Tokens, runners and extensions don't count.
     if ctx.session.app() && params.get("active").is_some_and(preferences::boolean) {
-        presence::seen(&mut conn, ws.account_id, ctx.user.id, time::now()).await?;
+        let now = time::now();
+        presence::seen(&mut conn, ws.account_id, ctx.user.id, now).await?;
+        // `screen=` and `record=`: what the device shows, for `context_now`.
+        let screen = params.get("screen").map(params::to_s).and_then(|route| {
+            let record = params.get("record").map(params::to_s);
+            presence::Screen::parse(&route, record.as_deref())
+        });
+        presence::showing(&mut conn, ws.account_id, ctx.user.id, screen.as_ref(), now).await?;
     }
     // Every cursor this route and `/me` hand out is one of the workspace's
     // change ids. Once that row is gone, older rows were pruned and the

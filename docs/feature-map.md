@@ -27,6 +27,12 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Behaviour:** [presence](behaviour/shell/presence.md).
 - **Proof:** contract cases `presence/app-use-makes-a-member-active`, `presence/a-token-does-not-count-as-use`, `presence/focus-comes-first` and `presence/idle-minutes-is-a-members-own`; `clients/app/test/presence_heartbeat.test.ts`.
 
+### Context now
+- **Reach:** the `context_now` tool in every AI run; for MCP, Settings, Devices, the "Share context" switch on a token's row.
+- **Route:** `go settings`, then Devices. The app adds `screen` and `record` to the `active=1` heartbeat; `PATCH /api/v1/settings/devices/{id}` with `share_context`.
+- **Behaviour:** [context now](behaviour/ai/context-now.md).
+- **Proof:** contract cases `context/now-in-a-workflow-run`, `context/mcp-needs-share-context` and `context/sealed-note-gives-no-title`; `clients/app/test/screen_report.test.ts`, `clients/app/test/presence_heartbeat.test.ts`, `clients/app/test/devices_screen.test.tsx`.
+
 ### Draft notes
 - **Reach:** ask the AI bar to make something; the card under the answer ("Draft", "Keep", "Discard"); the "Draft" bar above an open draft note.
 - **Route:** `go today`, then the AI bar. No route of its own; `PATCH /pages/:id` with `draft`.

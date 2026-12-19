@@ -10,6 +10,7 @@ import type { AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, 
 import type { WorkflowKeyGrant } from "./account_keys";
 import type { WorkflowVersion } from "./workflow_export";
 import type { Sealing } from "./sealing";
+import type { ScreenReport } from "./screen_report";
 import { filterParams, type SearchFilters } from "./search_filters";
 import { recordRequestFailure, type ServerVersion } from "./diagnostics";
 import { clientKind } from "./platform";
@@ -392,8 +393,15 @@ export class Api {
     return this.get<CalendarEvent[]>("/calendar_events", query);
   }
   // `reset`: the server no longer keeps the changes after `since`.
-  // `active`: the member used this device since the last report (presence).
-  changes(since: number, active = false) { return this.get<{ cursor: number; changes: Change[]; more?: boolean; reset?: boolean }>("/changes", active ? { since: String(since), active: "1" } : { since: String(since) }); }
+  // `active`: the member used this device since the last report (presence),
+  // with the screen they are on.
+  changes(since: number, active: ScreenReport | false = false) {
+    const query: Record<string, string> = { since: String(since) };
+    if (active) query.active = "1";
+    if (active && active.screen) query.screen = active.screen;
+    if (active && active.record) query.record = active.record;
+    return this.get<{ cursor: number; changes: Change[]; more?: boolean; reset?: boolean }>("/changes", query);
+  }
   search(q: string, filters: SearchFilters = {}) { return this.get<SearchResults>("/search", { q, ...filterParams(filters) }); }
 
   // Files added to notes. `query` is the name, or a sealed file's
@@ -635,6 +643,7 @@ export class Api {
   // The token is in this answer only. Without scopes it has full access.
   createDevice(name: string, scopes?: string[]) { return this.post<Device>("/settings/devices", { name, scopes }); }
   deleteDevice(id: string) { return this.delete(`/settings/devices/${id}`); }
+  shareContext(id: string, share: boolean) { return this.patch<void>(`/settings/devices/${id}`, { share_context: share }); }
   runners() { return this.get<Runner[]>("/settings/runners"); }
   // The token is in this answer only. Refused unless this desktop holds the whole account key.
   createRunner(name: string) { return this.post<{ runner: Runner; token: string }>("/settings/runners", { name }); }

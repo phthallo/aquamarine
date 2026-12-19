@@ -7,6 +7,7 @@ mod attachments;
 mod auth;
 mod authenticator;
 mod calendar;
+mod context;
 mod diagnostics;
 mod extensions;
 mod focus;
@@ -57,6 +58,7 @@ pub fn all() -> Vec<Case> {
         view_feeds::CASES,
         pages::CASES,
         presence::CASES,
+        context::CASES,
         reports::CASES,
         meetings::CASES,
         ink::CASES,

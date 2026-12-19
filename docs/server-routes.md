@@ -238,6 +238,7 @@ uncovered list: Rust answers its two 403 refusals, then 501.
 - [x] GET /api/v1/settings/devices
 - [x] POST /api/v1/settings/devices (without `key_token`)
 - [x] DELETE /api/v1/settings/devices/:id
+- [x] PATCH /api/v1/settings/devices/:id (`share_context`; the signed-in app only)
 
 ### Unit 4: Projects
 
@@ -2574,6 +2575,7 @@ members' AI changes are left out.
 - [x] GET /api/v1/activity (any read scope; `after`, `limit` 1 to 200, `writer`, `record_type` with `record_id`, `q`)
 - [x] GET /api/v1/needs (full session; proposed changes grouped by run, and run questions from the last 7 days that no later run in the conversation answered)
 - [x] MCP `activity_list` and resource `aquamarine://activity`; every MCP write answers `receipt_id`
+- [x] `context_now` in every AI run, and over MCP with `read:workspace` and the token's `share_context` (contract cases `context/now-in-a-workflow-run`, `context/mcp-needs-share-context`, `context/sealed-note-gives-no-title`)
 
 ### Unit 34: Working now and draft notes (new in Rust)
 

@@ -248,6 +248,7 @@ Documents are grouped by how the user meets them. Each line is one planned docum
 - ai/ai-bar.md: asking the AI (Ctrl+J), cards beside what they are about on wide windows, the answer card above the composer on narrow ones, a conversation.
 - ai/proposed-actions.md: actions the AI proposes, applying and undoing them.
 - ai/drafts.md: notes the assistant makes on request, saved at once as drafts with "Keep" and "Discard".
+- ai/context-now.md: the `context_now` tool (presence, the screen on show, Now and next, focus, what changed since the member was last around, the Needs-you count) and the "Share context" switch for MCP tokens.
 - ai/models-and-servers.md: choosing a provider and model, adding MCP servers for the AI.
 - ai/ai-history.md: past conversations and their records.
 - ai/note-suggestions.md: records the AI proposes from note paragraphs, with blanks for what the text does not say.
@@ -402,6 +403,7 @@ Each kept test in the [test purge](../rewrite/test-purge.md) is linked from the 
 | ai/ai-bar | drafted |
 | ai/proposed-actions | drafted |
 | ai/drafts | drafted |
+| ai/context-now | drafted |
 | ai/models-and-servers | drafted |
 | ai/ai-history | drafted |
 | ai/coding-on-runners | drafted |
