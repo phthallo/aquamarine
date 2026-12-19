@@ -570,6 +570,10 @@ pub(super) async fn run(
     if sealed_note {
         return Ok(Ok(format!("Waiting for one of your devices: {summary}.")));
     }
+    // Edit etiquette: a record in use waits (etiquette.rs).
+    if let Some(why) = super::etiquette::hold(&mut conn, action).await? {
+        return Ok(Ok(format!("Waiting: {summary}. {why}")));
+    }
     drop(conn);
     let mut tx = pool.begin().await?;
     let row = actions::locked(&mut tx, user, account, &action.to_string()).await?;

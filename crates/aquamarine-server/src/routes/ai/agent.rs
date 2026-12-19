@@ -2729,6 +2729,18 @@ async fn handle(
             false,
         ));
     }
+    // Edit etiquette: a record in use waits (etiquette.rs).
+    if save.is_some()
+        && saves_at_once(tool)
+        && mode(&run.context).unattended
+        && let Some(why) = super::etiquette::hold(conn, action).await?
+    {
+        return Ok(result(
+            &call.id,
+            format!("Waiting as change {action}: {summary}. {why} Don't make it again.{use_it}"),
+            false,
+        ));
+    }
     if let Some(pool) = save.filter(|_| saves_at_once(tool)) {
         let mut tx = pool.begin().await?;
         let row = actions::reload(&mut tx, action).await?;

@@ -44,6 +44,7 @@ pub mod launch_signups;
 pub mod live;
 pub mod live_reload;
 pub mod llms;
+pub mod marks;
 pub mod mcp_oauth;
 pub mod members;
 pub mod needs;

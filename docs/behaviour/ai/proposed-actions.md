@@ -126,11 +126,27 @@ If a note was changed after the assistant proposed an edit to its body (`notes_u
 
 **Extensions.** Extension tools can propose writes.
 
-**AI and MCP.** This document.
+**AI and MCP.** This document. Unattended writes wait under [edit etiquette](#edit-etiquette), and what they change is shown by [change marks](change-marks.md).
 
 **Notifications and webhooks.** Webhooks fire when an accept is applied. A change that waits is counted in "Needs you" and beside "Today" in the sidebar ([needs you](../today/needs-you.md)).
 
 **Preferences.** "After reading outside text, sending out" and "After reading encrypted notes, sending out" are each member's own (`ai_after_outside_send`, `ai_after_sealed_send`).
+
+## Edit etiquette
+
+Writes that save at once from unattended runs follow edit etiquette on the server: workflow fixed steps (each tool step of a workflow of steps on its own, so an early step can save while a later one waits), and agent or AI tool calls in unattended runs that would save at once. A write that would change a record the member is using waits and is saved later. Held tools: note edits in place (`notes_update`, `notes_append` by id, `notes_upsert` by id, `notes_replace_section`, `notes_add_card`, `notes_edit_canvas`, `notes_move`), task edits (`tasks_update`, complete, reopen, pause, resume, unschedule) and `events_update`. New records and writes with no record id are not held.
+
+A write waits when:
+
+- the record is open in the app. The app reports the open note every 45 seconds while the member has used the app in the last 5 minutes. A report lasts 90 seconds and ends when the member leaves the note or hides the window;
+- a member edited the record in the last 5 minutes;
+- another run that is still running holds the record's lock. A run takes the lock when it writes the record and keeps it for at most 60 seconds; the lock ends as soon as the run has finished, failed or been stopped, so a second workflow writing the same note right after the first saves at once.
+
+The reason shows as the step's result: "It is saved once nobody has the record open.", "It is saved once the record has gone 5 minutes without an edit.", or "It is saved once another run has finished with the record." A workflow step's result reads "Waiting: <summary>. <reason>". A waiting write is not listed under Needs you and gets no mark.
+
+A job tries the waiting writes every minute. When the record is free, it takes the record's lock for the write's run and saves the write. The saved write then gets a [change mark](change-marks.md) like any other change. If the record changed while the write waited (any change not made by an agent), or the write has waited over 24 hours, it is not saved. It becomes a proposal instead: a suggestion with a hollow-ring mark that also shows under Needs you.
+
+The app counts a note as open and reported while the member uses it, so a write never lands above the viewport. Not covered: changes the app applies itself to encrypted notes (they happen on the device), and `notes_append` by date. Tests: contract cases `marks/an-open-note-holds-an-agents-write`, `marks/a-note-changed-while-held-gets-a-proposal` and `marks/a-locked-note-waits-for-the-other-run`, and the unit tests in `crates/aquamarine-server/src/routes/ai/etiquette.rs`.
 
 ## Edge cases
 

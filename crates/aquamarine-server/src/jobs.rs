@@ -30,6 +30,8 @@ pub(crate) const WORKFLOW_RETRY: &str = "WorkflowRetryJob";
 pub(crate) const REMINDERS_DUE: &str = "RemindersDueJob";
 /// Not from Rails: auto-extends focus sessions whose time ran out.
 pub(crate) const FOCUS_EXTEND_DUE: &str = "FocusExtendDueJob";
+/// Not from Rails: saves agents' changes held while their record was in use.
+pub(crate) const HELD_DUE: &str = "AgentPendingJob";
 /// Not from Rails: the server stats page's daily counts.
 pub(crate) const INSTANCE_STATS: &str = "InstanceStatsJob";
 /// `deliver_later` of each mailer method.
@@ -72,6 +74,7 @@ pub(crate) async fn perform(pool: &PgPool, kind: &str, args: Value) -> Result<()
         WORKFLOW_RETRY => routes::workflows::retry(pool, &args).await,
         REMINDERS_DUE => crate::reminders::send_due(pool).await,
         FOCUS_EXTEND_DUE => routes::focus::extend_due(pool).await,
+        HELD_DUE => ai::etiquette::save_held(pool).await,
         INSTANCE_STATS => crate::instance_stats::nightly(pool).await,
         MAGIC_LINK_MAIL | INVITATION_MAIL | DAILY_REPORT_MAIL | WEEKLY_REPORT_MAIL => {
             mailer::deliver(pool, kind, &args).await

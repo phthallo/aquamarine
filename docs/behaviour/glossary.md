@@ -64,6 +64,10 @@ One paragraph per term. Every document uses these words with these meanings. A w
 
 **Change feed.** The server's list of records changed since this device last looked. The client reads it every 30 seconds and when the window becomes visible.
 
+**Change mark.** A small mark in a note's right margin beside a block that the member's own agents, workflows or MCP clients changed, or that holds a suggestion from one. A filled dot is a change made and a hollow ring is a suggestion. It opens a popover with "Undo", or "Add" and "Dismiss". On a note too narrow for marks, a list takes its place. See [change marks](ai/change-marks.md).
+
+**Edit etiquette.** The server's rule that a write saved at once by an unattended run waits while the member has the record open, edited it in the last 5 minutes, or another run holds it. A waiting write is saved later and then gets a change mark, or becomes a proposal if the record changed meanwhile or 24 hours passed. See [change marks](ai/change-marks.md) and [proposed actions](ai/proposed-actions.md#edit-etiquette).
+
 **Receipt.** One line of [Activity](shell/activity.md): the changes one writer made in one save of the change log, or one AI run's or MCP call's changes. It names the writer, the time and the records touched, and carries Undo where that can work. A write made through MCP answers the id of its receipt as `receipt_id`.
 
 **Sync.** Sending the outbox, then reading the change feed. *Refresh* is a full fetch of every record instead of the change feed.

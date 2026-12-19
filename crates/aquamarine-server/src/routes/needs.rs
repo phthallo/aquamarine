@@ -49,7 +49,7 @@ struct Sent {
 fn waiting_sql() -> String {
     format!(
         "a.account_id = $1 AND a.user_id = $2 AND a.status = 'proposed' \
-         AND a.ai_run_id IS NOT NULL AND a.remote_mcp_server_id IS NULL \
+         AND a.agent_pending IS NULL AND a.ai_run_id IS NOT NULL AND a.remote_mcp_server_id IS NULL \
          AND a.tool NOT LIKE '%\\_\\_%' AND NOT {}",
         agent::auto_apply_sql()
     )

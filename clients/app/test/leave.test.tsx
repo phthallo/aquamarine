@@ -92,7 +92,12 @@ describe("leaving a workspace", () => {
 
     const elsewhere = server.state.requests.filter((r) => r.headers?.["X-Aquamarine-Account"] !== "a1" || r.headers?.Authorization !== "Bearer tok");
     expect(JSON.stringify(elsewhere.map((r) => r.body))).not.toMatch(/Draft text|Late text|Call mum|Note this/);
-    expect(elsewhere.filter((r) => r.method === "DELETE")).toEqual([]);
+    expect(elsewhere.filter((r) => r.method === "DELETE" && !r.path.endsWith("/viewing"))).toEqual([]);
+    // The fake server gives every workspace the note p1, so the next one
+    // opens it again and may end that viewing lease, but not the one the
+    // workspace left had.
+    const viewing = (method: string) => elsewhere.filter((r) => r.method === method && r.path.endsWith("/viewing")).length;
+    expect(viewing("DELETE")).toBeLessThanOrEqual(viewing("PUT"));
     expect(server.state.pages.map((p: { title: string }) => p.title).join()).not.toContain("conflict copy");
     const keptForA1 = keys(storage).filter((k) => k.includes("https://s|a1|")).map((k) => storage.getItem(k)).join();
     // A workspace that is gone keeps nothing on this device, and says so

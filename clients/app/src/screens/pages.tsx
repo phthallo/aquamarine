@@ -72,6 +72,7 @@ import { openNoteHistory } from "./note_history";
 import { newFromTemplate, setTemplate } from "./templates";
 import { PublishButton, confirmUnpublish, copyPublicLink, unpublishWithUndo } from "./publish";
 import { keyLabel, type Command } from "./palette";
+import { noteMarks, reportViewing } from "./note_marks_load";
 import { hostFor } from "../extensions/host";
 import type { Upload } from "../attachments";
 import type { PasteHost } from "../editor/paste";
@@ -108,6 +109,7 @@ const SourceEditor = lazy(() => import("./source_editor").then((m) => ({ default
 const NoteDraft = lazy(() => import("./run_drafts").then((m) => ({ default: m.NoteDraft })));
 const NoteGallery = lazy(() => import("./note_gallery").then((m) => ({ default: m.NoteGallery })));
 const FolderCrumbs = lazy(() => import("./note_gallery").then((m) => ({ default: m.FolderCrumbs })));
+const NoteMarks = lazy(() => import("./note_marks"));
 // The pen layer is fetched alongside the surface and cards, not after them.
 const CanvasInk = lazy(() => import("../canvas/ink_layer").then((m) => ({ default: m.InkLayer })));
 const CanvasPage = lazy(() => { void CanvasInk.preload(); return import("../canvas/canvas_page"); });
@@ -321,6 +323,13 @@ function PageEditor(props: PageViewProps) {
   let focusEditor: (() => void) | undefined;
   let openSuggestion: (() => void) | null = null;
   let disposed = false;
+  // Agents' changes to the note (note_marks.tsx), and the report that it is
+  // on screen while the member uses it.
+  let typedAt = 0;
+  const [noteRoot, setNoteRoot] = createSignal<HTMLElement>();
+  const [marksSlot, setMarksSlot] = createSignal<HTMLElement>();
+  const marks = noteMarks(props.store, () => (page()?.kind === "canvas" ? null : serverId()), () => page()?.updated_at, () => typedAt);
+  reportViewing(props.store, serverId, () => { const at = document.activeElement; return !!at && !!noteRoot()?.contains(at); });
   let timer: ReturnType<typeof setTimeout> | undefined;
   let saving: Promise<unknown> | null = null;
   let dirty = false;
@@ -510,6 +519,7 @@ function PageEditor(props: PageViewProps) {
   }
 
   function changed() {
+    typedAt = Date.now();
     base ??= { body: shown };
     setState("Editing");
     clearTimeout(timer);
@@ -983,7 +993,7 @@ function PageEditor(props: PageViewProps) {
       <Show when={writing()}>
         <button type="button" class="writing-exit" aria-label="Leave writing mode" title="Leave writing mode (Esc)" onClick={() => setWriting(false)}><Minimize2 size={14} /></button>
       </Show>
-      <div class="note-head">
+      <div class="note-head" ref={(el) => queueMicrotask(() => setNoteRoot(el.parentElement ?? undefined))}>
       <div class="toolbar">
         <span class="toolbar-start">
           <NoteStatus edited={page() && editedAt(page()!)} by={editedByOther(store(), page())} state={shownState()} />
@@ -1002,6 +1012,7 @@ function PageEditor(props: PageViewProps) {
             </DropdownMenuContent>
           </DropdownMenu>
         </Show>
+        <span class="marks-slot" ref={setMarksSlot} />
         <Show when={inkTarget()}>
           <IconButton size="sm" class="ink-toggle" label="Pen" pressed={!!inkTool()} onClick={() => setInkTool(inkTool() ? null : "pen")}><PenTool size={14} /></IconButton>
         </Show>
@@ -1037,6 +1048,12 @@ function PageEditor(props: PageViewProps) {
           suggestRef={(open) => { openSuggestion = open; }}
         />
       </Show></Show>
+      <Show when={!proposed() && !merging() && marks.page() && noteRoot() && serverId()}>
+        <Suspense>
+          <NoteMarks store={props.store} pageId={serverId()!} page={marks.page()!} body={body()} root={noteRoot()!} slot={marksSlot()}
+            onSeen={marks.seen} onChanged={(decided) => void marks.load(decided)} />
+        </Suspense>
+      </Show>
       {uploads()}
       <Show when={page()}>{(p) => <LinkedRecords store={props.store} nav={props.nav} pageId={p().id} />}</Show>
       <footer class="doc-status">

@@ -16,6 +16,7 @@ mod ink;
 mod integrations;
 mod keys;
 mod live;
+mod marks;
 mod mcp;
 mod meetings;
 mod notifications;
@@ -60,6 +61,7 @@ pub fn all() -> Vec<Case> {
         pages::CASES,
         presence::CASES,
         context::CASES,
+        marks::CASES,
         reports::CASES,
         meetings::CASES,
         ink::CASES,

@@ -43,6 +43,11 @@ interface TreeProps {
   pointAtNewNote?: boolean;
 }
 
+// Notes with changes from agents, workflows or MCP clients the member has not
+// looked at yet, by server id, with the latest writer's kind, for the dot by
+// their titles. Fetched while the tree shows; note_marks.tsx clears a note's entry.
+export const [unseen, setUnseen] = createSignal<ReadonlyMap<string, string>>(new Map());
+
 // Which folders and sections are open survives a reload. Sections start
 // open and folders closed.
 function loadOpen(): Record<string, boolean> {
@@ -85,6 +90,17 @@ export function movePage(store: Store, id: string, parentId: string | null) {
 export function PageTree(props: TreeProps) {
   const store = useStore(props.store);
   const selection = createListSelection({ skip: ".tree-section-head" });
+  onMount(() => {
+    // When the tree shows, when the window comes back and once a minute.
+    const poll = () => {
+      if (document.visibilityState !== "hidden")
+        props.store.api.get<{ pages: { id: string; writer_kind: string }[] }>("/records/unseen").then((r) => setUnseen(new Map(r.pages.map((p) => [p.id, p.writer_kind]))), () => {});
+    };
+    poll();
+    const timer = setInterval(poll, 60_000);
+    document.addEventListener("visibilitychange", poll);
+    onCleanup(() => { clearInterval(timer); document.removeEventListener("visibilitychange", poll); });
+  });
   const [open, setOpen] = createSignal(loadOpen());
   const [renamingId, setRenamingId] = createSignal<string | null>(null);
   // A new folder's or section's row is replaced when its create is answered and it takes
@@ -183,6 +199,9 @@ export function PageTree(props: TreeProps) {
     return (
       <Show when={renaming() === p.page.id && renamingStarred() === !!p.starred} fallback={<>
         <span class="title">{noteTitle(p.page)}</span>
+        <Show when={unseen().get(props.store.serverId(p.page.id))}>{(kind) => (
+          <span class="tree-changed" data-writer={kind()} role="img" aria-label="Unseen changes" />
+        )}</Show>
         <Show when={p.page.template}><span class="tree-note">template</span></Show>
         <Show when={refusals().get(p.page.id)}>{(reason) => <span class="draft-error" title={reason()}>Not saved</span>}</Show>
       </>}>

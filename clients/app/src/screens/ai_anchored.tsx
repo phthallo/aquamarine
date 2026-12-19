@@ -225,7 +225,11 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
 
     let d = "", dashed = "", dots = "";
     let free = 0;
-    const boxes: Box[] = [];
+    // An open change-mark popover (note_marks.tsx) keeps its place; cards
+    // step past it, and a line to a block with a mark ends at the mark.
+    const pop = document.querySelector(".mark-pop")?.getBoundingClientRect();
+    const boxes: Box[] = pop?.width ? [{ x: pop.left - EDGE, y: pop.top - EDGE, w: pop.width + 2 * EDGE, h: pop.height + 2 * EDGE }] : [];
+    const markDots = [...document.querySelectorAll(".mark-dot")].map((e) => e.getBoundingClientRect());
     const byId = new Map<string, Box>();
     for (const m of measured) {
       const { t, w, h, rects } = m;
@@ -258,7 +262,8 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
       for (const r of rects) {
         const right = r.left + r.width / 2 > x + w / 2;
         const x1 = right ? x + w : x, y1 = y + 18;
-        const x2 = right ? r.left : r.right, y2 = r.top + Math.min(r.height / 2, 12);
+        const mark = right ? undefined : markDots.find((m) => m.left >= r.right && m.left - r.right < 48 && m.top + m.height / 2 >= r.top && m.top + m.height / 2 <= r.bottom);
+        const x2 = mark ? mark.right - 6 : right ? r.left : r.right, y2 = mark ? mark.top + mark.height / 2 : r.top + Math.min(r.height / 2, 12);
         d += curve(x1, y1, x2, y2);
         dots += `M${x2 - 2.5},${y2}a2.5,2.5 0 1,0 5,0a2.5,2.5 0 1,0 -5,0`;
       }

@@ -429,6 +429,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../migrations/20261219100000_create_workflow_versions.sql"),
     ),
     (
+        "20261219110000",
+        include_str!("../migrations/20261219110000_create_change_marks.sql"),
+    ),
+    (
         "20261219120000",
         include_str!("../migrations/20261219120000_add_context_to_presence.sql"),
     ),

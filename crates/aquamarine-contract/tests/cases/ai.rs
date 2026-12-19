@@ -4053,6 +4053,13 @@ fn upsert_runs_add_each_day_once(env: &Env) -> Outcome {
     env.exec(sqlx::query("UPDATE users SET ai_enabled = false WHERE id = $1").bind(ws.user_id))?;
     let mine = "## December so far\n- 10 Dec 2026: first lead climb, felt great\n";
     let page = ws.create("/pages", json!({ "title": "Climbing", "body": mine }))?;
+    // Written an hour ago, so the edit etiquette saves the runs at once.
+    env.exec(
+        sqlx::query(
+            "UPDATE changes SET created_at = created_at - interval '1 hour' WHERE account_id = $1",
+        )
+        .bind(ws.account_id),
+    )?;
     let entries = json!([
         "[[2026-12-10|10 December]]: first lead climb",
         "[[2026-12-12|12 December]]: bouldering with Sam",
