@@ -20,9 +20,9 @@
 @media (prefers-reduced-motion: reduce) { .mark-tint.flash { animation: none; } }
 [data-motion="off"] .mark-tint.flash { animation: none; }
 
-::highlight(mark-added-agent) { text-decoration: underline dotted var(--hue-violet) 1.5px; text-underline-offset: 3px; }
-::highlight(mark-added-workflow) { text-decoration: underline dotted var(--hue-teal) 1.5px; text-underline-offset: 3px; }
-::highlight(mark-added-mcp) { text-decoration: underline dotted var(--hue-blue) 1.5px; text-underline-offset: 3px; }
+::highlight(mark-added-agent) { text-decoration: underline dotted var(--mark-agent) 1.5px; text-underline-offset: 3px; }
+::highlight(mark-added-workflow) { text-decoration: underline dotted var(--mark-workflow) 1.5px; text-underline-offset: 3px; }
+::highlight(mark-added-mcp) { text-decoration: underline dotted var(--mark-mcp) 1.5px; text-underline-offset: 3px; }
 
 .mark-pop { position: fixed; left: 0; top: 0; z-index: var(--z-popover); box-sizing: border-box; width: 248px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--bg); box-shadow: var(--shadow); font-size: var(--text-sm); color: var(--ink); }
 .mark-pop-head { display: flex; align-items: center; gap: 6px; }

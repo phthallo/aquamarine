@@ -218,9 +218,10 @@ export function rangesOf(el: Element, runs: string[]): Range[] {
 export const DESCRIBE_EVENT = "marks-describe";
 export interface Described { el: Element; id: string }
 
-// The writer's hue, as Activity shows it (activity.ts writerHue).
+// The writer's hue, as Activity shows it (activity.ts writerHue), lighter
+// on dark themes.
 export function markHue(kind: WriterKind) {
-  return kind === "workflow" ? "var(--hue-teal)" : kind === "mcp" ? "var(--hue-blue)" : "var(--hue-violet)";
+  return kind === "workflow" ? "var(--mark-workflow)" : kind === "mcp" ? "var(--mark-mcp)" : "var(--mark-agent)";
 }
 
 const PAST: Record<string, string> = {

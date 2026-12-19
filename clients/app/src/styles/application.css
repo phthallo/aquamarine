@@ -41,6 +41,9 @@
   --hue-orange: #c4520f; --hue-orange-dark: #f5a26e;
   /* A calendar event with no colour of its own: blue, light or dark like a blue one. */
   --hue-event: var(--hue-blue);
+  /* A change mark's writer (editor/marks.ts markHue): the light hue on light
+     themes, the dark one on dark, so the mark keeps 3:1 on --bg. */
+  --mark-agent: var(--hue-violet); --mark-workflow: var(--hue-teal); --mark-mcp: var(--hue-blue);
   /* Fenced code (core markdown/highlight.rs): a hue a fifth of the way to
      the ink keeps 4.5:1 on --surface in every style preset. */
   --code-keyword: color-mix(in srgb, var(--hue-violet) 80%, var(--ink));
@@ -174,6 +177,7 @@
   --select-tint: #8a93a6;
   --scrim: rgb(0 0 0 / 0.6);
   --hue-event: var(--hue-blue-dark);
+  --mark-agent: var(--hue-violet-dark); --mark-workflow: var(--hue-teal-dark); --mark-mcp: var(--hue-blue-dark);
   --code-keyword: color-mix(in srgb, var(--hue-violet-dark) 80%, var(--ink));
   --code-string: color-mix(in srgb, var(--hue-green-dark) 80%, var(--ink));
   --code-number: color-mix(in srgb, var(--hue-blue-dark) 80%, var(--ink));
@@ -201,6 +205,7 @@
     --select-tint: #8a93a6;
     --scrim: rgb(0 0 0 / 0.6);
     --hue-event: var(--hue-blue-dark);
+    --mark-agent: var(--hue-violet-dark); --mark-workflow: var(--hue-teal-dark); --mark-mcp: var(--hue-blue-dark);
     --code-keyword: color-mix(in srgb, var(--hue-violet-dark) 80%, var(--ink));
     --code-string: color-mix(in srgb, var(--hue-green-dark) 80%, var(--ink));
     --code-number: color-mix(in srgb, var(--hue-blue-dark) 80%, var(--ink));

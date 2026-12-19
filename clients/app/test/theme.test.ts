@@ -3,6 +3,9 @@ import { describe, it, expect } from "vitest";
 import {
   PRESETS, activeScheme, applyTheme, cleanSchemeTokens, contrast, cssProblem, declarations, exportTheme, importTheme, matchingPreset, presetCss, presetPrefs, snapshot, snapshotPrefs, tokenCss
 } from "../src/theme";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { declarations as cssDeclarations, repoRoot } from "./css_rules";
 
 const paper = PRESETS.find((p) => p.id === "paper")!;
 
@@ -105,6 +108,25 @@ describe("presets and theme files", () => {
     check("accent-ink on accent", t["accent-ink"], t.accent, 4.5);
     for (const ground of ["bg", "surface"]) check(`line-strong on ${ground}`, derived["line-strong"], t[ground], 3);
     if (contrast(t.ink, t.bg) < contrast(t["ink-2"], t.bg) * 1.25) fails.push("ink-2 too close to ink");
+    expect(fails).toEqual([]);
+  });
+
+  // A change mark is a button whose only shape is its dot or ring
+  // (editor/marks.ts markHue), so its hue needs 3:1 on the note's ground.
+  it("draws change marks at 3:1 on the background, light, dark and dark by the system", () => {
+    const css = readFileSync(join(repoRoot, "clients/app/src/styles/application.css"), "utf8");
+    const rules = cssDeclarations(css);
+    const block = (selector: string) => Object.fromEntries(rules.filter((r) => r.selector === selector)
+      .map((r) => /^(--[\w-]+)\s*:\s*(.+)$/.exec(r.declaration)).filter((m) => m).map((m) => [m![1], m![2].trim()]));
+    const light = block(":root");
+    const fails: string[] = [];
+    for (const [name, scheme] of [["light", light], ["dark", { ...light, ...block('[data-theme=""]') }], ["system dark", { ...light, ...block('@media (prefers-color-scheme: dark) [data-theme=""]') }]] as const) {
+      const value = (v: string): string => { const ref = /^var\((--[\w-]+)\)$/.exec(v); return ref ? value(scheme[ref[1]]) : v; };
+      for (const mark of ["--mark-agent", "--mark-workflow", "--mark-mcp"]) {
+        const ratio = contrast(value(scheme[mark] ?? "#ffffff"), value(scheme["--bg"]));
+        if (ratio < 3) fails.push(`${name} ${mark} ${ratio.toFixed(2)}`);
+      }
+    }
     expect(fails).toEqual([]);
   });
 
