@@ -1,0 +1,7 @@
+[
+  { "slug": "inbox-sorter", "name": "Inbox sorter", "kind": "tasks", "path": "standing/inbox-sorter.json" },
+  { "slug": "daily-brief", "name": "Daily brief", "kind": "notes", "path": "standing/daily-brief.json" },
+  { "slug": "meeting-prep", "name": "Meeting prep", "kind": "people", "path": "standing/meeting-prep.json" },
+  { "slug": "clip-summariser", "name": "Clip summariser", "kind": "research", "path": "standing/clip-summariser.json" },
+  { "slug": "deadline-watcher", "name": "Deadline watcher", "kind": "tasks", "path": "standing/deadline-watcher.json" }
+]

@@ -46,11 +46,16 @@ struct Sent {
 }
 
 /// The member's proposed changes still waiting, by `ai_actions` row `a`.
+/// An agent set to Suggest (`routes/agents.rs`) shows its proposals only
+/// where they apply, as change marks.
 fn waiting_sql() -> String {
     format!(
         "a.account_id = $1 AND a.user_id = $2 AND a.status = 'proposed' \
          AND a.agent_pending IS NULL AND a.ai_run_id IS NOT NULL AND a.remote_mcp_server_id IS NULL \
-         AND a.tool NOT LIKE '%\\_\\_%' AND NOT {}",
+         AND a.tool NOT LIKE '%\\_\\_%' AND NOT {} \
+         AND NOT EXISTS (SELECT 1 FROM ai_runs sr JOIN workflows sw ON sw.id = sr.workflow_id \
+           JOIN users su ON su.id = sw.agent_id \
+           WHERE sr.id = a.ai_run_id AND su.agent_tier = 'suggest')",
         agent::auto_apply_sql()
     )
 }

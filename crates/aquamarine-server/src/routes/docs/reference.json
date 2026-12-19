@@ -1199,6 +1199,22 @@
           "verbs": [
             "GET"
           ],
+          "path": "/agents",
+          "scope": "full",
+          "description": "The person's own agents in name order, for the Agents screen: `{agents, next}`, where an agent is `{id, name, model, memory_page_id, tier, runs_on, workflows [{id, name, enabled}], week {done, undone, waiting, dismissed, kept, input_tokens, output_tokens}}`. `tier` is `off`, `suggest`, `ask` or `auto`: the one set, else what the agent's workflows amount to, or null when they disagree. `week` counts the last 7 days; `kept` is the percent of decided changes kept, or null. Query: `after` (the last answer's `next`) and `limit`. `GET /agents/{id}` answers one. A full session only."
+        },
+        {
+          "verbs": [
+            "PUT"
+          ],
+          "path": "/agents/{id}/tiers",
+          "scope": "full",
+          "description": "Sets one of the person's agents to `tier` (`off`, `suggest`, `ask` or `auto`) and its workflows to match: off disables them, auto saves without asking, the others ask. Answers the agent as `GET /agents` lists it, with `before`; sending that as `restore` puts the tier and workflows back. 422 for another tier, 404 for an agent that isn't the person's. A full session only."
+        },
+        {
+          "verbs": [
+            "GET"
+          ],
           "path": "/working",
           "scope": "full",
           "description": "What runs for the person now, for Working now: `{count, items, next}`, newest first, where an item is `{kind, id, writer {kind, name}, title, at, target, ran_on, run_number, next_at, steps, step_count}`. `kind` is `run`, `workflow` or `session` for an AI run updated in the last 15 minutes, or `waiting` for a workflow session waiting for its next run at `next_at`. `steps` are the latest 20 change summaries, oldest first. Query: `after` (the last answer's `next`) and `limit`. A full session only."

@@ -1449,6 +1449,7 @@ pub(super) async fn undo(
             StatusCode::UNPROCESSABLE_ENTITY => refused("Undo failed: Ai run can't be blank"),
             _ => Failure::Api(error),
         })?;
+    crate::routes::agents::step_down(conn, action.id).await?;
     if kept_ciphertext {
         sqlx::query("UPDATE ai_actions SET undo = NULL WHERE id = $1")
             .bind(action.id)

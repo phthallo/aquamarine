@@ -30,7 +30,7 @@ import { Palette, dayWords, isMac, isPaletteKey, keyLabel, paletteKeys, taskDeta
 import { extensionCommands } from "../actions/extension";
 import { SETTINGS_TABS, confirmSignOut, settingsTabSlug } from "./settings_tabs";
 import { checkServerVersion, copyDiagnostics, updateAvailable, versionsTitle } from "./settings/version";
-import { Bug, CalendarDays, CalendarRange, ChartColumn, Columns2, Ellipsis, Keyboard, LayoutDashboard, LayoutTemplate, PanelLeftClose, PanelLeftOpen, Pencil, Redo2, SquareX, Trash2, Undo2, History, Workflow } from "lucide-solid";
+import { Bug, CalendarDays, CalendarRange, ChartColumn, Columns2, Ellipsis, Keyboard, LayoutDashboard, LayoutTemplate, PanelLeftClose, PanelLeftOpen, Pencil, Redo2, SquareX, Trash2, Undo2, History, Workflow, Bot } from "lucide-solid";
 import { weekStart } from "../calendar";
 import { newFromTemplate } from "./templates";
 import { confirmLeave } from "./confirm";
@@ -156,7 +156,8 @@ const MORE: [string, string, Icon][] = [
   ["pages", "Notes", FileText],
   ["focus", "Focus", Timer],
   ["activity", "Activity", History],
-  ["workflows", "Workflows", Workflow]
+  ["workflows", "Workflows", Workflow],
+  ["agents", "Agents", Bot]
 ];
 
 // A browser keeps Mod+N and Mod+digit, so the web app takes Alt+N and

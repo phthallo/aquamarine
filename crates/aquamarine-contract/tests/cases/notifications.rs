@@ -14,7 +14,65 @@ pub const CASES: &[Case] = &[
         "notifications/event-reminders-once-and-sealed-untitled",
         event_reminders,
     ),
+    case(
+        "notifications/interruption-budget-quiets-the-rest",
+        interruption_budget,
+    ),
 ];
+
+/// Kim allows 2 interruptions a day. Of 3 reviews released together, the
+/// first 2 interrupt and the third is listed but marked quiet, so no device
+/// shows it as a system notification. Other kinds never count.
+fn interruption_budget(env: &Env) -> Outcome {
+    let kim = env.workspace()?;
+    kim.patch(
+        "/me",
+        json!({ "preferences": { "interruption_budget": 2 } }),
+    )?
+    .ok()?;
+    held(&kim, "Updated People to 1.2", TimeDelta::hours(3))?;
+    for (title, ago) in [("Garden", 50), ("Mail", 40), ("Inbox", 30)] {
+        let id = held(&kim, title, TimeDelta::minutes(ago))?;
+        env.exec(
+            sqlx::query("UPDATE notifications SET kind = 'workflow_review' WHERE id = $1").bind(id),
+        )?;
+    }
+    // Due now, made in the order above.
+    env.exec(
+        sqlx::query("UPDATE notification_holds SET release_at = $2 WHERE user_id = $1")
+            .bind(kim.user_id)
+            .bind(now() - TimeDelta::minutes(1)),
+    )?;
+    run_job(env, REMINDERS, json!({}))?;
+    let list = kim.get("/notifications")?;
+    let quiet: Vec<(Value, Value)> = list
+        .body
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|n| (n["title"].clone(), n["data"]["quiet"].clone()))
+        .collect();
+    let mut expected = vec![
+        (json!("Updated People to 1.2"), Value::Null),
+        (json!("Garden"), Value::Null),
+        (json!("Mail"), Value::Null),
+        (json!("Inbox"), json!(true)),
+    ];
+    let mut got = quiet.clone();
+    got.sort_by_key(|(t, _)| t.to_string());
+    expected.sort_by_key(|(t, _)| t.to_string());
+    if got != expected {
+        return Err(format!("titles and quiet flags: {quiet:?}"));
+    }
+    let spent: i64 = env.scalar(
+        sqlx::query_scalar("SELECT count(*) FROM interruptions WHERE user_id = $1")
+            .bind(kim.user_id),
+    )?;
+    if spent != 2 {
+        return Err(format!("{spent} interruptions spent, not 2"));
+    }
+    Ok(())
+}
 
 const REMINDERS: &str = "RemindersDueJob";
 

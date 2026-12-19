@@ -92,7 +92,7 @@ pub(crate) async fn notify_member(
     conn: &mut PgConnection,
     n: ForMember<'_>,
 ) -> Result<Uuid, sqlx::Error> {
-    insert(
+    let id = insert(
         conn,
         n.account,
         Some(n.user),
@@ -101,7 +101,96 @@ pub(crate) async fn notify_member(
         n.body,
         n.path,
     )
-    .await
+    .await?;
+    if INTERRUPTING.contains(&n.kind) {
+        let held: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM notification_holds WHERE notification_id = $1)",
+        )
+        .bind(id)
+        .fetch_one(&mut *conn)
+        .await?;
+        // A held one counts when it is released ([`release_due`]).
+        if !held {
+            interrupt(conn, n.account, n.user, id).await?;
+        }
+    }
+    Ok(id)
+}
+
+/// Kinds from background work that devices show as a system notification
+/// (`reminder_alerts.ts`), so each takes one of the member's interruptions.
+/// Changes saved without asking never notify, so they never interrupt.
+const INTERRUPTING: &[&str] = &["workflow_review"];
+
+/// The member preference for how many times a day background work may
+/// interrupt them.
+const BUDGET: &str = "interruption_budget";
+
+/// Interruptions are kept this long, for the Agents screen's week.
+const INTERRUPTIONS_KEPT_DAYS: i64 = 8;
+
+/// Spends one of `user`'s interruptions for today, in their zone, on
+/// notification `id`. Over the budget the notification stays in the list
+/// and in Needs you but is marked `quiet`, so no device shows it as a
+/// system notification. Answers whether it may interrupt.
+pub(crate) async fn interrupt(
+    conn: &mut PgConnection,
+    account: Uuid,
+    user: Uuid,
+    id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    // One member's spends wait for each other, so two can't both take the
+    // last one.
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 7))")
+        .bind(user)
+        .execute(&mut *conn)
+        .await?;
+    let workspace = preferences::of_account(conn, account).await?;
+    let member: Option<Value> = sqlx::query_scalar(
+        "SELECT preferences FROM memberships WHERE account_id = $1 AND user_id = $2",
+    )
+    .bind(account)
+    .bind(user)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let stored = preferences::merge(&workspace, &member.unwrap_or(Value::Null));
+    let budget = preferences::integer(&preferences::get(&stored, BUDGET));
+    let zone = time::zone_of(&stored);
+    let now = time::now();
+    let midnight = time::local(
+        zone,
+        zone.from_utc_datetime(&now)
+            .date_naive()
+            .and_time(NaiveTime::MIN),
+    );
+    let spent: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM interruptions WHERE user_id = $1 AND created_at >= $2",
+    )
+    .bind(user)
+    .bind(midnight)
+    .fetch_one(&mut *conn)
+    .await?;
+    if spent >= budget {
+        sqlx::query(
+            "UPDATE notifications SET data = COALESCE(data, '{}'::jsonb) || '{\"quiet\": true}' \
+             WHERE id = $1",
+        )
+        .bind(id)
+        .execute(&mut *conn)
+        .await?;
+        return Ok(false);
+    }
+    sqlx::query(
+        "INSERT INTO interruptions (account_id, user_id, notification_id, created_at) \
+         VALUES ($1, $2, $3, $4)",
+    )
+    .bind(account)
+    .bind(user)
+    .bind(id)
+    .bind(now)
+    .execute(&mut *conn)
+    .await?;
+    Ok(true)
 }
 
 /// Saves a notification every member of `account` sees. Call it in a
@@ -565,6 +654,7 @@ pub(crate) async fn release_due(pool: &sqlx::PgPool) -> Result<(), sqlx::Error> 
             account: row.try_get("account_id")?,
             user,
             bundled: delivery.digest.is_some() && !URGENT.contains(&kind.as_str()),
+            interrupting: INTERRUPTING.contains(&kind.as_str()),
             title: row.try_get("title")?,
         });
     }
@@ -595,6 +685,8 @@ pub(crate) async fn release_due(pool: &sqlx::PgPool) -> Result<(), sqlx::Error> 
                 .bind(now)
                 .execute(&mut *tx)
                 .await?;
+            } else if d.interrupting {
+                interrupt(&mut tx, account, user, d.id).await?;
             }
             changes.created("Notification", d.id);
         }
@@ -617,6 +709,10 @@ pub(crate) async fn release_due(pool: &sqlx::PgPool) -> Result<(), sqlx::Error> 
         }
         let _ = changes.save(&mut tx).await?;
     }
+    sqlx::query("DELETE FROM interruptions WHERE created_at < $1")
+        .bind(now - TimeDelta::days(INTERRUPTIONS_KEPT_DAYS))
+        .execute(&mut *tx)
+        .await?;
     tx.commit().await?;
     Ok(())
 }
@@ -628,6 +724,8 @@ struct Due {
     user: Uuid,
     /// Whether the member's digest waited for it.
     bundled: bool,
+    /// Whether it takes one of the member's interruptions ([`INTERRUPTING`]).
+    interrupting: bool,
     title: String,
 }
 

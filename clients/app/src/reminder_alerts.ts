@@ -18,7 +18,7 @@ const shownKey = (account: string) => `reminders_shown:${account}`;
 // The reminders to show now: fresh, unread and not shown on this device.
 export function dueAlerts(notifications: Iterable<Notification>, shown: Set<string>, now = Date.now()) {
   return [...notifications].filter((n) =>
-    ALERTED.includes(n.kind) && !n.read_at && !shown.has(n.id) && now - Date.parse(n.created_at) <= FRESH_MS);
+    ALERTED.includes(n.kind) && !n.data?.quiet && !n.read_at && !shown.has(n.id) && now - Date.parse(n.created_at) <= FRESH_MS);
 }
 
 export function watchReminders(store: Store, notify = systemNotify) {

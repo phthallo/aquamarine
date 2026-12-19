@@ -68,6 +68,12 @@ One paragraph per term. Every document uses these words with these meanings. A w
 
 **Edit etiquette.** The server's rule that a write saved at once by an unattended run waits while the member has the record open, edited it in the last 5 minutes, or another run holds it. A waiting write is saved later and then gets a change mark, or becomes a proposal if the record changed meanwhile or 24 hours passed. See [change marks](ai/change-marks.md) and [proposed actions](ai/proposed-actions.md#edit-etiquette).
 
+**Tier (agent tier).** How much one of the member's agents may do without asking: Off (its workflows are disabled), Suggest (they run but do not save, and their proposals show only as suggestion marks where they apply), Ask (they do not save, and proposals wait in Needs you) or Auto (they save each change with Undo). The member sets it with one click on the Agents screen. Undoing a change an Auto agent saved without asking moves it to Ask; nothing moves it up. See [agents screen](ai/agents-screen.md).
+
+**Interruption budget.** How many times a day background work may interrupt the member with a system notification: the "Interruptions a day" preference, 0 to 20, 3 by default, counted from midnight to midnight in the member's time zone. Only notifications for a workflow run's changes waiting in Needs you count. Over budget, a notification is still listed and still in Needs you but is marked quiet, and no device shows it as a system notification. See [agents screen](ai/agents-screen.md#the-interruption-budget).
+
+**Weekly agent report.** A draft note "Week to <date>" in System/Agents/Weekly, written on Sunday from 18:00 in the workspace's time zone, with each agent's week in counts and tokens and the agents whose changes were kept under half. A notification "Agents this week" opens it. It needs no AI. See [agents screen](ai/agents-screen.md#the-weekly-agent-report).
+
 **Receipt.** One line of [Activity](shell/activity.md): the changes one writer made in one save of the change log, or one AI run's or MCP call's changes. It names the writer, the time and the records touched, and carries Undo where that can work. A write made through MCP answers the id of its receipt as `receipt_id`.
 
 **Sync.** Sending the outbox, then reading the change feed. *Refresh* is a full fetch of every record instead of the change feed.

@@ -373,8 +373,9 @@ export interface Notification {
   read_at: string | null;
   created_at: string;
   // `workflow_limited`: the workflow, the client or connected account whose
-  // changes started it and the kinds the run could not reach.
-  data?: { workflow_id?: string; workflow_name?: string; ran?: boolean; client?: { id: string; name: string }; integration?: { provider: string; name: string }; unreached?: string[] } | null;
+  // changes started it and the kinds the run could not reach. `quiet`: over
+  // the member's interruption budget, so no system notification.
+  data?: { workflow_id?: string; workflow_name?: string; ran?: boolean; client?: { id: string; name: string }; integration?: { provider: string; name: string }; unreached?: string[]; quiet?: boolean } | null;
   // Only on the ones this device makes itself; the first is the answer.
   actions?: NoticeAction[];
 }

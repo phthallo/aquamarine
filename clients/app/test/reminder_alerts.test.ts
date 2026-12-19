@@ -13,6 +13,7 @@ describe("dueAlerts", () => {
     ["an event reminder", reminder({ kind: "event_reminder" }), [], ["n1"]],
     ["a digest", reminder({ kind: "digest" }), [], ["n1"]],
     ["a workflow run's changes to review", reminder({ kind: "workflow_review" }), [], ["n1"]],
+    ["a review over the member's interruption budget", reminder({ kind: "workflow_review", data: { quiet: true } }), [], []],
     ["a workflow someone proposed", reminder({ kind: "workflow_proposed" }), [], []],
     ["one already shown on this device", reminder(), ["n1"], []],
     ["one already read", reminder({ read_at: "2026-12-11T08:59:30Z" }), [], []],

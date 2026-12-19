@@ -157,6 +157,7 @@ export function fakeServer(options = {}) {
     notifications: options.notifications || [],
     activity: options.activity || [],
     needs: options.needs || [],
+    agents: options.agents || [],
     // GET /working's rows, newest first.
     working: options.working || [],
     // Workflows as GET /workflows answers them, and each one's runs by its
@@ -950,6 +951,18 @@ export function fakeServer(options = {}) {
       return json({ receipts: list.slice(0, limit), next: list.length > limit ? list[limit - 1].id : null });
     }
     if (path === "/needs" && method === "GET") return json({ count: state.needs.length, items: state.needs, next: null });
+    // routes/agents.rs: the tier sets the workflows; `restore` puts back an
+    // answer's `before`.
+    if (path === "/agents" && method === "GET") return json({ agents: state.agents, next: null });
+    const tiering = path.match(/^\/agents\/([^/]+)\/tiers$/);
+    if (tiering && method === "PUT") {
+      const agent = state.agents.find((/** @type {any} */ a) => a.id === tiering[1]);
+      if (!agent) return json({ error: "not found" }, 404);
+      const before = { tier: agent.tier, workflows: agent.workflows.map((/** @type {any} */ w) => ({ id: w.id, enabled: w.enabled, saves: agent.tier === "auto" })) };
+      agent.tier = body.restore ? body.restore.tier : body.tier;
+      for (const w of agent.workflows) w.enabled = agent.tier !== "off";
+      return json({ ...agent, before });
+    }
     if (path === "/working" && method === "GET") return json({ count: state.working.length, items: state.working.slice(0, Number(u.searchParams.get("limit") || 50)), next: null });
     const stopping = path.match(/^\/working\/([^/]+)\/stop$/);
     if (stopping && method === "POST") {

@@ -10,7 +10,112 @@ pub const CASES: &[Case] = &[
     case("agents/not-members", not_members),
     case("agents/managed-by-their-owner", managed),
     case("agents/assignment-starts-their-workflow", assignment_starts),
+    case("agents/tiers", tiers),
 ];
+
+/// A run of `workflow` as the server starts one unattended, with one
+/// proposed task, and answers the change's id.
+fn agent_change(ws: &Workspace, workflow: Uuid, saves: bool, title: &str) -> Result<Uuid, String> {
+    // A run starts its own conversation.
+    let run = Uuid::new_v4();
+    ws.env.exec(
+        sqlx::query(
+            "INSERT INTO ai_runs (id, user_id, account_id, conversation_id, prompt, reply, status, \
+             workflow_id, context, created_at, updated_at) \
+             VALUES ($5, $1, $2, $5, 'Sort', 'OK', 'done', $3, $4, now(), now())",
+        )
+        .bind(ws.user_id)
+        .bind(ws.account_id)
+        .bind(workflow)
+        .bind(json!({ "unattended": true, "saves": saves }))
+        .bind(run),
+    )?;
+    ws.env.insert(
+        sqlx::query(
+            "INSERT INTO ai_actions (ai_run_id, user_id, account_id, tool, arguments, summary, \
+             created_at, updated_at) VALUES ($1, $2, $3, 'tasks_create', $4, $5, now(), now()) RETURNING id",
+        )
+        .bind(run)
+        .bind(ws.user_id)
+        .bind(ws.account_id)
+        .bind(json!({ "title": title }))
+        .bind(format!("Create task {title}")),
+    )
+}
+
+/// The Agents screen's list: an agent's tier comes from its workflows
+/// until the member sets one. Suggest keeps its proposals out of Needs
+/// you, an answer's `before` puts back what was there, and undoing a
+/// change an Auto agent saved moves it back to Ask; nothing moves it up.
+fn tiers(env: &Env) -> Outcome {
+    let (ws, provider) = with_model(env)?;
+    let agent = add_agent(
+        &ws,
+        json!({ "name": "Scout", "instructions": "Sort mail.", "provider_id": provider }),
+    )?;
+    let listed = ws.get("/agents")?;
+    listed.same("/agents/0/id", json!(agent))?;
+    listed.same("/agents/0/tier", json!("ask"))?;
+    listed.same("/agents/0/runs_on", json!(["server"]))?;
+    listed.same("/agents/0/week/done", json!(0))?;
+    listed.same("/next", Value::Null)?;
+    let workflow = uuid(
+        listed
+            .at("/agents/0/workflows/0/id")
+            .as_str()
+            .ok_or_else(|| format!("the agent lists no workflow: {}", listed.body))?,
+    )?;
+
+    agent_change(&ws, workflow, false, "Reply to Ana")?;
+    ws.get("/needs")?.same("/count", json!(1))?;
+    let suggest = ws.put(
+        &format!("/agents/{agent}/tiers"),
+        json!({ "tier": "suggest" }),
+    )?;
+    suggest.same("/tier", json!("suggest"))?;
+    suggest.same("/week/waiting", json!(1))?;
+    suggest.same("/before/tier", Value::Null)?;
+    ws.get("/needs")?.same("/count", json!(0))?;
+    let before = suggest.at("/before").clone();
+    ws.put(
+        &format!("/agents/{agent}/tiers"),
+        json!({ "restore": before }),
+    )?
+    .same("/tier", json!("ask"))?;
+    ws.get("/needs")?.same("/count", json!(1))?;
+
+    let off = ws.put(&format!("/agents/{agent}/tiers"), json!({ "tier": "off" }))?;
+    off.same("/tier", json!("off"))?;
+    off.same("/runs_on", json!([]))?;
+    off.same("/workflows/0/enabled", json!(false))?;
+
+    ws.put(&format!("/agents/{agent}/tiers"), json!({ "tier": "auto" }))?
+        .same("/workflows/0/enabled", json!(true))?;
+    let saved = agent_change(&ws, workflow, true, "File receipt")?;
+    ws.post(&format!("/ai/actions/{saved}/apply"), json!({}))?
+        .ok()?;
+    ws.post(&format!("/ai/actions/{saved}/undo"), json!({}))?
+        .ok()?;
+    let after = ws.get(&format!("/agents/{agent}"))?;
+    after.same("/tier", json!("ask"))?;
+    after.same("/week/undone", json!(1))?;
+    let saves: bool =
+        env.scalar(sqlx::query_scalar("SELECT saves FROM workflows WHERE id = $1").bind(workflow))?;
+    if saves {
+        return Err("the workflow still saves after the agent moved to Ask".into());
+    }
+
+    ws.put(
+        &format!("/agents/{agent}/tiers"),
+        json!({ "tier": "always" }),
+    )?
+    .refused(422, "tier must be off, suggest, ask or auto")?;
+    ws.put(
+        &format!("/agents/{}/tiers", Uuid::new_v4()),
+        json!({ "tier": "ask" }),
+    )?
+    .refused(404, "not found")
+}
 
 /// Kim, with AI on and a model, in a workspace of her own.
 fn with_model(env: &Env) -> Result<(Workspace<'_>, String), String> {
